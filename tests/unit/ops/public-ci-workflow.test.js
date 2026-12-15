@@ -659,7 +659,7 @@ const fullRunning = "${{ github.event_name != 'pull_request' && !cancelled() }}"
 const coldBuildEvent = "${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !cancelled() }}";
 const replayEvent = "${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay }}";
 const shardEvent = "${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}";
-const databaseCheckoutCondition = "${{ always() && env.DATABASE_REQUESTED == 'true' }}";
+const databaseCheckoutCondition = "${{ always() && env.DATABASE_REQUESTED == 'true' && steps.database-policy.outcome == 'success' }}";
 const fullOnlyConditions = [fullEvent, fullRunning, coldBuildEvent, replayEvent, shardEvent];
 
 describe('public CI workflow contract', () => {
@@ -672,6 +672,48 @@ describe('public CI workflow contract', () => {
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
+  });
+
+  test('PRs and forks can restore caches but only successful main work can save or regenerate baselines', () => {
+    const canRun = (condition, event_name, fork, ref, outcome = 'success') => runInNewContext(
+      condition.replace(/^\$\{\{|\}\}$/g, '').replace(/\.([a-z-]+-[a-z-]+)/g, "['$1']"),
+      {
+        github: { ref, event_name, event: { repository: { fork } } },
+        cancelled: () => false, matrix: { shard: 1 }, inputs: { regenerate_visual_baselines: true },
+        steps: {
+          helper_checks: { outcome }, jest_gate: { outcome },
+          ...Object.fromEntries(['helper_task_cache', 'jest_cache'].map(key =>
+            [key, { outputs: { 'cache-hit': 'false', 'cache-primary-key': 'fixture' } }])),
+        },
+      }, { timeout: 1000 },
+    );
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      expect(Object.values(job.permissions ?? workflow.permissions).every(value => value === 'read')).toBe(true);
+      const steps = job.steps ?? [];
+      for (const step of steps) {
+        expect(step.uses).not.toEqual(expect.stringMatching(/^actions\/cache@/));
+        if (step.uses?.startsWith('actions/setup-node@')) expect(step.with['package-manager-cache']).toBe(false);
+        if (step.uses?.startsWith('actions/upload-artifact@')) expect(step.with.overwrite).toBeUndefined();
+        if (step.uses === './.github/actions/ci-workspace-dependencies') expect(step.with?.save).toBeUndefined();
+      }
+      const saves = steps.filter(step => step.uses?.startsWith('actions/cache/save@'));
+      if (['append-only', 'unit', 'ui'].includes(name)) {
+        expect(saves).toHaveLength(1);
+        expect(steps.some(step => step.uses?.startsWith('actions/cache/restore@'))).toBe(true);
+      }
+      for (const { if: condition } of saves) {
+        expect(canRun(condition, 'workflow_dispatch', false, 'refs/heads/main')).toBe(true);
+        expect(canRun(condition, 'workflow_dispatch', false, 'refs/heads/main', 'failure')).toBe(false);
+        expect(canRun(condition, 'workflow_dispatch', true, 'refs/heads/main')).toBe(false);
+        expect(canRun(condition, 'workflow_dispatch', false, 'refs/heads/topic')).toBe(false);
+        for (const fork of [true, false]) expect(canRun(condition, 'pull_request', fork, 'refs/heads/main')).toBe(false);
+      }
+    }
+    const visual = workflow.jobs['visual-baselines'].if;
+    expect(canRun(visual, 'pull_request', false, 'refs/heads/main')).toBe(false);
+    expect(canRun(visual, 'workflow_dispatch', true, 'refs/heads/main')).toBe(false);
+    expect(canRun(visual, 'workflow_dispatch', false, 'refs/heads/topic')).toBe(false);
+    expect(canRun(visual, 'workflow_dispatch', false, 'refs/heads/main')).toBe(true);
   });
 
   test('coalesces only runs for the same pull request and isolates full CI runs', () => {
@@ -706,7 +748,7 @@ describe('public CI workflow contract', () => {
   test('keeps trusted test execution, non-cancelling shards and helper selfchecks', () => {
     expect(workflow.jobs.unit.strategy['fail-fast']).toBe(false);
     for (const lane of ['unit', 'ui']) {
-      expect(workflow.jobs[lane].steps.some(step => step.run === `node scripts/ci-hosted/base-guard.cjs jest.cjs ${lane}`)).toBe(true);
+      expect(workflow.jobs[lane].steps.some(step => step.run === `node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ${lane}`)).toBe(true);
     }
     const unit = workflow.jobs.unit.steps;
     const installDeno = unit.find(step => step.name === 'Install pinned Deno');
@@ -732,7 +774,7 @@ describe('public CI workflow contract', () => {
     expect(unit.indexOf(installDeno)).toBeLessThan(unit.indexOf(runUnit));
     const appendOnly = workflow.jobs['append-only'].steps;
     const installPolicy = appendOnly.find(step => step.name === 'Check candidate install policy with base code');
-    expect(installPolicy.run).toBe('node scripts/ci-hosted/base-guard.cjs install-policy.cjs');
+    expect(installPolicy.run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" install-policy.cjs');
     expect(installPolicy.if).toBe("github.event_name == 'pull_request'");
     const checks = appendOnly.find(step => step.name === 'Check proposed helper behavior');
     expect(checks.run).toContain('node scripts/ci-hosted/selfcheck.cjs');
@@ -938,18 +980,18 @@ unzip() { printf 'unpacked\n'; }
     expect(appendOnly.steps[0].with).toEqual({ 'persist-credentials': false, 'fetch-depth': 2 });
     expect(guard.if).toBeUndefined();
     expect(guard.run).toContain("base=$(git rev-parse --verify 'HEAD^1^{commit}')");
-    expect(guard.run).toContain('node scripts/ci-hosted/base-guard.cjs migrations.cjs "$base"');
+    expect(guard.run).toContain('node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" migrations.cjs "$base"');
     expect(guard.run).toContain('node scripts/ci-hosted/migrations.cjs "$base"');
     expect(jobs['ci-gate'].needs).toContain('append-only');
     const base = 'a'.repeat(40);
     for (const event of ['pull_request', 'schedule', 'workflow_dispatch']) {
       const command = event === 'pull_request'
-        ? 'scripts/ci-hosted/base-guard.cjs migrations.cjs' : 'scripts/ci-hosted/migrations.cjs';
+        ? '/fixture/guards/scripts/ci-hosted/base-guard.cjs migrations.cjs' : 'scripts/ci-hosted/migrations.cjs';
       const result = spawnSync('bash', ['-eo', 'pipefail', '-c', [
         'git() { if [[ "$1" == rev-parse ]]; then echo "$BASE"; else return 0; fi; }',
         'node() { echo "$*"; return 7; }',
         guard.run,
-      ].join('\n')], { encoding: 'utf8', env: { ...process.env, BASE: base, GITHUB_EVENT_NAME: event } });
+      ].join('\n')], { encoding: 'utf8', env: { ...process.env, BASE: base, RUNNER_TEMP: '/fixture', GITHUB_EVENT_NAME: event } });
       expect(result.stdout.trim()).toBe(`${command} ${base}`);
       expect(result.status).toBe(7);
     }
@@ -1060,9 +1102,9 @@ unzip() { printf 'unpacked\n'; }
       expect(workflow.jobs[id].if).toContain('!github.event.pull_request.draft');
       expect(workflow.jobs[id].if).toContain('!cancelled()');
     }
-    expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
+    expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
     expect(workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').if).toBe(
-      "${{ !cancelled() && env.DRAFT_REQUEST != 'true' && github.event_name == 'pull_request' }}",
+      "${{ !cancelled() && env.DRAFT_REQUEST != 'true' && github.event_name == 'pull_request' && steps.evidence.outcome == 'success' }}",
     );
   });
 
@@ -1195,44 +1237,35 @@ unzip() { printf 'unpacked\n'; }
         ref: '${{ env.VERDICT_BASE }}',
         if: "${{ !cancelled() && steps.verdict-base.outcome == 'success' }}",
       },
-      // The database inventory is only needed for full runs. DATABASE_REQUESTED is asserted below.
+      'public-ci.yml/ci-gate/database-policy': {
+        ref: '${{ steps.evidence.outputs.base }}',
+        if: "${{ always() && env.DATABASE_REQUESTED == 'true' && steps.evidence.outcome == 'success' }}",
+      },
+      // Only test inventory comes from the tested tree, in a separate checkout.
       'public-ci.yml/ci-gate/database-checkout': {
         ref: '${{ github.sha }}',
+        path: 'tested',
         if: databaseCheckoutCondition,
       },
     };
     const baseReads = {
-      // The PR cannot change which of its own jobs run.
-      'public-ci.yml/append-only/changes': [
-        '! git show "$base:scripts/ci-hosted/changes.cjs" > "$selector_dir/changes.cjs"; then',
-        'git show "$base:scripts/ci-hosted/workspace-tia.cjs" > "$selector_dir/workspace-tia.cjs"',
-      ],
-      // Fast-fail PR metadata check at t=0 runs the base branch's checker when present.
-      'public-ci.yml/append-only/pr-metadata-fast': [
-        'git show "$base:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check-fast.cjs"',
-      ],
+      ...Object.fromEntries(['append-only', 'unit', 'ui'].map(job => [
+        'public-ci.yml/' + job + '/guards', ['git show "$base:$file" > "$dir/$file"'],
+      ])),
+      'public-ci.yml/append-only/changes': ['git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"'],
       // The PR cannot change the enforcement of append-only migrations or install policy.
       'public-ci.yml/append-only/Migrations are append-only': [
-        'node scripts/ci-hosted/base-guard.cjs migrations.cjs "$base" || result=$?',
+        'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" migrations.cjs "$base" || result=$?',
       ],
       'public-ci.yml/append-only/Check candidate install policy with base code': [
-        'node scripts/ci-hosted/base-guard.cjs install-policy.cjs',
+        'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" install-policy.cjs',
       ],
       // The tests use the trusted harness to prevent the candidate from changing how its checks run.
-      'public-ci.yml/unit/jest_gate': ['node scripts/ci-hosted/base-guard.cjs jest.cjs unit'],
-      'public-ci.yml/ui/jest_gate': ['node scripts/ci-hosted/base-guard.cjs jest.cjs ui'],
+      'public-ci.yml/unit/jest_gate': ['node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit'],
+      'public-ci.yml/ui/jest_gate': ['node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui'],
       // The target base owns the scanner. Its dependency list stays in the extraction loop.
       'public-ci.yml/append-only/Check candidate commits and added content': [
         'git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"',
-      ],
-      // First-rollout fallback before the base branch contains the PR metadata checker.
-      'public-ci.yml/ci-gate/pr-metadata': [
-        'git show "$GITHUB_SHA:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check.cjs"',
-      ],
-      // First-rollout fallback before the base branch contains the live context-budget checker.
-      'public-ci.yml/ci-gate/context-budget': [
-        'git show "$GITHUB_SHA:scripts/ci-hosted/context-budget-check.cjs" > "$RUNNER_TEMP/context-budget-check.cjs"',
-        'git show "$GITHUB_SHA:config/docs/ssot-critical-docs.json" > "$RUNNER_TEMP/ssot-critical-docs.json"',
       ],
     };
     const checkouts = {};
@@ -1331,6 +1364,7 @@ unzip() { printf 'unpacked\n'; }
     expect(beforeCheckout.sort()).toEqual([
       'public-ci.yml/ci-gate/Require complete Ui Jest shard results',
       'public-ci.yml/ci-gate/Require the complete producer set',
+      'public-ci.yml/ci-gate/evidence',
       'public-ci.yml/ci-gate/verdict-base',
       'public-ci.yml/database-build/Record database job start',
       'public-ci.yml/database-pgtap/Record database job start',
@@ -1610,15 +1644,15 @@ unzip() { printf 'unpacked\n'; }
     expect(save.if).toContain("inputs.restore-only != 'true'");
   });
 
-  test('selects light jobs from the pull request base and runs all light checks when selection is unavailable', () => {
+  test('selects light jobs only with the required pull request base helpers', () => {
     const { jobs } = workflow;
     const changes = jobs['append-only'].steps.find(step => step.id === 'changes');
     expect(changes.if).toBe("github.event_name == 'pull_request'");
     expect(changes.run).toContain("git rev-parse --verify 'HEAD^1^{commit}'");
-    expect(changes.run).toContain('git show "$base:scripts/ci-hosted/changes.cjs" > "$selector_dir/changes.cjs"');
-    expect(changes.run).toContain('git show "$base:scripts/ci-hosted/workspace-tia.cjs" > "$selector_dir/workspace-tia.cjs"');
+    expect(changes.run).toContain('for file in changes.cjs workspace-tia.cjs');
+    expect(changes.run).toContain('git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"');
     expect(changes.run).toContain('node "$selector_dir/changes.cjs" "$base"');
-    expect(changes.run).toContain('printf \'%s\\n\' "$gates" >> "$GITHUB_OUTPUT"');
+    expect(changes.run).toContain('grep -Ex "$gate=(true|false)" <<< "$gates" >> "$GITHUB_OUTPUT"');
     const whitespace = jobs.unit.steps.find(step => step.name === 'Check changed-line whitespace');
     expect(whitespace.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}");
     expect(whitespace.run).toBe('git -c core.whitespace=cr-at-eol diff --check "$LOCAL_GATE_BASE_SHA" HEAD --');
@@ -1640,13 +1674,13 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs['append-only'].steps.indexOf(prBase)).toBeLessThan(jobs['append-only'].steps.indexOf(changes));
     expect(jobs.unit.env.LOCAL_GATE_BASE_SHA).toBeUndefined();
     expect(jobs.unit.steps.find(step => step.id === 'lint_base').env.SELF_GATE_BASE).toBe('${{ steps.self_gate.outputs.base }}');
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'pr_base', 'pr_pin_attempt', 'typecheck', 'ui', 'unit']);
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'pr_base', 'pr_pin_attempt', 'provenance', 'typecheck', 'ui', 'unit']);
     for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest']) {
       expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
     expect(jobs.ui.needs).toBeUndefined();
-    expect(jobs.ui.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
-    expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
+    expect(jobs.ui.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
+    expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
   });
 
   test('rejects a stale merge before publishing a PR pin', () => {
@@ -1720,8 +1754,7 @@ unzip() { printf 'unpacked\n'; }
       expect(unavailableTarget.status).toBe(1);
       expect(unavailableTarget.stderr).toContain(
         'Could not verify the target of the re-run. ' +
-        'If the target is unchanged and the failure was temporary, use Re-run all jobs. ' +
-        'If the target moved, ask Delivery to ' + refresh,
+        'Ask Delivery to ' + refresh,
       );
       commit('apps/example/other.js', 'export const value = 2;\n');
       expect(rerun(base).status).toBe(0);
@@ -1862,7 +1895,7 @@ unzip() { printf 'unpacked\n'; }
       expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
-    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines");
+    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
     expect(visual.steps.findIndex(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual-preflight'))
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
   });
@@ -1999,7 +2032,7 @@ unzip() { printf 'unpacked\n'; }
       "${{ !cancelled() && "
       + "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
     );
-    expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
+    expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
     expect(jobs.unit.steps.find(step => step.id === 'unit_subject').if).toBe("steps.self_gate.outputs.unit != 'false'");
     const unitJest = jobs.unit.steps.find(step => step.id === 'jest_gate');
     expect(unitJest.env.TIA_MODE).toBe('${{ steps.self_gate.outputs.tia_mode }}');
@@ -2098,11 +2131,8 @@ unzip() { printf 'unpacked\n'; }
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
     expect(command).toContain('sys.exit(0 if good else 1)');
-    const downloadAction = 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333';
     const optionalTransfers = {
       'database-pgtap/Upload pgTAP summary': 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
-      'ci-gate/Download build report': downloadAction,
-      'ci-gate/Download all pgTAP reports': downloadAction,
     };
     for (const [name, job] of Object.entries(workflow.jobs)) {
       expect(job['continue-on-error']).not.toBe(true);
@@ -2257,7 +2287,73 @@ unzip() { printf 'unpacked\n'; }
     }
   }, 15000);
 
-  test('reports a trusted selector crash and leaves all light checks enabled', () => {
+  test('a relaxed or broken proposal fails separately and cannot narrow the protected selection', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'protected-selection-'));
+    const cwd = path.join(root, 'example/project');
+    const steps = workflow.jobs['append-only'].steps;
+    const gate = workflow.jobs['ci-gate'].steps;
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+      { cwd, encoding: 'utf8' }).trim();
+    const selector = 'scripts/ci-hosted/changes.cjs';
+    const output = path.join(root, 'output');
+    const environment = path.join(root, 'env');
+    const run = (step, extra = {}) => spawnSync('bash', ['-eo', 'pipefail', '-c', step.run], {
+      cwd, encoding: 'utf8', env: {
+        ...process.env, RUNNER_TEMP: root, GITHUB_EVENT_NAME: 'pull_request', GITHUB_OUTPUT: output,
+        GITHUB_ENV: environment, GITHUB_REPOSITORY: 'example/project', GITHUB_SERVER_URL: pathToFileURL(root).href,
+        GITHUB_RUN_ID: '123', GITHUB_REF: 'refs/pull/1/merge', GITHUB_JOB: 'ci-gate', GITHUB_RUN_ATTEMPT: '2',
+        GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge',
+        GITHUB_WORKSPACE: path.join(__dirname, '../../..'), ...extra,
+      },
+    });
+    try {
+      fs.mkdirSync(path.join(cwd, 'scripts/ci-hosted'), { recursive: true });
+      git('init', '-q', '-b', 'main');
+      git('config', 'uploadpack.allowFilter', 'true');
+      for (const file of ['changes.cjs', 'workspace-tia.cjs']) {
+        fs.copyFileSync(path.join(__dirname, '../../../scripts/ci-hosted', file), path.join(cwd, 'scripts/ci-hosted', file));
+      }
+      git('add', '.');
+      git('commit', '-qm', 'base');
+      const base = git('rev-parse', 'HEAD');
+      git('switch', '-qc', 'candidate');
+      const candidate = path.join(cwd, selector);
+      const original = fs.readFileSync(candidate, 'utf8');
+      fs.writeFileSync(candidate, "console.log('unit=false\\nui=false\\ntypecheck=false\\nconsole_v2_vitest=false');");
+      git('commit', '-qam', 'propose dropping every check');
+      const head = git('rev-parse', 'HEAD');
+      git('switch', '-q', 'main');
+      git('merge', '--no-ff', '-qm', 'test merge', 'candidate');
+      const tested = git('rev-parse', 'HEAD');
+      const pin = { GITHUB_SHA: tested, GITHUB_WORKFLOW_SHA: tested, PR_HEAD: head, VERDICT_BASE: base };
+      const evidence = gate.find(step => step.id === 'evidence');
+      expect(run(evidence, pin).status).toBe(0);
+      const context = JSON.parse(fs.readFileSync(environment, 'utf8').split('GATE_PROVENANCE=')[1]);
+      expect(context).toMatchObject({ base_sha: base, tested_sha: tested, head_sha: head, run_attempt: '1', producer_job: 'ci-gate' });
+      expect(run(evidence, { ...pin, VERDICT_BASE: head }).status).toBe(1);
+      expect(run(evidence, { ...pin, PR_HEAD: base }).status).toBe(1);
+      expect(run(evidence, { ...pin, GITHUB_WORKFLOW_SHA: base }).status).toBe(1);
+      fs.writeFileSync(output, '');
+      expect(run(steps.find(step => step.id === 'changes')).status).toBe(0);
+      const decision = fs.readFileSync(output, 'utf8');
+      const selected = Object.fromEntries(decision.trim().split('\n').map(line => line.split('=')));
+      expect(selected).toEqual({ unit: 'true', ui: 'true', typecheck: 'true', console_v2_vitest: 'true' });
+      const replay = gate.find(step => step.name === 'Recompute required jobs from the protected selector');
+      expect(run(replay, { ...pin, SELECTOR: JSON.stringify(selected) }).status).toBe(0);
+      expect(run(replay, { ...pin, SELECTOR: JSON.stringify({ ...selected, ui: 'false' }) }).status).toBe(1);
+      const propose = () => run(steps.find(step => step.id === 'selector_proposal'), { BASE: base, PROTECTED: JSON.stringify(selected) });
+      expect(propose()).toMatchObject({ status: 1, stdout: expect.stringContaining('drops required unit') });
+      fs.writeFileSync(candidate, "throw new Error('broken proposal');");
+      expect(propose()).toMatchObject({ status: 1, stderr: expect.stringContaining('broken proposal') });
+      fs.writeFileSync(candidate, original);
+      expect(propose().status).toBe(0);
+      expect(fs.readFileSync(output, 'utf8')).toBe(decision);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('rejects a missing or crashing trusted selector despite a passing candidate', () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-crash-'));
     const selector = 'scripts/ci-hosted/changes.cjs';
     const git = args => execFileSync('git', args, { cwd: fixture });
@@ -2269,9 +2365,12 @@ unzip() { printf 'unpacked\n'; }
       fs.mkdirSync(path.join(fixture, path.dirname(selector)), { recursive: true });
       fs.writeFileSync(path.join(fixture, selector),
         "console.log('unit=false'); throw new Error('synthetic selector crash');\n");
-      git(['add', '--', selector]);
+      fs.writeFileSync(path.join(fixture, 'scripts/ci-hosted/workspace-tia.cjs'), 'module.exports = {};');
+      git(['add', '--', 'scripts/ci-hosted']);
       git([...commit, '-m', 'crashing trusted selector']);
-      git([...commit, '--allow-empty', '-m', 'candidate']);
+      fs.writeFileSync(path.join(fixture, selector), "console.log('unit=false\\nui=false\\ntypecheck=false\\nconsole_v2_vitest=false');");
+      git(['add', '--', selector]);
+      git([...commit, '-m', 'candidate']);
       fs.writeFileSync(output, '');
       const selection = workflow.jobs['append-only'].steps.find(step => step.id === 'changes');
       const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', selection.run], {
@@ -2280,10 +2379,20 @@ unzip() { printf 'unpacked\n'; }
         env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', RUNNER_TEMP: fixture,
           GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
       });
-      expect(result.status).toBe(0);
+      expect(result.status).toBe(1);
       expect(result.stderr).toContain('synthetic selector crash');
       expect(fs.readFileSync(output, 'utf8')).toBe('');
-      expect(fs.readFileSync(summary, 'utf8')).toContain('Affected selector failed (exit 1); running all light checks.');
+      git(['rm', '--quiet', 'scripts/ci-hosted/workspace-tia.cjs']);
+      git([...commit, '-m', 'missing required helper']);
+      fs.writeFileSync(path.join(fixture, 'scripts/ci-hosted/workspace-tia.cjs'), 'module.exports = {};');
+      git(['add', '--', 'scripts/ci-hosted']);
+      git([...commit, '-m', 'candidate supplies a replacement']);
+      const missing = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', selection.run], {
+        cwd: fixture, encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: fixture, GITHUB_OUTPUT: output },
+      });
+      expect(missing.status).toBe(1);
+      expect(missing.stdout).toContain('Missing base selector workspace-tia.cjs');
+      expect(fs.readFileSync(output, 'utf8')).toBe('');
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
@@ -2429,12 +2538,23 @@ unzip() { printf 'unpacked\n'; }
 
   test('requires durable Ui Jest evidence even when the matrix reports success', () => {
     const check = workflow.jobs['ci-gate'].steps.find(step => step.name === 'Require complete Ui Jest shard results');
-    expect(check.if).toBe("${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}");
+    expect(check.if).toBe("${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' }}");
     expect(check.env.UI_SHARD_COUNT).toBe('${{ needs.ui.outputs.shard_count }}');
     const producer = workflow.jobs.ui.steps.find(step => step.id === 'ui_coverage');
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-shard-'));
     const sha = 'a'.repeat(40);
-    const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha };
+    const provenance = (producer_job, leg = '') => ({
+      schema: 1, repo: 'example/project', base_sha: 'b'.repeat(40), head_sha: 'c'.repeat(40), tested_sha: sha,
+      workflow: 'example/project/.github/workflows/ci.yml@refs/pull/2/merge', workflow_sha: sha,
+      run_id: '1', run_attempt: '1', producer_job, leg,
+    });
+    const matrix = job => ({
+      provenance_1: JSON.stringify(provenance(job, '1')), provenance_2: JSON.stringify(provenance(job, '2')),
+    });
+    const selector = { provenance: JSON.stringify(provenance('append-only')), pr_pin_attempt: '1',
+      pr_base: provenance('append-only').base_sha, unit: 'true', ui: 'true', console_v2_vitest: 'true', typecheck: 'true' };
+    const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha, GITHUB_EVENT_NAME: 'pull_request', UI_REQUESTED: 'true',
+      GATE_PROVENANCE: JSON.stringify(provenance('ci-gate')), SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(matrix('unit')) };
     const reports = path.join(cwd, 'ci-reports');
     const output = path.join(cwd, 'output');
     const first = 'tests/ui/first.test.tsx';
@@ -2444,7 +2564,7 @@ unzip() { printf 'unpacked\n'; }
       count: files.length,
       digest: createHash('sha256').update(JSON.stringify(files)).digest('hex'),
     });
-    const inventory = { run: '1', sha, shards: [evidence([extra, first]), evidence([second])] };
+    const inventory = { provenance: provenance('unit', '1'), run: '1', sha, shards: [evidence([extra, first]), evidence([second])] };
     function recordShard(index, files, { ok = true, reportSha = sha, statuses = ['started', 'finished'] } = {}) {
       fs.writeFileSync(output, '');
       fs.writeFileSync(path.join(reports, 'jest-results.ui.' + index + '-of-2.json'),
@@ -2454,11 +2574,11 @@ unzip() { printf 'unpacked\n'; }
       return spawnSync('bash', ['-c', producer.run], {
         cwd,
         encoding: 'utf8',
-        env: { ...env, GITHUB_OUTPUT: output, JEST_SHARD: index + '/2', GITHUB_RUN_ATTEMPT: '1' },
+        env: { ...env, GATE_PROVENANCE: JSON.stringify(provenance('ui', String(index))), GITHUB_OUTPUT: output, JEST_SHARD: index + '/2', GITHUB_RUN_ATTEMPT: '1' },
       });
     }
     const jobOutput = () => fs.readFileSync(output, 'utf8').trim().replace(/^report=/, '');
-    function verify(shards, expected = inventory, attempt = '1') {
+    function verify(shards, expected = inventory, attempt = '1', overrides = {}) {
       return spawnSync('bash', ['-c', check.run], {
         cwd,
         encoding: 'utf8',
@@ -2467,7 +2587,7 @@ unzip() { printf 'unpacked\n'; }
           GITHUB_RUN_ATTEMPT: attempt,
           UI_SHARD_COUNT: '2',
           UI_INVENTORY: expected ? JSON.stringify(expected) : '',
-          UI_SHARDS: JSON.stringify(shards),
+          UI_SHARDS: JSON.stringify({ ...matrix('ui'), ...shards }), ...overrides,
         },
       });
     }
@@ -2499,6 +2619,18 @@ unzip() { printf 'unpacked\n'; }
       expect(verify(shards, { ...inventory, shards: [evidence([extra, first]), evidence(['tests/ui/omitted.test.tsx'])] })
         .stderr).toContain('Ui Jest suite inventory mismatch for shard 2/2');
       expect(verify(shards).status).toBe(0);
+      for (const key of [...Object.keys(inventory.provenance), 'extra']) {
+        const swapped = record => ({ ...record, provenance: { ...record.provenance, [key]: 'wrong' } });
+        expect(verify(shards, swapped(inventory)).stderr).toContain('Invalid Ui Jest suite inventory');
+        const forged = JSON.stringify(swapped(JSON.parse(shards.ui_shard_1)));
+        expect(verify({ ...shards, ui_shard_1: forged }).stderr).toContain('Invalid Ui Jest report');
+      }
+      expect(verify({ ...shards, ui_shard_3: ui_shard_1 }).status).toBe(1);
+      expect(verify({ ...shards, provenance_2: matrix('unit').provenance_2 }).status).toBe(1);
+      expect(verify(shards, inventory, '2', { SELECTOR: JSON.stringify({ ...selector, pr_pin_attempt: '2' }) }).status).toBe(1);
+      expect(verify(shards, inventory, '2', { UNIT_SHARDS: '{}' }).status).toBe(1);
+      const later = { ...JSON.parse(ui_shard_1), provenance: { ...provenance('ui', '1'), run_attempt: '2' } };
+      expect(verify({ ...shards, ui_shard_1: JSON.stringify(later) }, inventory, '2').status).toBe(1);
 
       fs.rmSync(reports, { recursive: true });
       fs.rmSync(output);
@@ -2551,7 +2683,8 @@ unzip() { printf 'unpacked\n'; }
     expect(baseCheckout.if).toBe('${{ !cancelled() && steps.verdict-base.outcome == \'success\' }}');
     expect(metadata.if).toBe('${{ !cancelled() && github.event_name == \'pull_request\' && steps.verdict-checkout.outcome == \'success\' }}');
     expect(metadata['continue-on-error']).toBeUndefined();
-    expect(metadata.run).toContain('if [[ -f scripts/ci-hosted/pr-metadata-check.cjs ]]; then');
+    expect(metadata.run).toContain('[[ -s scripts/ci-hosted/pr-metadata-check.cjs && ! -L scripts/ci-hosted/pr-metadata-check.cjs ]]');
+    expect(metadata.run).not.toContain('git fetch');
     expect(metadata.run).toContain('node scripts/ci-hosted/pr-metadata-check.cjs');
     expect(gate.steps.indexOf(metadata)).toBeGreaterThan(gate.steps.indexOf(baseCheckout));
     expect(gate.steps.indexOf(metadata)).toBeLessThan(gate.steps.indexOf(checkout));
@@ -2561,7 +2694,8 @@ unzip() { printf 'unpacked\n'; }
       GITHUB_TOKEN: '${{ github.token }}',
       CONTEXT_BUDGET_BASE: '${{ env.VERDICT_BASE }}',
     });
-    expect(contextBudget.run).toContain('if [[ -f scripts/ci-hosted/context-budget-check.cjs ]]; then');
+    expect(contextBudget.run).toContain('[[ -s scripts/ci-hosted/context-budget-check.cjs && ! -L scripts/ci-hosted/context-budget-check.cjs ]]');
+    expect(contextBudget.run).not.toContain('git fetch');
     expect(contextBudget.run).toContain('node scripts/ci-hosted/context-budget-check.cjs');
     expect(gate.steps.indexOf(contextBudget)).toBeGreaterThan(gate.steps.indexOf(baseCheckout));
     expect(gate.steps.indexOf(contextBudget)).toBeLessThan(gate.steps.indexOf(checkout));
@@ -2573,23 +2707,43 @@ unzip() { printf 'unpacked\n'; }
     expect(setupNode.with.cache).toBeUndefined();
     expect(gate.env.DATABASE_PRESENT).toBe('${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}');
     const downloads = gate.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
-    expect(downloads.map(step => step.with.pattern)).toEqual([
-      'backend-summary-${{ github.run_id }}-*',
-      'pgtap-summary-*-${{ github.run_id }}-*',
+    expect(downloads.map(step => step.with['artifact-ids'])).toEqual([
+      '${{ steps.database-inputs.outputs.build }}',
+      '${{ steps.database-inputs.outputs.shards }}',
     ]);
+    expect(checkout.with.path).toBe('tested');
+    expect(checkout.with['sparse-checkout']).not.toContain('scripts/');
+    const inputs = gate.steps.find(step => step.id === 'database-inputs');
+    expect(inputs.env.SHARD_IDS).toBe('${{ toJSON(needs.database-pgtap.outputs) }}');
+    expect(inputs.run).toContain('node scripts/ci-hosted/database-result.cjs --artifact-ids');
+    const verify = (shards, build = '100') => spawnSync(process.execPath, ['scripts/ci-hosted/database-result.cjs', '--artifact-ids'], {
+      env: { ...process.env, GITHUB_OUTPUT: os.devNull, SHARD_IDS: JSON.stringify(shards), BUILD_ID: build },
+    }).status;
+    const ids = Object.fromEntries(workflow.jobs['database-pgtap'].strategy.matrix.shard.map(n => ['summary_' + n, String(n)]));
+    expect(verify(ids)).toBe(0);
+    expect(verify(ids, '')).toBe(1);
+    expect(verify(ids, ids.summary_1)).toBe(1);
+    expect(verify({ ...ids, summary_1: undefined })).toBe(1);
+    expect(verify({ ...ids, summary_2: ids.summary_1 })).toBe(1);
+    expect(verify({ ...ids, extra: '42' })).toBe(1);
     for (const step of downloads) {
-      expect(step.if).toBe("${{ always() && steps.database-checkout.outcome == 'success' && env.DATABASE_PRESENT == 'true' }}");
+      expect(step.with['digest-mismatch']).toBe('error');
+      expect(step['continue-on-error']).toBeUndefined();
+      expect(step.if).toBe("${{ always() && steps.database-inputs.outcome == 'success' && env.DATABASE_PRESENT == 'true' }}");
     }
     const uiCheck = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
     expect(uiCheck.env).toEqual({
+      SELECTOR: '${{ toJSON(needs.append-only.outputs) }}',
+      UNIT_SHARDS: '${{ toJSON(needs.unit.outputs) }}',
       UI_SHARD_COUNT: '${{ needs.ui.outputs.shard_count }}',
       UI_INVENTORY: '${{ needs.unit.outputs.ui_inventory }}',
       UI_SHARDS: '${{ toJSON(needs.ui.outputs) }}',
     });
     const aggregate = gate.steps.at(-1);
-    expect(aggregate.if).toBe("${{ always() && steps.database-checkout.outcome == 'success' }}");
+    expect(aggregate.if).toBe("${{ always() && steps.database-inputs.outcome == 'success' }}");
     expect(aggregate['continue-on-error']).toBeUndefined();
     expect(aggregate.env).toEqual({
+      DATABASE_INVENTORY_ROOT: 'tested',
       HOSTED_INTEGRATION_REQUIRED: 'true',
       BUILD_RESULT: "${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}",
       PGTAP_RESULT: '${{ needs.database-pgtap.result }}',
@@ -2610,6 +2764,8 @@ unzip() { printf 'unpacked\n'; }
     });
     expect(ui.steps.indexOf(producer)).toBe(ui.steps.findIndex(step => step.id === 'jest_gate') + 1);
     expect(ui.outputs).toEqual({
+      provenance_1: "${{ matrix.shard == 1 && steps.evidence.outputs.provenance || '' }}",
+      provenance_2: "${{ matrix.shard == 2 && steps.evidence.outputs.provenance || '' }}",
       shard_count: '${{ strategy.job-total }}',
       ...Object.fromEntries(ui.strategy.matrix.shard.map(index => [
         `ui_shard_${index}`, `\${{ matrix.shard == ${index} && steps.ui_coverage.outputs.report || '' }}`,
@@ -2682,7 +2838,7 @@ unzip() { printf 'unpacked\n'; }
     const typecheck = ui.steps.find(step => step.name === 'Typecheck present apps in parallel');
     expect(ui.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
     expect(ui.needs).toBeUndefined();
-    expect(ui.steps.find(step => step.id === 'self_gate').run).toBe('node scripts/ci-hosted/self-gate.cjs --with-tia');
+    expect(ui.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
     expect(detect.if).toBe('${{ !cancelled() && matrix.shard == 1 }}');
     expect(detect.run).toBe('node scripts/ci-hosted/tasks.cjs detect typecheck');
     expect(ui.steps.find(step => step.id === 'subject').if)

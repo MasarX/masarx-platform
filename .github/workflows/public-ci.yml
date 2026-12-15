@@ -57,6 +57,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       present: ${{ steps.subject.outputs.present }}
+      summary_id: ${{ steps.backend-summary.outputs.artifact-id }}
     steps: &database_build_steps
       - name: Record database job start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -64,6 +65,58 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - &gate_context
+        name: Pin the evidence to the workflow and tested commit
+        id: evidence
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          node - <<'NODE'
+          const { appendFileSync } = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+          const { GITHUB_REPOSITORY: repo, GITHUB_SHA: tested_sha, GITHUB_WORKFLOW_REF: workflow,
+            GITHUB_WORKFLOW_SHA: workflow_sha, GITHUB_RUN_ID: run_id, GITHUB_RUN_ATTEMPT: attempt,
+            GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD } = process.env;
+          const leg = (process.env.JEST_SHARD || process.env.PGTAP_SHARD || '').split('/')[0];
+          const sha = /^[a-f0-9]{40}$/;
+          const id = /^[1-9]\d*$/;
+          const pr = event === 'pull_request';
+          const gate = job === 'ci-gate';
+          const git = (...args) => execFileSync('git', args, { encoding: 'utf8', timeout: 30000 }).trim();
+          if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !sha.test(tested_sha) || workflow_sha !== tested_sha ||
+              !workflow?.startsWith(repo + '/.github/workflows/') || !workflow.endsWith('@' + ref) ||
+              !id.test(run_id) || !id.test(attempt) || !job || (leg && !id.test(leg))) {
+            throw new Error('Invalid evidence context');
+          }
+          if (!gate && git('rev-parse', 'HEAD') !== tested_sha) throw new Error('Wrong tested checkout');
+          const remote = process.env.GITHUB_SERVER_URL + '/' + repo;
+          const objects = process.env.RUNNER_TEMP + '/parents.git';
+          let base_sha = tested_sha;
+          if (pr) {
+            if (gate) {
+              // Verify the pin from the merge object without checking out or executing PR files.
+              git('init', '--quiet', '--bare', objects);
+              git('-C', objects, 'fetch', '--quiet', '--no-tags', '--depth=2', '--filter=blob:none', remote, tested_sha);
+              git('-C', objects, 'update-ref', 'HEAD', tested_sha);
+            }
+            const parents = git(...(gate ? ['-C', objects] : []), 'log', '-1', '--format=%P', tested_sha).split(' ');
+            base_sha = parents[0];
+            if (parents.length !== 2 || !sha.test(PR_HEAD) || parents[1] !== PR_HEAD ||
+                (gate && base_sha !== process.env.VERDICT_BASE)) throw new Error('Wrong PR merge parents');
+          } else if (ref !== 'refs/heads/' + DEFAULT_BRANCH) {
+            // Branch dispatch tests the branch but the default branch owns policy.
+            base_sha = git('ls-remote', '--exit-code', '--refs', remote, 'refs/heads/' + DEFAULT_BRANCH).split('\t')[0];
+          }
+          if (!sha.test(base_sha)) throw new Error('Invalid evidence base');
+          // A verdict-only rerun consumes the original measurements. Never relabel a later producer.
+          const run_attempt = gate && pr ? '1' : attempt;
+          const context = { schema: 1, repo, base_sha, head_sha: pr ? PR_HEAD : tested_sha, tested_sha,
+            workflow, workflow_sha, run_id, run_attempt, producer_job: job, leg };
+          appendFileSync(process.env.GITHUB_OUTPUT, 'base=' + base_sha + '\nprovenance=' + JSON.stringify(context) + '\n');
+          appendFileSync(process.env.GITHUB_ENV, 'GATE_PROVENANCE=' + JSON.stringify(context) + '\n');
+          NODE
       - &timing_begin
         name: Mark prepare timing boundary
         id: timing_prepare
@@ -97,13 +150,12 @@ jobs:
         # The k6 build otherwise downloads its whole module graph live on every run (#2147).
         if: steps.image_preflight.outputs.pinned == 'true' && env.LOAD_PERFORMANCE_REQUESTED == 'true'
         uses: ./.github/actions/k6-go-modules
-      - &timing_work
+      - &timing_without_install
         name: Mark workload timing boundary
         if: always() && steps.timing_prepare.outcome == 'success'
         uses: ./.github/actions/ci-timing
         with:
           phase: workload
-          npm-cache: ${{ steps.install.outputs.npm-cache-hit == 'true' && 'hit' || (steps.install.outputs.npm-cache-hit == 'false' && 'miss' || 'NOT_RUN') }}
       - name: Run subject
         id: qualification
         if: steps.subject.outputs.present == 'true'
@@ -141,6 +193,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
       - name: Upload backend-summary
+        id: backend-summary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
@@ -163,6 +216,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       present: ${{ steps.subject.outputs.present }}
+      summary_id: ${{ steps.backend-summary.outputs.artifact-id }}
       replay-sha256: ${{ steps.qualification.outputs.replay_sha256 }}
       replay-artifact-id: ${{ steps.replay-upload.outputs.artifact-id }}
     steps: *database_build_steps
@@ -177,6 +231,13 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
+    outputs:
+      summary_1: ${{ matrix.shard == 1 && steps.pgtap-summary-upload.outputs.artifact-id || '' }}
+      summary_2: ${{ matrix.shard == 2 && steps.pgtap-summary-upload.outputs.artifact-id || '' }}
+      summary_3: ${{ matrix.shard == 3 && steps.pgtap-summary-upload.outputs.artifact-id || '' }}
+      summary_4: ${{ matrix.shard == 4 && steps.pgtap-summary-upload.outputs.artifact-id || '' }}
+      summary_5: ${{ matrix.shard == 5 && steps.pgtap-summary-upload.outputs.artifact-id || '' }}
+      summary_6: ${{ matrix.shard == 6 && steps.pgtap-summary-upload.outputs.artifact-id || '' }}
     env:
       PGTAP_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       # Shard 1 exceeded the template clone budget. One worker runs the same shard without cloning.
@@ -188,6 +249,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+      - *gate_context
       - *timing_begin
       - name: Detect subject
         id: subject
@@ -223,7 +285,13 @@ jobs:
           artifact-ids: ${{ needs.database-replay-build.outputs.replay-artifact-id }}
           path: ${{ runner.temp }}/database-replay
           digest-mismatch: error
-      - *timing_work
+      - &timing_work
+        name: Mark workload timing boundary
+        if: always() && steps.timing_prepare.outcome == 'success'
+        uses: ./.github/actions/ci-timing
+        with:
+          phase: workload
+          npm-cache: ${{ steps.install.outputs.npm-cache-hit == 'true' && 'hit' || (steps.install.outputs.npm-cache-hit == 'false' && 'miss' || 'NOT_RUN') }}
       - name: Run pgTAP and integration in an isolated database
         id: qualification
         if: steps.subject.outputs.present == 'true'
@@ -267,6 +335,7 @@ jobs:
     name: Append-only migrations
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     outputs:
+      provenance: ${{ steps.evidence.outputs.provenance }}
       pr_base: ${{ steps.pr-base.outputs.base }}
       pr_pin_attempt: ${{ steps.pr-base.outputs.attempt }}
       typecheck: ${{ steps.changes.outputs.typecheck }}
@@ -290,18 +359,27 @@ jobs:
             printf '::error::PR checkout %s differs from workflow commit %s.\n' "$head" "$GITHUB_WORKFLOW_SHA"
             exit 1
           fi
+      - *gate_context
+      - &stage_guards
+        name: Load the pinned guard entry points
+        id: guards
+        run: |
+          base=$(git rev-parse --verify 'HEAD^{commit}')
+          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
+            base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          fi
+          dir="$RUNNER_TEMP/guards"
+          mkdir -p "$dir/scripts/ci-hosted" "$dir/config/ci"
+          for file in scripts/ci-hosted/{base-guard,target-policy,self-gate,pr-metadata-check,identity-guard}.cjs config/ci/commit-identities.json; do
+            [[ "$(git ls-tree "$base" -- "$file")" == '100644 blob '* ]] || { echo "::error::Missing plain guard $file"; exit 1; }
+            git show "$base:$file" > "$dir/$file"
+            [[ -s "$dir/$file" ]] || exit 1
+          done
       - name: Check pull request title and body format (t=0 fast-fail)
         id: pr-metadata-fast
         timeout-minutes: 1
         if: github.event_name == 'pull_request'
-        run: |
-          base=$(git rev-parse --verify 'HEAD^1^{commit}')
-          if [[ "$(git ls-tree "$base" -- scripts/ci-hosted/pr-metadata-check.cjs)" == '100644 blob '* ]]; then
-            git show "$base:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check-fast.cjs"
-            node "$RUNNER_TEMP/pr-metadata-check-fast.cjs"
-          else
-            node scripts/ci-hosted/pr-metadata-check.cjs
-          fi
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/pr-metadata-check.cjs"
       - name: Check changed-line whitespace (t=0 fast-fail)
         id: whitespace-fast
         timeout-minutes: 1
@@ -328,30 +406,23 @@ jobs:
           [[ "$target" == "$base"$'\t'"$target_ref" ]] ||
             fail 'The GitHub merge checkout is behind the current target. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
           printf 'base=%s\nattempt=%s\n' "$base" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - *timing_begin
       - name: Select affected jobs with base code
         id: changes
         if: github.event_name == 'pull_request'
         run: |
-          # A missing base helper leaves the full graph enabled during rollout.
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
           selector_dir="$RUNNER_TEMP/selector"
           mkdir -p "$selector_dir"
-          if ! base="$(git rev-parse --verify 'HEAD^1^{commit}')" ||
-             [[ "$(git ls-tree "$base" -- scripts/ci-hosted/changes.cjs)" != '100644 blob '* ]] ||
-             ! git show "$base:scripts/ci-hosted/changes.cjs" > "$selector_dir/changes.cjs"; then
-            printf '%s\n' 'Affected selection unavailable; running all light checks.'
-            exit 0
-          fi
-          if [[ "$(git ls-tree "$base" -- scripts/ci-hosted/workspace-tia.cjs)" == '100644 blob '* ]]; then
-            git show "$base:scripts/ci-hosted/workspace-tia.cjs" > "$selector_dir/workspace-tia.cjs"
-          fi
-          if gates="$(node "$selector_dir/changes.cjs" "$base")"; then
-            printf '%s\n' "$gates" >> "$GITHUB_OUTPUT"
-          else
-            printf 'Affected selector failed (exit %s); running all light checks. See the step log for the error.\n' "$?" |
-              tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-      - *timing_work
+          for file in changes.cjs workspace-tia.cjs; do
+            [[ "$(git ls-tree "$base" -- "scripts/ci-hosted/$file")" == '100644 blob '* ]] || { echo "::error::Missing base selector $file"; exit 1; }
+            git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"
+            [[ -s "$selector_dir/$file" ]] || exit 1
+          done
+          gates=$(node "$selector_dir/changes.cjs" "$base")
+          for gate in unit ui typecheck console_v2_vitest; do
+            [[ "$(grep -c "^$gate=" <<< "$gates")" == 1 ]]
+            grep -Ex "$gate=(true|false)" <<< "$gates" >> "$GITHUB_OUTPUT"
+          done
       - name: Migrations are append-only
         timeout-minutes: 1
         run: |
@@ -359,7 +430,7 @@ jobs:
           # Full CI checks the tested commit against its first parent. PRs also require the trusted base guard.
           if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
             result=0
-            node scripts/ci-hosted/base-guard.cjs migrations.cjs "$base" || result=$?
+            node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" migrations.cjs "$base" || result=$?
             # Exercise checker updates before they land on the base branch.
             if ! git diff --quiet "$base" HEAD -- scripts/ci-hosted/migrations.cjs; then
               node scripts/ci-hosted/migrations.cjs "$base"
@@ -370,7 +441,27 @@ jobs:
           fi
       - name: Check candidate install policy with base code
         if: github.event_name == 'pull_request'
-        run: node scripts/ci-hosted/base-guard.cjs install-policy.cjs
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" install-policy.cjs
+      - *timing_begin
+      - *timing_without_install
+      - name: Check the proposed selector against the protected selection
+        id: selector_proposal
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ steps.pr-base.outputs.base }}
+          PROTECTED: ${{ toJSON(steps.changes.outputs) }}
+        run: |
+          if ! git diff --quiet "$BASE" HEAD -- scripts/ci-hosted/{changes,workspace-tia}.cjs; then
+            proposal=$(node scripts/ci-hosted/changes.cjs "$BASE")
+            for key in unit ui typecheck console_v2_vitest; do
+              [[ "$(grep -c "^$key=" <<< "$proposal")" == 1 ]]
+              value=$(grep -Ex "$key=(true|false)" <<< "$proposal")
+              if [[ "$value" == "$key=false" && "$(jq -r --arg key "$key" '.[$key]' <<< "$PROTECTED")" != false ]]; then
+                echo "::error::Proposed selector drops required $key"
+                exit 1
+              fi
+            done
+          fi
       - name: Restore CI helper task cache (read-only on PRs)
         # append-only runs at t=0 without node_modules (Nx is unavailable here), so zero-dep test-cache.cjs caches helper selfchecks.
         id: helper_task_cache
@@ -412,7 +503,7 @@ jobs:
         run: bash scripts/deploy/supabase-db-push-retry.test.sh
       - name: Check pull request opener
         if: github.event_name == 'pull_request'
-        run: node scripts/ci-hosted/identity-guard.cjs
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/identity-guard.cjs"
       # Screen proposed history from the pinned base, including content later removed.
       - name: Check candidate commits and added content
         timeout-minutes: 1
@@ -450,6 +541,8 @@ jobs:
       ui_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}
       self_gate_unit_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.unit || '' }}
       self_gate_unit_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.unit || '' }}
+      provenance_1: ${{ matrix.shard == 1 && steps.evidence.outputs.provenance || '' }}
+      provenance_2: ${{ matrix.shard == 2 && steps.evidence.outputs.provenance || '' }}
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
       self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
@@ -462,10 +555,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       - *verify_pr_workflow_checkout
-      - *timing_begin
+      - *gate_context
+      - *stage_guards
       - name: Self-gate at t=0
         id: self_gate
-        run: node scripts/ci-hosted/self-gate.cjs --with-tia
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia
+      - *timing_begin
       - name: Detect Unit Jest subject
         id: unit_subject
         if: steps.self_gate.outputs.unit != 'false'
@@ -567,7 +662,7 @@ jobs:
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
           TIA_MODE: ${{ steps.self_gate.outputs.tia_mode }}
           TIA_TEST_FILES: ${{ steps.self_gate.outputs.affected_unit_tests }}
-        run: node scripts/ci-hosted/base-guard.cjs jest.cjs unit
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit
       - name: Verify Jest transform cache metrics
         if: ${{ !cancelled() && steps.jest_gate.outcome == 'success' }}
         env:
@@ -744,6 +839,8 @@ jobs:
       # Each matrix leg owns a distinct output key.
       ui_shard_1: ${{ matrix.shard == 1 && steps.ui_coverage.outputs.report || '' }}
       ui_shard_2: ${{ matrix.shard == 2 && steps.ui_coverage.outputs.report || '' }}
+      provenance_1: ${{ matrix.shard == 1 && steps.evidence.outputs.provenance || '' }}
+      provenance_2: ${{ matrix.shard == 2 && steps.evidence.outputs.provenance || '' }}
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
       self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
@@ -755,10 +852,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       - *verify_pr_workflow_checkout
-      - *timing_begin
+      - *gate_context
+      - *stage_guards
       - name: Self-gate at t=0
         id: self_gate
-        run: node scripts/ci-hosted/self-gate.cjs --with-tia
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia
+      - *timing_begin
       - name: Detect Jest subject
         id: jest
         if: steps.self_gate.outputs.ui != 'false'
@@ -824,7 +923,7 @@ jobs:
         env:
           UI_JEST_PROGRESS: '1'
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-ui
-        run: node scripts/ci-hosted/base-guard.cjs jest.cjs ui
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui
       - name: Record Ui Jest shard coverage
         id: ui_coverage
         if: ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.jest_gate.outcome == 'success' }}
@@ -1184,7 +1283,7 @@ jobs:
 
   visual-baselines:
     name: Visual baselines (manual, prerequisites required)
-    if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines
+    if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1242,7 +1341,7 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           AFFECTED_REQUESTED: ${{ github.event_name == 'pull_request' }}
-          VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines }}
+          VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
         run: |
           python3 -I - <<'PY'
           import json, os, sys, time
@@ -1310,9 +1409,12 @@ jobs:
                   print('CI timing summary unavailable')
           sys.exit(0 if good else 1)
           PY
+      - *gate_context
       - name: Require complete Ui Jest shard results
-        if: ${{ !cancelled() && env.UI_REQUESTED == 'true' && needs.ui.result == 'success' }}
+        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' }}
         env:
+          SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
+          UNIT_SHARDS: ${{ toJSON(needs.unit.outputs) }}
           UI_SHARD_COUNT: ${{ needs.ui.outputs.shard_count }}
           UI_INVENTORY: ${{ needs.unit.outputs.ui_inventory }}
           UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
@@ -1322,24 +1424,52 @@ jobs:
           if (!/^[1-9]\d*$/.test(run) || !/^[a-f0-9]{40}$/.test(sha)) {
             throw new Error('Invalid Ui Jest run ID or checkout SHA');
           }
+          const { isDeepStrictEqual } = require('node:util');
+          const context = JSON.parse(process.env.GATE_PROVENANCE);
+          const keys = (value, expected) => value && isDeepStrictEqual(Object.keys(value).sort(), expected);
+          const matches = (actual, producer_job, leg = '') => isDeepStrictEqual(actual, { ...context, producer_job, leg });
+          const selector = JSON.parse(process.env.SELECTOR);
+          const unit = JSON.parse(process.env.UNIT_SHARDS);
+          const reports = JSON.parse(UI_SHARDS);
+          if (!matches(JSON.parse(selector.provenance), 'append-only')) throw new Error('Invalid selector provenance');
+          if (process.env.GITHUB_EVENT_NAME === 'pull_request' &&
+              (selector.pr_base !== context.base_sha || selector.pr_pin_attempt !== context.run_attempt ||
+               ['unit', 'ui', 'typecheck', 'console_v2_vitest'].some(key => !['true', 'false'].includes(selector[key])))) {
+            throw new Error('Invalid selection or PR pin');
+          }
+          for (const [job, outputs] of [['unit', unit], ['ui', reports]]) {
+            for (const leg of ['1', '2']) {
+              if (!matches(JSON.parse(outputs['provenance_' + leg]), job, leg)) throw new Error('Invalid ' + job + ' provenance');
+            }
+          }
+          if (process.env.UI_REQUESTED === 'false') {
+            if (process.env.GITHUB_EVENT_NAME !== 'pull_request' || selector.ui !== 'false') throw new Error('Missing required UI selection');
+            if (UI_INVENTORY || Object.keys(reports).some(key => key.startsWith('ui_shard_') && reports[key])) {
+              throw new Error('Unexpected Ui Jest evidence');
+            }
+            process.exit(0);
+          }
           const total = Number(UI_SHARD_COUNT);
-          if (!Number.isInteger(total) || total < 2 || total > 64) throw new Error('Invalid Ui Jest shard count');
+          if (UI_SHARD_COUNT !== '2' || Object.keys(reports).some(key => key.startsWith('ui_shard_') && !/^ui_shard_[12]$/.test(key))) {
+            throw new Error('Invalid Ui Jest shard count');
+          }
           if (!UI_INVENTORY) throw new Error('Missing Ui Jest suite inventory');
           const inventory = JSON.parse(UI_INVENTORY);
-          if (inventory.run !== run || inventory.sha !== sha || !Array.isArray(inventory.shards) || inventory.shards.length !== total) {
+          if (!keys(inventory, ['provenance', 'run', 'sha', 'shards']) || !matches(inventory.provenance, 'unit', '1') ||
+              inventory.run !== run || inventory.sha !== sha || !Array.isArray(inventory.shards) || inventory.shards.length !== total) {
             throw new Error('Invalid Ui Jest suite inventory');
           }
-          const reports = JSON.parse(UI_SHARDS);
           let files = 0;
           for (const [index, expected] of inventory.shards.entries()) {
             const shard = `${index + 1}/${total}`;
             const output = reports[`ui_shard_${index + 1}`];
             if (!output) throw new Error(`Missing Ui Jest report for shard ${shard}`);
             const report = JSON.parse(output);
-            if (report.run !== run || report.sha !== sha || report.shard !== shard) {
+            if (!keys(report, ['count', 'digest', 'provenance', 'run', 'sha', 'shard']) ||
+                !matches(report.provenance, 'ui', String(index + 1)) || report.run !== run || report.sha !== sha || report.shard !== shard) {
               throw new Error(`Invalid Ui Jest report for shard ${shard}`);
             }
-            if (!Number.isSafeInteger(expected.count) || expected.count < 1 || !/^[a-f0-9]{64}$/.test(expected.digest)) {
+            if (!keys(expected, ['count', 'digest']) || typeof expected.digest !== 'string' || !Number.isSafeInteger(expected.count) || expected.count < 1 || !/^[a-f0-9]{64}$/.test(expected.digest)) {
               throw new Error('Invalid Ui Jest suite inventory');
             }
             if (report.count !== expected.count || report.digest !== expected.digest) {
@@ -1351,7 +1481,7 @@ jobs:
           NODE
       - name: Validate the review verdict base
         id: verdict-base
-        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && github.event_name == 'pull_request' && steps.evidence.outcome == 'success' }}
         env:
           PR_PIN_ATTEMPT: ${{ needs.append-only.outputs.pr_pin_attempt }}
           PR_TARGET: ${{ github.event.pull_request.base.ref }}
@@ -1365,7 +1495,7 @@ jobs:
               target_ref="refs/heads/$PR_TARGET"
               git check-ref-format "$target_ref" || fail 'Invalid pull request target branch.'
               repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-              refresh_error='Could not verify the target of the re-run. If the target is unchanged and the failure was temporary, use Re-run all jobs. If the target moved, ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
+              refresh_error='Could not verify the target of the re-run. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
               target=$(git ls-remote --exit-code --refs "$repo_url" "$target_ref") || fail "$refresh_error"
               read -r target_sha _ <<< "$target"
               [[ "$target_sha" =~ ^[a-f0-9]{40}$ && "$target" == "$target_sha"$'\t'"$target_ref" ]] ||
@@ -1375,10 +1505,9 @@ jobs:
                 git init --quiet --bare "$comparison" || fail "$refresh_error"
                 git -C "$comparison" fetch --quiet --no-tags --depth=1 --filter=blob:none \
                   "$repo_url" "$VERDICT_BASE" "$target_sha" || fail "$refresh_error"
-                # The database coverage helpers run only outside pull_request.
                 status=0
                 git -C "$comparison" diff-tree --quiet -r --no-renames "$VERDICT_BASE" "$target_sha" -- \
-                  .github/workflows/ config/ci/ config/docs/ssot-critical-docs.json scripts/ci-hosted/context-budget-check.cjs scripts/ci-hosted/pr-metadata-check.cjs scripts/ci-hosted/review-verdict.cjs AGENTS.md CLAUDE.md || status=$?
+                  .github/workflows/ config/ci/ config/docs/ssot-critical-docs.json scripts/ci-hosted/ AGENTS.md CLAUDE.md || status=$?
                 if [[ "$status" == '1' ]]; then
                   fail 'The target workflows or PR gate inputs changed. Ask Delivery to refresh the merge ref and start a new ready-for-review run (DELIVERY.md#refresh-the-pr-merge-ref).'
                 fi
@@ -1394,18 +1523,22 @@ jobs:
           ref: ${{ env.VERDICT_BASE }}
           persist-credentials: false
           fetch-depth: 1
+      - name: Recompute required jobs from the protected selector
+        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
+        env:
+          SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
+        run: |
+          result=$(cd "$RUNNER_TEMP/parents.git" && node "$GITHUB_WORKSPACE/scripts/ci-hosted/changes.cjs" "$VERDICT_BASE")
+          for key in unit ui typecheck console_v2_vitest; do
+            expected=$(grep -Ex "$key=(true|false)" <<< "$result")
+            [[ "$expected" == "$key=$(jq -r --arg key "$key" '.[$key]' <<< "$SELECTOR")" ]] || { echo "::error::Incorrect $key selection"; exit 1; }
+          done
       - name: Check pull request title and body format
         id: pr-metadata
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.verdict-checkout.outcome == 'success' }}
         run: |
-          if [[ -f scripts/ci-hosted/pr-metadata-check.cjs ]]; then
-            node scripts/ci-hosted/pr-metadata-check.cjs
-          else
-            # First-rollout fallback before the target base contains the checker.
-            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
-            git show "$GITHUB_SHA:scripts/ci-hosted/pr-metadata-check.cjs" > "$RUNNER_TEMP/pr-metadata-check.cjs"
-            node "$RUNNER_TEMP/pr-metadata-check.cjs"
-          fi
+          [[ -s scripts/ci-hosted/pr-metadata-check.cjs && ! -L scripts/ci-hosted/pr-metadata-check.cjs ]]
+          node scripts/ci-hosted/pr-metadata-check.cjs
       - name: Check context-budget growth
         id: context-budget
         if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
@@ -1413,15 +1546,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           CONTEXT_BUDGET_BASE: ${{ env.VERDICT_BASE }}
         run: |
-          if [[ -f scripts/ci-hosted/context-budget-check.cjs ]]; then
-            node scripts/ci-hosted/context-budget-check.cjs
-          else
-            # First-rollout fallback before the target base contains the checker.
-            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
-            git show "$GITHUB_SHA:scripts/ci-hosted/context-budget-check.cjs" > "$RUNNER_TEMP/context-budget-check.cjs"
-            git show "$GITHUB_SHA:config/docs/ssot-critical-docs.json" > "$RUNNER_TEMP/ssot-critical-docs.json"
-            CONTEXT_BUDGET_CONFIG="$RUNNER_TEMP/ssot-critical-docs.json" node "$RUNNER_TEMP/context-budget-check.cjs"
-          fi
+          [[ -s scripts/ci-hosted/context-budget-check.cjs && ! -L scripts/ci-hosted/context-budget-check.cjs ]]
+          node scripts/ci-hosted/context-budget-check.cjs
       - name: Require the critical-change review verdict
         id: review-verdict
         if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
@@ -1434,14 +1560,14 @@ jobs:
             jq --arg base "$VERDICT_BASE" '.pull_request.base.sha = $base' "$GITHUB_EVENT_PATH" > "$verdict_event"
             export GITHUB_EVENT_PATH="$verdict_event"
           fi
+          [[ -s scripts/ci-hosted/review-verdict.cjs && ! -L scripts/ci-hosted/review-verdict.cjs ]]
           node scripts/ci-hosted/review-verdict.cjs
-      # Run the trusted review verdict before checking out the candidate's database report code.
-      - name: Check out the database coverage inventory
-        id: database-checkout
-        if: ${{ always() && env.DATABASE_REQUESTED == 'true' }}
+      - name: Check out trusted database policy and evaluator
+        id: database-policy
+        if: ${{ always() && env.DATABASE_REQUESTED == 'true' && steps.evidence.outcome == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ steps.evidence.outputs.base }}
           persist-credentials: false
           sparse-checkout: |
             scripts/ci-hosted
@@ -1449,11 +1575,38 @@ jobs:
             .github/actions/ci-timing
             config/ci/pgtap-accepted-failures.json
             config/ci/hosted-integration-exceptions.json
+          sparse-checkout-cone-mode: false
+      - name: Check out the database coverage inventory
+        id: database-checkout
+        if: ${{ always() && env.DATABASE_REQUESTED == 'true' && steps.database-policy.outcome == 'success' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          path: tested
+          persist-credentials: false
+          sparse-checkout: |
             supabase/tests/pgtap
             tests/integration
           sparse-checkout-cone-mode: false
+      - name: Verify the database checkouts and subject
+        id: database-inputs
+        if: ${{ always() && steps.database-checkout.outcome == 'success' }}
+        env:
+          POLICY_SHA: ${{ steps.evidence.outputs.base }}
+          BUILD_ID: ${{ needs.database-build.outputs.summary_id || needs.database-replay-build.outputs.summary_id }}
+          SHARD_IDS: ${{ toJSON(needs.database-pgtap.outputs) }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$POLICY_SHA" && "$(git -C tested rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ -s scripts/ci-hosted/database-result.cjs && ! -L scripts/ci-hosted/database-result.cjs ]]
+          present=false
+          migrations=$(git -C tested ls-tree HEAD -- supabase/migrations)
+          if [[ "$migrations" == '040000 tree '* ]]; then present=true; fi
+          [[ "$DATABASE_PRESENT" == "$present" ]]
+          if [[ "$present" == true ]]; then
+            node scripts/ci-hosted/database-result.cjs --artifact-ids
+          fi
       - name: Mark database prepare timing boundary
-        if: &database_checked_out ${{ always() && steps.database-checkout.outcome == 'success' }}
+        if: &database_checked_out ${{ always() && steps.database-inputs.outcome == 'success' }}
         uses: ./.github/actions/ci-timing
         with:
           phase: prepare
@@ -1468,21 +1621,21 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
       - name: Download build report
-        if: &database_present ${{ always() && steps.database-checkout.outcome == 'success' && env.DATABASE_PRESENT == 'true' }}
-        continue-on-error: true
+        if: &database_present ${{ always() && steps.database-inputs.outcome == 'success' && env.DATABASE_PRESENT == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node24
         with:
-          pattern: backend-summary-${{ github.run_id }}-*
+          artifact-ids: ${{ steps.database-inputs.outputs.build }}
           path: ci-reports/database-result/build
           merge-multiple: false
+          digest-mismatch: error
       - name: Download all pgTAP reports
         if: *database_present
-        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2, Node24
         with:
-          pattern: pgtap-summary-*-${{ github.run_id }}-*
+          artifact-ids: ${{ steps.database-inputs.outputs.shards }}
           path: ci-reports/database-result/shards
           merge-multiple: false
+          digest-mismatch: error
       - name: Mark database workload timing boundary
         if: *database_checked_out
         uses: ./.github/actions/ci-timing
@@ -1491,6 +1644,7 @@ jobs:
       - name: 'Run tests: require database build and complete shard coverage'
         if: *database_checked_out
         env:
+          DATABASE_INVENTORY_ROOT: tested
           HOSTED_INTEGRATION_REQUIRED: 'true'
           BUILD_RESULT: ${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}
           PGTAP_RESULT: ${{ needs.database-pgtap.result }}

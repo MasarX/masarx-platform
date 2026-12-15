@@ -306,8 +306,8 @@ function ciCoverage(files, quarantine) {
   const addScripts = (manifest, scripts) => scripts.forEach(name => covered.add(manifest + '#' + name));
 
   for (const [job, kind, config, command] of [
-    ['unit', 'unit', 'jest.config.unit.js', 'node scripts/ci-hosted/base-guard.cjs jest.cjs unit'],
-    ['ui', 'ui', 'jest.config.ui.js', 'node scripts/ci-hosted/base-guard.cjs jest.cjs ui'],
+    ['unit', 'unit', 'jest.config.unit.js', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit'],
+    ['ui', 'ui', 'jest.config.ui.js', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui'],
     ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'npm run test:ui:fieldops -- --runInBand'],
   ]) {
     step(job, command);
@@ -528,7 +528,7 @@ function main() {
     if (checkout !== sha) throw new Error('Invalid Ui Jest inventory checkout');
     fs.mkdirSync('ci-reports', { recursive: true });
     fs.writeFileSync('ci-reports/ui-inventory.json', JSON.stringify({ sha, files: uiFiles }));
-    if (output) fs.appendFileSync(output, `ui_inventory=${JSON.stringify({ run, sha, shards: uiShards })}\n`);
+    if (output) fs.appendFileSync(output, `ui_inventory=${JSON.stringify({ provenance: JSON.parse(process.env.GATE_PROVENANCE), run, sha, shards: uiShards })}\n`);
   }
   console.log('::group::Console V2 Vitest files covered by the ui job');
   console.log(consoleV2Files.join('\n'));
