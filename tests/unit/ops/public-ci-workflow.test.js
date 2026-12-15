@@ -976,9 +976,11 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test('skips draft PR jobs and triggers the full PR selection on ready for review', () => {
+    const prHygienePrTypes = ['opened', 'synchronize', 'reopened', 'edited', 'labeled', 'unlabeled', 'ready_for_review'];
     const draftGuards = {
       'codeql.yml': ['analyze'],
       'console-v2-auth-stack.yml': ['stack'],
+      'pr-hygiene.yml': ['report'],
       'public-ci.yml': ['append-only', 'unit'],
       'renderer-upgrade-rehearsal.yml': ['rehearsal'],
       'verify-console-v2-worker.yml': ['console-v2-worker'],
@@ -989,7 +991,12 @@ unzip() { printf 'unpacked\n'; }
     expect(pullRequestWorkflows.sort()).toEqual(Object.keys(draftGuards).sort());
     for (const [file, guards] of Object.entries(draftGuards)) {
       const definition = readWorkflow(file);
-      expect(definition.on.pull_request.types).toEqual(file === 'public-ci.yml' ? publicCiPrTypes : readyTypes);
+      const expectedTypes = file === 'public-ci.yml'
+        ? publicCiPrTypes
+        : file === 'pr-hygiene.yml'
+          ? prHygienePrTypes
+          : readyTypes;
+      expect(definition.on.pull_request.types).toEqual(expectedTypes);
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
     for (const id of ['unit', 'ui']) {
@@ -1233,6 +1240,10 @@ unzip() { printf 'unpacked\n'; }
       if (runsOnPr) expect(definition.defaults?.run?.['working-directory']).toBeUndefined();
       for (const [jobId, job] of Object.entries(definition.jobs)) {
         if (job.uses) {
+          if (file === 'pr-hygiene.yml'
+            && /^OpsTechs3-Platform\/ci-workflows\/\.github\/workflows\/pr-hygiene(?:-report)?\.yml@[0-9a-f]{40}$/.test(job.uses)) {
+            continue;
+          }
           // A local reusable workflow comes from the same commit as its caller.
           expect(job.uses).toMatch(/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/);
           files.add(path.basename(job.uses));

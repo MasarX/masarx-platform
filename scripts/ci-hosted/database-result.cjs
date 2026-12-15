@@ -5,6 +5,7 @@ const { loadExceptions, exceptionEvidence } = require('./pgtap-exceptions.cjs');
 const { sanitize } = require('./diagnostics.cjs');
 const { rollbackChecks } = require('./rollback.cjs');
 const { integrationCoverage, integrationInventory, exceptionFile } = require('./integration.cjs');
+const { verifyShardPartition } = require('./shard-completeness.cjs');
 
 const PGTAP_SHARD_COUNT = 6;
 const cell = value => sanitize(value ?? 'UNKNOWN').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\|/g, '&#124;').replace(/[\r\n]+/g, ' ');
@@ -46,10 +47,17 @@ function databaseResult(build, shards, inventory, env = process.env, entries = [
   }
   const expected = inventory.filter(file => /\.sql$/i.test(file)).sort();
   const selected = shards.flatMap(shard => Array.isArray(shard.selected) ? shard.selected : []).sort();
-  const coverage = expected.length > 0 && expected.length === selected.length
-    && expected.every((file, index) => file === selected[index]);
+  let coverage = false;
+  let partitionError = '';
+  try {
+    verifyShardPartition(expected, shards.map(shard => shard.selected), { label: 'pgTAP', minShards: PGTAP_SHARD_COUNT });
+    coverage = true;
+  } catch (error) {
+    partitionError = error.message;
+  }
   ok = ok && coverage;
   lines.push('', `pgTAP coverage: ${coverage ? 'PASS' : 'FAIL'} (${selected.length} selected, ${expected.length} expected)`);
+  if (partitionError) lines.push('', `pgTAP partition proof: ${cell(partitionError)}`);
   const executedCoverage = coverage && shards.every(shard => Array.isArray(shard.selected) && Array.isArray(shard.files)
     && shard.selected.length === shard.files.length
     && shard.files.every((row, index) => row?.status === 'passed' && row.file === shard.selected[index]));
