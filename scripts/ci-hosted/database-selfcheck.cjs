@@ -1179,10 +1179,11 @@ async function main() {
     const built = { sha: aggregateEnv.GITHUB_SHA, ok: true, migrations: 2324, migrationTotal: 2324,
       migrationFailed: 0, migrationNotRun: 0, lint: { ok: true, findings: [], ignored: 0 },
       stages: rollbackChecks.map(name => ({ name, status: 'passed' })) };
+    const wall = { source: 'file-wall', start: 10, end: 20, durationMs: 10 };
     const shardReports = shardIndices.map(index => {
       const file = `${index - 1}_synthetic.sql`;
       return { sha: aggregateEnv.GITHUB_SHA, shard: shardId(index), migrations: 2324, migrationFailed: 0, migrationNotRun: 0,
-        ok: true, run: 1, passed: 1, failed: 0, selected: [file], notRun: [], files: [{ file, status: 'passed' }] };
+        ok: true, run: 1, passed: 1, failed: 0, selected: [file], notRun: [], files: [{ file, status: 'passed', ...wall }] };
     });
     const inventory = shardReports.flatMap(shard => shard.selected).reverse();
     const result = (build, shards, env = aggregateEnv) => databaseResult(build, shards, inventory, env);
@@ -1196,6 +1197,7 @@ async function main() {
     const [executed] = shardReports[0].files;
     for (const [label, files] of [
       ['missing', []],
+      ['missing timing', [{ ...executed, durationMs: null }]],
       ['duplicate', [shardReports[2].files[0]]],
       ['extra', [executed, { ...executed, file: 'extra.sql' }]],
       ['failed', [{ ...executed, status: 'failed' }]],
@@ -1260,7 +1262,7 @@ async function main() {
     const integrationReport = name => {
       const file = `${name}.test.js`;
       fs.writeFileSync(path.join(integrationDir, file), '');
-      return { integration: 'passed', integrationFiles: [{ file: `tests/integration/${file}`, passed: 1, failed: 0, skipped: 0 }] };
+      return { integration: 'passed', integrationFiles: [{ ...wall, file: `tests/integration/${file}`, passed: 1, failed: 0, skipped: 0 }] };
     };
     const integrationEnv = { HOSTED_INTEGRATION_REQUIRED: 'true' };
     for (const index of shardIndices) {

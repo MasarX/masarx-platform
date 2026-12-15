@@ -4,7 +4,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
-const { shardOption, suiteRuntimeMs } = require('./jest.cjs');
+const { validWall, jestWalls } = require('./file-cost.cjs');
+const { shardOption } = require('./jest.cjs');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const { environmentSecrets } = require('./diagnostics.cjs');
 const { RESET_CRON_LAUNCHES } = require('./cron-pause.cjs');
@@ -135,6 +136,7 @@ function integrationCoverage(shards, inventory, entries, today = new Date().toIS
         continue;
       }
       seen.add(row.file);
+      if (!validWall(row)) errors.push('Invalid integration file wall time: ' + row.file);
       const exception = exceptions.get(row.file);
       if (![row.passed, row.failed, row.skipped].every(value => Number.isSafeInteger(value) && value >= 0)
         || row.passed + row.failed + row.skipped === 0) {
@@ -266,7 +268,9 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     else if (activeSuite === match[2]) activeSuite = null;
   };
   try {
-    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw, '--runTestsByPath', ...selected],
+    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw,
+      '--reporters=' + require.resolve('./jest-file-wall.cjs'), '--reporters=default',
+      '--reporters=<rootDir>/config/tooling/jest.qa.reporter.js', '--runTestsByPath', ...selected],
       testEnv, remaining(), { onLine });
   } catch (error) {
     if (error.failure?.timeout || error.failure?.signal) {
@@ -283,13 +287,14 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     if (report.wasInterrupted !== false || !Array.isArray(report.testResults) || !report.testResults.length) {
       throw new Error('Integration Jest reported no complete results');
     }
+    const walls = jestWalls(report);
     const files = report.testResults.map(suite => ({
       file: path.relative(process.cwd(), suite.name).split(path.sep).join('/'),
       passed: suite.assertionResults.filter(test => test.status === 'passed').length,
       failed: Math.max(suite.assertionResults.filter(test => test.status === 'failed').length,
         Number(suite.status === 'failed' || Boolean(suite.failureMessage || suite.testExecError || suite.message))),
       skipped: suite.assertionResults.filter(test => ['pending', 'todo', 'skipped', 'disabled'].includes(test.status)).length,
-      durationMs: suiteRuntimeMs(suite),
+      ...walls[suite.name],
     }));
     const failed = files.filter(file => file.failed > 0).length;
     // Only a completed Jest report can explain exit 1. Startup and timeout errors still fail the shard.
