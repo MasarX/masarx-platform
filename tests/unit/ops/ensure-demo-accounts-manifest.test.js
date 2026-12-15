@@ -94,20 +94,17 @@ describe('ensure-demo-accounts-manifest', () => {
     writeJson(configPath, { ok: true });
     writeJson(manifestPath, { users: [{ email: 'a@example.com' }] });
 
-    const spawnSyncImpl = jest.fn(() => ({ status: 0, stdout: '', stderr: '' }));
     const res = ensureDemoAccountsManifest({
       argv: ['--out', manifestPath, '--config', configPath],
       env: { STRICT_E2E_GATE_ENV: 'true' },
       cwd: tmp,
-      spawnSyncImpl,
     });
 
     expect(res.ok).toBe(true);
     expect(res.action).toBe('exists');
-    expect(spawnSyncImpl).not.toHaveBeenCalled();
   });
 
-  test('fails in strict mode when manifest is missing and guard is disabled', () => {
+  test('fails in strict mode when manifest is missing and points to the synthetic browser-role seeder', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-demo-'));
     const manifestPath = path.join(tmp, 'tmp', 'demo-accounts.json');
     const configPath = path.join(tmp, 'cfg.json');
@@ -118,57 +115,39 @@ describe('ensure-demo-accounts-manifest', () => {
         argv: ['--out', manifestPath, '--config', configPath],
         env: { STRICT_E2E_GATE_ENV: 'true' },
         cwd: tmp,
-        spawnSyncImpl: () => ({ status: 0, stdout: '', stderr: '' }),
       }),
-    ).toThrow(/DEMO_ACCOUNTS_PROVISION_GUARD/);
+    ).toThrow(/scripts\/ci\/nightly-local\.cjs/);
   });
 
-  test('provisions when strict mode and guard enabled', () => {
+  test('fails closed when manifest is missing even if guard is enabled', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-demo-'));
     const manifestPath = path.join(tmp, 'tmp', 'demo-accounts.json');
     const configPath = path.join(tmp, 'cfg.json');
     writeJson(configPath, { ok: true });
 
-    const spawnSyncImpl = jest.fn(() => {
-      writeJson(manifestPath, { users: [{ email: 'a@example.com' }, { email: 'b@example.com' }] });
-      return { status: 0, stdout: 'ok', stderr: '' };
-    });
-
-    const res = ensureDemoAccountsManifest({
-      argv: ['--out', manifestPath, '--config', configPath],
-      env: { STRICT_E2E_GATE_ENV: 'true', DEMO_ACCOUNTS_PROVISION_GUARD: 'enabled' },
-      cwd: tmp,
-      spawnSyncImpl,
-    });
-
-    expect(res.ok).toBe(true);
-    expect(res.action).toBe('provisioned');
-    expect(res.userCount).toBe(2);
-    expect(spawnSyncImpl).toHaveBeenCalled();
+    expect(() =>
+      ensureDemoAccountsManifest({
+        argv: ['--out', manifestPath, '--config', configPath],
+        env: { STRICT_E2E_GATE_ENV: 'true', DEMO_ACCOUNTS_PROVISION_GUARD: 'enabled' },
+        cwd: tmp,
+      }),
+    ).toThrow(/standalone demo-account provisioning has been removed.*scripts\/ci\/nightly-local\.cjs/);
   });
 
-  test('provisions when strict mode and guard is true', () => {
+  test('fails closed when --force is passed even if guard is true', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-demo-'));
     const manifestPath = path.join(tmp, 'tmp', 'demo-accounts.json');
     const configPath = path.join(tmp, 'cfg.json');
     writeJson(configPath, { ok: true });
+    writeJson(manifestPath, { users: [{ email: 'a@example.com' }] });
 
-    const spawnSyncImpl = jest.fn(() => {
-      writeJson(manifestPath, { users: [{ email: 'a@example.com' }] });
-      return { status: 0, stdout: 'ok', stderr: '' };
-    });
-
-    const res = ensureDemoAccountsManifest({
-      argv: ['--out', manifestPath, '--config', configPath],
-      env: { STRICT_E2E_GATE_ENV: 'true', DEMO_ACCOUNTS_PROVISION_GUARD: 'true' },
-      cwd: tmp,
-      spawnSyncImpl,
-    });
-
-    expect(res.ok).toBe(true);
-    expect(res.action).toBe('provisioned');
-    expect(res.userCount).toBe(1);
-    expect(spawnSyncImpl).toHaveBeenCalled();
+    expect(() =>
+      ensureDemoAccountsManifest({
+        argv: ['--out', manifestPath, '--config', configPath, '--force'],
+        env: { STRICT_E2E_GATE_ENV: 'true', DEMO_ACCOUNTS_PROVISION_GUARD: 'true' },
+        cwd: tmp,
+      }),
+    ).toThrow(/standalone demo-account provisioning has been removed.*scripts\/ci\/nightly-local\.cjs/);
   });
 
   test('refuses to provision in production without allow flag', () => {
@@ -186,7 +165,6 @@ describe('ensure-demo-accounts-manifest', () => {
           PROD_DEPLOY_GUARD: 'enabled',
         },
         cwd: tmp,
-        spawnSyncImpl: () => ({ status: 0, stdout: '', stderr: '' }),
       }),
     ).toThrow(/Refusing to provision demo accounts in production/);
   });
