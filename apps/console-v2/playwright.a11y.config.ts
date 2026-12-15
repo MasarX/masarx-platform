@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { runnerDeadline } from '../../scripts/ci-hosted/test-deadlines.cjs';
 
 // W14-10 — per-test budget bumped from 30s -> 60s to absorb cold-start Vite
 // dependency optimization on contended runners (multi-agent worktrees share
@@ -8,7 +9,7 @@ import { defineConfig, devices } from '@playwright/test';
 // sibling Wave 14 agents). Warm-server runs still finish in 3-9s, so the
 // new budget only matters during cold-start contention.
 export default defineConfig({
-  globalTimeout: require('../../scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('e2e'),
+  globalTimeout: runnerDeadline('e2e'),
   testDir: './tests/a11y',
   timeout: 60_000,
   retries: 0,

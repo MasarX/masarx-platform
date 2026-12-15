@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { runnerDeadline } from '../../scripts/ci-hosted/test-deadlines.cjs';
 
 // Visual regression config.
 //
@@ -13,7 +14,7 @@ import { defineConfig, devices } from '@playwright/test';
 // 2. CI runs the gate with `|| true` until Linux baselines are stable (see
 //    .github/workflows/console-v2.yml).
 export default defineConfig({
-  globalTimeout: require('../../scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('extended-tests'),
+  globalTimeout: runnerDeadline('extended-tests'),
   testDir: './tests/visual',
   timeout: 30_000,
   expect: {

@@ -101,6 +101,35 @@ function checkDeadlines(files) {
   }
 }
 
+function checkGlobalTimeout(ts, tree, value) {
+  const file = tree.fileName;
+  // Hosted Landing has a fixed suite budget inside its 165s process deadline.
+  if (file === 'scripts/ci-hosted/playwright.landing.config.cjs' && value.getText(tree) === '150000') return;
+  const invalid = 'Invalid globalTimeout in ' + file;
+  assert(ts.isCallExpression(value) && !value.questionDotToken && value.arguments.length === 1
+    && ts.isStringLiteral(value.arguments[0]) && /^[-\w]+$/.test(value.arguments[0].text), invalid);
+  const isHelper = specifier => ts.isStringLiteral(specifier) && specifier.text.startsWith('.')
+    && path.resolve(path.dirname(file), specifier.text) === __filename;
+  const format = ts.getImpliedNodeFormatForFile(path.resolve(file), undefined, ts.sys,
+    { moduleResolution: ts.ModuleResolutionKind.NodeNext });
+  const callee = value.expression;
+  if (format === ts.ModuleKind.ESNext) {
+    assert(ts.isIdentifier(callee) && callee.text === 'runnerDeadline', invalid);
+    assert(tree.statements.some(statement => {
+      if (!ts.isImportDeclaration(statement) || !isHelper(statement.moduleSpecifier)) return false;
+      const clause = statement.importClause;
+      const bindings = clause?.namedBindings;
+      return bindings && !clause.isTypeOnly && ts.isNamedImports(bindings) && bindings.elements.some(
+        binding => !binding.isTypeOnly && !binding.propertyName && binding.name.text === callee.text);
+    }), invalid);
+  } else {
+    assert(ts.isPropertyAccessExpression(callee) && !callee.questionDotToken && callee.name.text === 'runnerDeadline', invalid);
+    const loader = callee.expression;
+    assert(ts.isCallExpression(loader) && !loader.questionDotToken && loader.expression.getText(tree) === 'require'
+      && loader.arguments.length === 1 && isHelper(loader.arguments[0]), invalid);
+  }
+}
+
 function checkConfig(file, text, vitest) {
   const ts = require('typescript');
   const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
@@ -117,12 +146,12 @@ function checkConfig(file, text, vitest) {
         }
       } else if (file !== 'playwright.dev-report.config.ts') {
         // Dynamic limits are also checked on the resolved --list report.
-        for (const key of ['timeout', 'globalTimeout']) {
-          const value = config[key]?.getText(tree);
-          assert(value, 'Missing ' + key + ' in ' + file);
-          if (key === 'globalTimeout' && /^require\(['"][./]*[\w./-]*test-deadlines\.cjs['"]\)\.runnerDeadline\(['"][-\w]+['"]\)$/.test(value)) continue;
-          if (key === 'timeout' && (value === 'testTimeoutMs' || value.startsWith('positiveTimeout('))) continue;
-          bounded(Number(value.replaceAll('_', '')), key === 'timeout' ? 120000 : 150000, file + ' ' + key);
+        assert(config.globalTimeout, 'Missing globalTimeout in ' + file);
+        checkGlobalTimeout(ts, tree, config.globalTimeout);
+        const timeout = config.timeout?.getText(tree);
+        assert(timeout, 'Missing timeout in ' + file);
+        if (timeout !== 'testTimeoutMs' && !timeout.startsWith('positiveTimeout(')) {
+          bounded(Number(timeout.replaceAll('_', '')), 120000, file + ' timeout');
         }
       }
     }
