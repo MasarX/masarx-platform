@@ -112,11 +112,14 @@ function stackEnvironment(status) {
   return values;
 }
 
-// These roles generate Playwright cases at collection time. Use the same shape for --list
-// and the disposable stack, where both identities must exist before publishing the file.
-function browserAccounts() {
-  const users = [['ops_admin', 'tenant'], ['sender_user', 'sender']].map(([user_type, scope_type]) => ({
-    user_type, scope_type, email: user_type + '-' + randomBytes(12).toString('hex') + '@example.invalid',
+// Playwright uses email in case titles and picks the first matching scope for each app.
+// Keep --list stable and give the disposable stack a fresh namespace.
+function browserAccounts(namespace = 'list') {
+  const users = [
+    ['super_admin', 'platform'], ['ops_admin', 'tenant'],
+    ['client_admin', 'client'], ['sender_user', 'sender'],
+  ].map(([user_type, scope_type]) => ({
+    user_type, scope_type, email: user_type + '-' + namespace + '@example.invalid',
   }));
   return { mode: 'ephemeral', users, password: randomBytes(24).toString('base64url') + 'A1!' };
 }
@@ -127,24 +130,49 @@ async function seedBrowserAccounts(status, manifest) {
   const { createClient: supabase } = require('@supabase/supabase-js');
   const { createOrganization, createClient, createSender, createUser } =
     require('../../tests/integration/helpers/tenant-utils');
+  const { createShipmentViaUi, listUiResource } = require('../../tests/integration/helpers/cross-surface-utils');
   const admin = supabase(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch: (url, init) => fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(10000) }) },
   });
   const db = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15000, query_timeout: 15000 });
-  const accounts = browserAccounts();
+  const accounts = browserAccounts(randomBytes(12).toString('hex'));
   await db.connect();
   try {
     const org = await createOrganization(db, 'Nightly browser fixture');
     const client = await createClient(db, org.id, 'Nightly client');
-    const senderId = await createSender(db, client.id, 'Nightly sender');
-    for (const { email, user_type: userType, scope_type: accessScopeType } of accounts.users) {
+    const senderName = 'Nightly sender';
+    const senderId = await createSender(db, client.id, senderName);
+    const scopeIds = { platform: null, tenant: null, client: client.id, sender: senderId };
+    for (const user of accounts.users) {
+      const { email, user_type: userType, scope_type: accessScopeType } = user;
       const { data, error } = await admin.auth.admin.createUser({ email, password: accounts.password, email_confirm: true });
       if (error || !data.user?.id) throw new Error('Could not provision nightly browser role');
       await createUser(db, org.id, email, {
-        id: data.user.id, userType, accessScopeType, accessScopeId: accessScopeType === 'sender' ? senderId : null,
+        id: data.user.id, userType, accessScopeType, accessScopeId: scopeIds[accessScopeType],
       });
+      user.auth_user_id = data.user.id;
     }
+    // The integration helpers use transaction-local authenticated roles.
+    const operator = accounts.users.find(user => user.user_type === 'ops_admin');
+    const reviewer = accounts.users.find(user => user.user_type === 'client_admin');
+    await db.query('BEGIN');
+    const shipment = await createShipmentViaUi(db, {
+      organizationId: org.id, clientId: client.id, senderId, userId: operator.auth_user_id,
+    });
+    if (shipment.result.status !== 'shipment_created' || !shipment.shipmentId || !shipment.workflowRunId) {
+      throw new Error('Incomplete nightly browser shipment workflow');
+    }
+    for (const user of [operator, reviewer]) {
+      const sample = await listUiResource(db, {
+        organizationId: org.id, userId: user.auth_user_id, resourceKey: 'shipments', limit: 1,
+      });
+      if (sample?.items?.[0]?.id !== shipment.shipmentId) throw new Error('Missing nightly browser shipment sample');
+    }
+    await db.query('COMMIT');
+    accounts.organization = org;
+    accounts.clients = [client];
+    accounts.senders = [{ id: senderId, client_slug: client.slug, sender_name: senderName }];
     fs.writeFileSync(manifest, JSON.stringify(accounts), { mode: 0o600, flag: 'wx' });
   } finally {
     await db.end();

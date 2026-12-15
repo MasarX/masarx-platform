@@ -497,6 +497,7 @@ test('hosted nightly builds the Next apps before browser tests and preserves the
     'case "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" in',
     '  console-portal.json)',
     '    [[ -f next-build-ready && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 21',
+    '    [[ "$DEMO_ACCOUNTS_PATH" == "$NIGHTLY_JOB/browser-accounts.json" && -s "$DEMO_ACCOUNTS_PATH" ]] || exit 22',
     '    echo \'{"suites":[{"specs":[{"file":"console-session.spec.ts","line":12,"tests":[' +
       '{"projectName":"console","status":"expected","results":[{"status":"passed"}]}]}]}]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
     '    exit 0 ;;',
@@ -760,6 +761,10 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shar
     });
     expect(run.error).toBeUndefined();
     expect(run.status).toBe(0);
+    expect(fs.existsSync(path.join(root, 'tmp', 'demo-accounts.json'))).toBe(false);
+    for (const job of fs.readdirSync(root).filter(name => name.startsWith('.nightly-'))) {
+      expect(fs.existsSync(path.join(root, job, 'browser-accounts.json'))).toBe(false);
+    }
     const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
     shardSuites[shard] = result.suites
       .filter(entry => entry.status !== 'out-of-scope' && !sharedSetup.has(entry.name))

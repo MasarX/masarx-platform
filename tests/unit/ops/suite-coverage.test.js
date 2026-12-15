@@ -59,7 +59,7 @@ test('an expired exemption blocks even when its selector still matches', () => {
 });
 
 describe('nightly fixture for role-generated Playwright cases', () => {
-  const { seedBrowserAccounts } = require('../../../scripts/ci/nightly-local.cjs');
+  const { browserAccounts, seedBrowserAccounts } = require('../../../scripts/ci/nightly-local.cjs');
   const { origin, ports } = require('../../../scripts/ci-hosted/preview-sweep-fixture.cjs');
   const status = {
     API_URL: origin(ports.fixture), DB_URL: 'postgresql://127.0.0.1:54322/postgres',
@@ -71,33 +71,77 @@ describe('nightly fixture for role-generated Playwright cases', () => {
       .rejects.toThrow('remote_dsn_rejected');
   });
 
-  test('publishes only after both scoped users have been provisioned', async () => {
-    const db = { connect: jest.fn(), end: jest.fn() };
+  test('lists the same role-generated cases with fresh passwords', () => {
+    const first = browserAccounts();
+    const second = browserAccounts();
+    expect(first.mode).toBe('ephemeral');
+    expect(first.users).toEqual(second.users);
+    expect(first.users.map(user => [user.user_type, user.scope_type])).toEqual([
+      ['super_admin', 'platform'], ['ops_admin', 'tenant'], ['client_admin', 'client'], ['sender_user', 'sender'],
+    ]);
+    expect(first.password.length).toBeGreaterThanOrEqual(32);
+    expect(first.password === second.password).toBe(false);
+  });
+
+  test('publishes only after all scoped users and their shipments have been provisioned', async () => {
+    const result = { status: 'shipment_created', shipment_id: 'shipment', workflow_run_id: 'run' };
+    const query = jest.fn(async sql => {
+      if (sql.includes('ui_create_shipment_v1')) return { rows: [{ result }] };
+      if (sql.includes('ui_list_resource_v1')) return { rows: [{ payload: { items: [{ id: 'shipment' }] } }] };
+      return { rows: [] };
+    });
+    const setAuthContext = jest.fn();
+    const db = { connect: jest.fn(), end: jest.fn(), query };
     const createUser = jest.fn();
-    const provision = jest.fn().mockResolvedValue({ data: { user: { id: 'synthetic' } } });
+    let userId = 0;
+    const provision = jest.fn(async () => ({ data: { user: { id: 'synthetic-' + ++userId } } }));
     jest.doMock('pg', () => ({ Client: jest.fn(() => db) }));
     jest.doMock('@supabase/supabase-js', () => ({
       createClient: () => ({ auth: { admin: { createUser: provision } } }),
     }));
     jest.doMock('../../integration/helpers/tenant-utils', () => ({
-      createOrganization: () => ({ id: 'organization' }), createClient: () => ({ id: 'client' }),
-      createSender: () => 'sender', createUser,
+      createOrganization: () => ({ id: 'organization' }), createClient: () => ({ id: 'client', slug: 'nightly' }),
+      createSender: () => 'sender', createUser, setAuthContext,
     }));
     const write = jest.spyOn(require('node:fs'), 'writeFileSync').mockImplementation(() => {});
     try {
       await seedBrowserAccounts(status, 'manifest');
       expect(createUser.mock.calls.map(call => call[3])).toEqual([
-        { id: 'synthetic', userType: 'ops_admin', accessScopeType: 'tenant', accessScopeId: null },
-        { id: 'synthetic', userType: 'sender_user', accessScopeType: 'sender', accessScopeId: 'sender' },
+        { id: 'synthetic-1', userType: 'super_admin', accessScopeType: 'platform', accessScopeId: null },
+        { id: 'synthetic-2', userType: 'ops_admin', accessScopeType: 'tenant', accessScopeId: null },
+        { id: 'synthetic-3', userType: 'client_admin', accessScopeType: 'client', accessScopeId: 'client' },
+        { id: 'synthetic-4', userType: 'sender_user', accessScopeType: 'sender', accessScopeId: 'sender' },
       ]);
+      expect(query.mock.calls.map(([sql]) => sql.trim().split('(')[0])).toEqual([
+        'BEGIN', 'SELECT public.ui_create_shipment_v1', 'SELECT public.ui_list_resource_v1',
+        'SELECT public.ui_list_resource_v1', 'COMMIT',
+      ]);
+      expect(query.mock.calls[1][1].slice(0, 2)).toEqual(['client', 'sender']);
+      expect(query.mock.calls.slice(2, 4).map(([, args]) => args[0])).toEqual(['shipments', 'shipments']);
+      expect(setAuthContext.mock.calls.map(([, id]) => id)).toEqual(['synthetic-2', 'synthetic-2', 'synthetic-3']);
       expect(write).toHaveBeenCalledWith('manifest', expect.any(String), { mode: 0o600, flag: 'wx' });
       const manifest = JSON.parse(write.mock.calls[0][1]);
+      expect(manifest).toMatchObject({
+        mode: 'ephemeral', organization: { id: 'organization' }, clients: [{ id: 'client', slug: 'nightly' }],
+        senders: [{ id: 'sender', client_slug: 'nightly' }],
+      });
+      expect(manifest.users.map(user => user.user_type)).toEqual(browserAccounts().users.map(user => user.user_type));
+      expect(manifest.users.map(user => user.auth_user_id)).toEqual(createUser.mock.calls.map(call => call[3].id));
+      expect(manifest.users.every(user => user.email.endsWith('@example.invalid'))).toBe(true);
+      expect(new Set(manifest.users.map(user => user.email)).size).toBe(4);
       expect(manifest.users.map(user => user.email)).toEqual(provision.mock.calls.map(([user]) => user.email));
-      expect(provision.mock.calls.every(([user]) => user.password === manifest.password)).toBe(true);
+      expect(provision.mock.calls.every(([user]) => user.password === manifest.password && user.email_confirm)).toBe(true);
       provision.mockResolvedValueOnce({ error: true });
       await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Could not provision');
+      query.mockRejectedValueOnce(new Error('fixture failure'));
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('fixture failure');
+      result.status = 'failed';
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Incomplete nightly browser shipment workflow');
+      result.status = 'shipment_created';
+      result.shipment_id = 'missing';
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Missing nightly browser shipment sample');
       expect(write).toHaveBeenCalledTimes(1);
-      expect(db.end).toHaveBeenCalledTimes(2);
+      expect(db.end).toHaveBeenCalledTimes(5);
     } finally {
       write.mockRestore();
     }
