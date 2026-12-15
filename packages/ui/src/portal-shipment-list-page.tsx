@@ -322,33 +322,18 @@ export async function PortalShipmentListPage({
     const scopeType = me?.access_scope?.scope_type ?? null;
     const scopeId = me?.access_scope?.scope_id ?? null;
 
-    const [previewResult, lookupResult] = await Promise.allSettled([
-      toPromise(() =>
-        ui.settingsPreview({
-          category: "ui_pagination",
-          scopeType,
-          scopeId,
-        })
-      ),
-      ui.listLookupValues
-        ? toPromise(() => ui.listLookupValues("shipment_status"))
-        : Promise.resolve([]),
-    ]);
-
-    const paginationSettings = resolvePaginationSettings(
-      previewResult.status === "fulfilled" ? previewResult.value?.value : null
-    );
+    const statusLookups = ui.listLookupValues
+      ? toPromise(() => ui.listLookupValues("shipment_status")).catch(() => [])
+      : Promise.resolve([]);
+    const preview = await toPromise(() =>
+      ui.settingsPreview({ category: "ui_pagination", scopeType, scopeId })
+    ).catch(() => null);
+    const paginationSettings = resolvePaginationSettings(preview?.value);
     limit = Math.min(
       paginationSettings.defaultPageSize,
       paginationSettings.maxPageSize
     );
     offset = parsePositiveInt(firstValue(searchParams.offset), (page - 1) * limit);
-
-    if (lookupResult.status === "fulfilled" && Array.isArray(lookupResult.value)) {
-      const maps = extractLookupLabelMaps(lookupResult.value);
-      lookupLabels = maps.lookupLabels;
-      lookupLabelsAr = maps.lookupLabelsAr;
-    }
 
     const filterPayload =
       searchFilterKey && searchQuery
@@ -419,6 +404,13 @@ export async function PortalShipmentListPage({
       isAuthorizationError = isAuthorizationUiError(error);
       capabilityDenial = getCapabilityDenial(error);
       errorMessage = formatUiError(error, t("error.title"));
+    }
+
+    const statusRows = await statusLookups;
+    if (Array.isArray(statusRows)) {
+      const maps = extractLookupLabelMaps(statusRows);
+      lookupLabels = maps.lookupLabels;
+      lookupLabelsAr = maps.lookupLabelsAr;
     }
   }
 
