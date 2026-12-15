@@ -97,7 +97,8 @@ function accessScopeReferenceLabel(scopeType: string | null | undefined, scopeId
 }
 
 // A role or template name in markup (#2298): a seeded template's catalog label in the active language, else the
-// tenant's stored name in <bdi>. Display only; sorting, filters and mutations keep the stored key, id and name.
+// tenant's stored name in <bdi>. Search and "contains" filters match this label as well as the stored name and key
+// (#2315, column `searchText`); sorting and mutations keep the stored key, id and name.
 function RoleName({ role, locale }: { role: RoleNameSource; locale: string }): ReactNode {
   const label = resolveRoleTemplateLabel(role, locale);
   if (label !== null) return label;
@@ -1623,6 +1624,7 @@ export function AccessModule() {
       sortable: true,
       filterable: true,
       render: (_raw, row) => <RoleName role={row} locale={locale} />,
+      searchText: (row) => roleDisplayName(row, locale),
     },
     { key: 'description', label: t('platformAccess.accessModule.description') },
     { key: 'permission_count', label: t('platformAccess.accessModule.permissions'), align: 'right', sortable: true },
@@ -1648,6 +1650,7 @@ export function AccessModule() {
       label: t('platformAccess.accessModule.roleName'),
       sortable: true,
       render: (_raw, row) => <RoleName role={{ key: row.role_key, name: row.role_name }} locale={locale} />,
+      searchText: (row) => roleDisplayName({ key: row.role_key, name: row.role_name }, locale),
     },
     { key: 'assigned_at', label: t('platformAccess.accessModule.assigned'), format: 'datetime', sortable: true },
     {
@@ -1673,6 +1676,7 @@ export function AccessModule() {
       sortable: true,
       filterable: true,
       render: (_raw, row) => <RoleName role={row} locale={locale} />,
+      searchText: (row) => roleDisplayName(row, locale),
     },
     { key: 'description', label: t('platformAccess.accessModule.description') },
     { key: 'permission_count', label: t('platformAccess.accessModule.permissions'), align: 'right', sortable: true },

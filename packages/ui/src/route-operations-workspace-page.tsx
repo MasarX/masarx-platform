@@ -339,20 +339,25 @@ function firstValue(value: string | string[] | undefined) {
 
 const SCOPE_TYPES = new Set(["global", "tenant", "client", "sender"]);
 
+// Returns null when the scope cannot be named; the summary then leaves the row out instead of
+// showing "unknown" (#2318). A tenant scope without a label falls back to the organisation name
+// the context already carries.
 function resolveScopeLabel(me: UiMe | null, t: ReturnType<typeof createUiTranslator>) {
   const scope = me?.access_scope;
   const scopeType = normalizeUiScopeType(scope?.scope_type ?? null);
-  if (!scopeType) return t("unknown");
-  const scopeTypeLabel = SCOPE_TYPES.has(scopeType) ? t(`scopeTypes.${scopeType}`) : t("unknown");
+  if (!scopeType || !SCOPE_TYPES.has(scopeType)) return null;
+  const scopeTypeLabel = t(`scopeTypes.${scopeType}`);
   const label = typeof scope?.scope_label === "string" ? scope.scope_label.trim() : "";
   const id = typeof scope?.scope_id === "string" ? scope.scope_id.trim() : "";
+  const orgName = scopeType === "tenant" && typeof me?.org?.name === "string" ? me.org.name.trim() : "";
   const fallback = scopeType !== "global" && isUuidValue(id) ? formatReferenceValue(id) : id;
-  const scopeLabel = label || fallback;
+  const scopeLabel = label || orgName || fallback;
   if (scopeType === "global" && !scopeLabel) return scopeTypeLabel;
+  if (!scopeLabel) return null;
   // The label or reference can be in either script, so isolate it from the translated scope word.
   return (
     <>
-      {scopeTypeLabel}: <bdi>{scopeLabel || t("unknown")}</bdi>
+      {scopeTypeLabel}: <bdi>{scopeLabel}</bdi>
     </>
   );
 }
@@ -1071,10 +1076,12 @@ export async function RouteOperationsWorkspacePage({
             className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
             data-testid={readyTestId}
           >
-            <div className="rounded-lg border border-ui-border/60 bg-ui-highlight/40 p-4">
-              <div className="text-xs font-medium text-ui-muted">{t("summary.scope")}</div>
-              <div className="mt-2 text-sm font-semibold text-ui-ink">{activeScope}</div>
-            </div>
+            {activeScope ? (
+              <div className="rounded-lg border border-ui-border/60 bg-ui-highlight/40 p-4">
+                <div className="text-xs font-medium text-ui-muted">{t("summary.scope")}</div>
+                <div className="mt-2 text-sm font-semibold text-ui-ink">{activeScope}</div>
+              </div>
+            ) : null}
             <div className="rounded-lg border border-ui-border/60 bg-ui-highlight/40 p-4">
               <div className="text-xs font-medium text-ui-muted">{t("summary.lanes")}</div>
               <div className="mt-2 text-sm font-semibold text-ui-ink">
