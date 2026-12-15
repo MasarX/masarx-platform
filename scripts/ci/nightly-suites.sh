@@ -154,6 +154,14 @@ run_browser() {
     --forbid-only --retries=0 --reporter=list,json
 }
 
+record_browser_cases() {
+  local report=$1 label=$2
+  if [[ -n $diagnostics_dir && -s $report ]] &&
+     ! node scripts/ci/nightly-result.cjs browser-cases "$report" >> "$diagnostics_dir/summary.txt" 2>/dev/null; then
+    echo "[nightly] could not record $label browser case outcomes" >&2
+  fi
+}
+
 console_v2() (
   local mode=$1 script=$2
   shift 2
@@ -307,17 +315,30 @@ if [[ $chromium_ready -eq 1 ]]; then
   # nightly-covers: test:a11y test:visual apps/console-v2/playwright.a11y.config.ts apps/console-v2/playwright.visual.config.ts
   # nightly-covers: test:e2e:landing playwright.landing.config.ts scripts/ci-hosted/playwright.landing.config.cjs
   if [[ $stack_ready -eq 1 ]]; then
+    # Give the browser suites the completed Next build used by the hosted shipment journeys.
     if [[ $extended_shard == all ]]; then
-      run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
-        E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
+      if run_suite 'Build Console and Portal against disposable Supabase' error '' env NEXT_TELEMETRY_DISABLED=1 \
+        npm run build --workspace @masarx/console --workspace @masarx/portal; then
+        run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+          E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
+        record_browser_cases ci-reports/console-portal.json 'Console and Portal'
+      fi
     elif shard_includes console; then
-      run_browser 'Console E2E' console env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
-        E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=console \
-        npm run test:e2e -- --project=console || :
+      if run_suite 'Build Console against disposable Supabase' error '' env NEXT_TELEMETRY_DISABLED=1 \
+        npm run build --workspace @masarx/console; then
+        run_browser 'Console E2E' console env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+          E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=console \
+          npm run test:e2e -- --project=console || :
+        record_browser_cases ci-reports/console.json 'Console'
+      fi
     elif shard_includes portal-fieldops-v2; then
-      run_browser 'Portal shared and accessibility E2E' portal-a11y-shared env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
-        E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=portal,a11y,shared \
-        npm run test:e2e -- --project=portal --project=a11y --project=shared || :
+      if run_suite 'Build Console and Portal against disposable Supabase' error '' env NEXT_TELEMETRY_DISABLED=1 \
+        npm run build --workspace @masarx/console --workspace @masarx/portal; then
+        run_browser 'Portal shared and accessibility E2E' portal-a11y-shared env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+          E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=portal,a11y,shared \
+          npm run test:e2e -- --project=portal --project=a11y --project=shared || :
+        record_browser_cases ci-reports/portal-a11y-shared.json 'Portal, shared and accessibility'
+      fi
     fi
     if shard_includes portal-fieldops-v2; then
       run_browser 'FieldOps mobile web E2E' fieldops-mobile env RUN_FIELDOPS_E2E=1 npm run test:e2e:fieldops-mobile -- || :

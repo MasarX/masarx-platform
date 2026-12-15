@@ -436,9 +436,18 @@ test('nightly stack applies the registered public Edge function settings once', 
   expect(configured.sort()).toEqual(expected.sort());
 });
 
-test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and skips empty visual suite', () => {
+test('hosted nightly builds the Next apps before browser tests and preserves the other browser lanes', () => {
   const npmFixture = [
+    'if [[ "$*" == "run build --workspace @masarx/console --workspace @masarx/portal" ]]; then',
+    '  [[ "$SUPABASE_URL" == http://127.0.0.1:54321 && "$NEXT_TELEMETRY_DISABLED" == 1 ]] || exit 20',
+    '  touch next-build-ready',
+    'fi',
     'case "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" in',
+    '  console-portal.json)',
+    '    [[ -f next-build-ready && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 21',
+    '    echo \'{"suites":[{"specs":[{"file":"console-session.spec.ts","line":12,"tests":[' +
+      '{"projectName":"console","status":"expected","results":[{"status":"passed"}]}]}]}]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
+    '    exit 0 ;;',
     '  fieldops.json)',
     '    [[ -d "$FIELDOPS_WEB_EXPORT_DIR" && -z "${FIELDOPS_PWA_SMOKE:-}" ]] || exit 16',
     '    printf "%s\\n" "$FIELDOPS_WEB_EXPORT_DIR" > fieldops-export-used ;;',
@@ -466,6 +475,8 @@ test('hosted nightly installs WebKit before PWA, reuses FieldOps export, and ski
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
   expect(fs.readdirSync(artifact)).toEqual(['summary.txt']);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
+  expect(summary).toContain('green Build Console and Portal against disposable Supabase (exit code 0)\n');
+  expect(summary).toContain('console console-session.spec.ts:12 passed\n');
   expect(summary).toContain('green FieldOps E2E (exit code 0)\n');
   expect(summary).toContain('green FieldOps PWA (exit code 0)\n');
   expect(summary).toContain('skip Console V2 visual (exit code 0)\n');
@@ -658,13 +669,40 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shar
     'Stop local Supabase',
     'Remove local fixture network',
   ]);
+  const shardNpmFixture = [
+    'case "$*" in',
+    '  "run build --workspace @masarx/console")',
+    '    [[ "$SUPABASE_URL" == http://127.0.0.1:54321 && "$NEXT_TELEMETRY_DISABLED" == 1 ]] || exit 20',
+    '    touch console-build-ready ;;',
+    '  "run build --workspace @masarx/console --workspace @masarx/portal")',
+    '    [[ "$SUPABASE_URL" == http://127.0.0.1:54321 && "$NEXT_TELEMETRY_DISABLED" == 1 ]] || exit 21',
+    '    touch portal-build-ready ;;',
+    'esac',
+    'case "${PLAYWRIGHT_JSON_OUTPUT_NAME##*/}" in',
+    '  console.json)',
+    '    [[ -f console-build-ready && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 22',
+    '    echo \'{"suites":[{"specs":[{"file":"console-session.spec.ts","line":12,"tests":[' +
+      '{"projectName":"console","status":"expected","results":[{"status":"passed"}]}]}]}]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
+    '    exit 0 ;;',
+    '  portal-a11y-shared.json)',
+    '    [[ -f portal-build-ready && "$NIGHTLY_LOCAL_E2E" == 1 && -z "${CI+x}" ]] || exit 23',
+    '    echo \'{"suites":[{"specs":[{"file":"portal-smoke.spec.ts","line":7,"tests":[' +
+      '{"projectName":"portal","status":"expected","results":[{"status":"passed"}]}]}]}]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"',
+    '    exit 0 ;;',
+    'esac',
+    'if [[ -n "${PLAYWRIGHT_JSON_OUTPUT_NAME:-}" ]]; then echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
+  ].join('\n');
+  const shardSummaries = {};
   for (const shard of ['console', 'portal-fieldops-v2']) {
     fs.rmSync(path.join(root, 'result.json'), { force: true });
     fs.rmSync(path.join(root, 'nightly.log'), { force: true });
+    fs.rmSync(path.join(root, 'ci-reports'), { recursive: true, force: true });
+    fs.rmSync(path.join(root, 'console-build-ready'), { force: true });
+    fs.rmSync(path.join(root, 'portal-build-ready'), { force: true });
     const run = runNightlyShell(':', ':', {
       hosted: true,
       extendedShard: shard,
-      npmFixture: 'if [[ -n "${PLAYWRIGHT_JSON_OUTPUT_NAME:-}" ]]; then echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
+      npmFixture: shardNpmFixture,
       visualFiles: ['dashboard.spec.ts'],
     });
     expect(run.error).toBeUndefined();
@@ -673,11 +711,17 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shar
     shardSuites[shard] = result.suites
       .filter(entry => entry.status !== 'out-of-scope' && !sharedSetup.has(entry.name))
       .map(entry => entry.name);
+    shardSummaries[shard] = fs.readFileSync(path.join(root, 'ci-reports', 'nightly-extended', 'summary.txt'), 'utf8');
   }
-  expect(shardSuites.console).toEqual(['Console E2E']);
+  expect(shardSuites.console).toEqual([
+    'Build Console against disposable Supabase',
+    'Console E2E',
+  ]);
+  expect(shardSummaries.console).toContain('console console-session.spec.ts:12 passed\n');
   expect(shardSuites['portal-fieldops-v2']).toEqual([
     'Calendar properties and production contracts',
     'Edge smoke',
+    'Build Console and Portal against disposable Supabase',
     'Portal shared and accessibility E2E',
     'FieldOps mobile web E2E',
     'Build local FieldOps web export',
@@ -688,6 +732,7 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shar
     'Console V2 backend E2E',
     'Console V2 visual',
   ]);
+  expect(shardSummaries['portal-fieldops-v2']).toContain('portal portal-smoke.spec.ts:7 passed\n');
   const allSharded = Object.values(shardSuites).flat();
   expect(new Set(allSharded).size).toBe(allSharded.length);
 });
