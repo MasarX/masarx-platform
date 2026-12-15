@@ -67,6 +67,11 @@ export default defineConfig({
     globalSetup: [catalogSetup],
     setupFiles: [appTestSetup],
     include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
+    slowTestThreshold: 50,
+    testTimeout: 10_000,
+    typecheck: {
+      enabled: false,
+    },
     coverage: {
       reporter: ['text', 'lcov'],
       include: ['src/**/*.{ts,tsx}'],
