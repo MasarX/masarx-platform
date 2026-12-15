@@ -28,6 +28,7 @@ result=0
 stack=
 network=
 interrupted=0
+browser_accounts=
 diagnostics_dir=
 step_output="$NIGHTLY_JOB/step-output"
 # A signal trap can run while a shell function's stderr is still redirected.
@@ -53,6 +54,9 @@ record_suite_summary() {
 finish() {
   local code=$?
   trap - EXIT
+  if [[ -n $browser_accounts ]] && ! rm -f -- "$browser_accounts"; then
+    code=1
+  fi
   if [[ $interrupted -ne 0 && -f $step_output ]]; then
     report_step_failure 'Nightly interrupted' "$code"
     flush_step_output || printf '[nightly] could not preserve interrupted suite output\n' >&2

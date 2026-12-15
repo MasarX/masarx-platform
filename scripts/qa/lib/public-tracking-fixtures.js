@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const fs = require('fs');
-const path = require('path');
+const { resolveManifestPath } = require('../../ops/ensure-demo-accounts-manifest');
 
 function deterministicUuid(input) {
   const hex = crypto.createHash('sha256').update(String(input)).digest('hex').slice(0, 32);
@@ -14,7 +14,7 @@ function deterministicUuid(input) {
 }
 
 function readDemoManifest() {
-  const manifestPath = path.resolve(process.cwd(), 'tmp', 'demo-accounts.json');
+  const manifestPath = resolveManifestPath({ args: {}, env: process.env, cwd: process.cwd() });
   if (!fs.existsSync(manifestPath)) {
     throw new Error(`demo account manifest not found: ${manifestPath}`);
   }
