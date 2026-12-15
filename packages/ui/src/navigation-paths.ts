@@ -53,7 +53,12 @@ export function normalizeAppHref(href: string, basePath?: string) {
   const trimmed = href.trim();
   if (!trimmed) return "";
   const normalizedBase = normalizeBasePath(basePath);
-  const normalizedHref = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  // Shared navigation publishes Console V2 destinations for these existing Next.js pages.
+  const { path, suffix } = splitSuffix(trimmed.startsWith("/") ? trimmed : `/${trimmed}`);
+  const localPath = path === "/insights/decisions" ? "/resources/decision_log"
+    : path === "/insights/audit" ? "/security/audit-logs"
+    : path;
+  const normalizedHref = localPath + suffix;
   if (!normalizedBase) {
     return stripLegacyRootAppPrefix(dedupeLeadingSegment(normalizedHref));
   }

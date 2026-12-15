@@ -296,7 +296,11 @@ for (const config of appConfigs) {
         .click();
       await expect.poll(() => injected).toBe(true);
 
-      await expect(page.getByText("[redacted]").first()).toBeVisible();
+      const errorToast = page.locator('.ui-toast[data-tone="error"]').first();
+      await expect(errorToast).toBeVisible();
+      await expect(errorToast).not.toContainText(redactedToken);
+      await expect(errorToast).not.toContainText("token=");
+      await expect(errorToast).not.toContainText("payload.signature");
 
       const errorEvent = await waitForUiEvent(
         [events, requestEvents],
@@ -307,6 +311,7 @@ for (const config of appConfigs) {
         { timeout: 10_000 }
       );
       expect(errorEvent?.message ?? "").toContain("[redacted]");
+      expect(errorEvent?.message ?? "").not.toContain(redactedToken);
       const errorNetworkEvent = await waitForUiEvent(
         requestEvents,
         (entry) =>
@@ -316,6 +321,7 @@ for (const config of appConfigs) {
         { timeout: 10_000 }
       );
       expect(errorNetworkEvent?.message ?? "").toContain("[redacted]");
+      expect(errorNetworkEvent?.message ?? "").not.toContain(redactedToken);
 
       if (captureEnabled) {
         await captureFullPage(
