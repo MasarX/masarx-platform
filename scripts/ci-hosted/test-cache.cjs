@@ -6,7 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const SCHEMA_VERSION = 'masarx-test-cache.v1';
+const SCHEMA_VERSION = 'masarx-test-cache.v2';
+const SHARD_CHECK = 'scripts/ci-hosted/shard-selfcheck.cjs';
 const LOCAL_REQUIRE_RE = /(?:^|[^\w$])require(?:\.resolve)?\s*\(\s*['"](\.[^'"\r\n]+)['"]\s*\)/gm;
 const RESOLVE_EXTS = ['', '.cjs', '.js', '.mjs', '.json'];
 
@@ -33,12 +34,7 @@ function expandLocalDependencies(root, seedFiles = []) {
     collected.add(rel);
     const full = path.join(root, rel);
     if (!/\.[cm]?js$/i.test(rel) || !fs.existsSync(full) || !fs.statSync(full).isFile()) continue;
-    let source;
-    try {
-      source = fs.readFileSync(full, 'utf8');
-    } catch {
-      continue;
-    }
+    const source = fs.readFileSync(full, 'utf8');
     LOCAL_REQUIRE_RE.lastIndex = 0;
     let match;
     while ((match = LOCAL_REQUIRE_RE.exec(source)) !== null) {
@@ -64,23 +60,30 @@ function computeContentKey({
   inputFiles = [],
   expandDeps = true,
   nodeVersion = process.version,
+  nodeOptions = process.env.NODE_OPTIONS || '',
   platform = process.platform,
   arch = process.arch,
 } = {}) {
   if (!target) throw new Error('Cache target is required');
+  const executable = Array.isArray(command) ? command[0] : command;
+  if (!executable || !inputFiles.length || inputFiles.some(file => !file?.trim()) || !nodeVersion || !platform || !arch) {
+    throw new Error('Cache command, inputs and toolchain are required');
+  }
   const resolvedInputs = expandDeps
     ? expandLocalDependencies(root, inputFiles)
     : [...new Set(inputFiles.map(toPosix).filter(Boolean))].sort();
   const manifest = [];
   for (const rel of resolvedInputs) {
     const digest = hashFile(root, rel);
-    manifest.push([rel, digest ?? 'MISSING']);
+    if (!digest) throw new Error(`Missing cache input: ${rel}`);
+    manifest.push([rel, digest]);
   }
   const payload = JSON.stringify({
     schemaVersion: SCHEMA_VERSION,
     target,
     command,
-    runtime: { nodeVersion, platform, arch },
+    runtime: { nodeVersion, platform, arch, nodeOptions, versions: process.versions },
+    toolchain: ['.nvmrc', 'package.json', 'package-lock.json'].map(file => hashFile(root, file)),
     inputs: manifest,
   });
   return sha256(payload);
@@ -96,32 +99,44 @@ function canWriteCache(env = process.env, { readOnly = false } = {}) {
   return true;
 }
 
-function entryDigest({ schemaVersion, key, target, exitCode, summary }) {
-  return sha256(JSON.stringify({ schemaVersion, key, target, exitCode, summary }));
+function normalizeOutcomes(rows) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const ids = new Set();
+  for (const row of rows) {
+    if (typeof row?.id !== 'string' || !row.id.trim() || ids.has(row.id)
+      || !['passed', 'failed'].includes(row.status)) return null;
+    ids.add(row.id);
+  }
+  return rows.map(({ id, status }) => ({ id, status })).sort((a, b) => a.id < b.id ? -1 : 1);
 }
 
-function readCacheEntry(cacheDir, key, target) {
-  const filePath = path.join(cacheDir, `${key}.json`);
-  if (!fs.existsSync(filePath)) return null;
+function entryDigest({ schemaVersion, key, target, exitCode, summary, outcomes }) {
+  return sha256(JSON.stringify({ schemaVersion, key, target, exitCode, summary, outcomes }));
+}
+
+function inspectEntry(filePath, key, target) {
+  if (!fs.existsSync(filePath)) return {};
   try {
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    if (
-      raw.schemaVersion !== SCHEMA_VERSION ||
-      raw.key !== key ||
-      raw.target !== target ||
-      raw.exitCode !== 0
-    ) {
-      return null;
+    if (raw.schemaVersion !== SCHEMA_VERSION || raw.key !== key || raw.target !== target
+      || raw.exitCode !== 0 || typeof raw.summary !== 'string' || raw.digest !== entryDigest(raw)) {
+      return { reason: 'integrity' };
     }
-    const expected = entryDigest(raw);
-    if (raw.digest !== expected) return null;
-    return raw;
+    const outcomes = normalizeOutcomes(raw.outcomes);
+    if (!outcomes || outcomes.some(row => row.status !== 'passed')) return { reason: 'invalid-proof' };
+    return { cached: { ...raw, outcomes } };
   } catch {
-    return null;
+    return { reason: 'integrity' };
   }
 }
 
-function writeCacheEntry(cacheDir, { key, target, summary }) {
+function readCacheEntry(cacheDir, key, target) {
+  return inspectEntry(path.join(cacheDir, `${key}.json`), key, target).cached || null;
+}
+
+function writeCacheEntry(cacheDir, { key, target, summary, outcomes }) {
+  outcomes = normalizeOutcomes(outcomes);
+  if (!outcomes || outcomes.some(row => row.status !== 'passed')) throw new Error('Missing passing per-ID proof');
   fs.mkdirSync(cacheDir, { recursive: true });
   const record = {
     schemaVersion: SCHEMA_VERSION,
@@ -129,6 +144,7 @@ function writeCacheEntry(cacheDir, { key, target, summary }) {
     target,
     exitCode: 0,
     summary: String(summary || ''),
+    outcomes,
     createdAt: new Date().toISOString(),
   };
   record.digest = entryDigest(record);
@@ -149,52 +165,65 @@ function runCachedTask({
   env = process.env,
   readOnly = false,
   executor = null,
+  verifyHits = false,
 } = {}) {
-  const cmdString = [command, ...args].join(' ').trim();
-  const key = computeContentKey({ root, target, command: cmdString, inputFiles });
-  const cached = readCacheEntry(cacheDir, key, target);
-  if (cached) {
-    return {
-      key,
-      target,
-      cacheHit: true,
-      executed: false,
-      wroteCache: false,
-      exitCode: 0,
-      summary: cached.summary,
-      stderr: '',
-    };
-  }
+  const shardCheck = !executor && [process.execPath, 'node'].includes(command)
+    && args.length === 1 && args[0] === SHARD_CHECK;
+  const key = computeContentKey({
+    root, target, command: [command, ...args], nodeOptions: env.NODE_OPTIONS || '',
+    inputFiles: shardCheck ? [...inputFiles, SHARD_CHECK] : inputFiles,
+  });
+  const file = path.join(cacheDir, `${key}.json`);
+  const { cached, reason } = inspectEntry(file, key, target);
+  const hit = cached && {
+    key, target, cacheHit: true, executed: false, wroteCache: false, exitCode: 0,
+    summary: cached.summary, stderr: '', outcomes: cached.outcomes, alert: false, discrepancies: [],
+  };
+  const expected = !shardCheck || (cached?.outcomes.length === 1 && cached.outcomes[0].id === SHARD_CHECK);
+  if (hit && expected && !verifyHits) return hit;
 
+  // The sample is the uncached execution. Never retry a failing sample to get green.
   const execResult = executor
     ? executor()
     : spawnSync(command, args, { cwd: root, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   const exitCode = execResult.error ? 1 : (execResult.status ?? 1);
   const summary = String(execResult.stdout || '').trim().slice(0, 4000);
   const stderr = String(execResult.stderr || '').trim().slice(0, 4000);
-  let wroteCache = false;
-  if (exitCode === 0 && canWriteCache(env, { readOnly })) {
-    writeCacheEntry(cacheDir, { key, target, summary });
-    wroteCache = true;
+  // This assertion script has one native ID. Other executors must supply explicit terminal rows.
+  const outcomes = shardCheck && (exitCode || summary.startsWith('PASS:'))
+    ? [{ id: SHARD_CHECK, status: exitCode ? 'failed' : 'passed' }]
+    : normalizeOutcomes(execResult.outcomes);
+  const clean = { key, target, cacheHit: false, executed: true, wroteCache: false, exitCode,
+    summary, stderr, outcomes, alert: false, discrepancies: [] };
+  if (hit && exitCode === 0 && JSON.stringify(cached.outcomes) === JSON.stringify(outcomes)) {
+    return { ...hit, executed: true, verified: true };
   }
+  const writable = canWriteCache(env, { readOnly });
+  if (reason || hit) {
+    if (writable) fs.rmSync(file, { force: true });
+    const discrepancy = { key, target, alert: true, reason: reason || 'outcome-mismatch',
+      cached: cached?.outcomes ?? null, clean: outcomes, exitCode };
+    const dir = env.RUNNER_TEMP || path.join(root, '.tmp');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'test-cache-discrepancies.jsonl'), `${JSON.stringify(discrepancy)}\n`);
+    return { ...clean, alert: true, discrepancies: [discrepancy] };
+  }
+  if (exitCode === 0 && writable && outcomes?.every(row => row.status === 'passed')) {
+    writeCacheEntry(cacheDir, { key, target, summary, outcomes });
+    clean.wroteCache = true;
+  }
+  return clean;
+}
 
-  return {
-    key,
-    target,
-    cacheHit: false,
-    executed: true,
-    wroteCache,
-    exitCode,
-    summary,
-    stderr,
-  };
+function verifyCacheHit(options) {
+  return runCachedTask({ ...options, verifyHits: true });
 }
 
 function verifyHits({ root = process.cwd() } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-test-cache-verify-'));
   try {
     const cacheDir = path.join(tmp, 'cache');
-    const realTargetScript = 'scripts/ci-hosted/shard-selfcheck.cjs';
+    const realTargetScript = SHARD_CHECK;
     if (!fs.existsSync(path.join(root, realTargetScript))) {
       throw new Error(`Real verification target missing: ${realTargetScript}`);
     }
@@ -316,16 +345,30 @@ function parseRunArgs(argv) {
   return { ...opts, command: cmdPart[0] || '', args: cmdPart.slice(1) };
 }
 
+function reportAlert(result) {
+  if (result.alert) console.error(`::warning title=Cache verification failed::${result.key} ${result.discrepancies[0].reason}`);
+}
+
 function main(argv = process.argv.slice(2)) {
-  if (argv.includes('--verify-hits')) {
+  const flags = argv.slice(0, argv.includes('--') ? argv.indexOf('--') : argv.length);
+  if (flags.includes('--verify-hits') && !flags.includes('--run')) {
     const report = verifyHits();
+    // Sample the actual restored helper entry from the preceding hosted --run step.
+    const sample = verifyCacheHit({
+      cacheDir: parseRunArgs(flags).cacheDir || path.join(process.env.RUNNER_TEMP || '.tmp', 'ci-hosted-test-cache'),
+      target: report.target, command: 'node', args: [SHARD_CHECK],
+    });
+    report.sample = sample;
+    report.ok = !sample.alert && sample.exitCode === 0 && Boolean(sample.outcomes);
+    reportAlert(sample);
+    process.exitCode = sample.exitCode || (sample.outcomes ? 0 : 1);
     console.log(JSON.stringify(report));
     return report;
   }
-  if (argv.includes('--run')) {
+  if (flags.includes('--run')) {
     const opts = parseRunArgs(argv);
     if (!opts.target || !opts.command) {
-      throw new Error('Usage: node scripts/ci-hosted/test-cache.cjs --run --target <name> [--cache-dir <dir>] [--inputs f1,f2] -- <cmd> [args...]');
+      throw new Error('Usage: node scripts/ci-hosted/test-cache.cjs --run [--verify-hits] --target <name> [--cache-dir <dir>] --inputs f1,f2 -- <cmd> [args...]');
     }
     const result = runCachedTask({
       root: process.cwd(),
@@ -334,17 +377,23 @@ function main(argv = process.argv.slice(2)) {
       command: opts.command,
       args: opts.args,
       inputFiles: opts.inputs,
+      verifyHits: flags.includes('--verify-hits'),
       env: process.env,
     });
+    reportAlert(result);
     if (result.summary) console.log(result.summary);
     if (result.stderr) console.error(result.stderr);
     console.log(JSON.stringify({
       target: result.target,
-      key: result.key.slice(0, 12),
+      key: result.key,
       cacheHit: result.cacheHit,
       executed: result.executed,
       wroteCache: result.wroteCache,
       exitCode: result.exitCode,
+      outcomes: result.outcomes,
+      verified: result.verified,
+      alert: result.alert,
+      discrepancies: result.discrepancies,
     }));
     process.exitCode = result.exitCode;
     return result;
@@ -371,6 +420,7 @@ module.exports = {
   readCacheEntry,
   writeCacheEntry,
   runCachedTask,
+  verifyCacheHit,
   verifyHits,
   parseRunArgs,
 };
