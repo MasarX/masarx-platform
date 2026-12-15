@@ -1,6 +1,6 @@
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
-const { timingCandidate } = require('../../../config/lint/test-timing.cjs');
+const { nativeViolations, timingCandidate } = require('../../../config/lint/test-timing.cjs');
 
 const WAIT = 'Wait for observable state';
 const TIMER = 'Await the operation or observable state';
@@ -183,4 +183,34 @@ test('requireTimingReasons matches strict results by filePath and fails closed w
     b: 1,
     missingError: 'Missing strict timing lint result for /c.ts',
   });
+});
+
+test.each([
+  'sleep 1', '/bin/sleep 2', '/usr/bin/sleep 2', 'command sleep 1',
+  'timeout -k 1 5 sleep 1', 'if true; then timeout --foreground 2 command sleep 1; fi',
+  'command timeout -v --foreground 2 timeout 3 /bin/sleep "$delay"',
+  ...[';', '&', '|', '(', '{'].map((separator) => 'true' + separator + 'sleep 1'),
+  ...['then', 'do', 'else', 'elif', 'if', 'while', 'exec'].map((keyword) => keyword + ' sleep 1'),
+])('detects shell sleep in %s', (source) => {
+  expect(nativeViolations('probe.sh', source)).toEqual([expect.stringContaining('probe.sh:1:')]);
+});
+
+test.each([
+  'sleep() { :; }', 'sleep () { :; }', 'echo sleep 1', 'command sleep', 'timeout sleep 1',
+  'echo "command sleep 1" # sleep 2', 'gift sleep 1',
+  '# observable-polling -- Check service readiness.\ncommand sleep 1',
+  '# diagnostic-deadline -- Bound trace capture.\ntimeout 5 sleep 1',
+])('allows shell source without an unexplained sleep in %s', (source) => {
+  expect(nativeViolations('probe.sh', source)).toEqual([]);
+});
+
+test('scans ambiguous timeout prefixes within 50 ms', () => {
+  const source = 'timeout\t' + '-!\tcommand\ttimeout\t'.repeat(500);
+  // Also exercise the scanner past the file-level sleep prefilter.
+  const start = performance.now();
+  const plain = nativeViolations('probe.sh', source);
+  const scanned = nativeViolations('probe.sh', source + '\n# sleep');
+  expect(performance.now() - start).toBeLessThan(50);
+  expect(plain).toEqual([]);
+  expect(scanned).toEqual([]);
 });
