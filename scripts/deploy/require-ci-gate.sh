@@ -39,11 +39,13 @@ if ! jq -se --arg sha "$sha" --argjson suites "$suites" --argjson tier3_suites "
       and .head_sha == $sha and .app.slug == "github-actions")
     | select(.check_suite.id as $suite | $suites | index($suite));
   def latest_passed: max_by(.id) | .status == "completed" and .conclusion == "success";
-  # Nightly check suites belong to the caller. Its scanning gate also requires the reusable CI and extended jobs.
-  [ .[1] | evidence(["code-scanning-gate", "tier3 / code-scanning-gate"]; $tier3_suites) ] as $tier3
+  # Nightly check suites belong to the caller. nightly-gate requires the reusable CI, extended tests and code-scanning-gate.
+  [ .[1] | evidence(["nightly-gate", "tier3 / nightly-gate"]; $tier3_suites) ] as $tier3
+  | [ .[1] | evidence(["code-scanning-gate", "tier3 / code-scanning-gate"]; $tier3_suites) ] as $scan
   | ([ .[0] | evidence(["ci-gate"]; $suites) ] + $tier3 | latest_passed)
     and ($tier3 | length == 0 or latest_passed)
+    and ($scan | length == 0 or latest_passed)
 ' <<< "$checks"$'\n'"$tier3_checks" > /dev/null; then
-  printf '%s\n' 'Release requires a successful ci-gate or code-scanning-gate from the latest qualifying check on the exact SHA, and a successful latest Tier 3 scanning gate when present.' >&2
+  printf '%s\n' 'Release requires a successful ci-gate or nightly-gate from the latest qualifying check on the exact SHA, and a successful latest Tier 3 nightly-gate and code-scanning-gate when present.' >&2
   exit 1
 fi
