@@ -32,6 +32,9 @@ test.each([
   ['earlier failed standalone apply', true, false, 'refused', 'previous apply failed at run 41'],
   ['later failed Tier 3 apply', false, true, 'refused', 'previous apply failed at run 43'],
   ['later failed nested Tier 3 apply', false, true, 'refused', 'previous apply failed at run 43', 'nested'],
+  ['direct promotion after the reusable suite', true, false, 'allow', 'previous apply at run 43 concluded success', 'direct'],
+  ['direct promotion skipped after the suite', false, false, 'allow', 'previous apply at run 41 concluded success', 'direct-skipped'],
+  ['nested promotion skipped by the suite', false, false, 'allow', 'previous apply at run 41 concluded success', 'nested-skipped'],
   ['pre-cutover Tier 3 run without any deploy job', false, false, 'allow', 'previous apply at run 41 concluded success'],
   ['nested Tier 3 was skipped by ref classification', false, false, 'allow', 'previous apply at run 41 concluded success', 'skipped'],
 ])('uses DEV recovery history across the cutover: %s', async (_label, oldFailure, newFailure, result, detail, layout = null) => {
@@ -43,11 +46,14 @@ test.each([
   ] });
   const oldJob = jobRecord(411, { conclusion: oldFailure ? 'failure' : 'success' });
   const newJob = jobRecord(431, {
-    name: layout ? 'tier3 / promote-dev / database' : 'promote-dev / database',
-    conclusion: 'failure', completed_at: later,
+    name: layout === 'nested' ? 'tier3 / promote-dev / database' : 'promote-dev / database',
+    conclusion: newFailure ? 'failure' : 'success', completed_at: later,
   });
   if (layout) tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/nightly-suite.yml@${tip}` });
-  if (newFailure) tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/deploy.yml@${tip}` });
+  const hasDatabase = newFailure || layout === 'direct';
+  if (hasDatabase || layout?.endsWith('-skipped')) {
+    tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/deploy.yml@${tip}` });
+  }
   const get = jest.fn(endpoint => {
     const url = new URL(endpoint, 'https://example.test');
     if (url.pathname === '/git/ref/heads/main') return { object: { sha: tip } };
@@ -58,8 +64,9 @@ test.each([
     if (url.pathname === '/check-suites/141/check-runs') return checkHistory(oldJob);
     if (url.pathname === '/check-suites/143/check-runs') {
       const name = url.searchParams.get('check_name');
-      if (name === 'tier3' && layout === 'skipped') return checkHistory(jobRecord(431, { name, conclusion: 'skipped' }));
-      return name === newJob.name && newFailure ? checkHistory(newJob) : checkHistory();
+      const skipped = { skipped: 'tier3', 'direct-skipped': 'promote-dev', 'nested-skipped': 'tier3 / promote-dev' };
+      if (name === skipped[layout]) return checkHistory(jobRecord(431, { name, conclusion: 'skipped' }));
+      return name === newJob.name && hasDatabase ? checkHistory(newJob) : checkHistory();
     }
     if (url.pathname === '/actions/jobs/411') return oldJob;
     if (url.pathname === '/actions/jobs/431') return newJob;

@@ -59,3 +59,18 @@ jobs:
     with:
       mode: ${{ needs.classify-ref.outputs.mode }}
       expected_sha: ${{ inputs.expected_sha }}
+
+  # Only the main deployment inherits secrets. The suite also runs on diagnostic branches.
+  promote-dev:
+    needs: [classify-ref, tier3]
+    if: github.ref == 'refs/heads/main' && needs.classify-ref.outputs.mode == 'main'
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit
+    with:
+      environment: dev
+      mode: deploy
+      expected_sha: ${{ github.sha }}

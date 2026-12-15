@@ -98,7 +98,6 @@ describe('Deploy and nightly workflow security and structure', () => {
 
   test('DEV, staging and release workflows use native GitHub Actions environments, workflow_call promotion and attestation', () => {
     const nightly = readWorkflow('nightly.yml').doc;
-    const nightlySuite = readWorkflow('nightly-suite.yml').doc;
     const deploy = readWorkflow('deploy.yml').doc;
     const deployStg = readWorkflow('deploy-stg.yml').doc;
     const releaseOnTag = readWorkflow('release-on-tag.yml').doc;
@@ -108,8 +107,8 @@ describe('Deploy and nightly workflow security and structure', () => {
     expect(nightly.on.schedule).toBeDefined();
     expect(deploy.on.schedule).toBeUndefined();
     expect(deploy.on.workflow_call).toBeDefined();
-    expect(nightlySuite.jobs['promote-dev'].uses).toBe('./.github/workflows/deploy.yml');
-    expect(nightlySuite.jobs['promote-dev'].with).toMatchObject({ environment: 'dev', mode: 'deploy' });
+    expect(nightly.jobs['promote-dev'].uses).toBe('./.github/workflows/deploy.yml');
+    expect(nightly.jobs['promote-dev'].with).toMatchObject({ environment: 'dev', mode: 'deploy' });
 
     // Staging and release are tag-push triggered
     expect(deployStg.on.push.tags).toBeDefined();
