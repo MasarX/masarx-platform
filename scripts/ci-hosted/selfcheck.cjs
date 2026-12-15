@@ -6,6 +6,7 @@ const fs = require('node:fs'); const path = require('node:path'); const crypto =
 const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
 const { evaluate, identity, parseList, resultDetails, relativeFile } = require('./jest.cjs');
+const { reconcile } = require('./vitest.cjs');
 const { checkCommand, checkResults, checkCollection, checkAssignments } = require('./test-selection-guard.cjs');
 for (const flag of ['--grep=smoke', '-t case', '--testNamePattern=one', '--only', '--passWithNoTests']) {
   assert.throws(() => checkCommand('test ' + flag), /selection/);
@@ -17,6 +18,10 @@ const collection = { cases: [nativeCase, otherLeg], complete: true, errors: [] }
 assert.equal(checkAssignments(checkCollection(collection, [nativeCase.file]), [[nativeCase], [otherLeg]]).total, 2);
 assert.throws(() => checkAssignments(collection.cases, [[nativeCase], [nativeCase]]), /overlapping/);
 assert.throws(() => checkCollection({ ...collection, complete: false }, [nativeCase.file]), /Incomplete/);
+const vitestCase = { ...nativeCase, suite: 'vitest', status: 'passed' };
+const vitestReport = { shard: '1/2', cases: [vitestCase], reason: 'passed', unhandledErrors: 0 };
+assert.equal(reconcile([vitestCase], vitestReport, '1/2', 0).total, 1);
+assert.throws(() => reconcile([{ ...vitestCase, id: 'other' }], vitestReport, '1/2', 0), /missing/);
 const { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch } = require('./backend.cjs');
 const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { handleRequest, handleConnect } = require('./deny-egress.cjs');
