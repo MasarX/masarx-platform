@@ -637,8 +637,63 @@ test('nightly reports fresh-checkout failure without publishing credentials or s
   ]);
 });
 
+test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shards and rejects unknown shards', () => {
+  const bad = runNightlyShell(':', ':', { hosted: true, extendedShard: 'unknown' });
+  expect(bad.status).toBe(1);
+  expect(bad.stderr).toContain('Extended tests received an unknown shard: unknown');
+  expect(fs.readdirSync(root).some(name => name.startsWith('.nightly-'))).toBe(false);
+
+  const shardSuites = {};
+  const sharedSetup = new Set([
+    'Pinned Node version',
+    'Nightly suite inventory',
+    'Empty known failure baseline',
+    'Loopback fixture safety',
+    'Available local fixture ports',
+    'Locked dependency install',
+    'Disposable loopback fixture network',
+    'Start local Supabase',
+    'Seed synthetic integration fixtures',
+    'Install locked Chromium',
+    'Stop local Supabase',
+    'Remove local fixture network',
+  ]);
+  for (const shard of ['console', 'portal-fieldops-v2']) {
+    fs.rmSync(path.join(root, 'result.json'), { force: true });
+    fs.rmSync(path.join(root, 'nightly.log'), { force: true });
+    const run = runNightlyShell(':', ':', {
+      hosted: true,
+      extendedShard: shard,
+      npmFixture: 'if [[ -n "${PLAYWRIGHT_JSON_OUTPUT_NAME:-}" ]]; then echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
+      visualFiles: ['dashboard.spec.ts'],
+    });
+    expect(run.error).toBeUndefined();
+    expect(run.status).toBe(0);
+    const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
+    shardSuites[shard] = result.suites
+      .filter(entry => entry.status !== 'out-of-scope' && !sharedSetup.has(entry.name))
+      .map(entry => entry.name);
+  }
+  expect(shardSuites.console).toEqual(['Console E2E']);
+  expect(shardSuites['portal-fieldops-v2']).toEqual([
+    'Calendar properties and production contracts',
+    'Edge smoke',
+    'Portal shared and accessibility E2E',
+    'FieldOps mobile web E2E',
+    'Build local FieldOps web export',
+    'FieldOps E2E',
+    'Install locked WebKit for FieldOps PWA',
+    'FieldOps PWA',
+    'Seed Console V2 live-readiness fixture',
+    'Console V2 backend E2E',
+    'Console V2 visual',
+  ]);
+  const allSharded = Object.values(shardSuites).flat();
+  expect(new Set(allSharded).size).toBe(allSharded.length);
+});
+
 function runNightlyShell(signal, supabase = 'exit 1', {
-  hosted = false, hostedEnv = {}, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0, visualFiles = [],
+  hosted = false, extendedShard = '', hostedEnv = {}, npmFixture = ':', fixtureValue = '', preflightFixture = ':', reportDirectoryExitCode = 0, visualFiles = [],
 } = {}) {
   const bash = process.platform === 'win32'
     ? path.resolve(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)[0],
@@ -718,7 +773,8 @@ function runNightlyShell(signal, supabase = 'exit 1', {
     GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
     GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha,
   }, hostedEnv);
-  const invocation = hosted ? 'bash -O nocasematch scripts/ci/nightly-full.sh --hosted-extended'
+  const extendedArg = extendedShard ? `--hosted-extended=${extendedShard}` : '--hosted-extended';
+  const invocation = hosted ? `bash -O nocasematch scripts/ci/nightly-full.sh ${extendedArg}`
     : 'bash scripts/ci/nightly-full.sh';
   return spawnSync(bash, ['-c', 'export PATH="$PWD/bin:$PATH"; ' + invocation], {
     cwd: root, encoding: 'utf8', timeout: 20000, windowsHide: true,

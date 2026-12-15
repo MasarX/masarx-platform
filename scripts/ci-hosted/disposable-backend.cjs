@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
@@ -25,6 +25,11 @@ const { createEdgeDbJwt, isJwtSignedWithSecret } = require('../ops/workspace/edg
 
 const downloadSigner = 'ui-resource-download';
 const labelRenderer = 'label-renderer';
+const DETERMINISTIC_LOOPBACK_AUTH_SEED = 'masarx-fieldops-disposable-loopback-fixture-v1:127.0.0.1:54321';
+
+function deterministicLoopbackJwtSecret() {
+  return createHash('sha256').update(DETERMINISTIC_LOOPBACK_AUTH_SEED).digest('hex');
+}
 const env = {
   PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8',
   DOCKER_HOST: 'unix:///var/run/docker.sock', SUPABASE_TELEMETRY_DISABLED: 'true',
@@ -110,7 +115,7 @@ async function checkEdgeHealth(url, name, headers) {
   assert((await result.json())?.[field] === value, 'Unexpected Edge function health response');
 }
 
-async function start(workdir, withDownloadSigner, requestedFunctions) {
+async function start(workdir, withDownloadSigner, requestedFunctions, { deterministicLoopbackAuth = false } = {}) {
   let guard;
   let step = 'prepare: configuration';
   try {
@@ -128,6 +133,10 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     const withLabelWorker = withLabelRenderer && edgeFunctions.includes('api-caller');
     const services = withEdgeRuntime ? ['postgrest', 'edge-runtime'] : ['postgrest'];
     const withInviteMailbox = Boolean(readDisposableInviteCallback());
+    if (deterministicLoopbackAuth) {
+      assert(isDisposableHostedCi(process.env) && !withDownloadSigner && edgeFunctions.length === 0 && !withInviteMailbox,
+        'Deterministic loopback auth is only allowed for isolated 127.0.0.1 disposable fixtures');
+    }
     if (withInviteMailbox) services.push('mailpit');
     const integrationPins = readHostedIntegrationPins();
     const pins = [...dbPins, ...services.map(role => {
@@ -189,7 +198,7 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       return false;
     }
     step = 'start: stack configuration';
-    const jwtSecret = randomBytes(32).toString('hex');
+    const jwtSecret = deterministicLoopbackAuth ? deterministicLoopbackJwtSecret() : randomBytes(32).toString('hex');
     const edgeEnv = withEdgeRuntime ? {
       EDGE_SUPABASE_URL: 'http://kong:8000',
       EDGE_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${ports.apiPort}`,
@@ -316,6 +325,9 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       stackEnvironment(await status());
     const values = { DATABASE_URL, DATABASE_URL_DIRECT, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY };
     assertPorts(values);
+    if (deterministicLoopbackAuth) {
+      assert.equal(new URL(SUPABASE_URL).hostname, '127.0.0.1', 'Deterministic loopback auth requires 127.0.0.1');
+    }
     assert(isJwtSignedWithSecret(SUPABASE_ANON_KEY, jwtSecret), 'Unexpected anon signing key');
     assert(isJwtSignedWithSecret(SUPABASE_SERVICE_ROLE_KEY, jwtSecret), 'Unexpected service signing key');
     assert.notEqual(SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY);
@@ -376,18 +388,30 @@ async function main() {
   'Disposable backend requires a Linux GitHub-hosted job');
   const workdir = path.join(RUNNER_TEMP, 'disposable-backend');
   const [command, ...options] = process.argv.slice(2);
-  const withDownloadSigner = options[0] === '--download-signer';
-  const edgeFunctions = withDownloadSigner ? options.slice(1) : options;
+  let withDownloadSigner = false;
+  let deterministicLoopbackAuth = false;
+  let index = 0;
+  while (index < options.length && options[index].startsWith('-')) {
+    if (options[index] === '--download-signer' && !withDownloadSigner) {
+      withDownloadSigner = true;
+    } else if (options[index] === '--deterministic-loopback-auth' && !deterministicLoopbackAuth) {
+      deterministicLoopbackAuth = true;
+    } else {
+      break;
+    }
+    index += 1;
+  }
+  const edgeFunctions = options.slice(index);
   if (command === 'start' && edgeFunctions.every(name => !name.startsWith('-'))) {
-    if (!await start(workdir, withDownloadSigner, edgeFunctions)) process.exitCode = 1;
+    if (!await start(workdir, withDownloadSigner, edgeFunctions, { deterministicLoopbackAuth })) process.exitCode = 1;
   } else if (command === 'stop' && options.length === 0) await stop(workdir);
   else {
-    const usage = 'start [--download-signer] [edge-function ...] or stop';
+    const usage = 'start [--download-signer] [--deterministic-loopback-auth] [edge-function ...] or stop';
     throw new ClassifiedFailure(`Expected ${usage}`, `expected ${usage}`);
   }
 }
 
-module.exports = { disposableAuthConfig };
+module.exports = { deterministicLoopbackJwtSecret, disposableAuthConfig };
 if (require.main === module) main().catch(error => {
   const command = process.argv[2];
   const step = command === 'start' || command === 'stop' ? command : 'command';

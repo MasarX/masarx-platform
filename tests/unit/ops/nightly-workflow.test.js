@@ -165,12 +165,17 @@ test('runs the complete hosted suite only on main and allows disposable branch d
   expect(reporter.on.workflow_run.workflows).toEqual([nightly.name, rehearsal.name, performance.name]);
   expect(workflow('renderer-upgrade-rehearsal.yml').on.workflow_call).toBeNull();
   expect(suite.jobs['extended-tests']['timeout-minutes']).toBe(46);
+  expect(suite.jobs['extended-tests'].name).toBe('Extended local browser and Edge tests (${{ matrix.shard }})');
+  expect(suite.jobs['extended-tests'].strategy).toEqual({
+    'fail-fast': false,
+    matrix: { shard: ['console', 'portal-fieldops-v2'] },
+  });
   expect(suite.jobs['extended-tests'].steps.at(-2)).toMatchObject({
     env: {
       NIGHTLY_DISPATCH_SHA: '${{ inputs.expected_sha }}',
       NIGHTLY_WORKSPACE_CACHED: '1',
     },
-    run: 'bash scripts/ci/nightly-full.sh --hosted-extended',
+    run: 'bash scripts/ci/nightly-full.sh --hosted-extended=${{ matrix.shard }}',
   });
   const mergeGate = publicCi.jobs['ci-gate'];
   expect(mergeGate.name).toBe('ci-gate');
@@ -186,7 +191,7 @@ test('always uploads only redacted extended suite diagnostics with policy retent
     uses: expect.stringMatching(/^actions\/upload-artifact@[a-f0-9]{40}$/),
     'continue-on-error': true,
     with: {
-      name: 'nightly-extended-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}',
+      name: 'nightly-extended-diagnostics-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}',
       path: 'ci-reports/nightly-extended/summary.txt\nci-reports/nightly-extended/failure-tails.log\n',
       'if-no-files-found': 'warn',
       'include-hidden-files': false,
@@ -217,6 +222,21 @@ test('requires the hosted suite, extended tests and exact-commit CodeQL before D
   });
   expect(publicCi.jobs['database-pgtap'].strategy.matrix.shard).toEqual([1, 2, 3, 4, 5, 6]);
   expect(publicCi.jobs['ci-gate'].needs).toContain('database-pgtap');
+});
+
+test('partitions all hosted-extended suites 1-to-1 across the 2 matrix shards with zero overlap', () => {
+  const shards = suite.jobs['extended-tests'].strategy.matrix.shard;
+  expect(shards).toEqual(['console', 'portal-fieldops-v2']);
+  const fullScript = readFileSync(resolve(root, 'scripts/ci/nightly-full.sh'), 'utf8');
+  const suitesScript = readFileSync(resolve(root, 'scripts/ci/nightly-suites.sh'), 'utf8');
+  for (const shard of shards) {
+    expect(fullScript).toContain(shard);
+    expect(suitesScript).toContain(`shard_includes ${shard}`);
+  }
+  expect(suitesScript).toContain('E2E_PROJECTS=console');
+  expect(suitesScript).toContain('--project=console');
+  expect(suitesScript).toContain('E2E_PROJECTS=portal,a11y,shared');
+  expect(suitesScript).toContain('--project=portal --project=a11y --project=shared');
 });
 
 test('runs full lint on a schedule without needing an event base SHA', () => {

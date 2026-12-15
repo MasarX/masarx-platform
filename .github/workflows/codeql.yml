@@ -31,7 +31,7 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      max-parallel: ${{ (github.event_name == 'pull_request' || github.workflow != 'CodeQL') && 1 || 2 }}
       matrix:
         # Merge protection expects pull requests to report both categories scanned on main.
         language: [javascript-typescript, actions]
@@ -104,6 +104,16 @@ jobs:
           NPM_CACHE_KEY: ${{ steps.workspace.outputs.npm-cache-key }}
           WORKSPACE_CACHE_KEY: ${{ steps.workspace.outputs.workspace-cache-key }}
           GRADLE_CACHE_KEY: ${{ steps.gradle.outputs.cache-key }}
+          FIXTURE_APKS_CACHE_KEY: >-
+            fieldops-fixture-apks-v1-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('package-lock.json', '.nvmrc', 'apps/fieldops/**', 'packages/**',
+            'tests/e2e/fieldops-e2e-detox/**', 'config/ci/fieldops-android.json',
+            'config/ci/mobile-fieldops-release-env-contract.json',
+            'scripts/utils/load-public-env.js', 'scripts/utils/env-file.js',
+            'scripts/ops/fieldops-release-contract.js',
+            'scripts/ops/mobile/fieldops-expo-peer-resolver.cjs',
+            'scripts/ci-hosted/disposable-backend.cjs',
+            '.github/workflows/fieldops-android-detox.yml') }}
         run: |
           python3 -I - <<'PY'
           import json
@@ -135,6 +145,7 @@ jobs:
               "node-cache-Linux-x64-npm-": "NPM_CACHE_KEY",
               "ci-workspace-dependencies-": "WORKSPACE_CACHE_KEY",
               "fieldops-gradle-v1-": "GRADLE_CACHE_KEY",
+              "fieldops-fixture-apks-v1-": "FIXTURE_APKS_CACHE_KEY",
           }
           # A main cache under a pinned prefix is protected only while current main restores its exact key.
           pinned_prefixes = (pins["images"]["prefix"], sdk_prefix, "k6-go-modules-", *checkout_keys)

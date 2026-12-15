@@ -27,10 +27,14 @@ jobs:
     uses: ./.github/workflows/public-ci.yml
 
   extended-tests:
-    name: Extended local browser and Edge tests
+    name: Extended local browser and Edge tests (${{ matrix.shard }})
     if: inputs.mode == 'main' || inputs.mode == 'branch'
     runs-on: ubuntu-24.04
     timeout-minutes: 46
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [console, portal-fieldops-v2]
     permissions:
       contents: read
     steps:
@@ -62,13 +66,13 @@ jobs:
         env:
           NIGHTLY_DISPATCH_SHA: ${{ inputs.expected_sha }}
           NIGHTLY_WORKSPACE_CACHED: '1'
-        run: bash scripts/ci/nightly-full.sh --hosted-extended
+        run: bash scripts/ci/nightly-full.sh --hosted-extended=${{ matrix.shard }}
       - name: Upload extended suite diagnostics
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         continue-on-error: true
         with:
-          name: nightly-extended-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: nightly-extended-diagnostics-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ci-reports/nightly-extended/summary.txt
             ci-reports/nightly-extended/failure-tails.log

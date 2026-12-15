@@ -246,7 +246,11 @@ test('warms one checksummed Gradle dependency cache on main pushes and restores 
     expect(restoreAt(job)).toBeGreaterThanOrEqual(0);
     expect(restoreAt(job)).toBeLessThan(buildAt(job));
     expect(job.steps.filter(step => step.uses === action)).toHaveLength(1);
-    expect(job.steps[restoreAt(job)].if).toBeUndefined();
+    if (job === android) {
+      expect(job.steps[restoreAt(job)].if).toBeUndefined();
+    } else {
+      expect(job.steps[restoreAt(job)].if).toBe("steps.fixture_apks.outputs.cache-hit != 'true'");
+    }
   }
   expect(restoreAt(detox.detox)).toBe(-1);
   const androidBuild = android.steps[buildAt(android)];

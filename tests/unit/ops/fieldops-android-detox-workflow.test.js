@@ -294,7 +294,9 @@ test('both Detox legs restore exact shared SDK pins and save verified misses onl
     const steps = workflow.jobs[jobId].steps;
     const installsAt = 2 + jobPackages.length;
     expect(steps[installsAt]).toEqual(install);
-    expect(steps.filter(step => step.uses?.startsWith('actions/cache/'))).toHaveLength(2 * jobPackages.length);
+    const sdkCacheSteps = steps.filter(step => step.uses?.startsWith('actions/cache/') &&
+      (step.id?.startsWith('sdk_') || step.with?.key?.includes('steps.sdk_')));
+    expect(sdkCacheSteps).toHaveLength(2 * jobPackages.length);
     for (const [index, prefix] of jobPackages.entries()) {
       const restore = steps[2 + index];
       const save = steps[installsAt + 1 + index];
@@ -492,7 +494,7 @@ timeout() {
 }
 node() {
   printf '%s\n' "$*"
-  if [[ "$*" == 'scripts/ci-hosted/disposable-backend.cjs start' ]]; then
+  if [[ "$*" == 'scripts/ci-hosted/disposable-backend.cjs start --deterministic-loopback-auth' ]]; then
     return "$BACKEND_STATUS"
   fi
 }
@@ -505,7 +507,7 @@ node() {
   expect(result.error).toBeUndefined();
   expect(result.status).toBe(expected);
   expect(result.stdout).toContain('emulator started');
-  expect(result.stdout).toContain('disposable-backend.cjs start');
+  expect(result.stdout).toContain('disposable-backend.cjs start --deterministic-loopback-auth');
   expect(result.stdout.includes('fieldops-fixture.cjs seed')).toBe(backendStatus === 0);
   expect(result.stdout.includes('fieldops-fixture.cjs attestation off')).toBe(backendStatus === 0);
   expect(result.stdout.includes('fieldops-fixture.cjs onboard')).toBe(backendStatus === 0);
@@ -513,4 +515,116 @@ node() {
   expect(result.stderr).toContain('Disposable backend setup:');
   expect(setup.run).toMatch(/\) &\nboot_pid=\$!/);
   expect(writesSteps[writesSteps.indexOf(setup) + 1].run).toBe('bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh');
+});
+
+test('fixture-detox caches verified deterministic fixture APKs and fails closed on corruption', () => {
+  const { deterministicLoopbackJwtSecret } = require('../../../scripts/ci-hosted/disposable-backend.cjs');
+  expect(deterministicLoopbackJwtSecret()).toMatch(/^[a-f0-9]{64}$/);
+  expect(deterministicLoopbackJwtSecret()).toBe(deterministicLoopbackJwtSecret());
+
+  const fixtureJob = workflow.jobs['fixture-detox'];
+  expect(fixtureJob.env.FIELDOPS_FIXTURE_EMULATOR_SUPABASE_URL).toBe('http://127.0.0.1:54321');
+  const restore = writesSteps.find(step => step.id === 'fixture_apks_cache');
+  const verify = writesSteps.find(step => step.id === 'fixture_apks');
+  const setupJava = writesSteps.find(step => step.uses?.startsWith('actions/setup-java@'));
+  const gradleCache = writesSteps.find(step => step.id === 'gradle_cache');
+  const buildApks = writesSteps.find(step => step.id === 'build_apks');
+  const save = writesSteps.find(step => step.name === 'Save verified fixture APKs cache');
+  expect(restore.uses).toBe('actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+  expect(restore.with.key).toContain('fieldops-fixture-apks-v1-${{ runner.os }}-${{ runner.arch }}-');
+  for (const input of [
+    'package-lock.json',
+    '.nvmrc',
+    'apps/fieldops/**',
+    'packages/**',
+    'tests/e2e/fieldops-e2e-detox/**',
+    'config/ci/fieldops-android.json',
+    'config/ci/mobile-fieldops-release-env-contract.json',
+    'scripts/utils/load-public-env.js',
+    'scripts/utils/env-file.js',
+    'scripts/ops/fieldops-release-contract.js',
+    'scripts/ops/mobile/fieldops-expo-peer-resolver.cjs',
+    'scripts/ci-hosted/disposable-backend.cjs',
+    '.github/workflows/fieldops-android-detox.yml',
+  ]) {
+    expect(restore.with.key).toContain(`'${input}'`);
+  }
+  expect(restore.with.path).toContain('apks.sha256');
+  for (const step of [setupJava, gradleCache, buildApks]) {
+    expect(step.if).toBe("steps.fixture_apks.outputs.cache-hit != 'true'");
+  }
+  expect(save.uses).toBe('actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+  expect(save.if).toContain("github.ref == 'refs/heads/main'");
+  expect(save.if).toContain('github.event.repository.fork == false');
+  expect(save.if).toContain("steps.fixture_apks.outputs.cache-hit != 'true'");
+  expect(save.if).toContain("steps.build_apks.outcome == 'success'");
+  expect(save.with.key).toBe('${{ steps.fixture_apks_cache.outputs.cache-primary-key }}');
+
+  const runVerify = ({ hit, corrupt = false, badCert = false }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldops-apk-cache-'));
+    try {
+      const apkDir = path.join(dir, 'apks');
+      const toolsDir = path.join(dir, 'sdk', 'build-tools', buildTools);
+      const output = path.join(dir, 'github-output');
+      fs.mkdirSync(apkDir, { recursive: true });
+      fs.mkdirSync(toolsDir, { recursive: true });
+      fs.writeFileSync(output, '');
+      const files = ['fieldops.apk', 'fieldops-androidTest.apk', 'location-fixture.apk'];
+      const lines = files.map(file => {
+        const content = `synthetic-${file}`;
+        fs.writeFileSync(path.join(apkDir, file), corrupt && file === 'fieldops.apk' ? 'corrupted' : content);
+        return `${createHash('sha256').update(content).digest('hex')}  ${file}`;
+      });
+      fs.writeFileSync(path.join(apkDir, 'apks.sha256'), lines.join('\n') + '\n');
+      fs.writeFileSync(path.join(toolsDir, 'apksigner'), [
+        '#!/usr/bin/env bash',
+        'if [[ "$3" == *androidTest.apk && "$BAD_CERT" == true ]]; then',
+        '  echo "Signer #1 certificate SHA-256 digest: ' + 'b'.repeat(64) + '"',
+        'else',
+        '  echo "Signer #1 certificate SHA-256 digest: ' + 'a'.repeat(64) + '"',
+        'fi',
+      ].join('\n'), { mode: 0o700 });
+      fs.writeFileSync(path.join(toolsDir, 'aapt'), [
+        '#!/usr/bin/env bash',
+        'if [[ "$2" == badging ]]; then',
+        '  if [[ "$3" == *location-fixture.apk ]]; then echo "package: name=\'com.masarx.fieldops.locationfixture\'";',
+        '  else echo "package: name=\'com.masarx.fieldops.ci\'"; fi',
+        'else',
+        '  echo \'A: android:name="androidx.test.runner.AndroidJUnitRunner"\'',
+        '  echo \'A: android:targetPackage(0x01010021)="com.masarx.fieldops.ci"\'',
+        'fi',
+      ].join('\n'), { mode: 0o700 });
+      const res = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-s'], {
+        input: verify.run,
+        env: {
+          ...process.env,
+          BASH_ENV: '',
+          ANDROID_HOME: path.join(dir, 'sdk'),
+          ANDROID_BUILD_TOOLS: buildTools,
+          FIELDOPS_DETOX_APK_DIR: apkDir,
+          NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: 'com.masarx.fieldops.ci',
+          FIXTURE_APKS_CACHE_HIT: String(hit),
+          BAD_CERT: String(badCert),
+          GITHUB_OUTPUT: output,
+        },
+        encoding: 'utf8',
+        timeout: 5000,
+        windowsHide: true,
+      });
+      expect(res.error).toBeUndefined();
+      expect(res.status).toBe(0);
+      return {
+        output: fs.readFileSync(output, 'utf8').trim(),
+        dirExists: fs.existsSync(apkDir),
+        stdout: res.stdout,
+      };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  expect(runVerify({ hit: true })).toMatchObject({ output: 'cache-hit=true', dirExists: true });
+  expect(runVerify({ hit: true, corrupt: true })).toMatchObject({ output: 'cache-hit=false', dirExists: false });
+  expect(runVerify({ hit: true, badCert: true })).toMatchObject({ output: 'cache-hit=false', dirExists: false });
+  expect(runVerify({ hit: false })).toMatchObject({ output: 'cache-hit=false', dirExists: false });
 });
