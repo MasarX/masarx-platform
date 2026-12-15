@@ -723,10 +723,10 @@ jobs:
         id: whitespace
         if: ${{ !cancelled() && matrix.shard == 1 && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}
         run: git -c core.whitespace=cr-at-eol diff --check "$LOCAL_GATE_BASE_SHA" HEAD --
-      - name: Check changed Console V2 formatting
-        id: console_v2_format
+      - name: Check changed source lint and formatting
+        id: source_checks
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && steps.lint_base.outcome == 'success' && github.event_name == 'pull_request' }}
-        run: node scripts/ci-hosted/console-v2-format.cjs "$LOCAL_GATE_BASE_SHA" HEAD
+        run: node scripts/ci-hosted/tasks.cjs source --base "$LOCAL_GATE_BASE_SHA" --head HEAD
       - name: Require CI coverage or an active quarantine for every test suite
         id: suite_coverage
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
@@ -804,7 +804,7 @@ jobs:
           UNIT: ${{ steps.jest_gate.outcome }}
           LINT_BASE: ${{ steps.lint_base.outcome }}
           WHITESPACE: ${{ steps.whitespace.outcome }}
-          CONSOLE_V2_FORMAT: ${{ steps.console_v2_format.outcome }}
+          SOURCE_CHECKS: ${{ steps.source_checks.outcome }}
           COVERAGE: ${{ steps.suite_coverage.outcome }}
           LOG_BOUNDARY: ${{ steps.log_boundary.outcome }}
           IMPORT_LOCK: ${{ steps.import_lock.outcome }}
@@ -816,7 +816,7 @@ jobs:
           printf '### Unit Jest and Lint\n\n' >> "$GITHUB_STEP_SUMMARY"
           printf -- '- %s: %s\n' \
             'Unit Jest' "$UNIT" 'Fetch lint base' "$LINT_BASE" \
-            'Changed-line whitespace' "$WHITESPACE" 'Console V2 formatting' "$CONSOLE_V2_FORMAT" \
+            'Changed-line whitespace' "$WHITESPACE" 'Source lint and formatting' "$SOURCE_CHECKS" \
             'Suite coverage' "$COVERAGE" 'Log boundary' "$LOG_BOUNDARY" \
             'Edge import lock' "$IMPORT_LOCK" 'Edge preparation' "$EDGE_PREP" \
             'Label renderer setup' "$EDGE_RUNTIME" 'Label renderer preview' "$EDGE_PREVIEW" \
