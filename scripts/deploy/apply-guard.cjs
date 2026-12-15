@@ -195,6 +195,12 @@ async function evaluate(get, env, record) {
   const isTag = env.GITHUB_REF?.startsWith('refs/tags/');
 
   const tip = await mainTip(get);
+  const maxHistoryDays = 400;
+  const historyDays = env.DB_APPLY_HISTORY_DAYS || defaultHistoryDays;
+  // GitHub returns no runs for a created= range starting before 1970, which would read as "no previous apply".
+  if (!/^[1-9]\d*$/.test(historyDays) || Number(historyDays) > maxHistoryDays) {
+    throw new Error(`DB_APPLY_HISTORY_DAYS must be a positive whole number of days, at most ${maxHistoryDays}`);
+  }
 
   if (!isTag && env.GITHUB_EVENT_NAME === 'push') {
     let replacement;
@@ -226,13 +232,7 @@ async function evaluate(get, env, record) {
   }
 
   const now = Date.now();
-  const maxHistoryDays = 400;
-  const historyDays = (isTag && env.DB_APPLY_HISTORY_DAYS) || defaultHistoryDays;
   const historyStart = new Date(now - Number(historyDays) * 24 * 60 * 60 * 1000);
-  // GitHub returns no runs for a created= range starting before 1970, which would read as "no previous apply".
-  if (!/^[1-9]\d*$/.test(historyDays) || Number(historyDays) > maxHistoryDays) {
-    throw new Error(`DB_APPLY_HISTORY_DAYS must be a positive whole number of days, at most ${maxHistoryDays}`);
-  }
   if (isTag && !(await releaseRefAllowed(get, env, record, tip))) return 'refused';
   const isoSecond = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const created = encodeURIComponent(`${isoSecond(historyStart)}..${isoSecond(new Date(now))}`);
