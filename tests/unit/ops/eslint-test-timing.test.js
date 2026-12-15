@@ -1,5 +1,6 @@
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
+const { timingCandidate } = require('../../../config/lint/test-timing.cjs');
 
 const WAIT = 'Wait for observable state';
 const TIMER = 'Await the operation or observable state';
@@ -63,25 +64,123 @@ const probes = [
   ['tests/unit/probe.test.js', 'jest.setTimeout(1000); await jest.advanceTimersByTimeAsync(50);', null],
 ];
 
-test('test timing lint rejects fixed waits and one-shot counts and accepts retrying checks', () => {
+const indirect = 'timing/no-indirect-wait';
+const direct = 'no-restricted-syntax';
+const timingCases = [
+  ['timer alias with a neutral name', 'const arm = setTimeout; new Promise(r => arm(r, 100));', TIMER, indirect],
+  ['timer alias named delay', 'const delay = setTimeout; new Promise(r => delay(r, 100));', TIMER, direct],
+  ['global promise wrapper', 'new Promise(r => globalThis.setTimeout(r, 10));', TIMER, direct],
+  ['window promise wrapper', 'new Promise(r => window.setTimeout(r, 10));', TIMER, direct],
+  ['named timer import', 'import { setTimeout as nap } from "timers/promises"; await nap(20);', TIMER, indirect],
+  ['namespace timer import', 'import * as clock from "node:timers/promises"; await clock.setTimeout(20);', TIMER, indirect],
+  ['destructured require', 'const { setTimeout: nap } = require("node:timers/promises"); await nap(10);', TIMER, indirect],
+  ['dynamic timer import', 'const clock = await import("timers/promises"); await clock.setTimeout(20);', TIMER, indirect],
+  ['scheduler wait', 'await scheduler.wait(15);', TIMER, direct],
+  ['renamed scheduler', 'import { scheduler as clock } from "node:timers/promises"; await clock.wait(50);', TIMER, indirect],
+  ['blocking Atomics wait', 'Atomics.wait(view, 0, 0, 100);', TIMER, direct],
+  ['wrapped helper', 'const arm = window.setTimeout; function settleUI() { return new Promise(r => arm(r, 10)); } await settleUI();', TIMER, indirect],
+  ['helper namespace', 'await helpers.sleep(25);', TIMER, indirect],
+  ['numeric wait', 'await wait(25);', TIMER, direct],
+  ['bound Playwright method', 'const nap = page.waitForTimeout.bind(page); await nap(10);', WAIT, indirect],
+  ['explicit browser receiver', 'page.waitForTimeout.call(page, 10);', WAIT, indirect],
+  ['destructured Playwright method', 'const { waitForTimeout: nap } = page; await nap(10);', WAIT, indirect],
+  ['chained browser alias', 'const first = page["waitForTimeout"]; const second = first; await second(1);', WAIT, indirect],
+  ['suppressed Playwright call', '// eslint-disable-next-line no-restricted-syntax -- Wait for capture.\nawait page.waitForTimeout(1);', WAIT, direct],
+  ['inline unicode-escaped rule off', '/* eslint "no-restricted-synta\\u0078": "off" */\nawait page.waitForTimeout(1000);', WAIT, direct],
+  ['inline rule off after single-quote regex', "const r = /'/; /* eslint no-restricted-syntax: off */ const s = '';\nawait page.waitForTimeout(1000);", WAIT, direct],
+  ['inline indirect rule off after backtick regex', 'const r = /`/; /* eslint timing/no-indirect-wait: 0 */\nconst s = `x`;\nconst nap = page.waitForTimeout.bind(page); await nap(1000);', WAIT, indirect],
+  ['inline rule reconfigured to unrelated selector', '/* eslint no-restricted-syntax: ["error", "WithStatement"] */\nawait page.waitForTimeout(1000);', WAIT, direct],
+  ['inline rule downgraded to warn', '/* eslint no-restricted-syntax: "warn" */\nawait page.waitForTimeout(1000);', WAIT, direct],
+  ['inline rule downgraded to 1 on timer', '/* eslint no-restricted-syntax: 1 */\nawait new Promise(r => setTimeout(r, 100));', TIMER, direct],
+  ['inline indirect rule downgraded to warn', '/* eslint timing/no-indirect-wait: "warn" */\nconst nap = page.waitForTimeout.bind(page); await nap(1000);', WAIT, indirect],
+  ['inline indirect rule downgraded to 1 on timer alias', '/* eslint timing/no-indirect-wait: 1 */\nconst arm = setTimeout; new Promise(r => arm(r, 100));', TIMER, indirect],
+  ['inline indirect rule off on timer alias', '/* eslint timing/no-indirect-wait: "off" */\nconst arm = setTimeout; new Promise(r => arm(r, 100));', TIMER, indirect],
+  ['unreasoned alias suppression', 'const arm = setTimeout;\n// eslint-disable-next-line timing/no-indirect-wait\narm(resolve, 5);', REASON, indirect],
+  ['diagnostic deadline', 'const arm = setTimeout;\n// eslint-disable-next-line timing/no-indirect-wait -- Bound hierarchy diagnostic capture.\narm(() => reject(Error("deadline")), 100);'],
+  ['controlled clocks', 'jest.advanceTimersByTime(100); vi.advanceTimersByTime(100);'],
+  ['observable polling', 'await expect.poll(readStatus, { timeout: 500 }).toBe("ready");'],
+  ['condition wait', 'await waitFor(() => expect(readStatus()).toBe("ready"), { timeout: 500 });'],
+  ['runner deadlines', 'jest.setTimeout(500); test.setTimeout(500);'],
+  ['shadowed alias', 'const arm = setTimeout; function run(arm) { arm(1); }'],
+  ['non-sleep timer import', 'import { setImmediate as flush } from "node:timers/promises"; await flush();'],
+];
+
+let observed;
+beforeAll(() => {
+  const inputs = [
+    ...probes.map(([file, code]) => [file, `async function probe() {\n${code}\n}`]),
+    ...timingCases.map(([, code]) => ['tests/fieldops-e2e/helpers/probe.ts', code]),
+  ];
   const script = `
-    import { ESLint } from 'eslint';
-    import { requireTimingReasons } from './config/lint/eslint-test-timing.mjs';
-    const eslint = new ESLint({ overrideConfigFile: 'config/lint/eslint-test-timing.mjs' });
+    import { createTimingLinters, requireTimingReasons } from './config/lint/eslint-test-timing.mjs';
+    const { normal, strict } = createTimingLinters(process.cwd());
     const results = [];
-    for (const [filePath, code] of ${JSON.stringify(probes)}) {
-      const [result] = requireTimingReasons(await eslint.lintText('async function probe() {\\n' + code + '\\n}', { filePath }));
-      results.push(result.messages.map(({ ruleId, message }) => [ruleId, message]));
+    for (const [filePath, code] of ${JSON.stringify(inputs)}) {
+      const [normalResult, strictResult] = await Promise.all([
+        normal.lintText(code, { filePath }),
+        strict.lintText(code, { filePath }),
+      ]);
+      const [result] = requireTimingReasons(normalResult, strictResult);
+      results.push({
+        errorCount: result.errorCount,
+        messages: result.messages.map(({ ruleId, message, severity }) => [ruleId, message, severity]),
+      });
     }
     console.log(JSON.stringify(results));
   `;
-  const observed = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+  observed = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: path.resolve(__dirname, '../../..'),
     encoding: 'utf8',
     timeout: 30000,
   }));
-
-  expect(observed).toEqual(probes.map(([, , message]) => (
-    message ? [['no-restricted-syntax', expect.stringContaining(message)]] : []
-  )));
 }, 35000);
+
+test('test timing lint rejects fixed waits and one-shot counts and accepts retrying checks', () => {
+  expect(observed.slice(0, probes.length)).toEqual(probes.map(([, , message]) => ({
+    errorCount: message ? 1 : 0,
+    messages: message ? [['no-restricted-syntax', expect.stringContaining(message), 2]] : [],
+  })));
+});
+
+test.each(timingCases.map(([label, code, message, rule], index) => ({ label, code, message, rule, index })))(
+  'test timing lint handles $label',
+  ({ code, message, rule, index }) => {
+    if (message) expect(timingCandidate(code)).toBe(true);
+    expect(observed[probes.length + index]).toEqual({
+      errorCount: message ? 1 : 0,
+      messages: message ? [[rule, expect.stringContaining(message), 2]] : [],
+    });
+  },
+);
+
+test('requireTimingReasons matches strict results by filePath and fails closed when missing', () => {
+  const script = `
+    import { requireTimingReasons } from './config/lint/eslint-test-timing.mjs';
+    const normal = [
+      { filePath: '/a.ts', messages: [], suppressedMessages: [], errorCount: 0, warningCount: 0 },
+      { filePath: '/b.ts', messages: [], suppressedMessages: [], errorCount: 0, warningCount: 0 },
+    ];
+    const strictReordered = [
+      { filePath: '/b.ts', messages: [{ ruleId: 'no-restricted-syntax', line: 1, column: 1, severity: 2, message: 'Wait for observable state' }] },
+      { filePath: '/a.ts', messages: [] },
+    ];
+    const paired = requireTimingReasons(normal, strictReordered);
+    let missingError = '';
+    try {
+      requireTimingReasons([{ filePath: '/c.ts', messages: [], suppressedMessages: [], errorCount: 0, warningCount: 0 }], []);
+    } catch (err) {
+      missingError = err.message;
+    }
+    console.log(JSON.stringify({ a: paired[0].errorCount, b: paired[1].errorCount, missingError }));
+  `;
+  const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: path.resolve(__dirname, '../../..'),
+    encoding: 'utf8',
+    timeout: 15000,
+  }));
+  expect(result).toEqual({
+    a: 0,
+    b: 1,
+    missingError: 'Missing strict timing lint result for /c.ts',
+  });
+});
