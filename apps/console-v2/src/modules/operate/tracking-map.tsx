@@ -784,7 +784,10 @@ export function TrackingMapModule() {
             // W38 closure - prefer canonical v_shipment_directory join,
             // fall back to base row destination_city for legacy seed
             // rows that have not yet emitted the directory projection.
-            const detail = `${shipmentDirectoryById.get(s.id)?.destination_city ?? s.destination_city ?? '-'} - ${operatorLabel(s.service_type, t('trackingMap.serviceNotSet'), t)}`;
+            const city =
+              shipmentDirectoryById.get(s.id)?.destination_city ?? s.destination_city ?? '-';
+            const service = operatorLabel(s.service_type, t('trackingMap.serviceNotSet'), t);
+            const detail = `${city} - ${service}`;
             return (
             <button
               key={s.id}
@@ -806,8 +809,12 @@ export function TrackingMapModule() {
               <div className="mono" style={{ fontWeight: 600 }}><bdi>{s.tracking_number}</bdi></div>
               {/* The space keeps the two lines separate words in the visible text axe compares. */}
               {' '}
-              <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
-                <bdi>{detail}</bdi>
+              {/* Arabic service words keep the UI font and RTL flow; only the city is isolated. */}
+              <div
+                className="tracking-map-sidebar__detail"
+                style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}
+              >
+                <bdi>{city}</bdi> - {service}
               </div>
             </button>
             );

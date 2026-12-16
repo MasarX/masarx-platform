@@ -12,7 +12,7 @@ const files = new Map([
   ...hooks.map(hook => [hook, Buffer.from(readFileSync(join(__dirname, 'hooks', hook), 'utf8').replace(/\r\n/g, '\n'))]),
   ['lint-frontend.js', readFileSync(join(__dirname, '../tooling/lint-frontend.js'))],
   ['source-lint.json', Buffer.from(JSON.stringify({ scopes: sourceLintScopes(), pattern: sourcePattern.source }))],
-  ...['console-v2-format.cjs', 'privacy-check.cjs', 'target-policy.cjs'].map(file => [file, readFileSync(join(__dirname, file))]),
+  ...['console-v2-format.cjs', 'hook-tools.cjs', 'privacy-check.cjs', 'target-policy.cjs'].map(file => [file, readFileSync(join(__dirname, file))]),
 ]);
 
 function gitPath(args) {
