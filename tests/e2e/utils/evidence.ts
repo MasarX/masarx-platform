@@ -100,6 +100,19 @@ export async function captureFullPage(page: Page, filePath: string) {
   await page.screenshot({ path: filePath, fullPage: true });
 }
 
+/**
+ * Capture specs always run their assertions; only the screenshot write is gated on E2E_CAPTURE_UI.
+ * The path resolves lazily so evidence directories are created only when a capture is written.
+ */
+export async function captureFullPageIfEnabled(
+  page: Page,
+  evidencePath: (...segments: string[]) => string,
+  ...segments: string[]
+) {
+  if (!isCaptureEnabled()) return;
+  await captureFullPage(page, evidencePath(...segments));
+}
+
 export async function captureViewport(page: Page, filePath: string) {
   await stabilizePage(page);
   await page.screenshot({ path: filePath });
