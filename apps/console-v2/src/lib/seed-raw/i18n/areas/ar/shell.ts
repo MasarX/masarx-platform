@@ -283,6 +283,11 @@ const messages: CatalogShape<typeof English> = {
     ladder: {
       inherit: 'موروث',
       none: 'لا شيء',
+      fields: {
+        default_capacity: 'السعة الافتراضية',
+        prefer_internal: 'تفضيل السائقين الداخليين',
+        allow_partner_handoff: 'السماح بالتسليم لشريك',
+      },
       policyFields: {
         zero: '{count} حقول للسياسة',
         one: 'حقل واحد للسياسة',
