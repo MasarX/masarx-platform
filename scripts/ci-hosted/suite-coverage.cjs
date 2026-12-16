@@ -4,11 +4,12 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
+const { browserSuites, appSpeedConfig } = require('./tasks.cjs');
+const { listPlaywrightReport, playwrightCases } = require('./playwright-terminal.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, integrationShardFiles, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
 const { verifyShardPartition } = require('./shard-completeness.cjs');
-const { checkCollection, checkAssignments, checkCommand } = require('./test-selection-guard.cjs');
+const { checkAssignments, checkCommand } = require('./test-selection-guard.cjs');
 const { discoverJest, collectedIds } = require('./jest.cjs');
 const { checkDeadlines, bounded, runnerDeadline } = require('./test-deadlines.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
@@ -136,26 +137,19 @@ function listJson(command, args, options) {
   }));
 }
 
-function playwrightCases(report, config, leg, projects = []) {
-  const cases = [];
-  const files = report.suites.map(suite => path.resolve(report.config.rootDir, suite.file));
-  // spec.file may point to a shared registration helper. The top-level
-  // suite names the tracked entry point that Playwright actually selected.
-  function collect(suite, file) {
-    for (const spec of suite.specs) {
-      assert(spec.tests.length, 'Empty Playwright case in ' + spec.file);
-      for (const test of spec.tests) {
-        assert(typeof test.projectName === 'string', 'Missing Playwright project');
-        cases.push({ suite: 'playwright', job: config, project: test.projectName || 'default', leg,
-          file, id: spec.id, title: spec.title });
-      }
+// Every browser run in public-ci goes through the terminal-ID runner, directly
+// or through a tasks.cjs browser command that calls runPlaywright.
+const rawPlaywright = /(?:@playwright\/test\/cli(?:\.js)?|\bplaywright)\s+test\b|\bnpm (?:run|test)\b.*\btest:(?:e2e|a11y|visual)/;
+const rawTask = /['"]test['"],\s*['"](?:-c|--config)\b/;
+function checkTerminalLegs(ci, tasksSource) {
+  const raw = [];
+  for (const [job, { steps = [] }] of Object.entries(ci.jobs)) {
+    for (const { run } of steps) {
+      for (const line of logicalLines(run || '').split('\n')) if (rawPlaywright.test(line)) raw.push(job);
     }
-    for (const child of suite.suites || []) collect(child, file);
   }
-  report.suites.forEach((suite, index) => collect(suite, files[index]));
-  checkCollection({ cases, errors: report.errors, complete: report.stats?.skipped === cases.length }, files);
-  if (projects.length) assert.deepEqual(new Set(cases.map(row => row.project)), new Set(projects), 'Empty or unexpected Playwright project');
-  return cases;
+  assert.deepEqual(raw, [], 'Playwright leg without terminal-ID reconciliation in ' + raw.join(', '));
+  assert(!rawTask.test(tasksSource), 'tasks.cjs runs Playwright without terminal-ID reconciliation');
 }
 
 function checkPreviewLegs(legs) {
@@ -386,7 +380,9 @@ function ciCoverage(files, quarantine) {
   covered.add(workspace + '/vitest.config.ts');
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
-  const preview = step('ui', 'SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
+  checkTerminalLegs(ci, fs.readFileSync(path.join(__dirname, 'tasks.cjs'), 'utf8'));
+  const terminalRunner = 'node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |';
+  const preview = step('ui', 'SWEEP_LOCALE="$locale" ' + terminalRunner);
   const localeLoop = [...preview.run.matchAll(/^for locale in (.+); do$/gm)];
   assert.equal(localeLoop.length, 1, 'Missing or duplicate preview locale loop');
   const locales = localeLoop[0][1].split(' ');
@@ -403,7 +399,7 @@ function ciCoverage(files, quarantine) {
   // identities across locales so a substitution at equal counts still fails.
   checkPreviewLegs(legs);
   addFiles(browserFiles, legs.flat().map(row => row.file));
-  const journeyStep = step('ui', 'node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
+  const journeyStep = step('ui', terminalRunner);
   addFiles(browserFiles, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', { ...sweepEnv, ...journeyStep.env }));
 
   for (const [suite, config] of Object.entries(browserSuites)) {
@@ -598,4 +594,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { checkPreviewLegs, playwrightCases, inventory, hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };
+module.exports = { checkPreviewLegs, checkTerminalLegs, playwrightCases, inventory, hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };

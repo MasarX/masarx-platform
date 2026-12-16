@@ -85,4 +85,4 @@ function checkAssignments(expected, shards) {
   });
 }
 
-module.exports = { checkCommand, checkSource, checkResults, checkCollection, checkAssignments };
+module.exports = { caseKey, checkCommand, checkSource, checkResults, checkCollection, checkAssignments };
