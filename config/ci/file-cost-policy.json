@@ -1,0 +1,34 @@
+{
+  "plans": {
+    "fast": ["tia", "pull_request"],
+    "full": ["main", "nightly"]
+  },
+  "history": {
+    "sources": ["protected-main", "trusted-paired-base"],
+    "attempt": 1,
+    "conclusion": "success",
+    "cache": "uncached",
+    "max_age_days": 35,
+    "match": ["suite", "environment", "runner_class", "toolchain", "workload", "cache", "parallelism"],
+    "missing_or_cold": "durable-gap"
+  },
+  "ceiling_seconds": 30,
+  "calibration": {
+    "noise_statistic": "median_ms",
+    "dispersion": "range_ms",
+    "margin": ["margin_seconds", "margin_percent"],
+    "absolute_seconds": "range_ms / 1000 + margin_seconds",
+    "relative_percent": "100 * range_ms / median_ms + margin_percent",
+    "attribution": "paired-base-with-unchanged-controls",
+    "trigger": "ceiling-or-both-budgets",
+    "confirmation": {
+      "after_functional_success": true,
+      "independent_jobs": true,
+      "same_tree": true,
+      "observations": 2,
+      "stop": "stop-after-primary-if-clear-otherwise-confirm-once",
+      "disagreement": "durable-gap"
+    }
+  },
+  "calibrations": []
+}

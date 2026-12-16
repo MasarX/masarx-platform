@@ -20,6 +20,12 @@ When adding a fixture, generate identifiers at setup and reuse them across reque
 
 For UI changes, use the [verification guide](VERIFICATION.md) to run a journey in the app and capture machine-readable results.
 
+### Wait for observable state
+
+Run `npm run lint:frontend` to check test and fixture waits. Use a retrying assertion, an awaited event, or a virtual clock. Playwright's `waitForTimeout` is forbidden even through an alias. For an intentional JavaScript or TypeScript deadline or bounded poll, give the reported rule a specific `eslint-disable-next-line` reason on the line immediately above the call.
+
+In shell, Python and SQL tests, document the observable condition or diagnostic deadline immediately above the sleep. Use `# observable-polling -- Check adb boot completion within the job timeout.` or `# diagnostic-deadline -- Cancel trace capture at the request deadline.` with a reason specific to the test. SQL uses `--` in place of `#`.
+
 ### Run one test file
 
 From the repository root on an authorized test runner, use the configured suite and pass the file after `--`.
@@ -30,6 +36,12 @@ npm run test:e2e -- --project=portal tests/e2e/portal-help-flow.spec.ts
 ```
 
 For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-portal-e2e). The root config starts the app servers in local mode and uses the configured origins in strict mode.
+
+### Unit and UI Jest isolation
+
+The [shared setup](../../config/tooling/jest.runtime-env-isolation.js) clears runner command and lease paths before module loading and around each test. Use a synthetic environment object for runner fixtures. Mock external requests with a test transport or a fetch spy. Local servers must bind explicitly to `127.0.0.1`, `::1` or `localhost`. Native fetch refuses automatic redirects, so inspect them with `redirect: "manual"`. Mock fetch in jsdom.
+
+Use a unique directory under `os.tmpdir()` for file fixtures and remove it after the test. Existing checkout fixtures use `.tmp/` and `tests/.tmp/`. Run browser launches in the Playwright suite. These guards cover in-process Node APIs and Playwright imports. A subprocess runs its own code and needs its own isolated fixtures.
 
 ### Replay generated property tests
 
@@ -51,11 +63,18 @@ The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate
 
 The [hosted selector](../../scripts/ci-hosted/changes.cjs) selects light checks, and local impact verification reads the [deploy surface registry](../../config/ci/deploy-surfaces.json). Application tests live by suite in [`tests/`](../../tests). Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
-The required Lint steps on Unit Jest shard 1 inventory tracked test files, runner configurations and
-npm test commands. It compares the inventory with files selected by the hosted
-runners, the post-DEV browser report and the
-[suite quarantine](../../config/ci/test-suite-quarantine.json). The inventory step
-uses the runners' file-listing mode.
+The [suite inventory](../../scripts/ci-hosted/suite-coverage.cjs) on Unit Jest shard 1 compares tracked
+test files, runner configurations and npm commands with native file listings. For Playwright it checks
+the [nightly schedule](../../.github/workflows/nightly.yml), the [required jobs](../../.github/workflows/nightly-suite.yml)
+and the [shard commands](../../scripts/ci/nightly-suites.sh). Browser specs must appear in a hosted or
+extended Playwright listing before the separate post-DEV report is counted. The Console and Portal
+listings use the same generated operator and sender roles that the nightly job provisions on its
+disposable backend. Listing requires no database.
+
+Console V2 visual comparison runs when its visual directory contains tests. Every tracked visual
+spec must appear in the dedicated config's listing. The workspace update command regenerates
+snapshots with that config and remains [maintenance tooling](../../config/ci/nightly-out-of-scope.json).
+The manual visual-baselines job targets legacy Console and Portal.
 
 The first Ui Jest shard shares its locked dependency setup with Typecheck. Each
 runs for its own set of affected inputs. The suite inventory checks that the
@@ -66,9 +85,15 @@ Console V2 seed mode uses the app's fallback fonts so browser tests can run with
 external requests blocked.
 
 Wire new suites into an existing CI job where their dependencies are available.
-For a suite that needs unavailable infrastructure, record its scope, owning lead,
-reason, tracking issue and last active UTC date in the quarantine. CI fails on
-uncovered entries, expired quarantines and selectors that no longer cover a suite.
+The [suite exemption list](../../config/ci/test-suite-quarantine.json) is empty. CI rejects
+uncovered entries, expired exemptions and selectors that no longer cover a suite.
+
+For a [proven flake](../../config/ci/ui-flake-quarantine.json), use a project-specific runner
+`test_id`, an exact file in `spec_pattern`, and a `category`. Supply `flake_proof` as a GitHub Actions
+run URL or an object containing identical full `passed_sha` and `failed_sha` values. Reviewers
+verify the linked run or same-commit evidence. The [evaluator](../../scripts/ops/ci/ui-flake-quarantine.js)
+accepts one `{test_id, file, status}` record per execution. Only `passed` and `failed` are terminal.
+See [Delivery](../../DELIVERY.md#test-policy) for expiry, ownership and runner integration.
 
 The hosted database shards copy the synthetic provider into their disposable
 Edge stack. The outbound queue tests configure an exact reserved HTTPS URL
@@ -368,6 +393,7 @@ The suite uses zero retries and retains traces, screenshots, and video on failur
 
 - Use `E2E_PROJECTS` to select projects. In strict runs (`CI`, `STRICT_E2E_GATE_ENV`, or `E2E_REQUIRE_BASE_URLS`), set an explicit non-loopback, host-root `CONSOLE_BASE_URL` for the `console`, `a11y`, or `shared` projects and `PORTAL_BASE_URL` for the `portal` project.
 - For local runs, the root config starts `dev:console:legacy` and `dev:portal` for selected apps at their default local origins. To start the Next.js console manually, run `npm run dev:console`. Match the configured origin to the host and port where the app is serving.
+- The extended nightly builds the required Next.js workspaces against its disposable Supabase stack before Playwright starts the compiled apps with their workspace `start` scripts. It uses the hosted worker default because the browser cases provision fixtures in the same database. [Nightly runner](../../scripts/ci/nightly-suites.sh)
 - To test a built Next.js app locally, use its `build` and `start` scripts and point Playwright at that server's origin.
 - For a manually started Next.js dev server, add the browser hostname to `NEXT_ALLOWED_DEV_ORIGINS` in the selected environment. Playwright supplies it automatically to the dev servers it starts. [Origin resolution](../../apps/shared/next-dev-origins.js)
 - `E2E_WORKERS` sets the worker count. `E2E_WEB_SERVER_TIMEOUT_MS`, `E2E_TEST_TIMEOUT_MS`, and `E2E_EXPECT_TIMEOUT_MS` configure the startup, test, and assertion timeouts. `E2E_FORCE_CLEAN` replaces existing local app listeners and clears their Next.js caches before startup.

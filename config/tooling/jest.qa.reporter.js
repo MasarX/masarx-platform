@@ -6,6 +6,82 @@ const { shouldDisableOnConnectivityError, shouldDisableOnError } = require('../.
 const { redactRuntimeOutput } = require('../../scripts/ops/workspace/docker-runtime/redaction');
 
 const relativeTestFile = file => path.relative(process.cwd(), file).split(path.sep).join('/');
+const UNIT_SLOW_FILE_MS = 2000;
+const SINGLE_FILE_CEILING_MS = 30000;
+const TOP_SLOW_FILES_LIMIT = 10;
+
+function resolveSuiteDurationMs(suite) {
+  if (!suite || typeof suite !== 'object') return null;
+  if (Number.isFinite(suite.perfStats?.runtime) && suite.perfStats.runtime >= 0) {
+    return suite.perfStats.runtime;
+  }
+  const start = suite.perfStats?.start;
+  const end = suite.perfStats?.end;
+  if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+    return end - start;
+  }
+  if (Array.isArray(suite.testResults) && suite.testResults.length > 0) {
+    let total = 0;
+    let hasFinite = false;
+    for (const testCase of suite.testResults) {
+      if (Number.isFinite(testCase?.duration) && testCase.duration >= 0) {
+        total += testCase.duration;
+        hasFinite = true;
+      }
+    }
+    if (hasFinite) return total;
+  }
+  return null;
+}
+
+function summarizeSlowTestFiles(testResults, options = {}) {
+  const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : TOP_SLOW_FILES_LIMIT;
+  const unitSlowMs = Number.isFinite(options.unitSlowMs) ? options.unitSlowMs : UNIT_SLOW_FILE_MS;
+  const ceilingMs = Number.isFinite(options.ceilingMs) ? options.ceilingMs : SINGLE_FILE_CEILING_MS;
+
+  const entries = [];
+  for (const suite of testResults || []) {
+    if (!suite?.testFilePath) continue;
+    const durationMs = resolveSuiteDurationMs(suite);
+    if (!Number.isFinite(durationMs)) continue;
+    const rawFile = relativeTestFile(suite.testFilePath);
+    const file = redactRuntimeOutput(rawFile) === rawFile ? rawFile : '[redacted-case-identity]';
+    const isUnit = /(?:^|\/)tests\/unit\//.test(file);
+    entries.push({
+      file,
+      durationMs,
+      isUnit,
+      exceedsUnitBudget: isUnit && durationMs > unitSlowMs,
+      exceedsCeiling: durationMs > ceilingMs,
+    });
+  }
+
+  entries.sort((a, b) => (b.durationMs - a.durationMs) || a.file.localeCompare(b.file));
+
+  return {
+    totalFiles: entries.length,
+    unitSlowCount: entries.filter((entry) => entry.exceedsUnitBudget).length,
+    ceilingExceededCount: entries.filter((entry) => entry.exceedsCeiling).length,
+    top: entries.slice(0, limit),
+  };
+}
+
+function formatSlowTestsSummary(testResults, options = {}) {
+  const summary = summarizeSlowTestFiles(testResults, options);
+  if (!summary.top.length) return '';
+
+  const lines = [
+    `[slow-tests] top ${summary.top.length} slowest test files (unit > 2s: ${summary.unitSlowCount}, > 30s ceiling: ${summary.ceilingExceededCount}):`,
+  ];
+  summary.top.forEach((entry, index) => {
+    const flags = [];
+    if (entry.exceedsCeiling) flags.push('>30s ceiling');
+    if (entry.exceedsUnitBudget) flags.push('>2s unit');
+    const tag = flags.length ? ` [${flags.join(', ')}]` : '';
+    lines.push(`  ${index + 1}. ${(entry.durationMs / 1000).toFixed(2)}s ${entry.file}${tag}`);
+  });
+  return lines.join('\n');
+}
 
 class QaReporter {
   constructor() {
@@ -115,6 +191,10 @@ class QaReporter {
         }
       }
     }
+    const slowSummary = formatSlowTestsSummary(results?.testResults);
+    if (slowSummary) {
+      process.stderr.write(`${slowSummary}\n`);
+    }
     if (this.pool) {
       try {
         await this.pool.end();
@@ -124,5 +204,11 @@ class QaReporter {
     }
   }
 }
+
+QaReporter.UNIT_SLOW_FILE_MS = UNIT_SLOW_FILE_MS;
+QaReporter.SINGLE_FILE_CEILING_MS = SINGLE_FILE_CEILING_MS;
+QaReporter.TOP_SLOW_FILES_LIMIT = TOP_SLOW_FILES_LIMIT;
+QaReporter.summarizeSlowTestFiles = summarizeSlowTestFiles;
+QaReporter.formatSlowTestsSummary = formatSlowTestsSummary;
 
 module.exports = QaReporter;

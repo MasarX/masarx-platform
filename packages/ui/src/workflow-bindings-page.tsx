@@ -111,7 +111,12 @@ export async function WorkflowBindingsPage({
     if (error) {
       bindingsError = formatUiError(error, t("errors.loadBindings"));
     } else {
-      const items = arrayValue((data as Record<string, unknown> | null)?.items);
+      const result = recordValue(data);
+      // Tenant identity has no scope id. The bindings RPC resolves the requested organization.
+      if (requestedScopeType === "tenant" && result?.scope_type === "tenant") {
+        requestedScopeId ??= stringValue(result.scope_id);
+      }
+      const items = arrayValue(result?.items);
       bindingItems = items.filter(
         (item): item is BindingItem => Boolean(item) && typeof item === "object",
       );
@@ -235,7 +240,10 @@ export async function WorkflowBindingsPage({
             {t("bindings.readRequired")}
           </div>
         ) : bindingsError ? (
-          <div className="rounded-xl border border-ui-border/60 bg-ui-surface/70 p-4 text-sm text-ui-muted">
+          <div
+            className="rounded-xl border border-ui-border/60 bg-ui-surface/70 p-4 text-sm text-ui-muted"
+            data-testid={`${testIdPrefix}-error`}
+          >
             {bindingsError}
           </div>
         ) : bindingItems.length === 0 ? (
@@ -362,7 +370,10 @@ export async function WorkflowBindingsPage({
         collapseKey="workflow-bindings.inventory"
       >
         {inventoryError ? (
-          <div className="rounded-xl border border-ui-border/60 bg-ui-surface/70 p-4 text-sm text-ui-muted">
+          <div
+            className="rounded-xl border border-ui-border/60 bg-ui-surface/70 p-4 text-sm text-ui-muted"
+            data-testid={`${testIdPrefix}-inventory-error`}
+          >
             {inventoryError}
           </div>
         ) : inventoryItems.length === 0 ? (

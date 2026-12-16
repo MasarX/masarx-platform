@@ -8,11 +8,10 @@ import {
   resolveResourceKeyByLabel,
   resolveResourceKeysForUser,
 } from "./utils/core-resource";
-import { captureFullPage, isCaptureEnabled, resolveEvidencePath } from "./utils/evidence";
+import { captureFullPageIfEnabled, resolveEvidencePath } from "./utils/evidence";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
-const captureEnabled = isCaptureEnabled();
 const evidenceGroup = "ui-resource-table-columns";
 const evidencePath = (...segments: string[]) =>
   resolveEvidencePath(evidenceGroup, ...segments);
@@ -46,7 +45,6 @@ const appConfigs: AppConfig[] = [
 ];
 
 test.describe("resource table column screenshots", () => {
-  test.skip(!captureEnabled, "Set E2E_CAPTURE_UI=1 to enable screenshot capture.");
   test.skip(!demoContext.available && !strict, demoContext.reason ?? "Demo accounts missing.");
 
   for (const config of appConfigs) {
@@ -113,19 +111,13 @@ test.describe("resource table column screenshots", () => {
         )
       ).toBeVisible();
 
-      await captureFullPage(
-        page,
-        evidencePath(`${config.label}-${resourceKey}-table.png`)
-      );
+      await captureFullPageIfEnabled(page, evidencePath, `${config.label}-${resourceKey}-table.png`);
 
       const propertiesButton = page.getByRole("button", { name: /Properties/i });
       if (await propertiesButton.isVisible()) {
         await propertiesButton.click({ timeout: 20_000 });
         await expect(page.getByTestId("table-columns-search")).toBeVisible();
-        await captureFullPage(
-          page,
-          evidencePath(`${config.label}-${resourceKey}-properties.png`)
-        );
+        await captureFullPageIfEnabled(page, evidencePath, `${config.label}-${resourceKey}-properties.png`);
       }
     });
   }
