@@ -104,7 +104,6 @@ function classifyHostedUiRetryPolicy({ failureClass = '', outputText = '', stepL
     normalizedFailureClass === 'resource-unavailable' &&
     isInfrastructureRetryableText(outputText);
   const retryable = infrastructureRetryable && (
-    normalizedStep === 'ui_resource_preflight' ||
     normalizedStep === 'verify:cloud:ui' ||
     normalizedStep === 'verify:cloud:e2e-mandatory-pack'
   );

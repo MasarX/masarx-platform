@@ -4,6 +4,7 @@ import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { createUiServerClient } from "@masarx/api/server";
 import { getUiDefaults } from "@masarx/config";
+import { readCapabilities, requireCapabilityRead } from "./capabilities";
 import { Badge } from "./badge";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
@@ -53,13 +54,14 @@ export async function MarketplaceProviderWorkboardPage({
   const availabilityWindows = normalizeArray(workboardRecord?.availability_windows);
   const lookupValues = async (category: string) =>
     (await ui.listLookupValues?.(category)) ?? [];
-  const [currencies, serviceLevels, rateBases, me] = await Promise.all([
+  const [currencies, serviceLevels, rateBases, identity] = await Promise.all([
     lookupValues("currency"),
     lookupValues("service_level"),
     lookupValues("marketplace_rate_basis"),
-    availabilityWindows.length ? ui.me?.().catch(() => null) : null,
+    availabilityWindows.length ? readCapabilities(ui) : null,
   ]);
   const { locale } = getUiDefaults();
+  const me = identity ? requireCapabilityRead(identity).me : null;
   const availabilityTimeZone = me?.timezone ?? "UTC";
   const hasOfferLookups = currencies.length > 0 && serviceLevels.length > 0 && rateBases.length > 0;
 

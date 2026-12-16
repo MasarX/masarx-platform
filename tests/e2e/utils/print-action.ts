@@ -88,22 +88,20 @@ export function isRetriablePrintProgressControlError(error: unknown) {
 }
 
 export async function waitForPrintProgressWidgetSurfaceState(params: {
-  page: Pick<Page, "waitForTimeout">;
+  page?: unknown;
   progressWidget: Pick<Locator, "isVisible" | "getByRole">;
   minimizedWidget: Pick<Locator, "isVisible">;
   timeoutMs?: number;
   pollIntervalMs?: number;
 }): Promise<PrintProgressWidgetSurfaceState> {
   const {
-    page,
     progressWidget,
     minimizedWidget,
     timeoutMs = 10_000,
     pollIntervalMs = 250,
   } = params;
-  const deadline = Date.now() + timeoutMs;
 
-  while (Date.now() < deadline) {
+  const detectSurfaceState = async (): Promise<PrintProgressWidgetSurfaceState | null> => {
     if (await minimizedWidget.isVisible().catch(() => false)) {
       return "minimized";
     }
@@ -125,10 +123,30 @@ export async function waitForPrintProgressWidgetSurfaceState(params: {
         return "expanded-terminal";
       }
     }
-    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the print progress surface.
-    await page.waitForTimeout(pollIntervalMs);
+    return null;
+  };
+
+  let observedState: PrintProgressWidgetSurfaceState | null = null;
+  try {
+    await expect
+      .poll(
+        async () => {
+          observedState = await detectSurfaceState();
+          return observedState;
+        },
+        {
+          timeout: timeoutMs,
+          intervals: [Math.max(1, pollIntervalMs)],
+        }
+      )
+      .not.toBeNull();
+  } catch {
+    // Fall through to final state check below.
   }
 
+  if (observedState) {
+    return observedState;
+  }
   if (await minimizedWidget.isVisible().catch(() => false)) {
     return "minimized";
   }
@@ -139,40 +157,61 @@ export async function waitForPrintProgressWidgetSurfaceState(params: {
 }
 
 export async function clickPrintProgressControl(params: {
-  page: Pick<Page, "waitForTimeout">;
+  page?: unknown;
   control: Pick<Locator, "click">;
   timeoutMs?: number;
   pollIntervalMs?: number;
   successProbe?: () => Promise<boolean>;
 }) {
   const {
-    page,
     control,
     timeoutMs = 20_000,
     pollIntervalMs = 250,
     successProbe,
   } = params;
   const deadline = Date.now() + timeoutMs;
+  let succeeded = false;
   let lastError: unknown = null;
+  let fatalError: unknown = null;
 
-  while (Date.now() < deadline) {
-    try {
-      await control.click({ timeout: Math.max(1_000, Math.min(5_000, deadline - Date.now())) });
-      return;
-    } catch (error) {
-      lastError = error;
-      const recovered = successProbe ? await successProbe().catch(() => false) : false;
-      if (recovered) {
-        return;
-      }
-      if (!isRetriablePrintProgressControlError(error)) {
-        throw error;
-      }
-      // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for a successful print control action.
-      await page.waitForTimeout(pollIntervalMs);
-    }
+  try {
+    await expect
+      .poll(
+        async () => {
+          try {
+            await control.click({ timeout: Math.max(1_000, Math.min(5_000, deadline - Date.now())) });
+            succeeded = true;
+            return true;
+          } catch (error) {
+            lastError = error;
+            const recovered = successProbe ? await successProbe().catch(() => false) : false;
+            if (recovered) {
+              succeeded = true;
+              return true;
+            }
+            if (!isRetriablePrintProgressControlError(error)) {
+              fatalError = error;
+              return true;
+            }
+            return false;
+          }
+        },
+        {
+          timeout: timeoutMs,
+          intervals: [Math.max(1, pollIntervalMs)],
+        }
+      )
+      .toBe(true);
+  } catch {
+    // Fall through to recovery/error handling below.
   }
 
+  if (fatalError) {
+    throw fatalError;
+  }
+  if (succeeded) {
+    return;
+  }
   if (successProbe && (await successProbe().catch(() => false))) {
     return;
   }
@@ -327,16 +366,34 @@ export async function runPrintLabelsAction(params: {
   };
   page.on("framenavigated", observeFallback);
   try {
-    const firstEvent = await Promise.race([
-      maybeNewPagePromise.then((nextPage) =>
-        nextPage ? ({ kind: "page" as const, page: nextPage }) : null
-      ),
-      downloadObservedPromise.then((observed) =>
-        observed ? ({ kind: "download" as const }) : null
-      ),
-      // eslint-disable-next-line no-restricted-syntax -- Bound the download and new-page event race.
-      page.waitForTimeout(eventTimeoutMs).then(() => null),
-    ]);
+    const firstEvent = await new Promise<
+      { kind: "page"; page: Page } | { kind: "download" } | null
+    >((resolve) => {
+      let settled = false;
+      let pending = 2;
+      const finish = (
+        value: { kind: "page"; page: Page } | { kind: "download" } | null
+      ) => {
+        if (settled) return;
+        if (value) {
+          settled = true;
+          resolve(value);
+          return;
+        }
+        pending -= 1;
+        if (pending === 0) {
+          settled = true;
+          resolve(null);
+        }
+      };
+
+      void maybeNewPagePromise.then((nextPage) =>
+        finish(nextPage ? { kind: "page", page: nextPage } : null)
+      );
+      void downloadObservedPromise.then((observed) =>
+        finish(observed ? { kind: "download" } : null)
+      );
+    });
     const maybeNewPage = firstEvent?.kind === "page" ? firstEvent.page : null;
     if (firstEvent?.kind === "download") {
       downloadObserved = true;

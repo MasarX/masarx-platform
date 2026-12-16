@@ -9,7 +9,7 @@
 // the source DocCard primitive.
 
 import * as React from "react";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2UserError } from "./mobile-display-error";
 import {
   ActivityIndicator,
   ScrollView,
@@ -279,7 +279,7 @@ export function MobileV2KycDocsScreen(
     }
     setCameraDocKey(key);
   }, [busy, cameraPermission?.granted, copy.cameraPermissionError, props, requestCameraPermission]);
-  const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
+  const captureCameraPhoto = async (): Promise<void> => {
     if (busy || cameraDocKey === null) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
@@ -294,7 +294,8 @@ export function MobileV2KycDocsScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error(sharedCopy.cameraNoImageError);
+        setCameraError(sharedCopy.cameraNoImageError);
+        return;
       }
       await props.onScan(cameraDocKey, {
         base64,
@@ -304,19 +305,9 @@ export function MobileV2KycDocsScreen(
       });
       setCameraDocKey(null);
     } catch (error) {
-      setCameraError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
-        copy.cameraCaptureFailedError,
-      ));
+      setCameraError(formatMobileV2UserError(error, copy.cameraCaptureFailedError, strings.routeReadAccess.title));
     }
-  }, [
-    busy,
-    cameraDocKey,
-    copy.cameraCaptureFailedError,
-    props,
-    sharedCopy.cameraNoImageError,
-    sharedCopy.cameraNotReadyError,
-  ]);
+  };
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>

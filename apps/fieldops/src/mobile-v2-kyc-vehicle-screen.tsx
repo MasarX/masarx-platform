@@ -8,7 +8,7 @@
 // VIN >= 8, istimara not pending).
 
 import * as React from "react";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2UserError } from "./mobile-display-error";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -143,7 +143,7 @@ export function MobileV2KycVehicleScreen(
     }
     setCameraOpen(true);
   }, [busy, cameraPermission?.granted, copy.cameraPermissionError, props, requestCameraPermission]);
-  const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
+  const captureCameraPhoto = async (): Promise<void> => {
     if (busy) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
@@ -158,7 +158,8 @@ export function MobileV2KycVehicleScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error(sharedCopy.cameraNoImageError);
+        setCameraError(sharedCopy.cameraNoImageError);
+        return;
       }
       await props.onScanIstimara({
         base64,
@@ -168,18 +169,9 @@ export function MobileV2KycVehicleScreen(
       });
       setCameraOpen(false);
     } catch (error) {
-      setCameraError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
-        copy.cameraCaptureFailedError,
-      ));
+      setCameraError(formatMobileV2UserError(error, copy.cameraCaptureFailedError, strings.routeReadAccess.title));
     }
-  }, [
-    busy,
-    copy.cameraCaptureFailedError,
-    props,
-    sharedCopy.cameraNoImageError,
-    sharedCopy.cameraNotReadyError,
-  ]);
+  };
   const statusTone =
     istimaraStatus === "approved"
       ? "success"

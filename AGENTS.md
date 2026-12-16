@@ -50,27 +50,26 @@ On the shared workstation, push and let hosted CI run tests, lint, typecheck and
 2. Enforce access on the server (never trust the client); deny by default and test each role. `Database pgTAP` checks grants and row access.
 3. Keep each release's schema usable by the prior release's code for rollback: add first; drop, rename or narrow only after the prior release stops using the old shape. `Database pgTAP` checks replayed contracts ([migration rules](docs/product/standards/backend/migrations.md#masarx-migration-rules)).
 4. Get a [verdict on critical changes](#critical-changes-the-only-changes-that-get-a-review) (`ci-gate` checks it); other changes follow [branching and merging rules](DELIVERY.md#branching-and-merging).
-5. Keep credentials and private data in approved storage; use synthetic examples and [screen public contributions](DELIVERY.md#public-contribution-screening). `Append-only migrations` checks commit identities and added content.
+5. Use approved secret storage, synthetic data and [screening](DELIVERY.md#public-contribution-screening). `Append-only migrations` checks PR migrations. `Privacy on push` checks identities and added content on branches and `main` squash commits.
 
-Before adding anything, search the repo, accessible portfolio sources and board; prefer removal, existing code, built-ins and installed tools. Add an extension point only for a second real consumer. File duplication as a bug and consolidate in its own PR. Summarize the search and cite current primary docs for additions without exposing private sources.
+Search the repo, portfolio sources and board first. Prefer removal, reuse, built-ins and installed tools. Add an extension point only for a second consumer; file duplication as a bug and consolidate in its own PR. Summarize searches and cite primary docs without exposing private sources.
 
-Read affected code and callers first. Keep PRs focused and update docs with behavior changes. Fix root causes, cite verified evidence and preserve the original when correcting a claim. See [PRs](DELIVERY.md#branching-and-merging), [tests](DELIVERY.md#test-policy) and [CI](DELIVERY.md#checks). Keep each rule or value in one source ([conventions](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime), [UI rules](DESIGN.md#9-rules)).
+Read affected code and callers first. Keep PRs focused, update docs with behavior changes, fix root causes, cite verified evidence and preserve originals when correcting claims. See [PRs](DELIVERY.md#branching-and-merging), [tests](DELIVERY.md#test-policy) and [CI](DELIVERY.md#checks). Keep each rule/value in one source ([conventions](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime), [UI rules](DESIGN.md#9-rules)).
 
-Owner approval is required only for: production deploys, moving a release date later, spending money or paid services, owner-only access, destructive operations on real data, making private things public, and closing the project.
+Owner approval is required only for: production deploys, moving release dates later, paid services/money, owner-only access, destructive real-data ops, making private things public, and closing the project.
 
 ## Critical changes (the only changes that get a review)
 
-[Critical paths](config/ci/critical-paths.json) drives the CI verdict check; apply these categories outside listed paths too:
+[Critical paths](config/ci/critical-paths.json) maps the 6 strict r56 classes and drives the CI verdict check; apply these categories outside listed paths too, and follow the [review and verdict rules](DELIVERY.md#branching-and-merging):
 
-- Production configuration and deploys.
-- Secret storage, reading, scoping and rotation, including token helpers.
-- Real data: every migration, deletion, purge, retention, audit log, history, backup, restore and DB-target selection, plus sign-in, permissions, server access decisions, SQL grants, RLS, security-definer functions, API contract views, and personal data in exports, prints and outbound messages.
-- Safety-critical rules until e2e tests cover every rule; each new safety rule requires review until its e2e test lands ([Issue #558](https://github.com/MasarX/masarx-platform/issues/558)).
-- Public repo, package or bucket visibility and new public endpoints.
-- Hosts, servers, DNS and firewalls: public ingress routes, CORS, token rules, rewrites, egress proxies and allowlists.
-- Repo settings, rulesets and release gates: privacy screening, CI config, quarantine and accepted-failure lists, scripts run by CI/deploy workflows directly or via `package.json`, deleting/skipping/weakening tests (including pgTAP authorization/contract tests), changing the test-file guard allowlist, or doc changes altering a manual/automated merge or deploy gate or who must review or approve a change.
+- Production config, deploys and data.
+- Secret storage, reading, scoping, rotation and token helpers.
+- Real data: migrations, deletes/retention, audit/history, backup/restore, DB-target selection, server auth/permissions/grants/RLS/security-definer/API views, and PII in exports/prints/outbound messages (server is the boundary; UI rendering API fields is not critical).
+- Safety rules until e2e tests cover every rule ([Issue #558](https://github.com/MasarX/masarx-platform/issues/558)).
+- Public visibility/endpoints, ingress, CORS, token rules, rewrites, egress proxies and allowlists.
+- Repo settings, rulesets and release gates: privacy screening, CI/deploy/release workflows, gate scripts (`package.json` scripts), required test-runner/selection configs, quarantine and accepted-failure/test-guard allowlists, deleting/skipping/weakening tests, or gate/reviewer doc changes.
 
-**Not critical on their own.** Dependencies and lockfiles, internal tools under `/tooling/` outside the public ingress worker, money rules, and added or changed tests preserving existing checks.
+**Not critical on their own.** Client UI, non-gate build/formatter configs, DEV/local/QA helpers, dependencies/lockfiles, internal tools under `/tooling/` outside public ingress and CI-executed scripts, money rules, and tests preserving existing checks.
 
 ## Data safety
 

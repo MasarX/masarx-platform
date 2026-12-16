@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { provisionCustomerShipmentChangeReviewFixtures } from "./utils/customer-shipment-change-review";
+import { approveShipmentChange, provisionCustomerShipmentChangeReviewFixtures } from "./utils/customer-shipment-change-review";
 import { loadDemoContext } from "./utils/demo-accounts";
 import { getPortalBasePath } from "./utils/base-paths";
 import { isStrictE2EEnv } from "./utils/env";
@@ -102,7 +102,7 @@ test.describe("portal customer shipment changes", () => {
     await page.locator('[data-testid="portal-customer-shipment-changes-review-reason"]').fill(
       "Approved in portal Playwright E2E.",
     );
-    await page.locator('[data-testid="portal-customer-shipment-changes-review-approve"]').click();
+    await approveShipmentChange(page, "portal", fixtures.support_cases.pending_review_primary.id);
     await expect(
       page.locator('[data-testid="portal-customer-shipment-changes-review-success"]'),
     ).toContainText("Shipment change approved and applied.");

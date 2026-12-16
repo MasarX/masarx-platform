@@ -2,7 +2,7 @@
 /* eslint-disable no-console */
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { stopWorkspaceStack } = require('./local-gc');
 const { sanitizeEnvCloud } = require('./env-sanitize');
 
 function safeUnlink(p) {
@@ -87,18 +87,10 @@ function clearTmpArtifacts() {
 (function main() {
   // Stop Supabase local stack for this workspace before resetting files.
   try {
-    const isWin = process.platform === 'win32';
-    const supabaseArgs = ['--yes', 'supabase@2', 'stop'];
-    const res = isWin
-      ? spawnSync('cmd.exe', ['/c', 'npx', ...supabaseArgs], { stdio: 'inherit' })
-      : spawnSync('npx', supabaseArgs, { stdio: 'inherit' });
-    if (res.status !== 0 && res.status !== null) {
-      console.warn('[workspace/reset] supabase stop exited with', res.status);
-    } else {
-      console.log('[workspace/reset] Supabase local stack stopped');
-    }
-  } catch (e) {
-    console.warn('[workspace/reset] Failed to stop Supabase local stack:', e.message || e);
+    stopWorkspaceStack();
+  } catch (error) {
+    console.warn('[workspace/reset] Failed to stop Supabase local stack:', error.message);
+    process.exitCode = 1;
   }
 
   restoreSupabaseConfig();

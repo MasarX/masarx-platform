@@ -5,12 +5,29 @@ const assert = new Proxy(rawAssert, { get(target, key) { const value = target[ke
 const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
-const { evaluate, identity, parseList, resultDetails, relativeFile } = require('./jest.cjs');
+const { evaluate, identity, parseList, resultDetails, relativeFile, weightedJestShard } = require('./jest.cjs');
+const { reconcile } = require('./vitest.cjs');
+const { checkCommand, checkResults, checkCollection, checkAssignments } = require('./test-selection-guard.cjs');
+for (const flag of ['--grep=smoke', '-t case', '--testNamePattern=one', '--only', '--passWithNoTests']) {
+  assert.throws(() => checkCommand('test ' + flag), /selection/);
+}
+assert.deepEqual(checkResults({ numTodoTests: 1 }, 0), ['UNAUTHORIZED_SKIPS']);
+const nativeCase = { suite: 'browser', job: 'ui', project: 'desktop', leg: 'en', file: 'one.spec.ts', id: 'one' };
+const otherLeg = { ...nativeCase, leg: 'ar' };
+const collection = { cases: [nativeCase, otherLeg], complete: true, errors: [] };
+assert.equal(checkAssignments(checkCollection(collection, [nativeCase.file]), [[nativeCase], [otherLeg]]).total, 2);
+assert.throws(() => checkAssignments(collection.cases, [[nativeCase], [nativeCase]]), /overlapping/);
+assert.throws(() => checkCollection({ ...collection, complete: false }, [nativeCase.file]), /Incomplete/);
+const vitestCase = { ...nativeCase, suite: 'vitest', status: 'passed' };
+const vitestReport = { shard: '1/2', cases: [vitestCase], reason: 'passed', unhandledErrors: 0 };
+assert.equal(reconcile([vitestCase], vitestReport, '1/2', 0).total, 1);
+assert.throws(() => reconcile([{ ...vitestCase, id: 'other' }], vitestReport, '1/2', 0), /missing/);
 const { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch } = require('./backend.cjs');
 const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { handleRequest, handleConnect } = require('./deny-egress.cjs');
 const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./migrations.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
+const { validatePolicy, validateGaps } = require('./file-cost.cjs');
 const { guardPlan } = require('./base-guard.cjs');
 const { changedPaths, select, selectConsoleV2Vitest } = require('./changes.cjs');
 const { matchesCriticalPath, readPolicy } = require('./review-verdict.cjs');
@@ -98,10 +115,22 @@ for (const image of ['public.ecr.aws/synthetic/unreviewed:v1', `public.ecr.aws/s
   }
 }
 const root = path.resolve(__dirname, '../..'); const now = new Date('2026-11-16T12:00:00Z');
+validatePolicy(require('../../config/ci/file-cost-policy.json'));
+const gapLedger = require('../../config/ci/ci-cost-gaps.json');
+const costBase = process.env.GITHUB_EVENT_NAME === 'pull_request' ? targetBase() : null;
+const baseGaps = costBase && targetFile('config/ci/ci-cost-gaps.json', costBase);
+const basePolicy = costBase && targetFile('config/ci/file-cost-policy.json', costBase);
+if (basePolicy) validatePolicy(JSON.parse(basePolicy));
+const gaps = validateGaps(gapLedger, JSON.parse(baseGaps || '[]'), new Date().toISOString());
+for (const gap of gaps.values()) {
+  if (gap.status === 'active') console.log('Active cost gap:', gap.cohort, gap.file, gap.owner, gap.original_due);
+}
 const base = 'a'.repeat(40); const head = 'b'.repeat(40); const candidate = 'c'.repeat(40);
 const hash = data => crypto.createHash('sha256').update(data).digest('hex');
 const file = 'tests/unit/synthetic.test.js'; const id = identity(file, 'synthetic case');
-const report = status => ({ testResults: [{ name: path.join(root, file), status: status === 'failed' ? 'failed' : 'passed', assertionResults: [{ fullName: 'synthetic case', status }] }] });
+const report = status => ({ wasInterrupted: false,
+  fileWalls: { [path.join(root, file)]: { source: 'file-wall', start: 10, end: 20, durationMs: 10 } },
+  testResults: [{ name: path.join(root, file), status: status === 'failed' ? 'failed' : 'passed', assertionResults: [{ fullName: 'synthetic case', status }] }] });
 assert.equal(evaluate(report('passed'), new Set(), 0, root).ok, true);
 assert.equal(evaluate(report('failed'), new Set(), 1, root).ok, false);
 assert.equal(evaluate(report('failed'), new Set([id]), 1, root).ok, true);
@@ -214,13 +243,22 @@ const baseReads = [];
 const readBase = (args, encoding) => { baseReads.push(args); return args[0] === 'ls-tree' ? `100644 blob ${base}\tfile\0` : Buffer.from('reviewed base code'); };
 for (const entry of ['migrations.cjs', 'jest.cjs', 'install-policy.cjs']) {
   const plan = guardPlan(entry, base, readBase);
-  const dependencies = { 'migrations.cjs': ['migration-functions.cjs', 'sql-lexer.cjs'], 'jest.cjs': ['diagnostics.cjs'] };
+  const dependencies = {
+    'migrations.cjs': ['migration-functions.cjs', 'sql-lexer.cjs'],
+    'jest.cjs': ['diagnostics.cjs', 'shard-completeness.cjs', 'file-cost.cjs', 'jest-file-wall.cjs', 'test-selection-guard.cjs', 'jest-discovery.cjs'],
+  };
   assert.deepEqual(plan.map(row => row.name), [entry, 'target-policy.cjs', ...(dependencies[entry] ?? [])]);
   assert.equal(plan.every(row => row.content.toString() === 'reviewed base code'), true);
 }
-const preFunctionGuard = guardPlan('migrations.cjs', base, (args, encoding) =>
-  args[4] === 'scripts/ci-hosted/migration-functions.cjs' ? '' : readBase(args, encoding));
-assert.deepEqual(preFunctionGuard.map(row => row.name), ['migrations.cjs', 'target-policy.cjs']);
+for (const [entry, missing] of [
+  ['migrations.cjs', 'migration-functions.cjs'], ['jest.cjs', 'shard-completeness.cjs'],
+  ['jest.cjs', 'file-cost.cjs'], ['jest.cjs', 'jest-file-wall.cjs'],
+  ['jest.cjs', 'test-selection-guard.cjs'], ['jest.cjs', 'jest-discovery.cjs'],
+]) {
+  assert.throws(() => guardPlan(entry, base, (args, encoding) =>
+    args[4] === 'scripts/ci-hosted/' + missing ? '' : readBase(args, encoding)), /missing or not plain/);
+}
+assert.throws(() => guardPlan('jest.cjs', base, args => args[0] === 'show' ? Buffer.from(' ') : readBase(args)), /Empty base guard/);
 assert.equal(baseReads.every(args => args[0] === 'ls-tree' ? args[2] === base : args[1].startsWith(base + ':')), true);
 assert.throws(() => guardPlan('candidate.js', base, readBase));
 assert.throws(() => guardPlan('jest.cjs', 'HEAD', readBase));
@@ -361,7 +399,7 @@ const {
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
-  // The Tier 3 suite and subsequent DEV promotion occupy separate runner waves.
+  // The Tier 3 suite and subsequent DEV promotion and image publication occupy separate runner waves.
   const count = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
   assert.ok(count <= hostedJobLimit,
     `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
@@ -375,7 +413,25 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   }
 }
 
+// Exercise the proposed map at HEAD even when the PR runner uses the target's policy.
+{
+  const { measuredDefault, shardSkew } = require('./shard-completeness.cjs');
+  const { testMatch } = require('../../config/tooling/jest.config.unit.js');
+  const files = fs.globSync(testMatch, { cwd: root }).map(file => file.split(path.sep).join('/'));
+  const shards = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard;
+  const head = targetBase({});
+  const { seconds } = require('../../config/ci/jest-unit-timings.json');
+  assert.ok(Object.values(seconds).every(value => Number.isFinite(value) && value > 0));
+  const plan = shards.map(index => weightedJestShard(files, index + '/' + shards.length, 'unit', head));
+  assert.deepEqual(plan.flat().sort(), files.sort());
+  const fallback = measuredDefault(seconds);
+  const loads = plan.map(group => group.reduce((sum, file) => sum + (seconds[file] ?? fallback), 0));
+  assert.ok(shardSkew(loads).ok, 'Unbalanced Unit Jest shard estimates in seconds: ' + loads.join(', '));
+}
+
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
+// unit and ui start at t=0 in parallel with append-only (+1 concurrent PR wave vs sequential waterfall),
+// and pr-hygiene.yml runs 1 PR report job (+1).
 assert.equal(prAdmission.planned, 10);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
@@ -392,16 +448,11 @@ assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/main-fast-guard.yml': 4,
-  './.github/workflows/dev-container-images.yml': 1,
+  './.github/workflows/privacy-on-push.yml': 1,
+  './.github/workflows/pr-hygiene.yml': 1,
 });
-assert.deepEqual(prAdmission.mergeGroup, {
-  buildWorkflow: './.github/workflows/public-ci.yml',
-  workflows: {
-    './.github/workflows/codeql.yml': 2,
-    './.github/workflows/public-ci.yml': 18,
-  },
-  perBuild: 20,
-});
+assert.throws(() => hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'merge_group'),
+  /No workflow matches the requested event/);
 
 for (const [file, { on }] of Object.entries(hostedWorkflows)) {
   if (!workflowEvents(on).includes('push')) continue;
@@ -422,7 +473,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, merge_group: 21, schedule: 21 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 21, schedule: 21 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 
@@ -432,7 +483,7 @@ assert.throws(() => countHostedJobs({ shard: { strategy: { matrix: syntheticMatr
   /include can add jobs/);
 
 const unsupportedAxis = { job: { strategy: { matrix: { shard: '${{ fromJSON(inputs.shards) }}' } } } };
-assert.throws(() => countHostedJobs(unsupportedAxis, 'merge_group'), /expected literal or event-selected axes/);
+assert.throws(() => countHostedJobs(unsupportedAxis, 'schedule'), /expected literal or event-selected axes/);
 
 const syntheticCalledWorkflow = './.github/workflows/synthetic.yml';
 const syntheticHostedJobs = { call: { uses: syntheticCalledWorkflow } };
@@ -455,6 +506,28 @@ assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'schedule', 
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_dispatch', readSyntheticNightlyCall));
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
   /schedule can select 23 hosted CI jobs \(limit 22\)/);
+
+const sharedPin = '0c415b795f020aa7d1a088e6be3324c66766b3fb';
+const sharedLabelSync = { sync: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/label-sync.yml@${sharedPin}` } };
+const sharedPrHygieneReport = { report: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene-report.yml@${sharedPin}` } };
+const sharedPrHygiene = { hygiene: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@${sharedPin}` } };
+assert.equal(countHostedJobs(sharedLabelSync, 'schedule'), 1);
+assert.equal(countHostedJobs(sharedLabelSync, 'workflow_dispatch'), 1);
+assert.equal(countHostedJobs(sharedLabelSync, 'pull_request'), 0);
+assert.equal(countHostedJobs(sharedPrHygieneReport, 'pull_request'), 1);
+assert.equal(countHostedJobs(sharedPrHygieneReport, 'pull_request_target'), 1);
+assert.equal(countHostedJobs(sharedPrHygieneReport, 'push'), 0);
+assert.equal(countHostedJobs(sharedPrHygieneReport, 'schedule'), 0);
+assert.equal(countHostedJobs(sharedPrHygiene, 'pull_request'), 1);
+assert.equal(countHostedJobs(sharedPrHygiene, 'pull_request_target'), 1);
+assert.equal(countHostedJobs(sharedPrHygiene, 'push'), 1);
+assert.equal(countHostedJobs(sharedPrHygiene, 'schedule'), 1);
+assert.throws(() => countHostedJobs({
+  bad: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/unknown.yml@${sharedPin}` },
+}, 'schedule'), /unrecognized shared reusable workflow/);
+assert.throws(() => countHostedJobs({
+  unpinned: { uses: 'OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@main' },
+}, 'schedule'), /expected a local reusable workflow/);
 
 assert.deepEqual(changedPaths(base, (command, args) => {
   assert.equal(command, 'git');
@@ -488,7 +561,14 @@ const consoleV2VitestEntries = [
   'apps/console-v2/vitest.config.ts',
 ];
 const criticalPathPolicy = readPolicy(require('../../config/ci/critical-paths.json'));
-for (const file of consoleV2VitestEntries) {
+for (const file of [
+  ...consoleV2VitestEntries,
+  'config/ci/file-cost-policy.json',
+  'config/ci/ci-cost-gaps.json',
+  '.github/workflows/public-ci.yml',
+  'scripts/ci-hosted/changes.cjs',
+  'scripts/ci-hosted/review-verdict.cjs',
+]) {
   assert.equal(matchesCriticalPath(criticalPathPolicy, file), true, file);
 }
 for (const file of [
@@ -654,4 +734,4 @@ try {
   assert.equal(path.dirname(emptyRoot), require('node:os').tmpdir());
   fs.rmSync(emptyRoot, { recursive: true, force: true });
 }
-console.log(`PASS: ${checks} synthetic helper assertions; no Git, Docker, browser, listener or product suite executed`);
+console.log(`PASS: ${checks} synthetic helper assertions; no Docker, browser, listener or product suite executed`);

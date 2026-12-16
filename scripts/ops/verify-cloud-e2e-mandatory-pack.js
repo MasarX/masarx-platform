@@ -22,10 +22,10 @@ const env = {
 };
 
 const reportFile = 'e2e-mandatory-pack.json';
-const logFile = 'e2e-mandatory-pack.log';
-const manifestPath = path.join(process.cwd(), 'tmp', 'demo-accounts.json');
-const summaryPath = path.join(process.cwd(), 'tmp', 'demo-accounts-summary.json');
-const cleanupSummaryPath = path.join(process.cwd(), 'tmp', 'demo-accounts-cleanup-summary.json');
+const manifestPath = path.resolve(
+  process.cwd(),
+  String(env.DEMO_ACCOUNTS_PATH || '').trim() || path.join('tmp', 'demo-accounts.json'),
+);
 
 const mandatorySpecs = [
   path.join('tests', 'e2e', 'action-shipments-actions.spec.ts'),
@@ -75,34 +75,6 @@ function resolveSeedShipmentsPerClient() {
   const parsed = Number.parseInt(raw, 10);
   if (Number.isFinite(parsed) && parsed > 0) return String(parsed);
   return '2';
-}
-
-function runStep(step, { capture = false } = {}) {
-  console.log(`[verify:cloud:e2e-mandatory-pack] ${step.label}`);
-  const res = spawnSync(step.cmd, step.args, {
-    stdio: capture ? 'pipe' : 'inherit',
-    encoding: capture ? 'utf8' : undefined,
-    env: { ...env, ...(step.env || {}) },
-    shell: process.platform.startsWith('win') && String(step.cmd || '').toLowerCase().endsWith('.cmd'),
-    ...(capture ? { maxBuffer: 150 * 1024 * 1024 } : {}),
-  });
-
-  if (capture) {
-    const combined = `${res.stdout || ''}${res.stderr || ''}`;
-    fs.writeFileSync(logFile, combined, 'utf8');
-    if (res.status !== 0 && combined.trim()) {
-      process.stdout.write(combined);
-    }
-  }
-
-  if (res.error) {
-    throw new Error(`${step.label} error: ${res.error.message}`);
-  }
-  if (res.status !== 0) {
-    throw new Error(`${step.label} failed (exit=${res.status || 1})`);
-  }
-
-  return res;
 }
 
 function collectMandatoryOutcomes(report) {
@@ -196,93 +168,39 @@ function runMandatoryPlaywright() {
   );
 }
 
-function runProvision() {
-  if (!isTruthy(env.DEMO_ACCOUNTS_PROVISION_GUARD)) {
+function requireManifest(targetPath = manifestPath) {
+  if (!fs.existsSync(targetPath)) {
     throw new Error(
-      'Mandatory E2E pack requires DEMO_ACCOUNTS_PROVISION_GUARD=enabled for ephemeral identities.',
+      `Mandatory E2E pack requires a pre-seeded demo accounts manifest at ${targetPath}. ` +
+        'Seed synthetic browser accounts with scripts/ci/nightly-local.cjs (browser-accounts) and set DEMO_ACCOUNTS_PATH.',
     );
   }
-  if (
-    isTruthy(env.PROD_DEPLOY_GUARD) &&
-    !isTruthy(env.E2E_EPHEMERAL_ALLOW_PRODUCTION) &&
-    !isTruthy(env.DEMO_ACCOUNTS_ALLOW_PRODUCTION)
-  ) {
-    throw new Error(
-      'Mandatory E2E pack is blocked in production by default. Set E2E_EPHEMERAL_ALLOW_PRODUCTION=1 (or DEMO_ACCOUNTS_ALLOW_PRODUCTION=1) to proceed.',
-    );
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
+  } catch (error) {
+    throw new Error(`Mandatory E2E pack manifest is unreadable JSON (${targetPath}): ${error.message}`);
   }
-  if (fs.existsSync(manifestPath)) {
-    fs.rmSync(manifestPath, { force: true });
+  if (!Array.isArray(parsed?.users) || parsed.users.length === 0) {
+    throw new Error(`Mandatory E2E pack manifest contains no users (${targetPath}).`);
   }
-  runStep({
-    cmd: 'node',
-    args: [
-      path.join('scripts', 'ops', 'provision-demo-accounts.js'),
-      '--config',
-      path.join('config', 'demo', 'demo-accounts.json'),
-      '--out',
-      manifestPath,
-      '--summary-out',
-      summaryPath,
-      '--include-password',
-      '1',
-      '--ephemeral',
-      '--ephemeral-run-id',
-      resolveEphemeralRunId(),
-      '--seed-shipments',
-      '1',
-      '--seed-shipments-per-client',
-      resolveSeedShipmentsPerClient(),
-    ],
-    label: 'provision-demo-accounts:mandatory-ephemeral',
-  });
-}
-
-function runCleanup() {
-  if (!fs.existsSync(manifestPath)) return;
-  runStep({
-    cmd: 'node',
-    args: [
-      path.join('scripts', 'ops', 'provision-demo-accounts.js'),
-      '--cleanup-manifest',
-      manifestPath,
-      '--summary-out',
-      cleanupSummaryPath,
-    ],
-    label: 'provision-demo-accounts:cleanup',
-  });
-  if (fs.existsSync(manifestPath)) {
-    fs.rmSync(manifestPath, { force: true });
-  }
+  return parsed;
 }
 
 function main() {
   let failed = null;
-  let cleanupFailed = null;
 
   try {
     requireAbsoluteUrl(env.CONSOLE_BASE_URL, 'CONSOLE_BASE_URL');
     requireAbsoluteUrl(env.PORTAL_BASE_URL, 'PORTAL_BASE_URL');
-    runProvision();
+    requireManifest();
     runMandatoryPlaywright();
   } catch (error) {
     failed = error;
-  } finally {
-    try {
-      runCleanup();
-    } catch (error) {
-      cleanupFailed = error;
-      if (!failed) failed = error;
-    }
   }
 
   if (failed) {
     console.error(`[verify:cloud:e2e-mandatory-pack] ${failed.message || String(failed)}`);
-    if (cleanupFailed && cleanupFailed !== failed) {
-      console.error(
-        `[verify:cloud:e2e-mandatory-pack] Cleanup error: ${cleanupFailed.message || String(cleanupFailed)}`,
-      );
-    }
     process.exit(1);
   }
 
@@ -297,6 +215,7 @@ if (require.main === module) {
 module.exports = {
   isTruthy,
   requireAbsoluteUrl,
+  requireManifest,
   resolveEphemeralRunId,
   resolveSeedShipmentsPerClient,
   collectMandatoryOutcomes,

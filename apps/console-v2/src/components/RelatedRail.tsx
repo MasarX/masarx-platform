@@ -45,7 +45,7 @@ type TabState =
   | { status: 'error'; message: string };
 
 export function RelatedRail({ summary, tabs, defaultTab, className }: RelatedRailProps) {
-  const { t } = useI18n();
+  const { t, dir } = useI18n();
   const [active, setActive] = useState<string>(defaultTab ?? tabs[0]?.id ?? '');
   const [bodyState, setBodyState] = useState<TabState>({ status: 'loading' });
 
@@ -84,6 +84,7 @@ export function RelatedRail({ summary, tabs, defaultTab, className }: RelatedRai
     <div className={wrapClasses}>
       {summary ?? null}
       <Tabs.Root
+        dir={dir}
         value={active}
         onValueChange={setActive}
         // We render a single body slot below (one panel for the active tab),

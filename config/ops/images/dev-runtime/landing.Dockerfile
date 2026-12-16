@@ -1,12 +1,23 @@
 FROM docker.io/library/node:24.22.1-bookworm-slim@sha256:e1582112fb9f152ed38eefcd712efc93fee1becb519fdfa57574d5e07eaa5e7d AS build
 WORKDIR /src
-COPY .nvmrc package.json package-lock.json tsconfig*.json postcss.config.js tailwind.config.js ./
+COPY .nvmrc package.json package-lock.json ./
+COPY apps/console/package.json apps/console/
+COPY apps/console-v2/package.json apps/console-v2/
+COPY apps/fieldops/package.json apps/fieldops/
+COPY apps/portal/package.json apps/portal/
+COPY packages/api/package.json packages/api/
+COPY packages/auth/package.json packages/auth/
+COPY packages/config/package.json packages/config/
+COPY packages/landing-build/package.json packages/landing-build/
+COPY packages/mobile-core/package.json packages/mobile-core/
+COPY packages/ui/package.json packages/ui/
+RUN test "v$(cat .nvmrc | tr -d '\r\n')" = "$(node --version)" && npm ci --ignore-scripts --no-audit --no-fund
+COPY tsconfig*.json postcss.config.js tailwind.config.js ./
 COPY apps/ apps/
 COPY packages/ packages/
 COPY scripts/ scripts/
 COPY assets/ assets/
 COPY docs/marketing/ docs/marketing/
-RUN test "v$(cat .nvmrc | tr -d '\r\n')" = "$(node --version)" && npm ci --ignore-scripts --no-audit --no-fund
 COPY config/ config/
 ARG SOURCE_SHA
 ARG MASARX_SYNTHETIC_BUILD=0

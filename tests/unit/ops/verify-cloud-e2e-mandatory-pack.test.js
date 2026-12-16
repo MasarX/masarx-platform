@@ -1,5 +1,10 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
 const {
   requireAbsoluteUrl,
+  requireManifest,
   resolveSeedShipmentsPerClient,
   collectMandatoryOutcomes,
   mandatorySpecs,
@@ -60,5 +65,23 @@ describe('verify-cloud-e2e-mandatory-pack', () => {
     expect(resolveSeedShipmentsPerClient()).toBe('2');
     if (original == null) delete process.env.E2E_SEED_SHIPMENTS_PER_CLIENT;
     else process.env.E2E_SEED_SHIPMENTS_PER_CLIENT = original;
+  });
+
+  test('requireManifest fails closed on missing or empty manifests and accepts valid seeded manifests', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-mandatory-pack-'));
+    try {
+      const missingPath = path.join(dir, 'missing.json');
+      expect(() => requireManifest(missingPath)).toThrow(/scripts\/ci\/nightly-local\.cjs/);
+
+      const emptyPath = path.join(dir, 'empty.json');
+      fs.writeFileSync(emptyPath, JSON.stringify({ users: [] }), 'utf8');
+      expect(() => requireManifest(emptyPath)).toThrow(/contains no users/);
+
+      const validPath = path.join(dir, 'valid.json');
+      fs.writeFileSync(validPath, JSON.stringify({ users: [{ email: 'ops_admin@example.invalid' }] }), 'utf8');
+      expect(requireManifest(validPath)).toEqual({ users: [{ email: 'ops_admin@example.invalid' }] });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
