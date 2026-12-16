@@ -8,8 +8,10 @@ const sourceDir = 'apps/console-v2/src';
 const extensions = ['ts', 'tsx', 'css', 'json'];
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-function prettier() {
-  const manifest = require.resolve('prettier/package.json', { paths: [path.resolve(sourceDir)] });
+function prettier(staged = false) {
+  const manifest = staged
+    ? path.join(require('./hook-tools.cjs').hookTool('prettier', path.dirname(sourceDir)), 'package.json')
+    : require.resolve('prettier/package.json', { paths: [path.resolve(sourceDir)] });
   const { bin } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
   return path.resolve(path.dirname(manifest), typeof bin === 'string' ? bin : bin.prettier);
 }
@@ -32,10 +34,10 @@ function existsAtBase(base, file) {
   }
 }
 
-function isFormatted(ref, file) {
+function isFormatted(ref, file, cli = prettier()) {
   const input = git('cat-file', 'blob', `${ref}:${file}`);
   decoder.decode(input);
-  const result = spawnSync(process.execPath, [prettier(), '--check', '--stdin-filepath', file], {
+  const result = spawnSync(process.execPath, [cli, '--check', '--stdin-filepath', file], {
     input,
     encoding: 'utf8',
   });
@@ -51,11 +53,13 @@ function checkStaged() {
   const paths = extensions.map(ext => `:(glob)${sourceDir}/**/*.${ext}`);
   // With rename detection off, only M has a base blob, even on an unborn branch.
   const diff = git('diff', '--cached', '--name-status', '--no-renames', '--diff-filter=AM', '-z', '--', ...paths);
+  if (!diff.length) return;
+  const cli = prettier(true);
   const fields = decoder.decode(diff).split('\0');
   for (let i = 0; i < fields.length - 1; i += 2) {
     const file = fields[i + 1];
-    if (fields[i] === 'M' && !isFormatted('HEAD', file)) continue;
-    if (!isFormatted('', file)) throw new Error(`Prettier check failed for ${JSON.stringify(file)}.`);
+    if (fields[i] === 'M' && !isFormatted('HEAD', file, cli)) continue;
+    if (!isFormatted('', file, cli)) throw new Error(`Prettier check failed for ${JSON.stringify(file)}.`);
   }
 }
 
