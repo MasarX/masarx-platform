@@ -47,7 +47,7 @@ report_step_failure() {
 
 record_suite_summary() {
   if [[ -n $diagnostics_dir ]]; then
-    printf '%s %s (exit code %s)\n' "$1" "$2" "$3" >> "$diagnostics_dir/summary.txt"
+    node scripts/ci/nightly-result.cjs suite-outcome "$2" "$1" "$3" "$4"
   fi
 }
 
@@ -69,10 +69,10 @@ finish() {
     code=1
   fi
   if [[ $interrupted -ne 0 ]]; then
-    record_suite_summary error 'Nightly interrupted' "$code"
+    record_suite_summary error 'Nightly interrupted' "$code" interrupted
     node scripts/ci/nightly-result.cjs record "$journal" 'Nightly interrupted' error >/dev/null
   elif [[ $code -ne 0 && $result -eq 0 ]]; then
-    record_suite_summary error 'Nightly setup' "$code"
+    record_suite_summary error 'Nightly setup' "$code" setup
     node scripts/ci/nightly-result.cjs record "$journal" 'Nightly setup' error >/dev/null
   fi
   node scripts/ci/nightly-result.cjs finish "$journal" "$sha" "$started" "$code"
@@ -86,22 +86,22 @@ export NPM_CONFIG_IGNORE_SCRIPTS=true NPM_CONFIG_FETCH_RETRIES=0 NPM_CONFIG_UPDA
 export EXPO_NO_DOTENV=1 EXPO_NO_TELEMETRY=1
 
 run_suite() {
-  local name=$1 status=$2 report=$3 code=0
+  local name=$1 status=$2 report=$3 code=0 phase=suite
   shift 3
+  if [[ $status == error ]]; then phase=setup; fi
   printf '[nightly] start %s\n' "$name" >> nightly.log
   if "$@" > "$step_output" 2>&1; then
     status=green
   else
     code=$?
   fi
-  if ! status=$(node scripts/ci/nightly-result.cjs record "$journal" "$name" "$status" "$report"); then
-    record_suite_summary error "$name" "$code"
+  if ! status=$(node scripts/ci/nightly-result.cjs record "$journal" "$name" "$status" "$report" "$code" "$phase"); then
+    record_suite_summary error "$name" "$code" runner
     report_step_failure "$name" "$code"
     flush_step_output
     echo 'Nightly could not record suite status.' >&2
     exit 1
   fi
-  record_suite_summary "$status" "$name" "$code"
   if [[ $status != green ]]; then
     report_step_failure "$name" "$code" "$report"
   fi
@@ -154,8 +154,10 @@ start_local_stack() {
 run_browser() {
   local name=$1 report="ci-reports/$2.json"
   shift 2
-  PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$report" run_suite "$name" red "$report" "$@" \
-    --forbid-only --retries=0 --reporter=list,json
+  local reporters=list,json
+  if [[ $hosted == 1 ]]; then reporters+=",$PWD/scripts/ci/nightly-browser-reporter.cjs"; fi
+  NIGHTLY_BROWSER_SUITE="$name" PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$report" run_suite "$name" red "$report" "$@" \
+    --forbid-only --retries=0 --reporter="$reporters"
 }
 
 record_browser_cases() {
@@ -234,11 +236,12 @@ database_coverage() {
 # Keep the log inside the job folder until the clean-checkout check completes.
 if [[ $hosted == 1 ]]; then
   if [[ $sha != "$NIGHTLY_EXPECTED_SHA" ]]; then
-    echo 'Extended tests checked out a different commit from the scheduled run.' >&2
+    echo 'Extended tests checked out a different commit from the hosted run.' >&2
     exit 1
   fi
   diagnostics_dir=ci-reports/nightly-extended
   mkdir -p -- "$diagnostics_dir"
+  export NIGHTLY_OUTCOMES_FILE="$PWD/$diagnostics_dir/outcomes.jsonl"
 elif node scripts/ci/nightly-local.cjs fresh-main "$sha" > "$step_output" 2>&1; then
   rm -- "$step_output"
 else
@@ -257,7 +260,7 @@ if ! run_suite 'Loopback fixture safety' error '' check_targets; then exit 1; fi
 if ! run_suite 'Available local fixture ports' error '' node scripts/ci/nightly-local.cjs ports-free; then exit 1; fi
 if [[ $hosted == 1 && $workspace_cached == 1 && -d node_modules ]]; then
   printf '[nightly] skip Locked dependency install (reusing cached locked workspace dependencies)\n' | tee -a nightly.log
-  record_suite_summary skip 'Locked dependency install' 0
+  record_suite_summary skip 'Locked dependency install' 0 setup
 else
   if ! run_suite 'Locked dependency install' error '' npm ci --ignore-scripts --no-audit --no-fund; then exit 1; fi
 fi
@@ -325,7 +328,7 @@ chromium_ready=0
 if [[ $hosted == 1 && $workspace_cached == 1 && -d "${PLAYWRIGHT_BROWSERS_PATH:-}" ]] &&
   [[ -n $(find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 3 -name 'chrome' -type f -print -quit 2>/dev/null) ]]; then
   printf '[nightly] skip Install locked Chromium (reusing cached locked Chromium)\n' | tee -a nightly.log
-  record_suite_summary skip 'Install locked Chromium' 0
+  record_suite_summary skip 'Install locked Chromium' 0 setup
   chromium_ready=1
 elif run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   chromium_ready=1
@@ -397,7 +400,7 @@ if [[ $chromium_ready -eq 1 ]]; then
       run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
     else
       printf '[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n' | tee -a nightly.log
-      record_suite_summary skip 'Console V2 visual' 0
+      record_suite_summary skip 'Console V2 visual' 0 suite
     fi
   fi
   if [[ $hosted != 1 ]]; then
