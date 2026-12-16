@@ -1838,38 +1838,34 @@ export function RunsModule() {
     return (schedulesQuery.data?.rows ?? []).find((row) => row.id === scheduleTaskRepairReadback.scheduleId) ?? null;
   }, [scheduleTaskRepairReadback, schedulesQuery.data]);
 
-  async function refetchScheduleRunNowReadback(workflowRunId?: string | null) {
-    try {
-      await Promise.all([schedulesQuery.refetch(), runsQuery.refetch()]);
-    } catch {
-      // The timed exact-run readback below keeps retrying so a started run is
-      // not reported as a failed action because a projection refresh was late.
-    }
-    if (!workflowRunId) return;
-    try {
-      const row = await api.ui_get_resource_v1<WorkflowRunDirectoryRow>('workflow_run_directory', workflowRunId);
-      setScheduleRunNowRunReadback(row);
-    } catch {
-      // Leave the panel in Awaiting readback; queued timers will retry the same
-      // exact run id without forcing an operator reload.
-    }
-  }
-
-  function queueScheduleRunNowReadbackRefetches(workflowRunId: string) {
-    scheduleRunNowTimers.current.forEach((timer) => window.clearTimeout(timer));
-    scheduleRunNowTimers.current = [];
-    [1500, 5000, 15000, 30000, 45000, 60000, 90000].forEach((delayMs) => {
-      // eslint-disable-next-line console-v2/no-untracked-component-timeout -- The unmount cleanup clears every timer in scheduleRunNowTimers.
-      const timer = window.setTimeout(() => {
-        void refetchScheduleRunNowReadback(workflowRunId);
-      }, delayMs);
-      scheduleRunNowTimers.current.push(timer);
-    });
-  }
-
   async function runScheduleNow(row: WorkflowScheduleTrigger) {
+    // Replacing the batch also invalidates pending reads on rerun or unmount.
+    scheduleRunNowTimers.current.forEach((timer) => window.clearTimeout(timer));
+    const timers: number[] = [];
+    scheduleRunNowTimers.current = timers;
+    const isCurrent = () => scheduleRunNowTimers.current === timers;
+
+    async function refetchScheduleRunNowReadback(workflowRunId?: string | null) {
+      if (!isCurrent()) return;
+      try {
+        await Promise.all([schedulesQuery.refetch(), runsQuery.refetch()]);
+      } catch {
+        // The timed exact-run readback below keeps retrying so a started run is
+        // not reported as a failed action because a projection refresh was late.
+      }
+      if (!isCurrent() || !workflowRunId) return;
+      try {
+        const row = await api.ui_get_resource_v1<WorkflowRunDirectoryRow>('workflow_run_directory', workflowRunId);
+        if (isCurrent()) setScheduleRunNowRunReadback(row);
+      } catch {
+        // Leave the panel in Awaiting readback; queued timers will retry the same
+        // exact run id without forcing an operator reload.
+      }
+    }
+
     try {
       const result = await api.ui_run_workflow_schedule_trigger_v1(row.id);
+      if (!isCurrent()) return;
       setScheduleRunNowReadback({
         scheduleId: row.id,
         workflowTemplateId: result.workflow_template_id ?? row.workflow_template_id ?? null,
@@ -1885,7 +1881,17 @@ export function RunsModule() {
       });
       setScheduleRunNowRunReadback(null);
       await refetchScheduleRunNowReadback(result.workflow_run_id ?? null);
-      if (result.workflow_run_id) queueScheduleRunNowReadbackRefetches(result.workflow_run_id);
+      if (!isCurrent()) return;
+      const workflowRunId = result.workflow_run_id;
+      if (workflowRunId) {
+        [1500, 5000, 15000, 30000, 45000, 60000, 90000].forEach((delayMs) => {
+          // eslint-disable-next-line console-v2/no-untracked-component-timeout -- The unmount cleanup clears every timer in scheduleRunNowTimers.
+          const timer = window.setTimeout(() => {
+            void refetchScheduleRunNowReadback(workflowRunId);
+          }, delayMs);
+          timers.push(timer);
+        });
+      }
       if (result.status === 'preflight_failed') {
         pushToast(
           t('runsModule.runNowSetupCheck'),
@@ -1898,7 +1904,7 @@ export function RunsModule() {
         );
       }
     } catch (err) {
-      pushToast(t('runsModule.runNowCouldNot'), 'danger');
+      if (isCurrent()) pushToast(t('runsModule.runNowCouldNot'), 'danger');
     }
   }
 
