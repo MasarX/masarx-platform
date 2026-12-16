@@ -15,8 +15,8 @@
 //     `public.settings_resolution_log` (`scope_path` JSONB +
 //     `winning_scope_type`). Used by the Insights resolution-log drawer.
 // A small normalize() pass collapses both into the same display contract.
-import { useFmtList, useT, useTCount, type FmtList, type Translate } from '../lib/i18n';
-import type { TranslateCount } from '../lib/payload-count';
+import type { ReactNode } from 'react';
+import { fillNodes, useFmtList, useFmtNumber, useT, useTCount } from '../lib/i18n';
 import type { ResolutionLogRow, SettingsResolution } from '../types/domain';
 
 type LadderInput = SettingsResolution | ResolutionLogRow | null | undefined;
@@ -84,25 +84,49 @@ function normalize(input: LadderInput): NormalizedResolution | null {
   return null;
 }
 
-function formatLadderValue(v: unknown, t: Translate, tCount: TranslateCount, fmtList: FmtList): string {
-  if (Array.isArray(v)) return fmtList(v);
-  if (typeof v === 'object' && v !== null) {
-    const entries = Object.entries(v as Record<string, unknown>);
-    const primitiveEntries = entries.filter(([, value]) =>
-      value == null || ['string', 'number', 'boolean'].includes(typeof value),
-    );
-    const summary = fmtList(primitiveEntries
-      .slice(0, 3)
-      .map(([key, value]) => `${key}: ${value == null ? t('shell.ladder.none') : String(value)}`));
-    return summary || tCount('shell.ladder.policyFields', entries.length);
-  }
-  return String(v);
-}
-
 export function LadderViz({ resolution, className }: LadderVizProps) {
   const t = useT();
   const tCount = useTCount();
   const fmtList = useFmtList();
+  const fmtNumber = useFmtNumber();
+
+  // Let Intl join placeholders so its punctuation and conjunctions stay outside each isolate.
+  function isolatedList(items: string[]) {
+    const values: Record<string, ReactNode> = {};
+    const placeholders = items.map((item, index) => {
+      values[index] = <bdi>{item}</bdi>;
+      return `{${index}}`;
+    });
+    return fillNodes(fmtList(placeholders), values);
+  }
+
+  // A policy threshold may be smaller than the default three decimal places.
+  function formatScalar(value: unknown) {
+    return typeof value === 'number'
+      ? fmtNumber(value, { maximumSignificantDigits: 21 })
+      : String(value);
+  }
+
+  function formatLadderValue(v: unknown) {
+    if (Array.isArray(v)) return isolatedList(v.map((item) => formatScalar(item ?? '')));
+    if (typeof v !== 'object' || v === null) {
+      return <bdi>{formatScalar(v)}</bdi>;
+    }
+    const entries = Object.entries(v);
+    const fields = entries
+      .filter(([, value]) => value == null || ['string', 'number', 'boolean'].includes(typeof value))
+      .slice(0, 3)
+      .map(([key, value]) => {
+        const label = t(`shell.ladder.fields.${key}`, '');
+        const text =
+          label && typeof value === 'boolean'
+            ? t(value ? 'common.yes' : 'common.no')
+            : formatScalar(value ?? t('shell.ladder.none'));
+        return `${label || key}: ${text}`;
+      });
+    return fields.length ? isolatedList(fields) : tCount('shell.ladder.policyFields', entries.length);
+  }
+
   const classes = ['ladder', className].filter(Boolean).join(' ');
   const normalized = normalize(resolution);
   if (!normalized) {
@@ -126,7 +150,7 @@ export function LadderViz({ resolution, className }: LadderVizProps) {
             <span className="ladder__level">{step.scope_type}</span>
             <span className="ladder__id">{step.scope_id || '—'}</span>
             <span className="ladder__value">
-              {step.has_value ? formatLadderValue(step.value, t, tCount, fmtList) : t('shell.ladder.inherit')}
+              {step.has_value ? formatLadderValue(step.value) : t('shell.ladder.inherit')}
             </span>
           </div>
         );

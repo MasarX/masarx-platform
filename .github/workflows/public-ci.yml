@@ -484,7 +484,7 @@ jobs:
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
           node --test scripts/ci-hosted/file-cost.test.cjs scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs scripts/ci-hosted/db-ephemeral.test.cjs
-          node --test scripts/ci-hosted/privacy-check.test.cjs
+          node --test scripts/ci-hosted/privacy-check.test.cjs scripts/ci-hosted/pre-commit.test.cjs
           node --test scripts/ci-hosted/vitest.test.cjs scripts/ci-hosted/jest.test.cjs
           node --test scripts/ci-hosted/workspace-tia.test.cjs scripts/ci-hosted/self-gate.test.cjs scripts/ci-hosted/test-cache.test.cjs
           npm run test:cached -- --verify-hits
