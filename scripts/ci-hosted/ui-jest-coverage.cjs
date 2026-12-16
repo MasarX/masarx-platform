@@ -1,5 +1,5 @@
 'use strict';
-const { createHash } = require('node:crypto');
+const { evidence } = require('./shard-completeness.cjs');
 const fs = require('node:fs');
 
 function assertRunContext(run, sha) {
@@ -12,8 +12,7 @@ function fileEvidence(files) {
   if (!files.length || files.some(file => typeof file !== 'string' || !file) || new Set(files).size !== files.length) {
     throw new Error('Empty, duplicate or invalid Ui Jest files');
   }
-  const digest = createHash('sha256').update(JSON.stringify([...files].sort())).digest('hex');
-  return { count: files.length, digest };
+  return evidence(files);
 }
 
 function recordShard() {

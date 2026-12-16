@@ -1690,7 +1690,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs['append-only'].steps.indexOf(prBase)).toBeLessThan(jobs['append-only'].steps.indexOf(changes));
     expect(jobs.unit.env.LOCAL_GATE_BASE_SHA).toBeUndefined();
     expect(jobs.unit.steps.find(step => step.id === 'lint_base').env.SELF_GATE_BASE).toBe('${{ steps.self_gate.outputs.base }}');
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'pr_base', 'pr_pin_attempt', 'provenance', 'typecheck', 'ui', 'unit']);
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'partition_selection', 'pr_base', 'pr_pin_attempt', 'provenance', 'typecheck', 'ui', 'unit']);
     for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest']) {
       expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
@@ -1849,9 +1849,9 @@ unzip() { printf 'unpacked\n'; }
     );
     const fieldops = jobs.ui.steps.find(candidate => candidate.name === 'Run FieldOps UI tests');
     expect(fieldops.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}");
-    expect(fieldops.run).toBe('node scripts/ci-hosted/jest.cjs ui:fieldops');
+    expect(fieldops.run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/jest.cjs" ui:fieldops');
     for (const runner of [step, fieldops]) expect(runner['continue-on-error']).toBeUndefined();
-    expect(step.run).toBe('node scripts/ci-hosted/vitest.cjs ${{ matrix.shard }}/${{ strategy.job-total }}');
+    expect(step.run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/vitest.cjs" ${{ matrix.shard }}/${{ strategy.job-total }}');
   });
 
   test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
@@ -2560,6 +2560,30 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
+  test('pins PR partition verification to the base and keeps physical legs separate from Jest arguments', () => {
+    const { unit, ui, 'append-only': selector, 'ci-gate': gate } = workflow.jobs;
+    const { prLayout } = require('../../../scripts/ci-hosted/shard-completeness.cjs');
+    for (const [suite, job] of [['unit', unit], ['ui', ui], ['vitest', ui]]) {
+      expect([...new Set(prLayout[suite].legs)]).toEqual(job.strategy.matrix.shard.map(String));
+      expect(job.env.RUNNER_LEG).toBe('${{ matrix.shard }}');
+      expect(job.steps.find(step => step.id === 'evidence').run).toContain('const leg = process.env.RUNNER_LEG');
+      expect(job.steps.find(step => step.id === 'jest_gate').env.PR_PARTITION_PROOF).toBe("${{ github.event_name == 'pull_request' }}");
+    }
+    expect(selector.steps.find(step => step.id === 'partition_selector').run)
+      .toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia --partition-plan');
+    expect(selector.outputs.partition_selection).toBe('${{ steps.partition_selector.outputs.partition_selection }}');
+    expect(unit.outputs.partition_inventory).toBe("${{ matrix.shard == 1 && steps.suite_coverage.outputs.partition_inventory || '' }}");
+    for (const key of ['jest_1', 'jest_2', 'jest_plan']) expect(unit.outputs[key]).toBe(ui.outputs[key]);
+    const verify = gate.steps.find(step => step.run === 'node scripts/ci-hosted/test-selection-guard.cjs --verify-pr');
+    expect(verify.if).toBe("${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}");
+    expect(verify['continue-on-error']).toBeUndefined();
+    expect(verify.env).toEqual({
+      SELECTOR: '${{ toJSON(needs.append-only.outputs) }}',
+      UNIT_SHARDS: '${{ toJSON(needs.unit.outputs) }}',
+      UI_SHARDS: '${{ toJSON(needs.ui.outputs) }}',
+    });
+  });
+
   test('requires durable Ui Jest evidence even when the matrix reports success', () => {
     const check = workflow.jobs['ci-gate'].steps.find(step => step.name === 'Require complete Ui Jest shard results');
     expect(check.if).toBe("${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' }}");
@@ -2618,7 +2642,9 @@ unzip() { printf 'unpacked\n'; }
     try {
       const helper = 'scripts/ci-hosted/ui-jest-coverage.cjs';
       for (const dir of [reports, path.join(cwd, path.dirname(helper))]) fs.mkdirSync(dir, { recursive: true });
-      fs.copyFileSync(path.resolve(__dirname, '../../..', helper), path.join(cwd, helper));
+      for (const file of [helper, 'scripts/ci-hosted/shard-completeness.cjs']) {
+        fs.copyFileSync(path.resolve(__dirname, '../../..', file), path.join(cwd, file));
+      }
       expect(recordShard(1, [first, extra]).status).toBe(0);
       const ui_shard_1 = jobOutput();
       expect(verify({ ui_shard_1 }).stderr).toContain('Missing Ui Jest report for shard 2/2');
@@ -2788,6 +2814,12 @@ unzip() { printf 'unpacked\n'; }
     });
     expect(ui.steps.indexOf(producer)).toBe(ui.steps.findIndex(step => step.id === 'jest_gate') + 1);
     expect(ui.outputs).toEqual({
+      jest_plan: "${{ matrix.shard == 1 && steps.jest_gate.outputs.plan || '' }}",
+      jest_1: "${{ matrix.shard == 1 && steps.jest_gate.outputs.reports || '' }}",
+      jest_2: "${{ matrix.shard == 2 && steps.jest_gate.outputs.reports || '' }}",
+      fieldops_1: "${{ matrix.shard == 1 && steps.fieldops.outputs.reports || '' }}",
+      vitest_1: "${{ matrix.shard == 1 && steps.vitest.outputs.reports || '' }}",
+      vitest_2: "${{ matrix.shard == 2 && steps.vitest.outputs.reports || '' }}",
       provenance_1: "${{ matrix.shard == 1 && steps.evidence.outputs.provenance || '' }}",
       provenance_2: "${{ matrix.shard == 2 && steps.evidence.outputs.provenance || '' }}",
       shard_count: '${{ strategy.job-total }}',

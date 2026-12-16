@@ -108,6 +108,17 @@ test('self-gate computes targeted affected_unit_tests only when --with-tia is en
     assert.equal(withTia.affected_unit_tests, 'tests/unit/calc.test.js');
     assert.equal(withTia.console_v2_vitest, 'false');
     assert.equal(withTia.affected_console_v2_tests, '');
+
+    const { evidence } = require('./shard-completeness.cjs');
+    const provenance = { base_sha: withTia.base, producer_job: 'append-only', leg: '' };
+    const output = path.join(tmp, 'output');
+    execFileSync(process.execPath, [require.resolve('./self-gate.cjs'), '--with-tia', '--partition-plan'], {
+      cwd: tmp, timeout: 5000, env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request',
+        GATE_PROVENANCE: JSON.stringify(provenance), GITHUB_OUTPUT: output, RUNNER_TEMP: tmp },
+    });
+    assert.equal(fs.readFileSync(output, 'utf8'), 'partition_selection=' + JSON.stringify({
+      provenance, unitFiles: [evidence(['tests/unit/calc.test.js']), evidence([])], vitest: false,
+    }) + '\n');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
