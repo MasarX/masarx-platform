@@ -40,12 +40,16 @@ function ensureDirectoryWithoutSymlinks(directory: string) {
 
   for (const segment of segments) {
     current = path.join(current, segment);
-    try {
-      fs.mkdirSync(current, { mode: 0o700 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    let stats = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stats) {
+      try {
+        fs.mkdirSync(current, { mode: 0o700 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      // Another worker may have created this entry. Validate it in either case.
+      stats = fs.lstatSync(current);
     }
-    const stats = fs.lstatSync(current);
     if (stats.isSymbolicLink() || !stats.isDirectory()) {
       throw new Error("e2e_evidence_directory_parent_invalid");
     }
