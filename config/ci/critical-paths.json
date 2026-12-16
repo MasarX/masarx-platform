@@ -95,7 +95,9 @@
     "releaseGates": [
       ".github/**",
       ".github/workflows/**",
+      "AGENTS.md",
       "CODEOWNERS",
+      "DELIVERY.md",
       "apps/console-v2/eslint.component-timeouts.config.js",
       "apps/console-v2/eslint-rules/**",
       "apps/console-v2/playwright.a11y.config.ts",

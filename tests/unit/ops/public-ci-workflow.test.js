@@ -298,6 +298,7 @@ test('literal hosted workflow inputs, npm targets and transitive runtime inputs 
     'secrets',
   ]);
   expect(criticalPaths.paths.releaseGates).toContain('.github/workflows/**');
+  expect(criticalPaths.paths.releaseGates).toEqual(expect.arrayContaining(['AGENTS.md', 'DELIVERY.md']));
   const policy = readPolicy(criticalPaths);
   const tracked = new Set(execFileSync('git', ['ls-files', '-z'], {
     cwd: root, encoding: 'utf8',
