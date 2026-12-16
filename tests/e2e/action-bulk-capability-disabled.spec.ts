@@ -5,13 +5,15 @@ import { getConsoleBaseUrl, getPortalBaseUrl } from "./utils/base-urls";
 import { isStrictE2EEnv } from "./utils/env";
 import { fetchUserContext } from "./utils/role-matrix";
 import { hasCapability, resolveCapabilitySet } from "./utils/capabilities";
+import { findCapabilityLabel } from "../../packages/config/src/capability-labels";
+import messages from "../../packages/config/messages/en.json";
 import { matchesResourceCategory } from "../../packages/ui/src/resource-actions-core";
 import {
   fetchResourceSampleId,
   resolveResourceKeysForUser,
 } from "./utils/core-resource";
 import {
-  resolveBulkActionsTestIdPrefix,
+  ensureBulkActionVisible,
   selectFirstTableRow,
 } from "./utils/table-actions";
 
@@ -59,34 +61,6 @@ function enforceDemoContext(scopeLabel: string, users: Array<{ email: string }>)
   if (users.length === 0 && strict) {
     throw new Error(`No demo users available for ${scopeLabel}.`);
   }
-}
-
-async function resolveActionLocator(params: {
-  page: import("@playwright/test").Page;
-  selectionBar: import("@playwright/test").Locator;
-  bulkActionsTestIdPrefix: string;
-  actionKey: string;
-}) {
-  const { page, selectionBar, bulkActionsTestIdPrefix, actionKey } = params;
-  let action = selectionBar.locator(`[data-action-key="${actionKey}"]`);
-  if ((await action.count()) > 0) {
-    return action.first();
-  }
-  const menuTrigger = page.locator(
-    `[data-testid="${bulkActionsTestIdPrefix}-menu"]`
-  );
-  if ((await menuTrigger.count()) === 0) return null;
-  await menuTrigger.first().click();
-  action = page.locator(`[data-action-key="${actionKey}"]`);
-  if ((await action.count()) === 0) return null;
-  return action.first();
-}
-
-async function resolveDisabledReason(locator: import("@playwright/test").Locator) {
-  const title = await locator.getAttribute("title");
-  if (title && title.trim()) return title.trim();
-  const text = await locator.textContent();
-  return text?.trim() ?? "";
 }
 
 function resolveCapabilityDisabledAction(params: {
@@ -202,10 +176,6 @@ for (const config of appConfigs) {
       }
 
       const { user, target } = candidate;
-      const bulkActionsTestIdPrefix = resolveBulkActionsTestIdPrefix(
-        config.tableTestIdPrefix
-      );
-
       await page.goto(config.baseUrl());
       const authGate = page.locator(`[data-testid="${config.authTestId}"]`);
       if (await authGate.isVisible()) {
@@ -225,47 +195,22 @@ for (const config of appConfigs) {
           `[data-testid="${config.resourceTestIdPrefix}-ready"], [data-testid="${config.resourceTestIdPrefix}-error"], [data-testid="${config.authTestId}"]`
         )
       ).toBeVisible();
-      if (!(await ready.isVisible())) {
-        if (strict) {
-          throw new Error(`Resource not ready for ${config.label}.`);
-        }
-        return;
-      }
-
-      const selectionBar = page.locator(
-        `[data-testid="${config.tableTestIdPrefix}-selection-bar"]`
-      );
-      const hasSelection = await selectFirstTableRow(page);
-      if (!hasSelection) {
-        if (strict) {
-          throw new Error(`No selectable rows found for ${target.resourceKey} in ${config.label}.`);
-        }
-        return;
-      }
-
-      await expect(selectionBar).toBeVisible();
-      const action = await resolveActionLocator({
+      await expect(ready).toBeVisible();
+      expect(await selectFirstTableRow(page)).toBe(true);
+      await expect(page.getByTestId(`${config.tableTestIdPrefix}-selection-bar`)).toBeVisible();
+      const action = await ensureBulkActionVisible({
         page,
-        selectionBar,
-        bulkActionsTestIdPrefix,
         actionKey: target.actionKey,
+        testIdPrefix: config.tableTestIdPrefix,
       });
-      if (!action) {
-        if (strict) {
-          throw new Error(`Action ${target.actionKey} missing for ${config.label}.`);
-        }
-        return;
-      }
-
-      const reason = await resolveDisabledReason(action);
-      if (!reason) {
-        if (strict) {
-          throw new Error(`Disabled reason missing for ${target.actionKey} in ${config.label}.`);
-        }
-        return;
-      }
-      expect(reason).toMatch(/requires/i);
-      expect(reason).toMatch(new RegExp(target.capability, "i"));
+      if (!action) throw new Error(`Missing bulk action ${target.actionKey}.`);
+      await expect(action).toBeDisabled();
+      const permission = findCapabilityLabel(target.capability, "en");
+      if (!permission) throw new Error(`Missing permission label for ${target.capability}.`);
+      await expect(action).toHaveAttribute(
+        "title",
+        messages.ui.common.capabilityDeniedWithLabel.replace("{permission}", permission)
+      );
     });
   });
 }

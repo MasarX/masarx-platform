@@ -117,18 +117,50 @@ function stackEnvironment(status) {
 function browserAccounts(namespace = 'list') {
   const users = [
     ['super_admin', 'platform'], ['ops_admin', 'tenant'],
-    ['client_admin', 'client'], ['sender_user', 'sender'],
+    ['client_admin', 'client'], ['sender_user', 'sender'], ['account_manager', 'tenant'],
   ].map(([user_type, scope_type]) => ({
     user_type, scope_type, email: user_type + '-' + namespace + '@example.invalid',
   }));
   return { mode: 'ephemeral', users, password: randomBytes(24).toString('base64url') + 'A1!' };
 }
 
+// The browser discovers bulk actions through navigation, even for a wildcard
+// user. Keep existing entries and fill only missing routes in this disposable DB.
+async function seedBrowserNavigation(db) {
+  const { rows: [nav] } = await db.query(`SELECT sv.value, sv.schema_version
+    FROM public.settings s JOIN public.settings_versions sv
+      ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
+    WHERE s.category = 'ui_navigation' AND s.scope_type = 'global' AND s.scope_id IS NULL`);
+  const hasRoute = (items, key) => items.some(item =>
+    (item.resource === key && item.href) || hasRoute(item.items ?? [], key));
+  let changed = false;
+  for (const app of ['console', 'portal']) {
+    const sections = nav.value.apps[app].sections;
+    const items = sections.flatMap(section => section.items);
+    const missing = ['shipments', 'labels'].filter(key => !hasRoute(items, key));
+    if (!missing.length) continue;
+    sections.push({
+      id: 'nightly-records', label: 'Shipment records',
+      items: missing.map(key => ({
+        id: 'nightly-' + key, resource: key, label: key === 'labels' ? 'Labels' : 'Shipments',
+        href: '/' + app + '/resources/' + key, capability: key + '.read',
+      })),
+    });
+    changed = true;
+  }
+  if (changed) {
+    await db.query(`SELECT public.upsert_settings_value_v1(
+      'ui_navigation', 'global', NULL, $1::jsonb, $2::integer, 'Nightly browser resource navigation')`,
+      [JSON.stringify(nav.value), nav.schema_version]);
+  }
+}
+
 async function seedBrowserAccounts(status, manifest) {
   const values = stackEnvironment(status);
   const { Client } = require('pg');
   const { createClient: supabase } = require('@supabase/supabase-js');
-  const { createOrganization, createClient, createSender, createUser } =
+  const { createOrganization, createClient, createSender, createUser, createLabel, withFixtureAdminContext,
+    setFixtureUserPolicyCapabilities } =
     require('../../tests/integration/helpers/tenant-utils');
   const { createShipmentViaUi, listUiResource } = require('../../tests/integration/helpers/cross-surface-utils');
   const admin = supabase(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
@@ -139,7 +171,7 @@ async function seedBrowserAccounts(status, manifest) {
   const accounts = browserAccounts(randomBytes(12).toString('hex'));
   await db.connect();
   try {
-    const org = await createOrganization(db, 'Nightly browser fixture');
+    const org = await createOrganization(db, 'Nightly browser fixture', { locale: 'en-US' });
     const client = await createClient(db, org.id, 'Nightly client');
     const senderName = 'Nightly sender';
     const senderId = await createSender(db, client.id, senderName);
@@ -150,24 +182,40 @@ async function seedBrowserAccounts(status, manifest) {
       if (error || !data.user?.id) throw new Error('Could not provision nightly browser role');
       await createUser(db, org.id, email, {
         id: data.user.id, userType, accessScopeType, accessScopeId: scopeIds[accessScopeType],
+        ...(userType === 'account_manager' && { provisionRbac: false }),
       });
       user.auth_user_id = data.user.id;
     }
     // The integration helpers use transaction-local authenticated roles.
     const operator = accounts.users.find(user => user.user_type === 'ops_admin');
-    const reviewer = accounts.users.find(user => user.user_type === 'client_admin');
+    const reader = accounts.users.find(user => user.user_type === 'account_manager');
     await db.query('BEGIN');
+    await seedBrowserNavigation(db);
+    await setFixtureUserPolicyCapabilities(db, org.id, reader.auth_user_id, ['shipments.read', 'labels.read']);
     const shipment = await createShipmentViaUi(db, {
       organizationId: org.id, clientId: client.id, senderId, userId: operator.auth_user_id,
     });
     if (shipment.result.status !== 'shipment_created' || !shipment.shipmentId || !shipment.workflowRunId) {
       throw new Error('Incomplete nightly browser shipment workflow');
     }
-    for (const user of [operator, reviewer]) {
-      const sample = await listUiResource(db, {
-        organizationId: org.id, userId: user.auth_user_id, resourceKey: 'shipments', limit: 1,
-      });
+    const label = await withFixtureAdminContext(db, clientDb =>
+      createLabel(clientDb, { shipmentId: shipment.shipmentId }));
+    for (const user of accounts.users) {
+      const scope = { organizationId: org.id, userId: user.auth_user_id, limit: 1 };
+      const sample = await listUiResource(db, { ...scope, resourceKey: 'shipments' });
       if (sample?.items?.[0]?.id !== shipment.shipmentId) throw new Error('Missing nightly browser shipment sample');
+      if (user === reader) {
+        const { rows: [me] } = await db.query("SELECT public.ui_me_v1()->'capabilities' AS capabilities");
+        if (!Array.isArray(me.capabilities) ||
+            me.capabilities.some(key => ['*', 'settings.request', 'labels.download'].includes(key))) {
+          throw new Error('Unexpected nightly browser reader permissions');
+        }
+      }
+      // The label registry exposes tenant and client columns, not a sender column.
+      if (user.scope_type !== 'sender') {
+        const labels = await listUiResource(db, { ...scope, resourceKey: 'labels' });
+        if (labels?.items?.[0]?.id !== label.id) throw new Error('Missing nightly browser label sample');
+      }
     }
     await db.query('COMMIT');
     accounts.organization = org;
