@@ -128,6 +128,12 @@ test('linked worktree checks staged files with matching shared dependencies only
   `);
   write(linked, app + '/local.js', "export default 'linked';");
   check();
+  const olderNode = spawnSync(process.execPath, ['-e', `
+    require('node:module').registerHooks = undefined;
+    require(process.argv[1]).hookTool('eslint');
+  `, join(__dirname, 'hook-tools.cjs')], { cwd: linked, encoding: 'utf8' });
+  assert.equal(olderNode.status, 1);
+  assert.match(olderNode.stderr, /Sharing ESLint requires node:module\.registerHooks.*\.nvmrc/);
   fs.renameSync(join(main, 'node_modules'), join(main, 'saved'));
   check(/Cannot find module.*eslint.*node_modules/);
   fs.renameSync(join(main, 'saved'), join(main, 'node_modules'));

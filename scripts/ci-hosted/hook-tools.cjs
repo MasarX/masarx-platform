@@ -37,6 +37,9 @@ function hookTool(name, workspace = '.') {
   // Flat config imports resolve from the config URL, independently of ESLint's cwd.
   // Rebase package lookups only. Relative rules and config files stay in this worktree.
   if (name === 'eslint') {
+    if (typeof registerHooks !== 'function') {
+      throw new Error('Sharing ESLint requires node:module.registerHooks. Use the Node version in .nvmrc or install dependencies locally.');
+    }
     const from = pathToFileURL(local + sep).href;
     const to = pathToFileURL(main + sep).href;
     registerHooks({
