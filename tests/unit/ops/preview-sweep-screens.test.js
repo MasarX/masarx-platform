@@ -28,8 +28,14 @@ test('captures the dashboard beside the shipment states', () => {
   expect(spec).toMatch(/withPage\(reader, 'dashboard', [\s\S]*?\}, '\/'\);/);
 });
 
-test('reveals the dashboard identity masks before checking their geometry', () => {
-  expect(spec).toMatch(/-dashboard-account-details-summary'\)\.click\(\)[\s\S]*?dashboard-identity[\s\S]*?toBeVisible\(\)[\s\S]*?screenshot\(page, 'dashboard'/);
+test('waits for dashboard hydration before opening details and checking the identity masks', () => {
+  const dashboard = spec.slice(spec.indexOf("withPage(reader, 'dashboard'"));
+  const click = dashboard.indexOf("-dashboard-account-details-summary').click()");
+  expect(click).toBeGreaterThan(0);
+  expect(dashboard.slice(0, click)).toContain(
+    "await check('dashboard', 'shell-theme', () => expect(page.locator('html')).toHaveAttribute('data-theme', theme))",
+  );
+  expect(dashboard.slice(click)).toMatch(/dashboard-identity[\s\S]*?toBeVisible\(\)[\s\S]*?screenshot\(page, 'dashboard'/);
 });
 
 test('admits every captured state and failure stage in the preview workflow log', () => {

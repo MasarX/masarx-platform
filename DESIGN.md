@@ -272,7 +272,8 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - These checks named in this file have no CI job yet:
   - The full application ESLint configs in section 8 (Lint). [#431](https://github.com/MasarX/masarx-platform/issues/431)
   - Accessibility of uncovered Next.js Console and Portal screens: rendered contrast, tab order and 24 by 24 pixel targets (`console-a11y` already runs in CI and nightly for covered Console V2 routes, and Landing E2E covers landing and public tracking). [#301](https://github.com/MasarX/masarx-platform/issues/301), [#270](https://github.com/MasarX/masarx-platform/issues/270)
-  - Signed-in captures of Console V2 screens other than Shipments, and scheduled captures of deployed DEV Console V2 with the synthetic sweep accounts. [#432](https://github.com/MasarX/masarx-platform/issues/432), [#456](https://github.com/MasarX/masarx-platform/issues/456)
+  - Signed-in previews beyond Shipments and the home dashboard in Next.js Console and Portal, and beyond Shipments in Console V2. [#432](https://github.com/MasarX/masarx-platform/issues/432)
+  - Scheduled captures of deployed DEV Console V2 with the synthetic sweep accounts. [#456](https://github.com/MasarX/masarx-platform/issues/456)
   - CI comparison of visual baselines. [#683](https://github.com/MasarX/masarx-platform/issues/683)
 
 ### Review and sweeps

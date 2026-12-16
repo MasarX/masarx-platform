@@ -205,8 +205,10 @@ for (const app of ['console', 'console-v2', 'portal']) {
           // The Next.js Console and Portal home dashboards, loaded from the fixture's dashboard reads.
           await withPage(reader, 'dashboard', async (page, release) => {
             release();
+            // Section can reset a native details toggle made before hydration.
+            await check('dashboard', 'shell-theme', () => expect(page.locator('html')).toHaveAttribute('data-theme', theme));
             const ready = page.getByTestId(app + '-dashboard-ready');
-            // The mask check needs a rendered box for every identity, including those in closed details.
+            // Reveal the identity masks so their boxes can be checked before capture.
             await check('dashboard', 'marker', async () => {
               await ready.getByTestId(app + '-dashboard-account-details-summary').click();
               await expect(ready.locator('[data-evidence-mask="dashboard-identity"]').first()).toBeVisible();
