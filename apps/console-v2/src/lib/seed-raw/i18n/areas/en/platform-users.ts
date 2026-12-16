@@ -96,7 +96,7 @@ const messages = {
       roleAndAccessScope: 'Role and access-scope choices are loading.',
       inviteCatalogUnavailable: 'Invite catalog unavailable',
       accessScopeCatalogMissing: 'Access-scope catalog missing',
-      theAccessScopeType: 'The access_scope_type lookup is required before tenant users can be invited.',
+      theAccessScopeType: 'Configure the access scope types before inviting tenant users.',
       tenantRoleCatalogMissing: 'Tenant role catalog missing',
       theTenantRoleCatalog: 'The tenant role catalog must load before users can be invited.',
       selectASavedReference: 'Select a saved {scopeReferenceType} reference before inviting a {scopeReferenceType2}-scoped user.',
@@ -138,8 +138,8 @@ const messages = {
     },
     usersModule: {
       userListCouldNotLoad: 'The user list could not be loaded.',
-      roleGrantedToast: 'grant_user_role_v1 - {email} - {role}',
-      roleRevokedToast: 'revoke_user_role_v1 - {email} - {role}',
+      roleGrantedToast: 'Role granted - {email} - {role}',
+      roleRevokedToast: 'Role revoked - {email} - {role}',
       savedDataConfirmsSuspended: 'Saved data confirms {email} is suspended in this drawer.',
       savedDataConfirmsActive: 'Saved data confirms {email} is active in this drawer.',
       inviteResendSaved: 'Invite resend was saved for {email}.',
@@ -221,7 +221,7 @@ const messages = {
       selectedUser: 'selected user',
     },
     suspendUserConfirm: {
-      suspendingThisUserBlocks: 'Suspending this user blocks Console access and records the operator reason through suspend_user_v1.',
+      suspendingThisUserBlocks: 'Suspending this user blocks Console access and records your reason in the audit history.',
       reason: 'Reason',
       roleEndedSecurityReview: 'Role ended, security review, or temporary access pause',
       cancel: 'Cancel',

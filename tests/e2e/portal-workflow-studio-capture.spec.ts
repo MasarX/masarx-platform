@@ -287,6 +287,11 @@ test.describe("portal workflow studio screenshots", () => {
         }
       }
 
+      // Shared or active templates are read-only without system.write, matching the server write policy.
+      const templateReadOnly =
+        (await page
+          .locator('[data-testid="portal-workflow-template-studio-steps-flow-read-only"]')
+          .count()) > 0;
       const connectFrom = page
         .locator(
           '[data-testid^="portal-workflow-template-studio-steps-flow-connect-from-"]'
@@ -297,7 +302,16 @@ test.describe("portal workflow studio screenshots", () => {
           '[data-testid^="portal-workflow-template-studio-steps-flow-connect-to-"]'
         )
         .nth(1);
-      if ((await connectFrom.isVisible()) && (await connectTo.isVisible())) {
+      if (templateReadOnly) {
+        if (await connectFrom.isVisible()) {
+          await expect(connectFrom).toHaveAttribute("draggable", "false");
+        }
+        await expect(
+          page.locator(
+            '[data-testid^="portal-workflow-template-studio-steps-flow-step-clear-next-"]'
+          )
+        ).toHaveCount(0);
+      } else if ((await connectFrom.isVisible()) && (await connectTo.isVisible())) {
         await connectFrom.scrollIntoViewIfNeeded();
         await connectFrom.focus();
         await page.keyboard.press("Enter");
@@ -406,7 +420,16 @@ test.describe("portal workflow studio screenshots", () => {
           name: workflowStepEnabledLabel(),
         });
         await expect(enabledCheckbox).toBeVisible({ timeout: 20_000 });
-        if (await enabledCheckbox.isVisible()) {
+        if (templateReadOnly) {
+          await expect(enabledCheckbox).toBeDisabled();
+          await expect(
+            page.locator(
+              '[data-testid="portal-workflow-template-studio-steps-flow-step-editor-save"]'
+            )
+          ).toBeDisabled();
+          await page.keyboard.press("Escape");
+          await expect(flowStepEditorDrawer).toBeHidden({ timeout: 20_000 });
+        } else if (await enabledCheckbox.isVisible()) {
           const initialEnabled = await enabledCheckbox.isChecked();
           await enabledCheckbox.setChecked(!initialEnabled);
 

@@ -1125,7 +1125,7 @@ describe('MappingModule', () => {
     expect(document.querySelector('label[for="mapping-config-key"]')).toHaveTextContent('Key');
     expect(document.querySelector('label[for="mapping-config-target"]')).toHaveTextContent('Target');
     expect(screen.getByLabelText(/Mapping type/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/exampleparcel_ksa_v3\.shipment_inbound/)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/exampleparcel-ksa-shipment-inbound/)).toBeInTheDocument();
     expect(screen.getByLabelText(/Mapping target/i)).toHaveValue('shipments.create');
     expect(screen.getByRole('option', { name: /^Shipment create$/i })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /^Shipment update$/i })).toBeInTheDocument();
@@ -1229,7 +1229,7 @@ describe('MappingModule', () => {
       const newBtn = await screen.findByRole('button', { name: /New mapping/ });
       await waitFor(() => expect(newBtn).toBeEnabled());
       await user.click(newBtn);
-      await user.type(await screen.findByPlaceholderText(/exampleparcel_ksa_v3\.shipment_inbound/), 'unit.mapping');
+      await user.type(await screen.findByPlaceholderText(/exampleparcel-ksa-shipment-inbound/), 'unit.mapping');
       await user.selectOptions(screen.getByLabelText(/Mapping target/i), 'shipments.create');
       await user.click(screen.getByRole('button', { name: /^Create/ }));
 
@@ -1279,7 +1279,7 @@ describe('MappingModule', () => {
       const newBtn = await screen.findByRole('button', { name: /New mapping/ });
       await waitFor(() => expect(newBtn).toBeEnabled());
       await user.click(newBtn);
-      await user.type(await screen.findByPlaceholderText(/exampleparcel_ksa_v3\.shipment_inbound/), 'unit.live.noid');
+      await user.type(await screen.findByPlaceholderText(/exampleparcel-ksa-shipment-inbound/), 'unit.live.noid');
       await user.selectOptions(screen.getByLabelText(/Mapping target/i), 'shipments.create');
       await user.click(screen.getByRole('button', { name: /^Create/ }));
 
@@ -1329,7 +1329,7 @@ describe('MappingModule', () => {
       const newBtn = await screen.findByRole('button', { name: /New mapping/ });
       await waitFor(() => expect(newBtn).toBeEnabled());
       await user.click(newBtn);
-      await user.type(await screen.findByPlaceholderText(/exampleparcel_ksa_v3\.shipment_inbound/), 'unit.live.missing');
+      await user.type(await screen.findByPlaceholderText(/exampleparcel-ksa-shipment-inbound/), 'unit.live.missing');
       await user.selectOptions(screen.getByLabelText(/Mapping target/i), 'shipments.create');
       await user.click(screen.getByRole('button', { name: /^Create/ }));
 
