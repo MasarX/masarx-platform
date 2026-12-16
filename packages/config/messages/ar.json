@@ -1432,7 +1432,6 @@
         "viewOnly": "يمكن لدورك عرض السجلات هنا دون بدء إجراءات.",
         "viewOnlyOpen": "فتح {page}",
         "noWorkCounts": "لا توجد أعداد لعرضها لدورك بعد.",
-        "workCount": "{count, number}",
         "myDay": {
           "title": "يومي",
           "assigned": "{count} مُسندة إليك",

@@ -32,7 +32,7 @@ import {
 } from "./dashboard-utils";
 import { resolveShipmentReporting } from "./dashboard-shipment-reporting";
 import { ContextNotice } from "./context-notice";
-import { createUiTranslator, localizeNavigation } from "./i18n";
+import { createUiTranslator, localizeNavigation, resolveUiLocale } from "./i18n";
 import type { AbstractIntlMessages } from "next-intl";
 import { buildTestId } from "./test-ids";
 import { normalizeAppHref } from "./navigation-paths";
@@ -138,9 +138,9 @@ const stringValue = (value: unknown) => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const formatCount = (value: number | null | undefined) => {
+const formatCount = (value: number | null | undefined, locale?: string) => {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  return value.toLocaleString();
+  return new Intl.NumberFormat(resolveUiLocale(locale)).format(value);
 };
 
 const DASHBOARD_APP_ROOTS = ["/console", "/portal"];
@@ -587,9 +587,9 @@ export async function DashboardPage({
       detail:
         typeof lane.assignedMetricTotal === "number"
           ? t("commandCenter.myDay.assigned", {
-              count: t("commandCenter.workCount", {
-                count: lane.assignedMetricTotal,
-              }),
+              count:
+                formatCount(lane.assignedMetricTotal, locale) ??
+                String(lane.assignedMetricTotal),
             })
           : null,
     })),
@@ -681,7 +681,7 @@ export async function DashboardPage({
                 {tile.label}
               </div>
               <div className="mt-2 text-lg font-semibold text-ui-ink">
-                {t("commandCenter.workCount", { count: tile.count })}
+                {formatCount(tile.count, locale)}
               </div>
               {tile.detail ? (
                 <div className="mt-1 text-xs text-ui-muted">{tile.detail}</div>
@@ -796,7 +796,7 @@ export async function DashboardPage({
                       </span>{" "}
                       {t("commandCenter.myDay.assigned", {
                         count:
-                          formatCount(lane.assignedMetricTotal) ??
+                          formatCount(lane.assignedMetricTotal, locale) ??
                           t("commandCenter.lanes.metricUnavailable"),
                       })}
                     </div>

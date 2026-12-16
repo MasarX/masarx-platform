@@ -121,6 +121,7 @@ function createUiClientMock(
       resources: lanes.map((lane) => ({
         key: lane.key,
         label: lane.label,
+        relation: `api.${lane.key}`,
         capability_read: lane.capability,
         filters:
           lane.key === REVIEWS.key
@@ -167,6 +168,8 @@ async function renderDashboard(
 
 const translator = (locale: Locale) =>
   createUiTranslator("ui.dashboard", { locale, messages: CATALOGS[locale] });
+const formatCount = (locale: Locale, count: number) =>
+  new Intl.NumberFormat(locale).format(count);
 const commandCenter = () =>
   screen.getByTestId("console-dashboard-command-center");
 
@@ -196,17 +199,13 @@ describe.each(["en", "ar"] as const)(
         "/console/resources/manual_review_tasks",
       ]);
       expect(tiles[0]).toHaveTextContent(SHIPMENTS.label);
-      expect(tiles[0]).toHaveTextContent(
-        t("commandCenter.workCount", { count: 12 }),
-      );
+      expect(tiles[0]).toHaveTextContent(formatCount(locale, 12));
       expect(tiles[1]).toHaveTextContent(REVIEWS.label);
-      expect(tiles[1]).toHaveTextContent(
-        t("commandCenter.workCount", { count: 3 }),
-      );
+      expect(tiles[1]).toHaveTextContent(formatCount(locale, 3));
       // The assigned-to-you count rides on its list's tile.
       expect(tiles[1]).toHaveTextContent(
         t("commandCenter.myDay.assigned", {
-          count: t("commandCenter.workCount", { count: 1 }),
+          count: formatCount(locale, 1),
         }),
       );
       // Only the work tiles fill the summary row: no configuration or data-status tile when all loaded.
@@ -259,9 +258,7 @@ describe.each(["en", "ar"] as const)(
         "href",
         "/console/resources/cod_reconciliation",
       );
-      expect(tile).toHaveTextContent(
-        t("commandCenter.workCount", { count: 5 }),
-      );
+      expect(tile).toHaveTextContent(formatCount(locale, 5));
       expect(
         screen.getByTestId("console-dashboard-view-only"),
       ).toHaveTextContent(copy.viewOnly);

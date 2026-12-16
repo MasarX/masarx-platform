@@ -166,7 +166,7 @@ export function DashboardModule() {
   const [timeRange, setTimeRange] = useState<string>('24h');
   const [refresh, setRefresh] = useState<string>('off');
   const [editMode, setEditMode] = useState<boolean>(false);
-  const [freshness, setFreshness] = useState<number>(Date.now());
+  const [freshness, setFreshness] = useState<number>(() => Date.now());
 
   const view = views[activeViewId] || Object.values(views)[0]!;
 
@@ -451,11 +451,15 @@ export function WorkCountsStrip() {
   );
   const { data, isLoading } = useDashboardWorkCounts(resources);
   if (resources.length > 0 && isLoading) return null;
+  const pageLabel = (page: { routePath: string; label: string }) => {
+    const pathname = page.routePath.split(/[?#]/, 1)[0] || '/';
+    return t(`routes.titles.${pathname}`, page.label);
+  };
   const totals = new Map((data ?? []).map((metric) => [normalizeWorkResourceKey(metric.resource), metric.total]));
   const tiles = selectWorkCountTiles(
     pages.map((page) => ({
       key: page.resourceKey ?? '',
-      label: page.label,
+      label: pageLabel(page),
       href: page.routePath,
       count: page.resourceKey ? totals.get(page.resourceKey) : null,
     })),
@@ -474,7 +478,7 @@ export function WorkCountsStrip() {
           <>
             {' '}
             <a href={first.routePath} onClick={(event) => open(event, first.routePath)}>
-              {fill(t('dashboard.work.open'), { page: first.label })}
+              {fill(t('dashboard.work.open'), { page: pageLabel(first) })}
             </a>
           </>
         ) : null}

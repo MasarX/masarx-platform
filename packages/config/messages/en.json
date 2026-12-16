@@ -1432,7 +1432,6 @@
         "viewOnly": "Your role can view records here but cannot start actions.",
         "viewOnlyOpen": "Open {page}",
         "noWorkCounts": "There are no counts to show for your role yet.",
-        "workCount": "{count, number}",
         "myDay": {
           "title": "My Day",
           "assigned": "{count} assigned to you",
