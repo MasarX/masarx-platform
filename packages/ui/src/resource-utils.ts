@@ -12,6 +12,7 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MACHINE_LOOKUP_VALUE_PATTERN = /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+$/;
 const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
+const DATE_ONLY_VALUE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const LOOKUP_LABEL_ACRONYMS = new Set([
   "api",
   "cod",
@@ -50,7 +51,30 @@ export type ResourceFormatMeta = {
   formatOptions?: Record<string, unknown> | null;
   locale?: string | null;
   fieldKey?: string | null;
+  /** Display time zone (IANA) for dates and times; resolveUiTimeZone gives the organization's. */
+  timeZone?: string | null;
 };
+
+/**
+ * Render type of a field the registry declares no type for. The read registry declares types only on
+ * `columns` entries (UiReadColumn.render_type); keys outside them, and columns without a render_type,
+ * arrive untyped (UiReadResource, UiResourceList in packages/api). This follows the registry's own
+ * fallback rule for such keys (supabase/migrations/202601121130_ui_read_registry_column_metadata.sql):
+ * a key ending in `_at` is a timestamp, one ending in `_date` a calendar date.
+ */
+export function inferFieldRenderType(
+  fieldKey: string | null | undefined
+): "datetime" | "date" | null {
+  const key = typeof fieldKey === "string" ? fieldKey.trim().toLowerCase() : "";
+  if (key.endsWith("_at")) return "datetime";
+  if (key.endsWith("_date")) return "date";
+  return null;
+}
+
+/** True for a calendar date without a time of day (YYYY-MM-DD), which parses as UTC midnight. */
+export function isDateOnlyValue(value: unknown): boolean {
+  return typeof value === "string" && DATE_ONLY_VALUE_PATTERN.test(value.trim());
+}
 
 export type LookupLabelRow = {
   value?: string | null;
@@ -238,6 +262,8 @@ function resolveCategoriesForKey(rawKey: string | null | undefined): string[] {
       return ["priority"];
     case "box_status":
       return ["box_status", "shipment_status"];
+    case "user_type":
+      return ["user_type"];
     default:
       return [];
   }
@@ -355,6 +381,39 @@ function formatLookupFallbackValue(value: unknown) {
   }
 }
 
+/** The lookup row label in the locale's language, else the shared catalog value for its category. */
+function resolveLocalizedLookupLabel(
+  value: unknown,
+  options: Record<string, unknown> | null | undefined,
+  meta: ResourceFormatMeta | undefined,
+  localeKey: string
+) {
+  return resolveLookupLabel(value, options, localeKey) ?? resolveCatalogEnumLabel(value, meta, localeKey, true);
+}
+
+/** The localized lookup label, else (Arabic) the row's default label. */
+function resolveLookupChainLabel(
+  value: unknown,
+  options: Record<string, unknown> | null | undefined,
+  meta: ResourceFormatMeta | undefined,
+  localeKey: string
+) {
+  return (
+    resolveLocalizedLookupLabel(value, options, meta, localeKey) ??
+    (localeKey === "ar" ? resolveDefaultLookupFallback(value, options) : null)
+  );
+}
+
+/**
+ * A lookup value's label in the locale's language, from its rows (`formatOptions.lookup_labels` /
+ * `lookup_labels_ar`) or the shared catalog of its `lookup_category`. Null when neither names the value in that
+ * language, so the caller picks a translated fallback rather than showing another language's row label.
+ */
+export function resolveLookupValueLabel(value: unknown, meta?: ResourceFormatMeta): string | null {
+  const localeKey = resolveLocaleKey(resolveActiveLocale(meta?.locale));
+  return resolveLocalizedLookupLabel(value, meta?.formatOptions ?? null, meta, localeKey);
+}
+
 function formatLookupValue(
   value: unknown,
   options: Record<string, unknown> | null | undefined,
@@ -367,18 +426,13 @@ function formatLookupValue(
     const labels = value
       .map(
         (entry) =>
-          resolveLookupLabel(entry, options, localeKey) ??
-          resolveCatalogEnumLabel(entry, meta, localeKey, true) ??
-          (localeKey === "ar" ? resolveDefaultLookupFallback(entry, options) : null) ??
+          resolveLookupChainLabel(entry, options, meta, localeKey) ??
           formatLookupFallbackValue(entry)
       )
       .filter(Boolean);
     return labels.length > 0 ? formatList(labels, activeLocale) : "-";
   }
-  const label =
-    resolveLookupLabel(value, options, localeKey) ??
-    resolveCatalogEnumLabel(value, meta, localeKey, true) ??
-    (localeKey === "ar" ? resolveDefaultLookupFallback(value, options) : null);
+  const label = resolveLookupChainLabel(value, options, meta, localeKey);
   if (label) return label;
   return formatLookupFallbackValue(value) || "-";
 }
@@ -444,21 +498,64 @@ function resolveDateFormatter(
   }
 }
 
+/**
+ * The app's date and time formatter (DESIGN.md section 9): Gregorian calendar and 12-hour clock in the
+ * given display time zone (the organization's, from resolveUiTimeZone), and the app locale when none is
+ * given. Every web date, time and time range formats through it; null for an unusable locale or zone.
+ */
+export function resolveAppDateTimeFormatter(
+  locale: string | null | undefined,
+  fields: Intl.DateTimeFormatOptions,
+  timeZone?: string | null
+): Intl.DateTimeFormat | null {
+  return resolveDateFormatter(resolveActiveLocale(locale), {
+    ...fields,
+    calendar: "gregory",
+    hour12: true,
+    timeZone: timeZone?.trim() || undefined,
+  });
+}
+
+/**
+ * A date or instant in the app's format, in the display time zone; `withTime: false` shows only the
+ * date. A calendar date (YYYY-MM-DD) has no time of day, so it shows only its date, formatted in UTC to
+ * keep its day. Null when unreadable.
+ */
+export function formatAppDateTime(
+  value: unknown,
+  locale?: string | null,
+  timeZone?: string | null,
+  withTime = true
+): string | null {
+  return formatDateValue(value, null, resolveActiveLocale(locale), withTime, timeZone);
+}
+
 function formatDateValue(
   value: unknown,
-  options?: Record<string, unknown> | null,
-  locale = uiDefaults.locale
+  options: Record<string, unknown> | null | undefined,
+  locale: string,
+  withTime: boolean,
+  timeZone?: string | null
 ) {
   const date = parseDate(value);
   if (!date) return null;
+  const dateOnly = isDateOnlyValue(value);
   const dateStyle = typeof options?.dateStyle === "string" ? options.dateStyle : "medium";
-  const timeStyle = typeof options?.timeStyle === "string" ? options.timeStyle : "short";
-  const timeZone = typeof options?.timeZone === "string" ? options.timeZone : undefined;
-  const formatter = resolveDateFormatter(locale, {
-    dateStyle: dateStyle as Intl.DateTimeFormatOptions["dateStyle"],
-    timeStyle: timeStyle as Intl.DateTimeFormatOptions["timeStyle"],
-    timeZone,
-  });
+  const timeStyle = !withTime || dateOnly
+    ? undefined
+    : typeof options?.timeStyle === "string"
+      ? options.timeStyle
+      : "short";
+  const displayZone =
+    typeof options?.timeZone === "string" ? options.timeZone : timeZone;
+  const formatter = resolveAppDateTimeFormatter(
+    locale,
+    {
+      dateStyle: dateStyle as Intl.DateTimeFormatOptions["dateStyle"],
+      timeStyle: timeStyle as Intl.DateTimeFormatOptions["timeStyle"],
+    },
+    dateOnly ? "UTC" : displayZone
+  );
   return formatter ? formatter.format(date) : null;
 }
 
@@ -513,7 +610,9 @@ export function formatResourceValue(
   value: unknown,
   meta?: ResourceFormatMeta
 ): string {
-  const renderType = meta?.renderType?.toLowerCase();
+  const renderType = (
+    meta?.renderType?.trim() || inferFieldRenderType(meta?.fieldKey)
+  )?.toLowerCase();
   const options = meta?.formatOptions ?? null;
   const activeLocale = resolveActiveLocale(meta?.locale);
   const localeKey = resolveLocaleKey(activeLocale);
@@ -543,10 +642,10 @@ export function formatResourceValue(
   }
 
   if (renderType === "date") {
-    return formatDateValue(value, { ...options, timeStyle: undefined }, activeLocale) ?? "-";
+    return formatDateValue(value, options, activeLocale, false, meta?.timeZone) ?? "-";
   }
   if (renderType === "datetime" || renderType === "timestamp") {
-    return formatDateValue(value, options, activeLocale) ?? "-";
+    return formatDateValue(value, options, activeLocale, true, meta?.timeZone) ?? "-";
   }
   if (renderType === "number") {
     return formatNumberValue(value, options, activeLocale) ?? "-";

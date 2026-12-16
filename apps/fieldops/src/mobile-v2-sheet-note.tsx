@@ -13,8 +13,14 @@ import * as React from "react";
 import { Text as NativeText, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import { FxButton, FxCol } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
@@ -46,6 +52,7 @@ export interface MobileV2NoteSheetProps {
   readonly errorMessage?: string;
   /** Fires only when the note is non-empty. */
   readonly onConfirm: () => void;
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -53,6 +60,11 @@ export function MobileV2NoteSheet(
   props: MobileV2NoteSheetProps,
 ): React.ReactElement {
   const { theme } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).noteSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
   const hasNote = props.value.trim().length > 0;
   return (
     <MobileV2BottomSheet
@@ -88,6 +100,7 @@ export function MobileV2NoteSheet(
             letterSpacing: 0.6,
             textTransform: "uppercase",
             fontFamily: MOBILE_V2_FONT_SANS,
+            writingDirection,
           }}
         >
           {props.prompt}
@@ -96,7 +109,7 @@ export function MobileV2NoteSheet(
           value={props.value}
           onChangeText={props.onChangeValue}
           editable={props.pending !== true}
-          placeholder={props.placeholder ?? "Add a short note"}
+          placeholder={props.placeholder ?? copy.placeholderFallback}
           placeholderTextColor={theme.muted}
           multiline
           numberOfLines={3}
@@ -112,6 +125,8 @@ export function MobileV2NoteSheet(
             padding: MOBILE_V2_SPACING["2xl"],
             minHeight: 84,
             textAlignVertical: "top",
+            writingDirection,
+            textAlign: writingDirection === "rtl" ? "right" : "left",
           }}
         />
         {!hasNote || props.errorMessage ? (
@@ -122,10 +137,10 @@ export function MobileV2NoteSheet(
                 fontSize: MOBILE_V2_TYPE_SIZES.caption,
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              {props.errorMessage ?? props.requiredMessage
-                ?? "A note is required before this action can be recorded."}
+              {props.errorMessage ?? props.requiredMessage ?? copy.requiredFallback}
             </Text>
           </View>
         ) : null}

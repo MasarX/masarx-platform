@@ -15,7 +15,8 @@
 //     `public.settings_resolution_log` (`scope_path` JSONB +
 //     `winning_scope_type`). Used by the Insights resolution-log drawer.
 // A small normalize() pass collapses both into the same display contract.
-import { fill, useFmtList, useT, type FmtList, type Translate } from '../lib/i18n';
+import { useFmtList, useT, useTCount, type FmtList, type Translate } from '../lib/i18n';
+import type { TranslateCount } from '../lib/payload-count';
 import type { ResolutionLogRow, SettingsResolution } from '../types/domain';
 
 type LadderInput = SettingsResolution | ResolutionLogRow | null | undefined;
@@ -83,7 +84,7 @@ function normalize(input: LadderInput): NormalizedResolution | null {
   return null;
 }
 
-function formatLadderValue(v: unknown, t: Translate, fmtList: FmtList): string {
+function formatLadderValue(v: unknown, t: Translate, tCount: TranslateCount, fmtList: FmtList): string {
   if (Array.isArray(v)) return fmtList(v);
   if (typeof v === 'object' && v !== null) {
     const entries = Object.entries(v as Record<string, unknown>);
@@ -93,13 +94,14 @@ function formatLadderValue(v: unknown, t: Translate, fmtList: FmtList): string {
     const summary = fmtList(primitiveEntries
       .slice(0, 3)
       .map(([key, value]) => `${key}: ${value == null ? t('shell.ladder.none') : String(value)}`));
-    return summary || fill(t('shell.ladder.policyFields'), { count: String(entries.length) });
+    return summary || tCount('shell.ladder.policyFields', entries.length);
   }
   return String(v);
 }
 
 export function LadderViz({ resolution, className }: LadderVizProps) {
   const t = useT();
+  const tCount = useTCount();
   const fmtList = useFmtList();
   const classes = ['ladder', className].filter(Boolean).join(' ');
   const normalized = normalize(resolution);
@@ -124,7 +126,7 @@ export function LadderViz({ resolution, className }: LadderVizProps) {
             <span className="ladder__level">{step.scope_type}</span>
             <span className="ladder__id">{step.scope_id || '—'}</span>
             <span className="ladder__value">
-              {step.has_value ? formatLadderValue(step.value, t, fmtList) : t('shell.ladder.inherit')}
+              {step.has_value ? formatLadderValue(step.value, t, tCount, fmtList) : t('shell.ladder.inherit')}
             </span>
           </div>
         );

@@ -150,7 +150,7 @@ describe("MobileV2SettingsScreen localization (#302)", () => {
       expect(joined).toContain(copy.notificationsA11y);
       expect(joined).toContain(expectedRatio);
       expect(joined).toContain(
-        formatFieldOpsTemplate(copy.notificationsSub, { ratio: expectedRatio }, locale),
+        formatFieldOpsTemplate(copy.notificationsSubFew, { ratio: expectedRatio }, locale),
       );
       expect(joined).toContain(copy.sectionShift);
       expect(joined).toContain(copy.takeBreakLabel);
@@ -542,7 +542,7 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
     expect(arJoined).toContain("\u2068every 24h\u2069");
     expect(arJoined).toContain("\u2068passed\u2069");
     expect(arJoined).toContain("\u2068KYC-01\u2069");
-    expect(arJoined).toContain("\u2068١\u2069 خطوة متبقية");
+    expect(arJoined).toContain("خطوة واحدة متبقية");
 
     cleanup();
 

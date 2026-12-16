@@ -1,21 +1,26 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { expectSignedIn, signInWithPassword } from "./auth";
 import { getConsoleBaseUrl, getPortalBaseUrl } from "./base-urls";
-import { loadDemoContext } from "./demo-accounts";
 import { isStrictE2EEnv } from "./env";
-import { enforceDemoContext } from "./app-test-factory";
+import { provisionGeneratedIdentity, type GeneratedRole } from "./generated-identity";
 import { discoverResourcePath } from "./navigation";
 import {
   assertNavigationPerformance,
   assertWebVitals,
   installWebVitalsObserver,
 } from "./performance";
+import {
+  observePortalLargestPaint,
+  reportPortalLoadTiming,
+} from "./portal-performance-timing";
 
 const LCP_MAX_MS = Number(process.env.PERF_LCP_MAX_MS || "2500");
 const CLS_MAX = Number(process.env.PERF_CLS_MAX || "0.1");
 const RESOURCE_LIST_LIMIT = Number(process.env.PERF_RESOURCE_LIST_LIMIT || "10");
+// The generated organization starts empty, so seed one full list page for the budget to measure.
+const SEEDED_SHIPMENTS =
+  Number.isFinite(RESOURCE_LIST_LIMIT) && RESOURCE_LIST_LIMIT > 0 ? Math.floor(RESOURCE_LIST_LIMIT) : 10;
 
-const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
 const STRICT_PAGE_LOAD_MAX_MS = Number(process.env.PERF_PAGE_LOAD_MAX_MS || "3000");
 const LOCAL_PAGE_LOAD_MAX_MS = Number(
@@ -40,7 +45,7 @@ type PageLoadConfig = {
   label: "console" | "portal";
   baseUrl: () => string;
   authTestId: string;
-  scopeTypes: string[];
+  role: GeneratedRole;
   getResourcePath: () => Promise<string>;
   targets: (baseUrl: string, resourcePath: string) => PageTarget[];
 };
@@ -79,14 +84,6 @@ function withResourceListLimit(path: string) {
 
 function definePageLoadPerformanceTests(config: PageLoadConfig) {
   test.describe(`${config.label} page load performance`, () => {
-    const scopedUsers = demoContext.users.filter((user) =>
-      config.scopeTypes.includes(user.scope_type ?? ""),
-    );
-
-    test.beforeAll(() => enforceDemoContext(config.label, scopedUsers));
-
-    const user = scopedUsers[0];
-
     const baseUrl = config.baseUrl();
     const targetLabels = ["dashboard", "resource list"] as const;
 
@@ -94,9 +91,6 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
       test(`${config.label} ${targetLabel} loads within ${PAGE_LOAD_MAX_MS}ms`, async ({
         page,
       }) => {
-        if (!user?.email || !demoContext.password) {
-          throw new Error("A scoped performance test account is required.");
-        }
         const resourcePath = targetLabel === "resource list"
           ? await config.getResourcePath()
           : "/resources/shipments";
@@ -104,11 +98,21 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
         const target = targets.find((entry) => entry.label === targetLabel);
         if (!target) throw new Error("Missing page load target: " + targetLabel);
         test.setTimeout(120_000);
+        const user = await provisionGeneratedIdentity(config.role, {
+          label: `${config.label}-page-load`,
+          seed: async (pool, { organizationId, clientId }) => {
+            const { createShipment } = await import("../../integration/helpers/tenant-utils.js");
+            for (let index = 0; index < SEEDED_SHIPMENTS; index += 1) {
+              await createShipment(pool, { organizationId, clientId });
+            }
+            return {};
+          },
+        });
 
         await page.goto(baseUrl);
         const authGate = page.locator(`[data-testid="${config.authTestId}"]`);
         if (await authGate.isVisible()) {
-          await signInWithPassword(page, user.email, demoContext.password || "");
+          await signInWithPassword(page, user.email, user.password);
         }
         await expectSignedIn(page, user.email, user.scope_type);
 
@@ -122,6 +126,9 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
         }
 
         await installWebVitalsObserver(page);
+        if (config.label === "portal") {
+          await observePortalLargestPaint(page);
+        }
 
         const startTime = Date.now();
         if (WARM_ROUTE_BEFORE_MEASURE) {
@@ -135,33 +142,39 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
         await expectAnyLocatorVisible(page.locator(target.readySelector));
         const loadTime = Date.now() - startTime;
 
-        expect(
-          loadTime,
-          `${config.label} ${target.label} page load (${loadTime}ms) should be under ${PAGE_LOAD_MAX_MS}ms`,
-        ).toBeLessThanOrEqual(PAGE_LOAD_MAX_MS);
-
-        const navMetrics = await assertNavigationPerformance(page);
-        const vitals = await assertWebVitals(page);
-
-        if (vitals.lcp !== null) {
+        try {
           expect(
-            vitals.lcp,
-            `${config.label} ${target.label} LCP (${vitals.lcp}ms) should be under ${LCP_MAX_MS}ms`,
-          ).toBeLessThanOrEqual(LCP_MAX_MS);
-        }
-        expect(
-          vitals.cls,
-          `${config.label} ${target.label} CLS (${vitals.cls}) should be under ${CLS_MAX}`,
-        ).toBeLessThanOrEqual(CLS_MAX);
+            loadTime,
+            `${config.label} ${target.label} page load (${loadTime}ms) should be under ${PAGE_LOAD_MAX_MS}ms`,
+          ).toBeLessThanOrEqual(PAGE_LOAD_MAX_MS);
 
-        console.log(
-          `[perf] ${config.label}/${target.label}: load=${loadTime}ms` +
-            ` nav=${navMetrics.duration ?? "N/A"}ms` +
-            ` ttfb=${navMetrics.ttfb ?? "N/A"}ms` +
-            ` lcp=${vitals.lcp ?? "N/A"}ms` +
-            ` cls=${vitals.cls}` +
-            ` fcp=${vitals.fcp ?? "N/A"}ms`,
-        );
+          const navMetrics = await assertNavigationPerformance(page);
+          const vitals = await assertWebVitals(page);
+
+          if (vitals.lcp !== null) {
+            expect(
+              vitals.lcp,
+              `${config.label} ${target.label} LCP (${vitals.lcp}ms) should be under ${LCP_MAX_MS}ms`,
+            ).toBeLessThanOrEqual(LCP_MAX_MS);
+          }
+          expect(
+            vitals.cls,
+            `${config.label} ${target.label} CLS (${vitals.cls}) should be under ${CLS_MAX}`,
+          ).toBeLessThanOrEqual(CLS_MAX);
+
+          console.log(
+            `[perf] ${config.label}/${target.label}: load=${loadTime}ms` +
+              ` nav=${navMetrics.duration ?? "N/A"}ms` +
+              ` ttfb=${navMetrics.ttfb ?? "N/A"}ms` +
+              ` lcp=${vitals.lcp ?? "N/A"}ms` +
+              ` cls=${vitals.cls}` +
+              ` fcp=${vitals.fcp ?? "N/A"}ms`,
+          );
+        } finally {
+          if (config.label === "portal") {
+            await reportPortalLoadTiming(page, target.label, startTime, loadTime);
+          }
+        }
       });
     }
   });
@@ -175,7 +188,7 @@ export function defineConsolePageLoadPerformanceTests() {
     label: "console",
     baseUrl: getConsoleBaseUrl,
     authTestId: "console-auth-required",
-    scopeTypes: ["platform", "tenant"],
+    role: "ops_admin",
     getResourcePath,
     targets: (baseUrl, resourcePath) => [
       {
@@ -200,7 +213,7 @@ export function definePortalPageLoadPerformanceTests() {
     label: "portal",
     baseUrl: getPortalBaseUrl,
     authTestId: "portal-auth-required",
-    scopeTypes: ["client", "sender"],
+    role: "client_admin",
     getResourcePath,
     targets: (baseUrl, resourcePath) => [
       {

@@ -48,7 +48,7 @@ test.each(['merge_group', 'push', 'schedule', 'workflow_dispatch'])(
     }, load => {
       const config = load();
       expect(config.testDir).toBe(resolve(__dirname, '../../../tests/e2e'));
-      expect(config.testMatch).toBe('**/portal-tracking-flow.spec.ts');
+      expect(config.testMatch).toEqual(['**/portal-tracking-flow.spec.ts']);
       expect(config.projects).toHaveLength(4);
     });
     loadSweepConfig(event, {
@@ -58,7 +58,7 @@ test.each(['merge_group', 'push', 'schedule', 'workflow_dispatch'])(
     }, load => {
       const config = load();
       expect(config.testDir).toBe(resolve(__dirname, '../../../tests/e2e'));
-      expect(config.testMatch).toEqual(/(^|[\\\/])operator-label-print\.spec\.ts$/);
+      expect(config.testMatch).toEqual(/(^|[\\\/])operator-(label-print|shipments-one-search)\.spec\.ts$/);
       expect(config.retries).toBe(0);
       expect(config.projects.map(project => project.name)).toEqual([
         'desktop-light', 'desktop-dark', 'phone-light', 'phone-dark',
@@ -148,7 +148,7 @@ test('requires full CI and an installed workspace for preview capture', () => {
   const { env, steps } = jobs.ui;
   expect(env.FULL_CI).toBe(jobs['ci-gate'].env.DATABASE_REQUESTED);
   expect(steps.find(step => step.id === 'chromium').if)
-    .toBe("${{ !cancelled() && matrix.shard == 2 && env.UI_REQUESTED == 'true' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+    .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
   expect(steps.find(step => step.id === 'preview-sweep').if)
     .toBe("${{ !cancelled() && steps.chromium.outcome == 'success' }}");
 });

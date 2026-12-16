@@ -82,7 +82,7 @@ import {
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useFmtList, useI18n, type FmtList, type Translate } from '@/lib/i18n';
+import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, englishTCount, fill, useFmtList, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
 import {
@@ -98,6 +98,7 @@ import {
 import { CAP } from '@/lib/capabilities';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
+import { formatRunDisplayId } from '@/lib/run-display-id';
 
 // W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
 // now mirror the canonical `public.route_runs` and `public.route_stops`
@@ -315,7 +316,11 @@ function numberValue(value: unknown): number {
   return 0;
 }
 
-export function routeStopPodProofRequirements(policyValue: unknown, t: Translate = englishT): {
+export function routeStopPodProofRequirements(
+  policyValue: unknown,
+  t: Translate = englishT,
+  tCount: ReturnType<typeof useI18n>['tCount'] = englishTCount,
+): {
   photoRequired: boolean;
   signatureRequired: boolean;
   otpRequired: boolean;
@@ -336,7 +341,7 @@ export function routeStopPodProofRequirements(policyValue: unknown, t: Translate
     otpRequired ? t('dispatch.pod.otp') : null,
     identityRequired ? t('dispatch.pod.identity') : null,
     minArtifactCount > 0
-      ? fill(t(minArtifactCount === 1 ? 'dispatch.pod.artifactOne' : 'dispatch.pod.artifactOther'), { n: minArtifactCount })
+      ? tCount('dispatch.pod.artifactCount', minArtifactCount)
       : null,
   ].filter(Boolean);
   return {
@@ -1220,16 +1225,11 @@ export function routeStopCloseoutDisabledReason(args: {
   return null;
 }
 
-// W14-1 — short canonical-id label used wherever the dispatch surface
-// previously rendered `run.run_id` (a fictional alias). The PK is a UUID; we
-// prefix + truncate for the operator display so the chip stays compact.
-function runDisplayId(id: string): string {
-  return `RUN·${id.slice(-6).toUpperCase()}`;
-}
-
+// W14-1 — prefer the directory's projected `run_display_id`; fall back to the
+// same shared formatter the projection uses so the chip never changes shape.
 function routeRunDirectoryDisplayId(id: string, directory: RouteRunDirectoryRow | null | undefined): string {
   const projected = typeof directory?.run_display_id === 'string' ? directory.run_display_id.trim() : '';
-  return projected || runDisplayId(id);
+  return projected || formatRunDisplayId(id);
 }
 
 // CLAIM-OPERATIONS-WIRING (Phase C1) — COD float limit reads from the
@@ -1739,8 +1739,8 @@ export function DispatchModule() {
   );
   const podPolicyQuery = useResolveMobilePolicy('pod_policy', podPolicyScope);
   const podProofRequirements = useMemo(
-    () => routeStopPodProofRequirements(podPolicyQuery.data?.value, t),
-    [podPolicyQuery.data?.value, t],
+    () => routeStopPodProofRequirements(podPolicyQuery.data?.value, t, tCount),
+    [podPolicyQuery.data?.value, t, tCount],
   );
   const activeStops = useMemo(
     () => stops.filter((stop) => stop.route_run_id === activeRunId),
@@ -1880,10 +1880,7 @@ export function DispatchModule() {
         kindLabel: t('dispatch.scanner.kindBasket'),
         label: String(basketLabel),
         description: shipmentCount
-          ? fill(t(shipmentCount === 1 ? 'dispatch.scanner.basketActiveOne' : 'dispatch.scanner.basketActiveOther'), {
-            type: basketTypeLabel,
-            n: shipmentCount,
-          })
+          ? fill(tCount('dispatch.scanner.basketActive', shipmentCount), { type: basketTypeLabel })
           : fill(t('dispatch.scanner.basketNone'), { type: basketTypeLabel }),
         barcodes: [basketId, basket?.barcode, basket?.code, basket?.label],
         actionLabel: t('dispatch.scanner.openBasket'),
@@ -1955,8 +1952,7 @@ export function DispatchModule() {
         kind: 'route',
         kindLabel: t('dispatch.scanner.kindRoute'),
         label: routeLabel,
-        description: fill(t(activeRunVisibleStopCount === 1 ? 'dispatch.scanner.routeActiveOne' : 'dispatch.scanner.routeActiveOther'), {
-          n: activeRunVisibleStopCount,
+        description: fill(tCount('dispatch.scanner.routeActive', activeRunVisibleStopCount), {
           driver: driverDisplayName(activeRun.driver_user_id),
         }),
         barcodes: [activeRun.id, routeLabel],
@@ -1985,6 +1981,7 @@ export function DispatchModule() {
     runDirectoryById,
     runs,
     t,
+    tCount,
     vehicleDisplayLabel,
     vehicles,
   ]);
@@ -2271,7 +2268,7 @@ export function DispatchModule() {
       setActiveRunId(routeStopReassignResultTargetRunId(result) ?? targetRunId);
       setPickedStopId(undefined);
       setPhoneReassignOpen(false);
-      pushToast(fill(t('dispatch.toast.reassignedMany'), { n: ids.length }), 'good');
+      pushToast(tCount('dispatch.toast.reassignedMany', ids.length), 'good');
       setSelectedStops(new Set());
     } catch {
       pushToast(t('dispatch.toast.bulkFailed'), 'danger');
@@ -3410,12 +3407,7 @@ export function DispatchModule() {
                   [photoFile, signatureFile].filter(Boolean).length < podProofRequirements.minArtifactCount
                 ) {
                   pushToast(
-                    fill(
-                      t(podProofRequirements.minArtifactCount === 1
-                        ? 'dispatch.toast.artifactsRequiredOne'
-                        : 'dispatch.toast.artifactsRequiredOther'),
-                      { n: podProofRequirements.minArtifactCount },
-                    ),
+                    tCount('dispatch.toast.artifactsRequired', podProofRequirements.minArtifactCount),
                     'danger',
                   );
                   return;
@@ -3550,7 +3542,7 @@ export function DispatchModule() {
     sub: (r) => {
       const row = r as unknown as RouteRunRow;
       const stopCount = stopsCountByRunId.get(row.id) ?? 0;
-      return fill(t('dispatch.runs.pickerSub'), { vehicle: vehicleDisplayLabel(row.vehicle_id ?? null), n: stopCount });
+      return fill(tCount('dispatch.runs.pickerSub', stopCount), { vehicle: vehicleDisplayLabel(row.vehicle_id ?? null) });
     },
     section: t('dispatch.runs.section'),
   };
@@ -4075,7 +4067,7 @@ export function DispatchModule() {
                     </div>
                     <div className="run-row__meta">
                       <span><bdi>{vehicleLabel}</bdi></span>
-                      <span>{fill(t('dispatch.runs.stopCount'), { n: stopCount })}</span>
+                      <span>{tCount('dispatch.runs.stopCount', stopCount)}</span>
                       {r.planned_start_at ? (
                         <span className="mono">
                           {fill(t('dispatch.runs.start'), {
@@ -4184,9 +4176,7 @@ export function DispatchModule() {
               {!activeStops.length ? (
                 <div className="state__hint" style={{ padding: '20px', textAlign: 'center' }}>
                   {activeStopsRestricted
-                    ? fill(t(activeRunVisibleStopCount === 1 ? 'dispatch.stops.restrictedOne' : 'dispatch.stops.restrictedOther'), {
-                      n: activeRunVisibleStopCount,
-                    })
+                    ? tCount('dispatch.stops.restricted', activeRunVisibleStopCount)
                     : t('dispatch.stops.empty')}
                 </div>
               ) : (

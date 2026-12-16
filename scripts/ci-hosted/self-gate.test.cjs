@@ -1,0 +1,114 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { evaluateSelfGate } = require('./self-gate.cjs');
+
+function setupRepo(tmp) {
+  const repoRoot = path.resolve(__dirname, '../..');
+  fs.mkdirSync(path.join(tmp, 'scripts/ci-hosted'), { recursive: true });
+  fs.copyFileSync(path.join(repoRoot, 'scripts/ci-hosted/changes.cjs'), path.join(tmp, 'scripts/ci-hosted/changes.cjs'));
+  fs.copyFileSync(path.join(repoRoot, 'scripts/ci-hosted/workspace-tia.cjs'), path.join(tmp, 'scripts/ci-hosted/workspace-tia.cjs'));
+  fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ name: 'fixture', workspaces: [] }));
+  const git = args => execFileSync('git', args, { cwd: tmp, encoding: 'utf8' });
+  git(['init', '-q']);
+  git(['config', 'user.name', 'Test Bot']);
+  git(['config', 'user.email', 'bot@users.noreply.github.com']);
+  git(['add', '-A']);
+  git(['commit', '-q', '-m', 'trusted base']);
+  return git;
+}
+
+test('self-gate runs at t=0 on PR, skips unaffected UI tests, and keeps typecheck always-on', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-self-gate-'));
+  try {
+    const git = setupRepo(tmp);
+    fs.mkdirSync(path.join(tmp, 'docs/guides'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'docs/guides/note.md'), '# Updated\n');
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'docs only change']);
+
+    const res = evaluateSelfGate({ cwd: tmp, event: 'pull_request', runnerTemp: tmp });
+    assert.equal(res.source, 'trusted_base_selector');
+    assert.match(res.base, /^[a-f0-9]{40}$/);
+    assert.equal(res.unit, 'true');
+    assert.equal(res.ui, 'false', 'UI Jest should self-gate off on docs-only PR');
+    assert.equal(res.typecheck, 'true', 'typecheck MUST stay always-on at t=0 on PRs');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('self-gate fails closed when base selector crashes or git history is unavailable', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-self-gate-fail-'));
+  try {
+    // Not a git repo -> fail closed.
+    const noGit = evaluateSelfGate({ cwd: tmp, event: 'pull_request', runnerTemp: tmp });
+    assert.equal(noGit.unit, 'true');
+    assert.equal(noGit.ui, 'true');
+    assert.equal(noGit.typecheck, 'true');
+    assert.equal(noGit.tia_mode, 'full');
+
+    // Crashing base selector -> fail closed.
+    const git = setupRepo(tmp);
+    fs.writeFileSync(path.join(tmp, 'scripts/ci-hosted/changes.cjs'), 'throw new Error("boom");\n');
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'broken base']);
+    fs.writeFileSync(path.join(tmp, 'README.md'), 'hi\n');
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'candidate']);
+
+    const crashed = evaluateSelfGate({ cwd: tmp, event: 'pull_request', runnerTemp: tmp });
+    assert.equal(crashed.unit, 'true');
+    assert.equal(crashed.ui, 'true');
+    assert.equal(crashed.typecheck, 'true');
+    assert.equal(crashed.tia_mode, 'full');
+    assert.match(crashed.source, /^selector_failed:/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('self-gate enables all checks on non-PR events (merge_group, schedule)', () => {
+  for (const event of ['merge_group', 'schedule', 'workflow_dispatch']) {
+    const res = evaluateSelfGate({ event });
+    assert.equal(res.unit, 'true', event);
+    assert.equal(res.ui, 'true', event);
+    assert.equal(res.typecheck, 'true', event);
+    assert.equal(res.console_v2_vitest, 'true', event);
+    assert.equal(res.tia_mode, 'full', event);
+  }
+});
+
+test('self-gate computes targeted affected_unit_tests only when --with-tia is enabled', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-self-gate-tia-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'scripts/utils'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'tests/unit'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'scripts/utils/calc.js'), 'module.exports = { add: (a, b) => a + b };\n');
+    fs.writeFileSync(path.join(tmp, 'tests/unit/calc.test.js'), "require('../../scripts/utils/calc.js');\n");
+    const git = setupRepo(tmp);
+
+    fs.writeFileSync(path.join(tmp, 'scripts/utils/calc.js'), 'module.exports = { add: (a, b) => a + b + 1 };\n');
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', 'touch calc']);
+
+    const surfaceOnly = evaluateSelfGate({ cwd: tmp, event: 'pull_request', runnerTemp: tmp, withTia: false });
+    assert.equal(surfaceOnly.unit, 'true');
+    assert.equal(surfaceOnly.tia_mode, 'full');
+    assert.equal(surfaceOnly.affected_unit_tests, '');
+
+    const withTia = evaluateSelfGate({ cwd: tmp, event: 'pull_request', runnerTemp: tmp, withTia: true });
+    assert.equal(withTia.unit, 'true');
+    assert.equal(withTia.tia_mode, 'tia');
+    assert.equal(withTia.affected_unit_tests, 'tests/unit/calc.test.js');
+    assert.equal(withTia.console_v2_vitest, 'false');
+    assert.equal(withTia.affected_console_v2_tests, '');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

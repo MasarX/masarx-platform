@@ -14,6 +14,9 @@ jest.mock("../../apps/fieldops/src/mobile-theme-context", () => {
     useThemedStyles: (factory: (tokens: ThemeTokens) => unknown) => factory(getTokensForTheme("light")),
   };
 });
+jest.mock("../../apps/fieldops/src/mobile-v2-theme-context", () => ({
+  useOptionalMobileV2Theme: () => null,
+}));
 
 import type { ThemeTokens } from "../../apps/fieldops/src/mobile-theme";
 import { EmptyState } from "../../apps/fieldops/src/components/EmptyState";

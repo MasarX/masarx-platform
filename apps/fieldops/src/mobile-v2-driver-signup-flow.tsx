@@ -3,7 +3,6 @@ import { ActivityIndicator, ScrollView, Text as NativeText, View } from "react-n
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusText } from "./mobile-status-announcement";
-import { redactDisplayErrorText } from "./mobile-display-error";
 import {
   buildMobileV2DriverApplicationFollowUp,
   formatMobileV2DriverApplicationStatusCopy,
@@ -48,11 +47,6 @@ export type MobileV2DriverSignupFlowProps = {
   readonly roleOptions: ReadonlyArray<MobileV2SignupRoleOption>;
   readonly onBack: () => void;
 };
-
-function formatError(error: unknown): string {
-  const message = error instanceof Error ? error.message.trim() : "";
-  return redactDisplayErrorText(message || undefined, "driver_signup_failed");
-}
 
 function resolveApplicationStatusLabel(
   status: string,
@@ -99,9 +93,9 @@ export function MobileV2DriverSignupFlow(
   const [signupResult, setSignupResult] = React.useState<MobileV2DriverSignupResult | null>(null);
   const [applicationStatus, setApplicationStatus] =
     React.useState<MobileV2DriverApplicationStatus | null>(null);
-  const applicationFollowUp = buildMobileV2DriverApplicationFollowUp(applicationStatus);
   const themeCtx = useOptionalMobileV2Theme();
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const applicationFollowUp = buildMobileV2DriverApplicationFollowUp(applicationStatus, displayLocale);
   const locale = resolveLocaleCode(displayLocale);
   const strings = getStrings(locale);
   const copy = strings.driverSignupFlow;
@@ -137,7 +131,7 @@ export function MobileV2DriverSignupFlow(
     [props.anonKey, props.origin, props.statusEndpoint],
   );
 
-  const handleSubmit = React.useCallback(async () => {
+  const handleSubmit = async () => {
     setErrorMessage(null);
     if (step === "phone") {
       setStep("profile");
@@ -165,40 +159,26 @@ export function MobileV2DriverSignupFlow(
       setSignupResult(result);
       setApplicationStatus(readback);
       setStep("profile");
-    } catch (error) {
-      setErrorMessage(formatError(error));
+    } catch {
+      setErrorMessage(copy.submitFailed);
     } finally {
       setSubmitting(false);
     }
-  }, [
-    displayLocale,
-    email,
-    employeeId,
-    name,
-    organizationName,
-    phone,
-    props.anonKey,
-    props.origin,
-    props.signupEndpoint,
-    readStatus,
-    selectedRoleIds,
-    step,
-    submitting,
-  ]);
+  };
 
-  const handleCheckStatus = React.useCallback(async () => {
+  const handleCheckStatus = async () => {
     const token = signupResult?.applicationStatusToken;
     if (!token || checkingStatus) return;
     setCheckingStatus(true);
     setErrorMessage(null);
     try {
       setApplicationStatus(await readStatus(token));
-    } catch (error) {
-      setErrorMessage(formatError(error));
+    } catch {
+      setErrorMessage(copy.statusFailed);
     } finally {
       setCheckingStatus(false);
     }
-  }, [checkingStatus, readStatus, signupResult?.applicationStatusToken]);
+  };
 
   if (signupResult) {
     return (

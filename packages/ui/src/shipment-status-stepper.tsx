@@ -97,6 +97,8 @@ export function ShipmentStatusStepper({
 
   const currentIndex = resolveLifecycleIndex(status, steps, aliases);
   const isFailed = isFailureStatus(status, failureStatuses);
+  // Reaching the last step (delivered) completes the lifecycle, so it shows a check, not a step number.
+  const reachedFinalStep = steps.length > 1 && currentIndex === steps.length - 1 && !isFailed;
 
   return (
     <div
@@ -107,8 +109,8 @@ export function ShipmentStatusStepper({
     >
       <div className="flex items-center justify-between">
         {steps.map((step, index) => {
-          const isCompleted = index < currentIndex;
-          const isCurrent = index === currentIndex;
+          const isCompleted = index < currentIndex || (reachedFinalStep && index === currentIndex);
+          const isCurrent = index === currentIndex && !isCompleted;
           const isFuture = index > currentIndex;
 
           return (
@@ -137,7 +139,7 @@ export function ShipmentStatusStepper({
                     isFuture &&
                       "border-ui-border/60 bg-ui-surface text-ui-muted"
                   )}
-                  aria-current={isCurrent ? "step" : undefined}
+                  aria-current={index === currentIndex ? "step" : undefined}
                 >
                   {isCompleted ? (
                     <svg

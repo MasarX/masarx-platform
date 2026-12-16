@@ -11,6 +11,29 @@ async function expectReady(page: import("@playwright/test").Page, selector: stri
   await expect(state).toBeVisible();
 }
 
+// This file never signs in, and the Console root layout requires a session
+// (createRootLayout in apps/shared/app-layout.tsx), so a configured Console
+// ends every route on the sign-in gate rather than the page body.
+const CONSOLE_SIGNED_OUT_STATE = "console-auth-required";
+const CONSOLE_GATE_STATES = [
+  CONSOLE_SIGNED_OUT_STATE,
+  "console-context-unavailable",
+  "console-missing-env",
+];
+
+// Waits until exactly one of the route's final states is visible, then
+// requires it to be the expected one, so an unexpected state fails by name.
+async function expectFinalState(
+  page: import("@playwright/test").Page,
+  states: string[],
+  expected: string
+) {
+  const selector = states.map((state) => `[data-testid="${state}"]`).join(", ");
+  const landed = page.locator(selector).filter({ visible: true });
+  await expect(landed).toHaveCount(1);
+  await expect(landed).toHaveAttribute("data-testid", expected);
+}
+
 async function runA11y(page: import("@playwright/test").Page) {
   const results = await new AxeBuilder({ page }).analyze();
   expect(results.violations).toEqual([]);
@@ -89,19 +112,33 @@ test("console settings request meets a11y baseline", async ({ page }) => {
 });
 
 test("console provider auth meets a11y baseline", async ({ page }) => {
-  await page.goto(`${consoleBaseUrl}/integrations/credentials`);
-  await expectReady(
+  // Legacy Console route; Console V2's /integrations/credentials has its own
+  // axe case in apps/console-v2/tests/e2e/console.a11y-parity.e2e.spec.ts.
+  await page.goto(`${consoleBaseUrl}/integrations/provider-auth`);
+  await expectFinalState(
     page,
-    'main:has(h1:has-text("Provider credentials")), [data-testid="console-auth-required"], [data-testid="console-missing-env"]'
+    [
+      "console-provider-auth-ready",
+      "console-provider-auth-blocked",
+      "console-provider-auth-error",
+      ...CONSOLE_GATE_STATES,
+    ],
+    CONSOLE_SIGNED_OUT_STATE
   );
   await runA11y(page);
 });
 
 test("console domain events meets a11y baseline", async ({ page }) => {
   await page.goto(`${consoleBaseUrl}/observability/domain-events`);
-  await expectReady(
+  await expectFinalState(
     page,
-    '[data-testid="console-domain-events-ready"], [data-testid="console-domain-events-error"], [data-testid="console-auth-required"], [data-testid="console-missing-env"]'
+    [
+      "console-domain-events-ready",
+      "console-domain-events-blocked",
+      "console-domain-events-error",
+      ...CONSOLE_GATE_STATES,
+    ],
+    CONSOLE_SIGNED_OUT_STATE
   );
   await runA11y(page);
 });

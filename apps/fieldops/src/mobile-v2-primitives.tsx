@@ -20,6 +20,7 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { formatMobileV2Amount, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -263,6 +264,84 @@ export interface FxCardProps {
   /** Optional test handle — forwarded to the underlying View so capture
    *  harnesses can locate the card by an exact element bounding box. */
   readonly testID?: string;
+}
+
+// ---------------------------------------------------------------------------
+// FxIconButton — icon-only control (#2177). Its pressable box is at least
+// MIN_TOUCH_TARGET_PX square with the glyph centred, so the rendered target
+// meets the tap-target rule on web and native without hitSlop.
+// - Vertically the box takes its full height: a row shorter than the box
+//   grows to fit it, so the box stays inside its container.
+// - Horizontally the row keeps `slot` px for the control. The box grows past
+//   the slot evenly to both sides, but by at most `endRoom` at the end (the
+//   gap before the next element), so it never overlaps that element; the
+//   rest goes to the start. The margins are logical, so RTL mirrors them.
+// - `tile` draws a filled `slot`-square tile, optionally bordered, behind
+//   the glyph.
+// ---------------------------------------------------------------------------
+
+export interface FxIconButtonProps {
+  readonly icon: MobileV2IconName;
+  readonly iconSize: number;
+  readonly color: string;
+  readonly accessibilityLabel: string;
+  readonly onPress?: () => void;
+  readonly disabled?: boolean;
+  readonly testID?: string;
+  /** Width (px) the row keeps for the control. Defaults to `iconSize`. */
+  readonly slot?: number;
+  /** Most (px) the box may grow past the slot's end. Defaults to half the growth. */
+  readonly endRoom?: number;
+  /** Filled `slot`-square tile drawn behind the glyph; a border colour adds a 1px border. */
+  readonly tile?: {
+    readonly backgroundColor: string;
+    readonly borderRadius: number;
+    readonly borderColor?: string;
+  };
+}
+
+export function FxIconButton(props: FxIconButtonProps): React.ReactElement {
+  const slot = props.slot ?? props.iconSize;
+  const box = Math.max(slot, MIN_TOUCH_TARGET_PX);
+  const grow = box - slot;
+  const endBleed = Math.min(grow / 2, Math.max(0, props.endRoom ?? grow));
+  const glyph = <FxIcon name={props.icon} size={props.iconSize} color={props.color} />;
+  return (
+    <Pressable
+      testID={props.testID}
+      onPress={props.onPress}
+      disabled={props.disabled}
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={props.disabled === undefined ? undefined : { disabled: props.disabled }}
+      style={{
+        minWidth: box,
+        minHeight: box,
+        marginStart: endBleed - grow,
+        marginEnd: 0 - endBleed,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {props.tile === undefined ? glyph : (
+        <View
+          style={{
+            width: slot,
+            height: slot,
+            borderRadius: props.tile.borderRadius,
+            backgroundColor: props.tile.backgroundColor,
+            ...(props.tile.borderColor === undefined
+              ? {}
+              : { borderColor: props.tile.borderColor, borderWidth: 1 }),
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {glyph}
+        </View>
+      )}
+    </Pressable>
+  );
 }
 
 export function FxCard(props: FxCardProps): React.ReactElement {

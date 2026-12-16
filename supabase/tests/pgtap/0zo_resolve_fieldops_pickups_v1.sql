@@ -220,12 +220,12 @@ BEGIN
     WHERE t.task_id = 'pickup:' || v_delivery_stop::text;
   RETURN NEXT ok(v_count_driver = 0, 'driver does NOT see delivery stops (only pickup stop_kind)');
 
-  -- Loader sees ALL pickup stops org-wide
+  -- Pickups are a driver and rider surface: a loader gets no rows at all.
+  -- Per-role coverage lives in 0zz_fieldops_loader_resolver_scope_v1.
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_loader_id)::text, TRUE);
   SELECT COUNT(*) INTO v_count_loader
-    FROM public.resolve_fieldops_pickups_v1('loader', '{}'::jsonb) t
-    WHERE t.task_id IN ('pickup:' || v_pickup_stop_driver::text, 'pickup:' || v_pickup_stop_other::text);
-  RETURN NEXT ok(v_count_loader = 2, 'loader sees ALL org pickup stops (both drivers)');
+    FROM public.resolve_fieldops_pickups_v1('loader', '{}'::jsonb) t;
+  RETURN NEXT ok(v_count_loader = 0, 'loader is denied: no pickup rows for any route in the org');
 
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_driver_id)::text, TRUE);
 

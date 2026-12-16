@@ -41,8 +41,11 @@ export function readLocationTrackingPolicyRow(
   return resolvePolicyRow(client, LOCATION_TRACKING_POLICY_RPC, policyContext, signal);
 }
 
-export function normalizeLocationTrackingPolicyRow(row: unknown): MobileLocationTrackingPolicy {
-  return normalizeMobileLocationTrackingPolicy(readPolicyRowValue(row));
+export function normalizeLocationTrackingPolicyRow(
+  row: unknown,
+  locale?: string,
+): MobileLocationTrackingPolicy {
+  return normalizeMobileLocationTrackingPolicy(readPolicyRowValue(row), locale);
 }
 
 export interface UseMobileBackgroundLocationTrackingParams {
@@ -52,6 +55,8 @@ export interface UseMobileBackgroundLocationTrackingParams {
   readonly enabled?: boolean;
   readonly hydrateInitialState?: boolean;
   readonly waitForPolicyResolution?: boolean;
+  /** Display locale for the policy's default background notification title and body. */
+  readonly locale?: string;
 }
 
 /**
@@ -67,6 +72,7 @@ export function useMobileBackgroundLocationTracking(
     enabled = true,
     hydrateInitialState = false,
     waitForPolicyResolution = true,
+    locale,
   } = params;
   const policyContext = params.policyContext ?? EMPTY_POLICY_CONTEXT;
   const policyContextKey = stableStringify(policyContext);
@@ -94,8 +100,8 @@ export function useMobileBackgroundLocationTracking(
     trackingPolicyQuery.isError || (trackingPolicyLoaded && trackingPolicyRow == null);
 
   const locationPolicy = React.useMemo(
-    () => normalizeLocationTrackingPolicyRow(trackingPolicyQuery.data),
-    [trackingPolicyQuery.data],
+    () => normalizeLocationTrackingPolicyRow(trackingPolicyQuery.data, locale),
+    [locale, trackingPolicyQuery.data],
   );
   const backgroundSyncPolicy = React.useMemo<MobileLocationTrackingPolicy>(
     () => ({

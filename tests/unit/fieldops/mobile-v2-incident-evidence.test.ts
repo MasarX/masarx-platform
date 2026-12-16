@@ -865,12 +865,13 @@ describe("FieldOps V2 stop incident history UI copy & Arabic/English localizatio
     );
     const arSaJoined = arSaTexts.join("\n");
     expect(arSaJoined).toContain("بلاغات حوادث المحطة");
-    expect(arSaJoined).toContain("٢ بلاغ");
+    expect(arSaJoined).toContain("بلاغان");
+    expect(arSaTexts).toContain("بلاغان");
     expect(arSaJoined).toContain("تلف الطرد");
     expect(arSaJoined).toContain("مؤكد");
-    expect(arSaJoined).toContain("المراجعة: قيد المراجعة · ٢ صور أدلة");
+    expect(arSaJoined).toContain("المراجعة: قيد المراجعة · صورتا دليل");
     expect(arSaJoined).toContain("بانتظار التأكيد");
-    expect(arSaJoined).toContain("١ صورة دليل");
+    expect(arSaJoined).toContain("صورة دليل واحدة");
     expect(arSaJoined).toContain("تحديث الحالة");
     // Excluding short hex IDs, zero Latin words appear in Arabic UI copy.
     const withoutHexIds = arSaTexts.map((v) => v.replace(/70000000|80000000/g, ""));
@@ -884,8 +885,9 @@ describe("FieldOps V2 stop incident history UI copy & Arabic/English localizatio
         onRefresh: () => undefined,
       }),
     ).join("\n");
-    expect(arAeJoined).toContain("2 بلاغ");
-    expect(arAeJoined).toContain("المراجعة: قيد المراجعة · 2 صور أدلة");
+    expect(arAeJoined).toContain("بلاغان");
+    expect(arAeJoined.split("\n")).toContain("بلاغان");
+    expect(arAeJoined).toContain("المراجعة: قيد المراجعة · صورتا دليل");
     expect(arAeJoined).not.toMatch(/[٠-٩]/);
   });
 
@@ -922,7 +924,7 @@ describe("FieldOps V2 stop incident history UI copy & Arabic/English localizatio
     expect(formatMobileV2StopIncidentTypeLabel("incident", AR_STRINGS)).toBe("حادث في المحطة");
     expect(formatMobileV2StopIncidentReviewStatus("open", EN_STRINGS)).toBe("Open");
     expect(formatMobileV2StopIncidentReviewStatus("open", AR_STRINGS)).toBe("مفتوح");
-    expect(formatMobileV2StopIncidentEvidenceCount(1, "ar-SA", AR_STRINGS)).toBe("١ صورة دليل");
+    expect(formatMobileV2StopIncidentEvidenceCount(1, "ar-SA", AR_STRINGS)).toBe("صورة دليل واحدة");
     expect(
       formatMobileV2StopIncidentReviewLine(
         sampleHistory.items[0]!.proof!,

@@ -52,22 +52,21 @@ test("required field errors focus and describe the lookup fields", async () => {
   expect(createWarehouseTransferManifest).not.toHaveBeenCalled();
 });
 
-test("required field errors open and focus the raw ID fields when lookups are unavailable", async () => {
+// Lookups are unavailable only without write or an organization, and then submit is disabled too,
+// so a denied user gets the denial linked to submit, never a field error.
+test("lookups unavailable without write disable submit and raise no field error", async () => {
   const user = userEvent.setup();
   renderWithIntl(
     <WarehouseTransferManifestCreateForm appBasePath="/console" organizationId={randomUUID()}
       capabilities={[]} capabilityWrite="warehouse_transfers.write" />
   );
   const submit = screen.getByRole("button", { name: "Create transfer manifest" });
-  const summary = screen.getByText("Enter record IDs and timestamps", { selector: "summary" });
+  expect(submit).toBeDisabled();
+  expect(submit).toHaveAccessibleDescription("You do not have permission to create warehouse transfers from this surface.");
 
   await user.type(screen.getByLabelText("Transfer code"), "EXAMPLE-TRANSFER");
   await user.click(submit);
-  expect(summary.closest("details")).toHaveAttribute("open");
-  expectFieldError(screen.getByLabelText("From branch ID"), "From branch ID and to branch ID are required.");
-
-  fireEvent.change(screen.getByLabelText("From branch ID"), { target: { value: "branch-a" } });
-  fireEvent.change(screen.getByLabelText("To branch ID"), { target: { value: "branch-b" } });
-  await user.click(submit);
-  expectFieldError(screen.getByLabelText("Shipment IDs"), "At least one shipment ID is required.");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("From branch ID")).not.toHaveAttribute("aria-invalid");
+  expect(createWarehouseTransferManifest).not.toHaveBeenCalled();
 });

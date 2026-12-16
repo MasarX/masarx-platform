@@ -13,14 +13,15 @@ import type {
 
 export const MOBILE_V2_PREVIEW_LOADER_TODAY_QUICK_ACTIONS: ReadonlyArray<MobileV2LoaderQuickAction> =
   Object.freeze([
-    Object.freeze({ id: "loader-scan", icon: "scan", label: "Scan-out", sub: "4 pending" }),
-    // Quick-action sub-line copy aligned to design canvas s-loader-today
-    // artboard ("9 parcels · 3 routes" / "3 parcels" hold queue).
-    Object.freeze({ id: "loader-manifest", icon: "list", label: "Manifest", sub: "9 parcels · 3 routes" }),
-    Object.freeze({ id: "bay-board", icon: "package", label: "Bay board", sub: "Driver queue · cages" }),
-    Object.freeze({ id: "inbound", icon: "truck", label: "Inbound dock", sub: "3 arriving" }),
-    Object.freeze({ id: "hold", icon: "flag", label: "Hold queue", sub: "3 parcels" }),
-    Object.freeze({ id: "sync", icon: "cloud-up", label: "Sync", sub: "0 pending" }),
+    // The rows resolve_fieldops_loader_today_v1 returns (migration
+    // 202605281800, fixed English label/sub). The screen shows catalog text
+    // keyed by `id`, so the gallery exercises the same path as production.
+    Object.freeze({ id: "loader-scan", icon: "scan", label: "Scan-out", sub: "Induct parcels" }),
+    Object.freeze({ id: "loader-manifest", icon: "list", label: "Manifest", sub: "Route manifest" }),
+    Object.freeze({ id: "bay-board", icon: "package", label: "Bay board", sub: "Driver queue - cages" }),
+    Object.freeze({ id: "inbound", icon: "truck", label: "Inbound dock", sub: "Arrivals" }),
+    Object.freeze({ id: "hold", icon: "flag", label: "Hold queue", sub: "Exceptions" }),
+    Object.freeze({ id: "sync", icon: "cloud-up", label: "Sync", sub: "Outbox" }),
   ]);
 
 export const MOBILE_V2_PREVIEW_LOADER_TODAY_DRIVERS: ReadonlyArray<MobileV2LoaderDriverQueueEntry> =

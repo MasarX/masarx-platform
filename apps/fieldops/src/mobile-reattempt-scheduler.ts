@@ -1,3 +1,5 @@
+import { getFieldOpsStrings, resolveLocaleCode } from "./i18n";
+
 export type ReattemptPolicyLike = {
   suggested_slots?: Array<{ label: string; offset_minutes: number }> | null;
   max_attempts?: number | null;
@@ -20,10 +22,18 @@ export type ReattemptSuggestion = {
   requiresNotes: boolean;
 };
 
-export const DEFAULT_REATTEMPT_SLOTS: Array<{ label: string; offset_minutes: number }> = [
-  { label: "In 1 hour", offset_minutes: 60 },
-  { label: "Tomorrow morning", offset_minutes: 1440 },
-];
+export function getDefaultReattemptSlots(
+  locale?: string
+): Array<{ label: string; offset_minutes: number }> {
+  const copy = getFieldOpsStrings(resolveLocaleCode(locale)).reattemptSlots;
+  return [
+    { label: copy.inOneHour, offset_minutes: 60 },
+    { label: copy.tomorrowMorning, offset_minutes: 1440 },
+  ];
+}
+
+export const DEFAULT_REATTEMPT_SLOTS: Array<{ label: string; offset_minutes: number }> =
+  getDefaultReattemptSlots("en");
 
 export const DEFAULT_REATTEMPT_MAX_ATTEMPTS = 3;
 export const DEFAULT_REATTEMPT_REQUIRE_NOTES_ABOVE = 1;
@@ -42,7 +52,8 @@ function isSlot(value: unknown): value is { label: string; offset_minutes: numbe
 
 function resolveSlots(
   policy: ReattemptPolicyLike | null | undefined,
-  reasonKey: string
+  reasonKey: string,
+  locale?: string
 ): {
   slots: Array<{ label: string; offset_minutes: number }>;
   channel: "default" | "reason_specific";
@@ -70,7 +81,7 @@ function resolveSlots(
   }
 
   return {
-    slots: [...DEFAULT_REATTEMPT_SLOTS],
+    slots: getDefaultReattemptSlots(locale),
     channel: "default",
     notifyOverride: null,
   };
@@ -110,9 +121,10 @@ export function buildReattemptSuggestions(input: {
   policy: ReattemptPolicyLike | null | undefined;
   previousAttemptCount: number;
   now: number;
+  locale?: string;
 }): ReattemptSuggestion[] {
-  const { reasonKey, policy, previousAttemptCount, now } = input;
-  const { slots, channel, notifyOverride } = resolveSlots(policy, reasonKey);
+  const { reasonKey, policy, previousAttemptCount, now, locale } = input;
+  const { slots, channel, notifyOverride } = resolveSlots(policy, reasonKey, locale);
   const maxAttempts = resolveMaxAttempts(policy);
   const notifyCustomer = resolveNotifyCustomer(policy, notifyOverride);
   const notesThreshold = resolveRequireNotesThreshold(policy);

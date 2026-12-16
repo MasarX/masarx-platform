@@ -593,7 +593,7 @@ function MobileShellPreview() {
 }
 
 export function MobilePolicyModule() {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const categories = useMemo(() => policyCategories(t), [t]);
   const deviceTableColumns = useMemo(() => deviceColumns(t), [t]);
   const canRead = useCapability(CAP.SETTINGS_READ);
@@ -672,7 +672,7 @@ export function MobilePolicyModule() {
           titlePlain={t('platformMobilePolicy.mobilePolicyModule.titlePlain')}
           pills={[
             <ScopePill scopeType="tenant" scopeId={tenantId} />,
-            <span className="chip chip--xs mono">{fill(t('platformMobilePolicy.mobilePolicyModule.canonicalCategoriesResolverDriven'), { length: String(categories.length) })}</span>,
+            <span className="chip chip--xs mono">{tCount('platformMobilePolicy.mobilePolicyModule.canonicalCategoriesResolverDriven', categories.length)}</span>,
           ] as ReactNode[]}
         />
         <StateView
@@ -693,7 +693,7 @@ export function MobilePolicyModule() {
         titlePlain={t('platformMobilePolicy.mobilePolicyModule.titlePlain')}
         pills={[
           <ScopePill scopeType="tenant" scopeId={tenantId} />,
-          <span className="chip chip--xs mono">{fill(t('platformMobilePolicy.mobilePolicyModule.canonicalCategoriesResolverDriven'), { length: String(categories.length) })}</span>,
+          <span className="chip chip--xs mono">{tCount('platformMobilePolicy.mobilePolicyModule.canonicalCategoriesResolverDriven', categories.length)}</span>,
         ] as ReactNode[]}
         // W38-PLATFORM closure: header-level "Revoke (synthetic)" CTA
         // removed because it called onRevoke('dev_synth') with a hardcoded

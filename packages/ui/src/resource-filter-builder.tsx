@@ -10,7 +10,7 @@ import { Combobox } from "./combobox";
 import { Input } from "./input";
 import { Select } from "./select";
 import { useComboboxSearch } from "./use-combobox-search";
-import { resolveRowDisplayText } from "./i18n";
+import { resolveFieldLabel } from "./table/columns";
 import {
   buildFilterTreeFromFlat,
   decodeFilterTree,
@@ -604,11 +604,7 @@ export function ResourceFilterBuilder({
   const filterOptions = React.useMemo(() => {
     const entries = new Map<string, { label: string; ops: string[] }>();
     filterDefs.forEach((filter) => {
-      const english =
-        typeof filter.label === "string" && filter.label.trim()
-          ? filter.label.trim()
-          : labelFromKey(filter.key);
-      const label = resolveRowDisplayText(english, filter.label_ar, locale);
+      const label = resolveFieldLabel(filter, filter.key, locale);
       const ops = resolveFilterOps(filter, fallbackOps);
       entries.set(filter.key, { label, ops });
     });

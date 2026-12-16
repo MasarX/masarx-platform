@@ -7,7 +7,7 @@
 // via props (zero-hardcoding for stamps).
 
 import * as React from "react";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2UserError } from "./mobile-display-error";
 import {
   ActivityIndicator,
   Pressable,
@@ -25,7 +25,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
@@ -105,19 +105,12 @@ function formatCleaningLoggedItems(
   displayLocale: string,
   copy: FieldOpsStrings["cleaningScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, itemCount);
-  const template =
-    category === "zero"
-      ? copy.loggedItemsZero
-      : category === "one"
-        ? copy.loggedItemsOne
-        : category === "two"
-          ? copy.loggedItemsTwo
-          : category === "few"
-            ? copy.loggedItemsFew
-            : category === "many"
-              ? copy.loggedItemsMany
-              : copy.loggedItemsOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "loggedItems",
+    displayLocale,
+    itemCount,
+  );
   return formatFieldOpsTemplate(
     template,
     {
@@ -206,7 +199,7 @@ export function MobileV2CleaningScreen(
     }
     setCameraOpen(true);
   }, [busy, cameraPermission?.granted, copy.cameraPermissionRequired, props, requestCameraPermission]);
-  const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
+  const captureCameraPhoto = async (): Promise<void> => {
     if (busy) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
@@ -221,7 +214,8 @@ export function MobileV2CleaningScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error(copy.cameraNoImage);
+        setCameraError(copy.cameraNoImage);
+        return;
       }
       await props.onCapturePhoto({
         base64,
@@ -231,12 +225,9 @@ export function MobileV2CleaningScreen(
       });
       setCameraOpen(false);
     } catch (error) {
-      setCameraError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
-        copy.cameraCaptureFailed,
-      ));
+      setCameraError(formatMobileV2UserError(error, copy.cameraCaptureFailed, strings.routeReadAccess.title));
     }
-  }, [busy, copy.cameraCaptureFailed, copy.cameraNoImage, copy.cameraNotReady, props]);
+  };
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>

@@ -221,11 +221,14 @@ test("blocks submit when shipment-create capability is missing", async () => {
     screen.getByTestId("console-shipment-manual-create-client-id"),
     "client-1"
   );
-  await user.click(screen.getByTestId("console-shipment-manual-create-submit"));
+  const submit = screen.getByTestId("console-shipment-manual-create-submit");
+  expect(submit).toBeDisabled();
+  expect(submit).toHaveAccessibleDescription(
+    "You do not have permission to create shipments from this surface."
+  );
+  await user.click(submit);
 
-  expect(
-    await screen.findByTestId("console-shipment-manual-create-error")
-  ).toHaveTextContent("You do not have permission to create shipments.");
+  expect(screen.queryByTestId("console-shipment-manual-create-error")).not.toBeInTheDocument();
   expect(createShipment).not.toHaveBeenCalled();
 });
 

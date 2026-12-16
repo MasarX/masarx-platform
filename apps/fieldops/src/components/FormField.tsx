@@ -1,6 +1,7 @@
 import * as React from "react";
 import { StyleSheet, Text as NativeText, TextInput, View } from "react-native";
 import { createFieldOpsText } from "../mobile-v2-text";
+import { MIN_TOUCH_TARGET_PX } from "../mobile-a11y-audit";
 
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
@@ -14,9 +15,6 @@ const Text = createFieldOpsText(NativeText);
 // remembering the sibling `.types` file. The canonical declaration still
 // lives in `FormField.types.ts` so non-rendering consumers do not pull JSX.
 export type { FormFieldProps } from "./FormField.types";
-
-// Keep the touch target at least 44 density-independent pixels.
-const MIN_TOUCH_TARGET = 44 as const;
 
 /**
  * Stylesheet factory — invoked through `useThemedStyles` so styles refresh
@@ -67,7 +65,7 @@ export function buildFormFieldStyles(tokens: ThemeTokens) {
       // AppButton's icon/label gap so primitives stay rhythmically aligned.
       gap: tokens.spacing.sm,
       // WCAG 2.5.5 floor for the input row regardless of single/multi line.
-      minHeight: MIN_TOUCH_TARGET,
+      minHeight: MIN_TOUCH_TARGET_PX,
     },
     rowError: {
       // Override applied on top of `row` when error is present. The danger

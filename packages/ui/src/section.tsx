@@ -43,11 +43,14 @@ export function Section({
   const canPersist =
     persistCollapse && collapsible && hasHeader && Boolean(resolvedCollapseKey) && navigationState;
   const [localOpen, setLocalOpen] = React.useState(defaultOpen);
-  const navCollapsed = navigationState?.collapsedSections ?? [];
-  const setCollapsedSections = navigationState?.setCollapsedSections ?? null;
-  const isCollapsed = canPersist
-    ? navCollapsed.includes(resolvedCollapseKey)
-    : false;
+  // An open-by-default section stores the user's collapse; a collapsed-by-default one stores the user's opening, so a
+  // new section starts as its default even for users who already have stored preferences.
+  const persistedKeys =
+    (defaultOpen ? navigationState?.collapsedSections : navigationState?.expandedSections) ?? [];
+  const setPersistedKeys =
+    (defaultOpen ? navigationState?.setCollapsedSections : navigationState?.setExpandedSections) ?? null;
+  const keyStored = persistedKeys.includes(resolvedCollapseKey);
+  const isCollapsed = canPersist ? (defaultOpen ? keyStored : !keyStored) : false;
   const detailsRef = React.useRef<HTMLDetailsElement | null>(null);
   const contentId = React.useId();
   const sectionTestId = testId?.trim() || undefined;
@@ -71,23 +74,25 @@ export function Section({
   const handleToggle = React.useCallback(
     (event: React.SyntheticEvent<HTMLDetailsElement>) => {
       const nextOpen = event.currentTarget.open;
-      if (canPersist && setCollapsedSections) {
-        const next = new Set(navCollapsed);
-        if (nextOpen) {
+      if (canPersist && setPersistedKeys) {
+        const next = new Set(persistedKeys);
+        // The stored key marks the state that differs from the default.
+        if (nextOpen === defaultOpen) {
           next.delete(resolvedCollapseKey);
         } else {
           next.add(resolvedCollapseKey);
         }
-        setCollapsedSections(Array.from(next));
+        setPersistedKeys(Array.from(next));
         return;
       }
       setLocalOpen(nextOpen);
     },
     [
       canPersist,
-      navCollapsed,
+      defaultOpen,
+      persistedKeys,
       resolvedCollapseKey,
-      setCollapsedSections,
+      setPersistedKeys,
     ]
   );
   const header = hasHeader ? (
@@ -126,7 +131,7 @@ export function Section({
       >
         <summary
           className={cn(
-            `flex list-none items-center justify-between gap-3 text-left text-sm text-ui-ink transition ${focusRingClasses}`,
+            `flex list-none items-center justify-between gap-3 text-start text-sm text-ui-ink transition ${focusRingClasses}`,
             variant === "plain"
               ? "rounded-md px-2 py-2 hover:bg-ui-highlight/60 hover:text-ui-ink"
               : "rounded-xl border border-ui-border/60 border-s-2 border-s-ui-accent/30 bg-ui-surface px-4 py-3 shadow-sm hover:bg-ui-highlight/70 hover:text-ui-ink"

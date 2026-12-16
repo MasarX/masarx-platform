@@ -1,5 +1,11 @@
 import type { MobileV2SignupRoleOption } from "./mobile-v2-signup-screen";
-import { EN_STRINGS, formatFieldOpsList, type FieldOpsStrings } from "./i18n";
+import {
+  EN_STRINGS,
+  formatFieldOpsList,
+  getFieldOpsStrings,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
 
 export const MOBILE_V2_DRIVER_SIGNUP_LOCAL_TURNSTILE_TOKEN = "EXAMPLE_PASSWORD";
 
@@ -73,14 +79,19 @@ type FetchLike = (
 
 type JsonRecord = Record<string, unknown>;
 
-const DEFAULT_ROLE_OPTIONS: ReadonlyArray<MobileV2SignupRoleOption> = Object.freeze([
-  Object.freeze({
-    id: "last_mile_driver",
-    icon: "truck" as const,
-    label: "Last-mile driver",
-    sub: "Route delivery, POD, COD",
-  }),
-]);
+export function getDefaultMobileV2DriverSignupRoleOptions(
+  locale?: string,
+): ReadonlyArray<MobileV2SignupRoleOption> {
+  const copy = getFieldOpsStrings(resolveLocaleCode(locale)).driverSignupDefaults;
+  return Object.freeze([
+    Object.freeze({
+      id: "last_mile_driver",
+      icon: "truck" as const,
+      label: copy.defaultRoleLabel,
+      sub: copy.defaultRoleSub,
+    }),
+  ]);
+}
 
 const DEFAULT_DRIVER_SIGNUP_REQUEST_TIMEOUT_MS = 15000;
 
@@ -163,9 +174,10 @@ function normalizeRoleOption(value: unknown): MobileV2SignupRoleOption | null {
 
 export function parseMobileV2DriverSignupRoleOptions(
   raw: string | null | undefined,
+  locale?: string,
 ): ReadonlyArray<MobileV2SignupRoleOption> {
   const text = trim(raw);
-  if (!text) return DEFAULT_ROLE_OPTIONS;
+  if (!text) return getDefaultMobileV2DriverSignupRoleOptions(locale);
 
   try {
     const parsed = JSON.parse(text);
@@ -173,9 +185,9 @@ export function parseMobileV2DriverSignupRoleOptions(
     const roles = source
       .map((item: unknown) => normalizeRoleOption(item))
       .filter((item: MobileV2SignupRoleOption | null): item is MobileV2SignupRoleOption => item !== null);
-    return roles.length ? Object.freeze(roles) : DEFAULT_ROLE_OPTIONS;
+    return roles.length ? Object.freeze(roles) : getDefaultMobileV2DriverSignupRoleOptions(locale);
   } catch {
-    return DEFAULT_ROLE_OPTIONS;
+    return getDefaultMobileV2DriverSignupRoleOptions(locale);
   }
 }
 
@@ -368,11 +380,13 @@ export function formatMobileV2DriverApplicationStatusCopy(
 
 export function buildMobileV2DriverApplicationFollowUp(
   status: MobileV2DriverApplicationStatus | null,
+  locale?: string,
 ): MobileV2DriverApplicationFollowUp | null {
   if (!status) return null;
+  const copy = getFieldOpsStrings(resolveLocaleCode(locale)).driverSignupFlow;
   if (status.status === "rejected") {
     return {
-      title: "Application rejected",
+      title: copy.followUpRejected,
       tone: "danger",
       reason: status.reviewReason,
       requestedDocuments: [],
@@ -380,7 +394,7 @@ export function buildMobileV2DriverApplicationFollowUp(
   }
   if (status.applicationState === "additional_documents_requested") {
     return {
-      title: "Documents requested",
+      title: copy.followUpDocumentsRequested,
       tone: "warning",
       reason: status.reviewReason,
       requestedDocuments: status.requestedDocuments,
@@ -388,7 +402,7 @@ export function buildMobileV2DriverApplicationFollowUp(
   }
   if (status.status !== "approved" && status.reviewReason) {
     return {
-      title: "Reviewer note",
+      title: copy.followUpReviewerNote,
       tone: "info",
       reason: status.reviewReason,
       requestedDocuments: status.requestedDocuments,

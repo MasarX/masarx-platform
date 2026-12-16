@@ -43,6 +43,8 @@ packages/*/src/**/*.d.ts.map
 # Playwright
 playwright-report/
 test-results/
+# Local FieldOps design-capture output (scripts/qa/fieldops-design-capture)
+scripts/qa/fieldops-design-capture/__screenshots__/
 coverage/
 .nx/
 

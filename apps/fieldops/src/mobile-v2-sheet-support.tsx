@@ -26,6 +26,7 @@ import {
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
@@ -176,8 +177,8 @@ export function MobileV2SupportSheet(
           accessibilityRole="button"
           accessibilityLabel={a11y.sendMessage}
           style={{
-            width: 44,
-            height: 44,
+            width: MIN_TOUCH_TARGET_PX,
+            height: MIN_TOUCH_TARGET_PX,
             alignItems: "center",
             justifyContent: "center",
             borderRadius: MOBILE_V2_RADII.button,

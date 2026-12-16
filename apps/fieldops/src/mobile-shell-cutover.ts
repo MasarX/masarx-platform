@@ -15,6 +15,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { getFieldOpsStrings, resolveLocaleCode } from "./i18n";
 import { newMobileV2TraceContext } from "./mobile-v2-trace-context";
 
 export interface MobileShellPolicyEnvelope {
@@ -32,15 +33,15 @@ export interface MobileShellPolicyEnvelope {
 export type MobileShellMountDecision =
   | {
       readonly kind: "v2";
-      readonly badge: "V2 active";
-      readonly title: "Mobile V2 active";
+      readonly badge: string;
+      readonly title: string;
       readonly message: string;
       readonly scopeSummary: string;
     }
   | {
       readonly kind: "blocked";
-      readonly badge: "V2 required";
-      readonly title: "Mobile V2 required";
+      readonly badge: string;
+      readonly title: string;
       readonly message: string;
       readonly scopeSummary: string;
     };
@@ -77,24 +78,27 @@ function normalizeScopeSummary(policy: MobileShellPolicyEnvelope | null | undefi
 
 export function resolveMobileShellMountDecision(
   policy: MobileShellPolicyEnvelope | null | undefined,
+  locale?: string,
 ): MobileShellMountDecision {
   const scopeSummary = normalizeScopeSummary(policy);
+  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
+  const copy = strings.shellCutover;
   if (policy?.v2_enabled === true) {
     return Object.freeze({
       kind: "v2",
-      badge: "V2 active",
-      title: "Mobile V2 active",
-      message: "The Mobile V2 runtime is enabled for this session.",
+      badge: copy.activeBadge,
+      title: copy.activeTitle,
+      message: copy.activeMessage,
       scopeSummary,
     });
   }
 
   return Object.freeze({
     kind: "blocked",
-    badge: "V2 required",
-    title: "Mobile V2 required",
-    message:
-      "Mobile V2 could not be confirmed for this account. Check the device connection or ask an operator to enable this tenant, then retry.",
+    badge: copy.blockedBadge,
+    title: copy.blockedTitle,
+    // The runtime blocker owns this message; one entry for both surfaces.
+    message: strings.runtimeBlocker.mobileV2UnavailableMessage,
     scopeSummary,
   });
 }

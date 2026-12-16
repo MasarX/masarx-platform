@@ -20,11 +20,11 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Number, formatMobileV2ParcelCount } from "./mobile-v2-ops-helpers";
 import {
   FxCard,
   FxChip,
@@ -102,44 +102,12 @@ function formatPickupCount(
   displayLocale: string,
   copy: FieldOpsStrings["pickupsScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.pickupCountZero
-      : category === "one"
-        ? copy.pickupCountOne
-        : category === "two"
-          ? copy.pickupCountTwo
-          : category === "few"
-            ? copy.pickupCountFew
-            : category === "many"
-              ? copy.pickupCountMany
-              : copy.pickupCountOther;
-  return formatFieldOpsTemplate(
-    template,
-    { count: formatMobileV2Number(count, displayLocale) },
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "pickupCount",
     displayLocale,
+    count,
   );
-}
-
-function formatParcelCount(
-  count: number,
-  displayLocale: string,
-  copy: FieldOpsStrings["pickupsScreen"],
-): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.parcelCountZero
-      : category === "one"
-        ? copy.parcelCountOne
-        : category === "two"
-          ? copy.parcelCountTwo
-          : category === "few"
-            ? copy.parcelCountFew
-            : category === "many"
-              ? copy.parcelCountMany
-              : copy.parcelCountOther;
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },
@@ -566,7 +534,7 @@ export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.
                     copy.emptyPendingSummary,
                     {
                       pickups: formatPickupCount(done.length, displayLocale, copy),
-                      parcels: formatParcelCount(collectedParcels, displayLocale, copy),
+                      parcels: formatMobileV2ParcelCount(collectedParcels, displayLocale),
                     },
                     displayLocale,
                   )

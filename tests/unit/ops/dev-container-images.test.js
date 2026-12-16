@@ -1,6 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash, createHmac, randomBytes, webcrypto } = require('node:crypto');
-const { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { once } = require('node:events');
@@ -9,6 +9,7 @@ const { parse } = require('yaml');
 const repo = resolve(__dirname, '../../..');
 const imageDir = join(repo, 'config/ops/images/dev-runtime');
 const commit = 'a'.repeat(40);
+const nightlyRef = 'MasarX/masarx-platform/.github/workflows/nightly.yml@refs/heads/main';
 const next = 'b'.repeat(40);
 const sha256 = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
 const image = name => readFileSync(join(imageDir, name), 'utf8');
@@ -32,11 +33,12 @@ afterEach(() => {
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
-test('only protected main push can publish and reruns must repeat the gate', () => {
+test('only protected main Nightly can publish and reruns must repeat the gate', () => {
   const workflow = parse(readFileSync(join(repo, '.github/workflows/dev-container-images.yml'), 'utf8'));
-  expect(workflow.on).toEqual({ push: { branches: ['main'] }, workflow_dispatch: null });
+  expect(workflow.on).toEqual({ workflow_call: null, workflow_dispatch: null });
   expect(workflow.permissions).toEqual({});
   const { 'ci-gate': gate, publish } = workflow.jobs;
+  expect(gate.if).toContain("github.repository == 'MasarX/masarx-platform'");
   expect(gate.if).toContain("github.ref == 'refs/heads/main' && github.ref_protected");
   expect(gate.permissions).toEqual({ actions: 'read', checks: 'read', contents: 'read' });
   expect(gate.steps[1].run).toContain('require-ci-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" gh');
@@ -46,8 +48,11 @@ test('only protected main push can publish and reruns must repeat the gate', () 
     environment: 'dev-container-images',
     permissions: { contents: 'read', packages: 'write', 'id-token': 'write', attestations: 'write' },
   });
-  expect(publish.if).toContain("github.event_name == 'push' && needs.ci-gate.outputs.attempt == github.run_attempt");
+  expect(publish.if).toBe(
+    "${{ github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository) && needs.ci-gate.outputs.attempt == github.run_attempt }}",
+  );
   const build = publish.steps.find(step => step.run === 'bash config/ops/images/dev-runtime/publish.sh');
+  expect(build.env.MASARX_ENABLE_GHCR_BUILDCACHE).toBe("${{ vars.MASARX_ENABLE_GHCR_BUILDCACHE || 'false' }}");
   for (const name of ['DEV_RUNTIME_BROWSER_PROFILE', 'DEV_RUNTIME_TURNSTILE_SITE_KEY']) {
     expect(build.env[name]).toBe('${{ secrets.' + name + ' }}');
     expect(image('publish.sh')).toContain('process.env.' + name);
@@ -233,20 +238,28 @@ test.each([
   ['wrong Cache-Control', 'Cache-Control: no-store-extra\r\n' + json, 1],
   ['missing Content-Type', noStore, 1],
   ['wrong Content-Type', noStore + 'Content-Type: application/jsonp\r\n', 1],
-])('frontend smoke check exits as expected for %s', (_case, headers, status) => {
+  ['Docker cleanup failure', noStore + json, 19, 19],
+  ['health and Docker cleanup failures', '', 1, 19],
+  ['Docker start and cleanup failures', noStore + json, 17, 19, 17],
+])('frontend smoke check exits and cleans up as expected for %s', (_case, headers, status, removeStatus = 0, startStatus = 0) => {
   const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
   const origin = 'https://console.example.test';
+  const smokeDir = join(directory(), 'smoke');
   const result = spawnSync(bash, ['--noprofile', '--norc', '-s', '--', 'frontend', commit, origin], {
     cwd: repo,
     encoding: 'utf8',
     timeout: 5000,
-    env: { ...process.env, BASH_ENV: '', SMOKE_HEADERS: headers, SMOKE_ORIGIN: origin },
+    env: { ...process.env, BASH_ENV: '', SMOKE_HEADERS: headers, SMOKE_ORIGIN: origin,
+      SMOKE_DIR: smokeDir, SMOKE_REMOVE_STATUS: String(removeStatus), SMOKE_START_STATUS: String(startStatus) },
     input: String.raw`
+mktemp() { mkdir -- "$SMOKE_DIR" && printf '%s' "$SMOKE_DIR"; }
 docker() {
   case "$1" in
-    run) printf 'container' ;;
+    create|run) printf 'container' ;;
+    start) return "$SMOKE_START_STATUS" ;;
     port) printf '127.0.0.1:8080' ;;
-    exec|rm) ;;
+    exec) ;;
+    rm) printf 'docker %s\n' "$*" >&2; return "$SMOKE_REMOVE_STATUS" ;;
     *) return 2 ;;
   esac
 }
@@ -267,7 +280,57 @@ source config/ops/images/dev-runtime/smoke-frontends.sh
 `,
   });
   expect(result.error).toBeUndefined();
+  expect(existsSync(smokeDir)).toBe(false);
   expect(result.status).toBe(status);
+  const removals = result.stderr.split('\n').filter(line => line.startsWith('docker rm '));
+  expect(removals).toEqual(Array(status === 0 ? 4 : 1).fill('docker rm -f -v container'));
+});
+
+test.each([
+  ['network-conflict', []],
+  ['volume-create', ['network rm owned-network']],
+  ['db-create', ['volume rm owned-volume', 'network rm owned-network']],
+  ['db-start', ['rm -f -v owned-db', 'volume rm owned-volume', 'network rm owned-network']],
+  ['foreign-volume', ['rm -f -v owned-db', 'network rm owned-network']],
+])('migration smoke cleanup after %s only removes resources it created', (failure, removals) => {
+  const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  const log = join(directory(), 'docker.log');
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-s', '--', 'migration', commit], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 5000,
+    env: { ...process.env, BASH_ENV: '', SMOKE_DOCKER_LOG: log, SMOKE_FAILURE: failure },
+    input: String.raw`
+docker() {
+  printf '%s\n' "$*" >> "$SMOKE_DOCKER_LOG"
+  case "$1 $2" in
+    'run --rm') printf '2.0.0' ;;
+    'network create')
+      if [[ "$SMOKE_FAILURE" == network-conflict ]]; then printf 'foreign-network'; return 17; fi
+      printf 'owned-network' ;;
+    'volume create')
+      if [[ "$SMOKE_FAILURE" == volume-create ]]; then printf 'foreign-volume'; return 17; fi
+      printf 'owned-volume' ;;
+    'create --network')
+      if [[ "$SMOKE_FAILURE" == db-create ]]; then printf 'foreign-db'; return 17; fi
+      printf 'owned-db' ;;
+    'start owned-db'|'run --detach') return 17 ;;
+    'volume inspect')
+      if [[ "$SMOKE_FAILURE" == foreign-volume ]]; then printf 'foreign-owner'; else printf '%s' "$MASARX_SLOT_ID"; fi ;;
+  esac
+}
+node() { printf 'synthetic'; }
+openssl() { printf 'synthetic\n'; }
+source config/ops/images/dev-runtime/smoke-migrate.sh
+`,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(17);
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  expect(calls.filter(line => /^(rm |volume rm |network rm )/.test(line))).toEqual(removals);
+  if (failure !== 'network-conflict') {
+    expect(calls).toContain('volume create --label io.masarx.smoke.migration=synthetic');
+  }
 });
 
 test('manifest contains exactly the release identity, seven digest references and independent input seals', async () => {
@@ -278,7 +341,8 @@ test('manifest contains exactly the release identity, seven digest references an
     kong: 'gateway.example.test', landing: 'landing.example.test', portal: 'portal.example.test' };
   const profile = JSON.stringify({ hosts: Object.fromEntries(Object.entries(hosts).reverse()), anon_key: key });
   const env = { GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'MasarX/masarx-platform',
-    GITHUB_EVENT_NAME: 'push', GITHUB_SHA: commit, GITHUB_RUN_ID: '21', GITHUB_RUN_ATTEMPT: '2' };
+    GITHUB_REF_PROTECTED: 'true', GITHUB_WORKFLOW_REF: nightlyRef,
+    GITHUB_EVENT_NAME: 'schedule', GITHUB_SHA: commit, GITHUB_RUN_ID: '21', GITHUB_RUN_ATTEMPT: '2' };
   const digest = sha256('synthetic image');
   const digests = Object.fromEntries(products.map(name => [name, digest]));
   const args = { env, digests, profile, edgeInventory: inventoryBytes };
@@ -299,7 +363,13 @@ test('manifest contains exactly the release identity, seven digest references an
     },
   });
   expect(Object.keys(edge).sort()).toEqual(['caddy', 'tailscale']);
-  expect(() => makeManifest({ ...args, env: { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' } })).toThrow(/identity/);
+  const manual = { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' };
+  expect(makeManifest({ ...args, env: manual })).toEqual(manifest);
+  for (const overrides of [
+    { GITHUB_EVENT_NAME: 'push' }, { GITHUB_REF_PROTECTED: 'false' },
+    { GITHUB_WORKFLOW_REF: nightlyRef.replace('nightly.yml', 'dev-container-images.yml') },
+    { GITHUB_REF: 'refs/heads/MAIN' }, { GITHUB_REPOSITORY: 'fork/masarx-platform' },
+  ]) expect(() => makeManifest({ ...args, env: { ...manual, ...overrides } })).toThrow(/identity/);
   expect(() => makeManifest({ ...args, env: { ...env, GITHUB_RUN_ATTEMPT: '01' } })).toThrow(/identity/);
   expect(() => makeManifest({ ...args, digests: { ...digests, portal: 'latest' } })).toThrow(/digest/);
   expect(() => makeManifest({ ...args, profile: JSON.stringify({ hosts, anon_key: token(randomBytes(32), {
@@ -316,15 +386,97 @@ test.each(products)('%s uses pinned stage bases and a locked, fileless npm build
   expect(bases.some(base => base.includes(`/node:${version}-`))).toBe(true);
   expect(dockerfile).toContain('npm ci --ignore-scripts');
   expect(dockerfile).not.toMatch(/^COPY\s+\.\s|^COPY .*\b(?:\.env|secrets|credentials)\b/m);
+  // Multi-stage cache ordering: only manifests/lockfiles enter before npm ci; app source copies come after.
+  const [beforeInstall, afterInstall] = dockerfile.split(/RUN .*npm ci --ignore-scripts[^\n]*\n/);
+  expect(afterInstall).toBeDefined();
+  expect(beforeInstall).toContain('COPY .nvmrc package.json package-lock.json ./');
+  const lockfile = JSON.parse(readFileSync(join(repo, 'package-lock.json'), 'utf8'));
+  const workspaceManifestDirs = Object.values(lockfile.packages || {})
+    .filter(entry => entry && entry.link === true && typeof entry.resolved === 'string')
+    .map(entry => entry.resolved)
+    .sort();
+  expect(workspaceManifestDirs.length).toBeGreaterThan(0);
+  for (const dir of workspaceManifestDirs) {
+    expect(beforeInstall).toContain(`COPY ${dir}/package.json ${dir}/`);
+  }
+  expect(beforeInstall).not.toMatch(/^COPY (?:apps\/|packages\/|scripts\/|assets\/|supabase\/functions\/|docs\/|config\/)\s/m);
+  expect(afterInstall).toMatch(/^COPY apps\/ apps\/$/m);
+  expect(afterInstall).toMatch(/^COPY packages\/ packages\/$/m);
   const ignore = readFileSync(join(repo, '.dockerignore'), 'utf8');
   for (const line of ['.git', '**/.env*', '**/secrets', '**/test-results']) expect(ignore.split('\n')).toContain(line);
   if (service === 'migrate') {
+    expect(beforeInstall).not.toContain('COPY --from=deno');
+    expect(afterInstall).toMatch(/^COPY --from=deno \/deno \/usr\/local\/bin\/deno$/m);
     expect(dockerfile).toContain('CMD ["/usr/local/bin/masarx-migrate"]');
     expect(dockerfile).not.toContain('browser_profile');
   } else {
     expect(dockerfile).toMatch(/^USER node$/m);
     expect(dockerfile).toContain('id=browser_profile,required=true');
   }
+});
+
+test('all five dev-runtime Dockerfiles share an identical AS build prefix through npm ci for 5-way local deduplication', () => {
+  const buildPrefixes = products.map(service => {
+    const dockerfile = image(service + '.Dockerfile');
+    const match = dockerfile.match(/(FROM docker\.io\/library\/node:[^\n]+ AS build\n[\s\S]*?RUN [^\n]*npm ci --ignore-scripts[^\n]*)/);
+    expect(match).not.toBeNull();
+    return match[1];
+  });
+  for (const prefix of buildPrefixes.slice(1)) {
+    expect(prefix).toBe(buildPrefixes[0]);
+  }
+});
+
+const consoleCacheFrom = ['--cache-from', 'type=registry,ref=ghcr.io/masarx/masarx-platform-console:buildcache'];
+const consoleCacheTo = ['--cache-to', 'type=registry,ref=ghcr.io/masarx/masarx-platform-console:buildcache,mode=max'];
+
+const unsetCache = {
+  GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+  GITHUB_WORKFLOW_REF: nightlyRef,
+  GITHUB_EVENT_NAME: 'schedule',
+  GITHUB_REF: 'refs/heads/main',
+  GITHUB_REF_PROTECTED: 'true',
+};
+const nightlyCache = { ...unsetCache, MASARX_ENABLE_GHCR_BUILDCACHE: 'true' };
+
+test.each([
+  ['unset cache flag', unsetCache, []],
+  ['disabled cache', { ...nightlyCache, MASARX_ENABLE_GHCR_BUILDCACHE: 'false' }, []],
+  ['non-boolean cache flag', { ...nightlyCache, MASARX_ENABLE_GHCR_BUILDCACHE: '1' }, []],
+  ['scheduled main', nightlyCache, [...consoleCacheFrom, ...consoleCacheTo]],
+  ['manual Nightly', { ...nightlyCache, GITHUB_EVENT_NAME: 'workflow_dispatch' }, [...consoleCacheFrom, ...consoleCacheTo]],
+  ['direct dispatch', { ...nightlyCache, GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_WORKFLOW_REF: nightlyRef.replace('nightly.yml', 'dev-container-images.yml') }, consoleCacheFrom],
+  ['push', { ...nightlyCache, GITHUB_EVENT_NAME: 'push' }, consoleCacheFrom],
+  ['pull request', { ...nightlyCache, GITHUB_EVENT_NAME: 'pull_request' }, consoleCacheFrom],
+  ['unprotected main', { ...nightlyCache, GITHUB_REF_PROTECTED: 'false' }, consoleCacheFrom],
+  ['feature branch', { ...nightlyCache, GITHUB_REF: 'refs/heads/feat/test' }, consoleCacheFrom],
+  ['fork', { ...nightlyCache, GITHUB_REPOSITORY: 'fork/masarx-platform' }, consoleCacheFrom],
+])('publish.sh BuildKit registry cache args for %s', (_label, envOverrides, expectedArgs) => {
+  const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  const env = { ...process.env, BASH_ENV: '', ...envOverrides };
+  if (!Object.prototype.hasOwnProperty.call(envOverrides, 'MASARX_ENABLE_GHCR_BUILDCACHE')) {
+    delete env.MASARX_ENABLE_GHCR_BUILDCACHE;
+  }
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-u', '-o', 'pipefail', '-c',
+    'source config/ops/images/dev-runtime/publish.sh; mapfile -t args < <(buildkit_cache_args ghcr.io/masarx/masarx-platform-console); if (( ${#args[@]} > 0 )); then printf "%s\\n" "${args[@]}"; fi'], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 5000,
+    env,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(0);
+  const lines = result.stdout.trim() === '' ? [] : result.stdout.trim().split('\n');
+  expect(lines).toEqual(expectedArgs);
+});
+
+test('publish.sh pins the docker-container BuildKit builder image by immutable SHA-256 digest', () => {
+  const script = readFileSync(join(repo, 'config/ops/images/dev-runtime/publish.sh'), 'utf8');
+  expect(script).toMatch(
+    /docker buildx create --name "\$builder" --driver docker-container[\s\\]+--driver-opt image=moby\/buildkit@sha256:[0-9a-f]{64}[\s\\]+--use/,
+  );
+  expect(script).not.toMatch(/moby\/buildkit:(?:buildx-stable-1|latest)/);
 });
 
 test.each(['console', 'portal'])('%s opts into standalone and the health headers per image build', async service => {
@@ -689,4 +841,225 @@ test('real pending migrations from the baseline pass screening and route receipt
   );
   expect(image('migrate.mjs')).toContain('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;');
   expect(image('migrate.mjs')).toContain('dev-executor-plan-diagnostic.sql');
+});
+
+test('migration children report a bounded, redacted output tail on failure', async () => {
+  const { run } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const env = { PGPASSWORD: randomBytes(32).toString('hex'), GOTRUE_JWT_SECRET: 'Synthetic' + randomBytes(12).toString('base64url') };
+  const script = `for (let i = 0; i < 200; i++) console.error('applying ' + i);
+    console.error('connect postgresql://supabase_admin:' + process.env.PGPASSWORD + '@db:5432/postgres failed');
+    console.error('startup ' + process.env.GOTRUE_JWT_SECRET);
+    console.error('ERROR: deadlock detected (SQLSTATE 40P01)');
+    process.exitCode = 1;`;
+  const failure = await run(process.execPath, ['-e', script], { env }).catch(error => error);
+  expect(failure.message).toBe(`${process.execPath} failed (1)`);
+  expect(failure.outputTail).toContain('ERROR: deadlock detected (SQLSTATE 40P01)');
+  expect(failure.outputTail).toContain('applying 199');
+  expect(failure.outputTail).not.toContain('applying 150');
+  expect(failure.outputTail.split('\n').length).toBeLessThanOrEqual(40);
+  const stdout = await run(process.execPath, ['-e', "console.log('ready ' + process.env.PGPASSWORD); process.exitCode = 3"], { env })
+    .catch(error => error);
+  expect(stdout.outputTail).toMatch(/^ready \[REDACTED/);
+  for (const value of Object.values(env)) {
+    expect(failure.outputTail).not.toContain(value);
+    expect(stdout.outputTail).not.toContain(value);
+  }
+  expect(await run(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], { env: {} }, undefined, 't\n'))
+    .toBe('t\n');
+  expect((await run(process.execPath, ['-e', 'process.exit(2)'], { env: {} }).catch(error => error)).outputTail)
+    .toBeUndefined();
+});
+
+// Models the launch control (effective setting and postgresql.auto.conf entry), the marker table and pg_cron backends.
+function cronDb({ setting = 'on', auto = null, file = auto, table = false, running = [] } = {}) {
+  const state = { setting, auto: file, table, marker: null, running: [...running], statements: [], down: false, fail: null };
+  const ok = { rows: [] };
+  const db = { state, query: async (sql, params = []) => {
+    state.statements.push(sql);
+    if (state.down) throw new Error('Connection terminated unexpectedly');
+    if (state.fail?.(sql)) throw Object.assign(new Error('could not write postgresql.auto.conf'), { code: '58030' });
+    if (sql === "ALTER SYSTEM SET cron.launch_active_jobs = 'off'") { state.auto = 'off'; return ok; }
+    if (sql === "ALTER SYSTEM SET cron.launch_active_jobs = 'on'") { state.auto = 'on'; return ok; }
+    if (sql === 'ALTER SYSTEM RESET cron.launch_active_jobs') { state.auto = null; return ok; }
+    if (sql.includes('pg_reload_conf')) { state.setting = state.auto ?? 'on'; return { rows: [{ reloaded: true }] }; }
+    if (sql.includes('pg_file_settings')) return { rows: [{ setting: state.setting, context: 'sighup', auto: state.auto }] };
+    if (sql.includes('pg_settings')) return { rows: [{ setting: state.setting, context: 'sighup' }] };
+    if (sql.includes('pg_stat_activity')) return { rows: [{ running: state.running.shift() ?? 0 }] };
+    if (sql.includes('to_regclass')) return { rows: [{ exists: state.table }] };
+    if (sql.startsWith('CREATE TABLE masarx_dev_slot.cron_pause')) { state.table = true; return ok; }
+    if (sql.startsWith('INSERT INTO masarx_dev_slot.cron_pause')) {
+      if (state.marker) throw new Error('duplicate key value violates unique constraint');
+      state.marker = { paused_by: params[0], prior_auto_setting: params[1] };
+      return ok;
+    }
+    if (sql.startsWith('SELECT prior_auto_setting')) return { rows: state.marker ? [state.marker] : [] };
+    if (sql === 'DELETE FROM masarx_dev_slot.cron_pause') { state.marker = null; return ok; }
+    throw new Error('Unexpected SQL: ' + sql);
+  } };
+  return db;
+}
+const alterSystem = db => db.state.statements.filter(sql => sql.startsWith('ALTER SYSTEM'));
+const noWait = async () => {};
+
+test('migration apply records the cron pause, then restores exactly the prior setting', async () => {
+  const { withCronPaused } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  for (const auto of [null, 'on']) {
+    const db = cronDb({ auto, running: [2, 1] });
+    expect(await withCronPaused(db, commit, async () => {
+      // The marker is durable before ALTER SYSTEM, and running jobs have finished before apply starts.
+      const insert = db.state.statements.findIndex(sql => sql.startsWith('INSERT INTO masarx_dev_slot.cron_pause'));
+      expect(insert).toBeLessThan(db.state.statements.indexOf("ALTER SYSTEM SET cron.launch_active_jobs = 'off'"));
+      expect(db.state.marker).toEqual({ paused_by: commit, prior_auto_setting: auto });
+      expect(db.state.setting).toBe('off');
+      expect(db.state.running).toEqual([]);
+      return 'applied';
+    }, noWait)).toBe('applied');
+    expect(db.state).toMatchObject({ setting: 'on', auto, marker: null, table: true });
+    expect(alterSystem(db).at(-1)).toBe(auto === null
+      ? 'ALTER SYSTEM RESET cron.launch_active_jobs' : "ALTER SYSTEM SET cron.launch_active_jobs = 'on'");
+  }
+  const failed = cronDb({ table: true });
+  const error = Object.assign(new Error('supabase failed (1)'), { outputTail: 'ERROR: deadlock detected' });
+  await expect(withCronPaused(failed, commit, async () => { throw error; }, noWait)).rejects.toBe(error);
+  expect(error.message).toBe('supabase failed (1)');
+  expect(error.cronResumeRefused).toBeUndefined();
+  expect(failed.state).toMatchObject({ setting: 'on', auto: null, marker: null });
+  expect(failed.state.statements.filter(sql => sql.startsWith('CREATE TABLE'))).toEqual([]);
+});
+
+test('a killed or disconnected migrate leaves a marker that the next run restores first', async () => {
+  const { withCronPaused, recoverCronPause } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const killed = cronDb();
+  let started;
+  const applying = new Promise(resolve => { started = resolve; });
+  // The process dies mid-apply: nothing after this point of the first run ever executes.
+  withCronPaused(killed, commit, () => { started(); return new Promise(() => {}); }, noWait);
+  await applying;
+  expect(killed.state).toMatchObject({ setting: 'off', auto: 'off', marker: { paused_by: commit, prior_auto_setting: null } });
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await recoverCronPause(killed, noWait)).toBe(true);
+    expect(killed.state).toMatchObject({ setting: 'on', auto: null, marker: null });
+    expect(errors).toHaveBeenCalledWith('Restored pg_cron launches left paused by an interrupted migrate');
+    expect(await recoverCronPause(killed, noWait)).toBe(false);
+    expect(await recoverCronPause(cronDb(), noWait)).toBe(false);
+
+    const lost = cronDb({ auto: 'on' });
+    await expect(withCronPaused(lost, commit, async () => {
+      lost.state.down = true;
+      throw new Error('supabase failed (1)');
+    }, noWait)).rejects.toMatchObject({ message: 'supabase failed (1)', cronResumeRefused:
+      'pg_cron launches stay paused until the next migrate restores them (resume refused: Connection terminated unexpectedly)' });
+    expect(lost.state).toMatchObject({ setting: 'off', marker: { prior_auto_setting: 'on' } });
+    lost.state.down = false;
+    expect(await recoverCronPause(lost, noWait)).toBe(true);
+    expect(lost.state).toMatchObject({ setting: 'on', auto: 'on', marker: null });
+  } finally {
+    errors.mockRestore();
+  }
+  expect(image('migrate.mjs')).toMatch(/requireThat\(locked, [^\n]+\n\s+await recoverCronPause\(db\);\n/);
+});
+
+test('a cron resume error fails the run loudly and keeps the marker', async () => {
+  const { withCronPaused, recoverCronPause } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const resetFails = sql => sql === 'ALTER SYSTEM RESET cron.launch_active_jobs';
+  const db = cronDb();
+  db.state.fail = resetFails;
+  await expect(withCronPaused(db, commit, async () => 'applied', noWait)).rejects.toThrow(
+    'Migrations applied, but pg_cron launches stay paused until the next migrate restores them: database SQLSTATE 58030');
+  expect(db.state).toMatchObject({ setting: 'off', marker: { paused_by: commit } });
+
+  const both = cronDb();
+  both.state.fail = resetFails;
+  const error = Object.assign(new Error('supabase failed (1)'), { outputTail: 'ERROR: deadlock detected' });
+  await expect(withCronPaused(both, commit, async () => { throw error; }, noWait)).rejects.toBe(error);
+  expect(error.message).toBe('supabase failed (1)');
+  expect(error.cronResumeRefused).toBe(
+    'pg_cron launches stay paused until the next migrate restores them (resume refused: database SQLSTATE 58030)');
+  expect(image('migrate.mjs')).toContain("if (error.cronResumeRefused) console.error('DEV migration refused:', error.cronResumeRefused);");
+  expect(error.outputTail).toBe('ERROR: deadlock detected');
+
+  await expect(recoverCronPause(db, noWait)).rejects.toThrow(
+    'pg_cron launches stay paused by an interrupted migrate; restore refused: database SQLSTATE 58030');
+  expect(db.state.marker).toEqual({ paused_by: commit, prior_auto_setting: null });
+  db.state.fail = null;
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await recoverCronPause(db, noWait)).toBe(true);
+  } finally {
+    errors.mockRestore();
+  }
+  expect(db.state).toMatchObject({ setting: 'on', auto: null, marker: null });
+});
+
+test('a cron pause set outside migrate is left exactly as found', async () => {
+  const { withCronPaused } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    for (const operator of [{ setting: 'off', auto: 'off' }, { setting: 'off', auto: null }]) {
+      const db = cronDb({ ...operator, running: [1] });
+      expect(await withCronPaused(db, commit, async () => {
+        expect(db.state.running).toEqual([]);
+        return 'applied';
+      }, noWait)).toBe('applied');
+      expect(db.state).toMatchObject({ ...operator, marker: null, table: false });
+      expect(alterSystem(db)).toEqual([]);
+      await expect(withCronPaused(db, commit, async () => { throw new Error('supabase failed (1)'); }, noWait))
+        .rejects.toThrow('supabase failed (1)');
+      expect(db.state).toMatchObject(operator);
+      expect(alterSystem(db)).toEqual([]);
+    }
+    expect(errors).toHaveBeenCalledWith('pg_cron launches were already paused outside migrate; leaving them as found');
+  } finally {
+    errors.mockRestore();
+  }
+  // An ALTER SYSTEM pause written but not yet reloaded, or a value this runner cannot restore, is refused untouched.
+  for (const unsafe of [{ setting: 'on', file: 'off' }, { setting: 'on', file: 'maybe' }]) {
+    const db = cronDb(unsafe);
+    let applied = false;
+    await expect(withCronPaused(db, commit, async () => { applied = true; }, noWait))
+      .rejects.toThrow(/unapplied or unsupported setting/);
+    expect(applied).toBe(false);
+    expect(alterSystem(db)).toEqual([]);
+    expect(db.state.marker).toBeNull();
+  }
+  const missing = cronDb();
+  const query = missing.query;
+  missing.query = async sql => sql.includes('pg_settings') ? { rows: [] } : query(sql);
+  let applied = false;
+  await expect(withCronPaused(missing, commit, async () => { applied = true; }, noWait))
+    .rejects.toThrow(/Missing reloadable pg_cron/);
+  expect(applied).toBe(false);
+  expect(alterSystem(missing)).toEqual([]);
+});
+
+test('pg_cron jobs still running after the pause stop the apply and resume launches', async () => {
+  const { withCronPaused } = await import('../../../config/ops/images/dev-runtime/migrate.mjs');
+  const db = cronDb({ running: Array(240).fill(1) });
+  let applied = false;
+  await expect(withCronPaused(db, commit, async () => { applied = true; }, noWait))
+    .rejects.toThrow('pg_cron jobs were still running after the launch pause');
+  expect(applied).toBe(false);
+  expect(db.state).toMatchObject({ setting: 'on', auto: null, marker: null });
+});
+
+test('the shared cron control is the one hosted CI uses', () => {
+  const cron = require('../../../scripts/ci-hosted/cron-pause.cjs');
+  expect(cron.PAUSE_CRON_LAUNCHES).toBe("ALTER SYSTEM SET cron.launch_active_jobs = 'off'");
+  expect(cron.RESET_CRON_LAUNCHES).toBe('ALTER SYSTEM RESET cron.launch_active_jobs');
+  for (const file of ['backend.cjs', 'integration.cjs']) {
+    const source = readFileSync(join(repo, 'scripts/ci-hosted', file), 'utf8');
+    expect(source).toContain("require('./cron-pause.cjs')");
+    expect(source).not.toMatch(/ALTER SYSTEM (?:SET|RESET) cron\./);
+  }
+});
+
+test('child output tails drop network addresses', () => {
+  const { redactAddresses } = require('../../../scripts/ci-hosted/diagnostics.cjs');
+  const ipv4 = [10, 0, 0, 7].join('.');
+  const ipv6 = ['fd00', '', '7'].join(':');
+  expect(redactAddresses(`dial ${ipv4}:5432 and [${ipv6}]:5432 at 01:17:01.1Z, supabase 2.67.1, std::io`))
+    .toBe('dial [REDACTED_ADDRESS] and [[REDACTED_ADDRESS]]:5432 at 01:17:01.1Z, supabase 2.67.1, std::io');
+  // A sentence-final address is still an address; a five-part version is not.
+  expect(redactAddresses(`retrying ${ipv4}. Version 1.2.3.4.5`)).toBe('retrying [REDACTED_ADDRESS]. Version 1.2.3.4.5');
 });

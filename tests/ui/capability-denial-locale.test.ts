@@ -17,21 +17,23 @@ describe("capability-denial notice in the app language", () => {
     else process.env.NEXT_PUBLIC_LOCALE = previousLocale;
   });
 
-  test("English shows the English prefix and the capability", () => {
+  test("English names the permission in English and never shows the capability key", () => {
     process.env.NEXT_PUBLIC_LOCALE = "en";
     expect(getCapabilityDenial(deniedWithKey)).toEqual({ capability: "settings.request.write" });
-    expect(formatUiError(deniedWithKey, "Try again.")).toBe("Capability denied: settings.request.write");
-    expect(formatUiError(deniedWithoutKey, "Try again.")).toBe("Capability denied");
-    expect(formatCapabilityDenied("fleet.write", "Try again.")).toBe("Capability denied: fleet.write");
+    expect(formatUiError(deniedWithKey, "Try again.")).toBe("You do not have permission for this action. Ask your organization admin for access.");
+    expect(formatUiError(deniedWithoutKey, "Try again.")).toBe("You do not have permission for this action. Ask your organization admin for access.");
+    expect(formatCapabilityDenied("fleet.write", "Try again.")).toBe(
+      "You do not have the fleet update permission. Ask your organization admin for access.",
+    );
   });
 
-  test("Arabic classifies the same error and isolates the capability in the shared helpers", () => {
+  test("Arabic classifies the same error, isolates keys in the shared helper and names the permission in Arabic", () => {
     process.env.NEXT_PUBLIC_LOCALE = "ar";
     expect(getCapabilityDenial(deniedWithKey)).toEqual({ capability: "settings.request.write" });
     expect(getCapabilityDenial(deniedWithoutKey)).toEqual({ capability: null });
     expect(isolateForLocale("fleet.write")).toBe("\u2066fleet.write\u2069");
     expect(isolateForLocale("fleet.write", "en")).toBe("fleet.write");
-    expect(formatCapabilityDenied("fleet.write", "حاول مرة أخرى.")).toBe("الصلاحية مرفوضة: \u2066fleet.write\u2069");
+    expect(formatCapabilityDenied("fleet.write", "حاول مرة أخرى.")).toBe("ليس لديك إذن تحديث الأسطول. اطلب الوصول من مسؤول مؤسستك.");
   });
 
   test("other errors are not classified as capability denials", () => {

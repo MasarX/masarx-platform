@@ -1,9 +1,10 @@
 'use strict';
 const fs = require('node:fs');
+const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { run } = require('./process.cjs');
-const { sanitize, environmentSecrets, outputTail } = require('./diagnostics.cjs');
+const { sanitize, environmentSecrets, outputTail, redactAddresses: redactIpAddresses } = require('./diagnostics.cjs');
 
 const imagePrefix = image => String(image || '').replace(/(sha256:[a-f0-9]{12})[a-f0-9]+/g, '$1');
 const belongsToStack = (row, project) => String(row.Names || '').split(',').some(name => name.endsWith(`_${project}`))
@@ -138,22 +139,53 @@ async function captureIntegrationEdge({ project, env, since, stopEvents, execute
     ...history, edgeLogs, gatewayLogs };
 }
 
-async function captureLabelRenderLogs({ project, env, request, execute = run }) {
+// Docker logs may name peers and routes. Keep paths, status and timing; drop URL authorities, host/server/client
+// field values and IP addresses. `sanitize` has already removed secrets and emails. Other bare host names stay.
+const redactAddresses = text => redactIpAddresses(text
+  .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#"'<>]+/gi, '$1[REDACTED_HOST]')
+  .replace(/\b((?:host|server|client)\s*[:=]\s*"?)[^\s",]+/gi, '$1[REDACTED_HOST]'));
+// Function routes with Kong's tagged status and timing row, and Edge request dispatch and worker lifecycle.
+const functionRequestLines = {
+  edge: /serving the request with|\bworker\b|\bboot|\bretir|terminat|shutdown|early drop|wall ?clock|cpu ?time|resource limit/i,
+  gateway: /\/functions\/v1\/|\blabel_render request_id=/,
+};
+const windowLineLimit = 400;
+
+// Read both services' logs between --since and --until. Without `keep`, every sanitized line stays.
+async function captureWindowLogs({ project, env, window, keep = {}, execute = run }) {
   const services = integrationServices(project);
   const secrets = environmentSecrets(env);
-  const since = new Date(Date.parse(request.startedAt) - 1000).toISOString();
-  const until = new Date(Date.parse(request.endedAt) + 1000).toISOString();
+  const since = new Date(Date.parse(window.startedAt) - 1000).toISOString();
+  const until = new Date(Date.parse(window.endedAt) + 1000).toISOString();
   const options = { env, timeout: 5000, quiet: true, includeStderr: true, printQuietFailure: false };
-  const read = async container => {
+  const read = async service => {
     try {
-      return { output: sanitize(await execute('docker', ['logs', '--since', since, '--until', until, '--timestamps', container],
-        options), secrets) };
+      const output = sanitize(await execute('docker', ['logs', '--since', since, '--until', until, '--timestamps', services[service]],
+        options), secrets);
+      return { output: redactAddresses(keep[service]
+        ? output.split(/\r?\n/).filter(line => keep[service].test(line)).slice(-windowLineLimit).join('\n')
+        : output) };
     } catch (error) {
-      return { error: sanitize(error.message, secrets) };
+      return { error: redactAddresses(sanitize(error.message, secrets)) };
     }
   };
-  const [edge, gateway] = await Promise.all([read(services.edge), read(services.gateway)]);
+  const [edge, gateway] = await Promise.all([read('edge'), read('gateway')]);
   return { since, until, edge, gateway };
+}
+
+// Jest records each file's start and end. Capture function request logs for each failed file's window.
+async function captureFailedSuiteLogs({ project, env, reportFile, root = process.cwd(), limit = 5, execute = run }) {
+  let report;
+  try { report = JSON.parse(fs.readFileSync(reportFile, 'utf8')); } catch { return []; }
+  const failed = (Array.isArray(report?.testResults) ? report.testResults : [])
+    .filter(suite => suite.status === 'failed' && Number.isFinite(suite.startTime) && Number.isFinite(suite.endTime))
+    .slice(0, limit);
+  return Promise.all(failed.map(async suite => ({
+    file: path.relative(root, String(suite.name)).split(path.sep).join('/'),
+    logs: await captureWindowLogs({ project, env, execute, keep: functionRequestLines, window: {
+      startedAt: new Date(Math.min(suite.startTime, suite.endTime)).toISOString(),
+      endedAt: new Date(Math.max(suite.startTime, suite.endTime)).toISOString() } }),
+  })));
 }
 
 async function collectStackDiagnostics({ project, env, dockerRoot, imagePolicy = {}, logFile, execute = run }) {
@@ -210,6 +242,6 @@ async function collectStackDiagnostics({ project, env, dockerRoot, imagePolicy =
   return report;
 }
 
-module.exports = { captureDatabaseLog, captureIntegrationEdge, captureLabelRenderLogs, integrationServices,
+module.exports = { captureDatabaseLog, captureIntegrationEdge, captureWindowLogs, captureFailedSuiteLogs, integrationServices,
   observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   imagePrefix, belongsToStack, isHostedPgtap, needsHostedDatabaseInit };

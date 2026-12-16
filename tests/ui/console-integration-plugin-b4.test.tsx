@@ -21,6 +21,8 @@ jest.mock('@masarx/ui', () => ({
   MappingStudioPage: () => null,
   hasCapability: (capabilities: Set<string>, capability: string) => capabilities.has(capability),
   resolveCapabilitySet: (capabilities: string[]) => new Set(capabilities),
+  readCapabilities: jest.requireActual('../../packages/ui/src/capabilities').readCapabilities,
+  requireCapabilityRead: jest.requireActual('../../packages/ui/src/capabilities').requireCapabilityRead,
 }));
 
 jest.mock('next/dynamic', () => () => function DynamicMappingStudio() {

@@ -299,7 +299,7 @@ describe('ReportingModule EN/AR rendering (#302)', () => {
     expect(freshnessPill).toHaveTextContent('محدّث 1/2 · مؤشر قديم واحد');
     expect(freshnessPill).toHaveAttribute(
       'title',
-      'دليل ملخصات المؤشرات: 1 محدّثة (أقل من 24 ساعة)، 2 بملخصات، 2 تعريفات نشطة',
+      'دليل ملخصات المؤشرات: 1 محدّثة (أقل من 24 ساعة)، 2 بملخصات، تعريفان نشطان',
     );
 
     for (const group of ['العمليات', 'السوق', 'التكاملات', 'سير العمل']) {

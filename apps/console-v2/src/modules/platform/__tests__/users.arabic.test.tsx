@@ -16,8 +16,8 @@ const MOVED_KEYS = {
   userSecurityActions: ['pendingTimestamp'],
   usersModule: [
     'userListCouldNotLoad', 'roleGrantedToast', 'roleRevokedToast', 'savedDataConfirmsSuspended',
-    'savedDataConfirmsActive', 'inviteResendSaved', 'inviteDecisionSaved', 'usersSuspendedCount',
-    'usersReactivatedCount', 'selectedUser',
+    'savedDataConfirmsActive', 'inviteResendSaved', 'inviteDecisionSaved', 'usersSuspendedCount.other',
+    'usersReactivatedCount.other', 'selectedUser',
   ],
 } as const;
 

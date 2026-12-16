@@ -67,7 +67,8 @@ import {
   useRefreshMarketplaceReputation,
 } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useI18n, useT, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { CAP } from '@/lib/capabilities';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
@@ -461,17 +462,12 @@ function marketplaceDetailLabel(key: string): string {
     .replace(/\b\w/g, (match) => match.toUpperCase());
 }
 
-function marketplaceDetailValue(value: unknown, t: Translate = englishT): string {
+function marketplaceDetailValue(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (value == null || value === '') return t('marketplace.detail.notProvided');
   if (typeof value === 'boolean') return value ? t('common.yes') : t('common.no');
   if (typeof value === 'number') return String(value);
   if (typeof value === 'string') return value.replace(/[_-]+/g, ' ');
-  if (Array.isArray(value)) {
-    return fill(t(value.length === 1 ? 'marketplace.detail.itemOne' : 'marketplace.detail.itemOther'), { n: value.length });
-  }
-  if (typeof value === 'object') {
-    return fill(t('marketplace.detail.details'), { n: Object.keys(value as Record<string, unknown>).length });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
@@ -833,7 +829,7 @@ const TAB_LABEL_KEYS: Record<TabId, string> = {
 export function MarketplaceModule() {
   const { scope } = useIdentity();
   const go = useConsoleNavigator();
-  const { t, fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, fmtNumber, fmtCurrency, fmtDateTime, tCount } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const canRead = useCapability(CAP.MARKETPLACE_READ);
@@ -3264,7 +3260,7 @@ export function MarketplaceModule() {
             <span className="mono" style={{ fontSize: 11 }}>
               {entries
                 .slice(0, 3)
-                .map(([k, v]) => `${marketplaceDetailLabel(k)}: ${marketplaceDetailValue(v, t)}`)
+                .map(([k, v]) => `${marketplaceDetailLabel(k)}: ${marketplaceDetailValue(v, t, tCount)}`)
                 .join(' · ')}
               {entries.length > 3 ? fill(t('marketplace.value.more'), { n: entries.length - 3 }) : ''}
             </span>
@@ -3272,7 +3268,7 @@ export function MarketplaceModule() {
         },
       },
     ],
-    [t],
+    [t, tCount],
   );
 
   const eventRows = useMemo<MarketplaceEventRow[]>(() => {
@@ -3384,7 +3380,7 @@ export function MarketplaceModule() {
               delta={
                 avgReputation == null
                   ? t('marketplace.kpi.noSnapshots')
-                  : fill(t('marketplace.kpi.acrossParticipants'), { n: fmtNumber(reputationByParticipant.size) })
+                  : tCount('marketplace.kpi.acrossParticipants', reputationByParticipant.size)
               }
               tone={
                 avgReputation == null

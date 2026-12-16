@@ -10,12 +10,21 @@
 // orchestrator owns the data, the sheet owns the presentation.
 
 import * as React from "react";
-import { Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -25,6 +34,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 /** Reconciliation outcome tone for one inventory line. */
 export type MobileV2EODReconTone = "success" | "warning" | "danger";
@@ -51,6 +62,7 @@ export interface MobileV2EODReconSheetProps {
   readonly rows: ReadonlyArray<MobileV2EODReconRow>;
   /** Sign-off action — wired by the host to the EOD recon write path. */
   readonly onConfirm: () => void;
+  readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -74,15 +86,21 @@ export function MobileV2EODReconSheet(
   props: MobileV2EODReconSheetProps,
 ): React.ReactElement {
   const { theme, rows } = props;
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).eodReconSheet;
+  const writingDirection = resolveDirectionForLocale(locale);
   const varianceCount = rows.filter((r) => r.count !== r.expected).length;
+  const formattedVarianceCount = formatMobileV2Number(varianceCount, displayLocale);
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title="End of day · reconciliation"
-      subtitle="Review counts → close shift"
+      title={copy.title}
+      subtitle={copy.subtitle}
       style={props.style}
       primary={
         <FxButton
@@ -92,15 +110,17 @@ export function MobileV2EODReconSheet(
           size="lg"
           icon="check-double"
           onPress={props.onConfirm}
-          accessibilityLabel="Submit and sign off shift"
+          accessibilityLabel={copy.submitA11y}
         >
-          Submit &amp; sign off shift
+          {copy.submitCta}
         </FxButton>
       }
     >
       <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
         {rows.map((row) => {
           const fg = toneFg(theme, row.tone);
+          const formattedCount = formatMobileV2Number(row.count, displayLocale);
+          const formattedExpected = formatMobileV2Number(row.expected, displayLocale);
           return (
             <FxRow
               key={row.id}
@@ -134,6 +154,7 @@ export function MobileV2EODReconSheet(
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
+                  writingDirection,
                 }}
               >
                 {row.label}
@@ -146,7 +167,7 @@ export function MobileV2EODReconSheet(
                   fontFamily: MOBILE_V2_FONT_MONO,
                 }}
               >
-                {row.count}
+                {formattedCount}
                 <Text
                   style={{
                     color: theme.muted,
@@ -154,8 +175,7 @@ export function MobileV2EODReconSheet(
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {" "}
-                  / {row.expected}
+                  {` / ${formattedExpected}`}
                 </Text>
               </FxLtrText>
             </FxRow>
@@ -171,9 +191,14 @@ export function MobileV2EODReconSheet(
                 fontSize: MOBILE_V2_TYPE_SIZES.caption,
                 color: theme.ink,
                 fontFamily: MOBILE_V2_FONT_SANS,
+                writingDirection,
               }}
             >
-              Variances ({varianceCount}) auto-route to supervisor for sign-off.
+              {formatFieldOpsTemplate(
+                copy.varianceHint,
+                { count: formattedVarianceCount },
+                displayLocale,
+              )}
             </Text>
           </FxRow>
         </FxCard>

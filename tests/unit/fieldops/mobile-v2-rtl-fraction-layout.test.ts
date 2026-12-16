@@ -73,7 +73,9 @@ const LOCALES = [
     eight: "٨",
     nine: "٩",
     twelve: "١٢",
+    fourteen: "١٤",
     seventeen: "١٧",
+    twenty: "٢٠",
     twentyOne: "٢١",
     strings: AR_STRINGS,
   },
@@ -89,7 +91,9 @@ const LOCALES = [
     eight: "8",
     nine: "9",
     twelve: "12",
+    fourteen: "14",
     seventeen: "17",
+    twenty: "20",
     twentyOne: "21",
     strings: AR_STRINGS,
   },
@@ -105,7 +109,9 @@ const LOCALES = [
     eight: "8",
     nine: "9",
     twelve: "12",
+    fourteen: "14",
     seventeen: "17",
+    twenty: "20",
     twentyOne: "21",
     strings: EN_STRINGS,
   },
@@ -257,11 +263,12 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
 
   test.each(LOCALES)(
     "bay detail hero renders count/capacity as one LTR fraction in $locale",
-    ({ locale, rootDir }) => {
+    ({ locale, rootDir, fourteen, twenty }) => {
       const view = renderInLocale(
         locale,
         React.createElement(MobileV2BayDetailScreen, {
           theme,
+          locale,
           bayId: "B-04",
           bayLabel: "North",
           routeId: null,
@@ -272,7 +279,7 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
           recent: [],
         }),
       );
-      expectSingleLtrFraction(view.container, rootDir, "14", "/20");
+      expectSingleLtrFraction(view.container, rootDir, fourteen, `/${twenty}`);
     },
   );
 
@@ -317,9 +324,9 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
         `/${twentyOne}`,
       ]);
 
-      // Localized mismatch unit ("/12 mismatch" / "/١٢ غير مطابق") must NOT
+      // Localized mismatch unit ("/12 mismatches" / "/١٢ غير مطابقة") must NOT
       // force dir="ltr" onto its row so Arabic text keeps RTL reading order.
-      const mismatchText = strings.eor.mismatchUnit.replace("{count}", twelve);
+      const mismatchText = strings.eor.mismatchUnitMany.replace("{count}", twelve);
       const mismatchEl = Array.from(view.container.querySelectorAll<HTMLElement>("*")).find(
         (el) => el.childElementCount === 0 && el.textContent === mismatchText,
       );
@@ -330,7 +337,7 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
 
   test.each(LOCALES)(
     "EOD recon and receive sheets pin their inline fractions LTR in $locale",
-    ({ locale, rootDir, four, twelve }) => {
+    ({ locale, rootDir, four, seven, nine, twelve }) => {
       const recon = renderInLocale(
         locale,
         React.createElement(MobileV2EODReconSheet, {
@@ -341,7 +348,7 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
           rows: [{ id: "in", label: "Inbound", count: 7, expected: 9, tone: "warning" }],
         }),
       );
-      expectSingleLtrFraction(recon.container, rootDir, "7", " / 9");
+      expectSingleLtrFraction(recon.container, rootDir, seven, ` / ${nine}`);
       recon.unmount();
 
       const receive = renderInLocale(

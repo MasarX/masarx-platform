@@ -12,6 +12,8 @@ import { runWithRuntimeErrors } from "./utils/runtime-errors";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
+// Portal routes these resources to a dedicated customer list, not the generic resource page (#1926).
+const CUSTOMER_LIST_RESOURCES = new Set(["shipments"]);
 
 function enforceDemoContext(scopeLabel: string, users: Array<{ email: string }>) {
   if (!demoContext.available) {
@@ -142,6 +144,15 @@ test.describe("portal action stats matrix", () => {
               const emptyLabel = page.locator(
                 '[data-testid="portal-resource-actions-empty"]'
               );
+
+              if (CUSTOMER_LIST_RESOURCES.has(resourceKey)) {
+                // The customer list never shows the operator action summary.
+                await expect(emptyLabel).toHaveCount(0);
+                await expect(configuredBadge).toHaveCount(0);
+                await expect(availableBadge).toHaveCount(0);
+                await expect(blockedBadge).toHaveCount(0);
+                return;
+              }
 
               if (stats.total === 0) {
                 await expect(emptyLabel).toBeVisible();

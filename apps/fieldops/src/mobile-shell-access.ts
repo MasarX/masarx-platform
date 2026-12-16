@@ -1,4 +1,4 @@
-import type { FieldOpsStrings } from "./i18n";
+import { getFieldOpsStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 
 type MobileNavItemLike = {
   label?: unknown;
@@ -89,66 +89,77 @@ export function formatAccessScopeLabel(
   return typeLabel + ": " + (isUuid ? scopeId.slice(0, 8) : scopeId);
 }
 
-export function formatMobileNavDisabledReason(reason: unknown): {
+type NavAccessCopy = FieldOpsStrings["navAccess"];
+
+/**
+ * The closed set of denial reasons `access_eval_capability_v1` returns for a
+ * nav item (supabase/migrations/202601022113_access_control_policy_core.sql),
+ * each with its own message: what is blocked, that it is an access matter, and
+ * whom to ask. Each reason needs different advice, so no two share a key.
+ */
+const ACCESS_DENIAL_MESSAGES: ReadonlyArray<readonly [string, keyof NavAccessCopy]> = [
+  ["missing_capability", "deniedMissingCapability"],
+  ["no_capabilities", "deniedNoCapabilities"],
+  ["no_roles", "deniedNoRoles"],
+  ["explicit_deny", "deniedExplicit"],
+  ["no_policy", "deniedNoPolicy"],
+];
+
+/** The message key for a server reason code, or null when the code is not a known denial. */
+function accessDenialMessageKey(code: string | null): keyof NavAccessCopy | null {
+  if (!code) return null;
+  const normalized = code.trim().toLowerCase();
+  // Prefixed forms such as "missing_capability:tasks.complete" keep their reason.
+  const match = ACCESS_DENIAL_MESSAGES.find(([reasonCode]) => normalized.includes(reasonCode));
+  return match ? match[1] : null;
+}
+
+/**
+ * Driver-facing copy for a nav item the server disabled. The string form and
+ * the object form (`kind`, `code` or `reason`) resolve through the same
+ * mapping, so one reason always shows one message. Server reason codes,
+ * capability keys and free-text details are never shown (DESIGN.md: no raw
+ * ids or keys on screen); an unknown reason gets the generic copy.
+ */
+export function formatMobileNavDisabledReason(
+  reason: unknown,
+  locale?: string
+): {
   title: string;
   message: string;
   badge: string;
 } {
-  if (reason == null) {
-    return { title: "Unavailable", message: "This module is unavailable.", badge: "Unavailable" };
-  }
+  const strings = getFieldOpsStrings(resolveLocaleCode(locale));
+  const copy = strings.navAccess;
+  const unavailable = strings.shell.unavailable;
 
+  let denialKey: keyof NavAccessCopy | null = null;
   if (typeof reason === "string") {
-    const normalized = reason.trim().toLowerCase();
-    if (normalized.includes("missing_capability")) {
-      return {
-        title: "No access",
-        message: "Your account does not have access to this module.",
-        badge: "No access",
-      };
-    }
-    return {
-      title: "Unavailable",
-      message: `This module is unavailable: ${reason}`,
-      badge: "Unavailable",
-    };
+    denialKey = accessDenialMessageKey(reason);
+  } else if (reason != null) {
+    const input = asRecord(reason);
+    const codes = [input.kind, input.code, input.reason].map(normalizeLabel);
+    const capability =
+      normalizeLabel(input.capability) ??
+      normalizeLabel(input.capability_key) ??
+      normalizeLabel(input.required_capability) ??
+      null;
+    denialKey =
+      codes.map(accessDenialMessageKey).find((key) => key !== null) ??
+      (capability ? "deniedMissingCapability" : null);
   }
 
-  const input = asRecord(reason);
-  const kindRaw = normalizeLabel(input.kind) ?? normalizeLabel(input.code) ?? normalizeLabel(input.reason);
-  const kind = kindRaw ? kindRaw.toLowerCase() : "";
-  const capability =
-    normalizeLabel(input.capability) ??
-    normalizeLabel(input.capability_key) ??
-    normalizeLabel(input.required_capability) ??
-    null;
-
-  if (kind.includes("missing_capability") || capability) {
-    const suffix = capability ? ` Missing capability: ${capability}.` : "";
+  if (denialKey) {
     return {
-      title: "No access",
-      message: `Your account does not have access to this module.${suffix}`,
-      badge: "No access",
-    };
-  }
-
-  const details =
-    normalizeLabel(input.message) ??
-    normalizeLabel(input.detail) ??
-    normalizeLabel(input.error) ??
-    null;
-
-  if (details) {
-    return {
-      title: "Unavailable",
-      message: `This module is unavailable: ${details}`,
-      badge: "Unavailable",
+      title: copy.noAccess,
+      message: copy[denialKey],
+      badge: copy.noAccess,
     };
   }
 
   return {
-    title: "Unavailable",
-    message: "This module is unavailable for your account.",
-    badge: "Unavailable",
+    title: unavailable,
+    message: copy.unavailableMessage,
+    badge: unavailable,
   };
 }

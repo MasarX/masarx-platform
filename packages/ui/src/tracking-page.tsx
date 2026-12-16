@@ -9,6 +9,7 @@ import { Section } from "./section";
 import { ShipmentResourcePage } from "./shipment-resource-page";
 import { createUiTranslator } from "./i18n";
 import { resolveTrackingConfig, resolveTrackingOperatorHandoff } from "./tracking-config";
+import { loadTrackingOneMatch } from "./tracking-one-match";
 import { TrackingSearchForm } from "./tracking-search-form";
 import { formatUiError } from "./utils";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
@@ -102,6 +103,17 @@ export async function TrackingPage({
   } else {
     delete resourceSearchParams[lookupFilterKey];
   }
+  // One match the sender may see gets the result card instead of the operator table; zero or many keep the table.
+  const oneMatch =
+    appKey === "portal" && trackingNumber && unifiedShipmentsLookup
+      ? await loadTrackingOneMatch({
+          ui,
+          identifier: trackingNumber,
+          appBasePath,
+          locale,
+          testIdPrefix: testIdPrefix ? `${testIdPrefix}-one-match` : "tracking-one-match",
+        })
+      : null;
   const readyTestId = testIdPrefix ? `${testIdPrefix}-ready` : undefined;
   const emptyTestId = testIdPrefix ? `${testIdPrefix}-empty` : undefined;
   const safeBasePath = resolveSafeAppBasePath(appBasePath);
@@ -146,7 +158,11 @@ export async function TrackingPage({
         </div>
       </PageContainer>
       {trackingNumber ? (
-        unifiedShipmentsLookup ? (
+        oneMatch ? (
+          <PageContainer>
+            <div className="max-w-[65rem]">{oneMatch}</div>
+          </PageContainer>
+        ) : unifiedShipmentsLookup ? (
           <ShipmentResourcePage
             appKey={appKey}
             appBasePath={appBasePath}

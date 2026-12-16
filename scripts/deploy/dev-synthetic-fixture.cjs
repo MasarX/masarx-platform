@@ -15,7 +15,11 @@ const requestTimeoutMs = 30_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const fixtureDomain = '@example.invalid';
 const randomUuidPattern = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
-const devLabelFixture = Object.freeze({ prefix: 'dev-label-probe', marker: 'dev_label_probe' });
+// The label probe reuses one marked tenant, so onboarding seeds and deletes its settings once rather than on
+// every deploy; those settings writes were most of the DEV audit growth (#1534).
+const devLabelFixture = Object.freeze({
+  prefix: 'dev-label-probe', marker: 'dev_label_probe', tenant: 'dev-label-probe-tenant',
+});
 // Console V2 used this marker before it switched to the persistent sweep dispatcher.
 const devConsoleFixture = Object.freeze({ prefix: 'dev-console-v2-probe', marker: 'dev_console_v2_probe' });
 
@@ -71,12 +75,38 @@ async function transaction(db, work) {
   }
 }
 
-async function seedDatabase(db, fixture, userId, { seedUser, seedExtra }) {
-  const { organizationId, clientId, shipmentId, tag, tracking } = fixture;
-  await transaction(db, async () => {
-    await db.query('INSERT INTO public.organizations (id, name, slug) VALUES ($1, $2, $2)', [organizationId, tag]);
+// Finds the persistent tenant and its client by their marker slug and creates whichever is missing.
+async function useTenant(db, fixture, slug, code) {
+  const { rows = [] } = await db.query(`SELECT o.id AS "organizationId", c.id AS "clientId"
+    FROM public.organizations o
+    LEFT JOIN public.clients c ON c.organization_id = o.id AND c.slug = o.slug AND c.name = o.name
+    WHERE o.slug = $1 AND o.name = $1`, [slug]);
+  requireFixture(rows.length <= 1, code);
+  const [found] = rows;
+  if (found) {
+    requireFixture(uuid.test(found.organizationId), code);
+    fixture.organizationId = found.organizationId;
+  } else {
+    await db.query('INSERT INTO public.organizations (id, name, slug) VALUES ($1, $2, $2)', [fixture.organizationId, slug]);
+  }
+  if (found?.clientId) {
+    requireFixture(uuid.test(found.clientId), code);
+    fixture.clientId = found.clientId;
+  } else {
     await db.query('INSERT INTO public.clients (id, organization_id, name, slug) VALUES ($1, $2, $3, $3)',
-      [clientId, organizationId, tag]);
+      [fixture.clientId, fixture.organizationId, slug]);
+  }
+}
+
+async function seedDatabase(db, fixture, userId, { seedUser, seedExtra, tenant, exit }) {
+  await transaction(db, async () => {
+    if (tenant) await useTenant(db, fixture, tenant, exit.fixture);
+    const { organizationId, clientId, shipmentId, tag, tracking } = fixture;
+    if (!tenant) {
+      await db.query('INSERT INTO public.organizations (id, name, slug) VALUES ($1, $2, $2)', [organizationId, tag]);
+      await db.query('INSERT INTO public.clients (id, organization_id, name, slug) VALUES ($1, $2, $3, $3)',
+        [clientId, organizationId, tag]);
+    }
     await seedUser(db, fixture, userId);
     await db.query(`WITH shipment_fixture (id, organization_id, client_id, tracking_number, sender_id, recipient_id) AS (
       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, NULL::uuid, NULL::uuid)
@@ -85,18 +115,33 @@ async function seedDatabase(db, fixture, userId, { seedUser, seedExtra }) {
   });
 }
 
-async function cleanFixtureRows(db, fixture, extraRows, remove) {
+// Deletes the rows one run owns. A persistent tenant keeps its client, onboarding settings and roles.
+async function deleteRows(db, owned) {
+  for (const [table, [where, params]] of Object.entries(owned)) {
+    await db.query(`DELETE FROM public.${table} WHERE ${where}`, params);
+  }
+}
+
+async function cleanFixtureRows(db, fixture, extraRows, remove, tenant) {
   const { organizationId, clientId, shipmentId, tag, email } = fixture;
+  const runRows = {
+    ...extraRows?.(fixture),
+    shipments: ['id = $1 AND organization_id = $2 AND client_id = $3', [shipmentId, organizationId, clientId]],
+    // Role assignments cascade with the user.
+    users: ['organization_id = $1 AND email = $2', [organizationId, email]],
+    settings_resolution_log: ['organization_id = $1', [organizationId]],
+    decision_log: ['organization_id = $1', [organizationId]],
+  };
+  if (tenant) {
+    if (remove) await deleteRows(db, runRows);
+    return runRows;
+  }
   // Onboarding creates default senders, source configuration and settings under the new tenant.
   const { rows } = await db.query(`SELECT id FROM public.senders WHERE client_id = $1
     UNION ALL SELECT id FROM public.webhook_sources WHERE organization_id = $2`, [clientId, organizationId]);
   const scopeIds = [organizationId, clientId, ...rows.map(({ id }) => id)].filter(Boolean);
   const owned = {
-    ...extraRows?.(fixture),
-    shipments: ['id = $1 AND organization_id = $2 AND client_id = $3', [shipmentId, organizationId, clientId]],
-    users: ['organization_id = $1 AND email = $2', [organizationId, email]],
-    settings_resolution_log: ['organization_id = $1', [organizationId]],
-    decision_log: ['organization_id = $1', [organizationId]],
+    ...runRows,
     settings_cache: ['settings_scope_id = ANY($1::uuid[])', [scopeIds]],
     settings: ['scope_id = ANY($1::uuid[])', [scopeIds]],
     settings_versions: ['scope_id = ANY($1::uuid[])', [scopeIds]],
@@ -108,25 +153,22 @@ async function cleanFixtureRows(db, fixture, extraRows, remove) {
     clients: ['id = $1 AND organization_id = $2 AND slug = $3', [clientId, organizationId, tag]],
     organizations: ['id = $1 AND slug = $2', [organizationId, tag]],
   };
-  if (remove) {
-    for (const [table, [where, params]] of Object.entries(owned)) {
-      await db.query(`DELETE FROM public.${table} WHERE ${where}`, params);
-    }
-  }
+  if (remove) await deleteRows(db, owned);
   return owned;
 }
 
-async function cleanDatabase(db, fixture, extraRows) {
+async function cleanDatabase(db, fixture, extraRows, tenant) {
   return transaction(db, async () => {
     const { rowCount } = await db.query('SELECT 1 FROM public.organizations WHERE id = $1 AND slug = $2 FOR UPDATE',
-      [fixture.organizationId, fixture.tag]);
-    return cleanFixtureRows(db, fixture, extraRows, rowCount === 1);
+      [fixture.organizationId, tenant ?? fixture.tag]);
+    return cleanFixtureRows(db, fixture, extraRows, rowCount === 1, tenant);
   });
 }
 
-async function verifyDatabase(db, organizationId, owned, code) {
+async function verifyDatabase(db, organizationId, owned, code, tenant) {
   const tenantRows = ['organization_id = $1', [organizationId]];
-  const verified = {
+  // A persistent tenant keeps its roles and reference data between runs.
+  const verified = tenant ? owned : {
     ...owned,
     rbac_roles: tenantRows,
     rbac_role_permissions: tenantRows,
@@ -140,11 +182,11 @@ async function verifyDatabase(db, organizationId, owned, code) {
   }
 }
 
-async function cleanup(db, fixture, authUsers, authHeaders, verifiedUserId, { marker, extraRows, exit }) {
+async function cleanup(db, fixture, authUsers, authHeaders, verifiedUserId, { marker, extraRows, exit, tenant }) {
   const errors = [];
   let owned;
   try {
-    owned = await cleanDatabase(db, fixture, extraRows);
+    owned = await cleanDatabase(db, fixture, extraRows, tenant);
   } catch {
     errors.push(exit.cleanupDatabase);
   }
@@ -168,7 +210,7 @@ async function cleanup(db, fixture, authUsers, authHeaders, verifiedUserId, { ma
     requireFixture(owned, exit.cleanupVerify);
     const { rowCount } = await db.query('SELECT 1 FROM auth.users WHERE email = $1', [fixture.email]);
     requireFixture(rowCount === 0, exit.cleanupVerify);
-    await verifyDatabase(db, fixture.organizationId, owned, exit.cleanupVerify);
+    await verifyDatabase(db, fixture.organizationId, owned, exit.cleanupVerify, tenant);
   } catch {
     errors.push(exit.cleanupVerify);
   }
@@ -294,11 +336,40 @@ function staleLabelRows({ organizationId, clientId, shipmentId, tag }) {
   };
 }
 
+// Removes rows that failed runs left in the persistent tenant, so their Auth accounts can be swept below.
+// Every condition names the tenant and the run's marker shape, and rows younger than the timeout stay.
+async function cleanStaleRuns(db, { prefix, tenant }, timeout, exit) {
+  const emailPattern = `^${prefix}-${randomUuidPattern}${fixtureDomain.replace('.', '[.]')}$`;
+  return transaction(db, async () => {
+    const { rows = [] } = await db.query(`SELECT o.id AS "organizationId",
+        (statement_timestamp() - make_interval(mins => $2::integer))::text AS cutoff
+      FROM public.organizations o WHERE o.slug = $1 AND o.name = $1 FOR NO KEY UPDATE OF o`, [tenant, timeout]);
+    requireFixture(rows.length <= 1, exit.cleanupDatabase);
+    if (!rows.length) return 0;
+    const [{ organizationId, cutoff }] = rows;
+    const shipments = `SELECT id FROM public.shipments WHERE organization_id = $1 AND created_at < $2::timestamptz
+      AND tracking_number = upper(replace(id::text, '-', ''))`;
+    const users = `SELECT u.id FROM public.users u WHERE u.organization_id = $1 AND u.email ~ $3
+      AND u.full_name = split_part(u.email, '@', 1)
+      AND NOT EXISTS (SELECT 1 FROM auth.users a WHERE a.email = u.email AND a.created_at >= $2::timestamptz)`;
+    const params = [organizationId, cutoff, emailPattern];
+    await db.query(`DELETE FROM public.label_design_drafts WHERE organization_id = $1 AND scope_type = 'tenant'
+      AND scope_id = $1 AND created_at < $2::timestamptz AND created_by IN (${users})`, params);
+    await db.query(`DELETE FROM public.shipment_boxes WHERE organization_id = $1 AND shipment_id IN (${shipments})
+      AND barcode = upper(replace(shipment_id::text, '-', '')) || ':1'`, params.slice(0, 2));
+    const { rowCount: runs } = await db.query(`DELETE FROM public.shipments WHERE organization_id = $1
+      AND id IN (${shipments})`, params.slice(0, 2));
+    await db.query(`DELETE FROM public.users WHERE organization_id = $1 AND id IN (${users})`, params);
+    return runs ?? 0;
+  });
+}
+
 async function sweepStaleFixtures({ db, authUsers, authHeaders }, profile, timeout, exit) {
   const { marker, prefix } = profile;
   const tagPattern = `^${prefix}-${randomUuidPattern}`;
   // Keep both halves in the join so a fresh or unmarked counterpart blocks the cleanup.
   try {
+    const runs = profile.tenant ? await cleanStaleRuns(db, profile, timeout, exit) : undefined;
     const { rows } = await db.query(`WITH fixture_orgs AS (
         SELECT id, slug, name, created_at FROM public.organizations WHERE slug ~ $2
       ), fixture_accounts AS (
@@ -334,7 +405,7 @@ async function sweepStaleFixtures({ db, authUsers, authHeaders }, profile, timeo
         accounts += 1;
       }
     }
-    console.log(`DEV_FIXTURE_SWEEP tenants=${tenants} accounts=${accounts}`);
+    console.log(`DEV_FIXTURE_SWEEP tenants=${tenants} accounts=${accounts}${runs === undefined ? '' : ` runs=${runs}`}`);
   } catch (error) {
     if (error instanceof FixtureError) throw error;
     throw new FixtureError(exit.database, 'stale-fixture-sweep');
@@ -359,9 +430,12 @@ async function sweepDevFixtures(env, profile, exit) {
 }
 
 async function withDevFixture(env, options, use) {
-  const { prefix, marker, appMetadata, exit, allowStaging, sweep } = options;
+  const { prefix, marker, appMetadata, exit, allowStaging, sweep, tenant } = options;
   const timeout = sweep && sweepTimeout(env, sweep, exit);
-  requireFixture(!sweep || (prefix === sweep.prefix && marker === sweep.marker), exit.configuration);
+  requireFixture(!sweep || (prefix === sweep.prefix && marker === sweep.marker && tenant === sweep.tenant),
+    exit.configuration);
+  // A persistent tenant is swept by its marker, so it is only used together with the DEV sweep.
+  requireFixture(!tenant || sweep, exit.configuration);
   const connection = await fixtureConnection(env, exit, { allowStaging, devSweep: Boolean(sweep) });
   const { db, projectUrl, anonKey, authUsers, authHeaders } = connection;
   const tag = `${prefix}-${randomUUID()}`;

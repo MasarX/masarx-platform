@@ -21,10 +21,10 @@ import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 // Side-effect import — registers the Geist / Geist Mono web fonts so the
 // gallery renders typography identically to the design SSOT canvas.
 import { ensureMobileV2WebFonts } from "./mobile-v2-web-fonts";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { FxButton, FxCard, FxChip, FxCol, FxIconButton, FxRow } from "./mobile-v2-primitives";
 import { createFieldOpsStorage } from "./mobile-storage";
 import {
+  MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
@@ -533,22 +533,26 @@ function LoaderTodayDemo({
 
 function LoaderManifestDemo({
   theme,
-}: { readonly theme: MobileV2Theme }): React.ReactElement {
-  return <MobileV2LoaderManifestScreen theme={theme} parcels={MOBILE_V2_PREVIEW_LOADER_MANIFEST} />;
+  locale,
+}: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
+  return <MobileV2LoaderManifestScreen theme={theme} locale={locale} parcels={MOBILE_V2_PREVIEW_LOADER_MANIFEST} />;
 }
 
 function BayBoardDemo({
   theme,
-}: { readonly theme: MobileV2Theme }): React.ReactElement {
-  return <MobileV2BayBoardScreen theme={theme} bays={MOBILE_V2_PREVIEW_BAY_BOARD} />;
+  locale,
+}: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
+  return <MobileV2BayBoardScreen theme={theme} locale={locale} bays={MOBILE_V2_PREVIEW_BAY_BOARD} />;
 }
 
 function InboundDockDemo({
   theme,
-}: { readonly theme: MobileV2Theme }): React.ReactElement {
+  locale,
+}: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   return (
     <MobileV2InboundDockScreen
       theme={theme}
+      locale={locale}
       dockLabel={MOBILE_V2_PREVIEW_INBOUND_DOCK.dockLabel}
       trucks={MOBILE_V2_PREVIEW_INBOUND_DOCK.trucks}
     />
@@ -557,11 +561,13 @@ function InboundDockDemo({
 
 function BayDetailDemo({
   theme,
-}: { readonly theme: MobileV2Theme }): React.ReactElement {
+  locale,
+}: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const seed = MOBILE_V2_PREVIEW_BAY_DETAIL;
   return (
     <MobileV2BayDetailScreen
       theme={theme}
+      locale={locale}
       bayId={seed.bayId}
       bayLabel={seed.bayLabel}
       routeId={seed.routeId}
@@ -576,11 +582,13 @@ function BayDetailDemo({
 
 function ManifestDetailDemo({
   theme,
-}: { readonly theme: MobileV2Theme }): React.ReactElement {
+  locale,
+}: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const seed = MOBILE_V2_PREVIEW_MANIFEST_DETAIL;
   return (
     <MobileV2ManifestDetailScreen
       theme={theme}
+      locale={locale}
       manifestId={seed.manifestId}
       originMerchant={seed.originMerchant}
       originCity={seed.originCity}
@@ -1594,20 +1602,20 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   // parcels · 3 routes" (parcel + route counts). Earlier "Manifest"
   // title + "Wave 3 · 9 parcels" sub diverged from design's identity
   // composition + dropped the route-count signal entirely.
-  { id: "loader-manifest", section: "Loader", label: "Loader manifest", title: "Manifest · Wave 3", sub: "9 parcels · 3 routes", menu: true, tabRoot: true, activeTabId: "mobile-sortation", role: "loader", render: (t) => <LoaderManifestDemo theme={t} /> },
+  { id: "loader-manifest", section: "Loader", label: "Loader manifest", title: "Manifest · Wave 3", sub: "9 parcels · 3 routes", menu: true, tabRoot: true, activeTabId: "mobile-sortation", role: "loader", render: (t, locale) => <LoaderManifestDemo theme={t} locale={locale} /> },
   // Bay board sub copy mirrors design SSOT ScrBayBoard (flow-loader.jsx:399):
   // `sub="Riyadh hub · 5 docks"`. Production cutover resolves this from
   // the active loader's hub identity + bay/dock count.
-  { id: "bay-board", section: "Loader", label: "Bay board", title: "Bay board", sub: "Riyadh hub · 5 docks", menu: true, tabRoot: true, activeTabId: "mobile-loader-scan", role: "loader", render: (t) => <BayBoardDemo theme={t} /> },
+  { id: "bay-board", section: "Loader", label: "Bay board", title: "Bay board", sub: "Riyadh hub · 5 docks", menu: true, tabRoot: true, activeTabId: "mobile-loader-scan", role: "loader", render: (t, locale) => <BayBoardDemo theme={t} locale={locale} /> },
   // Network — detail screens, back chevron.
-  { id: "inbound-dock", section: "Network", label: "Inbound dock", title: "Inbound dock", sub: "2 trucks expected", back: true, rightChip: "Receiving", rightChipTone: "info", rightChipIcon: "truck", render: (t) => <InboundDockDemo theme={t} /> },
+  { id: "inbound-dock", section: "Network", label: "Inbound dock", title: "Inbound dock", sub: "2 trucks expected", back: true, rightChip: "Receiving", rightChipTone: "info", rightChipIcon: "truck", render: (t, locale) => <InboundDockDemo theme={t} locale={locale} /> },
   // Header values mirror design SSOT ScrBayDetail (flow-network-extras.jsx:158)
   // with design app-store sortation seed for Bay A (`label:'Olaya · North',
   // routeId:'RT-2026-0502-A', count:42, capacity:80` → pct=53%, tone=success
   // since pct<90). Fixture mobile-v2-bay-detail-fixtures.ts already encodes
   // these same values for the screen body.
-  { id: "bay-detail", section: "Network", label: "Bay detail", title: "Bay A · Olaya · North", sub: "RT-2026-0502-A", back: true, rightChip: "53%", rightChipTone: "success", render: (t) => <BayDetailDemo theme={t} /> },
-  { id: "manifest-detail", section: "Network", label: "Manifest detail", title: "WB-RYD-7740", sub: "Manifest · 8 parcels", back: true, rightChip: "6/8", render: (t) => <ManifestDetailDemo theme={t} /> },
+  { id: "bay-detail", section: "Network", label: "Bay detail", title: "Bay A · Olaya · North", sub: "RT-2026-0502-A", back: true, rightChip: "53%", rightChipTone: "success", render: (t, locale) => <BayDetailDemo theme={t} locale={locale} /> },
+  { id: "manifest-detail", section: "Network", label: "Manifest detail", title: "WB-RYD-7740", sub: "Manifest · 8 parcels", back: true, rightChip: "6/8", render: (t, locale) => <ManifestDetailDemo theme={t} locale={locale} /> },
   // Rider tab-root.
   { id: "rider-today", section: "Rider", label: "Rider today", title: "Hello, Omar", sub: "Bike · DRV-2041 · Online", menu: true, tabRoot: true, activeTabId: "mobile-rider-today", role: "rider", rightChip: "Online", rightChipTone: "success", rightChipIcon: "check", render: (t) => <RiderTodayDemo theme={t} /> },
   // Supervisor tab-root.
@@ -1963,13 +1971,13 @@ function GalleryBody(): React.ReactElement {
                 titleDropdown={entry.titleDropdown}
                 right={
                   entry.rightAction !== undefined ? (
-                    <Pressable
-                      accessibilityRole="button"
+                    <FxIconButton
+                      icon={entry.rightAction.icon}
+                      iconSize={20}
+                      slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+                      color={theme.ink}
                       accessibilityLabel={entry.rightAction.label(strings)}
-                      style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}
-                    >
-                      <FxIcon name={entry.rightAction.icon} size={20} color={theme.ink} />
-                    </Pressable>
+                    />
                   ) : entry.rightChip !== undefined ? (
                     <FxChip
                       theme={theme}

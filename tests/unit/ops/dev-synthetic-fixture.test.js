@@ -370,7 +370,7 @@ test('the label probe sweeps only expired marker-matched fixtures before creatin
     expect(db.query.mock.invocationCallOrder[staleTenantDelete]).toBeLessThan(fetch.mock.invocationCallOrder[staleAccountDelete]);
     expect(staleAccountDelete).toBeLessThan(beforeCreate);
     expect(mask.mock.calls.filter(([line]) => line.startsWith('DEV_FIXTURE_SWEEP')))
-      .toEqual([['DEV_FIXTURE_SWEEP tenants=2 accounts=2']]);
+      .toEqual([['DEV_FIXTURE_SWEEP tenants=2 accounts=2 runs=0']]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -511,4 +511,98 @@ test('the label probe reports its sweep failure when closing the database also f
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const probeTenant = devLabelFixture.tenant;
+
+async function runProbeWithTenant(tenant, { staleRuns = 0 } = {}) {
+  const context = sweepProvider([]);
+  const { db } = context;
+  const query = db.query.getMockImplementation();
+  const cutoff = new Date(now - 3 * 60_000).toISOString();
+  db.query.mockImplementation((sql, params) => {
+    if (sql.startsWith('SELECT o.id AS "organizationId"') && sql.includes('cutoff')) {
+      expect(params).toEqual([probeTenant, 3]);
+      return { rows: tenant ? [{ organizationId: tenant.id, cutoff }] : [] };
+    }
+    if (sql.startsWith('SELECT o.id AS "organizationId"')) {
+      expect(params).toEqual([probeTenant]);
+      return { rows: tenant ? [{ organizationId: tenant.id, clientId: tenant.clientId }] : [] };
+    }
+    if (tenant && sql.startsWith('SELECT 1 FROM public.organizations WHERE id = $1 AND slug = $2 FOR UPDATE')) {
+      expect(params).toEqual([tenant.id, probeTenant]);
+      return { rowCount: 1 };
+    }
+    if (sql.startsWith('DELETE FROM public.shipments') && sql.includes('created_at')) return { rowCount: staleRuns };
+    return query(sql, params);
+  });
+  const dir = mkdtempSync(join(tmpdir(), 'label-probe-tenant-'));
+  try {
+    await expect(runLabelProbe({ ...env, GITHUB_STEP_SUMMARY: join(dir, 'summary') })).resolves.toBe(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const statements = db.query.mock.calls.map(([sql, params]) => ({ sql, params }));
+  return { ...context, statements, cutoff };
+}
+
+test('the label probe reuses its persistent tenant and removes only the rows of its own run', async () => {
+  const tenant = { id: randomUUID(), clientId: randomUUID() };
+  const { statements, userId } = await runProbeWithTenant(tenant);
+  expect(statements.some(({ sql }) => /^INSERT INTO public\.(organizations|clients)\b/.test(sql))).toBe(false);
+  const user = statements.find(({ sql }) => sql.startsWith('INSERT INTO public.users'));
+  expect(user.params.slice(0, 2)).toEqual([userId, tenant.id]);
+  const shipment = statements.find(({ sql }) => sql.includes('INSERT INTO public.shipments'));
+  expect(shipment.params.slice(1, 3)).toEqual([tenant.id, tenant.clientId]);
+  const deletes = statements.filter(({ sql }) => sql.startsWith('DELETE FROM public.') && !sql.includes('created_at'));
+  expect(deletes.map(({ sql }) => sql.split(' ')[2])).toEqual([
+    'public.label_design_drafts', 'public.shipment_boxes', 'public.shipments', 'public.users',
+    'public.settings_resolution_log', 'public.decision_log',
+  ]);
+  for (const { sql, params } of deletes) {
+    expect(sql).toMatch(/\b(organization_id|client_id) = \$\d\b/);
+    expect(params.some(value => value === tenant.id || value === tenant.clientId)).toBe(true);
+  }
+  const verified = statements.filter(({ sql }) => sql.startsWith('SELECT 1 FROM public.'));
+  expect(verified.map(({ sql }) => sql.split(' ')[3])).not.toContain('public.rbac_roles');
+});
+
+test('the label probe creates its persistent tenant once when it is missing', async () => {
+  const { statements } = await runProbeWithTenant(null);
+  const organization = statements.filter(({ sql }) => sql.startsWith('INSERT INTO public.organizations'));
+  const client = statements.filter(({ sql }) => sql.startsWith('INSERT INTO public.clients'));
+  expect(organization).toHaveLength(1);
+  expect(organization[0].params[1]).toBe(probeTenant);
+  expect(client).toHaveLength(1);
+  expect(client[0].params.slice(1)).toEqual([organization[0].params[0], probeTenant]);
+  expect(statements.some(({ sql }) => sql.startsWith('DELETE FROM public.') && sql.includes('created_at'))).toBe(false);
+});
+
+test('stale runs in the persistent tenant are removed by marker and age before their accounts', async () => {
+  const tenant = { id: randomUUID(), clientId: randomUUID() };
+  const { statements, mask, cutoff } = await runProbeWithTenant(tenant, { staleRuns: 2 });
+  const legacySweep = statements.findIndex(({ sql }) => sql.startsWith('WITH fixture_orgs'));
+  const stale = statements.slice(0, legacySweep).filter(({ sql }) => sql.startsWith('DELETE FROM public.'));
+  expect(stale.map(({ sql }) => sql.split(' ')[2])).toEqual([
+    'public.label_design_drafts', 'public.shipment_boxes', 'public.shipments', 'public.users',
+  ]);
+  for (const { sql, params } of stale) {
+    expect(sql).toContain('WHERE organization_id = $1');
+    expect(params.slice(0, 2)).toEqual([tenant.id, cutoff]);
+    expect(sql).toMatch(/created_at (<|>=) \$2::timestamptz/);
+  }
+  const userFilter = stale.at(-1);
+  expect(userFilter.sql).toContain('u.full_name = split_part(u.email, \'@\', 1)');
+  expect(userFilter.sql).toContain('NOT EXISTS (SELECT 1 FROM auth.users a WHERE a.email = u.email AND a.created_at >= $2::timestamptz)');
+  expect(new RegExp(userFilter.params[2]).test(`dev-label-probe-${randomUUID()}@example.invalid`)).toBe(true);
+  expect(new RegExp(userFilter.params[2]).test('dispatcher@example.invalid')).toBe(false);
+  expect(mask.mock.calls.filter(([line]) => line.startsWith('DEV_FIXTURE_SWEEP')))
+    .toEqual([['DEV_FIXTURE_SWEEP tenants=0 accounts=0 runs=2']]);
+});
+
+test('a persistent tenant is refused without the DEV sweep that removes its stale runs', async () => {
+  const { fetch, options } = provider();
+  await expect(withDevFixture(env, { ...options, tenant: probeTenant }, jest.fn()))
+    .rejects.toMatchObject({ code: EXIT.configuration });
+  expect(fetch).not.toHaveBeenCalled();
 });

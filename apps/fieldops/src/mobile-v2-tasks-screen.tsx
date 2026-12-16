@@ -39,6 +39,7 @@ import {
 import {
   computeMobileV2TaskKpiCounts,
   deriveMobileV2TaskMetaLabel,
+  deriveMobileV2TaskRowText,
   filterMobileV2TasksByQuery,
   groupMobileV2TasksByUrgency,
   isMobileV2TaskHighPriority,
@@ -171,6 +172,7 @@ function TaskRow({ theme, strings, task, locale, onPress }: TaskRowProps): React
   const disk = resolveTaskIconDisk(theme, task.tone);
   const highPriority = isMobileV2TaskHighPriority(task);
   const metaLabel = deriveMobileV2TaskMetaLabel(task, locale);
+  const rowText = deriveMobileV2TaskRowText(task, locale);
   const showChipRow = highPriority || metaLabel !== null;
   // Urgent rows ("now" urgency + danger tone) get a danger-tinted full-row
   // fill and a 3px danger start border — design ScrTasks TaskRow.
@@ -215,7 +217,7 @@ function TaskRow({ theme, strings, task, locale, onPress }: TaskRowProps): React
     <Pressable
       onPress={() => onPress(task)}
       accessibilityRole="button"
-      accessibilityLabel={`${task.title} · ${task.cta} · ${task.urgency}`}
+      accessibilityLabel={[rowText.title, rowText.code, task.cta, task.urgency].filter(Boolean).join(" · ")}
       style={containerStyle}
       testID="mobile-v2-task-row"
     >
@@ -235,19 +237,20 @@ function TaskRow({ theme, strings, task, locale, onPress }: TaskRowProps): React
 
       {/* Title / code / sub / chip-row stack. The title and the tracking code
           stack at every width: side by side, the code's natural width left a
-          phone one title character (#1106). */}
+          phone one title character (#1106). The code shows once, never under
+          a title that already reads the same (#2321). */}
       <View style={{ flex: 1, minWidth: 0, rowGap: 3 }}>
         <Text style={titleStyle} numberOfLines={2} testID="mobile-v2-task-title">
-          {task.title}
+          {rowText.title}
         </Text>
-        {task.code !== null ? (
+        {rowText.code !== null ? (
           <Text style={codeStyle} testID="mobile-v2-task-tracking-code">
-            {task.code}
+            {rowText.code}
           </Text>
         ) : null}
-        {task.sub !== null ? (
+        {rowText.sub !== null ? (
           <Text style={subStyle} numberOfLines={1}>
-            {task.sub}
+            {rowText.sub}
           </Text>
         ) : null}
         {/* Chip row — Priority chip (high-priority band) + meta chip. Design
@@ -507,12 +510,13 @@ function TaskCard({ theme, task, locale, onPress }: TaskCardProps): React.ReactE
   const icon = resolveTypeIcon(task.type);
   const chipTone = toneToChipTone(task.tone);
   const metaLabel = deriveMobileV2TaskMetaLabel(task, locale);
-  const showFooter = metaLabel !== null || task.code !== null;
+  const rowText = deriveMobileV2TaskRowText(task, locale);
+  const showFooter = metaLabel !== null || rowText.code !== null;
   return (
     <Pressable
       onPress={() => onPress(task)}
       accessibilityRole="button"
-      accessibilityLabel={`${task.title} · ${task.cta}`}
+      accessibilityLabel={[rowText.title, rowText.code, task.cta].filter(Boolean).join(" · ")}
       style={{
         backgroundColor: theme.surface,
         borderColor: theme.border,
@@ -544,9 +548,9 @@ function TaskCard({ theme, task, locale, onPress }: TaskCardProps): React.ReactE
             }}
             numberOfLines={2}
           >
-            {task.title}
+            {rowText.title}
           </Text>
-          {task.sub !== null ? (
+          {rowText.sub !== null ? (
             <Text
               style={{
                 fontSize: 10.5,
@@ -555,7 +559,7 @@ function TaskCard({ theme, task, locale, onPress }: TaskCardProps): React.ReactE
               }}
               numberOfLines={1}
             >
-              {task.sub}
+              {rowText.sub}
             </Text>
           ) : null}
         </View>
@@ -570,7 +574,7 @@ function TaskCard({ theme, task, locale, onPress }: TaskCardProps): React.ReactE
               {metaLabel}
             </FxChip>
           ) : null}
-          {task.code !== null ? (
+          {rowText.code !== null ? (
             <Text
               style={{
                 fontSize: 10,
@@ -578,7 +582,7 @@ function TaskCard({ theme, task, locale, onPress }: TaskCardProps): React.ReactE
                 fontFamily: MOBILE_V2_FONT_MONO,
               }}
             >
-              {task.code}
+              {rowText.code}
             </Text>
           ) : null}
         </FxRow>

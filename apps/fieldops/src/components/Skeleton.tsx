@@ -1,8 +1,10 @@
 import * as React from "react";
 import { Animated, StyleSheet, View } from "react-native";
 
+import { getStrings, resolveLocaleCode } from "../i18n";
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
+import { useOptionalMobileV2Theme } from "../mobile-v2-theme-context";
 
 // Composite skeleton variants match the geometry of the content they replace to minimize layout shifts. Colors, radii and spacing come from the active theme.
 
@@ -21,6 +23,7 @@ export type SkeletonProps = {
   radius?: number;
   testID?: string;
   style?: any;
+  locale?: string;
   /** Optional placeholder shape for matching the receiving row or card layout. */
   variant?: SkeletonVariant;
 };
@@ -32,9 +35,13 @@ export function Skeleton(props: SkeletonProps): React.JSX.Element {
     radius = 6,
     testID = "skeleton",
     style,
+    locale,
     variant = "pill",
   } = props;
   const styles = useThemedStyles(buildStyles);
+  const themeCtx = useOptionalMobileV2Theme();
+  const displayLocale = locale ?? themeCtx?.locale ?? "en";
+  const loadingLabel = getStrings(resolveLocaleCode(displayLocale)).skeleton.loadingLabel;
   const opacity = React.useRef(new Animated.Value(0.55)).current;
 
   React.useEffect(() => {
@@ -73,7 +80,7 @@ export function Skeleton(props: SkeletonProps): React.JSX.Element {
       <Animated.View
         testID={testID}
         accessibilityRole="progressbar"
-        accessibilityLabel="Loading"
+        accessibilityLabel={loadingLabel}
         style={[{ opacity }, style]}
       >
         <SkeletonShellShape variant={variant} testID={testID} styles={styles} />
@@ -85,7 +92,7 @@ export function Skeleton(props: SkeletonProps): React.JSX.Element {
     <Animated.View
       testID={testID}
       accessibilityRole="progressbar"
-      accessibilityLabel="Loading"
+      accessibilityLabel={loadingLabel}
       style={[
         styles.block,
         {
@@ -178,6 +185,7 @@ export type SkeletonLineProps = {
   gap?: number;
   widths?: Array<number | string>;
   testID?: string;
+  locale?: string;
 };
 
 const DEFAULT_LINE_WIDTHS: Array<number | string> = ["90%", "70%", "50%"];
@@ -189,6 +197,7 @@ export function SkeletonLines(props: SkeletonLineProps): React.JSX.Element {
     gap = 8,
     widths,
     testID = "skeleton-line",
+    locale,
   } = props;
   const styles = useThemedStyles(buildStyles);
   const count = Math.max(0, Math.floor(lines));
@@ -206,6 +215,7 @@ export function SkeletonLines(props: SkeletonLineProps): React.JSX.Element {
         width={widthAtIndex}
         height={height}
         testID={`${testID}-${index}`}
+        locale={locale}
         style={index === 0 ? null : { marginTop: gap }}
       />
     );
@@ -217,10 +227,10 @@ export function SkeletonLines(props: SkeletonLineProps): React.JSX.Element {
   );
 }
 
-export type SkeletonCardProps = { testID?: string };
+export type SkeletonCardProps = { testID?: string; locale?: string };
 
 export function SkeletonCard(props: SkeletonCardProps): React.JSX.Element {
-  const { testID = "skeleton-card" } = props;
+  const { testID = "skeleton-card", locale } = props;
   const styles = useThemedStyles(buildStyles);
   return (
     <View testID={testID} style={styles.card}>
@@ -229,12 +239,14 @@ export function SkeletonCard(props: SkeletonCardProps): React.JSX.Element {
         height={14}
         radius={6}
         testID={`${testID}-title`}
+        locale={locale}
       />
       <Skeleton
         width="92%"
         height={10}
         radius={6}
         testID={`${testID}-line-1`}
+        locale={locale}
         style={{ marginTop: 10 }}
       />
       <Skeleton
@@ -242,16 +254,17 @@ export function SkeletonCard(props: SkeletonCardProps): React.JSX.Element {
         height={10}
         radius={6}
         testID={`${testID}-line-2`}
+        locale={locale}
         style={{ marginTop: 6 }}
       />
     </View>
   );
 }
 
-export type SkeletonListProps = { rows?: number; testID?: string };
+export type SkeletonListProps = { rows?: number; testID?: string; locale?: string };
 
 export function SkeletonList(props: SkeletonListProps): React.JSX.Element {
-  const { rows = 3, testID = "skeleton-list" } = props;
+  const { rows = 3, testID = "skeleton-list", locale } = props;
   const styles = useThemedStyles(buildStyles);
   const count = Math.max(0, Math.floor(rows));
   const items: React.JSX.Element[] = [];
@@ -261,7 +274,7 @@ export function SkeletonList(props: SkeletonListProps): React.JSX.Element {
         key={`row-${index}`}
         style={index === 0 ? null : { marginTop: 10 }}
       >
-        <SkeletonCard testID={`${testID}-card-${index}`} />
+        <SkeletonCard testID={`${testID}-card-${index}`} locale={locale} />
       </View>
     );
   }

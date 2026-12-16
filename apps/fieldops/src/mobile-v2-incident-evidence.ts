@@ -10,7 +10,7 @@
 
 import { createOutboxId, type KeyValueStore, type OutboxEntry } from "@masarx/mobile-core";
 
-import { EN_STRINGS, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 import { decodeBase64ToArrayBuffer } from "./mobile-base64";
 import {
   boundedCompletionRead,
@@ -603,14 +603,16 @@ export async function submitMobileV2RouteStopIncident(params: {
   );
   const apiClient = getMobileV2SupabaseSchemaClient(params.supabase, "api");
   let data: unknown;
+  let responseStatus: number | undefined;
   try {
     const result = await apiClient.rpc(MOBILE_V2_INCIDENT_REPORT_RPC, attestedArgs);
+    responseStatus = result.status;
     if (result.error !== null && result.error !== undefined) {
       throw result.error;
     }
     data = result.data;
   } catch (error) {
-    if (params.outbox !== undefined && isRetryableRpcError(error)) {
+    if (params.outbox !== undefined && isRetryableRpcError(error, responseStatus)) {
       return enqueueForRetry();
     }
     await forgetUnqueuedIncident(params.cacheStore, record).catch(() => undefined);
@@ -789,8 +791,8 @@ export function formatMobileV2StopIncidentEvidenceCount(
   strings: FieldOpsStrings,
 ): string {
   const formatted = formatMobileV2Number(count, locale);
-  const template =
-    count === 1 ? strings.incident.evidenceCountOne : strings.incident.evidenceCountOther;
+  // The forms follow the catalog's language, which the caller chose with `strings`.
+  const template = selectFieldOpsPluralForm(strings.incident, "evidenceCount", strings.listFormat.locale, count);
   return template.replace("{count}", () => formatted);
 }
 

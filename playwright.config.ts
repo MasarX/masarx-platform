@@ -3,6 +3,8 @@ import { isTruthy, loadE2EEnv } from "./tests/e2e/utils/env";
 import { resolveVercelBypassHeaders } from "./tests/e2e/utils/vercel-bypass";
 import { mergeAllowedDevOrigins } from "./apps/shared/next-dev-origins";
 import securityHeaders from "./apps/shared/security-headers.js";
+// The one list of specs that only the hosted signed-in jobs can run.
+const { defaultConfigIgnore } = require("./scripts/ci-hosted/signed-in-journeys.cjs") as { defaultConfigIgnore: string[] };
 
 const { isLoopbackHostname } = securityHeaders;
 
@@ -15,9 +17,11 @@ const requireBaseUrls =
 const shouldForceClean = /^(1|true|yes)$/i.test(
   String(process.env.E2E_FORCE_CLEAN ?? "").trim()
 );
+const nightlyLocal = process.env.NIGHTLY_LOCAL_E2E === "1";
 const localWorkersRaw = Number.parseInt(process.env.E2E_WORKERS ?? "", 10);
+const defaultWorkers = isCi || nightlyLocal ? 1 : 4;
 const localWorkers =
-  Number.isFinite(localWorkersRaw) && localWorkersRaw > 0 ? localWorkersRaw : isCi ? 1 : 4;
+  Number.isFinite(localWorkersRaw) && localWorkersRaw > 0 ? localWorkersRaw : defaultWorkers;
 const webServerTimeoutRaw = Number.parseInt(
   process.env.E2E_WEB_SERVER_TIMEOUT_MS ?? "",
   10
@@ -155,7 +159,6 @@ if (requireBaseUrls && selectedLocalSurfaces.length > 0) {
 }
 const shouldStartLocalServers =
   !requireBaseUrls;
-const nightlyLocal = process.env.NIGHTLY_LOCAL_E2E === "1";
 const localAllowedDevOrigins = mergeAllowedDevOrigins(
   process.env.NEXT_ALLOWED_DEV_ORIGINS,
   [consoleBase, portalBase],
@@ -164,32 +167,50 @@ const localWebServerEnv = {
   ...process.env,
   NEXT_ALLOWED_DEV_ORIGINS: localAllowedDevOrigins,
 };
+const portalTimingModule = "./tests/e2e/utils/portal-performance-rpc-timing.cjs";
+const { portalRpcTimingFile } = require(portalTimingModule) as {
+  portalRpcTimingFile: () => string | undefined;
+};
+const portalTimingOutput = portalRpcTimingFile();
+const portalBaseWebServerEnv = nightlyLocal
+  ? { NEXT_TELEMETRY_DISABLED: "1" }
+  : localWebServerEnv;
+const portalWebServerEnv = portalTimingOutput
+  ? {
+      ...portalBaseWebServerEnv,
+      E2E_PORTAL_RPC_TIMING_FILE: portalTimingOutput,
+      NODE_OPTIONS: [
+        process.env.NODE_OPTIONS,
+        `--require ${JSON.stringify(require.resolve(portalTimingModule))}`,
+      ].filter(Boolean).join(" "),
+    }
+  : portalBaseWebServerEnv;
 
 const localWebServers = shouldStartLocalServers
   ? [
       ...(isProjectSelected("console", "a11y", "shared") && isOrdinaryLocalServerOrigin(consoleBase)
         ? [
             {
-              command: nightlyLocal ? "npm --prefix apps/console run dev -- --hostname 127.0.0.1" : shouldForceClean
+              command: nightlyLocal ? "npm run start --workspace @masarx/console -- --hostname 127.0.0.1" : shouldForceClean
                 ? "node scripts/tests/stop-port-listeners.js 3001 && node scripts/tests/clear-next-cache.js apps/console && npm run dev:console:legacy"
                 : "npm run dev:console:legacy",
               url: `${consoleResolved.origin}${consoleResolved.path}`,
               reuseExistingServer: !nightlyLocal && !shouldForceClean,
               timeout: webServerTimeoutMs,
-              env: localWebServerEnv,
+              env: nightlyLocal ? { NEXT_TELEMETRY_DISABLED: "1" } : localWebServerEnv,
             },
           ]
         : []),
       ...(isProjectSelected("portal") && isOrdinaryLocalServerOrigin(portalBase)
         ? [
             {
-              command: nightlyLocal ? "npm --prefix apps/portal run dev -- --hostname 127.0.0.1" : shouldForceClean
+              command: nightlyLocal ? "npm run start --workspace @masarx/portal -- --hostname 127.0.0.1" : shouldForceClean
                 ? "node scripts/tests/stop-port-listeners.js 3002 && node scripts/tests/clear-next-cache.js apps/portal && npm run dev:portal"
                 : "npm run dev:portal",
               url: `${portalResolved.origin}${portalResolved.path}`,
               reuseExistingServer: !nightlyLocal && !shouldForceClean,
               timeout: webServerTimeoutMs,
-              env: localWebServerEnv,
+              env: portalWebServerEnv,
             },
           ]
         : []),
@@ -197,9 +218,11 @@ const localWebServers = shouldStartLocalServers
   : [];
 
 export default defineConfig({
+  globalTimeout: require('./scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('extended-tests'),
   testDir: "./tests/e2e",
-  // The signed-in hosted job provisions the exact sender and runs this case in the nightly workflow.
-  testIgnore: [/[\\\/]fieldops-mobile[\\\/]/, "**/portal-tracking-flow.spec.ts"],
+  // Hosted signed-in jobs provision the fixtures for these specs and run them in full CI on
+  // merge_group and the nightly schedule; see scripts/ci-hosted/signed-in-journeys.cjs.
+  testIgnore: [/[\\\/]fieldops-mobile[\\\/]/, ...defaultConfigIgnore],
   forbidOnly: strictE2e,
   timeout: testTimeoutMs,
   expect: {

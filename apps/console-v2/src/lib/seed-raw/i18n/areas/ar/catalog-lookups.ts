@@ -6,7 +6,14 @@ const messages: CatalogShape<typeof English> = {
   catalogLookups: {
     lookupsModule: {
       addValueToCategory: 'أضف قيمة إلى فئة {category}.',
-      valueCount: 'عدد القيم: {count}',
+      valueCount: {
+        zero: '{count} قيم',
+        one: 'قيمة واحدة',
+        two: 'قيمتان',
+        few: '{count} قيم',
+        many: '{count} قيمةً',
+        other: '{count} قيمة',
+      },
       ownerRoleMissing: 'دور المالك غير موجود: owner_role/{role}',
       ownerRoleValue: 'المالك · {role}',
       approvalPolicyMissing: 'سياسة الموافقة غير موجودة: approval_policy/{policy}',

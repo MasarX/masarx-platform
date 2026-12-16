@@ -504,7 +504,7 @@ function GroupBlock({
 }
 
 function ConditionBuilder({ row, events, onSave, onCancel, ladder, maxDepth }: ConditionBuilderProps) {
-  const { t } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   // Initialise from legacy flat shape for round-trip compatibility.
   const [tree, setTree] = useState<ConditionGroup>(() => fromLegacyFlat(row.condition));
 
@@ -532,7 +532,7 @@ function ConditionBuilder({ row, events, onSave, onCancel, ladder, maxDepth }: C
 
   function save() {
     if (errors.length) {
-      pushToast(fill(t(errors.length === 1 ? 'workflowBindings.conditionBuilder.fixErrorsOne' : 'workflowBindings.conditionBuilder.fixErrorsOther'), { count: errors.length }), 'danger');
+      pushToast(tCount('workflowBindings.conditionBuilder.fixErrors', errors.length), 'danger');
       return;
     }
     // Persist legacy flat shape when possible (preserves backward compatibility);
@@ -575,7 +575,7 @@ function ConditionBuilder({ row, events, onSave, onCancel, ladder, maxDepth }: C
               label={
                 totalSample === 0
                   ? t('workflowBindings.conditionBuilder.noRecentEventsFor')
-                  : fill(t('workflowBindings.conditionBuilder.recentEventsMatch'), { overallPass: String(overallPass), totalSample: String(totalSample) })
+                  : fill(tCount('workflowBindings.conditionBuilder.recentEventsMatch', totalSample), { overallPass: fmtNumber(overallPass) })
               }
               kind={
                 totalSample === 0
@@ -643,7 +643,7 @@ function ConditionBuilder({ row, events, onSave, onCancel, ladder, maxDepth }: C
       </div>
       <div className="wf-cond-builder__footer">
         <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-          {errors.length ? fill(t(errors.length === 1 ? 'workflowBindings.conditionBuilder.blockerOne' : 'workflowBindings.conditionBuilder.blockerOther'), { count: errors.length }) : t('workflowBindings.conditionBuilder.readyToSave')}
+          {errors.length ? tCount('workflowBindings.conditionBuilder.blocker', errors.length) : t('workflowBindings.conditionBuilder.readyToSave')}
         </span>
         <div style={{ flex: 1 }} />
         <Button label={t('workflowBindings.conditionBuilder.cancel')} kind="ghost" onClick={onCancel} />
@@ -949,7 +949,7 @@ function DispatchOutcomeChip({ outcome }: { outcome: string }) {
 
 export function BindingsModule() {
   const fieldId = useId();
-  const { t } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const navigate = useNavigate();
   const go = useConsoleNavigator();
   const drawer = useDrawer();
@@ -1737,7 +1737,7 @@ export function BindingsModule() {
               modal.close();
               const ok = results.filter(Boolean).length;
               pushToast(
-                fill(t('workflowBindings.bindingsModule.reassignedBindings'), { ok: String(ok), length: String(rows.length) }),
+                fill(tCount('workflowBindings.bindingsModule.reassignedBindings', rows.length), { ok: fmtNumber(ok) }),
                 ok === rows.length ? 'good' : 'warn',
               );
             }}
@@ -1936,7 +1936,7 @@ export function BindingsModule() {
           rs.map((r) => persistBindingChange(r, { status: 'disabled' }, `Disabled ${r.event}`)),
         );
         const ok = results.filter(Boolean).length;
-        pushToast(fill(t('workflowBindings.bindingsModule.disabledBindings'), { ok: String(ok), length: String(rs.length) }), ok === rs.length ? 'info' : 'warn');
+        pushToast(fill(tCount('workflowBindings.bindingsModule.disabledBindings', rs.length), { ok: fmtNumber(ok) }), ok === rs.length ? 'info' : 'warn');
       },
     },
     {

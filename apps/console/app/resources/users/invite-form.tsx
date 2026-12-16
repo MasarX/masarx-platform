@@ -2,7 +2,8 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
+import { formatRoleName } from "@masarx/config";
 import { Button, Input, Select } from "@masarx/ui";
 
 type Choice = { id: string; name: string };
@@ -18,6 +19,7 @@ export function TenantUserInviteForm({ endpoint, options, targetUserId }: {
 }) {
   const router = useRouter();
   const t = useTranslations("ui.tenantUsers");
+  const locale = useLocale();
   const [userType, setUserType] = useState("");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -79,7 +81,7 @@ export function TenantUserInviteForm({ endpoint, options, targetUserId }: {
             </Select></label>
           <label className="space-y-2 text-sm"><span>{t("role")}</span>
             <Select name="role_id" required defaultValue=""><option value="">{t("choose")}</option>
-              {options.roles.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+              {options.roles.map((entry) => <option key={entry.id} value={entry.id}>{formatRoleName(entry, locale)}</option>)}
             </Select></label>
           {scope && scope !== "tenant" && !scopeUnavailable ? <label className="space-y-2 text-sm"><span>{t("scope")}</span>
             <Select name="scope_id" required defaultValue="" key={scope}><option value="">{t("choose")}</option>

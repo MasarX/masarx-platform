@@ -1,57 +1,46 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import {
-  DEMO_USERS,
+  DRIVER_TABS,
+  STRINGS,
+  TAB_SCREENS,
   expectMinTapTarget,
-  signIn,
-  signOut,
+  menuButton,
+  openShell,
+  tab,
 } from "./helpers/app";
 
-// Accessibility spot checks. We target the WCAG 2.1 AA tap-target guideline
-// (44x44 CSS px) and the accessible-name contract across primary CTAs.
+// Accessibility spot checks. We target the 44x44 CSS px tap-target baseline
+// and the accessible-name contract across primary controls.
 
 test.describe("FieldOps mobile accessibility", () => {
   test.beforeEach(async ({ page }) => {
-    await signOut(page);
-    await signIn(page, DEMO_USERS.driver.email, DEMO_USERS.driver.password);
+    await openShell(page);
   });
 
   test("every primary bottom tab meets the 44x44 tap-target guideline", async ({
     page,
   }) => {
-    const tabKeys = ["home", "tasks", "route", "scan", "outbox", "more"] as const;
-    for (const key of tabKeys) {
-      const tab = page.getByTestId(`mobile-shell-tab-${key}`);
-      await expect(
-        tab,
-        `Tab "${key}" must be mounted before measuring tap target`,
-      ).toBeVisible();
-      await expectMinTapTarget(tab, 44, `bottom tab "${key}"`);
+    for (const label of DRIVER_TABS) {
+      await expect(tab(page, label), `Tab "${label}" must be mounted before measuring tap target`).toBeVisible();
+      await expectMinTapTarget(tab(page, label), 44, `bottom tab "${label}"`);
     }
   });
 
-  test("header menu toggle meets the 44x44 tap-target guideline", async ({
+  test("header menu button meets the 44x44 tap-target guideline", async ({
     page,
   }) => {
-    // Previously fixmed because the hamburger rendered at 36x36 on web
-    // (violated WCAG 2.5.5). Raised to 44x44 on 2026-04-23 alongside the
-    // drawerClose and role-avatar controls.
-    const menuToggle = page.getByTestId("mobile-menu-toggle");
-    await expect(
-      menuToggle,
-      "Hamburger menu toggle should render in the header",
-    ).toBeVisible();
-    await expectMinTapTarget(menuToggle, 44, "header hamburger toggle");
+    await expect(menuButton(page), "Menu button should render in the app bar").toBeVisible();
+    await expectMinTapTarget(menuButton(page), 44, "app bar menu button");
   });
 
   test("every tab surfaces an accessible name", async ({ page }) => {
-    const tabs = page.getByRole("tab");
-    await expect(tabs.nth(5), "Bottom tab bar should expose at least 6 role=tab nodes").toBeAttached();
-    const count = await tabs.count();
-    for (let index = 0; index < count; index += 1) {
-      const tab = tabs.nth(index);
-      const name = await tab.getAttribute("aria-label");
-      const text = (await tab.textContent())?.trim() || "";
+    const tabs = page.getByRole("tablist").getByRole("tab");
+    await expect(tabs, "Bottom tab bar should expose one role=tab node per driver tab").toHaveCount(DRIVER_TABS.length);
+    for (let index = 0; index < DRIVER_TABS.length; index += 1) {
+      const current = tabs.nth(index);
+      const name = await current.getAttribute("aria-label");
+      const text = (await current.textContent())?.trim() || "";
       expect(
         (name && name.trim().length > 0) || text.length > 0,
         `Tab #${index} must expose either an aria-label or visible text`,
@@ -59,14 +48,21 @@ test.describe("FieldOps mobile accessibility", () => {
     }
   });
 
-  test("role avatar carries a descriptive accessibility label", async ({
+  test("role and sign-out controls carry descriptive accessible names", async ({
     page,
   }) => {
-    // The role avatar must advertise the role label plus the sign-out gesture.
-    const avatar: Locator = page.getByLabel(/Role .+\.\s+Long press to sign out\./i).first();
+    await tab(page, "More").click();
+    await expect(TAB_SCREENS.More(page)).toBeVisible();
     await expect(
-      avatar,
-      "Role avatar must expose a descriptive aria-label for screen readers",
+      page.getByRole("button", {
+        name: STRINGS.more.switchRole.replace("{role}", STRINGS.header.roles.driver),
+        exact: true,
+      }),
+      "The active role control must name the role",
     ).toBeVisible();
+    await expect(
+      page.getByTestId("mobile-v2-more-sign-out"),
+      "The sign-out control must expose a descriptive accessible name",
+    ).toHaveAccessibleName(STRINGS.more.signOut);
   });
 });

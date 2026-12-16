@@ -88,6 +88,19 @@ export function logDebugFailure(context: string, error: unknown, namespace = "fi
   });
 }
 
+const reportedUncataloguedKeys = new Set<string>();
+
+/**
+ * A server row key with no FieldOps catalog label (a new tile id or stage): report it once per key, so the caller can
+ * show the row's own text as a last resort. Callers use the catalog whenever it has the key.
+ */
+export function reportUncataloguedLabel(context: string, key: string): void {
+  const id = `${context}:${key}`;
+  if (reportedUncataloguedKeys.has(id)) return;
+  reportedUncataloguedKeys.add(id);
+  logDebugFailure(context, `No catalog label for key "${key}"`);
+}
+
 export function installGlobalCrashHandler(
   callback: (error: unknown, context: MobileCrashContext) => void
 ): MobileCrashHandlerDisposer | null {

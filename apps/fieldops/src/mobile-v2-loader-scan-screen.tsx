@@ -5,7 +5,7 @@
 
 import * as React from "react";
 import { Pressable, ScrollView, Text as NativeText, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 
 import { FxIcon } from "./mobile-v2-icon";
 import {
@@ -29,7 +29,7 @@ import { isMobileV2LoaderReadbackScanEntry } from "./mobile-v2-loader-readback";
 import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
 import { normalizeMobileV2LoaderBarcodeInput } from "./mobile-v2-loader-scan-input";
 import { buildMobileV2LoaderSubmitControlState } from "./mobile-v2-loader-submit-control";
-import { getStrings, resolveLocaleCode } from "./i18n";
+import { getStrings, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
   MOBILE_V2_FONT_MONO,
@@ -111,7 +111,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
   // Same wording as submitControl.label, from the catalog.
   const submitLabel = allVisibleScansConfirmed
     ? copy.scansConfirmed
-    : (willConfirmBulk ? copy.confirmScans : pendingScanCount === 1 ? copy.submitScanOne : copy.submitScanOther)
+    : selectFieldOpsPluralForm(copy, willConfirmBulk ? "confirmScans" : "submitScan", resolveLocaleCode(props.locale), pendingScanCount)
         .replace("{count}", () => formatMobileV2Number(pendingScanCount, props.locale));
   const barcodeReady =
     onBarcodeEntry !== undefined && normalizeMobileV2LoaderBarcodeInput(barcodeValue).length > 0;
@@ -249,7 +249,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
         <FxCol gap={MOBILE_V2_SPACING.lg}>
           <FxSectionHead
             theme={theme}
-            label={copy.actionsHeading
+            label={selectFieldOpsPluralForm(copy, "actionsHeading", resolveLocaleCode(props.locale), policy.actions.length)
               .replace("{enabled}", () => formatMobileV2Number(enabledActions.length, props.locale))
               .replace("{total}", () => formatMobileV2Number(policy.actions.length, props.locale))}
           />
@@ -350,21 +350,25 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
                 blurOnSubmit
                 accessibilityLabel={copy.barcodeInput}
                 testID="mobile-v2-loader-barcode-input"
-                style={{
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  borderWidth: 1,
-                  borderRadius: MOBILE_V2_RADII.input,
-                  color: theme.ink,
-                  flex: 1,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  minHeight: 50,
-                  minWidth: 0,
-                  paddingHorizontal: MOBILE_V2_SPACING["3xl"],
-                  paddingVertical: MOBILE_V2_SPACING["2xl"],
-                }}
+                style={resolveFieldOpsInputStyle(
+                  {
+                    backgroundColor: theme.surface,
+                    borderColor: theme.border,
+                    borderWidth: 1,
+                    borderRadius: MOBILE_V2_RADII.input,
+                    color: theme.ink,
+                    flex: 1,
+                    fontFamily: MOBILE_V2_FONT_MONO,
+                    fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                    minHeight: 50,
+                    minWidth: 0,
+                    paddingHorizontal: MOBILE_V2_SPACING["3xl"],
+                    paddingVertical: MOBILE_V2_SPACING["2xl"],
+                  },
+                  barcodeValue,
+                  copy.barcodePlaceholder,
+                )}
               />
               <FxButton
                 theme={theme}
@@ -468,10 +472,13 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
 
       <FxStickyAction
         theme={theme}
-        sub={`${copy.stickySub
-          .replace("{mode}", () => (props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower))
-          .replace("{pending}", () => formatMobileV2Number(pendingScanCount, props.locale))
-          .replace("{actions}", () => formatMobileV2Number(enabledActions.length, props.locale))}${
+        sub={`${strings.lookupScreen.metaPair
+          .replace("{primary}", () => (props.mode === "bulk" ? copy.modeBulkLower : copy.modeSingleLower))
+          .replace("{secondary}", () => strings.lookupScreen.metaPair
+            .replace("{primary}", () => selectFieldOpsPluralForm(copy, "stickyPending", resolveLocaleCode(props.locale), pendingScanCount)
+              .replace("{count}", () => formatMobileV2Number(pendingScanCount, props.locale)))
+            .replace("{secondary}", () => selectFieldOpsPluralForm(copy, "stickyActions", resolveLocaleCode(props.locale), enabledActions.length)
+              .replace("{count}", () => formatMobileV2Number(enabledActions.length, props.locale))))}${
           willConfirmBulk ? copy.stickyConfirmAbove.replace("{threshold}", () => formatMobileV2Number(policy.confirmThreshold, props.locale)) : ""
         }${allVisibleScansConfirmed ? copy.stickySaved : ""}`}
       >

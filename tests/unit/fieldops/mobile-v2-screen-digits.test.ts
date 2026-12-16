@@ -11,7 +11,7 @@ import * as React from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
-import { AR_STRINGS, EN_STRINGS } from "../../../apps/fieldops/src/i18n";
+import { AR_STRINGS, EN_STRINGS, formatFieldOpsTemplate } from "../../../apps/fieldops/src/i18n";
 import { MOBILE_V2_PREVIEW_MORE_OUTBOX, MOBILE_V2_PREVIEW_USER } from "../../../apps/fieldops/src/fixtures/mobile-v2-more-fixtures";
 import { MOBILE_V2_PREVIEW_PICKUPS } from "../../../apps/fieldops/src/fixtures/mobile-v2-pickups-fixtures";
 import { MOBILE_V2_PREVIEW_ROUTE } from "../../../apps/fieldops/src/fixtures/mobile-v2-route-fixtures";
@@ -139,7 +139,7 @@ test("Route and Today ETAs keep Latin digits and a separate cache key in ar-AE",
 
 test.each(TODAY_LOCALES)("today shows every count and the distance in %s digits", (locale, strings, d) => {
   renderIn(locale, React.createElement(MobileV2TodayScreen, {
-    theme, locale, done: 3, total: 8, pending: 4, failed: 1, slaRisk: 2, etaFinish: "17:40", distanceKm: 12,
+    theme, locale, done: 3, total: 8, pending: 4, failed: 1, slaRisk: 7, etaFinish: "17:40", distanceKm: 12,
     codExpected: 150, codCurrency: "SAR",
     blockers: ["A", "B", "C", "D", "E", "F"].map((key) => ({ key, title: `Check ${key}` })),
     activeStop: { id: "stop-1", seq: 5, customer: "Test Recipient", address: "Test Address", sla: "10:30", cod: 50, codCurrency: "SAR", fragile: false, parcels: 47 },
@@ -151,9 +151,9 @@ test.each(TODAY_LOCALES)("today shows every count and the distance in %s digits"
     t.preShiftNeeded.replace("{count}", d.blockers),
     `${d.done}/${d.total}`,
     `${d.pct}%`,
-    t.pendingFailed.replace("{pending}", d.pending).replace("{failed}", d.failed),
+    strings === EN_STRINGS ? "4 pending · 1 failed" : d === LATIN ? "4 معلّقات · فاشلة واحدة" : "٤ معلّقات · فاشلة واحدة",
     strings.stop.distanceKm.replace("{km}", d.km),
-    t.slaRiskOther.replace("{count}", d.sla),
+    strings === EN_STRINGS ? "7 stops at SLA risk" : d === LATIN ? "محطات معرّضة لخطر تجاوز مهلة الخدمة: 7" : "محطات معرّضة لخطر تجاوز مهلة الخدمة: ٧",
     t.continueA11y.replace("{seq}", d.seq),
     t.continueStop.replace("{seq}", d.seq),
     t.parcels.replace("{count}", d.parcels),
@@ -175,7 +175,7 @@ describe.each(TODAY_LOCALES)("shell and map in %s", (locale, strings, d) => {
 
   test("the sync banner shows the queued count in the label and the chip", () => {
     renderIn(locale, React.createElement(SyncBanner, { online: false, syncing: false, queueCount: 47 }));
-    expect(shown()).toContain(strings.shell.pendingOffline.replace("{count}", d.parcels));
+    expect(shown()).toContain(strings.shell.pendingOfflineMany.replace("{count}", d.parcels));
     expect(shown()).toContain(strings.shell.queuedRequests.replace("{count}", d.parcels));
   });
 
@@ -186,7 +186,7 @@ describe.each(TODAY_LOCALES)("shell and map in %s", (locale, strings, d) => {
     });
     renderIn(locale, tabs(47));
     const label = language === "ar" ? "المهام" : "Tasks";
-    expect(shown()).toContain(strings.shell.tabPending.replace("{label}", label).replace("{count}", d.parcels));
+    expect(shown()).toContain(strings.shell.tabPendingMany.replace("{label}", label).replace("{count}", d.parcels));
     expect(screen.getByText(d.parcels)).toBeTruthy();
     if (d === LATIN) expect(shown()).not.toMatch(/[٠-٩]/);
     cleanup();
@@ -282,7 +282,7 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
 ];
 
 // The profile stats follow the display locale from the theme context.
-test.each(TODAY_LOCALES)("the profile stats show %s digits", (locale, _strings, d) => {
+test.each(TODAY_LOCALES)("the profile stats show %s digits", (locale, strings, d) => {
   const seed = MOBILE_V2_PREVIEW_PROFILE;
   renderIn(locale, React.createElement(MobileV2ProfileScreen, {
     theme, role: seed.role, identity: seed.identity, documents: seed.documents, appStatus: seed.appStatus,
@@ -290,13 +290,14 @@ test.each(TODAY_LOCALES)("the profile stats show %s digits", (locale, _strings, 
     stats: { deliveredToday: 47, failedToday: 58, codToday: 99, onTimeRate: 38, rating: 8, streakDays: 12 },
   }));
   const text = shown();
-  for (const expected of [d.parcels, d.n58, d.n99, `${d.pct}%`, `${d.km}d streak`, d === LATIN ? "8.0" : "٨٫٠"]) {
+  const streakExpected = formatFieldOpsTemplate(strings.profileScreen.streakDaysMany, { days: d.km }, locale);
+  for (const expected of [d.parcels, d.n58, d.n99, `${d.pct}%`, streakExpected, d === LATIN ? "8.0" : "٨٫٠"]) {
     expect(text).toContain(expected);
   }
 });
 
 // The document expiry chips on the same screen use the same digits: one expires in 12 days, one in 2 months.
-test.each(TODAY_LOCALES)("the profile expiry chips show %s digits", (locale, _strings, d) => {
+test.each(TODAY_LOCALES)("the profile expiry chips show %s digits", (locale, strings, d) => {
   const seed = MOBILE_V2_PREVIEW_PROFILE;
   const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
   renderIn(locale, React.createElement(MobileV2ProfileScreen, {
@@ -305,8 +306,8 @@ test.each(TODAY_LOCALES)("the profile expiry chips show %s digits", (locale, _st
     documents: [{ ...seed.documents[0]!, expiryIso: inDays(12) }, { ...seed.documents[1]!, expiryIso: inDays(60) }],
   }));
   const text = shown();
-  expect(text).toContain(`Expires in ${d.km}d`);
-  expect(text).toContain(`Expires in ${d.sla}mo`);
+  expect(text).toContain(formatFieldOpsTemplate(strings.profileScreen.expiryInDaysMany, { days: d.km }, locale));
+  expect(text).toContain(formatFieldOpsTemplate(strings.profileScreen.expiryInMonthsTwo, { months: d.sla }, locale));
 });
 
 describe.each(SCREENS)("%s", (_name, screenFor) => {
