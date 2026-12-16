@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -167,7 +168,10 @@ function ensureImage(docker, {
   const cached = findCachedImage(docker, images);
   if (cached) return cached;
 
-  mkdirSync(path.dirname(lockDir), { recursive: true });
+  const parentDir = path.dirname(lockDir);
+  if (!existsSync(parentDir)) {
+    mkdirSync(parentDir, { recursive: true });
+  }
   const ownerToken = `${process.pid}-${randomUUID()}`;
   const deadline = now() + lockTimeoutMs;
 

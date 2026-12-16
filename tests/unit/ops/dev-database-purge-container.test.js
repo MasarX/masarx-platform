@@ -1,5 +1,6 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const {
   existsSync,
   mkdirSync,
@@ -13,6 +14,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const {
   cachedImages,
+  defaultLockDir,
   ensureImage,
   pullMirrors,
 } = require('./dev-database-purge-container.cjs');
@@ -283,6 +285,39 @@ describe('dev-database-purge-container image cache and pull serialization', () =
       expect(pulls).toEqual([gcrMirror]);
       expect(existsSync(lockDir)).toBe(false);
     });
+  });
+
+  test('works under Jest isolation when lockDir sits directly inside os.tmpdir() like defaultLockDir', () => {
+    expect(path.dirname(defaultLockDir)).toBe(tmpdir());
+    const lockDir = path.join(tmpdir(), `dev-purge-pull-isolation-${randomUUID()}.lock`);
+    try {
+      const pulls = [];
+      const docker = (args) => {
+        if (args[0] === 'image' && args[1] === 'inspect') return { status: 1, stdout: '', stderr: '' };
+        if (args[0] === 'pull') {
+          pulls.push(args[1]);
+          return { status: 0, stdout: 'pulled', stderr: '' };
+        }
+        throw new Error(`Unexpected docker command: ${args.join(' ')}`);
+      };
+
+      expect(ensureImage(docker, { lockDir })).toBe(gcrMirror);
+      expect(pulls).toEqual([gcrMirror]);
+      expect(existsSync(lockDir)).toBe(false);
+
+      // Also verify stale-lock reclaim (renameSync + rmSync) directly under os.tmpdir().
+      mkdirSync(lockDir);
+      writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({
+        pid: 999_999,
+        token: 'dead-worker',
+        createdAt: 1_000,
+      }));
+      expect(ensureImage(docker, { lockDir, isPidAlive: () => false })).toBe(gcrMirror);
+      expect(pulls).toEqual([gcrMirror, gcrMirror]);
+      expect(existsSync(lockDir)).toBe(false);
+    } finally {
+      rmSync(lockDir, { recursive: true, force: true });
+    }
   });
 
   test('rehearse helper always launches docker run with --pull=never and never skips cache checks under Jest', () => {
