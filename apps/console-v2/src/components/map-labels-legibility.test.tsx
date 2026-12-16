@@ -16,9 +16,17 @@ afterEach(() => {
 });
 
 function sizePlot(width: number, height: number) {
-  vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockReturnValue(
-    new DOMRect(0, 0, width, height),
-  );
+  vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 0,
+    width,
+    height,
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: height,
+    toJSON: () => ({}),
+  } as DOMRect);
 }
 
 function crowdedMap() {
