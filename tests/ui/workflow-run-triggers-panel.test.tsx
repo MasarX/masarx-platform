@@ -485,7 +485,10 @@ describe("typed workflow trigger RPC arguments", () => {
         workflowTemplateId="template-a"
         incomingTriggers={[]}
         outgoingTriggers={[]}
-        workflowTemplates={[{ id: "template-a", name: "Template A" }]}
+        workflowTemplates={[
+          { id: "template-a", name: "Template A" },
+          { id: "template-b", name: "Template B" },
+        ]}
         workflowRunStatusOptions={workflowRunStatusOptions}
         appBasePath="/portal"
         capabilities={["workflow_runs.write"]}
