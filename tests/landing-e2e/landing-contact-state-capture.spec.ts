@@ -1,6 +1,9 @@
 import { type Locator, type Route, expect, test } from "@playwright/test";
 
-import { captureFullPageIfEnabled, resolveEvidencePath } from "../e2e/utils/evidence";
+import {
+  captureFullPageIfEnabled,
+  resolveEvidencePath,
+} from "../e2e/utils/evidence";
 import {
   LANDING_CONTACT_ENDPOINT_MOCK,
   LANDING_CONTACT_ROUTE,
@@ -10,7 +13,6 @@ import {
 } from "./helpers";
 
 const evidenceGroup = "landing-contact-interaction-states";
-const evidencePath = (...segments: string[]) => resolveEvidencePath(evidenceGroup, ...segments);
 type ContactResponse = (route: Route) => Promise<void>;
 
 async function setContactInputs(form: Locator) {
@@ -22,7 +24,6 @@ async function setContactInputs(form: Locator) {
 }
 
 test.describe("landing contact interaction capture", () => {
-  // The assertions always run; E2E_CAPTURE_UI=1 also writes the screenshots.
   test("captures validating, submitting, success, error, and dedupe states", async ({ page }) => {
     await patchRuntimeConfig(page, {
       contactEndpoint: LANDING_CONTACT_ENDPOINT_MOCK,
@@ -54,7 +55,7 @@ test.describe("landing contact interaction capture", () => {
     await setContactInputs(formLocator);
     await submitButton.click();
     await expect(statusLocator).toContainText("Please enter a valid email.");
-    await captureFullPageIfEnabled(page, evidencePath, "landing-contact-validation.png");
+    await captureFullPageIfEnabled(page, resolveEvidencePath, evidenceGroup, "landing-contact-validation.png");
 
     // Submitting/in-flight state.
     activeContactResponse = routePayloadWithDelay({ ok: true }, 200, 650);
@@ -66,7 +67,7 @@ test.describe("landing contact interaction capture", () => {
     );
     await submitButton.click();
     await expect(statusLocator).toContainText("Sending...");
-    await captureFullPageIfEnabled(page, evidencePath, "landing-contact-submitting.png");
+    await captureFullPageIfEnabled(page, resolveEvidencePath, evidenceGroup, "landing-contact-submitting.png");
     await submitResponse;
 
     // Success state.
@@ -75,7 +76,7 @@ test.describe("landing contact interaction capture", () => {
     await setContactInputs(formLocator);
     await submitButton.click();
     await expect(statusLocator).toHaveText("Your request is under review.");
-    await captureFullPageIfEnabled(page, evidencePath, "landing-contact-success.png");
+    await captureFullPageIfEnabled(page, resolveEvidencePath, evidenceGroup, "landing-contact-success.png");
 
     // Generic error state.
     activeContactResponse = routePayload({ ok: false }, 500);
@@ -83,7 +84,7 @@ test.describe("landing contact interaction capture", () => {
     await setContactInputs(formLocator);
     await submitButton.click();
     await expect(statusLocator).toContainText("Something went wrong");
-    await captureFullPageIfEnabled(page, evidencePath, "landing-contact-error.png");
+    await captureFullPageIfEnabled(page, resolveEvidencePath, evidenceGroup, "landing-contact-error.png");
 
     // Deduped success message.
     activeContactResponse = routePayload({ ok: true, deduped: true }, 200);
@@ -93,6 +94,6 @@ test.describe("landing contact interaction capture", () => {
     await expect(statusLocator).toHaveText(
       "Your request was already received.",
     );
-    await captureFullPageIfEnabled(page, evidencePath, "landing-contact-deduped.png");
+    await captureFullPageIfEnabled(page, resolveEvidencePath, evidenceGroup, "landing-contact-deduped.png");
   });
 });

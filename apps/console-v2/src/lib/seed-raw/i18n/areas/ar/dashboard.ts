@@ -145,6 +145,10 @@ const messages: CatalogShape<typeof English> = {
       global: 'الافتراضي العام',
       tenant: 'قاعدة المستأجر',
       client: 'قاعدة العميل',
+      sender: 'قاعدة المرسل',
+      source: 'قاعدة المصدر',
+      resource: 'قاعدة المورد',
+      other: 'قاعدة أخرى',
     },
     col: {
       task: 'المهمة',

@@ -145,6 +145,10 @@ const messages = {
       global: 'Global default',
       tenant: 'Tenant rule',
       client: 'Client rule',
+      sender: 'Sender rule',
+      source: 'Source rule',
+      resource: 'Resource rule',
+      other: 'Other rule',
     },
     col: {
       task: 'Task',
