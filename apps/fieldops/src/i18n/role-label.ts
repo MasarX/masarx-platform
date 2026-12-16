@@ -1,6 +1,5 @@
-import { resolveUiMessages } from "@masarx/config";
+import { formatRoleName, resolveRoleTemplateLabel, resolveUiMessages } from "@masarx/config";
 import type { MobileLocaleMode } from "../mobile-shell-display";
-import { isolateFieldOpsValue } from "./bidi";
 import { AR_STRINGS } from "./strings-ar";
 import { EN_STRINGS } from "./strings-en";
 
@@ -27,7 +26,6 @@ function readSharedRoleMessages(locale: MobileLocaleMode) {
   const values = ownEntry(ownEntry(ui, "resourceDetail"), "values");
   return {
     userTypes: ownEntry(values, "user_type"),
-    roleTemplates: ownEntry(values, "role_template"),
     fallback: readText(ownEntry(ownEntry(ui, "signedInRole"), "fallback")) ?? "",
   };
 }
@@ -66,20 +64,25 @@ function readWorkRoleLabel(role: unknown, locale: MobileLocaleMode): string | nu
 
 /**
  * An eligible role from `ui_get_fieldops_active_role_v1`, which returns `role_key` (`rbac_roles.key`) and `label`
- * (`rbac_roles.name`, one English-seeded column) but no work-role field. In order: a known work role's catalog label;
- * a seeded role template's label from the shared catalog `ui.resourceDetail.values.role_template`; the tenant's own
- * name as stored, isolated for mixed-direction text; else the translated fallback. Never the role key.
+ * (`rbac_roles.name`, one English-seeded column) but no work-role field. A role-template key is named only by the
+ * shared helper `formatRoleName` (packages/config/src/role-name.ts, #2311): its catalog label while the role keeps its
+ * seeded name, else the tenant's stored name, isolated in Arabic. Any other key reads as a known work role's catalog
+ * label, else the stored name through the same helper, else the translated fallback. Never the role key alone.
  */
 export function resolveFieldOpsActiveRoleLabel(
   role: { readonly roleKey: string; readonly label: string | null },
   locale: MobileLocaleMode,
 ): string {
-  const workRole = readWorkRoleLabel(role.roleKey, locale);
-  if (workRole !== null) return workRole;
-  const shared = readSharedRoleMessages(locale);
   const key = normalizeRoleKey(role.roleKey);
-  const template = key !== null ? readText(ownEntry(shared.roleTemplates, key)) : null;
-  if (template !== null) return template;
-  const serverName = readText(role.label)?.trim() ?? null;
-  return serverName !== null ? isolateFieldOpsValue(serverName, locale) : shared.fallback;
+  const name = readText(role.label)?.trim() ?? null;
+  // Only the key decides whether this is a seeded template, so a renamed template still reaches `formatRoleName`.
+  const isRoleTemplate = key !== null && resolveRoleTemplateLabel({ key }, locale) !== null;
+  if (!isRoleTemplate) {
+    const workRole = readWorkRoleLabel(key, locale);
+    if (workRole !== null) return workRole;
+    if (name === null) return readSharedRoleMessages(locale).fallback;
+  }
+  // The callers show this as plain text (a `<Text>` child or a `{role}` substitution) and isolate nothing themselves,
+  // so the isolating `formatRoleName`, not `roleDisplayName`, keeps each name isolated exactly once.
+  return formatRoleName({ key, name }, locale);
 }

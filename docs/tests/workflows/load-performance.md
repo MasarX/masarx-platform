@@ -15,7 +15,15 @@ measures the accepted response using a reserved upstream domain. The
 [performance profile](../../../config/ci/load-performance.json) pins the k6
 and PostgreSQL extension releases and defines the fixed iteration, concurrency
 and HTTP rate budgets. The runner checks release module checksums before building
-and verifies the linked modules against those pins.
+and verifies the linked modules against those pins. Before the build, the
+[k6 Go modules action](../../../.github/actions/k6-go-modules/action.yml)
+restores the Go module cache for those pins. Only the `main`
+[cache warmer](../../../.github/workflows/warm-ci-npm-cache.yml) saves it, and
+it checks for the exact cache key and reads back its stored size. The load
+performance job checks a restore offline. Go recomputes each pinned archive
+checksum in a fresh module cache and checks the separately cached `go.mod`
+against the copy in the verified archive. A failed check clears the restore.
+The build downloads and verifies the modules before use ([#2147](https://github.com/MasarX/masarx-platform/issues/2147)).
 
 The profile records the p95 ceilings in milliseconds. The k6 scripts also
 enforce their own thresholds, including their p99 limits where declared. The

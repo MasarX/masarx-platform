@@ -61,7 +61,8 @@ export async function waitForDashboardHealthReady(
 
   const dashboard = page.locator(`[data-testid="${appKey}-dashboard-ready"]`);
   await expect(dashboard).toHaveCount(1, { timeout: 10_000 });
-  await expect(dashboard.getByText(email, { exact: true })).toHaveCount(1, {
+  const identity = dashboard.locator('[data-evidence-mask="dashboard-identity"]');
+  await expect(identity.getByText(email, { exact: true })).toHaveCount(1, {
     timeout: 10_000,
   });
   await expect(

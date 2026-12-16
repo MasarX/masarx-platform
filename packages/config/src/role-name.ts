@@ -30,8 +30,9 @@ function readLabel(
  * (#2298), whose English entries equal the seeded names (tests/unit/frontend/role-template-catalog-coverage.test.js).
  * A role is seeded while it still has its template's seeded English name: by its key when the screen has it, else by
  * that name (Console's invite options carry no key). Null for a tenant's own or renamed role, whose stored name the
- * caller shows as stored and isolated. Display only: values sent to the server, sorting, filters and access stay on
- * the stored key, id and name.
+ * caller shows as stored and isolated. Display and on-screen search only: table search and "contains" filters match
+ * this label as well as the stored name and key (#2315); values sent to the server, sorting and access stay on the
+ * stored key, id and name.
  */
 export function resolveRoleTemplateLabel(
   role: RoleNameSource,

@@ -31,8 +31,13 @@ const checkHistory = (...jobs) => ({
 test.each([
   ['earlier failed standalone apply', true, false, 'refused', 'previous apply failed at run 41'],
   ['later failed Tier 3 apply', false, true, 'refused', 'previous apply failed at run 43'],
+  ['later failed nested Tier 3 apply', false, true, 'refused', 'previous apply failed at run 43', 'nested'],
+  ['direct promotion after the reusable suite', true, false, 'allow', 'previous apply at run 43 concluded success', 'direct'],
+  ['direct promotion skipped after the suite', false, false, 'allow', 'previous apply at run 41 concluded success', 'direct-skipped'],
+  ['nested promotion skipped by the suite', false, false, 'allow', 'previous apply at run 41 concluded success', 'nested-skipped'],
   ['pre-cutover Tier 3 run without any deploy job', false, false, 'allow', 'previous apply at run 41 concluded success'],
-])('uses DEV recovery history across the cutover: %s', async (_label, oldFailure, newFailure, result, detail) => {
+  ['nested Tier 3 was skipped by ref classification', false, false, 'allow', 'previous apply at run 41 concluded success', 'skipped'],
+])('uses DEV recovery history across the cutover: %s', async (_label, oldFailure, newFailure, result, detail, layout = null) => {
   const decisions = [];
   const completed = { run_attempt: 1, status: 'completed', conclusion: 'failure', updated_at: latest };
   const previous = withCheckSuite({ ...completed, id: 41 });
@@ -40,8 +45,15 @@ test.each([
     { path: `example/repo/.github/workflows/public-ci.yml@${tip}` },
   ] });
   const oldJob = jobRecord(411, { conclusion: oldFailure ? 'failure' : 'success' });
-  const newJob = jobRecord(431, { name: 'promote-dev / database', conclusion: 'failure', completed_at: later });
-  if (newFailure) tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/deploy.yml@${tip}` });
+  const newJob = jobRecord(431, {
+    name: layout === 'nested' ? 'tier3 / promote-dev / database' : 'promote-dev / database',
+    conclusion: newFailure ? 'failure' : 'success', completed_at: later,
+  });
+  if (layout) tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/nightly-suite.yml@${tip}` });
+  const hasDatabase = newFailure || layout === 'direct';
+  if (hasDatabase || layout?.endsWith('-skipped')) {
+    tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/deploy.yml@${tip}` });
+  }
   const get = jest.fn(endpoint => {
     const url = new URL(endpoint, 'https://example.test');
     if (url.pathname === '/git/ref/heads/main') return { object: { sha: tip } };
@@ -51,7 +63,10 @@ test.each([
     }
     if (url.pathname === '/check-suites/141/check-runs') return checkHistory(oldJob);
     if (url.pathname === '/check-suites/143/check-runs') {
-      return url.searchParams.get('check_name') === newJob.name && newFailure ? checkHistory(newJob) : checkHistory();
+      const name = url.searchParams.get('check_name');
+      const skipped = { skipped: 'tier3', 'direct-skipped': 'promote-dev', 'nested-skipped': 'tier3 / promote-dev' };
+      if (name === skipped[layout]) return checkHistory(jobRecord(431, { name, conclusion: 'skipped' }));
+      return name === newJob.name && hasDatabase ? checkHistory(newJob) : checkHistory();
     }
     if (url.pathname === '/actions/jobs/411') return oldJob;
     if (url.pathname === '/actions/jobs/431') return newJob;
@@ -230,7 +245,7 @@ test.each(activeStates.flatMap(status => [1, 2].map(attempt => [status, attempt]
     } });
     expect(result).toBe('allow');
     expect(decisions).toContain('G2: no previous apply found');
-    expect(get).toHaveBeenCalledWith('/check-suites/142/check-runs?check_name=database&filter=all&per_page=100', 1);
+    expect(get).toHaveBeenCalledWith('/check-suites/142/check-runs?check_name=database&filter=all&per_page=100');
   },
 );
 
@@ -241,8 +256,8 @@ test.each(activeStates)('defers a %s database check while honoring the earlier a
   } });
   expect(result).toBe('refused');
   expect(decisions).toContain('G2: previous apply failed at run 42; re-arm required');
-  expect(get).toHaveBeenCalledWith('/actions/jobs/421', 1);
-  expect(get).not.toHaveBeenCalledWith('/actions/jobs/422', 1);
+  expect(get).toHaveBeenCalledWith('/actions/jobs/421');
+  expect(get).not.toHaveBeenCalledWith('/actions/jobs/422');
 });
 
 test.each([
@@ -284,8 +299,8 @@ test.each(['main', 'dev'])('a later failed rerun on %s takes precedence over a n
   });
   expect(result).toBe('refused');
   expect(decisions).toContain('G2: previous apply failed at run 42; re-arm required');
-  expect(get).toHaveBeenCalledWith('/actions/jobs/431', 1);
-  expect(get).toHaveBeenCalledWith('/actions/jobs/422', 1);
+  expect(get).toHaveBeenCalledWith('/actions/jobs/431');
+  expect(get).toHaveBeenCalledWith('/actions/jobs/422');
 });
 
 test('reads only runs that can change the latest database apply across both branches', async () => {
@@ -302,7 +317,8 @@ test('reads only runs that can change the latest database apply across both bran
   });
   expect(result).toBe('refused');
   expect(decisions).toContain('G2: previous apply failed at run 42; re-arm required');
-  expect(get.mock.calls.filter(([, attempts]) => attempts === 1).map(([endpoint]) => endpoint.split('?')[0]))
+  expect(get.mock.calls.map(([endpoint]) => endpoint.split('?')[0])
+    .filter(endpoint => endpoint.startsWith('/check-suites/') || endpoint.startsWith('/actions/jobs/')))
     .toEqual(['/check-suites/141/check-runs', '/actions/jobs/411', '/check-suites/142/check-runs', '/actions/jobs/421']);
 });
 
@@ -315,7 +331,7 @@ test.each(['success', 'failure', 'cancelled', 'skipped', 'timed_out', 'action_re
     expect(result).toBe('allow');
     expect(decisions).toContain('G2: no previous apply found');
     expect(get.mock.calls.filter(([endpoint]) => endpoint === '/actions/jobs/422'))
-      .toEqual(conclusion === 'skipped' ? [] : [['/actions/jobs/422', 1]]);
+      .toEqual(conclusion === 'skipped' ? [] : [['/actions/jobs/422']]);
   },
 );
 
@@ -501,7 +517,7 @@ test.each([
   ['HTTP error', new Response(null, { status: 500 }), 'GitHub API returned HTTP 500 for /git/ref/heads/main'],
   ['missing main ref', new Response(null, { status: 404 }), 'GitHub API returned HTTP 404 for /git/ref/heads/main'],
   ['malformed main SHA', Response.json({ object: { sha: [tip] } }), 'Invalid main tip'],
-  ['network error', null, 'Connection failed for [redacted]'],
+  ['network error', null, 'GitHub API read failed for /git/ref/heads/main: Connection failed for [redacted]'],
 ])('fails closed on %s without publishing a deployment output', async (_label, response, detail) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-guard-'));
   const env = {
@@ -511,23 +527,17 @@ test.each([
     GITHUB_OUTPUT: path.join(dir, 'output'),
   };
   const fetchRequest = jest.fn();
-  const serverError = response?.status === 500;
-  if (serverError) fetchRequest.mockResolvedValue(response);
-  else if (response) fetchRequest.mockResolvedValueOnce(response);
+  if (response) fetchRequest.mockResolvedValueOnce(response);
   else fetchRequest.mockRejectedValueOnce(new Error('Connection failed for ' + env.GH_TOKEN));
   const reportError = jest.spyOn(console, 'error').mockImplementation(() => {});
-  if (serverError) jest.useFakeTimers();
   try {
-    const result = guard(env, fetchRequest);
-    if (serverError) await jest.advanceTimersByTimeAsync(3000);
-    await expect(result).resolves.toBe(1);
-    expect(fetchRequest).toHaveBeenCalledTimes(serverError ? 3 : 1);
+    await expect(guard(env, fetchRequest)).resolves.toBe(1);
+    expect(fetchRequest).toHaveBeenCalledTimes(1);
     expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(false);
     const message = `Guard could not verify GitHub deployment state: ${detail}`;
     expect(fs.readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')).toBe(`## DEV database guard\n\n- ${message}\n`);
     expect(reportError).toHaveBeenCalledWith(`::error::${message}`);
   } finally {
-    if (serverError) jest.useRealTimers();
     reportError.mockRestore();
     fs.rmSync(dir, { recursive: true, force: true });
   }

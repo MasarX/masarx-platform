@@ -2216,7 +2216,7 @@ test.each([
     const widget = screen.getByTestId("bulk-actions-print-progress");
     expect(widget).not.toHaveAttribute("aria-busy");
     expect(within(widget).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
-    if (unverified) expect(widget).toHaveTextContent("Download opened; backend completion unverified");
+    if (unverified) expect(widget).toHaveTextContent("Download opened; completion not confirmed yet");
     if (unverified) {
       expect(widget.querySelector(".animate-spin, .animate-pulse")).toBeNull();
       expect(widget).not.toHaveTextContent("100%");
@@ -2232,13 +2232,13 @@ test.each([
     await act(async () => { jest.advanceTimersByTime(4000); });
     const minimized = screen.getByTestId("bulk-actions-print-progress-minimized");
     expect(minimized).toHaveTextContent(unverified
-      ? "Download opened; backend completion unverified" : "Download started");
+      ? "Download opened; completion not confirmed yet" : "Download started");
     expect(getWorkflowRunOutputStatusMock).toHaveBeenCalledTimes(observedCalls);
     if (unverified) expect(minimized.querySelector(".animate-spin, .animate-pulse")).toBeNull();
     await user.click(minimized);
     const expanded = screen.getByTestId("bulk-actions-print-progress");
     expect(expanded).not.toHaveAttribute("aria-busy");
-    if (unverified) expect(expanded).toHaveTextContent("This panel is no longer checking backend completion.");
+    if (unverified) expect(expanded).toHaveTextContent("This panel is no longer checking for completion.");
     await user.click(within(expanded).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByTestId("bulk-actions-print-progress")).not.toBeInTheDocument();
   } finally {
@@ -2516,7 +2516,7 @@ test("print bulk actions surface SQL authorization failures without retrying", a
 
   await waitFor(() => {
     expect(
-      screen.getByText("Capability denied: workflow_runs.read")
+      screen.getByText("You do not have permission for this action. Ask your organization admin for access.")
     ).toBeInTheDocument();
   });
   expect(progressWorkflowRunUntilWaitMock).toHaveBeenCalledTimes(1);
@@ -2957,7 +2957,7 @@ test("bulk actions show disabled reason when permission is missing", () => {
       label: "Request settings change",
       href: "/console/settings/request",
       execution: { type: "navigate" },
-      disabledReason: "Requires settings.request capability.",
+      disabledReason: "You do not have permission for this action. Ask your organization admin for access.",
     },
   ];
 
@@ -2969,9 +2969,9 @@ test("bulk actions show disabled reason when permission is missing", () => {
   expect(button).toBeDisabled();
   expect(button).toHaveAttribute(
     "title",
-    "Requires settings.request capability."
+    "You do not have permission for this action. Ask your organization admin for access."
   );
-  expect(button).toHaveAccessibleDescription("Requires settings.request capability.");
+  expect(button).toHaveAccessibleDescription("You do not have permission for this action. Ask your organization admin for access.");
 });
 
 test("bulk actions enable workflow actions with rpc", () => {
@@ -3084,10 +3084,10 @@ test("resolveResourceBulkActions keeps capability-gated actions visible", () => 
   );
 
   expect(updateAction?.disabledReason).toBe(
-    "Requires shipments.write capability."
+    "You do not have the shipment update permission. Ask your organization admin for access."
   );
   expect(downloadAction?.disabledReason).toBe(
-    "Requires labels.download capability."
+    "You do not have the labels download permission. Ask your organization admin for access."
   );
 });
 

@@ -76,7 +76,7 @@ async function openPanelA11y(params: {
     );
     if ((await panel.count()) > 0) {
       await expect(panel).toBeVisible();
-      await expectNoAxeViolations(new AxeBuilder({ page }));
+      await expectNoAxeViolations(new AxeBuilder({ page }), `${scopeLabel} ${panelKey} panel`);
     }
     await control.first().click();
     return true;
@@ -187,7 +187,7 @@ for (const config of appConfigs) {
           `[data-testid="${config.resourceTestIdPrefix}-detail"]`
         )
       ).toBeVisible();
-      await expectNoAxeViolations(new AxeBuilder({ page }));
+      await expectNoAxeViolations(new AxeBuilder({ page }), `${config.label} detail`);
     });
   });
 }

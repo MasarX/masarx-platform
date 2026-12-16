@@ -1503,7 +1503,7 @@ export function WebhookTesterModule() {
                 <div className="kvgrid__row">
                   <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.replay')}</span>
                   <span className="kvgrid__val mono">
-                    {linkedInboxContext?.replay_count != null ? fill(t('integrationsWebhookTester.webhookTesterModule.attempts'), { replay_count: String(linkedInboxContext.replay_count) }) : t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}
+                    {linkedInboxContext?.replay_count != null ? tCount('integrationsWebhookTester.webhookTesterModule.attempts', Number(linkedInboxContext.replay_count)) : t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}
                   </span>
                 </div>
                 <div className="kvgrid__row">

@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import { type ContextStore, useContextStore, useContextStoreValue } from "./context-store";
+import { DirectionProvider } from "./direction-context";
+import type { UiDirection } from "./direction-utils";
 
 export type ThemeMode = "light" | "dark" | "system";
 type ResolvedTheme = "light" | "dark";
@@ -65,7 +67,13 @@ function persistTheme(theme: ThemeMode) {
 /**
  * Theme provider that syncs system preference with stored overrides.
  */
-export function ThemeProvider({ children }: { children?: React.ReactNode }) {
+export function ThemeProvider({
+  children,
+  dir,
+}: {
+  children?: React.ReactNode;
+  dir?: UiDirection;
+}) {
   // "system" first so server and client render alike; the stored choice loads after mount.
   const [theme, setThemeState] = React.useState<ThemeMode>("system");
   const [resolvedTheme, setResolvedTheme] =
@@ -118,9 +126,15 @@ export function ThemeProvider({ children }: { children?: React.ReactNode }) {
   );
   const store = useContextStore(value);
 
+  const content = dir ? (
+    <DirectionProvider dir={dir}>{children ?? null}</DirectionProvider>
+  ) : (
+    children ?? null
+  );
+
   return (
     <ThemeContext.Provider value={store}>
-      {children ?? null}
+      {content}
     </ThemeContext.Provider>
   );
 }

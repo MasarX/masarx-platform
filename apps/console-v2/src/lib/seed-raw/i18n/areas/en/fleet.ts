@@ -313,7 +313,14 @@ const messages = {
       reasonLabel: 'Out-of-service reason',
       reasonRequired: 'Reason is required before marking a vehicle out-of-service.',
       doneOne: 'Vehicle marked out-of-service - {plate}',
-      doneMany: 'Out-of-service update complete - {ok}/{n} vehicles',
+      doneMany: {
+        zero: 'Out-of-service update complete - {ok}/{count} vehicles',
+        one: 'Out-of-service update complete - {ok}/1 vehicle',
+        two: 'Out-of-service update complete - {ok}/2 vehicles',
+        few: 'Out-of-service update complete - {ok}/{count} vehicles',
+        many: 'Out-of-service update complete - {ok}/{count} vehicles',
+        other: 'Out-of-service update complete - {ok}/{count} vehicles',
+      },
       failed: 'Vehicle status could not be updated. Try again.',
     },
     tabs: {

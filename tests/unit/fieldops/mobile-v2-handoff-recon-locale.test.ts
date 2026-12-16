@@ -55,7 +55,7 @@ test.each(["en", "ar"] as const)("reconciliation parcel, mismatch and summary co
     expect(screen.getByText(digits.format(value))).toBeTruthy();
   }
   expect(screen.getByText("/" + digits.format(summary.total))).toBeTruthy();
-  expect(screen.getByText(copy.mismatchUnit.replace("{count}", digits.format(12)))).toBeTruthy();
+  expect(screen.getByText(copy.mismatchUnitMany.replace("{count}", digits.format(12)))).toBeTruthy();
 });
 
 test.each([null, "invalid"])("an absent or malformed submission time uses the Arabic fallback (%s)", (value) => {

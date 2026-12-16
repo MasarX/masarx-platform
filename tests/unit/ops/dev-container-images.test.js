@@ -1,6 +1,6 @@
 const { spawnSync } = require('node:child_process');
 const { createHash, createHmac, randomBytes, webcrypto } = require('node:crypto');
-const { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { once } = require('node:events');
@@ -9,6 +9,7 @@ const { parse } = require('yaml');
 const repo = resolve(__dirname, '../../..');
 const imageDir = join(repo, 'config/ops/images/dev-runtime');
 const commit = 'a'.repeat(40);
+const nightlyRef = 'MasarX/masarx-platform/.github/workflows/nightly.yml@refs/heads/main';
 const next = 'b'.repeat(40);
 const sha256 = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
 const image = name => readFileSync(join(imageDir, name), 'utf8');
@@ -32,11 +33,12 @@ afterEach(() => {
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
-test('only protected main push can publish and reruns must repeat the gate', () => {
+test('only protected main Nightly can publish and reruns must repeat the gate', () => {
   const workflow = parse(readFileSync(join(repo, '.github/workflows/dev-container-images.yml'), 'utf8'));
-  expect(workflow.on).toEqual({ push: { branches: ['main'] }, workflow_dispatch: null });
+  expect(workflow.on).toEqual({ workflow_call: null, workflow_dispatch: null });
   expect(workflow.permissions).toEqual({});
   const { 'ci-gate': gate, publish } = workflow.jobs;
+  expect(gate.if).toContain("github.repository == 'MasarX/masarx-platform'");
   expect(gate.if).toContain("github.ref == 'refs/heads/main' && github.ref_protected");
   expect(gate.permissions).toEqual({ actions: 'read', checks: 'read', contents: 'read' });
   expect(gate.steps[1].run).toContain('require-ci-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" gh');
@@ -46,8 +48,11 @@ test('only protected main push can publish and reruns must repeat the gate', () 
     environment: 'dev-container-images',
     permissions: { contents: 'read', packages: 'write', 'id-token': 'write', attestations: 'write' },
   });
-  expect(publish.if).toContain("github.event_name == 'push' && needs.ci-gate.outputs.attempt == github.run_attempt");
+  expect(publish.if).toBe(
+    "${{ github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository) && needs.ci-gate.outputs.attempt == github.run_attempt }}",
+  );
   const build = publish.steps.find(step => step.run === 'bash config/ops/images/dev-runtime/publish.sh');
+  expect(build.env.MASARX_ENABLE_GHCR_BUILDCACHE).toBe("${{ vars.MASARX_ENABLE_GHCR_BUILDCACHE || 'false' }}");
   for (const name of ['DEV_RUNTIME_BROWSER_PROFILE', 'DEV_RUNTIME_TURNSTILE_SITE_KEY']) {
     expect(build.env[name]).toBe('${{ secrets.' + name + ' }}');
     expect(image('publish.sh')).toContain('process.env.' + name);
@@ -233,20 +238,28 @@ test.each([
   ['wrong Cache-Control', 'Cache-Control: no-store-extra\r\n' + json, 1],
   ['missing Content-Type', noStore, 1],
   ['wrong Content-Type', noStore + 'Content-Type: application/jsonp\r\n', 1],
-])('frontend smoke check exits as expected for %s', (_case, headers, status) => {
+  ['Docker cleanup failure', noStore + json, 19, 19],
+  ['health and Docker cleanup failures', '', 1, 19],
+  ['Docker start and cleanup failures', noStore + json, 17, 19, 17],
+])('frontend smoke check exits and cleans up as expected for %s', (_case, headers, status, removeStatus = 0, startStatus = 0) => {
   const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
   const origin = 'https://console.example.test';
+  const smokeDir = join(directory(), 'smoke');
   const result = spawnSync(bash, ['--noprofile', '--norc', '-s', '--', 'frontend', commit, origin], {
     cwd: repo,
     encoding: 'utf8',
     timeout: 5000,
-    env: { ...process.env, BASH_ENV: '', SMOKE_HEADERS: headers, SMOKE_ORIGIN: origin },
+    env: { ...process.env, BASH_ENV: '', SMOKE_HEADERS: headers, SMOKE_ORIGIN: origin,
+      SMOKE_DIR: smokeDir, SMOKE_REMOVE_STATUS: String(removeStatus), SMOKE_START_STATUS: String(startStatus) },
     input: String.raw`
+mktemp() { mkdir -- "$SMOKE_DIR" && printf '%s' "$SMOKE_DIR"; }
 docker() {
   case "$1" in
-    run) printf 'container' ;;
+    create|run) printf 'container' ;;
+    start) return "$SMOKE_START_STATUS" ;;
     port) printf '127.0.0.1:8080' ;;
-    exec|rm) ;;
+    exec) ;;
+    rm) printf 'docker %s\n' "$*" >&2; return "$SMOKE_REMOVE_STATUS" ;;
     *) return 2 ;;
   esac
 }
@@ -267,7 +280,57 @@ source config/ops/images/dev-runtime/smoke-frontends.sh
 `,
   });
   expect(result.error).toBeUndefined();
+  expect(existsSync(smokeDir)).toBe(false);
   expect(result.status).toBe(status);
+  const removals = result.stderr.split('\n').filter(line => line.startsWith('docker rm '));
+  expect(removals).toEqual(Array(status === 0 ? 4 : 1).fill('docker rm -f -v container'));
+});
+
+test.each([
+  ['network-conflict', []],
+  ['volume-create', ['network rm owned-network']],
+  ['db-create', ['volume rm owned-volume', 'network rm owned-network']],
+  ['db-start', ['rm -f -v owned-db', 'volume rm owned-volume', 'network rm owned-network']],
+  ['foreign-volume', ['rm -f -v owned-db', 'network rm owned-network']],
+])('migration smoke cleanup after %s only removes resources it created', (failure, removals) => {
+  const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  const log = join(directory(), 'docker.log');
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-s', '--', 'migration', commit], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 5000,
+    env: { ...process.env, BASH_ENV: '', SMOKE_DOCKER_LOG: log, SMOKE_FAILURE: failure },
+    input: String.raw`
+docker() {
+  printf '%s\n' "$*" >> "$SMOKE_DOCKER_LOG"
+  case "$1 $2" in
+    'run --rm') printf '2.0.0' ;;
+    'network create')
+      if [[ "$SMOKE_FAILURE" == network-conflict ]]; then printf 'foreign-network'; return 17; fi
+      printf 'owned-network' ;;
+    'volume create')
+      if [[ "$SMOKE_FAILURE" == volume-create ]]; then printf 'foreign-volume'; return 17; fi
+      printf 'owned-volume' ;;
+    'create --network')
+      if [[ "$SMOKE_FAILURE" == db-create ]]; then printf 'foreign-db'; return 17; fi
+      printf 'owned-db' ;;
+    'start owned-db'|'run --detach') return 17 ;;
+    'volume inspect')
+      if [[ "$SMOKE_FAILURE" == foreign-volume ]]; then printf 'foreign-owner'; else printf '%s' "$MASARX_SLOT_ID"; fi ;;
+  esac
+}
+node() { printf 'synthetic'; }
+openssl() { printf 'synthetic\n'; }
+source config/ops/images/dev-runtime/smoke-migrate.sh
+`,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(17);
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  expect(calls.filter(line => /^(rm |volume rm |network rm )/.test(line))).toEqual(removals);
+  if (failure !== 'network-conflict') {
+    expect(calls).toContain('volume create --label io.masarx.smoke.migration=synthetic');
+  }
 });
 
 test('manifest contains exactly the release identity, seven digest references and independent input seals', async () => {
@@ -278,7 +341,8 @@ test('manifest contains exactly the release identity, seven digest references an
     kong: 'gateway.example.test', landing: 'landing.example.test', portal: 'portal.example.test' };
   const profile = JSON.stringify({ hosts: Object.fromEntries(Object.entries(hosts).reverse()), anon_key: key });
   const env = { GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'MasarX/masarx-platform',
-    GITHUB_EVENT_NAME: 'push', GITHUB_SHA: commit, GITHUB_RUN_ID: '21', GITHUB_RUN_ATTEMPT: '2' };
+    GITHUB_REF_PROTECTED: 'true', GITHUB_WORKFLOW_REF: nightlyRef,
+    GITHUB_EVENT_NAME: 'schedule', GITHUB_SHA: commit, GITHUB_RUN_ID: '21', GITHUB_RUN_ATTEMPT: '2' };
   const digest = sha256('synthetic image');
   const digests = Object.fromEntries(products.map(name => [name, digest]));
   const args = { env, digests, profile, edgeInventory: inventoryBytes };
@@ -299,7 +363,13 @@ test('manifest contains exactly the release identity, seven digest references an
     },
   });
   expect(Object.keys(edge).sort()).toEqual(['caddy', 'tailscale']);
-  expect(() => makeManifest({ ...args, env: { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' } })).toThrow(/identity/);
+  const manual = { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' };
+  expect(makeManifest({ ...args, env: manual })).toEqual(manifest);
+  for (const overrides of [
+    { GITHUB_EVENT_NAME: 'push' }, { GITHUB_REF_PROTECTED: 'false' },
+    { GITHUB_WORKFLOW_REF: nightlyRef.replace('nightly.yml', 'dev-container-images.yml') },
+    { GITHUB_REF: 'refs/heads/MAIN' }, { GITHUB_REPOSITORY: 'fork/masarx-platform' },
+  ]) expect(() => makeManifest({ ...args, env: { ...manual, ...overrides } })).toThrow(/identity/);
   expect(() => makeManifest({ ...args, env: { ...env, GITHUB_RUN_ATTEMPT: '01' } })).toThrow(/identity/);
   expect(() => makeManifest({ ...args, digests: { ...digests, portal: 'latest' } })).toThrow(/digest/);
   expect(() => makeManifest({ ...args, profile: JSON.stringify({ hosts, anon_key: token(randomBytes(32), {
@@ -316,15 +386,97 @@ test.each(products)('%s uses pinned stage bases and a locked, fileless npm build
   expect(bases.some(base => base.includes(`/node:${version}-`))).toBe(true);
   expect(dockerfile).toContain('npm ci --ignore-scripts');
   expect(dockerfile).not.toMatch(/^COPY\s+\.\s|^COPY .*\b(?:\.env|secrets|credentials)\b/m);
+  // Multi-stage cache ordering: only manifests/lockfiles enter before npm ci; app source copies come after.
+  const [beforeInstall, afterInstall] = dockerfile.split(/RUN .*npm ci --ignore-scripts[^\n]*\n/);
+  expect(afterInstall).toBeDefined();
+  expect(beforeInstall).toContain('COPY .nvmrc package.json package-lock.json ./');
+  const lockfile = JSON.parse(readFileSync(join(repo, 'package-lock.json'), 'utf8'));
+  const workspaceManifestDirs = Object.values(lockfile.packages || {})
+    .filter(entry => entry && entry.link === true && typeof entry.resolved === 'string')
+    .map(entry => entry.resolved)
+    .sort();
+  expect(workspaceManifestDirs.length).toBeGreaterThan(0);
+  for (const dir of workspaceManifestDirs) {
+    expect(beforeInstall).toContain(`COPY ${dir}/package.json ${dir}/`);
+  }
+  expect(beforeInstall).not.toMatch(/^COPY (?:apps\/|packages\/|scripts\/|assets\/|supabase\/functions\/|docs\/|config\/)\s/m);
+  expect(afterInstall).toMatch(/^COPY apps\/ apps\/$/m);
+  expect(afterInstall).toMatch(/^COPY packages\/ packages\/$/m);
   const ignore = readFileSync(join(repo, '.dockerignore'), 'utf8');
   for (const line of ['.git', '**/.env*', '**/secrets', '**/test-results']) expect(ignore.split('\n')).toContain(line);
   if (service === 'migrate') {
+    expect(beforeInstall).not.toContain('COPY --from=deno');
+    expect(afterInstall).toMatch(/^COPY --from=deno \/deno \/usr\/local\/bin\/deno$/m);
     expect(dockerfile).toContain('CMD ["/usr/local/bin/masarx-migrate"]');
     expect(dockerfile).not.toContain('browser_profile');
   } else {
     expect(dockerfile).toMatch(/^USER node$/m);
     expect(dockerfile).toContain('id=browser_profile,required=true');
   }
+});
+
+test('all five dev-runtime Dockerfiles share an identical AS build prefix through npm ci for 5-way local deduplication', () => {
+  const buildPrefixes = products.map(service => {
+    const dockerfile = image(service + '.Dockerfile');
+    const match = dockerfile.match(/(FROM docker\.io\/library\/node:[^\n]+ AS build\n[\s\S]*?RUN [^\n]*npm ci --ignore-scripts[^\n]*)/);
+    expect(match).not.toBeNull();
+    return match[1];
+  });
+  for (const prefix of buildPrefixes.slice(1)) {
+    expect(prefix).toBe(buildPrefixes[0]);
+  }
+});
+
+const consoleCacheFrom = ['--cache-from', 'type=registry,ref=ghcr.io/masarx/masarx-platform-console:buildcache'];
+const consoleCacheTo = ['--cache-to', 'type=registry,ref=ghcr.io/masarx/masarx-platform-console:buildcache,mode=max'];
+
+const unsetCache = {
+  GITHUB_REPOSITORY: 'MasarX/masarx-platform',
+  GITHUB_WORKFLOW_REF: nightlyRef,
+  GITHUB_EVENT_NAME: 'schedule',
+  GITHUB_REF: 'refs/heads/main',
+  GITHUB_REF_PROTECTED: 'true',
+};
+const nightlyCache = { ...unsetCache, MASARX_ENABLE_GHCR_BUILDCACHE: 'true' };
+
+test.each([
+  ['unset cache flag', unsetCache, []],
+  ['disabled cache', { ...nightlyCache, MASARX_ENABLE_GHCR_BUILDCACHE: 'false' }, []],
+  ['non-boolean cache flag', { ...nightlyCache, MASARX_ENABLE_GHCR_BUILDCACHE: '1' }, []],
+  ['scheduled main', nightlyCache, [...consoleCacheFrom, ...consoleCacheTo]],
+  ['manual Nightly', { ...nightlyCache, GITHUB_EVENT_NAME: 'workflow_dispatch' }, [...consoleCacheFrom, ...consoleCacheTo]],
+  ['direct dispatch', { ...nightlyCache, GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_WORKFLOW_REF: nightlyRef.replace('nightly.yml', 'dev-container-images.yml') }, consoleCacheFrom],
+  ['push', { ...nightlyCache, GITHUB_EVENT_NAME: 'push' }, consoleCacheFrom],
+  ['pull request', { ...nightlyCache, GITHUB_EVENT_NAME: 'pull_request' }, consoleCacheFrom],
+  ['unprotected main', { ...nightlyCache, GITHUB_REF_PROTECTED: 'false' }, consoleCacheFrom],
+  ['feature branch', { ...nightlyCache, GITHUB_REF: 'refs/heads/feat/test' }, consoleCacheFrom],
+  ['fork', { ...nightlyCache, GITHUB_REPOSITORY: 'fork/masarx-platform' }, consoleCacheFrom],
+])('publish.sh BuildKit registry cache args for %s', (_label, envOverrides, expectedArgs) => {
+  const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
+  const env = { ...process.env, BASH_ENV: '', ...envOverrides };
+  if (!Object.prototype.hasOwnProperty.call(envOverrides, 'MASARX_ENABLE_GHCR_BUILDCACHE')) {
+    delete env.MASARX_ENABLE_GHCR_BUILDCACHE;
+  }
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-u', '-o', 'pipefail', '-c',
+    'source config/ops/images/dev-runtime/publish.sh; mapfile -t args < <(buildkit_cache_args ghcr.io/masarx/masarx-platform-console); if (( ${#args[@]} > 0 )); then printf "%s\\n" "${args[@]}"; fi'], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 5000,
+    env,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(0);
+  const lines = result.stdout.trim() === '' ? [] : result.stdout.trim().split('\n');
+  expect(lines).toEqual(expectedArgs);
+});
+
+test('publish.sh pins the docker-container BuildKit builder image by immutable SHA-256 digest', () => {
+  const script = readFileSync(join(repo, 'config/ops/images/dev-runtime/publish.sh'), 'utf8');
+  expect(script).toMatch(
+    /docker buildx create --name "\$builder" --driver docker-container[\s\\]+--driver-opt image=moby\/buildkit@sha256:[0-9a-f]{64}[\s\\]+--use/,
+  );
+  expect(script).not.toMatch(/moby\/buildkit:(?:buildx-stable-1|latest)/);
 });
 
 test.each(['console', 'portal'])('%s opts into standalone and the health headers per image build', async service => {
