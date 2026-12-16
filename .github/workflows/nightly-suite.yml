@@ -75,7 +75,7 @@ jobs:
           name: nightly-extended-diagnostics-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ci-reports/nightly-extended/summary.txt
-            ci-reports/nightly-extended/failure-tails.log
+            ci-reports/nightly-extended/outcomes.jsonl
           if-no-files-found: warn
           retention-days: 3
           include-hidden-files: false
