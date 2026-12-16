@@ -28,11 +28,11 @@ import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
 jest.mock(
-  require.resolve("react", { paths: [resolve(__dirname, "../../../apps/fieldops")] }),
+  require.resolve("react", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops")] }),
   () => jest.requireActual("react"),
 );
 jest.mock(
-  require.resolve("expo-camera", { paths: [resolve(__dirname, "../../../apps/fieldops/src")] }),
+  require.resolve("expo-camera", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops/src")] }),
   () => ({
     CameraView: () => null,
     useCameraPermissions: () => [{ granted: true }, jest.fn()],
