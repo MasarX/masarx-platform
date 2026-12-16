@@ -1,11 +1,24 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(8);
+SELECT plan(10);
 
 SELECT has_function('api', 'ui_cod_to_reconcile_count_v1', ARRAY[]::text[]);
 SELECT ok(NOT has_function_privilege('anon', 'api.ui_cod_to_reconcile_count_v1()', 'EXECUTE'),
   'anonymous sessions cannot execute the COD count');
+
+-- Derive the expected actor from the applied migration record, so a re-stamped
+-- file name that the registry write does not follow fails here.
+SELECT is(
+  (SELECT sv.system_actor FROM public.settings_versions AS sv
+    WHERE sv.category = 'ui_read_registry'
+      AND sv.change_reason = 'Add the COD reconciliation work filter to the existing scoped list'),
+  COALESCE(
+    (SELECT 'migration:' || migration.version || '_' || migration.name || '.sql'
+       FROM supabase_migrations.schema_migrations AS migration
+      WHERE migration.name = 'ui_cod_to_reconcile_count_v1'),
+    'missing applied migration ui_cod_to_reconcile_count_v1'),
+  'the COD registry version names the migration file that wrote it');
 
 CREATE FUNCTION pg_temp.test_dashboard_cod_count()
 RETURNS SETOF text
@@ -21,7 +34,7 @@ DECLARE
   dispatcher_user UUID := gen_random_uuid();
   access_policy JSONB;
   policy_version INTEGER;
-  expected BIGINT;
+  reconcile_ids UUID[];
 BEGIN
   INSERT INTO public.organizations (id, name, slug) VALUES
     (own_org, 'COD Count Test Tenant', 'cod-count-' || own_org),
@@ -49,38 +62,67 @@ BEGIN
   PERFORM public.upsert_settings_value_v1(
     'access_control_policy', 'tenant', own_org, access_policy, policy_version, 'Rollback-only COD count fixture');
 
-  WITH shipment_fixture AS (
-    INSERT INTO public.shipments (organization_id, client_id, service_type, tracking_number, status, box_count, cod_amount, cod_currency)
+  -- Collected and shortfall rows need reconciliation; the pending row and the
+  -- other tenant's collected row must stay out of the count and drilldown.
+  WITH fixture (label, organization_id, client_id, cod_amount, payment) AS (
     VALUES
-      (own_org, own_client, 'delivery', 'COD-COUNT-COLLECTED-' || own_org, 'delivered', 1, 100, 'SAR'),
-      (own_org, own_client, 'delivery', 'COD-COUNT-PENDING-' || own_org, 'delivered', 1, 0, 'SAR'),
-      (other_org, other_client, 'delivery', 'COD-COUNT-OTHER-' || other_org, 'delivered', 1, 100, 'SAR')
-    RETURNING id, organization_id, client_id, cod_amount
+      ('COLLECTED', own_org, own_client, 100::numeric,
+        '{"outcome":"collected","method":"cash","expected_amount":100,"collected_amount":100,"currency":"SAR"}'::jsonb),
+      ('SHORTFALL', own_org, own_client, 100,
+        '{"outcome":"collected","method":"cash","expected_amount":100,"collected_amount":90,"variance_amount":10,"discrepancy_kind":"shortfall","currency":"SAR"}'),
+      ('PENDING', own_org, own_client, 0,
+        '{"outcome":"collected","method":"cash","expected_amount":0,"collected_amount":0,"currency":"SAR"}'),
+      ('OTHER', other_org, other_client, 100,
+        '{"outcome":"collected","method":"cash","expected_amount":100,"collected_amount":100,"currency":"SAR"}')
+  ), shipment_fixture AS (
+    INSERT INTO public.shipments (organization_id, client_id, service_type, tracking_number, status, box_count, cod_amount, cod_currency)
+    SELECT organization_id, client_id, 'delivery', 'COD-COUNT-' || label || '-' || organization_id, 'delivered', 1, cod_amount, 'SAR'
+    FROM fixture
+    RETURNING id, organization_id, client_id, tracking_number
+  ), action_fixture AS (
+    INSERT INTO public.shipment_actions (
+      shipment_id, organization_id, client_id, action_type, action_category, canonical_status,
+      action_data, timestamp, performed_by_system
+    )
+    SELECT shipment.id, shipment.organization_id, shipment.client_id, 'status_change', 'operational', 'delivered',
+      jsonb_build_object('delivery_completion', jsonb_build_object('payment_collection', fixture.payment)),
+      now(), 'pgtap.dashboard_cod_count'
+    FROM shipment_fixture AS shipment
+    JOIN fixture ON shipment.tracking_number = 'COD-COUNT-' || fixture.label || '-' || fixture.organization_id
+    RETURNING id, shipment_id
   )
-  INSERT INTO public.shipment_actions (
-    shipment_id, organization_id, client_id, action_type, action_category, canonical_status,
-    action_data, timestamp, performed_by_system
-  )
-  SELECT id, organization_id, client_id, 'status_change', 'operational', 'delivered',
-    jsonb_build_object('delivery_completion', jsonb_build_object('payment_collection', jsonb_build_object(
-      'outcome', 'collected', 'method', 'cash', 'expected_amount', cod_amount, 'collected_amount', cod_amount, 'currency', 'SAR'
-    ))), now(), 'pgtap.dashboard_cod_count'
-  FROM shipment_fixture;
+  SELECT array_agg(action.id ORDER BY action.id) INTO STRICT reconcile_ids
+  FROM action_fixture AS action
+  JOIN shipment_fixture AS shipment ON shipment.id = action.shipment_id
+  WHERE shipment.tracking_number LIKE 'COD-COUNT-COLLECTED-%'
+     OR shipment.tracking_number LIKE 'COD-COUNT-SHORTFALL-%';
 
   PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
   PERFORM set_config('request.jwt.claim.sub', finance_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', finance_user, 'role', 'authenticated')::text, TRUE);
   SET LOCAL ROLE authenticated;
 
-  SELECT count(*) INTO expected
-  FROM jsonb_array_elements(api.ui_list_resource_v1('cod_entries', '{}', 10, 0)->'items') AS item
-  WHERE item#>>'{metadata,status}' IN ('collected', 'shortfall');
-  RETURN NEXT is(expected, 1::bigint, 'finance viewer list has one matching own-tenant row');
-  RETURN NEXT is(api.ui_cod_to_reconcile_count_v1(), expected, 'COD count equals the visible list filtered by payment status');
-  RETURN NEXT is(jsonb_array_length(api.ui_list_resource_v1('cod_entries', '{"needs_reconciliation":true}', 10, 0)->'items'),
-    1, 'the COD drilldown filter selects the same row as the count');
+  RETURN NEXT is(
+    (SELECT array_agg(item#>>'{metadata,status}' ORDER BY item#>>'{metadata,status}')
+       FROM jsonb_array_elements(api.ui_list_resource_v1('cod_entries', '{}', 10, 0)->'items') AS item
+      WHERE (item->>'id')::uuid = ANY (reconcile_ids)),
+    ARRAY['collected', 'shortfall'],
+    'the finance viewer list shows one collected and one shortfall own-tenant row');
+  RETURN NEXT is(
+    (SELECT array_agg((item->>'id')::uuid ORDER BY (item->>'id')::uuid)
+       FROM jsonb_array_elements(api.ui_list_resource_v1('cod_entries', '{}', 10, 0)->'items') AS item
+      WHERE item#>>'{metadata,status}' IN ('collected', 'shortfall')),
+    reconcile_ids,
+    'the visible list rows needing reconciliation are exactly the collected and shortfall rows');
+  RETURN NEXT is(api.ui_cod_to_reconcile_count_v1(), cardinality(reconcile_ids)::bigint,
+    'COD count equals the visible collected and shortfall rows');
+  RETURN NEXT is(
+    (SELECT array_agg((item->>'id')::uuid ORDER BY (item->>'id')::uuid)
+       FROM jsonb_array_elements(api.ui_list_resource_v1('cod_entries', '{"needs_reconciliation":true}', 10, 0)->'items') AS item),
+    reconcile_ids,
+    'the COD drilldown filter returns the same row IDs as the count');
   RETURN NEXT is((api.ui_list_resource_v1('cod_entries', '{}', 10, 0)->>'total')::bigint,
-    2::bigint, 'the unfiltered list retains the pending row and excludes the other tenant');
+    3::bigint, 'the unfiltered list retains the pending row and excludes the other tenant');
 
   PERFORM set_config('request.jwt.claim.sub', restricted_finance_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', restricted_finance_user, 'role', 'authenticated')::text, TRUE);

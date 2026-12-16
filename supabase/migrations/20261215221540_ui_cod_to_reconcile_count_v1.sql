@@ -52,7 +52,7 @@ BEGIN
 
   PERFORM public.upsert_settings_value_v1(
     'ui_read_registry', v_registry.scope_type, NULL, v_next,
-    'migration:20261210094752_ui_cod_to_reconcile_count_v1.sql', v_registry.schema_version,
+    'migration:20261215221540_ui_cod_to_reconcile_count_v1.sql', v_registry.schema_version,
     'Add the COD reconciliation work filter to the existing scoped list'
   );
 END;
