@@ -138,6 +138,8 @@ export const lookupCommandContractRow = (category: string, value: string): Looku
 // ---------- Dashboard ----------
 export const dashboardKpis = (): Promise<Array<{ label: string; key: string; value: number | string; delta?: string; tone?: string; spark?: number[] }>> =>
   ds.dashboardKpis();
+export const dashboardWorkCounts = (resources: string[]): Promise<Array<{ resource: string; total: number | null }>> =>
+  ds.dashboardWorkCounts(resources);
 
 // ---------- KPI rollups (Phase F1 / CLAIM-INSIGHTS-REPORTING) ----------
 //
@@ -3257,7 +3259,7 @@ export const api = {
   getCurrentUser, getCurrentScope, getCapabilities, hasCapability, setRole,
   getNavigation, getReadRegistry, getCommandRegistry, getSettingsCategories, getLookups, getDevRoles,
   hasConsoleLiveBackend, isConsoleSeedModeEnabled, hydrateConsoleLiveMetadata,
-  dashboardKpis,
+  dashboardKpis, dashboardWorkCounts,
   // Phase F1 (CLAIM-INSIGHTS-REPORTING) — KPI rollup resolver.
   compute_kpi_rollup_v1,
   // W11-1 / W8-4 — bank account balance projection.
