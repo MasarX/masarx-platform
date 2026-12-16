@@ -285,6 +285,11 @@ const messages = {
     ladder: {
       inherit: 'inherit',
       none: 'none',
+      fields: {
+        default_capacity: 'Default capacity',
+        prefer_internal: 'Prefer internal drivers',
+        allow_partner_handoff: 'Allow partner handoff',
+      },
       policyFields: {
         zero: '{count} policy fields',
         one: '1 policy field',
