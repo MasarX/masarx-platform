@@ -215,7 +215,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
         target: { value: 'Inline Recipient' },
       });
       fireEvent.change(within(modal).getByLabelText('Recipient phone'), {
-        target: { value: '+966500001111' },
+        target: { value: '+12025550111' },
       });
       fireEvent.change(within(modal).getByLabelText('Recipient email'), {
         target: { value: 'inline.recipient@example.com' },
@@ -255,7 +255,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
         recipient_id: undefined,
         new_recipient: expect.objectContaining({
           name: 'Inline Recipient',
-          phone_number: '+966500001111',
+          phone_number: '+12025550111',
           email: 'inline.recipient@example.com',
           external_id: 'EXT-RCP-INLINE',
           preferred_language: 'ar',
@@ -287,7 +287,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       id: 'rcp_inline_refetch',
       name: 'Inline Refetch Recipient',
       client_id: 'cl_inline_refetch',
-      phone_number: '+966500009901',
+      phone_number: '+12025550101',
       external_id: 'EXT-INLINE-REFETCH',
     };
     let recipientRows: Array<Record<string, unknown>> = [];
@@ -598,14 +598,14 @@ describe('ShipmentsModule · Create-shipment composer', () => {
                 id: 'rcp_first',
                 name: 'First Recipient Should Not Be Selected',
                 client_id: 'cl_duplicate',
-                phone_number: '+966500002222',
+                phone_number: '+12025550122',
                 external_id: 'EXT-FIRST',
               },
               {
                 id: 'rcp_duplicate',
                 name: 'Existing Duplicate Recipient',
                 client_id: 'cl_duplicate',
-                phone_number: '+966500001111',
+                phone_number: '+12025550111',
                 external_id: 'EXT-DUPLICATE',
               },
             ],
@@ -647,7 +647,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
         target: { value: 'Duplicate Draft' },
       });
       fireEvent.change(within(modal).getByLabelText('Recipient phone'), {
-        target: { value: '+966 50 000 1111' },
+        target: { value: '+1 202 555 0111' },
       });
       expect(await within(modal).findByText(/Existing recipient match/i)).toBeInTheDocument();
 
