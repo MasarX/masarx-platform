@@ -1164,6 +1164,13 @@
         ]
       },
       {
+        "status": "unsampled",
+        "reason": "New job (#2266). Its only run, branch dispatch 49905928231 (job 153808834363), failed after 2.4 minutes before completing the captures. Measure the first successful main run.",
+        "jobs": [
+          ".github/workflows/nightly-suite.yml/console-route-screenshots"
+        ]
+      },
+      {
         "status": "shortcut",
         "reason": "Routine DEV applies exclude a first full database apply.",
         "jobs": [
