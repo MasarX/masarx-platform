@@ -3,7 +3,7 @@ const messages = {
   workflowRuns: {
     runDrawerBody: {
       replayingFromStep: 'Replaying from step {value} · {run_id}',
-      replayAnimationPolicyMissing: 'Replay animation policy missing · ui_presentation_policy.workflow_replay_animation',
+      replayAnimationPolicyMissing: 'Replay animation policy missing',
       replayStarted: 'Replay started · {value}',
       replayCouldNotBe: 'Replay could not be started. Review the run and try again.',
       retryQueued: 'Retry queued · {label}',
@@ -33,8 +33,8 @@ const messages = {
       thisStepHasNot2: 'This step has not saved any output details yet.',
       actions: 'Actions',
       replayFromThisStep: 'Replay from this step',
-      openOperationTemplate: 'Open operation_template',
-      openOpTemplate: 'Open op_template · {op}',
+      openOperationTemplate: 'Open operation template',
+      openOpTemplate: 'Open operation template · {op}',
       decisionTrail: 'Decision trail',
       retry: 'Retry',
       abortRun: 'Abort run',

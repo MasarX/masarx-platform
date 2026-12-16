@@ -109,7 +109,7 @@ describe('AlertsModule', () => {
   it('denies the page entirely when alerts.read is missing', async () => {
     renderWithProviders(<AlertsModule />, { capabilities: [] });
     expect(
-      await screen.findByText(/Alerts management requires the alerts.read capability/i),
+      await screen.findByText(/You need permission to view alerts to manage them\./i),
     ).toBeInTheDocument();
   });
 

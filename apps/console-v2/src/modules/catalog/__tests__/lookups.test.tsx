@@ -138,7 +138,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     const newDef = await screen.findByRole('button', { name: /New definition/ });
     await user.click(newDef);
 
-    const categoryInput = await screen.findByPlaceholderText(/dispute_resolution/);
+    const categoryInput = await screen.findByPlaceholderText('e.g. disputes');
     fireEvent.change(categoryInput, { target: { value: 'phase_c3_test_category' } });
     const create = await screen.findByRole('button', { name: 'Create' });
     await user.click(create);
@@ -170,7 +170,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     const newVal = await screen.findByRole('button', { name: /New value/ });
     await user.click(newVal);
 
-    const valueInput = await screen.findByPlaceholderText(/snake_case/);
+    const valueInput = await screen.findByPlaceholderText('e.g. damaged');
     fireEvent.change(valueInput, { target: { value: 'piloting' } });
     const labelInput = await screen.findByPlaceholderText(/Display label/);
     fireEvent.change(labelInput, { target: { value: 'Piloting' } });
@@ -244,7 +244,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
     await user.click(await screen.findByRole('button', { name: /Select service_offering_status/ }));
     await user.click(await screen.findByRole('button', { name: /New value/ }));
-    fireEvent.change(await screen.findByPlaceholderText(/snake_case/), { target: { value: 'readback_pilot' } });
+    fireEvent.change(await screen.findByPlaceholderText('e.g. damaged'), { target: { value: 'readback_pilot' } });
     fireEvent.change(await screen.findByPlaceholderText(/Display label/), { target: { value: 'Readback Pilot' } });
     await user.click(await screen.findByRole('button', { name: /Add value/ }));
 

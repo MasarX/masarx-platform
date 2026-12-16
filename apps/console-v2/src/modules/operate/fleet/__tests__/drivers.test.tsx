@@ -1027,7 +1027,7 @@ describe('DriversModule (CLAIM-FLEET-DRIVERS)', () => {
     const eventTypeInput = await screen.findByPlaceholderText('Manual note');
     await user.clear(eventTypeInput);
     await user.type(eventTypeInput, 'manual_note');
-    await user.type(screen.getByPlaceholderText('Detail captured into payload.notes'), readbackMarker);
+    await user.type(screen.getByPlaceholderText('Detail captured with this driver event'), readbackMarker);
     await user.click(screen.getByRole('button', { name: /Note event/i }));
 
     await waitFor(() => {

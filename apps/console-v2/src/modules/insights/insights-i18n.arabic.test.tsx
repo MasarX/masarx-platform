@@ -229,7 +229,7 @@ describe('ReportingModule EN/AR rendering (#302)', () => {
   it('renders capability-denied state in English and Arabic', async () => {
     const denied = ['shipments.read'];
     const enView = renderWithProviders(<ReportingModule />, { locale: 'en', capabilities: denied });
-    const enHint = 'You do not have permission to view reporting projections (insights.read).';
+    const enHint = 'You do not have permission to view reporting projections.';
     expect(await screen.findByText(enHint)).toBeInTheDocument();
     enView.unmount();
 
