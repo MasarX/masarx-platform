@@ -23,8 +23,8 @@ function rule(source: string, selector: string) {
 }
 
 describe('DataTable phone layout', () => {
-  it.each(['en', 'ar'] as const)('isolates IDs inside the keyboard scroll area in %s', (locale) => {
-    const { container } = renderWithProviders(
+  it.each(['en', 'ar'] as const)('renders IDs in the keyboard scroll area in %s', (locale) => {
+    const { container, getByText } = renderWithProviders(
       <DataTable
         columns={[
           { key: 'tracking_number', label: 'Tracking', mono: true },
@@ -49,8 +49,10 @@ describe('DataTable phone layout', () => {
 
     const host = container.querySelector('.dt')!;
     expect(host).toHaveAttribute('tabindex', '0');
-    const codes = host.querySelectorAll('td.mono > bdi[dir="ltr"]');
-    expect(Array.from(codes, (code) => code.textContent)).toEqual(['SHP-9381200', 'TSK-2901']);
+    const selector = locale === 'ar' ? 'td.mono > bdi:not([dir])' : 'td.mono';
+    for (const code of ['SHP-9381200', 'TSK-2901']) {
+      expect(host).toContainElement(getByText(code, { selector }));
+    }
     expect(host.querySelector('td.cell-date')).toBeInTheDocument();
     const subject = host.querySelector('td.cell-date')?.previousElementSibling;
     expect(subject).toHaveTextContent('Delivery requested');

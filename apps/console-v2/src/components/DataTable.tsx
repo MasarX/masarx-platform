@@ -487,7 +487,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     rowDeepLink,
   } = props;
 
-  const { fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
+  const { dir: textDirection, fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
   // The default view keeps its stored English seed name; show it in the active language.
   const viewName = (id: string, v: { name?: string }) => (id === 'default' ? t('shell.table.defaultView') : v.name || id);
   const { hasCapability } = useIdentity();
@@ -1314,7 +1314,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     }
 
     const content = renderCellContent(c, r);
-    const isolate = c.mono && (typeof content === 'string' || typeof content === 'number');
+    const isolate =
+      textDirection === 'rtl' && c.mono && (typeof content === 'string' || typeof content === 'number');
     return (
       <td
         key={c.key}
@@ -1329,7 +1330,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
             : undefined
         }
       >
-        {isolate ? <bdi dir="ltr">{content}</bdi> : content}
+        {isolate ? <bdi>{content}</bdi> : content}
       </td>
     );
   }
