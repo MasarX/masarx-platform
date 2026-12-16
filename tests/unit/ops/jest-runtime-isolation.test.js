@@ -1,6 +1,7 @@
 'use strict';
 
 const dgram = require('node:dgram');
+const dns = require('node:dns');
 const fs = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');
@@ -10,11 +11,13 @@ const path = require('node:path');
 const tls = require('node:tls');
 const { once } = require('node:events');
 const { pathToFileURL } = require('node:url');
-const { execFile, spawn } = require('node:child_process');
+const { exec, execFile, execFileSync, execSync, fork, spawn, spawnSync } = require('node:child_process');
 const { promisify } = require('node:util');
 
 const networkError = /Jest isolation: blocked non-loopback network access/;
 const writeError = /Jest isolation: blocked write outside temporary directories/;
+const dnsError = /Jest isolation: blocked non-loopback DNS lookup/;
+const browserError = 'Jest isolation: blocked browser launch';
 const external = 'https://example.invalid';
 
 test('Unit and UI install isolation before other test setup', () => {
@@ -24,7 +27,7 @@ test('Unit and UI install isolation before other test setup', () => {
   }
 });
 
-test.each(['GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY', 'MASARX_RUNTIME_LEASE_DIR'])(
+test.each(['GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY', 'MASARX_RUNTIME_LEASE_DIR'])(
   'rejects accidental writes to %s in the runner environment',
   key => {
     expect(process.env[key]).toBeUndefined();
@@ -123,6 +126,103 @@ test('direct browser processes are blocked without breaking local subprocesses',
   expect(() => spawn(path.resolve('fixture', 'chromium'))).toThrow('Jest isolation: blocked browser launch');
   const result = await promisify(execFile)(process.execPath, ['--version']);
   expect(result.stdout.trim()).toBe(process.version);
+});
+
+test.each([
+  ['exec', () => exec('chromium --headless', () => {})],
+  ['execSync', () => execSync('"/ms-playwright/chromium_headless_shell-1/chrome-linux/headless_shell" --remote-debugging-pipe')],
+  ['sh -c', () => spawn('sh', ['-c', 'cd /ms-playwright && webkit-1/pw_run.sh --inspector-pipe'])],
+  ['shell option', () => spawnSync('exec google-chrome --headless', { shell: true })],
+  ['cmd wrapper', () => execFileSync('cmd.exe', ['/d', '/s', '/c', 'pw\\chrome-win\\chrome.exe'])],
+  ['headless_shell', () => execFile('/ms-playwright/chrome-linux/headless_shell', () => {})],
+  ['WebKit pw_run.sh', () => spawn('/ms-playwright/webkit-1/pw_run.sh', ['--inspector-pipe'])],
+  ['fork', () => fork(path.resolve('fixture', 'pw_run.sh'))],
+  ['fork execPath', () => fork('fixture.js', [], { execPath: '/usr/bin/firefox' })],
+])('%s cannot start a browser process', (_, attempt) => {
+  expect(attempt).toThrow(browserError);
+});
+
+test('subprocesses never inherit host runner paths or the job token', async () => {
+  const host = Object.entries(process.env)
+    .filter(([key, value]) => key.startsWith('GITHUB_') && (key === 'GITHUB_TOKEN' || path.isAbsolute(value)));
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    expect(host.map(([key]) => key)).toEqual(expect.arrayContaining(['GITHUB_EVENT_PATH', 'GITHUB_WORKSPACE']));
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jest-isolation-'));
+  try {
+    const probe = path.join(dir, 'probe.js');
+    fs.writeFileSync(probe, `
+      const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('GITHUB_')));
+      if (process.send) process.send(env, () => process.disconnect());
+      else process.stdout.write(JSON.stringify(env));
+    `);
+    const synthetic = path.join(dir, 'event.json');
+    const options = { encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_PATH: synthetic } };
+    const forked = fork(probe);
+    const exited = once(forked, 'exit');
+    const runs = [
+      JSON.parse(spawnSync(process.execPath, [probe], { encoding: 'utf8' }).stdout),
+      JSON.parse(execFileSync(process.execPath, [probe], options)),
+      JSON.parse(execSync(`"${process.execPath}" "${probe}"`, options)),
+      JSON.parse((await promisify(exec)(`"${process.execPath}" "${probe}"`)).stdout),
+      (await once(forked, 'message'))[0],
+    ];
+    await exited;
+    expect(options.env.GITHUB_EVENT_PATH).toBe(synthetic);
+    for (const [index, env] of runs.entries()) {
+      // Report leaked names only: values include runner paths and the job token.
+      expect([index, host.filter(([key, value]) => env[key] === value).map(([key]) => key)]).toEqual([index, []]);
+      if (process.env.GITHUB_ACTIONS) expect(env.GITHUB_ACTIONS).toBe(process.env.GITHUB_ACTIONS);
+    }
+    expect(runs[1].GITHUB_EVENT_PATH).toBe(synthetic);
+    expect(runs[2].GITHUB_EVENT_PATH).toBe(synthetic);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const dnsQueries = target => Object.getOwnPropertyNames(target)
+  .filter(name => /^(?:lookup|resolve|reverse)/.test(name) && typeof target[name] === 'function');
+
+test('callback DNS APIs reject every non-loopback query before contacting a resolver', () => {
+  const resolver = new dns.Resolver();
+  const queries = [...dnsQueries(dns).map(name => [dns, name]), ...dnsQueries(dns.Resolver.prototype).map(name => [resolver, name])];
+  expect(queries.map(([, name]) => name)).toEqual(expect.arrayContaining(['lookup', 'lookupService', 'resolve', 'resolve4', 'resolveTxt', 'reverse']));
+  for (const [target, name] of queries) {
+    const host = /^(?:lookupService|reverse)$/.test(name) ? '198.51.100.1' : 'example.invalid';
+    const args = name === 'lookupService' ? [host, 80] : [host];
+    expect(() => target[name](...args, () => {})).toThrow(dnsError);
+  }
+});
+
+test('dns.promises rejects every non-loopback query, including dns/promises and Resolver', async () => {
+  const resolver = new dns.promises.Resolver();
+  expect(require('node:dns/promises')).toBe(dns.promises);
+  const queries = [...dnsQueries(dns.promises).map(name => [dns.promises, name]), ...dnsQueries(dns.promises.Resolver.prototype).map(name => [resolver, name])];
+  expect(queries.length).toBeGreaterThan(10);
+  for (const [target, name] of queries) {
+    const args = name === 'lookupService' ? ['198.51.100.1', 80] : [name === 'reverse' ? '198.51.100.1' : 'example.invalid'];
+    await expect(target[name](...args)).rejects.toThrow(dnsError);
+  }
+});
+
+test('loopback names still resolve with the promisified lookup contract intact', async () => {
+  await expect(promisify(dns.lookup)('localhost', { family: 4 })).resolves.toEqual({ address: '127.0.0.1', family: 4 });
+  await expect(dns.promises.lookup('127.0.0.1')).resolves.toEqual({ address: '127.0.0.1', family: 4 });
+});
+
+test('test sources cannot load the unguarded fs module through jest', () => {
+  const bypass = /\bjest\s*\.\s*(?:requireActual|unmock|dontMock|deepUnmock)\s*(?:<[^>]*>)?\s*\(\s*['"`](?:node:)?fs(?:\/promises)?['"`]/;
+  for (const sample of ["jest.requireActual('fs')", 'jest.requireActual<typeof import("fs")>("node:fs")', 'jest.unmock(`fs/promises`)']) {
+    expect(bypass.test(sample)).toBe(true);
+  }
+  expect(bypass.test("jest.requireActual('fs-extra')")).toBe(false);
+  const self = path.relative(process.cwd(), __filename).split(path.sep).join('/');
+  const sources = execFileSync('git', ['ls-files', '-z', '--', '*.js', '*.cjs', '*.mjs', '*.jsx', '*.ts', '*.tsx'], { encoding: 'utf8' })
+    .split('\0').filter(file => file && file !== self && fs.existsSync(file));
+  expect(sources.length).toBeGreaterThan(100);
+  // Use require('fs') or jest.spyOn on it: both resolve to the guarded copy installed by the isolation setup.
+  expect(sources.filter(file => bypass.test(fs.readFileSync(file, 'utf8')))).toEqual([]);
 });
 
 test('temporary writes and checkout reads work, including file URLs', async () => {

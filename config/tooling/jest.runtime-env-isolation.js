@@ -1,6 +1,7 @@
 'use strict';
 
 const dgram = require('node:dgram');
+const dns = require('node:dns');
 const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
@@ -15,6 +16,7 @@ function deny(operation) {
 const runnerMutationEnvKeys = new Set([
   'GITHUB_ENV',
   'GITHUB_OUTPUT',
+  'GITHUB_PATH',
   'GITHUB_STATE',
   'GITHUB_STEP_SUMMARY',
   'MASARX_RUNTIME_LEASE_DIR',
@@ -23,6 +25,12 @@ const runnerMutationEnvKeys = new Set([
 function clearRunnerPaths() {
   for (const key of runnerMutationEnvKeys) delete process.env[key];
 }
+
+// Host runner paths and the job token stay readable in-process but never reach a subprocess,
+// so a spawned script cannot read the job event, write the workspace or call GitHub as the job.
+const hostRunnerEnv = new Map(Object.entries(process.env).filter(([key, value]) => (
+  key.startsWith('GITHUB_') && (key === 'GITHUB_TOKEN' || path.isAbsolute(value))
+)));
 
 // Clear inherited paths before test modules load. Tests can still substitute a synthetic env.
 clearRunnerPaths();
@@ -35,17 +43,23 @@ process.env = new Proxy(process.env, {
   },
 });
 
-function checked(original, check) {
+// A check throws to deny a call, or returns replacement arguments.
+function checked(original, check, { rejects = false } = {}) {
   function invoke(...args) {
-    check(...args);
+    try {
+      args = check(...args) ?? args;
+    } catch (error) {
+      if (rejects) return Promise.reject(error);
+      throw error;
+    }
     return Reflect.apply(original, this, args);
   }
-  // Preserve execFile's { stdout, stderr } contract when callers promisify it.
+  // Keep Node's promisify contracts: execFile's { stdout, stderr } and dns.lookup's { address, family }.
+  for (const key of Object.getOwnPropertySymbols(original)) {
+    if (key !== promisify.custom) Object.defineProperty(invoke, key, Object.getOwnPropertyDescriptor(original, key));
+  }
   if (original[promisify.custom]) {
-    invoke[promisify.custom] = (...args) => {
-      check(...args);
-      return original[promisify.custom](...args);
-    };
+    invoke[promisify.custom] = (...args) => original[promisify.custom](...(check(...args) ?? args));
   }
   return invoke;
 }
@@ -54,9 +68,9 @@ function checked(original, check) {
 // when the worker moves to the next suite without running afterAll.
 const originalMethod = Symbol.for('jest.isolation.original');
 const restore = [];
-function guard(target, method, check) {
+function guard(target, method, check, options) {
   const original = target[method][originalMethod] ?? target[method];
-  target[method] = checked(original, check);
+  target[method] = checked(original, check, options);
   target[method][originalMethod] = original;
   restore.push(() => { target[method] = original; });
 }
@@ -64,10 +78,10 @@ afterAll(() => {
   for (const undo of restore) undo();
 });
 
-function checkHost(host) {
+function checkHost(host, operation = 'non-loopback network access') {
   if (host == null) return; // Node's client default is localhost.
   if (typeof host !== 'string' || !['127.0.0.1', '::1', '[::1]', 'localhost'].includes(host.toLowerCase())) {
-    deny('non-loopback network access');
+    deny(operation);
   }
 }
 
@@ -113,6 +127,19 @@ guard(dgram.Socket.prototype, 'send', (message, offset, length, port, address) =
   if (typeof host === 'string') checkHost(host);
 });
 
+// Sockets resolve through the guarded dns.lookup, so loopback names keep working. Module-level
+// resolve* functions are bound copies, so guard the modules and both Resolver classes.
+const dnsMethod = /^(?:lookup|lookupService|resolve\w*|reverse)$/;
+for (const [api, rejects] of [[dns, false], [dns.promises, true]]) {
+  for (const target of [api, api.Resolver.prototype]) {
+    for (const method of Object.getOwnPropertyNames(target)) {
+      if (dnsMethod.test(method) && typeof target[method] === 'function') {
+        guard(target, method, host => checkHost(host, 'non-loopback DNS lookup'), { rejects });
+      }
+    }
+  }
+}
+
 const fetchImpl = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = typeof Request !== 'undefined' && input instanceof Request ? input.url : input;
@@ -144,13 +171,48 @@ for (const name of ['playwright', 'playwright-core', '@playwright/test', 'playwr
   });
 }
 
-const childProcess = require('node:child_process');
-for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
-  guard(childProcess, method, file => {
-    if (/^(?:chromium(?:-browser)?|chrome(?:-headless-shell)?|google-chrome(?:-stable)?|firefox|msedge|webkit)(?:\.exe)?$/i.test(path.basename(file))) {
+const browserBinary = /^(?:chromium(?:-browser)?|chrome(?:-headless-shell)?|headless_shell|google-chrome(?:-stable)?|firefox|msedge|webkit|pw_run\.sh)(?:\.exe)?$/i;
+const shellBinary = /^(?:sh|bash|dash|zsh|ksh|fish|cmd|powershell|pwsh)(?:\.exe)?$/i;
+const baseName = file => String(file ?? '').split(/[\\/]/).pop();
+
+// Split shell command lines into words, so quoted, chained or wrapped browser paths are found too.
+function checkCommand(command) {
+  for (const word of command.split(/[\s;&|()<>`'"]+/)) {
+    if (browserBinary.test(baseName(word))) deny('browser launch');
+  }
+}
+
+function sanitizeEnv(options) {
+  const env = { ...(options?.env ?? process.env) };
+  for (const [key, value] of hostRunnerEnv) {
+    if (env[key] === value) delete env[key];
+  }
+  return { ...options, env };
+}
+
+// Check (file, [args], [options], [callback]) and pass a copy of options with a sanitized env.
+function checkProcess(shellCommand) {
+  return (file, ...rest) => {
+    const at = !shellCommand && (Array.isArray(rest[0]) || (rest[0] == null && rest.length > 1)) ? 1 : 0;
+    const options = rest[at] && typeof rest[at] === 'object' ? rest[at] : undefined;
+    const argv = at ? rest[0] ?? [] : [];
+    if (shellCommand || options?.shell || shellBinary.test(baseName(file))) {
+      checkCommand([file, ...argv].join(' '));
+    } else if (browserBinary.test(baseName(file)) || browserBinary.test(baseName(options?.execPath))) {
       deny('browser launch');
     }
-  });
+    const next = [...rest];
+    next.splice(at, options ? 1 : 0, sanitizeEnv(options));
+    return [file, ...next];
+  };
+}
+
+const childProcess = require('node:child_process');
+for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'fork']) {
+  guard(childProcess, method, checkProcess(false));
+}
+for (const method of ['exec', 'execSync']) {
+  guard(childProcess, method, checkProcess(true));
 }
 
 const checkout = fs.realpathSync(path.resolve(__dirname, '../..'));
