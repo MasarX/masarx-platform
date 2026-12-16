@@ -112,6 +112,73 @@ function stackEnvironment(status) {
   return values;
 }
 
+// Playwright uses email in case titles and picks the first matching scope for each app.
+// Keep --list stable and give the disposable stack a fresh namespace.
+function browserAccounts(namespace = 'list') {
+  const users = [
+    ['super_admin', 'platform'], ['ops_admin', 'tenant'],
+    ['client_admin', 'client'], ['sender_user', 'sender'],
+  ].map(([user_type, scope_type]) => ({
+    user_type, scope_type, email: user_type + '-' + namespace + '@example.invalid',
+  }));
+  return { mode: 'ephemeral', users, password: randomBytes(24).toString('base64url') + 'A1!' };
+}
+
+async function seedBrowserAccounts(status, manifest) {
+  const values = stackEnvironment(status);
+  const { Client } = require('pg');
+  const { createClient: supabase } = require('@supabase/supabase-js');
+  const { createOrganization, createClient, createSender, createUser } =
+    require('../../tests/integration/helpers/tenant-utils');
+  const { createShipmentViaUi, listUiResource } = require('../../tests/integration/helpers/cross-surface-utils');
+  const admin = supabase(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: (url, init) => fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(10000) }) },
+  });
+  const db = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15000, query_timeout: 15000 });
+  const accounts = browserAccounts(randomBytes(12).toString('hex'));
+  await db.connect();
+  try {
+    const org = await createOrganization(db, 'Nightly browser fixture');
+    const client = await createClient(db, org.id, 'Nightly client');
+    const senderName = 'Nightly sender';
+    const senderId = await createSender(db, client.id, senderName);
+    const scopeIds = { platform: null, tenant: null, client: client.id, sender: senderId };
+    for (const user of accounts.users) {
+      const { email, user_type: userType, scope_type: accessScopeType } = user;
+      const { data, error } = await admin.auth.admin.createUser({ email, password: accounts.password, email_confirm: true });
+      if (error || !data.user?.id) throw new Error('Could not provision nightly browser role');
+      await createUser(db, org.id, email, {
+        id: data.user.id, userType, accessScopeType, accessScopeId: scopeIds[accessScopeType],
+      });
+      user.auth_user_id = data.user.id;
+    }
+    // The integration helpers use transaction-local authenticated roles.
+    const operator = accounts.users.find(user => user.user_type === 'ops_admin');
+    const reviewer = accounts.users.find(user => user.user_type === 'client_admin');
+    await db.query('BEGIN');
+    const shipment = await createShipmentViaUi(db, {
+      organizationId: org.id, clientId: client.id, senderId, userId: operator.auth_user_id,
+    });
+    if (shipment.result.status !== 'shipment_created' || !shipment.shipmentId || !shipment.workflowRunId) {
+      throw new Error('Incomplete nightly browser shipment workflow');
+    }
+    for (const user of [operator, reviewer]) {
+      const sample = await listUiResource(db, {
+        organizationId: org.id, userId: user.auth_user_id, resourceKey: 'shipments', limit: 1,
+      });
+      if (sample?.items?.[0]?.id !== shipment.shipmentId) throw new Error('Missing nightly browser shipment sample');
+    }
+    await db.query('COMMIT');
+    accounts.organization = org;
+    accounts.clients = [client];
+    accounts.senders = [{ id: senderId, client_slug: client.slug, sender_name: senderName }];
+    fs.writeFileSync(manifest, JSON.stringify(accounts), { mode: 0o600, flag: 'wx' });
+  } finally {
+    await db.end();
+  }
+}
+
 async function waitForWeb(url) {
   assertLoopbackOnly({ SUPABASE_URL: url }, 'nightly browser target');
   const deadline = Date.now() + 60000;
@@ -135,18 +202,26 @@ if (require.main === module) {
   else if (process.argv[2] === 'env') {
     const values = stackEnvironment(JSON.parse(fs.readFileSync(0, 'utf8')));
     for (const [key, value] of Object.entries(values)) console.log(key + '=' + value);
-  } else if (process.argv[2] === 'console-readiness') {
+  } else if (['console-readiness', 'browser-accounts'].includes(process.argv[2])) {
     const { seedReadinessFixture, reportFixtureFailure } = require('../ci-hosted/console-v2-readiness-fixture.cjs');
     const manifest = process.argv[3];
     if (!manifest || path.dirname(manifest) !== process.env.NIGHTLY_JOB) {
-      throw new Error('Console V2 auth manifest must be inside the nightly job directory');
+      throw new Error('Browser auth manifest must be inside the nightly job directory');
     }
-    const values = stackEnvironment({ DB_URL: process.env.DATABASE_URL, API_URL: process.env.SUPABASE_URL,
-      ANON_KEY: process.env.SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY });
-    seedReadinessFixture(values, manifest).catch(reportFixtureFailure);
+    const status = { DB_URL: process.env.DATABASE_URL, API_URL: process.env.SUPABASE_URL,
+      ANON_KEY: process.env.SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY };
+    if (process.argv[2] === 'browser-accounts') {
+      seedBrowserAccounts(status, manifest).catch(() => {
+        console.error('Nightly browser role provisioning failed');
+        process.exitCode = 1;
+      });
+    } else seedReadinessFixture(stackEnvironment(status), manifest).catch(reportFixtureFailure);
   } else if (process.argv[2] === 'wait') {
     waitForWeb(process.argv[3]).catch(error => { console.error(error.message); process.exitCode = 1; });
   } else throw new Error('Unknown nightly fixture command');
 }
 
-module.exports = { assertFreshMain, assertPortsFree, assertPublishedPorts, checkDockerBindings, checkFixtureNetwork, stackEnvironment };
+module.exports = {
+  browserAccounts, seedBrowserAccounts, assertFreshMain, assertPortsFree, assertPublishedPorts,
+  checkDockerBindings, checkFixtureNetwork, stackEnvironment,
+};

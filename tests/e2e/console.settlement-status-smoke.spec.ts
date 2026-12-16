@@ -12,7 +12,7 @@ test("Console renders settlement statuses from the lookup", async ({ page }) => 
     seed: async (pool, { organizationId }) => {
       await pool.query(
         `INSERT INTO public.settlement_batches (organization_id, kind, scope_type, subject_type, subject_id, status)
-         VALUES ($1::uuid, 'cod', 'driver_shift', 'driver', gen_random_uuid(), 'open')`,
+         VALUES ($1::uuid, 'billing', 'marketplace_contract', 'marketplace_contract', gen_random_uuid(), 'open')`,
         [organizationId],
       );
       return {};
@@ -33,6 +33,7 @@ test("Console renders settlement statuses from the lookup", async ({ page }) => 
   await expect(ready).toBeVisible();
   const cells = ready.locator('td[data-column-key="status"]');
   await expect(cells.first()).toBeVisible();
+  await expect(cells.first()).toHaveText(/^open$/i);
   for (const label of await cells.allTextContents()) {
     expect(validStatuses).toContain(normalize(label));
   }

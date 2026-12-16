@@ -269,6 +269,30 @@ const ROWS: readonly Row[] = [
       'تم إنشاء المنطقة "{name}" مع 100 حي.',
     ],
   ],
+  [
+    'customers.msg.shipmentsChip',
+    ['{active} active · 1 total shipment', '{active} active · 2 total shipments'],
+    [
+      '{active} نشطة · 0 شحنات إجمالًا',
+      '{active} نشطة · شحنة واحدة إجمالًا',
+      '{active} نشطة · شحنتان إجمالًا',
+      '{active} نشطة · 3 شحنات إجمالًا',
+      '{active} نشطة · 11 شحنةً إجمالًا',
+      '{active} نشطة · 100 شحنة إجمالًا',
+    ],
+  ],
+  [
+    'branches.card.stops',
+    ['{used} / 1 stop', '{used} / 2 stops'],
+    [
+      '{used} من أصل 0 محطات',
+      '{used} من أصل محطة واحدة',
+      '{used} من أصل محطتين',
+      '{used} من أصل 3 محطات',
+      '{used} من أصل 11 محطةً',
+      '{used} من أصل 100 محطة',
+    ],
+  ],
   // dashboard
   [
     'dashboard.menu.widgetCount',
@@ -715,6 +739,18 @@ const ROWS: readonly Row[] = [
       'طُلبت مستندات إضافية - {name} - 100 مستند',
     ],
   ],
+  [
+    'fleetVehicles.oos.doneMany',
+    ['Out-of-service update complete - {ok}/1 vehicle', 'Out-of-service update complete - {ok}/2 vehicles'],
+    [
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل 0 مركبات',
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل مركبة واحدة',
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل مركبتين',
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل 3 مركبات',
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل 11 مركبةً',
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل 100 مركبة',
+    ],
+  ],
   // insights api gateway
   [
     'insightsApiGateway.kpiStrip.errorsCount',
@@ -838,6 +874,11 @@ const ROWS: readonly Row[] = [
       '11 إعادة تشغيل',
       '100 إعادة تشغيل',
     ],
+  ],
+  [
+    'integrationsIntake.provenanceDrawerBody.rules',
+    ['1 rule', '2 rules'],
+    ['0 قواعد', 'قاعدة واحدة', 'قاعدتان', '3 قواعد', '11 قاعدةً', '100 قاعدة'],
   ],
   // integrations mapping
   [
@@ -998,6 +1039,11 @@ const ROWS: readonly Row[] = [
     'integrationsWebhookTester.webhookTesterModule.stepCount',
     ['(1 step)', '(2 steps)'],
     ['(0 خطوات)', '(خطوة واحدة)', '(خطوتان)', '(3 خطوات)', '(11 خطوةً)', '(100 خطوة)'],
+  ],
+  [
+    'integrationsWebhookTester.webhookTesterModule.attempts',
+    ['1 attempt', '2 attempts'],
+    ['0 محاولات', 'محاولة واحدة', 'محاولتان', '3 محاولات', '11 محاولةً', '100 محاولة'],
   ],
   // marketplace geocoding
   [

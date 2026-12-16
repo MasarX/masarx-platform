@@ -133,3 +133,12 @@ testWithRuby('matches Ruby workflow definitions, peak widths and admission plans
     }
   }
 });
+
+test('reserve an image runner only for main revisions that still publish on push', () => {
+  const workflows = loadHostedWorkflows(root);
+  const publisher = './.github/workflows/dev-container-images.yml';
+  const legacy = { ...workflows, [publisher]: { ...workflows[publisher], on: { push: { branches: ['main'] } } } };
+  expect(hostedAdmissionPlan(workflows, legacy, 'pull_request').reserve[publisher]).toBe(1);
+  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').reserve[publisher]).toBeUndefined();
+  expect(hostedAdmissionPlan(workflows, workflows, 'workflow_dispatch', 'dev-container-images.yml').planned).toBe(1);
+});

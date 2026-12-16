@@ -85,6 +85,7 @@ if (consoleJourneys) {
 }
 
 module.exports = defineConfig({
+  globalTimeout: require('./test-deadlines.cjs').runnerDeadline('ui'),
   testDir: join(root, consoleJourneys || disposableBackend ? 'tests/e2e' : 'tests/preview-sweep'),
   ...(portalJourneys && { testMatch: specGlobs(hostedSpecs.SWEEP_PORTAL_JOURNEYS), projects }),
   ...(consoleJourneys && { testMatch, projects }),

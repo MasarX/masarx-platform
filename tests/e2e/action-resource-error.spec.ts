@@ -129,18 +129,19 @@ for (const config of appConfigs) {
         `[data-testid="${config.resourceTestIdPrefix}-error"]`
       );
       await expectAnyLocatorVisible(errorState);
-      await expect
-        .poll(async () => {
-          const count = await errorState.count();
-          for (let index = 0; index < count; index += 1) {
-            const candidate = errorState.nth(index);
-            if (!(await candidate.isVisible())) continue;
-            const text = (await candidate.innerText().catch(() => "")).trim();
-            if (text.includes(invalidResourceKey)) return true;
-          }
-          return false;
-        })
-        .toBe(true);
+      const visibleError = page
+        .locator(`[data-testid="${config.resourceTestIdPrefix}-error"]:visible`)
+        .first();
+      const diagnostics = visibleError
+        .locator(`[data-testid="${config.resourceTestIdPrefix}-error-diagnostics"]`)
+        .first();
+      await expect(diagnostics).toBeVisible();
+      const isOpen = await diagnostics.evaluate((node) => (node as HTMLDetailsElement).open);
+      if (!isOpen) {
+        await diagnostics.locator("summary").click();
+      }
+      await expect(diagnostics).toHaveAttribute("open", "");
+      await expect(diagnostics).toContainText(invalidResourceKey);
     });
 
     test(`${config.label} inline edit failure shows redacted error`, async ({
@@ -240,17 +241,30 @@ for (const config of appConfigs) {
       await expect
         .poll(() => injected)
         .toBe(true);
-      const redactedInline = editor.cell.getByText("[redacted]").first();
-      const redactedToast = page.locator(".ui-toast").filter({ hasText: "[redacted]" }).first();
+      const safeErrorPattern = /Unable to save change\.|تعذر حفظ التغيير\./;
+      const safeInline = editor.cell
+        .locator(".text-ui-danger")
+        .filter({ hasText: safeErrorPattern })
+        .first();
+      const safeToast = page
+        .locator('.ui-toast[data-tone="error"]')
+        .filter({ hasText: safeErrorPattern })
+        .first();
       await expect
         .poll(async () => {
           const inlineVisible =
-            (await redactedInline.count()) > 0 && (await redactedInline.isVisible());
+            (await safeInline.count()) > 0 && (await safeInline.isVisible());
           const toastVisible =
-            (await redactedToast.count()) > 0 && (await redactedToast.isVisible());
+            (await safeToast.count()) > 0 && (await safeToast.isVisible());
           return inlineVisible || toastVisible;
         })
         .toBe(true);
+      const renderedErrorText = [
+        (await editor.cell.innerText().catch(() => "")).trim(),
+        (await page.locator('.ui-toast[data-tone="error"]').first().innerText().catch(() => "")).trim(),
+      ].join("\n");
+      expect(renderedErrorText).not.toContain(redactedToken);
+      expect(renderedErrorText).not.toContain("token=");
       await page.unroute("**/rest/v1/rpc/ui_update_resource_v1**", editRoute);
     });
   });
