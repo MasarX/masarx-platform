@@ -310,6 +310,7 @@ import {
   type MobileV2CodLedgerStop,
 } from "./mobile-v2-cod-ledger-screen";
 import {
+  formatFieldOpsCleaningCadence,
   formatMobileV2Amount,
   formatMobileV2Bay,
   formatMobileV2CodLedgerSubtitle,
@@ -1599,16 +1600,25 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   // #600: null until the onboarding policy read has data; the pre-shift
   // tab shows that read's loading or error state, never the demo cadence.
   const livePreShiftCadence = React.useMemo<MobileV2PreShiftCadenceSummary | null>(() => {
-    if (isShowcase) return MOBILE_V2_PREVIEW_PRE_SHIFT.cadence;
+    if (isShowcase) {
+      return {
+        ...MOBILE_V2_PREVIEW_PRE_SHIFT.cadence,
+        cleaningCadenceLabel: formatFieldOpsCleaningCadence(
+          MOBILE_V2_PREVIEW_PRE_SHIFT.cadence.cleaningCadenceHours ?? 0,
+          ctx.locale,
+        ),
+      };
+    }
     const policy = onboardingReadbackRpc.data?.policy;
     if (policy === undefined) return null;
     const hours = Math.max(0, policy.cleaningCadenceHours);
     return {
       photoCadenceDays: Math.max(1, Math.round(policy.photoCadenceHours / 24)),
-      cleaningCadenceLabel: hours <= 0 ? "every shift" : `every ${hours}h`,
+      cleaningCadenceHours: hours,
+      cleaningCadenceLabel: formatFieldOpsCleaningCadence(hours, ctx.locale),
       healthAttestation: policy.healthAttestation,
     };
-  }, [isShowcase, onboardingReadbackRpc.data?.policy]);
+  }, [ctx.locale, isShowcase, onboardingReadbackRpc.data?.policy]);
   const livePreShiftBlockers = React.useMemo<ReadonlyArray<MobileV2PreShiftBlocker>>(() => {
     if (isShowcase) return MOBILE_V2_PREVIEW_PRE_SHIFT.blockers;
     const requirements = onboardingReadbackRpc.data?.requirements;
@@ -6040,6 +6050,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           >
             {livePreShiftCadence === null ? null : <MobileV2PreShiftGateScreen
               theme={ctx.theme}
+              locale={ctx.locale}
               shiftId={preShiftShiftId ?? "not-started"}
               stopCount={routeTotalStops}
               blockers={livePreShiftBlockers}
