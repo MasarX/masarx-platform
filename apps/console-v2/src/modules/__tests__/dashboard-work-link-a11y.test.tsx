@@ -31,7 +31,7 @@ it.each(['en', 'ar'] as const)('underlines the Dashboard work link before hover 
     ],
   });
 
-  renderWithProviders(
+  const { container } = renderWithProviders(
     <>
       <style>{css}</style>
       <WorkCountsStrip />
@@ -41,7 +41,16 @@ it.each(['en', 'ar'] as const)('underlines the Dashboard work link before hover 
 
   const hint = await screen.findByTestId('dashboard-work-view-only');
   const link = within(hint).getByRole('link');
-  const style = getComputedStyle(link);
-  expect(style.textDecoration).toContain('underline');
-  expect(style.textUnderlineOffset).toBe('2px');
+  const selector = '.state__hint > a';
+  expect(link.matches(selector)).toBe(true);
+  expect(getComputedStyle(link).textDecoration).toContain('underline');
+
+  // jsdom omits text-underline-offset from computed styles but preserves it on the parsed rule.
+  const rules = container.querySelector('style')?.sheet?.cssRules ?? [];
+  const rule = Array.from(rules).find(
+    (rule): rule is CSSStyleRule => rule instanceof CSSStyleRule && rule.selectorText === selector,
+  );
+  expect(rule?.style.getPropertyValue('color')).toBe('var(--accent-ink)');
+  expect(rule?.style.getPropertyValue('text-decoration')).toBe('underline');
+  expect(rule?.style.getPropertyValue('text-underline-offset')).toBe('2px');
 });
