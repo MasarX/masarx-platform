@@ -8,6 +8,7 @@ const { cli, issueForDay, publish, safeLabel, screenIssue } = require('../../../
 const { configuredExclusions, failedTests, failureReasons, readSuiteReport, validResult, writeResult } = require('../../../scripts/ci/nightly-result.cjs');
 const { checkInventory, coverageGaps } = require('../../../scripts/ci/nightly-coverage.cjs');
 const { assertPublishedPorts, assertFreshMain, stackEnvironment } = require('../../../scripts/ci/nightly-local.cjs');
+const NightlyBrowserReporter = require('../../../scripts/ci/nightly-browser-reporter.cjs');
 
 const day = '2026-01-01';
 const started = day + 'T00:30:00.000Z';
@@ -186,6 +187,70 @@ test('nightly failure reasons redact environment secrets before clipping or spli
       if (saved[index] === undefined) delete process.env[name];
       else process.env[name] = saved[index];
     });
+  }
+});
+
+test('names every browser outcome with structured failure phases and only safe accessibility evidence', () => {
+  const file = path.join(root, 'outcomes.jsonl');
+  const reporter = new NightlyBrowserReporter();
+  reporter.file = file;
+  reporter.suite = 'Browser';
+  const location = { file: path.resolve(__dirname, '../../e2e/a11y.spec.ts'), line: 78, column: 5 };
+  const email = ['fixture', 'example.invalid'].join('@');
+  const url = new URL('/route?opaque=private-fixture-id', 'https://example.invalid');
+  const fakeFrame = path.join(path.dirname(location.file), 'private-fixture-id.ts');
+  const error = { stack: `Error: private page content\n    at fake (${fakeFrame}:12:9)\n    at case (${location.file}:83:9)` };
+  const attachment = (name, data) => ({ name, contentType: 'application/json', body: Buffer.from(JSON.stringify(data)) });
+  const spec = (title, outcome = 'unexpected') => ({
+    location, expectedStatus: 'passed', outcome: () => outcome, parent: { project: () => ({ name: 'chromium' }) },
+    titlePath: () => ['', 'chromium', 'a11y.spec.ts', title],
+  });
+  const tests = Array.from({ length: 25 }, (_, index) => spec(`baseline ${index} for ${email} at ${url}`));
+  const unstarted = spec('test left unstarted', 'skipped');
+  const passing = spec('passing test', 'expected');
+  passing.parent.type = 'file';
+  passing.parent.location = { file: path.resolve(__dirname, '../../e2e/portal.performance-page-load.spec.ts'), line: 0 };
+  passing.location = { file: path.resolve(__dirname, '../../e2e/utils/page-load-performance.ts'), line: 87, column: 7 };
+  reporter.onBegin({}, { allTests: () => [...tests, unstarted, passing] });
+  for (const [index, testCase] of tests.entries()) {
+    const title = ['Accessibility readiness', 'Axe scan'][index] ?? 'Axe assertion';
+    const step = { category: 'test.step', title, error, location, steps: [] };
+    reporter.onTestEnd(testCase, {
+      status: 'failed', error, steps: [step], attachments: [
+        attachment('accessibility-state', ['console-auth-required', url.href, email]),
+        ...(index < 2 ? [] : [attachment('axe-violations', []), attachment('axe-violations', [
+          { id: 'color-contrast', impact: 'serious', nodeCount: 2, nodes: [{ html: 'private page content' }] },
+          { id: url.href, impact: 'minor', nodeCount: 4 },
+        ])]),
+        attachment('trace', { url: url.href }),
+      ],
+    });
+  }
+  reporter.onTestEnd(passing, { status: 'passed', steps: [], attachments: [] });
+  reporter.onError({ message: url.href });
+  reporter.onEnd();
+
+  const contents = fs.readFileSync(file, 'utf8');
+  const rows = contents.trim().split('\n').map(line => JSON.parse(line));
+  expect(rows).toHaveLength(28);
+  expect(rows[0]).toMatchObject({
+    spec: 'tests/e2e/a11y.spec.ts', test: 'baseline 0 for [REDACTED_EMAIL] at [REDACTED_URL]',
+    project: 'chromium', phase: 'readiness', status: 'failed', pageStates: ['console-auth-required'],
+    location: { file: 'tests/e2e/a11y.spec.ts', line: 83, column: 9 },
+  });
+  expect(rows[0]).not.toHaveProperty('axeViolations');
+  expect(rows[1]).toMatchObject({ phase: 'axe-scan', pageStates: ['console-auth-required'] });
+  expect(rows[1]).not.toHaveProperty('axeViolations');
+  expect(rows[24]).toMatchObject({ phase: 'axe-assertion', axeViolations: [{ id: 'color-contrast', impact: 'serious', nodeCount: 2 }] });
+  expect(rows[25]).toMatchObject({
+    spec: 'tests/e2e/portal.performance-page-load.spec.ts',
+    declaration: { file: 'tests/e2e/utils/page-load-performance.ts', line: 87, column: 7 },
+    test: 'passing test', status: 'passed', phase: null,
+  });
+  expect(rows[26]).toMatchObject({ test: null, status: 'error', phase: 'runner' });
+  expect(rows[27]).toMatchObject({ test: 'test left unstarted', status: 'not-run', phase: null });
+  for (const privateValue of [root, email, url.hostname, 'private-fixture-id', 'private page content']) {
+    expect(contents).not.toContain(privateValue);
   }
 });
 
@@ -508,6 +573,15 @@ test('hosted nightly runs both property files with the recorded seed and extende
   expect(secondIssue?.signature).toBe(firstIssue?.signature);
 });
 
+test('hosted nightly rejects a branch dispatch pinned to a different commit before starting suites', () => {
+  const run = runNightlyShell(':', ':', { hosted: true, hostedEnv: {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/ci/nightly', NIGHTLY_DISPATCH_SHA: 'b'.repeat(40),
+  } });
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain('Extended tests off main require a manual dispatch pinned to the branch commit.');
+  expect(fs.existsSync(path.join(root, 'result.json'))).toBe(false);
+});
+
 test('nightly stack applies the registered public Edge function settings once', () => {
   const repo = path.resolve(__dirname, '../../..');
   const { integrationFunctionConfig } = require('../../../scripts/ci-hosted/integration.cjs');
@@ -546,7 +620,9 @@ test('hosted nightly builds the Next apps before browser tests and preserves the
     'esac',
     'if [[ -n "$PLAYWRIGHT_JSON_OUTPUT_NAME" ]]; then echo \'{"suites":[]}\' > "$PLAYWRIGHT_JSON_OUTPUT_NAME"; fi',
   ].join('\n');
-  const run = runNightlyShell(':', ':', { hosted: true, npmFixture });
+  const run = runNightlyShell(':', ':', { hosted: true, npmFixture, hostedEnv: {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/ci/nightly', NIGHTLY_DISPATCH_SHA: sha,
+  } });
   expect(run.status).toBe(0);
   const { devices } = require('@playwright/test');
   expect(fs.readFileSync(path.join(root, 'fieldops-export-used'), 'utf8').trim()).toMatch(/\/fieldops-web$/);
@@ -556,7 +632,7 @@ test('hosted nightly builds the Next apps before browser tests and preserves the
   expect(fs.readFileSync(path.join(root, 'console-manifest-used'), 'utf8')).toBe('readiness fixture\n');
   expect(run.stdout).toContain('[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n');
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
-  expect(fs.readdirSync(artifact)).toEqual(['summary.txt']);
+  expect(fs.readdirSync(artifact).sort()).toEqual(['outcomes.jsonl', 'summary.txt']);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
   expect(summary).toContain('green Build Console and Portal against disposable Supabase (exit code 0)\n');
   expect(summary).toContain('console console-session.spec.ts:12 passed\n');
@@ -677,10 +753,12 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
   expect(run.error).toBeUndefined();
   expect(run.status).toBe(1);
   const artifact = path.join(root, 'ci-reports', 'nightly-extended');
-  expect(fs.readdirSync(artifact).sort()).toEqual(['failure-tails.log', 'summary.txt']);
+  expect(fs.readdirSync(artifact).sort()).toEqual(['failure-tails.log', 'outcomes.jsonl', 'summary.txt']);
   const summary = fs.readFileSync(path.join(artifact, 'summary.txt'), 'utf8');
   const failureTails = fs.readFileSync(path.join(artifact, 'failure-tails.log'), 'utf8');
   expect(failureTails).toBe(run.stderr);
+  const inventory = fs.readFileSync(path.join(artifact, 'outcomes.jsonl'), 'utf8');
+  const outcomes = inventory.trim().split('\n').map(line => JSON.parse(line));
   for (const [name, status, code] of [
     ['Edge smoke', 'red', 17],
     ['Console Portal shared and accessibility E2E', 'error', 0],
@@ -693,6 +771,8 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
     expect(run.stdout).toContain(`[nightly] ${status} ${name}\n`);
     expect(summary).toContain(`${status} ${name} (exit code ${code})\n`);
     expect(run.stderr).toContain(`[nightly] ${name} exited with code ${code}\n| `);
+    expect(outcomes).toContainEqual({ suite: name, spec: null, test: null,
+      phase: status === 'error' ? 'runner' : 'suite', status, exitCode: code });
   }
   const edgeTail = run.stderr.split('[nightly] Edge smoke exited with code 17\n')[1].split('\n[nightly]')[0];
   expect(edgeTail.split('\n').length).toBeLessThanOrEqual(12);
@@ -705,7 +785,7 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
   expect(edgeTail).toContain('| received [REDACTED_TOKEN]');
   expect(edgeTail).toContain('| request [REDACTED_CONNECTION]');
   for (const secret of [bearer, fixtureValue, jwt, token, connection.username, connection.password]) {
-    expect(run.stdout + failureTails + summary).not.toContain(secret);
+    expect(run.stdout + failureTails + run.stderr + inventory + summary).not.toContain(secret);
   }
   expect(run.stderr).not.toContain('earliest-edge-output');
   expect(run.stderr).not.toContain('earliest-visual-output');
@@ -713,6 +793,7 @@ test('hosted nightly reports bounded, redacted output for every failed extended 
   expect(run.stdout).toContain('[nightly] green Calendar properties');
   expect(run.stdout + run.stderr).not.toMatch(/passing-calendar-(?:stdout|stderr)/);
   expect(run.stdout + failureTails + summary).not.toMatch(/passing-calendar-(?:stdout|stderr)/);
+  expect(inventory + summary).not.toMatch(/passing-calendar-(?:stdout|stderr)|browser fixture output|edge fixture failed/);
   const localLog = fs.readFileSync(path.join(root, 'nightly.log'), 'utf8');
   expect(localLog).toContain('earliest-edge-output');
   expect(localLog).toContain('passing-calendar-stdout\npassing-calendar-stderr');
@@ -753,7 +834,14 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shar
     'Stop local Supabase',
     'Remove local fixture network',
   ]);
+  const browsers = path.join(root, 'browsers');
+  fs.mkdirSync(browsers);
+  fs.writeFileSync(path.join(browsers, 'chrome'), '');
   const shardNpmFixture = [
+    'if [[ -n "$PLAYWRIGHT_JSON_OUTPUT_NAME" ]]; then',
+    '  [[ "$*" == *"--forbid-only --retries=0 --reporter=list,json,$PWD/scripts/ci/nightly-browser-reporter.cjs" ]] || exit 24',
+    '  [[ -n "$NIGHTLY_BROWSER_SUITE" && "$NIGHTLY_OUTCOMES_FILE" == "$PWD/ci-reports/nightly-extended/outcomes.jsonl" ]] || exit 25',
+    'fi',
     'case "$*" in',
     '  "run build --workspace @masarx/console")',
     '    [[ "$SUPABASE_URL" == http://127.0.0.1:54321 && "$NEXT_TELEMETRY_DISABLED" == 1 ]] || exit 20',
@@ -786,6 +874,7 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shar
     const run = runNightlyShell(':', ':', {
       hosted: true,
       extendedShard: shard,
+      hostedEnv: { NIGHTLY_WORKSPACE_CACHED: '1', PLAYWRIGHT_BROWSERS_PATH: browsers },
       npmFixture: shardNpmFixture,
       visualFiles: ['dashboard.spec.ts'],
     });
@@ -799,6 +888,14 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shar
     shardSuites[shard] = result.suites
       .filter(entry => entry.status !== 'out-of-scope' && !sharedSetup.has(entry.name))
       .map(entry => entry.name);
+    const inventory = fs.readFileSync(path.join(root, 'ci-reports', 'nightly-extended', 'outcomes.jsonl'), 'utf8');
+    const rows = inventory.trim().split('\n').map(line => JSON.parse(line));
+    for (const suite of ['Locked dependency install', 'Install locked Chromium']) {
+      expect(rows).toContainEqual({ suite, spec: null, test: null, phase: 'setup', status: 'skip', exitCode: 0 });
+    }
+    for (const suite of shardSuites[shard]) {
+      expect(rows).toContainEqual(expect.objectContaining({ suite, status: 'green', exitCode: 0 }));
+    }
     shardSummaries[shard] = fs.readFileSync(path.join(root, 'ci-reports', 'nightly-extended', 'summary.txt'), 'utf8');
   }
   expect(shardSuites.console).toEqual([
