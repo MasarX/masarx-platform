@@ -269,6 +269,7 @@
     "apps/portal/package.json"
   ],
   "testRules": {
+    "discovery": "(?:(?:^|/)(?:test|spec)\\.[cm]?[jt]sx?$|(?:^|/)__tests__/(?!.*\\.fixtures\\.).*\\.[cm]?[jt]sx?$|\\.(?:test|spec|e2e)\\.[cm]?[jt]sx?$|\\.test\\.sh$|(?:^|/)test_[^/]+\\.py$|_test\\.(?:dart|go|py)$|^supabase/(?:rollback/)?tests/.*\\.sql$|^tests/load/[^/]+\\.[cm]?js$)",
     "testPaths": [
       "(?:^|/)(?:test|tests|__tests__|fixtures|__fixtures__|__mocks__|__snapshots__)/",
       "\\.(?:test|spec)\\.[^/.]+$",

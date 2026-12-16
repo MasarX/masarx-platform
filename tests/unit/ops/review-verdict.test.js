@@ -1,6 +1,6 @@
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
-const { enforce, matchesCriticalPath, readPolicy } = require('../../../scripts/ci-hosted/review-verdict.cjs');
+const { classifyChanges, inventoryChanges, enforce, matchesCriticalPath, readPolicy } = require('../../../scripts/ci-hosted/review-verdict.cjs');
 const policy = readPolicy(require('../../../config/ci/critical-paths.json'));
 
 test('the CI review verdict self-check passes with synthetic PRs and Git trees', () => {
@@ -236,6 +236,8 @@ test.each([
   ['.only', "test.only('two', () => {});\n"],
   ['test.fixme', "test.fixme('two', () => {});\n"],
   ['test.todo', "test.todo('two');\n"],
+  ['fit', "fit('two', () => {});"],
+  ['fdescribe', "fdescribe('group', () => {});"],
   ['xit', "xit('two', () => {});\n"],
   ['xdescribe', "xdescribe('group', () => {});\n"],
   ['a describe .skip', "describe.skip('group', () => {});\n"],
@@ -257,6 +259,62 @@ test('adding focus when removing a skip still needs a verdict', async () => {
 test.each(policy.guardLists)('changing the test guard or quarantine list %s needs a review verdict', async filename => {
   await expect(verdictFor([{ filename, status: 'modified' }]))
     .rejects.toThrow(filename + ': test guard or quarantine list changed');
+});
+
+const brand = 'tests/unit/brand-celebration.test.tsx';
+const palette = rows => `test.each([${rows}] as const)("palette %s", mode => {});`;
+const both = palette('"light", "dark"');
+
+function moveBrand(filename, after = both) {
+  return verdictFor([{ filename, previous_filename: brand, status: 'renamed' }],
+    { before: { [brand]: both }, after: { [filename]: after } });
+}
+
+test('a move within tests that loses discovery needs review', async () => {
+  await expect(moveBrand('tests/unit/brand-celebration.tsx')).rejects.toThrow('renamed away from test paths');
+});
+
+test('a discoverable move keeps reordered parameterized cases', async () => {
+  await expect(moveBrand('tests/unit/moved.test.tsx', palette('"dark", "light"')))
+    .resolves.toBe('No critical files changed');
+});
+
+test('a move cannot replace a parameterized case with a duplicate', async () => {
+  await expect(moveBrand('tests/unit/moved.test.tsx', palette('"light", "light"')))
+    .rejects.toThrow('moved test file without all its cases');
+});
+
+test.each([
+  ['test.each', both, palette('"light"')],
+  ['it.each', "it.each([[1, 2], [3, 4]])('pair', fn)", "it.each([[1, 2]])('pair', fn)"],
+  ['describe.each', "describe.each([{a: 1, b: 2}, {a: 2}])('suite', fn)", "describe.each([{a: 2}])('suite', fn)"],
+])('removing a row from %s needs review', async (_, before, after) => {
+  await expect(verdictFor([{ filename: brand, status: 'modified' }],
+    { before: { [brand]: before }, after: { [brand]: after } })).rejects.toThrow('test cases 2 -> 1');
+});
+
+test.each([
+  ["'legacy'", "'legacy|widget'"],
+  ['/legacy/', '/legacy|widget/'],
+  ['[/[a,b]/]', '[/[a,b]/i]'],
+])('changing testIgnore from %s needs review', async (before, after) => {
+  const filename = 'apps/example/playwright.config.ts';
+  const config = value => ({ [filename]: `export default { testIgnore: ${value} };` });
+  await expect(verdictFor([{ filename, status: 'modified' }], { before: config(before), after: config(after) }))
+    .rejects.toThrow('test ignore entries 1 -> 1');
+});
+
+test('path-only callers can classify plain paths and REST file records without Git reads', () => {
+  expect(classifyChanges(['docs/example.md'], policy).critical.length).toBe(0);
+  expect(classifyChanges([{ filename: spec, status: 'removed' }], policy).critical[0]).toBe(spec);
+  expect(classifyChanges(['package.json'], policy).manifests[0]).toBe('package.json');
+  expect(classifyChanges(['supabase/config.toml'], policy).critical[0]).toBe('supabase/config.toml');
+});
+
+test('the content inventory compares both trees', () => {
+  const inventory = inventoryChanges([{ filename: brand, status: 'modified' }], policy);
+  const objects = { contents: commit => new Map([[brand, commit === 'before' ? both : palette('"light"')]]) };
+  expect(classifyChanges(inventory, policy, objects, 'before', 'after').critical[0]).toBe(brand);
 });
 
 test('a pure move whose cases appear at the new path stays non-critical', async () => {

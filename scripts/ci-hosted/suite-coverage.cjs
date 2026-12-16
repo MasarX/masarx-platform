@@ -18,12 +18,14 @@ const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const tracked = () => execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
   .split('\0').filter(Boolean);
-const testFile = /(?:(?:^|\/)(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\/(?!.*\.fixtures\.).*\.[cm]?[jt]sx?$|\.(?:test|spec|e2e)\.[cm]?[jt]sx?$|\.test\.sh$|(?:^|\/)test_[^/]+\.py$|_test\.(?:dart|go|py)$|(?:^|\/)(?:jest|vitest|playwright)[^/]*\.config(?:\.[^.\/]+)*\.[cm]?[jt]s$|(?:^|\/)\.detoxrc\.[cm]?js$|^supabase\/(?:rollback\/)?tests\/.*\.sql$|^tests\/load\/[^/]+\.[cm]?js$)/i;
+const discoveredTest = new RegExp(require('../../config/ci/critical-paths.json').testRules.discovery, 'i');
+const runnerConfig = /(?:^|\/)(?:jest|vitest|playwright)[^/]*\.config(?:\.[^.\/]+)*\.[cm]?[jt]s$|(?:^|\/)\.detoxrc\.[cm]?js$/i;
+const isSuiteFile = file => discoveredTest.test(file) || runnerConfig.test(file);
 const owners = new Set(['MasarX Delivery', 'MasarX QA', 'MasarX Design']);
 
 function inventory(files) {
   assert.equal(new Set(files).size, files.length, 'Duplicate tracked entry');
-  const discovered = files.filter(file => testFile.test(file));
+  const discovered = files.filter(isSuiteFile);
   for (const manifest of files.filter(file => /(?:^|\/)package\.json$/.test(file))) {
     for (const name of Object.keys(readJson(manifest).scripts || {})) {
       if (/^test(?::|$)/.test(name) && !name.startsWith('test:bootstrap:')) discovered.push(manifest + '#' + name);
@@ -549,7 +551,7 @@ function ciCoverage(files, quarantine) {
       }
       const match = trimmed.match(/^(?:node --test |bash )(.+)$/);
       if (!match) continue;
-      const testFiles = match[1].split(/\s+/).filter(file => files.includes(file) && testFile.test(file));
+      const testFiles = match[1].split(/\s+/).filter(file => files.includes(file) && isSuiteFile(file));
       if (!testFiles.length) continue;
       step('append-only', trimmed);
       for (const file of testFiles) covered.add(file);

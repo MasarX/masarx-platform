@@ -18,10 +18,11 @@ function readPolicy({ paths, packageScriptFiles, testRules, verdictAccountIds, v
   }
   const patterns = Object.values(paths).flat();
   const collectVerdicts = verdictSources.get(verdictSource);
-  const { testPaths, guardLists } = testRules ?? {};
+  const { discovery, testPaths, guardLists } = testRules ?? {};
   if (!patterns.length || !patterns.every(pattern => typeof pattern === 'string' &&
     filePath(pattern.replace(/\/\*\*$/, '')) && !pattern.replace(/\/\*\*$/, '').includes('*')) ||
     !Array.isArray(packageScriptFiles) || !packageScriptFiles.every(filePath) ||
+    typeof discovery !== 'string' || !discovery ||
     !Array.isArray(testPaths) || !testPaths.length || !testPaths.every(source => typeof source === 'string' && source) ||
     !Array.isArray(guardLists) || !guardLists.length || !guardLists.every(filePath) ||
     !Array.isArray(verdictAccountIds) || !verdictAccountIds.length || !verdictAccountIds.every(numericId) ||
@@ -29,7 +30,8 @@ function readPolicy({ paths, packageScriptFiles, testRules, verdictAccountIds, v
     throw new Error('Invalid critical-path policy');
   }
   return {
-    patterns, packageScriptFiles, testPaths: testPaths.map(source => new RegExp(source)), guardLists,
+    patterns, packageScriptFiles, discovery: new RegExp(discovery, 'i'),
+    testPaths: testPaths.map(source => new RegExp(source)), guardLists,
     verdictAccountIds: new Set(verdictAccountIds), collectVerdicts,
   };
 }
@@ -174,7 +176,7 @@ function matchesCriticalPath(policy, filename) {
 }
 
 function isTestPath(policy, filename) {
-  return policy.testPaths.some(pattern => pattern.test(filename));
+  return policy.discovery.test(filename) || policy.testPaths.some(pattern => pattern.test(filename));
 }
 
 // Test-runner configuration (testIgnore, testPathIgnorePatterns) lives in script and JSON files.
@@ -182,7 +184,7 @@ const scriptFile = /\.(?:[cm]?[jt]sx?|json)$/;
 const sqlFile = /\.sql$/i;
 const jsCase = /(?<![\w$.])(?:test|it)(?:\s*\.\s*(?:concurrent|each))*\s*\(/g;
 const jsTitle = /(?<![\w$.])(?:test|it)\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
-const jsSkip = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*(?:concurrent|describe|parallel|serial))*\s*\.\s*(skip|only|fixme|todo)\b|(?<![\w$.])(x(?:it|test|describe))\s*\(/g;
+const jsSkip = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*(?:concurrent|describe|parallel|serial))*\s*\.\s*(skip|only|fixme|todo)\b|(?<![\w$.])(x(?:it|test|describe)|fit|fdescribe)\s*\(/g;
 const jsAssertion = /(?<![\w$.])(?:expect(?:\s*\.\s*(?:soft|poll))?|assert(?:\s*\.\s*\w+)*)\s*\(/g;
 const sqlPlan = /\bplan\s*\(\s*(\d+)\s*\)/gi;
 const sqlSkip = /\bskip\s*\(/gi;
@@ -198,11 +200,12 @@ const sqlAssertion = new RegExp('\\b(?:' + [
   'is_indexed', '(?:function|table|schema|column|sequence)_privs_are',
 ].join('|') + ')\\s*\\(', 'gi');
 const ignoreKey = /(?<![\w$])["']?(?:testIgnore|testPathIgnorePatterns)["']?\s*[:=]\s*/g;
-const ignoreToken = /\s+|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|[[\]{}(),]|[^\s'"`[\]{}(),]+/y;
+const listToken = /\s+|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|[[\]{}(),]|[^\s'"`[\]{}(),]+/y;
 const jsRegexStart = /(?:^|[=(:,[!&|;?{}]|\b(?:return|throw|case|yield))$/;
 const jsRegexLiteral = /\/(?:\\[^\r\n]|\[(?:\\[^\r\n]|[^\]\\\r\n])*\]|[^/\\[\r\n])+\/[a-z]*/y;
 
 function sourceForCounts(text, sql) {
+  const regexes = new Map();
   let code = '';
   let unquoted = '';
   for (let i = 0; i < text.length;) {
@@ -211,7 +214,8 @@ function sourceForCounts(text, sql) {
       let end = i + 1;
       while (end < text.length && text[end] !== text[i]) end += !sql && text[end] === '\\' ? 2 : 1;
       code += text.slice(i, end + 1);
-      unquoted += ' _ ';
+      // Keep offsets aligned so a match in masked code can read the original table rows.
+      unquoted += '_'.repeat(Math.min(end + 1, text.length) - i);
       i = end + 1;
     } else if (pair === (sql ? '--' : '//')) {
       while (i < text.length && text[i] !== '\n') i++;
@@ -226,6 +230,7 @@ function sourceForCounts(text, sql) {
         jsRegexLiteral.lastIndex = i;
         const literal = jsRegexLiteral.exec(text);
         if (literal) {
+          regexes.set(code.length + 1, literal[0]);
           code += ' _ ';
           unquoted += ' _ ';
           i += literal[0].length;
@@ -236,52 +241,63 @@ function sourceForCounts(text, sql) {
       unquoted += text[i++];
     }
   }
-  return { code, unquoted };
+  return { code, unquoted, regexes };
 }
 
-// Compare ignore entries individually so replacing a narrow rule with a broader one still needs review.
-function ignoreEntries(code) {
+// Read top-level entries without splitting commas in strings, regexes or nested rows.
+function listEntries({ code, regexes }, start) {
+  listToken.lastIndex = start;
   const entries = [];
-  for (const match of code.matchAll(ignoreKey)) {
-    ignoreToken.lastIndex = match.index + match[0].length;
-    let depth = 0;
-    let entry = [];
-    const add = () => {
+  let depth = 0;
+  let entry = [];
+  for (let token; (token = listToken.exec(code));) {
+    const text = regexes.get(token.index) ?? token[0];
+    if (/^\s/.test(text)) continue;
+    if (!depth && text !== '[') return { entries: [text] };
+    if ('[{('.includes(text)) {
+      if (depth++) entry.push(text);
+    } else if (')}]'.includes(text)) {
+      if (!--depth) {
+        if (entry.length) entries.push(entry.join(''));
+        return { entries, end: listToken.lastIndex };
+      }
+      entry.push(text);
+    } else if (text === ',' && depth === 1) {
       if (entry.length) entries.push(entry.join(''));
       entry = [];
-    };
-    for (let token; (token = ignoreToken.exec(code));) {
-      const [text] = token;
-      if (/^\s/.test(text)) continue;
-      if (!depth && text !== '[') {
-        entries.push(text);
-        break;
-      }
-      if ('[{('.includes(text)) {
-        if (depth++) entry.push(text);
-      } else if (')}]'.includes(text)) {
-        if (!--depth) {
-          add();
-          break;
-        }
-        entry.push(text);
-      } else if (text === ',' && depth === 1) {
-        add();
-      } else {
-        entry.push(text);
-      }
+    } else {
+      entry.push(text);
     }
   }
-  return entries;
+  return { entries };
+}
+
+const eachTable = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*concurrent)?\s*\.\s*each\s*\(\s*(?=\[)/g;
+const eachTitle = /^(?:\s+as\s+const)?\s*\)\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/;
+
+function countTables(source, counts) {
+  for (const match of source.unquoted.matchAll(eachTable)) {
+    const { entries, end } = listEntries(source, match.index + match[0].length);
+    if (!end) continue;
+    // jsCase already counted test.each and it.each as one call.
+    counts.cases += entries.length - (match[0].startsWith('describe') ? 0 : 1);
+    const title = eachTitle.exec(source.code.slice(end))?.[2];
+    for (const row of entries) counts.titles.push(JSON.stringify([title, row]));
+  }
 }
 
 function measure(filename, text, test) {
   const counts = { cases: 0, plan: 0, assertions: 0, pgAssertions: 0, skips: [], ignores: [], titles: [] };
   if (text === undefined) return counts;
   const sql = sqlFile.test(filename);
-  const { code, unquoted } = sourceForCounts(text, sql);
+  const source = sourceForCounts(text, sql);
+  const { code, unquoted } = source;
   const count = pattern => (unquoted.match(pattern) || []).length;
-  if (!sql) counts.ignores = ignoreEntries(code);
+  if (!sql) {
+    for (const match of code.matchAll(ignoreKey)) {
+      counts.ignores.push(...listEntries(source, match.index + match[0].length).entries);
+    }
+  }
   if (!test) return counts;
   if (sql) {
     for (const [, planned] of unquoted.matchAll(sqlPlan)) counts.plan += Number(planned);
@@ -290,6 +306,7 @@ function measure(filename, text, test) {
   } else {
     counts.cases = count(jsCase);
     counts.titles = [...code.matchAll(jsTitle)].map(([, , title]) => title);
+    countTables(source, counts);
     counts.assertions = count(jsAssertion);
     counts.skips = [...unquoted.matchAll(jsSkip)].map(([, modifier, alias]) => modifier ?? alias);
   }
@@ -364,10 +381,9 @@ function testFindings(files, policy, before, after) {
     }
     if (status === 'renamed' && wasTest) {
       // A pure move keeps every case, title and marker at a path the test rules still cover.
-      if (isTest && !weakened.length && keepsEntries(old.titles, now.titles)) {
-        continue;
-      }
-      const kind = !isTest ? 'renamed away from test paths' : 'moved test file without all its cases';
+      const discovered = policy.discovery.test(filename);
+      if (discovered && !weakened.length && keepsEntries(old.titles, now.titles)) continue;
+      const kind = discovered ? 'moved test file without all its cases' : 'renamed away from test paths';
       findings.push({ files: names, detail: label + kind + describeCounts(old) +
         (isTest && weakened.length ? ', ' + weakened.join(', ') : '') });
       continue;
@@ -426,6 +442,20 @@ function inventoryChanges(files, policy) {
 }
 
 function classifyChanges(inventory, policy, objects, beforeCommit, afterCommit) {
+  // Path-only callers cannot prove a rename preserved its cases or compare package scripts.
+  if (Array.isArray(inventory)) {
+    const files = inventory.map(file => typeof file === 'string' ? { filename: file, status: 'modified' } : file);
+    const { filenames, manifests } = inventoryChanges(files, policy);
+    const critical = new Set([...filenames].filter(name =>
+      matchesCriticalPath(policy, name) || policy.guardLists.includes(name)));
+    for (const file of files) {
+      const names = file.status === 'renamed' ? [file.previous_filename, file.filename] : [file.filename];
+      if (['removed', 'renamed'].includes(file.status) && names.some(name => isTestPath(policy, name))) {
+        for (const name of names) critical.add(name);
+      }
+    }
+    return { critical: [...critical], manifests };
+  }
   const read = (commit, names) => {
     if (!names.size) return new Map();
     const contents = objects.contents(commit, [...names]);
@@ -683,7 +713,7 @@ async function checkVerdicts(temp) {
   const config = {
     paths: { production: ['scripts/deploy/**'] },
     packageScriptFiles: ['package.json'],
-    testRules: { testPaths: ['(?:^|/)(?:tests|__mocks__)/', '\\.(?:test|spec)\\.[^/.]+$'], guardLists: [guardFile] },
+    testRules: { discovery: '\\.test\\.js$', testPaths: ['(?:^|/)(?:tests|__mocks__)/', '\\.(?:test|spec)\\.[^/.]+$'], guardLists: [guardFile] },
     verdictAccountIds: [11],
     verdictSource: 'comments',
   };
@@ -970,4 +1000,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { enforce, matchesCriticalPath, readPolicy };
+module.exports = { classifyChanges, inventoryChanges, enforce, matchesCriticalPath, readPolicy };
