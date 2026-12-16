@@ -3256,6 +3256,7 @@
     "shipmentSummary": {
       "ariaLabel": "Shipment {reference}",
       "lastUpdate": "Last update",
+      "allDetails": "All details",
       "references": "References",
       "requestChange": "Request a change",
       "actions": {
@@ -3267,6 +3268,7 @@
       "blocked": {
         "status": "Not available while the shipment is {status}.",
         "statusNext": "Follow the latest update in View details, or contact support if you still need this change.",
+        "detailNext": "Check the shipment history below or contact support if you still need this change.",
         "cancelWindow": "The time to cancel this shipment has passed.",
         "cancelWindowNext": "Contact support if you still need to stop this delivery."
       }

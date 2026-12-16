@@ -63,6 +63,7 @@ export function ShipmentSummary({
           <div className="text-xs font-medium text-ui-muted">{tList("columns.shipment")}</div>
           <h2
             id={headingId}
+            data-testid="resource-detail-primary-identifier"
             className="font-mono text-lg font-medium text-ui-ink break-all"
             aria-label={t("ariaLabel", { reference })}
             data-evidence-mask="record-id"
@@ -82,9 +83,14 @@ export function ShipmentSummary({
             </dl>
           ) : null}
         </div>
-        <Badge tone={status.tone} icon={status.icon} data-testid={`${testIdPrefix}-status`}>
-          {status.label}
-        </Badge>
+        <dl data-field-key="status">
+          <dt className="sr-only">{tList("columns.status")}</dt>
+          <dd>
+            <Badge tone={status.tone} icon={status.icon} data-testid={`${testIdPrefix}-status`}>
+              {status.label}
+            </Badge>
+          </dd>
+        </dl>
       </div>
 
       <ShipmentStatusStepper status={status.raw} testIdPrefix={testIdPrefix} className="mt-5" />
