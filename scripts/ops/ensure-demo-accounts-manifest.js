@@ -10,30 +10,27 @@
  * - Provisioning is safe in non-production environments when guarded.
  *
  * Behavior:
- * - If the manifest exists and `--force` is not set: no-op.
- * - If missing:
- *   - In strict mode: auto-provision only when `DEMO_ACCOUNTS_PROVISION_GUARD` is truthy (`enabled|true|1`),
- *     otherwise fail with an actionable error.
- *   - In non-strict mode: skip unless `DEMO_ACCOUNTS_PROVISION_GUARD` is truthy.
- * - Refuses to provision in production unless `DEMO_ACCOUNTS_ALLOW_PRODUCTION=true`.
+ * - If the manifest exists and `--force` is not set: validate and no-op.
+ * - If missing (or `--force` is set):
+ *   - In non-strict mode without `DEMO_ACCOUNTS_PROVISION_GUARD`: skip.
+ *   - Refuses to provision in production unless `DEMO_ACCOUNTS_ALLOW_PRODUCTION=true`.
+ *   - Otherwise fails closed and points to the synthetic browser-role seeder
+ *     (`scripts/ci/nightly-local.cjs` `browser-accounts` / `DEMO_ACCOUNTS_PATH`).
  *
  * Inputs:
  * - CLI:
  *   - --out <path> (default: $DEMO_ACCOUNTS_PATH or tmp/demo-accounts.json)
  *   - --config <path> (default: config/demo/demo-accounts.json)
- *   - --force (provision even if manifest exists)
+ *   - --force (fail closed instead of accepting an existing manifest)
  * - Env (read-only):
  *   - DEMO_ACCOUNTS_PROVISION_GUARD=enabled|true|1
  *   - DEMO_ACCOUNTS_ALLOW_PRODUCTION=true|false
  *   - STRICT_E2E_GATE_ENV=true|false
  *   - CI=true|false
- *
- * Provisioner:
  */
 /* eslint-disable no-console */
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
 const { parseFlagArgs } = require('../utils/cli-args');
 const { loadEnv } = require('../utils/load-env');
 
@@ -112,11 +109,9 @@ function ensureDemoAccountsManifest({
   env,
   cwd = process.cwd(),
   fsImpl = fs,
-  spawnSyncImpl = spawnSync,
 } = {}) {
   const args = parseArgs(argv || []);
   const manifestPath = resolveManifestPath({ args, env: env || {}, cwd });
-  const configPath = resolveConfigPath({ args, cwd });
   const strict = isStrict(env || {});
   const exists = fsImpl.existsSync(manifestPath);
 
@@ -126,16 +121,15 @@ function ensureDemoAccountsManifest({
     return { ok: true, action: 'exists', manifestPath, userCount: validated.userCount };
   }
 
+  const rel = path.relative(cwd, manifestPath);
   const canProvision = guardAllowsProvision(env || {});
   if (!canProvision) {
-    const rel = path.relative(cwd, manifestPath);
     if (strict) {
       throw new Error(
         [
           `Demo accounts manifest is missing (${rel}) and strict mode is enabled.`,
-          'Enable auto-provisioning by setting DEMO_ACCOUNTS_PROVISION_GUARD=enabled (or true) in the target GitHub Environment,',
-          'or provision manually:',
-          `  node scripts/ops/provision-demo-accounts.js --out ${rel}`,
+          'Seed synthetic browser accounts with scripts/ci/nightly-local.cjs (browser-accounts) and set DEMO_ACCOUNTS_PATH to the generated manifest,',
+          'or pass --out pointing to an existing manifest.',
         ].join('\n'),
       );
     }
@@ -152,29 +146,12 @@ function ensureDemoAccountsManifest({
     );
   }
 
-  if (!fsImpl.existsSync(configPath)) {
-    throw new Error(`Demo accounts config file missing: ${path.relative(cwd, configPath)}`);
-  }
-
-  fsImpl.mkdirSync(path.dirname(manifestPath), { recursive: true });
-
-  const node = process.execPath;
-  const scriptPath = path.join('scripts', 'ops', 'provision-demo-accounts.js');
-  const cmdArgs = [scriptPath, '--config', path.relative(cwd, configPath), '--out', path.relative(cwd, manifestPath)];
-
-  console.log(`[ensure-demo-accounts] Provisioning demo accounts -> ${path.relative(cwd, manifestPath)}`);
-  const res = spawnSyncImpl(node, cmdArgs, {
-    cwd,
-    env: { ...(env || {}), DEMO_ACCOUNTS_PATH: manifestPath },
-    stdio: 'inherit',
-    encoding: 'utf8',
-  });
-  if (res.error) throw res.error;
-  if (res.status !== 0) throw new Error(`Provisioning failed (exit ${res.status})`);
-
-  const validated = validateManifestContents({ manifestPath, fsImpl });
-  console.log(`[ensure-demo-accounts] OK: provisioned (${validated.userCount} user(s))`);
-  return { ok: true, action: 'provisioned', manifestPath, userCount: validated.userCount };
+  throw new Error(
+    [
+      `Demo accounts manifest is missing or refresh was forced (${rel}), and standalone demo-account provisioning has been removed.`,
+      'Seed synthetic browser accounts with scripts/ci/nightly-local.cjs (browser-accounts) and set DEMO_ACCOUNTS_PATH to the generated manifest.',
+    ].join(' '),
+  );
 }
 
 function main() {

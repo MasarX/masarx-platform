@@ -98,6 +98,7 @@ import {
 import { CAP } from '@/lib/capabilities';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
+import { formatRunDisplayId } from '@/lib/run-display-id';
 
 // W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
 // now mirror the canonical `public.route_runs` and `public.route_stops`
@@ -1224,16 +1225,11 @@ export function routeStopCloseoutDisabledReason(args: {
   return null;
 }
 
-// W14-1 — short canonical-id label used wherever the dispatch surface
-// previously rendered `run.run_id` (a fictional alias). The PK is a UUID; we
-// prefix + truncate for the operator display so the chip stays compact.
-function runDisplayId(id: string): string {
-  return `RUN·${id.slice(-6).toUpperCase()}`;
-}
-
+// W14-1 — prefer the directory's projected `run_display_id`; fall back to the
+// same shared formatter the projection uses so the chip never changes shape.
 function routeRunDirectoryDisplayId(id: string, directory: RouteRunDirectoryRow | null | undefined): string {
   const projected = typeof directory?.run_display_id === 'string' ? directory.run_display_id.trim() : '';
-  return projected || runDisplayId(id);
+  return projected || formatRunDisplayId(id);
 }
 
 // CLAIM-OPERATIONS-WIRING (Phase C1) — COD float limit reads from the

@@ -169,8 +169,8 @@ jobs:
               # This key depends on the runner image and its APT resolution at install time.
               if key.startswith("chromium-debs-v1-"):
                   return "chromium-debs-v1-"
-              trap = re.fullmatch(r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}", key)
-              return trap.group(1) if trap else None
+              trap = re.fullmatch(r"(codeql-trap-[0-9]+-)[0-9]+\.[0-9]+\.[0-9]+-([a-z0-9-]+-)[0-9a-f]{40}", key)
+              return f"{trap.group(1)}{trap.group(2)}" if trap else None
 
           pages = json.loads(subprocess.check_output([
               "gh", "api", "--paginate", "--slurp",

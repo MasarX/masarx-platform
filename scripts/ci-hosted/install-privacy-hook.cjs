@@ -2,6 +2,7 @@
 const { execFileSync } = require('node:child_process');
 const { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
 const { basename, dirname, join, resolve, sep } = require('node:path');
+const { sourceLintScopes, sourcePattern } = require('./tasks.cjs');
 // The scanner's Git reader disables hooks. Installation must see the caller's effective config.
 const git = args => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
@@ -10,6 +11,7 @@ const files = new Map([
   // Git for Windows needs LF shebangs in the installed snapshot.
   ...hooks.map(hook => [hook, Buffer.from(readFileSync(join(__dirname, 'hooks', hook), 'utf8').replace(/\r\n/g, '\n'))]),
   ['lint-frontend.js', readFileSync(join(__dirname, '../tooling/lint-frontend.js'))],
+  ['source-lint.json', Buffer.from(JSON.stringify({ scopes: sourceLintScopes(), pattern: sourcePattern.source }))],
   ...['console-v2-format.cjs', 'privacy-check.cjs', 'target-policy.cjs'].map(file => [file, readFileSync(join(__dirname, file))]),
 ]);
 

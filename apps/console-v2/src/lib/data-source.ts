@@ -58,6 +58,7 @@ import { seed as seedNamespace, SEED_MODE_ENABLED } from './seed-loader';
 import { fill, readConsoleLocale, translateAdapterMessage } from './i18n-catalog';
 import { getSupabaseClient } from './supabase';
 import { hostedInviteRedirect } from './hosted-redirect';
+import { formatRunDisplayId } from './run-display-id';
 import type { IntegrationPluginMutationOptions } from './data-source/integrations';
 import { asNonEmptyString, type ResourceRow } from './data-source/shared';
 import {
@@ -4900,8 +4901,7 @@ function _projectRouteRunDirectory(): ResourceRow[] {
       aa?.partner?.partner_name ?? aa?.partner?.partner_id ?? null;
     const isPartner =
       lookupRow('route_assignment_mode', aa?.assignment_mode ?? '')?.metadata?.is_partner === true;
-    const compactId = String(rr.id).replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6);
-    const runDisplayId = `RUN-${compactId}`;
+    const runDisplayId = formatRunDisplayId(rr.id);
     return {
       id: rr.id,
       organization_id: rr.organization_id ?? null,
