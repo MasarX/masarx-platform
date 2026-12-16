@@ -56,6 +56,7 @@ import {
 import { useCapability, useIdentity } from '@/lib/identity';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { getLookups, isConsoleSeedModeEnabled, lookupRow } from '@/lib/api';
+import { humanizeToken } from '@/lib/display-text';
 import {
   type ConditionGroup,
   type ConditionLeaf,
@@ -1354,7 +1355,7 @@ export function BindingsModule() {
                   if (!statusRow) {
                     return (
                       <Chip
-                        label={fill(t('workflowBindings.bindingsModule.workflowBindingStatusMissing'), { value: String(row.status ?? '(unset)') })}
+                        label={fill(t('workflowBindings.bindingsModule.workflowBindingStatusMissing'), { value: humanizeToken(row.status, '—') })}
                         kind="danger"
                         size="xs"
                       />
@@ -1464,7 +1465,7 @@ export function BindingsModule() {
             if (!toggleTo || !toggleLabel || !toggleKind) {
               return (
                 <Button
-                  label={fill(t('workflowBindings.bindingsModule.workflowBindingStatusMissing2'), { status: String(row.status) })}
+                  label={fill(t('workflowBindings.bindingsModule.workflowBindingStatusMissing2'), { status: humanizeToken(row.status, '—') })}
                   kind="ghost"
                   disabled
                   capability={CAP.WORKFLOWS_WRITE}

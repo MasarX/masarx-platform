@@ -56,6 +56,12 @@ const messages = {
       size: 'Size: {size}',
       sizeSection: 'Size',
     },
+    // Home work counts (#2322), worded like the Console and Portal home.
+    work: {
+      title: 'Your work',
+      noCounts: 'There are no counts to show for your role yet.',
+      open: 'Open {page}',
+    },
     toolbar: {
       openPalette: 'Open palette · ⌘K',
       switchView: 'Switch view',
@@ -139,6 +145,10 @@ const messages = {
       global: 'Global default',
       tenant: 'Tenant rule',
       client: 'Client rule',
+      sender: 'Sender rule',
+      source: 'Source rule',
+      resource: 'Resource rule',
+      other: 'Other rule',
     },
     col: {
       task: 'Task',

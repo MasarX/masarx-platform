@@ -26,6 +26,7 @@ import {
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, isConsoleSeedModeEnabled, lookupRow, ui_test_mapping_config_v1 } from '@/lib/api';
+import { humanizeToken } from '@/lib/display-text';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { prettyOperatorJson, redactJsonForOperator, redactSensitiveText } from '@/lib/operator-redaction';
 import type { ChipKind } from '@/components/Chip';
@@ -250,7 +251,7 @@ function MappingEnabledChip({ value }: { value: boolean }) {
   return row ? (
     <Chip label={row.label} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />
   ) : (
-    <Chip label={fill(t('integrationsMapping.mappingEnabledChip.enabledStateMissing'), { state: String(state) })} kind="danger" size="xs" />
+    <Chip label={fill(t('integrationsMapping.mappingEnabledChip.enabledStateMissing'), { state: humanizeToken(state) })} kind="danger" size="xs" />
   );
 }
 
@@ -452,7 +453,7 @@ function MappingTypeChip({ value }: { value: string }) {
   return row ? (
     <Chip label={row.label} kind={row.tone as ChipKind} size="xs" />
   ) : (
-    <Chip label={fill(t('integrationsMapping.mappingTypeChip.mappingTypeMissing'), { value: String(value) })} kind="danger" size="xs" />
+    <Chip label={fill(t('integrationsMapping.mappingTypeChip.mappingTypeMissing'), { value: humanizeToken(value) })} kind="danger" size="xs" />
   );
 }
 
@@ -997,7 +998,7 @@ export function MappingModule() {
                       if (!row)
                         return (
                           <Chip
-                            label={fill(t('integrationsMapping.mappingModule.mappingUsageStateMissing'), { usageState: String(usageState) })}
+                            label={fill(t('integrationsMapping.mappingModule.mappingUsageStateMissing'), { usageState: humanizeToken(usageState) })}
                             kind="danger"
                             size="xs"
                           />
