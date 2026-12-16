@@ -81,7 +81,8 @@
       "scripts/utils/supabase-storage.js",
       "scripts/workers/**",
       "supabase/functions/**",
-      "supabase/migrations/**"
+      "supabase/migrations/**",
+      "supabase/tests/pgtap/045e_definer_permission_ratchet.sql"
     ],
     "safetyRules": [
       "apps/fieldops/src/components/ContactlessPodQR.types.ts",
