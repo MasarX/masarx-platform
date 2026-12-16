@@ -35,7 +35,7 @@ import {
 import { Select } from "./select";
 import { Textarea } from "./textarea";
 import { moveItem } from "./table/list-utils";
-import { cn, formatUiError, isolateForLocale, normalizeLower, stableStringify } from "./utils";
+import { cn, formatCapabilityDenied, formatUiError, normalizeLower, stableStringify } from "./utils";
 import { useToast } from "./use-toast";
 import { formatIdValue } from "./resource-utils";
 import { labelFromKey } from "./resource-query";
@@ -3966,7 +3966,8 @@ export function WorkflowTemplateStepsBuilder({
 
             {webhookTriggersDeniedReason ? (
               <p className="mt-4 text-sm text-ui-muted">
-                {t("triggers.webhooks.denied", { capability: isolateForLocale(webhookTriggersDeniedReason) })}
+                {t("triggers.webhooks.denied")}{" "}
+                {formatCapabilityDenied(webhookTriggersDeniedReason, t("triggers.unavailable"))}
               </p>
             ) : webhookTriggersError ? (
               <div className="mt-4 space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">

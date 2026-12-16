@@ -517,15 +517,15 @@ describe('UI resource download storage paths', () => {
   }
 
   test.each([
-    [`https://api.example.test/storage/v1/object/public/reports/${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
-    [`https://api.example.test/storage/v1/object/sign/reports/${organizationId}/report.pdf?token=existing`, 'reports', `${organizationId}/report.pdf`],
-    [`https://api.example.test/storage/v1/object/authenticated/reports/${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
-    [`https://api.example.test/storage/v1/object/reports/${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
-    [`https://api.example.test/storage/v1/object/public/reports/${organizationId}/Quarter%201%20%23.pdf`, 'reports', `${organizationId}/Quarter 1 #.pdf`],
-    [`reports/${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
-    [`/reports/${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
-    [`${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
-  ])('signs the correct bucket and decoded key for %s', async (filePath, bucket, key) => {
+    ['public URL', `https://api.example.test/storage/v1/object/public/reports/${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
+    ['signed URL', `https://api.example.test/storage/v1/object/sign/reports/${organizationId}/report.pdf?token=existing`, 'reports', `${organizationId}/report.pdf`],
+    ['authenticated URL', `https://api.example.test/storage/v1/object/authenticated/reports/${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
+    ['plain object URL', `https://api.example.test/storage/v1/object/reports/${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
+    ['URL with an encoded filename', `https://api.example.test/storage/v1/object/public/reports/${organizationId}/Quarter%201%20%23.pdf`, 'reports', `${organizationId}/Quarter 1 #.pdf`],
+    ['bucket-prefixed path', `reports/${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
+    ['absolute bucket path', `/reports/${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
+    ['object key', `${organizationId}/report.pdf`, 'reports', `${organizationId}/report.pdf`],
+  ])('signs the correct bucket and decoded key for %s', async (_case, filePath, bucket, key) => {
     const { handler, from, createSignedUrls } = downloadHandler(filePath);
     const response = await handler(new Request('https://api.example.test/functions/v1/ui-resource-download?resource=exports&id=record', {
       headers: { authorization: 'Bearer user' },

@@ -59,7 +59,14 @@ const messages: CatalogShape<typeof English> = {
       reactivated: 'تمت إعادة تفعيل {name}',
       suspendTitle: 'إيقاف · {name}',
       saved: 'تم الحفظ · {field}',
-      shipmentsChip: '{active} نشطة · {total} إجمالي الشحنات',
+      shipmentsChip: {
+        zero: '{active} نشطة · {count} شحنات إجمالًا',
+        one: '{active} نشطة · شحنة واحدة إجمالًا',
+        two: '{active} نشطة · شحنتان إجمالًا',
+        few: '{active} نشطة · {count} شحنات إجمالًا',
+        many: '{active} نشطة · {count} شحنةً إجمالًا',
+        other: '{active} نشطة · {count} شحنة إجمالًا',
+      },
     },
     related: {
       detailsUnavailable: 'تفاصيل الشحنة غير متاحة',
@@ -297,7 +304,14 @@ const messages: CatalogShape<typeof English> = {
       utilizationDelta: 'اليوم مقابل السعة اليومية',
     },
     card: {
-      stops: '{used} / {total} محطة',
+      stops: {
+        zero: '{used} من أصل {count} محطات',
+        one: '{used} من أصل محطة واحدة',
+        two: '{used} من أصل محطتين',
+        few: '{used} من أصل {count} محطات',
+        many: '{used} من أصل {count} محطةً',
+        other: '{used} من أصل {count} محطة',
+      },
       vehiclesRoutes: {
         zero: '{count} مركبات · {routes}',
         one: 'مركبة واحدة · {routes}',

@@ -51,13 +51,25 @@ function validResult(result) {
 function browserTests(suites) {
   return suites.flatMap(suite => [
     ...(suite.specs || []).flatMap(spec => (spec.tests || []).map(test =>
-      ({ file: spec.file || suite.file, name: spec.title, status: test.status }))),
+      ({ file: spec.file || suite.file, name: spec.title, status: test.status, line: spec.line,
+        browser: true, project: test.projectName, outcome: test.results?.at(-1)?.status }))),
     ...browserTests(suite.suites || []),
   ]);
 }
 
-function readSuiteReport(file, excluded = configuredExclusions()) {
-  if (!file) return { failedTests: [], skipped: 0, unexplained: 0 };
+function browserCaseOutcomes(file) {
+  const { suites } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const outcomes = new Set(['passed', 'failed', 'timedOut', 'skipped', 'interrupted']);
+  return browserTests(suites || []).flatMap(({ file: spec, line, project, outcome }) => {
+    if (typeof spec !== 'string' || !/^(?:[\w-]+\/)*[\w.-]+\.spec\.ts$/.test(spec) ||
+        !Number.isSafeInteger(line) || line <= 0 || typeof project !== 'string' || !/^[\w-]+$/.test(project)) return [];
+    const location = sanitize(`${project} ${spec}`);
+    return [`${location}:${line} ${outcomes.has(outcome) ? outcome : 'not-run'}`];
+  });
+}
+
+function readSuiteReport(file, excluded = configuredExclusions(), env = process.env) {
+  if (!file) return { failedTests: [], skipped: 0, unexplained: 0, noPassed: false };
   const report = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!Array.isArray(report) && !Array.isArray(report.suites) && !Array.isArray(report.testResults)) {
     throw new Error('Invalid nightly test report');
@@ -67,15 +79,20 @@ function readSuiteReport(file, excluded = configuredExclusions()) {
       (suite.tests || suite.assertionResults || []).map(test =>
         ({ file: suite.file || suite.name, name: test.fullName, status: test.status })))];
   const names = tests.filter(test => test.status === 'failed' || test.status === 'unexpected').map(test => test.name);
-  const skippedTests = tests.filter(test => ['pending', 'skipped', 'todo', 'disabled'].includes(test.status));
-  const allowed = new Set(excluded.flatMap(row => row.files || []));
-  const explained = skippedTests.filter(test => typeof test.file === 'string'
+  const skippedTests = tests.filter(test => ['pending', 'skipped', 'todo', 'disabled', 'cancelled', 'interrupted'].includes(test.status)
+    || (test.browser && test.status === 'expected' && test.outcome !== 'passed'));
+  const passedBrowser = tests.filter(test => test.status === 'expected' && test.outcome === 'passed').length;
+  // Only a reviewed disabled provider leg can explain a pending integration
+  // case. Browser annotations are supplied by the test itself.
+  const allowed = new Set(excluded.filter(row => row.flags?.length
+    && row.flags.every(flag => [undefined, '0', 'false'].includes(env[flag]))).flatMap(row => row.files || []));
+  const explained = skippedTests.filter(test => !test.browser && test.status === 'pending' && typeof test.file === 'string'
     && allowed.has((path.isAbsolute(test.file) ? path.relative(process.cwd(), test.file) : test.file).replaceAll('\\', '/'))).length;
   const pending = (report.numPendingTests || 0) + (report.numTodoTests || 0);
   const skipped = Math.max(skippedTests.length, report.skipped || 0, report.stats?.skipped || 0, pending);
   // Redact each whole name before cutting it, so a secret that crosses the cut still matches exactly.
   return { failedTests: [...new Set(names.filter(name => typeof name === 'string').map(name => sanitize(name).slice(0, 200)))].slice(0, 100),
-    skipped, unexplained: skipped - explained };
+    skipped, unexplained: skipped - explained, noPassed: skippedTests.some(test => test.browser) && passedBrowser === 0 };
 }
 
 const failedTests = file => readSuiteReport(file).failedTests;
@@ -180,8 +197,9 @@ if (require.main === module) {
       const counts = readSuiteReport(report);
       failed_tests = counts.failedTests;
       skipped = counts.skipped;
-      if (status === 'green' && (counts.unexplained || failed_tests.length)) status = 'red';
+      if (status === 'green' && (counts.unexplained || counts.noPassed || failed_tests.length)) status = 'red';
       if (counts.unexplained) failed_tests = [...failed_tests.slice(0, 99), 'Unexplained skips: ' + counts.unexplained];
+      if (counts.noPassed) failed_tests = [...failed_tests.slice(0, 99), 'No passed tests'];
     } catch {
       status = 'error';
       failed_tests = ['Missing or invalid test report'];
@@ -198,6 +216,8 @@ if (require.main === module) {
     const diagnostic = [`[nightly] ${name} exited with code ${code}`, ...lines].join('\n');
     console.error(diagnostic);
     if (failureLog) fs.appendFileSync(failureLog, diagnostic + '\n');
+  } else if (command === 'browser-cases') {
+    for (const line of browserCaseOutcomes(journal)) console.log(line);
   } else if (command === 'finish') {
     const [sha, started, code] = args;
     const suites = fs.readFileSync(journal, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -205,7 +225,7 @@ if (require.main === module) {
       ({ name, status: 'out-of-scope', reason, covered_by })));
     writeResult('result.json', { sha, started, code, finished: new Date().toISOString(), suites });
   } else {
-    throw new Error('Expected nightly result record or finish');
+    throw new Error('Unknown nightly result command');
   }
 }
 

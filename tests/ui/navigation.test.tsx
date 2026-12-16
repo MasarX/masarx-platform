@@ -6,7 +6,7 @@ test("navigation renders placeholder when empty", () => {
   expect(screen.getByText("Navigation pending")).toBeInTheDocument();
   expect(
     screen.getByText(
-      "Navigation updates once your access scope and UI registry resolve."
+      "Navigation updates once your access is confirmed."
     )
   ).toBeInTheDocument();
   expect(screen.getByText("Next steps")).toBeInTheDocument();

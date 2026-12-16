@@ -25,7 +25,7 @@ function run(command, args) {
 function listPlaywrightReport(config, { filters = [], cwd = root, env } = {}) {
   const cli = require.resolve('@playwright/test/cli');
   return JSON.parse(execFileSync(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json', ...filters], {
-    cwd, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd, env, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
   }));
 }
 async function runLandingE2e() {
@@ -56,18 +56,91 @@ function detect(subject) {
   console.log(`${subject}: ${result}`);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `present=${present}\n`);
 }
-async function install(checked, cachedWorkspace = false) {
-  const manager = read('package.json').packageManager;
+function installedNpmVersion() {
+  const result = spawnSync('npm', ['--version'], { encoding: 'utf8', env: process.env, windowsHide: true });
+  return result.error || result.status !== 0 ? null : result.stdout.trim();
+}
+async function install(checked, cachedWorkspace = false, { currentNpmVersion = installedNpmVersion, cwd = root } = {}) {
+  const manager = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')).packageManager;
   if (!/^npm@\d+\.\d+\.\d+$/.test(manager || '')) throw new Error('Exact npm packageManager required');
-  await retry('npm version installation', () => checked('npm', ['install', '--global', manager, '--ignore-scripts', '--no-audit', '--no-fund']));
+  if (`npm@${currentNpmVersion() || ''}` !== manager) {
+    await retry('npm version installation', () => checked('npm', ['install', '--global', manager, '--ignore-scripts', '--no-audit', '--no-fund']));
+  }
   if (cachedWorkspace) {
-    if (!exists('node_modules/.package-lock.json')) throw new Error('Restored npm workspace is incomplete');
+    if (!fs.existsSync(path.join(cwd, 'node_modules/.package-lock.json'))) throw new Error('Restored npm workspace is incomplete');
     return;
   }
+  // Bump the ci-workspace-dependencies-v1 prefix in .github/actions/ci-workspace-dependencies/action.yml if npm ci flags change.
   return retry('npm ci', () => checked('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']));
 }
+
+// The installer snapshots these relative paths for use across linked worktrees.
+const lintApps = ['console', 'portal'];
+const sourcePattern = /\.[cm]?[jt]sx?$/;
+function sourceLintScopes() {
+  const { sourceDir } = require('./console-v2-format.cjs');
+  return {
+    next: { roots: lintApps.map(name => `apps/${name}`), cwd: '.', overrideConfigFile: 'eslint.config.mjs' },
+    consoleV2: { roots: [sourceDir], cwd: path.posix.dirname(sourceDir), overrideConfigFile: 'eslint.config.js' },
+  };
+}
+
+async function lintSource(files, { cwd, overrideConfigFile }, fix = false) {
+  if (!files.length) return;
+  const { ESLint } = require('eslint');
+  const eslint = new ESLint({
+    cwd: path.resolve(cwd), overrideConfigFile, fix, globInputPaths: false, warnIgnored: false,
+  });
+  const results = await eslint.lintFiles(files);
+  if (fix) await ESLint.outputFixes(results);
+  const formatter = await eslint.loadFormatter();
+  const output = await formatter.format(results);
+  if (output) console.log(output);
+  if (results.some(result => result.errorCount)) process.exitCode = 1;
+}
+
+async function source(args) {
+  const { values: { base, head, app, all, lint, format, fix, write } } = require('node:util').parseArgs({
+    args,
+    options: {
+      base: { type: 'string' }, head: { type: 'string' }, app: { type: 'string' },
+      all: { type: 'boolean' }, lint: { type: 'boolean' }, format: { type: 'boolean' },
+      fix: { type: 'boolean' }, write: { type: 'boolean' },
+    },
+  });
+  if (process.env.CI === 'true' && (fix || write)) throw new Error('--fix and --write are disabled in CI');
+  if (app !== undefined && ![...lintApps, 'console-v2'].includes(app)) throw new Error(`Unknown app: ${app}`);
+  process.chdir(path.resolve(__dirname, '../..'));
+  const formatter = require('./console-v2-format.cjs');
+  const { next, consoleV2 } = sourceLintScopes();
+  const { roots, overrideConfigFile: eslintConfig } = next;
+  if (base && head && !app && !all && !lint && !format && !fix && !write) {
+    try {
+      formatter.checkDiff(base, head);
+    } catch (error) {
+      // Still report lint failures on mixed-app PRs.
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+    const { files } = formatter.changedFiles(base, head, [...roots, eslintConfig]);
+    if (!fs.existsSync(eslintConfig)) throw new Error(`Missing ${eslintConfig}`);
+    return lintSource(files.includes(eslintConfig) ? roots : files.filter(file => sourcePattern.test(file)), next);
+  }
+  if (!all || base !== undefined || head !== undefined || Boolean(lint) === Boolean(format)
+    || (fix && !lint) || (write && !format)) {
+    throw new Error('Expected --base <ref> --head <ref>, --lint --all [--fix] or --format --all [--write]');
+  }
+  if (format) {
+    if (app && app !== 'console-v2') throw new Error('Only console-v2 supports --format');
+    return write ? formatter.formatAll({ write }) : formatter.checkAll();
+  }
+  if (app !== 'console-v2') await lintSource(app ? [`apps/${app}`] : roots, next, fix);
+  if (!app || app === 'console-v2') await lintSource(consoleV2.roots.map(dir => path.resolve(dir)), consoleV2, fix);
+}
+
 async function main() {
   const [command, subject] = process.argv.slice(2);
+  if (command === 'source') return source(process.argv.slice(3));
   if (command === 'detect') return detect(subject);
   if (command === 'install') return install(checked, subject === 'cached-workspace');
   if (command === 'lint') {
@@ -150,4 +223,4 @@ async function main() {
   throw new Error('Unknown command');
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e, listPlaywrightReport };
+module.exports = { sourceLintScopes, sourcePattern, nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e, listPlaywrightReport };

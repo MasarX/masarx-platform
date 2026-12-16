@@ -2,9 +2,7 @@ import {
   formatUiError,
   formatUiMessage,
   UiMessageError,
-  extractCapabilityDeniedKey,
   getUiErrorMessage,
-  isCapabilityDeniedMessage,
   isSchemaCacheFunctionUnavailableError,
   isStatementTimeoutUiError,
   sanitizeUiError,
@@ -163,9 +161,9 @@ test("classification and sanitized diagnosis do not depend on presentation filte
   expect(sanitizeUiError(getUiErrorMessage(timeout))).not.toContain("synthetic-short");
 
   const denied = formatUiError("Backend capability denied: settings.request.write; token=synthetic-short", "fallback");
-  expect(denied).toBe("Capability denied: settings.request.write");
-  expect(isCapabilityDeniedMessage(denied)).toBe(true);
-  expect(extractCapabilityDeniedKey(denied)).toBe("settings.request.write");
+  expect(denied).toBe("You do not have permission for this action. Ask your organization admin for access.");
+  expect(denied).not.toContain("settings.request.write");
+  expect(denied).not.toContain("synthetic-short");
 });
 
 test("sanitization handles long token-like text and leaves unrelated field names intact", () => {

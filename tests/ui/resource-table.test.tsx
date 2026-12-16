@@ -591,7 +591,7 @@ test("resource table can show all columns from properties panel", () => {
 
   expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+  fireEvent.click(screen.getByRole("button", { name: "Properties 1/2" }));
   fireEvent.click(screen.getByRole("button", { name: "Show all" }));
 
   expect(
@@ -1512,7 +1512,7 @@ test("resource table submits a delete view request", async () => {
     />
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Views" }));
+  fireEvent.click(screen.getByRole("button", { name: "Views 2" }));
   fireEvent.click(screen.getByRole("button", { name: "Delete view" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 

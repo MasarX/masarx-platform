@@ -27,6 +27,8 @@ export { MobileCardView } from "./mobile-card-view";
 export { ErrorBoundary } from "./error-boundary";
 export { hasCapability, resolveCapabilitySet } from "./capabilities";
 export { QueryProvider } from "./query-provider";
+export { DirectionProvider, useUiDirection } from "./direction";
+export type { UiDirection } from "./direction";
 export { ThemeProvider, useTheme } from "./theme";
 export { ThemeToggle } from "./theme-toggle";
 export { Input } from "./input";

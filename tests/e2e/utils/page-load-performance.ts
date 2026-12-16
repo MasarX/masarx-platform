@@ -9,6 +9,10 @@ import {
   assertWebVitals,
   installWebVitalsObserver,
 } from "./performance";
+import {
+  observePortalLargestPaint,
+  reportPortalLoadTiming,
+} from "./portal-performance-timing";
 
 const LCP_MAX_MS = Number(process.env.PERF_LCP_MAX_MS || "2500");
 const CLS_MAX = Number(process.env.PERF_CLS_MAX || "0.1");
@@ -117,6 +121,7 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
 
         const ready = page.locator(target.readySelector);
         const measuredNavigation = "Measured navigation to ready state";
+        let measuredStart = 0;
         try {
           await timedStep("Authenticate", async () => {
             await page.goto(baseUrl);
@@ -136,8 +141,12 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
           }
 
           await installWebVitalsObserver(page);
+          if (config.label === "portal") {
+            await observePortalLargestPaint(page);
+          }
 
           await timedStep(measuredNavigation, async () => {
+            measuredStart = Date.now();
             const navigation = { waitUntil: "domcontentloaded", timeout: 60_000 } as const;
             await test.step("Load measured document", () => WARM_ROUTE_BEFORE_MEASURE
               ? page.reload(navigation)
@@ -155,43 +164,49 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
         }
 
         const loadTime = phaseTimings[measuredNavigation];
-        if (config.label === "portal" && targetLabel === "resource list") {
-          await test.step("Check populated shipment list", async () => {
-            await expect(page.getByTestId("portal-resource-row-0")).toBeVisible();
-          });
-        }
-        await test.step("Check page load budget", () => {
-          expect(
-            loadTime,
-            `${config.label} ${target.label} page load (${loadTime}ms) should be under ${PAGE_LOAD_MAX_MS}ms`,
-          ).toBeLessThanOrEqual(PAGE_LOAD_MAX_MS);
-        });
-
-        const navMetrics = await test.step("Check navigation timing budgets", () => assertNavigationPerformance(page));
-        const vitals = await test.step("Check web vital budgets", async () => {
-          const readings = await assertWebVitals(page);
-
-          if (readings.lcp !== null) {
-            expect(
-              readings.lcp,
-              `${config.label} ${target.label} LCP (${readings.lcp}ms) should be under ${LCP_MAX_MS}ms`,
-            ).toBeLessThanOrEqual(LCP_MAX_MS);
+        try {
+          if (config.label === "portal" && targetLabel === "resource list") {
+            await test.step("Check populated shipment list", async () => {
+              await expect(page.getByTestId("portal-resource-row-0")).toBeVisible();
+            });
           }
-          expect(
-            readings.cls,
-            `${config.label} ${target.label} CLS (${readings.cls}) should be under ${CLS_MAX}`,
-          ).toBeLessThanOrEqual(CLS_MAX);
-          return readings;
-        });
+          await test.step("Check page load budget", () => {
+            expect(
+              loadTime,
+              `${config.label} ${target.label} page load (${loadTime}ms) should be under ${PAGE_LOAD_MAX_MS}ms`,
+            ).toBeLessThanOrEqual(PAGE_LOAD_MAX_MS);
+          });
 
-        console.log(
-          `[perf] ${config.label}/${target.label}: load=${loadTime}ms` +
-            ` nav=${navMetrics.duration ?? "N/A"}ms` +
-            ` ttfb=${navMetrics.ttfb ?? "N/A"}ms` +
-            ` lcp=${vitals.lcp ?? "N/A"}ms` +
-            ` cls=${vitals.cls}` +
-            ` fcp=${vitals.fcp ?? "N/A"}ms`,
-        );
+          const navMetrics = await test.step("Check navigation timing budgets", () => assertNavigationPerformance(page));
+          const vitals = await test.step("Check web vital budgets", async () => {
+            const readings = await assertWebVitals(page);
+
+            if (readings.lcp !== null) {
+              expect(
+                readings.lcp,
+                `${config.label} ${target.label} LCP (${readings.lcp}ms) should be under ${LCP_MAX_MS}ms`,
+              ).toBeLessThanOrEqual(LCP_MAX_MS);
+            }
+            expect(
+              readings.cls,
+              `${config.label} ${target.label} CLS (${readings.cls}) should be under ${CLS_MAX}`,
+            ).toBeLessThanOrEqual(CLS_MAX);
+            return readings;
+          });
+
+          console.log(
+            `[perf] ${config.label}/${target.label}: load=${loadTime}ms` +
+              ` nav=${navMetrics.duration ?? "N/A"}ms` +
+              ` ttfb=${navMetrics.ttfb ?? "N/A"}ms` +
+              ` lcp=${vitals.lcp ?? "N/A"}ms` +
+              ` cls=${vitals.cls}` +
+              ` fcp=${vitals.fcp ?? "N/A"}ms`,
+          );
+        } finally {
+          if (config.label === "portal") {
+            await reportPortalLoadTiming(page, target.label, measuredStart, loadTime);
+          }
+        }
       });
     }
   });

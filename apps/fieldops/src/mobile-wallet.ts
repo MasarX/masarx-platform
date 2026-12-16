@@ -1,3 +1,5 @@
+import type { FieldOpsStrings } from "./i18n";
+
 export type WalletRequestDraft = {
   version: 1;
   actor: string;
@@ -7,6 +9,19 @@ export type WalletRequestDraft = {
   key: string;
   taskId?: string;
 };
+
+// Only local validation errors identify a known outcome. A plain RPC refusal
+// leaves the withdrawal unconfirmed, so keep the saved request for retry.
+export function formatWalletRequestError(error: unknown, strings: FieldOpsStrings["wallet"]): string {
+  const message = error instanceof Error ? error.message : "";
+  if (message === "wallet-invalid-currency") return strings.invalidCurrency;
+  if (message === "wallet-invalid-amount") return strings.invalidAmount;
+  if (message === "Completion evidence session changed." || message === "driver_wallet_scope_changed") {
+    return strings.sessionChanged;
+  }
+  const local = [strings.onlineRequired, strings.retrySavedFirst, strings.sessionChanged, strings.receiptUnverified];
+  return local.find((text) => text === message) ?? strings.outcomeUnknown;
+}
 
 export function walletForm(currencyInput: string, amountInput: string) {
   const currency = currencyInput.trim().toUpperCase();
