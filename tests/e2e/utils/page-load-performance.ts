@@ -88,17 +88,27 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
     const targetLabels = ["dashboard", "resource list"] as const;
 
     for (const targetLabel of targetLabels) {
-      test(`${config.label} ${targetLabel} loads within ${PAGE_LOAD_MAX_MS}ms`, async ({
+      test(`${config.label} ${targetLabel} loads within ${PAGE_LOAD_MAX_MS}ms`, { tag: "@nightly-phases" }, async ({
         page,
       }) => {
+        const phaseTimings: Record<string, number> = {};
+        const timedStep = (name: string, run: () => Promise<void>) => test.step(name, async () => {
+          const start = Date.now();
+          try {
+            await run();
+          } finally {
+            phaseTimings[name] = Date.now() - start;
+          }
+        });
+
         const resourcePath = targetLabel === "resource list"
-          ? await config.getResourcePath()
+          ? await test.step("Discover resource path", config.getResourcePath)
           : "/resources/shipments";
         const targets = config.targets(baseUrl, resourcePath);
         const target = targets.find((entry) => entry.label === targetLabel);
         if (!target) throw new Error("Missing page load target: " + targetLabel);
         test.setTimeout(120_000);
-        const user = await provisionGeneratedIdentity(config.role, {
+        const user = await test.step("Provision generated identity and shipments", () => provisionGeneratedIdentity(config.role, {
           label: `${config.label}-page-load`,
           seed: async (pool, { organizationId, clientId }) => {
             const { createShipment } = await import("../../integration/helpers/tenant-utils.js");
@@ -107,60 +117,82 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
             }
             return {};
           },
-        });
+        }));
 
-        await page.goto(baseUrl);
-        const authGate = page.locator(`[data-testid="${config.authTestId}"]`);
-        if (await authGate.isVisible()) {
-          await signInWithPassword(page, user.email, user.password);
-        }
-        await expectSignedIn(page, user.email, user.scope_type);
-
-        if (WARM_ROUTE_BEFORE_MEASURE) {
-          await page.goto(target.href, {
-            waitUntil: "domcontentloaded",
-            timeout: 60_000,
-          });
-          await expectAnyLocatorVisible(page.locator(target.readySelector));
-          await warmLocalRouteAssets(page);
-        }
-
-        await installWebVitalsObserver(page);
-        if (config.label === "portal") {
-          await observePortalLargestPaint(page);
-        }
-
-        const startTime = Date.now();
-        if (WARM_ROUTE_BEFORE_MEASURE) {
-          await page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 });
-        } else {
-          await page.goto(target.href, {
-            waitUntil: "domcontentloaded",
-            timeout: 60_000,
-          });
-        }
-        await expectAnyLocatorVisible(page.locator(target.readySelector));
-        const loadTime = Date.now() - startTime;
-
+        const ready = page.locator(target.readySelector);
+        const measuredNavigation = "Measured navigation to ready state";
+        let measuredStart = 0;
         try {
-          expect(
-            loadTime,
-            `${config.label} ${target.label} page load (${loadTime}ms) should be under ${PAGE_LOAD_MAX_MS}ms`,
-          ).toBeLessThanOrEqual(PAGE_LOAD_MAX_MS);
+          await timedStep("Authenticate", async () => {
+            await page.goto(baseUrl);
+            const authGate = page.getByTestId(config.authTestId);
+            if (await authGate.isVisible()) {
+              await signInWithPassword(page, user.email, user.password);
+            }
+            await expectSignedIn(page, user.email, user.scope_type);
+          });
 
-          const navMetrics = await assertNavigationPerformance(page);
-          const vitals = await assertWebVitals(page);
-
-          if (vitals.lcp !== null) {
-            expect(
-              vitals.lcp,
-              `${config.label} ${target.label} LCP (${vitals.lcp}ms) should be under ${LCP_MAX_MS}ms`,
-            ).toBeLessThanOrEqual(LCP_MAX_MS);
+          if (WARM_ROUTE_BEFORE_MEASURE) {
+            await timedStep("Warm navigation", async () => {
+              await page.goto(target.href, { waitUntil: "domcontentloaded", timeout: 60_000 });
+            });
+            await timedStep("First ready state", () => expectAnyLocatorVisible(ready));
+            await timedStep("Warm route assets", () => warmLocalRouteAssets(page));
           }
-          expect(
-            vitals.cls,
-            `${config.label} ${target.label} CLS (${vitals.cls}) should be under ${CLS_MAX}`,
-          ).toBeLessThanOrEqual(CLS_MAX);
+
+          await installWebVitalsObserver(page);
+          if (config.label === "portal") {
+            await observePortalLargestPaint(page);
+          }
+
+          await timedStep(measuredNavigation, async () => {
+            measuredStart = Date.now();
+            const navigation = { waitUntil: "domcontentloaded", timeout: 60_000 } as const;
+            await test.step("Load measured document", () => WARM_ROUTE_BEFORE_MEASURE
+              ? page.reload(navigation)
+              : page.goto(target.href, navigation));
+            await timedStep(
+              WARM_ROUTE_BEFORE_MEASURE ? "Wait for measured ready state" : "First ready state",
+              () => expectAnyLocatorVisible(ready),
+            );
+          });
+        } finally {
+          await test.info().attach("page-load-phase-timings", {
+            body: JSON.stringify(phaseTimings),
+            contentType: "application/json",
+          });
+        }
+
+        const loadTime = phaseTimings[measuredNavigation];
+        try {
+          if (config.label === "portal" && targetLabel === "resource list") {
+            await test.step("Check populated shipment list", async () => {
+              await expect(page.getByTestId("portal-resource-row-0")).toBeVisible();
+            });
+          }
+          await test.step("Check page load budget", () => {
+            expect(
+              loadTime,
+              `${config.label} ${target.label} page load (${loadTime}ms) should be under ${PAGE_LOAD_MAX_MS}ms`,
+            ).toBeLessThanOrEqual(PAGE_LOAD_MAX_MS);
+          });
+
+          const navMetrics = await test.step("Check navigation timing budgets", () => assertNavigationPerformance(page));
+          const vitals = await test.step("Check web vital budgets", async () => {
+            const readings = await assertWebVitals(page);
+
+            if (readings.lcp !== null) {
+              expect(
+                readings.lcp,
+                `${config.label} ${target.label} LCP (${readings.lcp}ms) should be under ${LCP_MAX_MS}ms`,
+              ).toBeLessThanOrEqual(LCP_MAX_MS);
+            }
+            expect(
+              readings.cls,
+              `${config.label} ${target.label} CLS (${readings.cls}) should be under ${CLS_MAX}`,
+            ).toBeLessThanOrEqual(CLS_MAX);
+            return readings;
+          });
 
           console.log(
             `[perf] ${config.label}/${target.label}: load=${loadTime}ms` +
@@ -172,7 +204,7 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
           );
         } finally {
           if (config.label === "portal") {
-            await reportPortalLoadTiming(page, target.label, startTime, loadTime);
+            await reportPortalLoadTiming(page, target.label, measuredStart, loadTime);
           }
         }
       });
@@ -207,7 +239,7 @@ export function defineConsolePageLoadPerformanceTests() {
 
 export function definePortalPageLoadPerformanceTests() {
   const getResourcePath = async () =>
-    (await discoverResourcePath("portal")) ?? "/resources/shipments";
+    (await discoverResourcePath("portal", "shipments")) ?? "/resources/shipments";
 
   definePageLoadPerformanceTests({
     label: "portal",
