@@ -11,7 +11,7 @@ name: DEV database size
         required: true
         options: [dev]
       mode:
-        description: size-report runs SELECTs only; purge previews, and with apply deletes in batches and vacuums
+        description: size-report runs SELECTs only; purge previews, and with apply rewrites affected audit partitions
         type: choice
         required: true
         default: size-report
@@ -20,10 +20,10 @@ name: DEV database size
         description: Purge only. Leave false for a dry run that previews counts and rolls back.
         type: boolean
         default: false
-      vacuum_full:
-        description: Purge with apply only. After plain VACUUM, rewrite audit leaves with VACUUM FULL while still above target.
-        type: boolean
-        default: false
+      preview_token:
+        description: Plan token printed by the purge dry run. Required to apply.
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -57,7 +57,7 @@ jobs:
           # The daily check reads only sizes; a dispatched report adds the per-day growth and audit writer scans.
           FULL_REPORT: ${{ github.event_name == 'workflow_dispatch' }}
           APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply || false }}
-          VACUUM_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.vacuum_full || false }}
+          PREVIEW_TOKEN: ${{ inputs.preview_token }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
@@ -71,10 +71,8 @@ jobs:
           [[ "$TARGET" == dev && "$GITHUB_REF" == refs/heads/main ]] || stop target
           [[ "$MODE" == size-report || "$MODE" == purge ]] || stop mode
           [[ "$APPLY" == true || "$APPLY" == false ]] || stop apply
-          [[ "$VACUUM_FULL" == true || "$VACUUM_FULL" == false ]] || stop vacuum-full
           [[ "$FULL_REPORT" == true || "$FULL_REPORT" == false ]] || stop full-report
           [[ "$MODE" == purge || "$APPLY" == false ]] || stop apply-needs-purge
-          [[ "$APPLY" == true || "$VACUUM_FULL" == false ]] || stop vacuum-full-needs-apply
           [[ "$SUPABASE_PROJECT_REF" =~ ^[a-z]{20}$ && -n "$SUPABASE_ACCESS_TOKEN" && -n "$PGPASSWORD" ]] || stop configuration
           printf '::add-mask::%s\n' "$SUPABASE_PROJECT_REF"
           node scripts/deploy/dev-database-size.cjs config growthSince > /dev/null || stop configuration
