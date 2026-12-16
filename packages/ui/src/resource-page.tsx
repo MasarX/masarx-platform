@@ -23,6 +23,7 @@ import {
   type ContextNoticeDiagnosticsEntry,
 } from "./context-notice-diagnostics";
 import { EmptyState } from "./empty-state";
+import { resolveUiDirection } from "./direction-utils";
 import { Dropdown, DropdownContent, DropdownGroup, DropdownItem, DropdownLabel, DropdownTrigger } from "./dropdown";
 import { PageHeader } from "./page-header";
 import {
@@ -1267,7 +1268,7 @@ export async function ResourcePage({
     detailId ? (
       <div className="space-y-3">
         {detailActions}
-        <Tabs defaultValue="details">
+        <Tabs defaultValue="details" dir={resolveUiDirection(locale)}>
           <TabsList>
             <TabsTrigger value="details">{t("detail.tabs.details")}</TabsTrigger>
             {relatedResults.map((entry) => (
