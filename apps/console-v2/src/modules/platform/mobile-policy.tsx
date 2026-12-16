@@ -237,11 +237,9 @@ interface ScopeTypeRegistryRow {
 
 function ChangeRequestForm({
   category,
-  resolverName,
   onClose,
 }: {
   category: string;
-  resolverName: string;
   onClose: () => void;
 }) {
   const fieldId = useId();
@@ -295,7 +293,7 @@ function ChangeRequestForm({
   return (
     <div>
       <p className="state__hint">
-        {fill(t('platformMobilePolicy.changeRequestForm.submitsViaRequestSettings'), { resolverName: String(resolverName) })}
+        {t('platformMobilePolicy.changeRequestForm.submitsViaRequestSettings')}
       </p>
       <div className="field">
         <label htmlFor={`${fieldId}-scope`} className="field__label">{t('platformMobilePolicy.changeRequestForm.scope')}</label>
@@ -581,7 +579,7 @@ function MobileShellPreview() {
             ))
           )}
         </div>
-        <div className="mono" style={{ fontSize: '9.5px', color: 'var(--ink-3)', textAlign: 'center', marginTop: '8px' }}>
+        <div style={{ fontSize: '9.5px', color: 'var(--ink-3)', textAlign: 'center', marginTop: '8px' }}>
           {lockKph != null ? fill(t('platformMobilePolicy.mobileShellPreview.lockThresholdKphDriver'), { lockKph: String(lockKph) }) : t('platformMobilePolicy.mobileShellPreview.driverSafetyPolicyPending')}
         </div>
       </div>
@@ -644,13 +642,12 @@ export function MobilePolicyModule() {
     });
   };
 
-  const openRequestChange = (category: string, resolverName: string, label: string) => {
+  const openRequestChange = (category: string, label: string) => {
     modal.open({
       title: fill(t('platformMobilePolicy.mobilePolicyModule.requestChange'), { label: String(label) }),
       body: (
         <ChangeRequestForm
           category={category}
-          resolverName={resolverName}
           onClose={() => modal.close()}
         />
       ),
@@ -748,7 +745,7 @@ export function MobilePolicyModule() {
                 label={c.label}
                 tenantId={tenantId}
                 scope={scope}
-                onRequestChange={() => openRequestChange(c.key, c.resolver, c.label)}
+                onRequestChange={() => openRequestChange(c.key, c.label)}
               />
             ))}
           </div>
