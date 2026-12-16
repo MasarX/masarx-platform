@@ -209,7 +209,7 @@ describe('OnboardingReadinessModule', () => {
     });
 
     expect(await screen.findByText('Readiness scope registry empty')).toBeInTheDocument();
-    expect(screen.getByText(/Configure enabled scope_type_registry rows/i)).toBeInTheDocument();
+    expect(screen.getByText(/Configure the enabled scope types/i)).toBeInTheDocument();
     expect(readinessSpy).not.toHaveBeenCalled();
   });
 
