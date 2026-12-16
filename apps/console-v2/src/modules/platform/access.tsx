@@ -25,6 +25,7 @@
 
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
+import { RoleName } from '@/components/RoleName';
 import { ScopePill } from '@/components/ScopePill';
 import { Dot } from '@/components/Dot';
 import { Chip } from '@/components/Chip';
@@ -59,7 +60,7 @@ import { pushToast } from '@/components/toastStore';
 import { CapabilityEvalDrilldown } from '@/components/CapabilityEvalDrilldown';
 import { readAuthorizedConsoleScopeOverride } from '@/lib/scope-url';
 import { fill, fillNodes, useFmtFields, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
-import { formatRoleName, resolveRoleTemplateLabel, roleDisplayName, type RoleNameSource } from '@masarx/config';
+import { formatRoleName, roleDisplayName, type RoleNameSource } from '@masarx/config';
 
 interface PolicyCapability {
   key: string;
@@ -94,16 +95,6 @@ function accessScopeLabel(value: string | null | undefined, t: Translate): strin
 function accessScopeReferenceLabel(scopeType: string | null | undefined, scopeId: string | null | undefined, t: Translate): ReactNode {
   if (!scopeId) return t('platformAccess.accessModule.globalDefault');
   return fillNodes(t('platformAccess.accessModule.scopeReference'), { scope: <bdi>{accessScopeLabel(scopeType, t)}</bdi> });
-}
-
-// A role or template name in markup (#2298): a seeded template's catalog label in the active language, else the
-// tenant's stored name in <bdi>. Search and "contains" filters match this label as well as the stored name and key
-// (#2315, column `searchText`); sorting and mutations keep the stored key, id and name.
-function RoleName({ role, locale }: { role: RoleNameSource; locale: string }): ReactNode {
-  const label = resolveRoleTemplateLabel(role, locale);
-  if (label !== null) return label;
-  const stored = roleDisplayName(role, locale);
-  return stored ? <bdi>{stored}</bdi> : '—';
 }
 
 function accessQueryErrorHint(error: unknown, fallback: string): string {
@@ -2213,7 +2204,7 @@ export function AccessModule() {
           ) : null}
           {!canApprove ? (
             <p className="state__hint" style={{ padding: '0 16px 16px' }}>
-              {t('platformAccess.accessModule.grantRevokeRequire')} <code className="mono">{t('platformAccess.accessModule.accessPolicyApprove')}</code>.
+              {t('platformAccess.accessModule.grantRevokeRequire')} {t('platformAccess.accessModule.accessPolicyApprove')}.
             </p>
           ) : null}
         </div>
@@ -2343,7 +2334,7 @@ export function AccessModule() {
           )}
           {!canApprove ? (
             <p className="state__hint" style={{ padding: '0 16px 16px' }}>
-              {t('platformAccess.accessModule.applyTemplateRequires')} <code className="mono">{t('platformAccess.accessModule.accessPolicyApprove')}</code>.
+              {t('platformAccess.accessModule.applyTemplateRequires')} {t('platformAccess.accessModule.accessPolicyApprove')}.
             </p>
           ) : null}
         </div>
@@ -2479,7 +2470,7 @@ export function AccessModule() {
           ) : null}
           {!canApprove ? (
             <p className="state__hint" style={{ padding: '0 16px 16px' }}>
-              {t('platformAccess.accessModule.approveDenyRequire')} <code className="mono">{t('platformAccess.accessModule.accessPolicyApprove')}</code>.
+              {t('platformAccess.accessModule.approveDenyRequire')} {t('platformAccess.accessModule.accessPolicyApprove')}.
             </p>
           ) : null}
         </div>

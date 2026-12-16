@@ -135,7 +135,7 @@ const messages = {
       pillTitle: 'Click or drag to put this variable in the expression field',
       copied: 'Copied · {expression}',
       bindHeading: 'Bind input field',
-      namePlaceholder: 'Input field name (e.g. recipient_phone)',
+      namePlaceholder: 'Input field name (e.g. phone)',
       exprPlaceholder: 'Drop variable here or type {{ expression }}',
       bindButton: 'Bind input',
       bound: 'Bound {field} ← {expression}',

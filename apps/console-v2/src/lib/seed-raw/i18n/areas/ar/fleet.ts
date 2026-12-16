@@ -199,7 +199,7 @@ const messages: CatalogShape<typeof English> = {
       lead: 'يسجّل حدث امتثال للسائق',
       tail: 'بالخطورة والملاحظات المحددة.',
       eventPlaceholder: 'ملاحظة يدوية',
-      notesPlaceholder: 'تفاصيل تُحفظ في payload.notes',
+      notesPlaceholder: 'التفاصيل المسجّلة مع حدث السائق هذا',
       submit: 'تسجيل الحدث',
     },
     hos: {
@@ -408,7 +408,7 @@ const messages: CatalogShape<typeof English> = {
         missingTitle: 'سياسة الصيانة غير مُعدّة',
         missingHint: 'أعدّ نافذة الصيانة الافتراضية قبل جدولة الصيانة.',
         incompleteTitle: 'سياسة الصيانة غير مكتملة',
-        incompleteHint: 'أعدّ default_window_start و default_window_end قبل جدولة الصيانة.',
+        incompleteHint: 'حدّد وقتَي بداية نافذة الصيانة الافتراضية ونهايتها قبل جدولة الصيانة.',
         reasonsMissingTitle: 'أسباب الصيانة غير مُعدّة',
         reasonsMissingHint: 'أعدّ أسباب الصيانة قبل جدولة الصيانة.',
       },
@@ -587,7 +587,7 @@ const messages: CatalogShape<typeof English> = {
     },
     decisions: {
       submitted: 'قُدّم الطلب عبر الصفحة التعريفية',
-      missingDecision: 'marketplace_participant_request_status/{decision} (مفقود) · {summary}',
+      missingDecision: 'قرار غير معروف: {decision} · {summary}',
       approvedOrg: 'المؤسسة المعتمدة',
       inviteRedirect: 'رابط إعادة توجيه الدعوة',
       docsRequested: 'طُلبت مستندات إضافية · {docs} · {note}',

@@ -8,12 +8,11 @@ import {
   resolveResourceKeyByLabel,
   resolveResourceKeysForUser,
 } from "./utils/core-resource";
-import { captureFullPage, isCaptureEnabled, resolveEvidencePath } from "./utils/evidence";
+import { captureFullPageIfEnabled, resolveEvidencePath } from "./utils/evidence";
 import { selectFirstTableRow } from "./utils/table-actions";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
-const captureEnabled = isCaptureEnabled();
 const evidenceGroup = "ui-resource-selection-bar";
 const evidencePath = (...segments: string[]) =>
   resolveEvidencePath(evidenceGroup, ...segments);
@@ -50,7 +49,6 @@ const appConfigs: AppConfig[] = [
 ];
 
 test.describe("resource selection bar screenshots", () => {
-  test.skip(!captureEnabled, "Set E2E_CAPTURE_UI=1 to enable screenshot capture.");
   test.skip(!demoContext.available && !strict, demoContext.reason ?? "Demo accounts missing.");
 
   for (const config of appConfigs) {
@@ -124,10 +122,7 @@ test.describe("resource selection bar screenshots", () => {
       );
       await expect(selectionBar).toHaveCount(0);
 
-      await captureFullPage(
-        page,
-        evidencePath(`${config.label}-${resourceKey}-no-selection.png`)
-      );
+      await captureFullPageIfEnabled(page, evidencePath, `${config.label}-${resourceKey}-no-selection.png`);
 
       const hasSelection = await selectFirstTableRow(page);
       if (!hasSelection) {
@@ -138,10 +133,7 @@ test.describe("resource selection bar screenshots", () => {
       }
 
       await expect(selectionBar).toBeVisible();
-      await captureFullPage(
-        page,
-        evidencePath(`${config.label}-${resourceKey}-selected.png`)
-      );
+      await captureFullPageIfEnabled(page, evidencePath, `${config.label}-${resourceKey}-selected.png`);
     });
   }
 });

@@ -18,7 +18,7 @@ const messages: CatalogShape<typeof English> = {
     },
     serviceOfferingsModule: {
       rankAndSla: 'الرتبة {rank} · اتفاقية مستوى الخدمة {duration}',
-      serviceLevelStatusMissing: 'حالة مستوى الخدمة غير موجودة: service_level_status/{status}',
+      serviceLevelStatusMissing: 'حالة مستوى خدمة غير معروفة: {status}',
       exampleNumber: 'مثال: {value}',
       exampleSlaLabel: 'مثال: {duration}',
       nonActiveOfferingCount: 'العروض غير النشطة: {count}',

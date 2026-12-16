@@ -6,7 +6,7 @@ const messages: CatalogShape<typeof English> = {
   workflowRuns: {
     runDrawerBody: {
       replayingFromStep: 'إعادة التشغيل من الخطوة {value} · {run_id}',
-      replayAnimationPolicyMissing: 'سياسة حركة إعادة التشغيل مفقودة · ui_presentation_policy.workflow_replay_animation',
+      replayAnimationPolicyMissing: 'سياسة حركة إعادة التشغيل مفقودة',
       replayStarted: 'بدأت إعادة التشغيل · {value}',
       replayCouldNotBe: 'تعذّر بدء إعادة التشغيل. راجع التشغيل وحاول مرة أخرى.',
       retryQueued: 'أُضيفت إعادة المحاولة إلى قائمة الانتظار · {label}',
@@ -36,8 +36,8 @@ const messages: CatalogShape<typeof English> = {
       thisStepHasNot2: 'لم تحفظ هذه الخطوة أي تفاصيل مخرجات بعد.',
       actions: 'الإجراءات',
       replayFromThisStep: 'إعادة التشغيل من هذه الخطوة',
-      openOperationTemplate: 'فتح operation_template',
-      openOpTemplate: 'فتح op_template · {op}',
+      openOperationTemplate: 'فتح قالب العملية',
+      openOpTemplate: 'فتح قالب العملية · {op}',
       decisionTrail: 'مسار القرار',
       retry: 'إعادة المحاولة',
       abortRun: 'إيقاف التشغيل',

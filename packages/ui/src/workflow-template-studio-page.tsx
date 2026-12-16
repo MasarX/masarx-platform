@@ -404,6 +404,11 @@ export async function WorkflowTemplateStudioPage({
   const runsColumns = resolveColumns(runsResource, runsList);
   const templateTitle = resolveTemplateTitle(detail);
   const templateStatus = resolveTemplateStatus(detail);
+  // Mirrors the workflow_template_steps update policy: shared (global) or active
+  // templates accept step writes only from users with system.write.
+  const templateWritable =
+    (normalizeText(detail?.scope_type) !== "global" && templateStatus !== "active") ||
+    hasCapability(resolveCapabilitySet(userCapabilities), "system.write");
   const scheduleTemplateGuide = resolveWorkflowScheduleTemplateGuide(steps);
   const resolvedTestIdPrefix = testIdPrefix?.trim() || "";
   const stepsCountLabel =
@@ -567,6 +572,7 @@ export async function WorkflowTemplateStudioPage({
                     resourceKey="workflow_template_steps"
                     workflowTemplateId={templateId}
                     templateStatus={templateStatus}
+                    templateWritable={templateWritable}
                     steps={steps}
                     runs={runs}
                     appBasePath={appBasePath}
@@ -610,6 +616,7 @@ export async function WorkflowTemplateStudioPage({
                     resourceKey="workflow_template_steps"
                     workflowTemplateId={templateId}
                     templateStatus={templateStatus}
+                    templateWritable={templateWritable}
                     steps={steps}
                     idKey="id"
                     reorder={stepsResource?.reorder ?? null}
