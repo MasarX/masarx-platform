@@ -43,14 +43,17 @@ describe('verify-cloud-e2e-mandatory-pack', () => {
     expect(outcomes.failed[0]).toContain('[portal]');
   });
 
-  test('mandatorySpecs includes shipment, print, role matrix, and workflow log suites', () => {
+  test('mandatorySpecs includes shipment, label, role matrix, and observability suites', () => {
+    for (const spec of mandatorySpecs) {
+      expect(fs.existsSync(path.resolve(__dirname, '../../..', spec))).toBe(true);
+    }
     expect(mandatorySpecs).toEqual(
       expect.arrayContaining([
         expect.stringContaining('action-shipments-actions.spec.ts'),
-        expect.stringContaining('action-shipments-print-labels.spec.ts'),
+        expect.stringContaining('labels-flows.spec.ts'),
         expect.stringContaining('console-role-matrix.spec.ts'),
         expect.stringContaining('portal-role-matrix.spec.ts'),
-        expect.stringContaining('logging.workflow-run-logs-capture.spec.ts'),
+        expect.stringContaining('console-observability-flows.spec.ts'),
       ]),
     );
   });
