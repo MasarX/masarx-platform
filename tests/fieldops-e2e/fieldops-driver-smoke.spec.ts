@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 import { AR_STRINGS, EN_STRINGS, type FieldOpsStrings, type LocaleCode } from '../../apps/fieldops/src/i18n';
 import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
+import { findMobileV2ItemById, parseMobileV2NavigationPayload } from '../../apps/fieldops/src/mobile-v2-navigation';
 import { capturePersistedStopVariants } from './helpers/persisted-stop-captures';
 
 const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
-const { withFixtureAdminContext } = require('../integration/helpers/tenant-utils');
+const { setFixtureUserPolicyCapabilities, withFixtureAdminContext } = require('../integration/helpers/tenant-utils');
 const {
   assertionValue, failureEvidence, opaqueId, policyScopes, proofMethods: proofEvidenceMethods, proofRefusal,
   recordCase: writeCase, sqlCode,
@@ -582,9 +583,19 @@ test.describe('warehouse parcel load confirmation', () => {
     const db = disposableDatabase();
 
     try {
+      await db.connect();
+      // Warehouse RBAC scopes the writes. Mobile navigation checks a separate per-user policy.
+      await setFixtureUserPolicyCapabilities(db, organizationId, loader.id,
+        ['tasks.read', 'loader.home.read', 'scan_events.write']);
       await allowFixtureOrigins(page, baseURL!);
       await page.goto('/');
-      const auth = await submitFixturePassword(page, loader);
+      const [navigation, auth] = await Promise.all([
+        page.waitForResponse(rpc('ui_navigation_v1')),
+        submitFixturePassword(page, loader),
+      ]);
+      expect(navigation.ok(), 'warehouse mobile navigation read succeeded').toBe(true);
+      const sections = parseMobileV2NavigationPayload(await navigation.json());
+      expect(findMobileV2ItemById(sections, 'mobile-loader-today')).toMatchObject({ disabledReason: null });
       const { access_token: loaderToken } = await auth.json();
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       const [selected] = await Promise.all([
@@ -617,7 +628,6 @@ test.describe('warehouse parcel load confirmation', () => {
         [driver.routeRunId],
       )).rows;
 
-      await db.connect();
       const before = await manifest();
       expect(before.load_manifest.parcels.map((parcel: ParcelStatus) => parcel.status))
         .toEqual(driver.parcels.map(() => 'pending'));

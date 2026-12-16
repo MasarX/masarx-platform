@@ -57,15 +57,9 @@ test.describe("console workflow bindings", () => {
     await expect(
       page.locator('[data-testid="console-workflow-bindings-scope-reference"]').first(),
     ).toContainText(/^REF-/);
-    if (!(await page.locator('[data-testid="console-workflow-bindings-bindings-table"]').count())) {
-      await page.getByText("Bindings", { exact: true }).last().click();
-    }
     await expect(
       page.locator('[data-testid="console-workflow-bindings-bindings-table"]').first(),
     ).toBeVisible();
-    if (!(await page.locator('[data-testid="console-workflow-bindings-inventory"]').count())) {
-      await page.getByText("Business action inventory", { exact: true }).click();
-    }
     await expect(
       page.locator('[data-testid="console-workflow-bindings-inventory"]').first(),
     ).toBeVisible();
