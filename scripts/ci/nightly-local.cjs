@@ -114,12 +114,16 @@ function stackEnvironment(status) {
 
 // Playwright uses email in case titles and picks the first matching scope for each app.
 // Keep --list stable and give the disposable stack a fresh namespace.
+// Readers come last so first-match lookups keep the full-access users; their
+// policy grants only reads, so each app shows a capability-denied bulk action.
+const BROWSER_READERS = ['account_manager', 'client_reader'];
 function browserAccounts(namespace = 'list') {
   const users = [
     ['super_admin', 'platform'], ['ops_admin', 'tenant'],
     ['client_admin', 'client'], ['sender_user', 'sender'], ['account_manager', 'tenant'],
-  ].map(([user_type, scope_type]) => ({
-    user_type, scope_type, email: user_type + '-' + namespace + '@example.invalid',
+    ['client_admin', 'client', 'client_reader'],
+  ].map(([user_type, scope_type, name = user_type]) => ({
+    user_type, scope_type, email: name + '-' + namespace + '@example.invalid',
   }));
   return { mode: 'ephemeral', users, password: randomBytes(24).toString('base64url') + 'A1!' };
 }
@@ -188,10 +192,13 @@ async function seedBrowserAccounts(status, manifest) {
     }
     // The integration helpers use transaction-local authenticated roles.
     const operator = accounts.users.find(user => user.user_type === 'ops_admin');
-    const reader = accounts.users.find(user => user.user_type === 'account_manager');
+    const readers = accounts.users.filter(user => BROWSER_READERS.includes(user.email.split('-')[0]));
     await db.query('BEGIN');
     await seedBrowserNavigation(db);
-    await setFixtureUserPolicyCapabilities(db, org.id, reader.auth_user_id, ['shipments.read', 'labels.read']);
+    // Tenant policy assignments reach client users through the merged scope path.
+    for (const reader of readers) {
+      await setFixtureUserPolicyCapabilities(db, org.id, reader.auth_user_id, ['shipments.read', 'labels.read']);
+    }
     const shipment = await createShipmentViaUi(db, {
       organizationId: org.id, clientId: client.id, senderId, userId: operator.auth_user_id,
     });
@@ -204,7 +211,7 @@ async function seedBrowserAccounts(status, manifest) {
       const scope = { organizationId: org.id, userId: user.auth_user_id, limit: 1 };
       const sample = await listUiResource(db, { ...scope, resourceKey: 'shipments' });
       if (sample?.items?.[0]?.id !== shipment.shipmentId) throw new Error('Missing nightly browser shipment sample');
-      if (user === reader) {
+      if (readers.includes(user)) {
         const { rows: [me] } = await db.query("SELECT public.ui_me_v1()->'capabilities' AS capabilities");
         if (!Array.isArray(me.capabilities) ||
             me.capabilities.some(key => ['*', 'settings.request', 'labels.download'].includes(key))) {
