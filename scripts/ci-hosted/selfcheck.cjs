@@ -79,7 +79,7 @@ assert.equal(cookieDiagnostic.includes('synthetic-cookie') || cookieDiagnostic.i
 // Email forms (#2215): an underscore in the local part, a percent-encoded @ and internationalized or punycode domains
 // are redacted whole.
 const mailbox = ['synthetic', 'driver'].join('.');
-for (const email of [`synthetic_driver@example.invalid`, `${mailbox}%40example.invalid`, `${mailbox}%40example.invalid`.toUpperCase(), `${mailbox}@bücher.example`,
+for (const email of [`${['synthetic', 'driver'].join('_')}@example.invalid`, `${mailbox}%40example.invalid`, `${mailbox}%40example.invalid`.toUpperCase(), `${mailbox}@bücher.example`,
   `${mailbox}@пример.испытание`, `${mailbox}@example.xn--80akhbyknj4f`, `${mailbox}@xn--bcher-kva.example`]) {
   assert.equal(sanitize(`GET /functions/v1/synthetic?email=${email}&page=2 for ${email}.`, []),
     'GET /functions/v1/synthetic?email=[REDACTED_EMAIL]&page=2 for [REDACTED_EMAIL].', email);
@@ -89,6 +89,19 @@ const fieldopsEvidence = fieldopsRedacted(`Sign-in failed for ${mailbox}@example
 assert.equal(fieldopsEvidence, 'Sign-in failed for [REDACTED_EMAIL] ([REDACTED_NAME])');
 assert.equal(fieldopsEvidence.includes('@'), false);
 const emailDomain = ['example', 'invalid'].join('.');
+const overlapCases = [
+  ['opaque prefix', `Trace42=${'x'.repeat(28)}%40${emailDomain}`],
+  ['opaque suffix', `${mailbox}@example.invalid/${'x'.repeat(25)}A4`],
+  ['overlapping domains', `a@bücher.example@${emailDomain}`],
+  ['encoded overlap', `a%40bücher.example%40${emailDomain}`],
+  ['local punctuation', `first!last@${emailDomain}`],
+  ['Unicode mailbox', `سائق.${mailbox}@${emailDomain}`],
+];
+for (const [kind, input] of overlapCases) {
+  const line = `Contact ${input}.`;
+  assert.equal(sanitize(line, []), 'Contact [REDACTED_EMAIL].', kind);
+  assert.equal(fieldopsRedacted(line), 'Contact [REDACTED_EMAIL].', kind);
+}
 const emailCases = [
   ['leading punctuation', `+${mailbox}@${emailDomain}`],
   ['encoded punctuation mailbox', `+%40${emailDomain}`],

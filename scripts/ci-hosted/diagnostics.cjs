@@ -6,10 +6,61 @@ const bindParameters = /(\bDETAIL:[ \t]+parameters:[ \t]*)(?=\$\d+[ \t]*=)(?:[^'
 // Limit the start to one per mailbox run and allow IDNA separators and contextual characters.
 const domainCharacter = String.raw`\p{L}\p{M}\p{N}\u00b7\u0375\u05f3\u05f4\u200c\u200d\u30fb-`;
 const domainDot = String.raw`.\u3002\uff0e\uff61`;
-const emailAddress = new RegExp(
-  String.raw`(?<![\w.%+-])[\w.%+-]+(?:@|%40)[${domainDot}${domainCharacter}]+[${domainDot}][\p{L}\p{M}]{2}[${domainCharacter}]*`,
-  'gu',
+const emailDomain = new RegExp(
+  String.raw`[${domainDot}${domainCharacter}]+[${domainDot}][\p{L}\p{M}]{2}[${domainCharacter}]*`,
+  'uy',
 );
+
+// A mailbox can overlap another address's domain or split an opaque value. Mark both on the
+// original text so replacing one cannot prevent the other from matching.
+function redactEmailsAndOpaqueValues(text) {
+  const opaque = 1;
+  const email = 2;
+  const mask = new Uint8Array(text.length);
+  for (const match of text.matchAll(/\b[a-f0-9]{32,}\b/gi)) {
+    mask.fill(opaque, match.index, match.index + match[0].length);
+  }
+  for (const match of text.matchAll(/[\w+/=-]+/g)) {
+    const run = match[0];
+    const start = run.search(/\w/);
+    if (start >= 0 && run.length - start >= 32 && /[A-Z]/.test(run) && /[a-z]/.test(run) && /\d/.test(run)) {
+      mask.fill(opaque, match.index + start, match.index + run.length);
+    }
+  }
+
+  // Keep query delimiters outside the mailbox. Each domain scan stops before the next @ or %,
+  // and each mailbox run is marked once, even when it contains many encoded separators.
+  for (const match of text.matchAll(/[\p{L}\p{M}\p{N}_.!#$%'*+^`{|}~-]+/gu)) {
+    const run = match[0];
+    const end = match.index + run.length;
+    let until = 0;
+    for (let at = run.indexOf('%40', 1); at >= 0; at = run.indexOf('%40', at + 3)) {
+      emailDomain.lastIndex = match.index + at + 3;
+      if (emailDomain.test(text)) until = emailDomain.lastIndex;
+    }
+    if (text[end] === '@') {
+      emailDomain.lastIndex = end + 1;
+      if (emailDomain.test(text)) until = emailDomain.lastIndex;
+    }
+    if (until) mask.fill(email, match.index, until);
+  }
+
+  let clean = '';
+  let cursor = 0;
+  for (let at = 0; at < mask.length;) {
+    if (!mask[at]) {
+      at++;
+      continue;
+    }
+    clean += text.slice(cursor, at);
+    let kind = opaque;
+    while (mask[at]) kind = Math.max(kind, mask[at++]);
+    clean += kind === email ? '[REDACTED_EMAIL]' : '[REDACTED_OPAQUE]';
+    cursor = at;
+  }
+  return clean + text.slice(cursor);
+}
+
 const sqlCall = String.raw`\b(?:vault\s*\.\s*(?:create_secret|update_secret)|crypt|pgp_sym_encrypt|(set_config))\s*\(`;
 
 // Exclusive ends of SQL literals and quoted names at every possible start. A zero means no match.
@@ -188,20 +239,18 @@ function sanitize(value, secrets = environmentSecrets()) {
   let text = String(value ?? '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
   text = redactSqlArguments(redactRolePasswords(text).replace(bindParameters, '$1[REDACTED]'));
   for (const secret of [...secrets].filter(Boolean).sort((a, b) => b.length - a.length)) text = text.split(secret).join('[REDACTED]');
-  // A JWT, credential name or opaque value could start at many places inside one run of name characters. Each rule
+  // A JWT or credential name could start at many places inside one run of name characters. Each rule
   // starts only at the run's first place (a lookbehind), finds its start with a lookahead that cannot backtrack and
   // keeps the skipped prefix in `$1`.
-  return text
+  text = text
     .replace(/\b(?:postgres(?:ql)?|mysql|redis(?:s)?|mongodb(?:\+srv)?):\/\/[^\s<>"'`]+/gi, '[REDACTED_CONNECTION]')
     .replace(/\bhttps?:\/\/[^\s/@][^\s/@:]*:[^\s/@]+@[^\s<>"'`]+/gi, '[REDACTED_CONNECTION]')
     .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9_+/=.-]+/gi, '[REDACTED_AUTH]')
     .replace(/(?<![\w-])(?=([\w-]*?)\beyJ)\1eyJ[\w-]*\.[\w-]+\.[\w-]+/g, '$1[REDACTED_JWT]')
     .replace(/\b(?:sb_(?:secret|publishable)_|gh[pousr]_|github_pat_|sk[-_](?:live_|test_|proj-)?)[A-Za-z0-9_-]+/g, '[REDACTED_TOKEN]')
     .replace(/(?<![\w.-])(?=[\w.-]*?(?:key|token|password|passwd|secret|credential|authorization|cookie|session(?:_?id)?|sid|jwt|(?:db|database)_?url|connection_?string|dsn))([\w.-]+["']?\s*(?:=>|[:=|│])\s*)(?:\[REDACTED(?:_[A-Z]+)?\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;|│\[\]{}()]+)/gi, '$1[REDACTED]')
-    .replace(/([?&](?:[^=\s&?]*(?:key|token|password|secret|credential|signature|sig))=)[^\s&#"']+/gi, '$1[REDACTED]')
-    .replace(emailAddress, '[REDACTED_EMAIL]')
-    .replace(/\b[a-f0-9]{32,}\b/gi, '[REDACTED_OPAQUE]')
-    .replace(/(?<![\w+/=-])(?=([+/=-]*))\1(?=[\w+/=-]*[A-Z])(?=[\w+/=-]*[a-z])(?=[\w+/=-]*[0-9])[\w+/=-]{32,}/g, '$1[REDACTED_OPAQUE]');
+    .replace(/([?&](?:[^=\s&?]*(?:key|token|password|secret|credential|signature|sig))=)[^\s&#"']+/gi, '$1[REDACTED]');
+  return redactEmailsAndOpaqueValues(text);
 }
 function outputTail(value, secrets, lines = 80, bytes = 16384) {
   const tail = Buffer.from(sanitize(value, secrets).split(/\r?\n/).slice(-lines).join('\n'));
