@@ -2510,6 +2510,7 @@
         },
         "builder": {
           "instructions": "Drag and drop steps to reorder.",
+          "readOnly": "This template is read-only for you. Shared and active templates need platform system access to change.",
           "docs": "Docs",
           "palette": {
             "title": "Operation library",
