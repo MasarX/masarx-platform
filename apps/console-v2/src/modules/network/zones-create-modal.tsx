@@ -13,6 +13,7 @@ import { StateView } from '@/components/StateView';
 import { useCreateZone, useResolveSettings } from '@/lib/queries';
 import { CAP } from '@/lib/capabilities';
 import { getLookups } from '@/lib/api';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { pushToast } from '@/components/toastStore';
 import { fill, useT, useTCount } from '@/lib/i18n';
 
@@ -107,6 +108,8 @@ export function ZonesCreateModal({
   const [branchId, setBranchId] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const createZoneMut = useCreateZone();
+  // #2306 — the close-after-success timer clears when the modal unmounts.
+  const scheduleTimeout = useUnmountTimeouts();
 
   // W73-Network Cycle F-R-13 closure (P2-4): post-success modal close cadence
   // resolves through canonical `ux_safety_policy.modal_close_after_success_ms`
@@ -159,7 +162,7 @@ export function ZonesCreateModal({
         // policy value is missing the modal does NOT auto-close (operator
         // must close manually) — strict no-fallback per W73 contract.
         if (typeof modalCloseAfterSuccessMs === 'number') {
-          setTimeout(() => handleClose(), modalCloseAfterSuccessMs);
+          scheduleTimeout(() => handleClose(), modalCloseAfterSuccessMs);
         }
       })
       .catch(() => {

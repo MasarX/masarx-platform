@@ -5,7 +5,7 @@ const assert = new Proxy(rawAssert, { get(target, key) { const value = target[ke
 const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
-const { evaluate, identity, parseList, resultDetails, relativeFile } = require('./jest.cjs');
+const { evaluate, identity, parseList, resultDetails, relativeFile, weightedJestShard } = require('./jest.cjs');
 const { reconcile } = require('./vitest.cjs');
 const { checkCommand, checkResults, checkCollection, checkAssignments } = require('./test-selection-guard.cjs');
 for (const flag of ['--grep=smoke', '-t case', '--testNamePattern=one', '--only', '--passWithNoTests']) {
@@ -411,6 +411,22 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   for (const event of workflowEvents(on)) {
     if (event !== 'workflow_call') checkHostedJobLimit(jobs, event, readHostedWorkflow, file);
   }
+}
+
+// Exercise the proposed map at HEAD even when the PR runner uses the target's policy.
+{
+  const { measuredDefault, shardSkew } = require('./shard-completeness.cjs');
+  const { testMatch } = require('../../config/tooling/jest.config.unit.js');
+  const files = fs.globSync(testMatch, { cwd: root }).map(file => file.split(path.sep).join('/'));
+  const shards = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard;
+  const head = targetBase({});
+  const { seconds } = require('../../config/ci/jest-unit-timings.json');
+  assert.ok(Object.values(seconds).every(value => Number.isFinite(value) && value > 0));
+  const plan = shards.map(index => weightedJestShard(files, index + '/' + shards.length, 'unit', head));
+  assert.deepEqual(plan.flat().sort(), files.sort());
+  const fallback = measuredDefault(seconds);
+  const loads = plan.map(group => group.reduce((sum, file) => sum + (seconds[file] ?? fallback), 0));
+  assert.ok(shardSkew(loads).ok, 'Unbalanced Unit Jest shard estimates in seconds: ' + loads.join(', '));
 }
 
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
