@@ -33,7 +33,8 @@ afterEach(() => fs.rmSync(cwd, { recursive: true, force: true }));
 function setupFrontend() {
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(cwd, 'node_modules'), 'junction');
   for (const file of ['config/lint/frontend-lint.json', 'eslint.config.mjs',
-    'apps/console-v2/package.json', 'apps/console-v2/.prettierrc.json', 'apps/console-v2/eslint.config.js']) {
+    'apps/console-v2/package.json', 'apps/console-v2/.prettierrc.json', 'apps/console-v2/eslint.config.js',
+    'apps/console-v2/eslint.component-timeouts.config.js', 'apps/console-v2/eslint-rules/no-untracked-component-timeout.cjs']) {
     write(file, fs.readFileSync(path.join(root, file)));
   }
   fs.symlinkSync(path.join(root, 'config/tooling'), path.join(cwd, 'config/tooling'), 'junction');

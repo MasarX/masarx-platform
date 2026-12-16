@@ -1355,7 +1355,7 @@ describe('VehiclesModule (CLAIM-FLEET-VEHICLES)', () => {
     await user.click(screen.getByRole('button', { name: /Schedule maintenance/i }));
 
     await screen.findByText('Maintenance policy incomplete');
-    expect(screen.getByText(/default_window_start and default_window_end/i)).toBeInTheDocument();
+    expect(screen.getByText(/default maintenance window start and end times/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Schedule$/i })).not.toBeInTheDocument();
     expect(scheduleSpy).not.toHaveBeenCalled();
   });

@@ -40,12 +40,16 @@ function ensureDirectoryWithoutSymlinks(directory: string) {
 
   for (const segment of segments) {
     current = path.join(current, segment);
-    try {
-      fs.mkdirSync(current, { mode: 0o700 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    let stats = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stats) {
+      try {
+        fs.mkdirSync(current, { mode: 0o700 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      // Another worker may have created this entry. Validate it in either case.
+      stats = fs.lstatSync(current);
     }
-    const stats = fs.lstatSync(current);
     if (stats.isSymbolicLink() || !stats.isDirectory()) {
       throw new Error("e2e_evidence_directory_parent_invalid");
     }
@@ -98,6 +102,19 @@ export function resolveEvidencePath(group: string, ...segments: string[]) {
 export async function captureFullPage(page: Page, filePath: string) {
   await stabilizePage(page);
   await page.screenshot({ path: filePath, fullPage: true });
+}
+
+/**
+ * Capture specs always run their assertions; only the screenshot write is gated on E2E_CAPTURE_UI.
+ * The path resolves lazily so evidence directories are created only when a capture is written.
+ */
+export async function captureFullPageIfEnabled(
+  page: Page,
+  evidencePath: (...segments: string[]) => string,
+  ...segments: string[]
+) {
+  if (!isCaptureEnabled()) return;
+  await captureFullPage(page, evidencePath(...segments));
 }
 
 export async function captureViewport(page: Page, filePath: string) {

@@ -37,6 +37,12 @@ npm run test:e2e -- --project=portal tests/e2e/portal-help-flow.spec.ts
 
 For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-portal-e2e). The root config starts the app servers in local mode and uses the configured origins in strict mode.
 
+### Unit and UI Jest isolation
+
+The [shared setup](../../config/tooling/jest.runtime-env-isolation.js) clears runner command and lease paths before module loading and around each test. Use a synthetic environment object for runner fixtures. Mock external requests with a test transport or a fetch spy. Local servers must bind explicitly to `127.0.0.1`, `::1` or `localhost`. Native fetch refuses automatic redirects, so inspect them with `redirect: "manual"`. Mock fetch in jsdom.
+
+Use a unique directory under `os.tmpdir()` for file fixtures and remove it after the test. Existing checkout fixtures use `.tmp/` and `tests/.tmp/`. Run browser launches in the Playwright suite. These guards cover in-process Node APIs and Playwright imports. A subprocess runs its own code and needs its own isolated fixtures.
+
 ### Replay generated property tests
 
 Unit Jest runs a small, fixed sample by default. The [nightly suite](../../scripts/ci/nightly-suites.sh)

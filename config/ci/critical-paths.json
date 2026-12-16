@@ -95,6 +95,8 @@
       ".github/**",
       ".github/workflows/**",
       "CODEOWNERS",
+      "apps/console-v2/eslint.component-timeouts.config.js",
+      "apps/console-v2/eslint-rules/**",
       "apps/console-v2/playwright.a11y.config.ts",
       "apps/console-v2/playwright.e2e.config.ts",
       "apps/console-v2/playwright.visual.config.ts",
