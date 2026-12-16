@@ -30,9 +30,15 @@ SECURITY DEFINER prepare wrapper, which applies the import permission checks.
 
 ## Permission-check ratchet
 
-`045e_definer_permission_ratchet.sql` checks every `public` or `api`
-SECURITY DEFINER function that `authenticated` can execute. A body counts as
-permission-checked when it calls one of the helpers listed in the test:
+`045e_definer_permission_ratchet.sql` uses the authenticated subset of
+045a's effective EXECUTE scope. It excludes the test’s reviewed no-check rows
+and the exact overload `public.verify_fieldops_otp_v1(text,text)` pending
+[retirement in #617](https://github.com/MasarX/masarx-platform/issues/617).
+
+Delegating to another function does not count as a direct permission check.
+For example, `public.resolve_fieldops_tasks_v2(text,jsonb)` uses authorized
+v1 rows but remains in the count. A body qualifies only if it directly calls
+one of the helpers listed in the test:
 `assert_capability_v1`, `user_has_permission_v1`, `user_has_capability_v1`,
 `user_has_resource_capability_v1` or `organization_profile_assert_writer_v1`.
 See the [test header](045e_definer_permission_ratchet.sql) for source matching
