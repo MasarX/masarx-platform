@@ -6,6 +6,11 @@ name: ci
   workflow_call:
   workflow_dispatch:
     inputs:
+      suites:
+        description: CI suites to run
+        type: choice
+        options: [all, pgtap]
+        default: all
       regenerate_visual_baselines:
         description: Regenerate restored visual specs using the audited local visual config
         type: boolean
@@ -30,7 +35,7 @@ defaults:
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
   CI: 'true'
-  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay }}
+  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) }}
   ENV_FILE: /dev/null
   ENV_FILE_APPEND: '0'
   ENV_FILE_OVERRIDE: '0'
@@ -50,7 +55,7 @@ env:
 jobs:
   database-build:
     name: From-zero database build
-    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !cancelled() }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() }}
     env:
       LOAD_PERFORMANCE_REQUESTED: &full_ci ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
@@ -224,7 +229,7 @@ jobs:
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [database-replay-build]
-    if: &shard_after_replay ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -333,7 +338,7 @@ jobs:
 
   append-only:
     name: Append-only migrations
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ inputs.suites != 'pgtap' && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     outputs:
       provenance: ${{ steps.evidence.outputs.provenance }}
       pr_base: ${{ steps.pr-base.outputs.base }}
@@ -546,7 +551,7 @@ jobs:
       provenance_2: ${{ matrix.shard == 2 && steps.evidence.outputs.provenance || '' }}
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
       self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ inputs.suites != 'pgtap' && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -844,7 +849,7 @@ jobs:
       provenance_2: ${{ matrix.shard == 2 && steps.evidence.outputs.provenance || '' }}
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
       self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ inputs.suites != 'pgtap' && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     steps:
@@ -1059,7 +1064,7 @@ jobs:
 
   build-console:
     name: Build (console)
-    if: &full_ci_running ${{ github.event_name != 'pull_request' && !cancelled() }}
+    if: &full_ci_running ${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -1262,7 +1267,7 @@ jobs:
   signed-in-browser:
     name: Signed-in browser journeys
     needs: [database-replay-build]
-    if: *shard_after_replay
+    if: ${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() && needs.database-replay-build.result != 'failure' }}
     uses: ./.github/workflows/signed-in-browser.yml
     with:
       # Strict boolean comparison so nested workflow_call from nightly.yml workflow_dispatch
@@ -1284,7 +1289,7 @@ jobs:
 
   visual-baselines:
     name: Visual baselines (manual, prerequisites required)
-    if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false
+    if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1323,7 +1328,7 @@ jobs:
           include-hidden-files: false
 
   ci-gate:
-    name: ci-gate
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' && 'pgTAP dispatch gate' || 'ci-gate' }}
     needs: [database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
     if: always()
     runs-on: ubuntu-24.04
@@ -1341,8 +1346,9 @@ jobs:
       - name: Require the complete producer set
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          PGTAP_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}
           AFFECTED_REQUESTED: ${{ github.event_name == 'pull_request' }}
-          VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
+          VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
         run: |
           python3 -I - <<'PY'
           import json, os, sys, time
@@ -1352,11 +1358,18 @@ jobs:
                        'e2e', 'signed-in-browser', 'fieldops-android-detox'}
           expected = full_jobs | {'append-only', 'unit', 'ui', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
+          pgtap_only = os.environ['PGTAP_ONLY'] == 'true'
+          pgtap_jobs = {'database-replay-build', 'database-pgtap'}
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
           if draft:
               print('Draft pull request. Checks run when the pull request is marked ready for review.')
           good = set(needs) == expected
+          if pgtap_only:
+              print('pgTAP dispatch proof covers the database replay and shards only.')
+              if os.environ['DATABASE_PRESENT'] != 'true':
+                  print('Missing database subject for pgTAP dispatch proof.')
+                  good = False
           selector = needs.get('append-only', {})
           gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}
           # unit and ui start at t=0 and self-gate internally (typecheck and lint stay always-on),
@@ -1366,6 +1379,8 @@ jobs:
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
               if draft or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
+                  allowed = {'skipped'}
+              elif pgtap_only and name not in pgtap_jobs:
                   allowed = {'skipped'}
               elif name == inactive_build:
                   allowed = {'skipped'}
@@ -1413,7 +1428,7 @@ jobs:
           PY
       - *gate_context
       - name: Require complete Ui Jest shard results
-        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' }}
+        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' && inputs.suites != 'pgtap' }}
         env:
           SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
           UNIT_SHARDS: ${{ toJSON(needs.unit.outputs) }}

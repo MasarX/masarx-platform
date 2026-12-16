@@ -669,12 +669,38 @@ const fullJobs = [
   'signed-in-browser', 'fieldops-android-detox',
 ];
 const fullEvent = "${{ github.event_name != 'pull_request' }}";
-const fullRunning = "${{ github.event_name != 'pull_request' && !cancelled() }}";
-const coldBuildEvent = "${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !cancelled() }}";
-const replayEvent = "${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay }}";
+const fullRunning = "${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() }}";
+const coldBuildEvent = "${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() }}";
+const replayEvent = "${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) }}";
 const shardEvent = "${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}";
 const databaseCheckoutCondition = "${{ always() && env.DATABASE_REQUESTED == 'true' && steps.database-policy.outcome == 'success' }}";
-const fullOnlyConditions = [fullEvent, fullRunning, coldBuildEvent, replayEvent, shardEvent];
+const browserEvent = "${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() && needs.database-replay-build.result != 'failure' }}";
+const fullOnlyConditions = [browserEvent, fullEvent, fullRunning, coldBuildEvent, replayEvent, shardEvent];
+
+function evaluateJobExpression(expression, context) {
+  return runInNewContext(expression.replace(/^\$\{\{|\}\}$/g, '').replace(/needs\.([\w-]+)/g, "needs['$1']"),
+    context, { timeout: 1000 });
+}
+
+function successfulJobGraph(event, inputs = {}, draft = false) {
+  const needs = {};
+  const context = {
+    github: { event_name: event, ref: 'refs/heads/main', event: { repository: { fork: false }, pull_request: { draft } } },
+    inputs, needs, always: () => true, cancelled: () => false,
+  };
+  function result(id) {
+    if (needs[id]) return needs[id];
+    const job = workflow.jobs[id];
+    [].concat(job.needs ?? []).forEach(result);
+    needs[id] = {
+      result: evaluateJobExpression(job.if, context) ? 'success' : 'skipped',
+      outputs: { pr_base: 'test-base', ui: 'true' },
+    };
+    return needs[id];
+  }
+  const jobs = Object.keys(workflow.jobs).filter(id => result(id).result === 'success');
+  return { jobs, gateName: evaluateJobExpression(workflow.jobs['ci-gate'].name, context) };
+}
 
 describe('public CI workflow contract', () => {
   test('validates pull requests and full suites with read-only permissions', () => {
@@ -985,8 +1011,22 @@ unzip() { printf 'unpacked\n'; }
 
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
     const readCalledWorkflow = name => readWorkflow(path.basename(name));
-    const ciCounts = Object.fromEntries(['pull_request', 'schedule', 'workflow_call', 'workflow_dispatch']
+    const ciCounts = Object.fromEntries(['pull_request', 'schedule', 'workflow_call']
       .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
+    // Evaluate mutually exclusive builds before counting matrix legs and reusable jobs.
+    const counts = [];
+    for (const suites of workflow.on.workflow_dispatch.inputs.suites.options) {
+      for (const reuse_database_replay of [false, true]) {
+        for (const regenerate_visual_baselines of [false, true]) {
+          const { jobs } = successfulJobGraph('workflow_dispatch', { suites, reuse_database_replay, regenerate_visual_baselines });
+          const selected = Object.fromEntries(jobs.map(id => [id, { ...workflow.jobs[id], if: undefined }]));
+          const count = countHostedJobs(selected, 'workflow_dispatch', readCalledWorkflow);
+          expect(count).toBe(suites === 'pgtap' ? 8 : regenerate_visual_baselines ? 22 : 21);
+          counts.push(count);
+        }
+      }
+    }
+    ciCounts.workflow_dispatch = Math.max(...counts);
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
@@ -996,10 +1036,46 @@ unzip() { printf 'unpacked\n'; }
     for (const name of fullJobs.slice(2).filter(job => job !== 'signed-in-browser')) {
       expect(workflow.jobs[name].if).toBe(fullRunning);
     }
-    expect(workflow.jobs['signed-in-browser'].if).toBe(shardEvent);
+    expect(workflow.jobs['signed-in-browser'].if).toBe(browserEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
       .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+  });
+
+  test('selects only database replay, pgTAP and the diagnostic gate on a pgTAP dispatch', () => {
+    expect(workflow.on.workflow_dispatch.inputs.suites).toMatchObject({
+      type: 'choice', options: ['all', 'pgtap'], default: 'all',
+    });
+    expect(workflow.on.workflow_call?.inputs?.suites).toBeUndefined();
+    expect(workflow.jobs['ci-gate'].steps[0].env.PGTAP_ONLY)
+      .toBe("${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}");
+    const full = ['database-build', 'database-pgtap', 'append-only', 'unit', 'ui', 'build-console',
+      'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'ci-gate'];
+    const diagnostic = ['database-replay-build', 'database-pgtap', 'ci-gate'];
+    const branchDispatch = 'workflow_dispatch';
+    const cases = [
+      [branchDispatch, {}, full, 'ci-gate'],
+      [branchDispatch, { suites: 'all' }, full, 'ci-gate'],
+      [branchDispatch, { suites: 'all', reuse_database_replay: true, regenerate_visual_baselines: true },
+        [...full.slice(1, -1), 'database-replay-build', 'visual-baselines', 'ci-gate'], 'ci-gate'],
+      [branchDispatch, { suites: 'pgtap' }, diagnostic, 'pgTAP dispatch gate'],
+      [branchDispatch, { suites: 'pgtap', regenerate_visual_baselines: true }, diagnostic, 'pgTAP dispatch gate'],
+      ['pull_request', {}, ['append-only', 'unit', 'ui', 'ci-gate'], 'ci-gate'],
+      ['workflow_call', {}, full, 'ci-gate'],
+      ['push', {}, full, 'ci-gate'],
+      ['schedule', {}, full, 'ci-gate'],
+    ];
+    for (const [event, inputs, expected, expectedGate] of cases) {
+      const { jobs, gateName } = successfulJobGraph(event, inputs);
+      expect({ event, inputs, jobs: jobs.sort(), gateName })
+        .toEqual({ event, inputs, jobs: [...expected].sort(), gateName: expectedGate });
+    }
+    expect(successfulJobGraph('pull_request', {}, true)).toEqual({ jobs: ['ci-gate'], gateName: 'ci-gate' });
+    for (const job of Object.values(workflow.jobs)) {
+      for (const step of job.steps ?? []) {
+        expect(step.run ?? '').not.toMatch(/\$\{\{[^}]*\binputs(?:\.suites\b|\[['"]suites['"]\])/);
+      }
+    }
   });
 
   test('checks migrations on ready PRs and all full-suite runs', () => {
@@ -1134,7 +1210,7 @@ unzip() { printf 'unpacked\n'; }
       expect(workflow.jobs[id].if).toContain('!github.event.pull_request.draft');
       expect(workflow.jobs[id].if).toContain('!cancelled()');
     }
-    expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
+    expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
     expect(workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').if).toBe(
       "${{ !cancelled() && env.DRAFT_REQUEST != 'true' && github.event_name == 'pull_request' && steps.evidence.outcome == 'success' }}",
     );
@@ -1543,7 +1619,7 @@ unzip() { printf 'unpacked\n'; }
 
     const signedInCall = workflow.jobs['signed-in-browser'];
     expect(signedInCall.needs).toEqual(['database-replay-build']);
-    expect(signedInCall.if).toBe(shardEvent);
+    expect(signedInCall.if).toBe(browserEvent);
     expect(signedInCall.with).toEqual({
       reuse_database_replay: "${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay == true }}",
       replay_artifact_id: '${{ needs.database-replay-build.outputs.replay-artifact-id }}',
@@ -1931,7 +2007,7 @@ unzip() { printf 'unpacked\n'; }
       expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
-    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
+    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
     expect(visual.steps.findIndex(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual-preflight'))
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
   });
@@ -2065,7 +2141,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.lint).toBeUndefined();
     expect(jobs.unit.needs).toBeUndefined();
     expect(jobs.unit.if).toBe(
-      "${{ !cancelled() && "
+      "${{ inputs.suites != 'pgtap' && !cancelled() && "
       + "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
     );
     expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
@@ -2155,7 +2231,7 @@ unzip() { printf 'unpacked\n'; }
 
   test('requires every producer and rejects unexpected skips', () => {
     const result = workflow.jobs['ci-gate'];
-    expect(result.name).toBe('ci-gate');
+    expect(successfulJobGraph('pull_request').gateName).toBe('ci-gate');
     expect(result.if).toBe('always()');
     expect([...result.needs].sort()).toEqual(Object.keys(workflow.jobs).filter(name => name !== 'ci-gate').sort());
     const command = result.steps[0].run;
@@ -2208,11 +2284,17 @@ unzip() { printf 'unpacked\n'; }
       }
       return [name, { result: 'success' }];
     }));
-    function check({ draft = false, full = false, replay = false, overrides = {}, missing, summary = os.devNull }, expected) {
+    function check({ draft = false, full = false, replay = false, pgtapOnly = false,
+      databasePresent = true, overrides = {}, missing, summary = os.devNull }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
       if (!full) for (const name of fullJobs) needs[name] = { result: 'skipped' };
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
+      if (pgtapOnly) {
+        for (const name of gate.needs) {
+          if (!['database-replay-build', 'database-pgtap'].includes(name)) needs[name] = { result: 'skipped' };
+        }
+      }
       Object.assign(needs, overrides);
       if (missing) delete needs[missing];
       const result = spawnSync('bash', ['-c', gate.steps[0].run], {
@@ -2222,6 +2304,8 @@ unzip() { printf 'unpacked\n'; }
           NEEDS_JSON: JSON.stringify(needs),
           DRAFT_REQUEST: String(draft),
           DATABASE_REQUESTED: String(full),
+          PGTAP_ONLY: String(pgtapOnly),
+          DATABASE_PRESENT: String(databasePresent),
           DATABASE_REPLAY_REQUESTED: String(replay),
           AFFECTED_REQUESTED: String(!full),
           VISUAL_REQUESTED: 'false',
@@ -2272,6 +2356,12 @@ unzip() { printf 'unpacked\n'; }
     check({ full: true, replay: true, overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-replay-build': { result: 'skipped' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    const pgtapProof = { full: true, replay: true, pgtapOnly: true };
+    check(pgtapProof, 0);
+    check({ ...pgtapProof, databasePresent: false }, 1);
+    check({ ...pgtapProof, overrides: { 'database-replay-build': { result: 'failure' } } }, 1);
+    check({ ...pgtapProof, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    check({ ...pgtapProof, overrides: { unit: { result: 'success' } } }, 1);
 
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
     const changed = 'tests/unit/affected.test.js';
@@ -2578,7 +2668,7 @@ unzip() { printf 'unpacked\n'; }
 
   test('requires durable Ui Jest evidence even when the matrix reports success', () => {
     const check = workflow.jobs['ci-gate'].steps.find(step => step.name === 'Require complete Ui Jest shard results');
-    expect(check.if).toBe("${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' }}");
+    expect(check.if).toBe("${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' && inputs.suites != 'pgtap' }}");
     expect(check.env.UI_SHARD_COUNT).toBe('${{ needs.ui.outputs.shard_count }}');
     const producer = workflow.jobs.ui.steps.find(step => step.id === 'ui_coverage');
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-shard-'));

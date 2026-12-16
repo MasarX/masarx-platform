@@ -189,7 +189,7 @@ test('runs the complete hosted suite only on main and allows disposable branch d
     run: 'bash scripts/ci/nightly-full.sh --hosted-extended=${{ matrix.shard }}',
   });
   const mergeGate = publicCi.jobs['ci-gate'];
-  expect(mergeGate.name).toBe('ci-gate');
+  expect(mergeGate.name).toBe("${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' && 'pgTAP dispatch gate' || 'ci-gate' }}");
   for (const job of [...Object.keys(nightly.jobs), ...Object.keys(suite.jobs)]) expect(mergeGate.needs).not.toContain(job);
   expect(Object.keys(suite.jobs)).not.toContain('ci-gate');
   expect(Object.values(suite.jobs).map(job => job.name)).not.toContain('ci-gate');
