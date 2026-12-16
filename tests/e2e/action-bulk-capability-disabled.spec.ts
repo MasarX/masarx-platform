@@ -11,6 +11,7 @@ import { matchesResourceCategory } from "../../packages/ui/src/resource-actions-
 import {
   fetchResourceSampleId,
   resolveResourceKeysForUser,
+  usesOperatorTable,
 } from "./utils/core-resource";
 import {
   ensureBulkActionVisible,
@@ -63,7 +64,8 @@ function enforceDemoContext(scopeLabel: string, users: Array<{ email: string }>)
   }
 }
 
-function resolveCapabilityDisabledAction(params: {
+// Every bulk action the user sees but may not run, in registry order.
+function resolveCapabilityDisabledActions(params: {
   resourceKeys: string[];
   readRegistry: import("./utils/role-matrix").ReadRegistry | null;
   commandRegistry: import("./utils/role-matrix").CommandDefinition[];
@@ -72,6 +74,7 @@ function resolveCapabilityDisabledAction(params: {
   const { resourceKeys, readRegistry, commandRegistry, capabilities } = params;
   const capSet = resolveCapabilitySet(capabilities);
   const allowed = new Set(resourceKeys);
+  const targets: Array<{ resourceKey: string; actionKey: string; capability: string }> = [];
   const resources = Array.isArray(readRegistry?.resources)
     ? readRegistry?.resources
     : [];
@@ -82,11 +85,11 @@ function resolveCapabilityDisabledAction(params: {
       .download;
     const downloadCapability = download?.capability?.trim() ?? "";
     if (downloadCapability && !hasCapability(capSet, downloadCapability)) {
-      return {
+      targets.push({
         resourceKey: key,
         actionKey: `${key}.download.labels`,
         capability: downloadCapability,
-      };
+      });
     }
   }
   for (const command of commandRegistry) {
@@ -99,9 +102,9 @@ function resolveCapabilityDisabledAction(params: {
     if (!actionKey || !resourceKey || !capability) continue;
     if (!allowed.has(resourceKey)) continue;
     if (hasCapability(capSet, capability)) continue;
-    return { resourceKey, actionKey, capability };
+    targets.push({ resourceKey, actionKey, capability });
   }
-  return null;
+  return targets;
 }
 
 for (const config of appConfigs) {
@@ -138,33 +141,39 @@ for (const config of appConfigs) {
         const sections = Array.isArray(context.navigation.sections)
           ? context.navigation.sections
           : [];
+        // Bulk actions live on the operator table, which Portal's customer lists do not render.
         const resourceKeys = resolveResourceKeysForUser({
           sections,
           readRegistry: context.readRegistry,
           commandRegistry: context.commandRegistry,
           capabilities: context.me?.capabilities ?? null,
-        });
+        }).filter((resourceKey) => usesOperatorTable(config.app, resourceKey));
         if (resourceKeys.length === 0) continue;
-        const target = resolveCapabilityDisabledAction({
+        const targets = resolveCapabilityDisabledActions({
           resourceKeys,
           readRegistry: context.readRegistry,
           commandRegistry: context.commandRegistry,
           capabilities: context.me?.capabilities ?? null,
         });
-        if (target) {
-          const idColumn = context.readRegistry?.resources?.find(
-            (resource) => resource?.key === target.resourceKey,
-          )?.id_column ?? null;
-          const sample = await fetchResourceSampleId({
-            resourceKey: target.resourceKey,
-            idColumn,
-            email: user.email,
-            password: demoContext.password ?? "",
-          });
-          if (!sample.id) continue;
+        const sampledResources = new Map<string, boolean>();
+        for (const target of targets) {
+          if (!sampledResources.has(target.resourceKey)) {
+            const idColumn = context.readRegistry?.resources?.find(
+              (resource) => resource?.key === target.resourceKey,
+            )?.id_column ?? null;
+            const sample = await fetchResourceSampleId({
+              resourceKey: target.resourceKey,
+              idColumn,
+              email: user.email,
+              password: demoContext.password ?? "",
+            });
+            sampledResources.set(target.resourceKey, Boolean(sample.id));
+          }
+          if (!sampledResources.get(target.resourceKey)) continue;
           candidate = { user, context, target };
           break;
         }
+        if (candidate) break;
       }
 
       if (!candidate) {

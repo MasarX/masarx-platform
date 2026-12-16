@@ -7,6 +7,7 @@ import { fetchUserContext } from "./utils/role-matrix";
 import {
   resolveResourceKeyByLabel,
   resolveResourceKeysForUser,
+  usesOperatorTable,
 } from "./utils/core-resource";
 import { captureFullPageIfEnabled, resolveEvidencePath } from "./utils/evidence";
 import enMessages from "../../packages/config/messages/en.json";
@@ -116,7 +117,11 @@ test.describe("resource detail title screenshots", () => {
         )
       ).toBeVisible();
 
-      const firstRowLink = page.locator("table tbody a").first();
+      // Portal's customer list renders rows as a list, not the operator table (#1926).
+      const rowLinkSelector = usesOperatorTable(config.app, resourceKey)
+        ? "table tbody a"
+        : `[data-testid="${config.resourceTestIdPrefix}-list"] li a`;
+      const firstRowLink = page.locator(rowLinkSelector).first();
       await expect(firstRowLink).toBeVisible();
       const href = await firstRowLink.getAttribute("href");
       if (!href) {
