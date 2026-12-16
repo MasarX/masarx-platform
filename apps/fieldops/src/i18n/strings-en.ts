@@ -323,6 +323,7 @@ export const EN_STRINGS = {
   },
   taskControls: {
     codAmount: "{amount} COD",
+    timeRange: "{start} – {end}",
     boxCountZero: "{count} boxes",
     boxCountOne: "1 box",
     boxCountTwo: "2 boxes",
