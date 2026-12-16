@@ -471,6 +471,42 @@ describe("typed workflow trigger RPC arguments", () => {
     }
   });
 
+  it("skips the service_type read without lookups.read and shows its picker as refused", async () => {
+    const listResource = jest.fn((resource: string) =>
+      Promise.resolve({
+        items: resource === "clients" ? [{ id: clientId, name: "Sample Organization" }] : [],
+      }),
+    );
+    const listLookupValues = jest.fn().mockResolvedValue([]);
+    mockedCreateUiClient.mockReturnValue({ listResource, listLookupValues });
+
+    renderWithIntl(
+      <WorkflowRunTriggersPanel
+        workflowTemplateId="template-a"
+        incomingTriggers={[]}
+        outgoingTriggers={[]}
+        workflowTemplates={[
+          { id: "template-a", name: "Template A" },
+          { id: "template-b", name: "Template B" },
+        ]}
+        workflowRunStatusOptions={workflowRunStatusOptions}
+        appBasePath="/portal"
+        capabilities={["workflow_runs.write"]}
+        testIdPrefix="workflow-run-triggers"
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("workflow-run-triggers-outgoing-new"));
+    await screen.findByText("Sample Organization");
+    const [clientSelect, , serviceTypeSelect] = within(
+      screen.getByTestId("workflow-run-triggers-editor-context-lookups"),
+    ).getAllByRole("combobox");
+    expect(clientSelect).not.toBeDisabled();
+    expect(serviceTypeSelect).toBeDisabled();
+    expect(serviceTypeSelect).toHaveAttribute("aria-describedby");
+    expect(listLookupValues).not.toHaveBeenCalledWith("service_type");
+  });
+
   it("uses lookup-backed context patch selectors for DB-backed trigger context", async () => {
     const listResource = jest.fn((resource: string) => {
       if (resource === "clients") {
@@ -505,7 +541,7 @@ describe("typed workflow trigger RPC arguments", () => {
         ]}
         workflowRunStatusOptions={workflowRunStatusOptions}
         appBasePath="/portal"
-        capabilities={["workflow_runs.write"]}
+        capabilities={["workflow_runs.write", "lookups.read"]}
         testIdPrefix="workflow-run-triggers"
       />,
     );
