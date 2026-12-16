@@ -96,7 +96,7 @@ describe("SettingsRequestPage", () => {
     render(result as React.ReactElement);
 
     expect(
-      screen.getByText("Capability denied: settings.request.write")
+      screen.getByText("You do not have permission for this action. Ask your organization admin for access.")
     ).toBeInTheDocument();
   });
 
@@ -127,7 +127,7 @@ describe("SettingsRequestPage", () => {
     render(result as React.ReactElement);
 
     expect(
-      screen.getByText("Capability denied: settings.request.write")
+      screen.getByText("You do not have permission for this action. Ask your organization admin for access.")
     ).toBeInTheDocument();
   });
 

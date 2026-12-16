@@ -14,7 +14,7 @@ import { WorkflowTemplateStepsBuilder } from "./workflow-template-steps-builder"
 import { WorkflowScheduleTriggersPanel } from "./workflow-schedule-triggers-panel";
 import { WorkflowRunTriggersPanel } from "./workflow-run-triggers-panel";
 import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
-import { formatUiError, isolateForLocale } from "./utils";
+import { formatCapabilityDenied, formatUiError } from "./utils";
 import { resolvePaginationSettings } from "./pagination-utils";
 import { resolveColumns } from "./resource-page-utils";
 import { listAllResources } from "./resource-list-utils";
@@ -854,9 +854,8 @@ export async function WorkflowTemplateStudioPage({
 
                     {webhookTriggersDeniedReason ? (
                       <div className="mt-4 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-xs text-ui-muted">
-                        {t("triggers.webhooks.denied", {
-                          capability: isolateForLocale(webhookTriggersDeniedReason),
-                        })}
+                        {t("triggers.webhooks.denied")}{" "}
+                        {formatCapabilityDenied(webhookTriggersDeniedReason, t("triggers.unavailable"))}
                       </div>
                     ) : webhookTriggersError ? (
                       <div className="mt-4 space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">
