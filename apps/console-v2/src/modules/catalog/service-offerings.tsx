@@ -53,6 +53,7 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow } from '@/lib/api';
+import { humanizeToken } from '@/lib/display-text';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { ProductContextSetupForm } from './product-context-setup';
 import type {
@@ -776,7 +777,7 @@ export function ServiceOfferingsModule() {
                         return (
                           <Chip
                             label={fill(t('serviceOfferingsModule.serviceLevelStatusMissing'), {
-                              status: statusValue ?? 'missing-lifecycle',
+                              status: humanizeToken(statusValue, '—'),
                             })}
                             kind="danger"
                             size="xs"

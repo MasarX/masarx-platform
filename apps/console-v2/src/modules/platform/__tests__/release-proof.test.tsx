@@ -10,7 +10,7 @@ describe('ReleaseProofModule', () => {
     expect(await screen.findByRole('heading', { name: /Release proof/i })).toBeInTheDocument();
     expect(screen.getByText(/read-only/i)).toBeInTheDocument();
     expect(await screen.findByText('deploy-stg-promote.yml')).toBeInTheDocument();
-    expect(screen.queryByText('missing_evidence_contract')).not.toBeInTheDocument();
+    expect(screen.queryByText('missing evidence contract')).not.toBeInTheDocument();
     expect(await screen.findByText('console-stg-deploy-evidence')).toBeInTheDocument();
     expect((await screen.findAllByText('console-deploy-evidence-manifest.json')).length).toBeGreaterThanOrEqual(3);
     expect(screen.getAllByText('deploy-console.yml').length).toBeGreaterThanOrEqual(3);

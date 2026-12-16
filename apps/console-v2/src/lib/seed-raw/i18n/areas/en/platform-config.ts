@@ -4,7 +4,7 @@ const messages = {
   platformConfig: {
     scopeBox: {
       inherit: 'inherit',
-      resolvedFrom: 'resolved_from={resolved_from}',
+      resolvedFrom: 'Resolved from {resolved_from}',
     },
     resolvedValuePanel: {
       largeSavedPolicyValue: 'Large saved policy value summarized for operator scanning. Full saved policy details are available below when needed.',

@@ -11,7 +11,7 @@ const messages = {
     },
   },
   cod: {
-    denied: 'You do not have permission to view COD reports (cod.read).',
+    denied: 'You do not have permission to view COD reports.',
     policy: {
       notReadyTitle: 'COD policy is not ready',
       notReadyHint: 'Handover timing and variance limits are missing from finance settings. Sync the configuration before reconciling COD.',
@@ -272,7 +272,7 @@ const messages = {
       updateDraft: 'Update draft',
     },
     states: {
-      denied: 'You do not have permission to view billing (billing.read).',
+      denied: 'You do not have permission to view billing.',
       policyMissingTitle: 'Billing policy is not configured',
       policyMissingHint: 'The overdue-aging setting is missing. Ask an administrator to finish billing policy setup before using this surface.',
     },
@@ -299,7 +299,7 @@ const messages = {
       totalOutstanding: 'Total outstanding',
       outstandingDelta: '{overdue} overdue · {issued} issued',
       overdueInvoices: 'Overdue invoices',
-      overdueDelta: 'aging beyond due_date',
+      overdueDelta: 'past the due date',
       overdueNone: 'none past due',
       paidThisMonth: 'Paid this month',
       paidDelta: '{n} paid · all-time',
@@ -401,7 +401,7 @@ const messages = {
       startRecon: 'Start reconciliation',
       recordStatement: 'Record statement',
       createAccount: 'Create bank account',
-      openPolicy: 'Open bank_reconciliation_policy',
+      openPolicy: 'Open bank reconciliation policy',
     },
     drawer: {
       ingest: 'Ingest bank statement',
@@ -427,21 +427,21 @@ const messages = {
       lookupsMissing: 'Settlement kind or workflow-supported scope lookups are not configured.',
       selectKind: 'Select a settlement kind before starting reconciliation.',
       selectScope: 'Select a settlement scope before starting reconciliation.',
-      scopeNotAllowed: 'Selected settlement scope is not allowed for bank_deposit_reconciliation_v2.',
+      scopeNotAllowed: 'Selected settlement scope is not allowed for the bank deposit reconciliation workflow.',
       selectDate: 'Select a period date before starting reconciliation.',
       selectBranch: 'Select a branch before starting branch-day reconciliation.',
       workflowNotReady: 'Bank reconciliation workflow policy is not ready.',
       workflowStarting: 'Bank reconciliation workflow start is already running.',
       workflowLoading: 'Bank reconciliation workflow policy is still loading.',
       workflowError: 'Bank reconciliation workflow policy could not be resolved.',
-      workflowDisabled: 'Bank reconciliation workflow policy is disabled. Enable bank_reconciliation_policy before starting this workflow.',
+      workflowDisabled: 'Bank reconciliation workflow policy is disabled. Enable the bank reconciliation policy before starting this workflow.',
     },
     toast: {
       selectLine: 'Select a bank statement line before matching',
       selectTarget: 'Select a reconciliation target before matching',
       targetNoAmount: 'Selected reconciliation target is missing expected amount',
-      ambiguous: 'bank_statement_match: ambiguous ({n}) · resolve manually',
-      noMatch: 'bank_statement_match: no_match · re-poll scheduled',
+      ambiguous: 'Bank statement match is ambiguous ({n}) · resolve manually',
+      noMatch: 'No bank statement match · re-check scheduled',
       matched: 'Bank statement matched · {id}',
       selectActiveMatch: 'Select an active match before unmatching',
       reasonRequired: 'Unmatch reason required',
@@ -530,7 +530,7 @@ const messages = {
       last4Invalid: 'Last4 identifiers must contain exactly four letters or numbers.',
     },
     account: {
-      intro: 'bank_accounts_and_reconciliation policy resolves matching rules by tenant ladder. Open items remain until the matching policy or a manual reviewer clears them.',
+      intro: 'The bank accounts and reconciliation policy sets matching rules by tenant ladder. Open items remain until the matching policy or a manual reviewer clears them.',
       agingValue: '{age} unresolved · SLA {hours}h',
       resolvedPolicy: 'Resolved policy',
       connected: 'Connected records',
@@ -568,7 +568,7 @@ const messages = {
     },
   },
   settlements: {
-    denied: 'You do not have permission to view settlements (settlements.read).',
+    denied: 'You do not have permission to view settlements.',
     loadError: 'Unable to load settlement batches',
     policyMissing: {
       title: 'Settlement policy missing',
@@ -651,7 +651,7 @@ const messages = {
     noBatches: 'No batches',
   },
   disputes: {
-    denied: 'You do not have permission to view disputes (disputes.read).',
+    denied: 'You do not have permission to view disputes.',
     loadErrorTitle: 'Unable to load disputes',
     policyMissingTitle: 'Dispute resolution policy missing',
     policyMissingHint: 'Configure dispute resolution SLA before using this surface.',
@@ -786,7 +786,7 @@ const messages = {
   },
   ledger: {
     seamChip: 'finance ledger',
-    denied: 'You do not have permission to view the financial ledger (finance.read).',
+    denied: 'You do not have permission to view the financial ledger.',
     loadError: 'Unable to load finance ledger',
     columns: {
       when: 'When',
