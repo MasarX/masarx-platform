@@ -1,7 +1,15 @@
 // Mobile V2 Tasks — typed envelope shared by the task list and route reads.
 // Filters, sorting and grouping can be tested without rendering JSX.
 
-import { formatFieldOpsDateTime, getStrings, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
+import {
+  createFieldOpsTimeFormatter,
+  formatFieldOpsDateTime,
+  getStrings,
+  isolateFieldOpsValue,
+  resolveLocaleCode,
+  selectFieldOpsPluralForm,
+  type FieldOpsStrings,
+} from "./i18n";
 import {
   MOBILE_V2_DAMAGE_HOLD_DEFAULT_CATEGORIES,
   damageSeverityLabel,
@@ -393,8 +401,13 @@ export interface MobileV2TaskRowText {
   readonly title: string;
   /** The tracking code, or null when there is none or the title already shows it. */
   readonly code: string | null;
-  /** The stop number, then the read's `sub`; null when both are empty or `sub` repeats the title. */
+  /**
+   * The stop number, the stop's place when the title is not that place, then the parts of the
+   * read's `sub` the row does not already show; null when nothing is left.
+   */
   readonly sub: string | null;
+  /** The planned window in the organization zone as one range value, or its start alone; null without a start. */
+  readonly window: string | null;
 }
 
 // Meta keys of the task list read that hold the task's own references.
@@ -409,28 +422,76 @@ function sameText(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
+// The separator the read already puts between `sub` parts (`CONCAT_WS(' ' || chr(183) || ' ', ...)`).
+const ROW_TEXT_SEPARATOR = " · ";
+
+/** Join row text parts, dropping empty parts and parts that repeat an earlier one or an excluded text. */
+function joinRowTextParts(parts: ReadonlyArray<string | null>, exclude: ReadonlyArray<string> = []): string | null {
+  const kept: string[] = [];
+  for (const part of parts) {
+    if (part === null || part.trim() === "") continue;
+    if ([...exclude, ...kept].some((shown) => sameText(shown, part))) continue;
+    kept.push(part.trim());
+  }
+  return kept.length === 0 ? null : kept.join(ROW_TEXT_SEPARATOR);
+}
+
+function parseInstant(value: string | null): Date | null {
+  if (value === null) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * The task's planned window (`eta_iso` to `meta.window_end_at`) in the organization zone, with the
+ * display locale's digits and isolated for Arabic: one `formatRange` value when the window has an end
+ * after its start, else the start alone. Null when the task has no start or the zone is not valid.
+ */
+export function formatMobileV2TaskWindow(task: MobileV2Task, locale = "en", timeZone: string | null = null): string | null {
+  const start = parseInstant(task.eta_iso);
+  if (start === null) return null;
+  const clock = createFieldOpsTimeFormatter(locale, timeZone);
+  if (clock.timeZone === null) return null;
+  const end = parseInstant(metaString(task.meta, "window_end_at"));
+  const text = end !== null && end.getTime() > start.getTime() ? clock.formatRange(start, end) : clock.format(start);
+  return isolateFieldOpsValue(text, locale);
+}
+
 /**
  * Row text for a task (#2321). The driver list read titles each stop with its shipment
  * reference, which the row also shows as the tracking code, so the title is: the customer
  * name, else the read's title when it is not one of the task's references, else the stop's
- * area, else the task kind from the catalog. The code shows only when it differs from the title.
+ * place (district and street, else area), else the task kind from the catalog. The code shows
+ * only when it differs from the title. The second line leads with the stop number, then the
+ * place when the title is not the place, then the read's `sub` parts the row does not already show.
  */
-export function deriveMobileV2TaskRowText(task: MobileV2Task, locale = "en"): MobileV2TaskRowText {
+export function deriveMobileV2TaskRowText(task: MobileV2Task, locale = "en", timeZone: string | null = null): MobileV2TaskRowText {
   const references = [task.code, ...TASK_REFERENCE_META_KEYS.map((key) => metaString(task.meta, key))]
     .filter((value): value is string => value !== null);
   const readTitle = references.some((reference) => sameText(reference, task.title)) ? null : task.title;
+  const district = metaString(task.meta, "district");
+  const street = metaString(task.meta, "street");
+  const place = joinRowTextParts([district, street]) ?? task.area;
   const title =
     metaString(task.meta, "customer_name") ??
     readTitle ??
-    task.area ??
+    place ??
     formatRouteStopKind(task.type, locale) ??
     task.title;
   const code = task.code !== null && !sameText(task.code, title) ? task.code : null;
   const sequence = metaNumber(task.meta, "sequence_order");
   const stopNumber = sequence !== null && sequence > 0 ? formatRouteStopNumber(Math.round(sequence), locale) : null;
-  const readSub = task.sub !== null && !sameText(task.sub, title) ? task.sub : null;
-  const sub = [stopNumber, readSub].filter((part): part is string => part !== null).join(" · ");
-  return { title, code, sub: sub === "" ? null : sub };
+  const shownPlace = place !== null && !sameText(place, title) ? place : null;
+  const placeParts = [title, place, district, street].filter((part): part is string => part !== null);
+  const readSubParts = task.sub?.split(ROW_TEXT_SEPARATOR.trim()) ?? [];
+  const readSub = joinRowTextParts(readSubParts, placeParts);
+  const sub = joinRowTextParts([stopNumber, shownPlace, readSub], [title]);
+  return { title, code, sub, window: formatMobileV2TaskWindow(task, locale, timeZone) };
+}
+
+/** The row's second line: the window first, so a narrow row never cuts it off, then the stop and place. */
+export function joinMobileV2TaskSecondLine(text: MobileV2TaskRowText): string | null {
+  return joinRowTextParts([text.window, text.sub]);
 }
 
 // ---------------------------------------------------------------------------

@@ -324,6 +324,7 @@ export const AR_STRINGS: FieldOpsStrings = {
   },
   taskControls: {
     codAmount: "{amount} دفع عند الاستلام",
+    timeRange: "{start} – {end}",
     boxCountZero: "{count} صناديق",
     boxCountOne: "صندوق واحد",
     boxCountTwo: "صندوقان",
