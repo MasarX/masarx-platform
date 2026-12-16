@@ -64,9 +64,10 @@ fi
     }
     cpSync(path.join(root, 'scripts/deploy/dev-database-size.sh'), path.join(scripts, 'driver.sh'));
     // Initialize and run the server on its local Unix socket, with no network or host database access.
-    // Skip syncing only initdb's empty cluster. Keep WAL and commit settings
-    // intact and avoid compiling one-off plans for tiny fixture tables.
+    // Keep the anonymous volume and its cleanup checks. Back it with tmpfs so
+    // repeated fixture resets avoid host disk contention without disabling WAL.
     const start = docker(['run', '-d', ...(typeof test === 'function' ? [] : ['--pull=never']),
+      '--mount', 'type=volume,dst=/var/lib/postgresql/data,volume-opt=type=tmpfs,volume-opt=device=tmpfs,volume-opt=o=size=192m',
       '--memory=512m', '--cpus=1', '--pids-limit=128', '--name', name, '--network', 'none',
       '-e', 'POSTGRES_INITDB_ARGS=--no-sync', '-e', 'POSTGRES_PASSWORD', image,
       'postgres', '-c', 'listen_addresses=', '-c', 'jit=off'], { env: { ...process.env, POSTGRES_PASSWORD: randomUUID() } });
