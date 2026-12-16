@@ -13,6 +13,16 @@ const { MASK_COLOR, findUnpaintedMask } = require("../../../scripts/ci-hosted/pn
   MASK_COLOR: string;
   findUnpaintedMask: (image: Buffer, viewport: Viewport, boxes: Box[]) => "MASK_NOT_PAINTED" | null;
 };
+type Layout = Viewport & { x: number; y: number };
+const { growToFullLayout, settleLayout } = require("./full-layout.cjs") as {
+  growToFullLayout: (options: {
+    original: Viewport;
+    measure: () => Promise<Layout>;
+    resize: (viewport: Viewport) => Promise<void>;
+    maxResizes?: number;
+  }) => Promise<{ viewport?: Viewport; fault?: "NOT_IN_VIEW" }>;
+  settleLayout: () => Promise<void>;
+};
 
 const deterministicCss = `
   *,
@@ -339,26 +349,30 @@ async function checkMaskCoverage(mask: Locator[], fullPage: boolean) {
 
 type FullLayoutCapture = { viewport: Viewport; maskBoxes: Box[] };
 
-// Grows the viewport to the expanded Console layout, so the mask checks, the image and the pixel
+// Grows the viewport until the expanded Console layout stops growing, so the mask checks, the image and the pixel
 // samples all see the same layout with every target on screen. Restores the viewport afterwards.
 async function captureFullLayout(page: Page, mask: Locator[], imagePath: string): Promise<FullLayoutCapture> {
   const original = page.viewportSize();
   if (!original) throw new EvidenceError("NOT_IN_VIEW");
   const style = await page.addStyleTag({ content: consoleFullPageStyle });
   try {
-    const measure = () => page.evaluate(() => {
-      window.scrollTo(0, 0);
-      const root = document.documentElement;
-      return { width: root.scrollWidth, height: root.scrollHeight, x: window.scrollX, y: window.scrollY };
+    // Measure the layout the screenshot will paint: fonts loaded and entry animations finished.
+    await page.evaluate(settleLayout);
+    const grown = await growToFullLayout({
+      original,
+      measure: () => page.evaluate(() => {
+        window.scrollTo(0, 0);
+        const root = document.documentElement;
+        return { width: root.scrollWidth, height: root.scrollHeight, x: window.scrollX, y: window.scrollY };
+      }),
+      resize: async (size) => {
+        await page.setViewportSize(size);
+        // A resize can start width transitions and resize handlers; let them finish first.
+        await page.evaluate(settleLayout);
+      },
     });
-    const before = await measure();
-    if (before.width > original.width) throw new EvidenceError("NOT_IN_VIEW");
-    const viewport = { width: original.width, height: Math.max(original.height, Math.ceil(before.height)) };
-    await page.setViewportSize(viewport);
-    const after = await measure();
-    if (after.width > viewport.width || after.height > viewport.height || after.x !== 0 || after.y !== 0) {
-      throw new EvidenceError("NOT_IN_VIEW");
-    }
+    if (!grown.viewport) throw new EvidenceError(grown.fault ?? "NOT_IN_VIEW");
+    const { viewport } = grown;
     // Full-page mode hit-tests every probe point and fails any point off screen.
     const coverageFault = await checkMaskCoverage(mask, true);
     if (coverageFault) throw new EvidenceError(coverageFault);
