@@ -35,6 +35,14 @@ type ResourceActionTarget = {
 
 const fallbackTranslate: TranslateFn = (key) => key;
 
+// Portal routes these resources to a dedicated customer list with no operator table,
+// row selection or bulk actions (#1926).
+export const PORTAL_CUSTOMER_LIST_RESOURCES: ReadonlySet<string> = new Set(["shipments"]);
+
+export function usesOperatorTable(app: "console" | "portal", resourceKey: string) {
+  return app !== "portal" || !PORTAL_CUSTOMER_LIST_RESOURCES.has(resourceKey);
+}
+
 function inferAppKeyFromBasePath(appBasePath: string): "console" | "portal" {
   const normalized = appBasePath.trim().toLowerCase();
   return normalized.includes("portal") ? "portal" : "console";

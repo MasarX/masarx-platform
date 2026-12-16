@@ -1448,7 +1448,7 @@ describe('AccessModule', () => {
       expect(grantBtn).not.toBeNull();
       expect(grantBtn).toBeDisabled();
       expect(assignmentsPane).toHaveTextContent(/Grant \/ Revoke require/i);
-      expect(assignmentsPane).toHaveTextContent(/access_policy\.approve/i);
+      expect(assignmentsPane).toHaveTextContent(/permission to approve access policies/i);
 
       fireEvent.click(await screen.findByTestId('access-tab-templates'));
       const templatesPane = await screen.findByTestId('access-templates-pane');
@@ -1465,7 +1465,7 @@ describe('AccessModule', () => {
       fireEvent.click(applyBtn!);
       expect(screen.queryByTestId('rbac-template-apply-body')).toBeNull();
       expect(templatesPane).toHaveTextContent(/Apply template requires/i);
-      expect(templatesPane).toHaveTextContent(/access_policy\.approve/i);
+      expect(templatesPane).toHaveTextContent(/permission to approve access policies/i);
     });
   });
 

@@ -85,6 +85,7 @@ function createMarketplaceClientMock(
     ? { marketplace_availability_status: lookupRows }
     : lookupRows;
   return {
+    me: jest.fn().mockResolvedValue({ timezone: "Asia/Riyadh" }),
     marketplaceProviderWorkboard: jest.fn().mockResolvedValue(workboard),
     listLookupValues: jest.fn().mockImplementation(async (category: string) => {
       return rowsByCategory[category] ?? [];

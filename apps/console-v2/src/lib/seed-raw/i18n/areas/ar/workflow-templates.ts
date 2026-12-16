@@ -138,7 +138,7 @@ const messages: CatalogShape<typeof English> = {
       pillTitle: 'انقر أو اسحب لإدراج هذا المتغير في حقل التعبير',
       copied: 'نُسخ · {expression}',
       bindHeading: 'ربط حقل إدخال',
-      namePlaceholder: 'اسم حقل الإدخال (مثل recipient_phone)',
+      namePlaceholder: 'اسم حقل الإدخال (مثل phone)',
       exprPlaceholder: 'أسقط متغيرًا هنا أو اكتب {{ expression }}',
       bindButton: 'ربط الإدخال',
       bound: 'رُبط {field} ← {expression}',

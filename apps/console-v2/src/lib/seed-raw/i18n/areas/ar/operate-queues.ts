@@ -4,7 +4,7 @@ import type English from '../en/operate-queues';
 
 const messages: CatalogShape<typeof English> = {
   exceptions: {
-    requiresTasksWrite: 'يتطلب صلاحية tasks.write',
+    requiresTasksWrite: 'يتطلب صلاحية تعديل المهام',
     sla: {
       overdue: 'متأخر {n} د',
       inMinutes: 'خلال {n} د',
@@ -182,7 +182,7 @@ const messages: CatalogShape<typeof English> = {
       service: 'الخدمة',
       destination: 'الوجهة',
       cod: 'الدفع عند الاستلام',
-      hint: 'لقطة شحنة للقراءة فقط. عدّل الحقول من لوحة الشحنات لتمر عبر بوابات السياسة والقفل `shipment_amend_cancel_v1`.',
+      hint: 'لقطة شحنة للقراءة فقط. عدّل الحقول من لوحة الشحنات ليمر التغيير عبر فحوص سياسة التعديل والإلغاء والقفل.',
     },
     attempts: {
       empty: 'لم يُسجَّل أي نشاط لهذه المهمة بعد. ستظهر نتائج محاولات السائق هنا عند اكتمال محاولات التسليم.',

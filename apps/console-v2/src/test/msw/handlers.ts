@@ -23,6 +23,8 @@
 
 import { http, HttpResponse, ws } from 'msw';
 
+import { formatRunDisplayId } from '../../lib/run-display-id';
+
 // @ts-expect-error - seed-raw/*.js has no declaration file by design
 import * as seedDomainShipments from '../../lib/seed-raw/domain-shipments.js';
 // @ts-expect-error - seed-raw/*.js has no declaration file by design
@@ -636,7 +638,7 @@ function routeRunDispatchDirectoryRows(): Array<Record<string, unknown>> {
       ...run,
       id,
       organization_id: run.organization_id === 'org_demo' ? 'org_rashed' : (run.organization_id ?? 'org_rashed'),
-      run_display_id: `RUN-${id.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6)}`,
+      run_display_id: formatRunDisplayId(id),
       branch_label: branchLabel(branchById.get(branchId)),
       branch_code: branchById.get(branchId)?.code ?? null,
       driver_user_id: driverUserId || null,

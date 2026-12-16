@@ -7,8 +7,8 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Client } = require('pg');
 const {
-  configureHostedDatabase, disableHostedAutovacuum, hostedStackPorts, imageGuard,
-  installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
+  configureHostedDatabase, configureHostedEphemeralTuning, disableHostedAutovacuum, hostedStackPorts, imageGuard,
+  installHostedCli, isDisposableHostedCi, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
 const { prepareImages } = require('./images.cjs');
 const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
@@ -355,6 +355,9 @@ async function rehearse(report, persist, scratch) {
         ...sql.flatMap(command => ['-c', command])]);
       await db.connect();
       await disableHostedAutovacuum(status.DB_URL, dbPort, admin, db);
+      if (isDisposableHostedCi(process.env)) {
+        await configureHostedEphemeralTuning(status.DB_URL, dbPort, admin, db, { env: process.env });
+      }
       await configureHostedDatabase(admin, db, false);
       inProgress.operation = 'replay_tagged_schema';
       await migrate(chosen[tagged]);

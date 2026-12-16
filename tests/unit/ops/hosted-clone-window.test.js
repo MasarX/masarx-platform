@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { disableHostedWalInitZero, withHostedCloneServices } = require('../../../scripts/ci-hosted/backend.cjs');
+const { EPHEMERAL_TUNING } = require('../../../scripts/ci-hosted/db-ephemeral.cjs');
 
 const project = 'fixture';
 const storage = `supabase_storage_${project}`;
@@ -17,9 +18,13 @@ test('disposable hosted shards skip WAL segment preallocation on the server', as
 
   await expect(disableHostedWalInitZero(jest.fn().mockResolvedValue('f'))).rejects.toThrow('Could not reload WAL segment setup');
 
-  // Only the disposable pgTAP shard turns it off, before the reload that pauses pg_cron.
+  // Disposable hosted CI runs set wal_init_zero = off via ephemeral tuning; other disposable
+  // shards disable it directly, and both run before the reload that pauses pg_cron.
+  expect(EPHEMERAL_TUNING.wal_init_zero).toBe('off');
   const source = fs.readFileSync(path.join(__dirname, '../../../scripts/ci-hosted/backend.cjs'), 'utf8');
-  expect(source).toMatch(/if \(disposableShard\) await disableHostedWalInitZero\(stackAdmin\);\n\s*await timed\('cron-pause'/);
+  expect(source).toMatch(
+    /if \(isDisposableHostedCi\(env\)\) \{\n\s*summary\.ephemeralTuning = await timed\('ephemeral-tuning', \(\) =>\n\s*configureHostedEphemeralTuning\(status\.DB_URL, dbPort, stackAdmin, db, \{ env \}\)\);\n\s*\} else if \(disposableShard\) \{\n\s*await disableHostedWalInitZero\(stackAdmin\);\n\s*\}\n(?:\s*\/\/[^\n]*\n)*\s*await timed\('cron-pause'/
+  );
 });
 
 test('stops services concurrently within the shard budget and restarts them after a failed clone', async () => {
