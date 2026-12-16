@@ -2,7 +2,7 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
-const { createRequire } = require('node:module');
+const { hookTool } = require('./hook-tools.cjs');
 const { join, resolve } = require('node:path');
 
 const { sourceDir } = require('./console-v2-format.cjs');
@@ -52,11 +52,11 @@ async function check() {
   if (!frontend.length) return;
   run('lint-frontend.js', JSON.stringify(frontend));
 
-  // The hook lives under Git's common directory. Resolve tools and configs in this worktree.
+  let ESLint;
   for (const { roots, cwd, overrideConfigFile } of Object.values(scopes)) {
     const sources = frontend.filter(([file]) => roots.some(root => file.startsWith(root + '/')));
     if (!sources.length) continue;
-    const { ESLint } = createRequire(resolve('package.json'))('eslint');
+    ESLint ??= require(hookTool('eslint')).ESLint;
     const eslint = new ESLint({ cwd: resolve(cwd), overrideConfigFile });
     for (const [file, content] of sources) {
       const options = { filePath: resolve(file), warnIgnored: false };
