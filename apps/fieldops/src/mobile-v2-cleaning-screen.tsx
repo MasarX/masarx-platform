@@ -21,6 +21,7 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Circle, G, Rect, Text as SvgText } from "react-native-svg";
 
 import {
+  formatFieldOpsReadbackState,
   formatFieldOpsTemplate,
   getStrings,
   resolveDirectionForLocale,
@@ -88,23 +89,13 @@ export interface MobileV2CleaningScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function formatCleaningReadbackState(
-  state: string,
-  copy: FieldOpsStrings["cleaningScreen"],
-): string {
-  const normalized = state.trim().toLowerCase();
-  if (Object.hasOwn(copy.readbackStates, normalized)) {
-    return copy.readbackStates[normalized as keyof FieldOpsStrings["cleaningScreen"]["readbackStates"]];
-  }
-  return copy.readbackStateFallback;
-}
-
 function formatCleaningLoggedItems(
   itemCount: number,
   state: string,
   displayLocale: string,
-  copy: FieldOpsStrings["cleaningScreen"],
+  strings: FieldOpsStrings,
 ): string {
+  const copy = strings.cleaningScreen;
   const template = selectFieldOpsPluralForm(
     copy,
     "loggedItems",
@@ -115,7 +106,7 @@ function formatCleaningLoggedItems(
     template,
     {
       count: formatMobileV2Number(itemCount, displayLocale),
-      state: formatCleaningReadbackState(state, copy),
+      state: formatFieldOpsReadbackState(state, strings),
     },
     displayLocale,
   );
@@ -516,7 +507,7 @@ export function MobileV2CleaningScreen(
                       props.latestReadback.itemCount,
                       props.latestReadback.state,
                       displayLocale,
-                      copy,
+                      strings,
                     )}
                   </Text>
                   <Text

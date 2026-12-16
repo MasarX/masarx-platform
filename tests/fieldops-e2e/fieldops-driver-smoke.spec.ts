@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { AR_STRINGS, EN_STRINGS, type FieldOpsStrings, type LocaleCode } from '../../apps/fieldops/src/i18n';
+import { AR_STRINGS, EN_STRINGS, formatFieldOpsReadbackState, type FieldOpsStrings, type LocaleCode } from '../../apps/fieldops/src/i18n';
 import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
 import { findMobileV2ItemById, parseMobileV2NavigationPayload } from '../../apps/fieldops/src/mobile-v2-navigation';
 import { capturePersistedStopVariants } from './helpers/persisted-stop-captures';
@@ -1099,7 +1099,7 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
       evidence.proof = result;
       // Finish the submit-triggered readback before listening for the reload's readback.
       await expect(page.getByText(
-        EN_STRINGS.preShiftGateScreen.shiftSavedState.replace('{state}', 'cleared'),
+        EN_STRINGS.preShiftGateScreen.shiftSavedState.replace('{state}', formatFieldOpsReadbackState('cleared', EN_STRINGS)),
         { exact: true },
       )).toBeVisible();
 
