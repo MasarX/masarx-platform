@@ -1061,6 +1061,24 @@ function phaseHistory(root, epoch) {
         SELECT gen_random_uuid(), 'public', 'shipments', jsonb_build_object('item', 3), now();
       UPDATE audit_table_changes SET created_at = to_timestamp(${cutoff} - 100);
       ${ledger}`));
+    // Replay segment allocation and recycling across the disk sample. The
+    // admission check charges the peak but can credit only growth seen twice.
+    const guard = readFileSync(path.join(root, 'scripts/deploy/dev-database-purge-guard.sql'), 'utf8');
+    const budget = guard.slice(guard.indexOf('), budget AS ('));
+    for (const [before, after] of [[16, 0], [0, 16], [16, 16], [16, -16]]) {
+      const params = { wal_files: before, wal_limit: 64, wal_next: 1, copy_limit: 10, scratch_done: 0,
+        scratch_now: 0, scratch_next: 0, durable_done: 0, durable_now: 0, durable_next: 0,
+        spill_bytes: 3, cushion_bytes: 5, disk_free: 91, ordinal: 0, phase: 'restore' };
+      const probe = stack.psql(Object.entries(params).flatMap(([key, value]) => ['-v', `${key}=${value}`]),
+        `BEGIN; WITH wal AS (SELECT 0 AS inserted, ${after} AS files_now, 16 AS segment ${budget}`);
+      const row = JSON.parse(probe.stdout);
+      const credit = Math.max(0, Math.min(before, after));
+      assert.equal(row.reserve_bytes, 92 - credit);
+      assert.equal(row.wal_used_bytes, 16);
+      assert.equal(row.next_wal_bytes, 17);
+      assert.equal(row.admitted, credit > 0);
+      assert.equal(probe.status === 0, row.admitted, probe.stderr);
+    }
     const actions = ['scratch_create', 'scratch_copy', 'leaf_truncate', 'restore', 'restore',
       'scratch_drop', 'receipt', 'commit_check'];
     const params = { cutoff: epoch, batch_rows: 1 };
@@ -1565,6 +1583,7 @@ if (typeof test === 'function') {
   }, 90_000);
 } else {
   for (const epoch of [cutoff, cutoff + 20]) {
+    dependentHistory(path.resolve(process.argv[2] || repo), epoch);
     historicalOwnership(path.resolve(process.argv[2] || repo), epoch);
     contractHistory(path.resolve(process.argv[2] || repo), epoch);
     phaseHistory(path.resolve(process.argv[2] || repo), epoch);

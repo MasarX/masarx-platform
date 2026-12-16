@@ -1,4 +1,4 @@
--- Sample physical WAL before filesystem space. Never credit file growth from after the disk sample.
+-- Only credit WAL growth present on both sides of the disk sample. Files can be recycled between readings.
 SELECT (SELECT coalesce(sum(size), 0) FROM pg_ls_waldir()) - :wal_bytes AS wal_files
 \gset
 \set disk_free `bash scripts/deploy/dev-database-size.sh disk-headroom`
@@ -13,7 +13,7 @@ WITH wal AS (
   SELECT greatest(0, :wal_files, wal.files_now, wal.inserted) AS wal_used,
     :wal_next + wal.segment AS next_wal,
     2 * :copy_limit - :scratch_done - :scratch_now - :durable_done - :durable_now
-      + :wal_limit - greatest(0, :wal_files) + :spill_bytes + :cushion_bytes AS reserve_bytes
+      + :wal_limit - greatest(0, least(:wal_files, wal.files_now)) + :spill_bytes + :cushion_bytes AS reserve_bytes
   FROM wal
 ), decision AS (
   SELECT *, coalesce((:'disk_free'::bigint >= reserve_bytes) AND wal_used + next_wal <= :wal_limit

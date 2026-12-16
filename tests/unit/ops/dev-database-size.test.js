@@ -363,7 +363,7 @@ test('every rewrite phase reads fresh disk and WAL before it can allocate or dro
   expect(guard).toContain('greatest(0, :wal_files, wal.files_now, wal.inserted) AS wal_used');
   expect(guard).toContain('wal_used + next_wal <= :wal_limit');
   expect(guard).toContain('2 * :copy_limit - :scratch_done - :scratch_now - :durable_done - :durable_now');
-  expect(guard).toContain(':wal_limit - greatest(0, :wal_files) + :spill_bytes + :cushion_bytes');
+  expect(guard).toContain(':wal_limit - greatest(0, least(:wal_files, wal.files_now)) + :spill_bytes + :cushion_bytes');
   expect(guard).toContain('ROLLBACK;');
   const leaf = statements('scripts/deploy/dev-database-purge-leaf.sql');
   const restore = statements('scripts/deploy/dev-database-purge-restore.sql');
