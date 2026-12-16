@@ -39,6 +39,12 @@ export function formatFieldOpsVehicleState(state: string, strings: FieldOpsStrin
   return Object.hasOwn(labels, key) ? labels[key]! : strings.header.vehicleState.needsReview;
 }
 
+export function formatFieldOpsReadbackState(state: string, strings: FieldOpsStrings): string {
+  const labels: Readonly<Record<string, string>> = strings.cleaningScreen.readbackStates;
+  const key = state.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return Object.hasOwn(labels, key) ? labels[key]! : strings.cleaningScreen.readbackStateFallback;
+}
+
 export {
   selectFieldOpsPluralCategory,
   selectFieldOpsPluralForm,
