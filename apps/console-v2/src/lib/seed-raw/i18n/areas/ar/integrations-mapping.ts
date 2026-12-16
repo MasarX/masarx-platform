@@ -5,13 +5,13 @@ import type English from '../en/integrations-mapping';
 const messages: CatalogShape<typeof English> = {
   integrationsMapping: {
     mappingEnabledChip: {
-      enabledStateMissing: 'enabled_state/{state} (مفقود)',
+      enabledStateMissing: 'حالة تفعيل غير معروفة: {state}',
     },
     sourceBindingStatus: {
       archived: 'مؤرشف',
     },
     mappingTypeChip: {
-      mappingTypeMissing: 'mapping_type/{value} (مفقود)',
+      mappingTypeMissing: 'نوع تعيين غير معروف: {value}',
     },
     mappingModule: {
       disableMappedIntakeDependency: 'تعطيل اعتمادية الاستقبال المحوَّل - {mapping_key}',
@@ -95,7 +95,7 @@ const messages: CatalogShape<typeof English> = {
         other: '{count} مصدر · {rules} · {apiRoutes}',
       },
       usage: 'الاستخدام',
-      mappingUsageStateMissing: 'mapping_usage_state/{usageState} (مفقود)',
+      mappingUsageStateMissing: 'حالة استخدام غير معروفة: {usageState}',
       updated: 'آخر تحديث',
       boundSources: 'المصادر المرتبطة',
       intakeSourceBindingDetails: 'تتطلب تفاصيل ربط مصادر الاستقبال صلاحية قراءة المصادر.',
@@ -115,12 +115,12 @@ const messages: CatalogShape<typeof English> = {
       noSourceRowsWere: 'لم تُرجَع صفوف مصادر لهذا التحويل ضمن نطاق المستأجر الحالي.',
       noIntakeSourcesAre: 'لا توجد مصادر استقبال مرتبطة بملف التحويل هذا.',
       mappingBody: 'محتوى التحويل',
-      mappingConfigNotYet: 'لم يُعرض mapping_config بعد — أنشئ القواعد في المحرر أو عبر plugin-studio.',
+      mappingConfigNotYet: 'قواعد التعيين غير متاحة بعد — أنشئ القواعد في المحرر أو في استوديو الإضافات.',
       sampleInputOutput: 'مدخل نموذجي ← مخرج',
       input: 'المدخل',
-      noSampleInputProjected: 'لا يوجد sample_input معروض.',
+      noSampleInputProjected: 'لا يتوفر مثال للمدخلات.',
       output: 'المخرج',
-      noSampleOutputProjected: 'لا يوجد sample_output معروض.',
+      noSampleOutputProjected: 'لا يتوفر مثال للمخرجات.',
       failedInboundRequest: 'طلب وارد فاشل',
       inbox: 'الوارد',
       source: 'المصدر',
@@ -177,7 +177,7 @@ const messages: CatalogShape<typeof English> = {
       addActiveMappingTarget: 'أضف خيارات أهداف تحويل نشطة قبل إنشاء ملفات التحويل. تبقى الأهداف الحالية للقراءة فقط حتى يكتمل الإعداد.',
       mappingType: 'نوع التحويل',
       mappingKey: 'مفتاح التحويل',
-      eGExampleparcelKsa: 'مثال: exampleparcel_ksa_v3.shipment_inbound',
+      eGExampleparcelKsa: 'مثال: exampleparcel-ksa-shipment-inbound',
       mappingTarget: 'هدف التحويل',
       create: 'إنشاء',
       fillAllFieldsFirst: 'املأ جميع الحقول أولاً',

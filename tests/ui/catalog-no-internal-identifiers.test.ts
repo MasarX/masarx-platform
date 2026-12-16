@@ -11,9 +11,8 @@ import * as ts from "typescript";
 // User-facing copy never shows an internal identifier (#2140): no snake_case table, policy, RPC or
 // status key, no `_v<n>` function name and no dotted capability key such as `settings.read`.
 // Scope: the shared catalogs, the Next.js Console and Portal catalogs, the Portal delivery-signing
-// strings and the top-level Console V2 catalogs. Still excluded, by name: the Console V2 area
-// catalogs (apps/console-v2/src/lib/seed-raw/i18n/areas/*) and the FieldOps catalogs
-// (apps/fieldops/src/i18n/strings-*.ts); #2167 fixes their instances and adds them here.
+// strings, the top-level Console V2 catalogs, every Console V2 area catalog (found on disk, so a
+// new area file is checked without a list change) and the FieldOps catalogs.
 
 const CATALOGS = {
   "packages/config/messages/en.json": sharedEn,
@@ -24,11 +23,23 @@ const CATALOGS = {
   "apps/portal/messages/ar.json": portalAr,
 } as const;
 
+const AREA_CATALOG_DIR = "apps/console-v2/src/lib/seed-raw/i18n/areas";
+const areaCatalogs = (locale: string) =>
+  fs
+    .readdirSync(path.join(__dirname, "../..", AREA_CATALOG_DIR, locale))
+    .filter((name) => name.endsWith(".ts"))
+    .sort()
+    .map((name) => `${AREA_CATALOG_DIR}/${locale}/${name}`);
+
 // TypeScript catalogs, read as source: their app path aliases do not resolve under this Jest config.
 const TS_CATALOGS = [
   "apps/console-v2/src/lib/seed-raw/i18n/en.ts",
   "apps/console-v2/src/lib/seed-raw/i18n/ar.ts",
   "apps/portal/app/delivery-signing/i18n/strings.ts",
+  ...areaCatalogs("en"),
+  ...areaCatalogs("ar"),
+  "apps/fieldops/src/i18n/strings-en.ts",
+  "apps/fieldops/src/i18n/strings-ar.ts",
 ];
 
 // Reviewed exceptions, by catalog key in every locale of the catalogs above. Keep this list small.
@@ -85,6 +96,12 @@ describe("user-facing catalog copy has no internal identifiers (#2140)", () => {
       .map(([key, value]) => ({ key, identifiers: internalIdentifiers(value) }))
       .filter(({ identifiers }) => identifiers.length > 0);
     expect(found).toEqual([]);
+  });
+
+  it("finds the Console V2 area catalogs in both locales", () => {
+    const names = (locale: string) => areaCatalogs(locale).map((file) => path.basename(file));
+    expect(names("en").length).toBeGreaterThan(0);
+    expect(names("ar")).toEqual(names("en"));
   });
 
   it.each(TS_CATALOGS)("%s", (file) => {
