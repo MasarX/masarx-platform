@@ -29,7 +29,7 @@ import {
   isolateFieldOpsValue,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import {
@@ -99,19 +99,12 @@ function formatHeldDaysChip(
   displayLocale: string,
   copy: FieldOpsStrings["hubPickupScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, days);
-  const template =
-    category === "zero"
-      ? copy.heldDaysChipZero
-      : category === "one"
-        ? copy.heldDaysChipOne
-        : category === "two"
-          ? copy.heldDaysChipTwo
-          : category === "few"
-            ? copy.heldDaysChipFew
-            : category === "many"
-              ? copy.heldDaysChipMany
-              : copy.heldDaysChipOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "heldDaysChip",
+    displayLocale,
+    days,
+  );
   return formatFieldOpsTemplate(
     template,
     { days: formatMobileV2Number(days, displayLocale) },

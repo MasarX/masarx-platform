@@ -7,6 +7,12 @@ type MaskFault = "MASK_NOT_VISIBLE" | "MASK_NOT_IN_VIEW" | "MASK_COVERED";
 const { findUncoveredMaskFault } = require("./mask-coverage.cjs") as {
   findUncoveredMaskFault: (elements: Element[], fullPage: boolean) => MaskFault | null;
 };
+type Box = { x: number; y: number; width: number; height: number };
+type Viewport = { width: number; height: number };
+const { MASK_COLOR, findUnpaintedMask } = require("../../../scripts/ci-hosted/png-mask-samples.cjs") as {
+  MASK_COLOR: string;
+  findUnpaintedMask: (image: Buffer, viewport: Viewport, boxes: Box[]) => "MASK_NOT_PAINTED" | null;
+};
 
 const deterministicCss = `
   *,
@@ -50,12 +56,16 @@ function ensureDirectoryWithoutSymlinks(directory: string) {
 
   for (const segment of segments) {
     current = path.join(current, segment);
-    try {
-      fs.mkdirSync(current, { mode: 0o700 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    let stats = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stats) {
+      try {
+        fs.mkdirSync(current, { mode: 0o700 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      // Another worker may have created this entry. Validate it in either case.
+      stats = fs.lstatSync(current);
     }
-    const stats = fs.lstatSync(current);
     if (stats.isSymbolicLink() || !stats.isDirectory()) {
       throw new Error("e2e_evidence_directory_parent_invalid");
     }
@@ -108,6 +118,19 @@ export function resolveEvidencePath(group: string, ...segments: string[]) {
 export async function captureFullPage(page: Page, filePath: string) {
   await stabilizePage(page);
   await page.screenshot({ path: filePath, fullPage: true });
+}
+
+/**
+ * Capture specs always run their assertions; only the screenshot write is gated on E2E_CAPTURE_UI.
+ * The path resolves lazily so evidence directories are created only when a capture is written.
+ */
+export async function captureFullPageIfEnabled(
+  page: Page,
+  evidencePath: (...segments: string[]) => string,
+  ...segments: string[]
+) {
+  if (!isCaptureEnabled()) return;
+  await captureFullPage(page, evidencePath(...segments));
 }
 
 export async function captureViewport(page: Page, filePath: string) {
@@ -183,13 +206,17 @@ type EvidenceFailure =
   | "NOT_IN_VIEW"
   | "MASK_MISSING"
   | MaskFault
+  | "MASK_NOT_PAINTED"
   | "THEME_MISMATCH"
   | "NAVIGATION_NOT_READY"
   | "CAPTURE_FAILED";
 
-class EvidenceError extends Error {
+export class EvidenceError extends Error {
+  readonly code: EvidenceFailure;
+
   constructor(code: EvidenceFailure) {
     super("EVIDENCE_FAILED/" + code);
+    this.code = code;
   }
 }
 
@@ -284,13 +311,122 @@ function measureViewport(elements: Element[]) {
   });
 }
 
+const portalIdentifierColumns = '[data-column-key="tracking_number"], [data-column-key="id"], [data-column-key$="_id"]';
+
 export function portalTrackingEvidenceMask(page: Page) {
   return [
     page.locator("[data-evidence-mask]"),
     page.getByTestId("portal-tracking-input"),
     page.getByTestId("portal-tracking-query-readback"),
-    page.locator('[data-column-key="tracking_number"], [data-column-key="id"], [data-column-key$="_id"]'),
+    page.locator(portalIdentifierColumns),
   ];
+}
+
+async function checkRequiredMasks(page: Page, requiredMasks: string[]) {
+  const counts = await Promise.all(
+    requiredMasks.map((name) => page.locator('[data-evidence-mask="' + name + '"]').count()),
+  );
+  return counts.includes(0) ? ("MASK_MISSING" as const) : null;
+}
+
+async function checkMaskCoverage(mask: Locator[], fullPage: boolean) {
+  for (const target of mask) {
+    const fault = await target.evaluateAll(findUncoveredMaskFault, fullPage);
+    if (fault) return fault;
+  }
+  return null;
+}
+
+type FullLayoutCapture = { viewport: Viewport; maskBoxes: Box[] };
+
+// Grows the viewport to the expanded Console layout, so the mask checks, the image and the pixel
+// samples all see the same layout with every target on screen. Restores the viewport afterwards.
+async function captureFullLayout(page: Page, mask: Locator[], imagePath: string): Promise<FullLayoutCapture> {
+  const original = page.viewportSize();
+  if (!original) throw new EvidenceError("NOT_IN_VIEW");
+  const style = await page.addStyleTag({ content: consoleFullPageStyle });
+  try {
+    const measure = () => page.evaluate(() => {
+      window.scrollTo(0, 0);
+      const root = document.documentElement;
+      return { width: root.scrollWidth, height: root.scrollHeight, x: window.scrollX, y: window.scrollY };
+    });
+    const before = await measure();
+    if (before.width > original.width) throw new EvidenceError("NOT_IN_VIEW");
+    const viewport = { width: original.width, height: Math.max(original.height, Math.ceil(before.height)) };
+    await page.setViewportSize(viewport);
+    const after = await measure();
+    if (after.width > viewport.width || after.height > viewport.height || after.x !== 0 || after.y !== 0) {
+      throw new EvidenceError("NOT_IN_VIEW");
+    }
+    // Full-page mode hit-tests every probe point and fails any point off screen.
+    const coverageFault = await checkMaskCoverage(mask, true);
+    if (coverageFault) throw new EvidenceError(coverageFault);
+    const maskBoxes = (await Promise.all(mask.map((target) => target.evaluateAll((elements) =>
+      elements.map((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return { x, y, width, height };
+      }))))).flat();
+    if (maskBoxes.length === 0) throw new EvidenceError("MASK_MISSING");
+    const image = await page.screenshot({
+      type: "png",
+      fullPage: false,
+      animations: "disabled",
+      mask,
+      maskColor: MASK_COLOR,
+      style: "nextjs-portal { display: none }",
+    });
+    if (findUnpaintedMask(image, viewport, maskBoxes)) throw new EvidenceError("MASK_NOT_PAINTED");
+    fs.writeFileSync(imagePath, image);
+    return { viewport, maskBoxes };
+  } finally {
+    await style.evaluate((element) => element.remove()).catch(() => undefined);
+    await page.setViewportSize(original).catch(() => undefined);
+  }
+}
+
+export async function capturePortalFailureScreenshot(
+  page: Page,
+  filePath: string,
+  expectedUrl: string,
+  extraMasks: Locator[],
+  error: unknown,
+) {
+  // A failed route capture already reported its reason. Never take a fallback image.
+  if (error instanceof EvidenceError) return error.code;
+
+  let navigated = false;
+  const markNavigation = () => { navigated = true; };
+  const isExpectedDocument = () => !navigated && page.url() === expectedUrl;
+  page.on("framenavigated", markNavigation);
+  try {
+    if (!isExpectedDocument() || await page.getByTestId("portal-app-shell-sidebar").count() !== 1) {
+      return "NAVIGATION_NOT_READY";
+    }
+    const missing = await checkRequiredMasks(page, ["context-identity"]);
+    if (missing) return missing;
+
+    const mask = [page.locator("[data-evidence-mask]"), page.locator(portalIdentifierColumns), ...extraMasks];
+    const coverageFault = await checkMaskCoverage(mask, false);
+    if (!isExpectedDocument()) return "NAVIGATION_NOT_READY";
+    if (coverageFault) return coverageFault;
+
+    // Keep the image off disk until navigation can no longer invalidate the mask checks.
+    const image = await page.screenshot({
+      timeout: 3_000,
+      type: "png",
+      animations: "disabled",
+      mask,
+      style: "nextjs-portal { display: none }",
+    });
+    if (!isExpectedDocument()) return "NAVIGATION_NOT_READY";
+    fs.writeFileSync(filePath, image);
+    return "CAPTURED";
+  } catch {
+    return isExpectedDocument() ? "CAPTURE_FAILED" : "NAVIGATION_NOT_READY";
+  } finally {
+    page.off("framenavigated", markNavigation);
+  }
 }
 
 export async function captureRouteEvidence(
@@ -304,6 +440,7 @@ export async function captureRouteEvidence(
     const info = test.info();
     const { image: defaultImage, ...entry } = buildRouteEvidenceEntry(args, info.project.name);
     const image = args.screenshotName ? args.screenshotName + ".png" : defaultImage;
+    let layout: FullLayoutCapture | undefined;
     const app = args.route.startsWith("portal-") ? "portal" : "console";
     const box = await assertedLocator.evaluateAll(measureViewport);
     if (!isFullyInView(box)) {
@@ -316,12 +453,8 @@ export async function captureRouteEvidence(
     const requiredMasks = ["context-identity"];
     if (args.route === "dashboard") requiredMasks.push("dashboard-identity");
     if (app === "console" && args.ledgerState === "rows") requiredMasks.push("record-id");
-    const counts = await Promise.all(
-      requiredMasks.map((name) => page.locator('[data-evidence-mask="' + name + '"]').count()),
-    );
-    if (counts.includes(0)) {
-      throw new EvidenceError("MASK_MISSING");
-    }
+    const missing = await checkRequiredMasks(page, requiredMasks);
+    if (missing) throw new EvidenceError(missing);
 
     failure = "THEME_MISMATCH";
     const theme = info.project.use.colorScheme === "dark" ? "dark" : "light";
@@ -343,19 +476,20 @@ export async function captureRouteEvidence(
       ? portalTrackingEvidenceMask(page)
       : [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
-    const fullPage = args.screenshotName !== undefined;
-    for (const target of mask) {
-      const fault = await target.evaluateAll(findUncoveredMaskFault, fullPage);
-      if (fault) throw new EvidenceError(fault);
+    if (args.screenshotName === undefined) {
+      const coverageFault = await checkMaskCoverage(mask, false);
+      if (coverageFault) throw new EvidenceError(coverageFault);
+      await page.screenshot({
+        path: imagePath,
+        type: "png",
+        fullPage: false,
+        animations: "disabled",
+        mask,
+        style: "nextjs-portal { display: none }",
+      });
+    } else {
+      layout = await captureFullLayout(page, mask, imagePath);
     }
-    await page.screenshot({
-      path: imagePath,
-      type: "png",
-      fullPage,
-      animations: "disabled",
-      mask,
-      style: "nextjs-portal { display: none }" + (fullPage ? consoleFullPageStyle : ""),
-    });
     await info.attach(args.screenshotName ?? "route-evidence-image", { path: imagePath, contentType: "image/png" });
     const recordPath = info.outputPath(image.replace(/\.png$/, ".json"));
     fs.writeFileSync(recordPath, JSON.stringify({
@@ -365,6 +499,7 @@ export async function captureRouteEvidence(
       checkoutSha: process.env.GITHUB_SHA,
       runId: process.env.GITHUB_RUN_ID,
       job: process.env.GITHUB_JOB,
+      ...(layout && { viewport: layout.viewport, maskBoxes: layout.maskBoxes }),
     }));
     await info.attach("route-evidence-record", {
       path: recordPath,

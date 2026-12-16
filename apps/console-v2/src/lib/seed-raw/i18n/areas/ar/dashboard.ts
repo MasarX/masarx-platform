@@ -36,7 +36,14 @@ const messages: CatalogShape<typeof English> = {
     menu: {
       views: 'طرق العرض',
       manage: 'إدارة',
-      widgetCount: '{n} عناصر',
+      widgetCount: {
+        zero: '{count} عناصر',
+        one: 'عنصر واحد',
+        two: 'عنصران',
+        few: '{count} عناصر',
+        many: '{count} عنصرًا',
+        other: '{count} عنصر',
+      },
       reset: 'استعادة الإعدادات الافتراضية',
       resetDone: 'أُعيد ضبط طرق العرض',
       switchView: 'تبديل العرض…',
@@ -49,6 +56,12 @@ const messages: CatalogShape<typeof English> = {
       widgetConfig: 'إعداد العنصر…',
       size: 'الحجم: {size}',
       sizeSection: 'الحجم',
+    },
+    // Home work counts (#2322), worded like the Console and Portal home.
+    work: {
+      title: 'عملك',
+      noCounts: 'لا توجد أعداد لعرضها لدورك بعد.',
+      open: 'فتح {page}',
     },
     toolbar: {
       openPalette: 'فتح لوحة الأوامر · ⌘K',
@@ -132,6 +145,10 @@ const messages: CatalogShape<typeof English> = {
       global: 'الافتراضي العام',
       tenant: 'قاعدة المستأجر',
       client: 'قاعدة العميل',
+      sender: 'قاعدة المرسل',
+      source: 'قاعدة المصدر',
+      resource: 'قاعدة المورد',
+      other: 'قاعدة أخرى',
     },
     col: {
       task: 'المهمة',

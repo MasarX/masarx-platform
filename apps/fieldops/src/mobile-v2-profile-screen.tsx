@@ -21,8 +21,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
-  type FieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { FxAvatar, FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -134,27 +133,17 @@ interface ExpiryChip {
   readonly tone: FxChipTone;
 }
 
-function selectPluralTemplate(
-  category: FieldOpsPluralCategory,
-  forms: Readonly<Record<FieldOpsPluralCategory, string>>,
-): string {
-  return forms[category];
-}
-
 function formatStreakDays(
   days: number,
   displayLocale: string,
   copy: FieldOpsStrings["profileScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, days);
-  const template = selectPluralTemplate(category, {
-    zero: copy.streakDaysZero,
-    one: copy.streakDaysOne,
-    two: copy.streakDaysTwo,
-    few: copy.streakDaysFew,
-    many: copy.streakDaysMany,
-    other: copy.streakDaysOther,
-  });
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "streakDays",
+    displayLocale,
+    days,
+  );
   return formatFieldOpsTemplate(
     template,
     { days: formatMobileV2Number(days, displayLocale) },
@@ -173,15 +162,12 @@ function resolveExpiryChip(
   const days = Math.round((expiry - Date.now()) / 86_400_000);
   if (days < 0) return { label: copy.expiryExpired, tone: "danger" };
   if (days <= 30) {
-    const category = selectFieldOpsPluralCategory(displayLocale, days);
-    const template = selectPluralTemplate(category, {
-      zero: copy.expiryInDaysZero,
-      one: copy.expiryInDaysOne,
-      two: copy.expiryInDaysTwo,
-      few: copy.expiryInDaysFew,
-      many: copy.expiryInDaysMany,
-      other: copy.expiryInDaysOther,
-    });
+    const template = selectFieldOpsPluralForm(
+      copy,
+      "expiryInDays",
+      displayLocale,
+      days,
+    );
     return {
       label: formatFieldOpsTemplate(
         template,
@@ -193,15 +179,12 @@ function resolveExpiryChip(
   }
   if (days <= 90) {
     const months = Math.round(days / 30);
-    const category = selectFieldOpsPluralCategory(displayLocale, months);
-    const template = selectPluralTemplate(category, {
-      zero: copy.expiryInMonthsZero,
-      one: copy.expiryInMonthsOne,
-      two: copy.expiryInMonthsTwo,
-      few: copy.expiryInMonthsFew,
-      many: copy.expiryInMonthsMany,
-      other: copy.expiryInMonthsOther,
-    });
+    const template = selectFieldOpsPluralForm(
+      copy,
+      "expiryInMonths",
+      displayLocale,
+      months,
+    );
     return {
       label: formatFieldOpsTemplate(
         template,

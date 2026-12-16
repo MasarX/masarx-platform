@@ -266,6 +266,7 @@ export function AppShell({
   const scheduleFlyoutClose = useCallback(() => {
     if (flyoutPersistentRef.current) return;
     cancelFlyoutClose();
+    // eslint-disable-next-line console-v2/no-untracked-component-timeout -- The effect returns cancelFlyoutClose, which clears flyoutCloseTimer on unmount.
     flyoutCloseTimer.current = window.setTimeout(() => {
       setFlyoutGroup(null);
       setFlyoutAnchor(null);
@@ -273,6 +274,8 @@ export function AppShell({
       flyoutCloseTimer.current = null;
     }, FLYOUT_CLOSE_DELAY_MS);
   }, [cancelFlyoutClose, setFlyoutPersistent]);
+  // #2306 — a pending flyout close must not update the shell after unmount.
+  useEffect(() => cancelFlyoutClose, [cancelFlyoutClose]);
   const handleHoverGroup = useCallback(
     (group: NavSection | null, rect: DOMRect | null) => {
       if (group && rect) {

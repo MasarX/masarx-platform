@@ -85,8 +85,8 @@ const messages = {
       scopeAll: 'all',
       directorySummary: {
         zero: '{count} overrides · {breakdown}',
-        one: '{count} override · {breakdown}',
-        two: '{count} overrides · {breakdown}',
+        one: '1 override · {breakdown}',
+        two: '2 overrides · {breakdown}',
         few: '{count} overrides · {breakdown}',
         many: '{count} overrides · {breakdown}',
         other: '{count} overrides · {breakdown}',

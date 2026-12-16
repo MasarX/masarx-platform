@@ -259,11 +259,6 @@
         "title": "Set up webhook integrations",
         "description": "Connect external systems via webhooks.",
         "action": "View webhooks"
-      },
-      "exploreCommands": {
-        "title": "Explore the command catalog",
-        "description": "Discover available operations and workflows.",
-        "action": "Browse commands"
       }
     }
   }

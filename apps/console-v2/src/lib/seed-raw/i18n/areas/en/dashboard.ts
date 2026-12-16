@@ -35,7 +35,14 @@ const messages = {
     menu: {
       views: 'Views',
       manage: 'Manage',
-      widgetCount: '{n} widgets',
+      widgetCount: {
+        zero: '{count} widgets',
+        one: '1 widget',
+        two: '2 widgets',
+        few: '{count} widgets',
+        many: '{count} widgets',
+        other: '{count} widgets',
+      },
       reset: 'Reset to defaults',
       resetDone: 'Views reset',
       switchView: 'Switch view…',
@@ -48,6 +55,12 @@ const messages = {
       widgetConfig: 'Widget config…',
       size: 'Size: {size}',
       sizeSection: 'Size',
+    },
+    // Home work counts (#2322), worded like the Console and Portal home.
+    work: {
+      title: 'Your work',
+      noCounts: 'There are no counts to show for your role yet.',
+      open: 'Open {page}',
     },
     toolbar: {
       openPalette: 'Open palette · ⌘K',
@@ -132,6 +145,10 @@ const messages = {
       global: 'Global default',
       tenant: 'Tenant rule',
       client: 'Client rule',
+      sender: 'Sender rule',
+      source: 'Source rule',
+      resource: 'Resource rule',
+      other: 'Other rule',
     },
     col: {
       task: 'Task',

@@ -492,7 +492,7 @@ export function createRootLayout({
             locale={context.locale}
             messages={context.messages}
           >
-            <ThemeProvider>
+            <ThemeProvider dir={context.isRtl ? "rtl" : "ltr"}>
               <QueryProvider>
                 <ToastHost>
                   <UiTelemetryReporter appBasePath={viewContext.safeBasePath ?? ""} />

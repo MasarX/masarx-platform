@@ -16,8 +16,8 @@ const MOVED_KEYS = {
   userSecurityActions: ['pendingTimestamp'],
   usersModule: [
     'userListCouldNotLoad', 'roleGrantedToast', 'roleRevokedToast', 'savedDataConfirmsSuspended',
-    'savedDataConfirmsActive', 'inviteResendSaved', 'inviteDecisionSaved', 'usersSuspendedCount',
-    'usersReactivatedCount', 'selectedUser',
+    'savedDataConfirmsActive', 'inviteResendSaved', 'inviteDecisionSaved', 'usersSuspendedCount.other',
+    'usersReactivatedCount.other', 'selectedUser',
   ],
 } as const;
 
@@ -110,6 +110,6 @@ describe('UsersModule in Arabic', () => {
       }
     }
     expect(englishT('platformUsers.usersModule.savedDataConfirmsSuspended')).toBe('Saved data confirms {email} is suspended in this drawer.');
-    expect(englishT('platformUsers.usersModule.roleGrantedToast')).toBe('grant_user_role_v1 - {email} - {role}');
+    expect(englishT('platformUsers.usersModule.roleGrantedToast')).toBe('Role granted - {email} - {role}');
   });
 });
