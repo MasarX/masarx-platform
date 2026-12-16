@@ -39,7 +39,7 @@ const journeyNavigation = [
   ] },
 ];
 
-async function startFixture(credentials = {}, port = ports.fixture) {
+function createFixture(credentials = {}) {
   const sessions = new Map();
   const signingKey = randomBytes(32);
   const tenantId = randomUUID();
@@ -130,14 +130,6 @@ async function startFixture(credentials = {}, port = ports.fixture) {
     return reply(404, { code: 'PGRST202', message: 'Synthetic RPC unavailable' });
   }
 
-  const server = createServer((request, response) => {
-    handle(request, response).catch(() => {
-      if (!response.headersSent) response.writeHead(500);
-      response.end();
-    });
-  });
-  await new Promise((ready, reject) => server.once('error', reject).listen(port, loopback, ready));
-
   // A generated example email unless the caller passes one, or null for an account with no email.
   function session(role, state, email = `${randomUUID()}@example.invalid`, accountScopeId = senderId, scopeLabel) {
     const { required, optional, scope } = roles[role];
@@ -173,9 +165,21 @@ async function startFixture(credentials = {}, port = ports.fixture) {
     } };
   }
 
+  return { handle, session };
+}
+
+async function startFixture(credentials) {
+  const { handle, session } = createFixture(credentials);
+  const server = createServer((request, response) => {
+    handle(request, response).catch(() => {
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    });
+  });
+  await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
+
   return {
     session,
-    port: server.address().port,
     close: () => {
       server.closeAllConnections();
       return new Promise((done, reject) => server.close(error => error ? reject(error) : done()));
@@ -206,4 +210,4 @@ if (require.main === module) {
     .catch(() => { console.error('Signed-in journey fixture setup failed'); process.exitCode = 1; });
 }
 
-module.exports = { loopback, ports, origin, appOrigins, startFixture };
+module.exports = { loopback, ports, origin, appOrigins, createFixture, startFixture };

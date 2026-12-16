@@ -203,9 +203,14 @@ for (const app of ['console', 'console-v2', 'portal']) {
           v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked')));
         if (!v2) {
           // The Next.js Console and Portal home dashboards, loaded from the fixture's dashboard reads.
-          await withPage(reader, 'dashboard', (page, release) => {
+          await withPage(reader, 'dashboard', async (page, release) => {
             release();
             const ready = page.getByTestId(app + '-dashboard-ready');
+            // The mask check needs a rendered box for every identity, including those in closed details.
+            await check('dashboard', 'marker', async () => {
+              await ready.getByTestId(app + '-dashboard-account-details-summary').click();
+              await expect(ready.locator('[data-evidence-mask="dashboard-identity"]').first()).toBeVisible();
+            });
             return screenshot(page, 'dashboard', ready, ready.getByRole('heading', { level: 1 }));
           }, '/');
         }

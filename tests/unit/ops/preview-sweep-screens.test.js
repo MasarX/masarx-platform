@@ -4,7 +4,7 @@ const { execFileSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { parse } = require('yaml');
-const { origin, startFixture } = require('../../../scripts/ci-hosted/preview-sweep-fixture.cjs');
+const { createFixture } = require('../../../scripts/ci-hosted/preview-sweep-fixture.cjs');
 
 const root = resolve(__dirname, '../../..');
 const spec = readFileSync(resolve(root, 'tests/preview-sweep/signed-in.spec.cjs'), 'utf8');
@@ -28,6 +28,10 @@ test('captures the dashboard beside the shipment states', () => {
   expect(spec).toMatch(/withPage\(reader, 'dashboard', [\s\S]*?\}, '\/'\);/);
 });
 
+test('reveals the dashboard identity masks before checking their geometry', () => {
+  expect(spec).toMatch(/-dashboard-account-details-summary'\)\.click\(\)[\s\S]*?dashboard-identity[\s\S]*?toBeVisible\(\)[\s\S]*?screenshot\(page, 'dashboard'/);
+});
+
 test('admits every captured state and failure stage in the preview workflow log', () => {
   expect(codes.length).toBeGreaterThan(10);
   const lines = states.flatMap(state => [
@@ -39,30 +43,26 @@ test('admits every captured state and failure stage in the preview workflow log'
 });
 
 describe('dashboard fixture state', () => {
-  let fixture;
-  const accounts = [];
-
-  beforeAll(async () => {
-    fixture = await startFixture({}, 0);
-  });
-  afterAll(async () => {
-    accounts.forEach(account => account.dispose());
-    await fixture?.close();
-  });
-
   async function rpc(role, state, name) {
+    const fixture = createFixture();
     const account = fixture.session(role, state);
-    accounts.push(account);
-    const response = await fetch(origin(fixture.port) + '/rest/v1/rpc/' + name, {
+    const result = {};
+    await fixture.handle({
       method: 'POST',
-      headers: { authorization: 'Bearer ' + account.session.access_token, 'content-type': 'application/json' },
-      body: '{}',
+      url: '/rest/v1/rpc/' + name,
+      headers: { authorization: 'Bearer ' + account.session.access_token },
+    }, {
+      writeHead(status) { result.status = status; },
+      end(body) { result.body = JSON.parse(body); },
     });
-    return { status: response.status, body: await response.json() };
+    account.dispose();
+    return result;
   }
 
-  test('listens on the requested port', () => {
-    expect(fixture.port).toBeGreaterThan(0);
+  test('preserves route plan counts for signed-in journeys', async () => {
+    await expect(rpc('dispatcher', 'journey', 'ui_dashboard_metrics_v1')).resolves.toEqual({
+      status: 200, body: { metrics: [{ resource: 'route_plans', total: 0 }] },
+    });
   });
 
   test.each(['dispatcher', 'sender_user'])('serves deterministic dashboard reads to %s', async role => {
