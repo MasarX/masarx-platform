@@ -11,7 +11,7 @@ const messages: CatalogShape<typeof English> = {
       branchStatusIsRequired: 'حالة الفرع مطلوبة',
       branchTimezoneIsRequired: 'المنطقة الزمنية للفرع مطلوبة',
       zoneNameIsRequired: 'اسم المنطقة مطلوب',
-      zoneSetupRequiresZones: 'إعداد المنطقة يتطلب صلاحية zones.write',
+      zoneSetupRequiresZones: 'ليس لديك إذن لإعداد المناطق.',
       offeringDisplayNameIs: 'اسم العرض المعروض مطلوب',
       serviceLevelKeyCould: 'تعذّر إنشاء مفتاح مستوى الخدمة.',
       productContextReadyDisplayname: 'سياق المنتج جاهز - {displayName}',

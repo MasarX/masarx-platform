@@ -2213,7 +2213,7 @@ export function AccessModule() {
           ) : null}
           {!canApprove ? (
             <p className="state__hint" style={{ padding: '0 16px 16px' }}>
-              {t('platformAccess.accessModule.grantRevokeRequire')} <code className="mono">{t('platformAccess.accessModule.accessPolicyApprove')}</code>.
+              {t('platformAccess.accessModule.grantRevokeRequire')} {t('platformAccess.accessModule.accessPolicyApprove')}.
             </p>
           ) : null}
         </div>
@@ -2343,7 +2343,7 @@ export function AccessModule() {
           )}
           {!canApprove ? (
             <p className="state__hint" style={{ padding: '0 16px 16px' }}>
-              {t('platformAccess.accessModule.applyTemplateRequires')} <code className="mono">{t('platformAccess.accessModule.accessPolicyApprove')}</code>.
+              {t('platformAccess.accessModule.applyTemplateRequires')} {t('platformAccess.accessModule.accessPolicyApprove')}.
             </p>
           ) : null}
         </div>
@@ -2479,7 +2479,7 @@ export function AccessModule() {
           ) : null}
           {!canApprove ? (
             <p className="state__hint" style={{ padding: '0 16px 16px' }}>
-              {t('platformAccess.accessModule.approveDenyRequire')} <code className="mono">{t('platformAccess.accessModule.accessPolicyApprove')}</code>.
+              {t('platformAccess.accessModule.approveDenyRequire')} {t('platformAccess.accessModule.accessPolicyApprove')}.
             </p>
           ) : null}
         </div>
