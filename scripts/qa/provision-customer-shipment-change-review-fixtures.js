@@ -223,7 +223,8 @@ async function main() {
 
     const demo = readDemoManifest();
     const provision = async () => {
-      await ensureBasePublicTrackingFixtures(client, demo);
+      // Approval validates the nearest district and its active zone and branch.
+      const { districtPin } = await ensureBasePublicTrackingFixtures(client, demo);
       const rescheduleFixture = await provisionRescheduleFixtureWithClient(client, 'PT-TRACK-002');
       const shipmentOne = await getShipment(client, 'PT-TRACK-001');
       const shipmentTwo = await getShipment(client, 'PT-TRACK-002');
@@ -269,12 +270,16 @@ async function main() {
         {
           address_text: `Customer applied fixture ${runToken}`,
           short_national_address: `QAPL${runDigits}`,
-          map_pin: { lat: 24.7061, lng: 46.6818 },
+          map_pin: districtPin,
           landmark: `Applied landmark ${runToken}`,
           drop_point: `Applied drop point ${runToken}`,
           notes: `Applied location fixture ${runToken}`,
         }
       );
+
+      if (appliedLocation.outcome !== 'applied') {
+        throw new Error('Expected the covered location change to apply before review');
+      }
 
       await setReviewRequiredPolicy(client, shipmentOne);
       const reviewSession = await verifySession(
@@ -292,7 +297,7 @@ async function main() {
         {
           address_text: `Customer review fixture A ${runToken}`,
           short_national_address: `QARE${runDigits}`,
-          map_pin: { lat: 24.7136, lng: 46.6753 },
+          map_pin: districtPin,
           landmark: `Review landmark A ${runToken}`,
           drop_point: `Review drop point A ${runToken}`,
           notes: `Review queue fixture A ${runToken}`,
@@ -307,7 +312,7 @@ async function main() {
         {
           address_text: `Customer review fixture B ${runToken}`,
           short_national_address: `QBRV${runDigits}`,
-          map_pin: { lat: 24.7192, lng: 46.6891 },
+          map_pin: districtPin,
           landmark: `Review landmark B ${runToken}`,
           drop_point: `Review drop point B ${runToken}`,
           notes: `Review queue fixture B ${runToken}`,
@@ -315,6 +320,10 @@ async function main() {
       );
 
       await restoreDefaultPolicy(client, shipmentOne);
+      if (pendingA.outcome !== 'pending_review' || pendingB.outcome !== 'pending_review' ||
+          pendingA.support_case_id === pendingB.support_case_id) {
+        throw new Error('Expected two distinct pending location changes');
+      }
 
       return {
         generated_at: new Date().toISOString(),

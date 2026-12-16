@@ -55,7 +55,8 @@ describe('Playwright artifacts configuration', () => {
     expect(normalized).toContain('timeout:testTimeoutMs');
     expect(normalized).toContain('timeout:expectTimeoutMs');
     expect(normalized).toContain('constlocalWorkersRaw=Number.parseInt(process.env.E2E_WORKERS??"",10)');
-    expect(normalized).toContain('localWorkersRaw>0?localWorkersRaw:isCi?1:4');
+    expect(normalized).toContain('constdefaultWorkers=isCi||nightlyLocal?1:4');
+    expect(normalized).toContain('localWorkersRaw>0?localWorkersRaw:defaultWorkers');
     expect(normalized).toContain('workers:localWorkers');
   });
 

@@ -1425,7 +1425,8 @@
           "^scripts/qa/run-load-test\\.js$",
           "^scripts/ci-hosted/load-performance\\.cjs$",
           "^config/ci/load-performance\\.json$",
-          "^\\.github/workflows/load-performance\\.yml$"
+          "^\\.github/workflows/load-performance\\.yml$",
+          "^\\.github/actions/k6-go-modules/"
         ],
         "exclude_re": [],
         "required_suites": ["load_performance"],

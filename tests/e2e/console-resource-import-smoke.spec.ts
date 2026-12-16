@@ -426,7 +426,7 @@ test.describe("console resource import", () => {
     await page.locator('[data-testid="console-resource-fixed-service_type"]').selectOption("delivery");
     await page.locator('[data-testid="console-resource-fixed-status"]').selectOption("created");
     await page.locator('[data-testid="console-resource-fixed-destination_address-province"]').fill("Riyadh");
-    await page.locator('[data-testid="console-resource-fixed-destination_address-validation_status"]').fill("pending");
+    await page.locator('[data-testid="console-resource-fixed-destination_address-validation_status"]').selectOption("pending");
 
     await expect(page.getByRole("button", { name: "Approve and import" })).toBeEnabled({ timeout: 30_000 });
 
@@ -487,7 +487,8 @@ test.describe("console resource import", () => {
 
     await expect(ready).toBeVisible({ timeout: 30_000 });
     await ready.click();
-    await expect(page.getByText("Import scope")).toBeVisible({ timeout: 30_000 });
+    const scopeTitle = page.getByText("Import scope", { exact: true });
+    await expect(scopeTitle).toBeVisible({ timeout: 30_000 });
 
     await pickComboboxValue(page, "console-resource-scope-tenant", organizationName);
     await pickComboboxValue(page, "console-resource-scope-client", demoClientId);
@@ -506,13 +507,14 @@ test.describe("console resource import", () => {
     );
 
     await expect(page.locator("body")).toContainText("Import scope:", { timeout: 30_000 });
+    await expect(page.locator("body")).toContainText(user.organizationId, { timeout: 30_000 });
     await expect(page.locator("body")).toContainText(demoClientId, { timeout: 30_000 });
     await expect(page.locator("body")).toContainText(demoSenderId, { timeout: 30_000 });
     await expect(page.getByText("Provided by import scope").first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole("button", { name: "Approve and import" })).toBeEnabled({ timeout: 30_000 });
 
     if (isCaptureEnabled()) {
-      await page.getByText("Import scope").first().scrollIntoViewIfNeeded();
+      await scopeTitle.scrollIntoViewIfNeeded();
       await captureViewport(
         page,
         resolveEvidencePath(evidenceGroup, "console-resource-import-scope-selectors.png"),
@@ -520,6 +522,7 @@ test.describe("console resource import", () => {
     }
 
     const run = await approveResourceImport(page);
+    expect(run.organization_id).toBe(user.organizationId);
     await waitForOperationReport(page, run, { createdCount: 2 });
   });
 });

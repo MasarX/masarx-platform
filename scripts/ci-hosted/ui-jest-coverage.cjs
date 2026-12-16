@@ -35,7 +35,7 @@ function recordShard() {
       throw new Error(`Incomplete Ui Jest progress for shard ${shard}: ${status}`);
     }
   }
-  fs.appendFileSync(output, `report=${JSON.stringify({ run, sha, shard, ...evidence })}\n`);
+  fs.appendFileSync(output, `report=${JSON.stringify({ provenance: JSON.parse(process.env.GATE_PROVENANCE), run, sha, shard, ...evidence })}\n`);
 }
 
 if (require.main === module) recordShard();
