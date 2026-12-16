@@ -112,6 +112,128 @@ function stackEnvironment(status) {
   return values;
 }
 
+// Playwright uses email in case titles and picks the first matching scope for each app.
+// Keep --list stable and give the disposable stack a fresh namespace.
+// Readers come last so first-match lookups keep the full-access users; their
+// policy grants only reads, so each app shows a capability-denied bulk action.
+const BROWSER_READERS = ['account_manager', 'client_reader'];
+function browserAccounts(namespace = 'list') {
+  const users = [
+    ['super_admin', 'platform'], ['ops_admin', 'tenant'],
+    ['client_admin', 'client'], ['sender_user', 'sender'], ['account_manager', 'tenant'],
+    ['client_admin', 'client', 'client_reader'],
+  ].map(([user_type, scope_type, name = user_type]) => ({
+    user_type, scope_type, email: name + '-' + namespace + '@example.invalid',
+  }));
+  return { mode: 'ephemeral', users, password: randomBytes(24).toString('base64url') + 'A1!' };
+}
+
+// The browser discovers bulk actions through navigation, even for a wildcard
+// user. Keep existing entries and fill only missing routes in this disposable DB.
+async function seedBrowserNavigation(db) {
+  const { rows: [nav] } = await db.query(`SELECT sv.value, sv.schema_version
+    FROM public.settings s JOIN public.settings_versions sv
+      ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
+    WHERE s.category = 'ui_navigation' AND s.scope_type = 'global' AND s.scope_id IS NULL`);
+  const hasRoute = (items, key) => items.some(item =>
+    (item.resource === key && item.href) || hasRoute(item.items ?? [], key));
+  let changed = false;
+  for (const app of ['console', 'portal']) {
+    const sections = nav.value.apps[app].sections;
+    const items = sections.flatMap(section => section.items);
+    const missing = ['shipments', 'labels'].filter(key => !hasRoute(items, key));
+    if (!missing.length) continue;
+    sections.push({
+      id: 'nightly-records', label: 'Shipment records',
+      items: missing.map(key => ({
+        id: 'nightly-' + key, resource: key, label: key === 'labels' ? 'Labels' : 'Shipments',
+        href: '/' + app + '/resources/' + key, capability: key + '.read',
+      })),
+    });
+    changed = true;
+  }
+  if (changed) {
+    await db.query(`SELECT public.upsert_settings_value_v1(
+      'ui_navigation', 'global', NULL, $1::jsonb, $2::integer, 'Nightly browser resource navigation')`,
+      [JSON.stringify(nav.value), nav.schema_version]);
+  }
+}
+
+async function seedBrowserAccounts(status, manifest) {
+  const values = stackEnvironment(status);
+  const { Client } = require('pg');
+  const { createClient: supabase } = require('@supabase/supabase-js');
+  const { createOrganization, createClient, createSender, createUser, createLabel, withFixtureAdminContext,
+    setFixtureUserPolicyCapabilities } =
+    require('../../tests/integration/helpers/tenant-utils');
+  const { createShipmentViaUi, listUiResource } = require('../../tests/integration/helpers/cross-surface-utils');
+  const admin = supabase(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: (url, init) => fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(10000) }) },
+  });
+  const db = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15000, query_timeout: 15000 });
+  const accounts = browserAccounts(randomBytes(12).toString('hex'));
+  await db.connect();
+  try {
+    const org = await createOrganization(db, 'Nightly browser fixture', { locale: 'en-US' });
+    const client = await createClient(db, org.id, 'Nightly client');
+    const senderName = 'Nightly sender';
+    const senderId = await createSender(db, client.id, senderName);
+    const scopeIds = { platform: null, tenant: null, client: client.id, sender: senderId };
+    for (const user of accounts.users) {
+      const { email, user_type: userType, scope_type: accessScopeType } = user;
+      const { data, error } = await admin.auth.admin.createUser({ email, password: accounts.password, email_confirm: true });
+      if (error || !data.user?.id) throw new Error('Could not provision nightly browser role');
+      await createUser(db, org.id, email, {
+        id: data.user.id, userType, accessScopeType, accessScopeId: scopeIds[accessScopeType],
+        ...(userType === 'account_manager' && { provisionRbac: false }),
+      });
+      user.auth_user_id = data.user.id;
+    }
+    // The integration helpers use transaction-local authenticated roles.
+    const operator = accounts.users.find(user => user.user_type === 'ops_admin');
+    const readers = accounts.users.filter(user => BROWSER_READERS.includes(user.email.split('-')[0]));
+    await db.query('BEGIN');
+    await seedBrowserNavigation(db);
+    // Tenant policy assignments reach client users through the merged scope path.
+    for (const reader of readers) {
+      await setFixtureUserPolicyCapabilities(db, org.id, reader.auth_user_id, ['shipments.read', 'labels.read']);
+    }
+    const shipment = await createShipmentViaUi(db, {
+      organizationId: org.id, clientId: client.id, senderId, userId: operator.auth_user_id,
+    });
+    if (shipment.result.status !== 'shipment_created' || !shipment.shipmentId || !shipment.workflowRunId) {
+      throw new Error('Incomplete nightly browser shipment workflow');
+    }
+    const label = await withFixtureAdminContext(db, clientDb =>
+      createLabel(clientDb, { shipmentId: shipment.shipmentId }));
+    for (const user of accounts.users) {
+      const scope = { organizationId: org.id, userId: user.auth_user_id, limit: 1 };
+      const sample = await listUiResource(db, { ...scope, resourceKey: 'shipments' });
+      if (sample?.items?.[0]?.id !== shipment.shipmentId) throw new Error('Missing nightly browser shipment sample');
+      if (readers.includes(user)) {
+        const { rows: [me] } = await db.query("SELECT public.ui_me_v1()->'capabilities' AS capabilities");
+        if (!Array.isArray(me.capabilities) ||
+            me.capabilities.some(key => ['*', 'settings.request', 'labels.download'].includes(key))) {
+          throw new Error('Unexpected nightly browser reader permissions');
+        }
+      }
+      // The label registry exposes tenant and client columns, not a sender column.
+      if (user.scope_type !== 'sender') {
+        const labels = await listUiResource(db, { ...scope, resourceKey: 'labels' });
+        if (labels?.items?.[0]?.id !== label.id) throw new Error('Missing nightly browser label sample');
+      }
+    }
+    await db.query('COMMIT');
+    accounts.organization = org;
+    accounts.clients = [client];
+    accounts.senders = [{ id: senderId, client_slug: client.slug, sender_name: senderName }];
+    fs.writeFileSync(manifest, JSON.stringify(accounts), { mode: 0o600, flag: 'wx' });
+  } finally {
+    await db.end();
+  }
+}
+
 async function waitForWeb(url) {
   assertLoopbackOnly({ SUPABASE_URL: url }, 'nightly browser target');
   const deadline = Date.now() + 60000;
@@ -135,18 +257,26 @@ if (require.main === module) {
   else if (process.argv[2] === 'env') {
     const values = stackEnvironment(JSON.parse(fs.readFileSync(0, 'utf8')));
     for (const [key, value] of Object.entries(values)) console.log(key + '=' + value);
-  } else if (process.argv[2] === 'console-readiness') {
+  } else if (['console-readiness', 'browser-accounts'].includes(process.argv[2])) {
     const { seedReadinessFixture, reportFixtureFailure } = require('../ci-hosted/console-v2-readiness-fixture.cjs');
     const manifest = process.argv[3];
     if (!manifest || path.dirname(manifest) !== process.env.NIGHTLY_JOB) {
-      throw new Error('Console V2 auth manifest must be inside the nightly job directory');
+      throw new Error('Browser auth manifest must be inside the nightly job directory');
     }
-    const values = stackEnvironment({ DB_URL: process.env.DATABASE_URL, API_URL: process.env.SUPABASE_URL,
-      ANON_KEY: process.env.SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY });
-    seedReadinessFixture(values, manifest).catch(reportFixtureFailure);
+    const status = { DB_URL: process.env.DATABASE_URL, API_URL: process.env.SUPABASE_URL,
+      ANON_KEY: process.env.SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY };
+    if (process.argv[2] === 'browser-accounts') {
+      seedBrowserAccounts(status, manifest).catch(() => {
+        console.error('Nightly browser role provisioning failed');
+        process.exitCode = 1;
+      });
+    } else seedReadinessFixture(stackEnvironment(status), manifest).catch(reportFixtureFailure);
   } else if (process.argv[2] === 'wait') {
     waitForWeb(process.argv[3]).catch(error => { console.error(error.message); process.exitCode = 1; });
   } else throw new Error('Unknown nightly fixture command');
 }
 
-module.exports = { assertFreshMain, assertPortsFree, assertPublishedPorts, checkDockerBindings, checkFixtureNetwork, stackEnvironment };
+module.exports = {
+  browserAccounts, seedBrowserAccounts, assertFreshMain, assertPortsFree, assertPublishedPorts,
+  checkDockerBindings, checkFixtureNetwork, stackEnvironment,
+};

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { expect, type Page } from "@playwright/test";
 import { loadE2EEnv } from "./env";
 import { assertE2EMutationsAllowed } from "./mutations";
 
@@ -47,4 +48,23 @@ export function provisionCustomerShipmentChangeReviewFixtures(): FixtureSummary 
   }
 
   return JSON.parse(result.stdout.trim()) as FixtureSummary;
+}
+
+export async function approveShipmentChange(page: Page, app: "console" | "portal", caseId: string) {
+  const [response] = await Promise.all([
+    page.waitForResponse((result) =>
+      result.request().method() === "POST" &&
+      new URL(result.url()).pathname.endsWith("/rpc/public_tracking_review_request_v1"),
+    ),
+    page.getByTestId(`${app}-customer-shipment-changes-review-approve`).click(),
+  ]);
+  // Report the decision without logging the shipment snapshot.
+  expect(response.status()).toBe(200);
+  const result = await response.json();
+  expect({
+    ok: result.ok,
+    outcome: result.outcome,
+    caseMatches: result.support_case_id === caseId,
+    errorCode: result.error?.code,
+  }).toEqual({ ok: true, outcome: "applied", caseMatches: true, errorCode: undefined });
 }

@@ -1,6 +1,5 @@
 import * as fs from "fs";
 import * as path from "path";
-import { spawnSync } from "child_process";
 import { createClient, isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { getSupabaseAnonKey, getSupabaseDbSchema, getSupabaseUrl, loadE2EEnv } from "./env";
 
@@ -246,37 +245,6 @@ async function canSignInWithPassword(email: string, password: string) {
   } satisfies DemoPasswordCheckResult;
 }
 
-function reprovisionDemoAccounts(password: string) {
-  const manifestPath = getDemoManifestPath();
-  const manifestDir = path.dirname(manifestPath);
-  const repoRoot = process.cwd();
-  const manifestRelPath = path.relative(repoRoot, manifestPath) || path.join("tmp", "demo-accounts.json");
-  if (!fs.existsSync(manifestDir)) {
-    fs.mkdirSync(manifestDir, { recursive: true });
-  }
-
-  const provisionEnv = {
-    ...process.env,
-    DEMO_ACCOUNTS_PROVISION_GUARD: "enabled",
-    DEMO_PASSWORD: password,
-  };
-  const result = spawnSync(
-    process.execPath,
-    [path.join("scripts", "ops", "provision-demo-accounts.js"), "--out", manifestRelPath, "--password", password],
-    {
-      cwd: repoRoot,
-      env: provisionEnv,
-      encoding: "utf8",
-    }
-  );
-  if (result.status !== 0) {
-    const stderr = String(result.stderr || result.stdout || "").trim();
-    throw new Error(
-      `Demo account reprovision failed with code ${String(result.status)}${stderr ? `: ${stderr}` : ""}`
-    );
-  }
-}
-
 export async function resolveUsableDemoPassword(params: {
   email: string;
   password?: string;
@@ -308,51 +276,18 @@ export async function resolveUsableDemoPassword(params: {
   const onlyInvalidCredentials =
     failures.length > 0 &&
     failures.every((failure) => failure.reason === "invalid_credentials");
-  if (!onlyInvalidCredentials) {
-    const transientFailure = failures.find((failure) => failure.reason === "transient");
-    const unknownFailure = failures.find((failure) => failure.reason === "unknown");
-    const suffix = transientFailure?.message || unknownFailure?.message;
+  if (onlyInvalidCredentials) {
+    const lastMessage = failures[failures.length - 1]?.message;
     throw new Error(
-      `Demo account credentials could not be validated for ${email}${suffix ? `: ${suffix}` : ""}.`,
+      `Demo account credentials were rejected for ${email}${lastMessage ? `: ${lastMessage}` : ""}. ` +
+        "Seed synthetic browser accounts with scripts/ci/nightly-local.cjs (browser-accounts) and point DEMO_ACCOUNTS_PATH at the generated manifest.",
     );
   }
 
-  const recoveryPassword = pickDemoRecoveryPassword({
-    cachedPassword,
-    requestedPassword: password,
-    envPassword: process.env.DEMO_PASSWORD,
-    manifestPassword: context.password,
-  });
-  reprovisionDemoAccounts(recoveryPassword);
-
-  const refreshed = loadDemoContext();
-  const refreshedCandidates = buildDemoPasswordCandidates({
-    cachedPassword: recoveryPassword,
-    requestedPassword: recoveryPassword,
-    envPassword: process.env.DEMO_PASSWORD,
-    manifestPassword: refreshed.password,
-  });
-  const refreshedFailures: DemoPasswordCheckResult[] = [];
-
-  for (const candidate of refreshedCandidates) {
-    const result = await canSignInWithPassword(email, candidate);
-    if (result.ok) {
-      verifiedDemoPasswords.set(email, candidate);
-      verifiedDemoPasswords.set("*", candidate);
-      return candidate;
-    }
-    refreshedFailures.push(result);
-  }
-
-  const refreshedTransientFailure = refreshedFailures.find(
-    (failure) => failure.reason === "transient",
-  );
-  const refreshedUnknownFailure = refreshedFailures.find(
-    (failure) => failure.reason === "unknown",
-  );
-  const refreshedSuffix =
-    refreshedTransientFailure?.message || refreshedUnknownFailure?.message;
+  const transientFailure = failures.find((failure) => failure.reason === "transient");
+  const unknownFailure = failures.find((failure) => failure.reason === "unknown");
+  const suffix = transientFailure?.message || unknownFailure?.message;
   throw new Error(
-    `Demo account credentials could not be validated for ${email}${refreshedSuffix ? `: ${refreshedSuffix}` : ""}.`,
+    `Demo account credentials could not be validated for ${email}${suffix ? `: ${suffix}` : ""}.`,
   );
 }

@@ -47,6 +47,8 @@ describe('public tracking natural-key fixture identity', () => {
     for (const [sql, values] of districtCalls) {
       expect(sql).toMatch(/returning id/i);
       expect(values[2]).toBe(cityId);
+      expect(sql).toMatch(/st_makepoint\(\$4::double precision, \$5::double precision\)/i);
+      expect(values.slice(3)).toEqual([first.districtPin.lng, first.districtPin.lat]);
     }
     for (const [, values] of zoneCalls) expect(values).toEqual([first.zoneId, districtId]);
   });

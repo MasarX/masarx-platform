@@ -7,7 +7,7 @@
 // Widget kinds (parity with demo): kpi_strip · queue · activity_feed ·
 // status_grid · counter_board · scope_card · commands · planning_os.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
@@ -16,8 +16,11 @@ import { PageHeader } from '@/components/PageHeader';
 import { KPICard } from '@/components/KPICard';
 import { DataTable } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
+import { normalizeWorkResourceKey, selectWorkCountTiles } from '@masarx/ui/work-count-tiles';
+import { canAccessNavItem, loadNavigation } from '@/shell/navigation';
 import {
   useDashboardKpis,
+  useDashboardWorkCounts,
   useTasks,
   useResourceList,
   useDecisionLog,
@@ -28,7 +31,10 @@ import {
 import { usePalette } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { englishT, fill, useI18n } from '@/lib/i18n';
+import { englishT, fill, HOUR_MINUTE, useI18n } from '@/lib/i18n';
+import type { Locale } from '@/lib/i18n-catalog';
+import { catalogLabel, decisionResourceLabel } from '@/lib/decision-labels';
+import { formatDecisionCategory } from '@/shell/Statusbar';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import * as api from '@/lib/api';
 import { CAP, formatCapabilityRequirement, formatCapabilityTitle } from '@/lib/capabilities';
@@ -163,7 +169,7 @@ export function DashboardModule() {
   const [timeRange, setTimeRange] = useState<string>('24h');
   const [refresh, setRefresh] = useState<string>('off');
   const [editMode, setEditMode] = useState<boolean>(false);
-  const [freshness, setFreshness] = useState<number>(Date.now());
+  const [freshness, setFreshness] = useState<number>(() => Date.now());
 
   const view = views[activeViewId] || Object.values(views)[0]!;
 
@@ -323,6 +329,8 @@ export function DashboardModule() {
         ]}
       />
 
+      <WorkCountsStrip />
+
       {/* Toolbar */}
       <div className="dash-toolbar">
         <div className="dash-toolbar__group">
@@ -420,6 +428,81 @@ export function DashboardModule() {
 
       {palette.node}
     </div>
+  );
+}
+
+// ---------- Home work counts (#2322) ----------
+
+// The first screen leads with the role's work: up to four of its readable lists, in navigation order, with
+// the counts `ui_dashboard_metrics_v1` returns. The Console and Portal home pick their tiles with the same
+// helper and read, so both show the same numbers. With no count, one line links the first page the role
+// can open.
+export function WorkCountsStrip() {
+  const { t, fmtNumber } = useI18n();
+  const go = useConsoleNavigator();
+  const identity = useIdentity();
+  const pages = useMemo(
+    () =>
+      loadNavigation()
+        .groups.flatMap((group) => group.items)
+        .filter((item) => canAccessNavItem(item, identity)),
+    [identity],
+  );
+  const resources = useMemo(
+    () => [...new Set(pages.flatMap((page) => (page.resourceKey ? [page.resourceKey] : [])))].slice(0, 32),
+    [pages],
+  );
+  const { data, isLoading } = useDashboardWorkCounts(resources);
+  if (resources.length > 0 && isLoading) return null;
+  const pageLabel = (page: { routePath: string; label: string }) => {
+    const pathname = page.routePath.split(/[?#]/, 1)[0] || '/';
+    return t(`routes.titles.${pathname}`, page.label);
+  };
+  const totals = new Map((data ?? []).map((metric) => [normalizeWorkResourceKey(metric.resource), metric.total]));
+  const tiles = selectWorkCountTiles(
+    pages.map((page) => ({
+      key: page.resourceKey ?? '',
+      label: pageLabel(page),
+      href: page.routePath,
+      count: page.resourceKey ? totals.get(page.resourceKey) : null,
+    })),
+  );
+  const open = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    go(href);
+  };
+  if (tiles.length === 0) {
+    const first = pages.find((page) => page.routePath && page.routePath !== '/');
+    return (
+      <p className="state__hint" data-testid="dashboard-work-view-only" style={{ padding: '0 0 12px' }}>
+        {t('dashboard.work.noCounts')}
+        {first ? (
+          <>
+            {' '}
+            <a href={first.routePath} onClick={(event) => open(event, first.routePath)}>
+              {fill(t('dashboard.work.open'), { page: pageLabel(first) })}
+            </a>
+          </>
+        ) : null}
+      </p>
+    );
+  }
+  return (
+    <section aria-label={t('dashboard.work.title')} className="counter-board" data-testid="dashboard-work-counts">
+      {tiles.map((tile) => (
+        <a
+          key={tile.key}
+          href={tile.href}
+          className="counter"
+          style={{ color: 'inherit', textDecoration: 'none' }}
+          onClick={(event) => open(event, tile.href)}
+        >
+          <div className="counter__value">{fmtNumber(tile.count)}</div>
+          <div className="counter__label">{tile.label}</div>
+        </a>
+      ))}
+    </section>
   );
 }
 
@@ -690,18 +773,36 @@ function QueueWidget({ config }: { config: Record<string, unknown> }) {
 function ActivityFeedWidget({ config }: { config: Record<string, unknown> }) {
   const cfg = config as { source?: string; limit?: number };
   const limit = cfg.limit || 10;
-  const { fmtDateTime } = useI18n();
   const canReadDecisionLog = useCapability(CAP.OBSERVABILITY_READ);
 
   if (cfg.source === 'decision_log' && canReadDecisionLog) {
-    return <DecisionLogFeed limit={limit} fmtDateTime={fmtDateTime} />;
+    return <DecisionLogFeed limit={limit} />;
   }
-  if (cfg.source === 'audit_log') return <AuditLogFeed limit={limit} fmtDateTime={fmtDateTime} />;
-  if (cfg.source === 'webhook_inbox') return <WebhookInboxFeed limit={limit} fmtDateTime={fmtDateTime} />;
+  if (cfg.source === 'audit_log') return <AuditLogFeed limit={limit} />;
+  if (cfg.source === 'webhook_inbox') return <WebhookInboxFeed limit={limit} />;
   return null;
 }
 
-type FmtDt = (iso: string) => string;
+/**
+ * A feed row's clock time from the locale formatter, never a split date string: Arabic dates
+ * separate with "،", not ",". The `<bdi>` keeps it in place in Arabic rows (#2466).
+ */
+export function FeedTime({ at }: { at: unknown }) {
+  const { fmtTime } = useI18n();
+  return (
+    <span
+      className="activity-row__time"
+      style={{
+        color: 'var(--ink-3)',
+        fontSize: '10.5px',
+        minWidth: '52px',
+        fontVariantNumeric: 'tabular-nums',
+      }}
+    >
+      <bdi>{fmtTime(String(at ?? ''), HOUR_MINUTE)}</bdi>
+    </span>
+  );
+}
 
 function humanizeKey(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) return 'Record';
@@ -712,10 +813,20 @@ function humanizeKey(value: unknown): string {
     .replace(/\b\w/g, (match) => match.toUpperCase());
 }
 
-function decisionScopeLabel(value: unknown, t: Translate): string {
+/** The winning scope as a rule; English humanizes an unknown one, others say "Other rule". */
+export function decisionScopeLabel(value: unknown, t: Translate, locale: Locale = 'en'): string {
   if (typeof value !== 'string' || !value.trim()) return t('dashboard.scope.default');
-  if (value === 'global' || value === 'tenant' || value === 'client') return t(`dashboard.scope.${value}`);
-  return humanizeKey(value);
+  const label = catalogLabel(t, 'dashboard.scope', value);
+  if (label) return label;
+  return locale === 'en' ? humanizeKey(value) : t('dashboard.scope.other');
+}
+
+/** The decision's resource type; English humanizes an unknown type, other locales say "Record". */
+export function decisionResourceName(value: unknown, t: Translate, locale: Locale = 'en'): string {
+  const label = decisionResourceLabel(value, t);
+  if (label) return label;
+  const known = typeof value === 'string' && value.trim() !== '';
+  return locale === 'en' && known ? humanizeKey(value) : t('decisionLabel.resource.other');
 }
 
 function settingValueSummary(value: unknown, t: Translate, tCount: TranslateCount): Array<{ label: string; value: string }> {
@@ -739,8 +850,8 @@ function settingsResolutionLabel(value: unknown, t: Translate): string {
   return fill(t('dashboard.setting.resolution'), { id: token.slice(-6).toUpperCase() });
 }
 
-function DecisionLogFeed({ limit, fmtDateTime }: { limit: number; fmtDateTime: FmtDt }) {
-  const { t } = useI18n();
+function DecisionLogFeed({ limit }: { limit: number }) {
+  const { t, locale } = useI18n();
   const go = useConsoleNavigator();
   const { data, isLoading } = useDecisionLog({ limit });
   if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
@@ -748,21 +859,25 @@ function DecisionLogFeed({ limit, fmtDateTime }: { limit: number; fmtDateTime: F
     <div className="activity-feed">
       {(data ?? []).map((d) => (
         <div key={String(d.id)} className="activity-row" onClick={() => go('/insights/decisions')}>
-          <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '10.5px', minWidth: '52px' }}>
-            {fmtDateTime(String(d.timestamp ?? '')).split(',').pop()?.trim()}
-          </span>
-          <Chip size="xs" kind="info" label={d.decision_category} />
+          <FeedTime at={d.timestamp} />
+          <Chip
+            size="xs"
+            kind="info"
+            label={formatDecisionCategory(d.decision_category, undefined, t, locale)}
+          />
           <span style={{ fontSize: '11px', flex: '1 1 80px', minWidth: 0, overflowWrap: 'anywhere' }}>
-            {humanizeKey(d.resource_type)}
+            {decisionResourceName(d.resource_type, t, locale)}
           </span>
-          <span style={{ fontSize: '10px', color: 'var(--ink-3)' }}>{decisionScopeLabel(d.resolved_from, t)}</span>
+          <span style={{ fontSize: '10px', color: 'var(--ink-3)' }}>
+            {decisionScopeLabel(d.resolved_from, t, locale)}
+          </span>
         </div>
       ))}
     </div>
   );
 }
 
-function AuditLogFeed({ limit, fmtDateTime }: { limit: number; fmtDateTime: FmtDt }) {
+function AuditLogFeed({ limit }: { limit: number }) {
   const { t } = useI18n();
   const { data, isLoading, error } = useAuditLog({ limit });
   if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
@@ -771,9 +886,7 @@ function AuditLogFeed({ limit, fmtDateTime }: { limit: number; fmtDateTime: FmtD
     <div className="activity-feed">
       {((data ?? []) as Array<Record<string, unknown>>).map((a, i) => (
         <div key={`${a.id ?? i}`} className="activity-row">
-          <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '10.5px', minWidth: '52px' }}>
-            {fmtDateTime(String(a.occurred_at)).split(',').pop()?.trim()}
-          </span>
+          <FeedTime at={a.occurred_at} />
           <Chip size="xs" label={String(a.op ?? 'updated').replace(/_/g, ' ')} />
           <span className="mono" style={{ fontSize: '11px', flex: 1 }}>
             {`${formatAuditSubject(a.table)} · ${formatAuditReference(a.pk, t)}`}
@@ -800,7 +913,7 @@ function formatAuditReference(value: unknown, t: Translate): string {
   return fill(t('dashboard.audit.recordRef'), { id: token.slice(-6).toUpperCase() });
 }
 
-function WebhookInboxFeed({ limit, fmtDateTime }: { limit: number; fmtDateTime: FmtDt }) {
+function WebhookInboxFeed({ limit }: { limit: number }) {
   const { t } = useI18n();
   const { data, isLoading } = useResourceList<Record<string, unknown>>('webhook_inbox');
   if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
@@ -809,9 +922,7 @@ function WebhookInboxFeed({ limit, fmtDateTime }: { limit: number; fmtDateTime: 
     <div className="activity-feed">
       {rows.map((wb, i) => (
         <div key={`${wb.id ?? i}`} className="activity-row">
-          <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', minWidth: '52px' }}>
-            {fmtDateTime(String(wb.received_at ?? '')).split(',').pop()?.trim()}
-          </span>
+          <FeedTime at={wb.received_at} />
           <Chip size="xs" kind={wb.status === 'processed' ? 'good' : wb.status === 'dead_letter' ? 'danger' : 'neutral'} label={humanizeKey(wb.status)} />
           <span className="mono" style={{ fontSize: '11px', flex: 1 }}>{String(wb.event_type)}</span>
         </div>

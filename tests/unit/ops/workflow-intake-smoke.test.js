@@ -1,151 +1,98 @@
-const {
-  resolveDatabaseUrl,
-  resolveRetryConfig,
-  runWorkflowIntakeSmokeWithRetry,
-} = require('../../../scripts/ops/gates/workflow-intake-smoke');
+const { runWorkflowIntakeSmoke } = require('../../../scripts/ops/gates/workflow-intake-smoke');
 
 describe('workflow-intake-smoke', () => {
-  test('prefers pinned PG_CONN_STRING over DATABASE_URL', () => {
-    expect(resolveDatabaseUrl({
-      PG_CONN_STRING: 'postgres://pinned.example/db',
-      DATABASE_URL: 'postgres://raw.example/db',
-    })).toBe('postgres://pinned.example/db');
-  });
+  const pinned = 'postgres://pinned.example/postgres';
+  const fallback = 'postgres://raw.example/postgres';
+  let client;
+  let options;
 
-  test('falls back to DATABASE_URL when no pinned connection exists', () => {
-    expect(resolveDatabaseUrl({
-      DATABASE_URL: 'postgres://raw.example/db',
-    })).toBe('postgres://raw.example/db');
-  });
-
-  test('inherits bounded retry defaults from the shared DB smoke contract', () => {
-    expect(resolveRetryConfig({})).toEqual({
-      maxWaitMs: 120000,
-      retryDelayMs: 2000,
-    });
-    expect(
-      resolveRetryConfig({
-        WORKFLOW_INTAKE_SMOKE_DB_MAX_WAIT_MS: '1500',
-        WORKFLOW_INTAKE_SMOKE_DB_RETRY_DELAY_MS: '125',
-      }),
-    ).toEqual({
-      maxWaitMs: 1500,
-      retryDelayMs: 125,
-    });
-  });
-
-  test('retries transient preview DB auth lag before succeeding', async () => {
-    const sleepFn = jest.fn().mockResolvedValue(undefined);
-    const logger = { log: jest.fn(), warn: jest.fn() };
-    const clients = [
-      {
-        connect: jest.fn().mockRejectedValueOnce(new Error('Tenant or user not found')),
-        query: jest.fn(),
-        end: jest.fn().mockResolvedValue(undefined),
-      },
-      {
-        connect: jest.fn().mockResolvedValue(undefined),
-        query: jest.fn(async (sql) => {
-          if (sql === 'BEGIN' || sql === 'ROLLBACK') return { rows: [] };
-          if (/SELECT workflow_intake_webhook/.test(sql)) {
-            return { rows: [{ ack: { status: 202, response_mode: 'async' } }] };
-          }
-          return { rows: [] };
-        }),
-        end: jest.fn().mockResolvedValue(undefined),
-      },
-    ];
-    const clientFactory = jest.fn(() => clients.shift());
-    const resolveDatabaseUrlWithFallbackFn = jest.fn(async () => ({
-      dsn: 'postgres://pooler.example/postgres',
-      candidateName: 'DATABASE_URL_POOLER+poolerhost:aws-0',
-    }));
-
-    const result = await runWorkflowIntakeSmokeWithRetry({
-      env: {
-        DATABASE_URL: 'postgres://stale.example/postgres',
-        WORKFLOW_INTAKE_SMOKE_DB_MAX_WAIT_MS: '250',
-        WORKFLOW_INTAKE_SMOKE_DB_RETRY_DELAY_MS: '1',
-      },
-      resolveDatabaseUrlWithFallbackFn,
-      clientFactory,
-      uuidFactory: () => '00000000-0000-4000-8000-000000000000',
-      logger,
-      sleepFn,
-    });
-
-    expect(result).toEqual({
-      attempts: 2,
-      candidateName: 'DATABASE_URL_POOLER+poolerhost:aws-0',
-    });
-    expect(clientFactory).toHaveBeenCalledTimes(2);
-    expect(resolveDatabaseUrlWithFallbackFn).toHaveBeenCalledTimes(1);
-    expect(resolveDatabaseUrlWithFallbackFn).toHaveBeenCalledWith(expect.objectContaining({
-      env: expect.objectContaining({
-        DB_SMOKE_SYNC_DB_PASSWORD: '0',
-        DB_SMOKE_SYNC_ON_TENANT_NOT_FOUND: '0',
-      }),
-      maxWaitMs: 250,
-      retryDelayMs: 1,
-    }));
-    expect(sleepFn).toHaveBeenCalledTimes(1);
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('transient DB readiness delay'),
-    );
-  });
-
-  test('passes an unlabelled PG_CONN_STRING through the shared fallback resolver', async () => {
-    const pinnedDsn = 'postgres://pinned.example/postgres';
-    const resolver = jest.fn(async ({ env }) => ({
-      dsn: env.PG_CONN_STRING,
-      candidateName: 'PG_CONN_STRING',
-    }));
-    const client = {
+  beforeEach(() => {
+    client = {
       connect: jest.fn().mockResolvedValue(undefined),
-      query: jest.fn(async (sql) => {
-        if (sql === 'BEGIN' || sql === 'ROLLBACK') return { rows: [] };
-        return { rows: [{ ack: { status: 202, response_mode: 'async' } }] };
-      }),
+      query: jest.fn(async sql => /SELECT workflow_intake_webhook/.test(sql)
+        ? { rows: [{ ack: { status: 202, response_mode: 'async' } }] }
+        : { rows: [] }),
       end: jest.fn().mockResolvedValue(undefined),
     };
-
-    await expect(runWorkflowIntakeSmokeWithRetry({
-      env: {
-        PG_CONN_STRING: pinnedDsn,
-        DATABASE_URL: 'postgres://raw.example/postgres',
-      },
-      resolveDatabaseUrlWithFallbackFn: resolver,
-      clientFactory: () => client,
+    options = {
+      env: { PG_CONN_STRING: pinned, DATABASE_URL: fallback, DB_CONNECT_TIMEOUT_MS: '1500' },
+      clientFactory: jest.fn(() => client),
       uuidFactory: () => '00000000-0000-4000-8000-000000000000',
-      logger: { log: jest.fn(), warn: jest.fn() },
-    })).resolves.toEqual({ attempts: 1, candidateName: 'PG_CONN_STRING' });
-
-    expect(resolver).toHaveBeenCalledWith(expect.objectContaining({
-      env: expect.objectContaining({ PG_CONN_STRING: pinnedDsn }),
-    }));
+      logger: { log: jest.fn() },
+    };
   });
 
-  test('fails closed after exhausting the retry window for transient DB auth lag', async () => {
-    const clientFactory = jest.fn(() => ({
-      connect: jest.fn().mockRejectedValue(new Error('Tenant or user not found')),
-      query: jest.fn(),
-      end: jest.fn().mockResolvedValue(undefined),
-    }));
+  test.each([
+    ['PG_CONN_STRING', pinned],
+    ['DATABASE_URL', fallback],
+  ])('checks readiness and accepts one 202 on the preferred %s connection', async (candidateName, connectionString) => {
+    if (candidateName === 'DATABASE_URL') delete options.env.PG_CONN_STRING;
+    await expect(runWorkflowIntakeSmoke(options)).resolves.toEqual({ attempts: 1, candidateName });
+    expect(options.clientFactory).toHaveBeenCalledTimes(1);
+    expect(options.clientFactory).toHaveBeenCalledWith({
+      connectionString, connectionTimeoutMillis: 1500, query_timeout: 1500,
+    });
+    expect(client.connect).toHaveBeenCalledTimes(1);
+    expect(client.query.mock.calls.map(([sql]) => sql)).toEqual([
+      'SELECT 1', 'BEGIN',
+      expect.stringContaining('INSERT INTO organizations'),
+      expect.stringContaining('INSERT INTO clients'),
+      expect.stringContaining('INSERT INTO mapping_configs'),
+      expect.stringContaining('INSERT INTO webhook_sources'),
+      expect.stringContaining('SELECT workflow_intake_webhook'),
+      'ROLLBACK',
+    ]);
+    expect(client.end).toHaveBeenCalledTimes(1);
+  });
 
-    await expect(
-      runWorkflowIntakeSmokeWithRetry({
-        env: {
-          PG_CONN_STRING: 'postgres://pooler.example/postgres',
-          WORKFLOW_INTAKE_SMOKE_DB_MAX_WAIT_MS: '1',
-          WORKFLOW_INTAKE_SMOKE_DB_RETRY_DELAY_MS: '1',
-        },
-        clientFactory,
-        resolveDatabaseUrlWithFallbackFn: jest.fn(async () => ({
-          dsn: 'postgres://pooler.example/postgres',
-          candidateName: 'PG_CONN_STRING',
-        })),
-        sleepFn: jest.fn().mockResolvedValue(undefined),
-      }),
-    ).rejects.toThrow('workflow intake smoke did not become ready within retry window');
+  test('uses the shared candidate policy before connecting', async () => {
+    options.env = { DATABASE_URL_DIRECT: fallback, DB_CONNECT_CANDIDATE_POLICY: 'shared-lane-safe' };
+    await expect(runWorkflowIntakeSmoke(options)).rejects.toThrow('Missing eligible');
+    expect(options.clientFactory).not.toHaveBeenCalled();
+  });
+
+  test('fails on the first transient connection error without trying another route', async () => {
+    client.connect.mockRejectedValueOnce(new Error('Tenant or user not found'));
+    await expect(runWorkflowIntakeSmoke(options)).rejects.toThrow('Tenant or user not found');
+    expect(options.clientFactory).toHaveBeenCalledTimes(1);
+    expect(client.connect).toHaveBeenCalledTimes(1);
+    expect(client.query).not.toHaveBeenCalled();
+    expect(client.end).toHaveBeenCalledTimes(1);
+  });
+
+  test('stops before BEGIN if readiness fails', async () => {
+    client.query.mockRejectedValueOnce(new Error('connection timeout'));
+    await expect(runWorkflowIntakeSmoke(options)).rejects.toThrow('connection timeout');
+    expect(client.query.mock.calls).toEqual([['SELECT 1']]);
+    expect(client.end).toHaveBeenCalledTimes(1);
+  });
+
+  test('keeps the intake failure visible when the connection also fails during rollback', async () => {
+    client.query.mockImplementation(async sql => {
+      if (/SELECT workflow_intake_webhook/.test(sql)) throw new Error('intake timeout');
+      if (sql === 'ROLLBACK') throw new Error('disconnected');
+      return { rows: [] };
+    });
+    await expect(runWorkflowIntakeSmoke(options)).rejects.toThrow('intake timeout. Rollback failed: disconnected');
+    expect(client.end).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    [undefined, 'Invalid/missing ack.status'],
+    [{ status: 503 }, 'Unexpected ack.status=503'],
+    [new Error('connection terminated'), 'connection terminated'],
+  ])('rolls back a failed intake once and reports %s', async (ack, message) => {
+    client.query.mockImplementation(async sql => {
+      if (!/SELECT workflow_intake_webhook/.test(sql)) return { rows: [] };
+      if (ack instanceof Error) throw ack;
+      return { rows: [{ ack }] };
+    });
+    await expect(runWorkflowIntakeSmoke(options)).rejects.toThrow(message);
+    expect(options.clientFactory).toHaveBeenCalledTimes(1);
+    expect(client.connect).toHaveBeenCalledTimes(1);
+    expect(client.query.mock.calls.filter(([sql]) => /SELECT workflow_intake_webhook/.test(sql))).toHaveLength(1);
+    expect(client.query).toHaveBeenLastCalledWith('ROLLBACK');
+    expect(client.end).toHaveBeenCalledTimes(1);
+    expect(options.logger.log).not.toHaveBeenCalled();
   });
 });

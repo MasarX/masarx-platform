@@ -6,6 +6,7 @@ repo="repos/$GITHUB_REPOSITORY"
 run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
 jobs_endpoint="$repo/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100"
 dev_prefix='promote-dev / '
+dev_suite_prefix="tier3 / $dev_prefix"
 if ! jobs="$(timeout 20s bash -c 'gh "$@"' _ api --paginate --slurp "$jobs_endpoint" | jq -ce '
   if type == "array" and length > 0 and all(.[]; (.jobs | type) == "array")
     and all(.[].jobs[]; (.name | type) == "string" and (.conclusion | type) == "string")
@@ -24,12 +25,14 @@ case "${1:-}" in
       printf '%s\n' 'Could not determine whether DEV promotion failed from the workflow job list.' >&2
       exit 1
     fi
-    jobs="$(jq -c --arg prefix "$dev_prefix" 'map(select(.name | startswith($prefix)))' <<< "$jobs")"
+    jobs="$(jq -c --arg prefix "$dev_prefix" --arg suite_prefix "$dev_suite_prefix" '
+      map(select(.name | startswith($prefix) or startswith($suite_prefix)))
+    ' <<< "$jobs")"
     cancellation_details=
     timeout_job_id=
     if [[ "${RUN_CONCLUSION:-}" == cancelled ]]; then
-      if ! jq -e --arg health "${dev_prefix}dev-health" '
-        any(.[]; .conclusion == "timed_out" or (.name == $health and .conclusion == "failure"))
+      if ! jq -e --arg health "${dev_prefix}dev-health" --arg suite_health "${dev_suite_prefix}dev-health" '
+        any(.[]; .conclusion == "timed_out" or ((.name | IN($health, $suite_health)) and .conclusion == "failure"))
       ' <<< "$jobs" > /dev/null; then
         # GitHub can mark a timed-out job cancelled and record the reason on its check run.
         cancelled_ids="$(jq -r '.[] | select(.conclusion == "cancelled") | .id | @json' <<< "$jobs")"
@@ -92,12 +95,12 @@ case "${1:-}" in
     owner='MasarX QA'
     [[ "${RUN_CREATED_AT:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
     if [[ -n "$jobs" ]]; then
-      failures="$(jq -r --arg prefix "$dev_prefix" --arg workflow "$WORKFLOW_RUN_PATH" '
+      failures="$(jq -r --arg prefix "$dev_prefix" --arg suite_prefix "$dev_suite_prefix" --arg workflow "$WORKFLOW_RUN_PATH" '
         map(select(.conclusion | IN("failure", "timed_out", "cancelled"))) |
         if length == 0 then "Failure details unavailable in Actions"
         else
           .[]
-          | select($workflow != ".github/workflows/nightly.yml" or (.name | startswith($prefix) | not))
+          | select($workflow != ".github/workflows/nightly.yml" or (.name | (startswith($prefix) or startswith($suite_prefix)) | not))
           | (if (.name | test("^[A-Za-z0-9 _(),/-]{1,160}$")) then .name else "Job #\(.id)" end) as $job
           | "- `\($job)` (\(.conclusion))"
         end

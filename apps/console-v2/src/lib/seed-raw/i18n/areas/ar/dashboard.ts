@@ -57,6 +57,12 @@ const messages: CatalogShape<typeof English> = {
       size: 'الحجم: {size}',
       sizeSection: 'الحجم',
     },
+    // Home work counts (#2322), worded like the Console and Portal home.
+    work: {
+      title: 'عملك',
+      noCounts: 'لا توجد أعداد لعرضها لدورك بعد.',
+      open: 'فتح {page}',
+    },
     toolbar: {
       openPalette: 'فتح لوحة الأوامر · ⌘K',
       switchView: 'تبديل العرض',
@@ -139,6 +145,10 @@ const messages: CatalogShape<typeof English> = {
       global: 'الافتراضي العام',
       tenant: 'قاعدة المستأجر',
       client: 'قاعدة العميل',
+      sender: 'قاعدة المرسل',
+      source: 'قاعدة المصدر',
+      resource: 'قاعدة المورد',
+      other: 'قاعدة أخرى',
     },
     col: {
       task: 'المهمة',

@@ -2,7 +2,7 @@
 
 const messages = {
   exceptions: {
-    requiresTasksWrite: 'Requires tasks.write',
+    requiresTasksWrite: 'Requires permission to edit tasks',
     sla: {
       overdue: '{n}m overdue',
       inMinutes: 'in {n}m',
@@ -180,7 +180,7 @@ const messages = {
       service: 'Service',
       destination: 'Destination',
       cod: 'COD',
-      hint: 'Read-only shipment snapshot. Edit fields on the Shipments surface drawer to route through `shipment_amend_cancel_v1` policy/lock gates.',
+      hint: 'Read-only shipment snapshot. Edit fields in the Shipments drawer so the change passes the amend and cancel policy and lock checks.',
     },
     attempts: {
       empty: 'No activity has been recorded for this task yet. Driver attempt outcomes will appear here when delivery attempts are completed.',

@@ -5,6 +5,8 @@ const hosted = require('./playwright.console-hosted.cjs');
 const root = path.resolve(__dirname, '../..');
 
 module.exports = defineConfig({
+  globalTimeout: require('./test-deadlines.cjs').runnerDeadline('e2e'),
+  timeout: 30_000,
   ...hosted,
   testDir: path.join(root, 'apps/console-v2/tests/e2e'),
   grepInvert: /@live-readiness/,

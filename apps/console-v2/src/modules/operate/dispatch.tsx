@@ -82,7 +82,18 @@ import {
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, englishTCount, fill, useFmtList, useI18n, type FmtList, type Translate } from '@/lib/i18n';
+import {
+  HOUR_MINUTE,
+  NUMERIC_DATE_TIME,
+  englishT,
+  englishTCount,
+  fill,
+  fillNodes,
+  useFmtList,
+  useI18n,
+  type FmtList,
+  type Translate,
+} from '@/lib/i18n';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
 import {
@@ -98,6 +109,7 @@ import {
 import { CAP } from '@/lib/capabilities';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
+import { formatRunDisplayId } from '@/lib/run-display-id';
 
 // W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
 // now mirror the canonical `public.route_runs` and `public.route_stops`
@@ -1224,16 +1236,11 @@ export function routeStopCloseoutDisabledReason(args: {
   return null;
 }
 
-// W14-1 — short canonical-id label used wherever the dispatch surface
-// previously rendered `run.run_id` (a fictional alias). The PK is a UUID; we
-// prefix + truncate for the operator display so the chip stays compact.
-function runDisplayId(id: string): string {
-  return `RUN·${id.slice(-6).toUpperCase()}`;
-}
-
+// W14-1 — prefer the directory's projected `run_display_id`; fall back to the
+// same shared formatter the projection uses so the chip never changes shape.
 function routeRunDirectoryDisplayId(id: string, directory: RouteRunDirectoryRow | null | undefined): string {
   const projected = typeof directory?.run_display_id === 'string' ? directory.run_display_id.trim() : '';
-  return projected || runDisplayId(id);
+  return projected || formatRunDisplayId(id);
 }
 
 // CLAIM-OPERATIONS-WIRING (Phase C1) — COD float limit reads from the
@@ -1334,7 +1341,7 @@ const DispatchContextDrawer = lazy(() => import('./dispatch-context-drawer'));
 
 export function DispatchModule() {
   const fieldId = useId();
-  const { t, tCount, fmtCurrency, fmtTime, fmtTimeRange } = useI18n();
+  const { t, tCount, fmtCurrency, fmtNumber, fmtTime, fmtTimeRange } = useI18n();
   const { scope, user } = useIdentity();
   const fmtList = useFmtList();
   const queryClient = useQueryClient();
@@ -1409,10 +1416,7 @@ export function DispatchModule() {
     typeof codFloatPolicy?.value === 'number'
       ? (codFloatPolicy.value as number)
       : null;
-  // CYCLE-E2 STRICT-ISOLATION (P1 #1) — `tenant_currency` resolves the COD
-  // float chip currency through the canonical settings ladder (W30/G1) so
-  // the literal `'SAR '` prefix is removed from the operator surface. Fail
-  // loud (render `'—'`) when the row is missing rather than fallback.
+  // Without a tenant currency, fmtCurrency shows the number without inventing a currency.
   const { data: tenantCurrencyPolicy } = useResolveSettings('tenant_currency', undefined, readQueryOptions);
   const tenantCurrencyIso =
     (tenantCurrencyPolicy?.value as { iso_code?: string } | undefined)?.iso_code ?? null;
@@ -3614,6 +3618,8 @@ export function DispatchModule() {
     if (!activeRun) {
       return <StateView kind="empty" hint={t('dispatch.insight.selectRun')} />;
     }
+    const codTotal = codTotalByRunId.get(activeRun.id) ?? 0;
+    const codScope = codFloatPolicy?.resolved_from;
     return (
       <>
         <InsightCard
@@ -3654,13 +3660,15 @@ export function DispatchModule() {
         ) : (
           <InsightCard
             label={t('dispatch.insight.codFloat')}
-            value={<bdi>{`${tenantCurrencyIso ?? '—'} ${codTotalByRunId.get(activeRun.id) ?? 0}`}</bdi>}
-            meta={
-              codFloatPolicy
-                ? fill(t('dispatch.insight.codLimitScope'), { limit: codFloatLimit, scope: codFloatPolicy.resolved_from })
-                : fill(t('dispatch.insight.codLimit'), { limit: codFloatLimit })
-            }
-            tone={(codTotalByRunId.get(activeRun.id) ?? 0) > codFloatLimit ? 'warn' : undefined}
+            value={<bdi>{fmtCurrency(codTotal, tenantCurrencyIso ?? undefined)}</bdi>}
+            meta={fillNodes(
+              t(codScope ? 'dispatch.insight.codLimitScope' : 'dispatch.insight.codLimit'),
+              {
+                limit: <bdi>{fmtNumber(codFloatLimit)}</bdi>,
+                scope: codScope && <bdi>{t(`scopePill.type.${codScope}`, codScope)}</bdi>,
+              },
+            )}
+            tone={codTotal > codFloatLimit ? 'warn' : undefined}
           />
         )}
 
@@ -3763,14 +3771,19 @@ export function DispatchModule() {
       ))}
     </div>
   );
+  const bannerStyle = {
+    marginBlockStart: 'var(--s-2)',
+    paddingInline: isPhone ? 'var(--s-3)' : 'var(--s-4)',
+    maxWidth: '100%',
+  };
   const gateHintBanner =
     activeRun && departureGateStatus !== 'clear' ? (
-      <div className="state__hint" data-testid="departure-gate-hint" style={{ marginTop: '8px' }}>
+      <div className="state__hint" data-testid="departure-gate-hint" style={bannerStyle}>
         {departureGateHint}
       </div>
     ) : null;
   const enrichmentWarningBanner = dispatchEnrichmentReadError ? (
-    <div className="state__hint" data-testid="dispatch-enrichment-read-warning" style={{ marginTop: '8px' }}>
+    <div className="state__hint" data-testid="dispatch-enrichment-read-warning" style={bannerStyle}>
       {t('dispatch.enrichmentWarning')}
     </div>
   ) : null;
@@ -4294,7 +4307,9 @@ export function DispatchModule() {
                                 ) : null}
                               </td>
                               <td className="mono">
-                                <bdi>{fmtTimeRange(s.planned_window_start_at, s.planned_window_end_at)}</bdi>
+                                <bdi style={{ whiteSpace: 'nowrap' }}>
+                                  {fmtTimeRange(s.planned_window_start_at, s.planned_window_end_at)}
+                                </bdi>
                               </td>
                               <td className="cell-num mono">{stopCod != null ? fmtCurrency(stopCod) : '—'}</td>
                               <td>

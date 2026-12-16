@@ -22,7 +22,8 @@ export function KPICard({ label, value, tone = 'neutral', delta, spark, classNam
       <div className="kpi__value-row">
         <span className="kpi__value">{value}</span>
       </div>
-      {delta != null && delta !== '' ? <div className="kpi__delta mono">{delta}</div> : null}
+      {/* Not .mono: Arabic hints keep the UI font and RTL flow (#2468); CSS sets English mono. */}
+      {delta != null && delta !== '' ? <div className="kpi__delta">{delta}</div> : null}
       {spark && spark.length > 0 ? <Sparkline values={spark} /> : null}
     </div>
   );
