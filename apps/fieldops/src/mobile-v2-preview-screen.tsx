@@ -7355,6 +7355,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           <MobileV2TasksScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             state={tasksRpcState}
             query={tasksQuery}
             onQueryChange={setTasksQuery}
