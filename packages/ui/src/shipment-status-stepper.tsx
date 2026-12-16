@@ -107,7 +107,7 @@ export function ShipmentStatusStepper({
       role="group"
       aria-label={t("ariaLabel")}
     >
-      <div className="flex items-center justify-between">
+      <div className="flex items-start justify-between">
         {steps.map((step, index) => {
           const isCompleted = index < currentIndex || (reachedFinalStep && index === currentIndex);
           const isCurrent = index === currentIndex && !isCompleted;
@@ -116,7 +116,7 @@ export function ShipmentStatusStepper({
           return (
             <div
               key={step.key}
-              className="flex flex-1 items-center"
+              className="flex flex-1 items-start"
               data-testid={
                 testIdPrefix
                   ? `${testIdPrefix}-status-step-${step.key}`
@@ -127,7 +127,7 @@ export function ShipmentStatusStepper({
               <div className="flex flex-col items-center">
                 <div
                   className={cn(
-                    "flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-semibold transition-all",
+                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 text-xs font-semibold transition-all",
                     isCompleted &&
                       "border-[rgb(var(--ui-success))] bg-[rgb(var(--ui-success))] text-ui-surface",
                     isCurrent &&
@@ -171,11 +171,11 @@ export function ShipmentStatusStepper({
                 </span>
               </div>
 
-              {/* Connector line (not after the last step) */}
+              {/* Connector line (not after the last step), centered on the h-8 (2rem) circle */}
               {index < steps.length - 1 ? (
                 <div
                   className={cn(
-                    "mx-1 h-0.5 flex-1 rounded-full transition-colors",
+                    "mx-1 mt-4 h-0.5 flex-1 -translate-y-1/2 rounded-full transition-colors",
                     index < currentIndex
                       ? "bg-[rgb(var(--ui-success))]"
                       : "bg-ui-border/40"
