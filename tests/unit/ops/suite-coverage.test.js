@@ -78,6 +78,7 @@ describe('nightly fixture for role-generated Playwright cases', () => {
     expect(first.users).toEqual(second.users);
     expect(first.users.map(user => [user.user_type, user.scope_type])).toEqual([
       ['super_admin', 'platform'], ['ops_admin', 'tenant'], ['client_admin', 'client'], ['sender_user', 'sender'],
+      ['account_manager', 'tenant'],
     ]);
     expect(first.password.length).toBeGreaterThanOrEqual(32);
     expect(first.password === second.password).toBe(false);
@@ -85,14 +86,21 @@ describe('nightly fixture for role-generated Playwright cases', () => {
 
   test('publishes only after all scoped users and their shipments have been provisioned', async () => {
     const result = { status: 'shipment_created', shipment_id: 'shipment', workflow_run_id: 'run' };
-    const query = jest.fn(async sql => {
+    const existing = { resource: 'shipments', id: 'existing', href: '/console/resources/shipments' };
+    const navigation = { apps: { console: { sections: [{ items: [existing] }] }, portal: { sections: [] } } };
+    const capabilities = ['labels.read', 'shipments.read'];
+    const query = jest.fn(async (sql, args) => {
+      if (sql.includes('ui_me_v1')) return { rows: [{ capabilities }] };
+      if (sql.includes('FROM public.settings')) return { rows: [{ value: structuredClone(navigation), schema_version: 1 }] };
       if (sql.includes('ui_create_shipment_v1')) return { rows: [{ result }] };
-      if (sql.includes('ui_list_resource_v1')) return { rows: [{ payload: { items: [{ id: 'shipment' }] } }] };
+      if (sql.includes('ui_list_resource_v1')) return { rows: [{ payload: { items: [{ id: args[0] === 'labels' ? 'label' : 'shipment' }] } }] };
       return { rows: [] };
     });
     const setAuthContext = jest.fn();
     const db = { connect: jest.fn(), end: jest.fn(), query };
     const createUser = jest.fn();
+    const setFixtureUserPolicyCapabilities = jest.fn();
+    const createLabel = jest.fn(async () => ({ id: 'label' }));
     let userId = 0;
     const provision = jest.fn(async () => ({ data: { user: { id: 'synthetic-' + ++userId } } }));
     jest.doMock('pg', () => ({ Client: jest.fn(() => db) }));
@@ -101,7 +109,8 @@ describe('nightly fixture for role-generated Playwright cases', () => {
     }));
     jest.doMock('../../integration/helpers/tenant-utils', () => ({
       createOrganization: () => ({ id: 'organization' }), createClient: () => ({ id: 'client', slug: 'nightly' }),
-      createSender: () => 'sender', createUser, setAuthContext,
+      createSender: () => 'sender', createUser, setAuthContext, createLabel, setFixtureUserPolicyCapabilities,
+      withFixtureAdminContext: (client, operation) => operation(client),
     }));
     const write = jest.spyOn(require('node:fs'), 'writeFileSync').mockImplementation(() => {});
     try {
@@ -111,14 +120,28 @@ describe('nightly fixture for role-generated Playwright cases', () => {
         { id: 'synthetic-2', userType: 'ops_admin', accessScopeType: 'tenant', accessScopeId: null },
         { id: 'synthetic-3', userType: 'client_admin', accessScopeType: 'client', accessScopeId: 'client' },
         { id: 'synthetic-4', userType: 'sender_user', accessScopeType: 'sender', accessScopeId: 'sender' },
+        { id: 'synthetic-5', userType: 'account_manager', accessScopeType: 'tenant', accessScopeId: null, provisionRbac: false },
       ]);
+      expect(setFixtureUserPolicyCapabilities).toHaveBeenCalledWith(db, 'organization', 'synthetic-5',
+        ['shipments.read', 'labels.read']);
       expect(query.mock.calls.map(([sql]) => sql.trim().split('(')[0])).toEqual([
-        'BEGIN', 'SELECT public.ui_create_shipment_v1', 'SELECT public.ui_list_resource_v1',
-        'SELECT public.ui_list_resource_v1', 'COMMIT',
+        'BEGIN', expect.stringContaining('FROM public.settings'), 'SELECT public.upsert_settings_value_v1',
+        'SELECT public.ui_create_shipment_v1', ...Array(8).fill('SELECT public.ui_list_resource_v1'),
+        'SELECT public.ui_me_v1', 'SELECT public.ui_list_resource_v1', 'COMMIT',
       ]);
-      expect(query.mock.calls[1][1].slice(0, 2)).toEqual(['client', 'sender']);
-      expect(query.mock.calls.slice(2, 4).map(([, args]) => args[0])).toEqual(['shipments', 'shipments']);
-      expect(setAuthContext.mock.calls.map(([, id]) => id)).toEqual(['synthetic-2', 'synthetic-2', 'synthetic-3']);
+      const { console, portal } = JSON.parse(query.mock.calls[2][1][0]).apps;
+      expect(console.sections[0].items).toEqual([existing]);
+      expect(console.sections[1].items.map(item => item.resource)).toEqual(['labels']);
+      expect(portal.sections[0].items.map(item => item.resource)).toEqual(['shipments', 'labels']);
+      expect(query.mock.calls[3][1].slice(0, 2)).toEqual(['client', 'sender']);
+      expect(createLabel).toHaveBeenCalledWith(db, { shipmentId: 'shipment' });
+      expect(query.mock.calls.filter(([sql]) => sql.includes('ui_list_resource_v1')).map(([, args]) => args[0])).toEqual([
+        'shipments', 'labels', 'shipments', 'labels', 'shipments', 'labels', 'shipments', 'shipments', 'labels',
+      ]);
+      expect(setAuthContext.mock.calls.map(([, id]) => id)).toEqual([
+        'synthetic-2', 'synthetic-1', 'synthetic-1', 'synthetic-2', 'synthetic-2',
+        'synthetic-3', 'synthetic-3', 'synthetic-4', 'synthetic-5', 'synthetic-5',
+      ]);
       expect(write).toHaveBeenCalledWith('manifest', expect.any(String), { mode: 0o600, flag: 'wx' });
       const manifest = JSON.parse(write.mock.calls[0][1]);
       expect(manifest).toMatchObject({
@@ -128,7 +151,7 @@ describe('nightly fixture for role-generated Playwright cases', () => {
       expect(manifest.users.map(user => user.user_type)).toEqual(browserAccounts().users.map(user => user.user_type));
       expect(manifest.users.map(user => user.auth_user_id)).toEqual(createUser.mock.calls.map(call => call[3].id));
       expect(manifest.users.every(user => user.email.endsWith('@example.invalid'))).toBe(true);
-      expect(new Set(manifest.users.map(user => user.email)).size).toBe(4);
+      expect(new Set(manifest.users.map(user => user.email)).size).toBe(5);
       expect(manifest.users.map(user => user.email)).toEqual(provision.mock.calls.map(([user]) => user.email));
       expect(provision.mock.calls.every(([user]) => user.password === manifest.password && user.email_confirm)).toBe(true);
       provision.mockResolvedValueOnce({ error: true });
@@ -140,8 +163,13 @@ describe('nightly fixture for role-generated Playwright cases', () => {
       result.status = 'shipment_created';
       result.shipment_id = 'missing';
       await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Missing nightly browser shipment sample');
+      result.shipment_id = 'shipment';
+      createLabel.mockResolvedValueOnce({ id: 'missing' });
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Missing nightly browser label sample');
+      capabilities.push('settings.request');
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Unexpected nightly browser reader permissions');
       expect(write).toHaveBeenCalledTimes(1);
-      expect(db.end).toHaveBeenCalledTimes(5);
+      expect(db.end).toHaveBeenCalledTimes(7);
     } finally {
       write.mockRestore();
     }
