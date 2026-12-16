@@ -443,6 +443,34 @@ describe("typed workflow trigger RPC arguments", () => {
     );
   });
 
+  it.each([
+    [["workflow_runs.write"], false],
+    [["workflow_runs.read"], false],
+    [["workflow_runs.read", "lookups.read"], true],
+  ])("reads workflow_run_status only with lookups.read (capabilities %j)", async (capabilities, reads) => {
+    const listLookupValues = jest.fn().mockResolvedValue(workflowRunStatusOptions);
+    mockedCreateUiClient.mockReturnValue({ listLookupValues });
+
+    renderWithIntl(
+      <WorkflowRunTriggersPanel
+        workflowTemplateId="template-a"
+        incomingTriggers={[]}
+        outgoingTriggers={[]}
+        workflowTemplates={[{ id: "template-a", name: "Template A" }]}
+        appBasePath="/portal"
+        capabilities={capabilities}
+        testIdPrefix="workflow-run-triggers"
+      />,
+    );
+
+    if (reads) {
+      await waitFor(() => expect(listLookupValues).toHaveBeenCalledWith("workflow_run_status"));
+    } else {
+      await act(async () => {});
+      expect(listLookupValues).not.toHaveBeenCalled();
+    }
+  });
+
   it("uses lookup-backed context patch selectors for DB-backed trigger context", async () => {
     const listResource = jest.fn((resource: string) => {
       if (resource === "clients") {

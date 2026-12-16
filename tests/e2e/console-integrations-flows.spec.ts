@@ -1,18 +1,16 @@
 import { test, expect } from "@playwright/test";
 import { loadDemoContext } from "./utils/demo-accounts";
-import { getConsoleBasePath, getConsoleOrigin } from "./utils/base-paths";
+import { getConsoleBasePath } from "./utils/base-paths";
 import { isStrictE2EEnv } from "./utils/env";
 import { ensureSignedIn } from "./utils/session";
 import { fetchUserContext } from "./utils/role-matrix";
 import { fetchResourceSampleId } from "./utils/core-resource";
 import { fetchResourceSampleRow } from "./utils/core-resource";
 import { assertNavigationPerformance } from "./utils/performance";
-import { createConsoleV2AuthStorageState } from "./utils/browser-auth";
 import { expectSignedIn } from "./utils/auth";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
-const consoleOrigin = getConsoleOrigin();
 
 function enforceDemoContext(scopeLabel: string, users: Array<{ email: string }>) {
   if (!demoContext.available) {
@@ -35,82 +33,51 @@ test.describe("console integrations flows", () => {
 
   test.beforeAll(() => enforceDemoContext("console", consoleUsers));
 
-  test("console provider auth detail flow", async ({ browser }) => {
+  test("console provider auth detail flow", async ({ page }) => {
     const user = consoleUsers[0];
     test.skip(!user, "No console demo user available.");
     const consoleBasePath = getConsoleBasePath();
-    const context = await browser.newContext({
-      baseURL: consoleOrigin,
-      storageState: await createConsoleV2AuthStorageState({
-        surfaceOrigin: consoleOrigin,
-        email: user.email,
-        password: demoContext.password ?? "",
-        label: `console-provider-auth:${user.email}`,
-      }),
+    await ensureSignedIn({
+      page,
+      basePath: consoleBasePath,
+      authTestId: "console-auth-required",
+      email: user.email,
+      password: demoContext.password ?? "",
+      scopeType: user.scope_type ?? null,
     });
-    await context.addInitScript(() => {
-      window.localStorage.setItem("console-v2.nav-pinned", "true");
-    });
-    const page = await context.newPage();
 
-    try {
-      await page.goto(consoleBasePath || "/", {
+    // This project serves the server-rendered Console. The credentials drawer
+    // belongs to the Console v2 lifecycle suite.
+    const providerPath = `${consoleBasePath}/integrations/provider-auth`;
+    await page.goto(providerPath, { waitUntil: "domcontentloaded" });
+    await expectSignedIn(page, user.email, user.scope_type ?? null);
+    await expect(page.getByTestId("console-provider-auth-ready")).toBeVisible();
+    await assertNavigationPerformance(page);
+
+    const userContext = await fetchUserContext({
+      app: "console",
+      email: user.email,
+      password: demoContext.password ?? "",
+    });
+    const providerResource = userContext.readRegistry?.resources?.find(
+      (entry) => entry.key === "provider_auth_configs",
+    );
+    expect(providerResource).toBeDefined();
+    const providerSample = await fetchResourceSampleId({
+      resourceKey: "provider_auth_configs",
+      idColumn: providerResource?.id_column ?? null,
+      email: user.email,
+      password: demoContext.password ?? "",
+    });
+    if (providerSample.id) {
+      await page.goto(`${providerPath}?id=${encodeURIComponent(providerSample.id)}&detail_open=1`, {
         waitUntil: "domcontentloaded",
-        timeout: 60_000,
       });
       await expectSignedIn(page, user.email, user.scope_type ?? null);
-
-      await page.getByRole("link", { name: "Provider credentials" }).click();
-      await page.waitForURL(new RegExp(`${consoleBasePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/integrations/credentials$`), {
-        waitUntil: "domcontentloaded",
-        timeout: 60_000,
-      });
-      await expectSignedIn(page, user.email, user.scope_type ?? null);
-      await expect(
-        page.getByRole("heading", { name: "Provider credentials" })
-          .or(page.locator('[data-testid="console-auth-required"]'))
-      ).toBeVisible();
+      await expect(page.getByTestId("console-provider-auth-detail")).toBeVisible();
       await assertNavigationPerformance(page);
-
-      const userContext = await fetchUserContext({
-        app: "console",
-        email: user.email,
-        password: demoContext.password ?? "",
-      });
-      const resources = Array.isArray(userContext.readRegistry?.resources)
-        ? userContext.readRegistry?.resources
-        : [];
-      const providerResource =
-        resources.find((entry) => entry?.key === "integration_credential_directory") ?? null;
-      if (!providerResource) return;
-
-      const providerSample = await fetchResourceSampleId({
-        resourceKey: "integration_credential_directory",
-        idColumn: providerResource.id_column ?? null,
-        email: user.email,
-        password: demoContext.password ?? "",
-      });
-      if (providerSample.id) {
-        const search = page.locator('input[placeholder^="Search"]').first();
-        await search.fill(providerSample.id);
-        const row = page.locator("tbody tr").filter({ hasText: providerSample.id }).first();
-        const rowVisible = await row
-          .waitFor({ state: "visible", timeout: 10_000 })
-          .then(() => true)
-          .catch(() => false);
-        if (!rowVisible) {
-          await expect(page.getByText("Nothing here yet")).toBeVisible();
-          return;
-        }
-        await row.click();
-        await expectSignedIn(page, user.email, user.scope_type ?? null);
-        await assertNavigationPerformance(page);
-        await expect(
-          page.getByRole("dialog", { name: /rotation history/i })
-        ).toBeVisible({ timeout: 60_000 });
-      }
-    } finally {
-      await context.close().catch(() => {});
+    } else {
+      expect(providerSample.total).toBe(0);
     }
   });
 
@@ -138,15 +105,16 @@ test.describe("console integrations flows", () => {
         '[data-testid="console-integration-plugins-ready"], [data-testid="console-integration-plugins-error"], [data-testid="console-auth-required"]'
       )
     ).toBeVisible();
-    await expect(page.getByRole("link", { name: "New Plugin" })).toHaveAttribute(
+    const main = page.getByRole("main");
+    await expect(main.getByRole("link", { name: "New Plugin", exact: true })).toHaveAttribute(
       "href",
       `${consoleBasePath}/integrations/plugins/new`,
     );
-    await expect(page.getByRole("link", { name: "Provider Health" })).toHaveAttribute(
+    await expect(main.getByRole("link", { name: "Provider Health", exact: true })).toHaveAttribute(
       "href",
       `${consoleBasePath}/resources/provider_health_latest`,
     );
-    await expect(page.getByRole("link", { name: "Circuit Breakers" })).toHaveAttribute(
+    await expect(main.getByRole("link", { name: "Circuit Breakers", exact: true })).toHaveAttribute(
       "href",
       `${consoleBasePath}/resources/circuit_breaker_dashboard`,
     );

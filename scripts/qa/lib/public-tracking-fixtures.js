@@ -29,6 +29,7 @@ function readDemoManifest() {
 }
 
 async function ensureBasePublicTrackingFixtures(client, demo) {
+  const districtPin = { lat: 24.7061, lng: 46.6818 };
   const addressId = deterministicUuid(`qa-public-tracking-address:${demo.clientId}`);
   const proposedCityId = deterministicUuid(`qa-public-tracking-city:${demo.organizationId}`);
   const proposedDistrictId = deterministicUuid(`qa-public-tracking-district:${demo.organizationId}`);
@@ -64,7 +65,7 @@ async function ensureBasePublicTrackingFixtures(client, demo) {
         'SA',
         'manual_seed',
         jsonb_build_object('seed', true, 'source', 'qa_public_tracking_fixtures'),
-        st_setsrid(st_makepoint(46.6818, 24.7061), 4326)::geography,
+        st_setsrid(st_makepoint($3::double precision, $4::double precision), 4326)::geography,
         true
       )
       on conflict (organization_id, name_canonical) where source_city_id is null do update
@@ -80,7 +81,7 @@ async function ensureBasePublicTrackingFixtures(client, demo) {
         updated_at = workflow_now()
       returning id
     `,
-    [proposedCityId, demo.organizationId]
+    [proposedCityId, demo.organizationId, districtPin.lng, districtPin.lat]
   );
   if (cityRows?.length !== 1 || typeof cityRows[0]?.id !== 'string' || !cityRows[0].id.trim()) {
     throw new Error('public tracking fixture city upsert returned no unique identity');
@@ -110,7 +111,7 @@ async function ensureBasePublicTrackingFixtures(client, demo) {
         array['Al Olaya', 'Olaya']::text[],
         'manual_seed',
         jsonb_build_object('seed', true, 'source', 'qa_public_tracking_fixtures'),
-        st_setsrid(st_makepoint(46.6818, 24.7061), 4326)::geography,
+        st_setsrid(st_makepoint($4::double precision, $5::double precision), 4326)::geography,
         true
       )
       on conflict (organization_id, city_id, name_canonical) where source_district_id is null do update
@@ -124,7 +125,7 @@ async function ensureBasePublicTrackingFixtures(client, demo) {
         updated_at = workflow_now()
       returning id
     `,
-    [proposedDistrictId, demo.organizationId, cityId]
+    [proposedDistrictId, demo.organizationId, cityId, districtPin.lng, districtPin.lat]
   );
   if (districtRows?.length !== 1 || typeof districtRows[0]?.id !== 'string' || !districtRows[0].id.trim()) {
     throw new Error('public tracking fixture district upsert returned no unique identity');
@@ -443,6 +444,7 @@ async function ensureBasePublicTrackingFixtures(client, demo) {
   return {
     cityId,
     districtId,
+    districtPin,
     zoneId,
     branchId,
     shipmentOneId,
