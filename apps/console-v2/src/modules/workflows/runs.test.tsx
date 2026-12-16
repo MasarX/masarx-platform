@@ -1084,6 +1084,47 @@ describe('RunsModule (Workflow Run History)', () => {
       runNowSpy.mockRestore();
     });
 
+    it('stops Run now retries when unmounted during the first exact run readback', async () => {
+      const user = userEvent.setup();
+      const { unmount } = renderWithProviders(<RunsModule />, { capabilities: ['all'] });
+      await user.click(await screen.findByTestId('wf-runs-tab-schedules'));
+      const kebabs = await screen.findAllByRole('button', { name: /Row actions/ });
+      await user.click(kebabs[0]!);
+
+      const runId = 'wfr_pending_readback';
+      let finishRead!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finishRead = resolve;
+      });
+      const runNowSpy = vi.spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1').mockResolvedValue({
+        ok: true,
+        status: 'workflow_started',
+        workflow_schedule_trigger_id: 'wst_001',
+        workflow_template_id: 'tpl_route_publish',
+        workflow_run_id: runId,
+      });
+      const getSpy = vi.spyOn(apiMod, 'ui_get_resource_v1').mockReturnValue(pending.then(() => null));
+      try {
+        await user.click(await screen.findByRole('option', { name: /Run now/ }));
+        await waitFor(() => expect(getSpy).toHaveBeenCalledWith('workflow_run_directory', runId));
+        unmount();
+        vi.useFakeTimers();
+        await act(async () => {
+          finishRead();
+          await pending;
+        });
+        expect(vi.getTimerCount()).toBe(0);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(90_000);
+        });
+        expect(getSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+        getSpy.mockRestore();
+        runNowSpy.mockRestore();
+      }
+    });
+
     it('Schedule Run-now refreshes schedule and run readback in place', async () => {
       const originalListResource = apiMod.ui_list_resource_v1;
       let lastRunAt: string | null = null;

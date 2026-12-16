@@ -27,6 +27,7 @@ export function useUnmountTimeouts(): ScheduleTimeout {
   }, []);
   return useCallback<ScheduleTimeout>((callback, ms) => {
     if (!mounted.current) return;
+    // eslint-disable-next-line console-v2/no-untracked-component-timeout -- This hook tracks each timer in timers.current and clears the set on unmount.
     const timer = window.setTimeout(() => {
       timers.current.delete(timer);
       callback();
