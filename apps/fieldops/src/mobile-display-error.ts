@@ -1,5 +1,20 @@
 import { redactOutboxErrorText } from "@masarx/mobile-core";
 
+// Supabase can return parsed PostgREST errors as plain objects. RPC wrappers also throw Error instances.
+export function readRpcErrorFields(error: unknown): {
+  code: string | undefined;
+  message: string | undefined;
+} {
+  if (error === null || typeof error !== "object") {
+    return { code: undefined, message: undefined };
+  }
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return {
+    code: typeof code === "string" ? code : undefined,
+    message: typeof message === "string" ? message : undefined,
+  };
+}
+
 function readErrorPart(value: unknown): string {
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return typeof value === "string" ? value.trim() : "";
@@ -37,4 +52,16 @@ export function redactDisplayErrorText(
 
 export function formatUnknownError(error: unknown, fallback?: string): string {
   return redactDisplayErrorText(readRawErrorText(error), fallback);
+}
+
+// Server text is useful for classification only. Even readable prose can contain identifiers.
+export function formatMobileV2UserError(
+  error: unknown,
+  fallback: string,
+  denied = fallback,
+): string {
+  const { code, message } = readRpcErrorFields(error);
+  return code === "42501" || code === "PT403" || message === "route_stop_incident_forbidden"
+    ? denied
+    : fallback;
 }
