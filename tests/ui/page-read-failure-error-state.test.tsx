@@ -286,19 +286,22 @@ describe("workflow trigger context lookups (#1526)", () => {
     listResource: jest.fn(async (resource: string) => overrides[resource]?.() ?? { items: [] }),
     listLookupValues: jest.fn(async () => overrides.service_type?.() ?? []),
   }) as unknown as LookupClient;
+  const lookupAccess = { canReadLookupValues: true };
   const controlProps = {
     value: "{}", onChange: jest.fn(), label: "Context", hint: "", invalidContextPatchMessage: "bad",
     formatLabel: "Format", resetLabel: "Reset", lookupTestId: "ctx",
   };
 
   it.each(["clients", "senders", "service_type"])("a failed %s read rejects instead of resolving empty", async (failing) => {
-    await expect(loadWorkflowTriggerContextLookupOptions(lookupClient({ [failing]: () => { throw readFailure(); } })))
-      .rejects.toThrow("Synthetic read failure");
+    await expect(loadWorkflowTriggerContextLookupOptions(
+      lookupClient({ [failing]: () => { throw readFailure(); } }), lookupAccess,
+    )).rejects.toThrow("Synthetic read failure");
   });
 
   it("marks refused lists and disables their pickers with an explanation", async () => {
     const options = await loadWorkflowTriggerContextLookupOptions(
       lookupClient({ senders: throws(capabilityRefusal), service_type: throws(tableRefusal) }),
+      lookupAccess,
     );
     expect([...options.refused].sort()).toEqual(["senders", "serviceTypes"]);
 
@@ -312,8 +315,22 @@ describe("workflow trigger context lookups (#1526)", () => {
   });
 
   it("keeps genuinely empty lists empty, enabled and unexplained", async () => {
-    const options = await loadWorkflowTriggerContextLookupOptions(lookupClient());
+    const options = await loadWorkflowTriggerContextLookupOptions(lookupClient(), lookupAccess);
     expect(options).toMatchObject({ clients: [], senders: [], serviceTypes: [], refused: [], error: null });
+  });
+
+  it("never requests service types without lookups.read and shows that picker as refused", async () => {
+    const ui = lookupClient();
+    const options = await loadWorkflowTriggerContextLookupOptions(ui, { canReadLookupValues: false });
+    expect((ui as unknown as { listLookupValues: jest.Mock }).listLookupValues).not.toHaveBeenCalled();
+    expect(options).toMatchObject({ serviceTypes: [], refused: ["serviceTypes"], error: null });
+
+    render(<WorkflowTriggerContextPatchControls {...controlProps} lookupOptions={options} />);
+    const [clientPicker, sender, serviceType] = within(screen.getByTestId("ctx")).getAllByRole("combobox");
+    expect(clientPicker).toBeEnabled();
+    expect(sender).toBeEnabled();
+    expect(serviceType).toBeDisabled();
+    expect(serviceType).toHaveAccessibleDescription(cp("refused"));
   });
 
   it("shows the shared error state with Try again after a real failure, and the retry reloads", async () => {
@@ -322,7 +339,7 @@ describe("workflow trigger context lookups (#1526)", () => {
       if (failures-- > 0) throw readFailure();
       return { items: [{ id: "client-1", name: "Synthetic client" }] };
     } }));
-    const { result } = renderHook(() => useWorkflowTriggerContextLookups(true));
+    const { result } = renderHook(() => useWorkflowTriggerContextLookups(true, true));
     await waitFor(() => expect(result.current.error).toBe(cp("loadFailed")));
 
     render(<WorkflowTriggerContextPatchControls {...controlProps} lookupOptions={result.current} />);

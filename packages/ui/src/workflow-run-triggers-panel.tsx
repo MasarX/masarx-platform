@@ -210,7 +210,10 @@ export function WorkflowRunTriggersPanel(props: WorkflowRunTriggersPanelProps) {
   const statusesByValue = new Map(statusOptions.map((option) => [option.value, option.label]));
   const selectedStatuses = parseStatuses(editor.sourceStatusesText) ?? [];
   const retainedStatuses = selectedStatuses.filter((value) => !statusesByValue.has(value));
-  const lookupOptions = useWorkflowTriggerContextLookups(canWrite && editor.open);
+  const lookupOptions = useWorkflowTriggerContextLookups(
+    canWrite && editor.open,
+    hasCapability(capabilitySet, "lookups.read"),
+  );
   const contextPatchState = parseWorkflowTriggerContextPatch(
     editor.contextPatchText, t("triggers.workflowRuns.toast.invalidContextPatch")
   );
