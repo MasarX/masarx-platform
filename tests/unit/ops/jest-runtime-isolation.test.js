@@ -159,15 +159,17 @@ test('subprocesses never inherit host runner paths or the job token', async () =
     const synthetic = path.join(dir, 'event.json');
     const options = { encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_PATH: synthetic } };
     const forked = fork(probe);
-    const exited = once(forked, 'exit');
+    let forkEnv;
+    forked.once('message', env => { forkEnv = env; });
+    const [code, signal] = await once(forked, 'exit');
+    if (!forkEnv) throw new Error(`Probe exited without a message (code ${code}, signal ${signal})`);
     const runs = [
       JSON.parse(spawnSync(process.execPath, [probe], { encoding: 'utf8' }).stdout),
       JSON.parse(execFileSync(process.execPath, [probe], options)),
       JSON.parse(execSync(`"${process.execPath}" "${probe}"`, options)),
       JSON.parse((await promisify(exec)(`"${process.execPath}" "${probe}"`)).stdout),
-      (await once(forked, 'message'))[0],
+      forkEnv,
     ];
-    await exited;
     expect(options.env.GITHUB_EVENT_PATH).toBe(synthetic);
     for (const [index, env] of runs.entries()) {
       // Report leaked names only: values include runner paths and the job token.
@@ -203,6 +205,30 @@ test('dns.promises rejects every non-loopback query, including dns/promises and 
   for (const [target, name] of queries) {
     const args = name === 'lookupService' ? ['198.51.100.1', 80] : [name === 'reverse' ? '198.51.100.1' : 'example.invalid'];
     await expect(target[name](...args)).rejects.toThrow(dnsError);
+  }
+});
+
+test('loopback queries cannot use an external DNS server, even as a fallback', async () => {
+  const blocked = /Jest isolation: blocked non-loopback DNS resolver/;
+  for (const api of [dns, dns.promises]) {
+    expect(() => api.setServers(['invalid'])).toThrow('Jest isolation: blocked global DNS server change');
+    // Invalid record type prevents a real query even if the module guard regresses.
+    const servers = jest.spyOn(api, 'getServers').mockReturnValue(['127.0.0.1', '192.0.2.1']);
+    try {
+      if (api === dns) expect(() => api.resolve('localhost', 'INVALID', () => {})).toThrow(blocked);
+      else await expect(api.resolve('localhost', 'INVALID')).rejects.toThrow(blocked);
+    } finally {
+      servers.mockRestore();
+    }
+
+    const resolver = new api.Resolver();
+    resolver.setServers(['127.0.0.1:5353']);
+    // Only the reported list includes an external address. The native resolver stays local.
+    resolver.getServers = () => ['[::1]:5353', '192.0.2.1'];
+    for (const [method, host] of [['resolve4', 'localhost'], ['reverse', '127.0.0.1']]) {
+      if (api === dns) expect(() => resolver[method](host, () => {})).toThrow(blocked);
+      else await expect(resolver[method](host)).rejects.toThrow(blocked);
+    }
   }
 });
 

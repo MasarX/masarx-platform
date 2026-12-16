@@ -2311,6 +2311,7 @@ unzip() { printf 'unpacked\n'; }
   test('a relaxed or broken proposal fails separately and cannot narrow the protected selection', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'protected-selection-'));
     const cwd = path.join(root, 'example/project');
+    const trusted = path.join(root, 'trusted');
     const steps = workflow.jobs['append-only'].steps;
     const gate = workflow.jobs['ci-gate'].steps;
     const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
@@ -2324,15 +2325,18 @@ unzip() { printf 'unpacked\n'; }
         GITHUB_ENV: environment, GITHUB_REPOSITORY: 'example/project', GITHUB_SERVER_URL: pathToFileURL(root).href,
         GITHUB_RUN_ID: '123', GITHUB_REF: 'refs/pull/1/merge', GITHUB_JOB: 'ci-gate', GITHUB_RUN_ATTEMPT: '2',
         GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge',
-        GITHUB_WORKSPACE: path.join(__dirname, '../../..'), ...extra,
+        GITHUB_WORKSPACE: trusted, ...extra,
       },
     });
     try {
       fs.mkdirSync(path.join(cwd, 'scripts/ci-hosted'), { recursive: true });
+      fs.mkdirSync(path.join(trusted, 'scripts/ci-hosted'), { recursive: true });
       git('init', '-q', '-b', 'main');
       git('config', 'uploadpack.allowFilter', 'true');
       for (const file of ['changes.cjs', 'workspace-tia.cjs']) {
-        fs.copyFileSync(path.join(__dirname, '../../../scripts/ci-hosted', file), path.join(cwd, 'scripts/ci-hosted', file));
+        const source = path.join(__dirname, '../../../scripts/ci-hosted', file);
+        fs.copyFileSync(source, path.join(trusted, 'scripts/ci-hosted', file));
+        fs.copyFileSync(source, path.join(cwd, 'scripts/ci-hosted', file));
       }
       git('add', '.');
       git('commit', '-qm', 'base');

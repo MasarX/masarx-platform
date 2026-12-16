@@ -47,7 +47,7 @@ process.env = new Proxy(process.env, {
 function checked(original, check, { rejects = false } = {}) {
   function invoke(...args) {
     try {
-      args = check(...args) ?? args;
+      args = check.apply(this, args) ?? args;
     } catch (error) {
       if (rejects) return Promise.reject(error);
       throw error;
@@ -131,10 +131,19 @@ guard(dgram.Socket.prototype, 'send', (message, offset, length, port, address) =
 // resolve* functions are bound copies, so guard the modules and both Resolver classes.
 const dnsMethod = /^(?:lookup|lookupService|resolve\w*|reverse)$/;
 for (const [api, rejects] of [[dns, false], [dns.promises, true]]) {
+  // Node rebinds the module methods on setServers, replacing the guards. Use a local Resolver instead.
+  guard(api, 'setServers', () => deny('global DNS server change'));
   for (const target of [api, api.Resolver.prototype]) {
     for (const method of Object.getOwnPropertyNames(target)) {
       if (dnsMethod.test(method) && typeof target[method] === 'function') {
-        guard(target, method, host => checkHost(host, 'non-loopback DNS lookup'), { rejects });
+        guard(target, method, function checkDns(host) {
+          checkHost(host, 'non-loopback DNS lookup');
+          if (method.startsWith('lookup')) return;
+          const servers = (target === api ? api : this).getServers();
+          if (!servers.length || !servers.every(server => /^(?:127\.0\.0\.1(?::\d+)?|::1|\[::1\](?::\d+)?)$/.test(server))) {
+            deny('non-loopback DNS resolver');
+          }
+        }, { rejects });
       }
     }
   }
