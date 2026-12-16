@@ -45,7 +45,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
           }
         }
 
-        async function withPage(role, state, capture) {
+        async function withPage(role, state, capture, route = path) {
           checkpoint('session');
           const account = await check(state, 'new-session', () => fixture.session(role, state));
           const context = await check(state, 'new-context', () => browser.newContext({
@@ -79,7 +79,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
               await check(state, 'follow-route-link', () => page.locator('nav a[href="' + path + '"]:visible').first().click());
               if (size === 'phone') await check(state, 'close-mobile-menu', () => page.keyboard.press('Escape'));
             } else {
-              await check(state, 'open-route', () => page.goto(path, { waitUntil: 'domcontentloaded' }));
+              await check(state, 'open-route', () => page.goto(route, { waitUntil: 'domcontentloaded' }));
             }
             if (!v2) {
               await check(state, 'signed-in', () => expect(page.getByTestId(app + '-app-shell-account-open')).toBeVisible());
@@ -201,6 +201,14 @@ for (const app of ['console', 'console-v2', 'portal']) {
           page.getByTestId(v2 ? 'app-guard-metadata-error' : app + '-resource-error')));
         await withPage('finance_viewer', 'denied', page => screenshot(page, 'denied',
           v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked')));
+        if (!v2) {
+          // The Next.js Console and Portal home dashboards, loaded from the fixture's dashboard reads.
+          await withPage(reader, 'dashboard', (page, release) => {
+            release();
+            const ready = page.getByTestId(app + '-dashboard-ready');
+            return screenshot(page, 'dashboard', ready, ready.getByRole('heading', { level: 1 }));
+          }, '/');
+        }
         checkpoint('complete');
       });
     }

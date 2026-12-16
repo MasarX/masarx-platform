@@ -39,7 +39,7 @@ const journeyNavigation = [
   ] },
 ];
 
-async function startFixture(credentials = {}) {
+async function startFixture(credentials = {}, port = ports.fixture) {
   const sessions = new Map();
   const signingKey = randomBytes(32);
   const tenantId = randomUUID();
@@ -93,10 +93,12 @@ async function startFixture(credentials = {}) {
       case 'ui_table_views_v1': return reply(200, {});
       case 'list_lookup_values_v1': return reply(200, []);
       case 'ui_dashboard_config_v1':
-        if (state === 'journey') return reply(200, {});
+        if (state === 'journey' || state === 'dashboard') return reply(200, {});
         break;
       case 'ui_dashboard_metrics_v1':
         if (state === 'journey') return reply(200, { metrics: [{ resource: 'route_plans', total: 0 }] });
+        // The signed-in preview sweep captures the loaded dashboard with zero shipment counts.
+        if (state === 'dashboard') return reply(200, { metrics: [{ resource: 'shipments', total: 0 }] });
         break;
       case 'pickup_requests_list_v1':
       case 'pickup_waves_list_v1':
@@ -134,7 +136,7 @@ async function startFixture(credentials = {}) {
       response.end();
     });
   });
-  await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
+  await new Promise((ready, reject) => server.once('error', reject).listen(port, loopback, ready));
 
   // A generated example email unless the caller passes one, or null for an account with no email.
   function session(role, state, email = `${randomUUID()}@example.invalid`, accountScopeId = senderId, scopeLabel) {
@@ -173,6 +175,7 @@ async function startFixture(credentials = {}) {
 
   return {
     session,
+    port: server.address().port,
     close: () => {
       server.closeAllConnections();
       return new Promise((done, reject) => server.close(error => error ? reject(error) : done()));
