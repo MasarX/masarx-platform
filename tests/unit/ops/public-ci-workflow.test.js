@@ -663,7 +663,7 @@ test('the push job checks the published event objects using the default branch s
 });
 
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
-const publicCiPrTypes = [...readyTypes, 'edited', 'labeled', 'unlabeled'];
+const publicCiPrTypes = [...readyTypes, 'edited'];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
   'signed-in-browser', 'fieldops-android-detox',
@@ -680,12 +680,14 @@ describe('public CI workflow contract', () => {
   test('validates pull requests and full suites with read-only permissions', () => {
     expect(workflow.name).toBe('ci');
     expect(workflow.on.pull_request.types).toEqual(publicCiPrTypes);
+    expect(workflow.on.pull_request.types).not.toContain('labeled');
+    expect(workflow.on.pull_request.types).not.toContain('unlabeled');
     expect(Object.keys(workflow.on)).toEqual(['pull_request', 'workflow_call', 'workflow_dispatch']);
     expect(workflow.on.push).toBeUndefined();
     expect(workflow.on.workflow_call).toBeNull();
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
-    expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}");
+    expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
   });
 
   test('PRs and forks can restore caches but only successful main work can save or regenerate baselines', () => {
