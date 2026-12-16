@@ -210,8 +210,10 @@ function checkProcess(shellCommand) {
     } else if (browserBinary.test(baseName(file)) || browserBinary.test(baseName(options?.execPath))) {
       deny('browser launch');
     }
+    // Replace a given options slot, even an explicit null or undefined, so a later callback keeps its place.
+    const replace = options || (at < rest.length && rest[at] == null);
     const next = [...rest];
-    next.splice(at, options ? 1 : 0, sanitizeEnv(options));
+    next.splice(at, replace ? 1 : 0, sanitizeEnv(options));
     return [file, ...next];
   };
 }

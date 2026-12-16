@@ -183,6 +183,32 @@ test('subprocesses never inherit host runner paths or the job token', async () =
   }
 });
 
+test.each([
+  ['exec', (probe, callback) => exec(`"${process.execPath}" "${probe}"`, undefined, callback)],
+  ['execFile', (probe, callback) => execFile(process.execPath, [probe], undefined, callback)],
+])('%s keeps its callback after an explicit undefined options slot', async (_, run) => {
+  const host = Object.entries(process.env)
+    .filter(([key, value]) => key.startsWith('GITHUB_') && (key === 'GITHUB_TOKEN' || path.isAbsolute(value)));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jest-isolation-'));
+  try {
+    const probe = path.join(dir, 'probe.js');
+    fs.writeFileSync(probe, `
+      const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('GITHUB_')));
+      process.stdout.write(JSON.stringify(env));
+    `);
+    const callback = jest.fn();
+    await once(run(probe, callback), 'close');
+    expect(callback).toHaveBeenCalledTimes(1);
+    const [error, stdout] = callback.mock.calls[0];
+    expect(error).toBeNull();
+    const env = JSON.parse(stdout);
+    // Report leaked names only: values include runner paths and the job token.
+    expect(host.filter(([key, value]) => env[key] === value).map(([key]) => key)).toEqual([]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 const dnsQueries = target => Object.getOwnPropertyNames(target)
   .filter(name => /^(?:lookup|resolve|reverse)/.test(name) && typeof target[name] === 'function');
 
