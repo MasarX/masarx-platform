@@ -2198,7 +2198,7 @@ unzip() { printf 'unpacked\n'; }
     expect(body).toContain('node scripts/ci-hosted/backend.cjs');
   });
 
-  test('enforces the exact producer results required for draft, ready and full runs', () => {
+  function producerCheck() {
     const gate = workflow.jobs['ci-gate'];
     const producers = Object.fromEntries(gate.needs.map(name => {
       if (name === 'unit') {
@@ -2223,7 +2223,7 @@ unzip() { printf 'unpacked\n'; }
       }
       return [name, { result: 'success' }];
     }));
-    function check({ draft = false, full = false, replay = false, overrides = {}, missing, summary = os.devNull }, expected) {
+    return function check({ draft = false, full = false, replay = false, overrides = {}, missing, summary = os.devNull }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
       if (!full) for (const name of fullJobs) needs[name] = { result: 'skipped' };
@@ -2245,10 +2245,19 @@ unzip() { printf 'unpacked\n'; }
       });
       expect({ status: result.status, error: result.error, stderr: result.stderr })
         .toEqual({ status: expected, error: undefined, stderr: '' });
-    }
-    check({ draft: true }, 0);
-    check({ summary: '' }, 1);
+      return result.stdout;
+    };
+  }
+
+  test('fails ci-gate on draft PRs even when every producer skipped', () => {
+    const check = producerCheck();
+    expect(check({ draft: true }, 1)).toContain('Mark this pull request ready for review');
     check({ draft: true, overrides: { unit: { result: 'success' } } }, 1);
+  });
+
+  test('enforces the exact producer results required for ready and full runs', () => {
+    const check = producerCheck();
+    check({ summary: '' }, 1);
     check({}, 0);
     check({ overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ overrides: { unit: { result: 'skipped' } } }, 1);
@@ -2320,7 +2329,7 @@ unzip() { printf 'unpacked\n'; }
         .map(line => line.split('=')));
       expect(outputs).toMatchObject({ unit: 'true', ui: 'false', typecheck: 'false' });
 
-      const jest = path.resolve(__dirname, '../../../node_modules/jest/bin/jest.js');
+      const jest = require.resolve('jest/bin/jest');
       const failed = spawnSync(process.execPath, [
         jest, '--config', JSON.stringify({ rootDir: fixture, transform: {} }), '--runInBand',
         '--runTestsByPath', changed,
