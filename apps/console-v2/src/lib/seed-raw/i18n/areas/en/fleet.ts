@@ -197,7 +197,7 @@ const messages = {
       lead: 'Notes a compliance event for',
       tail: 'with the selected severity and notes.',
       eventPlaceholder: 'Manual note',
-      notesPlaceholder: 'Detail captured into payload.notes',
+      notesPlaceholder: 'Detail captured with this driver event',
       submit: 'Note event',
     },
     hos: {
@@ -370,7 +370,7 @@ const messages = {
       unassignFailed: 'Driver could not be unassigned. Try again.',
       assigned: 'Driver assigned - {plate}',
       assignFailed: 'Driver could not be assigned. Try again.',
-      stateMissing: 'vehicle_assignment_state/{state} (missing)',
+      stateMissing: 'Unknown assignment state: {state}',
     },
     maint: {
       heading: 'Maintenance schedule',
@@ -406,7 +406,7 @@ const messages = {
         missingTitle: 'Maintenance policy missing',
         missingHint: 'Configure the default maintenance window before scheduling maintenance.',
         incompleteTitle: 'Maintenance policy incomplete',
-        incompleteHint: 'Configure default_window_start and default_window_end before scheduling maintenance.',
+        incompleteHint: 'Set the default maintenance window start and end times before scheduling maintenance.',
         reasonsMissingTitle: 'Maintenance reasons missing',
         reasonsMissingHint: 'Configure maintenance reasons before scheduling maintenance.',
       },
@@ -528,7 +528,7 @@ const messages = {
     reviewAction: {
       approve: 'approve',
       reject: 'reject',
-      request_additional_docs: 'request_additional_docs',
+      request_additional_docs: 'request additional docs',
     },
     review: {
       platformScopeRequired: 'Platform reviewer scope required',
@@ -585,7 +585,7 @@ const messages = {
     },
     decisions: {
       submitted: 'Application submitted via landing intake',
-      missingDecision: 'marketplace_participant_request_status/{decision} (missing) · {summary}',
+      missingDecision: 'Unknown decision: {decision} · {summary}',
       approvedOrg: 'Approved org',
       inviteRedirect: 'Invite redirect',
       docsRequested: 'Additional documents requested · {docs} · {note}',
