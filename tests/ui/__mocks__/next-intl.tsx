@@ -34,6 +34,23 @@ function formatMessage(template: string, locale: string, values: TranslationValu
   return values ? String(new IntlMessageFormat(template, locale).format(values)) : template;
 }
 
+// Like next-intl's translator: a key without a message reads back as its path, and `has` says whether one exists.
+function createShimTranslator(
+  messages: Messages | undefined,
+  locale: string,
+  namespace?: string
+) {
+  const pathOf = (key: string) => (namespace ? `${namespace}.${key}` : key);
+  const lookup = (key: string) =>
+    messages ? resolveMessageValue(messages, pathOf(key)) : undefined;
+  const translate = (key: string, values?: TranslationValues) => {
+    const value = lookup(key);
+    if (!value) return pathOf(key);
+    return formatMessage(value, locale, values);
+  };
+  return Object.assign(translate, { has: (key: string) => Boolean(lookup(key)) });
+}
+
 export function NextIntlClientProvider({
   children,
   locale,
@@ -57,12 +74,7 @@ export function useLocale() {
 
 export function useTranslations(namespace?: string) {
   const ctx = React.useContext(IntlContext);
-  return (key: string, values?: TranslationValues) => {
-    const fullPath = namespace ? `${namespace}.${key}` : key;
-    const value = ctx ? resolveMessageValue(ctx.messages, fullPath) : undefined;
-    if (!value) return fullPath;
-    return formatMessage(value, ctx?.locale ?? "en", values);
-  };
+  return createShimTranslator(ctx?.messages, ctx?.locale ?? "en", namespace);
 }
 
 export function createTranslator({
@@ -74,10 +86,5 @@ export function createTranslator({
   namespace?: string;
   messages: Messages;
 }) {
-  return (key: string, values?: TranslationValues) => {
-    const fullPath = namespace ? `${namespace}.${key}` : key;
-    const value = resolveMessageValue(messages, fullPath);
-    if (!value) return fullPath;
-    return formatMessage(value, locale, values);
-  };
+  return createShimTranslator(messages, locale, namespace);
 }

@@ -64,8 +64,15 @@ const messages = {
       groupSourceTitle: 'Backed by canonical kpi_definitions + kpi_rollups_daily projection',
       freshness: 'fresh {fresh}/{total}',
       freshnessWithStale: 'fresh {fresh}/{total} · {stale}',
-      freshnessTitle:
-        'v_kpi_rollup_directory: {fresh} fresh (<24h), {withRollup} with rollups, {active} active definitions',
+      freshnessTitle: 'v_kpi_rollup_directory: {fresh} fresh (<24h), {withRollup} with rollups, {active}',
+      activeDefinitionCount: {
+        zero: '{count} active definitions',
+        one: '1 active definition',
+        two: '2 active definitions',
+        few: '{count} active definitions',
+        many: '{count} active definitions',
+        other: '{count} active definitions',
+      },
       staleCount: {
         zero: '0 stale',
         one: '1 stale',

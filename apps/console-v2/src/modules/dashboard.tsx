@@ -155,7 +155,7 @@ function saveActive(id: string): void {
 export function DashboardModule() {
   const { scope } = useIdentity();
   const palette = usePalette();
-  const { t, fmtTime } = useI18n();
+  const { t, tCount, fmtTime } = useI18n();
   const viewLabel = (v: View) => t(`dashboard.views.${v.id}`, v.label ?? v.id);
 
   const [views, setViews] = useState<Record<string, View>>(() => loadViews());
@@ -192,7 +192,7 @@ export function DashboardModule() {
         label: viewLabel(v),
         key: v.id,
         section: t('dashboard.menu.views'),
-        meta: fill(t('dashboard.menu.widgetCount'), { n: v.widgets.length }),
+        meta: tCount('dashboard.menu.widgetCount', v.widgets.length),
         onPick: () => pickView(v.id),
       })),
       {

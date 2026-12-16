@@ -84,7 +84,7 @@ import {
 import { createSqliteKeyValueStore, createSqliteOutboxStore } from "@masarx/mobile-core/sqlite";
 import { syncCompletionOutbox, rememberCompletionReadback, latestCompletionReadback, verifyCompletionReadback, rememberIncidentReadback, forgetUnqueuedIncident, listIncidentReadbacks, incidentReadbackMatches, incidentReadbackDisplayState, activateCompletionReadbackScope, invalidateCompletionReadbacks, completionReadbackScopeVersion, completionReadbackScopeMatches, writeCompletionScopedValue, forgetUnqueuedCompletion, clearCompletionReadbacks, resolveVerifiedCompletionScope, completionScopeFromMe, rememberAcceptedReturnScan, rememberPendingReturnScan, listReturnScans, returnScanForQueue, forgetUnqueuedReturnScan, type CompletionReadbackRecord, type IncidentReadbackRecord } from "./src/mobile-completion-readback-storage";
 import { submittedCompletionExpectation } from "./src/mobile-normalized-readback";
-import { walletForm, walletStorageKey, walletScopeOrganization, readWalletDraft, readWalletSummary, readWalletReceipt } from "./src/mobile-wallet";
+import { formatWalletRequestError, walletForm, walletStorageKey, walletScopeOrganization, readWalletDraft, readWalletSummary, readWalletReceipt } from "./src/mobile-wallet";
 import { acceptedReturnScan, recoveredReturnScan, verifiedReturnScanReceipt } from "./src/mobile-return-scan";
 import { MobileReturnActions } from "./src/mobile-return-actions";
 import { parseFinancialTaskContext, resolveFinancialTaskSchema, financialTaskPayload, financialCompletionExpectation, financialEvidenceContract, type FinancialTaskContext } from "./src/mobile-financial-task-contract";
@@ -138,7 +138,12 @@ import {
   resolvePreferredAuthMethod,
 } from "./src/mobile-auth-methods";
 import { formatAuthErrorMessage } from "./src/mobile-auth-errors";
-import { formatUnknownError, readRawErrorText, redactDisplayErrorText } from "./src/mobile-display-error";
+import {
+  formatUnknownError,
+  readRawErrorText,
+  formatMobileV2UserError,
+  redactDisplayErrorText,
+} from "./src/mobile-display-error";
 import {
   installGlobalCrashHandler,
   installUnhandledRejectionHandler,
@@ -251,7 +256,7 @@ import {
 } from "./src/mobile-shell-connectivity";
 import { MobileV2NativeShell } from "./src/mobile-v2-preview-screen";
 import { MobileWebThemeColorHost } from "./src/mobile-web-theme-color";
-import { normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
+import { formatFieldOpsRoleSwitchFailure, normalizeMobileV2Role } from "./src/mobile-v2-rpc-hooks";
 import {
   type MobileDisplayPolicy,
   type MobileDirectionMode,
@@ -2110,7 +2115,6 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           <View style={styles.container}>
             <Text style={styles.title}>{publicConfig.appName}</Text>
             <Text style={styles.error}>{strings.session.contextFailed}</Text>
-            <Text style={styles.mono}>{formatUnknownError(ctxQuery.error)}</Text>
           </View>
         );
       }
@@ -2126,7 +2130,6 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           <View style={styles.container}>
             <Text style={styles.title}>{publicConfig.appName}</Text>
             <Text style={styles.error}>{strings.session.offlineStorageUnavailable}</Text>
-            <Text style={styles.mono}>{formatUnknownError(outboxInitQuery.error ?? cacheInitQuery.error)}</Text>
             <Pressable onPress={() => { void outboxInitQuery.refetch(); void cacheInitQuery.refetch(); }} accessibilityRole="button">
               <Text>{strings.session.retryStorage}</Text>
             </Pressable>
@@ -3187,7 +3190,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       setNavOpen(false);
     },
     onError: (error) => {
-      showMobileNotice("Work mode unavailable", formatUnknownError(error));
+      logDebugFailure("failed to switch active role", formatUnknownError(error));
+      showMobileNotice(strings.more.roleSwitchFailed, formatFieldOpsRoleSwitchFailure(error, strings));
     },
   });
 
@@ -4919,10 +4923,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     } catch (error) {
       if (submitEpoch !== composerCaptureEpoch.current) return;
       setComposerError(
-        composerIsSelfKyc ? strings.selfKyc.invalid : redactDisplayErrorText(
-          error instanceof Error && String(error.message || "").trim() ? error.message : undefined,
-          "Unable to queue action with provided input.",
-        )
+        composerIsSelfKyc ? strings.selfKyc.invalid :
+          error instanceof Error && error.message === strings.pendingEvidence.resolveFirst
+            ? strings.pendingEvidence.resolveFirst
+            : formatMobileV2UserError(error, strings.composer.queueFailedMessage, strings.routeReadAccess.title)
       );
       setComposerSubmitting(false);
     } finally {
@@ -5077,7 +5081,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         entry.status === "dead" ? strings.route.departureReview : strings.route.departureRequestExplanation);
     } catch (error) {
       logDebugFailure("failed to queue route departure", error);
-      Alert.alert(strings.route.departureBlocked, formatUnknownError(error, strings.route.departureReview));
+      Alert.alert(strings.route.departureBlocked,
+        error instanceof Error && error.message === strings.route.departureUnavailable
+          ? strings.route.departureUnavailable : strings.route.departureReview);
     } finally {
       departureSubmitInFlight.current = false;
     }
@@ -5126,6 +5132,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     }
   }, []);
   const startDriverShift = React.useCallback(() => {
+    const strings = getFieldOpsStrings(selectedLocaleMode);
     void withDriverShiftLock(async () => {
       if (!effectiveOnline) {
         Alert.alert("Shift requires connection", "Connect online before starting a driver shift.");
@@ -5164,10 +5171,11 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       });
       queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.activeOpsSession] });
     }).catch((error) => {
-      Alert.alert("Unable to start shift", formatUnknownError(error));
+      Alert.alert(strings.more.driverShift, formatMobileV2UserError(error, strings.more.shiftStartFailed, strings.routeReadAccess.title));
     });
-  }, [cacheStore, client, deviceId, driverBranchId, effectiveOnline, queryClient, withDriverShiftLock]);
+  }, [cacheStore, client, deviceId, driverBranchId, effectiveOnline, queryClient, selectedLocaleMode, withDriverShiftLock]);
   const endDriverShift = React.useCallback(() => {
+    const strings = getFieldOpsStrings(selectedLocaleMode);
     void withDriverShiftLock(async () => {
       if (!activeDriverShift?.opsSessionId) {
         await cacheStore.remove(KV_KEYS.activeOpsSession);
@@ -5196,9 +5204,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       await cacheStore.remove(KV_KEYS.activeOpsSession);
       queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.activeOpsSession] });
     }).catch((error) => {
-      Alert.alert("Unable to end shift", formatUnknownError(error));
+      Alert.alert(strings.more.driverShift, formatMobileV2UserError(error, strings.more.shiftEndFailed, strings.routeReadAccess.title));
     });
-  }, [activeDriverShift?.opsSessionId, cacheStore, client, effectiveOnline, queryClient, withDriverShiftLock]);
+  }, [activeDriverShift?.opsSessionId, cacheStore, client, effectiveOnline, queryClient, selectedLocaleMode, withDriverShiftLock]);
 
   const handleSignOut = React.useCallback((confirmedByScreen = false) => {
     void (async () => {
@@ -5591,7 +5599,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         {composerLookupQuery.isError ? (
           <View style={styles.noticeCard}>
             <Text style={styles.error}>{strings.composer.lookupFailed}</Text>
-            <Text style={styles.mono}>{formatUnknownError(composerLookupQuery.error)}</Text>
           </View>
         ) : null}
 
@@ -6356,7 +6363,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               ) : detailQuery.isError ? (
                 <View>
                   <Text style={styles.error}>{strings.routeStopDetail.loadFailed}</Text>
-                  <Text style={styles.mono}>{formatUnknownError(detailQuery.error)}</Text>
                 </View>
               ) : detailQuery.data?.detail ? (
                 <ScrollView contentContainerStyle={styles.detailContent}>
@@ -6512,31 +6518,39 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 <View style={styles.noticeCard}>
                   <Text style={styles.noticeText}>{strings.shell.liveOperations.replace("{role}", () => userRoleLabel)}</Text>
                   {liveRegistryQuery.isError || liveOperationsQuery.isError ? (
-                    <Text style={styles.error}>Live sources could not be loaded.</Text>
+                    <Text style={styles.error}>{strings.shell.liveSources.loadFailed}</Text>
                   ) : liveOperationsQuery.isLoading || !liveOperationsQuery.data ? (
-                    <Text style={styles.noticeSubtext}>Loading scoped live sources...</Text>
+                    <Text style={styles.noticeSubtext}>{strings.shell.liveSources.loading}</Text>
                   ) : liveOperationsQuery.data.state === "empty" ? (
-                    <Text style={styles.noticeSubtext}>No visible live records in this scope.</Text>
+                    <Text style={styles.noticeSubtext}>{strings.shell.liveSources.empty}</Text>
                   ) : liveOperationsQuery.data.state === "absent" ? (
-                    <Text style={styles.noticeSubtext}>Live sources are not available for this scope.</Text>
+                    <Text style={styles.noticeSubtext}>{strings.shell.liveSources.absent}</Text>
                   ) : (
                     <View>
-                      <Text style={styles.noticeSubtext}>Work: {liveOperationsQuery.data.work.state} · returned visible items: {liveOperationsQuery.data.work.visibleCount ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup: {liveOperationsQuery.data.pickup.state}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup identity: {liveOperationsQuery.data.pickup.id ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Window: {liveOperationsQuery.data.pickup.windowStartAt ?? "Unavailable"} – {liveOperationsQuery.data.pickup.windowEndAt ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Expected / picked: {liveOperationsQuery.data.pickup.expectedCount ?? "Unavailable"} / {liveOperationsQuery.data.pickup.pickedCount ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup seal: {liveOperationsQuery.data.pickup.seal ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Pickup failures: {liveOperationsQuery.data.pickup.failureCount ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Trip: {liveOperationsQuery.data.trip.id ?? "Unavailable"} · {liveOperationsQuery.data.trip.stage ?? liveOperationsQuery.data.trip.state}</Text>
-                      <Text style={styles.noticeSubtext}>Endpoints: {liveOperationsQuery.data.trip.origin ?? "Unavailable"} → {liveOperationsQuery.data.trip.destination ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Timing / ETA: {liveOperationsQuery.data.trip.plannedStartAt ?? liveOperationsQuery.data.trip.startedAt ?? "Unavailable"} / {liveOperationsQuery.data.trip.eta ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Driver / vehicle: {liveOperationsQuery.data.trip.driverId ?? "Unavailable"} / {liveOperationsQuery.data.trip.vehicleId ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Count / seal: {liveOperationsQuery.data.trip.count ?? "Unavailable"} / {liveOperationsQuery.data.trip.seal ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Manifest / context: {liveOperationsQuery.data.trip.manifest == null ? "Unavailable" : "Available"} / {liveOperationsQuery.data.trip.context == null ? "Unavailable" : "Available"}</Text>
-                      <Text style={styles.noticeSubtext}>Sortation bays / recent / inducted: {liveOperationsQuery.data.sortation.bays ?? "Unavailable"} / {liveOperationsQuery.data.sortation.recent ?? "Unavailable"} / {liveOperationsQuery.data.sortation.inducted ?? "Unavailable"}</Text>
-                      <Text style={styles.noticeSubtext}>Throughput / minutes: {liveOperationsQuery.data.sortation.throughput ?? "Unavailable"} / {liveOperationsQuery.data.sortation.minutes ?? "Unavailable"}</Text>
-                      {liveOperationsQuery.data.state === "error" ? <Text style={styles.error}>One or more scoped sources failed.</Text> : null}
+                      {liveOperationsQuery.data.state === "error" ? (
+                        <Text style={styles.error}>{strings.shell.liveSources.partialFailure}</Text>
+                      ) : (
+                        <Text style={styles.noticeSubtext}>{strings.shell.liveSources.ready}</Text>
+                      )}
+                      {diagnosticsEnabled ? (
+                        <View>
+                          <Text style={styles.noticeSubtext}>Work: {liveOperationsQuery.data.work.state} · returned visible items: {liveOperationsQuery.data.work.visibleCount ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup: {liveOperationsQuery.data.pickup.state}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup identity: {liveOperationsQuery.data.pickup.id ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Window: {liveOperationsQuery.data.pickup.windowStartAt ?? "Unavailable"} – {liveOperationsQuery.data.pickup.windowEndAt ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Expected / picked: {liveOperationsQuery.data.pickup.expectedCount ?? "Unavailable"} / {liveOperationsQuery.data.pickup.pickedCount ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup seal: {liveOperationsQuery.data.pickup.seal ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Pickup failures: {liveOperationsQuery.data.pickup.failureCount ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Trip: {liveOperationsQuery.data.trip.id ?? "Unavailable"} · {liveOperationsQuery.data.trip.stage ?? liveOperationsQuery.data.trip.state}</Text>
+                          <Text style={styles.noticeSubtext}>Endpoints: {liveOperationsQuery.data.trip.origin ?? "Unavailable"} → {liveOperationsQuery.data.trip.destination ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Timing / ETA: {liveOperationsQuery.data.trip.plannedStartAt ?? liveOperationsQuery.data.trip.startedAt ?? "Unavailable"} / {liveOperationsQuery.data.trip.eta ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Driver / vehicle: {liveOperationsQuery.data.trip.driverId ?? "Unavailable"} / {liveOperationsQuery.data.trip.vehicleId ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Count / seal: {liveOperationsQuery.data.trip.count ?? "Unavailable"} / {liveOperationsQuery.data.trip.seal ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Manifest / context: {liveOperationsQuery.data.trip.manifest == null ? "Unavailable" : "Available"} / {liveOperationsQuery.data.trip.context == null ? "Unavailable" : "Available"}</Text>
+                          <Text style={styles.noticeSubtext}>Sortation bays / recent / inducted: {liveOperationsQuery.data.sortation.bays ?? "Unavailable"} / {liveOperationsQuery.data.sortation.recent ?? "Unavailable"} / {liveOperationsQuery.data.sortation.inducted ?? "Unavailable"}</Text>
+                          <Text style={styles.noticeSubtext}>Throughput / minutes: {liveOperationsQuery.data.sortation.throughput ?? "Unavailable"} / {liveOperationsQuery.data.sortation.minutes ?? "Unavailable"}</Text>
+                        </View>
+                      ) : null}
                     </View>
                   )}
                 </View>
@@ -6620,8 +6634,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 <Text style={styles.subtitle}>{resource === "tasks" ? strings.tasks.loading : `Loading ${resource}...`}</Text>
               ) : listQuery.isError ? (
                 <View>
-                  <Text style={styles.error}>Failed to load {resource}.</Text>
-                  <Text style={styles.mono}>{formatUnknownError(listQuery.error)}</Text>
+                  <Text style={styles.error}>{strings.listState.errorTitle}</Text>
                 </View>
               ) : listQuery.data ? (
                 <>
@@ -6708,7 +6721,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               storedScanInputMode={scanInputModeQuery.data}
               online={effectiveOnline}
               syncing={syncMutation.isPending}
-              diagnosticsEnabled={diagnosticsEnabled}
               scanContext={scanContext}
               activeOpsSessionId={activeDriverShift?.opsSessionId ?? null}
               onScanSaved={() => emitDriverFeedback("scan.success")}
@@ -6734,7 +6746,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               buildAttestationEnvelope={buildAttestationEnvelope}
               online={effectiveOnline}
               syncing={syncMutation.isPending}
-              diagnosticsEnabled={diagnosticsEnabled}
               onSync={() => syncMutation.mutate()}
               onSpeedObserved={(nextSpeedKph) => {
                 setObservedSpeedKph(nextSpeedKph);
@@ -7126,8 +7137,7 @@ function OutboxScreen({
         <Text style={styles.subtitle}>Loading outbox...</Text>
       ) : entriesQuery.isError ? (
         <View>
-          <Text style={styles.error}>Failed to load outbox.</Text>
-          <Text style={styles.mono}>{formatUnknownError(entriesQuery.error)}</Text>
+          <Text style={styles.error}>{strings.rpcErrors.outbox}</Text>
         </View>
       ) : entriesQuery.data && entriesQuery.data.length ? (
         <FlatList
@@ -7142,9 +7152,6 @@ function OutboxScreen({
                 <Text style={styles.cardSubtitle}>{feedback.targetLabel} — {feedback.status}</Text>
                 <Text style={styles.noticeSubtext}>{feedback.detail}</Text>
                 {feedback.lines.map((line) => <Text key={line} style={styles.noticeSubtext}>{line}</Text>)}
-                {diagnosticsEnabled && item.last_error ? (
-                  <Text style={styles.mono} numberOfLines={6}>{redactDisplayErrorText(item.last_error)}</Text>
-                ) : null}
               </View>
             );
           }}
@@ -7175,7 +7182,6 @@ function ScanScreen({
   storedScanInputMode,
   online,
   syncing,
-  diagnosticsEnabled,
   scanContext,
   activeOpsSessionId,
   onScanSaved,
@@ -7206,7 +7212,6 @@ function ScanScreen({
   storedScanInputMode: string | null | undefined;
   online: boolean;
   syncing: boolean;
-  diagnosticsEnabled: boolean;
   scanContext: DriverScanContext | null;
   activeOpsSessionId: string | null;
   onScanSaved: () => void;
@@ -7404,11 +7409,10 @@ function ScanScreen({
           source: "mobile",
         });
       } catch (error) {
-        const message = redactDisplayErrorText(
-          error instanceof Error && error.message ? error.message : undefined,
-          "Attestation failed. Retry while online.",
+        Alert.alert(
+          strings.rpcErrors.attestationRequired,
+          formatMobileV2UserError(error, strings.rpcErrors.attestationFailed, strings.routeReadAccess.title),
         );
-        Alert.alert("Attestation required", message);
         return;
       }
 
@@ -7557,11 +7561,6 @@ function ScanScreen({
             Scan is disabled until the policy can be resolved. Connect online and tap Sync now, or contact your
             administrator.
           </Text>
-          {diagnosticsEnabled ? (
-            <Text style={[styles.mono, { marginTop: 8 }]} numberOfLines={6}>
-              {formatUnknownError(scanPolicyQuery.error)}
-            </Text>
-          ) : null}
         </View>
       ) : null}
 
@@ -7836,7 +7835,6 @@ function LocationScreen({
   buildAttestationEnvelope,
   online,
   syncing,
-  diagnosticsEnabled,
   onSync,
   onSpeedObserved,
 }: {
@@ -7858,7 +7856,6 @@ function LocationScreen({
   }) => Promise<MobileAttestationEnvelope | null>;
   online: boolean;
   syncing: boolean;
-  diagnosticsEnabled: boolean;
   onSync: () => void;
   onSpeedObserved?: (speedKph: number) => void;
 }) {
@@ -8062,11 +8059,10 @@ function LocationScreen({
           source: "mobile",
         });
       } catch (error) {
-        const message = redactDisplayErrorText(
-          error instanceof Error && error.message ? error.message : undefined,
-          "Attestation failed. Retry while online.",
+        Alert.alert(
+          strings.rpcErrors.attestationRequired,
+          formatMobileV2UserError(error, strings.rpcErrors.attestationFailed, strings.routeReadAccess.title),
         );
-        Alert.alert("Attestation required", message);
         return;
       }
 
@@ -8105,7 +8101,9 @@ function LocationScreen({
 
       if (online && !syncing) onSync();
     } catch (error) {
-      Alert.alert(strings.scan.routeLocationBlocked, formatUnknownError(error));
+      Alert.alert(strings.scan.routeLocationBlocked,
+        error instanceof Error && error.message === strings.scan.routeLocationChanged
+          ? strings.scan.routeLocationChanged : strings.routeMap.unableToSaveLocation);
     } finally {
       isQueueingPingRef.current = false;
       setIsQueueingPing(false);
@@ -8157,11 +8155,6 @@ function LocationScreen({
             Location tracking is disabled until the policy can be resolved. Connect online and tap Sync now, or
             contact your administrator.
           </Text>
-          {diagnosticsEnabled ? (
-            <Text style={[styles.mono, { marginTop: 8 }]} numberOfLines={6}>
-              {formatUnknownError(trackingPolicyQuery.error)}
-            </Text>
-          ) : null}
         </View>
       ) : null}
 
@@ -8386,13 +8379,7 @@ function WalletCard({
         if (current()) setFeedback(strings.summaryWarning);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (current()) setFeedback(message === "wallet-invalid-currency" ? strings.invalidCurrency :
-        message === "wallet-invalid-amount" ? strings.invalidAmount :
-        ["Completion evidence session changed.", "driver_wallet_scope_changed"].includes(message)
-          ? strings.sessionChanged :
-        [strings.onlineRequired, strings.retrySavedFirst, strings.sessionChanged, strings.receiptUnverified].includes(message)
-          ? message : strings.outcomeUnknown);
+      if (current()) setFeedback(formatWalletRequestError(error, strings));
     } finally {
       if (current()) setSubmitting(false);
       submittingRef.current = false;

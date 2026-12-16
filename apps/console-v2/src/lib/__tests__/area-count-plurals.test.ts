@@ -29,6 +29,13 @@ const QUEUE = ' من طابور الطباعة';
 const PREPARED = 'جُهّز ملف الاستيراد - {kind} - ';
 const BLOCKED_EN = ' Start is disabled until the file or mapping is fixed.';
 const BLOCKED_AR = ' البدء معطل حتى يُصلح الملف أو التحويل.';
+const SUPPORT_EN = ' recorded for support review.';
+const SUPPORT_AR = ' لمراجعة الدعم.';
+const TRACE_TAIL = ' · {domain} · {workflows}';
+const USAGE_EN = ' while usage confirmation is unavailable; refresh before disabling.';
+const USAGE_AR = ' لأن تأكيد الاستخدام غير متاح؛ حدّث قبل التعطيل.';
+const LIVE_EN = '; review each impact before disabling.';
+const LIVE_AR = ' مباشرة؛ راجع أثر كل منها قبل التعطيل.';
 const SLA_DUE = ' موعد مستوى الخدمة';
 const MATCHES = 'يطابق {overallPass} من أصل ';
 const INSPECTED = 'وُضعت علامة الفحص على ';
@@ -261,6 +268,36 @@ const ROWS: readonly Row[] = [
       'تم إنشاء المنطقة "{name}" مع 11 حيًا.',
       'تم إنشاء المنطقة "{name}" مع 100 حي.',
     ],
+  ],
+  [
+    'customers.msg.shipmentsChip',
+    ['{active} active · 1 total shipment', '{active} active · 2 total shipments'],
+    [
+      '{active} نشطة · 0 شحنات إجمالًا',
+      '{active} نشطة · شحنة واحدة إجمالًا',
+      '{active} نشطة · شحنتان إجمالًا',
+      '{active} نشطة · 3 شحنات إجمالًا',
+      '{active} نشطة · 11 شحنةً إجمالًا',
+      '{active} نشطة · 100 شحنة إجمالًا',
+    ],
+  ],
+  [
+    'branches.card.stops',
+    ['{used} / 1 stop', '{used} / 2 stops'],
+    [
+      '{used} من أصل 0 محطات',
+      '{used} من أصل محطة واحدة',
+      '{used} من أصل محطتين',
+      '{used} من أصل 3 محطات',
+      '{used} من أصل 11 محطةً',
+      '{used} من أصل 100 محطة',
+    ],
+  ],
+  // dashboard
+  [
+    'dashboard.menu.widgetCount',
+    ['1 widget', '2 widgets'],
+    ['0 عناصر', 'عنصر واحد', 'عنصران', '3 عناصر', '11 عنصرًا', '100 عنصر'],
   ],
   // dispatch
   [
@@ -702,6 +739,572 @@ const ROWS: readonly Row[] = [
       'طُلبت مستندات إضافية - {name} - 100 مستند',
     ],
   ],
+  [
+    'fleetVehicles.oos.doneMany',
+    ['Out-of-service update complete - {ok}/1 vehicle', 'Out-of-service update complete - {ok}/2 vehicles'],
+    [
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل 0 مركبات',
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل مركبة واحدة',
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل مركبتين',
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل 3 مركبات',
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل 11 مركبةً',
+      'اكتمل تحديث الإخراج من الخدمة - {ok} من أصل 100 مركبة',
+    ],
+  ],
+  // insights api gateway
+  [
+    'insightsApiGateway.kpiStrip.errorsCount',
+    ['1 error', '2 errors'],
+    ['0 أخطاء', 'خطأ واحد', 'خطآن', '3 أخطاء', '11 خطأً', '100 خطأ'],
+  ],
+  // insights audit reporting
+  [
+    'insightsReporting.pills.activeDefinitionCount',
+    ['1 active definition', '2 active definitions'],
+    [
+      '0 تعريفات نشطة',
+      'تعريف نشط واحد',
+      'تعريفان نشطان',
+      '3 تعريفات نشطة',
+      '11 تعريفًا نشطًا',
+      '100 تعريف نشط',
+    ],
+  ],
+  // insights decisions resolutions
+  [
+    'insightsResolutions.pills.directorySummary',
+    ['1 override · {breakdown}', '2 overrides · {breakdown}'],
+    [
+      '0 تجاوزات · {breakdown}',
+      'تجاوز واحد · {breakdown}',
+      'تجاوزان · {breakdown}',
+      '3 تجاوزات · {breakdown}',
+      '11 تجاوزًا · {breakdown}',
+      '100 تجاوز · {breakdown}',
+    ],
+  ],
+  // insights events
+  [
+    'insightsEvents.ui.actionsCount',
+    ['1 action', '2 actions'],
+    ['0 إجراءات', 'إجراء واحد', 'إجراءان', '3 إجراءات', '11 إجراءً', '100 إجراء'],
+  ],
+  [
+    'insightsEvents.ui.actionEventsCount',
+    ['1 action event', '2 action events'],
+    ['0 أحداث إجراءات', 'حدث إجراء واحد', 'حدثا إجراء', '3 أحداث إجراءات', '11 حدث إجراء', '100 حدث إجراء'],
+  ],
+  // insights traces
+  [
+    'insightsTraces.eventDrawerBody.additionalDetailsCount',
+    [`1 additional detail${SUPPORT_EN}`, `2 additional details${SUPPORT_EN}`],
+    [
+      `0 تفاصيل إضافية مسجّلة${SUPPORT_AR}`,
+      `تفصيل إضافي واحد مسجّل${SUPPORT_AR}`,
+      `تفصيلان إضافيان مسجّلان${SUPPORT_AR}`,
+      `3 تفاصيل إضافية مسجّلة${SUPPORT_AR}`,
+      `11 تفصيلًا إضافيًا مسجّلًا${SUPPORT_AR}`,
+      `100 تفصيل إضافي مسجّل${SUPPORT_AR}`,
+    ],
+  ],
+  [
+    'insightsTraces.tracesModule.eventCounts',
+    [`1 event${TRACE_TAIL}`, `2 events${TRACE_TAIL}`],
+    [
+      `0 أحداث${TRACE_TAIL}`,
+      `حدث واحد${TRACE_TAIL}`,
+      `حدثان${TRACE_TAIL}`,
+      `3 أحداث${TRACE_TAIL}`,
+      `11 حدثًا${TRACE_TAIL}`,
+      `100 حدث${TRACE_TAIL}`,
+    ],
+  ],
+  [
+    'insightsTraces.tracesModule.domainEventCount',
+    ['1 domain event', '2 domain events'],
+    ['0 أحداث نطاق', 'حدث نطاق واحد', 'حدثا نطاق', '3 أحداث نطاق', '11 حدث نطاق', '100 حدث نطاق'],
+  ],
+  [
+    'insightsTraces.tracesModule.workflowCount',
+    ['1 workflow', '2 workflows'],
+    [
+      '0 عمليات سير عمل',
+      'عملية سير عمل واحدة',
+      'عمليتا سير عمل',
+      '3 عمليات سير عمل',
+      '11 عملية سير عمل',
+      '100 عملية سير عمل',
+    ],
+  ],
+  // integrations catalog
+  [
+    'integrationsCatalog.pluginDrawerBody.runtimeBindingSummary',
+    ['{ok}/1 runtime binding', '{ok}/2 runtime bindings'],
+    [
+      '{ok} من أصل 0 روابط وقت تشغيل',
+      '{ok} من أصل ربط وقت تشغيل واحد',
+      '{ok} من أصل ربطي وقت تشغيل',
+      '{ok} من أصل 3 روابط وقت تشغيل',
+      '{ok} من أصل 11 ربط وقت تشغيل',
+      '{ok} من أصل 100 ربط وقت تشغيل',
+    ],
+  ],
+  // integrations customer migration
+  [
+    'integrationsCustomerMigration.customerMigrationModule.rows',
+    ['{status} / 1 row', '{status} / 2 rows'],
+    [
+      '{status} / 0 صفوف',
+      '{status} / صف واحد',
+      '{status} / صفان',
+      '{status} / 3 صفوف',
+      '{status} / 11 صفًا',
+      '{status} / 100 صف',
+    ],
+  ],
+  // integrations intake
+  [
+    'integrationsIntake.replayLedgerCell.replayCount',
+    ['1 replay', '2 replays'],
+    [
+      '0 إعادات تشغيل',
+      'إعادة تشغيل واحدة',
+      'إعادتا تشغيل',
+      '3 إعادات تشغيل',
+      '11 إعادة تشغيل',
+      '100 إعادة تشغيل',
+    ],
+  ],
+  [
+    'integrationsIntake.provenanceDrawerBody.rules',
+    ['1 rule', '2 rules'],
+    ['0 قواعد', 'قاعدة واحدة', 'قاعدتان', '3 قواعد', '11 قاعدةً', '100 قاعدة'],
+  ],
+  // integrations mapping
+  [
+    'integrationsMapping.mappingModule.sourcesRulesApiRoutes',
+    ['1 source - {rules} - {apiRoutes}', '2 sources - {rules} - {apiRoutes}'],
+    [
+      '0 مصادر - {rules} - {apiRoutes}',
+      'مصدر واحد - {rules} - {apiRoutes}',
+      'مصدران - {rules} - {apiRoutes}',
+      '3 مصادر - {rules} - {apiRoutes}',
+      '11 مصدرًا - {rules} - {apiRoutes}',
+      '100 مصدر - {rules} - {apiRoutes}',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.sourcesRulesApiRoutes2',
+    ['1 source · {rules} · {apiRoutes}', '2 sources · {rules} · {apiRoutes}'],
+    [
+      '0 مصادر · {rules} · {apiRoutes}',
+      'مصدر واحد · {rules} · {apiRoutes}',
+      'مصدران · {rules} · {apiRoutes}',
+      '3 مصادر · {rules} · {apiRoutes}',
+      '11 مصدرًا · {rules} · {apiRoutes}',
+      '100 مصدر · {rules} · {apiRoutes}',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.ruleCount',
+    ['1 rule', '2 rules'],
+    ['0 قواعد', 'قاعدة واحدة', 'قاعدتان', '3 قواعد', '11 قاعدةً', '100 قاعدة'],
+  ],
+  [
+    'integrationsMapping.mappingModule.apiRouteCount',
+    ['1 API route', '2 API routes'],
+    ['0 مسارات API', 'مسار API واحد', 'مسارا API', '3 مسارات API', '11 مسار API', '100 مسار API'],
+  ],
+  [
+    'integrationsMapping.mappingModule.sourceCount',
+    ['1 source', '2 sources'],
+    ['0 مصادر', 'مصدر واحد', 'مصدران', '3 مصادر', '11 مصدرًا', '100 مصدر'],
+  ],
+  [
+    'integrationsMapping.mappingModule.fieldRules',
+    ['1 field rule{value2}', '2 field rules{value2}'],
+    [
+      '0 قواعد حقول{value2}',
+      'قاعدة حقل واحدة{value2}',
+      'قاعدتا حقل{value2}',
+      '3 قواعد حقول{value2}',
+      '11 قاعدة حقل{value2}',
+      '100 قاعدة حقل{value2}',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.rulesActive',
+    ['{ok}/1 rule active', '{ok}/2 rules active'],
+    [
+      '{ok} نشطة من أصل 0 قواعد',
+      '{ok} نشطة من أصل قاعدة واحدة',
+      '{ok} نشطة من أصل قاعدتين',
+      '{ok} نشطة من أصل 3 قواعد',
+      '{ok} نشطة من أصل 11 قاعدةً',
+      '{ok} نشطة من أصل 100 قاعدة',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.skippedMappingWhileUsage',
+    [`Skipped 1 mapping${USAGE_EN}`, `Skipped 2 mappings${USAGE_EN}`],
+    [
+      `تم تخطي 0 تحويلات${USAGE_AR}`,
+      `تم تخطي تحويل واحد${USAGE_AR}`,
+      `تم تخطي تحويلين${USAGE_AR}`,
+      `تم تخطي 3 تحويلات${USAGE_AR}`,
+      `تم تخطي 11 تحويلًا${USAGE_AR}`,
+      `تم تخطي 100 تحويل${USAGE_AR}`,
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.skippedLiveUsedMapping',
+    [`Skipped 1 live-used mapping${LIVE_EN}`, `Skipped 2 live-used mappings${LIVE_EN}`],
+    [
+      `تم تخطي 0 تحويلات مستخدمة${LIVE_AR}`,
+      `تم تخطي تحويل واحد مستخدم${LIVE_AR}`,
+      `تم تخطي تحويلين مستخدمين${LIVE_AR}`,
+      `تم تخطي 3 تحويلات مستخدمة${LIVE_AR}`,
+      `تم تخطي 11 تحويلًا مستخدمًا${LIVE_AR}`,
+      `تم تخطي 100 تحويل مستخدم${LIVE_AR}`,
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.disabledMappings',
+    ['Disabled {ok}/1 mapping', 'Disabled {ok}/2 mappings'],
+    [
+      'تم تعطيل {ok} من أصل 0 تحويلات',
+      'تم تعطيل {ok} من أصل تحويل واحد',
+      'تم تعطيل {ok} من أصل تحويلين',
+      'تم تعطيل {ok} من أصل 3 تحويلات',
+      'تم تعطيل {ok} من أصل 11 تحويلًا',
+      'تم تعطيل {ok} من أصل 100 تحويل',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.enabledMappings',
+    ['Enabled {ok}/1 mapping', 'Enabled {ok}/2 mappings'],
+    [
+      'تم تفعيل {ok} من أصل 0 تحويلات',
+      'تم تفعيل {ok} من أصل تحويل واحد',
+      'تم تفعيل {ok} من أصل تحويلين',
+      'تم تفعيل {ok} من أصل 3 تحويلات',
+      'تم تفعيل {ok} من أصل 11 تحويلًا',
+      'تم تفعيل {ok} من أصل 100 تحويل',
+    ],
+  ],
+  [
+    'integrationsMapping.mappingModule.exportedMappings',
+    ['Exported 1 mapping', 'Exported 2 mappings'],
+    [
+      'تم تصدير 0 تحويلات',
+      'تم تصدير تحويل واحد',
+      'تم تصدير تحويلين',
+      'تم تصدير 3 تحويلات',
+      'تم تصدير 11 تحويلًا',
+      'تم تصدير 100 تحويل',
+    ],
+  ],
+  // integrations plugin studio
+  [
+    'integrationsPluginStudio.pluginStudioModule.inferredMappingField',
+    ['Inferred · 1 mapping field', 'Inferred · 2 mapping fields'],
+    [
+      'تم الاستنتاج · 0 حقول تحويل',
+      'تم الاستنتاج · حقل تحويل واحد',
+      'تم الاستنتاج · حقلا تحويل',
+      'تم الاستنتاج · 3 حقول تحويل',
+      'تم الاستنتاج · 11 حقل تحويل',
+      'تم الاستنتاج · 100 حقل تحويل',
+    ],
+  ],
+  [
+    'integrationsPluginStudio.pluginStudioModule.cannotSaveBlockingReview',
+    ['Cannot save · 1 blocking review item', 'Cannot save · 2 blocking review items'],
+    [
+      'تعذّر الحفظ · 0 عناصر مراجعة مانعة',
+      'تعذّر الحفظ · عنصر مراجعة مانع واحد',
+      'تعذّر الحفظ · عنصرا مراجعة مانعان',
+      'تعذّر الحفظ · 3 عناصر مراجعة مانعة',
+      'تعذّر الحفظ · 11 عنصر مراجعة مانعًا',
+      'تعذّر الحفظ · 100 عنصر مراجعة مانع',
+    ],
+  ],
+  [
+    'integrationsPluginStudio.pluginStudioModule.coercionCount',
+    ['1 coercion', '2 coercions'],
+    ['0 تحويلات أنواع', 'تحويل نوع واحد', 'تحويلا نوع', '3 تحويلات أنواع', '11 تحويل نوع', '100 تحويل نوع'],
+  ],
+  // integrations webhook tester
+  [
+    'integrationsWebhookTester.webhookTesterModule.stepCount',
+    ['(1 step)', '(2 steps)'],
+    ['(0 خطوات)', '(خطوة واحدة)', '(خطوتان)', '(3 خطوات)', '(11 خطوةً)', '(100 خطوة)'],
+  ],
+  [
+    'integrationsWebhookTester.webhookTesterModule.attempts',
+    ['1 attempt', '2 attempts'],
+    ['0 محاولات', 'محاولة واحدة', 'محاولتان', '3 محاولات', '11 محاولةً', '100 محاولة'],
+  ],
+  // marketplace geocoding
+  [
+    'marketplace.kpi.acrossParticipants',
+    ['across 1 participant', 'across 2 participants'],
+    ['عبر 0 مشاركين', 'عبر مشارك واحد', 'عبر مشاركَين', 'عبر 3 مشاركين', 'عبر 11 مشاركًا', 'عبر 100 مشارك'],
+  ],
+  [
+    'geocoding.map.plotted',
+    ['1 plotted coordinate', '2 plotted coordinates'],
+    [
+      '0 إحداثيات معروضة',
+      'إحداثية معروضة واحدة',
+      'إحداثيتان معروضتان',
+      '3 إحداثيات معروضة',
+      '11 إحداثيةً معروضةً',
+      '100 إحداثية معروضة',
+    ],
+  ],
+  [
+    'geocoding.map.missing',
+    [' · 1 missing coordinate', ' · 2 missing coordinates'],
+    [
+      ' · 0 إحداثيات مفقودة',
+      ' · إحداثية مفقودة واحدة',
+      ' · إحداثيتان مفقودتان',
+      ' · 3 إحداثيات مفقودة',
+      ' · 11 إحداثيةً مفقودةً',
+      ' · 100 إحداثية مفقودة',
+    ],
+  ],
+  [
+    'geocoding.variants.providers',
+    ['1 provider', '2 providers'],
+    ['0 مزوّدين', 'مزوّد واحد', 'مزوّدان', '3 مزوّدين', '11 مزوّدًا', '100 مزوّد'],
+  ],
+  [
+    'geocoding.valueBlock.saved',
+    ['1 saved policy setting', '2 saved policy settings'],
+    [
+      '0 إعدادات محفوظة للسياسة',
+      'إعداد محفوظ واحد للسياسة',
+      'إعدادان محفوظان للسياسة',
+      '3 إعدادات محفوظة للسياسة',
+      '11 إعدادًا محفوظًا للسياسة',
+      '100 إعداد محفوظ للسياسة',
+    ],
+  ],
+  // operate queues
+  [
+    'exceptions.toast.bulkApplied',
+    ['Bulk resolution applied - 1 exception', 'Bulk resolution applied - 2 exceptions'],
+    [
+      'طُبّقت المعالجة الجماعية - 0 استثناءات',
+      'طُبّقت المعالجة الجماعية - استثناء واحد',
+      'طُبّقت المعالجة الجماعية - استثناءان',
+      'طُبّقت المعالجة الجماعية - 3 استثناءات',
+      'طُبّقت المعالجة الجماعية - 11 استثناءً',
+      'طُبّقت المعالجة الجماعية - 100 استثناء',
+    ],
+  ],
+  [
+    'exceptions.toast.escalatedMany',
+    ['Escalated 1 task', 'Escalated 2 tasks'],
+    ['صُعّدت 0 مهام', 'صُعّدت مهمة واحدة', 'صُعّدت مهمتان', 'صُعّدت 3 مهام', 'صُعّدت 11 مهمةً', 'صُعّدت 100 مهمة'],
+  ],
+  [
+    'exceptions.readback.queueUpdated',
+    ['1 task; selected exception updated ({status})', '2 tasks; selected exception updated ({status})'],
+    [
+      '0 مهام؛ حُدّث الاستثناء المحدد ({status})',
+      'مهمة واحدة؛ حُدّث الاستثناء المحدد ({status})',
+      'مهمتان؛ حُدّث الاستثناء المحدد ({status})',
+      '3 مهام؛ حُدّث الاستثناء المحدد ({status})',
+      '11 مهمةً؛ حُدّث الاستثناء المحدد ({status})',
+      '100 مهمة؛ حُدّث الاستثناء المحدد ({status})',
+    ],
+  ],
+  [
+    'exceptions.readback.queueAwaiting',
+    ['1 task; selected exception awaiting refresh', '2 tasks; selected exception awaiting refresh'],
+    [
+      '0 مهام؛ الاستثناء المحدد بانتظار التحديث',
+      'مهمة واحدة؛ الاستثناء المحدد بانتظار التحديث',
+      'مهمتان؛ الاستثناء المحدد بانتظار التحديث',
+      '3 مهام؛ الاستثناء المحدد بانتظار التحديث',
+      '11 مهمةً؛ الاستثناء المحدد بانتظار التحديث',
+      '100 مهمة؛ الاستثناء المحدد بانتظار التحديث',
+    ],
+  ],
+  [
+    'pickups.requests.addToWaveTitle',
+    ['Add 1 request to wave', 'Add 2 requests to wave'],
+    [
+      'إضافة 0 طلبات إلى موجة',
+      'إضافة طلب واحد إلى موجة',
+      'إضافة طلبين إلى موجة',
+      'إضافة 3 طلبات إلى موجة',
+      'إضافة 11 طلبًا إلى موجة',
+      'إضافة 100 طلب إلى موجة',
+    ],
+  ],
+  [
+    'pickups.addToWave.requestCount',
+    ['· 1 request', '· 2 requests'],
+    ['· 0 طلبات', '· طلب واحد', '· طلبان', '· 3 طلبات', '· 11 طلبًا', '· 100 طلب'],
+  ],
+  [
+    'pickups.addToWave.waveCounts',
+    ['· 1 req · {packages}', '· 2 req · {packages}'],
+    [
+      '· 0 طلبات · {packages}',
+      '· طلب واحد · {packages}',
+      '· طلبان · {packages}',
+      '· 3 طلبات · {packages}',
+      '· 11 طلبًا · {packages}',
+      '· 100 طلب · {packages}',
+    ],
+  ],
+  [
+    'pickups.addToWave.packageCount',
+    ['1 pkg', '2 pkgs'],
+    ['0 طرود', 'طرد واحد', 'طردان', '3 طرود', '11 طردًا', '100 طرد'],
+  ],
+  [
+    'pickups.waves.assignTitleBulk',
+    ['Assign driver · 1 wave', 'Assign driver · 2 waves'],
+    [
+      'إسناد سائق · 0 موجات',
+      'إسناد سائق · موجة واحدة',
+      'إسناد سائق · موجتان',
+      'إسناد سائق · 3 موجات',
+      'إسناد سائق · 11 موجةً',
+      'إسناد سائق · 100 موجة',
+    ],
+  ],
+  [
+    'pickups.waves.count',
+    ['1 wave', '2 waves'],
+    ['0 موجات', 'موجة واحدة', 'موجتان', '3 موجات', '11 موجةً', '100 موجة'],
+  ],
+  [
+    'pickups.toast.waveCreatedCount',
+    ['Pickup wave created - 1 request', 'Pickup wave created - 2 requests'],
+    [
+      'أُنشئت موجة الاستلام - 0 طلبات',
+      'أُنشئت موجة الاستلام - طلب واحد',
+      'أُنشئت موجة الاستلام - طلبان',
+      'أُنشئت موجة الاستلام - 3 طلبات',
+      'أُنشئت موجة الاستلام - 11 طلبًا',
+      'أُنشئت موجة الاستلام - 100 طلب',
+    ],
+  ],
+  [
+    'pickups.toast.waveReusedCount',
+    ['Pickup wave reused - 1 request', 'Pickup wave reused - 2 requests'],
+    [
+      'أُعيد استخدام موجة الاستلام - 0 طلبات',
+      'أُعيد استخدام موجة الاستلام - طلب واحد',
+      'أُعيد استخدام موجة الاستلام - طلبان',
+      'أُعيد استخدام موجة الاستلام - 3 طلبات',
+      'أُعيد استخدام موجة الاستلام - 11 طلبًا',
+      'أُعيد استخدام موجة الاستلام - 100 طلب',
+    ],
+  ],
+  [
+    'pickups.toast.retryQueued',
+    ['Pickup retry waves queued - 1 retry', 'Pickup retry waves queued - 2 retries'],
+    [
+      'أُدرجت موجات إعادة محاولة الاستلام - 0 محاولات',
+      'أُدرجت موجات إعادة محاولة الاستلام - محاولة واحدة',
+      'أُدرجت موجات إعادة محاولة الاستلام - محاولتان',
+      'أُدرجت موجات إعادة محاولة الاستلام - 3 محاولات',
+      'أُدرجت موجات إعادة محاولة الاستلام - 11 محاولةً',
+      'أُدرجت موجات إعادة محاولة الاستلام - 100 محاولة',
+    ],
+  ],
+  [
+    'amendCancel.toast.previewed',
+    ['Previewed 1 request', 'Previewed 2 requests'],
+    [
+      'تمت معاينة 0 طلبات',
+      'تمت معاينة طلب واحد',
+      'تمت معاينة طلبين',
+      'تمت معاينة 3 طلبات',
+      'تمت معاينة 11 طلبًا',
+      'تمت معاينة 100 طلب',
+    ],
+  ],
+  [
+    'amendCancel.toast.startedRuns',
+    ['Started 1 workflow run', 'Started 2 workflow runs'],
+    [
+      'تم بدء 0 تشغيلات لسير العمل',
+      'تم بدء تشغيل واحد لسير العمل',
+      'تم بدء تشغيلين لسير العمل',
+      'تم بدء 3 تشغيلات لسير العمل',
+      'تم بدء 11 تشغيلًا لسير العمل',
+      'تم بدء 100 تشغيل لسير العمل',
+    ],
+  ],
+  [
+    'returnedToBranch.bulk.previewPassed',
+    ['Bulk re-attempt preview passed - 1 shipment', 'Bulk re-attempt preview passed - 2 shipments'],
+    [
+      'نجحت معاينة إعادة المحاولة الجماعية - 0 شحنات',
+      'نجحت معاينة إعادة المحاولة الجماعية - شحنة واحدة',
+      'نجحت معاينة إعادة المحاولة الجماعية - شحنتان',
+      'نجحت معاينة إعادة المحاولة الجماعية - 3 شحنات',
+      'نجحت معاينة إعادة المحاولة الجماعية - 11 شحنةً',
+      'نجحت معاينة إعادة المحاولة الجماعية - 100 شحنة',
+    ],
+  ],
+  [
+    'returnedToBranch.bulk.queued',
+    ['Bulk re-attempts queued - 1 shipment', 'Bulk re-attempts queued - 2 shipments'],
+    [
+      'جُدولت إعادات المحاولة الجماعية - 0 شحنات',
+      'جُدولت إعادات المحاولة الجماعية - شحنة واحدة',
+      'جُدولت إعادات المحاولة الجماعية - شحنتان',
+      'جُدولت إعادات المحاولة الجماعية - 3 شحنات',
+      'جُدولت إعادات المحاولة الجماعية - 11 شحنةً',
+      'جُدولت إعادات المحاولة الجماعية - 100 شحنة',
+    ],
+  ],
+  [
+    'returnedToBranch.readback.queueUpdated',
+    ['1 shipment; selected shipment updated ({at})', '2 shipments; selected shipment updated ({at})'],
+    [
+      '0 شحنات؛ حُدّثت الشحنة المحددة ({at})',
+      'شحنة واحدة؛ حُدّثت الشحنة المحددة ({at})',
+      'شحنتان؛ حُدّثت الشحنة المحددة ({at})',
+      '3 شحنات؛ حُدّثت الشحنة المحددة ({at})',
+      '11 شحنةً؛ حُدّثت الشحنة المحددة ({at})',
+      '100 شحنة؛ حُدّثت الشحنة المحددة ({at})',
+    ],
+  ],
+  [
+    'returnedToBranch.readback.queueAwaiting',
+    ['1 shipment; selected shipment awaiting refresh', '2 shipments; selected shipment awaiting refresh'],
+    [
+      '0 شحنات؛ الشحنة المحددة بانتظار التحديث',
+      'شحنة واحدة؛ الشحنة المحددة بانتظار التحديث',
+      'شحنتان؛ الشحنة المحددة بانتظار التحديث',
+      '3 شحنات؛ الشحنة المحددة بانتظار التحديث',
+      '11 شحنةً؛ الشحنة المحددة بانتظار التحديث',
+      '100 شحنة؛ الشحنة المحددة بانتظار التحديث',
+    ],
+  ],
+  [
+    'baskets.policy.customSelectors',
+    ['1 custom route selector configured.', '2 custom route selectors configured.'],
+    [
+      'تم ضبط 0 محددات مخصصة للمسارات.',
+      'تم ضبط محدد مخصص واحد للمسارات.',
+      'تم ضبط محددين مخصصين للمسارات.',
+      'تم ضبط 3 محددات مخصصة للمسارات.',
+      'تم ضبط 11 محددًا مخصصًا للمسارات.',
+      'تم ضبط 100 محدد مخصص للمسارات.',
+    ],
+  ],
   // platform access
   [
     'platformAccess.accessModule.permissions2',
@@ -1128,6 +1731,146 @@ const ROWS: readonly Row[] = [
       'تمت أرشفة {ok} من أصل 11 عرضًا (فشل {fail}).',
       'تمت أرشفة {ok} من أصل 100 عرض (فشل {fail}).',
     ],
+  ],
+  // shell
+  [
+    'shell.status.runs',
+    ['1 run', '2 runs'],
+    ['0 تشغيلات', 'تشغيل واحد', 'تشغيلان', '3 تشغيلات', '11 تشغيلًا', '100 تشغيل'],
+  ],
+  [
+    'shell.ladder.policyFields',
+    ['1 policy field', '2 policy fields'],
+    [
+      '0 حقول للسياسة',
+      'حقل واحد للسياسة',
+      'حقلان للسياسة',
+      '3 حقول للسياسة',
+      '11 حقلًا للسياسة',
+      '100 حقل للسياسة',
+    ],
+  ],
+  [
+    'shell.table.exported',
+    ['Exported 1 row', 'Exported 2 rows'],
+    [
+      'تم تصدير 0 صفوف',
+      'تم تصدير صف واحد',
+      'تم تصدير صفين',
+      'تم تصدير 3 صفوف',
+      'تم تصدير 11 صفًا',
+      'تم تصدير 100 صف',
+    ],
+  ],
+  [
+    'shell.table.referencesCopied',
+    ['Copied 1 record reference', 'Copied 2 record references'],
+    [
+      'تم نسخ 0 مراجع للسجلات',
+      'تم نسخ مرجع واحد للسجلات',
+      'تم نسخ مرجعين للسجلات',
+      'تم نسخ 3 مراجع للسجلات',
+      'تم نسخ 11 مرجعًا للسجلات',
+      'تم نسخ 100 مرجع للسجلات',
+    ],
+  ],
+  [
+    'shell.table.filters',
+    ['1 filter', '2 filters'],
+    ['0 عوامل تصفية', 'عامل تصفية واحد', 'عاملا تصفية', '3 عوامل تصفية', '11 عامل تصفية', '100 عامل تصفية'],
+  ],
+  // shipments
+  [
+    'shipments.evidence.artifactsLinked',
+    ['1 artifact linked', '2 artifacts linked'],
+    [
+      '0 ملفات مرتبطة',
+      'ملف مرتبط واحد',
+      'ملفان مرتبطان',
+      '3 ملفات مرتبطة',
+      '11 ملفًا مرتبطًا',
+      '100 ملف مرتبط',
+    ],
+  ],
+  [
+    'shipments.page.bulkPrintQueued',
+    ['Print queued for 1 shipment', 'Print queued for 2 shipments'],
+    [
+      'أُضيفت طباعة 0 شحنات إلى قائمة الانتظار',
+      'أُضيفت طباعة شحنة واحدة إلى قائمة الانتظار',
+      'أُضيفت طباعة شحنتين إلى قائمة الانتظار',
+      'أُضيفت طباعة 3 شحنات إلى قائمة الانتظار',
+      'أُضيفت طباعة 11 شحنةً إلى قائمة الانتظار',
+      'أُضيفت طباعة 100 شحنة إلى قائمة الانتظار',
+    ],
+  ],
+  [
+    'shipments.page.bulkCancelPreviewReadyCount',
+    ['Bulk cancel preview ready - 1 row', 'Bulk cancel preview ready - 2 rows'],
+    [
+      'معاينة الإلغاء الجماعي جاهزة - 0 صفوف',
+      'معاينة الإلغاء الجماعي جاهزة - صف واحد',
+      'معاينة الإلغاء الجماعي جاهزة - صفان',
+      'معاينة الإلغاء الجماعي جاهزة - 3 صفوف',
+      'معاينة الإلغاء الجماعي جاهزة - 11 صفًا',
+      'معاينة الإلغاء الجماعي جاهزة - 100 صف',
+    ],
+  ],
+  [
+    'shipments.page.bulkCancelAppliedToCount',
+    ['Bulk cancel applied to 1 row', 'Bulk cancel applied to 2 rows'],
+    [
+      'طُبّق الإلغاء الجماعي على 0 صفوف',
+      'طُبّق الإلغاء الجماعي على صف واحد',
+      'طُبّق الإلغاء الجماعي على صفين',
+      'طُبّق الإلغاء الجماعي على 3 صفوف',
+      'طُبّق الإلغاء الجماعي على 11 صفًا',
+      'طُبّق الإلغاء الجماعي على 100 صف',
+    ],
+  ],
+  [
+    'shipments.page.resortedCountShipments',
+    ['Resorted 1 shipment', 'Resorted 2 shipments'],
+    [
+      'أُعيد فرز 0 شحنات',
+      'أُعيد فرز شحنة واحدة',
+      'أُعيد فرز شحنتين',
+      'أُعيد فرز 3 شحنات',
+      'أُعيد فرز 11 شحنةً',
+      'أُعيد فرز 100 شحنة',
+    ],
+  ],
+  [
+    'shipments.page.queuedLabelReprintsQueuedSkipped',
+    [
+      '1 label reprint queued · {skipped} skipped without an active label',
+      '2 label reprints queued · {skipped} skipped without an active label',
+    ],
+    [
+      'أُضيفت إعادة طباعة 0 ملصقات إلى قائمة الانتظار · المتخطاة لعدم وجود ملصق نشط: {skipped}',
+      'أُضيفت إعادة طباعة ملصق واحد إلى قائمة الانتظار · المتخطاة لعدم وجود ملصق نشط: {skipped}',
+      'أُضيفت إعادة طباعة ملصقين إلى قائمة الانتظار · المتخطاة لعدم وجود ملصق نشط: {skipped}',
+      'أُضيفت إعادة طباعة 3 ملصقات إلى قائمة الانتظار · المتخطاة لعدم وجود ملصق نشط: {skipped}',
+      'أُضيفت إعادة طباعة 11 ملصقًا إلى قائمة الانتظار · المتخطاة لعدم وجود ملصق نشط: {skipped}',
+      'أُضيفت إعادة طباعة 100 ملصق إلى قائمة الانتظار · المتخطاة لعدم وجود ملصق نشط: {skipped}',
+    ],
+  ],
+  [
+    'shipments.page.queuedLabelReprintsQueued',
+    ['1 label reprint queued', '2 label reprints queued'],
+    [
+      'أُضيفت إعادة طباعة 0 ملصقات إلى قائمة الانتظار',
+      'أُضيفت إعادة طباعة ملصق واحد إلى قائمة الانتظار',
+      'أُضيفت إعادة طباعة ملصقين إلى قائمة الانتظار',
+      'أُضيفت إعادة طباعة 3 ملصقات إلى قائمة الانتظار',
+      'أُضيفت إعادة طباعة 11 ملصقًا إلى قائمة الانتظار',
+      'أُضيفت إعادة طباعة 100 ملصق إلى قائمة الانتظار',
+    ],
+  ],
+  [
+    'shipments.reschedule.remainingSpots',
+    ['1 spot', '2 spots'],
+    ['0 أماكن', 'مكان واحد', 'مكانان', '3 أماكن', '11 مكانًا', '100 مكان'],
   ],
   // support cases
   [

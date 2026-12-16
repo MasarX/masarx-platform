@@ -160,7 +160,13 @@ const NOISE = [
   process.stdout.write(`· Warming up dev server at ${BASE}${WARMUP_PATH} (timeout ${WARMUP_TIMEOUT_MS}ms)…\n`);
   try {
     await page.goto(`${BASE}${WARMUP_PATH}`, { waitUntil: 'load', timeout: WARMUP_TIMEOUT_MS });
-    await page.waitForTimeout(750);
+    await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {});
+    await page
+      .waitForFunction(
+        () => (document.body?.innerText ?? '').trim().length > 0,
+        { timeout: 5000 },
+      )
+      .catch(() => {});
     process.stdout.write(`· Warm-up complete.\n\n`);
   } catch (e) {
     process.stdout.write(`· Warm-up navigation did not finish within ${WARMUP_TIMEOUT_MS}ms (${String(e.message).slice(0, 80)}); continuing with timed pass.\n\n`);
@@ -186,7 +192,7 @@ const NOISE = [
           { timeout: 5000 },
         )
         .catch(() => {});
-      await page.waitForTimeout(450);
+      await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
       const html = await page.content();
       const bodyText = await page.locator('body').innerText().catch(() => '');
       const charCount = html.length;

@@ -120,7 +120,7 @@ describe("dashboard health readiness", () => {
       expect(dispose).toHaveBeenCalledTimes(1);
       expect(assertions.slice(0, 3)).toEqual([
         { selector: `[data-testid="${appKey}-dashboard-ready"]`, count: 1, timeout: 10_000 },
-        { selector: `[data-testid="${appKey}-dashboard-ready"] exact email`, count: 1, timeout: 10_000 },
+        { selector: `[data-testid="${appKey}-dashboard-ready"] [data-evidence-mask="dashboard-identity"] exact email`, count: 1, timeout: 10_000 },
         { selector: `[data-testid="${appKey}-dashboard-health"]`, count: 1, timeout: 10_000 },
       ]);
       expect(assertions.at(-1)?.selector).toBe(`[data-testid="${appKey}-app-shell-sidebar"] :scope > .opacity-0`);

@@ -160,6 +160,44 @@ describe("DashboardPage", () => {
     expect(mockedCreateUiServerClient).not.toHaveBeenCalled();
   });
 
+  it("starts dashboard configuration and registries while the Portal context is pending", async () => {
+    createAuthenticatedSession();
+    let finishContext!: () => void;
+    const pendingContext = new Promise<void>((resolve) => {
+      finishContext = resolve;
+    });
+    const listLookupValues = jest.fn().mockResolvedValue([]);
+    const uiClient = createUiClientMock({ listLookupValues });
+    const readContext = uiClient.context.getMockImplementation()!;
+    uiClient.context.mockImplementationOnce(async () => {
+      await pendingContext;
+      return readContext();
+    });
+    mockedCreateUiServerClient.mockReturnValue(uiClient);
+
+    const page = DashboardPage({
+      appLabel: "Portal",
+      appKey: "portal",
+      appBasePath: "/portal",
+      testIdPrefix: "portal-dashboard",
+      messages,
+    });
+    try {
+      await waitFor(() => {
+        expect(uiClient.dashboardConfig).toHaveBeenCalledTimes(1);
+        expect(uiClient.commandRegistry).toHaveBeenCalledTimes(1);
+        expect(uiClient.readRegistry).toHaveBeenCalledTimes(1);
+        expect(listLookupValues).toHaveBeenCalledWith("user_type");
+      });
+    } finally {
+      finishContext();
+      await page;
+    }
+
+    render((await page) as ReactElement);
+    expect(screen.getByTestId("portal-dashboard-ready")).toBeVisible();
+  });
+
   it("renders registry-backed command-center lanes with metrics and workflow commands", async () => {
     createAuthenticatedSession();
     const uiClient = createUiClientMock();
@@ -684,16 +722,16 @@ describe("DashboardPage", () => {
     expect(
       screen.getByTestId("console-dashboard-command-center-degraded"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Command registry:")).toBeInTheDocument();
+    expect(screen.getByText("Actions:")).toBeInTheDocument();
     expect(
-      screen.getByText("Unable to load dashboard command registry."),
+      screen.getByText("Unable to load dashboard actions."),
     ).toBeInTheDocument();
     expect(screen.getAllByText("Unavailable").length).toBeGreaterThanOrEqual(2);
     expect(
-      screen.getByText("Command registry did not return workflow coverage."),
+      screen.getByText("Workflow actions could not be loaded."),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Command registry did not return permission coverage."),
+      screen.getByText("Your permitted actions could not be loaded."),
     ).toBeInTheDocument();
     expect(screen.queryByText("0/0")).not.toBeInTheDocument();
     expect(screen.queryByText("0/0 commands")).not.toBeInTheDocument();
@@ -1026,7 +1064,7 @@ describe("DashboardPage", () => {
     expect(
       container.querySelector('a[href="/console/resources/shipments"]'),
     ).toBeNull();
-    expect(screen.queryByText("Metric readback:")).not.toBeInTheDocument();
+    expect(screen.queryByText("Lane counts:")).not.toBeInTheDocument();
     expect(uiClient.dashboardMetrics).not.toHaveBeenCalled();
     expect(uiClient.listResource).not.toHaveBeenCalled();
   });
@@ -1065,7 +1103,7 @@ describe("DashboardPage", () => {
     expect(
       container.querySelector('a[href="/console/resources/shipments"]'),
     ).toBeNull();
-    expect(screen.queryByText("Metric readback:")).not.toBeInTheDocument();
+    expect(screen.queryByText("Lane counts:")).not.toBeInTheDocument();
     expect(uiClient.dashboardMetrics).not.toHaveBeenCalled();
     expect(uiClient.listResource).not.toHaveBeenCalled();
   });
@@ -1090,9 +1128,9 @@ describe("DashboardPage", () => {
     expect(
       screen.getByTestId("console-dashboard-command-center-degraded"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Read registry:")).toBeInTheDocument();
+    expect(screen.getByText("Pages:")).toBeInTheDocument();
     expect(
-      screen.getByText("Unable to load dashboard read registry."),
+      screen.getByText("Unable to load dashboard pages."),
     ).toBeInTheDocument();
     expect(
       screen.getByText("No operator lanes are visible for this scope."),
@@ -1202,9 +1240,9 @@ describe("DashboardPage", () => {
     expect(
       screen.getByTestId("console-dashboard-command-center-degraded"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Registry authority conflicts:")).toBeInTheDocument();
+    expect(screen.getByText("Conflicting settings:")).toBeInTheDocument();
     expect(
-      screen.getByText("Conflicting registry definitions excluded: 1."),
+      screen.getByText("Conflicting definitions left out: 1."),
     ).toBeInTheDocument();
     expect(uiClient.dashboardMetrics).not.toHaveBeenCalled();
     expect(uiClient.listResource).not.toHaveBeenCalled();
@@ -1233,7 +1271,7 @@ describe("DashboardPage", () => {
     expect(
       screen.getByTestId("console-dashboard-command-center-degraded"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Metric readback:")).toBeInTheDocument();
+    expect(screen.getByText("Lane counts:")).toBeInTheDocument();
     expect(
       screen.getByText("0/2 visible lanes returned metrics."),
     ).toBeInTheDocument();

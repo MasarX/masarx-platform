@@ -605,6 +605,36 @@ test("navigation resource and href authority must agree", () => {
   ]);
 });
 
+test("dashboard only compares nested metadata for duplicate resource keys", () => {
+  const readLabel = jest.fn(() => "Status");
+  const resource = {
+    key: "shipments",
+    relation: "api.shipments",
+    capability_read: "shipments.read",
+    column_labels: {
+      get status() {
+        return readLabel();
+      },
+    },
+  };
+  const capabilities = new Set(["shipments.read"]);
+  const registry = { resources: [resource] };
+
+  expect(
+    resolveDashboardResourceReadState("shipments", registry, capabilities).readAllowed,
+  ).toBe(true);
+  expect(readLabel).not.toHaveBeenCalled();
+
+  const conflict = { ...resource, column_labels: { status: "Other" } };
+  expect(
+    resolveDashboardResourceReadState(
+      "shipments",
+      { resources: [resource, conflict] },
+      capabilities,
+    ),
+  ).toMatchObject({ ambiguous: true, readAllowed: false });
+});
+
 test("resource authority folds exact duplicates and rejects conflicting duplicates", () => {
   const resource = {
     key: " Shipments ",

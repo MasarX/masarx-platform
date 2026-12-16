@@ -1,8 +1,7 @@
 name: Publish DEV container images
 
 'on':
-  push:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions: {}
@@ -49,9 +48,9 @@ jobs:
   publish:
     name: publish / Image digest manifest
     needs: ci-gate
-    if: ${{ github.event_name == 'push' && needs.ci-gate.outputs.attempt == github.run_attempt }}
+    if: ${{ github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository) && needs.ci-gate.outputs.attempt == github.run_attempt }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 22
     environment: dev-container-images
     permissions:
       contents: read
@@ -71,6 +70,7 @@ jobs:
         env:
           GATE_ATTEMPT: ${{ needs.ci-gate.outputs.attempt }}
           GHCR_TOKEN: ${{ github.token }}
+          MASARX_ENABLE_GHCR_BUILDCACHE: ${{ vars.MASARX_ENABLE_GHCR_BUILDCACHE || 'false' }}
           DEV_RUNTIME_BROWSER_PROFILE: ${{ secrets.DEV_RUNTIME_BROWSER_PROFILE }}
           DEV_RUNTIME_TURNSTILE_SITE_KEY: ${{ secrets.DEV_RUNTIME_TURNSTILE_SITE_KEY }}
           NEXT_PUBLIC_APP_NAME: ${{ vars.NEXT_PUBLIC_APP_NAME }}
