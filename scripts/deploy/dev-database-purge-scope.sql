@@ -322,16 +322,22 @@ SELECT (SELECT count(*) FROM fixture_events) <= :scope_rows
       WHEN identity_row THEN by_id -> (image ->> 'id')
       ELSE by_id -> a.organization_id::text
     END AS owner) AS subject
+    CROSS JOIN LATERAL (SELECT a.row_old IS NOT NULL
+      AND a.table_name IN (SELECT table_name FROM subject_events)
+      AND (coalesce(a.pk ->> 'id', '') = ''
+        OR jsonb_typeof(a.pk -> 'id') NOT IN ('string', 'number')
+        OR a.row_old -> 'id' IS DISTINCT FROM a.pk -> 'id'
+        OR (a.row_new IS NOT NULL AND a.row_new -> 'id' IS DISTINCT FROM a.pk -> 'id'))
+      AS unproven_subject_key) AS proof
     WHERE a.schema_name = 'public' AND (by_id ?| a.refs
         OR by_subject ?| a.subject_keys OR by_subject ?| a.parents
-        -- Capture stores the new key. If redaction also hid the previous
-        -- key, a transfer out of a nominated relation cannot be ruled out.
-        OR (a.pk ? 'id' AND a.row_new IS NOT NULL AND a.row_old IS NOT NULL
-          AND a.row_old ->> 'id' IS NULL AND a.table_name IN (SELECT table_name FROM subject_events))
+        -- Capture takes the key before redaction and prefers NEW. A missing
+        -- or substituted image ID can hide a transfer on this relation.
+        OR proof.unproven_subject_key
         -- Unowned counters have no alternate route back to the source.
         OR (a.table_name = 'api_gateway_rate_limits' AND image IS NOT NULL
           AND image ->> 'source_id' IS NULL AND EXISTS (SELECT 1 FROM fixture_scopes WHERE kind = 'webhook_sources')))
-      AND (declared IS NULL OR (NOT identity_row AND required IS NULL)
+      AND (proof.unproven_subject_key OR declared IS NULL OR (NOT identity_row AND required IS NULL)
         OR NOT CASE a.op
           WHEN 'INSERT' THEN a.row_old IS NULL AND a.row_new IS NOT NULL
           WHEN 'DELETE' THEN a.row_old IS NOT NULL AND a.row_new IS NULL

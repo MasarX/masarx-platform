@@ -1374,7 +1374,8 @@ function dependentHistory(root, epoch) {
       INSERT INTO api_gateway_rate_limits(source_id,window_start) SELECT source,now() FROM generated;
       INSERT INTO workflow_schedule_triggers(organization_id,scope_type,scope_id,workflow_template_id,next_run_at)
         SELECT org,'client',client,id,now() FROM fixture CROSS JOIN workflow_templates;
-      INSERT INTO audit_redaction_rules VALUES ('public','workflow_schedule_triggers','allowlist',ARRAY['id'],'[REDACTED]');
+      INSERT INTO audit_redaction_rules VALUES ('public','workflow_schedule_triggers','denylist',
+        ARRAY['id','organization_id','scope_id','scope_type'],'[REDACTED]');
       UPDATE workflow_schedule_triggers SET id=gen_random_uuid(),organization_id=live,scope_id=customer FROM generated;
       DELETE FROM audit_redaction_rules;
       INSERT INTO canonical_cities(organization_id,name_canonical,source) SELECT org,'fixture','manual_seed' FROM fixture;
@@ -1425,7 +1426,21 @@ function dependentHistory(root, epoch) {
     };
     const add = (name, at) => `UPDATE later SET created_at=to_timestamp(${at});
       INSERT INTO audit_table_changes SELECT * FROM later WHERE table_name='${name}'`;
-    for (const age of [-1, 1]) refuse(add('workflow_schedule_triggers', epoch + age));
+    const transfer = "WHERE table_name='workflow_schedule_triggers' AND op='UPDATE'";
+    for (const age of [-1, 1]) {
+      const captured = add('workflow_schedule_triggers', epoch + age);
+      refuse(captured);
+      // Retain OLD.id and NEW.id as an allowlist would. Neither age can hide the transfer.
+      refuse(`${captured}; UPDATE audit_table_changes SET
+        row_old=jsonb_build_object('id', (SELECT row_new -> 'id' FROM baseline
+          WHERE table_name='workflow_schedule_triggers')),
+        row_new=jsonb_build_object('id', pk -> 'id') ${transfer}`);
+    }
+    // Missing capture evidence and a hidden DELETE identity also fail closed.
+    refuse(`${add('workflow_schedule_triggers', epoch + 1)};
+      UPDATE audit_table_changes SET pk=NULL ${transfer}`);
+    refuse(`${add('workflow_schedule_triggers', epoch - 1)};
+      UPDATE audit_table_changes SET op='DELETE',row_new=NULL ${transfer}`);
     const resolve = "SELECT resolve_organization_id_for_scope_v1('custom_client',customer)=live FROM generated";
     assert.equal(query(resolve), 't');
     for (const rank of ['1', 'NULL', '10']) {
@@ -1479,6 +1494,26 @@ function dependentHistory(root, epoch) {
     const live = rows.filter(row => active.includes(row.id));
     assert.equal(live.length, 3);
     write(token(), live, 1);
+    reset();
+    // A separately owned row with the same ID across its images remains provable.
+    const beforeUnrelated = token();
+    query(`
+      INSERT INTO workflow_schedule_triggers(organization_id,scope_type,scope_id,workflow_template_id,next_run_at)
+        SELECT live,'client',customer,id,now() FROM generated CROSS JOIN workflow_templates;
+      UPDATE workflow_schedule_triggers SET enabled=false;
+    `);
+    const afterUnrelated = snapshot();
+    const current = token();
+    assert.equal(current.matched, beforeUnrelated.matched);
+    assert.notEqual(current.plan_id, beforeUnrelated.plan_id);
+    reject(apply(stack, beforeUnrelated), 'rewrite-plan-changed');
+    assert.deepEqual(snapshot(), afterUnrelated);
+    assert.equal(receipts(), '0');
+    const liveOwner = query('SELECT live FROM generated');
+    const unrelated = afterUnrelated.filter(row => active.includes(row.id) ||
+      (row.table_name === 'workflow_schedule_triggers' && row.organization_id === liveOwner));
+    assert.equal(unrelated.length, 5);
+    write(current, unrelated, 1);
     reset();
     // Protect the versions and cities even when their own events are older.
     query(`UPDATE audit_table_changes SET created_at=to_timestamp(${epoch}+1)
