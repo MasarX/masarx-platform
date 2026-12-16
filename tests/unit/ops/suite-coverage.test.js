@@ -257,16 +257,45 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
 
   test.each([
     ['direct CLI', 'node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |'],
+    ['playwright cli alias', 'node node_modules/playwright/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['quoted CLI path', 'node "node_modules/@playwright/test/cli.js" test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['single-quoted CLI alias', "node 'node_modules/playwright/cli.js' test -c scripts/ci-hosted/preview-sweep.config.cjs"],
     ['npx', 'npx playwright test --project=console'],
+    ['npx scoped package', 'npx @playwright/test test -c scripts/ci-hosted/preview-sweep.config.cjs'],
     ['npm script', 'npm run test:e2e -- --project=console'],
+    ['npm run-script', 'npm run-script test:e2e'],
+    ['npm workspace flag before run', 'npm --workspace @masarx/console-v2 run test:e2e:console:seed'],
+    ['npm short workspace flag before run', 'npm -w @masarx/console-v2 run test:visual'],
+    ['npm prefix flag before run', 'npm --prefix apps/console-v2 run test:a11y'],
   ])('rejects a public-ci browser leg that bypasses reconciliation: %s', (_label, run) => {
     const mutated = structuredClone(ci);
     mutated.jobs.ui.steps.push({ run });
     expect(() => checkTerminalLegs(mutated, tasks)).toThrow('without terminal-ID reconciliation in ui');
   });
 
-  test('rejects a tasks.cjs browser command that bypasses reconciliation', () => {
-    const bypass = tasks + "\nrun(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', config]);\n";
+  test.each([
+    ['terminal runner', 'node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['browser install', 'node node_modules/@playwright/test/cli.js install chromium'],
+  ])('allows non-bypass public-ci Playwright commands: %s', (_label, run) => {
+    const mutated = structuredClone(ci);
+    mutated.jobs.ui.steps.push({ run });
+    expect(() => checkTerminalLegs(mutated, tasks)).not.toThrow();
+  });
+
+  test.each([
+    ['direct CLI with -c', "run(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', config]);"],
+    ['flag between test and -c', "run(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--workers=1', '-c', config]);"],
+    ['option before test', "run(process.execPath, [require.resolve('@playwright/test/cli'), '-c', config, 'test']);"],
+    ['default config without -c', "run(process.execPath, [require.resolve('@playwright/test/cli'), 'test']);"],
+    ['aliased verb', "const verb = 'test'; run(process.execPath, [require.resolve('@playwright/test/cli'), verb, '-c', config]);"],
+    ['playwright cli alias', "run(process.execPath, [require.resolve('playwright/cli'), 'test', '-c', config]);"],
+    ['npx playwright', "run('npx', ['playwright', 'test']);"],
+    ['npmScript test:e2e', "npmScript('test:e2e');"],
+    ['npmScript test:a11y', "npmScript('test:a11y', 'apps/console-v2');"],
+    ['npmScript test:visual', "npmScript('test:visual', 'apps/console-v2');"],
+    ['npmScript test:e2e:console:seed', "npmScript('test:e2e:console:seed', 'apps/console-v2');"],
+  ])('rejects a tasks.cjs browser command that bypasses reconciliation: %s', (_label, snippet) => {
+    const bypass = tasks + '\n' + snippet + '\n';
     expect(() => checkTerminalLegs(ci, bypass)).toThrow('tasks.cjs runs Playwright without terminal-ID reconciliation');
   });
 

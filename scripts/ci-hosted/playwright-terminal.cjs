@@ -99,6 +99,8 @@ async function runPlaywright(config, { args = [], env = process.env, leg = confi
   const output = path.join(temp, 'results.json');
   // Each hosted config appends ['json'] when this is set; Playwright writes the report here.
   const childEnv = { ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: output };
+  delete childEnv.PLAYWRIGHT_JSON_OUTPUT_FILE;
+  delete childEnv.PLAYWRIGHT_JSON_OUTPUT_DIR;
   const command = [cli(), 'test', '-c', config, ...args];
   let failure;
   try {

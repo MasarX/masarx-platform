@@ -139,17 +139,22 @@ function listJson(command, args, options) {
 
 // Every browser run in public-ci goes through the terminal-ID runner, directly
 // or through a tasks.cjs browser command that calls runPlaywright.
-const rawPlaywright = /(?:@playwright\/test\/cli(?:\.js)?|\bplaywright)\s+test\b|\bnpm (?:run|test)\b.*\btest:(?:e2e|a11y|visual)/;
-const rawTask = /['"]test['"],\s*['"](?:-c|--config)\b/;
+const rawPlaywright = /(?:@playwright\/test(?:\/cli(?:\.js)?)?|\bplaywright(?:\/cli(?:\.js)?)?)\s+test\b|\bnpm\b.*\b(?:run(?:-script)?|test)\b.*\btest:(?:e2e|a11y|visual)\b/;
+const allowedTaskBrowserInstall = /return run\(process\.execPath,\s*\[require\.resolve\(['"]@playwright\/test\/cli['"]\),\s*['"]install['"],\s*['"]--with-deps['"],\s*['"]chromium['"]\]\);/;
+const rawTask = /(?:@playwright\/test(?:\/cli(?:\.js)?)?|\bplaywright\/cli(?:\.js)?|['"]playwright['"]|\btest:(?:e2e|a11y|visual)\b)/;
 function checkTerminalLegs(ci, tasksSource) {
   const raw = [];
   for (const [job, { steps = [] }] of Object.entries(ci.jobs)) {
     for (const { run } of steps) {
-      for (const line of logicalLines(run || '').split('\n')) if (rawPlaywright.test(line)) raw.push(job);
+      for (const line of logicalLines(run || '').split('\n')) {
+        const clean = line.replace(/['"]/g, '');
+        if (rawPlaywright.test(clean)) raw.push(job);
+      }
     }
   }
   assert.deepEqual(raw, [], 'Playwright leg without terminal-ID reconciliation in ' + raw.join(', '));
-  assert(!rawTask.test(tasksSource), 'tasks.cjs runs Playwright without terminal-ID reconciliation');
+  const strippedTasks = tasksSource.replace(allowedTaskBrowserInstall, '');
+  assert(!rawTask.test(strippedTasks), 'tasks.cjs runs Playwright without terminal-ID reconciliation');
 }
 
 function checkPreviewLegs(legs) {
