@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { checkCommand, checkResults } = require('./test-selection-guard.cjs');
 const { jestWalls } = require('./file-cost.cjs');
-const { weightedShards, evidence, partitionPlan, terminalPartition, prLayout, verifyShardPartition, takeProofOutput } = require('./shard-completeness.cjs');
+const { weightedShards, evidence, partitionPlan, terminalPartition, prLayout, verifyShardPartition } = require('./shard-completeness.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { sanitize, failureDetails } = require('./diagnostics.cjs');
 
@@ -265,9 +265,10 @@ function main() {
   // FieldOps runs once on the first UI matrix leg, with its entire inventory.
   const shard = fieldops ? null : shardOption(process.env.JEST_SHARD);
   const proposedDiagnostics = process.env.JEST_DIAGNOSTIC_PROPOSAL === '1';
-  const proof = !proposedDiagnostics && process.env.PR_PARTITION_PROOF === 'true' && lane !== 'integration'
+  const { GITHUB_OUTPUT: proofOutput, PR_PARTITION_PROOF: enabled, ...npmEnv } = process.env;
+  const proof = !proposedDiagnostics && enabled === 'true' && lane !== 'integration'
     ? JSON.parse(process.env.GATE_PROVENANCE) : null;
-  const proofOutput = proof && takeProofOutput();
+  if (proof && !proofOutput) throw new Error('Missing partition output path');
   const suffix = (shard ? `.${shard.replace('/', '-of-')}` : '') + (proposedDiagnostics ? '.proposed' : '');
   const reportName = lane.replace(':', '-') + suffix;
   const list = 'config/ci/known-failures.txt';
@@ -289,13 +290,13 @@ function main() {
     if (!scripts[script]) throw new Error(`Missing package.json script ${script}`);
     if (lane === 'unit' && scripts['pretest:unit']) {
       stage = 'preparation';
-      result = spawnSync('npm', ['run', 'pretest:unit'], { env: process.env, timeout: 120000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      result = spawnSync('npm', ['run', 'pretest:unit'], { env: npmEnv, timeout: 120000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       if (result.error || result.status !== 0) throw new Error('Explicit unit preparation failed');
     }
     stage = 'inventory';
     checkCommand(scripts[script]);
     checkCommand(process.argv.slice(3).join(' '));
-    const env = { ...process.env, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
+    const env = { ...npmEnv, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
       QA_RUN_ID: '', JEST_RETRY_TIMES: '0',
       ...(lane === 'ui' || fieldops ? {} : { NODE_OPTIONS: '--experimental-vm-modules' }) };
     const collect = args => {
@@ -400,6 +401,7 @@ function main() {
     if (summary.unexpected && !fieldops && !proposedDiagnostics && process.env.GITHUB_STEP_SUMMARY && process.env.JEST_ARTIFACT_NAME) {
       // Keep the checkout's reporting code outside the target-base gate process.
       const rendered = spawnSync(process.execPath, ['scripts/ci-hosted/jest-failure-summary.cjs', lane, '--gate'], {
+        env: { ...npmEnv, GITHUB_OUTPUT: proofOutput },
         input: JSON.stringify(verdict.unexpected), stdio: ['pipe', 'ignore', 'ignore'], timeout: 10000,
       });
       if (rendered.error || rendered.status !== 0) console.log('Jest summary unavailable');

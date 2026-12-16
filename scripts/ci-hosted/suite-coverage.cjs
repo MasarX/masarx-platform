@@ -330,12 +330,13 @@ function nightlyCoverage(files, covered) {
     'apps/console-v2/package.json#test:visual', 'apps/console-v2/package.json#test:visual:update']) covered.add(entry);
 }
 
-function unitInventory(files, shards, listJest, base) {
+function jestInventory(lane, files, shards, listJest, base) {
   const assignments = shards.map(index => {
     const shard = index + '/' + shards.length;
-    return weightedJestShard(files, shard, 'unit', base) ?? listJest('--shard=' + shard)
+    return weightedJestShard(files, shard, lane, base) ?? listJest('--shard=' + shard)
       .map(file => path.relative(process.cwd(), file).split(path.sep).join('/'));
   });
+  if (lane === 'ui') return checkUiShards(files, assignments).map(fileEvidence);
   verifyShardPartition(files, assignments, { label: 'Unit Jest', minShards: 2 });
   return assignments.map(evidence);
 }
@@ -369,14 +370,12 @@ function ciCoverage(files, quarantine) {
     if (kind === 'ui:fieldops') {
       const ids = collectedIds(discoverJest('test:' + kind, kind, process.env), coveredFiles, process.cwd());
       partitions[kind] = [{ files: evidence(coveredFiles), ids: evidence(ids) }];
-    } else if (kind === 'unit') {
-      partitions.unit = unitInventory(coveredFiles, logicalShards(kind), listJest);
-    } else if (kind === 'ui') {
-      const shards = logicalShards(kind);
-      uiShards = checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)))
-        .map(files => fileEvidence(files.map(file => path.relative(process.cwd(), file).split(path.sep).join('/'))));
-      partitions.ui = uiShards;
-      uiFiles = coveredFiles.sort();
+    } else {
+      partitions[kind] = jestInventory(kind, coveredFiles, logicalShards(kind), listJest);
+      if (kind === 'ui') {
+        uiShards = partitions.ui;
+        uiFiles = coveredFiles.sort();
+      }
     }
     covered.add('config/tooling/' + config);
     addScripts('package.json', ['test:' + kind]);
@@ -627,4 +626,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { unitInventory, checkPreviewLegs, playwrightCases, inventory, hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };
+module.exports = { jestInventory, checkPreviewLegs, playwrightCases, inventory, hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };

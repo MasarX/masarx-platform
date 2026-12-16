@@ -704,6 +704,7 @@ jobs:
       - name: Check proposed test-result capture
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.unit_subject.outputs.present == 'true' }}
         env:
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
           JEST_DIAGNOSTIC_PROPOSAL: '1'
         run: |
           if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/jest-discovery.cjs scripts/ci-hosted/test-selection-guard.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
@@ -975,6 +976,7 @@ jobs:
         timeout-minutes: 5
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.jest.outputs.present == 'true' }}
         env:
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-ui
           JEST_DIAGNOSTIC_PROPOSAL: '1'
         run: |
           if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/jest-discovery.cjs scripts/ci-hosted/test-selection-guard.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then

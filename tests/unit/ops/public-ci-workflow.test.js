@@ -2076,7 +2076,9 @@ unzip() { printf 'unpacked\n'; }
     expect(inventory.if)
       .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}");
     const guard = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/suite-coverage.cjs'), 'utf8');
-    expect(guard).toContain("checkUiShards(inventory, shards.map(index => listJest('--shard='");
+    expect(guard).toContain('partitions[kind] = jestInventory(kind, coveredFiles, logicalShards(kind), listJest)');
+    expect(guard).toContain("weightedJestShard(files, shard, lane, base) ?? listJest('--shard=' + shard)");
+    expect(guard).toContain("if (lane === 'ui') return checkUiShards(files, assignments).map(fileEvidence)");
     const upload = jobs.unit.steps.find(step => step.name === 'Upload Ui Jest suite inventory');
     expect(upload.if).toBe("${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.suite_coverage.outcome == 'success' }}");
     expect(upload.with).toMatchObject({
@@ -2558,6 +2560,14 @@ unzip() { printf 'unpacked\n'; }
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
+  });
+
+  test.each(['unit', 'ui'])('proposed %s diagnostics reuse the subject Jest cache', lane => {
+    const { steps } = workflow.jobs[lane];
+    const subject = steps.find(step => step.id === 'jest_gate');
+    const capture = steps.find(step => step.name === 'Check proposed test-result capture');
+    expect(subject.env.JEST_CACHE_DIR).toBe('${{ runner.temp }}/jest-cache-' + lane);
+    expect(capture.env.JEST_CACHE_DIR).toBe(subject.env.JEST_CACHE_DIR);
   });
 
   test('pins PR partition verification to the base and keeps physical legs separate from Jest arguments', () => {

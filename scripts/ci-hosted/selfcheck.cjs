@@ -424,8 +424,8 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   assert.ok(Object.values(seconds).every(value => Number.isFinite(value) && value > 0));
   const plan = shards.map(index => weightedJestShard(files, index + '/' + shards.length, 'unit', head));
   assert.deepEqual(plan.flat().sort(), files.sort());
-  const { unitInventory } = require('./suite-coverage.cjs');
-  assert.deepEqual(unitInventory(files, shards, () => assert.fail('Expected weighted Unit inventory'), head), plan.map(evidence));
+  const { jestInventory } = require('./suite-coverage.cjs');
+  assert.deepEqual(jestInventory('unit', files, shards, () => assert.fail('Expected weighted Unit inventory'), head), plan.map(evidence));
   const fallback = measuredDefault(seconds);
   const loads = plan.map(group => group.reduce((sum, file) => sum + (seconds[file] ?? fallback), 0));
   assert.ok(shardSkew(loads).ok, 'Unbalanced Unit Jest shard estimates in seconds: ' + loads.join(', '));
