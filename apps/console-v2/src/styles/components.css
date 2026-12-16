@@ -731,6 +731,11 @@
 .dt__table tbody tr.is-risk td:first-child {
   border-inline-start: 2px solid var(--danger);
 }
+.dt__table .mono,
+.dt__table .cell-date,
+.dt__table .cell-id {
+  white-space: nowrap;
+}
 .dt__table .cell-id {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -748,13 +753,24 @@
   cursor: pointer;
   accent-color: var(--accent);
 }
-.dt__table .dt-th-actions {
-  width: 32px;
+.dt__table .dt-th-actions,
+.dt__table .dt-row-actions {
+  width: var(--s-8);
   position: sticky;
   inset-inline-end: 0;
-  z-index: 4;
   background: var(--paper);
-  box-shadow: -1px 0 0 var(--line);
+}
+/* Keep the divider attached to the sticky cell even with collapsed table borders. */
+.dt__table :is(.dt-th-actions, .dt-row-actions)::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-inline-start: 1px solid var(--line);
+  pointer-events: none;
+}
+.dt__table .dt-th-actions {
+  z-index: 5;
 }
 .dt__table tbody td.is-editable {
   cursor: text;
@@ -835,12 +851,7 @@
 }
 .dt__table .dt-row-actions {
   text-align: center;
-  width: 32px;
-  position: sticky;
-  inset-inline-end: 0;
   z-index: 1;
-  background: var(--paper);
-  box-shadow: -1px 0 0 var(--line);
 }
 .dt__table .dt-row-actions .icon-btn {
   width: 24px; height: 24px;
@@ -1354,6 +1365,32 @@
   .dt__table .scope-pill {
     white-space: nowrap;
     max-width: none;
+  }
+  /* Fade partial labels before the pinned actions. Leave the last column fully reachable. */
+  .dt:has(.dt-th-actions) {
+    --dt-edge: var(--s-8);
+    scroll-padding-inline-end: calc(var(--s-12) + var(--dt-edge));
+  }
+  .dt__table :is(th.dt-th-actions, td.dt-row-actions) {
+    width: var(--s-12);
+    padding-inline: var(--s-2);
+  }
+  .dt__table :is(.dt-th-actions, .dt-row-actions)::after {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 100%;
+    width: var(--dt-edge);
+    background: linear-gradient(to right, transparent, var(--paper) 50%);
+    pointer-events: none;
+  }
+  [dir="rtl"] .dt__table :is(.dt-th-actions, .dt-row-actions)::after {
+    transform: scaleX(-1);
+  }
+  .dt__table :is(th, td):has(+ :is(.dt-th-actions, .dt-row-actions)) {
+    /* The cell follows the table edge even when its isolated value reads left to right. */
+    direction: inherit;
+    padding-inline-end: calc(var(--cell-px) + var(--dt-edge));
   }
   .live-chip {
     flex-wrap: wrap;
