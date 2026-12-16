@@ -891,6 +891,11 @@
   max-width: min(360px, 100%);
   overflow-wrap: anywhere;
 }
+.state__hint > a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .state--denied .state__title { color: var(--warn-ink); }
 .state--error .state__title { color: var(--danger-ink); }
 
