@@ -59,7 +59,7 @@ test('an expired exemption blocks even when its selector still matches', () => {
 });
 
 describe('nightly fixture for role-generated Playwright cases', () => {
-  const { browserAccounts, seedBrowserAccounts } = require('../../../scripts/ci/nightly-local.cjs');
+  const { browserAccounts, seedBrowserAccounts, runBrowserAccounts } = require('../../../scripts/ci/nightly-local.cjs');
   const { origin, ports } = require('../../../scripts/ci-hosted/preview-sweep-fixture.cjs');
   const status = {
     API_URL: origin(ports.fixture), DB_URL: 'postgresql://127.0.0.1:54322/postgres',
@@ -92,8 +92,9 @@ describe('nightly fixture for role-generated Playwright cases', () => {
     const existing = { resource: 'shipments', id: 'existing', href: '/console/resources/shipments' };
     const navigation = { apps: { console: { sections: [{ items: [existing] }] }, portal: { sections: [] } } };
     const capabilities = ['labels.read', 'shipments.read'];
+    const readerCapabilities = jest.fn(() => capabilities);
     const query = jest.fn(async (sql, args) => {
-      if (sql.includes('ui_me_v1')) return { rows: [{ capabilities }] };
+      if (sql.includes('ui_me_v1')) return { rows: [{ capabilities: readerCapabilities() }] };
       if (sql.includes('FROM public.settings')) return { rows: [{ value: structuredClone(navigation), schema_version: 1 }] };
       if (sql.includes('ui_create_shipment_v1')) return { rows: [{ result }] };
       if (sql.includes('ui_list_resource_v1')) return { rows: [{ payload: { items: [{ id: args[0] === 'labels' ? 'label' : 'shipment' }] } }] };
@@ -124,11 +125,11 @@ describe('nightly fixture for role-generated Playwright cases', () => {
         { id: 'synthetic-3', userType: 'client_admin', accessScopeType: 'client', accessScopeId: 'client' },
         { id: 'synthetic-4', userType: 'sender_user', accessScopeType: 'sender', accessScopeId: 'sender' },
         { id: 'synthetic-5', userType: 'account_manager', accessScopeType: 'tenant', accessScopeId: null, provisionRbac: false },
-        { id: 'synthetic-6', userType: 'client_admin', accessScopeType: 'client', accessScopeId: 'client' },
+        { id: 'synthetic-6', userType: 'client_admin', accessScopeType: 'client', accessScopeId: 'client', provisionRbac: false },
       ]);
       expect(setFixtureUserPolicyCapabilities.mock.calls).toEqual([
-        [db, 'organization', 'synthetic-5', ['shipments.read', 'labels.read']],
-        [db, 'organization', 'synthetic-6', ['shipments.read', 'labels.read']],
+        [db, 'organization', 'synthetic-5', ['shipments.read', 'labels.read'], { scopeType: 'tenant', scopeId: 'organization' }],
+        [db, 'organization', 'synthetic-6', ['shipments.read', 'labels.read'], { scopeType: 'client', scopeId: 'client' }],
       ]);
       expect(query.mock.calls.map(([sql]) => sql.trim().split('(')[0])).toEqual([
         'BEGIN', expect.stringContaining('FROM public.settings'), 'SELECT public.upsert_settings_value_v1',
@@ -176,8 +177,22 @@ describe('nightly fixture for role-generated Playwright cases', () => {
       await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Missing nightly browser label sample');
       capabilities.push('settings.request');
       await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Unexpected nightly browser reader permissions');
+      capabilities.pop();
+      for (const grants of [['shipments.read'], ['*', 'labels.read'], [...capabilities, 'labels.download']]) {
+        readerCapabilities.mockReturnValueOnce(capabilities).mockReturnValueOnce(grants);
+        await expect(runBrowserAccounts(status, 'manifest')).rejects.toEqual(
+          new Error('Nightly browser role provisioning failed at check ui_me_v1 for client reader: unexpected capabilities'));
+      }
+      const sensitive = manifest.users[5].email + ' ' + manifest.password;
+      setFixtureUserPolicyCapabilities.mockResolvedValueOnce().mockRejectedValueOnce(
+        Object.assign(new Error(sensitive), { severity: 'ERROR', code: '42501', detail: sensitive }));
+      await expect(runBrowserAccounts(status, 'manifest')).rejects.toEqual(
+        new Error('Nightly browser role provisioning failed at assign policy for client reader: SQLSTATE 42501'));
+      provision.mockRejectedValueOnce(Object.assign(new Error(sensitive), { severity: 'ERROR', code: sensitive }));
+      await expect(runBrowserAccounts(status, 'manifest')).rejects.toEqual(
+        new Error('Nightly browser role provisioning failed at create Auth account for super_admin: operation error'));
       expect(write).toHaveBeenCalledTimes(1);
-      expect(db.end).toHaveBeenCalledTimes(7);
+      expect(db.end).toHaveBeenCalledTimes(12);
     } finally {
       write.mockRestore();
     }
