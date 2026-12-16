@@ -65,7 +65,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px 6px;
+  /* Column gap sits before each separator; .crumb-wrap repeats it after (#2320). */
+  gap: 2px var(--s-1);
   margin-inline-start: var(--s-3);
   padding-block: 4px;
   padding-inline-start: var(--s-3);
@@ -80,6 +81,7 @@
 .topbar__crumbs .crumb-wrap {
   display: inline-flex;
   align-items: center;
+  gap: var(--s-1);
   min-width: 0;
 }
 .topbar__crumbs .crumb {
@@ -172,6 +174,7 @@
   gap: 4px;
 }
 
+/* Paper-surface default: --ink-2 on --paper meets WCAG AA (>= 4.5:1) in light and dark themes (#2461). */
 .icon-btn {
   width: 28px;
   height: 28px;
@@ -179,15 +182,54 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--chrome-ink);
-  opacity: 0.85;
-  transition: background var(--dur-fast), opacity var(--dur-fast);
+  background: transparent;
+  color: var(--ink-2);
+  transition: background var(--dur-fast), color var(--dur-fast), opacity var(--dur-fast);
   font-size: 11px;
   font-weight: 500;
   position: relative;
 }
 .icon-btn:hover {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+.icon-btn:disabled,
+.icon-btn[aria-disabled="true"] {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+.icon-btn:disabled:hover,
+.icon-btn[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--ink-3);
+}
+
+/* Chrome-surface override for the dark top bar and status bar (#2461). */
+.topbar .icon-btn,
+.statusbar .icon-btn {
+  color: var(--chrome-ink);
+  opacity: 0.85;
+}
+.topbar .icon-btn:hover,
+.statusbar .icon-btn:hover {
   background: var(--cmd-bg);
+  color: var(--chrome-ink);
+  opacity: 1;
+}
+.topbar .icon-btn:disabled,
+.topbar .icon-btn[aria-disabled="true"],
+.statusbar .icon-btn:disabled,
+.statusbar .icon-btn[aria-disabled="true"] {
+  color: var(--chrome-ink-soft);
+  opacity: 1;
+  cursor: not-allowed;
+}
+.topbar .icon-btn:disabled:hover,
+.topbar .icon-btn[aria-disabled="true"]:hover,
+.statusbar .icon-btn:disabled:hover,
+.statusbar .icon-btn[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--chrome-ink-soft);
   opacity: 1;
 }
 

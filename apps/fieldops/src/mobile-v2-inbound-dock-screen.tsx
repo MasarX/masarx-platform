@@ -20,7 +20,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { reportUncataloguedLabel } from "./mobile-debug";
@@ -105,19 +105,12 @@ function formatTodayArrivals(
   displayLocale: string,
   copy: FieldOpsStrings["inboundDockScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.todayArrivalsZero
-      : category === "one"
-        ? copy.todayArrivalsOne
-        : category === "two"
-          ? copy.todayArrivalsTwo
-          : category === "few"
-            ? copy.todayArrivalsFew
-            : category === "many"
-              ? copy.todayArrivalsMany
-              : copy.todayArrivalsOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "todayArrivals",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },

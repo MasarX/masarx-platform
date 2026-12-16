@@ -58,6 +58,7 @@ import { seed as seedNamespace, SEED_MODE_ENABLED } from './seed-loader';
 import { fill, readConsoleLocale, translateAdapterMessage } from './i18n-catalog';
 import { getSupabaseClient } from './supabase';
 import { hostedInviteRedirect } from './hosted-redirect';
+import { formatRunDisplayId } from './run-display-id';
 import type { IntegrationPluginMutationOptions } from './data-source/integrations';
 import { asNonEmptyString, type ResourceRow } from './data-source/shared';
 import {
@@ -4900,8 +4901,7 @@ function _projectRouteRunDirectory(): ResourceRow[] {
       aa?.partner?.partner_name ?? aa?.partner?.partner_id ?? null;
     const isPartner =
       lookupRow('route_assignment_mode', aa?.assignment_mode ?? '')?.metadata?.is_partner === true;
-    const compactId = String(rr.id).replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6);
-    const runDisplayId = `RUN-${compactId}`;
+    const runDisplayId = formatRunDisplayId(rr.id);
     return {
       id: rr.id,
       organization_id: rr.organization_id ?? null,
@@ -6594,6 +6594,7 @@ export const ui_get_shipment_timeline_v1 = /* @__PURE__ */ lazyAdapter(loadShipm
 
 // ----------- Dashboard projection (mirrors a planned api.ui_resource_metrics_v1('dashboard_kpis')) -----------
 export const dashboardKpis = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.dashboardKpis);
+export const dashboardWorkCounts = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.dashboardWorkCounts);
 
 // ----------- KPI rollup resolver (Phase F1 / CLAIM-INSIGHTS-REPORTING) -----------
 //
@@ -10469,6 +10470,7 @@ export const api = {
   ui_get_onboarding_readiness_v1, ui_execute_onboarding_bootstrap_v1, ui_get_shipment_timeline_v1,
   // Dashboard
   dashboardKpis,
+  dashboardWorkCounts,
   // KPI rollups (Phase F1 / CLAIM-INSIGHTS-REPORTING) — mirrors the canonical
   // public.kpi_definitions + public.kpi_rollups_daily projection.
   compute_kpi_rollup_v1,

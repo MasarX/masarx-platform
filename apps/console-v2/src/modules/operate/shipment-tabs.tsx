@@ -41,7 +41,7 @@ import {
 } from './shipments';
 
 export function EvidenceTab({ shipment }: { shipment: Shipment }) {
-  const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime } = useI18n();
   const actionsQuery = useResourceList<Record<string, unknown>>('shipment_actions', {
     filter: { shipment_id: shipment.id },
     sort: { key: 'timestamp', dir: 'desc' },
@@ -107,10 +107,7 @@ export function EvidenceTab({ shipment }: { shipment: Shipment }) {
     ? `${lookupDisplayValue('recipient_identity_kind', latest.identityKind, titleCaseKey(latest.identityKind, undefined, t))}${latest.identityLast4 ? fill(t('shipments.evidence.identityEnding'), { last4: latest.identityLast4 }) : ''}`
     : t('shipments.evidence.notCaptured');
   const artifactSummary = latest.artifactIds.length
-    ? fill(
-      latest.artifactIds.length === 1 ? t('shipments.evidence.artifactsLinkedOne') : t('shipments.evidence.artifactsLinkedOther'),
-      { count: latest.artifactIds.length },
-    )
+    ? tCount('shipments.evidence.artifactsLinked', latest.artifactIds.length)
     : t('shipments.evidence.noArtifactBundle');
   const payment = latest.paymentCollection ?? null;
   const paymentCurrency = payment?.currency ?? shipment.cod_currency ?? '';

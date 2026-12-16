@@ -178,15 +178,20 @@ export function formatUiNumber(value: number): string {
   return new Intl.NumberFormat(resolveUiLocale()).format(value);
 }
 
+/** The messages createUiTranslator reads: the given ones, else the shared catalog for the locale's language. */
+export function resolveUiTranslatorMessages(options: UiTranslatorOptions = {}): AbstractIntlMessages {
+  if (hasMessages(options.messages)) return options.messages!;
+  const locale = resolveUiLocale(options.locale);
+  const localeKey = locale.toLowerCase().split("-")[0] ?? locale.toLowerCase();
+  return resolveUiMessages(localeKey) as AbstractIntlMessages;
+}
+
 export function createUiTranslator(
   namespace?: string,
   options: UiTranslatorOptions = {}
 ) {
   const locale = resolveUiLocale(options.locale);
-  const localeKey = locale.toLowerCase().split("-")[0] ?? locale.toLowerCase();
-  const resolvedMessages = hasMessages(options.messages)
-    ? options.messages
-    : (resolveUiMessages(localeKey) as AbstractIntlMessages);
+  const resolvedMessages = resolveUiTranslatorMessages(options);
   return createTranslator<any>({
     locale,
     messages: resolvedMessages as any,

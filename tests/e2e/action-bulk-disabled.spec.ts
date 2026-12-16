@@ -6,10 +6,7 @@ import { getConsoleBasePath, getPortalBasePath } from "./utils/base-paths";
 import { isStrictE2EEnv } from "./utils/env";
 import { hasCapability, resolveCapabilitySet } from "./utils/capabilities";
 import { fetchUserContext } from "./utils/role-matrix";
-import {
-  applyResourceLimit,
-  resolveResourceKeysForUser,
-} from "./utils/core-resource";
+import { resolveResourceKeysForUser } from "./utils/core-resource";
 import {
   ensureBulkActionVisible,
   resolveBulkActionsTestIdPrefix,
@@ -122,14 +119,14 @@ for (const config of appConfigs) {
         const sections = Array.isArray(context.navigation.sections)
           ? context.navigation.sections
           : [];
-        const resourceKeys = applyResourceLimit(
-          resolveResourceKeysForUser({
-            sections,
-            readRegistry: context.readRegistry,
-            commandRegistry: context.commandRegistry,
-            capabilities: context.me?.capabilities ?? null,
-          })
-        );
+        // The download target search makes no requests, so search every readable resource;
+        // the core resource limit would drop low-ranked resources such as labels.
+        const resourceKeys = resolveResourceKeysForUser({
+          sections,
+          readRegistry: context.readRegistry,
+          commandRegistry: context.commandRegistry,
+          capabilities: context.me?.capabilities ?? null,
+        });
         if (resourceKeys.length === 0) continue;
         const actionTarget = resolveDownloadAction({
           resourceKeys,

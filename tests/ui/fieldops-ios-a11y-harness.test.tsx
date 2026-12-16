@@ -130,7 +130,7 @@ describe("MobileIosA11yHarness (#1277)", () => {
 
     // 4. sync_banner
     advanceTo("sync_banner");
-    const syncBannerText = EN_STRINGS.shell.pendingOffline.replace("{count}", "2");
+    const syncBannerText = "2 pending · offline";
     expect(screen.getByRole("button", { name: syncBannerText })).toBeTruthy();
     expect(announce).toHaveBeenCalledWith(syncBannerText);
     expect(getLogText()).toContain(syncBannerText);

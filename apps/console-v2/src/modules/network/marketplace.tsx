@@ -1361,9 +1361,7 @@ export function MarketplaceModule() {
           className="state__hint"
           style={{ margin: 0, fontSize: 11, lineHeight: 1.4 }}
         >
-          {t('marketplace.award.hintBefore')}{' '}
-          <code className="mono">marketplace.award_offer</code>{/* i18n-literal-ok: RPC action key */}
-          {t('marketplace.award.hintAfter')}
+          {t('marketplace.award.hint')}
         </p>
       </div>
     );
@@ -3380,7 +3378,7 @@ export function MarketplaceModule() {
               delta={
                 avgReputation == null
                   ? t('marketplace.kpi.noSnapshots')
-                  : fill(t('marketplace.kpi.acrossParticipants'), { n: fmtNumber(reputationByParticipant.size) })
+                  : tCount('marketplace.kpi.acrossParticipants', reputationByParticipant.size)
               }
               tone={
                 avgReputation == null

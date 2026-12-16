@@ -6,7 +6,7 @@ const messages: CatalogShape<typeof English> = {
   platformMobilePolicy: {
     changeRequestForm: {
       proposeFailed: 'فشل الاقتراح · {value}',
-      submitsViaRequestSettings: 'يُرسل عبر request_settings_change_v1. سلسلة الحسم: {resolverName} -> resolve_settings_row_from_policy_context_v1.',
+      submitsViaRequestSettings: 'يُرسل طلب تغيير إعدادات لهذه السياسة.',
       scope: 'النطاق',
       proposedValueJsonValidated: 'القيمة المقترحة (JSON · يتحقق منها الخادم)',
       justification: 'المبرر',
@@ -38,8 +38,8 @@ const messages: CatalogShape<typeof English> = {
       fieldOps: 'العمليات الميدانية',
       driverKhalidAlOtaibi: 'السائق · خالد العتيبي',
       noSurfacesResolved: 'لم تُحسم أي واجهات.',
-      lockThresholdKphDriver: 'حد القفل lock_threshold_kph = {lockKph} · driver_safety_policy',
-      driverSafetyPolicyPending: 'driver_safety_policy · بانتظار الحسم',
+      lockThresholdKphDriver: 'القفل فوق {lockKph} كم/س · سياسة سلامة السائق',
+      driverSafetyPolicyPending: 'سياسة سلامة السائق · بانتظار الحسم',
       simulatedFieldopsShell: 'واجهة FieldOps المحاكاة تعيد الحسم عند تعديل السياسات عبر أشكال الحسم المعتمدة — دون سلوك مختلق لواجهة الجوال.',
     },
     mobilePolicyModule: {
@@ -48,7 +48,14 @@ const messages: CatalogShape<typeof English> = {
       policies: 'السياسات · {length}',
       devices: 'الأجهزة',
       platform: 'المنصة',
-      canonicalCategoriesResolverDriven: '{length} من الفئات المعتمدة · تعتمد على الحسم',
+      canonicalCategoriesResolverDriven: {
+        zero: '{count} فئات معتمدة · تعتمد على الحسم',
+        one: 'فئة معتمدة واحدة · تعتمد على الحسم',
+        two: 'فئتان معتمدتان · تعتمد على الحسم',
+        few: '{count} فئات معتمدة · تعتمد على الحسم',
+        many: '{count} فئةً معتمدةً · تعتمد على الحسم',
+        other: '{count} فئة معتمدة · تعتمد على الحسم',
+      },
       youDoNotHave: 'ليس لديك إذن لعرض سياسات الجوال.',
       youDoNotHave2: 'ليس لديك إذن لعرض نشاط الأجهزة المسجلة.',
       mobileAttestationStatusOptions: 'خيارات حالة إقرار الجوال غير مهيأة. أكمل إعداد سياسة الجوال قبل مراجعة الأجهزة.',

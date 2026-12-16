@@ -6,7 +6,7 @@ const messages: CatalogShape<typeof English> = {
   platformConfig: {
     scopeBox: {
       inherit: 'موروث',
-      resolvedFrom: 'مصدر الحسم: resolved_from={resolved_from}',
+      resolvedFrom: 'مصدر الحسم: {resolved_from}',
     },
     resolvedValuePanel: {
       largeSavedPolicyValue: 'تم تلخيص قيمة السياسة المحفوظة الكبيرة لتسهيل مراجعتها. تتوفر التفاصيل الكاملة للسياسة المحفوظة أدناه عند الحاجة.',

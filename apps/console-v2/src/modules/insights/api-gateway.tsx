@@ -3253,7 +3253,7 @@ function kpiWindowLabel(windowMs: number | undefined, t: Translate): string {
 }
 
 function KpiStrip({ kpi, thresholds }: KpiStripProps) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const tl = scopeT(t, 'insightsApiGateway.kpiStrip');
   const errorPct = kpi.total === 0 ? 0 : (kpi.errors / kpi.total) * 100;
   // Strict no-fallback: pass thresholds through unchanged. When a
@@ -3324,7 +3324,7 @@ function KpiStrip({ kpi, thresholds }: KpiStripProps) {
         label={fill(tl('requestsWindowlabel'), { windowLabel: String(windowLabel) })}
         value={kpi.total.toLocaleString()}
         tone="info"
-        delta={fill(tl('errorsCount'), { count: String(kpi.errors) })}
+        delta={tCount('insightsApiGateway.kpiStrip.errorsCount', kpi.errors)}
       />
       <KPICard
         label={fill(tl('errorRateWindowlabel'), { windowLabel: String(windowLabel) })}

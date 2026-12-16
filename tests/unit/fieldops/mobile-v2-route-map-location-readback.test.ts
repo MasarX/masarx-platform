@@ -237,7 +237,10 @@ describe("Mobile V2 route-map location ping readback", () => {
       }),
     ).toBe(ROUTE_STOP_ID);
 
-    expect(formatMobileV2RouteMapLocationError(new Error("No GPS"), getStrings("en"))).toBe("No GPS");
+    for (const locale of ["en", "ar"] as const) {
+      const strings = getStrings(locale);
+      expect(formatMobileV2RouteMapLocationError(new Error("No GPS"), strings)).toBe(strings.routeMap.unableToSaveLocation);
+    }
     expect(buildMobileV2RouteMapLocationError("No GPS")).toEqual({
       status: "error",
       pingId: null,

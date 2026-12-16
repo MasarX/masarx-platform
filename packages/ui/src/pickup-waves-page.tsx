@@ -327,7 +327,7 @@ export async function PickupWavesPage({
           <EmptyState
             variant="card"
             title={t("ledger.emptyTitle")}
-            description={t("ledger.emptyDescription")}
+            description={t(canWrite ? "ledger.emptyDescription" : "ledger.emptyDescriptionReadOnly")}
           />
         ) : (
           <div className="grid gap-4">

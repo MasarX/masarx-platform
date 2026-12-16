@@ -16,7 +16,7 @@ const messages = {
     },
     serviceOfferingsModule: {
       rankAndSla: 'Rank {rank} · SLA {duration}',
-      serviceLevelStatusMissing: 'service_level_status/{status} (missing)',
+      serviceLevelStatusMissing: 'Unknown service level status: {status}',
       exampleNumber: 'e.g. {value}',
       exampleSlaLabel: 'e.g. {duration}',
       nonActiveOfferingCount: '{count} non-active',
