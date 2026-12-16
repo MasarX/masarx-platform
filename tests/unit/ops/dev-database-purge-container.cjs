@@ -8,21 +8,27 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 
 const repo = path.resolve(__dirname, '../../..');
-const image = 'postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9';
+const postgres = 'postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9';
+const image = `public.ecr.aws/docker/library/${postgres}`;
 const cutoff = Date.UTC(2025, 0, 2) / 1000;
 
 function rehearse(scenario, epoch = cutoff) {
-  const root = typeof test === 'function' ? repo : path.resolve(process.argv[2] || repo);
+  const underJest = typeof test === 'function';
+  const root = underJest ? repo : path.resolve(process.argv[2] || repo);
   const dir = mkdtempSync(path.join(tmpdir(), 'dev-purge-postgres-'));
+  const dockerConfig = path.join(dir, 'docker-config');
   const name = `dev-purge-${randomUUID()}`;
   let started = false;
   let volume;
-  const docker = (args, options = {}) => {
-    const result = spawnSync('docker', ['--host', 'unix:///var/run/docker.sock', ...args], { encoding: 'utf8', timeout: 60_000, ...options });
+  const docker = (args, env = {}) => {
+    const result = spawnSync('docker', ['--host', 'unix:///var/run/docker.sock', ...args], {
+      encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...env, DOCKER_CONFIG: dockerConfig },
+    });
     if (result.error) throw result.error;
     return result;
   };
   try {
+    mkdirSync(dockerConfig);
     const scripts = path.join(dir, 'scripts/deploy');
     mkdirSync(scripts, { recursive: true });
     for (const file of readdirSync(path.join(root, 'scripts/deploy'))) {
@@ -63,14 +69,17 @@ fi
       }
     }
     cpSync(path.join(root, 'scripts/deploy/dev-database-size.sh'), path.join(scripts, 'driver.sh'));
+    // Direct runs can reuse either cached name. Only ECR may be pulled on a cache miss.
+    const cached = underJest ? undefined : [image, postgres].find(ref =>
+      docker(['image', 'inspect', ref]).status === 0);
     // Initialize and run the server on its local Unix socket, with no network or host database access.
     // Keep the anonymous volume and its cleanup checks. Back it with tmpfs so
     // repeated fixture resets avoid host disk contention without disabling WAL.
-    const start = docker(['run', '-d', ...(typeof test === 'function' ? [] : ['--pull=never']),
+    const start = docker(['run', '-d', ...(cached ? ['--pull=never'] : []),
       '--mount', 'type=volume,dst=/var/lib/postgresql/data,volume-opt=type=tmpfs,volume-opt=device=tmpfs,volume-opt=o=size=192m',
       '--memory=512m', '--cpus=1', '--pids-limit=128', '--name', name, '--network', 'none',
-      '-e', 'POSTGRES_INITDB_ARGS=--no-sync', '-e', 'POSTGRES_PASSWORD', image,
-      'postgres', '-c', 'listen_addresses=', '-c', 'jit=off'], { env: { ...process.env, POSTGRES_PASSWORD: randomUUID() } });
+      '-e', 'POSTGRES_INITDB_ARGS=--no-sync', '-e', 'POSTGRES_PASSWORD', cached || image,
+      'postgres', '-c', 'listen_addresses=', '-c', 'jit=off'], { POSTGRES_PASSWORD: randomUUID() });
     assert.equal(start.status, 0, start.stderr);
     started = true;
     const mounts = docker(['inspect', '--format', '{{range .Mounts}}{{.Type}} {{.Name}}{{end}}', name]);
