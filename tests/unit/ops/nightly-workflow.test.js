@@ -207,7 +207,7 @@ test('always uploads only redacted extended suite diagnostics with policy retent
     'continue-on-error': true,
     with: {
       name: 'nightly-extended-diagnostics-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}',
-      path: 'ci-reports/nightly-extended/summary.txt\nci-reports/nightly-extended/failure-tails.log\n',
+      path: 'ci-reports/nightly-extended/summary.txt\nci-reports/nightly-extended/outcomes.jsonl\n',
       'if-no-files-found': 'warn',
       'include-hidden-files': false,
     },
