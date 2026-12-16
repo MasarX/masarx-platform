@@ -1983,6 +1983,59 @@ describe("WorkflowTemplateStepsBuilder", () => {
     await waitFor(() => expect(fromPort).not.toHaveClass("bg-ui-accent/25"));
   });
 
+  it("keeps a locked template read-only even with the step write capability", () => {
+    const updateResource = jest.fn();
+    mockedCreateUiClient.mockReturnValue({
+      listResource: jest.fn().mockResolvedValue({
+        resource: "lookup_definitions",
+        keys: ["id"],
+        items: [],
+        limit: 25,
+        offset: 0,
+        total: 0,
+      }),
+      createWorkflowTemplateStep: jest.fn(),
+      reorderResource: jest.fn(),
+      updateResource,
+      rpc: jest.fn(),
+    });
+
+    renderWithIntl(
+      <WorkflowTemplateStepsBuilder
+        workflowTemplateId="template-1"
+        templateWritable={false}
+        resourceKey="workflow_template_steps"
+        steps={[
+          {
+            id: "step-1",
+            operation_name: "first_op",
+            transition_condition: "always",
+            next_operation_name: "second_op",
+          },
+          {
+            id: "step-2",
+            operation_name: "second_op",
+            transition_condition: "always",
+          },
+        ]}
+        idKey="id"
+        layout="flow"
+        reorder={{ order_column: "sequence_order", capability: "workflow_runs.write" }}
+        capabilities={["workflow_runs.write"]}
+        capabilityWrite="workflow_runs.write"
+        testIdPrefix="steps-builder"
+      />
+    );
+
+    expect(screen.getByTestId("steps-builder-read-only")).toHaveTextContent(
+      "This template is read-only for you."
+    );
+    expect(screen.getByTestId("steps-builder-add")).toBeDisabled();
+    expect(screen.getByTestId("steps-builder-connect-from-step-1")).toHaveAttribute("draggable", "false");
+    expect(screen.queryByTestId("steps-builder-step-clear-next-step-1")).not.toBeInTheDocument();
+    expect(updateResource).not.toHaveBeenCalled();
+  });
+
   it("clears next operation routing from the flow view", async () => {
     const updateResource = jest
       .fn()

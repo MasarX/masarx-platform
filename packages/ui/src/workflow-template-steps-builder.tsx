@@ -74,6 +74,8 @@ import { scrollRegionProps } from "./scroll-region";
 type WorkflowTemplateStepsBuilderProps = {
   workflowTemplateId: string;
   templateStatus?: string | null;
+  /** False when the server refuses step writes for this template (see studio page). */
+  templateWritable?: boolean;
   resourceKey: string;
   steps: Record<string, unknown>[];
   runs?: Record<string, unknown>[] | null;
@@ -626,6 +628,7 @@ function groupOperationMatches(matches: OperationMatch[]) {
 export function WorkflowTemplateStepsBuilder({
   workflowTemplateId,
   templateStatus,
+  templateWritable = true,
   resourceKey,
   steps,
   runs,
@@ -663,6 +666,7 @@ export function WorkflowTemplateStepsBuilder({
   const resetTestId = resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-reset` : undefined;
   const undoTestId = resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-undo` : undefined;
   const redoTestId = resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-redo` : undefined;
+  const readOnlyTestId = resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-read-only` : undefined;
   const addStepTestId = resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-add` : undefined;
   const addStepModalTestId = resolvedTestIdPrefix
     ? `${resolvedTestIdPrefix}-add-modal`
@@ -841,8 +845,8 @@ export function WorkflowTemplateStepsBuilder({
     [capabilities]
   );
   const reorderCapability = reorder?.capability?.trim() || capabilityWrite?.trim() || null;
-  const reorderAllowed = hasCapability(capabilitySet, reorderCapability);
-  const writeAllowed = hasCapability(capabilitySet, capabilityWrite?.trim() || null);
+  const reorderAllowed = templateWritable && hasCapability(capabilitySet, reorderCapability);
+  const writeAllowed = templateWritable && hasCapability(capabilitySet, capabilityWrite?.trim() || null);
 
   const handleClearNextConfirmOpenChange = React.useCallback(
     (nextOpen: boolean) => {
@@ -2901,7 +2905,14 @@ export function WorkflowTemplateStepsBuilder({
 
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="text-xs text-ui-muted">{t("steps.builder.instructions")}</div>
+      <div className="space-y-1 text-xs text-ui-muted">
+        <div>{t("steps.builder.instructions")}</div>
+        {templateWritable ? null : (
+          <div role="status" data-testid={readOnlyTestId}>
+            {t("steps.builder.readOnly")}
+          </div>
+        )}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
