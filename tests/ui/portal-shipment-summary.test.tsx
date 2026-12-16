@@ -89,7 +89,7 @@ describe.each([
 
   it("leads with the completed shipment, latest customer event and one isolated range", async () => {
     const detail = await openDetail();
-    const summary = screen.getByTestId("portal-resource-summary");
+    const summary = within(detail).getByTestId("portal-resource-summary");
     expect(detail).toHaveAttribute("dir", dir);
     expect(detail.firstElementChild).toBe(summary);
     expect(within(summary).getByRole("heading")).toHaveTextContent(tracking);
@@ -105,7 +105,7 @@ describe.each([
     expect(delivery.querySelectorAll("bdi")).toHaveLength(1);
     expect(delivery.querySelector("bdi")?.textContent).toBe(formatDateTimeRange(start, end, locale, zone));
 
-    const disclosure = within(detail).getByText(copy.allDetails);
+    const disclosure = within(detail).getByText(copy.allDetails, { selector: "summary" });
     const details = disclosure.closest("details")!;
     expect(summary.nextElementSibling).toBe(details);
     expect(details.open).toBe(false);
