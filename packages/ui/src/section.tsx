@@ -131,7 +131,7 @@ export function Section({
       >
         <summary
           className={cn(
-            `flex list-none items-center justify-between gap-3 text-left text-sm text-ui-ink transition ${focusRingClasses}`,
+            `flex list-none items-center justify-between gap-3 text-start text-sm text-ui-ink transition ${focusRingClasses}`,
             variant === "plain"
               ? "rounded-md px-2 py-2 hover:bg-ui-highlight/60 hover:text-ui-ink"
               : "rounded-xl border border-ui-border/60 border-s-2 border-s-ui-accent/30 bg-ui-surface px-4 py-3 shadow-sm hover:bg-ui-highlight/70 hover:text-ui-ink"

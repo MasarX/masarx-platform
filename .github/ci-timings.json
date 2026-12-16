@@ -1,10 +1,10 @@
 {
-  "measured_at": "2026-11-27",
+  "measured_at": "2026-12-14",
   "workflow": ".github/workflows/public-ci.yml",
   "runs": 25,
-  "first_run": 46041801700,
-  "last_run": 46065118081,
-  "basis": "First-attempt successful main merge-group runs. Public CI has no successful main-branch runs. Use GitHub Actions job completion minus start, the slowest successful leg per matrix per run, and nearest-rank p95.",
+  "first_run": 48485895794,
+  "last_run": 48942944716,
+  "basis": "Latest 25 first-attempt successful main merge-group runs (2026-12-10 through 2026-12-12, measured 2026-12-14). Use GitHub Actions job completion minus start, the slowest successful leg per matrix per run, and nearest-rank p95. Enforced against r57 max(3, ceil(p95 * 1.5)).",
   "pull_request_sample": {
     "runs": 32,
     "first_run": 46042073833,
@@ -49,18 +49,22 @@
   },
   "jobs": {
     "database-build": {
-      "measured_at": "2026-12-07T00:57:06Z",
+      "measured_at": "2026-12-14",
       "runs": 25,
-      "p95_minutes": 8.633333,
-      "max_minutes": 8.8,
-      "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636",
-      "basis": "Cold database build job elapsed p95 and maximum across the same completed first attempts recorded in database-pgtap.shard_sample. The build integration projection is recorded in that sample."
+      "first_run": 48485895794,
+      "last_run": 48942944716,
+      "p95_minutes": 13.25,
+      "max_minutes": 14.2,
+      "basis": "From-zero database build job elapsed p95 and maximum across the 25 first-attempt successful main merge-group runs in the top-level 2026-12-14 cohort."
     },
     "database-pgtap": {
-      "measured_at": "2026-12-07T00:57:06Z",
+      "measured_at": "2026-12-14",
       "runs": 25,
-      "p95_minutes": 15.9,
-      "max_minutes": 16.5,
+      "first_run": 48485895794,
+      "last_run": 48942944716,
+      "p95_minutes": 14.883333,
+      "max_minutes": 15.25,
+      "basis": "Slowest Database pgTAP shard (1/6..6/6) elapsed p95 and maximum across the 25 first-attempt successful main merge-group runs in the top-level 2026-12-14 cohort.",
       "shard_sample": {
         "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468717630",
         "scan_start": "2026-11-23T00:57:06Z",
@@ -189,9 +193,9 @@
           "minimum_headroom_percent": 15,
           "workload_deadline_seconds": 1080,
           "formula": "headroom = 1 - 1.11 * (overheadSeconds + sum(fileSeconds)) / (1080 - baseSeconds - 167)",
-          "required_file_seconds": 1551.488,
+          "required_file_seconds": 1557.038,
           "available_file_seconds": 1234.391,
-          "minimum_mean_setup_savings_seconds": 62.176
+          "minimum_mean_setup_savings_seconds": 63.264
         },
         "replay_projection": {
           "formula": "replay wall = database build completion - workflow creation + max(shard job elapsed - migrations stage elapsed)",
@@ -221,13 +225,13 @@
           "overhead_seconds": 17.523,
           "replay_export_reserve_seconds": 38,
           "projected_headroom_percent_by_partition": [
-            15.57,
-            15.52,
-            15.53,
-            15.61,
-            15.65,
-            15.93,
-            15.59
+            15.28,
+            15.25,
+            15.37,
+            15.19,
+            15.48,
+            15.27,
+            15.42
           ],
           "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636",
           "replay_benchmark": {
@@ -242,14 +246,21 @@
       }
     },
     "append-only": {
+      "measured_at": "2026-12-14",
       "runs": 25,
-      "p95_minutes": 0.35,
-      "max_minutes": 0.383333
+      "p95_minutes": 0.55,
+      "max_minutes": 0.683333,
+      "merge_group_p95_minutes": 0.533333,
+      "pull_request_p95_minutes": 0.55
     },
     "unit": {
-      "runs": 0,
-      "status": "unsampled",
-      "reason": "No combined Unit Jest shard 1 and Lint timing sample exists yet. Sample the slowest leg after 25 selected runs.",
+      "measured_at": "2026-12-14",
+      "runs": 25,
+      "status": "sampled",
+      "p95_minutes": 7.766667,
+      "max_minutes": 7.85,
+      "pull_request_p95_minutes": 5.533333,
+      "reason": "Sampled across 25 first-attempt merge-group single-shard (1/1) runs with Lint and 16 non-draft PR two-shard runs.",
       "pre_lint_unit_sample": {
         "runs": 25,
         "p95_minutes": 4.4,
@@ -285,30 +296,34 @@
       }
     },
     "ui": {
-      "runs": 0,
-      "status": "unsampled",
-      "reason": "The single Ui Jest job measured 16.65 minutes at p95 on 192 successful first-attempt pull request runs. Use the unsharded completion-delay sample until the slowest matrix leg has its own sample after 25 selected runs."
+      "measured_at": "2026-12-14",
+      "runs": 25,
+      "status": "sampled",
+      "p95_minutes": 10.283333,
+      "max_minutes": 10.4,
+      "pull_request_p95_minutes": 10.2,
+      "reason": "Sampled slowest matrix leg per run across 25 first-attempt merge-group runs and 13 non-draft PR runs."
     },
     "build-console": {
+      "measured_at": "2026-12-14",
       "runs": 25,
-      "p95_minutes": 4.366667,
-      "max_minutes": 4.5
+      "p95_minutes": 4.0,
+      "max_minutes": 4.15
     },
     "build-portal-landing": {
+      "measured_at": "2026-12-14",
       "runs": 25,
-      "p95_minutes": 2.116667,
-      "max_minutes": 2.133333
+      "p95_minutes": 1.5,
+      "max_minutes": 1.85
     },
     "e2e": {
-      "measured_at": "2026-12-06T23:03:06Z",
-      "runs": 64,
-      "first_run": 47632619175,
-      "last_run": 47711413369,
-      "p95_minutes": 6.683333,
-      "max_minutes": 6.9,
-      "runtime_p95_seconds": 398,
-      "source": "https://github.com/MasarX/masarx-platform/issues/1305",
-      "basis": "First attempts from the latest 100 Public CI merge-group runs after the Console V2 conformance spec landed (#1292). Include 61 green runs with all three browser suites successful and three confirmed axe step timeouts. Exclude superseded cancellations. Use nearest-rank p95 of job and step completion minus start, with timings from the timed-out runs recorded as lower bounds. Job runtime ends at the last completed non-skipped step.",
+      "measured_at": "2026-12-14",
+      "runs": 25,
+      "first_run": 48485895794,
+      "last_run": 48942944716,
+      "p95_minutes": 6.633333,
+      "max_minutes": 7.0,
+      "basis": "First-attempt successful main merge-group runs in the top-level 2026-12-14 25-run cohort. Historical axe step sample (#1305) retained under steps.console_a11y.",
       "steps": {
         "console_a11y": {
           "p95_seconds": 179,
@@ -324,6 +339,7 @@
     "visual-baselines": {
       "runs": 0,
       "status": "unsampled",
+      "p95_minutes": null,
       "reason": "no successful run yet, #297"
     },
     "ci-gate": {
@@ -348,6 +364,44 @@
         { "run": 46445940534, "attempt": 3, "job": 142000144073, "elapsed_seconds": 111 }
       ],
       "reason": "The old limit predates database report aggregation. The two cancellations occurred despite successful gate steps. Both reruns downloaded six shard reports. The shard download took 181 seconds in attempt 2 and 2 seconds in attempt 3. In attempt 3, GitHub recorded completion 93 seconds after the final step. Apply the standard 25% margin to the rerun p95."
+    },
+    "database-replay-build": {
+      "measured_at": "2026-12-14",
+      "runs": 25,
+      "p95_minutes": 13.25,
+      "max_minutes": 14.2,
+      "basis": "Shares identical *database_build_steps with database-build; replay snapshot export added 14.451s in benchmark run 47730135788."
+    },
+    "signed-in-browser": {
+      "measured_at": "2026-12-14",
+      "runs": 13,
+      "p95_minutes": 12.416667,
+      "max_minutes": 12.416667,
+      "legs_p95_minutes": {
+        "console": 12.416667,
+        "fieldops": 10.783333,
+        "portal": 9.75
+      },
+      "basis": "Slowest leg p95 across 13 first-attempt merge-group runs after splitting signed-in-browser into 3 parallel matrix legs."
+    },
+    "fieldops-android-detox": {
+      "measured_at": "2026-12-14",
+      "runs": 25,
+      "p95_minutes": 23.383333,
+      "max_minutes": 23.666667,
+      "called_jobs": {
+        "detox": {
+          "runs": 25,
+          "p95_minutes": 3.15,
+          "max_minutes": 3.333333,
+          "cold_miss_safety_note": "Sampled on SDK-cache-hit runs only; cold Android SDK cache misses download two archives (--max-time 300 each) before saving, so timeout-minutes remains 20 to avoid cache-population deadlock."
+        },
+        "fixture-detox": {
+          "runs": 25,
+          "p95_minutes": 23.383333,
+          "max_minutes": 23.666667
+        }
+      }
     }
   },
   "completion_delay_allowance": {
@@ -542,6 +596,15 @@
         "p95_minutes": 9.733333,
         "max_minutes": 9.866667,
         "p95_job": 145516668348
+      },
+      "cache-maintenance": {
+        "measured_at": "2026-12-14",
+        "runs": 10,
+        "first_run": 48567694326,
+        "last_run": 48945126794,
+        "p95_minutes": 0.233333,
+        "max_minutes": 0.233333,
+        "basis": "Latest 10 first-attempt successful CodeQL push runs on main (2026-12-10 through 2026-12-12, measured 2026-12-14)."
       }
     }
   },
@@ -597,25 +660,34 @@
     }
   },
   "verify_console_v2_worker": {
-    "measured_at": "2026-12-05",
+    "measured_at": "2026-12-14",
     "workflow": ".github/workflows/verify-console-v2-worker.yml",
-    "runs": 6,
-    "first_run": 47225024267,
-    "last_run": 47484234732,
-    "basis": "First-attempt PR #1776 jobs that built Console V2 and exported FieldOps web. Use job completion minus start. Five passed and one hit the 3-minute limit. Treat the cancelled elapsed time as a lower bound. For the interim limit, add the observed elapsed-time spread to the observed maximum to account for the small sample and the cancellation, then apply the standard 25% margin. Resample the combined job under #1044.",
+    "runs": 10,
+    "first_run": 48893771516,
+    "last_run": 49356176377,
+    "basis": "Latest 10 first-attempt successful pull request runs (2026-12-11 through 2026-12-14, measured 2026-12-14). Use job completion minus start and nearest-rank p95.",
     "jobs": {
       "console-v2-worker": {
-        "min_elapsed_seconds": 117,
-        "max_elapsed_seconds": 181,
-        "cancelled_at_limit": [
-          {
-            "run": 47484234732,
-            "job": 145562044400,
-            "elapsed_seconds": 181,
-            "install_seconds": 48,
-            "build_and_bundle_seconds": 122
-          }
-        ]
+        "runs": 10,
+        "p95_minutes": 3.15,
+        "max_minutes": 3.15,
+        "prior_pr_1776_sample": {
+          "measured_at": "2026-12-05",
+          "runs": 6,
+          "first_run": 47225024267,
+          "last_run": 47484234732,
+          "min_elapsed_seconds": 117,
+          "max_elapsed_seconds": 181,
+          "cancelled_at_limit": [
+            {
+              "run": 47484234732,
+              "job": 145562044400,
+              "elapsed_seconds": 181,
+              "install_seconds": 48,
+              "build_and_bundle_seconds": 122
+            }
+          ]
+        }
       }
     },
     "console_only_sample": {
@@ -629,27 +701,87 @@
       "p95_job": 144222440513
     }
   },
-  "nightly": {
-    "workflow": ".github/workflows/nightly.yml",
+  "signed_in_browser": {
+    "measured_at": "2026-12-10",
+    "workflow": ".github/workflows/signed-in-browser.yml",
+    "runs": 2,
+    "first_run": 48496631432,
+    "last_run": 48497479850,
+    "source": "https://github.com/MasarX/masarx-platform/issues/2226#issuecomment-7579531909",
+    "basis": "Initial limits projected from first-attempt serial merge-group jobs. For each leg, add the job start through Chromium install, the elapsed time of that leg's former steps, and the largest observed tail from the end of the last suite through job completion. Use the larger projection for each leg, add 25%, and round up to whole minutes. The timed-out Console workload is a lower bound. Resample the matrix legs after they run in hosted CI under #1044.",
     "jobs": {
+      "fieldops": {
+        "status": "projected",
+        "samples": [
+          {
+            "run": 48496631432,
+            "job": 148980541682,
+            "reported_runtime_seconds": 971,
+            "conclusion": "success",
+            "setup_seconds": 307,
+            "teardown_and_post_seconds": 18,
+            "leg_workload_seconds": { "fieldops": 216, "portal": 177, "console": 256 }
+          },
+          {
+            "run": 48497479850,
+            "job": 148983348600,
+            "reported_runtime_seconds": 1202,
+            "conclusion": "cancelled",
+            "setup_seconds": 321,
+            "teardown_and_post_seconds": 16,
+            "leg_workload_seconds": { "fieldops": 294, "portal": 247, "console": 340 }
+          }
+        ]
+      }
+    }
+  },
+  "nightly": {
+    "measured_at": "2026-12-14",
+    "workflow": ".github/workflows/nightly-suite.yml",
+    "runs": 10,
+    "first_run": 47967828449,
+    "last_run": 49306160437,
+    "wall_p50_minutes": 21.7,
+    "wall_p95_minutes": 30.47,
+    "basis": "Latest 10 scheduled main runs of nightly.yml (2026-12-08 through 2026-12-14). All 10 sampled runs concluded failure in extended-tests; durations reflect red runs. Added read-only workspace and Chromium cache reuse while keeping 1 job to stay within the 22-job peak limit; resample after green runs.",
+    "jobs": {
+      "code-scanning-gate": {
+        "p95_minutes": 0.2,
+        "elapsed_seconds": [12],
+        "measured_at": "2026-12-15",
+        "runs": 1,
+        "run_ids": [49557126318]
+      },
+      "nightly-gate": {
+        "p95_minutes": 0.05,
+        "elapsed_seconds": [3],
+        "measured_at": "2026-12-15",
+        "runs": 1,
+        "run_ids": [49557126318]
+      },
       "extended-tests": {
-        "runs": 0,
-        "status": "unsampled",
-        "reason": "Initial deadline for the previously unscheduled browser and Edge suite. Measure after hosted runs exist."
+        "runs": 10,
+        "status": "sampled-failing-cohort",
+        "p95_minutes": 30.416667,
+        "max_minutes": 30.416667,
+        "reason": "Measured across 10 scheduled runs (all failed); ratcheted from 120m to r57 cap 46m (ceil(30.417 * 1.5)). Resample after green runs with cache reuse."
       }
     }
   },
   "nightly_report": {
     "workflow": ".github/workflows/nightly-bug.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49559822329, 49310346160, 49169990143, 49068525843, 48960808093],
     "jobs": {
       "report": {
-        "runs": 0,
-        "status": "unsampled",
-        "reason": "Initial deadline inherited from the DEV Bug writer. Measure after hosted failure reports exist."
+        "p95_minutes": 0.183333,
+        "elapsed_seconds": [11, 7, 9, 7, 8]
       }
     }
   },
   "deploy": {
+    "measured_at": "2026-11-27",
     "workflow": ".github/workflows/deploy.yml",
     "runs": 10,
     "first_run": 45390654040,
@@ -669,6 +801,7 @@
         "reason": "The sample measures routine DEV deploys. The existing deadline covers a first full apply."
       },
       "label-render-probe": {
+        "sample": "follow_up",
         "runs": 0,
         "status": "unsampled",
         "reason": "Job was added after the historical sample. See follow-up."
@@ -679,11 +812,13 @@
         "reason": "This manual mode does not run on main pushes."
       },
       "console": {
+        "sample": "web_deploy_sample",
         "runs": 10,
         "p95_minutes": 2.233333,
         "max_minutes": 2.233333
       },
       "portal": {
+        "sample": "web_deploy_sample",
         "runs": 10,
         "p95_minutes": 2.133333,
         "max_minutes": 2.133333
@@ -733,6 +868,7 @@
       }
     },
     "follow_up": {
+      "measured_at": "2026-11-27",
       "runs": 16,
       "first_run": 46054881799,
       "last_run": 46066935077,
@@ -781,5 +917,283 @@
         }
       }
     }
+  },
+  "main_fast_guard": {
+    "measured_at": "2026-12-14",
+    "workflow": ".github/workflows/main-fast-guard.yml",
+    "runs": 10,
+    "first_run": 48567694488,
+    "last_run": 48945126762,
+    "basis": "Latest 10 first-attempt successful push runs on main (2026-12-10 through 2026-12-12, measured 2026-12-14). Use slowest matrix leg per run for build and nearest-rank p95.",
+    "jobs": {
+      "build": {
+        "runs": 10,
+        "p95_minutes": 2.233333,
+        "max_minutes": 2.233333
+      },
+      "typecheck": {
+        "runs": 10,
+        "p95_minutes": 1.783333,
+        "max_minutes": 1.783333
+      },
+      "fast-integration": {
+        "runs": 10,
+        "p95_minutes": 0.783333,
+        "max_minutes": 0.783333
+      }
+    }
+  },
+  "verify_prebuilt": {
+    "measured_at": "2026-12-14",
+    "workflow": ".github/workflows/verify-prebuilt.yml",
+    "runs": 10,
+    "first_run": 47849867797,
+    "last_run": 49356176127,
+    "basis": "Latest 10 first-attempt successful pull request runs (2026-12-07 through 2026-12-14, measured 2026-12-14).",
+    "jobs": {
+      "prebuilt": {
+        "runs": 10,
+        "p95_minutes": 2.583333,
+        "max_minutes": 2.583333
+      }
+    }
+  },
+  "secondary_basis": "For the 2026-12-15 run_ids below, use up to five latest successful first attempts on main, with elapsed_seconds in run order (job completion minus start). Nearest-rank p95 equals the maximum for these small cohorts. Nightly rows use successful jobs from scheduled first attempts even if a downstream job failed.",
+  "privacy_on_push": {
+    "workflow": ".github/workflows/privacy-on-push.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49573165199, 49571195152, 49560823484, 49559640308, 49543999923],
+    "jobs": {
+      "privacy": {
+        "p95_minutes": 0.266667,
+        "elapsed_seconds": [13, 11, 12, 16, 15]
+      }
+    }
+  },
+  "dev_deploy_bug": {
+    "workflow": ".github/workflows/dev-deploy-bug.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49559822416, 49549962192, 49533665240, 49518370474, 49479402798],
+    "jobs": {
+      "report": {
+        "p95_minutes": 0.15,
+        "elapsed_seconds": [9, 8, 7, 5, 4]
+      }
+    }
+  },
+  "dev_container_images": {
+    "basis": "Protected main push runs before the Tier 3 cutover. The reusable publisher retains both runner jobs and their measured limits.",
+    "workflow": ".github/workflows/dev-container-images.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49560823522, 49559641572, 49543999929, 49541159723, 49529947334],
+    "jobs": {
+      "ci-gate": {
+        "p95_minutes": 0.183333,
+        "elapsed_seconds": [6, 7, 7, 11, 8]
+      },
+      "publish": {
+        "p95_minutes": 14.15,
+        "elapsed_seconds": [840, 671, 849, 823, 754]
+      }
+    }
+  },
+  "fieldops_android_ci": {
+    "workflow": ".github/workflows/fieldops-android-ci.yml",
+    "measured_at": "2026-12-15",
+    "runs": 3,
+    "run_ids": [48621673229, 46359058118, 46288380486],
+    "jobs": {
+      "build": {
+        "p95_minutes": 13.383333,
+        "elapsed_seconds": [803, 597, 733]
+      },
+      "sign": {
+        "p95_minutes": 0.383333,
+        "elapsed_seconds": [23, 23, 20]
+      }
+    }
+  },
+  "renderer_upgrade_rehearsal": {
+    "workflow": ".github/workflows/renderer-upgrade-rehearsal.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49313643276, 49117404674, 48988918858, 48816200787, 48572364453],
+    "jobs": {
+      "rehearsal": {
+        "p95_minutes": 5.9,
+        "elapsed_seconds": [350, 344, 354, 352, 343]
+      }
+    }
+  },
+  "load_performance": {
+    "workflow": ".github/workflows/load-performance.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49354476336, 49135529420, 49003122083, 48849983473, 48602219558],
+    "jobs": {
+      "load-performance": {
+        "p95_minutes": 8.216667,
+        "elapsed_seconds": [360, 378, 493, 385, 450]
+      }
+    }
+  },
+  "warm_ci_npm_cache": {
+    "workflow": ".github/workflows/warm-ci-npm-cache.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49463890565, 49457814213, 49448069074, 49431613191, 49428370802],
+    "jobs": {
+      "warm": {
+        "p95_minutes": 1.133333,
+        "elapsed_seconds": [33, 67, 46, 68, 41]
+      },
+      "warm-label-renderer": {
+        "p95_minutes": 0.283333,
+        "elapsed_seconds": [7, 7, 17, 7, 8]
+      },
+      "warm-pgtap-images": {
+        "p95_minutes": 0.2,
+        "elapsed_seconds": [11, 11, 12, 10, 11]
+      },
+      "warm-fieldops-gradle": {
+        "p95_minutes": 11.783333,
+        "elapsed_seconds": [707, 7, 10, 7, 7]
+      },
+      "warm-k6-modules": {
+        "p95_minutes": 0.25,
+        "elapsed_seconds": [11, 15, 12, 11, 12]
+      }
+    }
+  },
+  "nightly_dispatch": {
+    "workflow": ".github/workflows/nightly.yml",
+    "measured_at": "2026-12-15",
+    "runs": 5,
+    "run_ids": [49557126318, 49306160437, 49167779162, 49067020982, 48958875771],
+    "jobs": {
+      "classify-ref": {
+        "p95_minutes": 0.05,
+        "elapsed_seconds": [2, 3, 2, 3, 2]
+      }
+    }
+  },
+  "timeout_review": {
+    "owner": "MasarX Delivery",
+    "issue": 1044,
+    "expires": "2027-01-15",
+    "exceptions": [
+      {
+        "status": "unsampled",
+        "reason": "Manual qualification, diagnostics and release operations lack a comparable successful sample. Measure each mode on its next full run.",
+        "jobs": [
+          ".github/workflows/console-v2-auth-qualification.yml/qualify",
+          ".github/workflows/deploy.yml/api-schemas",
+          ".github/workflows/deploy.yml/database-dry-run",
+          ".github/workflows/dev-edge-startup.yml/startup",
+          ".github/workflows/dev-executor-plan-diagnostic.yml/executor-plan",
+          ".github/workflows/dev-outbound-probe.yml/probe",
+          ".github/workflows/dev-sweep-users.yml/provision",
+          ".github/workflows/fieldops-play-internal.yml/reject-non-main",
+          ".github/workflows/fieldops-play-internal.yml/publish",
+          ".github/workflows/guarded-egress-probe.yml/probe",
+          ".github/workflows/production-preflight.yml/verify",
+          ".github/workflows/production-preflight.yml/preflight",
+          ".github/workflows/public-ci.yml/visual-baselines"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "Staging is paused. Measure the staging path after it resumes.",
+        "jobs": [
+          ".github/workflows/deploy-stg.yml/admit",
+          ".github/workflows/deploy-stg.yml/reset",
+          ".github/workflows/deploy-stg.yml/qualify-landing",
+          ".github/workflows/deploy-stg.yml/wipe",
+          ".github/workflows/deploy.yml/console-v2-stg",
+          ".github/workflows/deploy.yml/landing-stg",
+          ".github/workflows/deploy.yml/stg-release-journeys",
+          ".github/workflows/stg-backup.yml/backup-restore",
+          ".github/workflows/deploy.yml/console#inputs.environment == 'stg'",
+          ".github/workflows/deploy.yml/portal#inputs.environment == 'stg'",
+          ".github/workflows/deploy.yml/ingress#inputs.environment == 'stg'",
+          ".github/workflows/deploy.yml/summary#inputs.environment == 'stg'"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "The recorded DEV cohorts predate these jobs. The latest scheduled promotion (49557126318) did not complete them successfully.",
+        "jobs": [
+          ".github/workflows/deploy.yml/console-v2",
+          ".github/workflows/deploy.yml/dev-health",
+          ".github/workflows/deploy.yml/api-caller-proof",
+          ".github/workflows/deploy.yml/signed-in-journeys"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "No successful main run in the last 35 days. Latest failures were 49417627459, 49393917710 and 48356497393 respectively.",
+        "jobs": [
+          ".github/workflows/dev-database-size.yml/size",
+          ".github/workflows/fieldops-ios-a11y.yml/ios-a11y-audit",
+          ".github/workflows/provider-certification.yml/certify"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "Only manual runs 49417023718 and 49416854090 are available. Measure scheduled pruning separately from dry runs.",
+        "jobs": [
+          ".github/workflows/ghcr-package-retention.yml/prune"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "No current version-tag release sample. Measure the next release and its reusable verification job.",
+        "jobs": [
+          ".github/workflows/release-on-tag.yml/publish",
+          ".github/workflows/verify-release-tag.yml/verify"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "The retired provenance placeholder has no normal execution cohort.",
+        "jobs": [
+          ".github/workflows/provenance-on-tag.yml/retired"
+        ]
+      },
+      {
+        "status": "shortcut",
+        "reason": "Routine DEV applies exclude a first full database apply.",
+        "jobs": [
+          ".github/workflows/deploy.yml/database"
+        ]
+      },
+      {
+        "status": "shortcut",
+        "reason": "Preview checks skipped all browser specs. Measure a full browser run.",
+        "jobs": [
+          ".github/workflows/deploy.yml/e2e-report"
+        ]
+      },
+      {
+        "status": "shortcut",
+        "reason": "The SDK cache-hit sample omits the cold archive downloads. Measure a cold miss.",
+        "jobs": [
+          ".github/workflows/fieldops-android-detox.yml/detox"
+        ]
+      },
+      {
+        "status": "shortcut",
+        "reason": "The latest warmer runs do not establish cold population of each archive. Measure verified cache misses separately.",
+        "jobs": [
+          ".github/workflows/warm-ci-npm-cache.yml/warm",
+          ".github/workflows/warm-ci-npm-cache.yml/warm-label-renderer",
+          ".github/workflows/warm-ci-npm-cache.yml/warm-pgtap-images",
+          ".github/workflows/warm-ci-npm-cache.yml/warm-k6-modules"
+        ]
+      }
+    ]
   }
 }

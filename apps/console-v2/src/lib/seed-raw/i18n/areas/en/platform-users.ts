@@ -60,8 +60,8 @@ const messages = {
       grant: 'Grant',
       activeRoles: 'Active roles:',
       revokeDetachesTheSelected: 'Revoke detaches the selected role without altering identity. Grant attaches the role with the canonical lifecycle capability set.',
-      revokeRole: 'Revoke role {roleKey}',
-      grantRole: 'Grant role {roleKey}',
+      revokeRole: 'Revoke role {role}',
+      grantRole: 'Grant role {role}',
     },
     capabilitiesTab: {
       effectivePermissions: 'Effective permissions',

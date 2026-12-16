@@ -58,6 +58,15 @@ function scanPatch(attrSource, parent, sha, report) {
 
 function scanCommit(sha, report) {
   const location = `commit/${sha}`;
+  // Git's date formatters normalize a stored -0000 to +0000. Check the original headers.
+  const headers = git(['cat-file', 'commit', sha]).split('\n\n', 1)[0].split('\n');
+  for (const [role, line] of [['author', 1], ['committer', 2]]) {
+    const entries = headers.filter(header => header.startsWith(`${role} `));
+    if (entries.length !== 1 || !/^[^>]*> \d+ \+0000$/.test(entries[0])) {
+      report(`non-utc-${role}-offset`, `commit/${sha.slice(0, 12)}`, line);
+    }
+  }
+
   const fields = git(['show', '-s', '--no-show-signature', '--format=%an%x00%ae%x00%cn%x00%ce%x00%B', sha, '--']).split('\0');
   if (fields.length !== 5) throw new Error('Invalid commit metadata');
   const [author, authorEmail, committer, committerEmail, message] = fields;
@@ -245,11 +254,11 @@ try {
   else if (mode === '--pre-push' && args.length === 1) prePush(args[0]);
   else if (mode === '--push' && args.length === 3) {
     const [head, ref, defaultBase] = args;
-    if (!isSha(first) || !isSha(head) || head === zero || !isSha(defaultBase) || defaultBase === zero ||
-        !ref?.startsWith('refs/heads/')) {
+    if (!isSha(first) || !isSha(head) || head === zero || !isSha(defaultBase) ||
+        (defaultBase === zero && first !== zero) || !ref?.startsWith('refs/heads/')) {
       throw new Error('Invalid push event');
     }
-    screenPush(first === zero ? '' : first, head, ref, defaultBase);
+    screenPush(first === zero ? '' : first, head, ref, defaultBase === zero ? '' : defaultBase);
   } else main(mode, first);
 } catch {
   if (stagingArtifacts) report('privacy-artifact', 'artifact', 1);

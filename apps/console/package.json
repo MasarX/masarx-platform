@@ -6,7 +6,7 @@
     "dev": "next dev --webpack -p 3001",
     "build": "next build",
     "start": "next start -p 3001",
-    "lint": "eslint .",
+    "lint": "node ../../scripts/ci-hosted/tasks.cjs source --app console --lint --all",
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {

@@ -23,6 +23,7 @@ import {
   type ContextNoticeDiagnosticsEntry,
 } from "./context-notice-diagnostics";
 import { EmptyState } from "./empty-state";
+import { resolveUiDirection } from "./direction-utils";
 import { Dropdown, DropdownContent, DropdownGroup, DropdownItem, DropdownLabel, DropdownTrigger } from "./dropdown";
 import { PageHeader } from "./page-header";
 import {
@@ -65,12 +66,13 @@ import { createUiTranslator, formatUiList, resolveRowDisplayText, resolveUiTimeZ
 import { buildTestId } from "./test-ids";
 import {
   cn,
+  formatCapabilityDenied,
   formatUiError,
   getCapabilityDenial,
-  isolateForLocale,
   isAuthorizationUiError,
   isStatementTimeoutUiError,
 } from "./utils";
+import { missingCapabilityReason } from "./navigation-disabled-reason";
 import {
   extractLookupLabelMaps,
   formatDisplayIdentifierValue,
@@ -1229,7 +1231,7 @@ export async function ResourcePage({
     resource && !importConfigured
       ? t("actions.importDisabled")
       : resource && importCapability && !hasCapability(capabilitySet, importCapability)
-        ? t("actions.importRequiresCapability", { capability: isolateForLocale(importCapability) })
+        ? formatCapabilityDenied(importCapability, missingCapabilityReason())
         : null;
   const importReturnHref = buildHref(safeBaseHref, (() => {
     const params = new URLSearchParams();
@@ -1266,7 +1268,7 @@ export async function ResourcePage({
     detailId ? (
       <div className="space-y-3">
         {detailActions}
-        <Tabs defaultValue="details">
+        <Tabs defaultValue="details" dir={resolveUiDirection(locale)}>
           <TabsList>
             <TabsTrigger value="details">{t("detail.tabs.details")}</TabsTrigger>
             {relatedResults.map((entry) => (
@@ -1457,9 +1459,7 @@ export async function ResourcePage({
 
   const capabilityDeniedKey = capabilityDenial?.capability ?? null;
   const blockedDetail = capabilityDeniedKey
-    ? t("diagnostics.blockedDetailWithCapability", {
-        capability: isolateForLocale(capabilityDeniedKey),
-      })
+    ? formatCapabilityDenied(capabilityDeniedKey, deniedMessage ?? missingCapabilityReason())
     : deniedMessage;
   const blockedDetailNode = buildNoticeDiagnostics({
     rawError: deniedMessage,
