@@ -42,7 +42,9 @@ const criticalInputs = [
   '.github/workflows/public-ci.yml',
   '.github/workflows/dev-container-images.yml',
   '.github/workflows/nightly.yml',
+  'AGENTS.md',
   'CODEOWNERS',
+  'DELIVERY.md',
   'apps/console-v2/vitest.config.ts',
   'apps/console-v2/src/test/setup.ts',
   'config/ci/critical-paths.json',
@@ -140,6 +142,7 @@ test.each(criticalInputs)('changing %s requires a review verdict', async filenam
 });
 
 test.each([
+  'docs/guides/TESTING_GUIDE.md',
   // UI components (server is the exposure boundary per r56 §3)
   'apps/fieldops/App.tsx',
   'apps/console-v2/src/shell/UserMenuDrawer.tsx',
