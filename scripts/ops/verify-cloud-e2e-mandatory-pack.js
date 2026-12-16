@@ -2,7 +2,7 @@
 /**
  * verify-cloud-e2e-mandatory-pack.js
  *
- * Executes mandatory go-live E2E suites for shipments + print labels + role matrix + run-log visibility.
+ * Executes mandatory go-live E2E suites for shipments + labels + role matrix + workflow-run details.
  * Fails closed when any mandatory test is skipped.
  */
 /* eslint-disable no-console */
@@ -29,10 +29,10 @@ const manifestPath = path.resolve(
 
 const mandatorySpecs = [
   path.join('tests', 'e2e', 'action-shipments-actions.spec.ts'),
-  path.join('tests', 'e2e', 'action-shipments-print-labels.spec.ts'),
+  path.join('tests', 'e2e', 'labels-flows.spec.ts'),
   path.join('tests', 'e2e', 'console-role-matrix.spec.ts'),
   path.join('tests', 'e2e', 'portal-role-matrix.spec.ts'),
-  path.join('tests', 'e2e', 'logging.workflow-run-logs-capture.spec.ts'),
+  path.join('tests', 'e2e', 'console-observability-flows.spec.ts'),
 ];
 
 function isTruthy(value) {

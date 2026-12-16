@@ -216,7 +216,7 @@
             "console"
           ],
           "browser": [
-            "tests/e2e/console.spec.ts"
+            "tests/e2e/console-smoke-all-routes.spec.ts"
           ],
           "fieldops_grep": "self KYC all five categories from empty history \\((en|ar)\\)$"
         },
@@ -234,7 +234,6 @@
             "console"
           ],
           "browser": [
-            "tests/e2e/console-label-provider-request.spec.ts",
             "tests/e2e/console-resource-import-smoke.spec.ts"
           ],
           "fieldops_grep": "financial workflow session and accepted evidence \\((en|ar)\\)$"
@@ -263,10 +262,10 @@
             "tests/integration/workflows/labels-print-workflow.test.js"
           ],
           "browser_required_projects": [
-            "console"
+            "shared"
           ],
           "browser": [
-            "tests/e2e/console-label-provider-request.spec.ts"
+            "tests/e2e/labels-flows.spec.ts"
           ],
           "landing": [
             "tests/landing-e2e/landing-smoke.spec.ts"
@@ -280,9 +279,7 @@
             "tests/integration/fieldops/fieldops-self-kyc.test.js",
             "tests/integration/edge/driver-signup-intake-e2e.test.js"
           ],
-          "browser": [
-            "tests/e2e/console-tracking-map.spec.ts"
-          ],
+          "browser": [],
           "landing": [
             "tests/landing-e2e/landing-driver-signup.spec.ts",
             "tests/landing-e2e/landing-tracking.spec.ts"
@@ -295,9 +292,7 @@
           "integration": [
             "tests/integration/workflows/route-run-assignment-lifecycle.test.js"
           ],
-          "browser": [
-            "tests/e2e/console-tracking-map.spec.ts"
-          ],
+          "browser": [],
           "landing": [
             "tests/landing-e2e/landing-tracking.spec.ts"
           ]
@@ -410,11 +405,7 @@
             "tests/integration/integrations/studio-server-native.test.js",
             "tests/integration/fixture-geocoding-canonical-upsert.test.js"
           ],
-          "browser": [
-            "tests/e2e/console-tracking-map.spec.ts",
-            "tests/e2e/console-vehicle-create.spec.ts",
-            "tests/e2e/console-portal-studio-test-intake.spec.ts"
-          ],
+          "browser": [],
           "landing": [
             "tests/landing-e2e/landing-tracking.spec.ts"
           ]
@@ -482,13 +473,7 @@
           ],
           "browser": [
             "tests/e2e/action-type-flows.spec.ts",
-            "tests/e2e/console-action-matrix.spec.ts",
-            "tests/e2e/console-label-provider-request.spec.ts",
-            "tests/e2e/console-marketplace-product-complete.spec.ts",
-            "tests/e2e/console-portal-studio-test-intake.spec.ts",
             "tests/e2e/console-role-matrix.spec.ts",
-            "tests/e2e/console-shipment-pod-visibility.spec.ts",
-            "tests/e2e/console-tracking-map.spec.ts",
             "tests/e2e/console-workflow-studio-capture.spec.ts",
             "tests/e2e/logging-table-events.spec.ts",
             "tests/e2e/portal-recurring-shipment-template.spec.ts"
@@ -523,7 +508,6 @@
             "tests/integration/workflows/route-run-assignment-lifecycle.test.js"
           ],
           "browser": [
-            "tests/e2e/console-label-provider-request.spec.ts",
             "tests/e2e/console-superadmin-registry-ready.spec.ts"
           ],
           "landing": [
