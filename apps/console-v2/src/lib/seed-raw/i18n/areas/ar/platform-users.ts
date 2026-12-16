@@ -62,8 +62,8 @@ const messages: CatalogShape<typeof English> = {
       grant: 'منح',
       activeRoles: 'الأدوار النشطة:',
       revokeDetachesTheSelected: 'يفصل الإلغاء الدور المحدد دون تغيير الهوية. ويربط المنح الدور مع مجموعة صلاحيات دورة الحياة المعتمدة.',
-      revokeRole: 'إلغاء الدور {roleKey}',
-      grantRole: 'منح الدور {roleKey}',
+      revokeRole: 'إلغاء الدور {role}',
+      grantRole: 'منح الدور {role}',
     },
     capabilitiesTab: {
       effectivePermissions: 'الأذونات الفعلية',
