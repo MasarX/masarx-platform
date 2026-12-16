@@ -20,7 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
-import { formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -431,7 +431,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             accessibilityRole="tab"
             accessibilityLabel={
               badgeCount > 0
-                ? shellStrings.tabPending.replace("{label}", () => tab.label).replace("{count}", formatMobileV2Number(badgeCount, ctx.locale))
+                ? selectFieldOpsPluralForm(shellStrings, "tabPending", ctx.locale, badgeCount).replace("{label}", () => tab.label).replace("{count}", formatMobileV2Number(badgeCount, ctx.locale))
                 : tab.label
             }
             accessibilityState={{ selected: active }}

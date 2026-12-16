@@ -273,6 +273,8 @@ export function AppShell({
       flyoutCloseTimer.current = null;
     }, FLYOUT_CLOSE_DELAY_MS);
   }, [cancelFlyoutClose, setFlyoutPersistent]);
+  // #2306 — a pending flyout close must not update the shell after unmount.
+  useEffect(() => cancelFlyoutClose, [cancelFlyoutClose]);
   const handleHoverGroup = useCallback(
     (group: NavSection | null, rect: DOMRect | null) => {
       if (group && rect) {

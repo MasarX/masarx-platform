@@ -255,11 +255,12 @@ function resultDetails(report, verdict, result, root) {
     }),
   };
 }
+const laneArgs = lane => lane === 'ui:fieldops' ? ['--runInBand'] : [];
 function discoverJest(script, lane, env, paths = []) {
   const discoveryEnv = { ...env };
   delete discoveryEnv.UI_JEST_PROGRESS;
   const result = spawnSync('npm', ['run', '--silent', script, '--', '--json', '--reporters=default',
-    '--testRunner=' + path.join(__dirname, 'jest-discovery.cjs'), ...(lane === 'ui:fieldops' ? ['--runInBand'] : []),
+    '--testRunner=' + path.join(__dirname, 'jest-discovery.cjs'), ...laneArgs(lane),
     ...(paths.length ? ['--runTestsByPath', ...paths] : [])], {
     env: discoveryEnv, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 120000,
   });
@@ -270,16 +271,19 @@ function discoverJest(script, lane, env, paths = []) {
 }
 function main() {
   const lane = process.argv[2];
-  if (!['unit', 'ui', 'integration'].includes(lane)) throw new Error('Expected unit, ui or integration');
+  if (!['unit', 'ui', 'ui:fieldops', 'integration'].includes(lane)) throw new Error('Invalid Jest lane');
+  const fieldops = lane === 'ui:fieldops';
   const root = process.cwd();
-  const shard = shardOption(process.env.JEST_SHARD);
+  // FieldOps runs once on the first UI matrix leg, with its entire inventory.
+  const shard = fieldops ? null : shardOption(process.env.JEST_SHARD);
   const proposedDiagnostics = process.env.JEST_DIAGNOSTIC_PROPOSAL === '1';
   const suffix = (shard ? `.${shard.replace('/', '-of-')}` : '') + (proposedDiagnostics ? '.proposed' : '');
+  const reportName = lane.replace(':', '-') + suffix;
   const list = 'config/ci/known-failures.txt';
   let temp; let base; let authority = new Map(); let entries = new Map(); let expected = new Set();
   let report; let verdict; let result; let expectedIds; let stage = 'configuration'; let errorMessage = null;
   try {
-    const config = `config/tooling/jest.config${lane === 'integration' ? '' : `.${lane}`}.js`;
+    const config = `config/tooling/jest.config${lane === 'integration' ? '' : `.${lane.replace(':', '.')}`}.js`;
     if (!fs.existsSync(config)) throw new Error(`Missing ${config}`);
     // One target-owned baseline for all long-lived branches.
     base = targetBase();
@@ -302,9 +306,9 @@ function main() {
     checkCommand(process.argv.slice(3).join(' '));
     const env = { ...process.env, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
       QA_RUN_ID: '', JEST_RETRY_TIMES: '0',
-      ...(lane === 'ui' ? {} : { NODE_OPTIONS: '--experimental-vm-modules' }) };
+      ...(lane === 'ui' || fieldops ? {} : { NODE_OPTIONS: '--experimental-vm-modules' }) };
     const collect = args => {
-      result = spawnSync('npm', ['run', '--silent', script, '--', '--listTests', '--json', ...args], {
+      result = spawnSync('npm', ['run', '--silent', script, '--', '--listTests', '--json', ...laneArgs(lane), ...args], {
         env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 120000,
       });
       if (result.error || result.status !== 0) throw new Error('Jest inventory failed');
@@ -350,7 +354,7 @@ function main() {
     if (shardTiaFiles) {
       console.log(`[jest-tia] ${lane}${shard ? ` shard ${shard}` : ''}: running ${shardTiaFiles.length} TIA-selected test file(s): ${shardTiaFiles.join(', ')}`);
     }
-    result = spawnSync('npm', ['run', script, '--', ...jestArgs, '--json', `--outputFile=${output}`,
+    result = spawnSync('npm', ['run', script, '--', ...laneArgs(lane), ...jestArgs, '--json', `--outputFile=${output}`,
       `--reporters=${require.resolve('./jest-file-wall.cjs')}`, '--reporters=default'], {
       env, timeout: lane === 'ui' ? 240000 : 300000,
       encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
@@ -371,7 +375,7 @@ function main() {
         const suite = report.testResults.find(s => s.assertionResults?.some(t => t.status === 'failed' && identity(path.relative(root, s.name).split(path.sep).join('/'), t.fullName) === id));
         return `${lane}\t${relativeFile(suite.name, root)}\t${id}`;
       }), ''].join('\n');
-    fs.writeFileSync(`ci-reports/known-failures-observed.${lane}${suffix}.txt`, candidate);
+    fs.writeFileSync(`ci-reports/known-failures-observed.${reportName}.txt`, candidate);
     if (!verdict.ok) throw new Error(`Jest gate failed: ${verdict.reasons.join(', ')}`);
   } catch (error) {
     errorMessage = sanitize(error.message);
@@ -385,11 +389,11 @@ function main() {
       unexpected: verdict?.unexpected.length ?? 0, staleOrNotFailed: verdict?.stale.length ?? 0,
       reasons: verdict?.reasons || ['JEST_INFRASTRUCTURE_OR_CONFIGURATION_FAILURE'], ok: verdict?.ok === true };
     fs.mkdirSync('ci-reports', { recursive: true });
-    fs.writeFileSync(`ci-reports/${lane}${suffix}.json`, `${JSON.stringify(summary, null, 2)}\n`);
-    fs.writeFileSync(`ci-reports/jest-results.${lane}${suffix}.json`, `${JSON.stringify({ ...summary, ...resultDetails(report, verdict, result, root) }, null, 2)}\n`);
+    fs.writeFileSync(`ci-reports/${reportName}.json`, `${JSON.stringify(summary, null, 2)}\n`);
+    fs.writeFileSync(`ci-reports/jest-results.${reportName}.json`, `${JSON.stringify({ ...summary, ...resultDetails(report, verdict, result, root) }, null, 2)}\n`);
     console.log(JSON.stringify(summary));
     if (temp) fs.rmSync(temp, { recursive: true, force: true });
-    if (summary.unexpected && !proposedDiagnostics && process.env.GITHUB_STEP_SUMMARY && process.env.JEST_ARTIFACT_NAME) {
+    if (summary.unexpected && !fieldops && !proposedDiagnostics && process.env.GITHUB_STEP_SUMMARY && process.env.JEST_ARTIFACT_NAME) {
       // Keep the checkout's reporting code outside the target-base gate process.
       const rendered = spawnSync(process.execPath, ['scripts/ci-hosted/jest-failure-summary.cjs', lane, '--gate'], {
         input: JSON.stringify(verdict.unexpected), stdio: ['pipe', 'ignore', 'ignore'], timeout: 10000,

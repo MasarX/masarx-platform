@@ -699,7 +699,7 @@ describe("schedule run acceptance receipt", () => {
         triggers={[]}
         triggersTotal={0}
         appBasePath="/portal"
-        capabilities={["workflow_runs.write"]}
+        capabilities={["workflow_runs.write", "lookups.read"]}
         testIdPrefix="schedule-panel"
       />
     );

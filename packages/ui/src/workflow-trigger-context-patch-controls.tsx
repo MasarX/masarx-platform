@@ -159,6 +159,7 @@ export function updateWorkflowTriggerContextPatchText(
 
 export async function loadWorkflowTriggerContextLookupOptions(
   ui: UiLookupClient,
+  access: { canReadLookupValues: boolean },
 ): Promise<WorkflowTriggerContextLookupOptions> {
   const list = typeof ui.listResource === "function" ? ui.listResource.bind(ui) : null;
   const refused: WorkflowTriggerContextLookupList[] = [];
@@ -179,9 +180,14 @@ export async function loadWorkflowTriggerContextLookupOptions(
         onRefusal("senders", { items: [] }),
       )
     : Promise.resolve({ items: [] });
-  const serviceTypesPromise = Promise.resolve()
-    .then(() => ui.listLookupValues?.("service_type"))
-    .catch(onRefusal("serviceTypes", []));
+  // list_lookup_values_v1 refuses roles without lookups.read (client_admin); skip the request the
+  // server would refuse and show the picker as refused instead of logging a 403.
+  if (!access.canReadLookupValues) refused.push("serviceTypes");
+  const serviceTypesPromise = access.canReadLookupValues
+    ? Promise.resolve()
+        .then(() => ui.listLookupValues?.("service_type"))
+        .catch(onRefusal("serviceTypes", []))
+    : Promise.resolve([]);
 
   const [clientsResult, sendersResult, serviceTypeRows] = await Promise.all([
     clientsPromise,
@@ -212,7 +218,7 @@ export async function loadWorkflowTriggerContextLookupOptions(
   return { clients, senders, serviceTypes, refused, loading: false, error: null };
 }
 
-export function useWorkflowTriggerContextLookups(enabled: boolean) {
+export function useWorkflowTriggerContextLookups(enabled: boolean, canReadLookupValues: boolean) {
   const [options, setOptions] = React.useState(createEmptyWorkflowTriggerContextLookupOptions);
   const [attempt, setAttempt] = React.useState(0);
   const retry = React.useCallback(() => setAttempt((current) => current + 1), []);
@@ -221,7 +227,7 @@ export function useWorkflowTriggerContextLookups(enabled: boolean) {
     let cancelled = false;
     setOptions({ ...createEmptyWorkflowTriggerContextLookupOptions(), loading: true });
     void Promise.resolve()
-      .then(() => loadWorkflowTriggerContextLookupOptions(createUiClient()))
+      .then(() => loadWorkflowTriggerContextLookupOptions(createUiClient(), { canReadLookupValues }))
       .then((next) => {
         if (!cancelled) setOptions(next);
       })
@@ -233,7 +239,7 @@ export function useWorkflowTriggerContextLookups(enabled: boolean) {
         });
       });
     return () => { cancelled = true; };
-  }, [attempt, enabled, retry]);
+  }, [attempt, canReadLookupValues, enabled, retry]);
   return options;
 }
 

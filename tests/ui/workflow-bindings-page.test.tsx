@@ -107,6 +107,29 @@ describe("WorkflowBindingsPage", () => {
     jest.resetAllMocks();
   });
 
+  it("marks bindings and inventory read failures so browser tests can report them", async () => {
+    mockWorkflowBindingsPageData();
+    mockedCreateServerClient.mockReturnValue({
+      rpc: jest.fn().mockResolvedValue({ data: null, error: { message: "bindings unavailable" } }),
+      from: jest.fn(() => ({
+        select: jest.fn(() => ({
+          order: jest.fn().mockResolvedValue({ data: null, error: { message: "inventory unavailable" } }),
+        })),
+      })),
+    });
+
+    await renderWorkflowBindingsPage();
+
+    expect(screen.getByTestId("console-workflow-bindings-error")).toHaveTextContent(
+      "Unable to load workflow bindings.",
+    );
+    expect(screen.getByTestId("console-workflow-bindings-inventory-error")).toHaveTextContent(
+      "Unable to load workflow business action inventory.",
+    );
+    expect(screen.queryByTestId("console-workflow-bindings-bindings-table")).toBeNull();
+    expect(screen.queryByTestId("console-workflow-bindings-inventory")).toBeNull();
+  });
+
   it("shows the organization resolved by the bindings RPC for a null tenant identity id", async () => {
     mockWorkflowBindingsPageData({
       scopeId: null,

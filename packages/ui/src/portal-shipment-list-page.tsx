@@ -21,6 +21,7 @@ import {
   settleCapabilityRead,
 } from "./capabilities";
 import { ContextNotice } from "./context-notice";
+import { resolveUiDirection } from "./direction-utils";
 import { resolveDisplayIdentifier } from "./display-identifiers";
 import { EmptyState } from "./empty-state";
 import { focusRingClasses } from "./form-classes";
@@ -687,7 +688,7 @@ export async function PortalShipmentListPage({
 
   const detailBodyContent = detailId ? (
     <div className="space-y-4">
-      <Tabs defaultValue="details">
+      <Tabs defaultValue="details" dir={resolveUiDirection(locale)}>
         <TabsList>
           <TabsTrigger value="details">
             {tResourcePage("detail.tabs.details")}
