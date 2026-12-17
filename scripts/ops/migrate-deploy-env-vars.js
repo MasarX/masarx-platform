@@ -17,7 +17,8 @@
  *   - Rejects unsupported targets and stages whose policy allows zero variables
  *     (such as prod).
  *   - Resolves Supabase project refs by name: <prefix>-<stage>
- *   - Fetches the Supabase anon key via the Management API (token required).
+ *   - Fetches the Supabase legacy anon JWT via the Management API (token
+ *     required) and validates its role and project ref before any mutation.
  *   - Builds and validates the entire write plan against the stage policy before
  *     any mutation, writing only policy-allowed current key names:
  *       SUPABASE_PROJECT_REF, NEXT_PUBLIC_SUPABASE_URL,
@@ -199,7 +200,65 @@ function assertWritableStageTarget(target) {
   }
 }
 
+function assertValidLegacyAnonJwt(anonKey, expectedProjectRef, contextLabel = '') {
+  const label = contextLabel ? ` for ${contextLabel}` : '';
+  const ref = String(expectedProjectRef || '').trim();
+  if (!ref) {
+    throw new Error(`Missing target project ref${label} for legacy anon JWT validation.`);
+  }
+  const match = typeof anonKey === 'string' && anonKey.match(/^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/);
+  if (!match) {
+    throw new Error(
+      `Invalid NEXT_PUBLIC_SUPABASE_ANON_KEY${label}: expected a 3-segment legacy anon JWT, ` +
+      'not a publishable or opaque key.',
+    );
+  }
+  let header;
+  let claims;
+  try {
+    header = JSON.parse(Buffer.from(match[1], 'base64url').toString('utf8'));
+    claims = JSON.parse(Buffer.from(match[2], 'base64url').toString('utf8'));
+  } catch {
+    throw new Error(
+      `Invalid NEXT_PUBLIC_SUPABASE_ANON_KEY${label}: unable to decode base64url JWT header/payload JSON.`,
+    );
+  }
+  if (!header || typeof header !== 'object' || Array.isArray(header)) {
+    throw new Error(`Invalid NEXT_PUBLIC_SUPABASE_ANON_KEY${label}: JWT header must be a JSON object.`);
+  }
+  if (!claims || typeof claims !== 'object' || Array.isArray(claims)) {
+    throw new Error(`Invalid NEXT_PUBLIC_SUPABASE_ANON_KEY${label}: JWT payload must be a JSON object.`);
+  }
+  if (claims.role !== 'anon') {
+    throw new Error(
+      `Invalid NEXT_PUBLIC_SUPABASE_ANON_KEY${label}: expected JWT payload role="anon", ` +
+      `got ${JSON.stringify(claims.role ?? null)}.`,
+    );
+  }
+  if (claims.ref !== ref) {
+    throw new Error(
+      `Invalid NEXT_PUBLIC_SUPABASE_ANON_KEY${label}: JWT payload ref=${JSON.stringify(claims.ref ?? null)} ` +
+      `does not match target project ref "${ref}".`,
+    );
+  }
+  return claims;
+}
+
+function selectLegacyAnonJwt(keys, { stage = '', ghEnvName = '', projectRef = '' } = {}) {
+  const label = [stage, projectRef ? `(${projectRef})` : ''].filter(Boolean).join(' ') || ghEnvName || 'target stage';
+  const legacyAnon = String(keys?.legacyAnon || '').trim();
+  if (!legacyAnon) {
+    throw new Error(
+      `Unable to fetch legacy anon JWT for ${label}: Supabase Management API returned no legacyAnon key ` +
+      '(publishable keys are not accepted for NEXT_PUBLIC_SUPABASE_ANON_KEY).',
+    );
+  }
+  assertValidLegacyAnonJwt(legacyAnon, projectRef, label);
+  return legacyAnon;
+}
+
 function buildStageVariables({ stage, projectRef, supabaseUrl, anonKey, dbAllowedVars }) {
+  assertValidLegacyAnonJwt(anonKey, projectRef, `${stage} (${projectRef})`);
   const variables = [
     { key: 'SUPABASE_PROJECT_REF', value: projectRef },
     { key: 'NEXT_PUBLIC_SUPABASE_URL', value: supabaseUrl },
@@ -239,9 +298,11 @@ function validateMigrationPlan(plan, compiled) {
     }
 
     const plannedVarKeys = new Set();
+    const plannedVarRawValues = new Map();
     for (const item of variables) {
       const key = String(item?.key || '').trim();
-      const value = String(item?.value == null ? '' : item.value).trim();
+      const rawValue = String(item?.value == null ? '' : item.value);
+      const value = rawValue.trim();
       if (!key) {
         throw new Error(`Empty variable key in write plan for stage "${target.stage}".`);
       }
@@ -267,6 +328,21 @@ function validateMigrationPlan(plan, compiled) {
         );
       }
       plannedVarKeys.add(key);
+      plannedVarRawValues.set(key, rawValue);
+    }
+
+    if (plannedVarRawValues.has('NEXT_PUBLIC_SUPABASE_ANON_KEY')) {
+      const targetProjectRef = String(plannedVarRawValues.get('SUPABASE_PROJECT_REF') || '').trim();
+      if (!targetProjectRef) {
+        throw new Error(
+          `Refusing to write NEXT_PUBLIC_SUPABASE_ANON_KEY in "${target.ghEnvName}" without a matching SUPABASE_PROJECT_REF.`,
+        );
+      }
+      assertValidLegacyAnonJwt(
+        plannedVarRawValues.get('NEXT_PUBLIC_SUPABASE_ANON_KEY'),
+        targetProjectRef,
+        `${target.stage} (${target.ghEnvName})`,
+      );
     }
 
     const secretsToDelete = Array.isArray(entry.deleteSecrets) ? entry.deleteSecrets : [];
@@ -335,9 +411,20 @@ async function buildMigrationPlan({
     // objectives:allow SUPABASE_URL Justification: derive canonical Supabase URL from dynamic project ref during GitHub env migration
     const supabaseUrl = `https://${projectRef}.supabase.co`;
 
-    const keys = await getApiKeysFn(projectRef, token, { preferModern: true });
-    const anonKey = String(keys?.anon || '').trim();
-    if (!anonKey) throw new Error(`Unable to fetch anon key for ${target.stage} (${projectRef})`);
+    let keys = await getApiKeysFn(projectRef, token, { preferModern: false });
+    if (!String(keys?.legacyAnon || '').trim()) {
+      // If reveal=false returned unmasked publishable keys while masking legacy keys,
+      // retry once with reveal=true so legacyAnon is retrieved before failing.
+      const revealed = await getApiKeysFn(projectRef, token, { preferModern: false, reveal: true });
+      if (String(revealed?.legacyAnon || '').trim()) {
+        keys = revealed;
+      }
+    }
+    const anonKey = selectLegacyAnonJwt(keys, {
+      stage: target.stage,
+      ghEnvName: target.ghEnvName,
+      projectRef,
+    });
 
     const variables = buildStageVariables({
       stage: target.stage,
@@ -437,6 +524,8 @@ module.exports = {
   resolveStageTarget,
   resolveGitHubEnvironmentName,
   assertWritableStageTarget,
+  assertValidLegacyAnonJwt,
+  selectLegacyAnonJwt,
   buildStageVariables,
   validateMigrationPlan,
   buildMigrationPlan,
