@@ -79,7 +79,7 @@ jobs:
           const { GITHUB_REPOSITORY: repo, GITHUB_SHA: tested_sha, GITHUB_WORKFLOW_REF: workflow,
             GITHUB_WORKFLOW_SHA: workflow_sha, GITHUB_RUN_ID: run_id, GITHUB_RUN_ATTEMPT: attempt,
             GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD } = process.env;
-          const leg = (process.env.JEST_SHARD || process.env.PGTAP_SHARD || '').split('/')[0];
+          const leg = process.env.RUNNER_LEG || (process.env.PGTAP_SHARD || '').split('/')[0];
           const sha = /^[a-f0-9]{40}$/;
           const id = /^[1-9]\d*$/;
           const pr = event === 'pull_request';
@@ -336,6 +336,7 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     outputs:
       provenance: ${{ steps.evidence.outputs.provenance }}
+      partition_selection: ${{ steps.partition_selector.outputs.partition_selection }}
       pr_base: ${{ steps.pr-base.outputs.base }}
       pr_pin_attempt: ${{ steps.pr-base.outputs.attempt }}
       typecheck: ${{ steps.changes.outputs.typecheck }}
@@ -370,7 +371,9 @@ jobs:
           fi
           dir="$RUNNER_TEMP/guards"
           mkdir -p "$dir/scripts/ci-hosted" "$dir/config/ci"
-          for file in scripts/ci-hosted/{base-guard,target-policy,self-gate,pr-metadata-check,identity-guard}.cjs config/ci/commit-identities.json; do
+          for file in scripts/ci-hosted/{base-guard,target-policy,self-gate,pr-metadata-check,identity-guard}.cjs \
+            scripts/ci-hosted/{jest,jest-discovery,jest-file-wall,diagnostics,file-cost,shard-completeness,test-selection-guard,vitest,vitest-discovery}.cjs \
+            config/ci/commit-identities.json; do
             [[ "$(git ls-tree "$base" -- "$file")" == '100644 blob '* ]] || { echo "::error::Missing plain guard $file"; exit 1; }
             git show "$base:$file" > "$dir/$file"
             [[ -s "$dir/$file" ]] || exit 1
@@ -423,6 +426,10 @@ jobs:
             [[ "$(grep -c "^$gate=" <<< "$gates")" == 1 ]]
             grep -Ex "$gate=(true|false)" <<< "$gates" >> "$GITHUB_OUTPUT"
           done
+      - name: Plan selected partitions with the pinned workspace graph
+        id: partition_selector
+        if: github.event_name == 'pull_request'
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia --partition-plan
       - name: Migrations are append-only
         timeout-minutes: 1
         run: |
@@ -539,6 +546,10 @@ jobs:
   unit:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
     outputs:
+      jest_plan: ${{ matrix.shard == 1 && steps.jest_gate.outputs.plan || '' }}
+      jest_1: ${{ matrix.shard == 1 && steps.jest_gate.outputs.reports || '' }}
+      jest_2: ${{ matrix.shard == 2 && steps.jest_gate.outputs.reports || '' }}
+      partition_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.partition_inventory || '' }}
       ui_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}
       self_gate_unit_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.unit || '' }}
       self_gate_unit_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.unit || '' }}
@@ -661,6 +672,7 @@ jobs:
           && (steps.edge_lock_fixture.outcome == 'success' || steps.edge_lock_fixture.outcome == 'skipped') }}
         env:
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
+          PR_PARTITION_PROOF: &pr_proof ${{ github.event_name == 'pull_request' }}
           TIA_MODE: ${{ steps.self_gate.outputs.tia_mode }}
           TIA_TEST_FILES: ${{ steps.self_gate.outputs.affected_unit_tests }}
         run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit
@@ -733,6 +745,7 @@ jobs:
         id: suite_coverage
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
         env:
+          PR_PARTITION_PROOF: *pr_proof
           UI_REQUESTED: ${{ steps.self_gate.outputs.ui != 'false' }}
         run: node scripts/ci-hosted/suite-coverage.cjs
       - name: Upload Ui Jest suite inventory
@@ -832,11 +845,18 @@ jobs:
     env:
       HOSTED_JEST_LANE: unit
       JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+      RUNNER_LEG: ${{ matrix.shard }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   ui:
     name: Ui Jest (${{ matrix.shard }}/${{ strategy.job-total }})
     outputs:
+      jest_plan: ${{ matrix.shard == 1 && steps.jest_gate.outputs.plan || '' }}
+      jest_1: ${{ matrix.shard == 1 && steps.jest_gate.outputs.reports || '' }}
+      jest_2: ${{ matrix.shard == 2 && steps.jest_gate.outputs.reports || '' }}
+      vitest_1: ${{ matrix.shard == 1 && steps.vitest.outputs.reports || '' }}
+      vitest_2: ${{ matrix.shard == 2 && steps.vitest.outputs.reports || '' }}
+      fieldops_1: ${{ matrix.shard == 1 && steps.fieldops.outputs.reports || '' }}
       shard_count: ${{ strategy.job-total }}
       # Each matrix leg owns a distinct output key.
       ui_shard_1: ${{ matrix.shard == 1 && steps.ui_coverage.outputs.report || '' }}
@@ -923,6 +943,7 @@ jobs:
         if: steps.jest.outputs.present == 'true'
         id: jest_gate
         env:
+          PR_PARTITION_PROOF: *pr_proof
           UI_JEST_PROGRESS: '1'
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-ui
         run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui
@@ -981,10 +1002,16 @@ jobs:
         if: >-
           ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success'
           && (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}
-        run: node scripts/ci-hosted/vitest.cjs ${{ matrix.shard }}/${{ strategy.job-total }}
+        id: vitest
+        env:
+          PR_PARTITION_PROOF: *pr_proof
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/vitest.cjs" ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}
-        run: node scripts/ci-hosted/jest.cjs ui:fieldops
+        id: fieldops
+        env:
+          PR_PARTITION_PROOF: *pr_proof
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/jest.cjs" ui:fieldops
       - name: Install lockfile-selected Chromium
         id: chromium
         if: ${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}
@@ -1006,9 +1033,9 @@ jobs:
             echo "Preview sweep locale: $locale"
             SWEEP_LOCALE="$locale" node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
               sed -u -nE \
-                -e '/^SWEEP (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (session|loading|empty|error|denied|complete)$/p' \
-                -e '/^SWEEP-GEOM (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied) [0-9]+ [0-9]+ (-?[0-9]+\.[0-9]{3} ){2}([0-9]+\.[0-9]{3} ){2}(0\.[0-9]{9}|1\.000000000)$/p' \
-                -e '/^SWEEP-FAIL (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied) (new-session|new-context|route-guard|session-cookie|init-session|new-page|open-shell|shell-theme|open-mobile-menu|follow-route-link|close-mobile-menu|open-route|signed-in|marker|marker-in-view|language|direction|theme|mask-covered|screenshot|close-context)$/p' \
+                -e '/^SWEEP (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (session|loading|empty|error|denied|dashboard|complete)$/p' \
+                -e '/^SWEEP-GEOM (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard) [0-9]+ [0-9]+ (-?[0-9]+\.[0-9]{3} ){2}([0-9]+\.[0-9]{3} ){2}(0\.[0-9]{9}|1\.000000000)$/p' \
+                -e '/^SWEEP-FAIL (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard) (new-session|new-context|route-guard|session-cookie|init-session|new-page|open-shell|shell-theme|open-mobile-menu|follow-route-link|close-mobile-menu|open-route|signed-in|marker|marker-in-view|language|direction|theme|mask-covered|screenshot|close-context)$/p' \
                 -e 's/^SWEEP-ERROR (Error: )?strict mode violation: .* resolved to ([0-9]+) elements:$/SWEEP-ERROR strict mode violation: resolved to \2 elements/p' \
                 -e 's/^SWEEP-ERROR *(Error: |- )?(expect\(locator\)\.toBeVisible\(\) failed|Timeout: +[0-9]+ms|Target page, context or browser has been closed|Page crashed|Frame was detached|Execution context was destroyed, most likely because of a navigation)\.?$/SWEEP-ERROR \2/p' \
                 -e '/^PLAYWRIGHT-TERMINAL planned=[0-9]+ executed=[0-9]+ (ok|failed( [A-Z_]+)+)$/p'
@@ -1059,6 +1086,7 @@ jobs:
       HOSTED_JEST_LANE: ui
       JEST_ARTIFACT_NAME: ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       FULL_CI: *full_ci
+      RUNNER_LEG: ${{ matrix.shard }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   build-console:
@@ -1539,6 +1567,13 @@ jobs:
             expected=$(grep -Ex "$key=(true|false)" <<< "$result")
             [[ "$expected" == "$key=$(jq -r --arg key "$key" '.[$key]' <<< "$SELECTOR")" ]] || { echo "::error::Incorrect $key selection"; exit 1; }
           done
+      - name: Verify logical partitions using the pinned base
+        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
+        env:
+          SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
+          UNIT_SHARDS: ${{ toJSON(needs.unit.outputs) }}
+          UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
+        run: node scripts/ci-hosted/test-selection-guard.cjs --verify-pr
       - name: Check pull request title and body format
         id: pr-metadata
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.verdict-checkout.outcome == 'success' }}

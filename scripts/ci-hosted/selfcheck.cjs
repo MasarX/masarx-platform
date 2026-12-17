@@ -532,7 +532,7 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 22;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
@@ -552,20 +552,31 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 
 // Exercise the proposed map at HEAD even when the PR runner uses the target's policy.
 {
-  const { measuredDefault, shardSkew } = require('./shard-completeness.cjs');
+  const { measuredDefault, shardSkew, evidence } = require('./shard-completeness.cjs');
   const { testMatch } = require('../../config/tooling/jest.config.unit.js');
   const files = fs.globSync(testMatch, { cwd: root }).map(file => file.split(path.sep).join('/'));
-  const shards = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard;
+  const shards = matrixAxisValues(readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard, 'schedule');
   const head = targetBase({});
   const { seconds } = require('../../config/ci/jest-unit-timings.json');
   assert.ok(Object.values(seconds).every(value => Number.isFinite(value) && value > 0));
   const plan = shards.map(index => weightedJestShard(files, index + '/' + shards.length, 'unit', head));
   assert.deepEqual(plan.flat().sort(), files.sort());
+  const { jestInventory } = require('./suite-coverage.cjs');
+  assert.deepEqual(jestInventory('unit', files, shards, () => assert.fail('Expected weighted Unit inventory'), head), plan.map(evidence));
   const fallback = measuredDefault(seconds);
   const loads = plan.map(group => group.reduce((sum, file) => sum + (seconds[file] ?? fallback), 0));
   assert.ok(shardSkew(loads).ok, 'Unbalanced Unit Jest shard estimates in seconds: ' + loads.join(', '));
 }
 
+const { prLayout } = require('./shard-completeness.cjs');
+const publicJobs = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs;
+for (const { job, output, legs } of Object.values(prLayout)) {
+  const prShards = matrixAxisValues(publicJobs[job].strategy.matrix.shard, 'pull_request').map(String);
+  for (const leg of new Set(legs)) {
+    assert.ok(prShards.includes(leg), 'Missing physical ' + job + ' leg ' + leg);
+    assert.ok(publicJobs[job].outputs[output + '_' + leg], 'Missing partition output for ' + output + ' leg ' + leg);
+  }
+}
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 // unit and ui start at t=0 in parallel with append-only (+1 concurrent PR wave vs sequential waterfall),
 // and pr-hygiene.yml runs 1 PR report job (+1).
