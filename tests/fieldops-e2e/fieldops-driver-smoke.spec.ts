@@ -1124,7 +1124,7 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
         });
         await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
         await openReadiness(locale);
-        await expect(page.getByText(driver.routeRunId, { exact: false }).first()).toBeVisible();
+        await expectPreShiftHeader(page, db, driver.routeRunId, locale);
         await expect(attestation(locale)).toBeChecked();
         await page.screenshot({
           path: join(artifactDir(), info.project.name + '-driver-readiness-' + locale + '.png'),
@@ -2650,3 +2650,20 @@ test.describe('Arabic COD closeout', () => {
       }, evidence);
     });
 });
+
+// #2590 shows the route code instead of the raw route-run UUID in the pre-shift header;
+// the onboarding readback request and response above still bind the exact routeRunId.
+async function expectPreShiftHeader(page: Page, db: Client, routeRunId: string, locale: LocaleCode) {
+  const { formatMobileV2PreShiftSubtitle }: typeof import('../../apps/fieldops/src/mobile-v2-ops-helpers') =
+    require('../../apps/fieldops/src/mobile-v2-ops-helpers');
+  const { rows: [{ routeStops }] } = await db.query(
+    'SELECT count(*)::int AS "routeStops" FROM public.route_stops WHERE route_run_id = $1', [routeRunId]);
+  expect(routeStops).toBeGreaterThan(0);
+  const routeCode = `RT-${routeRunId.slice(0, 8)}`;
+  const header = formatMobileV2PreShiftSubtitle({
+    routeDisplayCode: routeCode, routeRunId, stopCount: routeStops, locale: locale === 'ar' ? 'ar-SA' : 'en',
+  });
+  expect(header).toContain(routeCode);
+  await expect(page.getByText(header, { exact: true })).toBeVisible();
+  await expect(page.getByText(routeRunId, { exact: false })).toHaveCount(0);
+}

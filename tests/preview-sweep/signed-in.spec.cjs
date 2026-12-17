@@ -239,6 +239,17 @@ for (const app of ['console', 'console-v2', 'portal']) {
                 await check(screen, 'open-route', () => page.goto(route, { waitUntil: 'domcontentloaded' }));
               }
               await check(screen, 'shell-theme', () => expect(page.locator('html')).toHaveAttribute('data-theme', theme));
+              if (v2) {
+                // Console V2 widgets load in parallel, so a lower region can settle first. Wait for every widget, and
+                // on Home the work-count strip that renders nothing while loading, so the first region stays first.
+                await check(screen, 'marker', async () => {
+                  await expect(main.locator('.state--loading')).toHaveCount(0);
+                  if (screen === 'home') {
+                    await expect(main.locator('[data-testid="dashboard-work-counts"], [data-testid="dashboard-work-view-only"]'))
+                      .toBeVisible();
+                  }
+                });
+              }
               const selector = (size === 'phone' && phone) || region;
               // Some layouts keep a hidden copy of a region; capture the first visible one.
               const container = main.locator(selector).filter({ visible: true }).first();

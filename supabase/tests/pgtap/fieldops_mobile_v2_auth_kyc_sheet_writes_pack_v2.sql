@@ -332,11 +332,25 @@ BEGIN
     (v_other_driver, v_org,   'pgt-fow2-' || substr(v_other_driver::text, 1, 8) || '@e.test', 'Driver A2', 'active')
   ON CONFLICT DO NOTHING;
 
-  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], NULL);
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver']);
+
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
-  SELECT v_org, v_driver, r.id
-    FROM public.rbac_roles r
-   WHERE r.organization_id = v_org AND r.key = 'driver'
+  SELECT v_org, assignee.user_id, r.id
+    FROM (VALUES (v_driver), (v_other_driver)) AS assignee(user_id)
+    JOIN public.rbac_roles r
+      ON r.organization_id = v_org
+     AND r.key = 'driver'
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.artifacts (
+    organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system
+  )
+  VALUES
+    (v_org, 'fieldops-evidence', v_org::text || '/vehicle-photos/front.jpg', 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2'),
+    (v_org, 'fieldops-evidence', v_org::text || '/vehicle-photos/rear.jpg', 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2'),
+    (v_org, 'fieldops-evidence', v_org::text || '/vehicle-photos/left.jpg', 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2'),
+    (v_org, 'fieldops-evidence', v_org::text || '/vehicle-photos/right.jpg', 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2'),
+    (v_org, 'fieldops-evidence', v_org::text || '/cleaning/photo.jpg', 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2')
   ON CONFLICT DO NOTHING;
 
   INSERT INTO public.clients (id, organization_id, name, slug)
@@ -794,10 +808,10 @@ BEGIN
 
   PERFORM public.submit_fieldops_vehicle_photos_v1(
     jsonb_build_object(
-      'front', 'vehicle/front.jpg',
-      'rear', 'vehicle/rear.jpg',
-      'left', 'vehicle/left.jpg',
-      'right', 'vehicle/right.jpg'
+      'front', v_org::text || '/vehicle-photos/front.jpg',
+      'rear', v_org::text || '/vehicle-photos/rear.jpg',
+      'left', v_org::text || '/vehicle-photos/left.jpg',
+      'right', v_org::text || '/vehicle-photos/right.jpg'
     ),
     v_k_vehicle_photos
   );
@@ -805,13 +819,13 @@ BEGIN
   ----------------------------------------------------------------------------
   -- 5) record_fieldops_cleaning_check_v1
   ----------------------------------------------------------------------------
-  v_resp := public.record_fieldops_cleaning_check_v1(ARRAY['cabin', 'cargo', 'glass', 'odour', 'plate'], 'cleaning/photo.jpg', v_k_clean);
+  v_resp := public.record_fieldops_cleaning_check_v1(ARRAY['cabin', 'cargo', 'glass', 'odour', 'plate'], v_org::text || '/cleaning/photo.jpg', v_k_clean);
   RETURN NEXT ok(
     (v_resp->>'state') = 'attested' AND (v_resp ? 'check_id') AND (v_resp->>'ok')::boolean,
     'record_fieldops_cleaning_check_v1: happy path returns state=attested'
   );
 
-  v_resp2 := public.record_fieldops_cleaning_check_v1(ARRAY['cabin', 'cargo', 'glass', 'odour', 'plate'], 'cleaning/photo.jpg', v_k_clean);
+  v_resp2 := public.record_fieldops_cleaning_check_v1(ARRAY['cabin', 'cargo', 'glass', 'odour', 'plate'], v_org::text || '/cleaning/photo.jpg', v_k_clean);
   RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'record_fieldops_cleaning_check_v1: idempotent replay returns same decision_log_id'
@@ -828,7 +842,7 @@ BEGIN
 
   RETURN NEXT throws_ok(
     format('SELECT public.record_fieldops_cleaning_check_v1(%L::text[], %L, %L::uuid)',
-           '{}', 'cleaning/photo.jpg', v_k_clean_bad),
+           '{}', v_org::text || '/cleaning/photo.jpg', v_k_clean_bad),
     '22023',
     NULL,
     'record_fieldops_cleaning_check_v1: empty checked_ids raises 22023'
@@ -837,13 +851,13 @@ BEGIN
   ----------------------------------------------------------------------------
   -- 6) pass_fieldops_pre_shift_gate_v1
   ----------------------------------------------------------------------------
-  v_resp := public.pass_fieldops_pre_shift_gate_v1('SHIFT-1', TRUE, v_k_gate);
+  v_resp := public.pass_fieldops_pre_shift_gate_v1(v_run::text, TRUE, v_k_gate);
   RETURN NEXT ok(
     (v_resp->>'state') = 'cleared' AND (v_resp ? 'pass_id') AND (v_resp->>'ok')::boolean,
     'pass_fieldops_pre_shift_gate_v1: happy path returns state=cleared'
   );
 
-  v_resp2 := public.pass_fieldops_pre_shift_gate_v1('SHIFT-1', TRUE, v_k_gate);
+  v_resp2 := public.pass_fieldops_pre_shift_gate_v1(v_run::text, TRUE, v_k_gate);
   RETURN NEXT ok(
     (v_resp2->>'decision_log_id') = (v_resp->>'decision_log_id'),
     'pass_fieldops_pre_shift_gate_v1: idempotent replay returns same decision_log_id'
