@@ -169,7 +169,7 @@ test.each([
   'tests/unit/ops/recurring-shipment-template-bootstrap.test.js',
   // DEV/local/QA/internal tooling scripts (outside public ingress & CI-executed scripts)
   ...examples.ordinary,
-  'tooling/delivery/ci_slot.py',
+  'tooling/delivery/pr_hour.py',
 ])('changing %s leaves the path outside the verdict requirement', async filename => {
   expect(matchesCriticalPath(policy, filename)).toBe(false);
   await expect(verdictWithoutReview(filename)).resolves.toBe('No critical files changed');
