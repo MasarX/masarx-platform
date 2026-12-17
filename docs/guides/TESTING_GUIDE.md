@@ -436,11 +436,18 @@ answers through that gateway before publishing the connection file. If the probe
 gets an unexpected HTTP status, startup reports the status and discards the
 response body.
 
-The same job starts `label-designer-assets` and `label-renderer` for Console.
+Each signed-in browser shard starts `label-designer-assets` and `label-renderer`.
 The renderer keeps Supabase JWT verification enabled. Each backend run generates
 its own renderer signing key and scoped JWTs and keeps them out of the browser
 connection file. Before publishing that file, startup uses the gateway JWT to
 check that the renderer rejects a request without a signed invocation token.
+If this probe fails, the `label renderer probe` line identifies the phase,
+elapsed milliseconds and HTTP status when available. A timeout can occur
+while awaiting headers, reading JSON or cancelling an unexpected response.
+Before teardown, startup counts observed gateway timeouts, worker boot
+failures and shutdowns, and container exits since the probe began. Missing
+counters mean capture was unavailable. The probe still runs once with a
+five-second deadline, and failure prevents publishing the connection file.
 
 The Console operator label print journey uses the real shipment command and a
 generated operator, shipment and synthetic shipping template bound across
