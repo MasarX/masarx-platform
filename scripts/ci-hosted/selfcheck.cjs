@@ -529,7 +529,8 @@ for (const file of edgeVerifierPaths) {
   assert.deepEqual(select([file], 'merge_group'), select(), file);
 }
 
-const hostedJobLimit = 22;
+// The full graph adds one short policy pin that runs before its dependents (#2659). Peak concurrency is unchanged.
+const hostedJobLimit = 23;
 
 const {
   countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
@@ -621,7 +622,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 22, schedule: 22 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 23, schedule: 23 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 // A leading negated input guard skips its job only in the dispatch case that sets the input.
@@ -654,13 +655,13 @@ assert.throws(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syn
   /pull_request can select \d+ hosted CI jobs \(limit \d+\)/);
 
 const syntheticNightlyJobs = { ...syntheticHostedJobs, extended: {} };
-const readSyntheticNightlyCall = syntheticReadJobs(21, {
+const readSyntheticNightlyCall = syntheticReadJobs(hostedJobLimit - 1, {
   visual: { if: "github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines" },
 });
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'schedule', readSyntheticNightlyCall));
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_dispatch', readSyntheticNightlyCall));
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
-  /schedule can select 23 hosted CI jobs \(limit 22\)/);
+  new RegExp(`schedule can select ${hostedJobLimit + 1} hosted CI jobs \\(limit ${hostedJobLimit}\\)`));
 
 const sharedPin = '0c415b795f020aa7d1a088e6be3324c66766b3fb';
 const sharedLabelSync = { sync: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/label-sync.yml@${sharedPin}` } };
