@@ -3,8 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { loadConsoleCatalog, type CatalogShape } from '../i18n-catalog';
+import { describe, expect, it, vi } from 'vitest';
+import type { CatalogShape } from '../i18n-catalog';
 import { ar } from '../seed-raw/i18n/ar';
 import { en } from '../seed-raw/i18n/en';
 
@@ -97,6 +97,8 @@ describe('i18n base catalog typing (#660)', () => {
       }
     }
 
+    vi.resetModules();
+    const { loadConsoleCatalog } = await import('../i18n-catalog');
     const [loadedEn, loadedAr] = await Promise.all([loadConsoleCatalog('en'), loadConsoleCatalog('ar')]);
     expect((loadedEn.app as Record<string, unknown>).skip).toBe(en.app.skip);
     expect((loadedAr.app as Record<string, unknown>).skip).toBe(ar.app.skip);

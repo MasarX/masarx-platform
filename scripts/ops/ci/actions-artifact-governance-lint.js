@@ -359,9 +359,11 @@ if (require.main === module) {
 }
 
 module.exports = {
+  DEFAULT_POLICY_PATH,
   extractReusableArtifactInputBlocks,
   extractUploadBlocks,
   lintWorkflowArtifacts,
+  loadRetentionPolicy,
   maxRetentionDaysFromPolicy,
   parseWithProperties,
   validateReusableArtifactInputBlock,

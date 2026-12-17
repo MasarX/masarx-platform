@@ -53,5 +53,6 @@ while :; do
     [[ "$(adb -e shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then
     break
   fi
+  # observable-polling -- Check emulator liveness and adb boot completion within the job timeout.
   sleep 5
 done

@@ -1,9 +1,8 @@
 """Refresh an open, ready pull request's merge ref and request PR CI.
 
 Set CI_PARK_BRANCH to an existing branch distinct from CI_BASE_BRANCH (main
-by default). The tool waits for active PR jobs to fit inside CAP (default 15)
-after reserving PER_PR jobs (default 6). Use a caller authorized to change the
-base and draft state, and refresh one batch at a time.
+by default). Use a caller authorized to change the base and draft state, and
+refresh one batch at a time.
 """
 
 import argparse
@@ -16,15 +15,6 @@ import delivery_github as github
 
 MERGE_REF_ATTEMPTS = 7
 MERGE_REF_POLL_SECONDS = 10
-
-
-def job_count(repo):
-    run_ids = {run["id"] for run in github.active_pr_runs(repo)}
-    return sum(
-        job["status"] != "completed"
-        for run_id in run_ids
-        for job in github.pages(f"{repo}/actions/runs/{run_id}/jobs?per_page=100", "jobs")
-    )
 
 
 def set_draft(node_id, draft):
@@ -88,7 +78,7 @@ def refresh(repo, pr, base, park):
 
 
 def self_check():
-    from contextlib import redirect_stdout
+    from contextlib import redirect_stderr, redirect_stdout
     from io import StringIO
     from unittest.mock import call, patch
 
@@ -177,26 +167,48 @@ def self_check():
         else:
             raise AssertionError("the refresh must refuse a changed PR head")
 
+    assert not hasattr(sys.modules[__name__], "job_count")
+    with (patch.dict(os.environ, {"CI_BASE_BRANCH": "main", "CI_PARK_BRANCH": "park", "CAP": "1", "PER_PR": "6"}, clear=True),
+          patch.object(github, "repository", return_value=repo),
+          patch.object(github, "api", return_value={"name": "park"}) as request,
+          patch.object(github, "active_pr_runs", side_effect=AssertionError("retired cross-run cap wait must not run")),
+          patch.object(time, "sleep") as sleep,
+          patch(f"{__name__}.refresh") as run_refresh):
+        main(["5", "6"])
+        request.assert_called_once_with(f"{repo}/branches/park")
+        assert run_refresh.call_args_list == [call(repo, 5, "main", "park"), call(repo, 6, "main", "park")]
+        sleep.assert_not_called()
+
+    for bad_env in (
+        {"CI_BASE_BRANCH": "main"},
+        {"CI_BASE_BRANCH": "main", "CI_PARK_BRANCH": "main"},
+    ):
+        with patch.dict(os.environ, bad_env, clear=True), redirect_stderr(StringIO()) as err:
+            try:
+                main(["5"])
+            except SystemExit as exit_error:
+                assert exit_error.code == 2
+                assert "CI_PARK_BRANCH" in err.getvalue()
+            else:
+                raise AssertionError(f"Expected main to reject invalid park branch env: {bad_env}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pr", nargs="+", type=github.positive_int)
+    args = parser.parse_args(argv)
+    base = os.environ.get("CI_BASE_BRANCH", "main")
+    park = os.environ.get("CI_PARK_BRANCH")
+    if not park or park == base:
+        parser.error("CI_PARK_BRANCH must name an existing branch distinct from CI_BASE_BRANCH")
+    repo = github.repository()
+    github.api(f"{repo}/branches/{quote(park, safe='')}")
+    for pr in args.pr:
+        refresh(repo, pr, base, park)
+
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-check"]:
         self_check()
         sys.exit(0)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("pr", nargs="+", type=github.positive_int)
-    args = parser.parse_args()
-    base = os.environ.get("CI_BASE_BRANCH", "main")
-    park = os.environ.get("CI_PARK_BRANCH")
-    if not park or park == base:
-        parser.error("CI_PARK_BRANCH must name an existing branch distinct from CI_BASE_BRANCH")
-    cap = github.positive_int(os.environ.get("CAP", "15"))
-    per_pr = github.positive_int(os.environ.get("PER_PR", "6"))
-    if per_pr > cap:
-        parser.error("PER_PR must be at most CAP")
-    repo = github.repository()
-    github.api(f"{repo}/branches/{quote(park, safe='')}")
-    for pr in args.pr:
-        while (jobs := job_count(repo)) > cap - per_pr:
-            print(f"#{pr} wait: {jobs} PR jobs running", flush=True)
-            time.sleep(60)
-        refresh(repo, pr, base, park)
+    main()

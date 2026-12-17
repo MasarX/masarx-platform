@@ -73,7 +73,7 @@ const messages: CatalogShape<typeof English> = {
       evidenceTitle: 'أحدث دليل قرار · انقر للتوسيع',
       awaiting: 'بانتظار…',
       freshnessTitle: 'حداثة البيانات · انقر للتحديث',
-      asOf: 'حتى {time}',
+      asOf: 'آخر تحديث {time}',
       shortcutsTitle: 'اختصارات لوحة المفاتيح (?)',
       telemetryState: {
         restricted: 'مقيّد',
@@ -283,6 +283,16 @@ const messages: CatalogShape<typeof English> = {
     ladder: {
       inherit: 'موروث',
       none: 'لا شيء',
+      fields: {
+        capacity: 'السعة',
+        enabled: 'مفعّل',
+        version: 'الإصدار',
+        threshold: 'الحد',
+        mode: 'الوضع',
+        default_capacity: 'السعة الافتراضية',
+        prefer_internal: 'تفضيل السائقين الداخليين',
+        allow_partner_handoff: 'السماح بالتسليم لشريك',
+      },
       policyFields: {
         zero: '{count} حقول للسياسة',
         one: 'حقل واحد للسياسة',

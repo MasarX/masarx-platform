@@ -13,6 +13,7 @@ const egressGuard = "http://127.0.0.1:3334";
 const noDatabase = { DATABASE_URL: "", DATABASE_URL_DIRECT: "" };
 
 export default defineConfig({
+  globalTimeout: require('./scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('signed-in-browser'),
   testDir: "./tests/e2e",
   outputDir: path.join(temp, "tenant-invite-results"),
   forbidOnly: true,

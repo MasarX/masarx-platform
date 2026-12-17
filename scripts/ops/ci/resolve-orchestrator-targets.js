@@ -325,7 +325,7 @@ function resolveTargets({ stage, sha, surfacesCsv, configPath, workflowRoot }) {
 
     const resolvedApprovalMode =
       s === STAGE_PROD
-        ? String(approvalModeByStage[STAGE_PROD] || '').trim() || 'surface'
+        ? String(approvalModeByStage[STAGE_PROD] || '').trim() || 'commit'
         : s === STAGE_STG
           ? String(approvalModeByStage[STAGE_STG] || '').trim() || 'none'
           : 'none';

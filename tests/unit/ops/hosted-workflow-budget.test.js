@@ -10,7 +10,7 @@ jest.mock('node:child_process', () => {
 const { execFileSync, spawnSync } = require('node:child_process');
 const { execFileSync: run } = jest.requireActual('node:child_process');
 const {
-  hostedAdmissionPlan, loadHostedWorkflows, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, peakHostedJobs, workflowAt, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 
 const root = path.resolve(__dirname, '../../..');
@@ -100,6 +100,57 @@ jobs:
   }
 });
 
+test('counts dispatch input guards in any conjunct, including choice inputs and input disjunctions', () => {
+  const jobs = {
+    cold: { if: "${{ github.event_name != 'pull_request' && !inputs.reuse && inputs.suites != 'pgtap' && !cancelled() }}" },
+    replay: { if: "${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse) }}" },
+    // GitHub compares strings without case.
+    full: { if: "${{ inputs.suites != 'PGTAP' && !cancelled() }}" },
+    always: {},
+  };
+  // pgtap: replay + always. Other suites: one database build + full + always.
+  expect(countHostedJobs(jobs, 'workflow_dispatch')).toBe(3);
+  expect(peakHostedJobs(jobs, 'workflow_dispatch')).toBe(3);
+  // Absent inputs read as null, so non-dispatch events keep the cold build and full jobs.
+  for (const event of ['schedule', 'workflow_call']) expect(countHostedJobs(jobs, event)).toBe(3);
+  // A called workflow cannot exclude a job by an input it declares but the caller may set.
+  const called = { on: { workflow_call: { inputs: { suites: {}, reuse: {} } } }, jobs };
+  expect(countHostedJobs({ call: { uses: './.github/workflows/called.yml' } }, 'workflow_dispatch', () => called))
+    .toBe(4);
+
+  // Mixed top-level operators and disjunctions with non-input terms stay counted.
+  const unparsed = {
+    mixed: { if: "${{ inputs.suites == 'pgtap' && inputs.reuse || always() }}" },
+    partial: { if: "${{ (inputs.suites == 'pgtap' || github.ref == 'refs/heads/main') && !cancelled() }}" },
+  };
+  expect(countHostedJobs(unparsed, 'workflow_dispatch')).toBe(2);
+  expect(countHostedJobs(unparsed, 'schedule')).toBe(2);
+});
+
+test('keeps a dispatch job when any disjunct of its input guard can hold, and compares literals without case', () => {
+  // One true disjunct selects the job: a null and b true run all three jobs.
+  const disjunction = {
+    either: { if: "${{ (inputs.a == 'x' || inputs.b) }}" },
+    other: { if: "${{ inputs.a != 'x' }}" },
+    flag: { if: '${{ inputs.b }}' },
+  };
+  expect(countHostedJobs(disjunction, 'workflow_dispatch')).toBe(3);
+  expect(peakHostedJobs(disjunction, 'workflow_dispatch')).toBe(3);
+  // A case-only literal pair selects both jobs for one value.
+  const caseless = {
+    lower: { if: "${{ inputs.a == 'x' }}" },
+    upper: { if: "${{ inputs.a == 'X' }}" },
+  };
+  expect(countHostedJobs(caseless, 'workflow_dispatch')).toBe(2);
+  expect(peakHostedJobs(caseless, 'workflow_dispatch')).toBe(2);
+
+  // The live egress probe runs for either environment literal in its disjunction.
+  const workflows = loadHostedWorkflows(root);
+  const { jobs } = workflowAt(workflows, './.github/workflows/guarded-egress-probe.yml');
+  expect(countHostedJobs(jobs, 'workflow_dispatch')).toBe(1);
+  expect(peakHostedJobs(jobs, 'workflow_dispatch')).toBe(1);
+});
+
 test('propagates an installed Ruby loader failure', () => {
   const failure = Object.assign(new Error('Ruby YAML parse failure'), { status: 1 });
   execFileSync.mockImplementationOnce(() => { throw failure; });
@@ -132,4 +183,26 @@ testWithRuby('matches Ruby workflow definitions, peak widths and admission plans
         .toStrictEqual(hostedAdmissionPlan(rubyWorkflows, rubyWorkflows, event));
     }
   }
+});
+
+test('reserve an image runner only for main revisions that still publish on push', () => {
+  const workflows = loadHostedWorkflows(root);
+  const publisher = './.github/workflows/dev-container-images.yml';
+  const legacy = { ...workflows, [publisher]: { ...workflows[publisher], on: { push: { branches: ['main'] } } } };
+  expect(hostedAdmissionPlan(workflows, legacy, 'pull_request').reserve[publisher]).toBe(1);
+  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').reserve[publisher]).toBeUndefined();
+  expect(hostedAdmissionPlan(workflows, workflows, 'workflow_dispatch', 'dev-container-images.yml').planned).toBe(1);
+});
+
+test('consolidates public-ci unit shard matrix to [1] on pull_request while preserving [1, 2] on full CI', () => {
+  const workflows = loadHostedWorkflows(root);
+  const publicCi = workflowAt(workflows, './.github/workflows/public-ci.yml');
+  const readCalled = called => workflowAt(workflows, called);
+  expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'pull_request')).toEqual([1]);
+  expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'schedule')).toEqual([1, 2]);
+  expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'workflow_dispatch')).toEqual([1, 2]);
+  // One consolidated Unit leg plus the Console V2 visual comparison: append-only, unit, ui x2, console-v2-visual, ci-gate.
+  expect(countHostedJobs(publicCi.jobs, 'pull_request', readCalled)).toBe(6);
+  expect(countHostedJobs(publicCi.jobs, 'schedule', readCalled)).toBe(22);
+  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').planned).toBe(9);
 });

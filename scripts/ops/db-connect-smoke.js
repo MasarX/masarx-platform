@@ -4,7 +4,7 @@
  *
  * Fast, non-leaky DB connectivity readiness check for CI/cloud jobs.
  * - Resolves dynamic connection candidates from env (DATABASE_URL variants)
- * - Applies SSOT fallback ladder (+ipv4host -> +hostaddr -> raw)
+ * - Applies SSOT canonical-host candidate ladder (+hostaddr -> raw)
  * - Retries boundedly on transient auth/network propagation errors
  * - Runs `SELECT 1`
  *
@@ -586,7 +586,6 @@ async function runConnectivitySmoke(options = {}) {
       if (syncResult && syncResult.ok) {
         const syncedCandidates = await buildSyncedCandidates({
           env,
-          ensureIpv4HostnameFn: options.ensureIpv4HostnameFn,
           ensureHostaddrFn: options.ensureHostaddrFn,
         });
         if (Array.isArray(syncedCandidates) && syncedCandidates.length > 0) {

@@ -3,7 +3,7 @@
  * workflow-intake-smoke.js
  *
  * Post-deploy smoke for shared environments (stg/prod-safe):
- * - Validates the cloud target is configured (DATABASE_URL present).
+ * - Checks readiness on the selected connection before starting the transaction.
  * - Executes a minimal webhook intake roundtrip via workflow_intake_webhook().
  * - Uses a transaction and ROLLBACK to avoid persistent writes.
  */
@@ -11,66 +11,47 @@
 const { Client } = require('pg');
 const { randomUUID } = require('crypto');
 const { loadEnv } = require('../../utils/load-env');
-const { resolveDatabaseUrlWithFallback } = require('../../utils/resolve-db-url');
-const {
-  isRetryableDbConnectError,
-  parsePositiveInt,
-} = require('../db-connect-smoke');
+const { parsePositiveInt, resolveDsnCandidates } = require('../db-connect-smoke');
 
 loadEnv();
 
-function die(msg) {
-  console.error(`[workflow-intake-smoke] ${msg}`);
-  process.exit(1);
-}
+async function runWorkflowIntakeSmoke({
+  env = process.env,
+  clientFactory = (config) => new Client(config),
+  uuidFactory = randomUUID,
+  logger = console,
+} = {}) {
+  // Keep shared route ordering and policy, but let the one bounded connection resolve DNS.
+  const [candidate] = await resolveDsnCandidates({
+    env,
+    ensureHostaddrFn: dsn => dsn,
+  });
+  if (!candidate) throw new Error('Missing eligible workflow-intake-smoke connection string');
 
-function requireEnv(name) {
-  const value = String(process.env[name] || '').trim();
-  if (!value) die(`Missing required env var: ${name}`);
-  return value;
-}
-
-function resolveDatabaseUrl(env = process.env) {
-  const sourceEnv = env && typeof env === 'object' ? env : {};
-  const preferred = String(sourceEnv.PG_CONN_STRING || '').trim();
-  if (preferred) return preferred;
-  return String(sourceEnv.DATABASE_URL || '').trim() || requireEnv('DATABASE_URL');
-}
-
-function resolveRetryConfig(env = process.env) {
-  return {
-    maxWaitMs: parsePositiveInt(
-      env.WORKFLOW_INTAKE_SMOKE_DB_MAX_WAIT_MS || env.DB_SMOKE_MAX_WAIT_MS,
-      120000,
-    ),
-    retryDelayMs: parsePositiveInt(
-      env.WORKFLOW_INTAKE_SMOKE_DB_RETRY_DELAY_MS || env.DB_SMOKE_RETRY_DELAY_MS,
-      2000,
-    ),
-  };
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function runWorkflowIntakeSmokeOnce(options = {}) {
-  const {
-    connectionString,
-    clientFactory = (config) => new Client(config),
-    uuidFactory = randomUUID,
-    logger = console,
-  } = options;
-  const databaseUrl = String(connectionString || '').trim();
-  if (!databaseUrl) {
-    throw new Error('Missing workflow-intake-smoke connection string');
-  }
-
-  const client = clientFactory({ connectionString: databaseUrl });
-  await client.connect();
+  const timeoutMs = parsePositiveInt(env.DB_CONNECT_TIMEOUT_MS || env.DB_SMOKE_TIMEOUT_MS, 10000);
+  const client = clientFactory({
+    connectionString: candidate.dsn,
+    connectionTimeoutMillis: timeoutMs,
+    query_timeout: timeoutMs,
+  });
   try {
-    await client.query('BEGIN');
+    await client.connect();
+    await client.query('SELECT 1');
+    const ack = await checkIntake(client, uuidFactory);
+    logger.log?.(
+      `[workflow-intake-smoke] OK ack.status=${ack.status} response_mode=${ack.response_mode || '<none>'}`,
+    );
+    return { attempts: 1, candidateName: candidate.name };
+  } finally {
+    await client.end();
+  }
+}
 
+async function checkIntake(client, uuidFactory) {
+  await client.query('BEGIN');
+  let ack;
+  let failure;
+  try {
     const organizationId = uuidFactory();
     const clientId = uuidFactory();
     const mappingId = uuidFactory();
@@ -121,7 +102,7 @@ async function runWorkflowIntakeSmokeOnce(options = {}) {
       [token, rawBody, JSON.stringify(payload)],
     );
 
-    const ack = rows[0]?.ack || null;
+    ack = rows[0]?.ack || null;
     const status = Number(ack?.status);
     if (!Number.isFinite(status)) {
       throw new Error(
@@ -133,94 +114,25 @@ async function runWorkflowIntakeSmokeOnce(options = {}) {
     if (status !== 202) {
       throw new Error(`Unexpected ack.status=${status}; expected 202. ack=${JSON.stringify(ack)}`);
     }
-
-    logger.log?.(
-      `[workflow-intake-smoke] OK ack.status=${status} response_mode=${ack?.response_mode || '<none>'}`,
-    );
-  } finally {
-    try {
-      await client.query('ROLLBACK');
-    } catch (e) {
-      logger.warn?.('[workflow-intake-smoke] rollback failed:', e?.message || String(e));
-    }
-    await client.end();
+  } catch (error) {
+    failure = error;
   }
-}
 
-async function runWorkflowIntakeSmokeWithRetry(options = {}) {
-  const env = options.env || process.env;
-  const logger = options.logger || console;
-  const sleepFn = typeof options.sleepFn === 'function' ? options.sleepFn : sleep;
-  const { maxWaitMs, retryDelayMs } = resolveRetryConfig(env);
-  const nowFn = typeof options.nowFn === 'function' ? options.nowFn : Date.now;
-  const startedAt = nowFn();
-  const explicitConnectionString = String(options.connectionString || '').trim();
-  const resolver = options.resolveDatabaseUrlWithFallbackFn || resolveDatabaseUrlWithFallback;
-  const selected = explicitConnectionString
-    ? { dsn: explicitConnectionString, candidateName: 'explicit' }
-    : await resolver({
-      env: {
-        ...env,
-        DB_SMOKE_SYNC_DB_PASSWORD: '0',
-        DB_SMOKE_SYNC_ON_TENANT_NOT_FOUND: '0',
-      },
-      logger,
-      candidatePolicy: env.DB_CONNECT_CANDIDATE_POLICY,
-      maxWaitMs,
-      retryDelayMs,
-    });
-  const connectionString = String(selected?.dsn || '').trim();
-  if (!connectionString) throw new Error('Shared DB candidate ladder returned no selected DSN');
-  const deadlineAt = startedAt + maxWaitMs;
-  let attempts = 0;
-
-  while (true) {
-    attempts += 1;
-    try {
-      await runWorkflowIntakeSmokeOnce({
-        ...options,
-        connectionString,
-        logger,
-      });
-      return {
-        attempts,
-        candidateName: String(selected?.candidateName || '').trim(),
-      };
-    } catch (error) {
-      const remainingMs = Math.max(0, deadlineAt - nowFn());
-      if (!isRetryableDbConnectError(error) || remainingMs <= 0) {
-        if (remainingMs <= 0 && isRetryableDbConnectError(error)) {
-          throw new Error(
-            `workflow intake smoke did not become ready within retry window: ${error.message || error}`,
-          );
-        }
-        throw error;
-      }
-      logger.warn?.(
-        `[workflow-intake-smoke] transient DB readiness delay (attempt=${attempts}; remaining_ms=${remainingMs}): ${error.message || error}`,
-      );
-      await sleepFn(Math.min(retryDelayMs, remainingMs));
-    }
+  try {
+    await client.query('ROLLBACK');
+  } catch (error) {
+    const original = failure ? `${failure.message}. ` : '';
+    throw new Error(`${original}Rollback failed: ${error.message}`);
   }
-}
-
-async function main() {
-  await runWorkflowIntakeSmokeWithRetry({
-    env: process.env,
-    logger: console,
-  });
+  if (failure) throw failure;
+  return ack;
 }
 
 if (require.main === module) {
-  main().catch((err) => {
-    die(err?.message || String(err));
+  runWorkflowIntakeSmoke().catch((err) => {
+    console.error(`[workflow-intake-smoke] ${err?.message || String(err)}`);
+    process.exit(1);
   });
 }
 
-module.exports = {
-  resolveDatabaseUrl,
-  resolveRetryConfig,
-  runWorkflowIntakeSmokeOnce,
-  runWorkflowIntakeSmokeWithRetry,
-  main,
-};
+module.exports = { runWorkflowIntakeSmoke };

@@ -1,4 +1,4 @@
-const fs = jest.requireActual('fs');
+const fs = require('fs');
 const path = jest.requireActual('path');
 const os = jest.requireActual('os');
 const { disposableAuthConfig } = require('../../scripts/ci-hosted/disposable-backend.cjs');

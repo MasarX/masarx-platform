@@ -11,6 +11,7 @@ const { loadRegistry, planDeploy } = require('../edge/functions-registry.js');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const timing = require('./integration-timings.json');
 const { writeReport } = require('./process.cjs');
+const wall = { source: 'file-wall', start: 10, end: 20, durationMs: 10 };
 
 test('the required database workflow checks integration coverage by default', () => {
   const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/public-ci.yml'), 'utf8');
@@ -25,7 +26,7 @@ test('accounts for exactly one result per integration file and requires a number
   const fixture = randomUUID();
   const inventory = Array.from({ length: 6 }, (_, index) => `tests/integration/${fixture}-${index}.test.js`);
   const shards = inventory.map((file, index) => ({
-    shard: `${index + 1}/6`, integration: 'passed', integrationFiles: [{ file, passed: 1, failed: 0, skipped: 0 }],
+    shard: `${index + 1}/6`, integration: 'passed', integrationFiles: [{ file, ...wall, passed: 1, failed: 0, skipped: 0 }],
   }));
   assert.equal(integrationCoverage(shards, inventory, []).ok, true);
   assert.match(integrationCoverage(shards.slice(1), inventory, []).errors[0], /Missing integration file/);
@@ -191,7 +192,7 @@ test('fails closed when the remaining shard time cannot leave 15% headroom', () 
 
 test('accepts only current, numbered known failures and rejects stale entries', () => {
   const file = 'tests/integration/synthetic.test.js';
-  const result = { file, passed: 3, failed: 1, skipped: 0 };
+  const result = { file, ...wall, passed: 3, failed: 1, skipped: 0 };
   const shards = [{ shard: '1/6', integration: 'passed', integrationFiles: [result] }];
   const entry = { file, kind: 'known-failure', runner: 'Hosted integration',
     reason: 'Synthetic teardown failure', issue: '#1', expires: '2026-12-08' };
@@ -251,13 +252,15 @@ test('counts suite-level teardown failures from the single cloud wrapper attempt
   const raw = path.join(folder, 'result.json');
   const file = `tests/integration/${randomUUID()}.test.js`;
   const failure = Object.assign(new Error('Synthetic test failed'), { failure: { exitCode: 1 } });
-  const report = { wasInterrupted: false, numFailedTestSuites: 1, success: false, testResults: [{
+  const report = { fileWalls: { [path.resolve(file)]: wall }, wasInterrupted: false, numFailedTestSuites: 1, success: false, testResults: [{
     name: path.resolve(file), status: 'failed', message: 'Synthetic afterAll failure', startTime: 10, endTime: 20,
     assertionResults: [{ status: 'passed' }],
   }] };
   const invoke = () => runIntegration([file], {}, async (command, args, env, timeout) => {
     assert.equal(command, process.execPath);
-    assert.deepEqual(args, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw, '--runTestsByPath', file]);
+    assert.deepEqual(args, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw,
+      '--reporters=' + require.resolve('./jest-file-wall.cjs'), '--reporters=default',
+      '--reporters=<rootDir>/config/tooling/jest.qa.reporter.js', '--runTestsByPath', file]);
     assert.equal(env.JEST_RETRY_TIMES, '0');
     assert.equal(env.INTEGRATION_AUTO_ENABLE_TEST_TOGGLES, '0');
     assert.equal(env.RUN_LIVE_3PL_TESTS, 'false');
@@ -265,9 +268,12 @@ test('counts suite-level teardown failures from the single cloud wrapper attempt
     fs.writeFileSync(raw, JSON.stringify(report));
     throw failure;
   }, () => 1234, raw);
-  assert.deepEqual(await invoke(), [{ file, passed: 1, skipped: 0, failed: 1, durationMs: 10 }]);
+  assert.deepEqual(await invoke(), [{ file, passed: 1, skipped: 0, failed: 1, ...wall }]);
   report.testResults[0].endTime = report.testResults[0].startTime;
-  assert.deepEqual(await invoke(), [{ file, passed: 1, skipped: 0, failed: 1, durationMs: null }]);
+  assert.deepEqual(await invoke(), [{ file, passed: 1, skipped: 0, failed: 1, ...wall }]);
+  report.fileWalls = {};
+  await assert.rejects(invoke, failure);
+  report.fileWalls = { [path.resolve(file)]: wall };
   failure.failure.timeout = true;
   await assert.rejects(invoke, failure);
   failure.failure.timeout = false;

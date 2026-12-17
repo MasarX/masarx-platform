@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const { sanitize } = require('./diagnostics.cjs');
 const { parseEntries, retainedEntries, shardOption } = require('./jest.cjs');
+const { prLayout } = require('./shard-completeness.cjs');
 const { git, targetFile } = require('./target-policy.cjs');
 
 const MAX_FAILURES = 10;
@@ -100,33 +101,46 @@ function main() {
   const lane = process.argv[2];
   if (!['unit', 'ui'].includes(lane) || !process.env.GITHUB_STEP_SUMMARY) return;
   const shard = shardOption(process.env.JEST_SHARD);
-  const suffix = shard ? '.' + shard.replace('/', '-of-') : '';
-  const file = 'ci-reports/jest-results.' + lane + suffix + '.json';
-  if (!fs.existsSync(file)) return;
-  const report = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (report.lane !== lane || report.shard !== shard || report.proposedDiagnostics
-    || report.sha !== process.env.GITHUB_SHA || !/^[a-f\d]{40}$/.test(report.sha)) return;
+  const directFile = 'ci-reports/jest-results.' + lane + (shard ? '.' + shard.replace('/', '-of-') : '') + '.json';
+  const targetShards = lane === 'unit' && shard === '1/1' && !fs.existsSync(directFile)
+    ? prLayout.unit.legs.map((_, index) => `${index + 1}/${prLayout.unit.legs.length}`)
+    : [shard];
+  const reports = [];
+  for (const partShard of targetShards) {
+    const suffix = partShard ? '.' + partShard.replace('/', '-of-') : '';
+    const file = 'ci-reports/jest-results.' + lane + suffix + '.json';
+    if (!fs.existsSync(file)) continue;
+    const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (report.lane !== lane || report.shard !== partShard || report.proposedDiagnostics
+      || report.sha !== process.env.GITHUB_SHA || !/^[a-f\d]{40}$/.test(report.sha)) continue;
+    reports.push(report);
+  }
+  if (!reports.length) return;
   if (process.argv[3] === '--per-file') {
-    const lines = perFileResults(report.suites);
+    const lines = reports.flatMap(report => perFileResults(report.suites));
     if (!lines.length) return;
     const rows = lines.join('\n');
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Unit Jest per-file results\n\n<pre>\n${rows}\n</pre>\n`);
     console.log(rows);
     return;
   }
-  if (!report.unexpected) return;
+  const failing = reports.filter(report => report.unexpected);
+  if (!failing.length) return;
   const inGate = process.argv[3] === '--gate';
   // A PR can still run a target-base gate that predates the in-step summary.
   if (inGate || process.env.JEST_FAILURE_ROWS_REPORTED !== 'true') {
-    const failures = inGate ? new Set(JSON.parse(fs.readFileSync(0, 'utf8'))) : retainedFailures(report, lane);
-    const listed = unexpectedFailures(report, id => inGate ? failures.has(id) : !failures.has(id));
-    const omitted = report.unexpected - listed.length;
-    const artifactName = process.env.JEST_ARTIFACT_NAME;
-    const overflow = omitted ? '\n' + omitted + ' additional unexpected failures omitted.'
-      + (/^[\w-]+$/.test(artifactName ?? '') ? ' See artifact `' + artifactName + '`.' : '') + '\n' : '';
-    const body = '### Unexpected Jest assertion failures (' + report.unexpected + ')\n\n<pre>\n'
-      + listed.join('\n') + '\n</pre>\n' + overflow;
-    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
+    const failures = inGate ? new Set(JSON.parse(fs.readFileSync(0, 'utf8'))) : null;
+    for (const report of failing) {
+      const retained = inGate ? null : retainedFailures(report, lane);
+      const listed = unexpectedFailures(report, id => inGate ? failures.has(id) : !retained.has(id));
+      const omitted = report.unexpected - listed.length;
+      const artifactName = process.env.JEST_ARTIFACT_NAME;
+      const overflow = omitted ? '\n' + omitted + ' additional unexpected failures omitted.'
+        + (/^[\w-]+$/.test(artifactName ?? '') ? ' See artifact `' + artifactName + '`.' : '') + '\n' : '';
+      const body = '### Unexpected Jest assertion failures (' + report.unexpected + ')\n\n<pre>\n'
+        + listed.join('\n') + '\n</pre>\n' + overflow;
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, body);
+    }
   }
   if (inGate) {
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'jest_failure_rows_reported=true\n');

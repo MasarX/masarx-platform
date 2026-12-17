@@ -1,5 +1,5 @@
 import type { FieldOpsStrings } from "./i18n";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2UserError } from "./mobile-display-error";
 
 /** Code record_scan_event_v1 raises when a load scan targets a route that is no longer planned (#2186). */
 export const ROUTE_LOAD_NOT_PLANNED = "route_load_not_planned";
@@ -15,10 +15,10 @@ export function isRouteLoadNotPlannedError(error: unknown): boolean {
     || (typeof message === "string" && ROUTE_LOAD_NOT_PLANNED_PATTERN.test(message));
 }
 
-/** Toast text for a failed FieldOps V2 route load scan: the localized refusal, or the redacted error. */
+/** Toast text for a failed FieldOps V2 route load scan: the localized refusal or the standard localized error. */
 export function mobileV2RouteLoadScanFailureMessage(error: unknown, strings: FieldOpsStrings): string {
   if (isRouteLoadNotPlannedError(error)) return strings.actionFeedback.routeLoadClosedDetail;
-  return redactDisplayErrorText(error instanceof Error ? error.message : undefined, "Route load scan failed");
+  return formatMobileV2UserError(error, strings.rpcErrors.routeScanFailed, strings.routeReadAccess.title);
 }
 
 /**

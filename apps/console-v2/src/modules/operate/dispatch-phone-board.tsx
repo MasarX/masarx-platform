@@ -23,6 +23,7 @@ import {
 } from '@/components/RouteStopMap';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
+import { stopKindLabel } from '@/lib/decision-labels';
 import { CAP } from '@/lib/capabilities';
 import { routeLoadScanFailureKey } from './route-load-scan';
 import { fill, HOUR_MINUTE, useI18n } from '@/lib/i18n';
@@ -97,6 +98,7 @@ export interface DispatchPhoneBoardProps {
   kpiCards: ReactNode;
   gateHintBanner: ReactNode;
   enrichmentWarningBanner: ReactNode;
+  runsEmptyState: ReactNode;
   scannerPanel: ReactNode;
   insightRailContent: ReactNode;
   routeRunLabel: (runId: string) => string;
@@ -189,6 +191,7 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
     kpiCards,
     gateHintBanner,
     enrichmentWarningBanner,
+    runsEmptyState,
     scannerPanel,
     insightRailContent,
     routeRunLabel,
@@ -505,148 +508,150 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
             </button>
           </div>
           <div>
-            {heldRuns.visible.map((r) => {
-              const tone = statusTone('route_run_status', r.status) as
-                'good' | 'warn' | 'danger' | 'info' | 'neutral';
-              const directory = runDirectoryById.get(r.id);
-              const partnerOwned = directory?.is_partner_run ?? isPartnerRun(r.id);
-              const stopCount = directory?.stop_count ?? stopsCountByRunId.get(r.id) ?? 0;
-              const driverLabel = partnerOwned
-                ? (directory?.partner_name ?? partnerNameForRun(r.id) ?? '—')
-                : runDriverLabel(r);
-              const vehicleLabel = partnerOwned
-                ? t('dispatch.partnerVehicle')
-                : (directory?.vehicle_label ?? vehicleDisplayLabel(r.vehicle_id ?? null));
-              const isActive = r.id === activeRunId;
-              const runUpdated = heldRuns.updated.has(r.id);
-              const cls = ['run-row'];
-              if (isActive) cls.push('is-active');
-              if (runUpdated) cls.push('is-updated');
-              const runLifecycleDisabledReason = lifecycleDisabledReasonForRun(r);
-              const activeAssignment = assignmentByRunId.get(r.id);
-              const alternateCapacity = alternateCapacityForRun(r);
-              const alternateCapacityAlreadyAssigned =
-                activeAssignment?.assignment_mode === ALTERNATE_CAPACITY_ASSIGNMENT_MODE;
-              const alternateCapacityBlockedByCurrentOwner =
-                activeAssignment &&
-                !alternateCapacityAlreadyAssigned &&
-                !['cancelled', 'canceled', 'completed', 'refused'].includes(
-                  String(activeAssignment.assignment_status ?? '').toLowerCase(),
-                );
-              const alternateCapacityDisabledReason =
-                runLifecycleDisabledReason ??
-                (alternateCapacityBlockedByCurrentOwner ? t('dispatch.runs.clearOwner') : undefined);
-              const canMoveSelectedHere =
-                selectedStops.size > 0 &&
-                !selectedStopsDisabledReason &&
-                !selectedStopSourceRunIds.has(r.id) &&
-                !runLifecycleDisabledReason &&
-                hasReassignOwnerTarget(r);
-              return (
-                <div key={r.id} className={cls.join(' ')} data-testid={`dispatch-phone-run-${r.id}`}>
-                  <button
-                    type="button"
-                    className="run-row__select-btn"
-                    onClick={() => selectPhoneRun(r.id, 'stop')}
-                  >
-                    <div className="run-row__head">
-                      <span className="run-row__id mono">
-                        <bdi>{routeRunLabel(r.id)}</bdi>
-                      </span>
-                      <span className="run-row__driver">{driverLabel}</span>
-                      <span className="run-row__chips">
-                        {partnerOwned ? (
-                          <Chip size="xs" kind="info" label={t('dispatch.partnerVehicle')} />
+            {heldRuns.visible.length === 0
+              ? runsEmptyState
+              : heldRuns.visible.map((r) => {
+                  const tone = statusTone('route_run_status', r.status) as
+                    'good' | 'warn' | 'danger' | 'info' | 'neutral';
+                  const directory = runDirectoryById.get(r.id);
+                  const partnerOwned = directory?.is_partner_run ?? isPartnerRun(r.id);
+                  const stopCount = directory?.stop_count ?? stopsCountByRunId.get(r.id) ?? 0;
+                  const driverLabel = partnerOwned
+                    ? (directory?.partner_name ?? partnerNameForRun(r.id) ?? '—')
+                    : runDriverLabel(r);
+                  const vehicleLabel = partnerOwned
+                    ? t('dispatch.partnerVehicle')
+                    : (directory?.vehicle_label ?? vehicleDisplayLabel(r.vehicle_id ?? null));
+                  const isActive = r.id === activeRunId;
+                  const runUpdated = heldRuns.updated.has(r.id);
+                  const cls = ['run-row'];
+                  if (isActive) cls.push('is-active');
+                  if (runUpdated) cls.push('is-updated');
+                  const runLifecycleDisabledReason = lifecycleDisabledReasonForRun(r);
+                  const activeAssignment = assignmentByRunId.get(r.id);
+                  const alternateCapacity = alternateCapacityForRun(r);
+                  const alternateCapacityAlreadyAssigned =
+                    activeAssignment?.assignment_mode === ALTERNATE_CAPACITY_ASSIGNMENT_MODE;
+                  const alternateCapacityBlockedByCurrentOwner =
+                    activeAssignment &&
+                    !alternateCapacityAlreadyAssigned &&
+                    !['cancelled', 'canceled', 'completed', 'refused'].includes(
+                      String(activeAssignment.assignment_status ?? '').toLowerCase(),
+                    );
+                  const alternateCapacityDisabledReason =
+                    runLifecycleDisabledReason ??
+                    (alternateCapacityBlockedByCurrentOwner ? t('dispatch.runs.clearOwner') : undefined);
+                  const canMoveSelectedHere =
+                    selectedStops.size > 0 &&
+                    !selectedStopsDisabledReason &&
+                    !selectedStopSourceRunIds.has(r.id) &&
+                    !runLifecycleDisabledReason &&
+                    hasReassignOwnerTarget(r);
+                  return (
+                    <div key={r.id} className={cls.join(' ')} data-testid={`dispatch-phone-run-${r.id}`}>
+                      <button
+                        type="button"
+                        className="run-row__select-btn"
+                        onClick={() => selectPhoneRun(r.id, 'stop')}
+                      >
+                        <div className="run-row__head">
+                          <span className="run-row__id mono">
+                            <bdi>{routeRunLabel(r.id)}</bdi>
+                          </span>
+                          <span className="run-row__driver">{driverLabel}</span>
+                          <span className="run-row__chips">
+                            {partnerOwned ? (
+                              <Chip size="xs" kind="info" label={t('dispatch.partnerVehicle')} />
+                            ) : null}
+                            {runUpdated ? <Chip size="xs" kind="info" label={t('live.updated')} /> : null}
+                            <Chip size="xs" kind={tone} label={statusLabel('route_run_status', r.status)} />
+                          </span>
+                        </div>
+                        <div className="run-row__meta">
+                          <span>
+                            <bdi>{vehicleLabel}</bdi>
+                          </span>
+                          <span>{tCount('dispatch.runs.stopCount', stopCount)}</span>
+                          {r.planned_start_at ? (
+                            <span className="mono">
+                              {fill(t('dispatch.runs.start'), {
+                                time: fmtTime(r.planned_start_at, HOUR_MINUTE),
+                              })}
+                            </span>
+                          ) : null}
+                        </div>
+                      </button>
+                      <div className="run-row__actions">
+                        {canMoveSelectedHere ? (
+                          <Button
+                            label={t('dispatch.runs.moveHere')}
+                            kind="ghost"
+                            capability={CAP.ROUTES_WRITE}
+                            disabled={reassignPending}
+                            pausedReasonId={writePauseReasonId}
+                            onClick={() => void onBulkReassign(r.id)}
+                          />
                         ) : null}
-                        {runUpdated ? <Chip size="xs" kind="info" label={t('live.updated')} /> : null}
-                        <Chip size="xs" kind={tone} label={statusLabel('route_run_status', r.status)} />
-                      </span>
+                        <Button
+                          label={t('dispatch.runs.assignDriver')}
+                          iconName="user"
+                          kind="ghost"
+                          capability={CAP.ROUTES_WRITE}
+                          disabled={runAssignPending || Boolean(runLifecycleDisabledReason)}
+                          title={runLifecycleDisabledReason}
+                          pausedReasonId={writePauseReasonId}
+                          onClick={() => {
+                            if (runLifecycleDisabledReason) {
+                              pushToast(runLifecycleDisabledReason, 'warn');
+                              return;
+                            }
+                            onOpenAssignDriver(r.id);
+                          }}
+                        />
+                        {alternateCapacity ? (
+                          <Button
+                            label={
+                              alternateCapacityAlreadyAssigned
+                                ? t('dispatch.runs.capacityAssigned')
+                                : t('dispatch.runs.assignCapacity')
+                            }
+                            iconName="shuffle"
+                            kind="ghost"
+                            capability={CAP.ROUTES_WRITE}
+                            disabled={
+                              runAssignPending ||
+                              alternateCapacityAlreadyAssigned ||
+                              Boolean(alternateCapacityDisabledReason)
+                            }
+                            title={
+                              alternateCapacityDisabledReason ??
+                              fill(t('dispatch.runs.capacityRequest'), {
+                                demand: alternateCapacity.demandClass ?? t('dispatch.runs.alternate'),
+                                id: alternateCapacity.marketplaceRequestId,
+                              })
+                            }
+                            pausedReasonId={writePauseReasonId}
+                            onClick={() => {
+                              if (alternateCapacityDisabledReason) {
+                                pushToast(alternateCapacityDisabledReason, 'warn');
+                                return;
+                              }
+                              if (!alternateCapacityAlreadyAssigned) {
+                                void onAssignAlternateCapacity(r.id);
+                              }
+                            }}
+                          />
+                        ) : null}
+                        <Button
+                          label={t('dispatch.phone.viewMap')}
+                          iconName="map"
+                          kind={isActive ? 'primary' : undefined}
+                          onClick={() => selectPhoneRun(r.id, 'map')}
+                        />
+                      </div>
                     </div>
-                    <div className="run-row__meta">
-                      <span>
-                        <bdi>{vehicleLabel}</bdi>
-                      </span>
-                      <span>{tCount('dispatch.runs.stopCount', stopCount)}</span>
-                      {r.planned_start_at ? (
-                        <span className="mono">
-                          {fill(t('dispatch.runs.start'), {
-                            time: fmtTime(r.planned_start_at, HOUR_MINUTE),
-                          })}
-                        </span>
-                      ) : null}
-                    </div>
-                  </button>
-                  <div className="run-row__actions">
-                    {canMoveSelectedHere ? (
-                      <Button
-                        label={t('dispatch.runs.moveHere')}
-                        kind="ghost"
-                        capability={CAP.ROUTES_WRITE}
-                        disabled={reassignPending}
-                        pausedReasonId={writePauseReasonId}
-                        onClick={() => void onBulkReassign(r.id)}
-                      />
-                    ) : null}
-                    <Button
-                      label={t('dispatch.runs.assignDriver')}
-                      iconName="user"
-                      kind="ghost"
-                      capability={CAP.ROUTES_WRITE}
-                      disabled={runAssignPending || Boolean(runLifecycleDisabledReason)}
-                      title={runLifecycleDisabledReason}
-                      pausedReasonId={writePauseReasonId}
-                      onClick={() => {
-                        if (runLifecycleDisabledReason) {
-                          pushToast(runLifecycleDisabledReason, 'warn');
-                          return;
-                        }
-                        onOpenAssignDriver(r.id);
-                      }}
-                    />
-                    {alternateCapacity ? (
-                      <Button
-                        label={
-                          alternateCapacityAlreadyAssigned
-                            ? t('dispatch.runs.capacityAssigned')
-                            : t('dispatch.runs.assignCapacity')
-                        }
-                        iconName="shuffle"
-                        kind="ghost"
-                        capability={CAP.ROUTES_WRITE}
-                        disabled={
-                          runAssignPending ||
-                          alternateCapacityAlreadyAssigned ||
-                          Boolean(alternateCapacityDisabledReason)
-                        }
-                        title={
-                          alternateCapacityDisabledReason ??
-                          fill(t('dispatch.runs.capacityRequest'), {
-                            demand: alternateCapacity.demandClass ?? t('dispatch.runs.alternate'),
-                            id: alternateCapacity.marketplaceRequestId,
-                          })
-                        }
-                        pausedReasonId={writePauseReasonId}
-                        onClick={() => {
-                          if (alternateCapacityDisabledReason) {
-                            pushToast(alternateCapacityDisabledReason, 'warn');
-                            return;
-                          }
-                          if (!alternateCapacityAlreadyAssigned) {
-                            void onAssignAlternateCapacity(r.id);
-                          }
-                        }}
-                      />
-                    ) : null}
-                    <Button
-                      label={t('dispatch.phone.viewMap')}
-                      iconName="map"
-                      kind={isActive ? 'primary' : undefined}
-                      onClick={() => selectPhoneRun(r.id, 'map')}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+                  );
+                })}
           </div>
         </section>
 
@@ -677,7 +682,7 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                 bounds={mapDefaultViewport}
                 height={260}
                 title={t('dispatch.map.title')}
-                emptyLabel={t('dispatch.map.empty')}
+                emptyLabel={!activeRun ? t('dispatch.stops.selectRun') : t('dispatch.map.empty')}
               />
             ) : null}
             {mapPreviewStop ? (
@@ -718,7 +723,7 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                         <Chip size="xs" kind={previewScan.tone} label={previewScan.label} />
                       </div>
                       <div className="map-preview-card__meta">
-                        <span>{mapPreviewStop.stop_kind ?? '—'}</span>
+                        <span>{stopKindLabel(mapPreviewStop.stop_kind, t)}</span>
                         <span className="mono">
                           <bdi>
                             {fmtTimeRange(
@@ -752,9 +757,11 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
               <StateView
                 kind="empty"
                 hint={
-                  activeStopsRestricted
-                    ? tCount('dispatch.stops.restricted', activeRunVisibleStopCount)
-                    : t('dispatch.map.empty')
+                  !activeRun
+                    ? t('dispatch.stops.selectRun')
+                    : activeStopsRestricted
+                      ? tCount('dispatch.stops.restricted', activeRunVisibleStopCount)
+                      : t('dispatch.map.empty')
                 }
                 action={
                   <div className="dispatch-empty-actions">
@@ -877,7 +884,7 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                       <div className="stop-kv">
                         <div className="stop-kv__item">
                           <span className="stop-kv__k">{t('dispatch.stops.colKind')}</span>
-                          <span className="stop-kv__v">{activeStop.stop_kind ?? '—'}</span>
+                          <span className="stop-kv__v">{stopKindLabel(activeStop.stop_kind, t)}</span>
                         </div>
                         <div className="stop-kv__item">
                           <span className="stop-kv__k">{t('dispatch.stops.colCod')}</span>
@@ -999,9 +1006,13 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                     : t('dispatch.phone.emptyStopTitle')
                 }
                 hint={
-                  activeStopsRestricted
-                    ? tCount('dispatch.stops.restricted', activeRunVisibleStopCount)
-                    : t('dispatch.phone.emptyStopHint')
+                  !activeRun
+                    ? t('dispatch.stops.selectRun')
+                    : activeStopsRestricted
+                      ? tCount('dispatch.stops.restricted', activeRunVisibleStopCount)
+                      : activeStops.length === 0
+                        ? t('dispatch.stops.empty')
+                        : t('dispatch.phone.emptyStopHint')
                 }
                 action={
                   <div className="dispatch-empty-actions">
@@ -1011,11 +1022,13 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                       label={t('dispatch.phone.backToRuns')}
                       onClick={() => setPhonePane('runs')}
                     />
-                    <Button
-                      iconName="map"
-                      label={t('dispatch.phone.openMap')}
-                      onClick={() => setPhonePane('map')}
-                    />
+                    {activeRun ? (
+                      <Button
+                        iconName="map"
+                        label={t('dispatch.phone.openMap')}
+                        onClick={() => setPhonePane('map')}
+                      />
+                    ) : null}
                   </div>
                 }
               />

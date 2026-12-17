@@ -28,7 +28,7 @@ export const MOBILE_V2_PREVIEW_NAV_PAYLOAD = {
           label: "Network Operations",
           items: [
             { id: "mobile-pickups", label: "Pickups", href: "/mobile/pickups", capability: "pickups.read", icon: "box" },
-            { id: "mobile-trips", label: "Trips", href: "/mobile/trips", capability: "trips.read", icon: "truck" },
+            { id: "mobile-trips", label: "Trips", label_ar: "الرحلات", href: "/mobile/trips", capability: "trips.read", icon: "truck" },
             { id: "mobile-sortation", label: "Sortation", href: "/mobile/sortation", capability: "sortation.read", icon: "split" },
             { id: "mobile-lookup", label: "Lookup", href: "/mobile/lookup", capability: "shipments.read", icon: "search" },
             { id: "mobile-cash-drop", label: "Cash Drop", href: "/mobile/cash-drop", capability: "cash_drop.write", icon: "cash" },
@@ -37,16 +37,16 @@ export const MOBILE_V2_PREVIEW_NAV_PAYLOAD = {
             { id: "mobile-returns", label: "Returns to hub", href: "/mobile/returns", capability: "returns.write", icon: "package" },
             { id: "mobile-hub-pickup", label: "Hub pickup", href: "/mobile/hub-pickup", capability: "hub_pickup.write", icon: "user" },
             { id: "mobile-hold", label: "Hold queue", href: "/mobile/hold", capability: "hold.write", icon: "flag" },
-            { id: "mobile-eor", label: "End of route", href: "/mobile/eor", capability: "shift.end", icon: "check-double" },
+            { id: "mobile-eor", label: "End of route", label_ar: "نهاية المسار", href: "/mobile/eor", capability: "shift.end", icon: "flag" },
           ],
         },
         {
           id: "tools",
           label: "Tools",
           items: [
-            { id: "mobile-route", label: "Route", href: "/mobile/route", capability: "tasks.read", icon: "route" },
+            { id: "mobile-route", label: "Route", label_ar: "المسار", href: "/mobile/route", capability: "tasks.read", icon: "route" },
             { id: "mobile-scan", label: "Scan", href: "/mobile/scan", capability: "scan_events.write", icon: "scan" },
-            { id: "mobile-more", label: "More", href: "/mobile/more", capability: "tasks.read", icon: "settings" },
+            { id: "mobile-more", label: "More", label_ar: "المزيد", href: "/mobile/more", capability: "tasks.read", icon: "settings" },
           ],
         },
       ],
