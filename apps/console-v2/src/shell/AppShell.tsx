@@ -151,6 +151,7 @@ export function AppShell({
       void router.navigate({
         to: target.to as never,
         search: target.search as never,
+        hash: target.hash,
         replace: true,
       });
     };
@@ -384,6 +385,7 @@ export function AppShell({
             void router.navigate({
               to: target.to as never,
               search: target.search as never,
+              hash: target.hash,
             });
             return;
           }
