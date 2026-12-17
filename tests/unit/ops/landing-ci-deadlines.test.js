@@ -8,7 +8,7 @@ const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { PassThrough } = require('node:stream');
-const { runLandingE2e } = require('../../../scripts/ci-hosted/browser-servers.cjs');
+const { main, runLandingE2e } = require('../../../scripts/ci-hosted/browser-servers.cjs');
 
 const cli = require.resolve('@playwright/test/cli');
 const config = require.resolve('../../../scripts/ci-hosted/playwright.landing.config.cjs');
@@ -92,6 +92,78 @@ test('terminates a hung Playwright process inside the hosted step limit without 
     expect(spawn).toHaveBeenCalledTimes(1);
   } finally {
     killGroup.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+test.each([
+  { elapsedMs: 312.25, expectedTimeout: 164_687 },
+  { elapsedMs: 165_000.5, expectedTimeout: 1 },
+])('rounds the remaining Landing CLI deadline down to a safe integer after $elapsedMs ms startup', async ({ elapsedMs, expectedTimeout }) => {
+  jest.useFakeTimers({ doNotFake: ['nextTick'] });
+  const makeChild = pid => Object.assign(new EventEmitter(), {
+    pid, stdout: new PassThrough(), stderr: new PassThrough(), kill: jest.fn(),
+  });
+  const servers = [makeChild(2001), makeChild(2002)];
+  const playwright = makeChild(2003);
+  const exited = new Set();
+  const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+    ok: true,
+    body: { cancel: jest.fn().mockResolvedValue(undefined) },
+  });
+  const nowSpy = jest.spyOn(performance, 'now')
+    .mockReturnValueOnce(1000)
+    .mockReturnValueOnce(1000 + elapsedMs)
+    .mockReturnValue(1000 + elapsedMs);
+  const killGroup = jest.spyOn(process, 'kill').mockImplementation((target, signal) => {
+    const pid = Math.abs(target);
+    if (signal === 0) {
+      if (exited.has(pid)) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+      return true;
+    }
+    const server = servers.find(child => child.pid === pid);
+    if (server && !exited.has(pid)) {
+      exited.add(pid);
+      Promise.resolve().then(() => server.emit('close', null, signal));
+    }
+    return true;
+  });
+  let onPlaywrightSpawn;
+  const playwrightSpawned = new Promise(resolve => { onPlaywrightSpawn = resolve; });
+  spawn.mockReset();
+  spawn
+    .mockReturnValueOnce(servers[0])
+    .mockReturnValueOnce(servers[1])
+    .mockImplementationOnce(() => {
+      onPlaywrightSpawn();
+      return playwright;
+    });
+  const killSignals = process.platform === 'win32' ? playwright.kill : killGroup;
+  const playwrightKillArgs = signal => process.platform === 'win32' ? [signal] : [-playwright.pid, signal];
+  try {
+    const handled = main('landing-e2e').then(
+      () => new Error('Expected Landing CLI run to time out'),
+      error => error,
+    );
+    await Promise.race([playwrightSpawned, handled]);
+    expect(spawn).toHaveBeenCalledTimes(3);
+    expect(spawn).toHaveBeenNthCalledWith(3, process.execPath, [
+      cli, 'test', '-c', 'scripts/ci-hosted/playwright.landing.config.cjs',
+    ], expect.any(Object));
+    if (expectedTimeout > 1) {
+      await jest.advanceTimersByTimeAsync(expectedTimeout - 1);
+      expect(killSignals).not.toHaveBeenCalledWith(...playwrightKillArgs('SIGTERM'));
+    }
+    await jest.advanceTimersByTimeAsync(1);
+    expect(killSignals).toHaveBeenCalledWith(...playwrightKillArgs('SIGTERM'));
+    playwright.emit('close', null, 'SIGTERM');
+    const error = await handled;
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain(`Process exceeded ${expectedTimeout}ms`);
+  } finally {
+    killGroup.mockRestore();
+    nowSpy.mockRestore();
+    fetchSpy.mockRestore();
     jest.useRealTimers();
   }
 });

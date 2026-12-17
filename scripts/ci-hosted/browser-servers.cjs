@@ -137,11 +137,11 @@ async function main(suite) {
   const { webServer } = require(path.resolve(browserSuites[suite]));
   const startedAt = performance.now();
   return withBrowserServers(webServer, options => suite === 'landing-e2e'
-    ? runLandingE2e({ ...options, timeout: Math.max(1, landingBrowserTimeout - (performance.now() - startedAt)) })
+    ? runLandingE2e({ ...options, timeout: Math.max(1, Math.floor(landingBrowserTimeout - (performance.now() - startedAt))) })
     : runBrowserTest(suite, options));
 }
 
-module.exports = { browserSuites, playwrightWebServers, runLandingE2e, serverCommands, withBrowserServers };
+module.exports = { browserSuites, main, playwrightWebServers, runLandingE2e, serverCommands, withBrowserServers };
 
 if (require.main === module) main(process.argv[2]).catch(error => {
   console.error(error.message);
