@@ -199,7 +199,7 @@ test('selects the comparison for Console V2, shared package and global CI inputs
 
 test('runs the selected comparison after e2e and blocks ci-gate on a mismatch', () => {
   expect(compare.needs).toEqual(['append-only', 'e2e']);
-  expect(compare.if).toBe("${{ !inputs.regenerate_visual_baselines && !cancelled() && needs.append-only.result == 'success' && "
+  expect(compare.if).toBe("${{ !inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && !cancelled() && needs.append-only.result == 'success' && "
     + "(github.event_name != 'pull_request' || needs.append-only.outputs.console_v2_visual != 'false') }}");
   expect(compare['runs-on']).toBe('ubuntu-24.04');
   expect(compare['continue-on-error']).toBeUndefined();
@@ -226,7 +226,7 @@ test('runs the selected comparison after e2e and blocks ci-gate on a mismatch', 
 });
 
 test('regenerates candidates for Design review only on manual main dispatches', () => {
-  expect(regenerate.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
+  expect(regenerate.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
   const run = regenerate.steps.findIndex(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual');
   const upload = regenerate.steps.findIndex(step => step.name === 'Upload visual-baselines');
   expect(run).toBeGreaterThan(-1);
