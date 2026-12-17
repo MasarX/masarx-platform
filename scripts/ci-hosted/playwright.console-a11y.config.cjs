@@ -8,6 +8,7 @@ if (!process.env.A11Y_EVIDENCE_DIR) throw new Error('A11Y_EVIDENCE_DIR is requir
 const evidenceDir = path.resolve(root, process.env.A11Y_EVIDENCE_DIR);
 // Console V2 axe suite against a job-owned seed-mode dev server; external network is denied.
 module.exports = defineConfig({
+  globalTimeout: require('./test-deadlines.cjs').runnerDeadline('e2e'),
   ...hosted,
   testDir: path.join(root, 'apps/console-v2/tests/a11y'),
   forbidOnly: true,

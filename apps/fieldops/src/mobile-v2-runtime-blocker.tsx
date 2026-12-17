@@ -2,6 +2,7 @@ import React from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text as NativeText, View } from "react-native";
 
 import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import {
   resolveMobileV2RuntimeBlockerCopy,
   type MobileV2RuntimeBlockerKind,
@@ -105,7 +106,7 @@ const blockerStyles = StyleSheet.create({
     }),
   },
   button: {
-    minHeight: 44,
+    minHeight: MIN_TOUCH_TARGET_PX,
     minWidth: 140,
     paddingHorizontal: 16,
     paddingVertical: 12,

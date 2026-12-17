@@ -111,6 +111,7 @@ export function ShipmentManualCreateForm({
     resolvedCapabilityWrite.length > 0 &&
     hasCapability(capabilitySet, resolvedCapabilityWrite);
   const canResolvePermissions = resolvedCapabilityWrite.length > 0;
+  const permissionsId = React.useId();
 
   const initialClientId = scopeType === "client" ? scopeId : "";
   const initialSenderId = scopeType === "sender" ? scopeId : "";
@@ -343,6 +344,7 @@ export function ShipmentManualCreateForm({
 
       {!canCreate ? (
         <div
+          id={permissionsId}
           className="rounded-2xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted"
           data-testid={`${resolvedTestIdPrefix}-permissions`}
         >
@@ -549,7 +551,8 @@ export function ShipmentManualCreateForm({
         <Button
           type="button"
           onClick={() => void handleSubmit()}
-          disabled={submitLocked || !organizationId?.trim()}
+          disabled={submitLocked || !canCreate || !organizationId?.trim()}
+          aria-describedby={canCreate ? undefined : permissionsId}
           data-testid={`${resolvedTestIdPrefix}-submit`}
         >
           {pending

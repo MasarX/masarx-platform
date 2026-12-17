@@ -179,12 +179,15 @@ test("blocks submit when transfer-create capability is missing", async () => {
     screen.getByTestId("console-warehouse-transfer-manifest-create-shipment-ids"),
     "ship-1"
   );
-  await user.click(
-    screen.getByTestId("console-warehouse-transfer-manifest-create-submit")
+  const submit = screen.getByTestId("console-warehouse-transfer-manifest-create-submit");
+  expect(submit).toBeDisabled();
+  expect(submit).toHaveAccessibleDescription(
+    "You do not have permission to create warehouse transfers from this surface."
   );
+  await user.click(submit);
 
   expect(
-    await screen.findByTestId("console-warehouse-transfer-manifest-create-error")
-  ).toHaveTextContent("You do not have permission to create warehouse transfers.");
+    screen.queryByTestId("console-warehouse-transfer-manifest-create-error")
+  ).not.toBeInTheDocument();
   expect(createWarehouseTransferManifest).not.toHaveBeenCalled();
 });

@@ -13,6 +13,7 @@ async function seedReadinessFixture(values, manifest) {
   const { createClient: supabase } = require('@supabase/supabase-js');
   const { createOrganization, createClient, createSender, createUser, setServiceContext } =
     require('../../tests/integration/helpers/tenant-utils');
+  const { seedRouteRunWorkflowForShipment } = require('../../tests/integration/helpers/cross-surface-utils');
   const options = {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     db: { schema: 'api' },
@@ -22,12 +23,18 @@ async function seedReadinessFixture(values, manifest) {
   };
 
   phase = 'Auth account';
-  const email = 'console-readiness-' + randomUUID() + '@example.invalid';
-  const password = randomBytes(24).toString('base64url') + 'A1!';
   const service = supabase(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, options);
-  const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
-  assert(!error && data.user?.id);
-  const userId = data.user.id;
+  async function account() {
+    const email = 'console-readiness-' + randomUUID() + '@example.invalid';
+    const password = randomBytes(24).toString('base64url') + 'A1!';
+    const { data, error } = await service.auth.admin.createUser({ email, password, email_confirm: true });
+    assert(!error && data.user?.id);
+    return { id: data.user.id, email, password };
+  }
+  const { id: userId, email, password } = await account();
+  const operator = await account();
+  const driver = { ...await account(), name: 'Readiness Driver ' + randomUUID().slice(0, 8) };
+  let dispatch;
 
   phase = 'tenant and membership';
   const db = new Client({
@@ -43,6 +50,18 @@ async function seedReadinessFixture(values, manifest) {
       id: userId, userType: 'super_admin', accessScopeType: 'platform', fullName: 'Readiness Operator',
     });
 
+    await createUser(db, organizationId, operator.email, {
+      id: operator.id, userType: 'ops_admin', fullName: 'Dispatch Operator',
+    });
+    await createUser(db, organizationId, driver.email, {
+      id: driver.id, userType: 'driver', fullName: driver.name,
+    });
+    await db.query(
+      `INSERT INTO public.driver_profiles (organization_id, user_id, status)
+       VALUES ($1, $2, 'active') ON CONFLICT (organization_id, user_id) DO UPDATE SET status = 'active'`,
+      [organizationId, driver.id],
+    );
+
     // The shipment story uses the live form's first active offering and needs an existing row.
     phase = 'service offering';
     const offering = await db.query(
@@ -53,7 +72,7 @@ async function seedReadinessFixture(values, manifest) {
        INSERT INTO public.service_offerings (service_level_id, branch_id, is_active)
        SELECT service_levels.id, branch.id, TRUE FROM public.service_levels CROSS JOIN branch
        WHERE organization_id = $1 AND key = 'standard' AND service_levels.is_active
-       RETURNING id`,
+       RETURNING branch_id`,
       [organizationId],
     );
     assert.equal(offering.rowCount, 1);
@@ -95,6 +114,16 @@ async function seedReadinessFixture(values, manifest) {
       }],
     );
     assert.equal(shipment.rows[0].shipment.workflow_status, 'completed');
+    phase = 'unassigned delivery stop';
+    const shipmentId = shipment.rows[0].shipment.id;
+    const { routeRunId, routeStopId } = await seedRouteRunWorkflowForShipment(db, {
+      organizationId, clientId, shipmentId, userId: operator.id, routeBranchId: offering.rows[0].branch_id,
+    });
+    const { rows: [run] } = await db.query(
+      'SELECT run_display_id, driver_user_id FROM public.v_route_run_directory WHERE id = $1', [routeRunId],
+    );
+    assert.equal(run.driver_user_id, null);
+    dispatch = { operator, driver, shipmentId, routeRunId, routeStopId, runLabel: run.run_display_id };
     await db.query('COMMIT');
   } finally {
     await db.end();
@@ -118,7 +147,7 @@ async function seedReadinessFixture(values, manifest) {
   assert(!logout.error);
 
   phase = 'auth manifest';
-  writeFileSync(manifest, JSON.stringify({ password, users: [{ email, user_type: 'super_admin' }] }), {
+  writeFileSync(manifest, JSON.stringify({ dispatch, password, users: [{ email, user_type: 'super_admin' }] }), {
     mode: 0o600, flag: 'wx',
   });
   console.log('Console V2 readiness fixture: platform role and tenant verified');

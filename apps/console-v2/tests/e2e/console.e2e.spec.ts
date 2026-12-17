@@ -31,6 +31,8 @@
 //   readiness tests additionally observe real PostgREST RPC requests and must
 //   never fall back to seed text.
 
+import { readFileSync } from 'node:fs';
+import { createClient } from '@supabase/supabase-js';
 import { test, expect, type Page } from '@playwright/test';
 import readinessReport from '../../../../scripts/ci-hosted/console-v2-readiness-report.cjs';
 import {
@@ -40,7 +42,9 @@ import {
   gotoSurface,
   gotoSurfaceBySidebar,
   isLiveConsoleE2E,
+  waitForLiveResourceList,
   waitForLiveRpc,
+  requireLiveConsoleReadinessMode,
 } from './fixtures';
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -248,17 +252,75 @@ test('Story 03 - Reschedule - pick date, review windows, apply fires shipment_am
 });
 
 // ───────────────────────────────────────────────────────────────────────────
-// Story 04 — Dispatch: assign driver to a run → confirm → workflow_run appears
+// Story 04 — Dispatch: assign a driver to a delivery run (routes.write)
 // ───────────────────────────────────────────────────────────────────────────
-//
-// Surface: /operate/dispatch
-// Capability: route_plans.write (gates "Assign driver…" + "Confirm departure")
-// RPC: ui_execute_route_run_assign_v1 (toast: "Driver assigned - <run> - <driver>")
-//
-// We use the picker-driven assignment flow rather than HTML5 drag-and-drop.
-// The codebase wires both paths to the SAME mutation (handleAssignDriver) so
-// the RPC fingerprint is identical, and Playwright drag-drop is flaky on
-// React-controlled HTML5 DnD. The picker path is deterministic.
+
+test('Story 04 @live-readiness · Dispatch — assignment survives reload and reaches the driver', async ({
+  page,
+}, testInfo) => {
+  requireLiveConsoleReadinessMode();
+  const manifest = process.env.E2E_CONSOLE_AUTH_MANIFEST;
+  if (!manifest) throw new Error('Dispatch requires the generated Console readiness manifest');
+  const { dispatch } = JSON.parse(readFileSync(manifest, 'utf8'));
+  const { operator, driver, routeRunId, runLabel, routeStopId, shipmentId } = dispatch;
+
+  await gotoSurfaceBySidebar(page, /Dispatch/, '/operate/dispatch', '/', operator);
+  const run = page.locator('.run-row').filter({ has: page.getByText(runLabel, { exact: true }) });
+  const assign = run.getByRole('button', { name: /Assign driver/ });
+  await expect(assign).toBeEnabled();
+  await assign.click();
+  const rpc = 'ui_execute_route_run_assign_v1';
+  const [assignment] = await Promise.all([
+    waitForLiveRpc(page, rpc),
+    page.locator('[cmdk-item]').filter({ hasText: driver.name }).click(),
+  ]);
+  const command = assignment.request().postDataJSON();
+  expect(command).toMatchObject({ p_selection_id: routeRunId, p_params: { driver_user_id: driver.id } });
+  await expectToastWithRpc(page, 'Driver assigned');
+
+  // Read the persisted assignment projection from a fresh document, independently of the mutation.
+  // Start listening at navigation commit so a refetch from the old page cannot satisfy the check.
+  await page.reload({ waitUntil: 'commit' });
+  const readback = await waitForLiveResourceList(page, 'route_run_assignments');
+  expect((await readback.json()).items).toContainEqual(expect.objectContaining({
+    route_run_id: routeRunId, driver_user_id: driver.id, assignment_status: 'assigned',
+  }));
+  const driverLabel = run.locator('.run-row__driver');
+  await expect(driverLabel).toHaveText(driver.name);
+
+  // FieldOps builds the Route screen from these tasks under the driver's own identity.
+  const fieldops = createClient(process.env.VITE_SUPABASE_URL!, process.env.VITE_SUPABASE_ANON_KEY!, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    db: { schema: 'api' },
+    global: { fetch: (input, init) => fetch(input, { ...init, redirect: 'error', signal: AbortSignal.timeout(10_000) }) },
+  });
+  const signed = await fieldops.auth.signInWithPassword({ email: driver.email, password: driver.password });
+  expect(signed.error).toBeNull();
+  expect(signed.data.user?.id).toBe(driver.id);
+  const refused = await fieldops.rpc(rpc, command);
+  expect(refused.error).toMatchObject({ code: '42501', message: 'route ui requires routes.write capability' });
+  const tasks = await fieldops.rpc('resolve_fieldops_tasks_v1', { p_active_role: 'driver', p_context: {} });
+  expect(tasks.error).toBeNull();
+  expect(tasks.data).toContainEqual(expect.objectContaining({
+    task_id: `stop:${routeStopId}`,
+    meta: expect.objectContaining({ route_run_id: routeRunId, shipment_id: shipmentId }),
+  }));
+
+  for (const [device, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    if (device === 'phone') await expect(page.getByTestId(`dispatch-phone-run-${routeRunId}`)).toBeVisible();
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);
+      await expect(driverLabel).toBeInViewport();
+      await page.screenshot({
+        path: testInfo.outputPath(`dispatch-${device}-${colorScheme}.png`),
+        animations: 'disabled',
+        mask: [page.locator('header')],
+      });
+    }
+  }
+});
 
 test('Story 04 · Dispatch — assign driver fires ui_execute_route_run_assign_v1', async ({
   page,
@@ -281,8 +343,7 @@ test('Story 04 · Dispatch — assign driver fires ui_execute_route_run_assign_v
   await expect(driverOptions.first(), 'Expected driver picker to render at least one row').toBeVisible({
     timeout: 4_000,
   });
-  const driverCount = await driverOptions.count();
-  await driverOptions.nth(driverCount > 1 ? 1 : 0).click();
+  await driverOptions.last().click();
 
   await expectToastWithRpc(page, 'Driver assigned');
 });

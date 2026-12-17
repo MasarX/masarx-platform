@@ -3,7 +3,7 @@ import { loadDemoContext } from "./utils/demo-accounts";
 import { getPortalBasePath } from "./utils/base-paths";
 import { ensureSignedIn } from "./utils/session";
 import { assertSingleAppShellSidebar, waitForDashboardHealthReady } from "./utils/layout-guards";
-import { waitForCollapsedSectionPersisted } from "./utils/navigation-state";
+import { waitForExpandedSectionPersisted } from "./utils/navigation-state";
 
 const demoContext = loadDemoContext();
 
@@ -33,30 +33,31 @@ test.describe("portal section preferences", () => {
       await assertSingleAppShellSidebar(page, "portal");
     }, { timeout: 35_000 });
 
+    // Context health sits in the account and workspace details section, collapsed until the user opens it (#2264).
     const healthContent = page.locator('[data-testid="portal-dashboard-health"]');
-    await expect(healthContent).toBeVisible();
+    await expect(healthContent).toHaveCount(1);
+    await expect(healthContent).not.toBeVisible();
     const details = healthContent.locator("xpath=ancestor::details[1]");
     const summary = details.locator("summary");
     await expect(summary).toBeVisible();
     await summary.click();
-    await expect(healthContent).toHaveCount(1);
-    await expect(healthContent).not.toBeVisible();
-    await waitForCollapsedSectionPersisted({
-      page, appKey: "portal", email: primaryUser.email, collapseKey: "dashboard.health",
+    await expect(healthContent).toBeVisible();
+    await waitForExpandedSectionPersisted({
+      page, appKey: "portal", email: primaryUser.email, collapseKey: "dashboard.details",
     });
 
-    await test.step("the same user's collapsed health survives reload", async () => {
+    await test.step("the same user's opened details survive reload", async () => {
       await page.reload({ waitUntil: "domcontentloaded", timeout: 20_000 });
       await waitForDashboardHealthReady(page, "portal", primaryUser.email);
       await assertSingleAppShellSidebar(page, "portal");
-      await waitForCollapsedSectionPersisted({
-        page, appKey: "portal", email: primaryUser.email, collapseKey: "dashboard.health",
+      await waitForExpandedSectionPersisted({
+        page, appKey: "portal", email: primaryUser.email, collapseKey: "dashboard.details",
       });
       await expect(healthContent).toHaveCount(1);
-      await expect(healthContent).not.toBeVisible();
+      await expect(healthContent).toBeVisible();
     }, { timeout: 30_000 });
 
-    await test.step("a second seeded user does not inherit the collapse", async () => {
+    await test.step("a second seeded user does not inherit the opened details", async () => {
       await page.goto(basePath + "/auth/sign-out", { waitUntil: "domcontentloaded", timeout: 20_000 });
       await ensureSignedIn({
         page, basePath, authTestId: "portal-auth-required", email: secondaryUser.email,
@@ -65,7 +66,7 @@ test.describe("portal section preferences", () => {
       await waitForDashboardHealthReady(page, "portal", secondaryUser.email);
       await assertSingleAppShellSidebar(page, "portal");
       await expect(healthContent).toHaveCount(1);
-      await expect(healthContent).toBeVisible();
+      await expect(healthContent).not.toBeVisible();
     }, { timeout: 35_000 });
   });
 });

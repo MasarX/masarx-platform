@@ -23,7 +23,7 @@ const MOVED_KEYS = [
   'roleIsAlreadyInactive', 'requestIsAlreadyReviewed', 'couldNotLoadAccessPolicy', 'couldNotLoadAccessRoles',
   'couldNotLoadAssignments', 'couldNotLoadRoleTemplates', 'couldNotLoadAccessRequests', 'resourceFallback',
   'globalDefault', 'scopeReference', 'policyDenied', 'policyUnavailable', 'policyLoading', 'policyEnforced',
-  'rolesUnavailable', 'roleCount',
+  'rolesUnavailable',
 ] as const;
 
 function lookup(catalog: unknown, path: string): unknown {

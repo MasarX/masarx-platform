@@ -1650,7 +1650,7 @@ describe('ImportsModule (W16-5)', () => {
     const drawer = await screen.findByTestId('imports-job-drawer');
     const errPane = within(drawer).getByTestId('imports-job-error-summary');
     expect(errPane.textContent).toMatch(/Csv Header Missing/);
-    expect(errPane.textContent).toMatch(/2 fields/);
+    expect(errPane.textContent).toMatch(/2 details/);
   });
 
   // 6. New import is capability-gated
@@ -2123,8 +2123,8 @@ describe('ImportsModule (W16-5)', () => {
     await user.upload(await screen.findByLabelText(/CSV\/XLS\/XLSX file/i), file);
     await user.click(screen.getByRole('button', { name: /^Prepare file$/i }));
 
-    expect(await screen.findByText(/Blocked: 1 rows/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Ready: 1 rows/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Blocked: 1 row\./i)).toBeInTheDocument();
+    expect(screen.queryByText(/Ready: 1 row/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('resource-import-studio-unresolved-targets')).toHaveTextContent('destination_address.city');
     expect(screen.getByTestId('resource-import-studio-blocking-diagnostics')).toHaveTextContent('COD Amount must be numeric.');
     expect(screen.getByTestId('resource-import-studio-blocking-diagnostics')).toHaveTextContent('destination_address.province');
@@ -2180,7 +2180,7 @@ describe('ImportsModule (W16-5)', () => {
     await user.upload(await screen.findByLabelText(/CSV\/XLS\/XLSX file/i), file);
     await user.click(screen.getByRole('button', { name: /^Prepare file$/i }));
 
-    expect(await screen.findByText(/Ready: 1 rows/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Ready: 1 row,/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Start prepared run/i })).toBeDisabled();
     expect(screen.getByText(/shipment update/i)).toBeInTheDocument();
     expect(startSpy).not.toHaveBeenCalled();

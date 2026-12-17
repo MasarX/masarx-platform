@@ -13,8 +13,9 @@ import { StateView } from '@/components/StateView';
 import { useCreateZone, useResolveSettings } from '@/lib/queries';
 import { CAP } from '@/lib/capabilities';
 import { getLookups } from '@/lib/api';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { pushToast } from '@/components/toastStore';
-import { fill, useT } from '@/lib/i18n';
+import { fill, useT, useTCount } from '@/lib/i18n';
 
 // Phase G1 (Wave 6) — schema-drift alignment per
 // `__audit__/SCHEMA-DRIFT/NETWORK.md` §11. Canonical
@@ -99,6 +100,7 @@ export function ZonesCreateModal({
   branchChoices = [],
 }: ZonesCreateModalProps) {
   const t = useT();
+  const tCount = useTCount();
   const colorTokens = getLookups('zone_color_token') ?? [];
   const [name, setName] = useState('');
   const [color, setColor] = useState<string>(colorTokens[0]?.value ?? '');
@@ -106,6 +108,8 @@ export function ZonesCreateModal({
   const [branchId, setBranchId] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const createZoneMut = useCreateZone();
+  // #2306 — the close-after-success timer clears when the modal unmounts.
+  const scheduleTimeout = useUnmountTimeouts();
 
   // W73-Network Cycle F-R-13 closure (P2-4): post-success modal close cadence
   // resolves through canonical `ux_safety_policy.modal_close_after_success_ms`
@@ -145,7 +149,7 @@ export function ZonesCreateModal({
       })
       .then(async (res) => {
         const zoneId = (res as { zone_id?: string }).zone_id ?? '';
-        pushToast(fill(t('zones.create.createdToast'), { name: trimmed, n: districts.size }), 'good');
+        pushToast(fill(tCount('zones.create.createdToast', districts.size), { name: trimmed }), 'good');
         if (zoneId && onCreated) {
           await onCreated(zoneId, branchId ? { branchId } : undefined);
           return;
@@ -158,7 +162,7 @@ export function ZonesCreateModal({
         // policy value is missing the modal does NOT auto-close (operator
         // must close manually) — strict no-fallback per W73 contract.
         if (typeof modalCloseAfterSuccessMs === 'number') {
-          setTimeout(() => handleClose(), modalCloseAfterSuccessMs);
+          scheduleTimeout(() => handleClose(), modalCloseAfterSuccessMs);
         }
       })
       .catch(() => {

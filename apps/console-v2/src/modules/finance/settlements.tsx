@@ -324,7 +324,7 @@ export function SettlementsModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.SETTLEMENTS_READ);
   const { scope, currentTenantId } = useIdentity();
-  const { t, fmtCurrency } = useI18n();
+  const { t, tCount, fmtCurrency } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const [activeDrawer, setActiveDrawer] = useState<SettlementDrawerState>(null);
@@ -591,7 +591,7 @@ export function SettlementsModule() {
       body: (
         <div>
           <p className="state__hint">
-            {fill(t(variant.length === 1 ? 'settlements.variance.countOne' : 'settlements.variance.countOther'), { n: variant.length })}
+            {tCount('settlements.variance.batchCount', variant.length)}
           </p>
           <div className="state__hint" style={{ marginTop: '6px', fontSize: '11px' }}>
             {t('settlements.variance.threshold')}{' '}

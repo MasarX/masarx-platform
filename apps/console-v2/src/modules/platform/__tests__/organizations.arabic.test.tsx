@@ -20,7 +20,7 @@ const MOVED_KEYS = {
   orgProfileForm: ['organizationDefaultsMustBe', 'currentDefaults'],
   signupDrawerBody: [
     'campaignSource', 'campaign', 'channel', 'referrer', 'source', 'intakeLocale', 'ipAddress', 'browser',
-    'notProvided', 'yes', 'no', 'itemOne', 'itemOther', 'detailOne', 'detailOther', 'organizationReady',
+    'notProvided', 'yes', 'no', 'organizationReady',
     'organizationReadyRef', 'provisionedUserReady', 'provisionedUserReadyRef',
   ],
   organizationsModule: [

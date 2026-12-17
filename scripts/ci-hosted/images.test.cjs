@@ -14,13 +14,13 @@ let fixture;
 mock.method(childProcess, 'spawn', (...args) => fixture.spawn(...args));
 mock.method(childProcess, 'execFile', (...args) => fixture.execFile(...args));
 const { run, stage } = require('./process.cjs');
-const { imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
+const { ecrOrigin, imageCacheKey, prepareImages, registryEndpoint, warmImageArchive } = require('./images.cjs');
 
 const PIN = { role: 'database', mirror: 'ghcr.io', registry_endpoint: 'https://public.ecr.aws/v2/example/database/manifests/fixture',
   image: 'example/database', tag: 'fixture', digest: 'sha256:fixture', image_id: 'sha256:image', cli_tag: 'fixture' };
 const TOKEN = 'synthetic-test-credential';
 
-function setup(t, { statfsFails = false, dfError = null, dfHasTotal = true } = {}) {
+function setup(t, { statfsFails = false, dfError = null, dfHasTotal = true, copies } = {}) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pull-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -45,7 +45,6 @@ function setup(t, { statfsFails = false, dfError = null, dfHasTotal = true } = {
   fixture = {
     spawn(command, args) {
       commands.push([command, ...args]);
-      assert.equal(command, 'docker');
       const child = new EventEmitter();
       child.pid = children.size + 1;
       child.stdout = new PassThrough();
@@ -53,6 +52,12 @@ function setup(t, { statfsFails = false, dfError = null, dfHasTotal = true } = {
       child.finish = (status = 0, signal = null) => queueMicrotask(() => child.emit('close', status, signal));
       child.kill = signal => { kills.push({ at: Date.now(), signal }); child.finish(null, signal); };
       children.set(child.pid, child);
+      if (copies && command === 'skopeo') {
+        assert.equal(args[0], 'copy');
+        copies.push({ child, destination: args.at(-1), started: Date.now() });
+        return child;
+      }
+      assert.equal(command, 'docker');
       if (args[0] === 'pull') {
         assert.deepEqual(args.slice(0, -1), ['pull', '--platform', 'linux/amd64']);
         assert.match(args.at(-1), /^(ghcr\.io|public\.ecr\.aws)\/example\//);
@@ -81,8 +86,8 @@ function setup(t, { statfsFails = false, dfError = null, dfHasTotal = true } = {
     },
   };
   return {
-    start(pins = [PIN]) {
-      return prepareImages(pins.map(pin => ({ ...pin })), { env, logFile, dockerRoot: '/fixture/docker',
+    start(pins = [PIN], { cacheRoot, onImageFailure } = {}) {
+      return prepareImages(pins.map(pin => ({ ...pin })), { env, logFile, cacheRoot, onImageFailure, dockerRoot: '/fixture/docker',
         timed: (label, action) => stage(summary, label, action), summary, checked: (command, args, env, timeout, options) =>
           run(command, args, { env, timeout, logFile, ...options }),
       });
@@ -275,6 +280,84 @@ const index = indexFor(manifest, changedManifest);
 const changedIndex = indexFor(changedManifest, manifest);
 const cachedPin = { ...PIN, digest: hash(index), amd64_manifest: hash(manifest) };
 const stalePin = { ...cachedPin, digest: hash(changedIndex) };
+
+function archiveBatch(t, roles) {
+  const copies = [];
+  const f = setup(t, { copies });
+  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'image-batch-'));
+  t.after(() => fs.rmSync(cacheRoot, { recursive: true, force: true }));
+  const pins = roles.map(role => {
+    const pin = { ...cachedPin, role, image: 'example/' + role };
+    pin.registry_endpoint = registryEndpoint(pin, pin.mirror);
+    const directory = path.join(cacheRoot, imageCacheKey(pin));
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, 'manifest.json'), manifest);
+    fs.writeFileSync(path.join(directory, 'pinned-manifest.json'), index);
+    return pin;
+  });
+  return { ...f, copies, pins, cacheRoot };
+}
+
+test('each local copy gets its full process budget while cold pulls start together', async t => {
+  const f = archiveBatch(t, ['database', 'storage', 'realtime', 'auth']);
+  const stale = f.pins.pop();
+  fs.writeFileSync(path.join(f.cacheRoot, imageCacheKey(stale), 'manifest.json'), '{}');
+  const cold = [stale, { ...PIN, role: 'gateway', image: 'example/gateway' }];
+  const result = f.start([...f.pins, ...cold], { cacheRoot: f.cacheRoot });
+  assert.deepEqual(f.pulls.map(child => child.reference), cold.map(pin => `${pin.mirror}/${pin.image}@${pin.digest}`));
+  for (const pull of f.pulls) pull.finish();
+  await flush();
+  for (const [i, pin] of f.pins.entries()) {
+    assert.equal(f.copies.length, i + 1, 'only the next local copy may start');
+    const copy = f.copies[i];
+    assert.equal(copy.destination, 'docker-daemon:' + imageCacheKey(pin) + ':local');
+    assert.equal(copy.started, i * 119999);
+    await f.tick(119999);
+    assert.deepEqual(f.kills, []);
+    copy.child.finish();
+    await flush();
+  }
+  await result;
+  assert.equal(f.pulls.length, cold.length);
+  assert.deepEqual(f.summary.images, [...f.pins, ...cold].map(pin => ({
+    image: pin.image, digest: pin.digest, id: pin.image_id, served: cold.includes(pin) ? pin.mirror : 'cache',
+  })));
+  assert.deepEqual(fs.readdirSync(f.cacheRoot), []);
+});
+
+test('a timed-out Edge copy releases the next copy and its failed pull still joins siblings', async t => {
+  const f = archiveBatch(t, ['edge-runtime', 'database', 'storage']);
+  const [edge, database, storage] = f.pins;
+  const failures = [];
+  const result = f.start(f.pins, { cacheRoot: f.cacheRoot, onImageFailure: (pin, error) => failures.push({ pin, error }) });
+  const rejected = assert.rejects(result, /Process exceeded 125000ms/);
+  await flush();
+  assert.equal(f.copies.length, 1);
+  await f.tick(120000);
+  assert.deepEqual(f.kills, [{ at: 120000, signal: 'SIGTERM' }]);
+  assert.equal(f.copies.length, 2);
+  assert.equal(f.pulls[0].reference, `${edge.mirror}/${edge.image}@${edge.digest}`);
+  await f.tick(60000);
+  f.pulls[0].stdout.write('abcd1234: Extracting\n');
+  f.copies[1].child.finish();
+  await flush();
+  assert.equal(f.copies.length, 3);
+  await f.tick(65000);
+  assert.deepEqual(f.kills.map(kill => kill.at), [120000, 245000]);
+  assert.deepEqual(failures, [], 'the last sibling is still copying');
+  assert.equal(f.summary.images, undefined);
+  f.copies[2].child.finish();
+  await rejected;
+  assert.equal(f.pulls.length, 1);
+  assert.deepEqual(f.commands.filter(([, action]) => action === 'tag').map(args => args.at(-1)),
+    [database, storage].map(pin => `${ecrOrigin}/${pin.image}:${pin.cli_tag}`));
+  assert.deepEqual(failures.map(({ pin, error }) => [pin.role, pin.runtimeId, error.failure.timeout]),
+    [[edge.role, undefined, true]]);
+  assert.deepEqual(f.summary.images, [database, storage].map(pin => ({
+    image: pin.image, digest: pin.digest, id: pin.image_id, served: 'cache',
+  })));
+  assert.deepEqual(fs.readdirSync(f.cacheRoot), []);
+});
 
 for (const { name, archive, archivedIndex = index, pin: fixturePin = cachedPin, loadedId, loadError, expected } of [
   { name: 'a verified hit succeeds even when the registry would time out awaiting headers',

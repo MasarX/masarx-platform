@@ -47,7 +47,8 @@ import {
   useResolveSettings,
 } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { englishT, fill, useFmtFields, useFmtList, useI18n, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtFields, useFmtList, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import type { ScopeType, SettingsResolution } from '@/types/domain';
@@ -731,7 +732,7 @@ function AddressGeocodeAction({
 export function GeocodingModule() {
   const { scope, currentTenantId } = useIdentity();
   const go = useConsoleNavigator();
-  const { t, fmtNumber, fmtDateTime } = useI18n();
+  const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const canRead = useCapability(CAP.NETWORK_READ);
@@ -1920,9 +1921,9 @@ export function GeocodingModule() {
           <div>
             <div className="section-eyebrow" style={{ padding: 0 }}>{t('geocoding.map.coverage')}</div>
             <div className="state__hint">
-              {fill(t('geocoding.map.plotted'), { n: fmtNumber(geocodePoints.length) })}
+              {tCount('geocoding.map.plotted', geocodePoints.length)}
               {missingCoordinateCount > 0
-                ? fill(t('geocoding.map.missing'), { n: fmtNumber(missingCoordinateCount) })
+                ? tCount('geocoding.map.missing', missingCoordinateCount)
                 : ''}
             </div>
           </div>
@@ -2022,6 +2023,7 @@ function GeocodeAttemptVariantSummary({
   onOpenAttempt: (attempt: GeocodingAttemptRow) => void;
 }) {
   const t = useT();
+  const tCount = useTCount();
   const latest = attempts[0];
   const manualReview = attempts.find((attempt) =>
     isManualReviewExecution(
@@ -2090,7 +2092,7 @@ function GeocodeAttemptVariantSummary({
         />
         <PolicySignal
           label={t('geocoding.variants.providerMix')}
-          value={providerCount ? fill(t('geocoding.variants.providers'), { n: providerCount }) : t('geocoding.value.noneYet')}
+          value={providerCount ? tCount('geocoding.variants.providers', providerCount) : t('geocoding.value.noneYet')}
           kind={providerCount > 1 ? 'good' : providerCount === 1 ? 'info' : 'neutral'}
         />
         <PolicySignal
@@ -2436,6 +2438,7 @@ function PolicySnapshot({ label, query }: PolicySnapshotProps) {
 
 function PolicyValueBlock({ value }: { value: unknown }) {
   const t = useT();
+  const tCount = useTCount();
   if (value == null) {
     return <StateView kind="empty" hint={t('geocoding.state.nullValue')} />;
   }
@@ -2443,8 +2446,7 @@ function PolicyValueBlock({ value }: { value: unknown }) {
     const entries = Object.entries(value as Record<string, unknown>);
     const summary = entries.slice(0, 6).map(([key, entry]) => {
       const label = policyDisplayLabel(key, t);
-      if (Array.isArray(entry)) return fill(t('geocoding.valueBlock.items'), { label, n: entry.length });
-      if (entry && typeof entry === 'object') return fill(t('geocoding.valueBlock.settings'), { label, n: Object.keys(entry).length });
+      if (entry && typeof entry === 'object') return `${label}: ${formatPayloadCount(entry, tCount)}`;
       if (typeof entry === 'boolean') return `${label}: ${entry ? t('geocoding.valueBlock.enabled') : t('geocoding.valueBlock.off')}`;
       if (typeof entry === 'string') return `${label}: ${policyDisplayLabel(entry, t)}`;
       if (entry == null) return `${label}: ${t('geocoding.value.notConfigured')}`;
@@ -2459,7 +2461,7 @@ function PolicyValueBlock({ value }: { value: unknown }) {
         }}
       >
         <div className="state__hint" style={{ marginBottom: '6px' }}>
-          {fill(t('geocoding.valueBlock.saved'), { n: entries.length })}
+          {tCount('geocoding.valueBlock.saved', entries.length)}
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
           {summary.map((entry) => (

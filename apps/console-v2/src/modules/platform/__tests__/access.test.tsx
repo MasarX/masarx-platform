@@ -1110,7 +1110,7 @@ describe('AccessModule', () => {
       expect(evidence).toHaveTextContent(/granted/i);
       expect(evidence).toHaveTextContent(/active/i);
       expect(evidence).toHaveTextContent(/fleet-admin@exampleparcel-ksa\.example/i);
-      expect(evidence).toHaveTextContent(/role ops_admin/i);
+      expect(evidence).toHaveTextContent(/role Ops Admin/);
       expect(evidence).toHaveTextContent(/assignment ura_new/i);
       expect(evidence).toHaveTextContent(/reference recorded/i);
     });
@@ -1223,7 +1223,7 @@ describe('AccessModule', () => {
       expect(evidence).toHaveTextContent(/Assignment confirmed/i);
       expect(evidence).toHaveTextContent(/revoked/i);
       expect(evidence).toHaveTextContent(/rashed@rashed-logistics\.example/i);
-      expect(evidence).toHaveTextContent(/role ops_admin/i);
+      expect(evidence).toHaveTextContent(/role Ops Admin/);
       expect(evidence).toHaveTextContent(/assignment ura_0001/i);
       expect(evidence).toHaveTextContent(/Ops handoff complete/i);
       expect(evidence).toHaveTextContent(/reference recorded/i);
@@ -1233,9 +1233,12 @@ describe('AccessModule', () => {
       mockResolver(makeResolution());
       renderWithTenantAccess();
       fireEvent.click(await screen.findByTestId('access-tab-templates'));
-      expect(await screen.findByTestId('access-templates-pane')).toBeInTheDocument();
+      const templatesPane = await screen.findByTestId('access-templates-pane');
+      expect(templatesPane).toBeInTheDocument();
       // Canonical seed templates: ops_admin + finance + agreements_admin + ...
-      expect(await screen.findByText(/Warehouse Operator/i)).toBeInTheDocument();
+      // The apply list below the table also names each template, so read the table.
+      const templatesTable = await within(templatesPane).findByRole('table');
+      expect(await within(templatesTable).findByText(/Warehouse Operator/i)).toBeInTheDocument();
     });
 
     it('Template rows open details without triggering the apply mutation modal', async () => {
@@ -1445,7 +1448,7 @@ describe('AccessModule', () => {
       expect(grantBtn).not.toBeNull();
       expect(grantBtn).toBeDisabled();
       expect(assignmentsPane).toHaveTextContent(/Grant \/ Revoke require/i);
-      expect(assignmentsPane).toHaveTextContent(/access_policy\.approve/i);
+      expect(assignmentsPane).toHaveTextContent(/permission to approve access policies/i);
 
       fireEvent.click(await screen.findByTestId('access-tab-templates'));
       const templatesPane = await screen.findByTestId('access-templates-pane');
@@ -1462,7 +1465,7 @@ describe('AccessModule', () => {
       fireEvent.click(applyBtn!);
       expect(screen.queryByTestId('rbac-template-apply-body')).toBeNull();
       expect(templatesPane).toHaveTextContent(/Apply template requires/i);
-      expect(templatesPane).toHaveTextContent(/access_policy\.approve/i);
+      expect(templatesPane).toHaveTextContent(/permission to approve access policies/i);
     });
   });
 
@@ -1500,7 +1503,7 @@ describe('AccessModule', () => {
       const assignCount = within(drawerBody).getByTestId(
         'rbac-role-drawer-assignment-count',
       );
-      expect(assignCount.textContent).toMatch(/\d+ assignees/);
+      expect(assignCount.textContent).toMatch(/\d+ assignee\b/);
       // Tier chip is sourced from metadata.tier projection (default
       // 'functional'; ops_admin metadata declares `tier: 'admin'`).
       const tierChip = within(drawerBody).getByTestId('rbac-role-drawer-tier');

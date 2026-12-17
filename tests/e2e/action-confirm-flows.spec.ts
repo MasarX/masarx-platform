@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { loadDemoContext } from "./utils/demo-accounts";
+import { expectNoAxeViolations } from "./utils/axe-evidence";
 import { expectSignedIn, signInWithPassword } from "./utils/auth";
 import { getConsoleBaseUrl, getPortalBaseUrl } from "./utils/base-urls";
 import { isStrictE2EEnv } from "./utils/env";
@@ -218,10 +219,9 @@ for (const config of appConfigs) {
         `[data-testid="${bulkActionsTestIdPrefix}-confirm-dialog"]`
       );
       await expect(confirmDialog).toBeVisible();
-      const a11y = await new AxeBuilder({ page })
-        .include(`[data-testid="${bulkActionsTestIdPrefix}-confirm-dialog"]`)
-        .analyze();
-      expect(a11y.violations).toEqual([]);
+      await expectNoAxeViolations(
+        new AxeBuilder({ page }).include(`[data-testid="${bulkActionsTestIdPrefix}-confirm-dialog"]`)
+      );
       await page
         .locator(`[data-testid="${bulkActionsTestIdPrefix}-confirm-cancel"]`)
         .click();

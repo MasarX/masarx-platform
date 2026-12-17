@@ -175,25 +175,24 @@ function overwriteViolations(base, pending, read = git) {
   });
 }
 
-function migrationDiff(base, read = git) {
+function migrationDiff(base, read = git, head = 'HEAD') {
   if (!/^[a-f0-9]{40}$/.test(base || '')) throw new Error('Invalid migration base SHA');
   const baseFiles = read(['ls-tree', '-r', '--name-only', '-z', base, '--', prefix]).split('\0').filter(Boolean);
-  const fields = read(['diff', '--no-renames', '--name-status', '-z', base, 'HEAD', '--', prefix]).split('\0').filter(Boolean);
+  const fields = read(['diff', '--no-renames', '--name-status', '-z', base, head, '--', prefix]).split('\0').filter(Boolean);
   if (fields.length % 2) throw new Error('Malformed migration diff');
   const changes = [];
   for (let i = 0; i < fields.length; i += 2) changes.push([fields[i], fields[i + 1]]);
   return { baseFiles, changes };
 }
-function main() {
-  const base = process.argv[2];
-  const { baseFiles, changes } = migrationDiff(base);
+function checkRevision(base, head = 'HEAD') {
+  const { baseFiles, changes } = migrationDiff(base, git, head);
   const violations = orderViolations(baseFiles, changes);
   for (const message of violations) console.error(message);
   if (violations.length) throw new Error('Migration order check failed');
   const allowed = exceptions(targetFile('config/ci/migration-append-only-exceptions.txt', base));
   const pending = [];
   const additions = new Set(changes.filter(([status, file]) => status === 'A' && activeMigration(file)).map(([, file]) => file));
-  const objects = objectsAt('HEAD', changes, git, (file, content) => {
+  const objects = objectsAt(head, changes, git, (file, content) => {
     if (process.env.GITHUB_EVENT_NAME === 'pull_request' && additions.has(file)) {
       for (const definition of functionDefinitions(content.toString('utf8'))) pending.push({ ...definition, file });
     }
@@ -207,5 +206,31 @@ function main() {
   if (overwrites.length) throw new Error('Migration function overwrite check failed');
   console.log('PASS: migration order, plain-file modes, expiring content-bound exceptions and PR function reconciliation');
 }
+function checkPush(before) {
+  const parent = git(['rev-parse', '--verify', 'HEAD~1^{commit}']).trim();
+  if (!before || /^0{40}$/.test(before) || before === parent) return checkRevision(parent);
+  if (!/^[a-f0-9]{40}$/.test(before)) throw new Error('Invalid migration push base SHA');
+
+  // A net diff can hide reversed additions or a later edit to a new migration.
+  if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
+    const event = JSON.parse(require('node:fs').readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+    if (!Array.isArray(event.commits) || !event.commits.length) throw new Error('Missing migration push history');
+    const head = git(['rev-parse', 'HEAD']).trim();
+    git(['fetch', '--no-tags', `--depth=${event.commits.length + 1}`, 'origin', head]);
+  }
+  const commits = git(['rev-list', '--first-parent', '--reverse', `${before}..HEAD`]).trim().split('\n');
+  if (!commits[0] || git(['rev-parse', '--verify', `${commits[0]}^1`]).trim() !== before) {
+    throw new Error('Incomplete migration push history');
+  }
+  let base = before;
+  for (const head of commits) {
+    checkRevision(base, head);
+    base = head;
+  }
+}
+function main() {
+  if (process.argv[2] === '--push') return checkPush(process.argv[3]);
+  checkRevision(process.argv[2]);
+}
 if (require.main === module) { try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; } }
-module.exports = { exceptions, assess, objectsAt, orderFloor, outOfOrder, expiryDate, migrationDiff, orderViolations };
+module.exports = { exceptions, assess, objectsAt, orderFloor, outOfOrder, expiryDate, migrationDiff, orderViolations, checkPush };
