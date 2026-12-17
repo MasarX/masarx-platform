@@ -7,6 +7,7 @@ import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
+import { assignmentLabel, stopKindLabel } from '@/lib/decision-labels';
 import { CAP } from '@/lib/capabilities';
 import { fill, NUMERIC_DATE_TIME, useI18n, type Translate } from '@/lib/i18n';
 import { useResource } from '@/lib/queries';
@@ -102,7 +103,7 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
     onOpenShipmentContext,
   } = props;
 
-  const { t, fmtDateTime } = useI18n();
+  const { t, fmtDateTime, fmtNumber } = useI18n();
   const query = useResource<Record<string, unknown>>(resource, id);
 
   function formatContextDate(value: unknown): string {
@@ -143,8 +144,8 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
                   </div>
                   <div className="state__hint">
                     {fill(t('dispatch.context.stopLine'), {
-                      seq: stop.sequence_order,
-                      kind: stop.stop_kind ?? t('dispatch.scanner.stopKindFallback'),
+                      seq: fmtNumber(stop.sequence_order),
+                      kind: stopKindLabel(stop.stop_kind, t),
                       window: formatContextDate(stop.planned_window_start_at),
                     })}
                   </div>
@@ -219,13 +220,12 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
       {
         key: 'assignment_mode',
         label: t('dispatch.kv.assignmentMode'),
-        value: assignment?.assignment_mode ?? '—',
-        lookup: assignment?.assignment_mode ? 'route_assignment_mode' : undefined,
+        value: assignment?.assignment_mode ? assignmentLabel(assignment.assignment_mode, t) : '—',
       },
       {
         key: 'assignment_status',
         label: t('dispatch.kv.assignmentStatus'),
-        value: assignment?.assignment_status ?? '—',
+        value: assignment?.assignment_status ? assignmentLabel(assignment.assignment_status, t) : '—',
       },
       {
         key: 'departure',

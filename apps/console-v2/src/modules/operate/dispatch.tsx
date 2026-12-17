@@ -94,6 +94,7 @@ import {
   type FmtList,
   type Translate,
 } from '@/lib/i18n';
+import { assignmentLabel, policyScopeLabel, stopKindLabel } from '@/lib/decision-labels';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
 import {
@@ -1249,14 +1250,6 @@ function routeRunDirectoryDisplayId(id: string, directory: RouteRunDirectoryRow 
 // cannot deliver a numeric value, the COD float card surfaces a loud
 // error StateView instead of substituting a literal limit.
 
-function operatorEventLabel(value: string | null | undefined): string {
-  return String(value ?? 'event')
-    .split(/[_-]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
 function shipmentShortLabel(id: string | null | undefined, t: Translate = englishT): string {
   const suffix = String(id ?? '').slice(-6).toUpperCase();
   return suffix ? fill(t('dispatch.shipmentShort'), { suffix }) : t('dispatch.shipmentBare');
@@ -1851,8 +1844,8 @@ export function DispatchModule() {
         kindLabel: t('dispatch.scanner.kindShipment'),
         label: ship?.tracking_number ?? String(stop.shipment_id).slice(0, 14),
         description: fill(t('dispatch.scanner.stopDescription'), {
-          seq: stop.sequence_order,
-          kind: stop.stop_kind ?? t('dispatch.scanner.stopKindFallback'),
+          seq: fmtNumber(stop.sequence_order),
+          kind: stopKindLabel(stop.stop_kind, t),
         }),
         barcodes: [ship?.tracking_number, stop.shipment_id, stop.id],
         actionLabel: t('dispatch.scanner.recordLoadScan'),
@@ -1967,7 +1960,9 @@ export function DispatchModule() {
         actionLabel: t('dispatch.scanner.openRoute'),
         actionDescription: t('dispatch.scanner.openRouteDispatch'),
         resultLabel: t('dispatch.scanner.routeOpened'),
-        statusLabel: activeRun.status ? statusLabel('route_run_status', activeRun.status) : assignment?.assignment_status,
+        statusLabel: activeRun.status
+          ? statusLabel('route_run_status', activeRun.status)
+          : assignment?.assignment_status ? assignmentLabel(assignment.assignment_status, t) : undefined,
         statusTone: activeRun.status ? statusTone('route_run_status', activeRun.status) as ChipKind : 'neutral',
         payload: { route_run_id: activeRun.id },
       });
@@ -1985,6 +1980,7 @@ export function DispatchModule() {
     baskets,
     driverDisplayName,
     drivers,
+    fmtNumber,
     routeRunLabel,
     runDirectoryById,
     runs,
@@ -3637,7 +3633,7 @@ export function DispatchModule() {
         />
         <InsightCard
           label={t('dispatch.insight.stops')}
-          value={String(activeRunVisibleStopCount)}
+          value={fmtNumber(activeRunVisibleStopCount)}
           meta={
             activeRun.planned_start_at
               ? fill(t('dispatch.runs.start'), {
@@ -3665,7 +3661,7 @@ export function DispatchModule() {
               t(codScope ? 'dispatch.insight.codLimitScope' : 'dispatch.insight.codLimit'),
               {
                 limit: <bdi>{fmtNumber(codFloatLimit)}</bdi>,
-                scope: codScope && <bdi>{t(`scopePill.type.${codScope}`, codScope)}</bdi>,
+                scope: codScope && <bdi>{policyScopeLabel(codScope, t)}</bdi>,
               },
             )}
             tone={codTotal > codFloatLimit ? 'warn' : undefined}
@@ -3676,7 +3672,7 @@ export function DispatchModule() {
           <div className="insight-card">
             <div className="insight-card__label">{t('dispatch.insight.policy')}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <ScopePill scopeType={routePolicy.resolved_from} />
+              <Chip size="xs" kind="info" label={policyScopeLabel(routePolicy.resolved_from, t)} />
               <span style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>{t('dispatch.insight.resolved')}</span>
             </div>
             <LadderViz resolution={routePolicy} />
@@ -4296,7 +4292,7 @@ export function DispatchModule() {
                                 </div>
                               </td>
                               <td>
-                                {s.stop_kind ?? '—'}
+                                {stopKindLabel(s.stop_kind, t)}
                                 {deliveryOption ? (
                                   <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, marginBlockStart: 4 }}>
                                     <Chip size="xs" kind={deliveryOption.tone} label={deliveryOption.label} />
@@ -4508,10 +4504,6 @@ function RouteAssignmentInsight({
     match.refusal_reason ? fill(t('dispatch.assignment.reason'), { reason: match.refusal_reason }) : null,
     match.response_notes ? fill(t('dispatch.assignment.notes'), { notes: match.response_notes }) : null,
   ].filter((row): row is string => Boolean(row));
-  // W71-Operate (Cycle F-R-11) closure — chip labels resolve through the
-  // canonical lookup row label instead of rendering the raw enum value
-  // directly. Missing canonical row fails loud via the helper's
-  // `(missing)` marker. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT).
   return (
     <div className="insight-card" data-testid="route_run_assignments-card">
       <div className="insight-card__label">
@@ -4519,8 +4511,8 @@ function RouteAssignmentInsight({
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <Chip size="xs" kind={tone} label={statusLabel('route_run_assignment_status', match.assignment_status)} />
-          <Chip size="xs" label={statusLabel('route_assignment_mode', match.assignment_mode)} />
+          <Chip size="xs" kind={tone} label={assignmentLabel(match.assignment_status, t)} />
+          <Chip size="xs" label={assignmentLabel(match.assignment_mode, t)} />
           <span className="mono" style={{ color: 'var(--ink-3)' }}>{`v${match.assignment_version}`}</span>
         </div>
         {match.partner ? (
@@ -4635,8 +4627,8 @@ function RouteAssignmentEventsInsight({
       ) : (
         <ul style={{ margin: 0, paddingInlineStart: '14px', fontSize: '11px' }}>
           {filtered.map((ev) => (
-            <li key={ev.id} className="mono" style={{ color: 'var(--ink-3)' }}>
-              {`${operatorEventLabel(ev.event_type)} · ${ev.from_status ? statusLabel('route_run_assignment_status', ev.from_status) : t('dispatch.assignment.start')}→${statusLabel('route_run_assignment_status', ev.to_status)} · v${ev.assignment_version}`}
+            <li key={ev.id} style={{ color: 'var(--ink-3)' }}>
+              {`${assignmentLabel(ev.event_type, t)} · ${ev.from_status ? assignmentLabel(ev.from_status, t) : t('dispatch.assignment.start')}→${assignmentLabel(ev.to_status, t)} · v${ev.assignment_version}`}
             </li>
           ))}
         </ul>
@@ -4673,8 +4665,8 @@ function StopReassignmentInsight({
           {filtered.slice(-3).map((ev) => {
             const dir = ev.source_route_run_id === runId ? t('dispatch.assignment.movedOut') : t('dispatch.assignment.movedIn');
             return (
-              <li key={ev.id} className="mono" style={{ color: 'var(--ink-3)' }}>
-                {`${dir} · ${operatorEventLabel(ev.event_type)} · ${shipmentShortLabel(ev.shipment_id, t)}`}
+              <li key={ev.id} style={{ color: 'var(--ink-3)' }}>
+                {`${dir} · ${assignmentLabel(ev.event_type, t)} · ${shipmentShortLabel(ev.shipment_id, t)}`}
               </li>
             );
           })}
