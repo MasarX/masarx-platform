@@ -313,6 +313,33 @@ test('allows 1-to-1 same-file runtime case renames only when the old case is gon
     const renamed = { ...row, test: 'tests/unit/example.test.js :: renamed case' };
     assert.throws(() => validateBudgets(JSON.stringify([renamed]), baseline, today, { repoRoot }), /Added budget/);
   });
+
+  // Untouched parameterized test.each or template-literal registration in the same file -> rejected
+  withFixture({
+    'tests/unit/param.test.js': [
+      'test.each(["alpha", "beta"])("%s stays registered", () => {});',
+      'for (const label of ["one", "two"]) { test(`template ${label} case`, () => {}); }',
+      'test("unrelated new slow case", () => {});',
+    ].join('\n') + '\n',
+  }, repoRoot => {
+    const eachBaseRow = { ...row, test: 'tests/unit/param.test.js :: alpha stays registered' };
+    const templateBaseRow = { ...row, test: 'tests/unit/param.test.js :: template one case' };
+    const reassigned = { ...row, test: 'tests/unit/param.test.js :: unrelated new slow case' };
+
+    assert.throws(
+      () => validateBudgets(JSON.stringify([reassigned]), JSON.stringify([eachBaseRow]), today, { repoRoot }),
+      /Added budget/,
+    );
+    assert.throws(
+      () => validateBudgets(JSON.stringify([reassigned]), JSON.stringify([templateBaseRow]), today, { repoRoot }),
+      /Added budget/,
+    );
+    // Loosened attempt against untouched parameterized case must also report Added budget, not loosened move.
+    assert.throws(
+      () => validateBudgets(JSON.stringify([{ ...reassigned, measured_s: 0.9 }]), JSON.stringify([eachBaseRow]), today, { repoRoot }),
+      /Added budget/,
+    );
+  });
 });
 
 test('rejects moves that change expression, issue, cap_s, setting name, or kind', () => {

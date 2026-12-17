@@ -775,6 +775,22 @@ function hasExactCaseOnTree(entry, repoRoot, cache) {
   });
 }
 
+function isMoveSourceRemoved(prev, next, repoRoot, cache) {
+  const prevId = parseIdentity(prev);
+  const nextId = parseIdentity(next);
+  if (
+    prev.kind !== 'pgtap' &&
+    prevId.metric === 'runtime' &&
+    prevId.file === nextId.file &&
+    prevId.caseName !== nextId.caseName
+  ) {
+    // Same-file runtime case renames must not match any surviving registration,
+    // including parameterized test.each or template-literal patterns.
+    return checkEntryOnTree(prev, repoRoot, cache) !== null;
+  }
+  return !hasExactCaseOnTree(prev, repoRoot, cache);
+}
+
 function canIdentityMove(prev, next, repoRoot, cache) {
   if (!sameMoveTarget(prev, next)) return false;
   if (prev.issue !== next.issue || prev.cap_s !== next.cap_s || prev.expression !== next.expression) return false;
@@ -782,8 +798,8 @@ function canIdentityMove(prev, next, repoRoot, cache) {
   const metric = next.metric ?? 'runtime';
   if (metric === 'runtime' && next.measured_s > prev.measured_s) return false;
   if (metric === 'timeout' && next.expression === undefined && next.configured_s > prev.configured_s) return false;
-  // A valid move must remove the old literal target from the candidate tree.
-  return !hasExactCaseOnTree(prev, repoRoot, cache);
+  // A valid move must remove the old target from the candidate tree.
+  return isMoveSourceRemoved(prev, next, repoRoot, cache);
 }
 
 function matchIdentityMoves(removedList, addedList, repoRoot, cache) {
@@ -867,7 +883,7 @@ function validateBudgets(candidateSource, baseSource, today, options = {}) {
       const loosenedMove = removed.some(prev =>
         sameMoveTarget(prev, entry) &&
         prev.issue === entry.issue &&
-        !hasExactCaseOnTree(prev, repoRoot, cache) &&
+        isMoveSourceRemoved(prev, entry, repoRoot, cache) &&
         !canIdentityMove(prev, entry, repoRoot, cache)
       );
       if (loosenedMove) {
