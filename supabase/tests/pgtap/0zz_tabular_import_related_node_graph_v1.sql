@@ -53,10 +53,14 @@ SELECT has_function(
   'public.tabular_import_execute_row_graph_v1(uuid, uuid) exists'
 );
 
+-- All registry assertions use the same scope and unchanged settings.
+CREATE TEMP TABLE import_registry ON COMMIT DROP AS
+SELECT public.ui_read_registry_v1() AS registry;
+
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS resource(value)
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS resource(value)
       JOIN LATERAL jsonb_array_elements(COALESCE(resource.value->'columns', '[]'::jsonb)) AS column_value(value) ON TRUE
      WHERE resource.value->>'key' = 'shipments'
        AND column_value.value->>'key' = 'recipient_id'
@@ -69,7 +73,7 @@ SELECT ok(
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS resource(value)
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS resource(value)
       JOIN LATERAL jsonb_array_elements(COALESCE(resource.value->'columns', '[]'::jsonb)) AS column_value(value) ON TRUE
      WHERE resource.value->>'key' = 'shipments'
        AND column_value.value->>'key' = 'destination_address_id'
@@ -86,11 +90,11 @@ SELECT ok(
         public.tabular_import_resolve_inline_node_contracts_v1(
           (
             SELECT value
-              FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
+              FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS value
              WHERE value->>'key' = 'shipments'
              LIMIT 1
           ),
-          public.ui_read_registry_v1()
+          (SELECT registry FROM pg_temp.import_registry)
         )
       ) AS contract(value)
      WHERE contract.value->>'node_key' = 'recipient'
@@ -107,11 +111,11 @@ SELECT ok(
         public.tabular_import_resolve_inline_node_contracts_v1(
           (
             SELECT value
-              FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
+              FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS value
              WHERE value->>'key' = 'shipments'
              LIMIT 1
           ),
-          public.ui_read_registry_v1()
+          (SELECT registry FROM pg_temp.import_registry)
         )
       ) AS contract(value)
      WHERE contract.value->>'node_key' = 'destination_address'
@@ -124,7 +128,7 @@ SELECT ok(
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS resource(value)
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS resource(value)
       JOIN LATERAL jsonb_array_elements(COALESCE(resource.value->'columns', '[]'::jsonb)) AS column_value(value) ON TRUE
      WHERE resource.value->>'key' = 'addresses'
        AND column_value.value->>'key' = 'raw_input'
@@ -141,7 +145,7 @@ SELECT ok(
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS resource(value)
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS resource(value)
       JOIN LATERAL jsonb_array_elements(COALESCE(resource.value->'columns', '[]'::jsonb)) AS column_value(value) ON TRUE
      WHERE resource.value->>'key' = 'addresses'
        AND column_value.value->>'key' = 'province'
@@ -157,11 +161,11 @@ SELECT ok(
         public.tabular_import_resolve_inline_node_contracts_v1(
           (
             SELECT value
-              FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
+              FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS value
              WHERE value->>'key' = 'shipments'
              LIMIT 1
           ),
-          public.ui_read_registry_v1()
+          (SELECT registry FROM pg_temp.import_registry)
         )
       ) AS contract(value)
      WHERE contract.value->>'node_key' = 'destination_address'
@@ -188,7 +192,7 @@ SELECT is(
   public.tabular_import_resolve_resource_v1('recipients'),
   (
     SELECT value
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS value
      WHERE value->>'key' = 'recipients'
      LIMIT 1
   ),
@@ -199,7 +203,7 @@ SELECT is(
   public.tabular_import_resolve_resource_v1('shipments'),
   (
     SELECT value
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS value
      WHERE value->>'key' = 'shipments'
      LIMIT 1
   ),
