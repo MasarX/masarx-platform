@@ -1373,6 +1373,10 @@
         "loadRegistry": "تعذر تحميل صفحات لوحة التحكم."
       },
       "title": "نظرة عامة على {appLabel}",
+      "appLabels": {
+        "console": "لوحة التحكم",
+        "portal": "البوابة"
+      },
       "subtitle": "نظرة عامة على عملياتك ونشاط مساحة العمل.",
       "sections": {
         "overviewTitle": "نظرة عامة على الهوية"
@@ -1472,7 +1476,6 @@
           "recordsPending": "عدد السجلات قيد الانتظار",
           "metricUnavailable": "المقياس قيد الانتظار",
           "commands": "{count}/{total, plural, zero {# أوامر} one {# أمر} two {# أمران} few {# أوامر} many {# أمرًا} other {# أمر}}",
-          "capability": "صلاحية القراءة:",
           "openLane": "فتح المسار",
           "openCommands": "فتح الأوامر",
           "permissionRequired": "صلاحية القراءة مطلوبة."
@@ -1517,7 +1520,6 @@
       "quickActionsEmpty": "لا توجد إجراءات سريعة متاحة لهذا النطاق.",
       "actionAllowed": "مسموح",
       "actionRestricted": "مقيّد",
-      "actionCapabilityLabel": "الصلاحية:",
       "actionStart": "بدء الطلب",
       "modulesTitle": "الوحدات",
       "modulesEmpty": "تُحمَّل وحدات التنقل بمجرد تعيين الصلاحيات.",
