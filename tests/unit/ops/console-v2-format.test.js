@@ -122,7 +122,8 @@ test('fails closed when the Prettier CLI cannot start for an existing file', () 
 });
 
 function installDispatcher() {
-  for (const name of ['tasks', 'process', 'diagnostics', 'console-v2-format']) {
+  for (const name of ['tasks', 'process', 'diagnostics', 'console-v2-format', 'playwright-terminal',
+    'test-selection-guard', 'shard-completeness']) {
     const file = `scripts/ci-hosted/${name}.cjs`;
     write(file, fs.readFileSync(path.join(root, file)));
   }

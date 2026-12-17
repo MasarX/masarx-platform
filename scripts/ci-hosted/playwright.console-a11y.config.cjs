@@ -17,6 +17,7 @@ module.exports = defineConfig({
   timeout: 60000,
   expect: { timeout: 15000 },
   projects: [{ name: 'console-a11y' }],
-  reporter: [['list'], ['json', { outputFile: path.join(evidenceDir, 'results.json') }]],
+  // The hosted runner sets PLAYWRIGHT_JSON_OUTPUT_NAME to reconcile terminal test IDs.
+  reporter: [['list'], ['json', { outputFile: path.join(evidenceDir, 'results.json') }], ...(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['json']] : [])],
   outputDir: path.join(root, 'test-results/console-a11y'),
 });
