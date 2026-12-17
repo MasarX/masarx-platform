@@ -1521,6 +1521,7 @@ unzip() { printf 'unpacked\n'; }
       'if-no-files-found': 'error',
       'compression-level': 0,
       'retention-days': 1,
+      'include-hidden-files': false,
     });
     expect(build.outputs['replay-artifact-id']).toBe('${{ steps.replay-upload.outputs.artifact-id }}');
     expect(build.outputs['replay-sha256']).toBe('${{ steps.qualification.outputs.replay_sha256 }}');

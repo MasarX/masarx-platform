@@ -231,7 +231,7 @@ test('captures the Design rotation screenshots only in the nightly run and uploa
   // Plain CI dispatches, pull requests and merge runs never enter the capture.
   expect(JSON.stringify(publicCi)).not.toContain('SWEEP_CONSOLE_ROTATION');
   expect(JSON.stringify(publicCi)).not.toContain('console-route-screenshots');
-  const [capture, admit, upload] = job.steps.slice(-3);
+  const [capture, admit, upload] = job.steps.slice(-4);
   expect(capture.env).toEqual({ SWEEP_CONSOLE_JOURNEYS: '1', SWEEP_CONSOLE_ROTATION: '1', FORCE_COLOR: '0' });
   expect(capture.if).toBeUndefined();
   expect(capture.shell).toBe('bash');

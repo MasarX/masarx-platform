@@ -112,9 +112,15 @@ jobs:
           NODE
       - name: Retain file-map evidence
         if: always()
+        id: upload_prebuilt_file_maps
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # immutable pin
         with:
           name: prebuilt-file-maps
           path: ci-reports/prebuilt/
           if-no-files-found: warn
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_prebuilt_file_maps.outcome == 'failure'
+        run: exit 1
