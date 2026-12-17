@@ -266,9 +266,10 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
   const workflowText = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8');
   const ci = parse(workflowText);
   const tasks = fs.readFileSync('scripts/ci-hosted/tasks.cjs', 'utf8');
+  const browserServers = fs.readFileSync('scripts/ci-hosted/browser-servers.cjs', 'utf8');
 
   test('every public-ci browser leg uses the reconciling runner and prints its summary', () => {
-    expect(() => checkTerminalLegs(ci, tasks)).not.toThrow();
+    expect(() => checkTerminalLegs(ci, tasks, browserServers)).not.toThrow();
     const filters = [...workflowText.matchAll(/-e '\/(\^PLAYWRIGHT-TERMINAL [^']+)\/p'/g)].map(match => new RegExp(match[1]));
     const legs = ci.jobs.ui.steps.filter(step => step.run?.includes('scripts/ci-hosted/playwright-terminal.cjs -c'));
     expect(legs.map(step => step.id)).toEqual(['preview-sweep', 'console-journeys']);
@@ -337,7 +338,12 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
     ['unpinned Playwright image', "const otherImage = 'mcr.microsoft.com/playwright:v1.65.1-noble';"],
   ])('rejects a tasks.cjs browser command that bypasses reconciliation: %s', (_label, snippet) => {
     const bypass = tasks + '\n' + snippet + '\n';
-    expect(() => checkTerminalLegs(ci, bypass)).toThrow('tasks.cjs runs Playwright without terminal-ID reconciliation');
+    expect(() => checkTerminalLegs(ci, bypass, browserServers)).toThrow('tasks.cjs runs Playwright without terminal-ID reconciliation');
+  });
+
+  test('rejects a browser-servers.cjs command that bypasses reconciliation', () => {
+    const bypass = browserServers + "\nrun(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', config]);\n";
+    expect(() => checkTerminalLegs(ci, tasks, bypass)).toThrow('browser-servers.cjs runs Playwright without terminal-ID reconciliation');
   });
 
   describe('with a real Playwright run', () => {

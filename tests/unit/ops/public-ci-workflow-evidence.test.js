@@ -190,7 +190,7 @@ describe('public CI workflow contract', () => {
 
   test('requires durable Ui Jest evidence even when the matrix reports success', () => {
     const check = workflow.jobs['ci-gate'].steps.find(step => step.name === 'Require complete Ui Jest shard results');
-    expect(check.if).toBe("${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' }}");
+    expect(check.if).toBe("${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' && inputs.suites != 'pgtap' }}");
     expect(check.env.UI_SHARD_COUNT).toBe('${{ needs.ui.outputs.shard_count }}');
     const producer = workflow.jobs.ui.steps.find(step => step.id === 'ui_coverage');
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-shard-'));
@@ -551,8 +551,11 @@ describe('public CI workflow contract', () => {
       });
 
       // Stub the browser command. Actions records the two real shell steps independently.
-      const producer = run('node() { return "$FIXTURE_SUITE_STATUS"; }\n' + suite.run,
-        { FIXTURE_SUITE_STATUS: String(suiteStatus) });
+      const stubBin = path.join(fixture, 'bin');
+      fs.mkdirSync(stubBin, { recursive: true });
+      fs.writeFileSync(path.join(stubBin, 'node'), '#!/usr/bin/env bash\nexit "$FIXTURE_SUITE_STATUS"\n', { mode: 0o755 });
+      const producer = run(suite.run,
+        { FIXTURE_SUITE_STATUS: String(suiteStatus), PATH: `${stubBin}${path.delimiter}${process.env.PATH}` });
       expect(producer.error).toBeUndefined();
       expect(producer.status).toBe(suiteStatus);
       const result = run(reporter.run, { LANDING_E2E_OUTCOME: producer.status === 0 ? 'success' : 'failure' });
@@ -573,8 +576,8 @@ describe('public CI workflow contract', () => {
 
   test('uploads screened Landing and Console V2 Playwright output only after a suite fails', () => {
     const { steps, 'timeout-minutes': timeout } = workflow.jobs.e2e;
-    const landing = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs landing-e2e');
-    const consoleSeed = steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs console-seed');
+    const landing = steps.find(step => step.run === 'exec node scripts/ci-hosted/browser-servers.cjs landing-e2e');
+    const consoleSeed = steps.find(step => step.run === 'exec node scripts/ci-hosted/browser-servers.cjs console-seed');
     const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
     // Ratcheted under r57 max(3, ceil(p95 * 1.5)) from .github/ci-timings.json.

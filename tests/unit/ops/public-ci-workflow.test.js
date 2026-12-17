@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
@@ -15,9 +16,9 @@ const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/ch
 const { matchesCriticalPath, readPolicy } = require('../../../scripts/ci-hosted/review-verdict.cjs');
 
 const {
-  body, checkout, coldBuildEvent, databaseCheckoutCondition, downloadArtifact, fullEvent, fullJobs,
+  body, browserEvent, checkout, coldBuildEvent, databaseCheckoutCondition, downloadArtifact, fullEvent, fullJobs,
   fullOnlyConditions, fullRunning, publicCiPrTypes, readWorkflow, readWorkflows, readyTypes,
-  replayEvent, sameRepository, sameRun, shardEvent, shellLines, workflow, workflowDir, workflowSource,
+  replayEvent, sameRepository, sameRun, shardEvent, shellLines, successfulJobGraph, workflow, workflowDir, workflowSource,
 } = require('./public-ci-workflow.fixture');
 
 const sourceFile = /\.[cm]?[jt]sx?$/;
@@ -980,6 +981,20 @@ unzip() { printf 'unpacked\n'; }
     const readCalledWorkflow = name => readWorkflow(path.basename(name));
     const ciCounts = Object.fromEntries(['pull_request', 'schedule', 'workflow_call', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
+    // The production counter must match the widest evaluated dispatch graph.
+    const counts = [];
+    for (const suites of workflow.on.workflow_dispatch.inputs.suites.options) {
+      for (const reuse_database_replay of [false, true]) {
+        for (const regenerate_visual_baselines of [false, true]) {
+          const { jobs } = successfulJobGraph('workflow_dispatch', { suites, reuse_database_replay, regenerate_visual_baselines });
+          const selected = Object.fromEntries(jobs.map(id => [id, { ...workflow.jobs[id], if: undefined }]));
+          const count = countHostedJobs(selected, 'workflow_dispatch', readCalledWorkflow);
+          expect(count).toBe(suites === 'pgtap' ? 8 : 22);
+          counts.push(count);
+        }
+      }
+    }
+    expect(ciCounts.workflow_dispatch).toBe(Math.max(...counts));
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
@@ -989,10 +1004,46 @@ unzip() { printf 'unpacked\n'; }
     for (const name of fullJobs.slice(2).filter(job => job !== 'signed-in-browser')) {
       expect(workflow.jobs[name].if).toBe(fullRunning);
     }
-    expect(workflow.jobs['signed-in-browser'].if).toBe(shardEvent);
+    expect(workflow.jobs['signed-in-browser'].if).toBe(browserEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
       .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+  });
+
+  test('selects only database replay, pgTAP and the diagnostic gate on a pgTAP dispatch', () => {
+    expect(workflow.on.workflow_dispatch.inputs.suites).toMatchObject({
+      type: 'choice', options: ['all', 'pgtap'], default: 'all',
+    });
+    expect(workflow.on.workflow_call?.inputs?.suites).toBeUndefined();
+    expect(workflow.jobs['ci-gate'].steps[0].env.PGTAP_ONLY)
+      .toBe("${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}");
+    const full = ['database-build', 'database-pgtap', 'append-only', 'unit', 'ui', 'build-console',
+      'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'console-v2-visual', 'ci-gate'];
+    const diagnostic = ['database-replay-build', 'database-pgtap', 'ci-gate'];
+    const branchDispatch = 'workflow_dispatch';
+    const cases = [
+      [branchDispatch, {}, full, 'ci-gate'],
+      [branchDispatch, { suites: 'all' }, full, 'ci-gate'],
+      [branchDispatch, { suites: 'all', reuse_database_replay: true, regenerate_visual_baselines: true },
+        [...full.slice(1, -2), 'database-replay-build', 'visual-baselines', 'ci-gate'], 'ci-gate'],
+      [branchDispatch, { suites: 'pgtap' }, diagnostic, 'pgTAP dispatch gate'],
+      [branchDispatch, { suites: 'pgtap', regenerate_visual_baselines: true }, diagnostic, 'pgTAP dispatch gate'],
+      ['pull_request', {}, ['append-only', 'unit', 'ui', 'console-v2-visual', 'ci-gate'], 'ci-gate'],
+      ['workflow_call', {}, full, 'ci-gate'],
+      ['push', {}, full, 'ci-gate'],
+      ['schedule', {}, full, 'ci-gate'],
+    ];
+    for (const [event, inputs, expected, expectedGate] of cases) {
+      const { jobs, gateName } = successfulJobGraph(event, inputs);
+      expect({ event, inputs, jobs: jobs.sort(), gateName })
+        .toEqual({ event, inputs, jobs: [...expected].sort(), gateName: expectedGate });
+    }
+    expect(successfulJobGraph('pull_request', {}, true)).toEqual({ jobs: ['ci-gate'], gateName: 'ci-gate' });
+    for (const job of Object.values(workflow.jobs)) {
+      for (const step of job.steps ?? []) {
+        expect(step.run ?? '').not.toMatch(/\$\{\{[^}]*\binputs(?:\.suites\b|\[['"]suites['"]\])/);
+      }
+    }
   });
 
   test('checks migrations on ready PRs and all full-suite runs', () => {
@@ -1048,6 +1099,7 @@ unzip() { printf 'unpacked\n'; }
 
   test('keeps landing specs on the hosted test timeout and logs the active case', () => {
     const configFile = path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs');
+    const requireFromConfig = createRequire(configFile);
     const configModule = { exports: {} };
     const env = { PLAYWRIGHT_JSON_OUTPUT_NAME: 'landing.json' };
     runInNewContext(fs.readFileSync(configFile, 'utf8'), {
@@ -1056,8 +1108,8 @@ unzip() { printf 'unpacked\n'; }
       process: { env },
       require: name => {
         if (name === '@playwright/test') return { defineConfig: config => config };
-        expect(name).toBe('node:path');
-        return path;
+        expect(['node:path', './browser-servers.cjs']).toContain(name);
+        return requireFromConfig(name);
       },
     });
     const config = configModule.exports;
@@ -1127,7 +1179,7 @@ unzip() { printf 'unpacked\n'; }
       expect(workflow.jobs[id].if).toContain('!github.event.pull_request.draft');
       expect(workflow.jobs[id].if).toContain('!cancelled()');
     }
-    expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
+    expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
     expect(workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').if).toBe(
       "${{ !cancelled() && env.DRAFT_REQUEST != 'true' && github.event_name == 'pull_request' && steps.evidence.outcome == 'success' }}",
     );
@@ -1537,7 +1589,7 @@ unzip() { printf 'unpacked\n'; }
 
     const signedInCall = workflow.jobs['signed-in-browser'];
     expect(signedInCall.needs).toEqual(['database-replay-build']);
-    expect(signedInCall.if).toBe(shardEvent);
+    expect(signedInCall.if).toBe(browserEvent);
     expect(signedInCall.with).toEqual({
       reuse_database_replay: "${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay == true }}",
       replay_artifact_id: '${{ needs.database-replay-build.outputs.replay-artifact-id }}',

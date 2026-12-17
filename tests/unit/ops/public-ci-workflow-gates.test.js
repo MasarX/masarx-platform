@@ -5,7 +5,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
 const {
-  body, downloadArtifact, fullJobs, fullRunning, readWorkflow, shellLines, workflow,
+  body, downloadArtifact, fullJobs, fullRunning, readWorkflow, shellLines, successfulJobGraph, workflow,
 } = require('./public-ci-workflow.fixture');
 
 describe('public CI workflow contract', () => {
@@ -300,7 +300,7 @@ describe('public CI workflow contract', () => {
       expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
-    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
+    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
     expect(visual.steps.findIndex(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual-preflight'))
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
   });
@@ -433,7 +433,7 @@ describe('public CI workflow contract', () => {
     expect(jobs.lint).toBeUndefined();
     expect(jobs.unit.needs).toBeUndefined();
     expect(jobs.unit.if).toBe(
-      "${{ !cancelled() && "
+      "${{ inputs.suites != 'pgtap' && !cancelled() && "
       + "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
     );
     expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
@@ -513,7 +513,23 @@ describe('public CI workflow contract', () => {
     expect(measuredSteps.length).toBeGreaterThan(0);
     for (const name of measuredSteps) {
       const step = job.steps.find(candidate => candidate.name === name);
-      const stepP95 = Math.max(step_p95_seconds[name], sample.steps?.[step.id]?.p95_seconds ?? 0);
+      const stepSample = sample.steps?.[step.id];
+      const cancelled = stepSample?.cancelled_at_limit;
+      let censoredFloor = 0;
+      if (jobId === 'e2e' && step.id === 'console_a11y') {
+        // #2299 / #2299#issuecomment-7638663216 (prior GO #7639421447): the 4m p95 limit stopped the 100-case
+        // axe suite at 94/100 at 253s; apply the 25% margin to the recorded right-censored lower bound (253s -> 6m).
+        expect(Array.isArray(cancelled) && cancelled.length > 0).toBe(true);
+        for (const entry of cancelled) {
+          expect(Number.isSafeInteger(entry.run) && entry.run > 0).toBe(true);
+          expect(Number.isSafeInteger(entry.job) && entry.job > 0).toBe(true);
+          expect(Number.isSafeInteger(entry.elapsed_seconds) && entry.elapsed_seconds > 0).toBe(true);
+        }
+        censoredFloor = Math.max(...cancelled.map(entry => entry.elapsed_seconds));
+      } else {
+        expect(cancelled).toBeUndefined();
+      }
+      const stepP95 = Math.max(step_p95_seconds[name], stepSample?.p95_seconds ?? 0, censoredFloor);
       const stepLimit = Math.ceil(stepP95 * 1.25 / 60);
       const singleShard = allowance.jobs[jobId].merge_group_single_shard;
       const prStepLimit = jobId === 'unit' && name === 'Run subject' && singleShard?.step_p95_seconds?.[name]
@@ -532,7 +548,7 @@ describe('public CI workflow contract', () => {
 
   test('requires every producer and rejects unexpected skips', () => {
     const result = workflow.jobs['ci-gate'];
-    expect(result.name).toBe('ci-gate');
+    expect(successfulJobGraph('pull_request').gateName).toBe('ci-gate');
     expect(result.if).toBe('always()');
     expect([...result.needs].sort()).toEqual(Object.keys(workflow.jobs).filter(name => name !== 'ci-gate').sort());
     const command = result.steps[0].run;
@@ -591,11 +607,17 @@ describe('public CI workflow contract', () => {
       }
       return [name, { result: 'success' }];
     }));
-    return function check({ draft = false, full = false, replay = false, regen = false, overrides = {}, missing, summary = os.devNull }, expected) {
+    return function check({ draft = false, full = false, replay = false, regen = false, pgtapOnly = false,
+      databasePresent = true, overrides = {}, missing, summary = os.devNull }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
       if (!full) for (const name of fullJobs) needs[name] = { result: 'skipped' };
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
+      if (pgtapOnly) {
+        for (const name of gate.needs) {
+          if (!['database-replay-build', 'database-pgtap'].includes(name)) needs[name] = { result: 'skipped' };
+        }
+      }
       if (regen) Object.assign(needs, { 'visual-baselines': { result: 'success' }, 'console-v2-visual': { result: 'skipped' } });
       Object.assign(needs, overrides);
       if (missing) delete needs[missing];
@@ -606,6 +628,8 @@ describe('public CI workflow contract', () => {
           NEEDS_JSON: JSON.stringify(needs),
           DRAFT_REQUEST: String(draft),
           DATABASE_REQUESTED: String(full),
+          PGTAP_ONLY: String(pgtapOnly),
+          DATABASE_PRESENT: String(databasePresent),
           DATABASE_REPLAY_REQUESTED: String(replay),
           AFFECTED_REQUESTED: String(!full),
           VISUAL_REQUESTED: String(regen),
@@ -694,6 +718,12 @@ describe('public CI workflow contract', () => {
     check({ full: true, replay: true, overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-replay-build': { result: 'skipped' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    const pgtapProof = { full: true, replay: true, pgtapOnly: true };
+    check(pgtapProof, 0);
+    check({ ...pgtapProof, databasePresent: false }, 1);
+    check({ ...pgtapProof, overrides: { 'database-replay-build': { result: 'failure' } } }, 1);
+    check({ ...pgtapProof, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    check({ ...pgtapProof, overrides: { unit: { result: 'success' } } }, 1);
 
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
     const changed = 'tests/unit/affected.test.js';
@@ -859,5 +889,27 @@ describe('public CI workflow contract', () => {
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
+  });
+
+  test('reconstructs the axe timing percentiles from completed and timed-out first attempts', () => {
+    const { jobs } = require('../../../.github/ci-timings.json');
+    const { sample, runs, p95_seconds: p95, max_completed_seconds: maxCompleted, cancelled_at_limit: cancellations } =
+      jobs.e2e.steps.console_a11y;
+    expect(sample.merge_group.length).toBeGreaterThan(0);
+    expect(sample.main_nightly.length).toBeGreaterThan(0);
+    expect(cancellations.length).toBeGreaterThan(0);
+    const completed = [...sample.merge_group, ...sample.main_nightly];
+    const observations = [...completed, ...cancellations];
+    expect(observations).toHaveLength(runs);
+    for (const row of observations) {
+      expect(Number.isSafeInteger(row.run) && row.run > 0).toBe(true);
+      expect(Number.isSafeInteger(row.job) && row.job > 0).toBe(true);
+      expect(Number.isSafeInteger(row.elapsed_seconds) && row.elapsed_seconds > 0).toBe(true);
+    }
+    expect(new Set(observations.map(row => row.run)).size).toBe(runs);
+    expect(new Set(observations.map(row => row.job)).size).toBe(runs);
+    const elapsed = observations.map(row => row.elapsed_seconds).sort((a, b) => a - b);
+    expect(p95).toBe(elapsed[Math.ceil(runs * 0.95) - 1]);
+    expect(maxCompleted).toBe(Math.max(...completed.map(row => row.elapsed_seconds)));
   });
 });
