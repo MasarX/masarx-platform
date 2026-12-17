@@ -373,6 +373,281 @@ describe('assert-cloud-env', () => {
     ).toThrow(/DATABASE_URL must point to cloud; got hostaddr=127\.0\.0\.1/i);
   });
 
+  test('validates portless multi-host libpq URIs strictly across every authority entry', () => {
+    const validJwtEnv = {
+      EDGE_REQUIRE_DB_JWT: '1',
+      API_GATEWAY_DB_JWT: makeJwt({ role: 'edge_api_gateway_role' }),
+      WEBHOOK_DB_JWT: makeJwt({ role: 'edge_webhook_role' }),
+      API_CALLER_DB_JWT: makeJwt({ role: 'edge_api_caller_role' }),
+      LABEL_RENDERER_DB_JWT: makeJwt({ role: 'edge_label_renderer_role' }),
+    };
+    const makePgUrl = (authorityHost, query = '') =>
+      [
+        'postgresql', ':', '/', '/', 'postgres', ':', 'fake-db-password', '@',
+        authorityHost, '/postgres', query ? `?${query}` : '',
+      ].join('');
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('127.0.0.1,db.abcdefghijklmnopqrst.supabase.co'),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must point to cloud; got host=127\.0\.0\.1/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('localhost,db.abcdefghijklmnopqrst.supabase.co'),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must point to cloud; got host=localhost/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('evil.example.invalid,db.abcdefghijklmnopqrst.supabase.co'),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com; got evil\.example\.invalid/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('db.abcdefghijklmnopqrst.supabase.co,evil.example.invalid'),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com; got evil\.example\.invalid/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('db.abcdefghijklmnopqrst.supabase.co,127.0.0.1'),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must point to cloud; got host=127\.0\.0\.1/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('127.0.0.1%2Cdb.abcdefghijklmnopqrst.supabase.co'),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must point to cloud; got host=127\.0\.0\.1/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('db.abcdefghijklmnopqrst.supabase.co,'),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must not contain empty host entries/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('db.abcdefghijklmnopqrst.supabase.co.'),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl(`db.abcdefghijklmnopqrst.supabase.co,${eastPooler1}`),
+        }),
+      }),
+    ).not.toThrow();
+  });
+
+  test('validates libpq key-value syntax with whitespace around = and rejects diversions', () => {
+    const validJwtEnv = {
+      EDGE_REQUIRE_DB_JWT: '1',
+      API_GATEWAY_DB_JWT: makeJwt({ role: 'edge_api_gateway_role' }),
+      WEBHOOK_DB_JWT: makeJwt({ role: 'edge_webhook_role' }),
+      API_CALLER_DB_JWT: makeJwt({ role: 'edge_api_caller_role' }),
+      LABEL_RENDERER_DB_JWT: makeJwt({ role: 'edge_label_renderer_role' }),
+    };
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host=db.abcdefghijklmnopqrst.supabase.co hostaddr = 127.0.0.1 dbname=postgres',
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must point to cloud; got hostaddr=127\.0\.0\.1/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host=db.abcdefghijklmnopqrst.supabase.co service = local dbname=postgres',
+        }),
+      }),
+    ).toThrow(/must not use service or servicefile/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host=db.abcdefghijklmnopqrst.supabase.co host = evil.example.invalid dbname=postgres',
+        }),
+      }),
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com; got evil\.example\.invalid/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host=db.abcdefghijklmnopqrst.supabase.co servicefile = /tmp/pg_service.conf dbname=postgres',
+        }),
+      }),
+    ).toThrow(/must not use service or servicefile/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: "host='db.abcdefghijklmnopqrst.supabase.co'hostaddr = '127.0.0.1' dbname=postgres",
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must point to cloud; got hostaddr=127\.0\.0\.1/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: "host=db.abcdefghijklmnopqrst.supabase.co host = '' dbname=postgres",
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must not contain empty host entries/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host = db.abcdefghijklmnopqrst.supabase.co hostaddr = 192.0.2.10 port = 5432 dbname = postgres',
+        }),
+      }),
+    ).not.toThrow();
+  });
+
+  test('rejects non-canonical IPv6 loopback/unspecified hostaddr and bracketed URI loopback forms', () => {
+    const validJwtEnv = {
+      EDGE_REQUIRE_DB_JWT: '1',
+      API_GATEWAY_DB_JWT: makeJwt({ role: 'edge_api_gateway_role' }),
+      WEBHOOK_DB_JWT: makeJwt({ role: 'edge_webhook_role' }),
+      API_CALLER_DB_JWT: makeJwt({ role: 'edge_api_caller_role' }),
+      LABEL_RENDERER_DB_JWT: makeJwt({ role: 'edge_label_renderer_role' }),
+    };
+    const makePgUrl = (authorityHost, query = '') =>
+      [
+        'postgresql', ':', '/', '/', 'postgres', ':', 'fake-db-password', '@',
+        authorityHost, '/postgres', query ? `?${query}` : '',
+      ].join('');
+
+    for (const addr of [
+      '0:0:0:0:0:ffff:127.0.0.1',
+      '0::1',
+      '::0001',
+      '0::0',
+      '::ffff:0:0000',
+      '0:0:0:0:0:ffff:127.255.255.254',
+      '::ffff:0.255.255.255',
+      '0.0.0.1',
+    ]) {
+      expect(() =>
+        validateCloudEnv({
+          env: baseEnv({
+            ...validJwtEnv,
+            DATABASE_URL: makePgUrl('db.abcdefghijklmnopqrst.supabase.co:5432', `hostaddr=${addr}`),
+          }),
+        }),
+      ).toThrow(/DATABASE_URL must point to cloud; got hostaddr=/i);
+    }
+
+    for (const query of [
+      'HOSTADDR=127.0.0.1',
+      'hostaddr=192.0.2.10%2C127.0.0.1',
+      'hostaddr=%3A%3A0001',
+      'hostaddr=::1%25lo0',
+    ]) {
+      expect(() =>
+        validateCloudEnv({
+          env: baseEnv({
+            ...validJwtEnv,
+            DATABASE_URL: makePgUrl('db.abcdefghijklmnopqrst.supabase.co:5432', query),
+          }),
+        }),
+      ).toThrow(/DATABASE_URL must point to cloud; got hostaddr=/i);
+    }
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl(
+            'db.abcdefghijklmnopqrst.supabase.co:5432',
+            'host=db.abcdefghijklmnopqrst.supabase.co%2Cevil.example.invalid',
+          ),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com; got evil\.example\.invalid/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('db.abcdefghijklmnopqrst.supabase.co:5432', 'host='),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must not contain empty host entries/i);
+
+    for (const authorityHost of [
+      '[0::1]',
+      '[::0001]:5432',
+      '[0:0:0:0:0:ffff:127.0.0.1]:5432',
+      '[0::1],db.abcdefghijklmnopqrst.supabase.co',
+    ]) {
+      expect(() =>
+        validateCloudEnv({
+          env: baseEnv({
+            ...validJwtEnv,
+            DATABASE_URL: makePgUrl(authorityHost),
+          }),
+        }),
+      ).toThrow(/DATABASE_URL must point to cloud; got host=/i);
+    }
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('db.abcdefghijklmnopqrst.supabase.co:5432', 'hostaddr=2001:db8::1'),
+        }),
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: makePgUrl('db.abcdefghijklmnopqrst.supabase.co:5432', 'hostaddr=::ffff:192.0.2.10'),
+        }),
+      }),
+    ).not.toThrow();
+  });
+
   test('rejects custom SUPABASE_URL host unless explicitly allowed', () => {
     expect(() =>
       validateCloudEnv({
