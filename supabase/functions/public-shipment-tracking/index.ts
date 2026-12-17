@@ -52,6 +52,8 @@ const mapRpcErrorToStatus = (code: string): number => {
     case "rate_limited":
       return 429;
     case "changes_closed":
+    case "not_delivered":
+    case "already_submitted":
       return 409;
     case "disabled":
       return 503;
@@ -177,13 +179,16 @@ const createServiceClient = () => {
   });
 };
 
-const pathAction = (pathname: string): "lookup" | "verify" | "session" | "request" | "options" | "" => {
+const pathAction = (
+  pathname: string,
+): "lookup" | "verify" | "session" | "request" | "options" | "feedback" | "" => {
   const normalized = pathname.replace(/\/+$/g, "");
   if (normalized.endsWith("/lookup")) return "lookup";
   if (normalized.endsWith("/verify")) return "verify";
   if (normalized.endsWith("/session")) return "session";
   if (normalized.endsWith("/request")) return "request";
   if (normalized.endsWith("/options")) return "options";
+  if (normalized.endsWith("/feedback")) return "feedback";
   return "";
 };
 
@@ -194,7 +199,13 @@ const TRACKING_RPC_BY_ACTION: Record<string, string> = {
   session: "public_tracking_session_v1",
   request: "public_tracking_submit_request_v2",
   options: "public_tracking_delivery_options_v1",
+  feedback: "public_tracking_submit_feedback_v1",
 };
+// Feedback forwards only its own fields; the RPC resolves the shipment and driver from the session.
+const rpcInputFields = (action: string, payload: JsonRecord): JsonRecord =>
+  action === "feedback"
+    ? { session_token: payload.session_token, rating: payload.rating, comment: payload.comment }
+    : payload;
 
 Deno.serve(async (req: Request): Promise<Response> => {
   const cors = buildCorsHeaders(req);
@@ -327,7 +338,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
   const rpcPayload = {
     p_input: {
-      ...payload,
+      ...rpcInputFields(action, payload),
       ip_hash: ipHash,
       origin: cors.origin || null,
       turnstile_verified: routeRequiresTurnstile(action) ? turnstileVerified : null,
