@@ -23,19 +23,93 @@ function matrixAxisWidth(matrix, id, event) {
 const conditionText = condition => String(condition ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
 const conjunctionTail = String.raw`(?: && (?:[^|()]|\([^()]*\))+)?$`;
 const leadingEvent = new RegExp(String.raw`^github\.event_name (==|!=) '([a-z_]+)'` + conjunctionTail);
-const leadingBooleanInput = new RegExp(String.raw`^github\.event_name [!=]= '[a-z_]+' && (!?)inputs\.([a-z_]+)` + conjunctionTail);
-const booleanInput = condition => leadingBooleanInput.exec(conditionText(condition));
+
+// Split on a top-level operator. Returns null when the text mixes operators at that level.
+function topLevelTerms(text, operator) {
+  const terms = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "'") quoted = !quoted;
+    if (quoted) continue;
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+    if (depth) continue;
+    if (text.startsWith(` ${operator} `, index)) {
+      terms.push(text.slice(start, index).trim());
+      start = index + operator.length + 2;
+    } else if (text.startsWith(` ${operator === '&&' ? '||' : '&&'} `, index)) {
+      return null;
+    }
+  }
+  return [...terms, text.slice(start).trim()];
+}
+
+// One input term: `!?inputs.<name>` or `inputs.<name> ==|!= '<literal>'`.
+const INPUT_TERM = /^(!?)inputs\.([a-z_]+)(?: (==|!=) '([^']*)')?$/;
+
+// Each top-level conjunct that reads only inputs, alone or as a parenthesized disjunction.
+function inputGuards(condition) {
+  const conjuncts = topLevelTerms(conditionText(condition), '&&') ?? [];
+  return conjuncts.flatMap(conjunct => {
+    const group = /^\((.*)\)$/.exec(conjunct);
+    const terms = group ? topLevelTerms(group[1], '||') : [conjunct];
+    const parsed = terms?.map(term => INPUT_TERM.exec(term));
+    if (!parsed?.every(term => term && !(term[1] && term[3]))) return [];
+    return [parsed.map(([, negated, name, operator, literal]) => ({ negated: Boolean(negated), name, operator, literal }))];
+  });
+}
+
+// GitHub reads an absent input as null: falsy and unequal to every literal. Unknown values select the job.
+// String equality ignores case in GitHub expressions.
+function inputTerm({ negated, operator, literal }, value) {
+  if (value === undefined) return undefined;
+  if (!operator) return Boolean(value) !== negated;
+  const equal = typeof value === 'string' && value.toLowerCase() === literal.toLowerCase();
+  return equal === (operator === '==');
+}
+
+function inputGuardSkips(condition, valueOf) {
+  return inputGuards(condition).some(terms => {
+    const values = terms.map(term => inputTerm(term, valueOf(term.name)));
+    return values.every(value => value === false);
+  });
+}
 
 function maxDispatchCases(jobs, event, callInputs, measure) {
   if (event !== 'workflow_dispatch' || callInputs) return measure({});
-  // Positive-only guards can all run together. A negative guard needs both possible values counted.
-  const toggles = new Set(Object.values(jobs).map(job => booleanInput(job.if)).filter(guard => guard?.[1])
-    .map(guard => guard[2]));
+  // Count every combination of the input values that job guards test, and keep the widest.
+  const domains = new Map();
+  for (const job of Object.values(jobs)) {
+    for (const term of inputGuards(job.if).flat()) {
+      const domain = domains.get(term.name) ?? new Set();
+      if (term.operator) domain.add(term.literal).add(null);
+      else domain.add(false).add(true);
+      domains.set(term.name, domain);
+    }
+  }
   let cases = [{}];
-  for (const name of toggles) cases = cases.flatMap(inputs => [
-    { ...inputs, [name]: false }, { ...inputs, [name]: true },
-  ]);
+  for (const [name, domain] of domains) {
+    cases = cases.flatMap(inputs => [...domain].map(value => ({ ...inputs, [name]: value })));
+  }
   return Math.max(...cases.map(measure));
+}
+
+const SHARED_REUSABLE_WORKFLOW = /^OpsTechs3-Platform\/ci-workflows\/\.github\/workflows\/([\w.-]+\.ya?ml)@[0-9a-f]{40}$/;
+const SHARED_REUSABLE_WEIGHTS = {
+  'label-sync.yml': { schedule: 1, workflow_dispatch: 1 },
+  'pr-hygiene-report.yml': { pull_request: 1, pull_request_target: 1 },
+  'pr-hygiene.yml': { pull_request: 1, pull_request_target: 1, push: 1, schedule: 1 },
+};
+
+function calledMaxParallel(strategy, callInputs) {
+  const limit = strategy?.['max-parallel'];
+  if (typeof limit === 'number' && Number.isInteger(limit) && limit > 0) return limit;
+  if (typeof limit !== 'string' || !callInputs) return null;
+  const match = /^\$\{\{ github\.workflow != '[^']+' && (\d+) \|\| (\d+) \}\}$/.exec(limit.trim());
+  return match ? Number(match[1]) : null;
 }
 
 function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs) {
@@ -45,13 +119,8 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     // Count branch-dependent jobs conservatively. Only a top-level event guard can exclude a job.
     const eventGuard = leadingEvent.exec(condition);
     if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
-    const guard = booleanInput(condition);
-    if (guard) {
-      const [, negated, name] = guard;
-      const absent = callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch';
-      const value = absent ? false : dispatchInputs[name];
-      if (value === Boolean(negated)) continue;
-    }
+    const absent = name => (callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch');
+    if (inputGuardSkips(condition, name => (absent(name) ? null : dispatchInputs[name]))) continue;
     // A reusable call inherits the event but can only read its declared inputs.
     const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);
     if (inputGuard && callInputs && !Object.hasOwn(callInputs, inputGuard[1])) continue;
@@ -61,10 +130,24 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     if (Object.hasOwn(matrix ?? {}, 'include')) {
       throw new Error(`Cannot count hosted CI matrix for ${id}: include can add jobs`);
     }
-    const legs = matrix === undefined ? 1 : matrixAxisWidth(matrix, id, event);
+    const maxParallel = count === peakHostedJobs ? calledMaxParallel(job.strategy, callInputs) : null;
+    const legs = matrix === undefined ? 1 : Math.min(matrixAxisWidth(matrix, id, event), maxParallel ?? Infinity);
 
-    if (job.uses && !/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
-      throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
+    if (job.uses) {
+      const sharedMatch = SHARED_REUSABLE_WORKFLOW.exec(job.uses);
+      if (sharedMatch) {
+        const shared = SHARED_REUSABLE_WEIGHTS[sharedMatch[1]];
+        if (!shared) {
+          throw new Error(`Cannot count hosted CI jobs for ${id}: unrecognized shared reusable workflow`);
+        }
+        const sharedWeight = shared[event] ?? 0;
+        if (!sharedWeight) continue;
+        weights[id] = legs * sharedWeight;
+        continue;
+      }
+      if (!/^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/.test(job.uses)) {
+        throw new Error(`Cannot count hosted CI jobs for ${id}: expected a local reusable workflow`);
+      }
     }
     const called = job.uses ? readWorkflow(job.uses) : null;
     weights[id] = legs * (called
@@ -208,9 +291,7 @@ function workflowEvents(on) {
 }
 
 function matchesAdmissionEvent(workflow, event) {
-  if (!workflowEvents(workflow.on).includes(event)) return false;
-  const types = workflow.on.merge_group?.types;
-  return event !== 'merge_group' || !types || types.includes('checks_requested');
+  return workflowEvents(workflow.on).includes(event);
 }
 
 function workflowRunFollows(workflow, sourceNames, event) {
@@ -225,15 +306,16 @@ function workflowRunFollows(workflow, sourceNames, event) {
 }
 
 const workflowPath = name => `./.github/workflows/${name}.yml`;
-const buildWorkflow = workflowPath('public-ci');
 const mainPushWorkflows = {
   [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
   [workflowPath('codeql')]: [],
   [workflowPath('warm-ci-npm-cache')]: [],
   [workflowPath('main-fast-guard')]: [],
+  [workflowPath('privacy-on-push')]: [],
 };
 const deployFailureWorkflow = workflowPath('dev-deploy-bug');
 const devImagePublisher = workflowPath('dev-container-images');
+const prHygieneWorkflow = workflowPath('pr-hygiene');
 
 function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   function width(source, path, sourceEvent, excluded) {
@@ -244,9 +326,11 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   const reserve = Object.fromEntries(Object.entries(mainPushWorkflows)
     .filter(([path]) => matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push'))
     .map(([path, excluded]) => [path, width(reserveWorkflows, path, 'push', excluded)]));
-  // PR admission can read a main revision that predates the publisher.
-  if (Object.hasOwn(reserveWorkflows, devImagePublisher)) {
-    reserve[devImagePublisher] = width(reserveWorkflows, devImagePublisher, 'push');
+  // PR admission can read a main revision that predates the publisher or PR hygiene workflow.
+  for (const path of [devImagePublisher, prHygieneWorkflow]) {
+    if (Object.hasOwn(reserveWorkflows, path) && matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push')) {
+      reserve[path] = width(reserveWorkflows, path, 'push');
+    }
   }
   const legacyDeploy = workflowPath('deploy');
   if (Object.hasOwn(reserve, legacyDeploy)
@@ -254,19 +338,6 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
         new Set([workflowAt(reserveWorkflows, legacyDeploy).name]), 'push')) {
     reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
   }
-  const mergeGroupWorkflows = Object.fromEntries(Object.entries(reserveWorkflows)
-    .filter(([, workflow]) => matchesAdmissionEvent(workflow, 'merge_group'))
-    .map(([path]) => [path, width(reserveWorkflows, path, 'merge_group')]));
-  const mergeGroupWidths = Object.values(mergeGroupWorkflows);
-  if (!Object.hasOwn(mergeGroupWorkflows, buildWorkflow)) {
-    throw new Error('The queue build workflow must match the merge_group event');
-  }
-  const mergeGroup = {
-    buildWorkflow,
-    workflows: mergeGroupWorkflows,
-    perBuild: mergeGroupWidths.reduce((total, jobs) => total + jobs, 0),
-  };
-
   const paths = file ? [`./.github/workflows/${file}`] : Object.keys(workflows);
   const selected = paths.map(path => [path, workflowAt(workflows, path)])
     .filter(([, workflow]) => matchesAdmissionEvent(workflow, event));
@@ -277,7 +348,7 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
     .filter(([, workflow]) => workflowRunFollows(workflow, downstreamNames, event));
   const planned = selected.reduce((total, [path]) => total + width(workflows, path, event), 0)
     + downstream.reduce((total, [path]) => total + width(workflows, path, 'workflow_run'), 0);
-  return { planned, reserve, mergeGroup, downstream: downstream.map(([path]) => path) };
+  return { planned, reserve, downstream: downstream.map(([path]) => path) };
 }
 
 if (require.main === module) {
@@ -295,5 +366,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 };

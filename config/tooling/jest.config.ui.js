@@ -16,6 +16,7 @@ module.exports = {
   ...(JEST_CACHE_DIRECTORY ? { cacheDirectory: JEST_CACHE_DIRECTORY } : {}),
   ...JEST_SCRIPT_WORKERS,
   roots: WORKTREE_JEST_ROOTS,
+  testSequencer: "<rootDir>/scripts/ci-hosted/ui-jest-sequencer.cjs",
   testEnvironment: "jsdom",
   ...(process.env.UI_JEST_PROGRESS === "1"
     ? { runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs" }
@@ -49,5 +50,8 @@ module.exports = {
       ? pathsToModuleNameMapper(tsPaths, { prefix: "<rootDir>/" })
       : {})
   },
-  setupFilesAfterEnv: ["<rootDir>/tests/ui/setup.ts"]
+  setupFilesAfterEnv: [
+    "<rootDir>/config/tooling/jest.runtime-env-isolation.js",
+    "<rootDir>/tests/ui/setup.ts"
+  ]
 };

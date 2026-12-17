@@ -6,6 +6,7 @@ const { execFileSync } = require('child_process');
 const yaml = require('js-yaml');
 const PINNED_DOCKER_IMAGE = /^(?:docker:\/\/)?[^\s@]+@sha256:[0-9a-f]{64}$/i;
 const GITHUB_ACTION_OWNER = /^(?:actions|github)\//i;
+const SHARED_REUSABLE_WORKFLOW = /^OpsTechs3-Platform\/ci-workflows\/\.github\/workflows\/[\w.-]+\.ya?ml@/i;
 
 function checkWorkflowFile(filePath, onLocalAction = () => {}) {
   const workflow = yaml.load(fs.readFileSync(filePath, 'utf8'));
@@ -18,7 +19,11 @@ function checkWorkflowFile(filePath, onLocalAction = () => {}) {
       else onLocalAction(uses, `${filePath}: ${location}`, reusableWorkflow, checkouts);
       return;
     }
-    if (typeof uses !== 'string' || !GITHUB_ACTION_OWNER.test(uses)) {
+    const allowedExternal = typeof uses === 'string' && (
+      GITHUB_ACTION_OWNER.test(uses)
+      || (reusableWorkflow && SHARED_REUSABLE_WORKFLOW.test(uses))
+    );
+    if (!allowedExternal) {
       violations.push(`${filePath}: ${location} requires a GitHub-owned or repository-local action`);
     } else if (!/^[^\s@]+@[0-9a-f]{40}$/i.test(uses)) {
       violations.push(`${filePath}: ${location} requires a full action commit SHA`);

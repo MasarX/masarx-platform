@@ -1,17 +1,13 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const { run: checked, retry } = require('./process.cjs');
+const { listPlaywrightReport, runPlaywright } = require('./playwright-terminal.cjs');
 
 const root = process.cwd();
 const appSpeedConfig = 'scripts/ci-hosted/playwright.app-speed.config.cjs';
-const browserSuites = {
-  'landing-e2e': 'scripts/ci-hosted/playwright.landing.config.cjs',
-  'console-a11y': 'scripts/ci-hosted/playwright.console-a11y.config.cjs',
-  'console-seed': 'scripts/ci-hosted/playwright.console-seed.config.cjs',
-};
 const exists = file => fs.existsSync(path.join(root, file));
 const read = file => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
 const nextApps = () => !exists('apps') ? [] : fs.readdirSync('apps').filter(name => {
@@ -22,26 +18,48 @@ function run(command, args) {
   const result = spawnSync(command, args, { stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw new Error(`${command} failed`);
 }
-function listPlaywrightReport(config, { filters = [], cwd = root, env } = {}) {
-  const cli = require.resolve('@playwright/test/cli');
-  return JSON.parse(execFileSync(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json', ...filters], {
-    cwd, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
-  }));
-}
-async function runLandingE2e() {
-  // Leave time to report a Playwright deadline and stop its process group before Actions cancels the step.
-  await checked(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c',
-    browserSuites['landing-e2e']], { timeout: 165_000 });
-}
 function npmScript(name, prefix) {
   const manifest = prefix ? read(`${prefix}/package.json`) : read('package.json');
   if (!manifest.scripts?.[name]) throw new Error(`Missing script ${prefix || '.'}:${name}`);
   run('npm', [...(prefix ? ['--prefix', prefix] : []), 'run', name]);
 }
+// Console V2 visual baselines render in the Playwright image for the lockfile version, pinned by digest,
+// so local, PR, nightly and regeneration runs share one Chromium build, system libraries and font set.
+const visualImage = 'mcr.microsoft.com/playwright:v1.65.1-noble@sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9';
+const visualWorkspace = 'apps/console-v2';
+const visualSnapshots = `${visualWorkspace}/tests/visual/**/*-snapshots/*.png`;
+function visualPreflight() {
+  const config = `${visualWorkspace}/playwright.visual.config.ts`;
+  if (!exists(config)) throw new Error(`Visual prerequisite missing: ${config}`);
+  if (!fs.globSync(`${visualWorkspace}/tests/visual/**/*.spec.ts`, { cwd: root }).length) {
+    throw new Error(`No Console V2 visual specs under ${visualWorkspace}/tests/visual`);
+  }
+}
+function visualDockerArgs(script, args, { cwd = root, env = process.env, uid = process.getuid?.(), gid = process.getgid?.() } = {}) {
+  // A linked worktree may point node_modules at another checkout's install, whose workspace packages
+  // link back into that checkout. Mount that checkout read-only at its own path so the links resolve.
+  // node_modules stays writable because Vite bundles its config into node_modules/.vite-temp.
+  const modules = fs.realpathSync(path.join(cwd, 'node_modules'));
+  const shared = path.dirname(modules) === fs.realpathSync(cwd) ? []
+    : ['--volume', `${path.dirname(modules)}:${path.dirname(modules)}:ro`, '--volume', `${modules}:${modules}`];
+  // The checkout mounts at its host path, so the nightly report and outcome paths under it resolve unchanged.
+  const forwarded = ['CI', 'PLAYWRIGHT_JSON_OUTPUT_NAME', 'NIGHTLY_BROWSER_SUITE', 'NIGHTLY_OUTCOMES_FILE']
+    .filter(name => env[name] !== undefined);
+  return ['run', '--rm', '--init', '--ipc=host',
+    ...(uid === undefined ? [] : ['--user', `${uid}:${gid}`]),
+    '--env', 'HOME=/tmp', ...forwarded.flatMap(name => ['--env', name]),
+    '--volume', `${cwd}:${cwd}`, ...shared, '--workdir', cwd,
+    visualImage, 'npm', '--prefix', visualWorkspace, 'run', script, '--', ...args];
+}
+async function visualRun(script, args) {
+  await retry('Playwright image pull', () => checked('docker', ['pull', '--quiet', visualImage], { timeout: 300_000 }));
+  // The config's own seed server and egress guard run inside the container. Keep its default network so
+  // Chromium reports online; with only loopback the screens would render their offline state.
+  run('docker', visualDockerArgs(script, args));
+}
 function appSpeed(app) {
   process.env.SPEED_APP = app;
-  run(process.execPath, [require.resolve('@playwright/test/cli'), 'test',
-    '-c', appSpeedConfig]);
+  return runPlaywright(appSpeedConfig);
 }
 function detect(subject) {
   let present;
@@ -56,24 +74,98 @@ function detect(subject) {
   console.log(`${subject}: ${result}`);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `present=${present}\n`);
 }
-async function install(checked, cachedWorkspace = false) {
-  const manager = read('package.json').packageManager;
+function installedNpmVersion() {
+  const result = spawnSync('npm', ['--version'], { encoding: 'utf8', env: process.env, windowsHide: true });
+  return result.error || result.status !== 0 ? null : result.stdout.trim();
+}
+async function install(checked, cachedWorkspace = false, { currentNpmVersion = installedNpmVersion, cwd = root } = {}) {
+  const manager = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')).packageManager;
   if (!/^npm@\d+\.\d+\.\d+$/.test(manager || '')) throw new Error('Exact npm packageManager required');
-  await retry('npm version installation', () => checked('npm', ['install', '--global', manager, '--ignore-scripts', '--no-audit', '--no-fund']));
+  if (`npm@${currentNpmVersion() || ''}` !== manager) {
+    await retry('npm version installation', () => checked('npm', ['install', '--global', manager, '--ignore-scripts', '--no-audit', '--no-fund']));
+  }
   if (cachedWorkspace) {
-    if (!exists('node_modules/.package-lock.json')) throw new Error('Restored npm workspace is incomplete');
+    if (!fs.existsSync(path.join(cwd, 'node_modules/.package-lock.json'))) throw new Error('Restored npm workspace is incomplete');
     return;
   }
+  // Bump the ci-workspace-dependencies-v1 prefix in .github/actions/ci-workspace-dependencies/action.yml if npm ci flags change.
   return retry('npm ci', () => checked('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']));
 }
+
+// The installer snapshots these relative paths for use across linked worktrees.
+const lintApps = ['console', 'portal'];
+const sourcePattern = /\.[cm]?[jt]sx?$/;
+function sourceLintScopes() {
+  const { sourceDir } = require('./console-v2-format.cjs');
+  return {
+    next: { roots: lintApps.map(name => `apps/${name}`), cwd: '.', overrideConfigFile: 'eslint.config.mjs' },
+    consoleV2: { roots: [sourceDir], cwd: path.posix.dirname(sourceDir), overrideConfigFile: 'eslint.config.js' },
+  };
+}
+
+async function lintSource(files, { cwd, overrideConfigFile }, fix = false) {
+  if (!files.length) return;
+  const { ESLint } = require('eslint');
+  const eslint = new ESLint({
+    cwd: path.resolve(cwd), overrideConfigFile, fix, globInputPaths: false, warnIgnored: false,
+  });
+  const results = await eslint.lintFiles(files);
+  if (fix) await ESLint.outputFixes(results);
+  const formatter = await eslint.loadFormatter();
+  const output = await formatter.format(results);
+  if (output) console.log(output);
+  if (results.some(result => result.errorCount)) process.exitCode = 1;
+}
+
+async function source(args) {
+  const { values: { base, head, app, all, lint, format, fix, write } } = require('node:util').parseArgs({
+    args,
+    options: {
+      base: { type: 'string' }, head: { type: 'string' }, app: { type: 'string' },
+      all: { type: 'boolean' }, lint: { type: 'boolean' }, format: { type: 'boolean' },
+      fix: { type: 'boolean' }, write: { type: 'boolean' },
+    },
+  });
+  if (process.env.CI === 'true' && (fix || write)) throw new Error('--fix and --write are disabled in CI');
+  if (app !== undefined && ![...lintApps, 'console-v2'].includes(app)) throw new Error(`Unknown app: ${app}`);
+  process.chdir(path.resolve(__dirname, '../..'));
+  const formatter = require('./console-v2-format.cjs');
+  const { next, consoleV2 } = sourceLintScopes();
+  const { roots, overrideConfigFile: eslintConfig } = next;
+  if (base && head && !app && !all && !lint && !format && !fix && !write) {
+    try {
+      formatter.checkDiff(base, head);
+    } catch (error) {
+      // Still report lint failures on mixed-app PRs.
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+    const { files } = formatter.changedFiles(base, head, [...roots, eslintConfig]);
+    if (!fs.existsSync(eslintConfig)) throw new Error(`Missing ${eslintConfig}`);
+    return lintSource(files.includes(eslintConfig) ? roots : files.filter(file => sourcePattern.test(file)), next);
+  }
+  if (!all || base !== undefined || head !== undefined || Boolean(lint) === Boolean(format)
+    || (fix && !lint) || (write && !format)) {
+    throw new Error('Expected --base <ref> --head <ref>, --lint --all [--fix] or --format --all [--write]');
+  }
+  if (format) {
+    if (app && app !== 'console-v2') throw new Error('Only console-v2 supports --format');
+    return write ? formatter.formatAll({ write }) : formatter.checkAll();
+  }
+  if (app !== 'console-v2') await lintSource(app ? [`apps/${app}`] : roots, next, fix);
+  if (!app || app === 'console-v2') await lintSource(consoleV2.roots.map(dir => path.resolve(dir)), consoleV2, fix);
+}
+
 async function main() {
   const [command, subject] = process.argv.slice(2);
+  if (command === 'source') return source(process.argv.slice(3));
   if (command === 'detect') return detect(subject);
   if (command === 'install') return install(checked, subject === 'cached-workspace');
   if (command === 'lint') {
     for (const name of ['lint:docs:ssot', 'lint:frontend', 'lint:commands', 'lint:structure', 'lint:ingress-worker', 'lint:ci:action-pins']) {
       npmScript(name);
     }
+    if (exists('apps/console-v2/package.json')) npmScript('lint:component-timeouts', 'apps/console-v2');
     if (exists('supabase/migrations')) {
       process.env.MIGRATION_FIXTURE_GUARD_MODE = 'full';
       npmScript('lint:db:fixtures');
@@ -116,7 +208,7 @@ async function main() {
     }
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = crypto.randomBytes(32).toString('hex');
     npmScript('build', subject);
-    if (measurePortal) appSpeed('portal');
+    if (measurePortal) await appSpeed('portal');
     return;
   }
   if (command === 'console-v2-speed') {
@@ -124,30 +216,21 @@ async function main() {
     npmScript('build', 'apps/console-v2');
     return appSpeed('console-v2');
   }
-  if (command === 'landing-e2e') return runLandingE2e();
-  if (command === 'browser-install' || browserSuites[command]) {
-    const args = command === 'browser-install' ? ['install', '--with-deps', 'chromium']
-      : ['test', '-c', browserSuites[command]];
-    return run(process.execPath, [require.resolve('@playwright/test/cli'), ...args]);
+  if (command === 'browser-install') {
+    return run(process.execPath, [require.resolve('@playwright/test/cli'), 'install', '--with-deps', 'chromium']);
   }
-  if (command === 'visual' || command === 'visual-preflight') {
-    for (const file of [
-      'tests/e2e/console-visual.spec.ts', 'tests/e2e/portal-visual.spec.ts',
-      'tests/e2e/utils/visual.ts', 'tests/ui/visual-snapshot-locale.test.ts',
-      'tests/unit/e2e/visual-navigation-readiness.test.js',
-      'playwright.hosted-visual.config.ts',
-    ]) if (!exists(file)) throw new Error(`Visual prerequisite missing: ${file}`);
+  if (command === 'visual' || command === 'visual-compare' || command === 'visual-preflight') {
+    visualPreflight();
     if (command === 'visual-preflight') return;
-    // The dedicated config must own its local servers/fixtures and deny external network.
-    run(process.execPath, [require.resolve('@playwright/test/cli'), 'test',
-      '-c', 'playwright.hosted-visual.config.ts', '--update-snapshots', '--workers=2', '--retries=0',
-      'tests/e2e/console-visual.spec.ts', 'tests/e2e/portal-visual.spec.ts']);
-    const snapshots = fs.globSync('tests/e2e/**/*-snapshots/*.png');
-    const bytes = snapshots.reduce((sum, file) => sum + fs.statSync(file).size, 0);
+    const update = command === 'visual';
+    await visualRun(update ? 'test:visual:update' : 'test:visual', process.argv.slice(3));
+    if (!update) return;
+    const snapshots = fs.globSync(visualSnapshots, { cwd: root });
+    const bytes = snapshots.reduce((sum, file) => sum + fs.statSync(path.join(root, file)).size, 0);
     if (!snapshots.length || bytes > 64 * 1024 * 1024) throw new Error('Visual artifact must contain PNG baselines and stay below 64 MiB');
     return;
   }
   throw new Error('Unknown command');
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e, listPlaywrightReport };
+module.exports = { sourceLintScopes, sourcePattern, nextApps, detect, install, appSpeedConfig, listPlaywrightReport, visualImage, visualDockerArgs };

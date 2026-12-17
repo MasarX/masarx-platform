@@ -180,7 +180,7 @@ describe.each([
     render(<WorkflowTriggerContextPatchControls {...props} lookupOptions={{ ...createEmptyWorkflowTriggerContextLookupOptions(), loading: true }} />);
     for (const key of ['client', 'sender', 'serviceType', 'loading']) expect(screen.getByText(cp(key))).toBeInTheDocument();
     for (const key of ['noClient', 'noSender', 'noServiceType']) expect(screen.getByRole('option', { name: cp(key) })).toBeInTheDocument();
-    const { result } = renderHook(() => useWorkflowTriggerContextLookups(true));
+    const { result } = renderHook(() => useWorkflowTriggerContextLookups(true, true));
     await waitFor(() => expect(result.current.error).toBe(cp('loadFailed')));
   });
 

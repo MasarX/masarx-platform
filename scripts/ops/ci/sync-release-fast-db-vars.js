@@ -4,17 +4,29 @@
 /* eslint-disable no-console */
 
 const { spawnSync } = require('child_process');
+const {
+  loadDeploySurfaceRegistry,
+  compileRegistry,
+  getSurfaceById,
+  getSurfaceAllowedKeysForStage,
+  keyAllowed,
+} = require('./deploy-surface-registry');
+const { buildEnvPolicyMap } = require('./env-isolation-lint');
 
-const PUBLIC_RELEASE_FAST_DB_VARIABLES = Object.freeze([
-  'SUPABASE_PROJECT_ID',
-  'SUPABASE_URL',
-  'SUPABASE_ANON_KEY',
-  'SUPABASE_ORG_ID',
-  'SUPABASE_REGION',
-  'SUPABASE_POOLER_HOST',
-  'SUPABASE_POOLER_PORT',
-  'SUPABASE_PREFER_MANAGEMENT_API_KEYS',
+// Explicit mapping from current stg/dev DB environment variables in
+// config/ci/deploy-surfaces.json to repository-level public DB variables.
+// Retired keys (SUPABASE_ORG_ID, SUPABASE_REGION, SUPABASE_POOLER_HOST,
+// SUPABASE_POOLER_PORT, SUPABASE_PREFER_MANAGEMENT_API_KEYS) are no longer
+// allowed in deploy-surfaces.json and are not required.
+const SOURCE_TO_TARGET_DB_VARIABLES = Object.freeze([
+  Object.freeze({ source: 'SUPABASE_PROJECT_REF', target: 'SUPABASE_PROJECT_ID' }),
+  Object.freeze({ source: 'NEXT_PUBLIC_SUPABASE_URL', target: 'SUPABASE_URL' }),
+  Object.freeze({ source: 'NEXT_PUBLIC_SUPABASE_ANON_KEY', target: 'SUPABASE_ANON_KEY' }),
 ]);
+
+const PUBLIC_RELEASE_FAST_DB_VARIABLES = Object.freeze(
+  SOURCE_TO_TARGET_DB_VARIABLES.map((entry) => entry.target),
+);
 
 const FORBIDDEN_SECRET_VARIABLES = Object.freeze([
   'DATABASE_URL',
@@ -31,11 +43,19 @@ const FORBIDDEN_SECRET_VARIABLES = Object.freeze([
   'LABEL_RENDERER_DB_JWT',
 ]);
 
+// DELIVERY.md: DEPLOY_TARGET_ENV and SUPABASE_PROJECT_REF must remain scoped to
+// GitHub Environments and absent at repository level.
+const FORBIDDEN_ENV_SCOPED_REPO_VARIABLES = Object.freeze([
+  'DEPLOY_TARGET_ENV',
+  'SUPABASE_PROJECT_REF',
+]);
+
 function parseArgs(argv = process.argv.slice(2)) {
   const out = {
     repo: '',
-    sourceEnv: 'db-stg',
+    sourceEnv: 'stg',
     apply: false,
+    config: '',
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -44,6 +64,8 @@ function parseArgs(argv = process.argv.slice(2)) {
       out.repo = String(argv[++i] || '').trim();
     } else if ((arg === '--source-env' || arg === '--environment') && argv[i + 1]) {
       out.sourceEnv = String(argv[++i] || '').trim();
+    } else if (arg === '--config' && argv[i + 1]) {
+      out.config = String(argv[++i] || '').trim();
     } else if (arg === '--apply') {
       out.apply = true;
     }
@@ -77,6 +99,54 @@ function resolveRepoSlug(explicitRepo = '') {
   return url;
 }
 
+function loadCompiledRegistry(configPath = '') {
+  const { registry } = loadDeploySurfaceRegistry({ configPath });
+  return compileRegistry(registry);
+}
+
+function resolveSourceEnvironmentPolicy(sourceEnv, compiled = loadCompiledRegistry()) {
+  const envName = String(sourceEnv || '').trim();
+  const dbSurface = getSurfaceById(compiled, 'db');
+  if (!dbSurface) {
+    throw new Error('Deploy surface registry is missing required "db" surface.');
+  }
+
+  const byStage = dbSurface?.env?.deploy_env_name_by_stage || {};
+  const matchedEntry = Object.entries(byStage).find(
+    ([, mappedEnv]) => String(mappedEnv || '').trim() === envName,
+  );
+  if (!matchedEntry) {
+    const supported = Object.values(byStage).map((v) => String(v || '').trim()).filter(Boolean);
+    throw new Error(
+      `Unsupported source environment "${envName}" for db surface (expected one of: ${supported.join(', ')}).`,
+    );
+  }
+
+  const [stage] = matchedEntry;
+  const { allowedVars: dbAllowedVars } = getSurfaceAllowedKeysForStage(dbSurface, stage);
+  const envPolicy = buildEnvPolicyMap(compiled).get(envName);
+  if (!envPolicy) {
+    throw new Error(`Source environment "${envName}" is missing from compiled environment policy.`);
+  }
+
+  const unsupportedSources = SOURCE_TO_TARGET_DB_VARIABLES
+    .map((entry) => entry.source)
+    .filter((sourceKey) => !keyAllowed(sourceKey, dbAllowedVars) || !keyAllowed(sourceKey, envPolicy.allowedVarsCompiled));
+  if (unsupportedSources.length) {
+    throw new Error(
+      `Source environment "${envName}" (stage "${stage}") policy does not allow required source variable(s): ` +
+      `${unsupportedSources.join(', ')}`,
+    );
+  }
+
+  return {
+    stage,
+    sourceEnv: envName,
+    dbAllowedVars,
+    envPolicy,
+  };
+}
+
 function readEnvironmentVariables({ repo, sourceEnv }) {
   const raw = runGh([
     'variable',
@@ -105,22 +175,30 @@ function buildDesiredVariables(records) {
   }
 
   const desired = new Map();
-  for (const name of PUBLIC_RELEASE_FAST_DB_VARIABLES) {
-    const value = byName.get(name);
-    if (value) desired.set(name, value);
+  for (const { source, target } of SOURCE_TO_TARGET_DB_VARIABLES) {
+    const value = byName.get(source);
+    if (value) desired.set(target, value);
   }
   return desired;
 }
 
 function validateDesiredVariables(desired) {
-  const missing = PUBLIC_RELEASE_FAST_DB_VARIABLES.filter((name) => !desired.has(name));
+  const missing = SOURCE_TO_TARGET_DB_VARIABLES.filter(({ target }) => !desired.has(target));
   if (missing.length) {
-    throw new Error(`Missing required public DB variable(s) in source environment: ${missing.join(', ')}`);
+    const formatted = missing.map(({ target, source }) => `${target} (from ${source})`);
+    throw new Error(`Missing required public DB variable(s) in source environment: ${formatted.join(', ')}`);
   }
 
-  const forbidden = FORBIDDEN_SECRET_VARIABLES.filter((name) => desired.has(name));
-  if (forbidden.length) {
-    throw new Error(`Refusing to sync secret-only variable(s) as repository variables: ${forbidden.join(', ')}`);
+  const forbiddenSecrets = FORBIDDEN_SECRET_VARIABLES.filter((name) => desired.has(name));
+  if (forbiddenSecrets.length) {
+    throw new Error(`Refusing to sync secret-only variable(s) as repository variables: ${forbiddenSecrets.join(', ')}`);
+  }
+
+  const forbiddenEnvScoped = FORBIDDEN_ENV_SCOPED_REPO_VARIABLES.filter((name) => desired.has(name));
+  if (forbiddenEnvScoped.length) {
+    throw new Error(
+      `Refusing to sync environment-scoped variable(s) to repository level: ${forbiddenEnvScoped.join(', ')}`,
+    );
   }
 }
 
@@ -138,13 +216,26 @@ function syncVariables({ repo, desired, apply }) {
   console.log(`[release-fast-db-vars] Synced ${names.length} repo variable(s).`);
 }
 
-function main() {
-  const args = parseArgs();
-  const repo = resolveRepoSlug(args.repo);
-  const records = readEnvironmentVariables({ repo, sourceEnv: args.sourceEnv });
+function runSync({
+  argv = [],
+  compiled = null,
+  resolveRepoSlugFn = resolveRepoSlug,
+  readEnvironmentVariablesFn = readEnvironmentVariables,
+  syncVariablesFn = syncVariables,
+} = {}) {
+  const args = parseArgs(argv);
+  const compiledRegistry = compiled || loadCompiledRegistry(args.config);
+  const sourcePolicy = resolveSourceEnvironmentPolicy(args.sourceEnv, compiledRegistry);
+  const repo = resolveRepoSlugFn(args.repo);
+  const records = readEnvironmentVariablesFn({ repo, sourceEnv: sourcePolicy.sourceEnv });
   const desired = buildDesiredVariables(records);
   validateDesiredVariables(desired);
-  syncVariables({ repo, desired, apply: args.apply });
+  syncVariablesFn({ repo, desired, apply: args.apply });
+  return { args, sourcePolicy, repo, desired };
+}
+
+function main() {
+  runSync({ argv: process.argv.slice(2) });
 }
 
 if (require.main === module) {
@@ -156,10 +247,15 @@ if (require.main === module) {
 }
 
 module.exports = {
+  SOURCE_TO_TARGET_DB_VARIABLES,
   PUBLIC_RELEASE_FAST_DB_VARIABLES,
   FORBIDDEN_SECRET_VARIABLES,
+  FORBIDDEN_ENV_SCOPED_REPO_VARIABLES,
   parseArgs,
+  loadCompiledRegistry,
+  resolveSourceEnvironmentPolicy,
   buildDesiredVariables,
   validateDesiredVariables,
   syncVariables,
+  runSync,
 };

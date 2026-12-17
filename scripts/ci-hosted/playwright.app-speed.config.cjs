@@ -26,13 +26,15 @@ if (portal) {
 }
 
 module.exports = defineConfig({
+  globalTimeout: require('./test-deadlines.cjs').runnerDeadline('e2e'),
   testDir: path.join(root, 'tests/speed-e2e'),
   testMatch: `**/${app}-speed-p75.spec.ts`,
   forbidOnly: true,
   retries: 0,
   workers: 1,
   timeout: 60000,
-  reporter: 'list',
+  // The hosted runner sets PLAYWRIGHT_JSON_OUTPUT_NAME to reconcile terminal test IDs.
+  reporter: [['list'], ...(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['json']] : [])],
   outputDir: path.join(root, 'test-results', app + '-speed'),
   use: {
     baseURL: local(port),

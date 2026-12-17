@@ -3,13 +3,13 @@
 const messages = {
   integrationsMapping: {
     mappingEnabledChip: {
-      enabledStateMissing: 'enabled_state/{state} (missing)',
+      enabledStateMissing: 'Unknown enabled state: {state}',
     },
     sourceBindingStatus: {
       archived: 'Archived',
     },
     mappingTypeChip: {
-      mappingTypeMissing: 'mapping_type/{value} (missing)',
+      mappingTypeMissing: 'Unknown mapping type: {value}',
     },
     mappingModule: {
       disableMappedIntakeDependency: 'Disable mapped intake dependency - {mapping_key}',
@@ -93,7 +93,7 @@ const messages = {
         other: '{count} sources · {rules} · {apiRoutes}',
       },
       usage: 'Usage',
-      mappingUsageStateMissing: 'mapping_usage_state/{usageState} (missing)',
+      mappingUsageStateMissing: 'Unknown usage state: {usageState}',
       updated: 'Updated',
       boundSources: 'Bound sources',
       intakeSourceBindingDetails: 'Intake source binding details require source read permission.',
@@ -113,12 +113,12 @@ const messages = {
       noSourceRowsWere: 'No source rows were returned for this mapping in the current tenant scope.',
       noIntakeSourcesAre: 'No intake sources are bound to this mapping profile.',
       mappingBody: 'Mapping body',
-      mappingConfigNotYet: 'mapping_config not yet projected — author rules in the editor or via plugin-studio.',
+      mappingConfigNotYet: 'Mapping rules are not available yet — author rules in the editor or in Plugin Studio.',
       sampleInputOutput: 'Sample input → output',
       input: 'INPUT',
-      noSampleInputProjected: 'No sample_input projected.',
+      noSampleInputProjected: 'No sample input available.',
       output: 'OUTPUT',
-      noSampleOutputProjected: 'No sample_output projected.',
+      noSampleOutputProjected: 'No sample output available.',
       failedInboundRequest: 'Failed inbound request',
       inbox: 'Inbox',
       source: 'Source',
@@ -175,7 +175,7 @@ const messages = {
       addActiveMappingTarget: 'Add active mapping target options before creating mapping profiles. Existing targets stay read-only until setup is complete.',
       mappingType: 'Mapping type',
       mappingKey: 'Mapping key',
-      eGExampleparcelKsa: 'e.g. exampleparcel_ksa_v3.shipment_inbound',
+      eGExampleparcelKsa: 'e.g. exampleparcel-ksa-shipment-inbound',
       mappingTarget: 'Mapping target',
       create: 'Create',
       fillAllFieldsFirst: 'Fill all fields first',

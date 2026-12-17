@@ -21,6 +21,7 @@
 // and collected-amount adjustment; local-state-only reconcile edits stay absent.
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { catalogLabel } from '@/lib/decision-labels';
 import * as api from '@/lib/api';
 import { Button } from '@/components/Button';
 import { ScopePill } from '@/components/ScopePill';
@@ -109,9 +110,6 @@ interface WorkflowRunGuardRow extends Record<string, unknown> {
   } | null;
 }
 
-// Workflow handler named in the variance KPI; a code token, shown isolated.
-const VARIANCE_GATE_HANDLER = 'variance_gate_v3';
-
 // ─── W17-1 metadata helpers ──────────────────────────────────────────────
 function trackingOf(r: CodEntryRow): string {
   const v = r.metadata?.['tracking'];
@@ -147,10 +145,11 @@ function settlementBatchBlocksCodRestart(batch: SettlementBatchGuardRow): boolea
     | undefined;
   return metadata?.allows_cod_restart !== true;
 }
+function codStatusLabel(status: unknown, t: Translate): string {
+  return catalogLabel(t, 'cod.status', textOf(status).toLowerCase()) ?? t('cod.unknownStatus');
+}
 function settlementBatchLabel(batch: SettlementBatchGuardRow, t: Translate = englishT): string {
-  const status = textOf(batch.status);
-  const label = status ? (api.lookupRow('settlement_status', status)?.label ?? status) : t('cod.unknownStatus');
-  return `${label}${batch.id ? ` ${batch.id}` : ''}`;
+  return `${codStatusLabel(batch.status, t)}${batch.id ? ` ${batch.id}` : ''}`;
 }
 function codSettlementWorkflowRunEntryId(run: WorkflowRunGuardRow): string {
   return textOf(run.context?.payload?.cod_entry_id ?? run.context?.payload?.metadata?.cod_entry_id);
@@ -167,9 +166,7 @@ function workflowRunBlocksCodRestart(run: WorkflowRunGuardRow): boolean {
   return metadata?.blocks_cod_restart !== false;
 }
 function workflowRunLabel(run: WorkflowRunGuardRow, t: Translate = englishT): string {
-  const status = textOf(run.workflow_status);
-  const label = status ? (api.lookupRow('workflow_run_status', status)?.label ?? status) : t('cod.unknownStatus');
-  return `${label}${run.id ? ` ${run.id}` : ''}`;
+  return `${codStatusLabel(run.workflow_status, t)}${run.id ? ` ${run.id}` : ''}`;
 }
 function statusOf(r: CodEntryRow): string {
   const v = r.metadata?.['status'];
@@ -1134,10 +1131,7 @@ export function CodModule() {
       mono: true,
       sortable: false,
       filterable: false,
-      render: (_raw, row) => {
-        const tracking = trackingOf(row);
-        return tracking ? <span className="mono">{tracking}</span> : <span>—</span>;
-      },
+      render: (_raw, row) => trackingOf(row) || '—',
     },
     {
       key: 'metadata.driver',
@@ -1183,7 +1177,7 @@ export function CodModule() {
       sortable: false,
       filterable: false,
       lookup: 'cod_entry_status',
-      render: (_raw, row) => statusOf(row) || '—',
+      render: (_raw, row) => codStatusLabel(statusOf(row), t),
     },
     {
       key: 'aging',
@@ -1263,13 +1257,9 @@ export function CodModule() {
                 : 'good'
           }
           delta={
-            aggregateVariance.exceeds_threshold ? (
-              <>
-                {t('cod.kpi.gateTriggers')} <bdi className="mono">{VARIANCE_GATE_HANDLER}</bdi>
-              </>
-            ) : (
-              fill(t('cod.kpi.tolerance'), { amount: fmtCurrency(varianceToleranceSar) })
-            )
+            aggregateVariance.exceeds_threshold
+              ? t('cod.kpi.exceeded')
+              : fill(t('cod.kpi.tolerance'), { amount: fmtCurrency(varianceToleranceSar) })
           }
         />
       </div>

@@ -62,8 +62,8 @@ const messages: CatalogShape<typeof English> = {
       grant: 'منح',
       activeRoles: 'الأدوار النشطة:',
       revokeDetachesTheSelected: 'يفصل الإلغاء الدور المحدد دون تغيير الهوية. ويربط المنح الدور مع مجموعة صلاحيات دورة الحياة المعتمدة.',
-      revokeRole: 'إلغاء الدور {roleKey}',
-      grantRole: 'منح الدور {roleKey}',
+      revokeRole: 'إلغاء الدور {role}',
+      grantRole: 'منح الدور {role}',
     },
     capabilitiesTab: {
       effectivePermissions: 'الأذونات الفعلية',
@@ -98,7 +98,7 @@ const messages: CatalogShape<typeof English> = {
       roleAndAccessScope: 'جارٍ تحميل خيارات الدور ونطاق الوصول.',
       inviteCatalogUnavailable: 'كتالوج الدعوة غير متاح',
       accessScopeCatalogMissing: 'كتالوج نطاقات الوصول غير موجود',
-      theAccessScopeType: 'جدول القيم access_scope_type مطلوب قبل دعوة مستخدمي المستأجر.',
+      theAccessScopeType: 'هيّئ أنواع نطاق الوصول قبل دعوة مستخدمي المستأجر.',
       tenantRoleCatalogMissing: 'كتالوج أدوار المستأجر غير موجود',
       theTenantRoleCatalog: 'يجب تحميل كتالوج أدوار المستأجر قبل دعوة المستخدمين.',
       selectASavedReference: 'اختر مرجع {scopeReferenceType} محفوظًا قبل دعوة مستخدم ضمن نطاق {scopeReferenceType2}.',
@@ -223,7 +223,7 @@ const messages: CatalogShape<typeof English> = {
       selectedUser: 'المستخدم المحدد',
     },
     suspendUserConfirm: {
-      suspendingThisUserBlocks: 'يمنع تعليق هذا المستخدم وصوله إلى وحدة التحكم ويسجّل سبب المشغّل عبر suspend_user_v1.',
+      suspendingThisUserBlocks: 'يمنع تعليق هذا المستخدم وصوله إلى وحدة التحكم ويسجّل سببك في سجل التدقيق.',
       reason: 'السبب',
       roleEndedSecurityReview: 'انتهاء الدور، أو مراجعة أمنية، أو إيقاف مؤقت للوصول',
       cancel: 'إلغاء',

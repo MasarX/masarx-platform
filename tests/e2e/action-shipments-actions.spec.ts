@@ -12,6 +12,7 @@ import {
   applyResourceLimit,
   resolveResourceKeyByLabel,
   resolveResourceKeysForUser,
+  usesOperatorTable,
 } from "./utils/core-resource";
 import {
   ensureBulkActionVisible,
@@ -206,6 +207,18 @@ for (const config of appConfigs) {
         }
         await expect(page.locator(`[data-testid="${readyStateId}"]`)).toBeVisible();
         await assertNavigationPerformance(page);
+
+        if (!usesOperatorTable(config.app, shipmentsKey)) {
+          // Portal customers get a dedicated shipment list with no operator selection or bulk actions (#1926).
+          await expect(page.getByTestId(`${config.resourceTestIdPrefix}-row-0`)).toBeVisible();
+          await expect(page.locator("tbody input[type='checkbox']")).toHaveCount(0);
+          await expect(page.getByTestId(`${config.tableTestIdPrefix}-selection-bar`)).toHaveCount(0);
+          await expect(
+            page.getByTestId(resolveBulkActionsTestIdPrefix(config.tableTestIdPrefix))
+          ).toHaveCount(0);
+          await expectNoRuntimeErrors(capture);
+          return;
+        }
 
         if (actionableRequiredActionKeys.length === 0) {
           await expectNoRuntimeErrors(capture);

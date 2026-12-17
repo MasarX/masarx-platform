@@ -3,7 +3,7 @@
 ## Execution Overview
 
 1. Use an isolated test environment. For scenarios that need generated records, see [seed baselines](SEED_BASELINES.md).
-2. Follow the [hosted suite guidance](../guides/TESTING_GUIDE.md#hosted-suite-coverage) for automated checks and the [verification guide](../guides/VERIFICATION.md#run-a-journey) for running-app checks.
+2. Cloud qualification is CI-only. [Cloud pgTAP and the cloud E2E gate](../../DELIVERY.md#gaps) are retired as workstation commands. Follow the [hosted suite guidance](../guides/TESTING_GUIDE.md#hosted-suite-coverage) for automated checks and the [verification guide](../guides/VERIFICATION.md#run-a-journey) for running-app checks.
 3. Use the scenario's SQL or API checks to confirm the resulting state. Check the expected entries in decision, settings resolution and workflow logs.
 4. Save the logs, SQL exports and screenshots under the scenario ID.
 
@@ -44,7 +44,7 @@ Use the individual scenario entries to distinguish existing automated coverage f
 #### SETUP-002 - Settings ladder and overrides per tenant or sender
 - Use case: Confirm the registry-driven override ladder (default order `Global < Tenant < Client < Sender < Source/Resource`) resolves policies correctly.
 - Preconditions: Clear cache via `TRUNCATE settings_cache`.
-- Automation: [Settings resolution tests](../../tests/integration/settings-resolution.test.js) in the [integration suite](../guides/TESTING_GUIDE.md#3-integration-tests-jest-cloud-db) (Existing).
+- Automation: [Settings resolution tests](../../tests/integration/settings-resolution.test.js) in the [integration suite](../guides/TESTING_GUIDE.md#3-integration-tests-jest) (Existing).
 - Manual validation: Inspect `settings_cache` and `settings_resolution_log` for each sender.
 - Coverage status: Existing.
 
