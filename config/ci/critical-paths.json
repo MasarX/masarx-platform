@@ -251,6 +251,7 @@
       "tests/unit/ops/suite-coverage.test.js",
       "tests/unit/ops/test-deadlines.test.js",
       "tests/unit/ops/test-selection-guard.test.js",
+      "tests/unit/ops/tier2-pgtap.test.js",
       "tests/unit/ops/ui-flake-quarantine.test.js",
       "tests/unit/ops/unit-layer-purity.test.js",
       "tests/unit/ops/workflow-timeout-limits.test.js",

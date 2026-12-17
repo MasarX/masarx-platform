@@ -32,6 +32,8 @@ test('hosted nightly skips non-spec visual directory contents and runs fail-clos
   const executed = runNightlyShell(root, ':', ':', { hosted: true, npmFixture, visualFiles: ['overview.spec.ts'] });
   expect(executed.status).toBe(1);
   expect(fs.readFileSync(path.join(root, 'visual-ran'), 'utf8')).toBe('visual ran\n');
+  expect(fs.readFileSync(path.join(root, 'visual-args'), 'utf8'))
+    .toMatch(/^visual-compare --forbid-only --retries=0 --reporter=list,json,\S+\/scripts\/ci\/nightly-browser-reporter\.cjs$/);
   expect(executed.stdout).toContain('[nightly] red Console V2 visual\n');
 });
 

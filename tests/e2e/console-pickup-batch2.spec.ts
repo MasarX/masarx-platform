@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import ar from "../../packages/config/messages/ar.json";
+import en from "../../packages/config/messages/en.json";
 import { captureRouteEvidence, readServedAppSha } from "./utils/evidence";
 import {
   CONSOLE_AUTH_GATE,
@@ -8,24 +10,37 @@ import {
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
+const rotation = process.env.SWEEP_CONSOLE_ROTATION === "1";
+const locale = process.env.SWEEP_LOCALE === "ar" ? "ar" : "en";
+const { ui } = locale === "ar" ? ar : en;
+
 const dispatch = {
   key: "dispatch",
   route: "/operations/routes",
   prefix: "console-route-operations",
+  capture: "53-operations-routes",
+  heading: ui.routeOperations.title,
 };
 
 const pickups = [
-  { key: "pickup-waves", route: "/operations/pickups/waves", prefix: "console-pickup-waves" },
-  { key: "pickup-requests", route: "/operations/pickups/requests", prefix: "console-pickup-requests" },
+  {
+    key: "pickup-waves", route: "/operations/pickups/waves", prefix: "console-pickup-waves",
+    capture: "51-operations-pickups-waves", heading: ui.pickupWaves.title,
+  },
+  {
+    key: "pickup-requests", route: "/operations/pickups/requests", prefix: "console-pickup-requests",
+    capture: "50-operations-pickups-requests", heading: ui.pickupRequests.title,
+  },
 ];
 
-test("dispatcher can open the route workspace and review pickup ledgers", async ({ context }) => {
+const title = "dispatcher can open the route workspace and review pickup ledgers";
+test(locale === "ar" ? title + " (ar)" : title, async ({ context }) => {
   const role = "dispatcher";
   const servedSha = readServedAppSha("console");
   const page = await strictConsoleSignIn(context, role, dispatch.route);
   const origin = new URL(page.url()).origin;
 
-  for (const { key, route, prefix } of [dispatch, ...pickups]) {
+  for (const { key, route, prefix, capture, heading } of [dispatch, ...pickups]) {
     const pickup = key !== dispatch.key;
     const failure = "ROUTE_ASSERTION_FAILED/" + key;
     const ready = page.getByTestId(prefix + "-ready");
@@ -61,6 +76,10 @@ test("dispatcher can open the route workspace and review pickup ledgers", async 
         }
       }
       await expect(assertedLocator, failure).toBeVisible();
+      if (rotation) {
+        await expect(page.locator("html"), failure).toHaveAttribute("lang", locale);
+        await expect(assertedLocator, failure).toHaveText(heading);
+      }
     } catch {
       throw new Error(failure);
     }
@@ -70,6 +89,7 @@ test("dispatcher can open the route workspace and review pickup ledgers", async 
       route,
       servedSha,
       ...(ledgerState === undefined ? {} : { ledgerState }),
+      ...(rotation && { screenshotName: `${capture}-${locale}` }),
     });
   }
 });

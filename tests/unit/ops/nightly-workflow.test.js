@@ -16,7 +16,8 @@ const reporter = workflow('nightly-bug.yml');
 const artifactRetention = require('../../../config/ci/actions-artifact-retention-policy.json');
 
 const sha = 'a'.repeat(40);
-const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'nightly-gate', 'promote-dev', 'publish-dev-images'];
+const branchJobs = ['extended-tests', 'console-route-screenshots'];
+const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'nightly-gate', 'promote-dev', 'publish-dev-images', 'console-route-screenshots'];
 
 function classifyRef(ref, { event = 'workflow_dispatch', pin = sha, refType = 'branch', head = sha } = {}) {
   const dir = mkdtempSync(resolve(tmpdir(), 'nightly-ref-'));
@@ -60,6 +61,9 @@ function expressionValue(expression, context) {
 
 function canRun(condition, context) {
   if (condition === undefined) return true;
+  // A job that also runs after failed needs still routes by its ref and mode clauses.
+  const afterNeeds = /^\$\{\{ !cancelled\(\) && \((.+)\) \}\}$/.exec(condition);
+  if (afterNeeds) return canRun(afterNeeds[1], context);
   return condition.split(' || ').some(clause => clause.split(' && ').every(comparison => {
     if (comparison === 'github.ref_protected') return context.github.ref_protected;
     const match = /^([\w.-]+) == '([^']+)'$/.exec(comparison);
@@ -89,7 +93,7 @@ function evaluateNightly(ref, options) {
   };
   const jobs = suiteJobs(ref, inputs);
   const github = { ref, repository: 'MasarX/masarx-platform', ref_protected: true, ...options?.github };
-  for (const id of ['promote-dev', 'publish-dev-images']) {
+  for (const id of ['promote-dev', 'publish-dev-images', 'console-route-screenshots']) {
     if (canRun(nightly.jobs[id].if, { github, needs })) jobs.push(id);
   }
   return {
@@ -103,9 +107,9 @@ test.each([
   ['scheduled main', 'refs/heads/main', { event: 'schedule', pin: '' }, fullSuite],
   ['manual main', 'refs/heads/main', { pin: '' }, fullSuite],
   ['manual MAIN without a pin', 'refs/heads/MAIN', { pin: '' }, []],
-  ['pinned MAIN', 'refs/heads/MAIN', {}, ['extended-tests']],
-  ['pinned Main', 'refs/heads/Main', {}, ['extended-tests']],
-  ['pinned branch', 'refs/heads/diagnostics', {}, ['extended-tests']],
+  ['pinned MAIN', 'refs/heads/MAIN', {}, branchJobs],
+  ['pinned Main', 'refs/heads/Main', {}, branchJobs],
+  ['pinned branch', 'refs/heads/diagnostics', {}, branchJobs],
   ['branch SHA mismatch', 'refs/heads/diagnostics', { pin: 'b'.repeat(40) }, []],
   ['branch pin differs only by case', 'refs/heads/diagnostics', { pin: sha.toUpperCase() }, []],
   ['scheduled case variant', 'refs/heads/Main', { event: 'schedule' }, []],
@@ -146,7 +150,7 @@ test('runs the complete hosted suite only on main and allows disposable branch d
     concurrency: { 'cancel-in-progress': false },
   });
   expect(nightly.jobs.tier3.secrets).toBeUndefined();
-  expect(Object.keys(nightly.jobs)).toEqual(['classify-ref', 'tier3', 'promote-dev', 'publish-dev-images']);
+  expect(Object.keys(nightly.jobs)).toEqual(['classify-ref', 'tier3', 'promote-dev', 'publish-dev-images', 'console-route-screenshots']);
   expect(Object.keys(suite.on)).toEqual(['workflow_call']);
   expect(suite.permissions).toEqual({});
   for (const [id, job] of Object.entries(suite.jobs)) {
@@ -213,6 +217,58 @@ test('always uploads only redacted extended suite diagnostics with policy retent
   expect(upload.with['retention-days'] * 24).toBeLessThanOrEqual(
     rule?.max_age_hours ?? artifactRetention.default_retention_hours,
   );
+});
+
+test('captures the Design rotation screenshots only in the nightly run and uploads only the admitted set', () => {
+  const job = nightly.jobs['console-route-screenshots'];
+  expect(job.if).toBe("${{ !cancelled() && (needs.classify-ref.outputs.mode == 'main' || needs.classify-ref.outputs.mode == 'branch') }}");
+  // Runs after Tier 3 frees its runners, whatever its result.
+  expect(job.needs).toEqual(['classify-ref', 'tier3']);
+  expect(job.permissions).toEqual({ contents: 'read' });
+  expect(job.secrets).toBeUndefined();
+  expect(suite.jobs['console-route-screenshots']).toBeUndefined();
+  expect(suite.jobs['nightly-gate'].needs).not.toContain('console-route-screenshots');
+  // Plain CI dispatches, pull requests and merge runs never enter the capture.
+  expect(JSON.stringify(publicCi)).not.toContain('SWEEP_CONSOLE_ROTATION');
+  expect(JSON.stringify(publicCi)).not.toContain('console-route-screenshots');
+  const [capture, admit, upload] = job.steps.slice(-3);
+  expect(capture.env).toEqual({ SWEEP_CONSOLE_JOURNEYS: '1', SWEEP_CONSOLE_ROTATION: '1', FORCE_COLOR: '0' });
+  expect(capture.if).toBeUndefined();
+  expect(capture.shell).toBe('bash');
+  expect(capture.run).toContain('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+  expect(capture.run).toContain('for locale in en ar');
+  expect(capture.run).toContain('--output="$RUNNER_TEMP/console-rotation-results/$locale"');
+  expect(admit.if).toBeUndefined();
+  expect(admit.env).toEqual({ EXPECTED_SHA: '${{ github.sha }}' });
+  expect(admit.run).toContain('node scripts/ci-hosted/console-rotation-captures.cjs');
+  expect(admit.run).toContain('"$RUNNER_TEMP/console-rotation-results" "$RUNNER_TEMP/console-rotation-upload"');
+  expect(upload.if).toBeUndefined();
+  expect(upload.with.name).toBe('console-route-screenshots-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
+  expect(upload.with.path.trim().split('\n')).toEqual([
+    '${{ runner.temp }}/console-rotation-upload/*.png',
+    '${{ runner.temp }}/console-rotation-upload/*.json',
+  ]);
+  expect(upload.with['if-no-files-found']).toBe('error');
+  const retention = artifactRetention.rules.find(({ pattern }) => new RegExp(pattern).test(upload.with.name));
+  expect(upload.with['retention-days']).toBeGreaterThan(3);
+  expect(upload.with['retention-days'] * 24).toBeLessThanOrEqual(retention.max_age_hours);
+});
+
+test('keeps a failed screenshot capture from skipping DEV promotion or image publication', () => {
+  // A job inside tier3 fails tier3 and skips every job that needs it, so the capture stays a sibling.
+  const job = nightly.jobs['console-route-screenshots'];
+  expect(job.uses).toBeUndefined();
+  expect(JSON.stringify(suite)).not.toContain('SWEEP_CONSOLE_ROTATION');
+  const promotionJobs = ['promote-dev', 'publish-dev-images'];
+  const ancestors = id => [].concat(nightly.jobs[id].needs ?? []).flatMap(need => [need, ...ancestors(need)]);
+  for (const id of promotionJobs) {
+    expect(ancestors(id)).not.toContain('console-route-screenshots');
+    expect(nightly.jobs[id].if).not.toContain('console-route-screenshots');
+    expect(JSON.stringify(nightly.jobs[id].with ?? {})).not.toContain('console-route-screenshots');
+    // Promotion still waits for Tier 3 alone.
+    expect(nightly.jobs[id].needs).toEqual(['classify-ref', 'tier3']);
+  }
+  expect(job.needs.filter(need => promotionJobs.includes(need))).toEqual([]);
 });
 
 test('requires the hosted suite, extended tests and exact-commit CodeQL before DEV promotion', () => {

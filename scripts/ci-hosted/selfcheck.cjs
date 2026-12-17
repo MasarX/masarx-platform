@@ -595,7 +595,7 @@ assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bu
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
-  './.github/workflows/main-fast-guard.yml': 4,
+  './.github/workflows/main-fast-guard.yml': 5,
   './.github/workflows/privacy-on-push.yml': 1,
   './.github/workflows/pr-hygiene.yml': 1,
 });
@@ -621,9 +621,16 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 5, workflow_call: 21, schedule: 21 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 22, schedule: 22 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
+// A leading negated input guard skips its job only in the dispatch case that sets the input.
+const inputToggle = {
+  regenerate: { if: "github.event_name == 'workflow_dispatch' && inputs.flag" },
+  compare: { if: "${{ !inputs.flag && !cancelled() }}" },
+};
+assert.equal(countHostedJobs(inputToggle, 'pull_request'), 1);
+assert.equal(countHostedJobs(inputToggle, 'workflow_dispatch'), 1);
 
 const syntheticMatrix = { index: [1, 2], exclude: [{ index: 1 }], include: [{ index: 3 }] };
 assert.equal(matrixAxisWidth(syntheticMatrix, 'shard'), 2);

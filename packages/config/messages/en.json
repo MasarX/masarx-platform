@@ -720,7 +720,17 @@
     },
     "breadcrumbs": {
       "home": "Home",
-      "ariaLabel": "Breadcrumb"
+      "ariaLabel": "Breadcrumb",
+      "segments": {
+        "new": "New",
+        "edit": "Edit",
+        "invite": "Invite",
+        "request": "Request",
+        "manage": "Manage",
+        "install": "Install",
+        "publish": "Publish",
+        "decide": "Decide"
+      }
     },
     "theme": {
       "label": "Theme",
@@ -4686,6 +4696,7 @@
       "clientIdPlaceholder": "client UUID",
       "senderIdLabel": "Sender ID",
       "senderIdPlaceholder": "optional sender UUID",
+      "serviceTypePlaceholder": "Delivery",
       "serviceOffering": "Service offering",
       "selectActiveOffering": "Select an active offering",
       "noActiveOfferings": "No active offerings available",
