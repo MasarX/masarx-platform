@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
 import { expect, test, type Page } from '@playwright/test';
 import { gotoSurfaceBySidebar, requireLiveConsoleReadinessMode, waitForLiveResourceList, waitForLiveRpc } from './fixtures';
@@ -15,7 +15,7 @@ type Point = {
 
 function fixture(): {
   dispatch: { operator: Account };
-  exception: { id: string; subject: string; viewer: Account };
+  exception: { id: string; subject: string; viewer: Account; notes: string };
   tracking: { own: Point[]; control: Point; otherOperator: Account };
 } {
   requireLiveConsoleReadinessMode();
@@ -37,9 +37,8 @@ async function signedClient({ id, email, password }: Account) {
 }
 
 test('@live-readiness · Resolve a delivery exception and reopen its completion event', async ({ page }) => {
-  const { dispatch: { operator }, exception: { id, subject, viewer } } = fixture();
+  const { dispatch: { operator }, exception: { id, subject, viewer, notes } } = fixture();
   const rpc = 'ui_execute_dispatch_exception_resolution_v1';
-  const notes = 'Recipient confirmed a second delivery attempt';
   const params = { resolution_action: 'reattempt', resolution_notes: notes };
   // Exercise the refusal while the task is still actionable.
   const denied = await signedClient(viewer);
@@ -70,10 +69,16 @@ test('@live-readiness · Resolve a delivery exception and reopen its completion 
     waitForLiveResourceList(page, 'task_events'),
     drawer.getByRole('tab', { name: 'Events' }).click(),
   ]);
-  expect((await events.json()).items).toContainEqual(expect.objectContaining({
+  const completions = (await events.json()).items.filter((event: { task_id: string; to_status: string }) =>
+    event.task_id === id && event.to_status === 'completed',
+  );
+  expect(completions).toHaveLength(1);
+  expect(completions[0]).toMatchObject({
+    id: expect.stringMatching(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/),
     task_id: id, actor_user_id: operator.id, event_type: 'status_changed', to_status: 'completed',
-    payload: expect.objectContaining(params),
-  }));
+  });
+  // The Events projection omits resolution details. Pass only its ID to the disposable fixture.
+  writeFileSync(process.env.E2E_CONSOLE_AUTH_MANIFEST + '.event-id', completions[0].id, { mode: 0o600, flag: 'wx' });
 });
 
 async function openMap(page: Page, operator: Account, points: Point[]) {

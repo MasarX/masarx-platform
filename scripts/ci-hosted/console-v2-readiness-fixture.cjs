@@ -2,9 +2,18 @@
 
 const assert = require('node:assert/strict');
 const { randomBytes, randomUUID } = require('node:crypto');
-const { writeFileSync } = require('node:fs');
+const { lstatSync, readFileSync, unlinkSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { connection, fixtureDirectory } = require('./fieldops-fixture.cjs');
+
+async function connectFixture(values) {
+  const { Client } = require('pg');
+  const db = new Client({
+    connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000,
+  });
+  await db.connect();
+  return db;
+}
 
 async function mappedShipment(db, viewport, organizationId, clientId, senderId, status, x, y) {
   const tracking = 'MAP-' + randomUUID().slice(0, 8);
@@ -34,7 +43,6 @@ async function mappedShipment(db, viewport, organizationId, clientId, senderId, 
 let phase = 'connection';
 async function seedReadinessFixture(values, manifest) {
   process.env.DATABASE_URL = values.DATABASE_URL;
-  const { Client } = require('pg');
   const { createClient: supabase } = require('@supabase/supabase-js');
   const { createOrganization, createClient, createSender, createUser, setServiceContext } =
     require('../../tests/integration/helpers/tenant-utils');
@@ -64,10 +72,7 @@ async function seedReadinessFixture(values, manifest) {
   let dispatch, tracking, exception;
 
   phase = 'tenant and membership';
-  const db = new Client({
-    connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000,
-  });
-  await db.connect();
+  const db = await connectFixture(values);
   try {
     await db.query('BEGIN');
     const { id: organizationId } = await createOrganization(db, 'Console V2 Readiness', { locale: 'en' });
@@ -130,7 +135,7 @@ async function seedReadinessFixture(values, manifest) {
         subject, dispatch_exception_reason: 'no_answer', allowed_ndr_actions: ['reattempt'], evidence_required: true,
       }],
     );
-    exception = { id: review.id, subject, viewer };
+    exception = { id: review.id, subject, viewer, notes: 'Recipient confirmed a second delivery attempt' };
 
     // The shipment story uses the live form's first active offering and needs an existing row.
     phase = 'service offering';
@@ -223,10 +228,43 @@ async function seedReadinessFixture(values, manifest) {
   console.log('Console V2 readiness fixture: platform role and tenant verified');
 }
 
+async function verifyExceptionEvent(values, manifest) {
+  phase = 'saved exception event';
+  const { dispatch: { operator }, exception } = JSON.parse(readFileSync(manifest, 'utf8'));
+  const receipt = manifest + '.event-id';
+  const stat = lstatSync(receipt);
+  let eventId;
+  try {
+    assert(stat.isFile() && stat.size === 36);
+    eventId = readFileSync(receipt, 'utf8');
+  } finally {
+    unlinkSync(receipt);
+  }
+  assert.match(eventId, /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/);
+  const db = await connectFixture(values);
+  try {
+    const { rows } = await db.query(
+      `SELECT id, task_id, actor_user_id, event_type, to_status,
+              payload->>'resolution_action' AS action, payload->>'resolution_notes' AS notes
+       FROM public.task_events WHERE id = $1 AND task_id = $2`,
+      [eventId, exception.id],
+    );
+    assert.deepEqual(rows, [{
+      id: eventId, task_id: exception.id, actor_user_id: operator.id, event_type: 'status_changed',
+      to_status: 'completed', action: 'reattempt', notes: exception.notes,
+    }]);
+  } finally {
+    await db.end();
+  }
+  console.log('Console V2 readiness fixture: saved exception event verified');
+}
+
 async function main() {
   const values = connection();
   const manifest = process.env.E2E_CONSOLE_AUTH_MANIFEST;
   assert.equal(path.dirname(manifest), fixtureDirectory());
+  if (process.argv[2] === 'verify-exception') return verifyExceptionEvent(values, manifest);
+  assert.equal(process.argv[2], undefined);
   await seedReadinessFixture(values, manifest);
 }
 
@@ -237,4 +275,4 @@ function reportFixtureFailure(error) {
 }
 
 if (require.main === module) main().catch(reportFixtureFailure);
-module.exports = { seedReadinessFixture, reportFixtureFailure };
+module.exports = { seedReadinessFixture, verifyExceptionEvent, reportFixtureFailure };
