@@ -48,8 +48,39 @@ env:
   LANDING_ENABLE_INTAKE_MOCKS: '1'
 
 jobs:
+  policy-base:
+    name: Pin the default-branch policy
+    # Full CI resolves the policy commit once, so a push to the default branch mid-run
+    # cannot give producers and ci-gate different expected provenance (#2659).
+    if: ${{ github.event_name != 'pull_request' && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      base: ${{ steps.pin.outputs.base }}
+    steps:
+      - name: Resolve the policy commit for this run
+        id: pin
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          fail() { printf '::error::%s\n' "$1" >&2; exit 1; }
+          target_ref="refs/heads/$DEFAULT_BRANCH"
+          git check-ref-format "$target_ref" || fail 'Invalid default branch.'
+          if [[ "$GITHUB_REF" == "$target_ref" ]]; then
+            base="$GITHUB_SHA"
+          else
+            # Branch dispatch tests the branch but the default branch owns policy.
+            target=$(timeout 30 git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$target_ref") ||
+              fail 'Could not resolve the default branch.'
+            read -r base _ <<< "$target"
+            [[ "$target" == "$base"$'\t'"$target_ref" ]] || fail 'Could not resolve the default branch.'
+          fi
+          [[ "$base" =~ ^[a-f0-9]{40}$ ]] || fail 'Invalid policy commit.'
+          printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
+
   database-build:
     name: From-zero database build
+    needs: [policy-base]
     if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !cancelled() }}
     env:
       LOAD_PERFORMANCE_REQUESTED: &full_ci ${{ github.event_name != 'pull_request' }}
@@ -72,13 +103,14 @@ jobs:
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          POLICY_BASE: ${{ needs.policy-base.outputs.base }}
         run: |
           node - <<'NODE'
           const { appendFileSync } = require('node:fs');
           const { execFileSync } = require('node:child_process');
           const { GITHUB_REPOSITORY: repo, GITHUB_SHA: tested_sha, GITHUB_WORKFLOW_REF: workflow,
             GITHUB_WORKFLOW_SHA: workflow_sha, GITHUB_RUN_ID: run_id, GITHUB_RUN_ATTEMPT: attempt,
-            GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD } = process.env;
+            GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD, POLICY_BASE } = process.env;
           const leg = process.env.RUNNER_LEG || (process.env.PGTAP_SHARD || '').split('/')[0];
           const sha = /^[a-f0-9]{40}$/;
           const id = /^[1-9]\d*$/;
@@ -95,6 +127,7 @@ jobs:
           const objects = process.env.RUNNER_TEMP + '/parents.git';
           let base_sha = tested_sha;
           if (pr) {
+            if (POLICY_BASE) throw new Error('Unexpected policy pin');
             if (gate) {
               // Verify the pin from the merge object without checking out or executing PR files.
               git('init', '--quiet', '--bare', objects);
@@ -105,9 +138,21 @@ jobs:
             base_sha = parents[0];
             if (parents.length !== 2 || !sha.test(PR_HEAD) || parents[1] !== PR_HEAD ||
                 (gate && base_sha !== process.env.VERDICT_BASE)) throw new Error('Wrong PR merge parents');
-          } else if (ref !== 'refs/heads/' + DEFAULT_BRANCH) {
-            // Branch dispatch tests the branch but the default branch owns policy.
-            base_sha = git('ls-remote', '--exit-code', '--refs', remote, 'refs/heads/' + DEFAULT_BRANCH).split('\t')[0];
+          } else {
+            // Every full-CI job uses the policy commit pinned once for the run (#2659).
+            base_sha = POLICY_BASE;
+            if (ref === 'refs/heads/' + DEFAULT_BRANCH) {
+              if (base_sha !== tested_sha) throw new Error('Wrong default-branch policy pin');
+            } else if (gate && sha.test(base_sha)) {
+              // Branch dispatch tests the branch but the default branch owns policy. Accept only a commit it contains.
+              git('init', '--quiet', '--bare', objects);
+              git('-C', objects, 'fetch', '--quiet', '--no-tags', '--filter=tree:0', remote, 'refs/heads/' + DEFAULT_BRANCH);
+              try {
+                git('-C', objects, 'merge-base', '--is-ancestor', base_sha, 'FETCH_HEAD');
+              } catch {
+                throw new Error('Policy pin is not on the default branch');
+              }
+            }
           }
           if (!sha.test(base_sha)) throw new Error('Invalid evidence base');
           // A verdict-only rerun consumes the original measurements. Never relabel a later producer.
@@ -209,6 +254,7 @@ jobs:
 
   database-replay-build:
     name: From-zero database build (replay benchmark)
+    needs: [policy-base]
     if: *replay_requested
     env:
       LOAD_PERFORMANCE_REQUESTED: *full_ci
@@ -223,7 +269,7 @@ jobs:
 
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [database-replay-build]
+    needs: [database-replay-build, policy-base]
     if: &shard_after_replay ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -333,6 +379,7 @@ jobs:
 
   append-only:
     name: Append-only migrations
+    needs: [policy-base]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     outputs:
       provenance: ${{ steps.evidence.outputs.provenance }}
@@ -553,6 +600,7 @@ jobs:
 
   unit:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [policy-base]
     outputs:
       jest_plan: ${{ matrix.shard == 1 && steps.jest_gate.outputs.plan || '' }}
       jest_1: ${{ matrix.shard == 1 && steps.jest_gate.outputs.reports || '' }}
@@ -857,6 +905,7 @@ jobs:
 
   ui:
     name: Ui Jest (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [policy-base]
     outputs:
       jest_plan: ${{ matrix.shard == 1 && steps.jest_gate.outputs.plan || '' }}
       jest_1: ${{ matrix.shard == 1 && steps.jest_gate.outputs.reports || '' }}
@@ -1396,7 +1445,7 @@ jobs:
 
   ci-gate:
     name: ci-gate
-    needs: [database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, console-v2-visual, visual-baselines]
+    needs: [policy-base, database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, console-v2-visual, visual-baselines]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1422,8 +1471,8 @@ jobs:
           import json, os, sys, time
           started = time.monotonic()
           needs = json.loads(os.environ['NEEDS_JSON'])
-          full_jobs = {'database-build', 'database-replay-build', 'database-pgtap', 'build-console', 'build-portal-landing',
-                       'e2e', 'signed-in-browser', 'fieldops-android-detox'}
+          full_jobs = {'policy-base', 'database-build', 'database-replay-build', 'database-pgtap', 'build-console',
+                       'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox'}
           expected = full_jobs | {'append-only', 'unit', 'ui', 'console-v2-visual', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'

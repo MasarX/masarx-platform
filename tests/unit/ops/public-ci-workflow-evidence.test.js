@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { pathToFileURL } = require('node:url');
 const { matrixAxisValues } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const {
   databaseCheckoutCondition, fullEvent, readWorkflow, workflow, workflowSource,
@@ -315,6 +316,161 @@ describe('public CI workflow contract', () => {
     }
   });
 
+  test('keeps one pinned policy commit across branch-dispatch jobs while the default branch moves (#2659)', () => {
+    const { databaseResult } = require('../../../scripts/ci-hosted/database-result.cjs');
+    const jobs = workflow.jobs;
+    const evidenceJobs = Object.keys(jobs).filter(name => jobs[name].steps?.some(step => step.id === 'evidence'));
+    expect(evidenceJobs.sort()).toEqual(['append-only', 'ci-gate', 'database-build', 'database-pgtap',
+      'database-replay-build', 'ui', 'unit']);
+    for (const name of evidenceJobs) {
+      expect(jobs[name].needs).toContain('policy-base');
+      expect(jobs[name].steps.find(step => step.id === 'evidence').env.POLICY_BASE)
+        .toBe('${{ needs.policy-base.outputs.base }}');
+    }
+    expect(jobs['policy-base'].if).toBe("${{ github.event_name != 'pull_request' && !cancelled() }}");
+    expect(jobs['policy-base'].needs).toBeUndefined();
+    expect(jobs['ci-gate'].steps[0].run).toContain("full_jobs = {'policy-base', ");
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'policy-pin-'));
+    const cwd = path.join(root, 'example/project');
+    const output = path.join(root, 'output');
+    const environment = path.join(root, 'env');
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+      { cwd, encoding: 'utf8' }).trim();
+    const run = (source, extra) => {
+      fs.writeFileSync(output, '');
+      fs.writeFileSync(environment, '');
+      return spawnSync('bash', ['-eo', 'pipefail', '-c', source], {
+        cwd, encoding: 'utf8', env: {
+          ...process.env, RUNNER_TEMP: root, GITHUB_OUTPUT: output, GITHUB_ENV: environment, GITHUB_REPOSITORY: 'example/project',
+          GITHUB_SERVER_URL: pathToFileURL(root).href.replace(/\/$/, ''), GITHUB_EVENT_NAME: 'workflow_dispatch',
+          GITHUB_RUN_ID: '50088097148', GITHUB_RUN_ATTEMPT: '1', DEFAULT_BRANCH: 'main', PR_HEAD: '', POLICY_BASE: '', ...extra,
+        },
+      });
+    };
+    const outputs = () => Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n')
+      .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+    const evidence = jobs['ci-gate'].steps.find(step => step.id === 'evidence').run;
+    const pinStep = jobs['policy-base'].steps.find(step => step.id === 'pin').run;
+    try {
+      fs.mkdirSync(cwd, { recursive: true });
+      git('init', '-q', '-b', 'main');
+      git('config', 'uploadpack.allowFilter', 'true');
+      git('commit', '-q', '--allow-empty', '-m', 'policy before the run');
+      const pinned = git('rev-parse', 'HEAD');
+      git('switch', '-qc', 'topic');
+      git('commit', '-q', '--allow-empty', '-m', 'branch under test');
+      const tested = git('rev-parse', 'HEAD');
+      const dispatch = { GITHUB_REF: 'refs/heads/topic', GITHUB_SHA: tested, GITHUB_WORKFLOW_SHA: tested,
+        GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/heads/topic' };
+
+      expect(run(pinStep, dispatch).status).toBe(0);
+      expect(outputs()).toEqual({ base: pinned });
+      const produce = (job, leg = {}) => {
+        const result = run(evidence, { ...dispatch, POLICY_BASE: pinned, GITHUB_JOB: job, ...leg });
+        expect(result.stderr).toBe('');
+        return JSON.parse(outputs().provenance);
+      };
+      // Producers start while the default branch is still at the pinned commit.
+      const selector = produce('append-only');
+      const unit = ['1', '2'].map(leg => produce('unit', { RUNNER_LEG: leg }));
+      const ui = ['1', '2'].map(leg => produce('ui', { RUNNER_LEG: leg }));
+      const build = produce('database-build');
+      const pgtap = [1, 2, 3, 4, 5, 6].map(index => produce('database-pgtap', { PGTAP_SHARD: index + '/6' }));
+      // Another PR merges before ci-gate starts, as #2654 did in run 50088097148.
+      const advanced = git('commit-tree', '-p', pinned, '-m', 'merged during branch CI', pinned + '^{tree}');
+      git('update-ref', 'refs/heads/main', advanced);
+      expect(run(pinStep, dispatch).status).toBe(0);
+      expect(outputs()).toEqual({ base: advanced });
+      // A shard that resolved the default branch on its own would record the newer commit.
+      const later = produce('database-pgtap', { PGTAP_SHARD: '5/6', POLICY_BASE: advanced });
+      expect(later.base_sha).toBe(advanced);
+
+      const gateRun = run(evidence, { ...dispatch, POLICY_BASE: pinned, GITHUB_JOB: 'ci-gate' });
+      expect(gateRun.stderr).toBe('');
+      const context = JSON.parse(fs.readFileSync(environment, 'utf8').trim().replace(/^GATE_PROVENANCE=/, ''));
+      expect(context).toMatchObject({ base_sha: pinned, head_sha: tested, tested_sha: tested, run_attempt: '1', producer_job: 'ci-gate' });
+      for (const record of [selector, ...unit, ...ui, build, ...pgtap]) {
+        expect(record).toEqual({ ...context, producer_job: record.producer_job, leg: record.leg });
+      }
+
+      // The gate accepts only a pin that the default branch contains, and the default-branch run pins its tested commit.
+      for (const [pin, error] of [[tested, 'Policy pin is not on the default branch'], ['f'.repeat(40), 'Policy pin is not on the default branch'],
+        ['', 'Invalid evidence base'], ['main', 'Invalid evidence base']]) {
+        expect(run(evidence, { ...dispatch, POLICY_BASE: pin, GITHUB_JOB: 'ci-gate' }).stderr).toContain(error);
+      }
+      expect(run(evidence, { ...dispatch, GITHUB_JOB: 'append-only' }).stderr).toContain('Invalid evidence base');
+      const onMain = { GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/heads/main' };
+      git('switch', '-q', 'main');
+      const mainRun = { ...onMain, GITHUB_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced };
+      expect(run(pinStep, mainRun).status).toBe(0);
+      expect(outputs()).toEqual({ base: advanced });
+      expect(run(evidence, { ...mainRun, POLICY_BASE: advanced, GITHUB_JOB: 'ci-gate' }).stderr).toBe('');
+      expect(JSON.parse(outputs().provenance)).toMatchObject({ base_sha: advanced, tested_sha: advanced });
+      expect(run(evidence, { ...mainRun, POLICY_BASE: pinned, GITHUB_JOB: 'ci-gate' }).stderr)
+        .toContain('Wrong default-branch policy pin');
+      expect(run(evidence, { ...mainRun, GITHUB_JOB: 'append-only' }).stderr).toContain('Wrong default-branch policy pin');
+      expect(run(evidence, { GITHUB_EVENT_NAME: 'pull_request', POLICY_BASE: pinned, GITHUB_JOB: 'unit', GITHUB_REF: 'refs/pull/1/merge',
+        GITHUB_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced,
+        GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge' }).stderr)
+        .toContain('Unexpected policy pin');
+      git('switch', '-q', 'topic');
+
+      // Consistent evidence passes the gate's Ui Jest and database checks; any mismatch still fails.
+      const uiCheck = jobs['ci-gate'].steps.find(step => step.name === 'Require complete Ui Jest shard results').run;
+      const shard = files => ({ count: files.length, digest: createHash('sha256').update(JSON.stringify(files)).digest('hex') });
+      const shards = [shard(['tests/ui/first.test.tsx']), shard(['tests/ui/second.test.tsx'])];
+      const inventory = { provenance: unit[0], run: '50088097148', sha: tested, shards };
+      const report = index => ({ ...shards[index], provenance: ui[index], run: '50088097148', sha: tested, shard: `${index + 1}/2` });
+      const legs = records => Object.fromEntries(records.map(record => ['provenance_' + record.leg, JSON.stringify(record)]));
+      const gate = (changes = {}) => {
+        const values = { selector: { provenance: JSON.stringify(selector) }, unit: legs(unit), ui: legs(ui),
+          reports: [report(0), report(1)], inventory, ...changes };
+        return run(uiCheck, { ...dispatch, GATE_PROVENANCE: JSON.stringify(context), UI_REQUESTED: 'true', UI_SHARD_COUNT: '2',
+          SELECTOR: JSON.stringify(values.selector), UNIT_SHARDS: JSON.stringify(values.unit), UI_INVENTORY: JSON.stringify(values.inventory),
+          UI_SHARDS: JSON.stringify({ ...values.ui, ui_shard_1: JSON.stringify(values.reports[0]), ui_shard_2: JSON.stringify(values.reports[1]) }) });
+      };
+      expect(gate()).toMatchObject({ status: 0, stdout: expect.stringContaining('Ui Jest completed 2 shards') });
+      const swap = (record, key, value) => ({ ...record, [key]: value });
+      for (const [changes, error] of [
+        [{ selector: { provenance: JSON.stringify(swap(selector, 'producer_job', 'unit')) } }, 'Invalid selector provenance'],
+        [{ selector: { provenance: JSON.stringify(swap(selector, 'base_sha', advanced)) } }, 'Invalid selector provenance'],
+        [{ unit: legs([unit[0], swap(unit[1], 'run_attempt', '2')]) }, 'Invalid unit provenance'],
+        [{ unit: legs([unit[0], swap(unit[1], 'base_sha', advanced)]) }, 'Invalid unit provenance'],
+        [{ ui: { provenance_1: JSON.stringify(ui[1]), provenance_2: JSON.stringify(ui[0]) } }, 'Invalid ui provenance'],
+        [{ inventory: swap(inventory, 'sha', advanced) }, 'Invalid Ui Jest suite inventory'],
+        [{ inventory: swap(inventory, 'provenance', swap(unit[0], 'tested_sha', advanced)) }, 'Invalid Ui Jest suite inventory'],
+        [{ reports: [report(0), swap(report(1), 'digest', 'a'.repeat(64))] }, 'Ui Jest suite inventory mismatch for shard 2/2'],
+        [{ reports: [report(0), swap(report(1), 'provenance', ui[0])] }, 'Invalid Ui Jest report for shard 2/2'],
+      ]) {
+        expect(gate(changes)).toMatchObject({ status: 1, stderr: expect.stringContaining(error) });
+      }
+
+      const wall = { source: 'file-wall', start: 10, end: 20, durationMs: 10 };
+      const built = { provenance: build, sha: tested, ok: true, migrations: 2, migrationTotal: 2, migrationFailed: 0, migrationNotRun: 0,
+        lint: { ok: true, findings: [], ignored: 0 },
+        stages: require('../../../scripts/ci-hosted/rollback.cjs').rollbackChecks.map(name => ({ name, status: 'passed' })) };
+      const shardReport = (record, index) => ({ provenance: record, sha: tested, shard: `${index + 1}/6`, migrations: 2,
+        migrationFailed: 0, migrationNotRun: 0, ok: true, run: 1, passed: 1, failed: 0, selected: [`${index}.sql`], notRun: [],
+        files: [{ file: `${index}.sql`, status: 'passed', ...wall }] });
+      const database = (reports, buildReport = built, attempt = '1') => databaseResult(buildReport, reports, pgtap.map((_, index) => `${index}.sql`), {
+        BUILD_RESULT: 'success', DATABASE_PRESENT: 'true', PGTAP_RESULT: 'success', DATABASE_REPLAY_REQUESTED: 'false',
+        GITHUB_SHA: tested, GITHUB_RUN_ID: '50088097148', GITHUB_RUN_ATTEMPT: attempt, GITHUB_REPOSITORY: 'example/project',
+        GITHUB_WORKFLOW_REF: dispatch.GITHUB_WORKFLOW_REF, GITHUB_WORKFLOW_SHA: tested, GATE_PROVENANCE: JSON.stringify(context),
+      }).ok;
+      const reports = pgtap.map(shardReport);
+      expect(database(reports)).toBe(true);
+      expect(database(reports.map((row, index) => index === 4 ? shardReport(later, 4) : row))).toBe(false);
+      expect(database(reports.map((row, index) => index === 0 ? shardReport(pgtap[1], 0) : row))).toBe(false);
+      expect(database(reports.map((row, index) => index === 2 ? { ...row, sha: advanced } : row))).toBe(false);
+      expect(database(reports, { ...built, provenance: swap(build, 'producer_job', 'database-replay-build') })).toBe(false);
+      expect(database(reports, built, '2')).toBe(false);
+      expect(database(reports.slice(1))).toBe(false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('requires full-suite database coverage inside ci-gate after the trusted review verdict', () => {
     const gate = workflow.jobs['ci-gate'];
     const base = gate.steps.find(step => step.id === 'verdict-base');
@@ -503,7 +659,7 @@ describe('public CI workflow contract', () => {
     const detect = ui.steps.find(step => step.id === 'typecheck-subject');
     const typecheck = ui.steps.find(step => step.name === 'Typecheck present apps in parallel');
     expect(ui.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
-    expect(ui.needs).toBeUndefined();
+    expect(ui.needs).toEqual(['policy-base']);
     expect(ui.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
     expect(detect.if).toBe('${{ !cancelled() && matrix.shard == 1 }}');
     expect(detect.run).toBe('node scripts/ci-hosted/tasks.cjs detect typecheck');

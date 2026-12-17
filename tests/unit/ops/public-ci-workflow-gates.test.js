@@ -43,7 +43,7 @@ describe('public CI workflow contract', () => {
     for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest', 'console_v2_visual']) {
       expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
-    expect(jobs.ui.needs).toBeUndefined();
+    expect(jobs.ui.needs).toEqual(['policy-base']);
     expect(jobs.ui.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
     expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
   });
@@ -395,7 +395,7 @@ describe('public CI workflow contract', () => {
   test('keeps Lint required and reports its outcome separately from Unit Jest', () => {
     const { jobs } = workflow;
     expect(jobs.lint).toBeUndefined();
-    expect(jobs.unit.needs).toBeUndefined();
+    expect(jobs.unit.needs).toEqual(['policy-base']);
     expect(jobs.unit.if).toBe(
       "${{ !cancelled() && "
       + "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",

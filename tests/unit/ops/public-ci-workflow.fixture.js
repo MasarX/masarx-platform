@@ -20,7 +20,7 @@ const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
 const publicCiPrTypes = [...readyTypes, 'edited', 'unlabeled'];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
-  'signed-in-browser', 'fieldops-android-detox',
+  'signed-in-browser', 'fieldops-android-detox', 'policy-base',
 ];
 const fullEvent = "${{ github.event_name != 'pull_request' }}";
 const fullRunning = "${{ github.event_name != 'pull_request' && !cancelled() }}";
