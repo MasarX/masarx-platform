@@ -315,8 +315,10 @@ import {
   formatMobileV2Bay,
   formatMobileV2CodLedgerSubtitle,
   formatMobileV2CurrencyCompact,
+  formatMobileV2HeaderCode,
   formatMobileV2Number,
   formatMobileV2ParcelCount,
+  formatMobileV2PreShiftSubtitle,
   isolateFieldOpsValue,
   resolveMobileV2CodHandover,
 } from "./mobile-v2-ops-helpers";
@@ -4759,7 +4761,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               ? // E2: map subtitle is resolver-driven (route id +
                 // pending count from projectMobileV2RouteMap). Distance
                 // is omitted — no live route-distance resolver yet.
-                (routeRpc.data === undefined ? "" : [routeMapView.routeId, strings.header.pending.replace("{count}", () => headerNumber(routeMapView.pendingCount))]
+                (routeRpc.data === undefined ? "" : [formatMobileV2HeaderCode(routeMapView.routeId, "RUN"), strings.header.pending.replace("{count}", () => headerNumber(routeMapView.pendingCount))]
                   .filter((seg) => seg.length > 0)
                   .join(" · "))
               : activeTabId === "mobile-pickups"
@@ -4774,7 +4776,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             : activeTabId === "mobile-pickup-detail"
               ? (() => {
                   const p = livePickups.find((x) => x.id === activePickupId);
-                  return p !== undefined ? `${p.id} · ${p.window}` : "";
+                  if (p === undefined) return "";
+                  const pickupCode = formatMobileV2HeaderCode(p.id) || formatMobileV2HeaderCode(p.wb);
+                  return [pickupCode, p.window.trim()].filter((seg) => seg.length > 0).join(" · ");
                 })()
               : activeTabId === "mobile-wallet"
                 ? strings.header.walletSub
@@ -4808,7 +4812,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                           // labels render the live summary alone instead of
                           // falling back to fixture text.
                           ? (eorRpc.data === undefined ? "" : [
-                              liveEor.routeLabel,
+                              formatMobileV2HeaderCode(liveEor.routeLabel, "RUN"),
                               strings.eor.deliveryProgress
                                 .replace("{delivered}", () => headerNumber(liveEor.summary.delivered))
                                 .replace("{total}", () => headerNumber(liveEor.summary.total)),
@@ -4816,7 +4820,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                           : activeTabId === "mobile-trip-nav"
                             ? (() => {
                                 const tr = liveTrips.find((x) => x.id === activeTripId);
-                                return tr !== undefined ? `${tr.id} · ${tr.vehicle}` : "";
+                                if (tr === undefined) return "";
+                                return [formatMobileV2HeaderCode(tr.id, "TRIP"), tr.vehicle.trim()]
+                                  .filter((seg) => seg.length > 0)
+                                  .join(" · ");
                               })()
                             : activeTabId === "mobile-sortation"
                               ? strings.header.sortationSub.replace("{wave}", () => headerNumber(sortationWaveNumber))
@@ -4825,9 +4832,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                 : activeTabId === "mobile-tasks"
                                   ? tasksSubtitle
                                   : activeTabId === "mobile-pre-shift"
-                                    ? selectFieldOpsPluralForm(strings.header, "preShift", ctx.locale, routeTotalStops)
-                                        .replace("{shift}", () => preShiftShiftId ?? strings.header.shiftNotStarted)
-                                        .replace("{count}", () => headerNumber(routeTotalStops))
+                                    ? formatMobileV2PreShiftSubtitle({
+                                        routeDisplayCode: isShowcase
+                                          ? MOBILE_V2_PREVIEW_PRE_SHIFT.shiftId
+                                          : routeRpc.data?.manifestSummary?.routeLabel ?? routeRpc.data?.routeId ?? null,
+                                        routeRunId: activeRouteRunId,
+                                        opsSessionId: props.driverShift?.activeOpsSessionId ?? null,
+                                        stopCount: routeTotalStops,
+                                        locale: ctx.locale,
+                                      })
                                     : activeTabId === "mobile-cleaning"
                                       ? headerStep(4, strings.header.cleaningStep)
                                       : activeTabId === "mobile-kyc-id"
@@ -4866,7 +4879,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                           // returns an empty `employeeId` until a rider-gig source
                                           // table ships (E5), so an absent id must not leave a stray
                                           // " ·  · " separator.
-                                          ? (riderTodayRpc.data === undefined ? "" : [strings.header.bike, liveRiderToday.employeeId, liveRiderToday.online ? strings.shell.online : strings.shell.offline]
+                                          ? (riderTodayRpc.data === undefined ? "" : [strings.header.bike, formatMobileV2HeaderCode(liveRiderToday.employeeId), liveRiderToday.online ? strings.shell.online : strings.shell.offline]
                                               .filter((seg) => seg.length > 0)
                                               .join(" · "))
                                           : activeTabId === "mobile-supervisor-today"
