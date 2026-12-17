@@ -25,7 +25,7 @@ test('DEV journeys require both verified publications and use only the protected
   const secretSteps = job.steps.filter(step => JSON.stringify(step).includes('secrets.'));
   expect(secretSteps).toHaveLength(1);
   expect(secretSteps[0].env.DEV_SWEEP_JOURNEY_PASSWORDS).toBe('${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}');
-  expect(job.steps.at(-1).if).toContain("steps.journeys.outputs.evidence_ready == 'true'");
+  expect(job.steps.at(-2).if).toContain("steps.journeys.outputs.evidence_ready == 'true'");
 });
 
 test('DEV journey accounts retain the original identities and bind two populated senders and one empty sender', () => {

@@ -193,7 +193,7 @@ test('runs the complete hosted suite only on main and allows disposable branch d
     run: 'bash scripts/ci/nightly-full.sh --hosted-extended=${{ matrix.shard }}',
   });
   const mergeGate = publicCi.jobs['ci-gate'];
-  expect(mergeGate.name).toBe('ci-gate');
+  expect(mergeGate.name).toBe("${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' && 'pgTAP dispatch gate' || 'ci-gate' }}");
   for (const job of [...Object.keys(nightly.jobs), ...Object.keys(suite.jobs)]) expect(mergeGate.needs).not.toContain(job);
   expect(Object.keys(suite.jobs)).not.toContain('ci-gate');
   expect(Object.values(suite.jobs).map(job => job.name)).not.toContain('ci-gate');
@@ -231,7 +231,7 @@ test('captures the Design rotation screenshots only in the nightly run and uploa
   // Plain CI dispatches, pull requests and merge runs never enter the capture.
   expect(JSON.stringify(publicCi)).not.toContain('SWEEP_CONSOLE_ROTATION');
   expect(JSON.stringify(publicCi)).not.toContain('console-route-screenshots');
-  const [capture, admit, upload] = job.steps.slice(-3);
+  const [capture, admit, upload] = job.steps.slice(-4);
   expect(capture.env).toEqual({ SWEEP_CONSOLE_JOURNEYS: '1', SWEEP_CONSOLE_ROTATION: '1', FORCE_COLOR: '0' });
   expect(capture.if).toBeUndefined();
   expect(capture.shell).toBe('bash');
