@@ -480,7 +480,7 @@
   {"test": "tests/unit/ops/playwright-artifacts-config.test.js :: hosted config rejects missing base URL for portal before runtime admission", "kind": "unit", "measured_s": 0.525, "cap_s": 0.5, "expires": "2027-01-07", "scope": "case", "issue": 2355},
   {"test": "tests/unit/ops/public-ci-workflow-evidence.test.js :: public CI workflow contract checks PR whitespace, lint and formatting against the verified PR base", "kind": "unit", "measured_s": 0.632, "cap_s": 0.5, "expires": "2027-01-07", "scope": "case", "issue": 2355},
   {"test": "tests/unit/ops/public-ci-workflow-evidence.test.js :: public CI workflow contract requires durable Ui Jest evidence even when the matrix reports success", "kind": "unit", "measured_s": 1.15, "cap_s": 0.5, "expires": "2027-01-07", "scope": "case", "issue": 2355},
-  {"test": "tests/unit/ops/public-ci-workflow-gates.test.js :: public CI workflow contract enforces the exact producer results required for draft, ready and full runs", "kind": "unit", "measured_s": 1.902, "cap_s": 0.5, "expires": "2027-01-07", "scope": "case", "issue": 2355},
+  {"test": "tests/unit/ops/public-ci-workflow-gates.test.js :: public CI workflow contract enforces the exact producer results required for ready and full runs", "kind": "unit", "measured_s": 1.902, "cap_s": 0.5, "expires": "2027-01-07", "scope": "case", "issue": 2355},
   {"test": "tests/unit/ops/public-ci-workflow-gates.test.js :: public CI workflow contract rejects a stale merge before publishing a PR pin", "kind": "unit", "measured_s": 1.412, "cap_s": 0.5, "expires": "2027-01-07", "scope": "case", "issue": 2355},
   {"test": "tests/unit/ops/public-ci-workflow.test.js :: literal hosted workflow inputs, npm targets and transitive runtime inputs are covered by the verdict policy", "kind": "unit", "measured_s": 1.54, "cap_s": 0.5, "expires": "2027-01-07", "scope": "case", "issue": 2355},
   {"test": "tests/unit/ops/public-ci-workflow.test.js :: the push job checks the published event objects using the default branch scanner", "kind": "unit", "measured_s": 1.552, "cap_s": 0.5, "expires": "2027-01-07", "scope": "case", "issue": 2355},
@@ -623,6 +623,6 @@
   {"test": "tests/unit/ops/hosted-signed-in-ownership.test.js:73 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 70, "cap_s": 10, "expires": "2027-01-07", "issue": 2355},
   {"test": "tests/unit/ops/landing-ci-deadlines.test.js:17 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 20, "cap_s": 10, "expires": "2027-01-07", "issue": 2355},
   {"test": "tests/unit/ops/playwright-artifacts-config.test.js:5 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 20, "cap_s": 10, "expires": "2027-01-07", "issue": 2355},
-  {"test": "tests/unit/ops/public-ci-workflow-gates.test.js:529 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 15, "cap_s": 10, "expires": "2027-01-07", "issue": 2355},
+  {"test": "tests/unit/ops/public-ci-workflow-gates.test.js:586 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 15, "cap_s": 10, "expires": "2027-01-07", "issue": 2355},
   {"test": "tests/unit/tooling/ui-jest-load-failure.test.js:64 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 20, "cap_s": 10, "expires": "2027-01-07", "issue": 2355}
 ]

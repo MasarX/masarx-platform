@@ -270,6 +270,78 @@ test('rejects moves that loosen expiry or limits, split 1-to-many, or leave the 
   });
 });
 
+test('allows 1-to-1 same-file runtime case renames only when the old case is gone and limits stay unchanged or tighter', () => {
+  withFixture({
+    'tests/unit/example.test.js': [
+      'test("renamed case", () => {});',
+      'test("second renamed case", () => {});',
+    ].join('\n') + '\n',
+    'tests/unit/split.test.js': 'test("renamed elsewhere", () => {});\n',
+  }, repoRoot => {
+    const renamed = { ...row, test: 'tests/unit/example.test.js :: renamed case' };
+    assert.equal(validateBudgets(JSON.stringify([renamed]), baseline, today, { repoRoot }), 1);
+
+    const tighterRenamed = { ...renamed, measured_s: 0.65, expires: '2026-12-20' };
+    assert.equal(validateBudgets(JSON.stringify([tighterRenamed]), baseline, today, { repoRoot }), 1);
+
+    // 1-to-many same-file split -> rejected
+    const secondRenamed = { ...row, test: 'tests/unit/example.test.js :: second renamed case' };
+    assert.throws(() => validateBudgets(JSON.stringify([renamed, secondRenamed]), baseline, today, { repoRoot }), /Added budget/);
+
+    // Loosened expiry or measured_s on same-file rename -> rejected
+    assert.throws(
+      () => validateBudgets(JSON.stringify([{ ...renamed, expires: '2027-01-08' }]), baseline, today, { repoRoot }),
+      /expiry extended/,
+    );
+    assert.throws(
+      () => validateBudgets(JSON.stringify([{ ...renamed, measured_s: 0.9 }]), baseline, today, { repoRoot }),
+      /measurements changed/,
+    );
+
+    // Simultaneous cross-file move AND case rename -> rejected
+    const movedAndRenamed = { ...row, test: 'tests/unit/split.test.js :: renamed elsewhere' };
+    assert.throws(() => validateBudgets(JSON.stringify([movedAndRenamed]), baseline, today, { repoRoot }), /Added budget/);
+  });
+
+  // Old case still exists in the same file -> rejected
+  withFixture({
+    'tests/unit/example.test.js': [
+      'test("exercises one case", () => {});',
+      'test("renamed case", () => {});',
+    ].join('\n') + '\n',
+  }, repoRoot => {
+    const renamed = { ...row, test: 'tests/unit/example.test.js :: renamed case' };
+    assert.throws(() => validateBudgets(JSON.stringify([renamed]), baseline, today, { repoRoot }), /Added budget/);
+  });
+
+  // Untouched parameterized test.each or template-literal registration in the same file -> rejected
+  withFixture({
+    'tests/unit/param.test.js': [
+      'test.each(["alpha", "beta"])("%s stays registered", () => {});',
+      'for (const label of ["one", "two"]) { test(`template ${label} case`, () => {}); }',
+      'test("unrelated new slow case", () => {});',
+    ].join('\n') + '\n',
+  }, repoRoot => {
+    const eachBaseRow = { ...row, test: 'tests/unit/param.test.js :: alpha stays registered' };
+    const templateBaseRow = { ...row, test: 'tests/unit/param.test.js :: template one case' };
+    const reassigned = { ...row, test: 'tests/unit/param.test.js :: unrelated new slow case' };
+
+    assert.throws(
+      () => validateBudgets(JSON.stringify([reassigned]), JSON.stringify([eachBaseRow]), today, { repoRoot }),
+      /Added budget/,
+    );
+    assert.throws(
+      () => validateBudgets(JSON.stringify([reassigned]), JSON.stringify([templateBaseRow]), today, { repoRoot }),
+      /Added budget/,
+    );
+    // Loosened attempt against untouched parameterized case must also report Added budget, not loosened move.
+    assert.throws(
+      () => validateBudgets(JSON.stringify([{ ...reassigned, measured_s: 0.9 }]), JSON.stringify([eachBaseRow]), today, { repoRoot }),
+      /Added budget/,
+    );
+  });
+});
+
 test('rejects moves that change expression, issue, cap_s, setting name, or kind', () => {
   withFixture({
     'tests/unit/example.test.js': [
