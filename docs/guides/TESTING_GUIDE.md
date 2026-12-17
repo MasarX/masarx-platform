@@ -2,17 +2,15 @@
 
 This guide explains how to run, interpret, and extend the test suites for the MasarX Delivery Platform.
 
-The repo is cloud-first: most suites run against the Supabase cloud database using `ENV_FILE=path/to/cloud-config` (or an exported `DATABASE_URL`). Replace the sample path with the path to your private cloud configuration file. Local runs are optional and should use the `local:*` commands.
+Follow the [workstation rules](../../AGENTS.md#commands) and use [hosted CI](#hosted-suite-coverage) for automated checks. For the database and load examples, start with a clean job environment and set `DISPOSABLE_ENV_FILE` to an existing file containing only the disposable stack’s generated settings. Inherited connection settings can override file values.
 
-Shell note:
-- PowerShell: `$env:ENV_FILE = "path/to/cloud-config"; <command>`
-- bash/zsh: `ENV_FILE=path/to/cloud-config <command>`
+**Cloud qualification is CI-only.** The workstation checks `npm run test:pgtap` against a cloud database and `npm run verify:cloud:e2e-gate` are retired. See [Delivery’s coverage gaps](../../DELIVERY.md#gaps) for current coverage. A `:cloud` script name does not imply a deployed target.
 
 ---
 
 ## Match verification to the change
 
-Use focused unit tests for code that has no runtime dependency. Use pgTAP for migration, permission and row-level security contracts. Use integration tests to verify the persisted effects of an application or edge request against an isolated database. Run deployment and load checks against an authorized test environment with generated fixtures.
+Use focused unit tests for code that has no runtime dependency. Use pgTAP for migration, permission and row-level security contracts. Use integration tests to verify the persisted effects of an application or edge request against an isolated database. Use the hosted workflows below for deployment smoke checks and load tests.
 
 For intake changes, cover request authentication, acknowledgment behavior, duplicate requests and the redaction of persisted headers and query values. For shipment changes, check the resulting row, workflow status and audit records under the applicable tenant scope. Compare the observed settings and workflow decisions with the scope that was expected to win.
 
@@ -248,7 +246,7 @@ failure reports the assertion by name and is rejected by the shard runner.
 After replay or a [verified restore in the opt-in benchmark](../../DELIVERY.md#test-policy), each hosted shard uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
 
 ```bash
-ENV_FILE=path/to/cloud-config npm run test:pgtap
+ENV_FILE="${DISPOSABLE_ENV_FILE:?}" npm run test:pgtap:local
 ```
 
 Covers (examples):
@@ -260,17 +258,11 @@ Hosted CI replays migrations from zero and checks `PUBLIC EXECUTE` in the Data A
 
 ---
 
-### 3) Integration Tests (Jest, cloud DB)
+### 3) Integration Tests (Jest)
 
-Integration tests exercise workflow orchestration, settings/policies, webhook intake behavior,
-and worker flows against the cloud database.
+Integration tests exercise workflow orchestration, settings, policies, webhook intake and worker flows against a disposable Supabase stack. With the isolated backend settings below, run the Jest suite with `npm run test:integration`.
 
-```bash
-ENV_FILE=path/to/cloud-config npm run test:integration -- --runInBand
-```
-
-Live external calls are guarded by env toggles (for example: `RUN_LIVE_*` flags).
-The cloud integration runner keeps caller-provided `RUN_*` values when loading an environment file, including in override mode. Its child processes inherit the resolved environment.
+The [integration runner](../../scripts/tests/run-integration-cloud.js) preserves caller-provided `RUN_*` values when loading an environment file, including in override mode. Its child processes inherit the resolved environment.
 It reports fixture bootstrap and Edge readiness failures as setup failures before launching Jest. When the selection includes Edge specs, a read-only `api-gateway` request checks the Edge runtime. Setting `EDGE_DEPLOY_SKIP` or `VERIFY_SKIP_EDGE_DEPLOY` then fails setup. To run with Edge deployment skipped, select only non-Edge files with `--runTestsByPath`. A Jest failure ends the run on the first attempt.
 
 The RLS and Data API boundary tests run whenever Jest selects their files. Use an isolated backend.
@@ -319,7 +311,7 @@ ID to find the structured log and its allowed upstream error code.
 
 ---
 
-### 4) Edge Smoke Tests (cloud)
+### 4) Edge Smoke Tests
 
 Hosted pull request CI runs Lint and Unit Jest for changes confined to the startup and smoke verifiers and their unit tests. Unit Jest covers DEV preflight, DEV smoke responses and staging startup with simulated HTTP responses.
 
@@ -327,22 +319,11 @@ Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `
 
 After a successful DEV Edge upload, the [deploy workflow](../../.github/workflows/deploy.yml) sends each request declared in the [Edge registry](../../config/edge/functions.json) once. It checks the status and a handler-owned JSON field on each safe request. A mismatch fails the database job before dependent app deploys. The job summary records the function, HTTP status, duration and outcome, or the registry's reason for excluding the function. Request and response payloads stay out of the summary and logs.
 
-Smoke tests hit deployed edge endpoints and validate end-to-end wiring
-(secrets, auth, routing, basic RPC behavior).
-
-The full [hosted CI workflow](../../.github/workflows/public-ci.yml) runs `test:edge-smoke`,
+Separately, the full [hosted CI workflow](../../.github/workflows/public-ci.yml) runs `test:edge-smoke`,
 `test:qa:cases`, and both `:cloud` aliases in the existing Database pgTAP job.
-The commands use the disposable loopback Supabase stack, a generated webhook
+The [smoke and QA runner](../../scripts/ci-hosted/integration.cjs) uses the disposable loopback Supabase stack, a generated webhook
 source and renderer credentials, and QA smoke cases replayed from migrations.
 Hosted QA requires enabled cases and fails if any case is skipped or fails.
-
-Set `ENV_FILE` to the deployed test stack configuration for an operator-run Edge smoke check.
-
-```bash
-ENV_FILE=path/to/cloud-config npm run test:edge-smoke
-```
-
-Against a hosted gateway, also set `CONSOLE_WEBHOOK_TESTER_ORIGIN` to the exact deployed Console V2 HTTPS origin. The webhook preflight check fails without it. Loopback runs use a placeholder origin.
 
 ---
 
@@ -356,12 +337,11 @@ and threshold comparisons.
 See [load performance validation](../tests/workflows/load-performance.md)
 for the profile, limits and baseline evidence.
 
-For operator-run scenarios on a dedicated test stack, the load runner uses Docker when available, and can fall back to a local Go toolchain
-build for xk6 when Docker is unavailable.
+For an isolated test stack, run the scenario with the stack’s generated settings in the environment.
 
 ```bash
-ENV_FILE=path/to/cloud-config npm run test:load -- --scenario=partition-performance
-ENV_FILE=path/to/cloud-config npm run test:load -- --scenario=webhook-ingest-http
+ENV_FILE="${DISPOSABLE_ENV_FILE:?}" npm run test:load -- --scenario=partition-performance
+ENV_FILE="${DISPOSABLE_ENV_FILE:?}" npm run test:load -- --scenario=webhook-ingest-http
 ```
 
 Notes:
@@ -661,8 +641,8 @@ synthetic data.
 - For a local Console V2 server, use `npm run dev:console:v2 -- --port <leased-port>`. [Local setup](LOCAL_SETUP.md)
 - For Console V2 production-readiness checks, navigate to each target through visible app controls first: sidebar/shell navigation, command palette, breadcrumbs, row actions, drawer actions, or other in-app links. Direct URL entry is a separate deep-link/legacy-redirect assertion and cannot be the only proof that the route is navigable.
 - Treat pgTAP as necessary but not sufficient for Console V2 readiness. Each production-readiness slice also needs frontend route/action tests, Browser-click proof from the operator shell, at least one unbiased frontend lifecycle auditor, and an evidence table covering frontend surface, backend/API/RPC wiring, CRUD/action coverage, Browser status, automated tests, gaps, fixes, and final verdict.
-- Treat Playwright as supporting evidence only for Console V2/Landing readiness. Completion requires Browser/Chrome click proof on a backend-backed runtime (`VITE_USE_SEED=false` with live Supabase credentials or approved cloud/preview/stg), with real API/RPC/data proof and no seed/demo/mock/synthetic rows, in-memory adapters, or toast-only success.
-- Run `npm --prefix apps/console-v2 run test:e2e:console` for seed smoke. It excludes `@live-readiness`. Run `npm --prefix apps/console-v2 run test:e2e:console:live` with `E2E_CONSOLE_LIVE=1`, `VITE_USE_SEED=false`, live Supabase environment values, and observed Supabase RPC traffic for readiness proof. [Console V2 Playwright config](../../apps/console-v2/playwright.e2e.config.ts)
+- Use the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml) for Console V2 `@live-readiness`. The Console job sets `E2E_CONSOLE_LIVE=1` and `VITE_USE_SEED=false` and provisions a disposable backend. Verify the observed RPC traffic and resulting state. The seed smoke command `npm --prefix apps/console-v2 run test:e2e:console` excludes these cases. [Console V2 Playwright config](../../apps/console-v2/playwright.e2e.config.ts)
+- For Console V2 and Landing, Playwright results only support the [deployed UI review](../../DESIGN.md#review-and-sweeps). Confirm browser clicks against a backend-backed runtime with API or RPC evidence and persisted results. Seed, demo, mock or synthetic rows, in-memory adapters and toast messages alone cannot establish production readiness.
 
 #### FieldOps manual checks
 
