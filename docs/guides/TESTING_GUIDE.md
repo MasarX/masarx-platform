@@ -423,6 +423,8 @@ The hosted browser job uses dedicated loopback configurations for [synthetic Lan
 
 Each hosted browser step starts its own app server and egress guard from the Playwright configuration. Server startup, Playwright discovery and test execution share the workflow step limit, with 15 seconds reserved for cleanup. Cancellation during discovery stops the listing before any test can launch. The step waits for both processes to stop and checks that both ports can be bound again. The [CI timing sample](../../.github/ci-timings.json) records the basis for the axe deadline.
 
+The [egress guard](../../scripts/ci-hosted/deny-egress.cjs) replies with HTTP 403 to CONNECT requests. If a client resets that connection, the guard closes only that socket and continues to deny external requests. Unexpected socket errors still fail the step.
+
 Landing specs inherit the test timeout from their Playwright config. The hosted log names each test when it starts. Its worker number identifies the named steps that follow.
 The hosted config also bounds idle worker shutdown and the whole suite. On a deadline the log names the active test and its named step when available, or the last test a worker completed. The browser job has a separate process deadline for a Playwright command that cannot shut down.
 
