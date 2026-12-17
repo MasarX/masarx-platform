@@ -272,7 +272,8 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - These checks named in this file have no CI job yet:
   - The full application ESLint configs in section 8 (Lint). [#431](https://github.com/MasarX/masarx-platform/issues/431)
   - Accessibility of uncovered Next.js Console and Portal screens: rendered contrast, tab order and 24 by 24 pixel targets (`console-a11y` already runs in CI and nightly for covered Console V2 routes, and Landing E2E covers landing and public tracking). [#301](https://github.com/MasarX/masarx-platform/issues/301), [#270](https://github.com/MasarX/masarx-platform/issues/270)
-  - Daily signed-in captures, coverage of other screens, and captures against a preview using the synthetic sweep accounts. [#432](https://github.com/MasarX/masarx-platform/issues/432)
+  - Signed-in previews beyond Shipments and the home dashboard in Next.js Console and Portal, and beyond Shipments in Console V2. [#432](https://github.com/MasarX/masarx-platform/issues/432)
+  - Scheduled captures of deployed DEV Console V2 with the synthetic sweep accounts. [#456](https://github.com/MasarX/masarx-platform/issues/456)
   - CI comparison of visual baselines. [#683](https://github.com/MasarX/masarx-platform/issues/683)
 
 ### Review and sweeps
@@ -281,8 +282,12 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
   - **Track A (interactive verification):** review the latest `dev` journey captures against this contract and test live interactive user workflows on synthetic `dev` (keyboard, focus, motion, forms, modals, tables and loading, empty, error and permission-denied states). File each finding as an issue and revert a change that breaks a critical user journey.
   - **Track B (proactive UI/UX improvements):** identify and file or ship 1–3 high-impact UI/UX enhancements per sweep that improve clarity, workflow efficiency, accessibility, responsiveness or bilingual/RTL polish.
 - Delegate the hands-on checks to a worker that reads the CI and preview artifacts and returns only the findings.
-- In the [full CI suite](DELIVERY.md#checks), Ui Jest shard 2 captures one shipments view each for Console, Console V2 and Portal from a runner-local synthetic fixture based on the [sweep roles](config/dev/sweep-roles.json). Each view shows loading, empty, error and permission-denied states in English and Arabic, light and dark, at desktop and phone widths. The `signed-in-previews` artifact is kept for one day.
+- In the [full CI suite](DELIVERY.md#checks), Ui Jest shard 2 captures signed-in screens from a runner-local synthetic fixture based on the [sweep roles](config/dev/sweep-roles.json). The [nightly suite](.github/workflows/nightly.yml) runs it on `main` every six hours.
+  - The Shipments view for Console, Console V2 and Portal, in its loading, empty, error and permission-denied states.
+  - The loaded home dashboards for Console and Portal.
+  - Each capture is in English and Arabic, light and dark, at desktop and phone widths. The `signed-in-previews` artifact is kept for one day.
 - That shard captures the signed-in journeys in the `console-journeys` artifact. The Portal sender shipment list contributes a masked screenshot for each populated and empty state at desktop and phone widths in light and dark. See [the delivery checks](DELIVERY.md#checks).
+- When the nightly suite passes, it deploys DEV. That deploy runs the Console and Portal signed-in journeys against the deployed apps with the synthetic sweep accounts and keeps the masked `dev-signed-in-journeys` artifact for one day.
 - For a failed marker check, look for `SWEEP-FAIL` in the UI job log and read the `SWEEP-ERROR` lines beneath it for the Playwright assertion and any reported match count, timeout or browser error.
 - Sweep signed-in screens on dev only with the [synthetic sweep accounts](DELIVERY.md#signed-in-dev-sweep) and keep credentials out of logs, captures and issues.
 - For design changes, follow the [critical-change review rule](AGENTS.md#critical-changes-the-only-changes-that-get-a-review).
