@@ -283,6 +283,9 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
     ['npm workspace flag before run', 'npm --workspace @masarx/console-v2 run test:e2e:console:seed'],
     ['npm short workspace flag before run', 'npm -w @masarx/console-v2 run test:visual'],
     ['npm prefix flag before run', 'npm --prefix apps/console-v2 run test:a11y'],
+    ['version-pinned npx alias', 'npx playwright@1.65.1 test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['version-pinned scoped package', 'npx @playwright/test@1.65.1 test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['backtick-quoted CLI path', 'node `node_modules/playwright/cli.js` test -c scripts/ci-hosted/preview-sweep.config.cjs'],
   ])('rejects a public-ci browser leg that bypasses reconciliation: %s', (_label, run) => {
     const mutated = structuredClone(ci);
     mutated.jobs.ui.steps.push({ run });
@@ -310,6 +313,11 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
     ['npmScript test:a11y', "npmScript('test:a11y', 'apps/console-v2');"],
     ['npmScript test:visual', "npmScript('test:visual', 'apps/console-v2');"],
     ['npmScript test:e2e:console:seed', "npmScript('test:e2e:console:seed', 'apps/console-v2');"],
+    ['bin path alias', "run('node_modules/.bin/playwright', ['test', '-c', config]);"],
+    ['version-pinned npx', "run('npx', ['playwright@1.65.1', 'test']);"],
+    ['template-literal quoting', 'run(`npx`, [`playwright`, `test`]);'],
+    ['shell string', "spawnSync('npx playwright test', { shell: true });"],
+    ['template-literal scoped CLI', 'run(process.execPath, [require.resolve(`@playwright/test/cli`), `test`]);'],
   ])('rejects a tasks.cjs browser command that bypasses reconciliation: %s', (_label, snippet) => {
     const bypass = tasks + '\n' + snippet + '\n';
     expect(() => checkTerminalLegs(ci, bypass)).toThrow('tasks.cjs runs Playwright without terminal-ID reconciliation');

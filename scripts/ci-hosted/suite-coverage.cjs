@@ -139,15 +139,18 @@ function listJson(command, args, options) {
 
 // Every browser run in public-ci goes through the terminal-ID runner, directly
 // or through a tasks.cjs browser command that calls runPlaywright.
-const rawPlaywright = /(?:@playwright\/test(?:\/cli(?:\.js)?)?|\bplaywright(?:\/cli(?:\.js)?)?)\s+test\b|\bnpm\b.*\b(?:run(?:-script)?|test)\b.*\btest:(?:e2e|a11y|visual)\b/;
-const allowedTaskBrowserInstall = /return run\(process\.execPath,\s*\[require\.resolve\(['"]@playwright\/test\/cli['"]\),\s*['"]install['"],\s*['"]--with-deps['"],\s*['"]chromium['"]\]\);/;
-const rawTask = /(?:@playwright\/test(?:\/cli(?:\.js)?)?|\bplaywright\/cli(?:\.js)?|['"]playwright['"]|\btest:(?:e2e|a11y|visual)\b)/;
+const rawPlaywright = /(?:@playwright\/test|\bplaywright)(?:@[^\s/]+)?(?:\/cli(?:\.js)?)?\s+test\b|\bnpm\b.*\b(?:run(?:-script)?|test)\b.*\btest:(?:e2e|a11y|visual)\b/;
+const allowedTaskBrowserInstall = /return run\(process\.execPath,\s*\[require\.resolve\(['"`]@playwright\/test\/cli['"`]\),\s*['"`]install['"`],\s*['"`]--with-deps['"`],\s*['"`]chromium['"`]\]\);/;
+// runPlaywright and listPlaywrightReport are the only sanctioned entry points, so any other
+// playwright token (bin path, version pin, npx or shell string) is a raw run. Only the
+// terminal runner module and playwright.<name>.config files may be named.
+const rawTask = /@playwright\/test|\bplaywright\b(?!-terminal\.cjs\b|\.[\w-]+\.config\.(?:c?js|ts)\b)|\btest:(?:e2e|a11y|visual)\b/;
 function checkTerminalLegs(ci, tasksSource) {
   const raw = [];
   for (const [job, { steps = [] }] of Object.entries(ci.jobs)) {
     for (const { run } of steps) {
       for (const line of logicalLines(run || '').split('\n')) {
-        const clean = line.replace(/['"]/g, '');
+        const clean = line.replace(/['"`]/g, '');
         if (rawPlaywright.test(clean)) raw.push(job);
       }
     }
