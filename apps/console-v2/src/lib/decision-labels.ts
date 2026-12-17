@@ -1,6 +1,4 @@
-// decision-labels.ts: catalog labels for the `decision_log` values the status bar and the dashboard
-// decision feed show (#2465, #2466). A value the catalog lacks returns null, so each caller picks a
-// fallback that never prints a raw stored value in Arabic.
+// Catalog labels shared by the activity feeds, policy ladder and dispatch views.
 import type { Translate } from './i18n-catalog';
 
 /**
@@ -26,4 +24,19 @@ export function decisionResourceLabel(value: unknown, t: Translate): string | nu
 /** The winning scope's name, such as "tenant", from the scope pill catalog, or null. */
 export function decisionScopeName(value: unknown, t: Translate): string | null {
   return catalogLabel(t, 'scopePill.type', value);
+}
+
+/** Use the same rule names for the policy ladder and its winning rule. */
+export function policyScopeLabel(value: unknown, t: Translate): string {
+  const scope = typeof value === 'string' ? value.toLowerCase() : '';
+  return catalogLabel(t, 'dashboard.scope', scope) ?? t('dashboard.scope.other');
+}
+
+export function stopKindLabel(value: unknown, t: Translate): string {
+  const kind = value === 'return_to_origin' ? 'rto' : value;
+  return catalogLabel(t, 'dispatch.stopKind', kind) ?? t('dispatch.scanner.stopKindFallback');
+}
+
+export function assignmentLabel(value: unknown, t: Translate): string {
+  return catalogLabel(t, 'dispatch.assignmentLabel', value) ?? t('common.notAvailable');
 }
