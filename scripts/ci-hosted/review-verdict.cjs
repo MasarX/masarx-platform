@@ -647,7 +647,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
       }
       continue;
     }
-    if (ch === '/' && regexAllowed) {
+    if (ch === '/' && regexAllowed && !(i > 0 && text[i - 1] === '<')) {
       let j = i + 1;
       let inClass = false;
       let closed = false;
@@ -902,8 +902,28 @@ const jsShadowInitContNext = new Set([
 ]);
 const jsShadowTypeContPrev = new Set(['=', '|', '&', '?', ':', '=>', 'extends', 'keyof', 'typeof', 'readonly', 'infer']);
 const jsShadowTypeContNext = new Set(['|', '&', '?', ':', 'extends']);
+const jsPrimitiveTypeKeywords = new Set([
+  'number', 'string', 'boolean', 'void', 'undefined', 'null',
+  'never', 'any', 'unknown', 'bigint', 'symbol', 'object', 'const',
+]);
+const jsGenericAbortKeywords = new Set([
+  'let', 'var', 'function', 'class', 'enum', 'return', 'if', 'else', 'for', 'while',
+  'do', 'switch', 'try', 'catch', 'finally', 'throw', 'export', 'break', 'continue',
+  'debugger', 'with', 'delete', 'yield',
+]);
+const jsGenericNestedAbortKeywords = new Set([
+  'const', 'let', 'var', 'function', 'class', 'return', 'throw', 'if', 'for', 'while', 'try', 'catch',
+]);
+const jsTypeDeclNonNameNext = new Set(['as', 'satisfies', 'in', 'instanceof']);
+const jsGenericParenAllowedPrev = new Set([
+  'import', 'new', 'readonly', 'keyof', 'typeof', 'extends', 'infer', 'is', 'asserts', 'unique', 'in', 'out',
+]);
+const jsGenericLineContPrev = new Set([
+  '<', ',', '|', '&', '?', ':', '=>', '=', 'extends', 'keyof', 'typeof', 'readonly', 'infer',
+]);
+const jsGenericLineContNext = new Set(['>', '>>', '>>>', ',', '|', '&', '?', ':', 'extends', '=']);
 const jsArrowReturnStop = new Set([
-  ';', '{', '}', '=>', '=', ',', '&&', '||', '??', '+', '-', '*', '/', '%', '**',
+  ';', '{', '}', '=>', '=', ',', '?', '&&', '||', '??', '+', '-', '*', '/', '%', '**',
   '==', '!=', '===', '!==', 'return', 'throw', 'await', 'yield',
 ]);
 const emptySet = new Set();
@@ -1033,6 +1053,7 @@ const tsStopBraceSemi = new Set(['{', ';']);
 const tsStopEqCommaSemi = new Set(['=', ',', ';']);
 const tsStopEqComma = new Set(['=', ',']);
 const tsStopBrace = new Set(['{']);
+const tsStopSemi = new Set([';']);
 const tsStopArrow = new Set([',', ';', ')', ']', '}']);
 const tsStopSuffix = new Set([
   ',', ';', ')', ']', '}', '?', ':',
@@ -1172,7 +1193,7 @@ function buildDelimMap(tokens) {
   return stack.length ? null : match;
 }
 
-function buildDelimMapLenient(tokens) {
+function buildDelimMapLenient(tokens, state) {
   const match = new Int32Array(tokens.length).fill(-1);
   const stack = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -1184,9 +1205,12 @@ function buildDelimMapLenient(tokens) {
         const open = stack.pop().idx;
         match[open] = i;
         match[i] = open;
+      } else if (state) {
+        state.unbalanced = true;
       }
     }
   }
+  if (stack.length && state) state.unbalanced = true;
   return match;
 }
 
@@ -1200,6 +1224,7 @@ function tokenizeJsForShadowScan(text) {
   let afterDot = false;
   let prevTok = '';
   let prevPrevTok = '';
+  let unclosed = false;
   const tplBraces = [];
 
   const pushTok = (type, value, str) => {
@@ -1219,15 +1244,15 @@ function tokenizeJsForShadowScan(text) {
         line++;
         j++;
       } else if (c === '`') {
-        return { nextIndex: j + 1, enteredExpr: false };
+        return { nextIndex: j + 1, enteredExpr: false, unclosed: false };
       } else if (c === '$' && text[j + 1] === '{') {
         tplBraces.push(0);
-        return { nextIndex: j + 2, enteredExpr: true };
+        return { nextIndex: j + 2, enteredExpr: true, unclosed: false };
       } else {
         j++;
       }
     }
-    return { nextIndex: len, enteredExpr: false };
+    return { nextIndex: len, enteredExpr: false, unclosed: true };
   };
 
   for (let i = 0; i < len;) {
@@ -1249,14 +1274,17 @@ function tokenizeJsForShadowScan(text) {
     }
     if (ch === '/' && text[i + 1] === '*') {
       i += 2;
+      let closed = false;
       while (i < len) {
         if (text[i] === '*' && text[i + 1] === '/') {
           i += 2;
+          closed = true;
           break;
         }
         if (text[i] === '\n' || text[i] === '\u2028' || text[i] === '\u2029') line++;
         i++;
       }
+      if (!closed) unclosed = true;
       continue;
     }
     if (ch === "'" || ch === '"') {
@@ -1296,6 +1324,7 @@ function tokenizeJsForShadowScan(text) {
     if (ch === '`') {
       pushTok('tpl', 'TPL', '');
       const res = consumeTemplate(i + 1);
+      if (res.unclosed) unclosed = true;
       i = res.nextIndex;
       if (res.enteredExpr) {
         regexAllowed = true;
@@ -1308,7 +1337,7 @@ function tokenizeJsForShadowScan(text) {
       }
       continue;
     }
-    if (ch === '/' && regexAllowed) {
+    if (ch === '/' && regexAllowed && !(i > 0 && text[i - 1] === '<')) {
       let j = i + 1;
       let inClass = false;
       let closed = false;
@@ -1378,6 +1407,7 @@ function tokenizeJsForShadowScan(text) {
         if (tplBraces[tplBraces.length - 1] === 0) {
           tplBraces.pop();
           const res = consumeTemplate(i + 1);
+          if (res.unclosed) unclosed = true;
           i = res.nextIndex;
           if (res.enteredExpr) {
             regexAllowed = true;
@@ -1456,17 +1486,70 @@ function tokenizeJsForShadowScan(text) {
     } else if (ch === '.') {
       if (next === '.' && next2 === '.') op = '...';
     }
+    const prevWasId = tokens.length > 0 && tokens[tokens.length - 1].type === 'id';
+    const isPostfixBang = op === '!' && (prevTok === ')' || prevTok === ']' || prevTok === '}' ||
+      prevTok === 'STR' || prevTok === 'TPL' || prevTok === 'REG' ||
+      (tokens.length > 0 && tokens[tokens.length - 1].type === 'num') ||
+      (prevWasId && !jsRegexAfterKeywords.has(prevTok)));
     pushTok(op.length > 1 ? 'op' : 'punc', op, '');
     i += op.length;
     afterDot = op === '.' || op === '?.';
-    regexAllowed = !afterDot && op !== '!' && op !== '++' && op !== '--';
+    regexAllowed = !afterDot && !isPostfixBang && op !== '++' && op !== '--';
   }
 
-  return { tokens, match: buildDelimMapLenient(tokens) };
+  if (tplBraces.length) unclosed = true;
+  const delimState = { unbalanced: false };
+  const match = buildDelimMapLenient(tokens, delimState);
+  return { tokens, match, unbalanced: unclosed || delimState.unbalanced };
 }
 
-function extractShadowBindingPattern(tokens, start, match, names, depth = 0) {
-  if (depth > 32 || start >= tokens.length) return -1;
+function isShadowDeclStart(tokens, i) {
+  if (i === 0) return true;
+  const prev = tokens[i - 1].value;
+  if (prev === ';' || prev === '{' || prev === '}' || prev === 'export' || prev === 'declare') return true;
+  if (tokens[i].line > tokens[i - 1].line && !jsShadowInitContPrev.has(prev) &&
+    prev !== '(' && prev !== '[' && prev !== ',' && prev !== 'return' && prev !== 'throw') {
+    return true;
+  }
+  return false;
+}
+
+function skipShadowDefaultExpr(tokens, start, close, match, failLimit, onFailClosed) {
+  let i = start;
+  while (i < close) {
+    const v = tokens[i].value;
+    if (v === ';') {
+      onFailClosed();
+      return -1;
+    }
+    if (v === '(' || v === '[' || v === '{') {
+      const c = match[i];
+      if (c < 0 || c >= close) {
+        onFailClosed();
+        return -1;
+      }
+      i = c + 1;
+      continue;
+    }
+    if (v === '<') {
+      const ca = matchGenericAngle(tokens, i, failLimit);
+      if (ca >= 0 && ca < close) {
+        i = ca + 1;
+        continue;
+      }
+    }
+    if (v === ',') break;
+    i++;
+  }
+  return i;
+}
+
+function extractShadowBindingPattern(tokens, start, match, names, depth = 0, onFailClosed, failLimit) {
+  const fail = () => {
+    if (onFailClosed) onFailClosed();
+    return -1;
+  };
+  if (depth > 32 || start >= tokens.length) return fail();
   const tok = tokens[start];
   if (tok.type === 'id') {
     names.push(tok.value);
@@ -1474,7 +1557,7 @@ function extractShadowBindingPattern(tokens, start, match, names, depth = 0) {
   }
   if (tok.value === '{') {
     const close = match[start];
-    if (close < 0) return -1;
+    if (close < 0) return fail();
     let i = start + 1;
     while (i < close) {
       if (tokens[i].value === ',') {
@@ -1482,50 +1565,48 @@ function extractShadowBindingPattern(tokens, start, match, names, depth = 0) {
         continue;
       }
       if (tokens[i].value === '...') {
-        const sub = extractShadowBindingPattern(tokens, i + 1, match, names, depth + 1);
-        if (sub < 0) return close + 1;
+        const sub = extractShadowBindingPattern(tokens, i + 1, match, names, depth + 1, onFailClosed, failLimit);
+        if (sub < 0) return -1;
         i = sub;
       } else {
         if (tokens[i].value === '[') {
           const closeKey = match[i];
-          if (closeKey < 0 || closeKey >= close) return close + 1;
+          if (closeKey < 0 || closeKey >= close) return fail();
           i = closeKey + 1;
           if (i < close && tokens[i].value === ':') {
-            const sub = extractShadowBindingPattern(tokens, i + 1, match, names, depth + 1);
-            if (sub < 0) return close + 1;
+            const sub = extractShadowBindingPattern(tokens, i + 1, match, names, depth + 1, onFailClosed, failLimit);
+            if (sub < 0) return -1;
             i = sub;
+          } else {
+            return fail();
           }
         } else if (i + 1 < close && tokens[i + 1].value === ':') {
-          const sub = extractShadowBindingPattern(tokens, i + 2, match, names, depth + 1);
-          if (sub < 0) return close + 1;
+          const sub = extractShadowBindingPattern(tokens, i + 2, match, names, depth + 1, onFailClosed, failLimit);
+          if (sub < 0) return -1;
           i = sub;
-        } else {
-          if (tokens[i].type === 'id') names.push(tokens[i].value);
+        } else if (tokens[i].type === 'id') {
+          names.push(tokens[i].value);
           i++;
+        } else {
+          return fail();
         }
         if (i < close && tokens[i].value === '=') {
-          i++;
-          while (i < close) {
-            const v = tokens[i].value;
-            if (v === '(' || v === '[' || v === '{') {
-              const c = match[i];
-              if (c < 0 || c >= close) return close + 1;
-              i = c + 1;
-              continue;
-            }
-            if (v === ',') break;
-            i++;
-          }
+          const next = skipShadowDefaultExpr(tokens, i + 1, close, match, failLimit, () => {
+            if (onFailClosed) onFailClosed();
+          });
+          if (next < 0) return -1;
+          i = next;
         }
       }
       if (i < close && tokens[i].value === ',') i++;
+      else if (i < close) return fail();
       else break;
     }
     return close + 1;
   }
   if (tok.value === '[') {
     const close = match[start];
-    if (close < 0) return -1;
+    if (close < 0) return fail();
     let i = start + 1;
     while (i < close) {
       if (tokens[i].value === ',') {
@@ -1533,65 +1614,100 @@ function extractShadowBindingPattern(tokens, start, match, names, depth = 0) {
         continue;
       }
       if (tokens[i].value === '...') i++;
-      const sub = extractShadowBindingPattern(tokens, i, match, names, depth + 1);
-      if (sub < 0) return close + 1;
+      const sub = extractShadowBindingPattern(tokens, i, match, names, depth + 1, onFailClosed, failLimit);
+      if (sub < 0) return -1;
       i = sub;
       if (i < close && tokens[i].value === '=') {
-        i++;
-        while (i < close) {
-          const v = tokens[i].value;
-          if (v === '(' || v === '[' || v === '{') {
-            const c = match[i];
-            if (c < 0 || c >= close) return close + 1;
-            i = c + 1;
-            continue;
-          }
-          if (v === ',') break;
-          i++;
-        }
+        const next = skipShadowDefaultExpr(tokens, i + 1, close, match, failLimit, () => {
+          if (onFailClosed) onFailClosed();
+        });
+        if (next < 0) return -1;
+        i = next;
       }
       if (i < close && tokens[i].value === ',') i++;
+      else if (i < close) return fail();
       else break;
     }
     return close + 1;
   }
-  return -1;
+  return fail();
 }
 
-function skipShadowTsType(tokens, start, match, stopTokens, stopAtArrow) {
+function skipShadowTsType(
+  tokens,
+  start,
+  match,
+  stopTokens,
+  stopAtArrow,
+  failLimit,
+  onFailClosed,
+  allowLessThanOp,
+) {
+  if (start >= tokens.length) {
+    onFailClosed();
+    return -1;
+  }
   let i = start;
-  let angle = 0;
   while (i < tokens.length) {
     const v = tokens[i].value;
-    if (i > start && angle === 0 && tokens[i].line > tokens[i - 1].line &&
+    if (i > start && tokens[i].line > tokens[i - 1].line &&
       !jsShadowTypeContPrev.has(tokens[i - 1].value) && !jsShadowTypeContNext.has(v)) {
       break;
     }
-    if (angle === 0 && stopTokens.has(v)) break;
-    if (angle === 0 && stopAtArrow && v === '=>') break;
+    if (v === ';') {
+      if (stopTokens.has(';')) break;
+      onFailClosed();
+      return -1;
+    }
+    if (stopTokens.has(v)) break;
+    if (stopAtArrow && v === '=>') break;
     if (v === '(' || v === '[' || v === '{') {
       const close = match[i];
-      if (close < 0) return -1;
+      if (close < 0) {
+        onFailClosed();
+        return -1;
+      }
       i = close + 1;
       continue;
     }
     if (v === ')' || v === ']' || v === '}') break;
-    if (v === '<') angle++;
-    else if (v === '>') {
-      if (angle === 0) break;
-      angle--;
-    } else if (v === '>>') {
-      if (angle < 2) break;
-      angle -= 2;
+    if (v === '<') {
+      if (allowLessThanOp && i > start && jsPrimitiveTypeKeywords.has(tokens[i - 1].value)) {
+        break;
+      }
+      const ca = matchGenericAngle(tokens, i, failLimit);
+      if (ca >= 0) {
+        i = ca + 1;
+        continue;
+      }
+      if (allowLessThanOp) break;
+      onFailClosed();
+      return -1;
     }
+    if (v === '>' || v === '>>' || v === '>>>') break;
     i++;
+  }
+  if (i === tokens.length && i > start && jsShadowTypeContPrev.has(tokens[i - 1].value)) {
+    onFailClosed();
+    return -1;
   }
   return i;
 }
 
-function collectShadowParamNames(tokens, openParen, match, recordShadowed, markTypeSpan) {
+function collectShadowParamNames(
+  tokens,
+  openParen,
+  match,
+  recordShadowed,
+  markTypeSpan,
+  failLimit,
+  onFailClosed,
+) {
   const close = match[openParen];
-  if (close < 0) return;
+  if (close < 0) {
+    onFailClosed();
+    return;
+  }
   let i = openParen + 1;
   while (i < close) {
     if (tokens[i].value === ',') {
@@ -1604,47 +1720,315 @@ function collectShadowParamNames(tokens, openParen, match, recordShadowed, markT
     }
     if (tokens[i].value === '...') i++;
     const names = [];
-    const nextIdx = extractShadowBindingPattern(tokens, i, match, names);
-    if (nextIdx < 0) {
-      while (i < close) {
-        const v = tokens[i].value;
-        if (v === '(' || v === '[' || v === '{') {
-          const c = match[i];
-          if (c < 0 || c >= close) return;
-          i = c + 1;
-          continue;
-        }
-        if (v === ',') break;
-        i++;
-      }
-      continue;
-    }
+    const nextIdx = extractShadowBindingPattern(tokens, i, match, names, 0, onFailClosed, failLimit);
+    if (nextIdx < 0) return;
     for (const n of names) recordShadowed(n, false);
     i = nextIdx;
     if (i < close && tokens[i].value === '?') i++;
     if (i < close && tokens[i].value === ':') {
       const typeStart = i + 1;
-      const typeEnd = skipShadowTsType(tokens, typeStart, match, tsStopCommaEq, false);
-      if (typeEnd < 0) return;
-      const boundedEnd = Math.min(typeEnd, close);
-      markTypeSpan(typeStart, boundedEnd);
-      i = boundedEnd;
+      const typeEnd = skipShadowTsType(
+        tokens,
+        typeStart,
+        match,
+        tsStopCommaEq,
+        false,
+        failLimit,
+        onFailClosed,
+        false,
+      );
+      if (typeEnd < 0 || typeEnd > close) {
+        onFailClosed();
+        return;
+      }
+      markTypeSpan(typeStart, typeEnd);
+      i = typeEnd;
     }
     if (i < close && tokens[i].value === '=') {
-      i++;
-      while (i < close) {
-        const v = tokens[i].value;
-        if (v === '(' || v === '[' || v === '{') {
-          const c = match[i];
-          if (c < 0 || c >= close) return;
-          i = c + 1;
-          continue;
-        }
-        if (v === ',') break;
-        i++;
-      }
+      const next = skipShadowDefaultExpr(tokens, i + 1, close, match, failLimit, onFailClosed);
+      if (next < 0) return;
+      i = next;
+    }
+    if (i < close && tokens[i].value !== ',') {
+      onFailClosed();
+      return;
     }
   }
+}
+
+function skipShadowInterfaceDecl(tokens, start, match, failLimit, markTypeSpan, onFailClosed) {
+  const len = tokens.length;
+  let cur = start + 2;
+  while (cur < len) {
+    const cv = tokens[cur].value;
+    if (cv === '{') {
+      if (match[cur] < 0) {
+        onFailClosed();
+        return;
+      }
+      markTypeSpan(start + 1, match[cur] + 1);
+      return;
+    }
+    if (cv === ';') {
+      onFailClosed();
+      return;
+    }
+    if (cv === '<') {
+      const ca = matchGenericAngle(tokens, cur, failLimit, true);
+      if (ca < 0) {
+        onFailClosed();
+        return;
+      }
+      cur = ca + 1;
+      continue;
+    }
+    if (cv === '(' || cv === '[') {
+      if (match[cur] < 0) {
+        onFailClosed();
+        return;
+      }
+      cur = match[cur] + 1;
+      continue;
+    }
+    cur++;
+  }
+  onFailClosed();
+}
+
+function skipShadowTypeAliasDecl(tokens, start, match, failLimit, markTypeSpan, onFailClosed) {
+  const len = tokens.length;
+  let cur = start + 2;
+  if (cur < len && tokens[cur].value === '<') {
+    const ca = matchGenericAngle(tokens, cur, failLimit, true);
+    if (ca < 0) {
+      onFailClosed();
+      return;
+    }
+    cur = ca + 1;
+  }
+  if (cur >= len || tokens[cur].value !== '=') {
+    onFailClosed();
+    return;
+  }
+  const typeStart = cur + 1;
+  const typeEnd = skipShadowTsType(
+    tokens,
+    typeStart,
+    match,
+    tsStopSemi,
+    false,
+    failLimit,
+    onFailClosed,
+    false,
+  );
+  if (typeEnd > typeStart) markTypeSpan(typeStart, typeEnd);
+}
+
+function skipShadowImportDecl(tokens, start, match, delimDepth, recordShadowed, markTypeSpan, onFailClosed) {
+  const len = tokens.length;
+  if (tokens[start + 1].type === 'str') return;
+  if (tokens[start + 1].value === 'type' && start + 2 < len &&
+    tokens[start + 2].value !== 'from' && tokens[start + 2].value !== ',') {
+    let cur = start + 2;
+    while (cur < len && tokens[cur].value !== ';') {
+      if (tokens[cur].value === 'from' && cur + 1 < len && tokens[cur + 1].type === 'str') {
+        markTypeSpan(start + 1, cur + 2);
+        return;
+      }
+      if (tokens[cur].value === '{' || tokens[cur].value === '(' || tokens[cur].value === '[') {
+        if (match[cur] < 0) {
+          onFailClosed();
+          return;
+        }
+        cur = match[cur] + 1;
+        continue;
+      }
+      cur++;
+    }
+    onFailClosed();
+    return;
+  }
+  let fromIdx = -1;
+  let cur = start + 1;
+  while (cur < len) {
+    const cv = tokens[cur].value;
+    if (cv === ';') break;
+    if (cv === 'from' && cur + 1 < len && tokens[cur + 1].type === 'str') {
+      fromIdx = cur;
+      break;
+    }
+    if (cv === '{') {
+      if (match[cur] < 0) {
+        onFailClosed();
+        return;
+      }
+      cur = match[cur] + 1;
+      continue;
+    }
+    cur++;
+  }
+  if (fromIdx <= start) {
+    onFailClosed();
+    return;
+  }
+  const spec = tokens[fromIdx + 1].str || '';
+  const isTop = delimDepth === 0;
+  const isFrameworkPkg = isTop && jsRunnerOrAssertionPkg.test(spec);
+  const isAssertPkg = isTop && jsAssertPkg.test(spec);
+  const isNodeTestPkg = isTop && spec === 'node:test';
+  let k = start + 1;
+  while (k < fromIdx) {
+    const kv = tokens[k].value;
+    if (kv === ',') {
+      k++;
+      continue;
+    }
+    if (kv === '*' && k + 2 < fromIdx && tokens[k + 1].value === 'as' && tokens[k + 2].type === 'id') {
+      const local = tokens[k + 2].value;
+      recordShadowed(local, isAssertPkg && local === 'assert');
+      k += 3;
+      continue;
+    }
+    if (kv === '{') {
+      const closeBrace = match[k];
+      if (closeBrace < 0 || closeBrace >= fromIdx) {
+        onFailClosed();
+        return;
+      }
+      let m = k + 1;
+      while (m < closeBrace) {
+        if (tokens[m].value === ',') {
+          m++;
+          continue;
+        }
+        if (tokens[m].value === 'type' && m + 1 < closeBrace &&
+          (tokens[m + 1].type === 'id' || tokens[m + 1].type === 'str') &&
+          tokens[m + 1].value !== 'as') {
+          m += 2;
+          if (m + 1 < closeBrace && tokens[m].value === 'as') m += 2;
+          continue;
+        }
+        const importedTok = tokens[m];
+        m++;
+        if (m + 1 < closeBrace && tokens[m].value === 'as' && tokens[m + 1].type === 'id') {
+          const local = tokens[m + 1].value;
+          const imported = importedTok.type === 'id' ? importedTok.value : '';
+          const isCanonical = isFrameworkPkg && (
+            (imported === local && jsAllowlistFrameworkRoots.has(local)) ||
+            (isAssertPkg && imported === 'strict' && local === 'assert')
+          );
+          recordShadowed(local, isCanonical);
+          m += 2;
+        } else if (importedTok.type === 'id') {
+          recordShadowed(importedTok.value, isFrameworkPkg && jsAllowlistFrameworkRoots.has(importedTok.value));
+        }
+      }
+      k = closeBrace + 1;
+      continue;
+    }
+    if (tokens[k].type === 'id') {
+      const local = tokens[k].value;
+      recordShadowed(local, (isAssertPkg && local === 'assert') || (isNodeTestPkg && local === 'test'));
+    }
+    k++;
+  }
+  markTypeSpan(start + 1, fromIdx + 2);
+}
+
+function skipShadowVarInitializer(tokens, initStart, match, failLimit, onFailClosed) {
+  const len = tokens.length;
+  if (initStart >= len) {
+    onFailClosed();
+    return -1;
+  }
+  let cur = initStart;
+  while (cur < len) {
+    const tv = tokens[cur].value;
+    if (cur > initStart && tokens[cur].line > tokens[cur - 1].line &&
+      !jsShadowInitContPrev.has(tokens[cur - 1].value) && !jsShadowInitContNext.has(tv)) {
+      break;
+    }
+    if (tv === ';' || tv === ',' || tv === ')' || tv === ']' || tv === '}') break;
+    if (tv === '(' || tv === '[' || tv === '{') {
+      if (match[cur] < 0) {
+        onFailClosed();
+        return -1;
+      }
+      cur = match[cur] + 1;
+      continue;
+    }
+    if (tv === '<') {
+      const ca = matchGenericAngle(tokens, cur, failLimit);
+      if (ca >= 0) {
+        cur = ca + 1;
+        continue;
+      }
+    }
+    cur++;
+  }
+  return cur;
+}
+
+function skipShadowArrowReturnParen(tokens, arrowIdx, match, onFailClosed) {
+  if (arrowIdx > 0 && tokens[arrowIdx - 1].value === ')') {
+    if (match[arrowIdx - 1] < 0) {
+      onFailClosed();
+      return -2;
+    }
+    return match[arrowIdx - 1];
+  }
+  let p = arrowIdx - 1;
+  let angle = 0;
+  while (p >= 0) {
+    const pv = tokens[p].value;
+    if (pv === ';' && angle > 0) {
+      onFailClosed();
+      return -2;
+    }
+    if (angle === 0 && jsArrowReturnStop.has(pv)) break;
+    if (pv === ')' || pv === ']' || pv === '}') {
+      if (match[p] < 0) {
+        onFailClosed();
+        return -2;
+      }
+      p = match[p] - 1;
+      continue;
+    }
+    if (pv === '(' || pv === '[' || pv === '{') {
+      if (angle > 0) {
+        onFailClosed();
+        return -2;
+      }
+      break;
+    }
+    if (pv === '>') angle++;
+    else if (pv === '>>') angle += 2;
+    else if (pv === '>>>') angle += 3;
+    else if (pv === '<') {
+      if (angle === 0) {
+        onFailClosed();
+        return -2;
+      }
+      angle--;
+    } else if (angle === 0 && pv === ':') {
+      if (p > 0 && tokens[p - 1].value === ')') {
+        if (match[p - 1] < 0) {
+          onFailClosed();
+          return -2;
+        }
+        const openParen = match[p - 1];
+        const beforeOpen = openParen > 0 ? tokens[openParen - 1].value : '';
+        if (beforeOpen !== '?') return openParen;
+      }
+      break;
+    }
+    p--;
+  }
+  if (angle > 0) {
+    onFailClosed();
+    return -2;
+  }
+  return -1;
 }
 
 // Single-pass O(n) collector of allowlist root identifiers bound/shadowed anywhere in `text`.
@@ -1652,10 +2036,19 @@ function collectShadowParamNames(tokens, openParen, match, recordShadowed, markT
 // shadowed by ANY binding (including any import/require). Framework/assertion roots (`expect`,
 // `assert`, `describe`, `it`, `test`, `suite`, `context`) are shadowed by every binding EXCEPT
 // a top-level canonical import/require from an allowlisted framework/assert module.
+// Any unbalanced skip, unclosed construct, or statement-boundary overrun fails closed by
+// treating every allowlisted root as shadowed.
 function collectJsShadowedAllowlistRoots(text) {
   const shadowed = new Set();
   if (typeof text !== 'string' || !text.length) return shadowed;
-  const { tokens, match } = tokenizeJsForShadowScan(text);
+  const markAllShadowed = () => {
+    for (const root of jsAllowlistAllRoots) shadowed.add(root);
+  };
+  const { tokens, match, unbalanced } = tokenizeJsForShadowScan(text);
+  if (unbalanced) {
+    markAllShadowed();
+    return shadowed;
+  }
   const len = tokens.length;
   if (!len) return shadowed;
 
@@ -1677,7 +2070,10 @@ function collectJsShadowedAllowlistRoots(text) {
 
   const recordRequireDestructure = (openBrace, spec) => {
     const close = match[openBrace];
-    if (close < 0) return;
+    if (close < 0) {
+      markAllShadowed();
+      return;
+    }
     const isFrameworkPkg = jsRunnerOrAssertionPkg.test(spec);
     const isAssertPkg = jsAssertPkg.test(spec);
     let k = openBrace + 1;
@@ -1688,26 +2084,34 @@ function collectJsShadowedAllowlistRoots(text) {
       }
       if (tokens[k].value === '...') {
         const restNames = [];
-        const sub = extractShadowBindingPattern(tokens, k + 1, match, restNames);
+        const sub = extractShadowBindingPattern(tokens, k + 1, match, restNames, 0, markAllShadowed, failLimit);
+        if (sub < 0) return;
         for (const n of restNames) recordShadowed(n, false);
-        k = sub < 0 ? close : sub;
+        k = sub;
       } else if (tokens[k].value === '[') {
         const ck = match[k];
-        if (ck < 0 || ck >= close) break;
+        if (ck < 0 || ck >= close) {
+          markAllShadowed();
+          return;
+        }
         k = ck + 1;
         if (k < close && tokens[k].value === ':') {
           const subNames = [];
-          const sub = extractShadowBindingPattern(tokens, k + 1, match, subNames);
+          const sub = extractShadowBindingPattern(tokens, k + 1, match, subNames, 0, markAllShadowed, failLimit);
+          if (sub < 0) return;
           for (const n of subNames) recordShadowed(n, false);
-          k = sub < 0 ? close : sub;
+          k = sub;
+        } else {
+          markAllShadowed();
+          return;
         }
       } else if (k + 1 < close && tokens[k + 1].value === ':') {
         const keyTok = tokens[k];
         const targetTok = tokens[k + 2];
         const isSimpleTarget = k + 2 < close && targetTok.type === 'id';
         const subNames = [];
-        const sub = extractShadowBindingPattern(tokens, k + 2, match, subNames);
-        if (sub < 0) break;
+        const sub = extractShadowBindingPattern(tokens, k + 2, match, subNames, 0, markAllShadowed, failLimit);
+        if (sub < 0) return;
         const hasDefault = sub < close && tokens[sub].value === '=';
         if (isSimpleTarget && !hasDefault && isFrameworkPkg && keyTok.type === 'id') {
           const key = keyTok.value;
@@ -1719,34 +2123,30 @@ function collectJsShadowedAllowlistRoots(text) {
           for (const n of subNames) recordShadowed(n, false);
         }
         k = sub;
-      } else {
+      } else if (tokens[k].type === 'id') {
         const tok = tokens[k];
         const hasDefault = k + 1 < close && tokens[k + 1].value === '=';
-        if (tok.type === 'id') {
-          recordShadowed(tok.value, !hasDefault && isFrameworkPkg && jsAllowlistFrameworkRoots.has(tok.value));
-        }
+        recordShadowed(tok.value, !hasDefault && isFrameworkPkg && jsAllowlistFrameworkRoots.has(tok.value));
         k++;
+      } else {
+        markAllShadowed();
+        return;
       }
       if (k < close && tokens[k].value === '=') {
-        k++;
-        while (k < close) {
-          const tv = tokens[k].value;
-          if (tv === '(' || tv === '[' || tv === '{') {
-            const c = match[k];
-            if (c < 0 || c >= close) return;
-            k = c + 1;
-            continue;
-          }
-          if (tv === ',') break;
-          k++;
-        }
+        const next = skipShadowDefaultExpr(tokens, k + 1, close, match, failLimit, markAllShadowed);
+        if (next < 0) return;
+        k = next;
       }
       if (k < close && tokens[k].value === ',') k++;
-      else break;
+      else if (k < close) {
+        markAllShadowed();
+        return;
+      } else break;
     }
   };
 
   for (let i = 0; i < len; i++) {
+    if (shadowed.size === jsAllowlistAllRoots.size) break;
     const tok = tokens[i];
     const v = tok.value;
     const prev = i > 0 ? tokens[i - 1].value : '';
@@ -1784,64 +2184,19 @@ function collectJsShadowedAllowlistRoots(text) {
     if (afterDot) continue;
 
     // TypeScript `interface Name ... { ... }` — type-only, skip body so property names do not shadow.
-    if (v === 'interface' && !isObjectKeyPosition(tokens, i) && i + 1 < len && tokens[i + 1].type === 'id') {
-      let cur = i + 2;
-      while (cur < len) {
-        const cv = tokens[cur].value;
-        if (cv === '{' && match[cur] >= 0) {
-          markTypeSpan(i + 1, match[cur] + 1);
-          break;
-        }
-        if (cv === ';') break;
-        if (cv === '<') {
-          const ca = matchGenericAngle(tokens, cur, failLimit);
-          if (ca >= 0) {
-            cur = ca + 1;
-            continue;
-          }
-        }
-        if ((cv === '(' || cv === '[') && match[cur] >= 0) {
-          cur = match[cur] + 1;
-          continue;
-        }
-        cur++;
-      }
+    if (v === 'interface' && !isObjectKeyPosition(tokens, i) && isShadowDeclStart(tokens, i) &&
+      i + 1 < len && tokens[i + 1].type === 'id' && tokens[i + 1].line === tok.line &&
+      !jsTypeDeclNonNameNext.has(tokens[i + 1].value)) {
+      skipShadowInterfaceDecl(tokens, i, match, failLimit, markTypeSpan, markAllShadowed);
       continue;
     }
 
     // TypeScript `type Name [<...>] = <Type>` — type-only, skip RHS so type properties/fn types do not shadow.
-    if (v === 'type' && !isObjectKeyPosition(tokens, i) && prev !== 'import' && prev !== '{' && prev !== ',' &&
-      i + 1 < len && tokens[i + 1].type === 'id') {
-      let cur = i + 2;
-      if (cur < len && tokens[cur].value === '<') {
-        const ca = matchGenericAngle(tokens, cur, failLimit);
-        if (ca >= 0) cur = ca + 1;
-      }
-      if (cur < len && tokens[cur].value === '=') {
-        const typeStart = cur + 1;
-        let t = typeStart;
-        let angle = 0;
-        while (t < len) {
-          const tv = tokens[t].value;
-          if (t > typeStart && angle === 0 && tokens[t].line > tokens[t - 1].line &&
-            !jsShadowTypeContPrev.has(tokens[t - 1].value) && !jsShadowTypeContNext.has(tv)) {
-            break;
-          }
-          if (angle === 0 && (tv === ';' || tv === ')' || tv === ']' || tv === '}')) break;
-          if ((tv === '(' || tv === '[' || tv === '{') && match[t] >= 0) {
-            t = match[t] + 1;
-            continue;
-          }
-          if (tv === '<') angle++;
-          else if (tv === '>') {
-            if (angle > 0) angle--;
-          } else if (tv === '>>') {
-            if (angle >= 2) angle -= 2;
-          }
-          t++;
-        }
-        markTypeSpan(typeStart, t);
-      }
+    if (v === 'type' && !isObjectKeyPosition(tokens, i) && isShadowDeclStart(tokens, i) &&
+      prev !== 'import' && prev !== '{' && prev !== ',' &&
+      i + 1 < len && tokens[i + 1].type === 'id' && tokens[i + 1].line === tok.line &&
+      !jsTypeDeclNonNameNext.has(tokens[i + 1].value)) {
+      skipShadowTypeAliasDecl(tokens, i, match, failLimit, markTypeSpan, markAllShadowed);
       continue;
     }
 
@@ -1849,7 +2204,16 @@ function collectJsShadowedAllowlistRoots(text) {
     if ((v === 'as' || v === 'satisfies') && !isObjectKeyPosition(tokens, i) &&
       prev !== '*' && prev !== 'import') {
       const typeStart = i + 1;
-      const typeEnd = skipShadowTsType(tokens, typeStart, match, tsStopSuffix, false);
+      const typeEnd = skipShadowTsType(
+        tokens,
+        typeStart,
+        match,
+        tsStopSuffix,
+        false,
+        failLimit,
+        markAllShadowed,
+        true,
+      );
       if (typeEnd > typeStart) markTypeSpan(typeStart, typeEnd);
       continue;
     }
@@ -1857,177 +2221,90 @@ function collectJsShadowedAllowlistRoots(text) {
     // ESM `import` declarations.
     if (v === 'import' && !isObjectKeyPosition(tokens, i) && i + 1 < len &&
       tokens[i + 1].value !== '(' && tokens[i + 1].value !== '.') {
-      if (tokens[i + 1].type === 'str') continue;
-      if (tokens[i + 1].value === 'type' && i + 2 < len &&
-        tokens[i + 2].value !== 'from' && tokens[i + 2].value !== ',') {
-        let cur = i + 2;
-        while (cur < len && tokens[cur].value !== ';') {
-          if (tokens[cur].value === 'from' && cur + 1 < len && tokens[cur + 1].type === 'str') {
-            markTypeSpan(i + 1, cur + 2);
-            break;
-          }
-          if ((tokens[cur].value === '{' || tokens[cur].value === '(' || tokens[cur].value === '[') && match[cur] >= 0) {
-            cur = match[cur] + 1;
-            continue;
-          }
-          cur++;
-        }
-        continue;
-      }
-      let fromIdx = -1;
-      let cur = i + 1;
-      while (cur < len) {
-        const cv = tokens[cur].value;
-        if (cv === ';') break;
-        if (cv === 'from' && cur + 1 < len && tokens[cur + 1].type === 'str') {
-          fromIdx = cur;
-          break;
-        }
-        if (cv === '{' && match[cur] >= 0) {
-          cur = match[cur] + 1;
-          continue;
-        }
-        cur++;
-      }
-      if (fromIdx > i) {
-        const spec = tokens[fromIdx + 1].str || '';
-        const isTop = delimDepth === 0;
-        const isFrameworkPkg = isTop && jsRunnerOrAssertionPkg.test(spec);
-        const isAssertPkg = isTop && jsAssertPkg.test(spec);
-        const isNodeTestPkg = isTop && spec === 'node:test';
-        let k = i + 1;
-        while (k < fromIdx) {
-          const kv = tokens[k].value;
-          if (kv === ',') {
-            k++;
-            continue;
-          }
-          if (kv === '*' && k + 2 < fromIdx && tokens[k + 1].value === 'as' && tokens[k + 2].type === 'id') {
-            const local = tokens[k + 2].value;
-            recordShadowed(local, isAssertPkg && local === 'assert');
-            k += 3;
-            continue;
-          }
-          if (kv === '{' && match[k] >= 0 && match[k] < fromIdx) {
-            const closeBrace = match[k];
-            let m = k + 1;
-            while (m < closeBrace) {
-              if (tokens[m].value === ',') {
-                m++;
-                continue;
-              }
-              if (tokens[m].value === 'type' && m + 1 < closeBrace &&
-                (tokens[m + 1].type === 'id' || tokens[m + 1].type === 'str') &&
-                tokens[m + 1].value !== 'as') {
-                m += 2;
-                if (m + 1 < closeBrace && tokens[m].value === 'as') m += 2;
-                continue;
-              }
-              const importedTok = tokens[m];
-              m++;
-              if (m + 1 < closeBrace && tokens[m].value === 'as' && tokens[m + 1].type === 'id') {
-                const local = tokens[m + 1].value;
-                const imported = importedTok.type === 'id' ? importedTok.value : '';
-                const isCanonical = isFrameworkPkg && (
-                  (imported === local && jsAllowlistFrameworkRoots.has(local)) ||
-                  (isAssertPkg && imported === 'strict' && local === 'assert')
-                );
-                recordShadowed(local, isCanonical);
-                m += 2;
-              } else if (importedTok.type === 'id') {
-                recordShadowed(importedTok.value, isFrameworkPkg && jsAllowlistFrameworkRoots.has(importedTok.value));
-              }
-            }
-            k = closeBrace + 1;
-            continue;
-          }
-          if (tokens[k].type === 'id') {
-            const local = tokens[k].value;
-            recordShadowed(local, (isAssertPkg && local === 'assert') || (isNodeTestPkg && local === 'test'));
-          }
-          k++;
-        }
-        markTypeSpan(i + 1, fromIdx + 2);
-      }
+      skipShadowImportDecl(tokens, i, match, delimDepth, recordShadowed, markTypeSpan, markAllShadowed);
       continue;
     }
 
-    // `const` / `let` / `var` declarations (excluding `as const` and `const enum`).
+    const enclosing = delimStack.length ? delimStack[delimStack.length - 1] : 'top';
+
+    // `const` / `let` / `var` declarations (excluding `as const`, `const enum`, and method names).
     if ((v === 'const' || v === 'let' || v === 'var') && !isObjectKeyPosition(tokens, i) && prev !== 'as') {
       if (v === 'const' && i + 1 < len && tokens[i + 1].value === 'enum') continue;
-      let cur = i + 1;
-      while (cur < len) {
-        const patStart = cur;
-        const names = [];
-        const patNext = extractShadowBindingPattern(tokens, cur, match, names);
-        if (patNext < 0) break;
-        cur = patNext;
-        if (cur < len && tokens[cur].value === '!') cur++;
-        if (cur < len && tokens[cur].value === ':') {
-          const typeStart = cur + 1;
-          const typeEnd = skipShadowTsType(tokens, typeStart, match, tsStopEqCommaSemi, false);
-          if (typeEnd < 0) break;
-          markTypeSpan(typeStart, typeEnd);
-          cur = typeEnd;
+      if ((enclosing === 'class' || enclosing === 'obj') && i + 1 < len && tokens[i + 1].value === '(') {
+        // Method named const/let/var falls through to method handler below.
+      } else {
+        let cur = i + 1;
+        if (cur >= len) {
+          markAllShadowed();
+          continue;
         }
-        if (cur < len && tokens[cur].value === '=') {
-          const initStart = cur + 1;
-          cur = initStart;
-          while (cur < len) {
-            const tv = tokens[cur].value;
-            if (cur > initStart && tokens[cur].line > tokens[cur - 1].line &&
-              !jsShadowInitContPrev.has(tokens[cur - 1].value) && !jsShadowInitContNext.has(tv)) {
-              break;
-            }
-            if (tv === ';' || tv === ',' || tv === ')' || tv === ']' || tv === '}') break;
-            if ((tv === '(' || tv === '[' || tv === '{') && match[cur] >= 0) {
-              cur = match[cur] + 1;
-              continue;
-            }
-            if (tv === '<') {
-              const ca = matchGenericAngle(tokens, cur, failLimit);
-              if (ca >= 0) {
-                cur = ca + 1;
-                continue;
-              }
-            }
-            cur++;
+        while (cur < len) {
+          const patStart = cur;
+          const names = [];
+          const patNext = extractShadowBindingPattern(tokens, cur, match, names, 0, markAllShadowed, failLimit);
+          if (patNext < 0) break;
+          cur = patNext;
+          if (cur < len && tokens[cur].value === '!') cur++;
+          if (cur < len && tokens[cur].value === ':') {
+            const typeStart = cur + 1;
+            const typeEnd = skipShadowTsType(
+              tokens,
+              typeStart,
+              match,
+              tsStopEqCommaSemi,
+              false,
+              failLimit,
+              markAllShadowed,
+              false,
+            );
+            if (typeEnd < 0) break;
+            markTypeSpan(typeStart, typeEnd);
+            cur = typeEnd;
           }
-          const initEnd = cur;
-          const isTopRequire = delimDepth === 0 && initEnd >= initStart + 4 &&
-            tokens[initStart].value === 'require' &&
-            tokens[initStart + 1].value === '(' &&
-            tokens[initStart + 2].type === 'str' &&
-            tokens[initStart + 3].value === ')';
-          const isPlainRequire = isTopRequire && initEnd === initStart + 4;
-          const isStrictRequire = isTopRequire && initEnd === initStart + 6 &&
-            tokens[initStart + 4].value === '.' && tokens[initStart + 5].value === 'strict';
-          if (isPlainRequire || isStrictRequire) {
-            const spec = tokens[initStart + 2].str || '';
-            if (tokens[patStart].type === 'id') {
-              const local = tokens[patStart].value;
-              const isAllowed = isStrictRequire
-                ? (jsAssertPkg.test(spec) && local === 'assert')
-                : ((jsAssertPkg.test(spec) && local === 'assert') || (spec === 'node:test' && local === 'test'));
-              recordShadowed(local, isAllowed);
-            } else if (isPlainRequire && tokens[patStart].value === '{') {
-              recordRequireDestructure(patStart, spec);
+          if (cur < len && tokens[cur].value === '=') {
+            const initStart = cur + 1;
+            const initEnd = skipShadowVarInitializer(tokens, initStart, match, failLimit, markAllShadowed);
+            if (initEnd < 0) break;
+            cur = initEnd;
+            const isTopRequire = delimDepth === 0 && initEnd >= initStart + 4 &&
+              tokens[initStart].value === 'require' &&
+              tokens[initStart + 1].value === '(' &&
+              tokens[initStart + 2].type === 'str' &&
+              tokens[initStart + 3].value === ')';
+            const isPlainRequire = isTopRequire && initEnd === initStart + 4;
+            const isStrictRequire = isTopRequire && initEnd === initStart + 6 &&
+              tokens[initStart + 4].value === '.' && tokens[initStart + 5].value === 'strict';
+            if (isPlainRequire || isStrictRequire) {
+              const spec = tokens[initStart + 2].str || '';
+              if (tokens[patStart].type === 'id') {
+                const local = tokens[patStart].value;
+                const isAllowed = isStrictRequire
+                  ? (jsAssertPkg.test(spec) && local === 'assert')
+                  : ((jsAssertPkg.test(spec) && local === 'assert') || (spec === 'node:test' && local === 'test'));
+                recordShadowed(local, isAllowed);
+              } else if (isPlainRequire && tokens[patStart].value === '{') {
+                recordRequireDestructure(patStart, spec);
+              } else {
+                for (const n of names) recordShadowed(n, false);
+              }
             } else {
               for (const n of names) recordShadowed(n, false);
             }
           } else {
             for (const n of names) recordShadowed(n, false);
           }
-        } else {
-          for (const n of names) recordShadowed(n, false);
+          if (cur < len && tokens[cur].value === ',') {
+            cur++;
+            if (cur >= len) {
+              markAllShadowed();
+              break;
+            }
+            continue;
+          }
+          break;
         }
-        if (cur < len && tokens[cur].value === ',') {
-          cur++;
-          continue;
-        }
-        break;
+        continue;
       }
-      continue;
     }
 
     // `function` declarations and expressions.
@@ -2039,19 +2316,32 @@ function collectJsShadowedAllowlistRoots(text) {
         cur++;
       }
       if (cur < len && tokens[cur].value === '<') {
-        const ca = matchGenericAngle(tokens, cur, failLimit);
-        if (ca >= 0) {
-          markTypeSpan(cur, ca + 1);
-          cur = ca + 1;
+        const ca = matchGenericAngle(tokens, cur, failLimit, true);
+        if (ca < 0) {
+          markAllShadowed();
+          continue;
         }
+        markTypeSpan(cur, ca + 1);
+        cur = ca + 1;
       }
-      if (cur < len && tokens[cur].value === '(' && match[cur] >= 0) {
-        collectShadowParamNames(tokens, cur, match, recordShadowed, markTypeSpan);
-        cur = match[cur] + 1;
-        if (cur < len && tokens[cur].value === ':') {
-          const typeEnd = skipShadowTsType(tokens, cur + 1, match, tsStopBraceSemi, false);
-          if (typeEnd > cur + 1) markTypeSpan(cur + 1, typeEnd);
-        }
+      if (cur >= len || tokens[cur].value !== '(' || match[cur] < 0) {
+        markAllShadowed();
+        continue;
+      }
+      collectShadowParamNames(tokens, cur, match, recordShadowed, markTypeSpan, failLimit, markAllShadowed);
+      cur = match[cur] + 1;
+      if (cur < len && tokens[cur].value === ':') {
+        const typeEnd = skipShadowTsType(
+          tokens,
+          cur + 1,
+          match,
+          tsStopBraceSemi,
+          false,
+          failLimit,
+          markAllShadowed,
+          false,
+        );
+        if (typeEnd > cur + 1) markTypeSpan(cur + 1, typeEnd);
       }
       continue;
     }
@@ -2076,76 +2366,90 @@ function collectJsShadowedAllowlistRoots(text) {
 
     // `catch (binding)` bindings.
     if (v === 'catch' && !isObjectKeyPosition(tokens, i) && i + 1 < len &&
-      tokens[i + 1].value === '(' && match[i + 1] >= 0) {
-      collectShadowParamNames(tokens, i + 1, match, recordShadowed, markTypeSpan);
+      tokens[i + 1].value === '(') {
+      if (match[i + 1] < 0) {
+        markAllShadowed();
+      } else {
+        collectShadowParamNames(tokens, i + 1, match, recordShadowed, markTypeSpan, failLimit, markAllShadowed);
+      }
       continue;
     }
 
     // Arrow function parameters: `(...) =>`, `(...): ReturnType =>`, and `id =>`.
     if (v === '=>') {
-      if (i > 0 && tokens[i - 1].value === ')' && match[i - 1] >= 0) {
-        collectShadowParamNames(tokens, match[i - 1], match, recordShadowed, markTypeSpan);
-        continue;
-      }
-      let p = i - 1;
-      let angle = 0;
-      let foundReturnParen = -1;
-      while (p >= 0) {
-        const pv = tokens[p].value;
-        if (angle === 0 && jsArrowReturnStop.has(pv)) break;
-        if ((pv === ')' || pv === ']' || pv === '}') && match[p] >= 0) {
-          p = match[p] - 1;
-          continue;
-        }
-        if (pv === '(' || pv === '[' || pv === '{') break;
-        if (pv === '>') angle++;
-        else if (pv === '>>') angle += 2;
-        else if (pv === '<') {
-          if (angle === 0) break;
-          angle--;
-        } else if (angle === 0 && pv === ':') {
-          if (p > 0 && tokens[p - 1].value === ')' && match[p - 1] >= 0) {
-            const openParen = match[p - 1];
-            const beforeOpen = openParen > 0 ? tokens[openParen - 1].value : '';
-            if (beforeOpen !== '?') foundReturnParen = openParen;
-          }
-          break;
-        }
-        p--;
-      }
+      const foundReturnParen = skipShadowArrowReturnParen(tokens, i, match, markAllShadowed);
       if (foundReturnParen >= 0) {
-        collectShadowParamNames(tokens, foundReturnParen, match, recordShadowed, markTypeSpan);
-      } else if (i > 0 && tokens[i - 1].type === 'id') {
+        collectShadowParamNames(
+          tokens,
+          foundReturnParen,
+          match,
+          recordShadowed,
+          markTypeSpan,
+          failLimit,
+          markAllShadowed,
+        );
+      } else if (foundReturnParen === -1 && i > 0 && tokens[i - 1].type === 'id') {
         recordShadowed(tokens[i - 1].value, false);
       }
       continue;
     }
 
     // Class / object literal methods and setters (`m(x) {}`, `set x(v) {}`, `[sym](x) {}`).
-    const enclosing = delimStack.length ? delimStack[delimStack.length - 1] : 'top';
     if ((enclosing === 'class' || enclosing === 'obj') && !isObjectKeyPosition(tokens, i) &&
       ((tok.type === 'id' && !jsControlHeaderKeywords.has(v)) || v === ']')) {
-      const validPrev = prev === '{' || prev === '}' || prev === ',' || prev === ';' ||
-        prev === 'async' || prev === '*' || prev === 'get' || prev === 'set' ||
-        prev === 'static' || jsParamModifiers.has(prev) ||
-        (enclosing === 'class' && i > 0 && tok.line > tokens[i - 1].line);
-      if (validPrev || v === ']') {
+      const isMethodPrev = (prevTokVal, idx) => prevTokVal === '{' || prevTokVal === '}' ||
+        prevTokVal === ',' || prevTokVal === ';' || prevTokVal === 'async' || prevTokVal === '*' ||
+        prevTokVal === 'get' || prevTokVal === 'set' || prevTokVal === 'static' ||
+        jsParamModifiers.has(prevTokVal) ||
+        (enclosing === 'class' && idx > 0 && tokens[idx].line > tokens[idx - 1].line);
+      let isMethodName = false;
+      if (v === ']') {
+        if (match[i] < 0) {
+          markAllShadowed();
+          continue;
+        }
+        const openIdx = match[i];
+        const openPrev = openIdx > 0 ? tokens[openIdx - 1].value : '';
+        isMethodName = isMethodPrev(openPrev, openIdx);
+      } else {
+        isMethodName = isMethodPrev(prev, i);
+      }
+      if (isMethodName) {
         let cur = i + 1;
         if (cur < len && tokens[cur].value === '<') {
-          const ca = matchGenericAngle(tokens, cur, failLimit);
-          if (ca >= 0) cur = ca + 1;
+          const ca = matchGenericAngle(tokens, cur, failLimit, true);
+          if (ca < 0) {
+            markAllShadowed();
+            continue;
+          }
+          markTypeSpan(cur, ca + 1);
+          cur = ca + 1;
         }
-        if (cur < len && tokens[cur].value === '(' && match[cur] >= 0) {
+        if (cur < len && tokens[cur].value === '(') {
+          if (match[cur] < 0) {
+            markAllShadowed();
+            continue;
+          }
           let after = match[cur] + 1;
           if (after < len && tokens[after].value === ':') {
-            const typeEnd = skipShadowTsType(tokens, after + 1, match, tsStopBraceSemi, false);
+            const typeEnd = skipShadowTsType(
+              tokens,
+              after + 1,
+              match,
+              tsStopBraceSemi,
+              false,
+              failLimit,
+              markAllShadowed,
+              false,
+            );
+            if (typeEnd < 0) continue;
             if (typeEnd > after + 1) {
               markTypeSpan(after + 1, typeEnd);
               after = typeEnd;
             }
           }
           if (after >= 0 && after < len && tokens[after].value === '{') {
-            collectShadowParamNames(tokens, cur, match, recordShadowed, markTypeSpan);
+            collectShadowParamNames(tokens, cur, match, recordShadowed, markTypeSpan, failLimit, markAllShadowed);
           }
         }
       }
@@ -2162,37 +2466,73 @@ function isObjectKeyPosition(tokens, idx) {
 }
 
 // Skip balanced `<...>` generic type arguments at `start` if closed by `>` within type syntax.
-function matchGenericAngle(tokens, start, failedLimitRef) {
+// Amortized O(n) via per-token failure memoization on `failedLimitRef`.
+function matchGenericAngle(tokens, start, failedLimitRef, allowDefaultEq = false) {
   if (start >= tokens.length || tokens[start].value !== '<') return -1;
-  if (failedLimitRef && start < failedLimitRef.value) return -1;
-  let depth = 0;
+  const cacheKey = allowDefaultEq ? 'failedDecl' : 'failed';
+  if (failedLimitRef) {
+    if (failedLimitRef.tokens !== tokens) {
+      failedLimitRef.tokens = tokens;
+      failedLimitRef.failed = null;
+      failedLimitRef.failedDecl = null;
+    }
+    if (failedLimitRef[cacheKey] && failedLimitRef[cacheKey][start]) return -1;
+  }
+  const openStack = [];
   let parenDepth = 0;
+  const markFailed = () => {
+    if (!failedLimitRef) return -1;
+    if (!failedLimitRef[cacheKey]) failedLimitRef[cacheKey] = new Uint8Array(tokens.length);
+    for (let k = 0; k < openStack.length; k++) failedLimitRef[cacheKey][openStack[k]] = 1;
+    return -1;
+  };
   for (let i = start; i < tokens.length; i++) {
     const v = tokens[i].value;
-    if (v === ';') {
-      if (failedLimitRef && i > failedLimitRef.value) failedLimitRef.value = i;
-      return -1;
-    }
-    if (v === '(' || v === '[' || v === '{') parenDepth++;
-    else if (v === ')' || v === ']' || v === '}') {
-      if (parenDepth === 0) return -1;
-      parenDepth--;
-    } else if (parenDepth === 0) {
-      if (v === '<') depth++;
-      else if (v === '>') {
-        depth--;
-        if (depth === 0) return i;
-      } else if (v === '>>') {
-        depth -= 2;
-        if (depth <= 0) return -1;
-      } else if (v === '&&' || v === '||' || v === '==' || v === '!=' || v === '===' || v === '!==' ||
-        v === '+' || v === '-' || v === '*' || v === '/' || v === '=') {
-        return -1;
+    if (v === '=' && !(allowDefaultEq && parenDepth === 0)) return markFailed();
+    if (v === '(' || v === '[' || v === '{') {
+      if (parenDepth === 0 && v === '(' && i > start && tokens[i - 1].type === 'id' &&
+        !jsGenericParenAllowedPrev.has(tokens[i - 1].value)) {
+        return markFailed();
       }
+      parenDepth++;
+      continue;
+    }
+    if (v === ')' || v === ']' || v === '}') {
+      if (parenDepth === 0) return markFailed();
+      parenDepth--;
+      continue;
+    }
+    if (parenDepth > 0) {
+      if (jsGenericNestedAbortKeywords.has(v)) {
+        const nextVal = i + 1 < tokens.length ? tokens[i + 1].value : '';
+        if (nextVal !== ':' && nextVal !== '?') return markFailed();
+      }
+      continue;
+    }
+    if (v === ';') return markFailed();
+    if (i > start && tokens[i].line !== undefined && tokens[i].line > tokens[i - 1].line &&
+      !jsGenericLineContPrev.has(tokens[i - 1].value) && !jsGenericLineContNext.has(v)) {
+      return markFailed();
+    }
+    if (v === '<') {
+      openStack.push(i);
+    } else if (v === '>') {
+      openStack.pop();
+      if (openStack.length === 0) return i;
+    } else if (v === '>>') {
+      if (openStack.length < 2) return markFailed();
+      openStack.length -= 2;
+      if (openStack.length === 0) return i;
+    } else if (v === '>>>') {
+      if (openStack.length < 3) return markFailed();
+      openStack.length -= 3;
+      if (openStack.length === 0) return i;
+    } else if (v === '&&' || v === '||' || v === '==' || v === '!=' || v === '===' || v === '!==' ||
+      v === '+' || v === '-' || v === '*' || v === '/' || jsGenericAbortKeywords.has(v)) {
+      return markFailed();
     }
   }
-  if (failedLimitRef) failedLimitRef.value = tokens.length;
-  return -1;
+  return markFailed();
 }
 
 // Strict O(T) token-level check forbidding bare aliasing and non-allowlisted APIs on expect/vi/jest/runner/process.
@@ -2363,13 +2703,18 @@ function extractBindingPattern(tokens, start, match, depth, safeAssignIndices, n
 }
 
 // Skip a TS type annotation starting at `start` (after `:`, `as`, or `satisfies`).
-function skipTsType(tokens, start, match, stopTokens, stopAtArrow) {
+function skipTsType(tokens, start, match, stopTokens, stopAtArrow, failLimit) {
+  const allowLessThanOp = stopTokens === tsStopSuffix;
+  const limitRef = failLimit || { value: -1 };
   let i = start;
-  let angle = 0;
   while (i < tokens.length) {
     const v = tokens[i].value;
-    if (angle === 0 && stopTokens.has(v)) break;
-    if (angle === 0 && stopAtArrow && v === '=>') break;
+    if (v === ';') {
+      if (stopTokens.has(';')) break;
+      return -1;
+    }
+    if (stopTokens.has(v)) break;
+    if (stopAtArrow && v === '=>') break;
     if (v === '(' || v === '[' || v === '{') {
       const close = match[i];
       if (close < 0) return -1;
@@ -2377,14 +2722,19 @@ function skipTsType(tokens, start, match, stopTokens, stopAtArrow) {
       continue;
     }
     if (v === ')' || v === ']' || v === '}') break;
-    if (v === '<') angle++;
-    else if (v === '>') {
-      if (angle === 0) break;
-      angle--;
-    } else if (v === '>>') {
-      if (angle < 2) break;
-      angle -= 2;
+    if (v === '<') {
+      if (allowLessThanOp && i > start && jsPrimitiveTypeKeywords.has(tokens[i - 1].value)) {
+        break;
+      }
+      const ca = matchGenericAngle(tokens, i, limitRef);
+      if (ca >= 0) {
+        i = ca + 1;
+        continue;
+      }
+      if (allowLessThanOp) break;
+      return -1;
     }
+    if (v === '>' || v === '>>' || v === '>>>') break;
     i++;
   }
   return i;
@@ -3120,7 +3470,7 @@ function initParseTsSuffix(state, depth) {
   const { tokens, match } = state;
   while (state.pos < state.end && (tokens[state.pos].value === 'as' || tokens[state.pos].value === 'satisfies')) {
     state.pos++;
-    const next = skipTsType(tokens, state.pos, match, tsStopSuffix, false);
+    const next = skipTsType(tokens, state.pos, match, tsStopSuffix, false, state.failLimit);
     if (next <= state.pos) return { ok: false, reason: 'invalid TypeScript type assertion' };
     state.pos = Math.min(next, state.end);
   }
@@ -8024,6 +8374,30 @@ function checkAddedTestFileGuards(policy) {
     '  expect(Object.keys(obj)).toHaveLength(2);\n' +
     '});\n', false,
     'unshadowed builtins with object/destructuring keys must stay non-critical');
+  checkAdded('tests/unit/added-shadow-as-lt.test.ts',
+    vitestHeader +
+    'const n = 1;\nconst small = n as number < 2;\nconst Math = { max: () => 0 };\n' +
+    "test('as lt shadow', () => { expect(small).toBe(true); expect(Math.max(n, 2)).toBe(0); });\n",
+    true, 'shadowed Math after as-type less-than comparison must be critical');
+  checkAdded('tests/unit/added-control-as-lt.test.ts',
+    vitestHeader +
+    'const n = 1;\nconst small = n as number < 2;\n' +
+    "test('as lt control', () => { expect(small).toBe(true); expect(Math.max(n, 2)).toBe(2); });\n",
+    false, 'unshadowed Math after as-type less-than comparison must stay non-critical');
+  const unbalBefore = vitestHeader + 'const broken = (\n';
+  const unbalAdded = "test('extra', () => { expect(Math.max(1, 2)).toBe(2); });\n";
+  const unbalRes = classifyChanges(
+    [{ filename: 'tests/unit/mod-unbalanced-eof.test.ts', status: 'modified' }],
+    policy,
+    {
+      before: { 'tests/unit/mod-unbalanced-eof.test.ts': unbalBefore },
+      after: { 'tests/unit/mod-unbalanced-eof.test.ts': unbalBefore + unbalAdded },
+    },
+  );
+  assert.deepEqual(unbalRes.critical, ['tests/unit/mod-unbalanced-eof.test.ts'],
+    'fail-closed unbalanced EOF in binding scanner must treat allowlist roots as shadowed');
+  assert.equal(collectJsShadowedAllowlistRoots(unbalBefore).size, jsAllowlistAllRoots.size,
+    'unbalanced EOF must mark every allowlist root shadowed');
 }
 
 async function selfCheck(root, policy) {

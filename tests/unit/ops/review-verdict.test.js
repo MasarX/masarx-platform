@@ -2145,6 +2145,31 @@ describe('Shadowed allowlist root closure (JS/TS builtins, framework roots, Pyth
       '});\n'],
     ['Python legitimate import pytest with pytest.raises and pytest.approx (added)', 'added', 'tests/unit/test_shadow_ctrl_py.py', undefined,
       'import pytest\n\ndef test_legit():\n    with pytest.raises(ValueError):\n        int("x")\n    assert 1 == pytest.approx(1)\n'],
+    ['control: parenthesized (x as number) < 2 followed by unshadowed Math.max (added)', 'added', 'tests/unit/shadow-ctrl-as-paren.test.ts', undefined,
+      vitestHeader +
+      "test('paren as lt', () => {\n  const x: unknown = 1;\n  const small = (x as number) < 2;\n  expect(small).toBe(true);\n  expect(Math.max(1, 2)).toBe(2);\n});\n"],
+    ['control: unparenthesized n as number < 2 with no shadowing (added)', 'added', 'tests/unit/shadow-ctrl-as-lt.test.ts', undefined,
+      vitestHeader +
+      "test('bare as lt', () => {\n  const n: unknown = 1;\n  const small = n as number < 2;\n  expect(small).toBe(true);\n  expect(Math.max(1, 2)).toBe(2);\n});\n"],
+    ['control: unparenthesized n satisfies number < 2 with no shadowing (added)', 'added', 'tests/unit/shadow-ctrl-sat-lt.test.ts', undefined,
+      vitestHeader +
+      "test('bare satisfies lt', () => {\n  const n = 1;\n  const small = n satisfies number < 2;\n  expect(small).toBe(true);\n  expect(Math.max(1, 2)).toBe(2);\n});\n"],
+    ['control: nested generics and multiline union types with no shadowing (added)', 'added', 'tests/unit/shadow-ctrl-multiline-ts.test.ts', undefined,
+      vitestHeader +
+      'type Shape =\n  | Record<string, { Math: number; Object: string }>\n  | Array<Promise<(JSON: unknown) => void>>;\n' +
+      'function wrap<T>(v: T): T { return v; }\n' +
+      "test('generics control', () => {\n" +
+      '  const s = ({ a: { Math: 1, Object: "x" } }) as Shape;\n' +
+      '  expect(wrap(s)).toBeDefined();\n' +
+      '  expect(Math.max(1, 2)).toBe(2);\n' +
+      '  expect(JSON.parse(\'{"a":1}\')).toEqual({ a: 1 });\n' +
+      '});\n'],
+    ['control: existing default generic type parameter with unshadowed addition (modified)', 'modified', 'tests/unit/shadow-ctrl-default-generic.test.ts',
+      vitestHeader + 'function load<T = Record<string, unknown>>(v: T): T { return v; }\n' +
+      "test('base', () => { expect(load({ a: 1 })).toEqual({ a: 1 }); });\n",
+      vitestHeader + 'function load<T = Record<string, unknown>>(v: T): T { return v; }\n' +
+      "test('base', () => { expect(load({ a: 1 })).toEqual({ a: 1 }); });\n" +
+      "test('added', () => { expect(Math.max(1, 2)).toBe(2); });\n"],
   ])('keeps unshadowed control non-critical in CI and dispatch: %s', async (_, status, filename, beforeText, afterText) => {
     const files = [{ filename, status }];
     const blobs = {
@@ -2153,5 +2178,103 @@ describe('Shadowed allowlist root closure (JS/TS builtins, framework roots, Pyth
     };
     await expect(verdictFor(files, blobs)).resolves.toBe('No critical files changed');
     expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
+  });
+
+  // 4. Type assertion/satisfies less-than comparisons must not swallow later bindings (X35, X36, T4).
+  const specBase = pwHeader + "test('base', () => {\n  expect(1).toBe(1);\n});\n";
+  test.each([
+    [
+      'X35 top-level as number < 2 before const Math',
+      'const n = 1;\nconst small = n as number < 2;\nconst Math = { max: () => 0 };\n' +
+      "test('x35', () => { expect(small).toBe(true); expect(Math.max(n, 2)).toBe(0); });\n",
+    ],
+    [
+      'X35 in-block as number < 2 before const Math',
+      "test('x35 block', () => {\n  const n = 1;\n  const small = n as number < 2;\n" +
+      '  const Math = { max: () => 0 };\n  expect(small).toBe(true);\n  expect(Math.max(n, 2)).toBe(0);\n});\n',
+    ],
+    [
+      'X35 alias type as Num < 2 without semicolon before function Math',
+      'type Num = number;\nconst n = 1\nconst small = n as Num < 2\nfunction Math() {}\n' +
+      "test('x35 alias', () => { expect(small).toBe(true); expect(Math.max(n, 2)).toBe(0); });\n",
+    ],
+    [
+      'X36 top-level satisfies number < 2 before const JSON',
+      'const n = 1;\nconst small = n satisfies number < 2;\nconst JSON = { parse: () => ({}) };\n' +
+      "test('x36', () => { expect(small).toBe(true); expect(JSON.parse('{}')).toEqual({}); });\n",
+    ],
+    [
+      'X36 in-block satisfies number < 2 before const JSON',
+      "test('x36 block', () => {\n  const n = 1;\n  const small = n satisfies number < 2;\n" +
+      '  const JSON = { parse: () => ({}) };\n  expect(small).toBe(true);\n  expect(JSON.parse(\'{}\')).toEqual({});\n});\n',
+    ],
+    [
+      'T4 top-level as number < 2 followed by arrow param (JSON: any) => JSON.parse',
+      'const n = 1;\nconst small = n as number < 2;\nconst run = (JSON: any) => JSON.parse(\'{}\');\n' +
+      "test('t4 top', () => { expect(small).toBe(true); expect(run({ parse: () => ({}) })).toEqual({}); });\n",
+    ],
+    [
+      'T4 in-block satisfies number < 2 followed by arrow param (JSON: any) => JSON.parse',
+      "test('t4 block', () => {\n  const n = 1;\n  const small = n satisfies number < 2;\n" +
+      '  const run = (JSON: any) => JSON.parse(\'{}\');\n' +
+      '  expect(small).toBe(true);\n  expect(run({ parse: () => ({}) })).toEqual({});\n});\n',
+    ],
+  ])('blocks shadowing after as/satisfies less-than in new spec, modified spec, and modified unit: %s', async (_, snippet) => {
+    const scenarios = [
+      ['added', 'tests/e2e/as-lt-new.spec.ts', undefined, pwHeader + snippet],
+      ['modified', 'tests/e2e/as-lt-mod.spec.ts', specBase, specBase + snippet],
+      ['modified', 'tests/unit/as-lt-mod.test.ts', jsBase, jsBase + snippet],
+    ];
+    for (const [status, filename, beforeText, afterText] of scenarios) {
+      const files = [{ filename, status }];
+      const blobs = {
+        before: beforeText === undefined ? {} : { [filename]: beforeText },
+        after: { [filename]: afterText },
+      };
+      await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+      expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+    }
+  });
+
+  // 5. Per-helper fail-closed tests for collectJsShadowedAllowlistRoots:
+  // Each malformed trigger in beforeText exercises one skip helper's fail-closed path so every
+  // allowlisted root is treated as shadowed, turning a benign added builtin call critical.
+  const cleanBuiltinAddition =
+    "test('benign probe', () => {\n" +
+    '  expect(Math.max(1, 2)).toBe(2);\n' +
+    '  expect(Object.keys({ a: 1 })).toHaveLength(1);\n' +
+    '  expect(JSON.stringify({ a: 1 })).toBe(\'{"a":1}\');\n' +
+    '});\n';
+  const deepDestructure = '{'.repeat(34) + ' a ' + '}'.repeat(34);
+  test.each([
+    ['tokenizeJsForShadowScan unclosed block comment at EOF', vitestHeader + '/* unclosed comment', true],
+    ['tokenizeJsForShadowScan unclosed template literal at EOF', vitestHeader + 'const tpl = `unclosed', true],
+    ['buildDelimMapLenient unbalanced opening delimiter at EOF', vitestHeader + 'const broken = (', true],
+    ['skipShadowTsType unclosed generic in type annotation hitting semicolon', vitestHeader + 'const x: Record<string, number;\n', false],
+    ['skipShadowTsType semicolon inside parameter type annotation', vitestHeader + 'function f(a: number; b: number) { return a; }\n', false],
+    ['skipShadowTsType dangling continuation operator at EOF', vitestHeader + 'type Dangling = number |', true],
+    ['skipShadowDefaultExpr semicolon inside destructuring default', vitestHeader + 'const { a = 1; } = obj;\n', false],
+    ['extractShadowBindingPattern invalid non-identifier binding target', vitestHeader + 'const { a: 1 } = obj;\n', false],
+    ['extractShadowBindingPattern nesting depth exceeds limit', vitestHeader + `const ${deepDestructure} = obj;\n`, false],
+    ['collectShadowParamNames semicolon inside parameter default', vitestHeader + 'function f(a = 1; b) { return a; }\n', false],
+    ['skipShadowInterfaceDecl interface missing body brace before semicolon', vitestHeader + 'interface Broken;\n', false],
+    ['skipShadowTypeAliasDecl unclosed generic in type alias declaration', vitestHeader + 'type Broken<T; = number;\n', false],
+    ['skipShadowImportDecl import type missing from clause', vitestHeader + 'import type { MissingFrom };\n', false],
+    ['skipShadowImportDecl import missing from clause', vitestHeader + 'import { MissingFrom };\n', false],
+    ['skipShadowVarInitializer EOF immediately after equals', vitestHeader + 'const trailingEq =', true],
+    ['recordRequireDestructure semicolon inside require destructuring default', "const { test = 1; } = require('vitest');\n", false],
+    ['skipShadowArrowReturnParen unclosed generic angle in arrow return type', vitestHeader + 'const f = (x: number): Promise<void => x;\n', false],
+    ['skipShadowArrowReturnParen extra closing angle in arrow return type', vitestHeader + 'const f = (x: number): Promise<void>> => x;\n', false],
+    ['function header unclosed generic angle', vitestHeader + 'function broken<T;>(x: number) { return x; }\n', false],
+    ['object method header unclosed generic angle', vitestHeader + 'const holder = { m<T;>(x: number) { return x; } };\n', false],
+  ])('fails closed when binding-scanner skip helper encounters malformed input: %s', async (_, malformedBefore, prependAddition) => {
+    const fn = 'tests/unit/fail-closed-helper.test.ts';
+    const afterText = prependAddition
+      ? cleanBuiltinAddition + '\n' + malformedBefore
+      : malformedBefore + cleanBuiltinAddition;
+    const files = [{ filename: fn, status: 'modified' }];
+    const blobs = { before: { [fn]: malformedBefore }, after: { [fn]: afterText } };
+    await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([fn]);
   });
 });
