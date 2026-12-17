@@ -45,6 +45,22 @@ capability, caller scope and row-level policies. Open the corresponding list wit
 `p_resource: "cod_entries"` and `p_filters: { "needs_reconciliation": true }`
 through `api.ui_list_resource_v1`.
 
+## Portal sender shipment health
+
+The Portal shipment list reads its health counts with `api.ui_resource_metrics_v1`.
+Each read applies the registry resource's read capability and the caller's
+tenant, client or sender scope column, so the client never passes a scope.
+
+- `shipments`: no filter for the total, `{ "status": <key> }` for each configured
+  reporting status, and late shipments with `{ "op": "and", "rules": [{ "key":
+  "promised_window_end_at", "op": "lt", "value": "$now" }, { "key": "status", "op":
+  "ne", "value": [<statuses that close a shipment>] }] }`.
+- `customer_shipment_changes`: open requests with
+  `{ "request_outcome": "pending_review" }`.
+
+The summary appears only when `ui_dashboard_config.shipment_reporting.app_keys`
+includes the app.
+
 ## Console V2 settings
 
 Console V2 reads effective settings through `api.resolve_console_settings_v1`.
