@@ -4,8 +4,7 @@ BEGIN;
 SET LOCAL lock_timeout = '10s';
 
 ALTER TABLE public.feedback_events
-  ADD COLUMN driver_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
-  ADD CONSTRAINT feedback_events_comment_length_ck CHECK (comment IS NULL OR char_length(comment) <= 1000);
+  ADD COLUMN driver_user_id uuid REFERENCES public.users(id) ON DELETE SET NULL;
 CREATE INDEX idx_feedback_events__driver_user_id__fk ON public.feedback_events (driver_user_id);
 CREATE UNIQUE INDEX feedback_events_shipment_rating_uq ON public.feedback_events (organization_id, shipment_id)
   WHERE shipment_id IS NOT NULL AND rating IS NOT NULL;

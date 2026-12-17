@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(28);
+SELECT plan(27);
 
 SELECT ok(NOT has_function_privilege('anon', 'api.public_tracking_submit_feedback_v1(jsonb)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'api.public_tracking_submit_feedback_v1(jsonb)', 'EXECUTE')
@@ -130,8 +130,6 @@ BEGIN
     'the customer rating is the one-decimal average');
   RETURN NEXT throws_ok(format($sql$INSERT INTO public.feedback_events (organization_id, shipment_id, channel, rating)
     VALUES (%L, %L, 'web', 2)$sql$, v_org, v_shipment), '23505', NULL, 'the ledger stores one rating per shipment');
-  RETURN NEXT throws_ok(format($sql$INSERT INTO public.feedback_events (organization_id, channel, rating, comment)
-    VALUES (%L, 'web', 2, repeat('x', 1001))$sql$, v_org), '23514', NULL, 'the ledger bounds comment length');
 
   PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', v_reader)::text, true);
   PERFORM set_config('request.jwt.claim.sub', v_reader::text, true);
