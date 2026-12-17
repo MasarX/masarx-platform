@@ -1,4 +1,5 @@
 const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 const { enforce, matchesCriticalPath, readPolicy } = require('../../../scripts/ci-hosted/review-verdict.cjs');
 const policy = readPolicy(require('../../../config/ci/critical-paths.json'));
@@ -141,6 +142,26 @@ function verdictWithoutReview(filename) {
   };
   return enforce(event, policy, api, { checkout: () => base });
 }
+
+test('CODEOWNERS opening comment aligns with the main ruleset and critical-change review rule', () => {
+  const codeownersPath = path.resolve(__dirname, '../../../CODEOWNERS');
+  const lines = fs.readFileSync(codeownersPath, 'utf8').split(/\r?\n/);
+  const headerLines = [];
+  for (const line of lines) {
+    if (!line.startsWith('#')) break;
+    headerLines.push(line);
+  }
+  const header = headerLines.join('\n');
+
+  expect(header).not.toMatch(/need a code-owner approval/i);
+  expect(header).toMatch(/assign code ownership/i);
+  expect(header).toContain('require_code_owner_review: false');
+  expect(header).toContain('required_approving_review_count: 0');
+  expect(header).toContain('AGENTS.md#critical-changes-the-only-changes-that-get-a-review');
+  expect(header).toContain('DELIVERY.md#branching-and-merging');
+  expect(header).toContain('ci-gate');
+  expect(lines).toContain('/CODEOWNERS                           @MasarX/platform-ops');
+});
 
 test.each(criticalInputs)('changing %s requires a review verdict', async filename => {
   expect(matchesCriticalPath(policy, filename)).toBe(true);
