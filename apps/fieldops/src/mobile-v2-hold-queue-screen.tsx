@@ -45,6 +45,7 @@ export interface MobileV2HoldItem {
   readonly parcel: string;
   readonly reason: MobileV2HoldReason;
   readonly note: string;
+  readonly canDecide?: boolean;
   /** Epoch ms when the item entered the hold queue. */
   readonly atMs: number;
 }
@@ -306,63 +307,64 @@ export function MobileV2HoldQueueScreen(
                     </Text>
                   </FxCol>
                 </FxRow>
-                {/* Footer actions */}
-                <FxRow
-                  gap={MOBILE_V2_SPACING.sm}
-                  align="center"
-                  wrap
-                  style={{
-                    paddingHorizontal: 14,
-                    paddingVertical: 10,
-                    backgroundColor: theme.surfaceAlt,
-                    borderTopColor: theme.border,
-                    borderTopWidth: 1,
-                  }}
-                >
-                  <FxButton
-                    theme={theme}
-                    variant="soft"
-                    size="sm"
-                    icon="route"
-                    onPress={() => props.onResolve(h.id, "requeue")}
-                    accessibilityLabel={formatFieldOpsTemplate(
-                      copy.reinductA11y,
-                      { parcel: h.parcel },
-                      displayLocale,
-                    )}
+                {h.canDecide === true ? (
+                  <FxRow
+                    gap={MOBILE_V2_SPACING.sm}
+                    align="center"
+                    wrap
+                    style={{
+                      paddingHorizontal: 14,
+                      paddingVertical: 10,
+                      backgroundColor: theme.surfaceAlt,
+                      borderTopColor: theme.border,
+                      borderTopWidth: 1,
+                    }}
                   >
-                    {copy.reinduct}
-                  </FxButton>
-                  <FxButton
-                    theme={theme}
-                    variant="soft"
-                    size="sm"
-                    icon="arrow-left"
-                    onPress={() => props.onResolve(h.id, "rto")}
-                    accessibilityLabel={formatFieldOpsTemplate(
-                      copy.returnToMerchantA11y,
-                      { parcel: h.parcel },
-                      displayLocale,
-                    )}
-                  >
-                    {copy.returnToMerchant}
-                  </FxButton>
-                  <View style={{ flex: 1 }} />
-                  <FxButton
-                    theme={theme}
-                    variant="ghost"
-                    size="sm"
-                    icon="x"
-                    onPress={() => props.onResolve(h.id, "destroy")}
-                    accessibilityLabel={formatFieldOpsTemplate(
-                      copy.destroyA11y,
-                      { parcel: h.parcel },
-                      displayLocale,
-                    )}
-                  >
-                    {copy.destroy}
-                  </FxButton>
-                </FxRow>
+                    <FxButton
+                      theme={theme}
+                      variant="soft"
+                      size="sm"
+                      icon="route"
+                      onPress={() => props.onResolve(h.id, "requeue")}
+                      accessibilityLabel={formatFieldOpsTemplate(
+                        copy.reinductA11y,
+                        { parcel: h.parcel },
+                        displayLocale,
+                      )}
+                    >
+                      {copy.reinduct}
+                    </FxButton>
+                    <FxButton
+                      theme={theme}
+                      variant="soft"
+                      size="sm"
+                      icon="arrow-left"
+                      onPress={() => props.onResolve(h.id, "rto")}
+                      accessibilityLabel={formatFieldOpsTemplate(
+                        copy.returnToMerchantA11y,
+                        { parcel: h.parcel },
+                        displayLocale,
+                      )}
+                    >
+                      {copy.returnToMerchant}
+                    </FxButton>
+                    <View style={{ flex: 1 }} />
+                    <FxButton
+                      theme={theme}
+                      variant="ghost"
+                      size="sm"
+                      icon="x"
+                      onPress={() => props.onResolve(h.id, "destroy")}
+                      accessibilityLabel={formatFieldOpsTemplate(
+                        copy.destroyA11y,
+                        { parcel: h.parcel },
+                        displayLocale,
+                      )}
+                    >
+                      {copy.destroy}
+                    </FxButton>
+                  </FxRow>
+                ) : null}
               </FxCard>
             );
           })

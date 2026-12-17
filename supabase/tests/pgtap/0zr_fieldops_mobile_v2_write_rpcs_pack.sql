@@ -21,7 +21,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(147);
+SELECT plan(148);
 
 WITH named_first_tenant AS (
   SELECT o.id
@@ -414,6 +414,8 @@ DECLARE
   v_idem_rto UUID := gen_random_uuid();
   v_idem_loader_session UUID := gen_random_uuid();
   v_hold_id UUID := gen_random_uuid();
+  v_hold_ship UUID := gen_random_uuid();
+  v_hold_run UUID := gen_random_uuid();
   v_queue_id UUID := gen_random_uuid();
   v_resp JSONB;
   v_resp_proof JSONB;
@@ -593,13 +595,23 @@ BEGIN
   )
   ON CONFLICT DO NOTHING;
 
+  INSERT INTO public.branch_memberships (branch_id, user_id, role_key, effective_from)
+  VALUES (v_branch, v_driver, 'warehouse_operator', now());
+
+  INSERT INTO public.shipments (id, organization_id, client_id, sender_id, service_type, tracking_number, status)
+  VALUES (v_hold_ship, v_org, v_client, v_sender, 'delivery', 'WB' || upper(left(v_hold_ship::text, 8)), 'pending');
+  INSERT INTO public.route_runs (id, organization_id, branch_id, status, planned_date)
+  VALUES (v_hold_run, v_org, v_branch, 'planned', CURRENT_DATE);
+  INSERT INTO public.route_stops (organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order)
+  VALUES (v_org, v_hold_run, v_client, v_hold_ship, 'delivery', 1);
+
   INSERT INTO public.shipment_holds (
     id, organization_id, parcel_id, reported_by_user_id, severity_id, status, note, photo_storage_path, metadata
   )
   VALUES (
     v_hold_id,
     v_org,
-    gen_random_uuid(),
+    v_hold_ship,
     v_driver,
     'crushed',
     'open',
@@ -1474,11 +1486,13 @@ BEGIN
     'api.resolve_fieldops_sortation_v1 counts same-window induction throughput'
   );
 
-  -- invalid: unknown tracking_number must raise P0001
+  -- invalid: unavailable tracking raises the common scope refusal
   RETURN NEXT throws_ok(
     format('SELECT public.induct_fieldops_parcel_v1(%L, %L, gen_random_uuid())',
            'BAY-A1', 'UNKNOWN-TRACK-XYZ'),
-    'P0001'
+    '42501',
+    'induct_fieldops_parcel_v1: shipment is unavailable for induction',
+    'induction refuses tracking outside the available warehouse scope'
   );
 
   ------------------------------------------------------------------------
@@ -1576,8 +1590,15 @@ BEGIN
   ------------------------------------------------------------------------
   -- 6) submit_fieldops_hold_decision_v1 — happy + invalid (discard no note).
   ------------------------------------------------------------------------
+  RETURN NEXT ok(
+    EXISTS (
+      SELECT 1 FROM jsonb_array_elements(api.resolve_fieldops_hold_v1('loader', '{}')) item
+      WHERE item->>'id' = v_hold_id::text
+    ),
+    'hold queue shows the open parcel hold at the loader warehouse before the decision'
+  );
   v_resp := public.submit_fieldops_hold_decision_v1(v_hold_id, 'reinduct', NULL, v_idem_hold);
-  v_hold_readback := public.resolve_fieldops_hold_v1('loader', '{}'::jsonb);
+  v_hold_readback := api.resolve_fieldops_hold_v1('loader', '{}'::jsonb);
   RETURN NEXT ok(
     (v_resp->>'state') = 'reinduct'
     AND (v_resp->>'hold_status') = 'resolved'
@@ -1594,7 +1615,7 @@ BEGIN
     AND NOT EXISTS (
       SELECT 1
         FROM jsonb_array_elements(v_hold_readback) AS item(row)
-       WHERE item.row->>'hold_id' = v_hold_id::text
+       WHERE item.row->>'id' = v_hold_id::text
     ),
     'submit_fieldops_hold_decision_v1 transitions hold row and resolver removes it after backend readback'
   );

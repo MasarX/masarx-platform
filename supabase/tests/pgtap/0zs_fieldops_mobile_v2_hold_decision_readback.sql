@@ -24,6 +24,9 @@ DECLARE
   v_after JSONB;
   v_resp JSONB;
   v_discard_resp JSONB;
+  v_decider_role UUID;
+  v_decider_branch UUID := gen_random_uuid();
+  v_decider_route UUID := gen_random_uuid();
 BEGIN
   EXECUTE 'RESET ROLE';
 
@@ -74,6 +77,38 @@ BEGIN
   VALUES
     (v_hold, v_org, gen_random_uuid(), v_user, 'crushed', 'open', 'hold decision reinduct readback', 'hold/reinduct.jpg'),
     (v_discard_hold, v_org, gen_random_uuid(), v_user, 'destroyed', 'open', 'hold decision discard readback', 'hold/discard.jpg');
+
+  -- Hold decisions need hold.write and a hold on a route assigned to the
+  -- caller. Parcels already on a route keep their stop.
+  INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
+  VALUES (v_org, 'pgt_hold_decider', 'Hold decision driver', jsonb_build_object('mobile_v2_role', 'driver'))
+  RETURNING id INTO v_decider_role;
+  INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
+  SELECT v_org, v_decider_role, permission.id
+  FROM public.lookup_values permission
+  JOIN public.lookup_definitions definition
+    ON definition.id = permission.lookup_definition_id AND definition.category = 'rbac_permission'
+  WHERE permission.organization_id IS NULL AND permission.value = 'hold.write';
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  VALUES (v_org, v_user, v_decider_role);
+  INSERT INTO public.branches (id, organization_id, code, name, timezone)
+  VALUES (v_decider_branch, v_org, 'pgt-' || left(v_decider_branch::text, 8), 'Hold decider branch', 'UTC');
+  INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date)
+  VALUES (v_decider_route, v_org, v_decider_branch, v_user, 'planned', CURRENT_DATE);
+  INSERT INTO public.shipments (id, organization_id, client_id, tracking_number, service_type, status)
+  SELECT hold.parcel_id, v_org, v_client,
+         'PGTDECIDE' || upper(left(replace(hold.parcel_id::text, '-', ''), 10)), 'delivery', 'pending'
+  FROM public.shipment_holds hold
+  WHERE hold.id IN (v_hold, v_discard_hold)
+  ON CONFLICT (id, client_id) DO NOTHING;
+  INSERT INTO public.route_stops (organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order)
+  SELECT v_org, v_decider_route, v_client, hold.parcel_id, 'delivery', row_number() OVER (ORDER BY hold.id)
+  FROM public.shipment_holds hold
+  WHERE hold.id IN (v_hold, v_discard_hold)
+    AND NOT EXISTS (
+      SELECT 1 FROM public.route_stops rs
+      WHERE (rs.organization_id, rs.client_id, rs.shipment_id) = (v_org, v_client, hold.parcel_id)
+    );
 
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
