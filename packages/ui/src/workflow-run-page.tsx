@@ -1,5 +1,6 @@
 import "server-only";
 import { createUiServerClient } from "@masarx/api/server";
+import { readCapabilities, requireCapabilityRead } from "./capabilities";
 import type { UiReadRegistry, UiResourceList } from "@masarx/api";
 import { PageHeader } from "./page-header";
 import { ResourceDetail } from "./resource-detail";
@@ -127,12 +128,11 @@ export async function WorkflowRunPage({
     registry = null;
   }
 
-  try {
-    const me = await ui.me();
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  {
+    const { me } = requireCapabilityRead(await readCapabilities(ui));
     userCapabilities = Array.isArray(me?.capabilities) ? me.capabilities : null;
     timeZone = resolveUiTimeZone(me);
-  } catch (_error) {
-    userCapabilities = null;
   }
 
   try {
@@ -321,6 +321,7 @@ export async function WorkflowRunPage({
             </div>
             <ResourceDetail
               data={detail}
+              timeZone={timeZone}
               emptyMessage={t("observability.workflowRun.notFound")}
               testIdPrefix={resolvedTestIdPrefix || undefined}
             />

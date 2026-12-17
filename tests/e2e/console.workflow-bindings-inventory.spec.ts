@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { createE2EDatabasePool } from "./utils/db";
-import { loadDemoContext } from "./utils/demo-accounts";
+import { provisionGeneratedIdentity } from "./utils/generated-identity";
 import { getConsoleBasePath } from "./utils/base-paths";
 import { ensureSignedIn } from "./utils/session";
 import { fetchWorkflowBindings } from "./utils/workflow-discovery";
@@ -18,19 +18,7 @@ import { assertNoAppErrorReload } from "./utils/error-guards";
  * surfaces every binding. Zero hardcoded values -- all data is dynamic.
  */
 
-const demoContext = loadDemoContext();
 const consoleBasePath = getConsoleBasePath();
-
-function pickTenantUser() {
-  return (
-    demoContext.users.find((u) => u.scope_type === "tenant") ??
-    demoContext.users.find((u) =>
-      ["platform", "super_admin"].includes(u.user_type ?? ""),
-    ) ??
-    demoContext.users[0] ??
-    null
-  );
-}
 
 async function fetchWorkflowBindingInventoryRows() {
   const { pool } = await createE2EDatabasePool("workflow-bindings-inventory");
@@ -58,21 +46,13 @@ test.describe("workflow bindings inventory", () => {
   }) => {
     test.slow();
 
-    if (!demoContext.available) {
-      throw new Error(
-        demoContext.reason ?? "Demo accounts missing for strict E2E.",
-      );
-    }
-
-    const user = pickTenantUser();
-    if (!user?.email || !demoContext.password) {
-      throw new Error("No usable demo user for workflow bindings test.");
-    }
+    // Bindings come from the global registry, so a new tenant operator sees all of them.
+    const user = await provisionGeneratedIdentity("ops_admin", { label: "workflow-bindings-inventory" });
 
     // --- Discovery: fetch bindings from DB ---
     const dbBindings = await fetchWorkflowBindings({
       email: user.email,
-      password: demoContext.password,
+      password: user.password,
     });
     const inventoryRows = await fetchWorkflowBindingInventoryRows();
 
@@ -86,8 +66,8 @@ test.describe("workflow bindings inventory", () => {
         basePath: consoleBasePath,
         authTestId: "console-auth-required",
         email: user.email,
-        password: demoContext.password,
-        scopeType: user.scope_type ?? null,
+        password: user.password,
+        scopeType: user.scope_type,
       });
 
       // --- Navigate to bindings workspace ---
@@ -96,7 +76,8 @@ test.describe("workflow bindings inventory", () => {
         timeout: 60_000,
       });
 
-      // Wait for either the bindings table or an error marker
+      // Both sections render open by default. Never click a section title to "activate" it:
+      // the title is the collapse toggle, so a click after hydration hides the table.
       const bindingsTable = page.locator(
         '[data-testid="console-workflow-bindings-bindings-table"]',
       );
@@ -106,22 +87,17 @@ test.describe("workflow bindings inventory", () => {
       const errorMarker = page.locator(
         '[data-testid="console-workflow-bindings-error"]',
       );
-
-      // Activate the bindings tab if not already visible
-      if (!(await bindingsTable.isVisible().catch(() => false))) {
-        const bindingsTab = page.getByText("Bindings", { exact: true }).last();
-        if (await bindingsTab.isVisible().catch(() => false)) {
-          await bindingsTab.click();
-        }
-      }
+      const inventoryErrorMarker = page.locator(
+        '[data-testid="console-workflow-bindings-inventory-error"]',
+      );
 
       await expect(
         bindingsTable.or(errorMarker).first(),
       ).toBeVisible({ timeout: 30_000 });
 
-      if (await errorMarker.isVisible().catch(() => false)) {
+      if (await errorMarker.isVisible()) {
         const errorText =
-          (await errorMarker.textContent().catch(() => null))?.trim() ??
+          (await errorMarker.textContent())?.trim() ||
           "Unknown workflow bindings error.";
         throw new Error(
           `Workflow bindings workspace rendered an error state: ${errorText}`,
@@ -146,14 +122,15 @@ test.describe("workflow bindings inventory", () => {
       const uiRows = tableBody.locator("tr");
       await expect(uiRows, "UI binding row count should match DB binding count").toHaveCount(dbBindings.length);
 
-      // --- Activate and assert inventory tab ---
-      if (!(await inventoryTable.isVisible().catch(() => false))) {
-        const inventoryTab = page
-          .getByText("Business action inventory", { exact: true })
-          .first();
-        if (await inventoryTab.isVisible().catch(() => false)) {
-          await inventoryTab.click();
-        }
+      // --- Assert inventory section ---
+      await expect(inventoryTable.or(inventoryErrorMarker).first()).toBeVisible();
+      if (await inventoryErrorMarker.isVisible()) {
+        const errorText =
+          (await inventoryErrorMarker.textContent())?.trim() ||
+          "Unknown workflow inventory error.";
+        throw new Error(
+          `Workflow bindings inventory rendered an error state: ${errorText}`,
+        );
       }
       await expect(inventoryTable).toBeVisible();
       {

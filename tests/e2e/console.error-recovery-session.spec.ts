@@ -1,19 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { getConsoleBasePath } from "./utils/base-paths";
-import { loadDemoContext, pickConsoleUser } from "./utils/demo-accounts";
 import { assertNoAppErrorReload } from "./utils/error-guards";
+import { provisionGeneratedIdentity } from "./utils/generated-identity";
 import { discoverResourcePath } from "./utils/navigation";
 import { captureRuntimeErrors, expectNoRuntimeErrors } from "./utils/runtime-errors";
 import { gotoEnsuringSignedIn } from "./utils/session";
 
 test("Console restores access after session cookies are cleared", async ({ page }) => {
-  const demo = loadDemoContext();
-  const user = pickConsoleUser(demo);
-  if (!user?.email || !demo.password) throw new Error("A Console demo account is required.");
+  const user = await provisionGeneratedIdentity("ops_admin", { label: "error-recovery-session" });
   const resourcePath = (await discoverResourcePath("console")) ?? "/resources/shipments";
   const url = `${getConsoleBasePath()}${resourcePath}`;
   const authTestId = "console-auth-required";
-  const session = { page, url, authTestId, email: user.email, password: demo.password };
+  const session = { page, url, authTestId, email: user.email, password: user.password };
   const ready = page.getByTestId("console-resource-ready");
   const capture = captureRuntimeErrors(page);
   try {

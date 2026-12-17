@@ -1,3 +1,4 @@
+import { cache } from "react";
 import {
   hasCapability,
   matchesResourceCategory,
@@ -7,6 +8,10 @@ import {
   type UiReadResource,
 } from "@masarx/api";
 import type { NavigationItem, NavigationSection } from "./navigation";
+import {
+  normalizeWorkResourceKey,
+  resourceKeyFromNavigationHref,
+} from "./work-count-tiles";
 
 export type DashboardItem = {
   id: string;
@@ -69,12 +74,7 @@ export type DashboardSectionSelectionOptions = {
   maxItemsPerSection?: number;
 };
 
-const RESOURCE_PATH = /\/resources\/([^/?#]+)/i;
-
-function normalizeResourceKey(resourceKey?: string | null) {
-  const normalized = typeof resourceKey === "string" ? resourceKey.trim().toLowerCase() : "";
-  return normalized || null;
-}
+const normalizeResourceKey = normalizeWorkResourceKey;
 
 function normalizeCapability(capability?: string | null) {
   const normalized = typeof capability === "string" ? capability.trim() : "";
@@ -111,6 +111,7 @@ function signature(value: unknown) {
 function resolveUniqueAuthority<T extends object>(group: T[]): T | null {
   const first = group[0];
   if (!first) return null;
+  if (group.length === 1) return first;
   return new Set(group.map(signature)).size === 1 ? first : null;
 }
 
@@ -217,7 +218,8 @@ function normalizeResourceDefinition(resource: UiReadResource): UiReadResource |
   };
 }
 
-function buildResourceAuthorityIndex(registry: UiReadRegistry | null | undefined) {
+// Share the index within one server render. Each caller still checks its own capabilities.
+const buildResourceAuthorityIndex = cache((registry: UiReadRegistry | null | undefined) => {
   const groups = new Map<string, UiReadResource[]>();
   registry?.resources?.forEach((resource) => {
     const normalized = normalizeResourceDefinition(resource);
@@ -242,7 +244,7 @@ function buildResourceAuthorityIndex(registry: UiReadRegistry | null | undefined
     resources,
     ambiguous,
   };
-}
+});
 
 export function collectDashboardResourceAuthorityConflicts(
   registry: UiReadRegistry | null | undefined,
@@ -294,9 +296,7 @@ export function collectDashboardCommandAuthorityConflicts(
 }
 
 export function extractResourceKeyFromHref(href?: string | null) {
-  if (!href) return null;
-  const match = href.match(RESOURCE_PATH);
-  return match ? normalizeResourceKey(match[1]) : null;
+  return resourceKeyFromNavigationHref(href);
 }
 
 export function buildDashboardSections(

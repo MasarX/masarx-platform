@@ -36,7 +36,14 @@ const messages: CatalogShape<typeof English> = {
     menu: {
       views: 'طرق العرض',
       manage: 'إدارة',
-      widgetCount: '{n} عناصر',
+      widgetCount: {
+        zero: '{count} عناصر',
+        one: 'عنصر واحد',
+        two: 'عنصران',
+        few: '{count} عناصر',
+        many: '{count} عنصرًا',
+        other: '{count} عنصر',
+      },
       reset: 'استعادة الإعدادات الافتراضية',
       resetDone: 'أُعيد ضبط طرق العرض',
       switchView: 'تبديل العرض…',
@@ -49,6 +56,12 @@ const messages: CatalogShape<typeof English> = {
       widgetConfig: 'إعداد العنصر…',
       size: 'الحجم: {size}',
       sizeSection: 'الحجم',
+    },
+    // Home work counts (#2322), worded like the Console and Portal home.
+    work: {
+      title: 'عملك',
+      noCounts: 'لا توجد أعداد لعرضها لدورك بعد.',
+      open: 'فتح {page}',
     },
     toolbar: {
       openPalette: 'فتح لوحة الأوامر · ⌘K',
@@ -124,10 +137,6 @@ const messages: CatalogShape<typeof English> = {
       configured: 'مُعد',
       enabled: 'مفعّل',
       disabled: 'معطّل',
-      item: 'عنصر واحد ({n})',
-      items: '{n} عناصر',
-      setting: 'إعداد واحد ({n})',
-      settings: '{n} إعدادات',
       resolutionPending: 'الحسم قيد الانتظار',
       resolution: 'الحسم #{id}',
     },
@@ -136,6 +145,10 @@ const messages: CatalogShape<typeof English> = {
       global: 'الافتراضي العام',
       tenant: 'قاعدة المستأجر',
       client: 'قاعدة العميل',
+      sender: 'قاعدة المرسل',
+      source: 'قاعدة المصدر',
+      resource: 'قاعدة المورد',
+      other: 'قاعدة أخرى',
     },
     col: {
       task: 'المهمة',
@@ -158,8 +171,33 @@ const messages: CatalogShape<typeof English> = {
       remitted: 'المحوّل',
       variance: 'الفرق',
     },
+    webhook: {
+      status: {
+        pending: 'قيد الانتظار',
+        processing: 'قيد المعالجة',
+        processed: 'تمت المعالجة',
+        succeeded: 'نجحت العملية',
+        failed: 'فشلت المعالجة',
+        dead_letter: 'تعذّرت المعالجة نهائيًا',
+      },
+      event: {
+        shipment_created: 'إنشاء شحنة',
+        shipment_updated: 'تحديث شحنة',
+        shipment_cancelled: 'إلغاء شحنة',
+        other: 'حدث ويب هوك آخر',
+      },
+    },
     audit: {
       record: 'السجل',
+      operation: {
+        INSERT: 'إضافة',
+        UPDATE: 'تحديث',
+        DELETE: 'حذف',
+        TRUNCATE: 'مسح محتوى الجدول',
+        other: 'تغيير',
+      },
+      settingsVersion: 'إصدار الإعدادات',
+      operator: 'المشغّل',
       recordRef: 'السجل #{id}',
     },
     command: {

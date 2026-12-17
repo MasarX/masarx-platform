@@ -1,6 +1,4 @@
 const { appendFileSync, readFileSync } = require('node:fs');
-const { parseRetryAfterMs } = require('../ops/ci/github-api');
-const { RETRYABLE_NETWORK_ERROR_CODES } = require('../ops/ci/github-api-retry');
 
 const attemptMarker = 'Record database push attempt';
 const completionMarker = 'Record database apply completion';
@@ -91,7 +89,7 @@ async function* databaseApplies(get, env, run, isTag, { checkName, caller }, lat
   };
   const readChecks = async name => {
     const query = `check_name=${encodeURIComponent(name)}&filter=all&per_page=100`;
-    const result = await get(`/check-suites/${suite}/check-runs?${query}`, 1);
+    const result = await get(`/check-suites/${suite}/check-runs?${query}`);
     if (!Array.isArray(result?.check_runs) || result.total_count !== result.check_runs.length) {
       throw new Error(incompleteHistory);
     }
@@ -103,21 +101,33 @@ async function* databaseApplies(get, env, run, isTag, { checkName, caller }, lat
     }
     return result.check_runs;
   };
+  const tier3 = caller === 'promote-dev';
+  const referencesWorkflow = file => Array.isArray(run.referenced_workflows)
+    && run.referenced_workflows.some(ref => ref?.path?.includes(`/.github/workflows/${file}@`));
+  // Both layouts reference the suite. Older runs nested promotion inside it.
+  const readDeployChecks = async name => {
+    const checks = await readChecks(name);
+    if (!checks.length && tier3 && referencesWorkflow('nightly-suite.yml')) return readChecks('tier3 / ' + name);
+    return checks;
+  };
+  const skippedOnEveryAttempt = checks => new Set(checks.map(check => check.id)).size === currentAttempt
+    && checks.length === currentAttempt
+    && checks.every(check => check.status === 'completed' && check.conclusion === 'skipped');
 
   // A workflow can fail after a successful database apply. Read the database check across every attempt.
-  const checks = await readChecks(checkName);
+  const checks = await readDeployChecks(checkName);
   if (checks.length === 0) {
     if (activeStatuses.includes(run.status)) return;
     if (run.status === 'completed'
         && ['cancelled', 'skipped', 'startup_failure'].includes(run.conclusion)) return;
     // A gate can skip the reusable deploy job before GitHub creates any of its child checks.
     if (caller && run.status === 'completed') {
-      const callers = await readChecks(caller);
-      if (new Set(callers.map(check => check.id)).size === currentAttempt && callers.length === currentAttempt
-          && callers.every(check => check.status === 'completed' && check.conclusion === 'skipped')) return;
+      const callers = await readDeployChecks(caller);
+      if (skippedOnEveryAttempt(callers)) return;
+      // When ref classification fails, GitHub can skip the entire suite before creating promotion checks.
+      if (tier3 && callers.length === 0 && skippedOnEveryAttempt(await readChecks('tier3'))) return;
       // Older Nightly runs had no deploy job. Their workflow references positively identify the hosted-only runs.
-      if (caller === 'promote-dev' && callers.length === 0 && Array.isArray(run.referenced_workflows)
-          && run.referenced_workflows.some(ref => ref?.path?.includes('/.github/workflows/public-ci.yml@'))
+      if (tier3 && callers.length === 0 && referencesWorkflow('public-ci.yml')
           && run.referenced_workflows.every(ref => typeof ref?.path === 'string'
             && !ref.path.includes('/.github/workflows/deploy.yml@'))) return;
     }
@@ -140,7 +150,7 @@ async function* databaseApplies(get, env, run, isTag, { checkName, caller }, lat
     }
     if (completedAt < latestCompletedAt) continue;
 
-    const job = await get(`/actions/jobs/${check.id}`, 1);
+    const job = await get(`/actions/jobs/${check.id}`);
     if (job?.id !== check.id || job.run_id !== id || job.head_sha !== sha || job.name !== check.name
         || job.status !== check.status || job.conclusion !== check.conclusion
         || Date.parse(job.completed_at) !== completedAt || !Number.isSafeInteger(job.run_attempt)
@@ -183,6 +193,12 @@ async function evaluate(get, env, record) {
   const isTag = env.GITHUB_REF?.startsWith('refs/tags/');
 
   const tip = await mainTip(get);
+  const maxHistoryDays = 400;
+  const historyDays = env.DB_APPLY_HISTORY_DAYS || defaultHistoryDays;
+  // GitHub returns no runs for a created= range starting before 1970, which would read as "no previous apply".
+  if (!/^[1-9]\d*$/.test(historyDays) || Number(historyDays) > maxHistoryDays) {
+    throw new Error(`DB_APPLY_HISTORY_DAYS must be a positive whole number of days, at most ${maxHistoryDays}`);
+  }
 
   if (!isTag && env.GITHUB_EVENT_NAME === 'push') {
     let replacement;
@@ -214,13 +230,7 @@ async function evaluate(get, env, record) {
   }
 
   const now = Date.now();
-  const maxHistoryDays = 400;
-  const historyDays = (isTag && env.DB_APPLY_HISTORY_DAYS) || defaultHistoryDays;
   const historyStart = new Date(now - Number(historyDays) * 24 * 60 * 60 * 1000);
-  // GitHub returns no runs for a created= range starting before 1970, which would read as "no previous apply".
-  if (!/^[1-9]\d*$/.test(historyDays) || Number(historyDays) > maxHistoryDays) {
-    throw new Error(`DB_APPLY_HISTORY_DAYS must be a positive whole number of days, at most ${maxHistoryDays}`);
-  }
   if (isTag && !(await releaseRefAllowed(get, env, record, tip))) return 'refused';
   const isoSecond = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const created = encodeURIComponent(`${isoSecond(historyStart)}..${isoSecond(new Date(now))}`);
@@ -323,46 +333,24 @@ function summarize(log, status, elapsed, env) {
 }
 
 async function guard(env, fetchRequest = fetch, releaseRefOnly = false) {
-  const get = async (path, maxAttempts = 3) => {
+  const get = async path => {
     const url = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}${path}`;
     const endpoint = path.split('?')[0];
-    for (let attempt = 1; ; attempt++) {
-      let response;
-      let reason;
-      let retryAfter = 0;
-      try {
-        response = await fetchRequest(url, {
-          method: 'GET',
-          headers: { Authorization: 'Bearer ' + env.GH_TOKEN, Accept: 'application/vnd.github+json' },
-          redirect: 'error',
-          signal: AbortSignal.timeout(15_000),
-        });
-        if (response.ok) return await response.json();
-      } catch (error) {
-        if (response?.ok && error?.name === 'SyntaxError') throw new Error(`invalid JSON from ${endpoint}`);
-        if (attempt === maxAttempts) throw error;
-        if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
-          reason = 'timeout';
-        } else if (RETRYABLE_NETWORK_ERROR_CODES.has(error?.cause?.code ?? error?.code) ||
-          error?.message === 'terminated' || error?.message === 'socket hang up' ||
-          (error?.message === 'fetch failed' && !error.cause)) {
-          reason = 'network';
-        } else {
-          throw error;
-        }
-      }
-      if (!reason) {
-        const { status } = response;
-        if (attempt === maxAttempts || !(status === 429 || (status >= 500 && status <= 599))) {
-          throw new Error(`GitHub API returned HTTP ${status} for ${endpoint}`);
-        }
-        reason = `http-${status}`;
-        void response.body?.cancel().catch(() => {});
-        retryAfter = Math.min(60_000, parseRetryAfterMs(response.headers?.get?.('Retry-After')));
-      }
-      console.log(`guard_api_retry attempt=${attempt + 1} reason=${reason}`);
-      await new Promise(resolve => setTimeout(resolve, Math.max(retryAfter, 1_000 * 2 ** (attempt - 1))));
+    let response;
+    try {
+      response = await fetchRequest(url, {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + env.GH_TOKEN, Accept: 'application/vnd.github+json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.ok) return await response.json();
+    } catch (error) {
+      if (response?.ok && error?.name === 'SyntaxError') throw new Error(`invalid JSON from ${endpoint}`);
+      const reason = error?.cause?.code || error?.message || 'unknown error';
+      throw new Error(`GitHub API read failed for ${endpoint}: ${reason}`);
     }
+    throw new Error(`GitHub API returned HTTP ${response.status} for ${endpoint}`);
   };
   const record = decision => {
     appendFileSync(env.GITHUB_STEP_SUMMARY, `- ${decision}\n`);

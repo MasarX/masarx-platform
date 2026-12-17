@@ -26,6 +26,7 @@ if (portal) {
 }
 
 module.exports = defineConfig({
+  globalTimeout: require('./test-deadlines.cjs').runnerDeadline('e2e'),
   testDir: path.join(root, 'tests/speed-e2e'),
   testMatch: `**/${app}-speed-p75.spec.ts`,
   forbidOnly: true,

@@ -35,7 +35,8 @@ import { getLookups, lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { englishT, fill, useFmtList, useT, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtList, useFmtNumber, useT, useTCount, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
 // Phase G1 schema-drift fix: dropped fictional `code` column. Canonical key is
 // `slug` (public.clients has no `code`). All references below were migrated to
@@ -149,14 +150,10 @@ function humanizeSettingKey(key: string): string {
     .replace(/\b\w/g, (m) => m.toUpperCase());
 }
 
-function formatSummaryValue(value: unknown, t: Translate = englishT): string {
+function formatSummaryValue(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (value == null || value === '') return t('customers.settings.notConfigured');
   if (typeof value === 'boolean') return value ? t('customers.settings.enabled') : t('customers.settings.disabled');
-  if (Array.isArray(value)) return fill(t(value.length === 1 ? 'customers.settings.itemOne' : 'customers.settings.itemOther'), { n: value.length });
-  if (typeof value === 'object') {
-    const count = Object.keys(value as Record<string, unknown>).length;
-    return fill(t(count === 1 ? 'customers.settings.nestedOne' : 'customers.settings.nestedOther'), { n: count });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
@@ -177,7 +174,7 @@ function clientMutationErrorMessage(err: unknown, t: Translate = englishT): stri
   return message || t('clients.error.generic');
 }
 
-function objectSummaryRows(value: Record<string, unknown> | null | undefined, prefix: string, t: Translate = englishT): KvRow[] {
+function objectSummaryRows(value: Record<string, unknown> | null | undefined, prefix: string, t: Translate = englishT, tCount: TranslateCount = englishTCount): KvRow[] {
   const entries = Object.entries(value ?? {});
   if (entries.length === 0) {
     return [{ key: `${prefix}-empty`, label: t('customers.field.status'), value: t('customers.settings.none'), editable: false }];
@@ -185,7 +182,7 @@ function objectSummaryRows(value: Record<string, unknown> | null | undefined, pr
   return entries.map(([key, val]) => ({
     key: `${prefix}-${key}`,
     label: humanizeSettingKey(key),
-    value: formatSummaryValue(val, t),
+    value: formatSummaryValue(val, t, tCount),
     editable: false,
   }));
 }
@@ -193,6 +190,8 @@ function objectSummaryRows(value: Record<string, unknown> | null | undefined, pr
 export function ClientsModule() {
   const { scope, currentTenantId } = useIdentity();
   const t = useT();
+  const tCount = useTCount();
+  const fmtNumber = useFmtNumber();
   const fmtList = useFmtList();
   const drawer = useDrawer();
   const modal = useModal();
@@ -341,17 +340,17 @@ export function ClientsModule() {
           {summary ? (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
               <Chip
-                label={fill(t('clients.chip.senders'), { n: summary.sender_count ?? 0 })}
+                label={tCount('clients.chip.senders', summary.sender_count ?? 0)}
                 kind="neutral"
                 size="xs"
               />
               <Chip
-                label={fill(t('clients.chip.recipients'), { n: summary.recipient_count ?? 0 })}
+                label={tCount('clients.chip.recipients', summary.recipient_count ?? 0)}
                 kind="neutral"
                 size="xs"
               />
               <Chip
-                label={fill(t('customers.msg.shipmentsChip'), { active: summary.active_shipments ?? 0, total: summary.total_shipments ?? 0 })}
+                label={fill(tCount('customers.msg.shipmentsChip', summary.total_shipments ?? 0), { active: fmtNumber(summary.active_shipments ?? 0) })}
                 kind="info"
                 size="xs"
               />
@@ -384,7 +383,7 @@ export function ClientsModule() {
           />
 
           <div className="section-eyebrow" style={{ marginTop: 12 }}>{t('clients.settings')}</div>
-          <KvGrid rows={objectSummaryRows(r.settings_override, 'client-setting', t)} />
+          <KvGrid rows={objectSummaryRows(r.settings_override, 'client-setting', t, tCount)} />
 
           <div className="section-eyebrow" style={{ marginTop: 12 }}>{t('customers.section.quickLinks')}</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '0 14px' }}>

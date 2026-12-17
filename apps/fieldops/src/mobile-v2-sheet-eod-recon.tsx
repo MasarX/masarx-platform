@@ -10,7 +10,8 @@
 // orchestrator owns the data, the sheet owns the presentation.
 
 import * as React from "react";
-import { Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
 import {
   formatFieldOpsTemplate,
@@ -33,6 +34,8 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 /** Reconciliation outcome tone for one inventory line. */
 export type MobileV2EODReconTone = "success" | "warning" | "danger";

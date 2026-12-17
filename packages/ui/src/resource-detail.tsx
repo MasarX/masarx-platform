@@ -11,6 +11,7 @@ import {
   formatReferenceValue,
   isHumanizableMachineValue,
   formatResourceValue,
+  inferFieldRenderType,
   isUuidValue,
   resolveRecordDescriptor,
 } from "./resource-utils";
@@ -31,6 +32,8 @@ type ResourceDetailProps = {
   showInternalIdHints?: boolean;
   appBasePath?: string | null;
   locale?: string | null;
+  /** Display time zone (IANA) for dates and times; pages pass resolveUiTimeZone(me). */
+  timeZone?: string | null;
   testIdPrefix?: string | null;
 };
 
@@ -53,6 +56,8 @@ type ResourceDetailEntry = {
   key: string;
   label: string;
   displayValue: string;
+  /** Dates and times read in one piece in RTL inside a plain bdi (DESIGN.md section 9). */
+  isolateValue: boolean;
   title?: string;
   hint?: string | null;
   linkHref?: string | null;
@@ -69,6 +74,7 @@ type ResourceDetailSection = {
 };
 
 const GENERAL_SECTION_ID = "general";
+const TEMPORAL_RENDER_TYPES = new Set(["date", "datetime", "timestamp"]);
 const MAX_MEDIA_EXTRACTION_DEPTH = 4;
 const MEDIA_URL_KEYS = [
   "url",
@@ -227,14 +233,15 @@ function resolveMediaEntries({
   }));
 }
 
-function buildDetailSections(
+export function buildDetailSections(
   data: Record<string, unknown>,
   columns: ResourceDetailColumn[] | null | undefined,
   generalLabel: string,
   internalIdLabel: string,
   showInternalIdHints: boolean,
   appBasePath?: string | null,
-  locale?: string | null
+  locale?: string | null,
+  timeZone?: string | null
 ): ResourceDetailSection[] {
   const columnMap = new Map<string, ResourceDetailColumn>();
   const orderMap = new Map<string, number>();
@@ -253,11 +260,16 @@ function buildDetailSections(
         (Array.isArray(value) ? value : [value]).some(
           (entry) => typeof entry === "string" && isHumanizableMachineValue(entry),
         );
+      const renderType =
+        column?.renderType?.trim() ||
+        (inferredLookup ? "lookup" : null) ||
+        inferFieldRenderType(key);
       const textValue = formatResourceValue(value, {
-        renderType: column?.renderType ?? (inferredLookup ? "lookup" : null),
+        renderType,
         formatOptions: column?.formatOptions ?? null,
         locale,
         fieldKey: key,
+        timeZone,
       });
       const isIdKey = key === "id" || key.endsWith("_id");
       const isUuidLiteralValue =
@@ -313,6 +325,7 @@ function buildDetailSections(
         key,
         label: resolveFieldLabel(column, key, locale),
         displayValue,
+        isolateValue: TEMPORAL_RENDER_TYPES.has(String(renderType ?? "").toLowerCase()),
         title,
         hint,
         sectionId,
@@ -349,6 +362,85 @@ function buildDetailSections(
   return Array.from(sections.values());
 }
 
+function renderEntryValue(entry: ResourceDetailEntry) {
+  return entry.isolateValue ? <bdi>{entry.displayValue}</bdi> : entry.displayValue;
+}
+
+export function renderDetailGrid(
+  entries: ResourceDetailEntry[],
+  t: ReturnType<typeof createUiTranslator>
+) {
+  return (
+    <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+      {entries.map((entry) => (
+        <div
+          key={entry.key}
+          data-field-key={entry.key}
+          className="group/field relative py-2"
+        >
+          <dt className="text-xs font-medium text-ui-muted">
+            {entry.label}
+          </dt>
+          {entry.hideDisplayValue ? null : (
+            <dd className="mt-2 flex items-start gap-1 text-sm text-ui-ink" title={entry.title}>
+              <span className="min-w-0 flex-1">
+                {entry.linkHref ? <Link href={entry.linkHref} className="underline underline-offset-2">{renderEntryValue(entry)}</Link> : renderEntryValue(entry)}
+              </span>
+              {entry.displayValue && entry.displayValue !== "-" ? (
+                <CopyFieldButton value={entry.displayValue} label={entry.label} />
+              ) : null}
+            </dd>
+          )}
+          {entry.hint ? (
+            <div className="mt-1 text-xs text-ui-muted">{entry.hint}</div>
+          ) : null}
+          {entry.mediaEntries.length > 0 ? (
+            <div className="mt-2 space-y-2">
+              {entry.mediaEntries.map((media, index) => {
+                const order = index + 1;
+                const label =
+                  media.kind === "image"
+                    ? t("media.openImage", { index: order })
+                    : t("media.openFile", { index: order });
+                return (
+                  <div key={`${entry.key}-${media.url}`} className="space-y-2">
+                    <a
+                      className="text-xs text-ui-ink underline underline-offset-4"
+                      href={media.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {label}
+                    </a>
+                    {media.kind === "image" ? (
+                      <a
+                        href={media.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block overflow-hidden rounded-lg border border-ui-border/70 bg-ui-surface/40"
+                      >
+                        <img
+                          src={media.url}
+                          alt={t("media.imagePreviewAlt", {
+                            label: entry.label,
+                            index: order,
+                          })}
+                          loading="lazy"
+                          className="max-h-40 w-full object-contain"
+                        />
+                      </a>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 /**
  * Detail panel for a single resource row.
  */
@@ -360,6 +452,7 @@ export function ResourceDetail({
   showInternalIdHints,
   appBasePath = null,
   locale = null,
+  timeZone = null,
   testIdPrefix,
 }: ResourceDetailProps) {
   const t = locale
@@ -411,7 +504,8 @@ export function ResourceDetail({
     internalIdLabel,
     resolvedShowInternalIdHints,
     appBasePath,
-    locale
+    locale,
+    timeZone
   );
 
   return (
@@ -456,73 +550,7 @@ export function ResourceDetail({
                 {section.entries.length}
               </span>
             </summary>
-            <dl className="mt-3 grid gap-3 sm:grid-cols-2">
-              {section.entries.map((entry) => (
-                <div
-                  key={entry.key}
-                  data-field-key={entry.key}
-                  className="group/field relative py-2"
-                >
-                  <dt className="text-xs font-medium text-ui-muted">
-                    {entry.label}
-                  </dt>
-                  {entry.hideDisplayValue ? null : (
-                    <dd className="mt-2 flex items-start gap-1 text-sm text-ui-ink" title={entry.title}>
-                      <span className="min-w-0 flex-1">
-                        {entry.linkHref ? <Link href={entry.linkHref} className="underline underline-offset-2">{entry.displayValue}</Link> : entry.displayValue}
-                      </span>
-                      {entry.displayValue && entry.displayValue !== "-" ? (
-                        <CopyFieldButton value={entry.displayValue} label={entry.label} />
-                      ) : null}
-                    </dd>
-                  )}
-                  {entry.hint ? (
-                    <div className="mt-1 text-xs text-ui-muted">{entry.hint}</div>
-                  ) : null}
-                  {entry.mediaEntries.length > 0 ? (
-                    <div className="mt-2 space-y-2">
-                      {entry.mediaEntries.map((media, index) => {
-                        const order = index + 1;
-                        const label =
-                          media.kind === "image"
-                            ? t("media.openImage", { index: order })
-                            : t("media.openFile", { index: order });
-                        return (
-                          <div key={`${entry.key}-${media.url}`} className="space-y-2">
-                            <a
-                              className="text-xs text-ui-ink underline underline-offset-4"
-                              href={media.url}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              {label}
-                            </a>
-                            {media.kind === "image" ? (
-                              <a
-                                href={media.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="block overflow-hidden rounded-lg border border-ui-border/70 bg-ui-surface/40"
-                              >
-                                <img
-                                  src={media.url}
-                                  alt={t("media.imagePreviewAlt", {
-                                    label: entry.label,
-                                    index: order,
-                                  })}
-                                  loading="lazy"
-                                  className="max-h-40 w-full object-contain"
-                                />
-                              </a>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-            </dl>
+            {renderDetailGrid(section.entries, t)}
           </CollapsibleSection>
         ))}
       </div>

@@ -12,13 +12,14 @@
 
 import * as React from "react";
 import { Text as NativeText, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 
 import {
   formatFieldOpsTemplate,
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
+  selectFieldOpsPluralForm,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
@@ -141,20 +142,23 @@ export function MobileV2ReceiveSheet(
             onChangeText={props.onSupplierChange}
             accessibilityLabel={copy.supplierA11y}
             placeholderTextColor={theme.muted}
-            style={{
-              width: "100%",
-              borderColor: theme.border,
-              borderWidth: 1,
-              borderRadius: MOBILE_V2_RADII.input,
-              backgroundColor: theme.surface,
-              color: theme.ink,
-              fontFamily: MOBILE_V2_FONT_MONO,
-              fontSize: MOBILE_V2_TYPE_SIZES.body,
-              paddingHorizontal: MOBILE_V2_SPACING["2xl"],
-              paddingVertical: MOBILE_V2_SPACING.xl,
-              writingDirection,
-              textAlign: isRtl ? "right" : "left",
-            }}
+            style={resolveFieldOpsInputStyle(
+              {
+                width: "100%",
+                borderColor: theme.border,
+                borderWidth: 1,
+                borderRadius: MOBILE_V2_RADII.input,
+                backgroundColor: theme.surface,
+                color: theme.ink,
+                fontFamily: MOBILE_V2_FONT_MONO,
+                fontSize: MOBILE_V2_TYPE_SIZES.body,
+                paddingHorizontal: MOBILE_V2_SPACING["2xl"],
+                paddingVertical: MOBILE_V2_SPACING.xl,
+                writingDirection,
+                textAlign: isRtl ? "right" : "left",
+              },
+              props.supplier,
+            )}
           />
         </FxCol>
 
@@ -227,13 +231,13 @@ export function MobileV2ReceiveSheet(
         {/* Reconciliation chip row — missing / surplus / verified. */}
         <FxRow gap={MOBILE_V2_SPACING.md} wrap>
           <FxChip theme={theme} dense tone="warning">
-            {formatFieldOpsTemplate(copy.missingChip, { count: missingLabel }, displayLocale)}
+            {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "missingChip", displayLocale, props.missingCount), { count: missingLabel }, displayLocale)}
           </FxChip>
           <FxChip theme={theme} dense tone="info">
-            {formatFieldOpsTemplate(copy.surplusChip, { count: surplusLabel }, displayLocale)}
+            {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "surplusChip", displayLocale, props.surplusCount), { count: surplusLabel }, displayLocale)}
           </FxChip>
           <FxChip theme={theme} dense tone="success">
-            {formatFieldOpsTemplate(copy.verifiedChip, { count: verifiedLabel }, displayLocale)}
+            {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "verifiedChip", displayLocale, props.verifiedCount), { count: verifiedLabel }, displayLocale)}
           </FxChip>
         </FxRow>
       </FxCol>

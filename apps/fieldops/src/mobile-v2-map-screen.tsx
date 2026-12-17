@@ -21,8 +21,8 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
+import { FxButton, FxCard, FxChip, FxCol, FxIconButton, FxRow } from "./mobile-v2-primitives";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
@@ -127,24 +127,21 @@ function MapBtn(props: {
 }): React.ReactElement {
   const { theme: t } = props;
   const isActive = props.active === true;
+  // #2177: the 40px bordered tile sits in a 44x44 tap box.
   return (
-    <Pressable
-      onPress={props.onPress}
-      accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel}
-      style={{
-        width: 40,
-        height: 40,
-        borderRadius: 12,
+    <FxIconButton
+      icon={props.icon}
+      iconSize={18}
+      slot={40}
+      tile={{
         backgroundColor: isActive ? t.accent : t.surface,
         borderColor: isActive ? t.accent : t.border,
-        borderWidth: 1,
-        alignItems: "center",
-        justifyContent: "center",
+        borderRadius: 12,
       }}
-    >
-      <FxIcon name={props.icon} size={18} color={isActive ? t.accentInk : t.ink} />
-    </Pressable>
+      color={isActive ? t.accentInk : t.ink}
+      accessibilityLabel={props.accessibilityLabel}
+      onPress={props.onPress}
+    />
   );
 }
 
@@ -300,13 +297,36 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
           ) : null}
         </View>
 
-        {/* Right rail control stack */}
+        {/* #2177: the control rail, the stop carousel and the active-stop card
+            share one column, so the rail's 44px boxes can never meet the
+            carousel, whatever the map height. Before, the rail sat at a fixed
+            top and the carousel at a fixed bottom offset, and they met on a
+            short map with an active stop. */}
         <View
+          pointerEvents="box-none"
           style={{
             position: "absolute",
             top: 60,
-            right: 12,
+            left: 0,
+            right: 0,
+            bottom: 12,
             rowGap: MOBILE_V2_SPACING.lg,
+          }}
+        >
+        {/* Right rail control stack: it takes the room above the carousel
+            (at least one box) and wraps into another column when the four
+            boxes do not fit. */}
+        <View
+          pointerEvents="box-none"
+          style={{
+            flex: 1,
+            minHeight: MIN_TOUCH_TARGET_PX,
+            flexDirection: "column",
+            flexWrap: "wrap",
+            alignContent: "flex-end",
+            paddingHorizontal: 12,
+            rowGap: MOBILE_V2_SPACING.lg,
+            columnGap: MOBILE_V2_SPACING.lg,
           }}
         >
           <MapBtn
@@ -346,12 +366,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
             paddingHorizontal: 12,
             columnGap: MOBILE_V2_SPACING.lg,
           }}
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: active !== null ? 186 : 12,
-          }}
+          style={{ flexGrow: 0, flexShrink: 0 }}
         >
           {upcoming.map((s) => {
             const isActive = active !== null && s.id === active.id;
@@ -417,16 +432,9 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
           })}
         </ScrollView>
 
-        {/* Floating active stop card */}
+        {/* Active stop card, below the carousel */}
         {active !== null ? (
-          <View
-            style={{
-              position: "absolute",
-              left: 12,
-              right: 12,
-              bottom: 12,
-            }}
-          >
+          <View style={{ marginHorizontal: 12 }}>
             <FxCard theme={theme} accent>
               <FxRow justify="space-between" align="center">
                 <Text
@@ -601,6 +609,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
             </FxCard>
           </View>
         ) : null}
+        </View>
       </View>
     </View>
   );

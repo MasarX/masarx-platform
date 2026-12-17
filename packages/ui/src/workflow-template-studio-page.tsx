@@ -13,8 +13,8 @@ import { WorkflowTemplateStudioActions } from "./workflow-template-studio-action
 import { WorkflowTemplateStepsBuilder } from "./workflow-template-steps-builder";
 import { WorkflowScheduleTriggersPanel } from "./workflow-schedule-triggers-panel";
 import { WorkflowRunTriggersPanel } from "./workflow-run-triggers-panel";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
-import { formatUiError, isolateForLocale } from "./utils";
+import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
+import { formatCapabilityDenied, formatUiError } from "./utils";
 import { resolvePaginationSettings } from "./pagination-utils";
 import { resolveColumns } from "./resource-page-utils";
 import { listAllResources } from "./resource-list-utils";
@@ -181,12 +181,11 @@ export async function WorkflowTemplateStudioPage({
     registry = null;
   }
 
-  try {
-    const me = await ui.me();
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  {
+    const { me } = requireCapabilityRead(await readCapabilities(ui));
     userCapabilities = Array.isArray(me?.capabilities) ? me.capabilities : null;
     timeZone = resolveUiTimeZone(me);
-  } catch (_error) {
-    userCapabilities = null;
   }
 
   try {
@@ -405,6 +404,11 @@ export async function WorkflowTemplateStudioPage({
   const runsColumns = resolveColumns(runsResource, runsList);
   const templateTitle = resolveTemplateTitle(detail);
   const templateStatus = resolveTemplateStatus(detail);
+  // Mirrors the workflow_template_steps update policy: shared (global) or active
+  // templates accept step writes only from users with system.write.
+  const templateWritable =
+    (normalizeText(detail?.scope_type) !== "global" && templateStatus !== "active") ||
+    hasCapability(resolveCapabilitySet(userCapabilities), "system.write");
   const scheduleTemplateGuide = resolveWorkflowScheduleTemplateGuide(steps);
   const resolvedTestIdPrefix = testIdPrefix?.trim() || "";
   const stepsCountLabel =
@@ -568,6 +572,7 @@ export async function WorkflowTemplateStudioPage({
                     resourceKey="workflow_template_steps"
                     workflowTemplateId={templateId}
                     templateStatus={templateStatus}
+                    templateWritable={templateWritable}
                     steps={steps}
                     runs={runs}
                     appBasePath={appBasePath}
@@ -611,6 +616,7 @@ export async function WorkflowTemplateStudioPage({
                     resourceKey="workflow_template_steps"
                     workflowTemplateId={templateId}
                     templateStatus={templateStatus}
+                    templateWritable={templateWritable}
                     steps={steps}
                     idKey="id"
                     reorder={stepsResource?.reorder ?? null}
@@ -680,6 +686,7 @@ export async function WorkflowTemplateStudioPage({
           >
             <ResourceDetail
               data={detail}
+              timeZone={timeZone}
               emptyMessage={t("template.notFound")}
               testIdPrefix={resolvedTestIdPrefix || undefined}
             />
@@ -854,9 +861,8 @@ export async function WorkflowTemplateStudioPage({
 
                     {webhookTriggersDeniedReason ? (
                       <div className="mt-4 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-xs text-ui-muted">
-                        {t("triggers.webhooks.denied", {
-                          capability: isolateForLocale(webhookTriggersDeniedReason),
-                        })}
+                        {t("triggers.webhooks.denied")}{" "}
+                        {formatCapabilityDenied(webhookTriggersDeniedReason, t("triggers.unavailable"))}
                       </div>
                     ) : webhookTriggersError ? (
                       <div className="mt-4 space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">

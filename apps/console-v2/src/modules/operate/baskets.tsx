@@ -269,7 +269,7 @@ function BasketPolicyChangeForm({
   onClose: () => void;
   onSubmit: (args: { value: Record<string, unknown>; dryRun: boolean }) => Promise<BasketPolicySubmissionResult>;
 }) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const [enabled, setEnabled] = useState(() => booleanSetting(initialValue.enabled));
   const [basketType, setBasketType] = useState(() => textSetting(initialValue.basket_type));
   const [openStates, setOpenStates] = useState(() => csvSettingText(initialValue.open_states));
@@ -440,10 +440,7 @@ function BasketPolicyChangeForm({
             ))}
             {customRouteSelectorCount > 0 ? (
               <span className="state__hint">
-                {fill(
-                  t(customRouteSelectorCount === 1 ? 'baskets.policy.customSelectorsOne' : 'baskets.policy.customSelectorsOther'),
-                  { n: customRouteSelectorCount },
-                )}
+                {tCount('baskets.policy.customSelectors', customRouteSelectorCount)}
               </span>
             ) : null}
           </div>

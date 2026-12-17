@@ -8,6 +8,11 @@ const accessReasons = new Set([
   "explicit_deny",
 ]);
 
+/** The generic missing-permission sentence. Always a string, so callers need no null check. */
+export function missingCapabilityReason(t?: ReturnType<typeof createUiTranslator>): string {
+  return (t ?? createUiTranslator("ui.navigation"))("disabled.missingCapability");
+}
+
 /** Convert access-evaluation codes to copy suitable for navigation and search. */
 export function resolveNavigationDisabledReason(
   reason: string | null | undefined,
@@ -17,7 +22,7 @@ export function resolveNavigationDisabledReason(
   const translate = t ?? createUiTranslator("ui.navigation");
   const trimmed = reason.trim();
   if (accessReasons.has(trimmed) || /^Requires .+ capability\.$/i.test(trimmed)) {
-    return translate("disabled.missingCapability");
+    return missingCapabilityReason(translate);
   }
   if (trimmed === "no_route") return translate("disabled.noRoute");
   if (!trimmed || !/\s/.test(trimmed)) {

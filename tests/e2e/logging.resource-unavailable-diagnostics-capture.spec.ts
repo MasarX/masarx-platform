@@ -3,11 +3,10 @@ import { loadDemoContext } from "./utils/demo-accounts";
 import { expectSignedIn, signInWithPassword } from "./utils/auth";
 import { getConsoleBaseUrl, getPortalBaseUrl } from "./utils/base-urls";
 import { isStrictE2EEnv } from "./utils/env";
-import { captureFullPage, isCaptureEnabled, resolveEvidencePath } from "./utils/evidence";
+import { captureFullPageIfEnabled, resolveEvidencePath } from "./utils/evidence";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
-const captureEnabled = isCaptureEnabled();
 const evidenceGroup = "ui-resource-unavailable-diagnostics";
 const evidencePath = (...segments: string[]) =>
   resolveEvidencePath(evidenceGroup, ...segments);
@@ -38,7 +37,6 @@ const appConfigs: AppConfig[] = [
 ];
 
 test.describe("resource unavailable diagnostics screenshots", () => {
-  test.skip(!captureEnabled, "Set E2E_CAPTURE_UI=1 to enable screenshot capture.");
   test.skip(!demoContext.available && !strict, demoContext.reason ?? "Demo accounts missing.");
 
   for (const config of appConfigs) {
@@ -82,7 +80,7 @@ test.describe("resource unavailable diagnostics screenshots", () => {
       await expect(summary).toBeVisible();
       await summary.click({ timeout: 20_000 });
 
-      await captureFullPage(page, evidencePath(`${config.label}-resource-unavailable.png`));
+      await captureFullPageIfEnabled(page, evidencePath, `${config.label}-resource-unavailable.png`);
     });
   }
 });

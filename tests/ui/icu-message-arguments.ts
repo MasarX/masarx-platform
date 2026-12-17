@@ -4,6 +4,8 @@ import type * as IcuParser from "@formatjs/icu-messageformat-parser";
 const { parse, TYPE } = process.getBuiltinModule("module")
   .createRequire(__filename)("@formatjs/icu-messageformat-parser") as typeof IcuParser;
 
+export { parse, TYPE };
+
 /**
  * Sorted ICU argument names of a message, including arguments nested in plural, select and tag
  * branches. Branch text such as `one {yesterday}` is not an argument. A parse error throws.

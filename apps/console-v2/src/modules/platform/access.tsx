@@ -25,6 +25,7 @@
 
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
+import { RoleName } from '@/components/RoleName';
 import { ScopePill } from '@/components/ScopePill';
 import { Dot } from '@/components/Dot';
 import { Chip } from '@/components/Chip';
@@ -58,7 +59,8 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { CapabilityEvalDrilldown } from '@/components/CapabilityEvalDrilldown';
 import { readAuthorizedConsoleScopeOverride } from '@/lib/scope-url';
-import { fill, fillNodes, useI18n, useT, type Translate } from '@/lib/i18n';
+import { fill, fillNodes, useFmtFields, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
+import { formatRoleName, roleDisplayName, type RoleNameSource } from '@masarx/config';
 
 interface PolicyCapability {
   key: string;
@@ -198,7 +200,8 @@ interface RbacAssignmentMutationEvidence {
   action: 'granted' | 'revoked';
   assignmentId: string | null;
   userLabel: string;
-  roleLabel: string;
+  // The role's key and stored name; the panel names it in the active language (#2298).
+  role: RoleNameSource;
   status: 'active' | 'revoked';
   reason?: string | null;
   correlationId?: string | null;
@@ -555,6 +558,10 @@ function accessTabs(t: Translate): Array<{ key: AccessTabKey; label: string }> {
 export function AccessModule() {
   const fieldId = useId();
   const t = useT();
+  const { locale } = useI18n();
+  const fmtFields = useFmtFields();
+  const tCount = useTCount();
+  const fmtNumber = useFmtNumber();
   const { user, scope, capabilities, hasCapability } = useIdentity();
   const myCaps = useMemo(() => new Set(capabilities), [capabilities]);
   const modal = useModal();
@@ -987,7 +994,7 @@ export function AccessModule() {
         : t('platformAccess.accessModule.policyEnforced');
   const roleCountPillLabel = rolesQuery.error
     ? t('platformAccess.accessModule.rolesUnavailable')
-    : fill(t('platformAccess.accessModule.roleCount'), { count: rolesQuery.data?.rows?.length ?? 0 });
+    : tCount('platformAccess.accessModule.roleCount', rolesQuery.data?.rows?.length ?? 0);
 
   const scopePath = access.data?.scope_path ?? [];
   const winningScopeType = access.data?.scope_type ?? 'global';
@@ -1004,7 +1011,7 @@ export function AccessModule() {
     };
     const editing = Boolean(existing);
     modal.open({
-      title: editing ? fill(t('platformAccess.accessModule.editRole'), { value: String(existing!.name || existing!.key) }) : t('platformAccess.accessModule.createAccessRole'),
+      title: editing ? fill(t('platformAccess.accessModule.editRole'), { value: formatRoleName(existing!, locale) }) : t('platformAccess.accessModule.createAccessRole'),
       body: (
         <RbacRoleEditorBody
           existing={existing}
@@ -1055,8 +1062,8 @@ export function AccessModule() {
                   await refetchRbacSurface();
                   pushToast(
                     editing
-                      ? fill(t('platformAccess.accessModule.accessRoleUpdated'), { value: String(name || key) })
-                      : fill(t('platformAccess.accessModule.accessRoleCreated'), { value: String(name || key) }),
+                      ? fill(t('platformAccess.accessModule.accessRoleUpdated'), { value: formatRoleName({ key, name }, locale) })
+                      : fill(t('platformAccess.accessModule.accessRoleCreated'), { value: formatRoleName({ key, name }, locale) }),
                     'good',
                   );
                   modal.close();
@@ -1072,7 +1079,7 @@ export function AccessModule() {
 
   const openRoleDelete = (role: RbacRoleRow) => {
     modal.open({
-      title: fill(t('platformAccess.accessModule.deactivateRole'), { key: String(role.key) }),
+      title: fill(t('platformAccess.accessModule.deactivateRole'), { value: formatRoleName(role, locale) }),
       body: (
         <div data-testid="rbac-role-delete-body">
           <p>
@@ -1099,7 +1106,7 @@ export function AccessModule() {
                 {
                   onSuccess: async () => {
                     await refetchRbacSurface();
-                    pushToast(fill(t('platformAccess.accessModule.accessRoleDeactivated'), { value: String(role.name || role.key) }), 'good');
+                    pushToast(fill(t('platformAccess.accessModule.accessRoleDeactivated'), { value: formatRoleName(role, locale) }), 'good');
                     modal.close();
                     drawer.close();
                   },
@@ -1170,7 +1177,7 @@ export function AccessModule() {
             >
               {grantableRoleOptions.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.name} · {r.key}
+                  {fmtFields([roleDisplayName(r, locale), r.key], ' · ')}
                 </option>
               ))}
             </select>
@@ -1202,7 +1209,7 @@ export function AccessModule() {
                       action: 'granted',
                       assignmentId: result.rbac_user_role_assignment_id ?? null,
                       userLabel: selectedUser ? userPickerLabel(selectedUser) : userId,
-                      roleLabel: selectedRole?.key ?? selectedRole?.name ?? roleId,
+                      role: selectedRole ? { key: selectedRole.key, name: selectedRole.name } : { key: roleId },
                       status: 'active',
                       correlationId:
                         typeof result.correlation_id === 'string' ? result.correlation_id : null,
@@ -1223,7 +1230,9 @@ export function AccessModule() {
   const openRevokeAssignment = (assignment: RbacUserRoleAssignmentRow) => {
     let reason = '';
     modal.open({
-      title: fill(t('platformAccess.accessModule.revokeRole'), { value: String(assignment.role_key ?? assignment.role_id) }),
+      title: fill(t('platformAccess.accessModule.revokeRole'), {
+        value: formatRoleName({ key: assignment.role_key, name: assignment.role_name }, locale) || assignment.role_id,
+      }),
       body: (
         <div data-testid="rbac-revoke-modal-body">
           <p
@@ -1274,14 +1283,16 @@ export function AccessModule() {
                       action: 'revoked',
                       assignmentId: result.rbac_user_role_assignment_id ?? assignment.id,
                       userLabel: assignment.user_email ?? assignment.user_full_name ?? assignment.user_id,
-                      roleLabel: assignment.role_key ?? assignment.role_name ?? assignment.role_id,
+                      role: { key: assignment.role_key ?? assignment.role_id, name: assignment.role_name },
                       status: 'revoked',
                       reason: reason.trim() || null,
                       correlationId:
                         typeof result.correlation_id === 'string' ? result.correlation_id : null,
                     });
                     pushToast(
-                      fill(t('platformAccess.accessModule.roleRevoked'), { value: String(assignment.role_name ?? assignment.role_key ?? assignment.role_id) }),
+                      fill(t('platformAccess.accessModule.roleRevoked'), {
+                        value: formatRoleName({ key: assignment.role_key, name: assignment.role_name }, locale) || assignment.role_id,
+                      }),
                       'good',
                     );
                     modal.close();
@@ -1299,7 +1310,7 @@ export function AccessModule() {
 
   const openApplyTemplate = (template: RbacRoleTemplateRow) => {
     modal.open({
-      title: fill(t('platformAccess.accessModule.applyTemplate'), { key: String(template.key) }),
+      title: fill(t('platformAccess.accessModule.applyTemplate'), { value: formatRoleName(template, locale) }),
       body: (
         <div data-testid="rbac-template-apply-body">
           <p
@@ -1353,7 +1364,7 @@ export function AccessModule() {
                     await refetchRbacSurface();
                     setTemplateApplyEvidence(result as RbacTemplateApplyResult);
                     pushToast(
-                      fill(t('platformAccess.accessModule.accessTemplateApplied'), { value: String(template.name || template.key) }),
+                      fill(t('platformAccess.accessModule.accessTemplateApplied'), { value: formatRoleName(template, locale) }),
                       'good',
                     );
                     modal.close();
@@ -1385,20 +1396,20 @@ export function AccessModule() {
     const roleTier = summary?.role_tier ?? null;
     const orgLabel = summary?.organization_label ?? null;
     drawer.open({
-      title: `${role.name} · ${role.key}`,
+      title: fmtFields([roleDisplayName(role, locale), role.key], ' · '),
       size: 'lg',
       body: (
         <div data-testid="rbac-role-drawer-body" style={{ padding: '12px' }}>
           <div style={{ display: 'flex', gap: '6px', marginBottom: '12px', flexWrap: 'wrap' }}>
             <Chip label={role.is_active ? t('platformAccess.accessModule.active') : t('platformAccess.accessModule.inactive')} kind={role.is_active ? 'good' : 'warn'} size="xs" />
             <Chip
-              label={fill(t('platformAccess.accessModule.permissions2'), { permCount: String(permCount) })}
+              label={tCount('platformAccess.accessModule.permissions2', permCount)}
               kind="info"
               size="xs"
               data-testid="rbac-role-drawer-permission-count"
             />
             <Chip
-              label={fill(t('platformAccess.accessModule.assignees'), { assignmentCount: String(assignmentCount) })}
+              label={tCount('platformAccess.accessModule.assignees', assignmentCount)}
               kind="info"
               size="xs"
               data-testid="rbac-role-drawer-assignment-count"
@@ -1530,7 +1541,7 @@ export function AccessModule() {
     const permissions = template.permission_values ?? [];
 
     drawer.open({
-      title: `${template.name} - ${template.key}`,
+      title: fmtFields([roleDisplayName(template, locale), template.key], ' - '),
       size: 'lg',
       body: (
         <div data-testid="rbac-template-drawer-body" style={{ padding: '12px' }}>
@@ -1541,7 +1552,7 @@ export function AccessModule() {
               size="xs"
             />
             <Chip
-              label={fill(t('platformAccess.accessModule.permissions3'), { value: String(template.permission_count ?? permissions.length) })}
+              label={tCount('platformAccess.accessModule.permissions3', template.permission_count ?? permissions.length)}
               kind="info"
               size="xs"
             />
@@ -1598,7 +1609,14 @@ export function AccessModule() {
 
   const ROLE_COLUMNS: DataTableColumn<RbacRoleRow>[] = [
     { key: 'key', label: t('platformAccess.accessModule.roleSlug'), mono: true, sortable: true, filterable: true },
-    { key: 'name', label: t('platformAccess.accessModule.name'), sortable: true, filterable: true },
+    {
+      key: 'name',
+      label: t('platformAccess.accessModule.name'),
+      sortable: true,
+      filterable: true,
+      render: (_raw, row) => <RoleName role={row} locale={locale} />,
+      searchText: (row) => roleDisplayName(row, locale),
+    },
     { key: 'description', label: t('platformAccess.accessModule.description') },
     { key: 'permission_count', label: t('platformAccess.accessModule.permissions'), align: 'right', sortable: true },
     { key: 'assignment_count', label: t('platformAccess.accessModule.assignees2'), align: 'right', sortable: true },
@@ -1618,7 +1636,13 @@ export function AccessModule() {
     { key: 'user_email', label: t('platformAccess.accessModule.user'), mono: true, sortable: true, filterable: true },
     { key: 'user_full_name', label: t('platformAccess.accessModule.name'), sortable: true, filterable: true },
     { key: 'role_key', label: t('platformAccess.accessModule.role'), mono: true, sortable: true, filterable: true },
-    { key: 'role_name', label: t('platformAccess.accessModule.roleName'), sortable: true },
+    {
+      key: 'role_name',
+      label: t('platformAccess.accessModule.roleName'),
+      sortable: true,
+      render: (_raw, row) => <RoleName role={{ key: row.role_key, name: row.role_name }} locale={locale} />,
+      searchText: (row) => roleDisplayName({ key: row.role_key, name: row.role_name }, locale),
+    },
     { key: 'assigned_at', label: t('platformAccess.accessModule.assigned'), format: 'datetime', sortable: true },
     {
       key: 'revoked_at',
@@ -1637,7 +1661,14 @@ export function AccessModule() {
 
   const TEMPLATE_COLUMNS: DataTableColumn<RbacRoleTemplateRow>[] = [
     { key: 'key', label: t('platformAccess.accessModule.templateKey'), mono: true, sortable: true, filterable: true },
-    { key: 'name', label: t('platformAccess.accessModule.name'), sortable: true, filterable: true },
+    {
+      key: 'name',
+      label: t('platformAccess.accessModule.name'),
+      sortable: true,
+      filterable: true,
+      render: (_raw, row) => <RoleName role={row} locale={locale} />,
+      searchText: (row) => roleDisplayName(row, locale),
+    },
     { key: 'description', label: t('platformAccess.accessModule.description') },
     { key: 'permission_count', label: t('platformAccess.accessModule.permissions'), align: 'right', sortable: true },
     {
@@ -1698,7 +1729,7 @@ export function AccessModule() {
         titlePlain={t('platformAccess.accessModule.titlePlain')}
         pills={[
           tenantId ? <ScopePill scopeType="tenant" scopeId={tenantId} /> : null,
-          <span key="cap" className="chip chip--xs mono">{fill(t('platformAccess.accessModule.capabilitiesGranted'), { grantedCount: String(grantedCount), totalCount: String(totalCount) })}</span>,
+          <span key="cap" className="chip chip--xs mono">{fill(tCount('platformAccess.accessModule.capabilitiesGranted', totalCount), { grantedCount: fmtNumber(grantedCount) })}</span>,
           <span key="rbac" className="chip chip--xs mono">{roleCountPillLabel}</span>,
           <span key="policy" className="chip chip--xs mono">{policyPillLabel}</span>,
         ].filter(Boolean) as ReactNode[]}
@@ -2142,7 +2173,7 @@ export function AccessModule() {
                   className="mono"
                 />
                 <Chip
-                  label={fillNodes(t('platformAccess.accessModule.role2'), { roleLabel: <bdi>{String(assignmentMutationEvidence.roleLabel)}</bdi> })}
+                  label={fillNodes(t('platformAccess.accessModule.role2'), { roleLabel: <bdi>{roleDisplayName(assignmentMutationEvidence.role, locale)}</bdi> })}
                   kind="neutral"
                   size="xs"
                   className="mono"
@@ -2173,7 +2204,7 @@ export function AccessModule() {
           ) : null}
           {!canApprove ? (
             <p className="state__hint" style={{ padding: '0 16px 16px' }}>
-              {t('platformAccess.accessModule.grantRevokeRequire')} <code className="mono">{t('platformAccess.accessModule.accessPolicyApprove')}</code>.
+              {t('platformAccess.accessModule.grantRevokeRequire')} {t('platformAccess.accessModule.accessPolicyApprove')}.
             </p>
           ) : null}
         </div>
@@ -2256,9 +2287,13 @@ export function AccessModule() {
                           style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}
                         >
                           <Dot kind={role.created ? 'good' : 'info'} />
-                          <code className="mono" style={{ fontSize: '11px' }}>
-                            {role.template_key ?? t('platformAccess.accessModule.template')}
-                          </code>
+                          <span style={{ fontSize: '11px' }}>
+                            {role.template_key ? (
+                              <RoleName role={{ key: role.template_key }} locale={locale} />
+                            ) : (
+                              t('platformAccess.accessModule.template')
+                            )}
+                          </span>
                           <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
                             {role.role_id ?? t('platformAccess.accessModule.rolePending')}
                           </span>
@@ -2286,7 +2321,7 @@ export function AccessModule() {
                 {(templatesQuery.data?.rows ?? []).map((tpl) => (
                   <span key={tpl.id} data-testid={`rbac-template-apply-${tpl.key}`}>
                     <Button
-                      label={fill(t('platformAccess.accessModule.apply2'), { key: String(tpl.key) })}
+                      label={fill(t('platformAccess.accessModule.apply2'), { value: formatRoleName(tpl, locale) })}
                       kind="ghost"
                       size="sm"
                       capability={CAP.ACCESS_POLICY_APPROVE}
@@ -2299,7 +2334,7 @@ export function AccessModule() {
           )}
           {!canApprove ? (
             <p className="state__hint" style={{ padding: '0 16px 16px' }}>
-              {t('platformAccess.accessModule.applyTemplateRequires')} <code className="mono">{t('platformAccess.accessModule.accessPolicyApprove')}</code>.
+              {t('platformAccess.accessModule.applyTemplateRequires')} {t('platformAccess.accessModule.accessPolicyApprove')}.
             </p>
           ) : null}
         </div>
@@ -2435,7 +2470,7 @@ export function AccessModule() {
           ) : null}
           {!canApprove ? (
             <p className="state__hint" style={{ padding: '0 16px 16px' }}>
-              {t('platformAccess.accessModule.approveDenyRequire')} <code className="mono">{t('platformAccess.accessModule.accessPolicyApprove')}</code>.
+              {t('platformAccess.accessModule.approveDenyRequire')} {t('platformAccess.accessModule.accessPolicyApprove')}.
             </p>
           ) : null}
         </div>

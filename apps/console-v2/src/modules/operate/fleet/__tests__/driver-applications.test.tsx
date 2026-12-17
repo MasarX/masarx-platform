@@ -474,7 +474,7 @@ describe('DriverApplicationsModule (CLAIM-FLEET-DRIVER-APPLICATIONS · D2 close-
 
     const requestDocs = await optionFor(/Request additional docs/i);
     expect(requestDocs).toHaveClass('is-disabled');
-    expect(requestDocs).toHaveTextContent(/Status rejected does not allow request_additional_docs/i);
+    expect(requestDocs).toHaveTextContent(/Status rejected does not allow request additional docs/i);
     await user.click(requestDocs).catch(() => undefined);
 
     expect(document.querySelector('.modal')).toBeNull();
@@ -659,7 +659,7 @@ describe('DriverApplicationsModule (CLAIM-FLEET-DRIVER-APPLICATIONS · D2 close-
     expect(screen.getByRole('button', { name: /Request additional docs/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Request additional docs/i })).toHaveAttribute(
       'title',
-      'Status rejected does not allow request_additional_docs',
+      'Status rejected does not allow request additional docs',
     );
     expect(reviewSpy).toHaveBeenCalledTimes(1);
     const args = reviewSpy.mock.calls[0]?.[0] as Record<string, unknown> | undefined;

@@ -70,7 +70,7 @@ const fill = (template: string, values: Record<string, string>) =>
 // Arabic hour agreement: one and two are words, 3-10 take the plural, 11 and up the singular.
 const arNumber = new Intl.NumberFormat('ar');
 const arCancelWindow = (hours: string) =>
-  `محظور بموجب shipment_operation_policy: الإلغاء متاح فقط خلال أول ${hours} من الإنشاء.`;
+  `لا يُسمح بالإلغاء إلا خلال أول ${hours} من إنشاء الشحنة.`;
 const arHours: Array<[number, string]> = [
   [1, 'ساعة واحدة'],
   [2, 'ساعتين'],
@@ -116,13 +116,13 @@ async function submitWith(fields: Record<string, string>) {
   return action({ status: 'idle' }, formData);
 }
 
-// Options allow every operation with the given modify fields; the change RPC returns `result`.
+// Options allow every operation but `return` with the given modify fields; the change RPC returns `result`.
 function mockRpc(result: { data?: unknown; error?: unknown } | (() => never)) {
   rpc.mockImplementation(async (name: string) => {
     if (name === 'shipment_amend_cancel_options_v1') {
       return { data: { operations: {
         modify: { allowed: true }, reschedule: { allowed: true }, address: { allowed: true },
-        cancel: { allowed: true }, return: { allowed: true }, bogus: { allowed: true },
+        cancel: { allowed: true }, bogus: { allowed: true },
       }, policy: { modify_allowed_fields: ['service_type'] } }, error: null };
     }
     if (typeof result === 'function') result();
@@ -172,8 +172,8 @@ describe.each(locales)('$name shipment amend and cancel', ({ locale, catalog, me
     expect(screen.getByLabelText(text(sac, 'latitudeOptional'))).toHaveAttribute('name', 'latitude');
     expect(screen.getByLabelText(text(sac, 'longitudeOptional'))).toHaveAttribute('name', 'longitude');
     const op = (name: string) => text(sac, `operationNames.${name}`);
-    expect(screen.getByText(fill(text(sac, 'blockedReason'), { reason: text(sac, 'operationUnavailable') }))).toBeInTheDocument();
-    expect(screen.getByText(fill(text(sac, 'blockedStatuses'), { operation: op('reschedule'), statuses: locale === 'ar' ? 'pending وcreated' : 'pending, created' }))).toBeInTheDocument();
+    expect(screen.getByText(fill(text(sac, 'blockedReason'), { operation: op('modify') }))).toBeInTheDocument();
+    expect(screen.getByText(fill(text(sac, 'blockedStatuses'), { operation: op('reschedule'), statuses: locale === 'ar' ? 'قيد الانتظار وتم الإنشاء' : 'Pending, Created' }))).toBeInTheDocument();
     expect(screen.getByText(fill(text(sac, 'blockedNotReturned'), { operation: op('address') }))).toBeInTheDocument();
     expect(screen.getByText(locale === 'ar'
       ? arCancelWindow(`${arNumber.format(24)} ساعة`)
@@ -205,10 +205,10 @@ describe.each(locales)('$name shipment amend and cancel', ({ locale, catalog, me
     await expect(action({ status: 'idle' }, invalid)).resolves.toMatchObject({ message: text(sac, 'chooseValidShipment') });
 
     const cases: Array<[Record<string, string>, string]> = [
-      [{ operation: 'missing' }, fill(text(sac, 'blockedDetail'), { detail: fill(text(sac, 'notReturnedAsAllowed'), { operation: 'missing' }) })],
+      [{ operation: 'return' }, fill(text(sac, 'blockedNotReturned'), { operation: text(sac, 'operationNames.return') })],
       [{ operation: 'bogus' }, text(sac, 'chooseValidOperation')],
       [{ operation: 'modify' }, text(sac, 'enterFieldToModify')],
-      [{ operation: 'modify', cod_amount: '10' }, fill(text(sac, 'modifyFieldsNotAllowed'), { fields: 'cod_amount' })],
+      [{ operation: 'modify', cod_amount: '10' }, fill(text(sac, 'modifyFieldsNotAllowed'), { fields: text(sac, 'codAmount') })],
       [{ operation: 'reschedule' }, text(sac, 'choosePromisedDeliveryDate')],
       [{ operation: 'address', line1: 'Line' }, text(sac, 'addressRequired')],
     ];

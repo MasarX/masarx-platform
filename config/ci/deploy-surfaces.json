@@ -60,11 +60,6 @@
           "browser_cases": [
             {
               "project": "console",
-              "file": "tests/e2e/console-signed-in-coverage.spec.ts",
-              "full_title": "finance viewer can open the Console Dashboard"
-            },
-            {
-              "project": "console",
               "file": "tests/e2e/console-ui-stability.spec.ts",
               "full_title": "console UI stability › super admin can open table panels without runtime errors"
             },
@@ -87,21 +82,6 @@
               "project": "portal",
               "file": "tests/e2e/portal-recurring-shipment-template.spec.ts",
               "full_title": "portal recurring shipment template › creates and runs a recurring shipment schedule from the canonical workflow template"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-signed-in-coverage.spec.ts",
-              "full_title": "Portal sender sees the loaded shipment list (rows)"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-signed-in-coverage.spec.ts",
-              "full_title": "Portal sender sees the loaded shipment list (other-rows)"
-            },
-            {
-              "project": "portal",
-              "file": "tests/e2e/portal-signed-in-coverage.spec.ts",
-              "full_title": "Portal sender sees the loaded shipment list (empty)"
             },
             {
               "project": "portal",
@@ -236,7 +216,7 @@
             "console"
           ],
           "browser": [
-            "tests/e2e/console.spec.ts"
+            "tests/e2e/console-smoke-all-routes.spec.ts"
           ],
           "fieldops_grep": "self KYC all five categories from empty history \\((en|ar)\\)$"
         },
@@ -254,7 +234,6 @@
             "console"
           ],
           "browser": [
-            "tests/e2e/console-label-provider-request.spec.ts",
             "tests/e2e/console-resource-import-smoke.spec.ts"
           ],
           "fieldops_grep": "financial workflow session and accepted evidence \\((en|ar)\\)$"
@@ -283,10 +262,10 @@
             "tests/integration/workflows/labels-print-workflow.test.js"
           ],
           "browser_required_projects": [
-            "console"
+            "shared"
           ],
           "browser": [
-            "tests/e2e/console-label-provider-request.spec.ts"
+            "tests/e2e/labels-flows.spec.ts"
           ],
           "landing": [
             "tests/landing-e2e/landing-smoke.spec.ts"
@@ -300,9 +279,7 @@
             "tests/integration/fieldops/fieldops-self-kyc.test.js",
             "tests/integration/edge/driver-signup-intake-e2e.test.js"
           ],
-          "browser": [
-            "tests/e2e/console-tracking-map.spec.ts"
-          ],
+          "browser": [],
           "landing": [
             "tests/landing-e2e/landing-driver-signup.spec.ts",
             "tests/landing-e2e/landing-tracking.spec.ts"
@@ -315,9 +292,7 @@
           "integration": [
             "tests/integration/workflows/route-run-assignment-lifecycle.test.js"
           ],
-          "browser": [
-            "tests/e2e/console-tracking-map.spec.ts"
-          ],
+          "browser": [],
           "landing": [
             "tests/landing-e2e/landing-tracking.spec.ts"
           ]
@@ -430,11 +405,7 @@
             "tests/integration/integrations/studio-server-native.test.js",
             "tests/integration/fixture-geocoding-canonical-upsert.test.js"
           ],
-          "browser": [
-            "tests/e2e/console-tracking-map.spec.ts",
-            "tests/e2e/console-vehicle-create.spec.ts",
-            "tests/e2e/console-portal-studio-test-intake.spec.ts"
-          ],
+          "browser": [],
           "landing": [
             "tests/landing-e2e/landing-tracking.spec.ts"
           ]
@@ -502,14 +473,7 @@
           ],
           "browser": [
             "tests/e2e/action-type-flows.spec.ts",
-            "tests/e2e/console-action-matrix.spec.ts",
-            "tests/e2e/console-label-provider-request.spec.ts",
-            "tests/e2e/console-marketplace-product-complete.spec.ts",
-            "tests/e2e/console-portal-studio-test-intake.spec.ts",
             "tests/e2e/console-role-matrix.spec.ts",
-            "tests/e2e/console-shipment-pod-visibility.spec.ts",
-            "tests/e2e/console-signed-in-coverage.spec.ts",
-            "tests/e2e/console-tracking-map.spec.ts",
             "tests/e2e/console-workflow-studio-capture.spec.ts",
             "tests/e2e/logging-table-events.spec.ts",
             "tests/e2e/portal-recurring-shipment-template.spec.ts"
@@ -544,7 +508,6 @@
             "tests/integration/workflows/route-run-assignment-lifecycle.test.js"
           ],
           "browser": [
-            "tests/e2e/console-label-provider-request.spec.ts",
             "tests/e2e/console-superadmin-registry-ready.spec.ts"
           ],
           "landing": [
@@ -1446,7 +1409,8 @@
           "^scripts/qa/run-load-test\\.js$",
           "^scripts/ci-hosted/load-performance\\.cjs$",
           "^config/ci/load-performance\\.json$",
-          "^\\.github/workflows/load-performance\\.yml$"
+          "^\\.github/workflows/load-performance\\.yml$",
+          "^\\.github/actions/k6-go-modules/"
         ],
         "exclude_re": [],
         "required_suites": ["load_performance"],

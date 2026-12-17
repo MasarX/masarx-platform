@@ -1,12 +1,23 @@
 import { expect, test } from "@playwright/test";
-import { DEMO_USERS, signIn } from "./helpers/app";
+import { STRINGS, TAB_SCREENS, drawerLink, menuButton, openShell } from "./helpers/app";
 
-test("opens the receiving shift summary and preferences through the modules menu", async ({ page }) => {
-  await signIn(page, DEMO_USERS.driver.email, DEMO_USERS.driver.password);
-  await page.getByTestId("mobile-menu-toggle").click();
-  await page.getByTestId("mobile-module-more").click();
-  await expect(page.getByTestId("mobile-driver-shift-status")).toBeVisible();
-  await expect(page.getByTestId("mobile-start-driver-shift")).toBeVisible();
-  await expect(page.getByTestId("mobile-end-driver-shift")).toBeVisible();
-  await expect(page.getByText("Display preferences", { exact: true })).toBeVisible();
+// The driver shift controls render only with a signed-in shift; the hosted
+// rider pickup case asserts them (tests/fieldops-e2e/fieldops-driver-smoke.spec.ts).
+test("opens display preferences and role controls through the drawer's More entry", async ({ page }) => {
+  await openShell(page);
+  await menuButton(page).click();
+  await drawerLink(page, "More").click();
+  await expect(TAB_SCREENS.More(page)).toBeVisible();
+  await expect(page.getByText(STRINGS.more.display, { exact: true }).first()).toBeVisible();
+  for (const theme of ["light", "dark"] as const) {
+    await expect(
+      page.getByTestId(`mobile-v2-theme-option-${theme}`),
+    ).toHaveAccessibleName(STRINGS.more.themeA11y.replace("{theme}", STRINGS.more.themeNames[theme]));
+  }
+  await expect(
+    page.getByRole("button", {
+      name: STRINGS.more.switchRole.replace("{role}", STRINGS.header.roles.driver),
+      exact: true,
+    }),
+  ).toBeVisible();
 });

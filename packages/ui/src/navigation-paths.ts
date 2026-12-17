@@ -49,11 +49,19 @@ export function stripBasePath(href: string, basePath?: string) {
   return suffix ? `${result}${suffix}` : result;
 }
 
+// Shared navigation publishes Console V2 destinations for these existing Next.js pages.
+const CONSOLE_V2_LOCAL_PATHS: Readonly<Record<string, string>> = {
+  "/insights/decisions": "/resources/decision_log",
+  "/insights/audit": "/security/audit-logs",
+  "/integrations/mapping": "/resources/mapping_configs",
+};
+
 export function normalizeAppHref(href: string, basePath?: string) {
   const trimmed = href.trim();
   if (!trimmed) return "";
   const normalizedBase = normalizeBasePath(basePath);
-  const normalizedHref = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  const { path, suffix } = splitSuffix(trimmed.startsWith("/") ? trimmed : `/${trimmed}`);
+  const normalizedHref = (CONSOLE_V2_LOCAL_PATHS[path] ?? path) + suffix;
   if (!normalizedBase) {
     return stripLegacyRootAppPrefix(dedupeLeadingSegment(normalizedHref));
   }
