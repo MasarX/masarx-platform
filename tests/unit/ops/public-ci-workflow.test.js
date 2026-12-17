@@ -1737,7 +1737,7 @@ unzip() { printf 'unpacked\n'; }
     const save = action.runs.steps.find(step => step.uses?.startsWith('actions/cache/save@'));
     expect(action.inputs['restore-only'].default).toBe('false');
     expect(action.outputs['workspace-cache-hit'].value).toContain('steps.workspace.outputs.cache-hit');
-    expect(install.if).toBe("inputs.keys-only != 'true' && inputs.restore-only != 'true'");
+    expect(install.if).toBe("inputs.deploy-tools != 'only' && inputs.keys-only != 'true' && inputs.restore-only != 'true'");
     expect(save.if).toContain("inputs.restore-only != 'true'");
   });
 });

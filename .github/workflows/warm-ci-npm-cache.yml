@@ -8,6 +8,9 @@ name: Warm CI caches
       - '**/package.json'
       - '**/.npmrc'
       - .nvmrc
+      - tooling/apps/deploy/package-lock.json
+      - scripts/ops/ci/supabase-cli-asset.js
+      - .github/actions/pinned-supabase/action.yml
       - scripts/ci-hosted/tasks.cjs
       - .github/actions/ci-workspace-dependencies/action.yml
       - .github/actions/ci-chromium/action.yml
@@ -83,6 +86,15 @@ jobs:
         with:
           save: 'true'
           download-cache-restored: ${{ steps.node.outputs.cache-hit == 'true' }}
+      - name: Populate the deployment tools cache
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          deploy-tools: only
+          save: 'true'
+      - name: Populate the pinned Supabase CLI cache
+        uses: ./.github/actions/pinned-supabase
+        with:
+          save: 'true'
       - name: Populate the pinned Deno cache
         uses: ./.github/actions/pinned-deno
         with:

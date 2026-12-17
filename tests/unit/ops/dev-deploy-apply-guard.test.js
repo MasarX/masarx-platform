@@ -570,8 +570,10 @@ test('holds every database push behind the guard and skips app deploys when supe
   expect(steps[guard].run).toBe('node scripts/deploy/apply-guard.cjs');
   const prepareDevEdge = "steps.guard.outputs.configured == 'true' && steps.apply_guard.outputs.superseded == 'false'";
   for (const step of steps.filter(step => step.uses || step.id === 'apply_guard')) {
-    // The pinned Deno action prepares Edge packages, so it also skips superseded runs, as its run step did.
-    expect(step.if).toBe(step.uses === './.github/actions/pinned-deno' ? prepareDevEdge : "steps.guard.outputs.configured == 'true'");
+    const preparesEdge = ['pinned-deno', 'ci-workspace-dependencies', 'pinned-supabase']
+      .some(action => step.uses === `./.github/actions/${action}`);
+    if (preparesEdge) expect(steps.indexOf(step)).toBeGreaterThan(guard);
+    expect(step.if).toBe(preparesEdge ? prepareDevEdge : "steps.guard.outputs.configured == 'true'");
   }
   const pushes = steps.filter(step => step.run?.includes('"$cli" db push'));
   expect(pushes.length).toBeGreaterThan(0);
