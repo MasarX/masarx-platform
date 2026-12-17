@@ -43,14 +43,23 @@ test('waits for dashboard hydration before opening details and checking the iden
 test('captures the core screens beyond Shipments for every app', () => {
   expect(Object.fromEntries(Object.entries(coreScreens).map(([app, list]) =>
     [app, list.map(({ screen, path, role }) => [screen, path, role].join(' '))]))).toEqual({
-    console: ['dispatch /operations/routes dispatcher'],
+    console: [
+      'dispatch /operations/routes dispatcher',
+      'queue /workflows/queue dispatcher',
+      'tasks /workflows/tasks dispatcher',
+    ],
     'console-v2': [
       'home / dispatcher',
       'dispatch /operate/dispatch dispatcher',
       'pickups /operate/pickups dispatcher',
       'exceptions /operate/exceptions dispatcher',
       'tracking /operate/tracking-map dispatcher',
+      'amend /operate/amend-cancel dispatcher',
+      'plans /operate/route-plans dispatcher',
+      'access /platform/access dispatcher',
       'cod /finance/cod finance_viewer',
+      'amend-denied /operate/amend-cancel finance_viewer',
+      'plans-denied /operate/route-plans finance_viewer',
     ],
     portal: ['create /resources/shipments/new sender_user'],
   });
@@ -76,6 +85,24 @@ test('waits for hydration, the new screen and a visible region before each core 
   expect(block.slice(hydrated)).toMatch(/screenshot\(page, screen, container, selector\.startsWith\('\.state--'\) \? undefined : heading\)/);
   // Every non-Console V2 capture still requires the masked signed-in identity.
   expect(spec).toContain("if (!v2) await expect(page.locator('[data-evidence-mask=\"context-identity\"]')).not.toHaveCount(0);");
+});
+
+test('writes a commit-bound record beside every capture and uploads both', () => {
+  expect(spec).toContain("if (!/^[0-9a-f]{40}$/.test(commit ?? '')) throw new Error(");
+  const shot = spec.indexOf("await check(state, 'screenshot'");
+  const record = spec.indexOf("await check(state, 'record'");
+  expect(shot).toBeGreaterThan(0);
+  expect(record).toBeGreaterThan(shot);
+  expect(spec.slice(record)).toMatch(
+    /image: name \+ '\.png', app, route: new URL\(page\.url\(\)\)\.pathname, state, role: activeRole,\s+locale, theme, viewport, commit,/,
+  );
+  const { jobs } = parse(readFileSync(resolve(root, '.github/workflows/public-ci.yml'), 'utf8'));
+  expect(previewSweepRun().split('\n')[0]).toBe('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+  const upload = jobs.ui.steps.find(step => step.name === 'Upload signed-in preview screenshots');
+  expect(upload.with.path.trim().split('\n')).toEqual([
+    '${{ runner.temp }}/signed-in-previews/*.png',
+    '${{ runner.temp }}/signed-in-previews/*.json',
+  ]);
 });
 
 test('admits every captured state and failure stage in the preview workflow log', () => {
@@ -160,6 +187,19 @@ describe('core screen fixture reads', () => {
     await expect(rpc(state, 'compute_cod_payment_collection_summary_v1')).resolves.toEqual({
       status: 200, body: { expected_amount: 0, collected_amount: 0, remitted_amount: 0, variance_amount: 0 },
     });
+  });
+
+  test('resolves the route plan thresholds for the core screens', async () => {
+    const thresholds = await rpc('plans', 'resolve_console_settings_v1', { p_category: 'route_plan_thresholds' });
+    expect(thresholds.status).toBe(200);
+    expect(thresholds.body[0].value).toEqual({ fail_count_warn: 2 });
+  });
+
+  test('registers manual review tasks only for the core screens', async () => {
+    const keys = async state => (await rpc(state, 'ui_read_registry_v1')).body.resources.map(({ key }) => key);
+    await expect(keys('queue')).resolves.toEqual(['shipments', 'manual_review_tasks']);
+    await expect(keys('dispatch')).resolves.toEqual(['shipments', 'manual_review_tasks']);
+    for (const state of ['empty', 'denied', 'dashboard']) await expect(keys(state)).resolves.toEqual(['shipments']);
   });
 
   test('keeps settings and COD reads out of the shipment states and unknown categories', async () => {

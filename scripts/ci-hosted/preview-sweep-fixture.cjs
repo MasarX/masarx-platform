@@ -43,10 +43,14 @@ const shipmentsNavigation = {
 };
 // Core screens beyond Shipments and the home dashboard. Each sweep role reaches one state per screen, and
 // `region` names the visible element that shows it (`phone` where the phone layout differs). `pickups.read`
-// belongs to no sweep role, so Console V2 Pickups shows the permission-denied state.
+// and `access_policy.read` belong to no sweep role, so Console V2 Pickups and Access show the permission-denied
+// state. The finance viewer has neither `shipments.read` nor `route_plans.read`, so it captures the denied
+// Amend/cancel and Route plans screens beside the dispatcher's empty ones.
 const coreScreens = {
   console: [
     { screen: 'dispatch', path: '/operations/routes', role: 'dispatcher', region: '[data-testid="console-route-operations-ready"]' },
+    { screen: 'queue', path: '/workflows/queue', role: 'dispatcher', region: '[data-testid="console-manual-review-queue-ready"]' },
+    { screen: 'tasks', path: '/workflows/tasks', role: 'dispatcher', region: '[data-testid="console-manual-review-tasks-ready"]' },
   ],
   'console-v2': [
     { screen: 'home', path: '/', role: 'dispatcher', region: '.state--empty' },
@@ -55,7 +59,12 @@ const coreScreens = {
     { screen: 'pickups', path: '/operate/pickups', role: 'dispatcher', region: '.state--denied' },
     { screen: 'exceptions', path: '/operate/exceptions', role: 'dispatcher', region: '.state--empty' },
     { screen: 'tracking', path: '/operate/tracking-map', role: 'dispatcher', region: '.tracking-map-layout' },
+    { screen: 'amend', path: '/operate/amend-cancel', role: 'dispatcher', region: '.state--empty' },
+    { screen: 'plans', path: '/operate/route-plans', role: 'dispatcher', region: '.state--empty' },
+    { screen: 'access', path: '/platform/access', role: 'dispatcher', region: '.state--denied' },
     { screen: 'cod', path: '/finance/cod', role: 'finance_viewer', region: '.state--empty' },
+    { screen: 'amend-denied', path: '/operate/amend-cancel', role: 'finance_viewer', region: '.state--denied' },
+    { screen: 'plans-denied', path: '/operate/route-plans', role: 'finance_viewer', region: '.state--denied' },
   ],
   portal: [
     { screen: 'create', path: '/resources/shipments/new', role: 'sender_user', region: '[data-testid="portal-shipment-manual-create-ready"]' },
@@ -71,6 +80,15 @@ const screenSettings = {
     zoom_padding: { lat: 0.01, lng: 0.01 },
   },
   cod_policy: { handover_sla_hours: 48, variance_tolerance_sar: 0, handover: { window_hours: 48, variance_threshold_sar: 0 } },
+  route_plan_thresholds: { fail_count_warn: 2 },
+};
+// The Next.js Console workflow queue and task screens read manual review tasks, which the fixture lists empty.
+const screenRegistry = {
+  resources: [...registry.resources, {
+    key: 'manual_review_tasks', relation: 'manual_review_tasks', capability_read: 'manual_review.read',
+    label: 'Manual review tasks', label_ar: 'مهام المراجعة اليدوية', id_column: 'id',
+    columns: [{ key: 'id', label: 'Reference', label_ar: 'المرجع' }],
+  }],
 };
 const journeyNavigation = [
   { id: 'operations', label: 'Operations', items: [
@@ -131,7 +149,7 @@ function createFixture(credentials = {}) {
         return reply(200, state === 'journey' ? { resources: [{
           key: 'route_plans', relation: 'route_plans', label: 'Route plans',
           capability_read: 'route_plans.read', id_column: 'id', columns: [],
-        }] } : registry);
+        }] } : screenStates.has(state) ? screenRegistry : registry);
       case 'ui_command_registry_v1': return reply(200, { commands: [] });
       case 'ui_resource_metrics_v1': return reply(200, { total: 0, columns: {} });
       case 'list_lookup_values_catalog_json_v1':
