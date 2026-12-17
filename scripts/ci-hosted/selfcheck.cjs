@@ -595,7 +595,7 @@ assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bu
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
-  './.github/workflows/main-fast-guard.yml': 4,
+  './.github/workflows/main-fast-guard.yml': 5,
   './.github/workflows/privacy-on-push.yml': 1,
   './.github/workflows/pr-hygiene.yml': 1,
 });
