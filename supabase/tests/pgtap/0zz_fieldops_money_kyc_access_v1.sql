@@ -345,7 +345,7 @@ BEGIN
   RETURN NEXT ok(public.user_has_capability_v1('finance.withdrawal.request'),
     'the default money-driver role explicitly grants withdrawal requests');
   RETURN NEXT is(api.request_fieldops_wallet_withdraw_v1(25, money_wallet_key)->>'state',
-    'user-type money driver can still request withdrawal');
+    'requested', 'user-type money driver can still request withdrawal');
 
   RETURN NEXT ok(public.user_has_capability_v1('kyc.write'),
     'the default money-driver role explicitly grants self KYC');
