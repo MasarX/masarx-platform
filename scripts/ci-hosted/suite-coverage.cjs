@@ -4,7 +4,8 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { browserSuites, appSpeedConfig } = require('./tasks.cjs');
+const { appSpeedConfig } = require('./tasks.cjs');
+const { browserSuites } = require('./browser-servers.cjs');
 const { listPlaywrightReport, playwrightCases } = require('./playwright-terminal.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, integrationShardFiles, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
@@ -139,7 +140,7 @@ function listJson(command, args, options) {
 }
 
 // Every browser run in public-ci goes through the terminal-ID runner, directly
-// or through a tasks.cjs browser command that calls runPlaywright.
+// or through a tasks.cjs or browser-servers.cjs command that calls runPlaywright.
 const rawPlaywright = /(?:@playwright\/test|\bplaywright)(?:@[^\s/]+)?(?:\/cli(?:\.js)?)?(?:\s+--)*\s+test\b|\btest:(?:e2e|a11y|visual)\b/;
 const allowedTaskBrowserInstall = /return run\(process\.execPath,\s*\[require\.resolve\(['"`]@playwright\/test\/cli['"`]\),\s*['"`]install['"`],\s*['"`]--with-deps['"`],\s*['"`]chromium['"`]\]\);/;
 // Console V2 visual comparison runs its workspace script inside the digest-pinned Playwright image
@@ -152,7 +153,7 @@ const allowedTaskVisual = [
 // playwright token (bin path, version pin, npx or shell string) is a raw run. Only the
 // terminal runner module and playwright.<name>.config files may be named.
 const rawTask = /@playwright\/test|\bplaywright\b(?!-terminal\.cjs\b|\.[\w-]+\.config\.(?:c?js|ts)\b)|\btest:(?:e2e|a11y|visual)\b/;
-function checkTerminalLegs(ci, tasksSource) {
+function checkTerminalLegs(ci, tasksSource, browserServersSource = '') {
   const raw = [];
   for (const [job, { steps = [] }] of Object.entries(ci.jobs)) {
     for (const { run } of steps) {
@@ -166,6 +167,7 @@ function checkTerminalLegs(ci, tasksSource) {
   const strippedTasks = [allowedTaskBrowserInstall, ...allowedTaskVisual]
     .reduce((source, allowed) => source.replace(allowed, ''), tasksSource);
   assert(!rawTask.test(strippedTasks), 'tasks.cjs runs Playwright without terminal-ID reconciliation');
+  assert(!rawTask.test(browserServersSource), 'browser-servers.cjs runs Playwright without terminal-ID reconciliation');
 }
 
 function checkPreviewLegs(legs) {
@@ -418,7 +420,11 @@ function ciCoverage(files, quarantine) {
   covered.add(workspace + '/vitest.config.ts');
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
-  checkTerminalLegs(ci, fs.readFileSync(path.join(__dirname, 'tasks.cjs'), 'utf8'));
+  checkTerminalLegs(
+    ci,
+    fs.readFileSync(path.join(__dirname, 'tasks.cjs'), 'utf8'),
+    fs.readFileSync(path.join(__dirname, 'browser-servers.cjs'), 'utf8'),
+  );
   const terminalRunner = 'node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |';
   const preview = step('ui', 'SWEEP_LOCALE="$locale" ' + terminalRunner);
   const localeLoop = [...preview.run.matchAll(/^for locale in (.+); do$/gm)];
@@ -441,7 +447,7 @@ function ciCoverage(files, quarantine) {
   addFiles(browserFiles, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', { ...sweepEnv, ...journeyStep.env }));
 
   for (const [suite, config] of Object.entries(browserSuites)) {
-    const browser = step('e2e', 'node scripts/ci-hosted/tasks.cjs ' + suite);
+    const browser = step('e2e', 'exec node scripts/ci-hosted/browser-servers.cjs ' + suite);
     addFiles(browserFiles, playwrightFiles(config, { ...process.env, ...browser.env }));
     covered.add(config);
   }

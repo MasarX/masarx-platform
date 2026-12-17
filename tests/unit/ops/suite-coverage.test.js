@@ -277,9 +277,10 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
   const workflowText = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8');
   const ci = parse(workflowText);
   const tasks = fs.readFileSync('scripts/ci-hosted/tasks.cjs', 'utf8');
+  const browserServers = fs.readFileSync('scripts/ci-hosted/browser-servers.cjs', 'utf8');
 
   test('every public-ci browser leg uses the reconciling runner and prints its summary', () => {
-    expect(() => checkTerminalLegs(ci, tasks)).not.toThrow();
+    expect(() => checkTerminalLegs(ci, tasks, browserServers)).not.toThrow();
     const filters = [...workflowText.matchAll(/-e '\/(\^PLAYWRIGHT-TERMINAL [^']+)\/p'/g)].map(match => new RegExp(match[1]));
     const legs = ci.jobs.ui.steps.filter(step => step.run?.includes('scripts/ci-hosted/playwright-terminal.cjs -c'));
     expect(legs.map(step => step.id)).toEqual(['preview-sweep', 'console-journeys']);
@@ -348,7 +349,12 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
     ['unpinned Playwright image', "const otherImage = 'mcr.microsoft.com/playwright:v1.65.1-noble';"],
   ])('rejects a tasks.cjs browser command that bypasses reconciliation: %s', (_label, snippet) => {
     const bypass = tasks + '\n' + snippet + '\n';
-    expect(() => checkTerminalLegs(ci, bypass)).toThrow('tasks.cjs runs Playwright without terminal-ID reconciliation');
+    expect(() => checkTerminalLegs(ci, bypass, browserServers)).toThrow('tasks.cjs runs Playwright without terminal-ID reconciliation');
+  });
+
+  test('rejects a browser-servers.cjs command that bypasses reconciliation', () => {
+    const bypass = browserServers + "\nrun(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', config]);\n";
+    expect(() => checkTerminalLegs(ci, tasks, bypass)).toThrow('browser-servers.cjs runs Playwright without terminal-ID reconciliation');
   });
 
   describe('with a real Playwright run', () => {
@@ -418,6 +424,38 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
         test('passes', () => {});`);
       await expect(runPlaywright(file, { env: env() })).rejects.toThrow(/Playwright failed/);
     });
+
+    // Deadline-bound or cancellable runs list and execute through the process-group runner.
+    const managed = () => ({ env: env(), timeout: 60_000, signal: new AbortController().signal });
+
+    test('a deadline-bound, cancellable run proves one terminal attempt per case', async () => {
+      const file = write("test('first', () => {});\ntest('second', () => {});");
+      const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        await expect(runPlaywright(file, managed())).resolves.toEqual({ planned: 2, executed: 2, reasons: [] });
+      } finally {
+        log.mockRestore();
+      }
+    }, 60_000);
+
+    test('a deadline-bound listing refuses suite retries without executing the case', async () => {
+      const marker = path.join(dir, 'executed');
+      const file = write(`test.describe.configure({ retries: 1 });
+        test('passes', () => { require('node:fs').writeFileSync(${JSON.stringify(marker)}, ''); });`);
+      await expect(runPlaywright(file, managed())).rejects.toThrow(/failed \(exit 1\)/);
+      expect(fs.existsSync(marker)).toBe(false);
+    }, 60_000);
+
+    test('a deadline-bound run fails if execution alone enables suite retries', async () => {
+      const file = write(`test.describe.configure({ retries: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? 1 : 0 });
+        test('passes', () => {});`);
+      const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        await expect(runPlaywright(file, managed())).rejects.toThrow(/failed \(exit 1\)/);
+      } finally {
+        log.mockRestore();
+      }
+    }, 60_000);
 
     test('refuses a name filter before running', async () => {
       await expect(runPlaywright(write("test('first', () => {});"), { env: env(), args: ['--grep', 'first'] }))

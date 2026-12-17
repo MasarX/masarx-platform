@@ -415,6 +415,8 @@ The `landing` project covers `tests/landing-e2e/`. By default it uses one worker
 
 The hosted browser job uses dedicated loopback configurations for [synthetic Landing E2E](../../scripts/ci-hosted/playwright.landing.config.cjs) and [Console V2 seed-mode axe](../../scripts/ci-hosted/playwright.console-a11y.config.cjs). Qualify full Next.js Console and Portal E2E separately with the origins above.
 
+Each hosted browser step starts its own app server and egress guard from the Playwright configuration. Server startup, Playwright discovery and test execution share the workflow step limit, with 15 seconds reserved for cleanup. Cancellation during discovery stops the listing before any test can launch. The step waits for both processes to stop and checks that both ports can be bound again. The [CI timing sample](../../.github/ci-timings.json) records the basis for the axe deadline.
+
 Landing specs inherit the test timeout from their Playwright config. The hosted log names each test when it starts. Its worker number identifies the named steps that follow.
 The hosted config also bounds idle worker shutdown and the whole suite. On a deadline the log names the active test and its named step when available, or the last test a worker completed. The browser job has a separate process deadline for a Playwright command that cannot shut down.
 
@@ -436,11 +438,18 @@ answers through that gateway before publishing the connection file. If the probe
 gets an unexpected HTTP status, startup reports the status and discards the
 response body.
 
-The same job starts `label-designer-assets` and `label-renderer` for Console.
+Each signed-in browser shard starts `label-designer-assets` and `label-renderer`.
 The renderer keeps Supabase JWT verification enabled. Each backend run generates
 its own renderer signing key and scoped JWTs and keeps them out of the browser
 connection file. Before publishing that file, startup uses the gateway JWT to
 check that the renderer rejects a request without a signed invocation token.
+If this probe fails, the `label renderer probe` line identifies the phase,
+elapsed milliseconds and HTTP status when available. A timeout can occur
+while awaiting headers, reading JSON or cancelling an unexpected response.
+Before teardown, startup counts observed gateway timeouts, worker boot
+failures and shutdowns, and container exits since the probe began. Missing
+counters mean capture was unavailable. The probe still runs once with a
+five-second deadline, and failure prevents publishing the connection file.
 
 The Console operator label print journey uses the real shipment command and a
 generated operator, shipment and synthetic shipping template bound across
