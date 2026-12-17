@@ -14,11 +14,33 @@ test('FieldOps inventories, discovers and executes the entire lane in band on UI
   fs.writeFileSync(path.join(cwd, 'config/tooling/jest.config.ui.fieldops.js'), '');
   fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ scripts: { 'test:ui:fieldops': 'jest' } }));
   const stub = path.join(cwd, 'runner.cjs');
+  const blobs = {
+    'config/ci/file-cost-policy.json': fs.readFileSync(path.resolve(__dirname, '../../config/ci/file-cost-policy.json'), 'utf8'),
+    'config/ci/ci-cost-gaps.json': JSON.stringify([{
+      cohort: 'full-unit', file: 'tests/unit/expired.test.js', observations: [],
+      cause: 'cold-history', owner: 'Delivery', original_due: '2020-01-01', status: 'active',
+    }]),
+  };
   fs.writeFileSync(stub, `
     const assert = require('node:assert/strict');
     const file = require('node:path').resolve('tests/ui/components/sample.test.tsx');
+    const base = 'a'.repeat(40);
+    const blobs = ${JSON.stringify(blobs)};
+    const durationMs = Number(process.env.WALL_MS);
     require('node:child_process').spawnSync = (command, args) => {
-      if (command === 'git') return { status: 0, stdout: args.includes('rev-parse') ? 'a'.repeat(40) : '' };
+      if (command === 'git') {
+        if (args.includes('rev-parse')) return { status: 0, stdout: base };
+        if (args.includes('ls-tree')) {
+          assert(args.includes(base));
+          const name = args.at(-1);
+          return { status: 0, stdout: Object.hasOwn(blobs, name) ? name + '\\0' : '' };
+        }
+        assert(args.includes('show'));
+        const name = args.at(-1).slice(base.length + 1);
+        assert.equal(args.at(-1), base + ':' + name);
+        assert(Object.hasOwn(blobs, name));
+        return { status: 0, stdout: blobs[name] };
+      }
       assert.equal(command, 'npm');
       assert(args.includes('test:ui:fieldops') && args.includes('--runInBand') && args.includes('--json'));
       assert(!args.some(arg => arg.startsWith('--shard') || arg === '--runTestsByPath'));
@@ -27,7 +49,7 @@ test('FieldOps inventories, discovers and executes the entire lane in band on UI
       const names = collecting ? ['A', 'B'] : JSON.parse(process.env.ACTUAL);
       const assertionResults = names.map(fullName => ({ fullName, status: collecting ? 'pending' : 'passed' }));
       const report = JSON.stringify({ success: true, wasInterrupted: false, numTotalTestSuites: 1, numTotalTests: names.length,
-        fileWalls: { [file]: { source: 'file-wall', start: 1, end: 4, durationMs: 3 } },
+        fileWalls: { [file]: { source: 'file-wall', start: 1, end: 1 + durationMs, durationMs } },
         testResults: [{ name: file, status: collecting ? 'skipped' : 'passed', assertionResults }] });
       if (collecting) return { status: 0, stdout: report };
       assert(args.some(arg => arg.endsWith('jest-file-wall.cjs')));
@@ -35,10 +57,11 @@ test('FieldOps inventories, discovers and executes the entire lane in band on UI
       return { status: 0 };
     };
   `);
-  for (const [actual, reason] of [[['B', 'A'], null], [['A'], 'MISSING_TEST_IDS'],
+  for (const [actual, reason, durationMs = 3] of [[['B', 'A'], null], [['A'], 'MISSING_TEST_IDS'],
+    [['A', 'B'], 'FILE_COST_CEILING_EXCEEDED', 30001],
     [['A', 'C'], 'UNEXPECTED_TEST_IDS'], [['A', 'A'], 'DUPLICATE_TEST_IDENTITIES']]) {
     const run = spawnSync(process.execPath, ['--require', stub, require.resolve('./jest.cjs'), 'ui:fieldops'], {
-      cwd, encoding: 'utf8', timeout: 5000, env: { ...process.env, ACTUAL: JSON.stringify(actual),
+      cwd, encoding: 'utf8', timeout: 5000, env: { ...process.env, ACTUAL: JSON.stringify(actual), WALL_MS: String(durationMs),
         JEST_SHARD: '1/2', JEST_DIAGNOSTIC_PROPOSAL: '', TIA_MODE: 'tia', TIA_TEST_FILES: 'tests/ui/other.test.ts' },
     });
     assert.equal(run.status, reason ? 1 : 0, run.stderr);
@@ -174,26 +197,38 @@ function createConsolidatedUnitFixture(t) {
   fs.writeFileSync(path.join(cwd, 'tests/unit/beta.test.js'), '');
   fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ scripts: { 'test:unit': 'jest' } }));
   const timings = JSON.stringify({ seconds: { 'tests/unit/alpha.test.js': 10, 'tests/unit/beta.test.js': 8 } });
+  const policyBlob = fs.readFileSync(path.resolve(__dirname, '../../config/ci/file-cost-policy.json'), 'utf8');
+  const defaultGapsBlob = JSON.stringify([{
+    cohort: 'full-unit', file: 'tests/unit/expired.test.js', observations: [],
+    cause: 'cold-history', owner: 'Delivery', original_due: '2020-01-01', status: 'active',
+  }]);
   const stub = path.join(cwd, 'runner.cjs');
   fs.writeFileSync(stub, `
     const assert = require('node:assert/strict');
     const fs = require('node:fs');
     const path = require('node:path');
+    const base = 'a'.repeat(40);
     const files = ['tests/unit/alpha.test.js', 'tests/unit/beta.test.js'].map(f => path.resolve(f));
     const casesByFile = {
       [files[0]]: ['alpha case 1', 'alpha case 2'],
       [files[1]]: ['beta case 1'],
     };
+    const policyBlob = ${JSON.stringify(policyBlob)};
+    const defaultGapsBlob = ${JSON.stringify(defaultGapsBlob)};
     require('node:child_process').spawnSync = (command, args, options) => {
       if (command === 'git') {
-        if (args.includes('rev-parse')) return { status: 0, stdout: 'a'.repeat(40) };
+        if (args.includes('rev-parse')) return { status: 0, stdout: base };
         if (args.includes('ls-tree')) {
+          assert(args.includes(base));
           const target = args.at(-1);
           return { status: 0, stdout: target + '\\0' };
         }
         if (args.includes('show')) {
           const spec = args.at(-1);
-          if (spec.endsWith('jest-unit-timings.json')) return { status: 0, stdout: process.env.TIMINGS };
+          assert(spec.startsWith(base + ':'), 'Expected pinned base blob lookup');
+          if (spec.endsWith(':config/ci/jest-unit-timings.json')) return { status: 0, stdout: process.env.TIMINGS };
+          if (spec.endsWith(':config/ci/file-cost-policy.json')) return { status: 0, stdout: policyBlob };
+          if (spec.endsWith(':config/ci/ci-cost-gaps.json')) return { status: 0, stdout: process.env.COST_GAPS || defaultGapsBlob };
           return { status: 0, stdout: '' };
         }
         return { status: 0, stdout: '' };
@@ -223,7 +258,9 @@ function createConsolidatedUnitFixture(t) {
       fs.appendFileSync(process.env.SHARD_LOG, options.env.JEST_SHARD + ':' + selected.map(f => path.basename(f)).join(',') + '\\n');
       const failShard = process.env.FAIL_SHARD || '';
       const failed = options.env.JEST_SHARD === failShard;
-      const fileWalls = Object.fromEntries(selected.map(file => [file, { source: 'file-wall', start: 1, end: 5, durationMs: 4 }]));
+      const wallByShard = process.env.WALL_MS_BY_SHARD ? JSON.parse(process.env.WALL_MS_BY_SHARD) : {};
+      const durationMs = Number(wallByShard[options.env.JEST_SHARD] ?? 4);
+      const fileWalls = Object.fromEntries(selected.map(file => [file, { source: 'file-wall', start: 1, end: 1 + durationMs, durationMs }]));
       const testResults = selected.map(file => ({
         name: file, status: failed ? 'failed' : 'passed',
         assertionResults: casesByFile[file].map((fullName, idx) => ({
@@ -380,4 +417,72 @@ test('consolidated Unit runner emits explicit empty partition proof for single-f
     unit: 'true', ui: 'false',
     partition_selection: JSON.stringify({ provenance: { ...context, producer_job: 'append-only', leg: '' }, unitFiles: null, vitest: false }),
   }, unitOutputs, {}), /empty full-suite/);
+});
+
+for (const [slowShard, slowFile] of [['1/2', 'tests/unit/alpha.test.js'], ['2/2', 'tests/unit/beta.test.js']]) {
+  test('consolidated Unit runner enforces per-file time ceiling on partition ' + slowShard, t => {
+    const { cwd, stub, timings } = createConsolidatedUnitFixture(t);
+    const output = path.join(cwd, 'github-output');
+    const shardLog = path.join(cwd, 'shards.log');
+    fs.writeFileSync(output, '');
+    fs.writeFileSync(shardLog, '');
+    const unitProv = { ...context, producer_job: 'unit', leg: '1' };
+    const run = spawnSync(process.execPath, ['--require', stub, require.resolve('./jest.cjs'), 'unit'], {
+      cwd, encoding: 'utf8', timeout: 5000,
+      env: {
+        ...process.env, TIMINGS: timings, SHARD_LOG: shardLog,
+        WALL_MS_BY_SHARD: JSON.stringify({ [slowShard]: 30001 }),
+        GITHUB_EVENT_NAME: 'push', GITHUB_SHA: context.tested_sha, GITHUB_OUTPUT: output,
+        PR_PARTITION_PROOF: 'true', GATE_PROVENANCE: JSON.stringify(unitProv),
+        JEST_SHARD: '1/1', JEST_DIAGNOSTIC_PROPOSAL: '', TIA_MODE: '', TIA_TEST_FILES: '',
+      },
+    });
+    assert.equal(run.status, 1);
+    assert.deepEqual(fs.readFileSync(shardLog, 'utf8').trim().split('\n'), [
+      '1/2:alpha.test.js', '2/2:beta.test.js',
+    ]);
+    const s1 = JSON.parse(fs.readFileSync(path.join(cwd, 'ci-reports/unit.1-of-2.json'), 'utf8'));
+    const s2 = JSON.parse(fs.readFileSync(path.join(cwd, 'ci-reports/unit.2-of-2.json'), 'utf8'));
+    const bad = slowShard === '1/2' ? s1 : s2;
+    const good = slowShard === '1/2' ? s2 : s1;
+    assert.equal(good.ok, true);
+    assert.equal(good.costIssues, undefined);
+    assert.equal(bad.ok, false);
+    assert(bad.reasons.includes('FILE_COST_CEILING_EXCEEDED'));
+    assert.deepEqual(bad.costIssues, [{
+      cohort: 'full-unit', file: slowFile, status: 'needs-confirmation', durationMs: 30001,
+    }]);
+    const outputs = parseStepOutput(output);
+    assert.ok(outputs.plan);
+    assert.equal(outputs.reports, undefined);
+  });
+}
+
+test('consolidated Unit runner records active comparison gaps in partition summary when within ceiling', t => {
+  const { cwd, stub, timings } = createConsolidatedUnitFixture(t);
+  const output = path.join(cwd, 'github-output');
+  const shardLog = path.join(cwd, 'shards.log');
+  fs.writeFileSync(output, '');
+  fs.writeFileSync(shardLog, '');
+  const unitProv = { ...context, producer_job: 'unit', leg: '1' };
+  const activeGap = JSON.stringify([{
+    cohort: 'fast-unit', file: 'tests/unit/beta.test.js', observations: [],
+    cause: 'cold-history', owner: 'Delivery', original_due: '2026-12-31', status: 'active',
+  }]);
+  const run = spawnSync(process.execPath, ['--require', stub, require.resolve('./jest.cjs'), 'unit'], {
+    cwd, encoding: 'utf8', timeout: 5000,
+    env: {
+      ...process.env, TIMINGS: timings, SHARD_LOG: shardLog, COST_GAPS: activeGap,
+      GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: context.tested_sha, GITHUB_OUTPUT: output,
+      PR_PARTITION_PROOF: 'true', GATE_PROVENANCE: JSON.stringify(unitProv),
+      JEST_SHARD: '1/1', JEST_DIAGNOSTIC_PROPOSAL: '', TIA_MODE: '', TIA_TEST_FILES: '',
+    },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const s1 = JSON.parse(fs.readFileSync(path.join(cwd, 'ci-reports/unit.1-of-2.json'), 'utf8'));
+  const s2 = JSON.parse(fs.readFileSync(path.join(cwd, 'ci-reports/unit.2-of-2.json'), 'utf8'));
+  assert.equal(s1.ok, true);
+  assert.equal(s1.costIssues, undefined);
+  assert.equal(s2.ok, true);
+  assert.deepEqual(s2.costIssues, [{ cohort: 'fast-unit', file: 'tests/unit/beta.test.js', status: 'gap' }]);
 });
