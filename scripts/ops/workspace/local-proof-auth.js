@@ -2,7 +2,6 @@
 /* eslint-disable no-console */
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
 const { createClient } = require('@supabase/supabase-js');
 const { loadEnv } = require('../../utils/load-env');
 
@@ -239,37 +238,15 @@ async function verifyPasswordGrant({
 
 function runProvisionDemoAccounts({
   manifestPath,
-  password,
-  env = process.env,
-  spawnSyncImpl = spawnSync,
   cwd = process.cwd(),
 } = {}) {
-  const manifestRel = path.relative(cwd, manifestPath) || path.join('tmp', 'demo-accounts.json');
-  const result = spawnSyncImpl(
-    process.execPath || 'node',
-    [
-      path.join('scripts', 'ops', 'provision-demo-accounts.js'),
-      '--out',
-      manifestRel,
-    ],
-    {
-      cwd,
-      env: {
-        ...env,
-        DEMO_ACCOUNTS_PROVISION_GUARD: 'enabled',
-        DEMO_PASSWORD: password,
-      },
-      encoding: 'utf8',
-    },
+  const manifestRel = manifestPath
+    ? (path.relative(cwd, manifestPath) || path.join('tmp', 'demo-accounts.json'))
+    : path.join('tmp', 'demo-accounts.json');
+  throw new Error(
+    `[local-proof-auth] --bootstrap is unsupported because standalone demo-account provisioning was removed (${manifestRel}). ` +
+      'Seed synthetic browser accounts with scripts/ci/nightly-local.cjs (browser-accounts) and pass --manifest or DEMO_ACCOUNTS_PATH.',
   );
-  const code = typeof result.status === 'number' ? result.status : 1;
-  if (code !== 0) {
-    const details = String(result.stderr || result.stdout || '').trim();
-    throw new Error(
-      `[local-proof-auth] Demo account bootstrap failed with code ${code}${details ? `: ${details}` : ''}`,
-    );
-  }
-  return { code, manifestRel };
 }
 
 async function runLocalProofAuth(options = {}) {
@@ -287,17 +264,7 @@ async function runLocalProofAuth(options = {}) {
   const password = resolvePassword({ args, env: process.env, manifest });
 
   if (isTruthy(args.bootstrap)) {
-    runProvisionDemoAccounts({
-      manifestPath,
-      password,
-      env: {
-        ...process.env,
-        ENV_FILE: process.env.ENV_FILE || envFile,
-      },
-      spawnSyncImpl: options.spawnSyncImpl || spawnSync,
-      cwd,
-    });
-    manifest = readJson(manifestPath);
+    runProvisionDemoAccounts({ manifestPath, cwd });
   }
 
   if (!manifest) {

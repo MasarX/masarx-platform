@@ -28,7 +28,7 @@ jobs:
   build:
     name: Build (${{ matrix.surface }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 4
     env:
       SURFACE: ${{ matrix.surface }}
     strategy:
@@ -40,6 +40,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           ref: ${{ github.sha }}
+          fetch-depth: ${{ github.job == 'fast-integration' && 2 || 1 }}
           persist-credentials: false
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
@@ -90,7 +91,7 @@ jobs:
   typecheck:
     name: Typecheck
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *checkout
       - *node
@@ -111,17 +112,76 @@ jobs:
   fast-integration:
     name: Fast integration
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 3
     env:
       JEST_RETRY_TIMES: '0'
     steps:
       - *checkout
+      - name: Check migration order and append-only history
+        timeout-minutes: 1
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: node scripts/ci-hosted/migrations.cjs --push "$BEFORE"
       - *node
       - *install
       - name: Run API caller and label layout integration tests
         timeout-minutes: 1
         run: |
-          npm run test:integration -- --runTestsByPath \
+          node scripts/ci-hosted/jest.cjs integration --runTestsByPath \
             tests/integration/api-caller-auth.test.js \
             tests/integration/label/layout-lint.test.js
+      - *summary
+
+  targeted-pgtap:
+    name: Targeted pgTAP
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - name: Record database job start
+        timeout-minutes: 1
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select targeted pgTAP files
+        id: select
+        timeout-minutes: 1
+        env:
+          BEFORE: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-hosted/tier2-pgtap.cjs select "$BEFORE"
+      - name: Setup Node
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Restore locked workspace dependencies
+        id: install
+        timeout-minutes: 2
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' }}
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          restore-only: 'true'
+      - name: Restore pinned pgTAP service image archives
+        timeout-minutes: 2
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' }}
+        uses: ./.github/actions/ci-pgtap-images
+        with:
+          integration: 'false'
+      - name: Run targeted pgTAP
+        id: pgtap
+        timeout-minutes: 9
+        if: ${{ !cancelled() && steps.select.outputs.run == 'true' }}
+        env:
+          PGTAP_ONLY_FILES: ${{ steps.select.outputs.files }}
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+          WORKSPACE_CACHE_HIT: ${{ steps.install.outputs.workspace-cache-hit }}
+          TIER2_PGTAP_JOB_TIMEOUT_MINUTES: '10'
+        run: node scripts/ci-hosted/tier2-pgtap.cjs run
       - *summary

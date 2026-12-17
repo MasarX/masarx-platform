@@ -10,8 +10,9 @@ import { PageContainer } from "./page-container";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
 import { formatUiError } from "./utils";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 import { createUiTranslator } from "./i18n";
+import { scrollRegionProps } from "./scroll-region";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
@@ -79,7 +80,6 @@ export async function WorkflowBindingsPage({
   const ui = createUiServerClient();
   const client = createServerClient({ allowCookieSet: false });
 
-  let meError: string | null = null;
   let bindingsError: string | null = null;
   let inventoryError: string | null = null;
   let capabilities: string[] = [];
@@ -89,17 +89,14 @@ export async function WorkflowBindingsPage({
   let bindingItems: BindingItem[] = [];
   let inventoryItems: InventoryItem[] = [];
 
-  try {
-    const me = await ui.me();
-    capabilities = me?.capabilities ?? [];
-    requestedScopeType ||= me?.access_scope?.scope_type ?? null;
-    requestedScopeId ||= me?.access_scope?.scope_id ?? null;
-    if (requestedScopeType === me?.access_scope?.scope_type &&
-        requestedScopeId === me?.access_scope?.scope_id) {
-      currentScopeLabel = me?.access_scope?.scope_label ?? null;
-    }
-  } catch (error) {
-    meError = formatUiError(error, t("errors.loadScope"));
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const { me } = requireCapabilityRead(await readCapabilities(ui));
+  capabilities = me?.capabilities ?? [];
+  requestedScopeType ||= me?.access_scope?.scope_type ?? null;
+  requestedScopeId ||= me?.access_scope?.scope_id ?? null;
+  if (requestedScopeType === me?.access_scope?.scope_type &&
+      requestedScopeId === me?.access_scope?.scope_id) {
+    currentScopeLabel = me?.access_scope?.scope_label ?? null;
   }
 
   const capabilitySet = resolveCapabilitySet(capabilities);
@@ -114,7 +111,12 @@ export async function WorkflowBindingsPage({
     if (error) {
       bindingsError = formatUiError(error, t("errors.loadBindings"));
     } else {
-      const items = arrayValue((data as Record<string, unknown> | null)?.items);
+      const result = recordValue(data);
+      // Tenant identity has no scope id. The bindings RPC resolves the requested organization.
+      if (requestedScopeType === "tenant" && result?.scope_type === "tenant") {
+        requestedScopeId ??= stringValue(result.scope_id);
+      }
+      const items = arrayValue(result?.items);
       bindingItems = items.filter(
         (item): item is BindingItem => Boolean(item) && typeof item === "object",
       );
@@ -225,7 +227,6 @@ export async function WorkflowBindingsPage({
             </div>
           </div>
         </div>
-        {meError ? <p className="mt-3 text-xs text-ui-muted">{meError}</p> : null}
       </Section>
 
       <Section
@@ -239,7 +240,10 @@ export async function WorkflowBindingsPage({
             {t("bindings.readRequired")}
           </div>
         ) : bindingsError ? (
-          <div className="rounded-xl border border-ui-border/60 bg-ui-surface/70 p-4 text-sm text-ui-muted">
+          <div
+            className="rounded-xl border border-ui-border/60 bg-ui-surface/70 p-4 text-sm text-ui-muted"
+            data-testid={`${testIdPrefix}-error`}
+          >
             {bindingsError}
           </div>
         ) : bindingItems.length === 0 ? (
@@ -247,7 +251,7 @@ export async function WorkflowBindingsPage({
             {t("bindings.empty")}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div {...scrollRegionProps(t("bindings.title"), "overflow-x-auto")}>
             <table className="min-w-full text-left text-sm" data-testid={`${testIdPrefix}-bindings-table`}>
               <thead className="text-xs uppercase tracking-wide text-ui-muted">
                 <tr className="border-b border-ui-border/60">
@@ -366,7 +370,10 @@ export async function WorkflowBindingsPage({
         collapseKey="workflow-bindings.inventory"
       >
         {inventoryError ? (
-          <div className="rounded-xl border border-ui-border/60 bg-ui-surface/70 p-4 text-sm text-ui-muted">
+          <div
+            className="rounded-xl border border-ui-border/60 bg-ui-surface/70 p-4 text-sm text-ui-muted"
+            data-testid={`${testIdPrefix}-inventory-error`}
+          >
             {inventoryError}
           </div>
         ) : inventoryItems.length === 0 ? (

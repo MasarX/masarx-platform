@@ -1,4 +1,5 @@
 import { StyleSheet } from "react-native";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { type ThemeTokens } from "./mobile-theme";
 
 // This module pairs the token SSOT in `./mobile-theme` with a React Native
@@ -136,7 +137,7 @@ export function buildThemedStyles(tokens: ThemeTokens) {
       paddingVertical: spacing.md,
       borderRadius: radius.md,
       backgroundColor: color.accent,
-      minHeight: 44,
+      minHeight: MIN_TOUCH_TARGET_PX,
       justifyContent: "center",
     },
     primaryButtonText: {
@@ -153,7 +154,7 @@ export function buildThemedStyles(tokens: ThemeTokens) {
       borderWidth: 1,
       borderColor: color.border,
       backgroundColor: color.cardBg,
-      minHeight: 44,
+      minHeight: MIN_TOUCH_TARGET_PX,
       justifyContent: "center",
     },
     secondaryButtonText: {

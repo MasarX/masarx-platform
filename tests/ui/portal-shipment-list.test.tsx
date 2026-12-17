@@ -14,7 +14,7 @@ jest.mock("next/navigation", () => ({
   useParams: () => ({}),
 }));
 
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { createUiClient } from "@masarx/api";
 import { createUiServerClient } from "@masarx/api/server";
 import {
@@ -28,6 +28,8 @@ import { renderWithIntl } from "./test-utils";
 
 const mockedCreateUiServerClient = createUiServerClient as unknown as jest.Mock;
 const mockedCreateUiClient = createUiClient as unknown as jest.Mock;
+// The removed Search debounce control's former EN and AR labels (#2262).
+const removedDebounceLabel = /^(Search debounce|تأخير البحث)$/;
 
 const DEV_SHIPMENTS_RESOURCE = {
   key: "shipments",
@@ -130,6 +132,71 @@ describe.each([
 ] as const)("PortalShipmentListPage (%s)", (locale, messages) => {
   const copy = messages.ui.portalShipmentList;
 
+  it("starts the status catalog while waiting for the registry but gates shipment data", async () => {
+    process.env.NEXT_PUBLIC_LOCALE = locale;
+    const ui = createSenderClientMock();
+    let finishRegistry!: () => void;
+    const pendingRegistry = new Promise<void>((resolve) => {
+      finishRegistry = resolve;
+    });
+    const readRegistry = ui.readRegistry.getMockImplementation()!;
+    ui.readRegistry.mockImplementationOnce(async () => {
+      await pendingRegistry;
+      return readRegistry();
+    });
+    mockedCreateUiServerClient.mockReturnValue(ui);
+
+    const page = PortalShipmentListPage({ appBasePath: "/portal", searchParams: {} });
+    try {
+      await waitFor(() => expect(ui.listLookupValues).toHaveBeenCalledWith("shipment_status"));
+      expect(ui.listResource).not.toHaveBeenCalled();
+    } finally {
+      finishRegistry();
+      await page;
+    }
+    expect(ui.listLookupValues).toHaveBeenCalledTimes(1);
+    expect(ui.listResource).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads shipments with scoped pagination while the status catalog is pending", async () => {
+    process.env.NEXT_PUBLIC_LOCALE = locale;
+    let finishLookups!: () => void;
+    const pendingLookups = new Promise<void>((resolve) => {
+      finishLookups = resolve;
+    });
+    const ui = createSenderClientMock({
+      settingsPreview: jest.fn().mockResolvedValue({
+        value: { default_page_size: 17, allowed_sizes: [17, 50] },
+      }),
+    });
+    const readLookups = ui.listLookupValues.getMockImplementation()!;
+    ui.listLookupValues.mockImplementationOnce(async () => {
+      await pendingLookups;
+      return readLookups();
+    });
+    mockedCreateUiServerClient.mockReturnValue(ui);
+
+    const page = PortalShipmentListPage({ appBasePath: "/portal", searchParams: {} });
+    try {
+      await waitFor(() => {
+        expect(ui.settingsPreview).toHaveBeenCalledWith({
+          category: "ui_pagination",
+          scopeType: "sender",
+          scopeId: "sender-1",
+        });
+        expect(ui.listResource).toHaveBeenCalledWith(
+          "shipments", {}, 17, 0, { key: "created_at", direction: "desc" }
+        );
+      });
+    } finally {
+      finishLookups();
+      await page;
+    }
+
+    renderWithIntl(await page, { locale, messages });
+    expect(screen.getByTestId("portal-resource-row-0")).toBeVisible();
+  });
+
   it("renders customer shipment rows with status, delivery date, missing-date fallback, detail links, and no operator controls", async () => {
     process.env.NEXT_PUBLIC_LOCALE = locale;
     const ui = createSenderClientMock();
@@ -181,9 +248,9 @@ describe.each([
     expect(row1).not.toHaveTextContent(/\bnull\b|\bundefined\b/i);
 
     // Operator-only toolbar controls must never appear.
-    expect(screen.queryByText(messages.ui.resourceTable.search.debounceLabel)).not.toBeInTheDocument();
+    expect(screen.queryByText(removedDebounceLabel)).not.toBeInTheDocument();
     expect(screen.queryByText(messages.ui.resourcePage.actions.manage)).not.toBeInTheDocument();
-    expect(screen.queryByTestId("portal-resource-table-search-debounce")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("portal-resource-table-table-search-debounce")).not.toBeInTheDocument();
     expect(screen.queryByTestId("portal-resource-create-action")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^(Import|استيراد)$/ })).not.toBeInTheDocument();
   });
@@ -507,8 +574,8 @@ describe("Portal shipment detail preservation and whole-class operator control r
     );
 
     expect(screen.getByTestId("portal-resource-ready")).toBeVisible();
-    expect(screen.queryByTestId("portal-resource-table-search-debounce")).not.toBeInTheDocument();
-    expect(screen.queryByText(enMessages.ui.resourceTable.search.debounceLabel)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("portal-resource-table-table-search-debounce")).not.toBeInTheDocument();
+    expect(screen.queryByText(removedDebounceLabel)).not.toBeInTheDocument();
     expect(screen.queryByText(enMessages.ui.resourcePage.actions.manage)).not.toBeInTheDocument();
   });
 });

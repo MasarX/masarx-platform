@@ -591,7 +591,7 @@ function GroupBlock({
 }
 
 function ConditionEditor({ rule, triggers, onSave, onCancel }: ConditionBuilderProps) {
-  const { t } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const [tree, setTree] = useState<ConditionGroup>(() => fromLegacyFlat(rule.condition));
 
   const sourceTriggers = triggers.filter((entry) => entry.rule_id === rule.id);
@@ -615,7 +615,7 @@ function ConditionEditor({ rule, triggers, onSave, onCancel }: ConditionBuilderP
 
   function save() {
     if (errors.length) {
-      pushToast(fill(t(errors.length === 1 ? 'platformAlerts.conditionEditor.fixValidationErrorOne' : 'platformAlerts.conditionEditor.fixValidationErrorOther'), { length: String(errors.length) }), 'danger');
+      pushToast(tCount('platformAlerts.conditionEditor.fixValidationError', errors.length), 'danger');
       return;
     }
     onSave(flatLegacy ?? { jsonlogic }, jsonlogic);
@@ -625,9 +625,9 @@ function ConditionEditor({ rule, triggers, onSave, onCancel }: ConditionBuilderP
     <div className="wf-cond-builder" data-testid="alerts-cond-builder">
       <p className="state__hint">
         {t('platformAlerts.conditionEditor.visualConditionBuilder')}{' '}
-        <span className="mono">{t('platformAlerts.conditionEditor.alertRulesCondition')}</span>{' '}
+        {t('platformAlerts.conditionEditor.alertRulesCondition')}{' '}
         {t('platformAlerts.conditionEditor.whenRoundTrippable')}{' '}
-        <span className="mono">{t('platformAlerts.conditionEditor.workflowBindings')}</span>.
+        {t('platformAlerts.conditionEditor.workflowBindings')}.
       </p>
       <div className="wf-cond-builder__grid">
         <div className="wf-cond-builder__main">
@@ -650,7 +650,7 @@ function ConditionEditor({ rule, triggers, onSave, onCancel }: ConditionBuilderP
               label={
                 totalSample === 0
                   ? t('platformAlerts.conditionEditor.noRecentTriggersFor')
-                  : fill(t('platformAlerts.conditionEditor.recentTriggersMatch'), { overallPass: String(overallPass), totalSample: String(totalSample) })
+                  : fill(tCount('platformAlerts.conditionEditor.recentTriggersMatch', totalSample), { overallPass: fmtNumber(overallPass) })
               }
               kind={
                 totalSample === 0
@@ -718,7 +718,7 @@ function ConditionEditor({ rule, triggers, onSave, onCancel }: ConditionBuilderP
       </div>
       <div className="wf-cond-builder__footer">
         <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-          {errors.length ? fill(t(errors.length === 1 ? 'platformAlerts.conditionEditor.blockerOne' : 'platformAlerts.conditionEditor.blockerOther'), { length: String(errors.length) }) : t('platformAlerts.conditionEditor.readyToSave')}
+          {errors.length ? tCount('platformAlerts.conditionEditor.blocker', errors.length) : t('platformAlerts.conditionEditor.readyToSave')}
         </span>
         <div style={{ flex: 1 }} />
         <Button label={t('platformAlerts.conditionEditor.cancel')} kind="ghost" onClick={onCancel} />
@@ -801,7 +801,6 @@ function TestRuleBody({ rule, triggers }: TestRuleBodyProps) {
             label={t('platformAlerts.testRuleBody.alertRuleTestPayload')}
             kind="danger"
             size="xs"
-            className="mono"
           />
         ) : null}
         {!parsed.ok ? (
@@ -1389,7 +1388,7 @@ export function AlertsModule() {
           </div>
           <div className="state__hint" style={{ padding: '8px 4px 0' }}>
             {t('platformAlerts.alertsModule.routesThrough')}{' '}
-            <span className="mono">{t('platformAlerts.alertsModule.alertsCreateRule')}</span>{' '}
+            {t('platformAlerts.alertsModule.alertsCreateRule')}{' '}
             {t('platformAlerts.alertsModule.whenConnectedPreviewOnly')}
           </div>
         </div>

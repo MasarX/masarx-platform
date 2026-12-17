@@ -250,6 +250,48 @@
                 <p class="form-status" data-track-proof-status></p>
               </article>
               <p class="track-pod-plain" data-track-proof-plain data-i18n="track_pod_unavailable" hidden>Proof is not available for this delivery. Contact the sender if you need help.</p>
+              <article class="card card-pad track-feedback" data-track-feedback aria-labelledby="track-feedback-title" hidden>
+                <div class="track-panel-head">
+                  <h3 id="track-feedback-title" tabindex="-1" data-track-feedback-title data-i18n="track_feedback_title">Rate your delivery</h3>
+                  <span class="track-lock" data-i18n="track_feedback_pill">One rating</span>
+                </div>
+                <!-- The form stays shown and holds the card's one status region (WCAG 4.1.3); only its fields hide after sending. -->
+                <form class="track-feedback-body" data-track-feedback-body novalidate>
+                <div class="track-form" data-track-feedback-form hidden>
+                  <fieldset class="track-feedback-stars" role="radiogroup" aria-labelledby="track-feedback-legend" data-track-feedback-stars>
+                    <legend id="track-feedback-legend" data-i18n="track_feedback_legend">How was your delivery?</legend>
+                  </fieldset>
+                  <p class="track-feedback-choice" aria-hidden="true" data-track-feedback-choice hidden></p>
+                  <label class="field">
+                    <span data-i18n="track_feedback_comment_label">Comment (optional)</span>
+                    <textarea name="comment" rows="4" maxlength="1000" aria-describedby="track-feedback-counter" data-i18n-placeholder="track_feedback_comment_placeholder" placeholder="Tell us what went well or what we can improve." data-track-feedback-comment></textarea>
+                  </label>
+                  <p class="track-option-counter" id="track-feedback-counter" data-track-feedback-counter></p>
+                  <button class="btn btn-primary" type="submit" data-track-feedback-submit data-i18n="track_feedback_submit">Send feedback</button>
+                </div>
+                <div class="track-feedback-done" data-track-feedback-done hidden>
+                  <dl class="track-definition">
+                    <dt data-i18n="track_feedback_done_rating">Rating</dt>
+                    <dd class="track-feedback-done-rating"><span class="track-feedback-glyphs" aria-hidden="true" data-track-feedback-done-glyphs></span><span data-track-feedback-done-rating></span></dd>
+                  </dl>
+                  <dl class="track-definition" data-track-feedback-done-comment-row hidden>
+                    <dt data-i18n="track_feedback_done_comment">Comment</dt>
+                    <dd class="track-feedback-done-comment" data-track-feedback-done-comment></dd>
+                  </dl>
+                  <dl class="track-definition" data-track-feedback-done-time-row hidden>
+                    <dt data-i18n="track_feedback_done_submitted">Sent</dt>
+                    <dd data-track-feedback-done-time></dd>
+                  </dl>
+                </div>
+                <div class="track-feedback-live" role="status" data-track-feedback-live>
+                  <div class="track-courier-notice" data-track-feedback-notice hidden>
+                    <strong data-track-feedback-notice-title></strong>
+                    <p data-track-feedback-notice-text></p>
+                  </div>
+                  <p class="form-status" id="track-feedback-status" data-track-feedback-status></p>
+                </div>
+                </form>
+              </article>
               <div class="track-request-banner" data-track-request-banner hidden>
                 <span class="track-request-banner-badge" data-track-request-banner-badge></span>
                 <p class="track-request-banner-text" data-track-request-banner-text></p>

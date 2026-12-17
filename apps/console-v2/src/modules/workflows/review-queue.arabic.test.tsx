@@ -41,7 +41,7 @@ describe('ReviewQueueModule in Arabic', () => {
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
     expect(englishT('workflowReviewQueue.filters.mine')).toBe('Assigned to me');
-    expect(englishT('workflowReviewQueue.reviewQueueModule.taskCountOther')).toBe('{count} tasks');
+    expect(englishT('workflowReviewQueue.reviewQueueModule.taskCount.other')).toBe('{count} tasks');
     expect(lookup(ar, 'workflowReviewQueue.filters.mine')).toBe('المُسندة إليّ');
     expect(lookup(ar, 'workflowReviewQueue.sortModes.sla_due')).toBe('موعد اتفاقية مستوى الخدمة');
   });

@@ -2,9 +2,8 @@
 
 import * as React from "react";
 import { createUiTranslator } from "../../i18n";
+import { scrollRegionProps } from "../../scroll-region";
 import type { TemplateBlock } from "./canvas-types";
-
-const t = createUiTranslator("ui.labelDesigner.canvas");
 
 type CanvasLayersPanelProps = {
   blocks: TemplateBlock[];
@@ -25,6 +24,8 @@ export function CanvasLayersPanel({
   onSelect,
   onBlocksChange,
 }: CanvasLayersPanelProps) {
+  // Built in the component, like the block catalog's, so it reads the locale at mount, not at import.
+  const t = React.useMemo(() => createUiTranslator("ui.labelDesigner.canvas"), []);
   const toggleVisibility = React.useCallback(
     (index: number, e: React.MouseEvent) => {
       e.stopPropagation();
@@ -54,7 +55,7 @@ export function CanvasLayersPanel({
       <p className="text-xs font-semibold tracking-wide text-ui-muted">
         {t("layers")}
       </p>
-      <div className="max-h-48 overflow-y-auto space-y-0.5">
+      <div {...scrollRegionProps(t("layerListLabel"), "max-h-48 overflow-y-auto space-y-0.5")}>
         {/* Render in reverse order so top layer is first */}
         {[...blocks].map((block, _originalIndex) => {
           const index = blocks.indexOf(block);

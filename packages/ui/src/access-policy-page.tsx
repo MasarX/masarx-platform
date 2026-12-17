@@ -11,8 +11,9 @@ import { createUiTranslator } from "./i18n";
 import { buildTestId } from "./test-ids";
 import { labelFromKey } from "./resource-query";
 import { formatReferenceValue } from "./resource-utils";
-import { formatUiError, getCapabilityDenial, isolateForLocale } from "./utils";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { formatCapabilityDenied, formatUiError, getCapabilityDenial } from "./utils";
+import { missingCapabilityReason } from "./navigation-disabled-reason";
+import { hasCapability, readCapabilities, requireCapabilityRead, resolveCapabilitySet } from "./capabilities";
 
 type AccessPolicyPageProps = {
   appLabel: string;
@@ -71,11 +72,8 @@ export async function AccessPolicyPage({
   const effectiveRequestLabel = requestLabel ?? t("request.label");
   const requestTestId = buildTestId(testIdPrefix, "request");
   const buildDetailTestId = (suffix: string) => `${testIdPrefix}-${suffix}`;
-  try {
-    me = await ui.me();
-  } catch (_error) {
-    me = null;
-  }
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  me = requireCapabilityRead(await readCapabilities(ui)).me;
 
   const normalizedScope = normalizeUiScope({
     scopeType: me?.access_scope?.scope_type ?? null,
@@ -111,9 +109,7 @@ export async function AccessPolicyPage({
         type="button"
         variant="ghost"
         disabled
-        title={t("request.requiresCapability", {
-          capability: isolateForLocale(requestCapabilityKey),
-        })}
+        title={formatCapabilityDenied(requestCapabilityKey, missingCapabilityReason())}
         data-testid={requestTestId}
       >
         {effectiveRequestLabel}
@@ -127,9 +123,8 @@ export async function AccessPolicyPage({
   }
 
   if (errorMessage && capabilityDenial) {
-    deniedMessage = capabilityDenial.capability
-      ? t("request.requiresCapability", { capability: isolateForLocale(capabilityDenial.capability) })
-      : errorMessage;
+    // formatUiError already wrote the denial through formatCapabilityDenied (#2319).
+    deniedMessage = errorMessage;
     errorMessage = null;
   }
 

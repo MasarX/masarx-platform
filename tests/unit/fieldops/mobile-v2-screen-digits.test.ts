@@ -139,7 +139,7 @@ test("Route and Today ETAs keep Latin digits and a separate cache key in ar-AE",
 
 test.each(TODAY_LOCALES)("today shows every count and the distance in %s digits", (locale, strings, d) => {
   renderIn(locale, React.createElement(MobileV2TodayScreen, {
-    theme, locale, done: 3, total: 8, pending: 4, failed: 1, slaRisk: 2, etaFinish: "17:40", distanceKm: 12,
+    theme, locale, done: 3, total: 8, pending: 4, failed: 1, slaRisk: 7, etaFinish: "17:40", distanceKm: 12,
     codExpected: 150, codCurrency: "SAR",
     blockers: ["A", "B", "C", "D", "E", "F"].map((key) => ({ key, title: `Check ${key}` })),
     activeStop: { id: "stop-1", seq: 5, customer: "Test Recipient", address: "Test Address", sla: "10:30", cod: 50, codCurrency: "SAR", fragile: false, parcels: 47 },
@@ -151,9 +151,9 @@ test.each(TODAY_LOCALES)("today shows every count and the distance in %s digits"
     t.preShiftNeeded.replace("{count}", d.blockers),
     `${d.done}/${d.total}`,
     `${d.pct}%`,
-    t.pendingFailed.replace("{pending}", d.pending).replace("{failed}", d.failed),
+    strings === EN_STRINGS ? "4 pending · 1 failed" : d === LATIN ? "4 معلّقات · فاشلة واحدة" : "٤ معلّقات · فاشلة واحدة",
     strings.stop.distanceKm.replace("{km}", d.km),
-    t.slaRiskOther.replace("{count}", d.sla),
+    strings === EN_STRINGS ? "7 stops at SLA risk" : d === LATIN ? "محطات معرّضة لخطر تجاوز مهلة الخدمة: 7" : "محطات معرّضة لخطر تجاوز مهلة الخدمة: ٧",
     t.continueA11y.replace("{seq}", d.seq),
     t.continueStop.replace("{seq}", d.seq),
     t.parcels.replace("{count}", d.parcels),
@@ -175,7 +175,7 @@ describe.each(TODAY_LOCALES)("shell and map in %s", (locale, strings, d) => {
 
   test("the sync banner shows the queued count in the label and the chip", () => {
     renderIn(locale, React.createElement(SyncBanner, { online: false, syncing: false, queueCount: 47 }));
-    expect(shown()).toContain(strings.shell.pendingOffline.replace("{count}", d.parcels));
+    expect(shown()).toContain(strings.shell.pendingOfflineMany.replace("{count}", d.parcels));
     expect(shown()).toContain(strings.shell.queuedRequests.replace("{count}", d.parcels));
   });
 
@@ -186,7 +186,7 @@ describe.each(TODAY_LOCALES)("shell and map in %s", (locale, strings, d) => {
     });
     renderIn(locale, tabs(47));
     const label = language === "ar" ? "المهام" : "Tasks";
-    expect(shown()).toContain(strings.shell.tabPending.replace("{label}", label).replace("{count}", d.parcels));
+    expect(shown()).toContain(strings.shell.tabPendingMany.replace("{label}", label).replace("{count}", d.parcels));
     expect(screen.getByText(d.parcels)).toBeTruthy();
     if (d === LATIN) expect(shown()).not.toMatch(/[٠-٩]/);
     cleanup();

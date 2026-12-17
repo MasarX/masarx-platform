@@ -133,7 +133,8 @@ describe("stop detail location text and the saved stop label (#1153)", () => {
     expect(screen.getAllByText("Stop 2 · Test Customer").length).toBeGreaterThan(0);
     cleanup();
     renderMap("ar-SA", savedReadback(MAIN_STORED_LABEL));
-    expect(screen.getAllByText("المحطة \u2068٢\u2069 · \u2068Test Customer\u2069").length).toBeGreaterThan(0);
+    // #2143: Latin words of this monospace line render in their own runs, so match the line's full text.
+    expect(screen.getAllByText((own, el) => own !== "" && el?.textContent === "المحطة \u2068٢\u2069 · \u2068Test Customer\u2069").length).toBeGreaterThan(0);
     expect(screen.queryAllByText(MAIN_STORED_LABEL)).toHaveLength(0);
   });
 });

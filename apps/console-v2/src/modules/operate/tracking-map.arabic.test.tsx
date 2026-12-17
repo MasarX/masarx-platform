@@ -26,7 +26,7 @@ describe('TrackingMapModule in Arabic', () => {
 
   it('keeps the English strings the trunk tests assert', () => {
     expect(englishT('trackingMap.pills.category')).toBe('Clustering policy');
-    expect(englishT('trackingMap.legendOther')).toBe('Clustering: {grid}px grid, {n} shipments minimum. Click a cluster to zoom.');
+    expect(englishT('trackingMap.legend.other')).toBe('Clustering: {grid}px grid, {count} shipments minimum. Click a cluster to zoom.');
     expect(ar.trackingMap.pills.category).not.toBe(englishT('trackingMap.pills.category'));
   });
 });

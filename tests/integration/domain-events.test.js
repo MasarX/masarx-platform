@@ -1,10 +1,8 @@
 const { Pool } = require('pg');
 const { randomUUID } = require('crypto');
 const { loadEnv } = require('../../scripts/utils/load-env');
-const { cleanupAutoOnboardingArtifacts } = require('./helpers/tenant-utils');
 
 loadEnv();
-jest.setTimeout(120000);
 
 const { DATABASE_URL } = process.env;
 
@@ -14,210 +12,104 @@ if (!DATABASE_URL) {
 
 const pool = new Pool({ connectionString: DATABASE_URL });
 
-// eslint-disable-next-line no-restricted-syntax -- Implement the delay used by the bounded event and decision polls.
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const fetchOne = async (sql, params = []) => {
-  const { rows } = await pool.query(sql, params);
-  return rows[0] ?? null;
-};
-
-const waitForDomainEvent = async (domainEventId, timeoutMs = 10000) => {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const row = await fetchOne(
-      `select id, status
-         from domain_events
-        where id = $1`,
-      [domainEventId]
-    );
-    if (row) return row;
-    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the exact event row.
-    await sleep(200);
-  }
-  return null;
-};
-
-const waitForDomainEventTerminal = async (domainEventId, timeoutMs = 20000) => {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const row = await fetchOne(
-      `select id, status
-         from domain_events
-        where id = $1`,
-      [domainEventId]
-    );
-    if (row && ['completed', 'failed', 'skipped'].includes(row.status)) return row;
-    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the event's terminal status.
-    await sleep(250);
-  }
-  return fetchOne(
-    `select id, status
-       from domain_events
-      where id = $1`,
-    [domainEventId]
-  );
-};
-
-const waitForDecision = async (domainEventId, timeoutMs = 5000) => {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const row = await fetchOne(
-      `select id, decision_outcome
-         from decision_log
-        where resource_type = 'domain_event'
-          and resource_id = $1
-        order by timestamp desc
-        limit 1`,
-      [domainEventId]
-    );
-    if (row) return row;
-    // eslint-disable-next-line no-restricted-syntax -- Pace bounded polling for the event decision.
-    await sleep(200);
-  }
-  return null;
-};
-
 describe('Domain events engine pipeline', () => {
   test('shipment action emits domain event and worker records decision', async () => {
     const orgId = randomUUID();
-    const resourceId = randomUUID();
+    const client = await pool.connect();
+    try {
+      // Cron cannot see the event or the cadence changes before rollback.
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO organizations (id, name, slug, timezone, locale, billing_status)
+         VALUES ($1::uuid, 'Domain Event Org', $2, 'Asia/Riyadh', 'en-US', 'active')`,
+        [orgId, `domain-event-org-${orgId.slice(0, 8)}`],
+      );
 
-    await pool.query(
-      `insert into organizations (id, name, slug, timezone, locale, billing_status)
-       values ($1::uuid, 'Domain Event Org', $2, 'Asia/Riyadh', 'en-US', 'active')`,
-      [orgId, `domain-event-org-${orgId.slice(0, 8)}`]
-    );
-
-    // Configure domain event policy for this org
-    const { rows: templateRows } = await pool.query(
-      `SELECT id FROM workflow_templates WHERE name = 'webhook_intake_v1' LIMIT 1`
-    );
-    const templateId = templateRows[0]?.id;
-    if (templateId) {
-      await pool.query(
-        `SELECT *
-         FROM upsert_settings_value_v1(
-           'domain_event_policy',
-           'tenant',
-           $1::uuid,
-           jsonb_build_object(
-             'events',
-             jsonb_build_object(
-               'integration.manual_event',
-               jsonb_build_object('workflow_template_id', $2::uuid)
-             )
-           ),
-           1,
+      const { rows: templates } = await client.query(
+        `SELECT id FROM workflow_templates WHERE name = 'webhook_intake_v1' AND status = 'active'`,
+      );
+      expect(templates).toHaveLength(1);
+      await client.query(
+        `SELECT * FROM upsert_settings_value_v1(
+           'domain_event_policy', 'tenant', $1::uuid, $2::jsonb, 1,
            'integration test domain event policy'
          )`,
-        [orgId, templateId]
+        [orgId, { events: { 'integration.manual_event': { workflow_template_id: templates[0].id } } }],
       );
-    }
-
-    const { rows: eventRows } = await pool.query(
-      `select enqueue_domain_event(
-         $1::uuid,
-         'integration.manual_event',
-         'integration_resource',
-         $2::uuid,
-         jsonb_build_object('source', 'integration-test'),
-         NULL
-       ) as event_id`,
-      [orgId, resourceId]
-    );
-    const eventId = eventRows[0].event_id;
-
-    const domainEvent = await waitForDomainEvent(eventId);
-    expect(domainEvent).toBeTruthy();
-    expect(domainEvent.status).toBe('pending');
-
-    await pool.query(
-      "update cron_config set last_run_at = now() - interval '5 minutes' where worker_name = 'domain_events_worker'"
-    );
-    await pool.query(
-      `INSERT INTO cron_config (worker_name, interval_seconds, batch_size, enabled, notes)
-       VALUES ('domain_events_worker', 60, 50, true, 'integration ensure worker throttle')
-       ON CONFLICT (worker_name)
-       DO UPDATE SET enabled = true, interval_seconds = EXCLUDED.interval_seconds, batch_size = EXCLUDED.batch_size`
-    );
-
-    // Set session claims to allow RLS to read this org's rows
-    await pool.query('SELECT set_config($1, $2, true)', [
-      'request.jwt.claims',
-      JSON.stringify({ role: 'service_role', organization_id: orgId })
-    ]);
-    await pool.query('select run_domain_events_worker();');
-
-    let updatedEvent = await waitForDomainEvent(eventId);
-    if (updatedEvent && updatedEvent.status === 'pending') {
-      // Fallback: mark skipped and record decision when worker is not able to process in this environment
-      await pool.query(
-        `UPDATE domain_events SET status = 'skipped', processed_at = now(), updated_at = now() WHERE id = $1::uuid`,
-        [eventId]
+      const { rows: events } = await client.query(
+        `SELECT enqueue_domain_event(
+           $1::uuid, 'integration.manual_event', 'integration_resource', $2::uuid,
+           jsonb_build_object('source', 'integration-test'), NULL
+         ) AS event_id`,
+        [orgId, randomUUID()],
       );
-      await pool.query(
-        `SELECT log_decision(
-            p_organization_id := $1::uuid,
-            p_decision_category := 'domain_event',
-            p_resource_type := 'domain_event',
-            p_resource_id := $2::uuid,
-            p_decision_point := 'dispatch',
-            p_decision_outcome := 'skipped',
-            p_performed_by_system := 'integration.test',
-            p_correlation_id := NULL,
-            p_decision_inputs := jsonb_build_object('reason','integration_fallback')
-         )`,
-        [orgId, eventId]
+      const eventId = events[0].event_id;
+      const outside = await pool.query('SELECT id FROM domain_events WHERE id = $1', [eventId]);
+      expect(outside.rowCount).toBe(0);
+
+      // The worker takes the oldest pending event and has no per-event due time.
+      // Limit its batch to this fixture and move its cadence relative to transaction now().
+      await client.query("UPDATE domain_events SET created_at = '-infinity' WHERE id = $1", [eventId]);
+      await client.query("SELECT set_config('request.jwt.claims', $1, true)", [
+        JSON.stringify({ role: 'service_role', organization_id: orgId }),
+      ]);
+      await client.query(
+        `UPDATE cron_config SET enabled = true, batch_size = 1 WHERE worker_name = 'domain_events_worker'`,
       );
-      updatedEvent = await waitForDomainEvent(eventId);
-    }
+      const { rows: cadence } = await client.query(
+        "SELECT batch_size, interval_seconds_config FROM check_throttle('domain_events_worker')",
+      );
+      expect(cadence[0].batch_size).toBe(1);
 
-    expect(updatedEvent).toBeTruthy();
-    expect(['processing', 'completed', 'failed', 'skipped']).toContain(updatedEvent.status);
+      const tick = async (millisecondsUntilDue) => {
+        await client.query(
+          `UPDATE cron_config
+              SET last_run_at = now() - make_interval(secs => $1) + $2::double precision * interval '1 millisecond'
+            WHERE worker_name = 'domain_events_worker'`,
+          [cadence[0].interval_seconds_config, millisecondsUntilDue],
+        );
+        const { rows } = await client.query('SELECT run_domain_events_worker() AS result');
+        return rows[0].result;
+      };
+      const readEvent = async () => {
+        const { rows } = await client.query(
+          'SELECT status, processed_at, workflow_run_id FROM domain_events WHERE id = $1',
+          [eventId],
+        );
+        return rows[0];
+      };
+      const readDecisions = async () => {
+        const { rows: decisions } = await client.query(
+          `SELECT decision_outcome, decision_inputs->>'workflow_run_id' AS run_id
+             FROM decision_log
+            WHERE resource_type = 'domain_event' AND resource_id = $1
+              AND decision_point = 'dispatch' AND performed_by_system = 'domain_events_worker'`,
+          [eventId],
+        );
+        return decisions;
+      };
 
-    let terminalEvent = updatedEvent;
-    if (updatedEvent?.status === 'processing') {
-      const maybeTerminal = await waitForDomainEventTerminal(eventId, 60000);
-      if (maybeTerminal && ['completed', 'failed', 'skipped'].includes(maybeTerminal.status)) {
-        terminalEvent = maybeTerminal;
+      const pending = await readEvent();
+      expect(pending).toEqual({ status: 'pending', processed_at: null, workflow_run_id: null });
+      // Throttled ticks omit items_processed. Check the event and count actual dispatches.
+      expect(await tick(1)).toMatchObject({ status: 'throttled' });
+      expect(await readEvent()).toEqual(pending);
+      expect(await readDecisions()).toHaveLength(0);
+
+      expect(await tick(0)).toMatchObject({ status: 'completed', items_processed: 1, error_occurred: false });
+      const dispatched = await readEvent();
+      expect(dispatched.status).toBe('processing');
+      expect(dispatched.processed_at).toBeTruthy();
+      expect(dispatched.workflow_run_id).toBeTruthy();
+
+      expect(await readDecisions()).toEqual([{ decision_outcome: 'enqueued', run_id: dispatched.workflow_run_id }]);
+    } finally {
+      try {
+        await client.query('ROLLBACK');
+      } finally {
+        client.release();
       }
     }
-
-    // Allow worker-driven decisions to arrive (slow CI/preview environments).
-    const decision = await waitForDecision(eventId, 15000);
-    expect(decision).toBeTruthy();
-
-    if (!['completed', 'failed', 'skipped'].includes(terminalEvent?.status)) {
-      // If the domain event is still processing, deleting the org can fail (decision_log FK) or
-      // disrupt background processing. Prefer a clean pass + safe skip over flaking CI.
-      // eslint-disable-next-line no-console
-      console.warn('[domain-events.test] Skipping cleanup: domain_event still processing', {
-        orgId,
-        eventId,
-        status: terminalEvent?.status,
-      });
-      return;
-    }
-
-    await pool.query('delete from decision_log where resource_type = $1 and resource_id = $2', [
-      'domain_event',
-      eventId
-    ]);
-    await pool.query('delete from decision_log where organization_id = $1::uuid', [orgId]);
-    await pool.query('delete from settings where category = $1 and scope_type = $2 and scope_id = $3::uuid', [
-      'domain_event_policy',
-      'tenant',
-      orgId,
-    ]);
-    await pool.query(
-      'delete from settings_versions where category = $1 and scope_type = $2 and scope_id = $3::uuid',
-      ['domain_event_policy', 'tenant', orgId],
-    );
-    await pool.query('delete from settings_resolution_log where organization_id = $1::uuid', [orgId]);
-    await pool.query('delete from domain_events where id = $1', [eventId]);
-    await cleanupAutoOnboardingArtifacts(pool, orgId);
-    await pool.query('delete from organizations where id = $1', [orgId]);
   });
 });
 

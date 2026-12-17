@@ -168,8 +168,8 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
 
   test.each([
     ["en-SA", EN_STRINGS.hubPickupScreen, "ltr", false, false, "3d", "3d held", "2 parcels", "1,250"],
-    ["ar-SA", AR_STRINGS.hubPickupScreen, "rtl", true, false, "\u2068٣\u2069ي", "محتجز \u2068٣\u2069 أيام", "\u2068٢\u2069 طردان", "١٬٢٥٠"],
-    ["ar-AE", AR_STRINGS.hubPickupScreen, "rtl", true, true, "\u20683\u2069ي", "محتجز \u20683\u2069 أيام", "\u20682\u2069 طردان", "1,250"],
+    ["ar-SA", AR_STRINGS.hubPickupScreen, "rtl", true, false, "\u2068٣\u2069ي", "محتجز \u2068٣\u2069 أيام", "طردان", "١٬٢٥٠"],
+    ["ar-AE", AR_STRINGS.hubPickupScreen, "rtl", true, true, "\u20683\u2069ي", "محتجز \u20683\u2069 أيام", "طردان", "1,250"],
   ] as const)(
     "renders populated hub pickup desk with localized copy, digits, currency, and direction in %s",
     (
@@ -208,6 +208,7 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       expect(joined).toContain(expectedBadge);
       expect(joined).toContain(expectedHeldChip);
       expect(joined).toContain(expectedParcelsText);
+      expect(collectVisibleAndAccessibleText()).toContain(expectedParcelsText);
       expect(joined).toContain(copy.parcelsLabel);
       expect(joined).toContain(copy.codLabel);
       expect(joined).toContain(expectedCodDigits);
@@ -274,8 +275,8 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
 
   test("formats CLDR plurals for parcels and held days across counts in ar-SA and en-SA", () => {
     const cases: ReadonlyArray<readonly [number, number, string, string]> = [
-      [1, 1, "\u2068١\u2069 طرد", "محتجز \u2068١\u2069 يوم"],
-      [2, 2, "\u2068٢\u2069 طردان", "محتجز \u2068٢\u2069 يومين"],
+      [1, 1, "طرد واحد", "محتجز يومًا واحدًا"],
+      [2, 2, "طردان", "محتجز يومين"],
       [5, 5, "\u2068٥\u2069 طرود", "محتجز \u2068٥\u2069 أيام"],
       [11, 11, "\u2068١١\u2069 طردًا", "محتجز \u2068١١\u2069 يومًا"],
     ];
@@ -306,6 +307,7 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       );
       const joined = collectVisibleAndAccessibleText().join(" ");
       expect(joined).toContain(expectedParcelsAr);
+      expect(collectVisibleAndAccessibleText()).toContain(expectedParcelsAr);
       expect(joined).toContain(expectedHeldAr);
       expect(untranslatedLatin()).toEqual([]);
       cleanup();

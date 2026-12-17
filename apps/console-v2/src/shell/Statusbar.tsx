@@ -9,6 +9,8 @@ import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
 import { useCapability, useIdentity } from '@/lib/identity';
 import * as api from '@/lib/api';
+import { decisionCategoryLabel, decisionScopeName } from '@/lib/decision-labels';
+import type { Locale } from '@/lib/i18n-catalog';
 import { useResourceList, useTasks } from '@/lib/queries';
 import { useLiveStatus, type LiveState } from '@/lib/live-connection';
 import type { DecisionLogEntry, ScopeType } from '@/types/domain';
@@ -177,13 +179,21 @@ export function formatProviderTelemetryHealth(input: TelemetryDisplayInput, t: T
   return fill(t('shell.status.healthOk'), { ok: input.metrics.integrationOk, total: input.metrics.integrationTotal });
 }
 
+/**
+ * The decision category in the app language: the catalog label first. Command labels and the
+ * humanized key are English, so other locales fall back to the generic "Decision" (#2465).
+ */
 export function formatDecisionCategory(
   category: string | null | undefined,
   commandRegistry: CommandRegistryLike = api.getCommandRegistry() as CommandRegistryLike,
   t: Translate = englishT,
+  locale: Locale = 'en',
 ): string {
   const raw = String(category ?? '').trim();
   if (!raw) return t('shell.status.decision');
+  const label = decisionCategoryLabel(raw, t);
+  if (label) return label;
+  if (locale !== 'en') return t('shell.status.decision');
   const commands = Array.isArray(commandRegistry)
     ? commandRegistry
     : Array.isArray(commandRegistry?.commands)
@@ -196,6 +206,35 @@ export function formatDecisionCategory(
     .filter(Boolean)
     .map(titleCaseToken)
     .join(' ');
+}
+
+/** The latest decision as time · category · winning scope, all in the app language (#2465). */
+export function DecisionEvidenceText({ entry }: { entry: DecisionLogRecent }) {
+  const { t, locale, fmtTime } = useI18n();
+  const scope = decisionScopeName(entry.resolved_from, t);
+  return (
+    <span className="status-evidence__text">
+      <time dateTime={entry.timestamp}>
+        <bdi>{fmtTime(entry.timestamp)}</bdi>
+      </time>
+      {' · '}
+      <span className="ev-cat">
+        {formatDecisionCategory(entry.decision_category, undefined, t, locale)}
+      </span>
+      {scope ? (
+        <>
+          {' · '}
+          <span className="ev-scope">{fill(t('scopePill.title'), { scope })}</span>
+        </>
+      ) : null}
+      {entry.settings_resolution_id ? (
+        <>
+          {' · '}
+          <span className="ev-srlv">{t('shell.status.policyEvidence')}</span>
+        </>
+      ) : null}
+    </span>
+  );
 }
 
 export interface StatusbarProps {
@@ -216,7 +255,7 @@ export function Statusbar({
   onOpenEvidenceTrail,
 }: StatusbarProps) {
   const router = useRouter();
-  const { t, fmtTime, fmtRelative } = useI18n();
+  const { t, tCount, fmtTime, fmtRelative } = useI18n();
   const { scope } = useIdentity();
   const canReadProviderHealth = useCapability(CAP.INTEGRATIONS_READ);
   const [state, setState] = useState<StatusState>(INITIAL_STATE);
@@ -314,26 +353,7 @@ export function Statusbar({
     onToast?.(fill(t('shell.status.telemetryToast'), { state: latency, since }), 'info');
   };
 
-  const evidenceText = useMemo(() => {
-    if (!latest) return null;
-    return (
-      <span className="status-evidence__text">
-        <time className="mono" dateTime={latest.timestamp}>{fmtTime(latest.timestamp)}</time>
-        {' · '}
-        <span className="ev-cat">{formatDecisionCategory(latest.decision_category, undefined, t)}</span>
-        {' · '}
-        <span className="ev-scope">
-          {t('common.resolved_from', 'Resolved from')} {latest.resolved_from ?? ''}
-        </span>
-        {latest.settings_resolution_id ? (
-          <>
-            {' · '}
-            <span className="ev-srlv">{t('shell.status.policyEvidence')}</span>
-          </>
-        ) : null}
-      </span>
-    );
-  }, [latest, t, fmtTime]);
+  const evidenceText = latest ? <DecisionEvidenceText entry={latest} /> : null;
 
   return (
     <footer
@@ -456,7 +476,7 @@ export function Statusbar({
           onClick={() => navigateTo('/workflows/runs')}
         >
           <span className="status-seg__icon" aria-hidden="true">▷</span>
-          <span className="status-seg__value mono">{fill(t('shell.status.runs'), { n: metrics.activeWorkflowRuns })}</span>
+          <span className="status-seg__value mono">{tCount('shell.status.runs', metrics.activeWorkflowRuns)}</span>
         </button>
 
         <span

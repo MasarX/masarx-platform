@@ -28,7 +28,9 @@ import {
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseExecutor } from "@masarx/auth/mobile";
 
+import { readRpcErrorFields } from "./mobile-display-error";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
+import type { FieldOpsStrings } from "./i18n";
 
 import {
   emitMobileV2TraceEvent,
@@ -603,7 +605,17 @@ export function getMobileV2SupabaseSchemaClient(
 }
 
 export function isMobileV2RpcAccessDenied(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "42501";
+  return readRpcErrorFields(error).code === "42501";
+}
+
+/**
+ * The role-switch failure body in the display language (#2300). `ui_set_fieldops_active_role_v1` raises 42501 for
+ * a missing tenant context, a device that is not active and owned, and a role that is not eligible, with no other
+ * field to tell them apart, so every 42501 reads one body true for all three. Anything else reads a catalog retry
+ * line. Never the server text, RPC name or code.
+ */
+export function formatFieldOpsRoleSwitchFailure(error: unknown, strings: Pick<FieldOpsStrings, "more">): string {
+  return isMobileV2RpcAccessDenied(error) ? strings.more.roleSwitchDeniedBody : strings.more.roleSwitchFailedBody;
 }
 
 async function callRpc<TParams extends Record<string, unknown>>(
@@ -637,10 +649,8 @@ async function callRpc<TParams extends Record<string, unknown>>(
   try {
     params = await withMobileV2Attestation(input, input.name, input.params);
   } catch (attestError) {
-    const code = (attestError as { code?: unknown } | null)?.code;
-    const message =
-      (attestError as { message?: unknown } | null)?.message;
-    const text = typeof message === "string" && message !== "" ? message : "unknown";
+    const { code, message } = readRpcErrorFields(attestError);
+    const text = message || "unknown";
     emitMobileV2TraceEvent("rpc.error", {
       rpc: input.name,
       correlationId: trace.correlationId,
@@ -649,7 +659,7 @@ async function callRpc<TParams extends Record<string, unknown>>(
     });
     throw Object.assign(new Error(`mobile_v2_rpc:${input.name} attestation failed — ${text}`), { code });
   }
-  const { data, error } = await client.rpc(input.name, params);
+  const { data, error, status } = await client.rpc(input.name, params);
   const durationMs =
     (typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
@@ -664,6 +674,7 @@ async function callRpc<TParams extends Record<string, unknown>>(
     throw Object.assign(new Error(`mobile_v2_rpc:${input.name} failed — ${error.message ?? "unknown"}`), {
       code: error.code,
       details: error.details,
+      status,
     });
   }
   emitMobileV2TraceEvent("rpc.end", {
@@ -675,10 +686,15 @@ async function callRpc<TParams extends Record<string, unknown>>(
   return data;
 }
 
+function rpcFailureText(error: unknown, message: string | undefined): string {
+  const text = typeof error === "string" ? error : message ?? "";
+  return text.replace(/^(?:mobile_v2_rpc:\S+ )?failed — /, "").trim();
+}
+
 /**
  * True when an RPC error is a "function does not exist" failure — i.e.
  * the resolver has not been migrated onto the connected database yet.
- * PostgREST returns SQLSTATE `PGRST202` with a "Could not find the
+ * PostgREST returns code `PGRST202` with a "Could not find the
  * function" / "schema cache" message for an unknown RPC, and Postgres
  * surfaces a true missing-function as `42883`.
  *
@@ -692,23 +708,18 @@ async function callRpc<TParams extends Record<string, unknown>>(
  * fault, shape drift — still surfaces as an error. It is never used to
  * mask a live RLS / connectivity problem behind fixture-as-live data.
  */
-export function isMissingRpcError(error: unknown): boolean {
-  if (!error) return false;
-  const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : "";
-  const lc = message.toLowerCase();
-  return (
-    lc.includes("pgrst202") ||
-    lc.includes("42883") ||
-    lc.includes("could not find the function") ||
-    (lc.includes("function") && lc.includes("does not exist")) ||
-    // PostgREST schema-cache miss phrasing for an unknown RPC.
-    (lc.includes("schema cache") && lc.includes("function"))
-  );
+export function isMissingRpcError(error: unknown, requestedRpc?: string): boolean {
+  const { code, message } = readRpcErrorFields(error);
+  const text = rpcFailureText(error, message);
+  if (code === "PGRST202") return true;
+  if (code && code !== "42883") return false;
+  if (!code && /^(?:PGRST202\b|could not find the function\b.*schema cache)/i.test(text)) return true;
+
+  // 42883 also covers operators and functions invoked inside a live resolver.
+  // Match the missing function, never the caller's name in the wrapper prefix.
+  const missing = /^(?:42883:\s*)?function\s+([\w.]+)\s*\([^)]*\)\s+does not exist\b/i.exec(text);
+  if (!missing || !requestedRpc) return false;
+  return missing[1] === requestedRpc || missing[1] === requestedRpc.split(".").at(-1);
 }
 
 /**
@@ -720,25 +731,41 @@ export function isMissingRpcError(error: unknown): boolean {
  * rejections — that will recur on every replay and must surface to
  * the user instead of being silently queued.
  *
- * The classifier is heuristic by necessity: Supabase wraps Postgres
- * errors as Error instances with the SQLSTATE embedded in the message
- * (e.g. "...failed — 42501: row level security..."), and network
- * failures appear as generic `TypeError: Network request failed` or
- * `AbortError`. We err on the side of "retryable" for ambiguous cases
+ * The classifier uses structured codes and HTTP statuses when present.
+ * Transport failures can also carry only a message, such as
+ * `TypeError: Network request failed` or `AbortError`. We err on the
+ * side of "retryable" for ambiguous cases
  * because the cost of an extra outbox replay is small (idempotency
  * keys dedupe at the DB), while the cost of dropping a driver's work
  * on a transient hiccup is high.
  */
-const DETERMINISTIC_SQLSTATE = /\b(42\d{3}|22(?:\d{3}|P\d{2})|23\d{3}|28\d{3}|P0\d{3})\b/;
+const DETERMINISTIC_SQLSTATE = /^(?:42|22|23|28|P0)[A-Z0-9]{3}$/;
 
-export function isRetryableRpcError(error: unknown): boolean {
+function retryableHttpStatus(status: unknown): boolean | undefined {
+  const value = typeof status === "string" && /^[45]\d{2}$/.test(status) ? Number(status) : status;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 400 || value >= 600) return undefined;
+  return value === 429 || value >= 500;
+}
+
+export function isRetryableRpcError(error: unknown, responseStatus?: number): boolean {
   if (!error) return false;
-  const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : "";
+  const { code, message: objectMessage } = readRpcErrorFields(error);
+  // PostgREST returns status alongside error. Edge errors and callRpc carry it on the error.
+  const status = responseStatus ?? (error as { status?: unknown }).status;
+  const http = retryableHttpStatus(status) ?? retryableHttpStatus(code?.replace(/^PT/, ""));
+  if (http !== undefined) return http;
+  if (code && (DETERMINISTIC_SQLSTATE.test(code) || code === "PGRST202")) return false;
+  // Connection failures, transaction rollbacks and temporarily unavailable resources.
+  if (code && /^(?:08|40|53)[A-Z0-9]{3}$/.test(code)) return true;
+
+  const message = rpcFailureText(error, objectMessage);
+  // A stop number or a count in prose is not an HTTP status.
+  const sqlState = /^([A-Z0-9]{5}):/.exec(message)?.[1];
+  if (sqlState && DETERMINISTIC_SQLSTATE.test(sqlState)) return false;
+  const httpMessage = /^HTTP(?:\/\d(?:\.\d)?)?\s+([45]\d{2})\b/i.exec(message)
+    ?? /^([45]\d{2})\s+(?:Bad Request|Unauthorized|Forbidden|Not Found|Conflict|Too Many Requests|Service Unavailable)\b/i.exec(message);
+  if (httpMessage) return retryableHttpStatus(httpMessage[1]) ?? true;
+
   const lc = message.toLowerCase();
   // Network / transport faults — retry.
   if (
@@ -769,36 +796,6 @@ export function isRetryableRpcError(error: unknown): boolean {
   ) {
     return false;
   }
-  // Structured HTTP status from Edge Function or Supabase transport errors
-  // (FunctionsHttpError / FunctionsRelayError normalized by createSupabaseExecutor).
-  const rawStatus = (error as { readonly status?: unknown }).status;
-  const status =
-    typeof rawStatus === "number" && Number.isFinite(rawStatus)
-      ? rawStatus
-      : typeof rawStatus === "string" && /^\d{3}$/.test(rawStatus)
-        ? Number(rawStatus)
-        : null;
-  if (status !== null) {
-    if (status === 429 || (status >= 500 && status < 600)) return true;
-    if (status >= 400 && status < 500) return false;
-  }
-  // Deterministic Postgres errors (SQLSTATE 42xxx authorization, 22xxx
-  // data exception, 23xxx integrity, 28xxx invalid auth, P0xxx
-  // PL/pgSQL raise) — do NOT retry. The driver will see the failure
-  // and must adjust input or escalate.
-  // The class-22 (data exception) subclasses include both numeric codes
-  // (22001, 22023) and `P`-suffixed ones — notably 22P02
-  // (invalid_text_representation, the bad-UUID/enum error). All are
-  // deterministic, so match `22(\d{3}|P\d{2})`, not just `22\d{3}`.
-  // #984: the server message rarely carries the SQLSTATE, so a refusal
-  // such as 23514 is also read from the error's `code` (set by callRpc).
-  const code = (error as { readonly code?: unknown }).code;
-  if (DETERMINISTIC_SQLSTATE.test(message) || (typeof code === "string" && DETERMINISTIC_SQLSTATE.test(code))) {
-    return false;
-  }
-  // Bare HTTP 5xx — treat as retryable; HTTP 4xx — do not retry.
-  if (/\b5\d{2}\b/.test(message) && !/\b4\d{2}\b/.test(message)) return true;
-  if (/\b4\d{2}\b/.test(message)) return false;
   // Default: retry. The DB-side idempotency key dedupes any duplicate
   // success path; the worst case is one extra no-op RPC.
   return true;
@@ -956,7 +953,7 @@ export async function drainMobileV2Outbox(params: {
     } catch (error) {
       emitMobileV2TraceEvent("rpc.outbox.drain.policy_error", {
         trigger,
-        message: error instanceof Error ? error.message : String(error),
+        message: readRpcErrorFields(error).message ?? String(error),
       });
       throw error;
     }
@@ -1005,7 +1002,7 @@ export async function drainMobileV2Outbox(params: {
     return result;
   } catch (error) {
     emitMobileV2TraceEvent("rpc.outbox.drain.error", {
-      message: error instanceof Error ? error.message : String(error),
+      message: readRpcErrorFields(error).message ?? String(error),
     });
     throw error;
   }
@@ -1200,18 +1197,24 @@ export function resolveFieldopsInductionBay(
 }
 
 // ---------------------------------------------------------------------------
-// Tasks — resolve_fieldops_tasks_v1
+// Tasks — resolve_fieldops_tasks_v2
 // ---------------------------------------------------------------------------
+
+const TASKS_RPC = "resolve_fieldops_tasks_v2";
 
 /**
  * #600: an empty task list is an honest empty day. A non-array, or rows
  * that are all invalid, is a malformed payload, so Tasks, Route and Today
  * show the error state instead of an empty route.
  */
-export function readFieldopsTaskList(raw: unknown): ReadonlyArray<MobileV2Task> {
-  if (!Array.isArray(raw)) throw mobileV2MalformedPayload("resolve_fieldops_tasks_v1");
+export function readFieldopsTaskList(
+  raw: unknown,
+  rpcName = "resolve_fieldops_tasks_v1",
+): ReadonlyArray<MobileV2Task> {
+  if (!Array.isArray(raw)) throw mobileV2MalformedPayload(rpcName);
   const tasks = parseMobileV2TaskList(raw);
-  if (raw.length > 0 && tasks.length === 0) throw mobileV2MalformedPayload("resolve_fieldops_tasks_v1");
+  if (raw.length > 0 && tasks.length === 0)
+    throw mobileV2MalformedPayload(rpcName);
   return tasks;
 }
 
@@ -1237,7 +1240,7 @@ export function useFieldopsTasksRpc(
     ...fieldopsSurfaceQuery(ctx.supabase, fallback, async (supabase) => {
       const raw = await callRpc({
         supabase,
-        name: "resolve_fieldops_tasks_v1",
+        name: TASKS_RPC,
         params: {
           p_active_role: ctx.activeRole,
           p_context: ctx.policyContext ?? {},
@@ -1248,7 +1251,7 @@ export function useFieldopsTasksRpc(
       // NEVER substituted here, so the Tasks screen renders its real
       // "All clear" empty state instead of fabricated jobs. (Genuine RPC
       // errors still throw → react-query isError surfaces the retry card.)
-      return readFieldopsTaskList(raw);
+      return readFieldopsTaskList(raw, TASKS_RPC);
     }),
     ...options.query,
   });
@@ -1516,16 +1519,17 @@ async function fetchMobileV2RouteManifestSummary(
   routeRunId: string,
   routeLabel: string | null,
 ): Promise<MobileV2RouteManifestSummary | null> {
+  const name = "ui_route_run_execution_manifest_v1";
   try {
     const raw = await callRpc({
       supabase,
       schema: "api",
-      name: "ui_route_run_execution_manifest_v1",
+      name,
       params: { p_route_run_id: routeRunId },
     });
     return parseMobileV2RouteManifestSummary(raw, routeLabel);
   } catch (error) {
-    if (isMissingRpcError(error)) return null;
+    if (isMissingRpcError(error, `api.${name}`)) return null;
     throw error;
   }
 }
@@ -3346,22 +3350,23 @@ export function useFieldopsLoaderTodayRpc(
     queryKey: ["mobile-v2", "loader-today", ctx.activeRole],
     ...fieldopsSurfaceQuery(ctx.supabase, options.fallback, async (supabase) => {
       let raw: unknown;
+      const name = "resolve_fieldops_loader_today_v1";
       try {
         raw = await callRpc({
           supabase,
           schema: "api",
-          name: "resolve_fieldops_loader_today_v1",
+          name,
           params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
         });
       } catch (error) {
         // Resolver not migrated onto this DB yet — degrade to the neutral
         // envelope so the loader home renders. Any other error (RLS
         // denial, network fault) is re-thrown for the error card.
-        if (isMissingRpcError(error)) return buildNeutralFieldopsLoaderTodayEnvelope(options.fallback);
+        if (isMissingRpcError(error, `api.${name}`)) return buildNeutralFieldopsLoaderTodayEnvelope(options.fallback);
         throw error;
       }
       if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-        throw mobileV2MalformedPayload("resolve_fieldops_loader_today_v1");
+        throw mobileV2MalformedPayload(name);
       }
       // A real resolver response — map it honestly. Resolver-NULL
       // wave/bay/route/cut-off degrade to "", never the fixture values.

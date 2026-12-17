@@ -8,7 +8,7 @@
 // VIN >= 8, istimara not pending).
 
 import * as React from "react";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2UserError } from "./mobile-display-error";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -20,7 +20,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import {
@@ -143,7 +143,7 @@ export function MobileV2KycVehicleScreen(
     }
     setCameraOpen(true);
   }, [busy, cameraPermission?.granted, copy.cameraPermissionError, props, requestCameraPermission]);
-  const captureCameraPhoto = React.useCallback(async (): Promise<void> => {
+  const captureCameraPhoto = async (): Promise<void> => {
     if (busy) return;
     const camera = cameraRef.current;
     if (camera?.takePictureAsync === undefined) {
@@ -158,7 +158,8 @@ export function MobileV2KycVehicleScreen(
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error(sharedCopy.cameraNoImageError);
+        setCameraError(sharedCopy.cameraNoImageError);
+        return;
       }
       await props.onScanIstimara({
         base64,
@@ -168,18 +169,9 @@ export function MobileV2KycVehicleScreen(
       });
       setCameraOpen(false);
     } catch (error) {
-      setCameraError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
-        copy.cameraCaptureFailedError,
-      ));
+      setCameraError(formatMobileV2UserError(error, copy.cameraCaptureFailedError, strings.routeReadAccess.title));
     }
-  }, [
-    busy,
-    copy.cameraCaptureFailedError,
-    props,
-    sharedCopy.cameraNoImageError,
-    sharedCopy.cameraNotReadyError,
-  ]);
+  };
   const statusTone =
     istimaraStatus === "approved"
       ? "success"
@@ -358,19 +350,23 @@ export function MobileV2KycVehicleScreen(
                 autoCapitalize="characters"
                 autoCorrect={false}
                 accessibilityLabel={copy.plateA11y}
-                style={[
-                  INPUT_BASE,
-                  {
-                    fontSize: 15,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    backgroundColor: theme.surface,
-                    borderColor: theme.border,
-                    color: theme.ink,
-                    writingDirection: "ltr",
-                    textAlign,
-                  },
-                ]}
+                style={resolveFieldOpsInputStyle(
+                  [
+                    INPUT_BASE,
+                    {
+                      fontSize: 15,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                      backgroundColor: theme.surface,
+                      borderColor: theme.border,
+                      color: theme.ink,
+                      writingDirection: "ltr",
+                      textAlign,
+                    },
+                  ],
+                  plate,
+                  platePlaceholder,
+                )}
               />
             </View>
             <FxRow gap={MOBILE_V2_SPACING.xl}>
@@ -388,18 +384,21 @@ export function MobileV2KycVehicleScreen(
                   onChangeText={(t) => props.onYearChange(t.replace(/\D/g, "").slice(0, 4))}
                   keyboardType="number-pad"
                   accessibilityLabel={copy.yearA11y}
-                  style={[
-                    INPUT_BASE,
-                    {
-                      fontSize: 15,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                      backgroundColor: theme.surface,
-                      borderColor: theme.border,
-                      color: theme.ink,
-                      writingDirection: "ltr",
-                      textAlign,
-                    },
-                  ]}
+                  style={resolveFieldOpsInputStyle(
+                    [
+                      INPUT_BASE,
+                      {
+                        fontSize: 15,
+                        fontFamily: MOBILE_V2_FONT_MONO,
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                        color: theme.ink,
+                        writingDirection: "ltr",
+                        textAlign,
+                      },
+                    ],
+                    year,
+                  )}
                 />
               </View>
               <View style={{ flex: 2 }}>
@@ -445,18 +444,21 @@ export function MobileV2KycVehicleScreen(
                 autoCapitalize="characters"
                 autoCorrect={false}
                 accessibilityLabel={copy.vinA11y}
-                style={[
-                  INPUT_BASE,
-                  {
-                    fontSize: 13,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    backgroundColor: theme.surface,
-                    borderColor: theme.border,
-                    color: theme.ink,
-                    writingDirection: "ltr",
-                    textAlign,
-                  },
-                ]}
+                style={resolveFieldOpsInputStyle(
+                  [
+                    INPUT_BASE,
+                    {
+                      fontSize: 13,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                      backgroundColor: theme.surface,
+                      borderColor: theme.border,
+                      color: theme.ink,
+                      writingDirection: "ltr",
+                      textAlign,
+                    },
+                  ],
+                  vin,
+                )}
               />
             </View>
           </FxCol>

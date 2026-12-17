@@ -2,16 +2,19 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { NextRequest } from "next/server";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
-import type { Header } from "next/dist/lib/load-custom-routes";
+import type { NextConfig } from "next";
+import loadCustomRoutes, { type Header } from "next/dist/lib/load-custom-routes";
 import { proxy } from "../../../apps/console/proxy";
+
+// Exercise the build configuration without publishing assets into the Console checkout.
+jest.mock("../../../scripts/frontend/prepare-map-worker", () => ({ prepareMapWorker: jest.fn() }));
 
 const environmentKeys = ["NEXT_PUBLIC_FIELDOPS_DEV_HOSTING", "MASARX_VERCEL_STAGE", "NEXT_PUBLIC_SUPABASE_URL", "NODE_ENV", "CONSOLE_V2_LEGACY_REDIRECTS"];
 let previousEnvironment: Record<string, string | undefined>;
 beforeEach(() => {
   previousEnvironment = Object.fromEntries(environmentKeys.map((key) => [key, process.env[key]]));
   delete process.env.CONSOLE_V2_LEGACY_REDIRECTS;
-  process.env.NODE_ENV = "production";
-  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://backend.example";
+  Object.assign(process.env, { NODE_ENV: "production", NEXT_PUBLIC_SUPABASE_URL: "https://backend.example" });
 });
 afterEach(() => {
   for (const key of environmentKeys) {
@@ -23,7 +26,7 @@ afterEach(() => {
 async function consoleConfig(enabled: boolean) {
   process.env.NEXT_PUBLIC_FIELDOPS_DEV_HOSTING = enabled ? "1" : "0";
   process.env.MASARX_VERCEL_STAGE = "dev";
-  let config: any;
+  let config!: (phase: string, context: object) => Promise<NextConfig & { headers(): Promise<Header[]> }>;
   jest.isolateModules(() => { config = require("../../../apps/console/next.config.js"); });
   return await config(PHASE_PRODUCTION_BUILD, {});
 }
@@ -35,15 +38,14 @@ test("default Console config retains its existing headers and canonical route be
   expect(config.rewrites).toBeUndefined();
   const headers = await config.headers();
   expect(headers).toHaveLength(2);
-  expect(headers[0].headers).toContainEqual({ key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" });
+  expect(headers[0]?.headers).toContainEqual({ key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" });
 });
 
 test.each([false, true])("invite confirmation omits only the global referrer policy (FieldOps DEV hosting: %s)", async (enabled) => {
   const config = await consoleConfig(enabled);
-  const loadCustomRoutes = require("next/dist/lib/load-custom-routes").default;
   const { buildCustomRoute } = require("next/dist/lib/build-custom-route");
   const { buildStaticSecurityHeaders } = require("../../../apps/shared/security-headers");
-  const { headers }: { headers: Header[] } = await loadCustomRoutes({ ...config, basePath: "", assetPrefix: "", trailingSlash: false, experimental: {} });
+  const { headers } = await loadCustomRoutes({ ...config, basePath: "", assetPrefix: "", trailingSlash: false, experimental: {} });
   const headersFor = (pathname: string) => Object.fromEntries(headers.flatMap((rule) =>
     new RegExp(buildCustomRoute("header", rule).regex).test(pathname)
       ? rule.headers.map(({ key, value }) => [key, value])
@@ -65,27 +67,28 @@ test.each([false, true])("invite confirmation omits only the global referrer pol
 test("DEV FieldOps receives static CSP and permissions only inside its own path", async () => {
   const config = await consoleConfig(true);
   const headers = await config.headers();
-  const original = headers.find((rule: any) => rule.source === "/:path*");
-  const fieldops = headers.find((rule: any) => rule.source === "/fieldops/:path*");
+  const original = headers.find((rule) => rule.source === "/:path*");
+  const fieldops = headers.find((rule) => rule.source === "/fieldops/:path*");
+  if (!original || !fieldops) throw new Error("Missing global or FieldOps header rule");
   expect(original.headers).toContainEqual({ key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" });
   expect(fieldops.headers).toContainEqual({ key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(self)" });
   expect(fieldops.headers).toContainEqual({ key: "Cache-Control", value: "public, max-age=0, must-revalidate" });
-  const csp = fieldops.headers.find((header: any) => header.key === "Content-Security-Policy").value;
+  const csp = fieldops.headers.find((header) => header.key === "Content-Security-Policy")?.value;
   expect(csp).toContain("script-src 'self'");
   expect(csp).toContain("connect-src 'self' https://backend.example wss://backend.example");
   expect(csp).not.toMatch(/nonce-|strict-dynamic|unsafe-eval|script-src[^;]*unsafe-inline/);
-  expect(fieldops.headers.some((header: any) => header.key === "Service-Worker-Allowed")).toBe(false);
+  expect(fieldops.headers.some((header) => header.key === "Service-Worker-Allowed")).toBe(false);
 });
 
 test("Next validates the scoped directory rewrite and preserves ordinary Console slash redirects", async () => {
   const config = await consoleConfig(true);
-  const loadCustomRoutes = require("next/dist/lib/load-custom-routes").default;
   const { buildCustomRoute } = require("next/dist/lib/build-custom-route");
   const routes = await loadCustomRoutes({ ...config, basePath: "", assetPrefix: "", trailingSlash: false, experimental: {} });
   expect(routes.rewrites.beforeFiles).toEqual([{ source: "/fieldops/", destination: "/fieldops/index.html" }]);
   const { getPathMatch } = require("next/dist/shared/lib/router/utils/path-match");
   const { prepareDestination } = require("next/dist/shared/lib/router/utils/prepare-destination");
-  const canonical = routes.redirects.find((route: any) => route.destination === "/:path");
+  const canonical = routes.redirects.find((route) => route.destination === "/:path");
+  if (!canonical) throw new Error("Missing canonical redirect");
   const canonicalRegex = new RegExp(buildCustomRoute("redirect", canonical, ["/_next/"]).regex);
   const match = getPathMatch(canonical.source, { strict: true });
   expect(canonicalRegex.test("/fieldops/")).toBe(false);
@@ -98,7 +101,8 @@ test("Next validates the scoped directory rewrite and preserves ordinary Console
     expect(destination.parsedDestination.query.q).toBe("fixture");
   }
   expect(match("/")).toBe(false);
-  const entry = routes.redirects.find((route: any) => route.destination === "/fieldops/");
+  const entry = routes.redirects.find((route) => route.destination === "/fieldops/");
+  if (!entry) throw new Error("Missing FieldOps redirect");
   const entryRegex = new RegExp(buildCustomRoute("redirect", entry, ["/_next/"]).regex);
   expect(entryRegex.test("/fieldops")).toBe(true);
   // The production compiler permits an optional slash; strict getPathMatch alone hides a self-redirect.

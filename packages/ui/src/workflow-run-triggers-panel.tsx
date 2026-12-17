@@ -169,7 +169,11 @@ export function WorkflowRunTriggersPanel(props: WorkflowRunTriggersPanelProps) {
     [capabilities]
   );
   const canWrite = hasCapability(capabilitySet, "workflow_runs.write");
-  const canReadStatuses = canWrite || hasCapability(capabilitySet, "workflow_runs.read");
+  // list_lookup_values_v1 checks lookup_values read, which the policy maps to lookups.read.
+  // Roles with workflow-run access but no lookup read (client_admin) keep the raw status values.
+  const canReadStatuses =
+    (canWrite || hasCapability(capabilitySet, "workflow_runs.read")) &&
+    hasCapability(capabilitySet, "lookups.read");
 
   const templates = React.useMemo(() => {
     const resolved: TemplateOption[] = [];
@@ -206,7 +210,10 @@ export function WorkflowRunTriggersPanel(props: WorkflowRunTriggersPanelProps) {
   const statusesByValue = new Map(statusOptions.map((option) => [option.value, option.label]));
   const selectedStatuses = parseStatuses(editor.sourceStatusesText) ?? [];
   const retainedStatuses = selectedStatuses.filter((value) => !statusesByValue.has(value));
-  const lookupOptions = useWorkflowTriggerContextLookups(canWrite && editor.open);
+  const lookupOptions = useWorkflowTriggerContextLookups(
+    canWrite && editor.open,
+    hasCapability(capabilitySet, "lookups.read"),
+  );
   const contextPatchState = parseWorkflowTriggerContextPatch(
     editor.contextPatchText, t("triggers.workflowRuns.toast.invalidContextPatch")
   );
