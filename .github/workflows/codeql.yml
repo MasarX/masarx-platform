@@ -192,7 +192,10 @@ jobs:
                       protected[cache["id"]] = next(pin for pin in pinned_prefixes if cache["key"].startswith(pin))
               elif family := family_of(cache):
                   families.setdefault((cache["ref"], family), []).append(cache)
+          trap_ids = set()
           for (ref, family), members in families.items():
+              if family.startswith("codeql-trap-"):
+                  trap_ids.update(cache["id"] for cache in members)
               # The newest entry is the latest save. The most recently restored one is the key in use, which
               # is an older entry after a rollback.
               for live in (max(members, key=created), max(members, key=accessed)):
@@ -205,10 +208,9 @@ jobs:
           print(f"Actions cache snapshot: {total} bytes (target below {cap})", flush=True)
           # Delete obsolete entries, least recently used first. Protected entries are never deleted.
           for cache in sorted(caches.values(), key=accessed):
-              if total < cap:
-                  break
               cache_id = cache["id"]
-              if cache_id in protected:
+              # Leave room for nightly saves even when this snapshot is already below the cap.
+              if cache_id in protected or (total < cap and cache_id not in trap_ids):
                   continue
               if is_main_pinned_cache(cache):
                   live_sha = subprocess.check_output([

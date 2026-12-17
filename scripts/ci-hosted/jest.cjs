@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { checkCommand, checkResults } = require('./test-selection-guard.cjs');
 const { jestWalls, assessCost, costDecision, validateGaps, validatePolicy } = require('./file-cost.cjs');
-const { weightedShards } = require('./shard-completeness.cjs');
+const { weightedShards, evidence, partitionPlan, terminalPartition, prLayout, verifyShardPartition } = require('./shard-completeness.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { sanitize, failureDetails } = require('./diagnostics.cjs');
 
@@ -129,7 +129,7 @@ function evaluate(report, expected, exitCode, root, {
     ...(unexpected.length ? ['UNEXPECTED_ASSERTION_FAILURES'] : []),
     ...(stale.length ? ['STALE_EXPECTED_FAILURES'] : []),
   ];
-  return { walls, costIssues, failed, unexpected, stale, cases, skipped, runtimeError, unexplainedExit, snapshotError, duplicates, reasons,
+  return { walls, costIssues, failed, executed, files, unexpected, stale, cases, skipped, runtimeError, unexplainedExit, snapshotError, duplicates, reasons,
     ok: reasons.length === 0 };
 }
 function parseEntries(text, lane) {
@@ -193,6 +193,21 @@ function partitionTiaFiles(files, shard, lane, base) {
   if (files.length <= total) return index === 1 ? files : [];
   return files.filter((_, i) => (i % total) === (index - 1));
 }
+function jestPlan(context, lane, inventory, discovery, tiaFiles, base, collect, firstFiles) {
+  const { legs: layout } = prLayout[lane];
+  const partitions = layout.map((_, index) => {
+    if (index === 0) return firstFiles;
+    const logicalShard = (index + 1) + '/' + layout.length;
+    if (tiaFiles) return partitionTiaFiles(tiaFiles, logicalShard, lane, base);
+    return weightedJestShard(inventory, logicalShard, lane, base) ?? collect(['--shard=' + logicalShard]);
+  });
+  const nonempty = tiaFiles ? partitions.filter(files => files.length) : partitions;
+  verifyShardPartition(tiaFiles ?? inventory, nonempty, { label: lane + ' Jest' });
+  return partitionPlan(context, lane, partitions.map(files => ({
+    files: evidence(files), ids: evidence(collectedIds(discovery, inventory, process.cwd(), files)),
+  })));
+}
+
 function expectedForFiles(entries, inventory, selected) {
   const all = new Set(inventory); const own = new Set(selected);
   if (!all.size || !own.size || all.size !== inventory.length || own.size !== selected.length
@@ -277,6 +292,10 @@ function main() {
   // FieldOps runs once on the first UI matrix leg, with its entire inventory.
   const shard = fieldops ? null : shardOption(process.env.JEST_SHARD);
   const proposedDiagnostics = process.env.JEST_DIAGNOSTIC_PROPOSAL === '1';
+  const { GITHUB_OUTPUT: proofOutput, PR_PARTITION_PROOF: enabled, ...npmEnv } = process.env;
+  const proof = !proposedDiagnostics && enabled === 'true' && lane !== 'integration'
+    ? JSON.parse(process.env.GATE_PROVENANCE) : null;
+  if (proof && !proofOutput) throw new Error('Missing partition output path');
   const suffix = (shard ? `.${shard.replace('/', '-of-')}` : '') + (proposedDiagnostics ? '.proposed' : '');
   const reportName = lane.replace(':', '-') + suffix;
   const list = 'config/ci/known-failures.txt';
@@ -298,13 +317,13 @@ function main() {
     if (!scripts[script]) throw new Error(`Missing package.json script ${script}`);
     if (lane === 'unit' && scripts['pretest:unit']) {
       stage = 'preparation';
-      result = spawnSync('npm', ['run', 'pretest:unit'], { env: process.env, timeout: 120000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      result = spawnSync('npm', ['run', 'pretest:unit'], { env: npmEnv, timeout: 120000, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       if (result.error || result.status !== 0) throw new Error('Explicit unit preparation failed');
     }
     stage = 'inventory';
     checkCommand(scripts[script]);
     checkCommand(process.argv.slice(3).join(' '));
-    const env = { ...process.env, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
+    const env = { ...npmEnv, ENV_FILE: os.devNull, ENV_FILE_APPEND: '0', ENV_FILE_OVERRIDE: '0',
       QA_RUN_ID: '', JEST_RETRY_TIMES: '0',
       ...(lane === 'ui' || fieldops ? {} : { NODE_OPTIONS: '--experimental-vm-modules' }) };
     const collect = args => {
@@ -331,6 +350,10 @@ function main() {
     if (tiaFiles && shardTiaFiles.length === 0) {
       collectedIds(discovery, inventory, root);
       stage = 'tia-skip';
+      if (proof) {
+        const row = terminalPartition(proof, lane, shard, [], []);
+        fs.appendFileSync(proofOutput, 'reports=' + JSON.stringify([row]) + '\n');
+      }
       verdict = { failed: new Set(), unexpected: [], stale: [], cases: 0, skipped: 0, runtimeError: false,
         unexplainedExit: false, snapshotError: false, duplicates: new Set(), reasons: ['TIA_EMPTY_SHARD'], ok: true };
       console.log(`[jest-tia] ${lane} shard ${shard}: 0 assigned TIA files (${tiaFiles.length} total); exiting cleanly.`);
@@ -345,6 +368,12 @@ function main() {
       expected = expectedForFiles(entries, inventory, expectedFiles);
     } else if (shardTiaFiles) {
       expected = new Set([...entries].filter(([, file]) => file && shardTiaFiles.includes(file)).map(([id]) => id));
+    }
+    // Discovery precedes execution. Reuse it to plan all logical shards once,
+    // even when the current physical leg will run only one of them.
+    if (proof && !fieldops && shard === '1/' + prLayout[lane].legs.length) {
+      const plan = jestPlan(proof, lane, inventory, discovery, tiaFiles, base, collect, expectedFiles);
+      fs.appendFileSync(proofOutput, 'plan=' + JSON.stringify(plan) + '\n');
     }
     expectedIds = collectedIds(discovery, inventory, root, expectedFiles);
     stage = 'execution';
@@ -377,6 +406,10 @@ function main() {
       }), ''].join('\n');
     fs.writeFileSync(`ci-reports/known-failures-observed.${reportName}.txt`, candidate);
     if (!verdict.ok) throw new Error(`Jest gate failed: ${verdict.reasons.join(', ')}`);
+    if (proof) {
+      const row = terminalPartition(proof, lane, fieldops ? '1/1' : shard, [...verdict.files], [...verdict.executed]);
+      fs.appendFileSync(proofOutput, 'reports=' + JSON.stringify([row]) + '\n');
+    }
   } catch (error) {
     errorMessage = sanitize(error.message);
     throw error;
@@ -396,6 +429,7 @@ function main() {
     if (summary.unexpected && !fieldops && !proposedDiagnostics && process.env.GITHUB_STEP_SUMMARY && process.env.JEST_ARTIFACT_NAME) {
       // Keep the checkout's reporting code outside the target-base gate process.
       const rendered = spawnSync(process.execPath, ['scripts/ci-hosted/jest-failure-summary.cjs', lane, '--gate'], {
+        env: { ...npmEnv, GITHUB_OUTPUT: proofOutput },
         input: JSON.stringify(verdict.unexpected), stdio: ['pipe', 'ignore', 'ignore'], timeout: 10000,
       });
       if (rendered.error || rendered.status !== 0) console.log('Jest summary unavailable');

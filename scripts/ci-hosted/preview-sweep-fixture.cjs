@@ -39,7 +39,7 @@ const journeyNavigation = [
   ] },
 ];
 
-async function startFixture(credentials = {}) {
+function createFixture(credentials = {}) {
   const sessions = new Map();
   const signingKey = randomBytes(32);
   const tenantId = randomUUID();
@@ -93,10 +93,12 @@ async function startFixture(credentials = {}) {
       case 'ui_table_views_v1': return reply(200, {});
       case 'list_lookup_values_v1': return reply(200, []);
       case 'ui_dashboard_config_v1':
-        if (state === 'journey') return reply(200, {});
+        if (state === 'journey' || state === 'dashboard') return reply(200, {});
         break;
       case 'ui_dashboard_metrics_v1':
         if (state === 'journey') return reply(200, { metrics: [{ resource: 'route_plans', total: 0 }] });
+        // The signed-in preview sweep captures the loaded dashboard with zero shipment counts.
+        if (state === 'dashboard') return reply(200, { metrics: [{ resource: 'shipments', total: 0 }] });
         break;
       case 'pickup_requests_list_v1':
       case 'pickup_waves_list_v1':
@@ -127,14 +129,6 @@ async function startFixture(credentials = {}) {
     }
     return reply(404, { code: 'PGRST202', message: 'Synthetic RPC unavailable' });
   }
-
-  const server = createServer((request, response) => {
-    handle(request, response).catch(() => {
-      if (!response.headersSent) response.writeHead(500);
-      response.end();
-    });
-  });
-  await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
 
   // A generated example email unless the caller passes one, or null for an account with no email.
   function session(role, state, email = `${randomUUID()}@example.invalid`, accountScopeId = senderId, scopeLabel) {
@@ -171,6 +165,19 @@ async function startFixture(credentials = {}) {
     } };
   }
 
+  return { handle, session };
+}
+
+async function startFixture(credentials) {
+  const { handle, session } = createFixture(credentials);
+  const server = createServer((request, response) => {
+    handle(request, response).catch(() => {
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    });
+  });
+  await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
+
   return {
     session,
     close: () => {
@@ -203,4 +210,4 @@ if (require.main === module) {
     .catch(() => { console.error('Signed-in journey fixture setup failed'); process.exitCode = 1; });
 }
 
-module.exports = { loopback, ports, origin, appOrigins, startFixture };
+module.exports = { loopback, ports, origin, appOrigins, createFixture, startFixture };
