@@ -199,7 +199,7 @@ test('the unit job reports per-file results after Jest even on failure', () => {
   });
 });
 
-test('a controlled Jest failure retains its verdict and complete artifact while the summary is bounded', () => {
+test.each([false, true])('a controlled Jest failure retains its verdict and complete artifact while the summary is bounded (proof=%s)', proof => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-jest-summary-'));
   try {
     const file = 'tests/unit/example.test.js';
@@ -267,6 +267,7 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
       '    if (Object.hasOwn(fixture, args[2])) return { status: 0, stdout: fixture[args[2]] };',
       '  }',
       '  if (command === "npm") {',
+      '    if ("GITHUB_OUTPUT" in options.env || "PR_PARTITION_PROOF" in options.env) throw new Error("Leaked step output to npm");',
       '    const report = JSON.parse(fs.readFileSync(process.env.JEST_FIXTURE_INPUT));',
       '    if (args.includes("--listTests")) return { status: 0, stdout: JSON.stringify(report.testResults.map(s => s.name)) };',
       '    if (args.some(arg => arg.startsWith("--testRunner="))) {',
@@ -284,6 +285,7 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     const options = {
       cwd: temp, encoding: 'utf8', timeout: 3000,
       env: { ...process.env, GITHUB_EVENT_NAME: 'fixture', GITHUB_SHA: 'b'.repeat(40),
+        PR_PARTITION_PROOF: undefined, GATE_PROVENANCE: undefined,
         JEST_SHARD: '', JEST_DIAGNOSTIC_PROPOSAL: '', JEST_FIXTURE_SECRET: secret,
         JEST_FIXTURE_BASELINE: baseline, JEST_FIXTURE_INPUT: fixture, JEST_FIXTURE_SOURCE: source,
         JEST_FIXTURE_REPORTER: path.join(scripts, 'jest-failure-summary.cjs'),
@@ -296,6 +298,7 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     const artifactName = 'unit-summary-1-12-1';
     const gate = spawnSync(process.execPath, ['--require', stub, path.join(scripts, 'jest.cjs'), 'unit'], {
       ...options, env: { ...options.env, GITHUB_STEP_SUMMARY: gateSummary, GITHUB_OUTPUT: gateOutput,
+        ...(proof ? { PR_PARTITION_PROOF: 'true', GATE_PROVENANCE: JSON.stringify({ producer_job: 'unit', leg: '1' }) } : {}),
         JEST_ARTIFACT_NAME: artifactName },
     });
     expect(gate.error).toBeUndefined();

@@ -227,6 +227,12 @@ async function seedBrowserAccounts(status, manifest, stage = () => {}) {
     stage('create label');
     const label = await withFixtureAdminContext(db, clientDb =>
       createLabel(clientDb, { shipmentId: shipment.shipmentId }));
+    // Portal links Labels only with labels.download, so its reader meets the
+    // denied download on Label jobs, which needs only labels.read.
+    stage('create label job');
+    const { rows: [labelJob] } = await withFixtureAdminContext(db, clientDb => clientDb.query(
+      "SELECT public.request_label_generation($1::uuid, 'shipping', NULL, 'nightly_browser_fixture') AS id",
+      [shipment.shipmentId]));
     for (const user of accounts.users) {
       const role = roleFor(user);
       const scope = { organizationId: org.id, userId: user.auth_user_id, limit: 1 };
@@ -249,6 +255,13 @@ async function seedBrowserAccounts(status, manifest, stage = () => {}) {
         const labels = await listUiResource(db, { ...scope, resourceKey: 'labels' });
         if (labels?.items?.[0]?.id !== label.id) {
           throw new ClassifiedFailure('Missing nightly browser label sample', 'missing label');
+        }
+      }
+      if (readers.includes(user) && user.scope_type === 'client') {
+        stage('list label jobs for ' + role);
+        const jobs = await listUiResource(db, { ...scope, resourceKey: 'label_jobs' });
+        if (!labelJob?.id || jobs?.items?.[0]?.id !== labelJob.id) {
+          throw new ClassifiedFailure('Missing nightly browser label job sample', 'missing label job');
         }
       }
     }
