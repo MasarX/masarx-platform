@@ -499,7 +499,9 @@ to the disposable connection file.
 
 In full CI, the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
 uses the existing Console build and Chromium to run `npm run test:e2e:tenant-invite`.
-The dedicated Playwright configuration starts Console at the callback origin
+The invite step sets `E2E_ALLOW_MUTATIONS=1` and `E2E_MUTATION_ENV=dedicated`
+for the shared generated manager fixture. The dedicated Playwright
+configuration starts Console at the callback origin
 with the disposable Auth endpoint. The browser tests generate accounts at
 runtime, check that mailbox acceptance creates an Auth session while tenant
 access awaits manager confirmation, then verify the recipient's tenant
