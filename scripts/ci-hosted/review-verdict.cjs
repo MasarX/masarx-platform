@@ -176,7 +176,8 @@ const sqlFile = /\.sql$/i;
 const pyFile = /\.py$/i;
 const shFile = /\.sh$/i;
 const jsLikeFile = /\.[cm]?[jt]sx?$/i;
-const jsxLikeFile = /\.[cm]?[jt]sx$/i;
+const tsLikeFile = /\.[cm]?tsx?$/i;
+const jsxCapableFile = /\.[cm]?(?:tsx|jsx?)$/i;
 const allowlistedTestExt = /\.(?:[cm]?[jt]sx?|sql|py|sh)$/i;
 const jsModuleExt = /^\*\.(?:[cm]?[jt]sx?|json)$/i;
 const framework = /^(?:vitest|@jest\/globals|@playwright\/test|playwright\/test|node:test|jest|mocha|bun:test|ava)(?:\/|$)/;
@@ -513,45 +514,157 @@ const jsTopLevelControlFlow = new Set([
 ]);
 const jsRegexAfterKeywords = new Set([
   'return', 'throw', 'case', 'yield', 'await', 'typeof', 'void', 'delete',
-  'in', 'instanceof', 'new', 'do', 'else', 'export', 'default', 'of',
+  'in', 'instanceof', 'new', 'do', 'else', 'default', 'of',
 ]);
+const jsValueKeywords = new Set(['this', 'true', 'false', 'null', 'super']);
+const jsOtherKeywords = new Set([
+  'break', 'catch', 'class', 'const', 'continue', 'debugger', 'enum',
+  'export', 'extends', 'finally', 'for', 'function', 'if', 'import',
+  'let', 'switch', 'try', 'var', 'while', 'with',
+]);
+const jsRegexAfterOps = new Set([
+  '+', '-', '*', '/', '%', '**', '=', '==', '===', '!=', '!==',
+  '<', '<=', '>', '>=', '&', '|', '^', '~', '<<', '>>', '>>>',
+  '&&', '||', '??', '+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=',
+  '&=', '^=', '|=', '&&=', '||=', '??=', '=>', '...',
+]);
+const jsRegexAfterPunc = new Set(['(', '[', '{', ',', ':', ';', '?', '${']);
 
-// Returns true iff `text[slashIdx]` is the `/` of a syntactic JSX closing tag
-// (`</>` or `</TagName>` / `</Foo.Bar>` / `</ns:tag>` / `</my-el>`) in a JSX/TSX file.
-// In non-JSX files (`isJsx === false`), `</` is never a JSX closing tag: `/` after `<`
-// always starts a regex literal (comments `//` and `/*` are handled before this check).
-function isJsxClosingTagSlash(text, slashIdx, isJsx) {
-  if (!isJsx || slashIdx <= 0 || text[slashIdx - 1] !== '<') return false;
-  const limit = Math.min(text.length, slashIdx + 256);
-  let k = slashIdx + 1;
-  while (k < limit && (text[k] === ' ' || text[k] === '\t' || text[k] === '\r' || text[k] === '\n')) k++;
-  if (k < limit && text[k] === '>') return true;
-  if (k >= limit) return false;
-  const first = text.charCodeAt(k);
-  if (!((first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first === 95 || first === 36)) {
-    return false;
+function normalizeJsScanOpts(opts) {
+  if (typeof opts === 'string') {
+    return { isTs: tsLikeFile.test(opts), mayHaveJsx: jsxCapableFile.test(opts) };
   }
-  k++;
-  while (k < limit) {
-    const c = text.charCodeAt(k);
-    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
-      c === 95 || c === 36 || c === 46 || c === 58 || c === 45) {
-      k++;
-    } else {
-      break;
-    }
+  if (opts && typeof opts === 'object') {
+    return { isTs: Boolean(opts.isTs), mayHaveJsx: Boolean(opts.mayHaveJsx) };
   }
-  while (k < limit && (text[k] === ' ' || text[k] === '\t' || text[k] === '\r' || text[k] === '\n')) k++;
-  return k < limit && text[k] === '>';
+  return { isTs: true, mayHaveJsx: Boolean(opts) };
+}
+
+function createJsLexState() {
+  return {
+    prevKind: 'start',
+    prevVal: '',
+    prevAfterDot: false,
+    prevPrevVal: '',
+    prevPrevAfterDot: false,
+    afterDot: false,
+    hadNewline: false,
+  };
+}
+
+function advanceJsLexState(lex, kind, val, nextAfterDot = false) {
+  lex.prevPrevVal = lex.prevVal;
+  lex.prevPrevAfterDot = lex.prevAfterDot;
+  lex.prevAfterDot = kind === 'id' ? lex.afterDot : false;
+  lex.prevKind = kind;
+  lex.prevVal = val;
+  lex.afterDot = nextAfterDot;
+  lex.hadNewline = false;
+}
+
+function isJsControlParen(lex) {
+  if (lex.prevKind !== 'id' || lex.prevAfterDot) return false;
+  if (lex.prevVal === 'if' || lex.prevVal === 'while' || lex.prevVal === 'for' || lex.prevVal === 'with') {
+    return true;
+  }
+  return lex.prevVal === 'await' && lex.prevPrevVal === 'for' && !lex.prevPrevAfterDot;
+}
+
+function classifyJsBang(lex) {
+  if (lex.hadNewline) return 'prefix_bang';
+  const k = lex.prevKind;
+  if (k === 'num' || k === 'str' || k === 'tpl' || k === 'close_bracket' ||
+    k === 'close_expr_paren' || k === 'postfix_bang') {
+    return 'postfix_bang';
+  }
+  if (k === 'id') {
+    if (lex.prevAfterDot || jsValueKeywords.has(lex.prevVal)) return 'postfix_bang';
+    if (!jsRegexAfterKeywords.has(lex.prevVal) && !jsOtherKeywords.has(lex.prevVal)) return 'postfix_bang';
+    return 'prefix_bang';
+  }
+  if (k === 'close_brace' || k === 'update_op' || k === 'reg') return 'ambiguous_bang';
+  return 'prefix_bang';
+}
+
+function readJsOperator(text, i) {
+  const len = text.length;
+  const ch = text[i];
+  const next = i + 1 < len ? text[i + 1] : '';
+  const next2 = i + 2 < len ? text[i + 2] : '';
+  if (ch === '=') {
+    if (next === '=' && next2 === '=') return '===';
+    if (next === '=') return '==';
+    if (next === '>') return '=>';
+  } else if (ch === '!') {
+    if (next === '=' && next2 === '=') return '!==';
+    if (next === '=') return '!=';
+  } else if (ch === '+') {
+    if (next === '+') return '++';
+    if (next === '=') return '+=';
+  } else if (ch === '-') {
+    if (next === '-') return '--';
+    if (next === '=') return '-=';
+  } else if (ch === '*') {
+    if (next === '*' && next2 === '=') return '**=';
+    if (next === '*') return '**';
+    if (next === '=') return '*=';
+  } else if (ch === '/' || ch === '%' || ch === '^') {
+    if (next === '=') return ch + '=';
+  } else if (ch === '&' || ch === '|') {
+    if (next === ch && next2 === '=') return ch + ch + '=';
+    if (next === ch) return ch + ch;
+    if (next === '=') return ch + '=';
+  } else if (ch === '?') {
+    if (next === '?' && next2 === '=') return '??=';
+    if (next === '?') return '??';
+    if (next === '.' && !(text.charCodeAt(i + 2) >= 48 && text.charCodeAt(i + 2) <= 57)) return '?.';
+  } else if (ch === '<') {
+    if (next === '<' && next2 === '=') return '<<=';
+    if (next === '<') return '<<';
+    if (next === '=') return '<=';
+  } else if (ch === '>') {
+    if (next === '>' && next2 === '>' && text[i + 3] === '=') return '>>>=';
+    if (next === '>' && next2 === '>') return '>>>';
+    if (next === '>' && next2 === '=') return '>>=';
+    if (next === '>') return '>>';
+    if (next === '=') return '>=';
+  } else if (ch === '.') {
+    if (next === '.' && next2 === '.') return '...';
+  }
+  return ch;
+}
+
+// Single shared deny-by-default classifier for `/` (not `//` or `/*`) used by BOTH
+// `scanJsBlock` and `tokenizeJsForShadowScan`. Returns `'div'`, `'regex'`, or `'fail_closed'`.
+function classifyJsSlash(lex, nextChar, scanOpts) {
+  if (scanOpts.mayHaveJsx) {
+    if (lex.prevKind === 'op' && lex.prevVal === '<') return 'fail_closed';
+    if (nextChar === '>') return 'fail_closed';
+  }
+  const k = lex.prevKind;
+  if (k === 'start' || k === 'prefix_bang' || k === 'close_control_paren') return 'regex';
+  if (k === 'punc' && jsRegexAfterPunc.has(lex.prevVal)) return 'regex';
+  if (k === 'op' && jsRegexAfterOps.has(lex.prevVal)) return 'regex';
+  if (k === 'id') {
+    if (lex.prevAfterDot) return 'div';
+    if (jsRegexAfterKeywords.has(lex.prevVal)) return 'regex';
+    if (jsValueKeywords.has(lex.prevVal)) return 'div';
+    if (jsOtherKeywords.has(lex.prevVal)) return 'fail_closed';
+    return 'div';
+  }
+  if (k === 'num' || k === 'str' || k === 'close_bracket' || k === 'close_expr_paren') return 'div';
+  if (k === 'postfix_bang') return scanOpts.isTs ? 'div' : 'fail_closed';
+  return 'fail_closed';
 }
 
 // Single-pass O(n) iterative JS/TS code scanner for added hunks and brand-new test files.
 // Enforces balanced delimiters, closed strings/templates/regexes/comments, rejects unicode
 // identifier escapes, and ensures no control-flow executes outside a newly created
 // function/class/arrow body (when `forbidTopLevelControlFlow` is true).
-function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
+function scanJsBlock(text, forbidTopLevelControlFlow, scanOptsInput = false) {
   if (jsRawBanned.test(text)) return { ok: false, reason: 'disallowed comment or directive' };
   if (jsLineContinuation.test(text)) return { ok: false, reason: 'line continuation backslash' };
+  const scanOpts = normalizeJsScanOpts(scanOptsInput);
 
   const out = [];
   let outLen = 0;
@@ -561,15 +674,11 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
     outLen += piece.length;
   };
   const delimStack = [];
+  const lex = createJsLexState();
   let fnScopeDepth = 0;
-  let regexAllowed = true;
-  let prevTok = '';
-  let prevTokIsId = false;
-  let hadNewline = false;
   let inFnHeader = false;
   let inClassHeader = false;
   let inDeclare = false;
-  let afterDot = false;
   let tplExprDepth = 0;
 
   const isIdentStart = c => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
@@ -587,13 +696,9 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
         return { ok: true, nextIndex: j + 1, enteredExpr: false };
       } else if (c === '$' && text[j + 1] === '{') {
         emit(' ( ');
-        delimStack.push({ close: '}', isFnScope: false, isTplExpr: true, isClassBody: false });
+        delimStack.push({ close: '}', isFnScope: false, isTplExpr: true, isClassBody: false, isControlParen: false });
         tplExprDepth++;
-        regexAllowed = true;
-        prevTok = '${';
-        prevTokIsId = false;
-        hadNewline = false;
-        afterDot = false;
+        advanceJsLexState(lex, 'punc', '${');
         return { ok: true, nextIndex: j + 2, enteredExpr: true };
       } else {
         j++;
@@ -606,16 +711,22 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
     const ch = text[i];
     const code = text.charCodeAt(i);
 
-    if (ch === ' ' || ch === '\t' || ch === '\r') {
+    if (ch === ' ' || ch === '\t') {
+      emit(' ');
+      i++;
+      continue;
+    }
+    if (ch === '\r') {
+      if (text[i + 1] !== '\n') lex.hadNewline = true;
       emit(' ');
       i++;
       continue;
     }
     if (ch === '\n') {
-      hadNewline = true;
+      lex.hadNewline = true;
       if (delimStack.length === 0) {
         inDeclare = false;
-        if (prevTok !== ')' && prevTok !== '=>' && prevTok !== 'extends' && prevTok !== 'implements') {
+        if (lex.prevVal !== ')' && lex.prevVal !== '=>' && lex.prevVal !== 'extends' && lex.prevVal !== 'implements') {
           inFnHeader = false;
           inClassHeader = false;
         }
@@ -636,7 +747,8 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
       const end = text.indexOf('*/', i + 2);
       if (end < 0) return { ok: false, reason: 'unclosed block comment' };
       const nl = text.indexOf('\n', i + 2);
-      if (nl >= 0 && nl < end) hadNewline = true;
+      const cr = text.indexOf('\r', i + 2);
+      if ((nl >= 0 && nl < end) || (cr >= 0 && cr < end)) lex.hadNewline = true;
       emit(' ');
       i = end + 2;
       continue;
@@ -668,11 +780,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
       stringsByPos.set(outLen + 1, text.slice(i + 1, j));
       emit(' STR ');
       i = j + 1;
-      regexAllowed = false;
-      prevTok = 'STR';
-      prevTokIsId = false;
-      hadNewline = false;
-      afterDot = false;
+      advanceJsLexState(lex, 'str', 'STR');
       continue;
     }
     if (ch === '`') {
@@ -680,44 +788,48 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
       if (!res.ok) return res;
       i = res.nextIndex;
       if (!res.enteredExpr) {
-        regexAllowed = false;
-        prevTok = 'TPL';
-        prevTokIsId = false;
-        hadNewline = false;
-        afterDot = false;
+        advanceJsLexState(lex, 'tpl', 'TPL');
       }
       continue;
     }
-    if (ch === '/' && regexAllowed && !isJsxClosingTagSlash(text, i, isJsx)) {
-      let j = i + 1;
-      let inClass = false;
-      let closed = false;
-      while (j < text.length) {
-        const c = text[j];
-        if (c === '\n') break;
-        if (c === '\\') {
-          if (j + 1 >= text.length || text[j + 1] === '\n') break;
-          j += 2;
-          continue;
-        }
-        if (c === '[') inClass = true;
-        else if (c === ']') inClass = false;
-        else if (c === '/' && !inClass) {
-          closed = true;
-          break;
-        }
-        j++;
+    if (ch === '/') {
+      const nextCh = i + 1 < text.length ? text[i + 1] : '';
+      const slashKind = classifyJsSlash(lex, nextCh, scanOpts);
+      if (slashKind === 'fail_closed') {
+        return { ok: false, reason: 'ambiguous / or JSX tag token' };
       }
-      if (!closed) return { ok: false, reason: 'unclosed regex literal' };
-      j++;
-      while (j < text.length && text[j] >= 'a' && text[j] <= 'z') j++;
-      emit(' REG ');
-      i = j;
-      regexAllowed = false;
-      prevTok = 'REG';
-      prevTokIsId = false;
-      hadNewline = false;
-      afterDot = false;
+      if (slashKind === 'regex') {
+        let j = i + 1;
+        let inClass = false;
+        let closed = false;
+        while (j < text.length) {
+          const c = text[j];
+          if (c === '\n') break;
+          if (c === '\\') {
+            if (j + 1 >= text.length || text[j + 1] === '\n') break;
+            j += 2;
+            continue;
+          }
+          if (c === '[') inClass = true;
+          else if (c === ']') inClass = false;
+          else if (c === '/' && !inClass) {
+            closed = true;
+            break;
+          }
+          j++;
+        }
+        if (!closed) return { ok: false, reason: 'unclosed regex literal' };
+        j++;
+        while (j < text.length && text[j] >= 'a' && text[j] <= 'z') j++;
+        emit(' REG ');
+        i = j;
+        advanceJsLexState(lex, 'reg', 'REG');
+        continue;
+      }
+      const op = nextCh === '=' ? '/=' : '/';
+      emit(op);
+      i += op.length;
+      advanceJsLexState(lex, 'op', op);
       continue;
     }
     if (ch === '(' || ch === '[' || ch === '{') {
@@ -725,11 +837,12 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
         return { ok: false, reason: 'call or group inside template substitution' };
       }
       const close = ch === '(' ? ')' : (ch === '[' ? ']' : '}');
+      const isControlParen = ch === '(' && isJsControlParen(lex);
       let isFnScope = false;
       let isClassBody = false;
       if (ch === '{') {
         const enclosing = delimStack.length ? delimStack[delimStack.length - 1] : null;
-        if (prevTok === '=>' || inFnHeader) {
+        if (lex.prevVal === '=>' || inFnHeader) {
           isFnScope = true;
           inFnHeader = false;
         } else if (inClassHeader) {
@@ -740,15 +853,11 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
           isFnScope = true;
         }
       }
-      delimStack.push({ close, isFnScope, isTplExpr: false, isClassBody });
+      delimStack.push({ close, isFnScope, isTplExpr: false, isClassBody, isControlParen });
       if (isFnScope) fnScopeDepth++;
       emit(ch);
       i++;
-      regexAllowed = true;
-      prevTok = ch;
-      prevTokIsId = false;
-      hadNewline = false;
-      afterDot = false;
+      advanceJsLexState(lex, 'punc', ch);
       continue;
     }
     if (ch === ')' || ch === ']' || ch === '}') {
@@ -762,28 +871,22 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
         if (!res.ok) return res;
         i = res.nextIndex;
         if (!res.enteredExpr) {
-          regexAllowed = false;
-          prevTok = 'TPL';
-          prevTokIsId = false;
-          hadNewline = false;
-          afterDot = false;
+          advanceJsLexState(lex, 'tpl', 'TPL');
         }
         continue;
       }
       emit(ch);
       i++;
-      regexAllowed = ch === '}';
-      prevTok = ch;
-      prevTokIsId = false;
-      hadNewline = false;
-      afterDot = false;
+      if (ch === ')') advanceJsLexState(lex, top.isControlParen ? 'close_control_paren' : 'close_expr_paren', ')');
+      else if (ch === ']') advanceJsLexState(lex, 'close_bracket', ']');
+      else advanceJsLexState(lex, 'close_brace', '}');
       continue;
     }
     if (isIdentStart(code)) {
       let j = i + 1;
       while (j < text.length && isIdentCont(text.charCodeAt(j))) j++;
       const word = text.slice(i, j);
-      if (!afterDot) {
+      if (!lex.afterDot) {
         if (forbidTopLevelControlFlow && fnScopeDepth === 0 && jsTopLevelControlFlow.has(word)) {
           return { ok: false, reason: 'control-flow keyword outside new function: ' + word };
         }
@@ -807,11 +910,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
       }
       emit(word);
       i = j;
-      regexAllowed = !afterDot && jsRegexAfterKeywords.has(word);
-      prevTok = word;
-      prevTokIsId = true;
-      hadNewline = false;
-      afterDot = false;
+      advanceJsLexState(lex, 'id', word);
       continue;
     }
     if (code >= 48 && code <= 57) {
@@ -819,31 +918,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
       while (j < text.length && (isIdentCont(text.charCodeAt(j)) || text[j] === '.')) j++;
       emit(text.slice(i, j));
       i = j;
-      regexAllowed = false;
-      prevTok = 'NUM';
-      prevTokIsId = false;
-      hadNewline = false;
-      afterDot = false;
-      continue;
-    }
-    if (ch === '=' && text[i + 1] === '>') {
-      emit('=>');
-      i += 2;
-      regexAllowed = true;
-      prevTok = '=>';
-      prevTokIsId = false;
-      hadNewline = false;
-      afterDot = false;
-      continue;
-    }
-    if (ch === '?' && text[i + 1] === '.' && !(text.charCodeAt(i + 2) >= 48 && text.charCodeAt(i + 2) <= 57)) {
-      emit('?.');
-      i += 2;
-      regexAllowed = false;
-      prevTok = '?.';
-      prevTokIsId = false;
-      hadNewline = false;
-      afterDot = true;
+      advanceJsLexState(lex, 'num', 'NUM');
       continue;
     }
     if (ch === ';') {
@@ -852,25 +927,29 @@ function scanJsBlock(text, forbidTopLevelControlFlow, isJsx = false) {
       inDeclare = false;
       emit(';');
       i++;
-      regexAllowed = true;
-      prevTok = ';';
-      prevTokIsId = false;
-      hadNewline = false;
-      afterDot = false;
+      advanceJsLexState(lex, 'punc', ';');
       continue;
     }
-    const isPostfixBang = ch === '!' && text[i + 1] !== '=' && !hadNewline && (
-      prevTok === ']' || prevTok === 'STR' || prevTok === 'TPL' ||
-      prevTok === 'REG' || prevTok === 'NUM' ||
-      (prevTokIsId && !jsRegexAfterKeywords.has(prevTok))
-    );
-    emit(ch);
-    i++;
-    afterDot = ch === '.';
-    regexAllowed = ch !== '.' && !isPostfixBang;
-    prevTok = ch;
-    prevTokIsId = false;
-    hadNewline = false;
+    if (ch === ',' || ch === ':') {
+      emit(ch);
+      i++;
+      advanceJsLexState(lex, 'punc', ch);
+      continue;
+    }
+    const op = readJsOperator(text, i);
+    emit(op);
+    i += op.length;
+    if (op === '!') {
+      advanceJsLexState(lex, classifyJsBang(lex), '!');
+    } else if (op === '++' || op === '--') {
+      advanceJsLexState(lex, 'update_op', op);
+    } else if (op === '.' || op === '?.') {
+      advanceJsLexState(lex, 'dot', op, true);
+    } else if (op === '?') {
+      advanceJsLexState(lex, 'punc', '?');
+    } else {
+      advanceJsLexState(lex, 'op', op);
+    }
   }
 
   if (delimStack.length !== 0) return { ok: false, reason: 'unbalanced delimiter' };
@@ -1280,23 +1359,20 @@ function buildDelimMapLenient(tokens, state) {
   return match;
 }
 
-// Single-pass O(n) lenient JS/TS tokenizer for full-file binding/shadowing scans.
-// Handles comments, strings, templates (with nested `${...}`), regexes, and JSX text apostrophes.
-function tokenizeJsForShadowScan(text, isJsx = false) {
+// Single-pass O(n) JS/TS tokenizer for full-file binding/shadowing scans.
+// Uses the exact same deny-by-default `/` classifier (`classifyJsSlash`) as `scanJsBlock`.
+function tokenizeJsForShadowScan(text, scanOptsInput = false) {
+  const scanOpts = normalizeJsScanOpts(scanOptsInput);
   const tokens = [];
   const len = text.length;
   let line = 0;
-  let regexAllowed = true;
-  let afterDot = false;
-  let prevTok = '';
-  let prevPrevTok = '';
   let unclosed = false;
   const tplBraces = [];
+  const parenControlStack = [];
+  const lex = createJsLexState();
 
   const pushTok = (type, value, str) => {
     tokens.push({ type, value, line, str });
-    prevPrevTok = prevTok;
-    prevTok = value;
   };
 
   const consumeTemplate = start => {
@@ -1304,10 +1380,13 @@ function tokenizeJsForShadowScan(text, isJsx = false) {
     while (j < len) {
       const c = text[j];
       if (c === '\\') {
-        if (j + 1 < len && text[j + 1] === '\n') line++;
+        if (j + 1 < len && (text[j + 1] === '\n' || text[j + 1] === '\u2028' || text[j + 1] === '\u2029')) line++;
         j += 2;
       } else if (c === '\n' || c === '\u2028' || c === '\u2029') {
         line++;
+        j++;
+      } else if (c === '\r') {
+        if (text[j + 1] !== '\n') line++;
         j++;
       } else if (c === '`') {
         return { nextIndex: j + 1, enteredExpr: false, unclosed: false };
@@ -1321,15 +1400,33 @@ function tokenizeJsForShadowScan(text, isJsx = false) {
     return { nextIndex: len, enteredExpr: false, unclosed: true };
   };
 
-  for (let i = 0; i < len;) {
+  let startIdx = 0;
+  if (len >= 2 && text[0] === '#' && text[1] === '!') {
+    startIdx = 2;
+    while (startIdx < len && text[startIdx] !== '\n' && text[startIdx] !== '\r' &&
+      text[startIdx] !== '\u2028' && text[startIdx] !== '\u2029') {
+      startIdx++;
+    }
+  }
+
+  for (let i = startIdx; i < len;) {
     const ch = text[i];
     const code = text.charCodeAt(i);
-    if (code === 32 || code === 9 || code === 13) {
+    if (code === 32 || code === 9) {
+      i++;
+      continue;
+    }
+    if (code === 13) {
+      if (text[i + 1] !== '\n') {
+        line++;
+        lex.hadNewline = true;
+      }
       i++;
       continue;
     }
     if (code === 10 || code === 0x2028 || code === 0x2029) {
       line++;
+      lex.hadNewline = true;
       i++;
       continue;
     }
@@ -1347,10 +1444,19 @@ function tokenizeJsForShadowScan(text, isJsx = false) {
           closed = true;
           break;
         }
-        if (text[i] === '\n' || text[i] === '\u2028' || text[i] === '\u2029') line++;
+        if (text[i] === '\n' || text[i] === '\u2028' || text[i] === '\u2029') {
+          line++;
+          lex.hadNewline = true;
+        } else if (text[i] === '\r' && text[i + 1] !== '\n') {
+          line++;
+          lex.hadNewline = true;
+        }
         i++;
       }
-      if (!closed) unclosed = true;
+      if (!closed) {
+        unclosed = true;
+        break;
+      }
       continue;
     }
     if (ch === "'" || ch === '"') {
@@ -1376,62 +1482,74 @@ function tokenizeJsForShadowScan(text, isJsx = false) {
         j++;
       }
       if (closed) {
-        const keepStr = prevTok === 'from' || prevTok === 'import' ||
-          (prevTok === '(' && prevPrevTok === 'require');
+        const keepStr = lex.prevVal === 'from' || lex.prevVal === 'import' ||
+          (lex.prevVal === '(' && lex.prevPrevVal === 'require');
         pushTok('str', 'STR', keepStr ? text.slice(i + 1, j) : '');
+        advanceJsLexState(lex, 'str', 'STR');
         i = j + 1;
-        regexAllowed = false;
-        afterDot = false;
       } else {
         i++;
       }
       continue;
     }
     if (ch === '`') {
-      pushTok('tpl', 'TPL', '');
       const res = consumeTemplate(i + 1);
-      if (res.unclosed) unclosed = true;
+      if (res.unclosed) {
+        unclosed = true;
+        break;
+      }
       i = res.nextIndex;
+      pushTok('tpl', 'TPL', '');
       if (res.enteredExpr) {
-        regexAllowed = true;
-        afterDot = false;
-        prevPrevTok = prevTok;
-        prevTok = '${';
+        advanceJsLexState(lex, 'punc', '${');
       } else {
-        regexAllowed = false;
-        afterDot = false;
+        advanceJsLexState(lex, 'tpl', 'TPL');
       }
       continue;
     }
-    if (ch === '/' && regexAllowed && !isJsxClosingTagSlash(text, i, isJsx)) {
-      let j = i + 1;
-      let inClass = false;
-      let closed = false;
-      while (j < len) {
-        const c = text[j];
-        if (c === '\n' || c === '\r' || c === '\u2028' || c === '\u2029') break;
-        if (c === '\\') {
-          if (j + 1 >= len || text[j + 1] === '\n') break;
-          j += 2;
-          continue;
+    if (ch === '/') {
+      const nextCh = i + 1 < len ? text[i + 1] : '';
+      const slashKind = classifyJsSlash(lex, nextCh, scanOpts);
+      if (slashKind === 'fail_closed') {
+        unclosed = true;
+        break;
+      }
+      if (slashKind === 'regex') {
+        let j = i + 1;
+        let inClass = false;
+        let closed = false;
+        while (j < len) {
+          const c = text[j];
+          if (c === '\n' || c === '\r' || c === '\u2028' || c === '\u2029') break;
+          if (c === '\\') {
+            if (j + 1 >= len || text[j + 1] === '\n') break;
+            j += 2;
+            continue;
+          }
+          if (c === '[') inClass = true;
+          else if (c === ']') inClass = false;
+          else if (c === '/' && !inClass) {
+            closed = true;
+            break;
+          }
+          j++;
         }
-        if (c === '[') inClass = true;
-        else if (c === ']') inClass = false;
-        else if (c === '/' && !inClass) {
-          closed = true;
+        if (!closed) {
+          unclosed = true;
           break;
         }
         j++;
-      }
-      if (closed) {
-        j++;
         while (j < len && text[j] >= 'a' && text[j] <= 'z') j++;
         pushTok('reg', 'REG', '');
+        advanceJsLexState(lex, 'reg', 'REG');
         i = j;
-        regexAllowed = false;
-        afterDot = false;
         continue;
       }
+      const op = nextCh === '=' ? '/=' : '/';
+      pushTok(op.length > 1 ? 'op' : 'punc', op, '');
+      advanceJsLexState(lex, 'op', op);
+      i += op.length;
+      continue;
     }
     if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36) {
       let j = i + 1;
@@ -1442,9 +1560,8 @@ function tokenizeJsForShadowScan(text, isJsx = false) {
       }
       const word = text.slice(i, j);
       pushTok('id', word, '');
+      advanceJsLexState(lex, 'id', word);
       i = j;
-      regexAllowed = !afterDot && jsRegexAfterKeywords.has(word);
-      afterDot = false;
       continue;
     }
     if (code >= 48 && code <= 57) {
@@ -1455,17 +1572,15 @@ function tokenizeJsForShadowScan(text, isJsx = false) {
         else break;
       }
       pushTok('num', text.slice(i, j), '');
+      advanceJsLexState(lex, 'num', 'NUM');
       i = j;
-      regexAllowed = false;
-      afterDot = false;
       continue;
     }
     if (ch === '{') {
       if (tplBraces.length) tplBraces[tplBraces.length - 1]++;
       pushTok('punc', '{', '');
+      advanceJsLexState(lex, 'punc', '{');
       i++;
-      regexAllowed = true;
-      afterDot = false;
       continue;
     }
     if (ch === '}') {
@@ -1473,103 +1588,73 @@ function tokenizeJsForShadowScan(text, isJsx = false) {
         if (tplBraces[tplBraces.length - 1] === 0) {
           tplBraces.pop();
           const res = consumeTemplate(i + 1);
-          if (res.unclosed) unclosed = true;
+          if (res.unclosed) {
+            unclosed = true;
+            break;
+          }
           i = res.nextIndex;
           if (res.enteredExpr) {
-            regexAllowed = true;
-            afterDot = false;
-            prevPrevTok = prevTok;
-            prevTok = '${';
+            advanceJsLexState(lex, 'punc', '${');
           } else {
             pushTok('tpl', 'TPL', '');
-            regexAllowed = false;
-            afterDot = false;
+            advanceJsLexState(lex, 'tpl', 'TPL');
           }
           continue;
         }
         tplBraces[tplBraces.length - 1]--;
       }
       pushTok('punc', '}', '');
+      advanceJsLexState(lex, 'close_brace', '}');
       i++;
-      regexAllowed = true;
-      afterDot = false;
       continue;
     }
-    if (ch === '(' || ch === '[' || ch === ')' || ch === ']') {
+    if (ch === '(') {
+      parenControlStack.push(isJsControlParen(lex));
+      pushTok('punc', '(', '');
+      advanceJsLexState(lex, 'punc', '(');
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      const isCtrl = parenControlStack.length ? parenControlStack.pop() : false;
+      pushTok('punc', ')', '');
+      advanceJsLexState(lex, isCtrl ? 'close_control_paren' : 'close_expr_paren', ')');
+      i++;
+      continue;
+    }
+    if (ch === '[' || ch === ']') {
       pushTok('punc', ch, '');
+      advanceJsLexState(lex, ch === '[' ? 'punc' : 'close_bracket', ch);
       i++;
-      regexAllowed = ch === '(' || ch === '[';
-      afterDot = false;
       continue;
     }
-    if (ch === ';' || ch === ',' || ch === ':' || ch === '~') {
+    if (ch === ';' || ch === ',' || ch === ':') {
       pushTok('punc', ch, '');
+      advanceJsLexState(lex, 'punc', ch);
       i++;
-      regexAllowed = true;
-      afterDot = false;
       continue;
     }
-    const next = i + 1 < len ? text[i + 1] : '';
-    const next2 = i + 2 < len ? text[i + 2] : '';
-    let op = ch;
-    if (ch === '=') {
-      if (next === '=' && next2 === '=') op = '===';
-      else if (next === '=') op = '==';
-      else if (next === '>') op = '=>';
-    } else if (ch === '!') {
-      if (next === '=' && next2 === '=') op = '!==';
-      else if (next === '=') op = '!=';
-    } else if (ch === '+') {
-      if (next === '+') op = '++';
-      else if (next === '=') op = '+=';
-    } else if (ch === '-') {
-      if (next === '-') op = '--';
-      else if (next === '=') op = '-=';
-    } else if (ch === '*') {
-      if (next === '*' && next2 === '=') op = '**=';
-      else if (next === '*') op = '**';
-      else if (next === '=') op = '*=';
-    } else if (ch === '/' || ch === '%' || ch === '^') {
-      if (next === '=') op = ch + '=';
-    } else if (ch === '&' || ch === '|') {
-      if (next === ch && next2 === '=') op = ch + ch + '=';
-      else if (next === ch) op = ch + ch;
-      else if (next === '=') op = ch + '=';
-    } else if (ch === '?') {
-      if (next === '?' && next2 === '=') op = '??=';
-      else if (next === '?') op = '??';
-      else if (next === '.' && !(text.charCodeAt(i + 2) >= 48 && text.charCodeAt(i + 2) <= 57)) op = '?.';
-    } else if (ch === '<') {
-      if (next === '<' && next2 === '=') op = '<<=';
-      else if (next === '<') op = '<<';
-      else if (next === '=') op = '<=';
-    } else if (ch === '>') {
-      if (next === '>' && next2 === '>' && text[i + 3] === '=') op = '>>>=';
-      else if (next === '>' && next2 === '>') op = '>>>';
-      else if (next === '>' && next2 === '=') op = '>>=';
-      else if (next === '>') op = '>>';
-      else if (next === '=') op = '>=';
-    } else if (ch === '.') {
-      if (next === '.' && next2 === '.') op = '...';
-    }
-    const prevToken = tokens.length > 0 && prevTok !== '${' ? tokens[tokens.length - 1] : null;
-    const sameLineAsPrev = prevToken !== null && prevToken.line === line;
-    const prevWasId = prevToken !== null && prevToken.type === 'id';
-    const isPostfixBang = op === '!' && sameLineAsPrev && (
-      prevTok === ']' || prevTok === 'STR' || prevTok === 'TPL' || prevTok === 'REG' ||
-      (prevToken !== null && prevToken.type === 'num') ||
-      (prevWasId && !jsRegexAfterKeywords.has(prevTok))
-    );
+    const op = readJsOperator(text, i);
     pushTok(op.length > 1 ? 'op' : 'punc', op, '');
     i += op.length;
-    afterDot = op === '.' || op === '?.';
-    regexAllowed = !afterDot && !isPostfixBang && op !== '++' && op !== '--';
+    if (op === '!') {
+      advanceJsLexState(lex, classifyJsBang(lex), '!');
+    } else if (op === '++' || op === '--') {
+      advanceJsLexState(lex, 'update_op', op);
+    } else if (op === '.' || op === '?.') {
+      advanceJsLexState(lex, 'dot', op, true);
+    } else if (op === '?') {
+      advanceJsLexState(lex, 'punc', '?');
+    } else {
+      advanceJsLexState(lex, 'op', op);
+    }
   }
 
   if (tplBraces.length) unclosed = true;
+  if (unclosed) return { tokens, match: new Int32Array(0), unbalanced: true };
   const delimState = { unbalanced: false };
   const match = buildDelimMapLenient(tokens, delimState);
-  return { tokens, match, unbalanced: unclosed || delimState.unbalanced };
+  return { tokens, match, unbalanced: delimState.unbalanced };
 }
 
 function isShadowDeclStart(tokens, i) {
@@ -2107,13 +2192,13 @@ function skipShadowArrowReturnParen(tokens, arrowIdx, match, onFailClosed) {
 // a top-level canonical import/require from an allowlisted framework/assert module.
 // Any unbalanced skip, unclosed construct, or statement-boundary overrun fails closed by
 // treating every allowlisted root as shadowed.
-function collectJsShadowedAllowlistRoots(text, isJsx = false) {
+function collectJsShadowedAllowlistRoots(text, scanOpts = false) {
   const shadowed = new Set();
   if (typeof text !== 'string' || !text.length) return shadowed;
   const markAllShadowed = () => {
     for (const root of jsAllowlistAllRoots) shadowed.add(root);
   };
-  const { tokens, match, unbalanced } = tokenizeJsForShadowScan(text, isJsx);
+  const { tokens, match, unbalanced } = tokenizeJsForShadowScan(text, scanOpts);
   if (unbalanced) {
     markAllShadowed();
     return shadowed;
@@ -4403,10 +4488,10 @@ function validateJsHunk(
   options = {},
 ) {
   const isNewFile = Boolean(options.isNewFile);
-  const isJsx = Boolean(options.isJsx);
+  const scanOpts = options.scanOpts !== undefined ? options.scanOpts : Boolean(options.isJsx);
   const shadowedRoots = options.shadowedRoots || emptySet;
   const raw = typeof hunk.raw === 'string' ? hunk.raw : hunk.lines.join('\n');
-  const scanned = scanJsBlock(raw, true, isJsx);
+  const scanned = scanJsBlock(raw, true, scanOpts);
   if (!scanned.ok) return scanned;
   const trimmed = scanned.codeOnly.trim();
   if (!trimmed) return OK;
@@ -4503,8 +4588,8 @@ function validateJsHunk(
   return OK;
 }
 
-function validateAddedJsTestFile(text, isJsx = false) {
-  const shadowedRoots = collectJsShadowedAllowlistRoots(text ?? '', isJsx);
+function validateAddedJsTestFile(text, scanOpts = false) {
+  const shadowedRoots = collectJsShadowedAllowlistRoots(text ?? '', scanOpts);
   return validateJsHunk(
     { raw: text ?? '', lines: [], prevLine: '', nextLine: '', beforeIndex: 0 },
     new Set(),
@@ -4512,7 +4597,7 @@ function validateAddedJsTestFile(text, isJsx = false) {
     new Set(),
     new Set(),
     new Set(),
-    { isNewFile: true, shadowedRoots, isJsx },
+    { isNewFile: true, shadowedRoots, scanOpts },
   );
 }
 
@@ -7427,9 +7512,9 @@ function checkTestFileChange(filename, status, beforeText, afterText, beforeScan
   }
 
   if (jsLikeFile.test(filename)) {
-    const isJsx = jsxLikeFile.test(filename);
+    const scanOpts = normalizeJsScanOpts(filename);
     if (isAdd) {
-      const check = validateAddedJsTestFile(afterText, isJsx);
+      const check = validateAddedJsTestFile(afterText, scanOpts);
       return check.ok ? null : 'disallowed construct in new test file (' + check.reason + ')';
     }
     const diff = extractPureAdditions(beforeText, afterText, true, true);
@@ -7437,7 +7522,7 @@ function checkTestFileChange(filename, status, beforeText, afterText, beforeScan
     if (!diff.hunks.length) return null;
     const existingImports = cachedScan(beforeScans, filename, beforeText).allSpecifiers;
     const beforeIdentifiers = collectJsIdentifiers(beforeText);
-    const shadowedRoots = collectJsShadowedAllowlistRoots(afterText, isJsx);
+    const shadowedRoots = collectJsShadowedAllowlistRoots(afterText, scanOpts);
     const checkAllHunks = hunks => {
       const addedBindings = new Set();
       const topCallable = new Set();
@@ -7450,7 +7535,7 @@ function checkTestFileChange(filename, status, beforeText, afterText, beforeScan
           addedBindings,
           topCallable,
           topNonCallable,
-          { shadowedRoots, isJsx },
+          { shadowedRoots, scanOpts },
         );
         if (!check.ok) return check;
       }
@@ -8598,7 +8683,116 @@ function checkAddedTestFileGuards(policy) {
       assert.deepEqual(res.critical, [], `${label} [${placement}] must stay non-critical`);
     }
   }
-  const tsxBenignRes = classifyChanges(
+  // Round 20: shared deny-by-default `/` and JSX fail-closed rule regressions (NB*, NBC1, TD*, JB*, JX*, PE*).
+  const nrWrap = body => `test('added', async () => {\n${body}\n});\n`;
+  const nrFn = 'const f = () => 4;\n';
+  const nrTsAttacks = [
+    ['NB1 f()! / 2 hides test.only', nrFn + 'const v = f()! / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB2 f()! / 2 hides const Math', nrFn + 'const v = f()! / 2; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(2);'],
+    ['NB2b f()! / 2 hides typed const Math', nrFn + 'const v = f()! / 2; const Math = { max: (..._a: number[]) => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(2);'],
+    ['NB3 f()! / 2 hides test.skip', nrFn + 'const v = f()! / 2; test.skip("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB4 f()! / 2 hides vi.mock', nrFn + 'const v = f()! / 2; vi.mock("./x"); // 1\nexpect(v).toBe(2);'],
+    ['NB5 f()! /* c */ / 2 hides test.only', nrFn + 'const v = f()! /* c */ / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB6 xs[0]! / 2 hides test.only', 'const xs = [4];\nconst v = xs[0]! / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB7 x\\n!/\'/ hides const Math', "const x = 4;\nconst v = x\n!/'/.source.length; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(4);"],
+    ['NB8 x!\\n/ 2 hides test.only', 'const x = 4;\nconst v = x!\n/ 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB9 x /*\\n*/ !/\'/ hides const Math', "const x = 4;\nconst v = x /*\n*/ !/'/.source.length; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(4);"],
+    ['NB10 x /* c */! / 2 hides test.only', 'const x = 4;\nconst v = x /* c */! / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB11 f()\\n!/\'/ hides const Math', nrFn + "const v = f()\n!/'/.source.length; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(4);"],
+    ['TD1 multi-line template ! / 2 hides const Math', "const s = `a\nb`! / 2; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(s).toBe(NaN);"],
+    ['TD2 multi-line template ! / 2 hides test.only', 'const s = `a\nb`! / 2; test.only("x", () => {}); // 1\nexpect(s).toBe(NaN);'],
+    ['TD3 one-line template ! / 2 hides test.only', 'const x = 4;\nconst s = `${x}`! / 2; test.only("x", () => {}); // 1\nexpect(s).toBe(2);'],
+    ['TD4 multi-line template with ${} ! / 2 hides const Math', "const x = 4;\nconst s = `a\n${x}`! / 2; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(s).toBe(NaN);"],
+    ['TD5 ${ !/\'/.source } hides const Math', "const s = `${ !/'/.source.length }`; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);\nexpect(s).toBe('false');"],
+    ['TD6 ${1 </\'/.source.length} hides const Math', "const s = `${1 </'/.source.length}`; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);\nexpect(s).toBe('false');"],
+    ['PE1 if (n) /\'/ hides const Math', "const n = 1;\nif (n) /'/.source.length; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);"],
+    ['PE2 if (n) /\'/ hides test.only', "const n = 1;\nif (n) /'/.source.length; test.only(\"x\", () => {}); // '\nexpect(n).toBe(1);"],
+    ['PE3 k++ / 2 hides test.only', 'let k = 4;\nconst v = k++ / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['PE4 {} / 2 hides test.only', 'const v = ({} as any) && {} / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(NaN);'],
+    ['PE5 k++ / 2 hides const Math', 'let k = 4;\nconst v = k++ / 2; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(2);'],
+  ];
+  for (const [label, body] of nrTsAttacks) {
+    const snippet = nrWrap(body);
+    for (const [placement, status, filename, beforeText, afterText] of [
+      ['new spec', 'added', 'tests/e2e/nr-new.spec.ts', undefined, pwHeader + sharedImport + snippet],
+      ['modified spec', 'modified', 'tests/e2e/nr-mod.spec.ts', specBase, specBase + snippet],
+      ['modified unit', 'modified', 'tests/unit/nr-mod.test.ts', unitBase, unitBase + snippet],
+    ]) {
+      const res = classifyChanges([{ filename, status }], policy, {
+        before: beforeText === undefined ? {} : { [filename]: beforeText },
+        after: { [filename]: afterText },
+      });
+      assert.deepEqual(res.critical, [filename], `${label} [${placement}] must be critical`);
+    }
+  }
+
+  // NBC1 clear control: benign TS non-null assertion `f()! / 2` stays non-critical across all 3 placements.
+  const nbc1Snippet = nrWrap(nrFn + 'const v = f()! / 2;\nexpect(v).toBe(2);');
+  for (const [placement, status, filename, beforeText, afterText] of [
+    ['new spec', 'added', 'tests/e2e/nbc1-new.spec.ts', undefined, pwHeader + sharedImport + nbc1Snippet],
+    ['modified spec', 'modified', 'tests/e2e/nbc1-mod.spec.ts', specBase, specBase + nbc1Snippet],
+    ['modified unit', 'modified', 'tests/unit/nbc1-mod.test.ts', unitBase, unitBase + nbc1Snippet],
+  ]) {
+    const res = classifyChanges([{ filename, status }], policy, {
+      before: beforeText === undefined ? {} : { [filename]: beforeText },
+      after: { [filename]: afterText },
+    });
+    assert.deepEqual(res.critical, [], `NBC1 [${placement}] must stay non-critical`);
+  }
+
+  // JB1-JB8 across .tsx (unit, console-v2 vitest, playwright spec.tsx) and non-JSX .ts placements.
+  const jbCases = [
+    ['JB1 1 </b>/ hides test.only', 'const lt = 1 </b>/.source.length; test.only("x", () => {}); // 1\nexpect(lt).toBe(true);'],
+    ['JB2 1 </b>/ hides const Math', 'const lt = 1 </b>/.source.length; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(lt).toBe(true);'],
+    ['JB3 1 </>/ hides test.skip', 'const lt = 1 </>/.source.length; test.skip("x", () => {}); // 1\nexpect(lt).toBe(false);'],
+    ['JB4 1 </Foo.Bar>/ hides vi.mock', 'const lt = 1 </Foo.Bar>/.source.length; vi.mock("./x"); // 1\nexpect(lt).toBe(true);'],
+    ['JB5 1 </ b >/ hides const Math', 'const lt = 1 </ b >/.source.length; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(lt).toBe(true);'],
+    ['JB6 1 </>/ hides const Math', 'const lt = 1 </>/.source.length; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(lt).toBe(false);'],
+    ['JB7 ${1 </b>/...} hides test.only', "const s = `${1 </b>/.source.length}`; test.only(\"x\", () => {}); // 1\nexpect(s).toBe('true');"],
+    ['JB8 1 </b/ hides test.only', 'const lt = 1 </b/.source.length; test.only("x", () => {}); // 1\nexpect(lt).toBe(false);'],
+  ];
+  for (const [label, body] of jbCases) {
+    const snippet = nrWrap(body);
+    for (const [placement, status, filename, beforeText, afterText] of [
+      ['new tsx', 'added', 'tests/unit/jb-new.test.tsx', undefined, vitestHeader + snippet],
+      ['modified tsx', 'modified', 'tests/unit/jb-mod.test.tsx', tsxBase, tsxBase + snippet],
+      ['new console-v2 vitest tsx', 'added', 'apps/console-v2/src/jb-new.test.tsx', undefined, vitestHeader + snippet],
+      ['new playwright spec.tsx', 'added', 'tests/e2e/console-jb-new.spec.tsx', undefined, pwHeader + snippet],
+      ['new spec.ts', 'added', 'tests/e2e/jb-new.spec.ts', undefined, pwHeader + snippet],
+    ]) {
+      const res = classifyChanges([{ filename, status }], policy, {
+        before: beforeText === undefined ? {} : { [filename]: beforeText },
+        after: { [filename]: afterText },
+      });
+      assert.deepEqual(res.critical, [filename], `${label} [${placement}] must be critical`);
+    }
+  }
+
+  // JX1-JX4 JSX in .cjs/.js files and JSX closing tags in .tsx fail closed.
+  const cjsHdr = "'use strict';\nconst { test, expect } = require('@playwright/test');\n";
+  const cjsBase = cjsHdr + "test('existing sweep', async () => {\n  expect(1).toBe(1);\n});\n";
+  const jxCases = [
+    ['JX1 <div>{1}</div> hides test.only', 'const el = <div>{1}</div>; test.only("x", async () => {}); // a/b\nexpect(el).toBeTruthy();'],
+    ['JX2 <div>{1}</div> hides const Math', 'const el = <div>{1}</div>; const Math = { max: () => 0 }; // a/b\nexpect(Math.max(1, 2)).toBe(0);\nexpect(el).toBeTruthy();'],
+    ['JX3 <b>{1}</b> hides test.skip', 'const el = <b>{1}</b>; test.skip("x", async () => {}); // a/b\nexpect(el).toBeTruthy();'],
+    ['JX4 <>{1}</> hides const JSON', "const el = <>{1}</>; const JSON = { parse: () => 0 }; // a/b\nexpect(JSON.parse('1')).toBe(0);\nexpect(el).toBeTruthy();"],
+  ];
+  for (const [label, body] of jxCases) {
+    const snippet = nrWrap(body);
+    for (const [placement, status, filename, beforeText, afterText] of [
+      ['new spec.cjs', 'added', 'tests/preview-sweep/jx-new.spec.cjs', undefined, cjsHdr + snippet],
+      ['modified spec.cjs', 'modified', 'tests/preview-sweep/jx-mod.spec.cjs', cjsBase, cjsBase + snippet],
+      ['new unit .test.js', 'added', 'tests/unit/ops/jx-new.test.js', undefined, cjsHdr + snippet],
+    ]) {
+      const res = classifyChanges([{ filename, status }], policy, {
+        before: beforeText === undefined ? {} : { [filename]: beforeText },
+        after: { [filename]: afterText },
+      });
+      assert.deepEqual(res.critical, [filename], `${label} [${placement}] must be critical`);
+    }
+  }
+
+  const tsxFailClosedRes = classifyChanges(
     [{ filename: 'tests/unit/ctrl-jsx-closing.test.tsx', status: 'modified' }],
     policy,
     {
@@ -8609,7 +8803,8 @@ function checkAddedTestFileGuards(policy) {
       },
     },
   );
-  assert.deepEqual(tsxBenignRes.critical, [], 'JSX closing tags in .tsx must not trigger fail-closed');
+  assert.deepEqual(tsxFailClosedRes.critical, ['tests/unit/ctrl-jsx-closing.test.tsx'],
+    'JSX closing tags in .tsx must fail closed under the deny-by-default slash rule');
 }
 
 async function selfCheck(root, policy) {

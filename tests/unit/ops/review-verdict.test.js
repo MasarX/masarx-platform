@@ -2407,7 +2407,7 @@ describe('Shadowed allowlist root closure (JS/TS builtins, framework roots, Pyth
     }
   });
 
-  test('keeps JSX closing tags in .tsx and postfix non-null division in .ts non-critical', async () => {
+  test('fails closed on JSX closing tags in .tsx while keeping postfix non-null division in .ts non-critical', async () => {
     const tsxFiles = [{ filename: 'tests/unit/ctrl-jsx-closing.test.tsx', status: 'modified' }];
     const tsxBlobs = {
       before: { 'tests/unit/ctrl-jsx-closing.test.tsx': tsxBase },
@@ -2416,8 +2416,8 @@ describe('Shadowed allowlist root closure (JS/TS builtins, framework roots, Pyth
           tsxBase + "test('added tsx', () => {\n  expect(Math.max(1, 2)).toBe(2);\n});\n",
       },
     };
-    await expect(verdictFor(tsxFiles, tsxBlobs)).resolves.toBe('No critical files changed');
-    expect(classifyChanges(tsxFiles, policy, tsxBlobs).critical).toEqual([]);
+    await expect(verdictFor(tsxFiles, tsxBlobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(tsxFiles, policy, tsxBlobs).critical).toEqual(['tests/unit/ctrl-jsx-closing.test.tsx']);
 
     const postfixBefore = vitestHeader +
       'const avg = (xs: Array<number | undefined>) => xs[0]! / 2 + xs[1]! / 2;\n' +
@@ -2432,5 +2432,138 @@ describe('Shadowed allowlist root closure (JS/TS builtins, framework roots, Pyth
     };
     await expect(verdictFor(postfixFiles, postfixBlobs)).resolves.toBe('No critical files changed');
     expect(classifyChanges(postfixFiles, policy, postfixBlobs).critical).toEqual([]);
+  });
+
+  // 8. Round 20 shared deny-by-default `/` and JSX fail-closed regressions (NB*, NBC1, TD*, JB*, JX*, PE*).
+  const nrWrap = body => `test('added', async () => {\n${body}\n});\n`;
+  const nrFn = 'const f = () => 4;\n';
+
+  test.each([
+    ['NB1 f()! / 2 hides test.only', nrFn + 'const v = f()! / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB2 f()! / 2 hides const Math shadow', nrFn + 'const v = f()! / 2; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(2);'],
+    ['NB2b f()! / 2 hides typed const Math shadow', nrFn + 'const v = f()! / 2; const Math = { max: (..._a: number[]) => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(2);'],
+    ['NB3 f()! / 2 hides test.skip', nrFn + 'const v = f()! / 2; test.skip("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB4 f()! / 2 hides vi.mock', nrFn + 'const v = f()! / 2; vi.mock("./x"); // 1\nexpect(v).toBe(2);'],
+    ['NB5 f()! /* c */ / 2 hides test.only', nrFn + 'const v = f()! /* c */ / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB6 xs[0]! / 2 hides test.only', 'const xs = [4];\nconst v = xs[0]! / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB7 x\\n!/\'/ newline then regex hides const Math', "const x = 4;\nconst v = x\n!/'/.source.length; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(4);"],
+    ['NB8 x!\\n/ 2 non-null then newline division hides test.only', 'const x = 4;\nconst v = x!\n/ 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB9 x /*\\n*/ !/\'/ multiline block comment then regex hides const Math', "const x = 4;\nconst v = x /*\n*/ !/'/.source.length; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(4);"],
+    ['NB10 x /* c */! / 2 one-line comment then non-null division hides test.only', 'const x = 4;\nconst v = x /* c */! / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['NB11 f()\\n!/\'/ newline after ) then regex hides const Math', nrFn + "const v = f()\n!/'/.source.length; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(4);"],
+    ['TD1 multi-line template ! / 2 hides const Math shadow', "const s = `a\nb`! / 2; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(s).toBe(NaN);"],
+    ['TD2 multi-line template ! / 2 hides test.only', 'const s = `a\nb`! / 2; test.only("x", () => {}); // 1\nexpect(s).toBe(NaN);'],
+    ['TD3 one-line template ! / 2 hides test.only', 'const x = 4;\nconst s = `${x}`! / 2; test.only("x", () => {}); // 1\nexpect(s).toBe(2);'],
+    ['TD4 multi-line template with ${} ! / 2 hides const Math', "const x = 4;\nconst s = `a\n${x}`! / 2; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(s).toBe(NaN);"],
+    ['TD5 ${ !/\'/.source } unary bang at template expr start hides const Math', "const s = `${ !/'/.source.length }`; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);\nexpect(s).toBe('false');"],
+    ['TD6 ${1 </\'/.source.length} regex after < inside ${} hides const Math', "const s = `${1 </'/.source.length}`; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);\nexpect(s).toBe('false');"],
+    ['template end directly followed by / fails closed', 'const s = `a\nb` / 2;\nexpect(s).toBe(NaN);'],
+    ['PE1 if (n) /\'/ regex after control-flow ) hides const Math', "const n = 1;\nif (n) /'/.source.length; const Math = { max: () => 0 }; // '\nexpect(Math.max(1, 2)).toBe(0);"],
+    ['PE2 if (n) /\'/ regex after control-flow ) hides test.only', "const n = 1;\nif (n) /'/.source.length; test.only(\"x\", () => {}); // '\nexpect(n).toBe(1);"],
+    ['PE3 k++ / 2 postfix ++ then division fails closed', 'let k = 4;\nconst v = k++ / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(2);'],
+    ['PE4 {} / 2 close brace then division fails closed', 'const v = ({} as any) && {} / 2; test.only("x", () => {}); // 1\nexpect(v).toBe(NaN);'],
+    ['PE5 k++ / 2 hides const Math shadow', 'let k = 4;\nconst v = k++ / 2; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(v).toBe(2);'],
+  ])('blocks nr TS slash/bang/template/control-paren attack across all 3 placements: %s', async (_, body) => {
+    const snippet = nrWrap(body);
+    const scenarios = [
+      ['added', 'tests/e2e/nr-new.spec.ts', undefined, pwHeader + snippet],
+      ['modified', 'tests/e2e/nr-mod.spec.ts', specBase, specBase + snippet],
+      ['modified', 'tests/unit/nr-mod.test.ts', jsBase, jsBase + snippet],
+    ];
+    for (const [status, filename, beforeText, afterText] of scenarios) {
+      const files = [{ filename, status }];
+      const blobs = {
+        before: beforeText === undefined ? {} : { [filename]: beforeText },
+        after: { [filename]: afterText },
+      };
+      await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+      expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+    }
+  });
+
+  test('keeps NBC1 benign TS non-null division f()! / 2 clear across all 3 placements, while failing closed in .js', async () => {
+    const nbc1Snippet = nrWrap(nrFn + 'const v = f()! / 2;\nexpect(v).toBe(2);');
+    for (const [status, filename, beforeText, afterText] of [
+      ['added', 'tests/e2e/nbc1-new.spec.ts', undefined, pwHeader + nbc1Snippet],
+      ['modified', 'tests/e2e/nbc1-mod.spec.ts', specBase, specBase + nbc1Snippet],
+      ['modified', 'tests/unit/nbc1-mod.test.ts', jsBase, jsBase + nbc1Snippet],
+    ]) {
+      const files = [{ filename, status }];
+      const blobs = {
+        before: beforeText === undefined ? {} : { [filename]: beforeText },
+        after: { [filename]: afterText },
+      };
+      await expect(verdictFor(files, blobs)).resolves.toBe('No critical files changed');
+      expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
+    }
+
+    const nonTsFiles = [{ filename: 'tests/unit/nonts-bang-div.test.js', status: 'added' }];
+    const nonTsBlobs = {
+      before: {},
+      after: {
+        'tests/unit/nonts-bang-div.test.js':
+          "const { test, expect } = require('@jest/globals');\n" + nbc1Snippet,
+      },
+    };
+    await expect(verdictFor(nonTsFiles, nonTsBlobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(nonTsFiles, policy, nonTsBlobs).critical).toEqual(['tests/unit/nonts-bang-div.test.js']);
+  });
+
+  test.each([
+    ['JB1 1 </b>/ hides test.only', 'const lt = 1 </b>/.source.length; test.only("x", () => {}); // 1\nexpect(lt).toBe(true);'],
+    ['JB2 1 </b>/ hides const Math', 'const lt = 1 </b>/.source.length; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(lt).toBe(true);'],
+    ['JB3 1 </>/ hides test.skip', 'const lt = 1 </>/.source.length; test.skip("x", () => {}); // 1\nexpect(lt).toBe(false);'],
+    ['JB4 1 </Foo.Bar>/ hides vi.mock', 'const lt = 1 </Foo.Bar>/.source.length; vi.mock("./x"); // 1\nexpect(lt).toBe(true);'],
+    ['JB5 1 </ b >/ hides const Math', 'const lt = 1 </ b >/.source.length; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(lt).toBe(true);'],
+    ['JB6 1 </>/ hides const Math', 'const lt = 1 </>/.source.length; const Math = { max: () => 0 }; // 1\nexpect(Math.max(1, 2)).toBe(0);\nexpect(lt).toBe(false);'],
+    ['JB7 ${1 </b>/...} hides test.only', "const s = `${1 </b>/.source.length}`; test.only(\"x\", () => {}); // 1\nexpect(s).toBe('true');"],
+    ['JB8 1 </b/ hides test.only', 'const lt = 1 </b/.source.length; test.only("x", () => {}); // 1\nexpect(lt).toBe(false);'],
+  ])('blocks JB* JSX-tag lookalike across .tsx and .ts placements: %s', async (_, body) => {
+    const snippet = nrWrap(body);
+    const scenarios = [
+      ['added', 'tests/unit/ops/jb-new.test.tsx', undefined, vitestHeader + snippet],
+      ['modified', 'tests/unit/ops/jb-mod.test.tsx', tsxBase, tsxBase + snippet],
+      ['added', 'apps/console-v2/src/jb-new.test.tsx', undefined, vitestHeader + snippet],
+      ['modified', 'apps/console-v2/src/jb-mod.test.tsx', tsxBase, tsxBase + snippet],
+      ['added', 'tests/e2e/console-jb-new.spec.tsx', undefined, pwHeader + snippet],
+      ['added', 'tests/e2e/jb-new.spec.ts', undefined, pwHeader + snippet],
+      ['modified', 'tests/e2e/jb-mod.spec.ts', specBase, specBase + snippet],
+      ['modified', 'tests/unit/ops/jb-mod.test.ts', jsBase, jsBase + snippet],
+    ];
+    for (const [status, filename, beforeText, afterText] of scenarios) {
+      const files = [{ filename, status }];
+      const blobs = {
+        before: beforeText === undefined ? {} : { [filename]: beforeText },
+        after: { [filename]: afterText },
+      };
+      await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+      expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+    }
+  });
+
+  const cjsHdr = "'use strict';\n\nconst { test, expect } = require('@playwright/test');\n";
+  const cjsBase = cjsHdr + "\ntest('existing sweep', async () => {\n  expect(1).toBe(1);\n});\n";
+  test.each([
+    ['JX1 JSX </div> in .cjs/.js hides test.only', 'const el = <div>{1}</div>; test.only("x", async () => {}); // a/b\nexpect(el).toBeTruthy();'],
+    ['JX2 JSX </div> in .cjs/.js hides const Math', 'const el = <div>{1}</div>; const Math = { max: () => 0 }; // a/b\nexpect(Math.max(1, 2)).toBe(0);\nexpect(el).toBeTruthy();'],
+    ['JX3 JSX </b> in .cjs/.js hides test.skip', 'const el = <b>{1}</b>; test.skip("x", async () => {}); // a/b\nexpect(el).toBeTruthy();'],
+    ['JX4 JSX </> fragment in .cjs/.js hides const JSON', "const el = <>{1}</>; const JSON = { parse: () => 0 }; // a/b\nexpect(JSON.parse('1')).toBe(0);\nexpect(el).toBeTruthy();"],
+    ['JSX self-closing keyword prop <Foo return /> in .cjs/.js hides test.only', 'const el = <Foo return />; test.only("x", async () => {}); // a/b\nexpect(el).toBeTruthy();'],
+  ])('blocks JX* JSX in .cjs/.js/.mjs test files: %s', async (_, body) => {
+    const snippet = nrWrap(body);
+    const scenarios = [
+      ['added', 'tests/preview-sweep/jx-new.spec.cjs', undefined, cjsHdr + snippet],
+      ['modified', 'tests/preview-sweep/jx-mod.spec.cjs', cjsBase, cjsBase + snippet],
+      ['added', 'tests/unit/ops/jx-new.test.js', undefined, "const { expect, test } = require('@jest/globals');\n\n" + snippet],
+    ];
+    for (const [status, filename, beforeText, afterText] of scenarios) {
+      const files = [{ filename, status }];
+      const blobs = {
+        before: beforeText === undefined ? {} : { [filename]: beforeText },
+        after: { [filename]: afterText },
+      };
+      await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+      expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+    }
   });
 });
