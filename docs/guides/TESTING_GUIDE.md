@@ -71,6 +71,14 @@ extended Playwright listing before the separate post-DEV report is counted. The 
 listings use the same generated operator and sender roles that the nightly job provisions on its
 disposable backend. Listing requires no database.
 
+Every Playwright browser leg in the [hosted workflow](../../.github/workflows/public-ci.yml) runs through the
+[terminal runner](../../scripts/ci-hosted/playwright-terminal.cjs), either directly or through a
+[browser task](../../scripts/ci-hosted/tasks.cjs). It lists the selected case IDs, runs the suite with a JSON
+report and fails unless each selected ID has exactly one passed terminal result. Missing, unexpected,
+duplicate, skipped, retried and interrupted cases all fail. The suite inventory rejects a public-ci step
+or browser task that starts Playwright without this runner. The one exception is the Console V2
+visual task below, which runs its workspace command inside the pinned image.
+
 Console V2 visual comparison runs the [visual config](../../apps/console-v2/playwright.visual.config.ts)
 through `node scripts/ci-hosted/tasks.cjs visual-compare` in the `console-v2-visual` job and in the
 nightly `portal-fieldops-v2` shard. The task runs the workspace `test:visual` command in the

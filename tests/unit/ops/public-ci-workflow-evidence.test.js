@@ -102,7 +102,8 @@ describe('public CI workflow contract', () => {
       fs.copyFileSync(path.resolve(__dirname, '../../..', consoleDir, '.prettierrc.json'),
         path.join(shallow, consoleDir, '.prettierrc.json'));
       fs.mkdirSync(path.join(shallow, 'scripts/ci-hosted'), { recursive: true });
-      for (const file of ['tasks', 'process', 'diagnostics', 'console-v2-format']) {
+      for (const file of ['tasks', 'process', 'diagnostics', 'console-v2-format', 'playwright-terminal',
+        'test-selection-guard', 'shard-completeness']) {
         const helper = `scripts/ci-hosted/${file}.cjs`;
         fs.copyFileSync(path.resolve(__dirname, '../../..', helper), path.join(shallow, helper));
       }

@@ -94,33 +94,8 @@ async function ensureHostaddr(dbUrl) {
   }
 }
 
-/**
- * Rewrites a Supabase DSN hostname to an IPv4 literal when resolvable.
- * This provides a fallback for environments where IPv6 egress is unavailable.
- */
-async function ensureIpv4Hostname(dbUrl) {
-  const url = (dbUrl || '').trim();
-  if (!url) return url;
-
-  const host = extractHost(url);
-  if (!host) return url;
-  if (!isSupabaseHost(host)) return url;
-  if (isIpv4(host)) return url;
-
-  try {
-    const address = await resolveIpv4Address(host);
-    if (!address) return url;
-    const parsed = new URL(url);
-    parsed.hostname = address;
-    return parsed.toString();
-  } catch {
-    return url;
-  }
-}
-
 module.exports = {
   ensureHostaddr,
-  ensureIpv4Hostname,
   extractHost,
   isSupabaseDirectHost,
   isSupabaseHost,

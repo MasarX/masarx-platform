@@ -105,12 +105,10 @@ describe('db-connect-smoke', () => {
 
     const candidates = await resolveDsnCandidates({
       env,
-      ensureIpv4HostnameFn: async (dsn) => `${dsn}?variant=ipv4`,
       ensureHostaddrFn: async (dsn) => `${dsn}?variant=hostaddr`,
     });
 
     expect(candidates.map((c) => c.name)).toEqual([
-      'DATABASE_URL+ipv4host',
       'DATABASE_URL+hostaddr',
       'DATABASE_URL',
     ]);
@@ -124,7 +122,6 @@ describe('db-connect-smoke', () => {
 
     const candidates = await resolveDsnCandidates({
       env,
-      ensureIpv4HostnameFn: async (dsn) => dsn,
       ensureHostaddrFn: async (dsn) => dsn,
     });
 
@@ -143,7 +140,6 @@ describe('db-connect-smoke', () => {
 
     const candidates = await resolveDsnCandidates({
       env,
-      ensureIpv4HostnameFn: async (dsn) => dsn,
       ensureHostaddrFn: async (dsn) => dsn,
     });
 
@@ -163,7 +159,6 @@ describe('db-connect-smoke', () => {
     const candidates = await resolveDsnCandidates({
       env,
       candidatePolicy: 'shared-lane-safe',
-      ensureIpv4HostnameFn: async (dsn) => dsn,
       ensureHostaddrFn: async (dsn) => dsn,
     });
 
@@ -182,7 +177,6 @@ describe('db-connect-smoke', () => {
         DATABASE_URL: (['postgresql',":","/","/",'postgres',":",'postgres',"@",'127.0.0.1',":",'23197',"/",'postgres'].join("")),
       },
       candidatePolicy: 'shared-lane-safe',
-      ensureIpv4HostnameFn: async (dsn) => dsn,
       ensureHostaddrFn: async (dsn) => dsn,
     });
 
@@ -205,7 +199,6 @@ describe('db-connect-smoke', () => {
 
     const candidates = await resolveDsnCandidates({
       env,
-      ensureIpv4HostnameFn: async (dsn) => dsn,
       ensureHostaddrFn: async (dsn) => dsn,
     });
 
@@ -619,7 +612,6 @@ describe('db-connect-smoke', () => {
         SUPABASE_POOLER_USER: 'postgres',
         DB_SMOKE_SELECTED_DSN_NAME: 'SYNCED_DB_URL_POOLER+poolerport:6543',
       },
-      ensureIpv4HostnameFn: async (dsn) => dsn,
       ensureHostaddrFn: async (dsn) => dsn,
     });
 
@@ -697,7 +689,6 @@ describe('db-connect-smoke', () => {
         SUPABASE_REGION: 'eu-north-1',
         SUPABASE_POOLER_USER: 'postgres',
       },
-      ensureIpv4HostnameFn: async (dsn) => dsn,
       ensureHostaddrFn: async (dsn) => dsn,
     });
 
@@ -718,7 +709,6 @@ describe('db-connect-smoke', () => {
         PREVIEW_SUPABASE_POOLER_HOST: 'aws-1-eu-north-1.pooler.supabase.com',
         PREVIEW_SUPABASE_POOLER_PORT: '6543',
       },
-      ensureIpv4HostnameFn: async (dsn) => dsn,
       ensureHostaddrFn: async (dsn) => dsn,
     });
 
@@ -770,7 +760,6 @@ describe('db-connect-smoke', () => {
         SUPABASE_REGION: 'eu-north-1',
       },
       candidatePolicy: 'shared-lane-safe',
-      ensureIpv4HostnameFn: async (dsn) => dsn,
       ensureHostaddrFn: async (dsn) => dsn,
     });
 
