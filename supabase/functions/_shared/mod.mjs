@@ -164,7 +164,7 @@ export const redactLogValue = (value, maxDepth = 6) => {
   return walk(value, 0);
 };
 
-const normalizeUuid = (value) => {
+export const normalizeUuid = (value) => {
   const trimmed = trimToNull(value);
   if (!trimmed) return null;
   const raw = trimmed.toLowerCase();
@@ -511,11 +511,37 @@ export const logStructured = (level, event, context = {}) => {
 };
 
 const FAILURE_DIAGNOSTIC_LOG_LEVELS = new Set(["warn", "error"]);
+const LOGGABLE_FAILURE_DIAGNOSTIC_ENVELOPE_CODES = new Set([
+  "request_not_pending",
+  "service_role_required",
+]);
 
 const extractDatabaseErrorCode = (error) => {
   if (!error || typeof error !== "object") return "unclassified";
   const rawCode = "code" in error ? error.code : null;
   return databaseErrorCodeForLog(rawCode) ?? "unclassified";
+};
+
+const extractEnvelopeFailure = (data) => {
+  const candidate = Array.isArray(data)
+    ? (data.length === 1 ? data[0] : null)
+    : data;
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return null;
+  }
+  return candidate.ok === false ? candidate : null;
+};
+
+const extractEnvelopeErrorCode = (envelope) => {
+  const rawCode = envelope?.error && typeof envelope.error === "object" && "code" in envelope.error
+    ? envelope.error.code
+    : null;
+  if (typeof rawCode !== "string") return "unclassified";
+  const dbCode = databaseErrorCodeForLog(rawCode);
+  if (dbCode) return dbCode;
+  return LOGGABLE_FAILURE_DIAGNOSTIC_ENVELOPE_CODES.has(rawCode)
+    ? rawCode
+    : "unclassified";
 };
 
 export const recordFailureDiagnostic = async ({
@@ -529,9 +555,7 @@ export const recordFailureDiagnostic = async ({
   const emit = typeof logger === "function" ? logger : logStructured;
   const logLevel = FAILURE_DIAGNOSTIC_LOG_LEVELS.has(level) ? level : "warn";
   const safeRecordKind = normalizeErrorCode(recordKind, "failure_diagnostic");
-  const normalizedCorrelation = normalizeUuid(correlationId);
-  const resolvedCorrelationId = normalizedCorrelation ||
-    (emit !== logStructured ? trimToNull(correlationId) : null) ||
+  const resolvedCorrelationId = normalizeUuid(correlationId) ||
     resolveCorrelationId(undefined);
 
   const emitFailure = (dbErrorCode) => {
@@ -558,12 +582,19 @@ export const recordFailureDiagnostic = async ({
 
   try {
     const outcome = await write();
+    if (outcome && typeof outcome === "object" && !Array.isArray(outcome) && outcome.ok === false) {
+      return emitFailure(extractEnvelopeErrorCode(outcome));
+    }
     if (outcome && typeof outcome === "object" && "error" in outcome && outcome.error) {
       return emitFailure(extractDatabaseErrorCode(outcome.error));
     }
     const data = outcome && typeof outcome === "object" && "data" in outcome
       ? (outcome.data ?? null)
       : (outcome ?? null);
+    const envelopeFailure = extractEnvelopeFailure(data);
+    if (envelopeFailure) {
+      return emitFailure(extractEnvelopeErrorCode(envelopeFailure));
+    }
     return {
       persisted: true,
       data,

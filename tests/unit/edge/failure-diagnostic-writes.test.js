@@ -74,6 +74,18 @@ describe('shared Edge failure diagnostic helper', () => {
         db_error_code: null,
       });
 
+      const withOkTrue = await shared.recordFailureDiagnostic({
+        service: 'tenant-signup',
+        correlationId: CORRELATION_ID,
+        recordKind: 'tenant_signup_review_failure',
+        write: () => postgrestLike(() => ({ data: { ok: true, id: REPORT_ID }, error: null })),
+      });
+      expect(withOkTrue).toEqual({
+        persisted: true,
+        data: { ok: true, id: REPORT_ID },
+        db_error_code: null,
+      });
+
       const withNull = await shared.recordFailureDiagnostic({
         service: 'tenant-signup',
         correlationId: CORRELATION_ID,
@@ -110,6 +122,78 @@ describe('shared Edge failure diagnostic helper', () => {
       write: () => postgrestLike(() => ({
         data: null,
         error: { code: 'SECRET_CUSTOM_CODE', message: 'secret detail should never be logged' },
+      })),
+      level: 'warn',
+      expectedDbCode: 'unclassified',
+      consoleMethod: 'warn',
+    },
+    {
+      label: 'structured { ok: false } request_not_pending envelope',
+      write: () => postgrestLike(() => ({
+        data: { ok: false, error: { code: 'request_not_pending', message: 'secret detail should never be logged' } },
+        error: null,
+      })),
+      level: 'warn',
+      expectedDbCode: 'request_not_pending',
+      consoleMethod: 'warn',
+    },
+    {
+      label: 'structured { ok: false } service_role_required envelope',
+      write: () => postgrestLike(() => ({
+        data: { ok: false, error: { code: 'service_role_required', message: 'secret detail should never be logged' } },
+        error: null,
+      })),
+      level: 'warn',
+      expectedDbCode: 'service_role_required',
+      consoleMethod: 'warn',
+    },
+    {
+      label: 'array-wrapped single-row { ok: false } envelope',
+      write: () => postgrestLike(() => ({
+        data: [{ ok: false, error: { code: 'request_not_pending', message: 'secret detail should never be logged' } }],
+        error: null,
+      })),
+      level: 'warn',
+      expectedDbCode: 'request_not_pending',
+      consoleMethod: 'warn',
+    },
+    {
+      label: 'unwrapped { ok: false } envelope',
+      write: () => postgrestLike(() => ({
+        ok: false,
+        error: { code: 'service_role_required', message: 'secret detail should never be logged' },
+      })),
+      level: 'warn',
+      expectedDbCode: 'service_role_required',
+      consoleMethod: 'warn',
+    },
+    {
+      label: 'structured { ok: false } envelope with unsafe free-form error code and PII',
+      write: () => postgrestLike(() => ({
+        data: {
+          ok: false,
+          error: {
+            code: 'unsafe free-form code pii@example.com',
+            message: 'secret detail should never be logged',
+          },
+        },
+        error: null,
+      })),
+      level: 'warn',
+      expectedDbCode: 'unclassified',
+      consoleMethod: 'warn',
+    },
+    {
+      label: 'structured { ok: false } envelope with unallowlisted custom code',
+      write: () => postgrestLike(() => ({
+        data: {
+          ok: false,
+          error: {
+            code: 'SECRET_CUSTOM_CODE',
+            message: 'secret detail should never be logged',
+          },
+        },
+        error: null,
       })),
       level: 'warn',
       expectedDbCode: 'unclassified',
@@ -167,9 +251,55 @@ describe('shared Edge failure diagnostic helper', () => {
       });
       expect(rawLine).not.toContain('secret detail');
       expect(rawLine).not.toContain('SECRET_CUSTOM_CODE');
+      expect(rawLine).not.toContain('unsafe free-form');
+      expect(rawLine).not.toContain('pii@example.com');
     } finally {
       spy.mockRestore();
     }
+  });
+
+  test.each([
+    'not-a-uuid-secret',
+    '   ',
+  ])('normalizes correlationId strictly as UUID-only for custom loggers (input=%j)', async (invalidCorrelationId) => {
+    const customLogger = jest.fn();
+    const outcome = await shared.recordFailureDiagnostic({
+      service: 'integration-plugin-studio',
+      correlationId: invalidCorrelationId,
+      recordKind: 'plugin_studio_operation_report',
+      logger: customLogger,
+      write: () => postgrestLike(() => ({
+        data: { ok: false, error: { code: 'request_not_pending' } },
+        error: null,
+      })),
+    });
+
+    expect(outcome).toEqual({
+      persisted: false,
+      data: null,
+      db_error_code: 'request_not_pending',
+    });
+    expect(customLogger).toHaveBeenCalledTimes(1);
+    const [level, event, context] = customLogger.mock.calls[0];
+    expect(level).toBe('warn');
+    expect(event).toBe('edge.failure_diagnostic.write_failed');
+    expect(context.correlation_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(context.correlation_id).not.toBe(invalidCorrelationId);
+    expect(JSON.stringify(context)).not.toContain('not-a-uuid-secret');
+  });
+
+  test('normalizes uppercase and 32-hex UUID correlationIds for custom loggers', async () => {
+    const customLogger = jest.fn();
+    await shared.recordFailureDiagnostic({
+      service: 'integration-plugin-studio',
+      correlationId: CORRELATION_ID.replaceAll('-', '').toUpperCase(),
+      recordKind: 'plugin_studio_operation_report',
+      logger: customLogger,
+      write: () => postgrestLike(() => ({ data: null, error: { code: '23505' } })),
+    });
+
+    expect(customLogger).toHaveBeenCalledTimes(1);
+    expect(customLogger.mock.calls[0][2].correlation_id).toBe(CORRELATION_ID);
   });
 });
 

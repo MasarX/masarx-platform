@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
 import { isLoopbackHostname } from "./cors.mjs";
-import { recordFailureDiagnostic, resolveCorrelationId } from "./mod.mjs";
+import { normalizeUuid, recordFailureDiagnostic, resolveCorrelationId } from "./mod.mjs";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -436,9 +436,8 @@ export const approveTenantSignupRequest = async (
   });
 
   if (error) {
-    const correlationId = params.correlationId
-      ? resolveCorrelationId(undefined, params.correlationId)
-      : resolveCorrelationId(undefined, request.id);
+    const correlationId = normalizeUuid(params.correlationId) ??
+      resolveCorrelationId(undefined, request.id);
     await recordFailureDiagnostic({
       service: "tenant-signup",
       correlationId,

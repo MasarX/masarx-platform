@@ -4,6 +4,7 @@ export declare function databaseErrorCodeForLog(code: unknown): string | null;
 export declare function normaliseHeaders(headers: Headers): Record<string, string>;
 export declare function toResponseBody(response: Response): Promise<unknown>;
 export declare function redactLogValue(value: unknown, maxDepth?: number): unknown;
+export declare function normalizeUuid(value: unknown): string | null;
 export declare function resolveCorrelationId(req?: Request, fallback?: string): string;
 export declare function classifyError(error: unknown): string;
 export declare function buildStructuredLogRecord(
