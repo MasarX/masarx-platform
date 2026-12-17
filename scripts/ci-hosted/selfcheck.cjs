@@ -532,7 +532,7 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 22;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
@@ -555,7 +555,7 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   const { measuredDefault, shardSkew, evidence } = require('./shard-completeness.cjs');
   const { testMatch } = require('../../config/tooling/jest.config.unit.js');
   const files = fs.globSync(testMatch, { cwd: root }).map(file => file.split(path.sep).join('/'));
-  const shards = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard;
+  const shards = matrixAxisValues(readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard, 'schedule');
   const head = targetBase({});
   const { seconds } = require('../../config/ci/jest-unit-timings.json');
   assert.ok(Object.values(seconds).every(value => Number.isFinite(value) && value > 0));
@@ -571,8 +571,9 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 const { prLayout } = require('./shard-completeness.cjs');
 const publicJobs = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs;
 for (const { job, output, legs } of Object.values(prLayout)) {
+  const prShards = matrixAxisValues(publicJobs[job].strategy.matrix.shard, 'pull_request').map(String);
   for (const leg of new Set(legs)) {
-    assert.ok(publicJobs[job].strategy.matrix.shard.map(String).includes(leg), 'Missing physical ' + job + ' leg ' + leg);
+    assert.ok(prShards.includes(leg), 'Missing physical ' + job + ' leg ' + leg);
     assert.ok(publicJobs[job].outputs[output + '_' + leg], 'Missing partition output for ' + output + ' leg ' + leg);
   }
 }

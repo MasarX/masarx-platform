@@ -13,6 +13,7 @@ const { discoverJest, collectedIds, weightedJestShard } = require('./jest.cjs');
 const { checkDeadlines, bounded, runnerDeadline } = require('./test-deadlines.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
 const { assertRunContext, fileEvidence } = require('./ui-jest-coverage.cjs');
+const { matrixAxisValues } = require('./hosted-workflow-budget.cjs');
 
 const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -352,7 +353,10 @@ function ciCoverage(files, quarantine) {
   const partitions = {};
   const logicalShards = suite => {
     const { job, legs } = prLayout[suite];
-    assert.deepEqual(ci.jobs[job].strategy.matrix.shard.map(String), [...new Set(legs)], 'Wrong runner matrix for ' + suite);
+    const prMatrix = matrixAxisValues(ci.jobs[job].strategy.matrix.shard, 'pull_request');
+    const fullMatrix = matrixAxisValues(ci.jobs[job].strategy.matrix.shard, 'schedule');
+    assert.deepEqual(prMatrix.map(String), [...new Set(legs)], 'Wrong runner matrix for ' + suite);
+    assert.deepEqual(fullMatrix.map(String), legs.map((_, index) => String(index + 1)), 'Wrong full-suite runner matrix for ' + suite);
     return legs.map((_, index) => index + 1);
   };
   const browserFiles = new Set();
