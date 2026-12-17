@@ -17,8 +17,21 @@ function checkSource(file, source, { conditional = false, config = false, review
   const filters = [];
   const skips = [];
   const names = new Set(['test', 'it', 'describe', 'suite', 'testInfo']);
+  const focused = new Set(['fit', 'fdescribe']);
   function visit(node) {
+    if (ts.isImportSpecifier(node) && focused.has(node.propertyName?.text)) focused.add(node.name.text);
     if (ts.isImportSpecifier(node) && names.has(node.propertyName?.text)) names.add(node.name.text);
+    // Check the reference itself, including a saved alias or tagged template.
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const method = node.name?.text ?? node.argumentExpression?.text;
+      const receiver = node.expression;
+      const parentMethod = receiver.name?.text ?? receiver.argumentExpression?.text;
+      if (method === 'only' && (ts.isIdentifier(receiver) ||
+        ts.isCallExpression(receiver) || names.has(parentMethod) ||
+        ['concurrent', 'parallel', 'serial'].includes(parentMethod))) {
+        throw new Error('Unauthorized focus or skip in ' + file);
+      }
+    }
     if (ts.isCallExpression(node)) {
       let fn = node.expression;
       const methods = [];
@@ -29,7 +42,8 @@ function checkSource(file, source, { conditional = false, config = false, review
       const forbidden = methods.some(method => ['only', 'skipIf', 'runIf', 'fixme', 'todo'].includes(method)
         || (method === 'skip' && !conditional));
       if (names.has(fn.text) && methods.includes('skip')) skips.push(node.getText(tree));
-      if (/^(fit|fdescribe|xit|xtest|xdescribe)$/.test(fn.text) || (names.has(fn.text) && forbidden)) {
+      if (focused.has(fn.text) || focused.has(methods.at(-1)) ||
+        /^(xit|xtest|xdescribe)$/.test(fn.text) || (names.has(fn.text) && forbidden)) {
         throw new Error('Unauthorized focus or skip in ' + file);
       }
     }

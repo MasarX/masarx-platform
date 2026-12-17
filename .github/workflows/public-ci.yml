@@ -2,7 +2,7 @@ name: ci
 
 'on':
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review, edited, unlabeled]
   workflow_call:
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: public-ci-${{ github.event_name }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || github.event.label.name == 'context-increase') }}
 
 defaults:
   run:
@@ -693,6 +693,7 @@ jobs:
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.unit_subject.outputs.present == 'true' }}
         env:
           JEST_DIAGNOSTIC_PROPOSAL: '1'
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
         run: |
           if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/jest-discovery.cjs scripts/ci-hosted/test-selection-guard.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
             node scripts/ci-hosted/jest.cjs unit
@@ -955,6 +956,7 @@ jobs:
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.jest.outputs.present == 'true' }}
         env:
           JEST_DIAGNOSTIC_PROPOSAL: '1'
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-ui
         run: |
           if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/jest-discovery.cjs scripts/ci-hosted/test-selection-guard.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
             node scripts/ci-hosted/jest.cjs ui

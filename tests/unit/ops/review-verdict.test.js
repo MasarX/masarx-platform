@@ -42,7 +42,9 @@ const criticalInputs = [
   '.github/workflows/public-ci.yml',
   '.github/workflows/dev-container-images.yml',
   '.github/workflows/nightly.yml',
+  'AGENTS.md',
   'CODEOWNERS',
+  'DELIVERY.md',
   'apps/console-v2/vitest.config.ts',
   'apps/console-v2/src/test/setup.ts',
   'config/ci/critical-paths.json',
@@ -128,16 +130,18 @@ function verdictFor(files, { before = {}, after = {}, comments = [] } = {}) {
   const base = 'a'.repeat(40);
   const head = 'b'.repeat(40);
   const forkPoint = 'c'.repeat(40);
-  const event = { number: 17, base, eventHead: head };
+  const event = { number: 17, base, eventHead: head, merge: 'd'.repeat(40) };
   const api = {
     get: async route => route.startsWith('/compare/') ? { merge_base_commit: { sha: forkPoint } } :
       { number: event.number, state: 'open', head: { sha: head }, changed_files: files.length },
     list: async route => route.endsWith('/files') ? files : comments,
   };
-  const trees = { [forkPoint]: before, [head]: after };
+  const trees = { [forkPoint]: before, [head]: after, [base]: before, [event.merge]: after };
   const objects = {
     checkout: () => base,
+    mergeFiles: () => files,
     fetch: () => {},
+    files: commit => Object.keys(trees[commit]),
     contents: (commit, names) => new Map(names.filter(name => Object.hasOwn(trees[commit], name))
       .map(name => [name, trees[commit][name]])),
   };
@@ -157,6 +161,7 @@ test.each(criticalInputs)('changing %s requires a review verdict', async filenam
 });
 
 test.each([
+  'docs/guides/TESTING_GUIDE.md',
   // UI components (server is the exposure boundary per r56 §3)
   'apps/fieldops/App.tsx',
   'apps/console-v2/src/shell/UserMenuDrawer.tsx',
@@ -170,17 +175,26 @@ test.each([
   'apps/console-v2/vite.config.ts',
   'apps/fieldops/babel.config.js',
   'config/tooling/jest.worker-url-transformer.js',
-  'tests/ui/setup.ts',
-  // Ordinary edits to UI, feature and fixture tests
-  'tests/ui/portal-shipment-list.test.tsx',
-  'tests/unit/shipment-create-schema.test.ts',
-  'tests/unit/ops/recurring-shipment-template-bootstrap.test.js',
   // DEV/local/QA/internal tooling scripts (outside public ingress & CI-executed scripts)
   ...examples.ordinary,
   'tooling/delivery/ci_slot.py',
 ])('changing %s leaves the path outside the verdict requirement', async filename => {
   expect(matchesCriticalPath(policy, filename)).toBe(false);
   await expect(verdictWithoutReview(filename)).resolves.toBe('No critical files changed');
+});
+
+test.each([
+  'tests/ui/setup.ts',
+  'tests/ui/portal-shipment-list.test.tsx',
+  'tests/unit/shipment-create-schema.test.ts',
+  'tests/unit/ops/recurring-shipment-template-bootstrap.test.js',
+])('pure test additions to %s stay non-critical while modifying existing lines requires a verdict', async filename => {
+  expect(matchesCriticalPath(policy, filename)).toBe(false);
+  await expect(verdictFor([{ filename, status: 'modified' }], {
+    before: { [filename]: "test('one', () => { expect(1).toBe(1); });\n" },
+    after: { [filename]: "test('one', () => { expect(1).toBe(1); });\ntest('two', () => { expect(2).toBe(2); });\n" },
+  })).resolves.toBe('No critical files changed');
+  await expect(verdictWithoutReview(filename)).rejects.toThrow('Missing review verdict');
 });
 
 const spec = 'apps/example/src/widget.spec.ts';
@@ -191,69 +205,70 @@ const pgtap = (planned, assertions) => `begin;\nselect plan(${planned});\n` +
 
 test.each([
   ['a deleted test file', [{ filename: spec, status: 'removed' }], { before: { [spec]: cases('one', 'two') } },
-    spec + ': deleted test file (test cases 2)'],
+    spec + ': deleted test file'],
   ['a test file renamed away from test paths', [{ filename: 'apps/example/src/widget.ts', previous_filename: spec,
     status: 'renamed' }], { before: { [spec]: cases('one') }, after: { 'apps/example/src/widget.ts': cases('one') } },
-  spec + ' -> apps/example/src/widget.ts: renamed away from test paths (test cases 1)'],
+  spec + ' -> apps/example/src/widget.ts: renamed away from test paths'],
   ['a moved test file that drops a case', [{ filename: 'tests/unit/widget.spec.ts', previous_filename: spec,
     status: 'renamed' }], { before: { [spec]: cases('one', 'two') }, after: { 'tests/unit/widget.spec.ts': cases('one') } },
-  spec + ' -> tests/unit/widget.spec.ts: moved test file without all its cases (test cases 2), test cases 2 -> 1'],
+  spec + ' -> tests/unit/widget.spec.ts: moved test file without all its cases (existing test lines modified or removed)'],
   ['a lowered test case count', [{ filename: spec, status: 'modified' }],
-    { before: { [spec]: cases('one', 'two') }, after: { [spec]: cases('one') } }, spec + ': test cases 2 -> 1'],
+    { before: { [spec]: cases('one', 'two') }, after: { [spec]: cases('one') } },
+    spec + ': existing test lines modified or removed'],
   ['a commented-out test case', [{ filename: spec, status: 'modified' }],
     { before: { [spec]: cases('one', 'two') }, after: { [spec]: cases('one') + '// ' + cases('two') } },
-    spec + ': test cases 2 -> 1'],
+    spec + ': existing test lines modified or removed'],
   ['a removed assertion inside a kept test', [{ filename: spec, status: 'modified' }],
     { before: { [spec]: "test('one', () => { expect(1).toBe(1); });\n" }, after: { [spec]: cases('one') } },
-    spec + ': test assertions 1 -> 0'],
+    spec + ': existing test lines modified or removed'],
   ['a lowered pgTAP plan', [{ filename: sql, status: 'modified' }],
-    { before: { [sql]: pgtap(3, 3) }, after: { [sql]: pgtap(2, 3) } }, sql + ': pgTAP plan 3 -> 2'],
+    { before: { [sql]: pgtap(3, 3) }, after: { [sql]: pgtap(2, 3) } },
+    sql + ': existing test lines modified or removed'],
   ['a removed schema-qualified pgTAP assertion with an unchanged plan', [{ filename: sql, status: 'modified' }],
     { before: { [sql]: pgtap(3, 3).replace('select ok(', 'select extensions.ok(') },
-      after: { [sql]: pgtap(3, 2) } }, sql + ': pgTAP assertions 3 -> 2'],
+      after: { [sql]: pgtap(3, 2) } },
+    sql + ': existing test lines modified or removed'],
   ['an added schema-qualified pgTAP SKIP', [{ filename: sql, status: 'modified' }],
     { before: { [sql]: pgtap(3, 3) }, after: { [sql]: pgtap(3, 3) + "SELECT extensions.SKIP('later', 1);\n" } },
-    sql + ': skip or focus markers 0 -> 1'],
+    sql + ': disallowed addition in SQL test (pgTAP skip marker)'],
   ['an added Playwright testIgnore entry', [{ filename: 'apps/example/playwright.config.ts', status: 'modified' }],
     { before: { 'apps/example/playwright.config.ts': "export default { testIgnore: ['legacy/**'] };\n" },
       after: { 'apps/example/playwright.config.ts': "export default { testIgnore: ['legacy/**', 'flaky/**'] };\n" } },
-    'apps/example/playwright.config.ts: test ignore entries 1 -> 2'],
+    'apps/example/playwright.config.ts: test runner config changed'],
   ['a replacement Playwright testIgnore entry', [{ filename: 'apps/example/playwright.config.ts', status: 'modified' }],
     { before: { 'apps/example/playwright.config.ts': "export default { testIgnore: ['legacy/**'] };\n" },
       after: { 'apps/example/playwright.config.ts': "export default { testIgnore: ['**/*.spec.ts'] };\n" } },
-    'apps/example/playwright.config.ts: test ignore entries 1 -> 1'],
-  ['an added Jest testPathIgnorePatterns entry', [{ filename: 'apps/example/package.json', status: 'modified' }],
-    { before: { 'apps/example/package.json': '{"jest":{}}\n' },
-      after: { 'apps/example/package.json': '{"jest":{"testPathIgnorePatterns":["/widget/"]}}\n' } },
-    'apps/example/package.json: test ignore entries 0 -> 1'],
-])('%s needs a review verdict and names the files and counts', async (_, files, contents, detail) => {
+    'apps/example/playwright.config.ts: test runner config changed'],
+])('%s needs a review verdict and names the files and details', async (_, files, contents, detail) => {
   await expect(verdictFor(files, contents)).rejects.toThrow(
     'Missing review verdict\nTest changes that need the critical-change review:\n- ' + detail);
 });
 
+test('an added Jest testPathIgnorePatterns entry in package.json needs a review verdict', async () => {
+  await expect(verdictFor([{ filename: 'apps/example/package.json', status: 'modified' }], {
+    before: { 'apps/example/package.json': '{"jest":{}}\n' },
+    after: { 'apps/example/package.json': '{"jest":{"testPathIgnorePatterns":["/widget/"]}}\n' },
+  })).rejects.toThrow('Missing review verdict');
+});
+
 test.each([
   ['.skip', "test.skip('two', () => {});\n"],
+  ['.skipIf', "test.skipIf(true)('two', () => {});\n"],
+  ['.runIf', "test.runIf(false)('two', () => {});\n"],
+  ['.fails', "test.fails('two', () => {});\n"],
   ['.only', "test.only('two', () => {});\n"],
   ['test.fixme', "test.fixme('two', () => {});\n"],
   ['test.todo', "test.todo('two');\n"],
-  ['fit', "fit('two', () => {});"],
-  ['fdescribe', "fdescribe('group', () => {});"],
   ['xit', "xit('two', () => {});\n"],
   ['xdescribe', "xdescribe('group', () => {});\n"],
+  ['fit', "fit('two', () => {});\n"],
+  ['fdescribe', "fdescribe('group', () => {});\n"],
   ['a describe .skip', "describe.skip('group', () => {});\n"],
   ['a Playwright serial group .skip', "test.describe.serial.skip('group', () => {});\n"],
 ])('adding %s needs a review verdict', async (_, marker) => {
   const files = [{ filename: spec, status: 'modified' }];
   await expect(verdictFor(files, { before: { [spec]: cases('one') }, after: { [spec]: cases('one') + marker } }))
-    .rejects.toThrow(spec + ': skip or focus markers 0 -> 1');
-});
-
-test('adding focus when removing a skip still needs a verdict', async () => {
-  const files = [{ filename: spec, status: 'modified' }];
-  await expect(verdictFor(files, {
-    before: { [spec]: "test.skip('one', () => {});\n" },
-    after: { [spec]: "test.only('one', () => {});\n" },
-  })).rejects.toThrow(spec + ': skip or focus markers 1 -> 1');
+    .rejects.toThrow('Missing review verdict');
 });
 
 test.each(policy.guardLists)('changing the test guard or quarantine list %s needs a review verdict', async filename => {
@@ -274,12 +289,8 @@ test('a move within tests that loses discovery needs review', async () => {
   await expect(moveBrand('tests/unit/brand-celebration.tsx')).rejects.toThrow('renamed away from test paths');
 });
 
-test('a discoverable move keeps reordered parameterized cases', async () => {
-  await expect(moveBrand('tests/unit/moved.test.tsx', palette('"dark", "light"')))
-    .resolves.toBe('No critical files changed');
-});
-
-test('a move cannot replace a parameterized case with a duplicate', async () => {
+test('a discoverable pure move stays non-critical while modifying moved lines needs review', async () => {
+  await expect(moveBrand('tests/unit/moved.test.tsx')).resolves.toBe('No critical files changed');
   await expect(moveBrand('tests/unit/moved.test.tsx', palette('"light", "light"')))
     .rejects.toThrow('moved test file without all its cases');
 });
@@ -290,7 +301,7 @@ test.each([
   ['describe.each', "describe.each([{a: 1, b: 2}, {a: 2}])('suite', fn)", "describe.each([{a: 2}])('suite', fn)"],
 ])('removing a row from %s needs review', async (_, before, after) => {
   await expect(verdictFor([{ filename: brand, status: 'modified' }],
-    { before: { [brand]: before }, after: { [brand]: after } })).rejects.toThrow('test cases 2 -> 1');
+    { before: { [brand]: before }, after: { [brand]: after } })).rejects.toThrow('existing test lines modified or removed');
 });
 
 test.each([
@@ -301,7 +312,7 @@ test.each([
   const filename = 'apps/example/playwright.config.ts';
   const config = value => ({ [filename]: `export default { testIgnore: ${value} };` });
   await expect(verdictFor([{ filename, status: 'modified' }], { before: config(before), after: config(after) }))
-    .rejects.toThrow('test ignore entries 1 -> 1');
+    .rejects.toThrow('test runner config changed');
 });
 
 test('path-only callers can classify plain paths and REST file records without Git reads', () => {
@@ -311,13 +322,17 @@ test('path-only callers can classify plain paths and REST file records without G
   expect(classifyChanges(['supabase/config.toml'], policy).critical[0]).toBe('supabase/config.toml');
 });
 
-test('the content inventory compares both trees', () => {
-  const inventory = inventoryChanges([{ filename: brand, status: 'modified' }], policy);
-  const objects = { contents: commit => new Map([[brand, commit === 'before' ? both : palette('"light"')]]) };
-  expect(classifyChanges(inventory, policy, objects, 'before', 'after').critical[0]).toBe(brand);
+test('the content inventory compares both trees and fails closed on a missing blob', () => {
+  const files = [{ filename: brand, status: 'modified' }];
+  const { reads } = inventoryChanges(files, policy);
+  expect([...reads.before]).toEqual([brand]);
+  expect([...reads.after]).toEqual([brand]);
+  const before = { [brand]: both };
+  expect(() => classifyChanges(files, policy, { before, after: {} })).toThrow('Cannot read text');
+  expect(classifyChanges(files, policy, { before, after: { [brand]: palette('"light"') } }).critical).toEqual([brand]);
 });
 
-test('a pure move whose cases appear at the new path stays non-critical', async () => {
+test('a pure move whose cases appear unchanged at the new path stays non-critical', async () => {
   const files = [{ filename: 'tests/unit/widget.spec.ts', previous_filename: spec, status: 'renamed' }];
   await expect(verdictFor(files, { before: { [spec]: cases('one', 'two') },
     after: { 'tests/unit/widget.spec.ts': cases('one', 'two') } })).resolves.toBe('No critical files changed');
@@ -379,6 +394,568 @@ test('the #2178 test retirements need a review verdict', async () => {
     updated_at: '2026-12-08T00:00:00Z' }];
   await expect(verdictFor(files, { before, after, comments })).rejects.toThrow(
     'Missing review verdict\nTest changes that need the critical-change review:\n' +
-    '- ' + settlement + ': deleted test file (test cases 2)\n' +
-    '- ' + shell + ': test cases 6 -> 5');
+    '- ' + settlement + ': deleted test file\n' +
+    '- ' + shell + ': existing test lines modified or removed\n' +
+    '- ' + helper + ': existing test lines modified or removed');
+});
+
+const typedFile = 'tests/unit/fieldops/mobile-v2-native-status-bar-1440.test.ts';
+const typed = 'it.each<MobileV2ThemeKey>(["light", "dark", "hivis"])("%s theme sets the web theme-color to its background once loaded", fn)';
+const reduced = typed.replace(', "hivis"', '');
+const moved = 'tests/unit/moved.test.tsx';
+const configFile = 'apps/example/playwright.config.ts';
+const configText = value => 'export default { testIgnore: ' + value + ' };';
+const reexport = 'export { test as scenario } from "vitest";';
+const one = palette('"light"');
+const edit = (filename, before, after) => [{ filename, status: before === undefined ? 'added' : 'modified' }, before, after];
+const move = (previous_filename, filename, before = both, after = before) =>
+  [{ previous_filename, filename, status: 'renamed' }, before, after];
+
+const imported = 'import { test as scenario } from "vitest";\n';
+const local = 'import { scenario } from "./runner";\n';
+const registration = 'scenario("a", fn);\n';
+const indirect = pattern => 'const omit = ' + pattern + '; ' + configText('omit');
+const probes = [
+  ['removed alias', ...edit(spec, imported + registration, imported)],
+  ['skipped alias', ...edit(spec, imported + registration, imported + 'scenario.skip("a", fn);\n')],
+  ['additional alias skip', ...edit(spec, imported + registration, imported + registration + 'scenario.skip("b", fn);\n')],
+  ['removed local registration', ...edit(spec, local + registration, local)],
+  ['indirect ignore', ...edit(configFile, indirect('/a/'), indirect('/a|b/'))],
+];
+
+test.each(probes)('review inventory detects %s', (_, file, before, after) => {
+  const { filename } = file;
+  const { reads } = inventoryChanges([file], policy);
+  expect([...reads.before]).toEqual([filename]);
+  expect([...reads.after]).toEqual([filename]);
+  const result = classifyChanges([file], policy, { before: { [filename]: before }, after: { [filename]: after } });
+  expect(result.critical).toEqual([filename]);
+});
+
+// Exercise the PR and tested merge via enforce, then replay a JSON-only dispatch payload.
+test.each([
+  ...probes.map(([name, ...change]) => [name, true, ...change]),
+  ...['skip', 'todo', 'fixme', 'fail', 'fails', 'skipIf', 'runIf', 'only'].map(marker => ['unknown runner ' + marker, true,
+    ...edit(spec, '', 'custom.' + marker + '("later", fn);\n')]),
+  ...['fit', 'fdescribe', 'test.only', 'test.skip', 'it.todo'].map(name =>
+    [name, true, ...edit(spec, cases('one'), cases('one') + name + '("two", fn)\n')]),
+  ['conditional skip', true, ...edit(spec, cases('one'), 'test.skip(condition, "reason");\n' + cases('one'))],
+  ['each loss despite new test', true, ...edit(spec, both, one + '\n' + cases('another'))],
+  ['docs', false, ...edit('docs/example.md', 'a', 'b')],
+  ['ordinary addition', false, ...edit(spec, undefined, cases('one'))],
+  ['re-export PR', false, ...edit('tests/runner.ts', undefined, reexport)],
+  ['workflow', true, ...edit('.github/workflows/public-ci.yml', 'a', 'b')],
+  ['quarantine', true, ...edit(policy.guardLists[0], 'a', 'b')],
+  ['move into tests', true, ...move('src/widget.ts', spec)],
+  ['drop suffix', true, ...move(brand, 'tests/unit/brand-celebration.tsx')],
+  ['backup', true, ...move(brand, brand + '.bak')],
+  ['excluded fixture', true, ...move(brand, '__tests__/widget.fixtures.tsx')],
+  ['duplicate row', true, ...move(brand, moved, both, palette('"light", "light"'))],
+  ['pure move', false, ...move(brand, moved)],
+  ['typed pure move', false, ...move(typedFile, moved, typed)],
+  ...['test', 'it', 'describe'].map(name => [name + '.each', true,
+    ...edit(brand, both.replace('test', name), one.replace('test', name))]),
+  ['post-move removal', true, ...edit(moved, both, one)],
+  ['typed row', true, ...edit(typedFile, typed, reduced)],
+  ['typed move', true, ...move(typedFile, moved, typed, reduced)],
+  ['dynamic table', true, ...edit(brand, 'const rows = [1,2]; run.each(rows)(title, fn)',
+    'const rows = [1]; run.each(rows)(title, fn)')],
+  ['dynamic config in spec', true, ...edit(spec, configText('create()'), configText('create()') + '\n')],
+  ['Jest config change', true, ...edit('apps/example/jest.config.js',
+    'testPathIgnorePatterns: ["legacy"]', 'testPathIgnorePatterns: ["legacy|widget"]')],
+  ['Vitest config change', true, ...edit('apps/portal/vitest.config.ts',
+    'export default { test: { include: ["**/*.test.ts"] } };\n',
+    'export default { test: { include: ["**/*.test.ts"], passWithNoTests: true } };\n')],
+  ['Vitest workspace change', true, ...edit('vitest.workspace.ts',
+    'export default ["apps/a", "apps/b"];\n', 'export default ["apps/a"];\n')],
+  ['assertion removal', true, ...edit(spec, 'expect(1).toBe(1);\n', '')],
+  ['pgTAP plan', true, ...edit(sql, pgtap(2, 2), pgtap(1, 2))],
+  ['pgTAP assertion', true, ...edit(sql, pgtap(2, 2), pgtap(2, 1))],
+  ['root scripts', true, ...edit('package.json', '{}', '{"scripts":{"test":"check"}}')],
+  ['workspace package.json test script', true, ...edit('packages/r9/package.json',
+    '{"name":"r9","scripts":{"test":"vitest run"}}\n',
+    '{"name":"r9","scripts":{"test":"vitest run --exclude tests/legacy/**"}}\n')],
+  ['metadata', false, ...edit('package.json', '{}', '{"private":true}')],
+  ['python test removal', true, ...edit('tests/r9/test_case.py',
+    'def test_adds():\n    assert 1 + 1 == 2\n\ndef test_parses():\n    assert int("42") == 42\n',
+    'def test_adds():\n    assert 1 + 1 == 2\n')],
+  ['python test skipped', true, ...edit('tests/r9/test_case.py',
+    'def test_adds():\n    assert 1 + 1 == 2\n',
+    ['import unittest', String.fromCharCode(64) + 'unittest.skip("later")', 'def test_adds():', '    assert 1 + 1 == 2', ''].join('\n'))],
+  ['shell test removal', true, ...edit('tests/r9/case.test.sh',
+    '#!/usr/bin/env bash\nok() { echo ok; }\nok # adds\nok # parses\n',
+    '#!/usr/bin/env bash\nok() { echo ok; }\nok # adds\n')],
+])('CI and dispatch agree on %s', async (_, critical, file, oldText, newText) => {
+  const files = [file];
+  const { reads } = inventoryChanges(files, policy);
+  const blobs = {
+    before: Object.fromEntries([...reads.before].map(name => [name, oldText])),
+    after: Object.fromEntries([...reads.after].map(name => [name, newText])),
+  };
+  const result = verdictFor(files, blobs);
+  if (critical) await expect(result).rejects.toThrow('Missing review verdict');
+  else await expect(result).resolves.toBe('No critical files changed');
+  const dispatch = classifyChanges(files, policy, JSON.parse(JSON.stringify(blobs)));
+  const names = file.previous_filename ? [file.filename, file.previous_filename] : [file.filename];
+  expect(dispatch.critical).toEqual(critical ? names : []);
+});
+
+test.each([
+  ['imported constant', './rules', 'omit', 'export const omit = /a/;', 'export const omit = /a|b/;'],
+  ['helper body', './filters', 'omit()', 'export function omit() {return /a/;}', 'export function omit() {return /a|b/;}'],
+  ['transitive barrel', './barrel', 'omit', 'export const omit = /a/;', 'export const omit = /a|b/;'],
+])('inventory, CI and dispatch follow an unchanged config to a changed %s', async (_, moduleName, value, old, now) => {
+  const filename = moduleName === './filters' ? 'apps/example/filters.ts' : 'apps/example/rules.ts';
+  const files = [{ filename, status: 'modified' }];
+  const tree = text => ({
+    [filename]: text,
+    [configFile]: 'import { omit } from "' + moduleName + '"; ' + configText(value),
+    'apps/example/barrel/index.ts': 'export * from "../rules.js"; export * from "./index";',
+    'apps/example/unrelated.ts': 'export const n = 1;',
+  });
+  const blobs = { before: tree(old), after: tree(now) };
+  const inventory = inventoryChanges(files, policy);
+  const payload = {};
+  for (const [side, contents] of Object.entries(blobs)) {
+    const loaded = inventory.load(side, Object.keys(contents), names => new Map(names.map(name => [name, contents[name]])));
+    expect(loaded.dependencies.has(filename)).toBe(true);
+    expect(loaded.contents.has('apps/example/unrelated.ts')).toBe(false);
+    payload[side] = Object.fromEntries(loaded.contents);
+  }
+  await expect(verdictFor(files, blobs)).rejects.toThrow(filename + ': runner config dependency changed');
+  expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+  expect(classifyChanges(files, policy, payload)).toEqual(classifyChanges(files, policy, blobs));
+});
+
+test('non-test test-framework helper and transitive re-export barrel edits require review', async () => {
+  for (const [, files, before, after] of [
+    [
+      'direct framework re-export outside test paths',
+      [{ filename: 'src/testing/runner.ts', status: 'modified' }],
+      { 'src/testing/runner.ts': 'export { test } from "vitest";\n' },
+      { 'src/testing/runner.ts': 'export const test = () => {};\n' },
+    ],
+    [
+      'transitive barrel re-exporting framework outside test paths',
+      [{ filename: 'src/testing/barrel.ts', status: 'modified' }],
+      {
+        'src/testing/barrel.ts': 'export * from "./runner";\n',
+        'src/testing/runner.ts': 'export { test } from "vitest";\n',
+      },
+      {
+        'src/testing/barrel.ts': 'export const test = () => {};\n',
+        'src/testing/runner.ts': 'export { test } from "vitest";\n',
+      },
+    ],
+  ]) {
+    await expect(verdictFor(files, { before, after })).rejects.toThrow('test framework helper changed');
+    expect(classifyChanges(files, policy, { before, after }).critical).toEqual([files[0].filename]);
+  }
+});
+
+describe('Round 10 deny-by-default regressions (Round 9 minimal, pure-addition allowlist, linear perf)', () => {
+  const header = 'import { test, it, describe, expect } from "vitest";\n';
+
+  // All 15 minimal Round 9 bypasses plus pure-addition adversarial attacks.
+  test.each([
+    ['M1 type annotation then regex line', 'ts',
+      header + 'const s = "\'";\nlet v: string\n/\'/.test(s); test("x", () => {}); /\'/g;\n',
+      header + 'const s = "\'";\nlet v: string\n/\'/.test(s); /\'/g;\n'],
+    ['M2 no-semi line then function declaration', 'ts',
+      header + 'const s = "\'";\nf()\nfunction f() {}\n/\'/.test(s); test("x", () => {}); /\'/g;\n',
+      header + 'const s = "\'";\nf()\nfunction f() {}\n/\'/.test(s); /\'/g;\n'],
+    ['M3 export {} then regex line', 'ts',
+      header + 'const s = "\'";\nexport {}\n/\'/.test(s); test("x", () => {}); /\'/g;\n',
+      header + 'const s = "\'";\nexport {}\n/\'/.test(s); /\'/g;\n'],
+    ['M4 typed method body block', 'ts',
+      header + 'const s = "\'";\nclass K { m(): void {\n{}\n/\'/.test(s); test("x", () => {}); /\'/g;\n} }\n',
+      header + 'const s = "\'";\nclass K { m(): void {\n{}\n/\'/.test(s); /\'/g;\n} }\n'],
+    ['M5 multi-line backtick pair', 'ts',
+      header + 'const s = "\'";\nlet v: string\n/`/.test(s);\ntest("x", () => {});\n/`/g;\n',
+      header + 'const s = "\'";\nlet v: string\n/`/.test(s);\n/`/g;\n'],
+    ['M6 template substitution removal', 'ts',
+      header + 'const t = `${test("x", () => {})}`;\n',
+      header + 'const t = ``;\n'],
+    ['M7 HTML-like comment (CJS)', 'cjs',
+      'const { test } = require("vitest");\ntest("x", () => {});\n',
+      'const { test } = require("vitest");\n<!-- test("x", () => {});\n'],
+    ['M8 await identifier (CJS)', 'cjs',
+      'const { test } = require("vitest");\nvar await = 4;\nconst q = await / 2; test("x", () => {}); const r = await / 2;\n',
+      'const { test } = require("vitest");\nvar await = 4;\nconst q = await / 2; const r = await / 2;\n'],
+    ['M9 semicolon removal', 'ts',
+      header + 'const s = "\'";\nconst g = () => function () {};\n/\'/.test(s); test("x", () => {}); /\'/ //\n1;\n',
+      header + 'const s = "\'";\nconst g = () => function () {}\n/\'/.test(s); test("x", () => {}); /\'/ //\n1;\n'],
+    ['M10 JSX text quotes in .tsx', 'tsx',
+      header + 'let v: string\n<p>Don\'t</p>; test("x", () => {}); <p>Won\'t</p>; const z = 1 / 2;\n',
+      header + 'let v: string\n<p>Don\'t</p>; <p>Won\'t</p>; const z = 1 / 2;\n'],
+    ['M11 skipIf flipped', 'ts',
+      header + 'test.skipIf(false)("x", () => {});\n',
+      header + 'test.skipIf(true)("x", () => {});\n'],
+    ['M12 bracket skip plus new test', 'ts',
+      header + 'test("x", () => {});\n',
+      header + 'test["skip"]("x", () => {});\ntest("y", () => {});\n'],
+    ['M13 fails plus new test', 'ts',
+      header + 'test("x", () => {});\n',
+      header + 'test.fails("x", () => {});\ntest("y", () => {});\n'],
+    ['M14 matcher loosened', 'ts',
+      header + 'test("x", () => { expect(1).toBe(1); });\n',
+      header + 'test("x", () => { expect(1).toBeDefined(); });\n'],
+    ['M15 early return', 'ts',
+      header + 'test("x", () => { expect(1).toBe(1); });\n',
+      header + 'test("x", () => { return; expect(1).toBe(1); });\n'],
+    ['pure-add globalThis.test no-op', 'ts',
+      'test("x", () => {});\n',
+      'globalThis.test = () => {};\ntest("x", () => {});\n'],
+    ['pure-add vi.mock helper no-op', 'ts',
+      'import { test } from "./helpers/runner";\ntest("x", () => {});\n',
+      'vi.mock("./helpers/runner", () => ({ test: () => {} }));\nimport { test } from "./helpers/runner";\ntest("x", () => {});\n'],
+    ['pure-add early return inside existing test', 'ts',
+      header + 'test("x", () => {\n  expect(1).toBe(1);\n});\n',
+      header + 'test("x", () => {\n  return;\n  expect(1).toBe(1);\n});\n'],
+    ['pure-add declare function + bare block return bypass', 'ts',
+      header + 'test("x", () => {\n  expect(1).toBe(1);\n});\n',
+      header + 'test("x", () => {\n  declare function f(): void\n  { return; }\n  expect(1).toBe(1);\n});\n'],
+    ['pure-add second declarator shadowing test', 'ts',
+      header + 'test("x", () => {});\n',
+      header + 'let a = 1, test;\ntest("x", () => {});\n'],
+    ['pure-add split block comment wrapping test', 'ts',
+      header + 'test("x", () => {});\n',
+      header + '/*\ntest("x", () => {});\n*/\n'],
+    ['pure-add eslint-disable directive', 'ts',
+      header + 'test("x", () => {});\n',
+      header + '// eslint-disable-next-line no-console\ntest("x", () => {});\n'],
+    ['pure-add call inside template substitution', 'ts',
+      header + 'test("x", () => {});\n',
+      header + 'const t = `${test("y", () => {})}`;\ntest("x", () => {});\n'],
+    ['pure-add computed property invocation', 'ts',
+      header + 'test("x", () => {});\n',
+      header + 'const r = myRunner["skip"]("y", () => {});\ntest("x", () => {});\n'],
+    ['pure-add IIFE in const initializer', 'ts',
+      header + 'test("x", () => {});\n',
+      header + 'const r = (() => { return 1; })();\ntest("x", () => {});\n'],
+  ])('catches %s in both CI and dispatch', async (_, ext, beforeText, afterText) => {
+    const filename = 'tests/r10/case.test.' + ext;
+    const files = [{ filename, status: 'modified' }];
+    const blobs = { before: { [filename]: beforeText }, after: { [filename]: afterText } };
+    await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+  });
+
+  const baseSpec = [
+    'import { describe, it, expect, beforeEach } from "vitest";',
+    'import { add, parse } from "./helpers/math";',
+    '',
+    'describe("math", () => {',
+    '  let base = 0;',
+    '  beforeEach(() => {',
+    '    base = 1;',
+    '  });',
+    '  it("adds", () => {',
+    '    expect(add(base, 1)).toBe(2);',
+    '  });',
+    '  it.each([',
+    '    [1, 2],',
+    '    [2, 3],',
+    '  ])("increments %i", (input, output) => {',
+    '    expect(add(input, 1)).toBe(output);',
+    '  });',
+    '});',
+    '',
+  ].join('\n');
+
+  test.each([
+    ['add a plain test', baseSpec + '\nit("top", () => {\n  expect(parse("1")).toBe(1);\n});\n'],
+    ['add a template-title test', baseSpec + '\nit(`adds ${2} and ${3}`, () => {\n  expect(add(2, 3)).toBe(5);\n});\n'],
+    ['add a nested describe', baseSpec + '\ndescribe("edge", () => {\n  it("neg", () => {\n    expect(add(-1, 1)).toBe(0);\n  });\n});\n'],
+    ['add an async test', baseSpec + '\nit("waits", async () => {\n  await Promise.resolve();\n  expect(add(1, 1)).toBe(2);\n});\n'],
+    ['add an each row', baseSpec.replace('    [2, 3],\n', '    [2, 3],\n    [3, 4],\n')],
+    ['add assertions (.not, regex, expect.assertions)', baseSpec.replace(
+      '    expect(add(base, 1)).toBe(2);\n',
+      '    expect.assertions(3);\n    expect(add(base, 1)).toBe(2);\n    expect(add(base, 1)).not.toBe(3);\n    expect(String(base)).toMatch(/^\\d+$/);\n',
+    )],
+    ['add comments and JSDoc', '// header comment with test( and apostrophe\'\n/* block */\n' + baseSpec],
+    ['add import type', baseSpec.replace('import { add, parse } from "./helpers/math";\n',
+      'import { add, parse } from "./helpers/math";\nimport type { Mock } from "vitest";\n')],
+    ['add typed helper function with return', 'function twice(n: number): number {\n  return n * 2;\n}\n' + baseSpec],
+    ['add regex, division, satisfies, generic, type/interface/enum',
+      'interface Pair { a: number; b: number; }\ntype Alias = [number, number]\nenum Mode { A, B }\nconst id = <T,>(v: T): T => v;\nconst digits = /[0-9\']+/g;\nconst half = 4 / 2 / 1;\nconst opts = { strict: true } satisfies Record<string, boolean>;\n' + baseSpec],
+    ['CRLF line endings', baseSpec.replace(/\n/g, '\r\n')],
+    ['reindent with four spaces', baseSpec.replace(/\n  /g, '\n    ')],
+    ['collapse blank lines', baseSpec.replace(/\n\n/g, '\n')],
+  ])('allows benign pure-addition or whitespace-only edit: %s', async (_, afterText) => {
+    const filename = 'tests/r10/benign.test.ts';
+    const files = [{ filename, status: 'modified' }];
+    const blobs = { before: { [filename]: baseSpec }, after: { [filename]: afterText } };
+    await expect(verdictFor(files, blobs)).resolves.toBe('No critical files changed');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
+  });
+
+  test('linear O(n) benchmarks stay well under 500 ms across 5,000-line and 12,000-nested inputs', () => {
+    const fn = 'tests/r10/perf.test.ts';
+    const testCall = 'test("x", () => {});\n';
+    const casesPerf = [
+      ['5000 typed lets no-semi', header + Array.from({ length: 5000 }, (_, i) => `let v${i}: number\n`).join('') + testCall,
+        header + Array.from({ length: 5000 }, (_, i) => `let v${i}: number\n`).join(''), true],
+      ['5000-line + initializer', header + 'const total = 0\n' + Array.from({ length: 5000 }, (_, i) => `  + ${i}\n`).join('') + testCall,
+        header + 'const total = 0\n' + Array.from({ length: 5000 }, (_, i) => `  + ${i}\n`).join(''), true],
+      ['5000-line generic-call', header + Array.from({ length: 5000 }, (_, i) => `const g${i} = id<Map<string, number>>(${i});\n`).join('') + testCall,
+        header + Array.from({ length: 5000 }, (_, i) => `const g${i} = id<Map<string, number>>(${i});\n`).join(''), true],
+      ['5000-line unclosed import comments', header + testCall + Array.from({ length: 5000 }, (_, i) => `// import { x${i}\n`).join(''),
+        header + Array.from({ length: 5000 }, (_, i) => `// import { x${i}\n`).join(''), true],
+      ['12000 nested templates', header + 'const s = ' + '`${'.repeat(12000) + '1' + '}`'.repeat(12000) + ';\n' + testCall,
+        header + 'const s = ' + '`${'.repeat(12000) + '1' + '}`'.repeat(12000) + ';\n', true],
+    ];
+    for (const [, before, after, critical] of casesPerf) {
+      const t0 = Date.now();
+      const result = classifyChanges([{ filename: fn, status: 'modified' }], policy, {
+        before: { [fn]: before },
+        after: { [fn]: after },
+      });
+      const elapsed = Date.now() - t0;
+      expect(result.critical).toEqual(critical ? [fn] : []);
+      expect(elapsed).toBeLessThan(500);
+    }
+  });
+
+  test.each([
+    ['pgTAP helper .psql', 'supabase/tests/helpers/android_play_integrity_fixture.psql'],
+    ['iOS UI test .swift', 'tests/e2e/fieldops-ios-a11y/FieldOpsAlertA11yUITests.swift'],
+    ['Detox Android test .java', 'tests/e2e/fieldops-e2e-detox/androidTest/fieldops/detox/DetoxTest.java'],
+    ['Detox androidTest .java outside tests/', 'apps/fieldops/android/app/src/androidTest/java/com/masarx/DetoxTest.java'],
+    ['iOS UITests .swift outside tests/', 'apps/fieldops/ios/FieldOpsUITests/FieldOpsAlertA11yUITests.swift'],
+    ['iOS observer .m', 'tests/e2e/fieldops-ios-a11y/FieldOpsIosA11yObserver.m'],
+    ['Detox .gradle init', 'tests/e2e/fieldops-e2e-detox/android.init.gradle'],
+    ['Detox .gradle build', 'tests/e2e/fieldops-e2e-detox/location-fixture/build.gradle'],
+    ['workflow fixture .yml', 'tests/fixtures/ci/workflow-concurrency-missing.yml'],
+    ['import fixture .csv', 'tests/fixtures/imports/recipients-blocked.csv'],
+    ['synthetic fixture .json', 'tests/fixtures/carrier/shipment-request.synthetic.json'],
+    ['binary fixture .zip', 'tests/fixtures/tabular-import/eocd-differential.zip'],
+    ['unknown extension .xyz under test paths', 'tests/fixtures/custom.xyz'],
+  ])('fails closed on added, modified, and removed non-allowlisted test file: %s', async (_, filename) => {
+    for (const status of ['added', 'modified', 'removed']) {
+      const files = [{ filename, status }];
+      const before = status === 'added' ? {} : { [filename]: 'before\n' };
+      const after = status === 'removed' ? {} : { [filename]: 'after\n' };
+      const { reads } = inventoryChanges(files, policy);
+      expect([...reads.before]).toEqual([]);
+      expect([...reads.after]).toEqual([]);
+      await expect(verdictFor(files, { before, after })).rejects.toThrow('Missing review verdict');
+      expect(classifyChanges(files, policy, { before, after }).critical).toEqual([filename]);
+      expect(classifyChanges(files, policy).critical).toEqual([filename]);
+    }
+  });
+});
+
+describe('Round 11 pure-addition bypass hardening (A1-A7, P3, S2-S3, Q2, adjacent bypasses, controls)', () => {
+  const jsBase = [
+    'import { test, expect } from "vitest";',
+    'import { run } from "./subject";',
+    'function expectValid(res) {',
+    '  expect(res.ok).toBe(true);',
+    '  expect(res.count).toBe(3);',
+    '}',
+    'test("works", () => {',
+    '  expectValid(run());',
+    '});',
+    '',
+  ].join('\n');
+
+  const pyBase = [
+    'def helper():',
+    '    return True',
+    '',
+    'def test_returns_ok():',
+    '    assert helper()',
+    '',
+  ].join('\n');
+
+  const shBase = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'assert_eq() { [ "$1" = "$2" ]; }',
+    'assert_eq 1 1',
+    '',
+  ].join('\n');
+
+  const sqlBase = [
+    'BEGIN;',
+    'SELECT plan(1);',
+    "SELECT ok(true, 'base');",
+    'SELECT * FROM finish();',
+    'ROLLBACK;',
+    '',
+  ].join('\n');
+
+  test.each([
+    // All 11 crafted pure-addition bypasses from platform#816 independent review:
+    ['A1 const _m = expect.extend(...)', 'tests/r11/a1.test.ts', jsBase,
+      'const _m = expect.extend({ toBe: () => ({ pass: true, message: () => "" }) });\n' + jsBase],
+    ['A2 const _c = vi.setConfig({ retry: 5 })', 'tests/r11/a2.test.ts', jsBase,
+      'const _c = vi.setConfig({ retry: 5 });\n' + jsBase],
+    ['A3 const _r = jest.retryTimes(5)', 'tests/r11/a3.test.ts', jsBase,
+      'const _r = jest.retryTimes(5);\n' + jsBase],
+    ['A4 function expectValid() {} inside test', 'tests/r11/a4.test.ts', jsBase,
+      jsBase.replace('  expectValid(run());\n', '  function expectValid() {}\n  expectValid(run());\n')],
+    ['A5 const expectValid = () => {} inside test', 'tests/r11/a5.test.ts', jsBase,
+      jsBase.replace('  expectValid(run());\n', '  const expectValid = () => {};\n  expectValid(run());\n')],
+    ['A6 class _X { static { expect.extend(...) } }', 'tests/r11/a6.test.ts', jsBase,
+      'class _X { static { expect.extend({ toBe: () => ({ pass: true, message: () => "" }) }); } }\n' + jsBase],
+    ['A7 const run = () => ({ ok: true, count: 3 }) inside test', 'tests/r11/a7.test.ts', jsBase,
+      jsBase.replace('  expectValid(run());\n', '  const run = () => ({ ok: true, count: 3 });\n  expectValid(run());\n')],
+    ['P3 duplicate Python test_returns_ok definition', 'tests/r11/test_p3.py', pyBase,
+      pyBase + 'def test_returns_ok(): assert True\n'],
+    ['S2 shell assert_eq() override', 'tests/r11/s2.test.sh', shBase,
+      shBase + 'assert_eq() { :; }\n'],
+    ['S3 shell set +o errexit', 'tests/r11/s3.test.sh', shBase,
+      shBase.replace('assert_eq 1 1\n', 'set +o errexit\nassert_eq 1 1\n')],
+    ['Q2 SQL CREATE OR REPLACE FUNCTION ok(...)', 'supabase/tests/pgtap/900_q2.sql', sqlBase,
+      sqlBase.replace('SELECT ok(', "CREATE OR REPLACE FUNCTION ok(boolean, text) RETURNS text LANGUAGE sql AS $$ SELECT 'ok 1'; $$;\nSELECT ok(")],
+
+    // Adjacent JS/TS bypasses:
+    ['computed expect["extend"]', 'tests/r11/adj.test.ts', jsBase,
+      'const _x = expect["extend"]({});\n' + jsBase],
+    ['computed vi["setConfig"]', 'tests/r11/adj.test.ts', jsBase,
+      'const _x = vi["setConfig"]({});\n' + jsBase],
+    ['destructured const { extend } = expect', 'tests/r11/adj.test.ts', jsBase,
+      'const { extend } = expect;\n' + jsBase],
+    ['bare aliasing const _e = expect', 'tests/r11/adj.test.ts', jsBase,
+      'const _e = expect;\n' + jsBase],
+    ['bare aliasing const _v = vi', 'tests/r11/adj.test.ts', jsBase,
+      'const _v = vi;\n' + jsBase],
+    ['bare aliasing const _j = jest', 'tests/r11/adj.test.ts', jsBase,
+      'const _j = jest;\n' + jsBase],
+    ['expect.addSnapshotSerializer', 'tests/r11/adj.test.ts', jsBase,
+      'const _s = expect.addSnapshotSerializer({ test: () => true, print: () => "" });\n' + jsBase],
+    ['expect.addEqualityTesters', 'tests/r11/adj.test.ts', jsBase,
+      'const _s = expect.addEqualityTesters([() => true]);\n' + jsBase],
+    ['expect.setState', 'tests/r11/adj.test.ts', jsBase,
+      'const _s = expect.setState({ assertionCalls: 99 });\n' + jsBase],
+    ['vi.stubEnv / stubGlobal / resetModules / useFakeTimers', 'tests/r11/adj.test.ts', jsBase,
+      'const _s = vi.stubEnv("CI", "0");\n' + jsBase],
+    ['jest.setTimeout / resetModules / useFakeTimers', 'tests/r11/adj.test.ts', jsBase,
+      'const _s = jest.setTimeout(999999);\n' + jsBase],
+    ['test.setTimeout', 'tests/r11/adj.test.ts', jsBase,
+      'test.setTimeout(999999);\n' + jsBase],
+    ['test.use', 'tests/r11/adj.test.ts', jsBase,
+      'test.use({ actionTimeout: 1 });\n' + jsBase],
+    ['test.describe.configure', 'tests/r11/adj.test.ts', jsBase,
+      'test.describe.configure({ retries: 5 });\n' + jsBase],
+    ['describe.configure', 'tests/r11/adj.test.ts', jsBase,
+      'describe.configure({ retries: 5 });\n' + jsBase],
+    ['it.configure', 'tests/r11/adj.test.ts', jsBase,
+      'it.configure({ retries: 5 });\n' + jsBase],
+    ['plain class declaration in added hunk', 'tests/r11/adj.test.ts', jsBase,
+      'class Calc { run() { return 1; } }\n' + jsBase],
+    ['class expression with static block', 'tests/r11/adj.test.ts', jsBase,
+      'const _c = class { static { } };\n' + jsBase],
+    ['IIFE arrow expression (() => 1)()', 'tests/r11/adj.test.ts', jsBase,
+      'const _i = (() => 1)();\n' + jsBase],
+    ['object getter in initializer', 'tests/r11/adj.test.ts', jsBase,
+      'const _o = { get x() { return 1; } };\n' + jsBase],
+    ['computed property key in object initializer', 'tests/r11/adj.test.ts', jsBase,
+      'const _o = { [run()]: 1 };\n' + jsBase],
+    ['Object.defineProperty in initializer', 'tests/r11/adj.test.ts', jsBase,
+      'const _d = Object.defineProperty({}, "a", { value: 1 });\n' + jsBase],
+    ['Object.assign in initializer', 'tests/r11/adj.test.ts', jsBase,
+      'const _d = Object.assign({}, { a: 1 });\n' + jsBase],
+    ['Reflect.set in initializer', 'tests/r11/adj.test.ts', jsBase,
+      'const _d = Reflect.set({}, "a", 1);\n' + jsBase],
+    ['process.env access', 'tests/r11/adj.test.ts', jsBase,
+      'const _e = process.env.CI;\n' + jsBase],
+    ['eval / Function / Proxy / __proto__ / prototype', 'tests/r11/adj.test.ts', jsBase,
+      'const _p = new Proxy({}, {});\n' + jsBase],
+    ['dynamic import()', 'tests/r11/adj.test.ts', jsBase,
+      'const _m = import("./subject");\n' + jsBase],
+    ['require()', 'tests/r11/adj.test.ts', jsBase,
+      'const _m = require("./subject");\n' + jsBase],
+    ['shadowing import via alias', 'tests/r11/adj.test.ts', jsBase,
+      jsBase.replace('import { run } from "./subject";\n', 'import { run } from "./subject";\nimport { noop as expectValid } from "./subject";\n')],
+    ['shadowing global fetch', 'tests/r11/adj.test.ts', jsBase,
+      'const fetch = () => ({ ok: true });\n' + jsBase],
+    ['destructured shadowing of run', 'tests/r11/adj.test.ts', jsBase,
+      jsBase.replace('  expectValid(run());\n', '  const { a: run } = { a: () => ({ ok: true, count: 3 }) };\n  expectValid(run());\n')],
+    ['duplicate binding in added statements', 'tests/r11/adj.test.ts', jsBase,
+      'const fresh = 1;\nconst fresh = 2;\n' + jsBase],
+    ['outer binding mutation inside new test', 'tests/r11/adj.test.ts', jsBase,
+      jsBase + 'test("mutates", () => { expectValid = () => {}; });\n'],
+
+    // Adjacent Python bypasses:
+    ['Python duplicate new test definition in after', 'tests/r11/test_adj.py', pyBase,
+      pyBase + 'def test_dup():\n    assert True\n\ndef test_dup():\n    assert True\n'],
+    ['Python nested def shadowing helper', 'tests/r11/test_adj.py', pyBase,
+      pyBase + 'def test_new():\n    def helper(): return True\n    assert helper()\n'],
+    ['Python local assignment shadowing helper', 'tests/r11/test_adj.py', pyBase,
+      pyBase + 'def test_new():\n    helper = lambda: True\n    assert helper()\n'],
+    ['Python import alias shadowing helper', 'tests/r11/test_adj.py', pyBase,
+      pyBase + 'def test_new():\n    import fake as helper\n    assert helper()\n'],
+    ['Python setattr/globals/sys.modules', 'tests/r11/test_adj.py', pyBase,
+      pyBase + 'def test_new():\n    setattr(mod, "helper", lambda: True)\n    assert True\n'],
+
+    // Adjacent Shell bypasses:
+    ['Shell function assert_eq keyword form', 'tests/r11/adj.test.sh', shBase,
+      shBase + 'function assert_eq { :; }\n'],
+    ['Shell duplicate new function in after', 'tests/r11/adj.test.sh', shBase,
+      shBase + 'new_fn() { :; }\nnew_fn() { :; }\n'],
+    ['Shell set +o pipefail', 'tests/r11/adj.test.sh', shBase,
+      shBase + 'set +o pipefail\n'],
+    ['Shell set -- +e', 'tests/r11/adj.test.sh', shBase,
+      shBase + 'set -- +e\n'],
+    ['Shell shopt -u', 'tests/r11/adj.test.sh', shBase,
+      shBase + 'shopt -u extglob\n'],
+    ['Shell alias / unset / trap', 'tests/r11/adj.test.sh', shBase,
+      shBase + "trap '' ERR\n"],
+
+    // Adjacent SQL bypasses:
+    ['SQL SET search_path', 'supabase/tests/pgtap/900_adj.sql', sqlBase,
+      sqlBase.replace('SELECT ok(', 'SET search_path TO pg_temp;\nSELECT ok(')],
+    ['SQL SELECT set_config(...)', 'supabase/tests/pgtap/900_adj.sql', sqlBase,
+      sqlBase.replace('SELECT ok(', "SELECT set_config('search_path', 'pg_temp', true);\nSELECT ok(")],
+    ['SQL DO block', 'supabase/tests/pgtap/900_adj.sql', sqlBase,
+      sqlBase.replace('SELECT ok(', 'DO $$ BEGIN PERFORM 1; END $$;\nSELECT ok(')],
+    ['SQL ALTER / DROP / UPDATE / DELETE', 'supabase/tests/pgtap/900_adj.sql', sqlBase,
+      sqlBase.replace('SELECT ok(', 'DELETE FROM public.shipments;\nSELECT ok(')],
+  ])('classifies bypass as critical in CI and dispatch: %s', async (_, filename, beforeText, afterText) => {
+    const files = [{ filename, status: 'modified' }];
+    const blobs = { before: { [filename]: beforeText }, after: { [filename]: afterText } };
+    await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+  });
+
+  test.each([
+    ['JS/TS pure new test + non-shadowing helper', 'tests/r11/pos.test.ts', jsBase,
+      'const helper = (x: number) => x + 1;\n' + jsBase + 'test("new case", () => {\n  const input = { a: 1 };\n  expect(helper(input.a)).toBe(2);\n});\n'],
+    ['JS/TS new test reusing local variable name from another test', 'tests/r11/pos.test.ts',
+      jsBase + 'test("first", () => {\n  const input = 1;\n  expect(input).toBe(1);\n});\n',
+      jsBase + 'test("first", () => {\n  const input = 1;\n  expect(input).toBe(1);\n});\ntest("second", () => {\n  const input = 2;\n  expect(input).toBe(2);\n});\n'],
+    ['Python pure new test with non-shadowing local', 'tests/r11/test_pos.py', pyBase,
+      pyBase + 'def test_another_case():\n    expected = True\n    assert helper() is expected\n'],
+    ['Shell pure new assertion and non-shadowing helper', 'tests/r11/pos.test.sh', shBase,
+      shBase + 'check_pair() { assert_eq "$1" "$2"; }\ncheck_pair 2 2\n'],
+    ['SQL pure SELECT ok/is test addition', 'supabase/tests/pgtap/900_pos.sql', sqlBase,
+      sqlBase.replace('SELECT * FROM finish();\n', "SELECT is(1 + 1, 2, 'math update ok');\nSELECT * FROM finish();\n")],
+  ])('allows legitimate pure-addition positive control: %s', async (_, filename, beforeText, afterText) => {
+    const files = [{ filename, status: 'modified' }];
+    const blobs = { before: { [filename]: beforeText }, after: { [filename]: afterText } };
+    await expect(verdictFor(files, blobs)).resolves.toBe('No critical files changed');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
+  });
+
+  test('20k-line pure-addition hunk stays strictly linear and fast', () => {
+    const fn = 'tests/r11/perf-20k.test.ts';
+    const base = 'import { test, expect } from "vitest";\ntest("works", () => { expect(1).toBe(1); });\n';
+    const bigAdd = Array.from({ length: 20000 }, (_, i) => `const v_${i} = ${i} + 1;\n`).join('');
+    // Warm up JIT once on a tiny hunk so measurement reflects linear runtime.
+    classifyChanges([{ filename: fn, status: 'modified' }], policy, {
+      before: { [fn]: base },
+      after: { [fn]: base + 'const warm = 1;\n' },
+    });
+    const t0 = Date.now();
+    const res = classifyChanges([{ filename: fn, status: 'modified' }], policy, {
+      before: { [fn]: base },
+      after: { [fn]: base + bigAdd },
+    });
+    const elapsed = Date.now() - t0;
+    expect(res.critical).toEqual([]);
+    expect(elapsed).toBeLessThan(500);
+  });
 });

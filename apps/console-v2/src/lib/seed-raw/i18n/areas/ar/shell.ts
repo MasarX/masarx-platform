@@ -284,6 +284,11 @@ const messages: CatalogShape<typeof English> = {
       inherit: 'موروث',
       none: 'لا شيء',
       fields: {
+        capacity: 'السعة',
+        enabled: 'مفعّل',
+        version: 'الإصدار',
+        threshold: 'الحد',
+        mode: 'الوضع',
         default_capacity: 'السعة الافتراضية',
         prefer_internal: 'تفضيل السائقين الداخليين',
         allow_partner_handoff: 'السماح بالتسليم لشريك',

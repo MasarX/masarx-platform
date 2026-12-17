@@ -140,9 +140,10 @@ async function captureIntegrationEdge({ project, env, since, stopEvents, execute
 }
 
 // Docker logs may name peers and routes. Keep paths, status and timing; drop URL authorities, host/server/client
-// field values and IP addresses. `sanitize` has already removed secrets and emails. Other bare host names stay.
+// field values and IP addresses. `sanitize` has already removed secrets and emails. Other bare host names stay. A
+// scheme starts only at the first place in its run of scheme characters, so a long run is read once.
 const redactAddresses = text => redactIpAddresses(text
-  .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#"'<>]+/gi, '$1[REDACTED_HOST]')
+  .replace(/(?<![a-z0-9+.-])(?=([a-z0-9+.-]*?)\b[a-z])\1([a-z][a-z0-9+.-]*:\/\/)[^\s/?#"'<>]+/gi, '$1$2[REDACTED_HOST]')
   .replace(/\b((?:host|server|client)\s*[:=]\s*"?)[^\s",]+/gi, '$1[REDACTED_HOST]'));
 // Function routes with Kong's tagged status and timing row, and Edge request dispatch and worker lifecycle.
 const functionRequestLines = {

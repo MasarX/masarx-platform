@@ -5,6 +5,14 @@ import type English from '../en/dispatch';
 const messages: CatalogShape<typeof English> = {
   dispatch: {
     listSeparator: '، ',
+    stopKind: {
+      delivery: 'تسليم',
+      pickup: 'استلام',
+      swap: 'استبدال',
+      rto: 'إرجاع إلى المصدر',
+      load: 'تحميل',
+      transfer: 'نقل',
+    },
     loadScan: {
       duplicateCount: { other: 'مكرر ×{count}' },
       duplicate: 'مكرر',
@@ -395,7 +403,7 @@ const messages: CatalogShape<typeof English> = {
       codMissingTitle: 'حد عهدة الدفع عند الاستلام غير مُعدّ',
       codMissingHint: 'أضف سياسة عهدة الدفع عند الاستلام قبل عرض شريط رؤى الإرسال.',
       codFloat: 'عهدة الدفع عند الاستلام',
-      codLimitScope: 'حد عهدة الدفع عند الاستلام - {limit} - النطاق: {scope}',
+      codLimitScope: 'حد عهدة الدفع عند الاستلام {limit} · {scope}',
       codLimit: 'حد عهدة الدفع عند الاستلام - {limit}',
       policy: 'سياسة إسناد المسار',
       resolved: 'تم تأكيد التحديد',
@@ -403,6 +411,21 @@ const messages: CatalogShape<typeof English> = {
       targetRun: 'الرحلة المستهدفة',
       assignDriver: 'إسناد سائق',
       driversSection: 'السائقون',
+    },
+    assignmentLabel: {
+      assigned: 'تم الإسناد',
+      accepted: 'تم القبول',
+      acknowledged: 'تم الإقرار',
+      refused: 'تم الرفض',
+      pending: 'قيد الانتظار',
+      departed: 'تمت المغادرة',
+      completed: 'مكتمل',
+      handed_off: 'تم التسليم',
+      cancelled: 'ملغى',
+      reassigned: 'أُعيد الإسناد',
+      internal_driver: 'سائق داخلي',
+      partner_fleet: 'أسطول الشريك',
+      alternate_capacity_pool: 'مجموعة السعة البديلة',
     },
     assignment: {
       title: 'إسناد المسار النشط',

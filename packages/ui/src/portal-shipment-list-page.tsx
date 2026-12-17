@@ -21,7 +21,6 @@ import {
 } from "./capabilities";
 import { ContextNotice } from "./context-notice";
 import { resolveUiDirection } from "./direction-utils";
-import { resolveDisplayIdentifier } from "./display-identifiers";
 import { EmptyState } from "./empty-state";
 import { focusRingClasses } from "./form-classes";
 import { createUiTranslator, resolveRowDisplayText, resolveUiTimeZone } from "./i18n";
@@ -51,11 +50,7 @@ import {
 } from "./resource-query";
 import {
   extractLookupLabelMaps,
-  formatDisplayIdentifierValue,
-  formatIdValue,
   formatReferenceValue,
-  resolveRecordDescriptor,
-  resolveRecordLabel,
 } from "./resource-utils";
 import {
   renderShipmentPodAssetSection,
@@ -181,13 +176,15 @@ function renderShipmentDetails(
   if (!fields.length && !references.length) return null;
 
   return (
-    <details key={String(detail.id)} className="border-y border-ui-border/70">
+    // Closed details can give hidden children a box over the timeline. Mask the disclosure
+    // itself so the mask follows the visible fields and references in both states.
+    <details key={String(detail.id)} className="border-y border-ui-border/70" data-evidence-mask="record-id">
       <summary className={cn("cursor-pointer py-3 text-sm font-semibold text-ui-ink", focusRingClasses)}>
         {t("allDetails")}
       </summary>
       {fields.length ? renderDetailGrid(fields, tDetail) : null}
       {references.length ? (
-        <section className="mt-4 pb-3" data-evidence-mask="record-id">
+        <section className="mt-4 pb-3">
           <h3 className="text-sm font-semibold text-ui-ink">{t("references")}</h3>
           {renderDetailGrid(references, tDetail)}
         </section>
@@ -576,28 +573,6 @@ export async function PortalShipmentListPage({
   const showPagination = Boolean(prevPage || nextPage);
 
   const timeZone = resolveUiTimeZone(me);
-  const detailLabel = detail
-    ? resolveRecordLabel(detail) ?? resolveRecordDescriptor(detail)
-    : null;
-  const detailDisplayIdentifier =
-    detail && detailId
-      ? resolveDisplayIdentifier(detail, { fallback: detailId })?.value ?? null
-      : null;
-  const detailReadableId = detailId
-    ? detailDisplayIdentifier
-      ? formatDisplayIdentifierValue(detailDisplayIdentifier)
-      : formatReferenceValue(detailId)
-    : null;
-  const detailTitle = detailId
-    ? detailLabel
-      ? tResourcePage("detail.titleWithLabel", {
-          label: detailLabel,
-          id: detailReadableId ?? formatIdValue(detailId),
-        })
-      : tResourcePage("detail.titleWithId", {
-          id: detailReadableId ?? formatIdValue(detailId),
-        })
-    : tResourcePage("detail.titleDefault");
 
   const detailNavigation = (() => {
     if (!detailId || items.length === 0) {
@@ -666,14 +641,16 @@ export async function PortalShipmentListPage({
         timeZone,
         testIdPrefix,
       })}
-      {renderShipmentPodAssetSection({
-        appBasePath: safeAppBasePath ?? "",
-        assets: podAssets,
-        assetsError: podAssetsError,
-        locale: me?.locale ?? locale,
-        timeZone,
-        testIdPrefix,
-      })}
+      <div data-evidence-mask={podAssets.length ? "record-id" : undefined}>
+        {renderShipmentPodAssetSection({
+          appBasePath: safeAppBasePath ?? "",
+          assets: podAssets,
+          assetsError: podAssetsError,
+          locale: me?.locale ?? locale,
+          timeZone,
+          testIdPrefix,
+        })}
+      </div>
     </div>
   ) : detailId ? (
     <Tabs defaultValue="details" dir={resolveUiDirection(locale)}>
@@ -711,6 +688,7 @@ export async function PortalShipmentListPage({
               name={searchFilterKey}
               type="search"
               defaultValue={searchQuery ?? ""}
+              data-evidence-mask={searchQuery ? "record-id" : undefined}
               placeholder={t("search.placeholder")}
               className="w-full"
               data-testid={`${testIdPrefix}-search-input`}
@@ -835,6 +813,7 @@ export async function PortalShipmentListPage({
                   <div
                     className="min-w-0 space-y-1"
                     data-column-key="tracking_number"
+                    data-evidence-mask="record-id"
                   >
                     {rowHref ? (
                       <a
@@ -995,7 +974,7 @@ export async function PortalShipmentListPage({
           detailId={detailId}
           initialOpen={detailOpen}
           initialLayout={detailLayoutMode}
-          detailTitle={detailTitle}
+          detailTitle={tResourcePage("detail.titleDefault")}
           detailBody={detailBodyContent}
           navigation={detailNavigation}
           listHref={listHref}
