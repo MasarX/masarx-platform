@@ -55,6 +55,87 @@ test('runs the workspace visual scripts in the pinned image and resolves a linke
   }
 });
 
+// Hosted nightly runs add scripts/ci/nightly-browser-reporter.cjs, which appends each outcome to this file.
+function nightlyVisualArgs(checkout, extra = {}) {
+  const env = {
+    CI: 'true', NIGHTLY_BROWSER_SUITE: 'Console V2 visual',
+    PLAYWRIGHT_JSON_OUTPUT_NAME: path.join(checkout, 'ci-reports/console-v2-visual.json'),
+    NIGHTLY_OUTCOMES_FILE: path.join(checkout, 'ci-reports/nightly-extended/outcomes.jsonl'), ...extra,
+  };
+  return visualDockerArgs('test:visual', [], { cwd: checkout, env, uid: 1001, gid: 127 });
+}
+// The environment the container process sees: the image's HOME override plus each forwarded host value.
+function containerEnv(args, hostEnv) {
+  const env = {};
+  args.forEach((arg, index) => {
+    if (arg !== '--env') return;
+    const [name, ...value] = args[index + 1].split('=');
+    env[name] = value.length ? value.join('=') : hostEnv[name];
+  });
+  return env;
+}
+function runReporter(env) {
+  const reporter = path.join(root, 'scripts/ci/nightly-browser-reporter.cjs');
+  const spec = path.join(root, workspace, 'tests/visual/core-screens.spec.ts');
+  const script = `
+    const Reporter = require(${JSON.stringify(reporter)});
+    const file = { type: 'file', location: { file: ${JSON.stringify(spec)} } };
+    const describe = { parent: file, project: () => ({ name: 'chromium' }) };
+    const test = { parent: describe, location: { file: ${JSON.stringify(spec)}, line: 1, column: 1 },
+      expectedStatus: 'passed', outcome: () => 'expected',
+      titlePath: () => ['', 'chromium', 'core-screens.spec.ts', 'light en 1440', 'Dashboard'] };
+    const reporter = new Reporter();
+    reporter.onBegin({}, { allTests: () => [test] });
+    reporter.onTestEnd(test, { status: 'passed', steps: [], attachments: [] });
+    reporter.onEnd();
+  `;
+  return spawnSync(process.execPath, ['-e', script], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+}
+
+test('forwards the nightly outcomes file into the visual container only when the nightly run sets it', () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'visual-nightly-')));
+  try {
+    fs.mkdirSync(path.join(dir, 'node_modules'));
+    const args = nightlyVisualArgs(dir);
+    const forwarded = args.flatMap((arg, index) => arg === '--env' ? [args[index + 1]] : []);
+    expect(forwarded).toEqual(['HOME=/tmp', 'CI', 'PLAYWRIGHT_JSON_OUTPUT_NAME', 'NIGHTLY_BROWSER_SUITE', 'NIGHTLY_OUTCOMES_FILE']);
+    // The checkout mounts at its host path and is the workdir, so host paths under it resolve in the container.
+    expect(args).toEqual(expect.arrayContaining(['--volume', `${dir}:${dir}`, '--workdir', dir]));
+    expect(nightlyVisualArgs(dir, { NIGHTLY_OUTCOMES_FILE: undefined })).not.toContain('NIGHTLY_OUTCOMES_FILE');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('lets the nightly browser reporter record a visual outcome with the forwarded environment', () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'visual-reporter-')));
+  try {
+    fs.mkdirSync(path.join(dir, 'node_modules'));
+    const outcomes = path.join(dir, 'ci-reports/nightly-extended/outcomes.jsonl');
+    fs.mkdirSync(path.dirname(outcomes), { recursive: true });
+    const hostEnv = { CI: 'true', NIGHTLY_BROWSER_SUITE: 'Console V2 visual', NIGHTLY_OUTCOMES_FILE: outcomes };
+    const forwarded = containerEnv(nightlyVisualArgs(dir, hostEnv), hostEnv);
+    expect(forwarded.NIGHTLY_OUTCOMES_FILE).toBe(outcomes);
+
+    const result = runReporter(forwarded);
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    const rows = fs.readFileSync(outcomes, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    expect(rows).toEqual([expect.objectContaining({
+      suite: 'Console V2 visual', spec: `${workspace}/tests/visual/core-screens.spec.ts`,
+      test: 'light en 1440 › Dashboard', project: 'chromium', status: 'passed', outcome: 'expected', phase: null,
+    })]);
+
+    // Without the forwarded file every test end throws, so Playwright fails a run whose screenshots all match.
+    const { NIGHTLY_OUTCOMES_FILE: _omitted, ...withoutOutcomes } = forwarded;
+    const failed = runReporter(withoutOutcomes);
+    expect(failed.status).not.toBe(0);
+    expect(failed.stderr).toMatch(/TypeError/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('compares strictly: no retries, updates, focus, tolerance or remote fonts', () => {
   const config = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `
     const { default: config } = await import('./${workspace}/playwright.visual.config.ts');

@@ -57,7 +57,9 @@ function visualDockerArgs(script, args, { cwd = root, env = process.env, uid = p
   const modules = fs.realpathSync(path.join(cwd, 'node_modules'));
   const shared = path.dirname(modules) === fs.realpathSync(cwd) ? []
     : ['--volume', `${path.dirname(modules)}:${path.dirname(modules)}:ro`, '--volume', `${modules}:${modules}`];
-  const forwarded = ['CI', 'PLAYWRIGHT_JSON_OUTPUT_NAME', 'NIGHTLY_BROWSER_SUITE'].filter(name => env[name] !== undefined);
+  // The checkout mounts at its host path, so the nightly report and outcome paths under it resolve unchanged.
+  const forwarded = ['CI', 'PLAYWRIGHT_JSON_OUTPUT_NAME', 'NIGHTLY_BROWSER_SUITE', 'NIGHTLY_OUTCOMES_FILE']
+    .filter(name => env[name] !== undefined);
   return ['run', '--rm', '--init', '--ipc=host',
     ...(uid === undefined ? [] : ['--user', `${uid}:${gid}`]),
     '--env', 'HOME=/tmp', ...forwarded.flatMap(name => ['--env', name]),
