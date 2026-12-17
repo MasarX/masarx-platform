@@ -34,7 +34,7 @@ const FORBIDDEN_SECRET_VARIABLES = Object.freeze([
 function parseArgs(argv = process.argv.slice(2)) {
   const out = {
     repo: '',
-    sourceEnv: 'db-stg',
+    sourceEnv: 'stg',
     apply: false,
   };
 

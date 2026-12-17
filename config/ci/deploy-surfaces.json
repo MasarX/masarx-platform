@@ -16,9 +16,47 @@
   "defaults": {
     "approval_mode_by_stage": {
       "stg": "none",
-      "prod": "surface"
+      "prod": "commit"
     }
   },
+  "utility_environments": [
+    {
+      "env_name": "dev-container-images",
+      "display_name": "DEV Container Images Publisher",
+      "workflow_consumers": [
+        ".github/workflows/dev-container-images.yml"
+      ],
+      "require_reviewers": false,
+      "allowed_secret_keys": [
+        "DEV_RUNTIME_BROWSER_PROFILE",
+        "DEV_RUNTIME_TURNSTILE_SITE_KEY"
+      ],
+      "allowed_var_keys": []
+    },
+    {
+      "env_name": "fieldops-android-ci-signing",
+      "display_name": "FieldOps Android CI APK Signing",
+      "workflow_consumers": [
+        ".github/workflows/fieldops-android-ci.yml"
+      ],
+      "require_reviewers": false,
+      "allowed_secret_keys": [
+        "FIELDOPS_CI_KEYSTORE_B64",
+        "FIELDOPS_CI_KEYSTORE_PASSWORD"
+      ],
+      "allowed_var_keys": []
+    },
+    {
+      "env_name": "provider-certification",
+      "display_name": "Provider Sandbox Certification",
+      "workflow_consumers": [
+        ".github/workflows/provider-certification.yml"
+      ],
+      "require_reviewers": false,
+      "allowed_secret_keys": [],
+      "allowed_var_keys": []
+    }
+  ],
   "ci": {
     "full_relevant_suites": [
       "lint_structure",
@@ -1403,7 +1441,9 @@
       {
         "impact_id": "load-performance",
         "display_name": "Hosted load performance",
-        "impact_tags": ["load_performance"],
+        "impact_tags": [
+          "load_performance"
+        ],
         "include_re": [
           "^tests/load/",
           "^scripts/qa/run-load-test\\.js$",
@@ -1413,7 +1453,9 @@
           "^\\.github/actions/k6-go-modules/"
         ],
         "exclude_re": [],
-        "required_suites": ["load_performance"],
+        "required_suites": [
+          "load_performance"
+        ],
         "propagates_to_surface_ids": []
       },
       {
@@ -1555,18 +1597,12 @@
       },
       "env": {
         "deploy_env_name_by_stage": {
-          "dev": "db-dev",
-          "stg": "db-stg",
-          "prod": "db-prod"
-        },
-        "checks_env_name_by_stage": {
-          "stg": "db-stg-checks"
+          "dev": "dev",
+          "stg": "stg",
+          "prod": "prod"
         },
         "approval_env_commit_by_stage": {
-          "prod": "prod-approval"
-        },
-        "approval_env_surface_by_stage": {
-          "prod": "prod-approval-db"
+          "prod": "prod"
         }
       },
       "ci": {
@@ -1584,42 +1620,38 @@
       },
       "allowed_secret_keys": [
         "SUPABASE_ACCESS_TOKEN",
-        "SUPABASE_SERVICE_ROLE_KEY",
-        "SUPABASE_JWT_SECRET",
         "SUPABASE_DB_PASSWORD",
-        "API_GATEWAY_CORS_ALLOW_ORIGINS",
-        "LABEL_RENDERER_CORS_ALLOW_ORIGINS",
-        "PUBLIC_TRACKING_CORS_ALLOW_ORIGINS",
-        "TENANT_SIGNUP_CORS_ALLOW_ORIGINS",
-        "DRIVER_SIGNUP_CORS_ALLOW_ORIGINS",
+        "SUPABASE_JWT_SECRET",
         "MARKETING_IP_HASH_SALT",
-        "MARKETING_CORS_ALLOW_ORIGINS",
-        "MARKETING_TURNSTILE_SECRET_KEY",
-        "re:.*_DB_JWT$"
+        "MARKETING_TURNSTILE_SECRET_KEY"
       ],
+      "allowed_secret_keys_by_stage": {
+        "prod": []
+      },
       "allowed_var_keys": [
-        "SUPABASE_ORG_ID",
-        "SUPABASE_REGION",
-        "SUPABASE_PROJECT_ID",
-        "SUPABASE_URL",
-        "SUPABASE_ANON_KEY",
-        "SUPABASE_POOLER_HOST",
-        "SUPABASE_POOLER_PORT",
-        "EDGE_INTERNAL_CALLER_ROLES",
-        "EDGE_REQUIRE_DB_JWT",
-        "API_CALLER_GUARDED_EGRESS_PROXY_HEALTH_URL",
-        "API_CALLER_GUARDED_EGRESS_PROOF_SHA",
-        "API_CALLER_GUARDED_EGRESS_PUBLIC_PROBE_URL",
-        "API_CALLER_GUARDED_EGRESS_EXPECTED_PUBLIC_IP",
-        "API_CALLER_GUARDED_EGRESS_POLICY_DENIED_PROBE_URL",
-        "API_CALLER_GUARDED_EGRESS_REBINDING_PROBE_URL",
-        "API_CALLER_GUARDED_EGRESS_POLICY_DENIED_CODE",
-        "PROD_DEPLOY_GUARD",
-        "E2E_IDENTITY_STRATEGY",
-        "E2E_EPHEMERAL_ALLOW_PRODUCTION",
-        "DEMO_ACCOUNTS_PROVISION_GUARD",
-        "DEMO_ACCOUNTS_ALLOW_PRODUCTION"
+        "SUPABASE_PROJECT_REF",
+        "NEXT_PUBLIC_SUPABASE_URL",
+        "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+        "API_GATEWAY_CORS_ALLOW_ORIGINS",
+        "CORS_ALLOW_ORIGIN",
+        "LABEL_RENDERER_CORS_ALLOW_ORIGINS",
+        "LANDING_CORS_ALLOW_ORIGINS",
+        "PUBLIC_TRACKING_CORS_ALLOW_ORIGINS"
       ],
+      "allowed_var_keys_by_stage": {
+        "stg": [
+          "SUPABASE_PROJECT_REF",
+          "NEXT_PUBLIC_SUPABASE_URL",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+          "API_GATEWAY_CORS_ALLOW_ORIGINS",
+          "CORS_ALLOW_ORIGIN",
+          "LABEL_RENDERER_CORS_ALLOW_ORIGINS",
+          "LANDING_CORS_ALLOW_ORIGINS",
+          "PUBLIC_TRACKING_CORS_ALLOW_ORIGINS",
+          "DEPLOY_TARGET_ENV"
+        ],
+        "prod": []
+      },
       "preview": {
         "topologies_supported": [
           "pr",
@@ -1697,15 +1729,12 @@
       },
       "env": {
         "deploy_env_name_by_stage": {
-          "dev": "landing-dev",
-          "stg": "landing-stg",
-          "prod": "landing-prod"
+          "dev": "dev",
+          "stg": "stg",
+          "prod": "prod"
         },
         "approval_env_commit_by_stage": {
-          "prod": "prod-approval"
-        },
-        "approval_env_surface_by_stage": {
-          "prod": "prod-approval-landing"
+          "prod": "prod"
         }
       },
       "ci": {
@@ -1723,17 +1752,16 @@
         "CLOUDFLARE_API_TOKEN",
         "CLOUDFLARE_ACCOUNT_ID"
       ],
+      "allowed_secret_keys_by_stage": {
+        "prod": []
+      },
       "allowed_var_keys": [
         "CLOUDFLARE_PAGES_PROJECT_LANDING",
-        "LANDING_SITE_URL",
-        "LANDING_CUSTOM_DOMAINS",
-        "LANDING_CONTACT_ENDPOINT",
-        "LANDING_TENANT_SIGNUP_ENDPOINT",
-        "LANDING_PAGES_DEPLOY_GUARD",
-        "LANDING_TURNSTILE_SITE_KEY",
-        "LANDING_APP_URL",
-        "LANDING_DOCS_URL"
+        "LANDING_TURNSTILE_SITE_KEY"
       ],
+      "allowed_var_keys_by_stage": {
+        "prod": []
+      },
       "preview": {
         "topologies_supported": [
           "pr",
@@ -1815,15 +1843,12 @@
       },
       "env": {
         "deploy_env_name_by_stage": {
-          "dev": "console-dev",
-          "stg": "console-stg",
-          "prod": "console-prod"
+          "dev": "dev",
+          "stg": "stg",
+          "prod": "prod"
         },
         "approval_env_commit_by_stage": {
-          "prod": "prod-approval"
-        },
-        "approval_env_surface_by_stage": {
-          "prod": "prod-approval-console"
+          "prod": "prod"
         }
       },
       "ci": {
@@ -1841,13 +1866,34 @@
         "VERCEL_ORG_ID",
         "VERCEL_PROJECT_ID_CONSOLE"
       ],
+      "allowed_secret_keys_by_stage": {
+        "dev": [
+          "VERCEL_TOKEN",
+          "VERCEL_ORG_ID",
+          "VERCEL_PROJECT_ID_CONSOLE",
+          "CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID",
+          "CLOUDFLARE_CONSOLE_V2_API_TOKEN",
+          "DEV_CONSOLE_HEALTH_BYPASS",
+          "DEV_SWEEP_DECRYPT_KEY",
+          "DEV_SWEEP_JOURNEY_PASSWORDS"
+        ],
+        "prod": []
+      },
       "allowed_var_keys": [
-        "SUPABASE_URL",
-        "SUPABASE_ANON_KEY",
-        "NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS",
-        "NEXT_PUBLIC_UI_TRUSTED_OPERATION_DOC_ORIGINS",
-        "CONSOLE_BASE_URL"
+        "NEXT_PUBLIC_SUPABASE_URL",
+        "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+        "CORS_ALLOW_ORIGIN"
       ],
+      "allowed_var_keys_by_stage": {
+        "dev": [
+          "NEXT_PUBLIC_SUPABASE_URL",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+          "CORS_ALLOW_ORIGIN",
+          "CLOUDFLARE_WORKER_CONSOLE_V2",
+          "CONSOLE_V2_DEV_ORIGIN"
+        ],
+        "prod": []
+      },
       "preview": {
         "topologies_supported": [
           "pr",
@@ -1954,15 +2000,12 @@
       },
       "env": {
         "deploy_env_name_by_stage": {
-          "dev": "portal-dev",
-          "stg": "portal-stg",
-          "prod": "portal-prod"
+          "dev": "dev",
+          "stg": "stg",
+          "prod": "prod"
         },
         "approval_env_commit_by_stage": {
-          "prod": "prod-approval"
-        },
-        "approval_env_surface_by_stage": {
-          "prod": "prod-approval-portal"
+          "prod": "prod"
         }
       },
       "ci": {
@@ -1980,13 +2023,22 @@
         "VERCEL_ORG_ID",
         "VERCEL_PROJECT_ID_PORTAL"
       ],
+      "allowed_secret_keys_by_stage": {
+        "dev": [
+          "VERCEL_TOKEN",
+          "VERCEL_ORG_ID",
+          "VERCEL_PROJECT_ID_PORTAL",
+          "DEV_PORTAL_HEALTH_BYPASS"
+        ],
+        "prod": []
+      },
       "allowed_var_keys": [
-        "SUPABASE_URL",
-        "SUPABASE_ANON_KEY",
-        "NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS",
-        "NEXT_PUBLIC_UI_TRUSTED_OPERATION_DOC_ORIGINS",
-        "PORTAL_BASE_URL"
+        "NEXT_PUBLIC_SUPABASE_URL",
+        "NEXT_PUBLIC_SUPABASE_ANON_KEY"
       ],
+      "allowed_var_keys_by_stage": {
+        "prod": []
+      },
       "preview": {
         "topologies_supported": [
           "pr",
@@ -2081,15 +2133,12 @@
       },
       "env": {
         "deploy_env_name_by_stage": {
-          "dev": "api-ingress-dev",
-          "stg": "api-ingress-stg",
-          "prod": "api-ingress-prod"
+          "dev": "dev",
+          "stg": "stg",
+          "prod": "prod"
         },
         "approval_env_commit_by_stage": {
-          "prod": "prod-approval"
-        },
-        "approval_env_surface_by_stage": {
-          "prod": "prod-approval-api-ingress"
+          "prod": "prod"
         }
       },
       "ci": {
@@ -2106,13 +2155,15 @@
         "CLOUDFLARE_API_TOKEN",
         "CLOUDFLARE_ACCOUNT_ID"
       ],
+      "allowed_secret_keys_by_stage": {
+        "prod": []
+      },
       "allowed_var_keys": [
-        "CLOUDFLARE_ZONE_NAME",
-        "SUPABASE_URL",
-        "API_INGRESS_DEPLOY_GUARD",
-        "API_INGRESS_UPSTREAM_ORIGIN",
-        "API_INGRESS_PUBLIC_HOST"
+        "NEXT_PUBLIC_SUPABASE_URL"
       ],
+      "allowed_var_keys_by_stage": {
+        "prod": []
+      },
       "preview": {
         "topologies_supported": [
           "pr",
@@ -2205,15 +2256,12 @@
       },
       "env": {
         "deploy_env_name_by_stage": {
-          "dev": "mobile-dev",
-          "stg": "mobile-stg",
-          "prod": "mobile-prod"
+          "dev": "dev",
+          "stg": "stg",
+          "prod": "prod"
         },
         "approval_env_commit_by_stage": {
-          "prod": "prod-approval"
-        },
-        "approval_env_surface_by_stage": {
-          "prod": "prod-approval-mobile"
+          "prod": "prod"
         }
       },
       "ci": {
@@ -2228,18 +2276,8 @@
           "console"
         ]
       },
-      "allowed_secret_keys": [
-        "EXPO_TOKEN"
-      ],
-      "allowed_var_keys": [
-        "MOBILE_RELEASE_GUARD",
-        "EAS_CLI_VERSION",
-        "NEXT_PUBLIC_IOS_BUNDLE_IDENTIFIER_FIELDOPS",
-        "NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS",
-        "NEXT_PUBLIC_EAS_PROJECT_ID_FIELDOPS",
-        "SUPABASE_URL",
-        "SUPABASE_ANON_KEY"
-      ],
+      "allowed_secret_keys": [],
+      "allowed_var_keys": [],
       "preview": {
         "topologies_supported": [
           "pr",
@@ -2296,13 +2334,10 @@
       },
       "env": {
         "deploy_env_name_by_stage": {
-          "prod": "docs-prod"
+          "prod": "prod"
         },
         "approval_env_commit_by_stage": {
-          "prod": "prod-approval"
-        },
-        "approval_env_surface_by_stage": {
-          "prod": "prod-approval-docs"
+          "prod": "prod"
         }
       },
       "ci": {
@@ -2315,10 +2350,7 @@
         "propagates_to_surface_ids": []
       },
       "allowed_secret_keys": [],
-      "allowed_var_keys": [
-        "DOCS_PUBLISH_GUARD",
-        "PUBLIC_OPENAPI_PACKS"
-      ],
+      "allowed_var_keys": [],
       "preview": {
         "topologies_supported": [
           "pr",

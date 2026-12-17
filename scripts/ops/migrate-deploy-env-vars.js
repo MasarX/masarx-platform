@@ -32,6 +32,7 @@
 const { spawnSync } = require('child_process');
 const { loadEnv } = require('../utils/load-env');
 const { listProjects, getApiKeys } = require('./workspace/supabase-api');
+const { loadDeploySurfaceRegistry, compileRegistry, getSurfaceById } = require('./ci/deploy-surface-registry');
 
 function die(msg) {
   console.error(`[migrate-env-vars] ${msg}`);
@@ -126,10 +127,11 @@ function expectedProjectName(projectPrefix, envName) {
 }
 
 function resolveGitHubEnvironmentName(stage) {
-  if (stage === 'dev') return 'db-dev';
-  if (stage === 'stg') return 'db-stg';
-  if (stage === 'prod') return 'db-prod';
-  return stage;
+  const { registry } = loadDeploySurfaceRegistry({});
+  const compiled = compileRegistry(registry);
+  const dbSurface = getSurfaceById(compiled, 'db');
+  const mapped = String(dbSurface?.env?.deploy_env_name_by_stage?.[stage] || '').trim();
+  return mapped || stage;
 }
 
 async function main() {

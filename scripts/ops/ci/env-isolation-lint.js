@@ -3,19 +3,20 @@
  * env-isolation-lint.js
  *
  * Enforces deploy isolation by asserting each GitHub Environment only contains
- * secrets/vars that are allowed for its surface (SSOT: config/ci/deploy-surfaces.json).
- *
- * This is a key enterprise control: deployments must not have cross-surface credentials.
+ * secrets/vars that are allowed for its surface or utility role
+ * (SSOT: config/ci/deploy-surfaces.json).
  *
  * Notes:
  * - Only key names are inspected (GitHub does not allow reading secret values).
- * - Approval-only environments must contain zero secrets/vars.
+ * - Dedicated approval-only environments must contain zero secrets/vars.
+ * - Production environments require at least one required reviewer.
+ * - Any temporary drift allowance must carry an explicit owner and non-expired
+ *   YYYY-MM-DD UTC expires_on date.
  *
  * Modes:
  * - warn: print violations, exit 0
  * - enforce: print violations, exit 1
  */
-/* eslint-disable no-console */
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -25,15 +26,29 @@ const {
   compileRegistry,
   listSurfaceIds,
   getSurfaceById,
+  getSurfaceAllowedKeysForStage,
   keyAllowed,
   compileKeyPatterns,
 } = require('./deploy-surface-registry');
 
 const LEGACY_ENV_ALIAS_PATTERN = /(?:-(?:staging|production)$)|(?:^(?:staging|production)-approval(?:$|-))/i;
+const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const SECRET_ONLY_IDENTIFIER_KEYS = Object.freeze([
+  'CLOUDFLARE_ACCOUNT_ID',
+  'CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID',
+  'VERCEL_ORG_ID',
+  'VERCEL_PROJECT_ID_CONSOLE',
+  'VERCEL_PROJECT_ID_PORTAL',
+]);
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 
+function fail(msg) {
+  throw new Error(`[env-isolation-lint] ${msg}`);
+}
+
 function die(msg) {
-  console.error(`[env-isolation-lint] ${msg}`);
+  const text = String(msg || '');
+  console.error(text.startsWith('[env-isolation-lint]') ? text : `[env-isolation-lint] ${text}`);
   process.exit(1);
 }
 
@@ -43,7 +58,7 @@ function normalizeMode(input) {
   if (raw === 'enforce' || raw === 'error' || raw === 'fail') return 'enforce';
   if (raw === 'warn' || raw === 'warning') return 'warn';
   if (raw === 'off' || raw === 'skip' || raw === 'disabled') return 'off';
-  die(`Invalid --mode: ${raw} (expected warn|enforce|off)`);
+  fail(`Invalid --mode: ${raw} (expected warn|enforce|off)`);
 }
 
 function parseArgs(argv) {
@@ -72,11 +87,96 @@ function normalizeList(values) {
     .filter(Boolean);
 }
 
-function compileUnmanagedEnvironmentPolicy(rawPolicy) {
+function normalizeKeyArrayField(value, { context }) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) {
+    fail(`Invalid key list at ${context} (expected array of strings).`);
+  }
+  const out = [];
+  for (let i = 0; i < value.length; i++) {
+    if (typeof value[i] !== 'string' || !value[i].trim()) {
+      fail(`Invalid key entry at ${context}[${i}] (expected non-empty string).`);
+    }
+    out.push(value[i].trim());
+  }
+  return out;
+}
+
+function resolveUtcDateString(now = new Date()) {
+  const date = now instanceof Date ? now : new Date(now);
+  if (Number.isNaN(date.getTime())) {
+    fail(`Invalid reference clock for drift policy expiry validation: ${String(now)}`);
+  }
+  return date.toISOString().slice(0, 10);
+}
+
+function parseStrictIsoDate(raw, { context }) {
+  if (typeof raw !== 'string') {
+    fail(`Missing or invalid expires_on at ${context} (expected YYYY-MM-DD string).`);
+  }
+  const value = raw.trim();
+  const match = ISO_DATE_PATTERN.exec(value);
+  if (!match) {
+    fail(`Invalid expires_on "${value}" at ${context} (expected YYYY-MM-DD).`);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year
+    || parsed.getUTCMonth() + 1 !== month
+    || parsed.getUTCDate() !== day
+  ) {
+    fail(`Invalid calendar date expires_on "${value}" at ${context}.`);
+  }
+  return value;
+}
+
+function validateAllowanceMetadata(entry, { context, now = new Date() }) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    fail(`Invalid drift allowance at ${context} (expected object with non-empty owner and expires_on).`);
+  }
+  const owner = typeof entry.owner === 'string' ? entry.owner.trim() : '';
+  if (!owner) {
+    fail(`Missing non-empty owner at ${context}.`);
+  }
+  const expiresOn = parseStrictIsoDate(entry.expires_on, { context });
+  const todayUtc = resolveUtcDateString(now);
+  if (expiresOn < todayUtc) {
+    fail(`Expired drift allowance at ${context}: expires_on=${expiresOn} < today_utc=${todayUtc} (owner=${owner}).`);
+  }
+  return { owner, expiresOn };
+}
+
+function compileUnmanagedEnvironmentPolicy(rawPolicy, { now = new Date() } = {}) {
   const raw = rawPolicy && typeof rawPolicy === 'object' ? rawPolicy : {};
   const allowNames = normalizeList(raw.allow_unmanaged_environment_names);
   const allowNamePatterns = normalizeList(raw.allow_unmanaged_environment_name_patterns);
-  const allowLegacyAliasNames = normalizeList(raw.allow_legacy_environment_alias_names);
+
+  const rawLegacyAliases = raw.allow_legacy_environment_alias_names;
+  const allowLegacyAliasEntries = [];
+  if (rawLegacyAliases != null) {
+    if (!Array.isArray(rawLegacyAliases)) {
+      fail('Invalid allow_legacy_environment_alias_names policy (expected array of owned allowance objects).');
+    }
+    for (let i = 0; i < rawLegacyAliases.length; i++) {
+      const context = `allow_legacy_environment_alias_names[${i}]`;
+      const row = rawLegacyAliases[i];
+      const metadata = validateAllowanceMetadata(row, { context, now });
+      const envName = typeof row.env_name === 'string' ? row.env_name.trim() : '';
+      if (!envName) {
+        fail(`Missing non-empty env_name at ${context}.`);
+      }
+      allowLegacyAliasEntries.push({
+        env_name: envName,
+        owner: metadata.owner,
+        expires_on: metadata.expiresOn,
+      });
+    }
+  }
+
+  const allowLegacyAliasNames = allowLegacyAliasEntries.map((entry) => entry.env_name);
   const allowNamesExact = new Set(allowNames);
   const allowLegacyAliasSet = new Set(allowLegacyAliasNames);
   const allowNamesRegex = allowNamePatterns.map((pattern) => {
@@ -84,12 +184,13 @@ function compileUnmanagedEnvironmentPolicy(rawPolicy) {
     try {
       return new RegExp(source);
     } catch (e) {
-      die(`Invalid unmanaged env allowlist regex "${pattern}": ${e.message}`);
+      fail(`Invalid unmanaged env allowlist regex "${pattern}": ${e.message}`);
     }
   });
   return {
     allowNames,
     allowNamePatterns,
+    allowLegacyAliasEntries,
     allowLegacyAliasNames,
     allowNamesExact,
     allowLegacyAliasSet,
@@ -97,13 +198,13 @@ function compileUnmanagedEnvironmentPolicy(rawPolicy) {
   };
 }
 
-function normalizeExtraKeyEntry(entry, { context }) {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-    die(`Invalid extra key policy at ${context} (expected object with vars/secrets arrays).`);
-  }
-  const vars = normalizeList(entry.vars);
-  const secrets = normalizeList(entry.secrets);
+function normalizeExtraKeyEntry(entry, { context, now = new Date() }) {
+  const metadata = validateAllowanceMetadata(entry, { context, now });
+  const vars = normalizeKeyArrayField(entry.vars, { context: `${context}.vars` });
+  const secrets = normalizeKeyArrayField(entry.secrets, { context: `${context}.secrets` });
   return {
+    owner: metadata.owner,
+    expires_on: metadata.expiresOn,
     vars,
     secrets,
     varsCompiled: compileKeyPatterns(vars, { context: `${context}.vars` }),
@@ -111,7 +212,7 @@ function normalizeExtraKeyEntry(entry, { context }) {
   };
 }
 
-function compileExtraKeyPolicy(rawPolicy) {
+function compileExtraKeyPolicy(rawPolicy, { now = new Date() } = {}) {
   const raw = rawPolicy && typeof rawPolicy === 'object' ? rawPolicy : {};
   const byEnv = new Map();
   const byEnvPattern = [];
@@ -119,40 +220,43 @@ function compileExtraKeyPolicy(rawPolicy) {
   const byEnvRaw = raw.allow_extra_keys_by_environment;
   if (byEnvRaw != null) {
     if (!byEnvRaw || typeof byEnvRaw !== 'object' || Array.isArray(byEnvRaw)) {
-      die('Invalid allow_extra_keys_by_environment policy (expected object keyed by env name).');
+      fail('Invalid allow_extra_keys_by_environment policy (expected object keyed by env name).');
     }
     for (const [envNameRaw, entry] of Object.entries(byEnvRaw)) {
       const envName = String(envNameRaw || '').trim();
-      if (!envName) continue;
-      byEnv.set(envName, normalizeExtraKeyEntry(entry, { context: `allow_extra_keys_by_environment.${envName}` }));
+      if (!envName) {
+        fail('Invalid allow_extra_keys_by_environment policy (empty environment key).');
+      }
+      byEnv.set(envName, normalizeExtraKeyEntry(entry, {
+        context: `allow_extra_keys_by_environment.${envName}`,
+        now,
+      }));
     }
   }
 
   const byPatternRaw = raw.allow_extra_keys_by_environment_patterns;
   if (byPatternRaw != null) {
     if (!Array.isArray(byPatternRaw)) {
-      die('Invalid allow_extra_keys_by_environment_patterns policy (expected array).');
+      fail('Invalid allow_extra_keys_by_environment_patterns policy (expected array).');
     }
     for (let i = 0; i < byPatternRaw.length; i++) {
+      const context = `allow_extra_keys_by_environment_patterns[${i}]`;
       const row = byPatternRaw[i];
-      if (!row || typeof row !== 'object' || Array.isArray(row)) {
-        die(`Invalid allow_extra_keys_by_environment_patterns[${i}] (expected object).`);
-      }
-      const patternSource = String(row.env_name_pattern || '').trim();
+      const normalized = normalizeExtraKeyEntry(row, { context, now });
+      const patternSource = typeof row.env_name_pattern === 'string' ? row.env_name_pattern.trim() : '';
       if (!patternSource) {
-        die(`Missing env_name_pattern at allow_extra_keys_by_environment_patterns[${i}]`);
+        fail(`Missing env_name_pattern at ${context}`);
       }
       let envRegex = null;
       try {
         envRegex = new RegExp(patternSource);
       } catch (e) {
-        die(`Invalid env_name_pattern at allow_extra_keys_by_environment_patterns[${i}]: ${e.message}`);
+        fail(`Invalid env_name_pattern at ${context}: ${e.message}`);
       }
-      const normalized = normalizeExtraKeyEntry(row, {
-        context: `allow_extra_keys_by_environment_patterns[${i}]`,
-      });
       byEnvPattern.push({
         envRegex,
+        owner: normalized.owner,
+        expires_on: normalized.expires_on,
         vars: normalized.vars,
         secrets: normalized.secrets,
         varsCompiled: normalized.varsCompiled,
@@ -169,7 +273,7 @@ function mergeKeyPatternCompilers(base, extra, { context }) {
   const extraSafe = extra && typeof extra === 'object' ? extra : { exact: new Set(), regex: [], raw: [] };
   const raw = Array.from(
     new Set([...(Array.isArray(baseSafe.raw) ? baseSafe.raw : []), ...(Array.isArray(extraSafe.raw) ? extraSafe.raw : [])]),
-  );
+  ).sort();
   return compileKeyPatterns(raw, { context });
 }
 
@@ -202,8 +306,8 @@ function resolveEnvExtraKeyAllowances(envName, compiledPolicy) {
     secretRaw.push(...(Array.isArray(row.secrets) ? row.secrets : []));
   }
 
-  const varsRaw = Array.from(new Set(varRaw));
-  const secretsRaw = Array.from(new Set(secretRaw));
+  const varsRaw = Array.from(new Set(varRaw)).sort();
+  const secretsRaw = Array.from(new Set(secretRaw)).sort();
 
   return {
     varsCompiled: compileKeyPatterns(varsRaw, { context: `allow_extra_keys_by_environment.${name}.vars` }),
@@ -218,28 +322,28 @@ function resolveEnvPolicyPath(policyPathArg) {
   return path.isAbsolute(raw) ? raw : path.join(repoRoot, raw);
 }
 
-function loadEnvironmentDriftPolicy({ policyPath } = {}) {
+function loadEnvironmentDriftPolicy({ policyPath, now = new Date() } = {}) {
   const filePath = resolveEnvPolicyPath(policyPath);
   if (!fs.existsSync(filePath)) {
-    die(`Missing unmanaged environment policy file: ${path.relative(repoRoot, filePath)}`);
+    fail(`Missing unmanaged environment policy file: ${path.relative(repoRoot, filePath)}`);
   }
   let parsed = null;
   try {
     parsed = JSON.parse(String(fs.readFileSync(filePath, 'utf8') || '').replace(/^\uFEFF/, ''));
   } catch (e) {
-    die(`Invalid JSON in unmanaged environment policy (${path.relative(repoRoot, filePath)}): ${e.message}`);
+    fail(`Invalid JSON in unmanaged environment policy (${path.relative(repoRoot, filePath)}): ${e.message}`);
   }
   if (!parsed || typeof parsed !== 'object') {
-    die(`Invalid unmanaged environment policy shape: ${path.relative(repoRoot, filePath)}`);
+    fail(`Invalid unmanaged environment policy shape: ${path.relative(repoRoot, filePath)}`);
   }
   if (parsed.version !== 1) {
-    die(
+    fail(
       `Unsupported unmanaged environment policy version in ${path.relative(repoRoot, filePath)}: ` +
       `${String(parsed.version || '<missing>')} (expected 1)`,
     );
   }
-  const compiled = compileUnmanagedEnvironmentPolicy(parsed);
-  const compiledExtraKeyPolicy = compileExtraKeyPolicy(parsed);
+  const compiled = compileUnmanagedEnvironmentPolicy(parsed, { now });
+  const compiledExtraKeyPolicy = compileExtraKeyPolicy(parsed, { now });
   return {
     ...compiled,
     compiledExtraKeyPolicy,
@@ -350,35 +454,125 @@ function listRepoEnvironments(repo) {
   return Array.from(new Set(names)).sort();
 }
 
+function assertNoForbiddenVarKeys(envName, allowedSecretsCompiled, allowedVarsCompiled) {
+  for (const key of SECRET_ONLY_IDENTIFIER_KEYS) {
+    if (keyAllowed(key, allowedVarsCompiled)) {
+      fail(`Secret-only identifier "${key}" cannot be allowed as a variable in env "${envName}".`);
+    }
+  }
+  for (const key of allowedVarsCompiled.exact) {
+    if (allowedSecretsCompiled.exact.has(key)) {
+      fail(`Key "${key}" cannot be allowed as both a secret and a variable in env "${envName}".`);
+    }
+  }
+}
+
 function buildEnvPolicyMap(compiled, { extraKeyPolicy } = {}) {
   const map = new Map();
 
-  function upsert(envName, policy) {
+  function upsertDeployOrChecks(envName, incoming) {
     const name = String(envName || '').trim();
     if (!name) return;
     const existing = map.get(name);
     if (!existing) {
-      map.set(name, policy);
+      map.set(name, {
+        ...incoming,
+        surfaceIds: incoming.surfaceId ? [incoming.surfaceId] : [],
+        stages: incoming.stage ? [incoming.stage] : [],
+      });
       return;
     }
 
-    // If the same env is referenced multiple times, policies must match (SSOT).
-    const aSecrets = existing.allowedSecretsRaw.join('|');
-    const bSecrets = policy.allowedSecretsRaw.join('|');
-    const aVars = existing.allowedVarsRaw.join('|');
-    const bVars = policy.allowedVarsRaw.join('|');
-    const aReview = existing.requireReviewers === true ? '1' : '0';
-    const bReview = policy.requireReviewers === true ? '1' : '0';
-    if (aSecrets !== bSecrets || aVars !== bVars || aReview !== bReview) {
-      die(
-        [
-          `Conflicting allowlists for env '${name}'.`,
-          `Existing: secrets=[${existing.allowedSecretsRaw.join(', ')}] vars=[${existing.allowedVarsRaw.join(', ')}]`,
-          `Next: secrets=[${policy.allowedSecretsRaw.join(', ')}] vars=[${policy.allowedVarsRaw.join(', ')}]`,
-          `Existing reviewers_required=${aReview} Next reviewers_required=${bReview}`,
-        ].join('\n'),
+    if (existing.kind !== 'deploy' && !existing.kind.startsWith('checks:')) {
+      fail(`Conflicting environment role for env '${name}': existing=${existing.kind} next=${incoming.kind}`);
+    }
+    if (existing.requireReviewers !== incoming.requireReviewers) {
+      fail(
+        `Conflicting reviewer policy for env '${name}': ` +
+        `existing=${existing.requireReviewers ? '1' : '0'} next=${incoming.requireReviewers ? '1' : '0'}`,
       );
     }
+
+    const allowedSecretsCompiled = mergeKeyPatternCompilers(
+      existing.allowedSecretsCompiled,
+      incoming.allowedSecretsCompiled,
+      { context: `env:${name}.allowed_secrets` },
+    );
+    const allowedVarsCompiled = mergeKeyPatternCompilers(
+      existing.allowedVarsCompiled,
+      incoming.allowedVarsCompiled,
+      { context: `env:${name}.allowed_vars` },
+    );
+    const surfaceIds = Array.from(new Set([
+      ...(Array.isArray(existing.surfaceIds) ? existing.surfaceIds : []),
+      ...(incoming.surfaceId ? [incoming.surfaceId] : []),
+    ])).sort();
+    const stages = Array.from(new Set([
+      ...(Array.isArray(existing.stages) ? existing.stages : []),
+      ...(incoming.stage ? [incoming.stage] : []),
+    ])).sort();
+
+    map.set(name, {
+      ...existing,
+      surfaceId: surfaceIds.join(','),
+      surfaceIds,
+      stage: stages.length === 1 ? stages[0] : existing.stage,
+      stages,
+      allowedSecretsCompiled,
+      allowedVarsCompiled,
+      allowedSecretsRaw: allowedSecretsCompiled.raw || [],
+      allowedVarsRaw: allowedVarsCompiled.raw || [],
+    });
+  }
+
+  function upsertApproval(envName, incoming) {
+    const name = String(envName || '').trim();
+    if (!name) return;
+    const existing = map.get(name);
+    if (!existing) {
+      map.set(name, {
+        ...incoming,
+        surfaceIds: incoming.surfaceId ? [incoming.surfaceId] : [],
+        stages: incoming.stage ? [incoming.stage] : [],
+      });
+      return;
+    }
+
+    if (existing.kind === 'deploy') {
+      if (incoming.requireReviewers && !existing.requireReviewers) {
+        fail(`Conflicting reviewer policy for shared deploy/approval env '${name}'.`);
+      }
+      const surfaceIds = Array.from(new Set([
+        ...(Array.isArray(existing.surfaceIds) ? existing.surfaceIds : []),
+        ...(incoming.surfaceId ? [incoming.surfaceId] : []),
+      ])).sort();
+      map.set(name, {
+        ...existing,
+        surfaceId: surfaceIds.join(','),
+        surfaceIds,
+        requireReviewers: existing.requireReviewers || incoming.requireReviewers,
+      });
+      return;
+    }
+
+    if (!existing.kind.startsWith('approval:')) {
+      fail(`Conflicting environment role for env '${name}': existing=${existing.kind} next=${incoming.kind}`);
+    }
+    if (existing.requireReviewers !== incoming.requireReviewers) {
+      fail(
+        `Conflicting reviewer policy for approval env '${name}': ` +
+        `existing=${existing.requireReviewers ? '1' : '0'} next=${incoming.requireReviewers ? '1' : '0'}`,
+      );
+    }
+    const surfaceIds = Array.from(new Set([
+      ...(Array.isArray(existing.surfaceIds) ? existing.surfaceIds : []),
+      ...(incoming.surfaceId ? [incoming.surfaceId] : []),
+    ])).sort();
+    map.set(name, {
+      ...existing,
+      surfaceId: surfaceIds.join(','),
+      surfaceIds,
+    });
   }
 
   const surfaceIds = listSurfaceIds(compiled);
@@ -386,67 +580,46 @@ function buildEnvPolicyMap(compiled, { extraKeyPolicy } = {}) {
     const surface = getSurfaceById(compiled, surfaceId);
     if (!surface) continue;
 
-    // Deploy envs
     const stages = Array.isArray(surface?.deploy?.stages) ? surface.deploy.stages : [];
     for (const stage of stages) {
+      const stageNorm = String(stage || '').trim().toLowerCase();
       const envName = String(surface?.env?.deploy_env_name_by_stage?.[stage] || '').trim();
       if (!envName) continue;
-      const extras = resolveEnvExtraKeyAllowances(envName, extraKeyPolicy);
-      const allowedSecretsCompiled = mergeKeyPatternCompilers(
-        surface.allowedSecrets,
-        extras.secretsCompiled,
-        { context: `surface:${surfaceId}.env:${envName}.allowed_secrets` },
-      );
-      const allowedVarsCompiled = mergeKeyPatternCompilers(
-        surface.allowedVars,
-        extras.varsCompiled,
-        { context: `surface:${surfaceId}.env:${envName}.allowed_vars` },
-      );
-      upsert(envName, {
+      const { allowedSecrets, allowedVars } = getSurfaceAllowedKeysForStage(surface, stageNorm);
+      upsertDeployOrChecks(envName, {
         envName,
         surfaceId,
         kind: 'deploy',
-        stage,
-        requireReviewers: false,
-        allowedSecretsCompiled,
-        allowedVarsCompiled,
-        allowedSecretsRaw: allowedSecretsCompiled.raw || [],
-        allowedVarsRaw: allowedVarsCompiled.raw || [],
+        stage: stageNorm,
+        requireReviewers: stageNorm === 'prod',
+        allowedSecretsCompiled: allowedSecrets,
+        allowedVarsCompiled: allowedVars,
+        allowedSecretsRaw: allowedSecrets.raw || [],
+        allowedVarsRaw: allowedVars.raw || [],
       });
     }
 
-    // Checks envs (same policy as deploy env)
     const checksByStage = surface?.env?.checks_env_name_by_stage && typeof surface.env.checks_env_name_by_stage === 'object'
       ? surface.env.checks_env_name_by_stage
       : {};
     for (const [stage, envNameRaw] of Object.entries(checksByStage)) {
+      const stageNorm = String(stage || '').trim().toLowerCase();
       const envName = String(envNameRaw || '').trim();
       if (!envName) continue;
-      const extras = resolveEnvExtraKeyAllowances(envName, extraKeyPolicy);
-      const allowedSecretsCompiled = mergeKeyPatternCompilers(
-        surface.allowedSecrets,
-        extras.secretsCompiled,
-        { context: `surface:${surfaceId}.checks_env:${envName}.allowed_secrets` },
-      );
-      const allowedVarsCompiled = mergeKeyPatternCompilers(
-        surface.allowedVars,
-        extras.varsCompiled,
-        { context: `surface:${surfaceId}.checks_env:${envName}.allowed_vars` },
-      );
-      upsert(envName, {
+      const { allowedSecrets, allowedVars } = getSurfaceAllowedKeysForStage(surface, stageNorm);
+      upsertDeployOrChecks(envName, {
         envName,
         surfaceId,
-        kind: `checks:${stage}`,
-        stage,
-        requireReviewers: false,
-        allowedSecretsCompiled,
-        allowedVarsCompiled,
-        allowedSecretsRaw: allowedSecretsCompiled.raw || [],
-        allowedVarsRaw: allowedVarsCompiled.raw || [],
+        kind: `checks:${stageNorm}`,
+        stage: stageNorm,
+        requireReviewers: stageNorm === 'prod',
+        allowedSecretsCompiled: allowedSecrets,
+        allowedVarsCompiled: allowedVars,
+        allowedSecretsRaw: allowedSecrets.raw || [],
+        allowedVarsRaw: allowedVars.raw || [],
       });
     }
 
-    // Approval envs: must contain zero secrets/vars.
     const approvalCommit = surface?.env?.approval_env_commit_by_stage && typeof surface.env.approval_env_commit_by_stage === 'object'
       ? surface.env.approval_env_commit_by_stage
       : {};
@@ -458,7 +631,7 @@ function buildEnvPolicyMap(compiled, { extraKeyPolicy } = {}) {
       const envName = String(envNameRaw || '').trim();
       if (!envName) continue;
       const stageNorm = String(stage || '').trim().toLowerCase();
-      upsert(envName, {
+      upsertApproval(envName, {
         envName,
         surfaceId,
         kind: 'approval:commit',
@@ -474,7 +647,7 @@ function buildEnvPolicyMap(compiled, { extraKeyPolicy } = {}) {
       const envName = String(envNameRaw || '').trim();
       if (!envName) continue;
       const stageNorm = String(stage || '').trim().toLowerCase();
-      upsert(envName, {
+      upsertApproval(envName, {
         envName,
         surfaceId,
         kind: 'approval:surface',
@@ -486,6 +659,67 @@ function buildEnvPolicyMap(compiled, { extraKeyPolicy } = {}) {
         allowedVarsRaw: [],
       });
     }
+  }
+
+  for (const utility of compiled?.utilityEnvironments || []) {
+    const envName = String(utility?.env_name || '').trim();
+    if (!envName) continue;
+    if (map.has(envName)) {
+      fail(`Utility environment '${envName}' conflicts with an existing deploy or approval environment.`);
+    }
+    const allowedSecretsCompiled = utility.allowedSecrets || { exact: new Set(), regex: [], raw: [] };
+    const allowedVarsCompiled = utility.allowedVars || { exact: new Set(), regex: [], raw: [] };
+    map.set(envName, {
+      envName,
+      surfaceId: '',
+      surfaceIds: [],
+      kind: 'utility',
+      stage: '',
+      stages: [],
+      workflowConsumers: Array.isArray(utility.workflowConsumers) ? utility.workflowConsumers.slice() : [],
+      requireReviewers: Boolean(utility.requireReviewers),
+      allowedSecretsCompiled,
+      allowedVarsCompiled,
+      allowedSecretsRaw: allowedSecretsCompiled.raw || [],
+      allowedVarsRaw: allowedVarsCompiled.raw || [],
+    });
+  }
+
+  for (const [envName, policy] of map.entries()) {
+    let allowedSecretsCompiled = mergeKeyPatternCompilers(
+      policy.allowedSecretsCompiled,
+      null,
+      { context: `env:${envName}.allowed_secrets` },
+    );
+    let allowedVarsCompiled = mergeKeyPatternCompilers(
+      policy.allowedVarsCompiled,
+      null,
+      { context: `env:${envName}.allowed_vars` },
+    );
+
+    if (!policy.kind.startsWith('approval:')) {
+      const extras = resolveEnvExtraKeyAllowances(envName, extraKeyPolicy);
+      allowedSecretsCompiled = mergeKeyPatternCompilers(
+        allowedSecretsCompiled,
+        extras.secretsCompiled,
+        { context: `env:${envName}.allowed_secrets` },
+      );
+      allowedVarsCompiled = mergeKeyPatternCompilers(
+        allowedVarsCompiled,
+        extras.varsCompiled,
+        { context: `env:${envName}.allowed_vars` },
+      );
+    }
+
+    assertNoForbiddenVarKeys(envName, allowedSecretsCompiled, allowedVarsCompiled);
+
+    map.set(envName, {
+      ...policy,
+      allowedSecretsCompiled,
+      allowedVarsCompiled,
+      allowedSecretsRaw: allowedSecretsCompiled.raw || [],
+      allowedVarsRaw: allowedVarsCompiled.raw || [],
+    });
   }
 
   return map;
@@ -500,6 +734,24 @@ function lintKeySet(keys, allowCompiled) {
   return extra;
 }
 
+function evaluateEnvironmentPolicy({ policy, secrets, vars, requiredReviewerCount }) {
+  const extraSecrets = lintKeySet(secrets, policy.allowedSecretsCompiled);
+  const extraVars = lintKeySet(vars, policy.allowedVarsCompiled);
+  const reviewerViolation = policy.requireReviewers ? requiredReviewerCount < 1 : requiredReviewerCount > 0;
+  if (!extraSecrets.length && !extraVars.length && !reviewerViolation) {
+    return null;
+  }
+  return {
+    env: policy.envName,
+    kind: policy.kind,
+    surface_id: policy.surfaceId,
+    reviewers_expected: policy.requireReviewers ? '>=1' : '0',
+    reviewers_actual: requiredReviewerCount,
+    extra_secrets: extraSecrets,
+    extra_vars: extraVars,
+  };
+}
+
 async function main() {
   const args = parseArgs();
   const mode = normalizeMode(args.mode || process.env.ENV_ISOLATION_LINT_MODE || 'warn');
@@ -509,7 +761,7 @@ async function main() {
   }
 
   const repo = String(args.repo || '').trim() || String(process.env.GITHUB_REPOSITORY || '').trim();
-  if (!repo || !repo.includes('/')) die('Missing --repo and GITHUB_REPOSITORY not set (expected owner/repo).');
+  if (!repo || !repo.includes('/')) fail('Missing --repo and GITHUB_REPOSITORY not set (expected owner/repo).');
 
   const { registry } = loadDeploySurfaceRegistry({ configPath: args.config });
   const compiled = compileRegistry(registry);
@@ -570,8 +822,6 @@ async function main() {
       continue;
     }
 
-    const extraSecrets = lintKeySet(secrets, policy.allowedSecretsCompiled);
-    const extraVars = lintKeySet(vars, policy.allowedVarsCompiled);
     let requiredReviewerCount = 0;
     try {
       requiredReviewerCount = getEnvRequiredReviewerCount(repo, envName);
@@ -586,17 +836,14 @@ async function main() {
       continue;
     }
 
-    const reviewerViolation = policy.requireReviewers ? requiredReviewerCount < 1 : requiredReviewerCount > 0;
-    if (extraSecrets.length || extraVars.length || reviewerViolation) {
-      violations.push({
-        env: envName,
-        kind: policy.kind,
-        surface_id: policy.surfaceId,
-        reviewers_expected: policy.requireReviewers ? '>=1' : '0',
-        reviewers_actual: requiredReviewerCount,
-        extra_secrets: extraSecrets,
-        extra_vars: extraVars,
-      });
+    const violation = evaluateEnvironmentPolicy({
+      policy,
+      secrets,
+      vars,
+      requiredReviewerCount,
+    });
+    if (violation) {
+      violations.push(violation);
     }
   }
 
@@ -628,12 +875,15 @@ async function main() {
 }
 
 if (require.main === module) {
-  // eslint-disable-next-line promise/prefer-await-to-then
   Promise.resolve(main()).catch((e) => die(e && e.message ? e.message : String(e)));
 }
 
 module.exports = {
+  SECRET_ONLY_IDENTIFIER_KEYS,
   normalizeMode,
+  resolveUtcDateString,
+  parseStrictIsoDate,
+  validateAllowanceMetadata,
   listRepoEnvironments,
   buildEnvPolicyMap,
   compileExtraKeyPolicy,
@@ -643,4 +893,6 @@ module.exports = {
   loadEnvironmentDriftPolicy,
   isUnmanagedEnvironmentAllowed,
   collectEnvironmentCatalogViolations,
+  lintKeySet,
+  evaluateEnvironmentPolicy,
 };

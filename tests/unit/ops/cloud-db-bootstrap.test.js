@@ -189,7 +189,7 @@ describe('cloud-db-bootstrap', () => {
       { rows: [{ present: false }] },
     ];
 
-    const env = { TARGET_DEPLOY_ENV: 'mobile-dev' };
+    const env = { TARGET_DEPLOY_ENV: 'dev' };
     const logger = { warn: jest.fn(), log: jest.fn() };
 
     await expect(
@@ -198,7 +198,7 @@ describe('cloud-db-bootstrap', () => {
         logger,
         repoRoot,
       }),
-    ).rejects.toThrow(/Shared deploy environment "mobile-dev" is behind repo migrations/);
+    ).rejects.toThrow(/Shared deploy environment "dev" is behind repo migrations/);
 
     expect(resolveBootstrapMode(env)).toBe('shared-strict');
     expect(mockSpawnSync).not.toHaveBeenCalled();
