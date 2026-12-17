@@ -12,7 +12,7 @@ const { integrationInventory, integrationShardFiles, exceptionFile, hostedQaShar
 const { verifyShardPartition, prLayout, evidence, partitionPlan, takeProofOutput } = require('./shard-completeness.cjs');
 const { checkAssignments, checkCommand } = require('./test-selection-guard.cjs');
 const { discoverJest, collectedIds, weightedJestShard } = require('./jest.cjs');
-const { checkDeadlines, bounded, runnerDeadline } = require('./test-deadlines.cjs');
+const { checkDetoxAttempts, checkDeadlines, bounded, runnerDeadline } = require('./test-deadlines.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
 const { assertRunContext, fileEvidence } = require('./ui-jest-coverage.cjs');
 const { matrixAxisValues } = require('./hosted-workflow-budget.cjs');
@@ -569,6 +569,10 @@ function ciCoverage(files, quarantine) {
   addScripts('package.json', ['test:integration', 'test:integration:cloud']);
 
   const detox = 'tests/e2e/fieldops-e2e-detox';
+  // Load the same conditional device configuration as the hosted runner.
+  const detoxConfig = listJson(process.execPath, ['-p', 'JSON.stringify(require(process.argv[1]))', path.resolve(detox, '.detoxrc.js')],
+    { env: { ...process.env, FIELDOPS_DETOX_APK_DIR: path.resolve(detox) } });
+  checkDetoxAttempts(detoxConfig, logicalLines(fs.readFileSync(detox + '/run-hosted-detox.sh', 'utf8')));
   const detoxWorkflow = workflow('fieldops-android-detox');
   const detoxJest = `${detox}/jest.detox.config.js`;
   const { rootDir, testMatch } = require(path.resolve(detoxJest));
