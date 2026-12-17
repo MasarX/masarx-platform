@@ -64,6 +64,8 @@ Native tool routes (mobile `href`)
   - `/mobile/settlements` (settlement ledger surface backed by `settlements` read models)
     - Settlement detail extension supports counted-amount entry with double-confirm behavior driven by `ux_safety_policy.require_double_tap_for`.
     - Settlement list cards are surface-aware (status/expected/counted) using dynamic key extraction.
+    - Cash-drop handovers (`api.sign_fieldops_cash_drop_v2`) require tenant scope, the `cash_drop.write` RBAC permission, an assigned route run owned by the caller in the same tenant, caller-owned registered cash-drop photo evidence when supplied (and required with supervisor name on variance), and actor-bound idempotency.
+    - End-of-route reconciliation (`api.submit_fieldops_eod_recon_v1` and `api.submit_fieldops_eod_recon_v2`) requires tenant scope, the `tasks.complete` RBAC permission, an assigned route run owned by the caller in the same tenant, and actor-bound idempotency across retries.
   - `/mobile/more` (policy controls for visibility, route view, diagnostics, and safety summaries)
     - After opening a driver shift, the app confirms it through `api.read_driver_shift_session_v1` before storing and displaying the active shift. The RPC returns the caller's own open shift only when the requested device matches the recorded binding. Shift closure still uses the generic session readback.
     - The active shift card shows the start date and time in the selected app language and the display time zone from `ui_me_v1`, through the shared FieldOps time formatter. An invalid start time or zone shows the catalog "unavailable" text.
