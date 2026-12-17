@@ -39,7 +39,7 @@ test.each([
   'local reporters=list,json', 'nightly-browser-reporter.cjs', '--forbid-only --retries=0',
   '--project=console', '--project=portal', '--project=a11y', '--project=shared',
   'npm run test:e2e:fieldops --', 'npm run test:e2e:fieldops-mobile --', 'FIELDOPS_PWA_SMOKE=1',
-  "find apps/console-v2/tests/visual", 'console_v2 true test:visual --', 'if has_console_v2_visual_specs; then', 'browser-accounts "$browser_accounts"',
+  "find apps/console-v2/tests/visual", 'node scripts/ci-hosted/tasks.cjs visual-compare', 'if has_console_v2_visual_specs; then', 'browser-accounts "$browser_accounts"',
 ])('requires the executable nightly command containing %s', command => {
   const runner = plan.runner.replace(command, 'removed');
   expect(() => verifyNightlyPlan({ ...plan, runner })).toThrow();

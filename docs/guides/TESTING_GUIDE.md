@@ -76,12 +76,16 @@ Every Playwright browser leg in the [hosted workflow](../../.github/workflows/pu
 [browser task](../../scripts/ci-hosted/tasks.cjs). It lists the selected case IDs, runs the suite with a JSON
 report and fails unless each selected ID has exactly one passed terminal result. Missing, unexpected,
 duplicate, skipped, retried and interrupted cases all fail. The suite inventory rejects a public-ci step
-or browser task that starts Playwright without this runner.
+or browser task that starts Playwright without this runner. The one exception is the Console V2
+visual task below, which runs its workspace command inside the pinned image.
 
-Console V2 visual comparison runs when its visual directory contains tests. Every tracked visual
-spec must appear in the dedicated config's listing. The workspace update command regenerates
-snapshots with that config and remains [maintenance tooling](../../config/ci/nightly-out-of-scope.json).
-The manual visual-baselines job targets legacy Console and Portal.
+Console V2 visual comparison runs the [visual config](../../apps/console-v2/playwright.visual.config.ts)
+through `node scripts/ci-hosted/tasks.cjs visual-compare` in the `console-v2-visual` job and in the
+nightly `portal-fieldops-v2` shard. The task runs the workspace `test:visual` command in the
+digest-pinned Playwright image, so every run uses the same Chromium build and fallback fonts. Every
+tracked visual spec must appear in the config's listing. `node scripts/ci-hosted/tasks.cjs visual`
+regenerates the snapshots through the workspace update command, which remains
+[maintenance tooling](../../config/ci/nightly-out-of-scope.json). The manual visual-baselines job runs it.
 
 The first Ui Jest shard shares its locked dependency setup with Typecheck. Each
 runs for its own set of affected inputs. The suite inventory checks that the

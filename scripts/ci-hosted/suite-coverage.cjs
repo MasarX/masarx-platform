@@ -142,6 +142,12 @@ function listJson(command, args, options) {
 // or through a tasks.cjs browser command that calls runPlaywright.
 const rawPlaywright = /(?:@playwright\/test|\bplaywright)(?:@[^\s/]+)?(?:\/cli(?:\.js)?)?(?:\s+--)?\s+test\b|\btest:(?:e2e|a11y|visual)\b/;
 const allowedTaskBrowserInstall = /return run\(process\.execPath,\s*\[require\.resolve\(['"`]@playwright\/test\/cli['"`]\),\s*['"`]install['"`],\s*['"`]--with-deps['"`],\s*['"`]chromium['"`]\]\);/;
+// Console V2 visual comparison runs its workspace script inside the digest-pinned Playwright image
+// (#683), outside the terminal runner. Only that image pin and that one call are exempt.
+const allowedTaskVisual = [
+  /const visualImage = 'mcr\.microsoft\.com\/playwright:v[\d.]+-noble@sha256:[0-9a-f]{64}';/,
+  /await visualRun\(update \? 'test:visual:update' : 'test:visual', process\.argv\.slice\(3\)\);/,
+];
 // runPlaywright and listPlaywrightReport are the only sanctioned entry points, so any other
 // playwright token (bin path, version pin, npx or shell string) is a raw run. Only the
 // terminal runner module and playwright.<name>.config files may be named.
@@ -157,7 +163,8 @@ function checkTerminalLegs(ci, tasksSource) {
     }
   }
   assert.deepEqual(raw, [], 'Playwright leg without terminal-ID reconciliation in ' + raw.join(', '));
-  const strippedTasks = tasksSource.replace(allowedTaskBrowserInstall, '');
+  const strippedTasks = [allowedTaskBrowserInstall, ...allowedTaskVisual]
+    .reduce((source, allowed) => source.replace(allowed, ''), tasksSource);
   assert(!rawTask.test(strippedTasks), 'tasks.cjs runs Playwright without terminal-ID reconciliation');
 }
 
@@ -278,7 +285,7 @@ function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
     requireBrowser(portal, 'env ' + mode + 'FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" npm run test:e2e:fieldops --');
   }
   assert.match(runner, /^  first=\$\(find apps\/console-v2\/tests\/visual -type f .* -iname '\*\.spec\.\*' -o -iname '\*\.test\.\*' .* -print -quit\) \|\| exit 1$/m);
-  assert.equal(requireBrowser(portal, 'console_v2 true test:visual --'), 'if has_console_v2_visual_specs; then');
+  assert.equal(requireBrowser(portal, 'node scripts/ci-hosted/tasks.cjs visual-compare'), 'if has_console_v2_visual_specs; then');
   assert(lines.includes('npm run "$script" --workspace @masarx/console-v2 "$@"'));
   const consoleScript = 'playwright test --config=playwright.e2e.config.ts';
   assert.equal(visual['test:e2e:console:seed'], consoleScript + ' --grep-invert @live-readiness');
@@ -287,7 +294,7 @@ function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
   checkCommand(visual['test:a11y']);
   checkCommand(visual.test);
   assert.equal(visual['test:visual'], 'playwright test --config=' + path.basename(visualConfig));
-  // Snapshot maintenance uses the identical config. public-ci's visual-baselines targets legacy apps.
+  // Snapshot maintenance uses the identical config: public-ci's visual-baselines job runs this update script.
   assert.equal(visual['test:visual:update'], visual['test:visual'] + ' --update-snapshots');
   assert(require('../ci/nightly-result.cjs').configuredExclusions().some(row => row.suites?.includes('test:visual:update')));
 }
@@ -507,6 +514,9 @@ function ciCoverage(files, quarantine) {
 
   step('visual-baselines', 'node scripts/ci-hosted/tasks.cjs visual-preflight');
   step('visual-baselines', 'node scripts/ci-hosted/tasks.cjs visual');
+  // Ready PRs touching Console V2 inputs and every full run compare the committed baselines.
+  step('console-v2-visual', 'node scripts/ci-hosted/tasks.cjs visual-compare');
+  addFiles(browserFiles, playwrightFiles(visualConfig, process.env));
   assert.equal(ci.jobs['signed-in-browser'].uses, './.github/workflows/signed-in-browser.yml');
   assert(ci.jobs['ci-gate'].needs.includes('signed-in-browser'));
   nightlyCoverage(files, browserFiles);

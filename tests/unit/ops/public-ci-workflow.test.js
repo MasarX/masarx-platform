@@ -983,7 +983,7 @@ unzip() { printf 'unpacked\n'; }
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
-    expect(ciCounts).toEqual({ pull_request: 5, schedule: 21, workflow_call: 21, workflow_dispatch: 22 });
+    expect(ciCounts).toEqual({ pull_request: 6, schedule: 22, workflow_call: 22, workflow_dispatch: 22 });
     expect(nightlyCounts).toEqual({ schedule: 22, workflow_dispatch: 22 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(22);
     for (const name of fullJobs.slice(2).filter(job => job !== 'signed-in-browser')) {
