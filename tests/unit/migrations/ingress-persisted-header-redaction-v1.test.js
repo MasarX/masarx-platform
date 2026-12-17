@@ -340,6 +340,13 @@ describe('ingress persisted header and query redaction migration', () => {
           recordPayload(match[1], resolveObject(variable[1]));
         }
       }
+      const assertRegistered = () => {
+        if (unregistered.length) throw new Error(`unregistered ingress persistence: ${[...new Set(unregistered)].join(', ')}`);
+      };
+      // The AST pass only visits fetch calls and .from chains. Avoid parsing
+      // the entire SQL history as TSX, but keep comments, type arguments,
+      // optional calls and escaped identifiers eligible for inspection.
+      if (!/\\u|\bfetch\s*[(<?/]|\.\s*(?:from\b|\/[*/])/.test(candidate)) return assertRegistered();
       const sourceFile = ts.createSourceFile(
         'ingress-writer.tsx',
         candidate,
@@ -488,7 +495,7 @@ describe('ingress persisted header and query redaction migration', () => {
         return ts.forEachChild(node, inspectCall);
       };
       inspectCall(sourceFile);
-      if (unregistered.length) throw new Error(`unregistered ingress persistence: ${[...new Set(unregistered)].join(', ')}`);
+      assertRegistered();
     };
     const migrationDirectory = path.dirname(migrationPath);
     const laterMigrationSource = fs.readdirSync(migrationDirectory)
@@ -548,6 +555,15 @@ describe('ingress persisted header and query redaction migration', () => {
     expect(() => discoverWithExpandedSensitiveNames(`${sql}\nconst context = { api_gateway: { replay_query: value } };\nconst payload = { context };\nclient.from('workflow_runs').insert(payload);`)).toThrow('workflow_runs.context.api_gateway.replay_query');
     expect(() => discoverWithExpandedSensitiveNames(`${sql}\nconst payload = { context: { api_gateway: { replay_url: value } } };\nfetch('/rest/v1/workflow_runs', { body: JSON.stringify(payload) });`)).toThrow('workflow_runs.context.api_gateway.replay_url');
     expect(() => discoverWithExpandedSensitiveNames(`${sql}\nfunction unsafeWriter() { const payload = { context: { api_gateway: { replay_query: secret } } }; client.from('workflow_runs').insert(payload); }\nfunction safeWriter() { const payload = { context: { api_gateway: { query_string: safe } } }; client.from('workflow_runs').insert(payload); }`)).toThrow('workflow_runs.context.api_gateway.replay_query');
+    for (const call of [
+      "client. /* source */ from('workflow_runs').insert(payload)",
+      "fetch /* request */ ('/api/workflow_runs', { body: JSON.stringify(payload) })",
+      "f\\u0065tch('/api/workflow_runs', { body: JSON.stringify(payload) })",
+    ]) {
+      const writer = `const payload = { context: { api_gateway: { replay_url: value } } }; ${call};`;
+      expect(() => discoverWithExpandedSensitiveNames(writer, { preParsedRegistry: sqlRegistry }))
+        .toThrow('workflow_runs.context.api_gateway.replay_url');
+    }
     expect(() => discoverWithExpandedSensitiveNames(`${sql}\nUPDATE public.outbound_calls SET url = safe_projection;`)).not.toThrow();
   });
 
