@@ -123,6 +123,31 @@ export function formatMobileV2Number(value: number, locale?: string, options?: I
   return formatNumber(STATIC_NUMERAL_SYSTEM, value, locale ?? "en", { useGrouping: false, ...options });
 }
 
+/**
+ * Localized cleaning cadence label for pre-shift readiness:
+ * `hours <= 0` renders the catalog's every-shift phrase; positive hours use the
+ * CLDR plural family with locale-appropriate numerals via `formatMobileV2Number`.
+ */
+export function formatFieldOpsCleaningCadence(hours: number, displayLocale = "en"): string {
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).preShiftGateScreen;
+  const safeHours = Number.isFinite(hours) ? Math.max(0, Math.round(hours)) : 0;
+  if (safeHours <= 0) {
+    return copy.cleaningCadenceEveryShift;
+  }
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "cleaningCadenceHours",
+    displayLocale,
+    safeHours,
+  );
+  return formatFieldOpsTemplate(
+    template,
+    { hours: formatMobileV2Number(safeHours, displayLocale) },
+    displayLocale,
+  );
+}
+
 export type MobileV2CurrencyDisplay = "symbol" | "code" | "intl-code";
 
 export interface MobileV2CurrencyCompactOptions {

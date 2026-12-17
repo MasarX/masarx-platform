@@ -110,6 +110,7 @@ const shouldStartServer = !governedLocalRuntime
   && (isOrdinaryLocalServerOrigin(resolvedOrigin) || explicitServerBindMatches);
 
 export default defineConfig({
+  globalTimeout: require('./scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('e2e'),
   testDir: "./tests/landing-e2e",
   forbidOnly: strictE2e,
   timeout: 60_000,

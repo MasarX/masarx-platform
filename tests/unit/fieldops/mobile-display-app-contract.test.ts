@@ -293,9 +293,9 @@ describe("FieldOps display integration contract", () => {
     expect(source).not.toContain("styles.connectivityBanner");
     expect(v2Shell).toContain("const shellStrings = getStrings(resolveLocaleCode(ctx.locale)).shell;");
     expect(v2Shell).toContain("<StatusAnnouncer message={state.label} />");
-    expect(v2ShellHelpers).toContain("strings.pendingOffline.replace");
+    expect(v2ShellHelpers).toContain('selectFieldOpsPluralForm(strings, "pendingOffline", locale ?? "en", count).replace');
     expect(v2ShellHelpers).toContain("strings.syncingCount.replace");
-    expect(v2ShellHelpers).toContain("strings.pendingSync.replace");
+    expect(v2ShellHelpers).toContain('selectFieldOpsPluralForm(strings, "pendingSync", locale ?? "en", count).replace');
     expect(source).toContain("Alert.alert(strings.alerts.drivingLockedTitle, strings.alerts.drivingLockedMessage)");
     expect(source).toContain("[drivingSafetyState, navBlockedWhileDriving, navigationItems, selectedId, strings.alerts.drivingLockedTitle]");
     expect(source).toContain("{strings.detail[channel]}");
@@ -365,7 +365,7 @@ describe("current connectivity banner accessibility", () => {
     ] as const) {
       const offline = resolveSyncBannerState({ online: false, syncing: false, queueCount: 3 }, shell, locale);
       expect(offline.visible).toBe(true);
-      expect(offline.label).toBe(shell.pendingOffline.replace("{count}", expectedCount));
+      expect(offline.label).toBe(shell.pendingOfflineFew.replace("{count}", expectedCount));
 
       const syncing = resolveSyncBannerState({ online: true, syncing: true, queueCount: 3 }, shell, locale);
       expect(syncing.visible).toBe(true);
@@ -373,7 +373,7 @@ describe("current connectivity banner accessibility", () => {
 
       const pending = resolveSyncBannerState({ online: true, syncing: false, queueCount: 3 }, shell, locale);
       expect(pending.visible).toBe(true);
-      expect(pending.label).toBe(shell.pendingSync.replace("{count}", expectedCount));
+      expect(pending.label).toBe(shell.pendingSyncFew.replace("{count}", expectedCount));
     }
   });
 });

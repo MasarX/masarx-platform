@@ -11,15 +11,17 @@ export const CONSOLE_SIGNED_IN_SHELL = "console-app-shell-account-open";
 type SweepRole = keyof typeof sweepRoles;
 const portalAccounts = { rows: "sender_user", "other-rows": "sender_user_other", empty: "sender_user_empty" } as const;
 type PortalCase = keyof typeof portalAccounts;
-type SweepAccount = SweepRole | (typeof portalAccounts)[PortalCase];
+type SweepAccount = SweepRole | (typeof portalAccounts)[PortalCase] | "ops_admin";
 type Credentials = { email: string; password: string };
-type FixtureAccount = Credentials & { scopeId?: unknown; shipment?: { tracking_number?: unknown } };
+type FixtureAccount = Credentials & { scopeId?: unknown; shipment?: { id?: unknown; tracking_number?: unknown } };
 const timeout = 10_000;
 
-function readCredentials(accountKey: SweepAccount): FixtureAccount {
+export function readSweepAccount(accountKey: SweepAccount): FixtureAccount {
   try {
     const file = process.env.E2E_SWEEP_CREDENTIALS_FILE?.trim();
-    if (!file || (!Object.hasOwn(sweepRoles, accountKey) && !Object.values(portalAccounts).some(key => key === accountKey))) {
+    if (!file || (!Object.hasOwn(sweepRoles, accountKey) &&
+        !Object.values(portalAccounts).some(key => key === accountKey) &&
+        !(accountKey === "ops_admin" && process.env.SWEEP_CONSOLE_ROTATION === "1"))) {
       throw new Error();
     }
     const accounts = JSON.parse(readFileSync(file, "utf8")) as Partial<
@@ -53,12 +55,12 @@ export async function strictConsoleSignIn(
   account: SweepRole | Credentials,
   route: string,
 ) {
-  const credentials = typeof account === "string" ? readCredentials(account) : account;
+  const credentials = typeof account === "string" ? readSweepAccount(account) : account;
   return strictSignIn(context, credentials, "console", route);
 }
 
 export async function strictPortalSenderSignIn(context: BrowserContext, state: PortalCase) {
-  const account = readCredentials(portalAccounts[state]);
+  const account = readSweepAccount(portalAccounts[state]);
   const { scopeId, shipment } = account;
   const reference = shipment?.tracking_number;
   if (typeof scopeId !== "string" || !scopeId ||
@@ -67,7 +69,7 @@ export async function strictPortalSenderSignIn(context: BrowserContext, state: P
   }
   let excludedReference: string | undefined;
   if (state !== "empty") {
-    const other = readCredentials(portalAccounts[state === "rows" ? "other-rows" : "rows"]);
+    const other = readSweepAccount(portalAccounts[state === "rows" ? "other-rows" : "rows"]);
     const otherReference = other.shipment?.tracking_number;
     if (typeof other.scopeId !== "string" || !other.scopeId || other.scopeId === scopeId ||
         typeof otherReference !== "string" || !otherReference || otherReference === reference) {

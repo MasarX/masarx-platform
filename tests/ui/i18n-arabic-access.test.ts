@@ -25,7 +25,6 @@ describe("Arabic catalog for access and access-policy screens", () => {
     ["access.labels.timezone", "المنطقة الزمنية"],
     ["access.settingsResolution", "نتيجة تحديد الإعدادات:"],
     ["accessPolicy.denied.description", "ليست لديك صلاحية عرض سياسة الوصول لهذا النطاق."],
-    ["accessPolicy.request.requiresCapability", "يتطلب صلاحية {capability}."],
     ["accessPolicy.denies.title", "قواعد الرفض ({count})"],
     ["accessPolicyEditor.confirm.role.title", "إزالة الدور {label}؟"],
     ["accessPolicyEditor.roles.capabilities.fullAccess", "وصول كامل (*)"],

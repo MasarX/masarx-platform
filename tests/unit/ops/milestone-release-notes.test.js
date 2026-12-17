@@ -1,9 +1,7 @@
-jest.mock('node:fs', () => ({
-  ...jest.requireActual('node:fs'),
-  readFileSync: jest.fn(jest.requireActual('node:fs').readFileSync),
-}));
-
-const { readFileSync } = require('node:fs');
+// Spy on the isolation-guarded fs module instead of replacing it with the unguarded actual one.
+const fs = require('node:fs');
+const actualReadFileSync = fs.readFileSync;
+const readFileSync = jest.spyOn(fs, 'readFileSync');
 const path = require('node:path');
 const yaml = require('yaml');
 const { createNotes } = require('../../../scripts/ci-hosted/milestone-release-notes.cjs');
@@ -313,7 +311,7 @@ test('fails closed if a later association batch command fails', () => {
   expect(graphql).toHaveBeenCalledTimes(2);
 });
 
-const releaseConfig = () => JSON.parse(jest.requireActual('node:fs').readFileSync(path.resolve(__dirname, '../../../.github/release.yml'), 'utf8'));
+const releaseConfig = () => JSON.parse(actualReadFileSync(path.resolve(__dirname, '../../../.github/release.yml'), 'utf8'));
 
 test('normalizes configured author and label names before matching', () => {
   const config = releaseConfig();

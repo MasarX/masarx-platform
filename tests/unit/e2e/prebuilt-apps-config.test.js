@@ -3,6 +3,7 @@ const path = require("node:path");
 const { createRequire } = require("node:module");
 const vm = require("node:vm");
 const ts = require("typescript");
+const { runnerDeadline } = require("../../../scripts/ci-hosted/test-deadlines.cjs");
 
 const repoRoot = path.resolve(__dirname, "../../..");
 const consoleConfig = "apps/console-v2/playwright.e2e.config.ts";
@@ -27,28 +28,35 @@ function evaluateConfig(relativePath, env = {}) {
   return module.exports.default ?? module.exports;
 }
 
+function expectTestBudgets(config, job) {
+  expect(config.retries).toBe(0);
+  expect(config.timeout).toBe(30_000);
+  expect(config.globalTimeout).toBe(runnerDeadline(job));
+  expect(config.expect?.timeout).toBeUndefined();
+}
+
 describe.each([
   {
     name: "Console V2",
     file: consoleConfig,
+    job: "e2e",
     externalUrlEnv: "VERIFY_BASE",
     command: /^npm run preview:e2e$/,
   },
   {
     name: "FieldOps mobile",
     file: "tests/e2e/fieldops-mobile/playwright.config.ts",
+    job: "extended-tests",
     externalUrlEnv: "FIELDOPS_MOBILE_BASE_URL",
     command: /^node scripts\/ops\/mobile\/run-fieldops-expo\.js export --platform web --output-dir (\S+) && node scripts\/frontend\/serve-landing\.js --skip-build --out apps\/fieldops\/\1$/,
   },
-])("$name E2E config", ({ file, externalUrlEnv, command }) => {
+])("$name E2E config", ({ file, job, externalUrlEnv, command }) => {
   test.each([["local", {}], ["CI", { CI: "true" }]])(
-    "uses a prebuilt server with an HTTP readiness check and default test budgets in %s",
+    "uses a prebuilt server with an HTTP readiness check and explicit test budgets in %s",
     (_mode, env) => {
       const config = evaluateConfig(file, env);
 
-      expect(config.retries).toBe(0);
-      expect(config.timeout).toBeUndefined();
-      expect(config.expect?.timeout).toBeUndefined();
+      expectTestBudgets(config, job);
       expect(config.webServer).toMatchObject({
         command: expect.stringMatching(command),
         url: `${config.use.baseURL}/`,
@@ -62,6 +70,7 @@ describe.each([
   test("uses the supplied server without starting a local one", () => {
     const externalBaseURL = "https://browser.example.test";
     const config = evaluateConfig(file, { CI: "true", [externalUrlEnv]: externalBaseURL });
+    expectTestBudgets(config, job);
     expect(config.use.baseURL).toBe(externalBaseURL);
     expect(config.webServer).toBeUndefined();
   });
@@ -74,7 +83,5 @@ test("workspace and hosted Console V2 seed E2E use the same Vite build and previ
   expect(scripts["preview:e2e"]).toMatch(/^vite build && npm run preview -- /);
   expect(scripts.preview).toMatch(/^vite preview\b/);
   expect(config.webServer[1]).toMatchObject({ command: consoleCommand, url: config.use.baseURL });
-  expect(config.retries).toBe(0);
-  expect(config.timeout).toBeUndefined();
-  expect(config.expect?.timeout).toBeUndefined();
+  expectTestBudgets(config, "e2e");
 });

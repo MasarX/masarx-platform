@@ -17,9 +17,11 @@ const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardF
   exceptionFile, restoreIntegrationDatabase, runIntegration, hostedQaShard, runHostedQa } = require('./integration.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 const { rollbackDir, containerDir, rollbackBatches, runRollbackSuite } = require('./rollback.cjs');
-const { migrationDigest, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
+const { isReplayRequested, buildReplayBinding, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
   verifyReplayInventoryGuard, verifyReplayServiceBootstrap } =
   require('./database-replay.cjs');
+const { HOSTED_PORT_MIN, HOSTED_PORT_MAX, isDisposableHostedCi, assertDisposableLoopbackTarget,
+  prepareHostedTmpfsVolume, cleanupHostedTmpfsDir, configureHostedEphemeralTuning } = require('./db-ephemeral.cjs');
 
 const { ecrOrigin, registryEndpoint, imageCachePrefix, imageCacheKey, prepareImages, warmImageArchive } = require('./images.cjs');
 const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
@@ -28,8 +30,6 @@ const { buildSupabaseCliAsset } = require('../ops/ci/supabase-cli-asset.js');
 const { templateCopyMs } = require('../../config/ci/hosted-database-command-limits.json');
 
 const root = process.cwd();
-const HOSTED_PORT_MIN = 15420;
-const HOSTED_PORT_MAX = 15431;
 const CLONE_COMMAND_TIMEOUT = 15000;
 const templateCopy = /^CREATE DATABASE ([a-z_][a-z0-9_]*) TEMPLATE /;
 if (!Number.isInteger(templateCopyMs) || templateCopyMs <= 0 || templateCopyMs > 2 ** 31 - 1) {
@@ -95,14 +95,7 @@ function writeHostedStackConfig(workdir, project, { shadowPort, apiPort, dbPort 
   return config;
 }
 async function disableHostedAutovacuum(databaseUrl, dbPort, admin, db, wait = delay) {
-  const target = new URL(databaseUrl);
-  const port = Number(target.port);
-  if (!['postgres:', 'postgresql:'].includes(target.protocol)
-    || !['127.0.0.1', 'localhost'].includes(target.hostname)
-    || port < HOSTED_PORT_MIN || port > HOSTED_PORT_MAX || port !== dbPort
-    || ['host', 'hostaddr', 'service', 'servicefile'].some(key => target.searchParams.has(key))) {
-    throw new Error('Autovacuum setup requires the disposable CI loopback database on its allocated port');
-  }
+  assertDisposableLoopbackTarget(databaseUrl, dbPort, 'Autovacuum setup');
   const reloaded = await admin("ALTER SYSTEM SET autovacuum = 'off'", 'SELECT pg_reload_conf()');
   if (reloaded.trim() !== 't') throw new Error('Could not reload autovacuum configuration for the disposable CI database');
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -574,6 +567,10 @@ function hostedPgtapPins(pins) {
 function hostedImageCacheInventory() {
   return { prefix: imageCachePrefix, keys: hostedPgtapPins(hostedServicePins()).map(imageCacheKey) };
 }
+function shouldTestRollbacks(env, command, useDatabaseInit) {
+  // Local from-zero builds share the rollback contract without hosted Docker init.
+  return !env.PGTAP_SHARD && command !== 'performance' && (useDatabaseInit || env.GITHUB_ACTIONS !== 'true');
+}
 async function qualify(diagnostic) {
   let pins = hostedServicePins();
   const pinState = imagePreflight(completePins(pins) ? '' : mainSwitch(), process.env.GITHUB_EVENT_NAME, new Date(), process.env.GITHUB_REF, pins);
@@ -593,11 +590,10 @@ async function qualify(diagnostic) {
   const withEdge = disposableShard || performance;
   if (withEdge && pinState.qualificationOnly) throw new Error('Disposable integration requires the digest-pinned Docker guard');
   const useDatabaseInit = !pinState.qualificationOnly && (performance || needsHostedDatabaseInit(process.env));
-  const testRollbacks = useDatabaseInit && !shard && process.argv[2] !== 'performance';
+  const testRollbacks = !pinState.qualificationOnly && shouldTestRollbacks(process.env, process.argv[2], useDatabaseInit);
   const integrationPartition = disposableShard ? shard : (performance && testRollbacks ? 'build' : undefined);
-  const replayRequested = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
-    && process.env.DATABASE_REPLAY_REQUESTED === 'true';
-  const publishReplay = replayRequested && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
+  const replayRequested = isReplayRequested(process.env);
+  const publishReplay = replayRequested && useDatabaseInit && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
   const restoreReplay = replayRequested && disposableShard;
   if (withEdge) pins = hostedPgtapPins(pins);
   const databasePin = pins.find(pin => pin.role === 'database');
@@ -626,9 +622,9 @@ async function qualify(diagnostic) {
       || git(['rev-parse', 'HEAD']).trim() !== GITHUB_SHA || !/^[1-9]\d*$/.test(GITHUB_RUN_ID || '')) {
       throw new Error('Missing exact hosted database replay source');
     }
-    replay = { directory: path.join(RUNNER_TEMP, 'database-replay'), binding: {
-      commit: GITHUB_SHA, runId: GITHUB_RUN_ID, migrations: migrationDigest(source, files), image: databasePin.image_id,
-    } };
+    replay = { directory: path.join(RUNNER_TEMP, 'database-replay'), binding: buildReplayBinding({
+      commit: GITHUB_SHA, runId: GITHUB_RUN_ID, migrationSource: source, migrationFiles: files, image: databasePin.image_id,
+    }) };
   }
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-supabase-'));
   fs.chmodSync(temp, 0o700);
@@ -644,8 +640,9 @@ async function qualify(diagnostic) {
     QA_RUN_ID: '', NX_DAEMON: 'false', PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const cli = path.join(bin, 'supabase');
   let started = false; let guard; let cliEnv = env; let dockerRoot; let integrationStackStartedAt;
-  let stopIntegrationEdgeEvents;
+  let stopIntegrationEdgeEvents; let tmpfsVolume;
   const summary = { stages: [], sha: process.env.GITHUB_SHA || 'unknown', migrations: 0, pgtap: 'NOT_RUN',
+    ...(process.env.GATE_PROVENANCE && { provenance: JSON.parse(process.env.GATE_PROVENANCE) }),
     ...(shard ? { shard, selected, files: [] } : {}),
     integration: integrationPartition ? 'NOT_RUN' : 'DEFERRED_TO_HOSTED_SHARDS',
     serviceImagePins: pinState.qualificationOnly ? 'PIN_NEEDED' : 'resolved SHA-256 indices', imageQualificationOnly: pinState.qualificationOnly, ok: false };
@@ -752,10 +749,19 @@ async function qualify(diagnostic) {
       const restoreStartedAt = Date.now();
       await timed('database-replay-verify', () =>
         verifyReplayArtifact(replay.directory, replay.binding, env.DATABASE_REPLAY_SHA256));
+      // Pre-create a /dev/shm bind-backed volume strictly on replay-restore paths, where the
+      // volume is populated from the verified archive before supabase start. Cold-start tmpfs
+      // is deferred because Supabase CLI 2.116.0 treats a pre-existing volume as a backup.
+      tmpfsVolume = await timed('database-tmpfs-volume', () =>
+        prepareHostedTmpfsVolume({ checked, env, volume: databaseContainer, project, image: databasePin.runtimeId }));
+      summary.databaseTmpfs = tmpfsVolume.enabled ? 'enabled' : tmpfsVolume.reason;
+      console.log(`Hosted database tmpfs: ${summary.databaseTmpfs}`);
       await timed('database-replay-restore', () => restoreReplayVolume({
         checked, env, volume: databaseContainer, image: databasePin.runtimeId, directory: replay.directory,
       }));
       console.log(`Database setup timing: replay_ms=NOT_RUN restore_ms=${Date.now() - restoreStartedAt}`);
+    } else {
+      summary.databaseTmpfs = 'cold-start-deferred';
     }
     started = true; // A partial start must also be stopped.
     await startStack('stack-start', lane.exclude);
@@ -807,8 +813,14 @@ async function qualify(diagnostic) {
       }
       // Disable background ANALYZE before exposing the application migrations to this stack.
       summary.autovacuum = await timed('autovacuum-off', () => disableHostedAutovacuum(status.DB_URL, dbPort, stackAdmin, db));
+      // Apply non-durable Postgres tuning strictly on throwaway GitHub-hosted Linux CI runners.
+      if (isDisposableHostedCi(env)) {
+        summary.ephemeralTuning = await timed('ephemeral-tuning', () =>
+          configureHostedEphemeralTuning(status.DB_URL, dbPort, stackAdmin, db, { env }));
+      } else if (disposableShard) {
+        await disableHostedWalInitZero(stackAdmin);
+      }
       // The disposable fixture uses the registered schedules without launching background jobs.
-      if (disposableShard) await disableHostedWalInitZero(stackAdmin);
       await timed('cron-pause', () => configureHostedDatabase(stackAdmin, db, disposableShard));
     });
     const target = path.join(sb, 'migrations');
@@ -1087,6 +1099,9 @@ async function qualify(diagnostic) {
         guard.child.once('exit', () => { clearTimeout(timer); resolve(); }); });
     }
     fs.rmSync(temp, { recursive: true, force: true });
+    if (tmpfsVolume?.enabled && (!started || !disposableShard)) {
+      await tmpfsVolume.cleanup();
+    }
     fs.mkdirSync('ci-reports', { recursive: true });
     summary.failure = diagnostic.failure;
     if (shard) Object.assign(summary, shardResults(selected, fs.existsSync('ci-reports/pgtap-files.json')
@@ -1119,4 +1134,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };
+module.exports = { shouldTestRollbacks, hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, isDisposableHostedCi, prepareHostedTmpfsVolume, cleanupHostedTmpfsDir, configureHostedEphemeralTuning, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };
