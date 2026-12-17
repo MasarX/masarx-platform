@@ -651,6 +651,7 @@ const verifySignedUrl = async (signedUrl) => {
   const bytes = await response.arrayBuffer();
   return {
     status: response.status,
+    bytes,
     contentLength: bytes.byteLength,
     contentType: response.headers.get('content-type') || '',
   };

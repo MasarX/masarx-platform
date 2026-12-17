@@ -1,28 +1,129 @@
+const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const {
   assertDatabaseUrl,
   grantSelectRecursive,
-  createOrganization,
-  createClient,
-  createSender,
+  ensureSettingsCategoryContract,
   createUser,
   setAuthContext,
-  applySetting,
-  createWorkflowTemplate
 } = require('../helpers/tenant-utils');
 
 const ORG_COUNT = 3;
 const CLIENT_COUNT = 3;
 const SENDER_COUNT = 3;
 const WORKFLOW_COUNT = 4;
-const MATRIX_E2E_TIMEOUT_MS = Math.max(
-  150000,
-  Number(process.env.MATRIX_E2E_TIMEOUT_MS || 240000),
-);
+const TEST_RUN_PREFIX = `matrix-${randomUUID()}`;
 
-jest.setTimeout(MATRIX_E2E_TIMEOUT_MS);
+// The integration bootstrap has already applied JEST_TIMEOUT. Keep a shorter
+// caller deadline for both provisioning hooks and the isolation case.
+const runnerTimeout = Number(process.env.JEST_TIMEOUT);
+const hasShorterDeadline = Number.isSafeInteger(runnerTimeout)
+  && runnerTimeout > 0 && runnerTimeout < 60_000;
+if (!hasShorterDeadline) {
+  jest.setTimeout(60_000);
+}
 
-const TEST_RUN_PREFIX = `matrix-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+async function provisionMatrix(client) {
+  const matrix = [];
+  const settings = [];
+  const workflows = [];
+
+  for (let orgIndex = 0; orgIndex < ORG_COUNT; orgIndex += 1) {
+    const org = { id: randomUUID(), name: `Matrix Org ${orgIndex}`, clients: [] };
+    matrix.push(org);
+    const tenantValue = { scope: 'tenant', org_index: orgIndex };
+    settings.push({ id: org.id, value: tenantValue });
+
+    for (let clientIndex = 0; clientIndex < CLIENT_COUNT; clientIndex += 1) {
+      const entry = {
+        id: randomUUID(), organization_id: org.id,
+        name: `${org.name} Client ${clientIndex}`, senders: [],
+      };
+      org.clients.push(entry);
+      const clientValue = { ...tenantValue, scope: 'client', client_index: clientIndex };
+      settings.push({ id: entry.id, value: clientValue });
+
+      for (let senderIndex = 0; senderIndex < SENDER_COUNT; senderIndex += 1) {
+        const key = `${orgIndex}-${clientIndex}-${senderIndex}`;
+        const sender = { id: randomUUID(), client_id: entry.id, name: `Matrix Sender ${key}` };
+        entry.senders.push(sender);
+        settings.push({ id: sender.id, value: { ...clientValue, scope: 'sender', sender_index: senderIndex } });
+
+        for (let workflowIndex = 0; workflowIndex < WORKFLOW_COUNT; workflowIndex += 1) {
+          const name = `${TEST_RUN_PREFIX}-${key}-wf-${workflowIndex}`;
+          workflows.push({
+            id: randomUUID(), name, scope_id: sender.id, checksum: `checksum-${key}-${workflowIndex}`,
+            metadata: {
+              scenario: 'matrix', org_index: orgIndex, client_index: clientIndex,
+              sender_index: senderIndex, workflow_index: workflowIndex, base_name: name,
+            },
+          });
+        }
+      }
+    }
+  }
+
+  const clients = matrix.flatMap((org) => org.clients);
+  const senders = clients.flatMap((entry) => entry.senders);
+
+  // All IDs are fresh. Insert parents before children in the same rollback transaction.
+  await client.query(
+    `INSERT INTO organizations (id, name, slug, default_settings)
+     SELECT id, name, 'org-' || id, '{}'::jsonb
+     FROM jsonb_to_recordset($1) AS org(id uuid, name text)`,
+    [JSON.stringify(matrix, ['id', 'name'])],
+  );
+  await client.query(
+    `INSERT INTO clients (id, organization_id, name, slug, settings_override)
+     SELECT id, organization_id, name, 'client-' || id, '{}'::jsonb
+     FROM jsonb_to_recordset($1) AS c(id uuid, organization_id uuid, name text)`,
+    [JSON.stringify(clients, ['id', 'organization_id', 'name'])],
+  );
+  await client.query(
+    `INSERT INTO senders (id, client_id, name, settings_override)
+     SELECT id, client_id, name, '{}'::jsonb
+     FROM jsonb_to_recordset($1) AS s(id uuid, client_id uuid, name text)`,
+    [JSON.stringify(senders)],
+  );
+
+  await ensureSettingsCategoryContract(client, 'matrix_policy');
+  const versions = await client.query(
+    `INSERT INTO settings_versions
+       (category, scope_type, scope_id, scope_hash, version, value, schema_version,
+        change_reason, approved_at, effective_from)
+     SELECT 'matrix_policy', value->>'scope', id, id, 1, value, 1,
+            'integration-test', clock_timestamp(), clock_timestamp()
+     FROM jsonb_to_recordset($1) AS policy(id uuid, value jsonb)
+     RETURNING id, scope_type, scope_id, value`,
+    [JSON.stringify(settings)],
+  );
+  const policies = await client.query(
+    `INSERT INTO settings
+       (category, scope_type, scope_id, scope_hash, settings_version_id, cached_value, last_updated)
+     SELECT 'matrix_policy', scope_type, scope_id, scope_id, id, value, clock_timestamp()
+     FROM jsonb_to_recordset($1) AS v(id uuid, scope_type text, scope_id uuid, value jsonb)`,
+    [JSON.stringify(versions.rows)],
+  );
+  expect(policies.rowCount).toBe(ORG_COUNT + clients.length + senders.length);
+
+  await client.query(
+    `INSERT INTO workflow_templates (id, name, description, version, status, scope_type, scope_id, steps_checksum)
+     SELECT id, name, 'Matrix workflow ' || name, 1, 'active', 'sender', scope_id, checksum
+     FROM jsonb_to_recordset($1) AS w(id uuid, name text, scope_id uuid, checksum text)`,
+    [JSON.stringify(workflows)],
+  );
+  // Keep step insertion separate so the checksum trigger sees every parent template.
+  const steps = await client.query(
+    `INSERT INTO workflow_template_steps
+       (workflow_template_id, sequence_order, operation_name, transition_condition,
+        handler_key, handler_version, metadata, enabled)
+     SELECT id, 1, 'workflow_control', 'always', 'workflow_control', 'v1', metadata, true
+     FROM jsonb_to_recordset($1) AS w(id uuid, metadata jsonb)`,
+    [JSON.stringify(workflows)],
+  );
+  expect(steps.rowCount).toBe(workflows.length);
+  return matrix;
+}
 
 describe('Multi-tenant workflow matrix', () => {
   const pool = new Pool({ connectionString: assertDatabaseUrl('Multi-tenant workflow matrix') });
@@ -58,83 +159,7 @@ describe('Multi-tenant workflow matrix', () => {
   });
 
   it('provisions workflow matrix with scoped overrides and enforces RLS isolation', async () => {
-    const matrix = [];
-
-    for (let orgIndex = 0; orgIndex < ORG_COUNT; orgIndex += 1) {
-      const { id: orgId } = await createOrganization(client, `Matrix Org ${orgIndex}`);
-      const orgEntry = { id: orgId, index: orgIndex, clients: [] };
-      matrix.push(orgEntry);
-
-      await applySetting(client, {
-        category: 'matrix_policy',
-        scopeType: 'tenant',
-        scopeId: orgId,
-        value: { scope: 'tenant', org_index: orgIndex }
-      });
-
-      for (let clientIndex = 0; clientIndex < CLIENT_COUNT; clientIndex += 1) {
-        const { id: clientId } = await createClient(
-          client,
-          orgId,
-          `Matrix Org ${orgIndex} Client ${clientIndex}`
-        );
-        const clientEntry = { id: clientId, index: clientIndex, senders: [] };
-        orgEntry.clients.push(clientEntry);
-
-        await applySetting(client, {
-          category: 'matrix_policy',
-          scopeType: 'client',
-          scopeId: clientId,
-          value: { scope: 'client', org_index: orgIndex, client_index: clientIndex }
-        });
-
-        for (let senderIndex = 0; senderIndex < SENDER_COUNT; senderIndex += 1) {
-          const senderId = await createSender(
-            client,
-            clientId,
-            `Matrix Sender ${orgIndex}-${clientIndex}-${senderIndex}`
-          );
-
-          const senderEntry = {
-            id: senderId,
-            orgIndex,
-            clientIndex,
-            senderIndex
-          };
-          clientEntry.senders.push(senderEntry);
-
-          await applySetting(client, {
-            category: 'matrix_policy',
-            scopeType: 'sender',
-            scopeId: senderId,
-            value: {
-              scope: 'sender',
-              org_index: orgIndex,
-              client_index: clientIndex,
-              sender_index: senderIndex
-            }
-          });
-
-          for (let workflowIndex = 0; workflowIndex < WORKFLOW_COUNT; workflowIndex += 1) {
-            const templateName = `${TEST_RUN_PREFIX}-${orgIndex}-${clientIndex}-${senderIndex}-wf-${workflowIndex}`;
-            await createWorkflowTemplate(client, {
-              name: templateName,
-              description: `Matrix workflow ${templateName}`,
-              scopeType: 'sender',
-              scopeId: senderId,
-              stepsChecksum: `checksum-${orgIndex}-${clientIndex}-${senderIndex}-${workflowIndex}`,
-              metadata: {
-                scenario: 'matrix',
-                org_index: orgIndex,
-                client_index: clientIndex,
-                sender_index: senderIndex,
-                workflow_index: workflowIndex
-              }
-            });
-          }
-        }
-      }
-    }
+    const matrix = await provisionMatrix(client);
 
     const totalTemplates = WORKFLOW_COUNT * ORG_COUNT * CLIENT_COUNT * SENDER_COUNT;
     const totalSenderSettings = ORG_COUNT * CLIENT_COUNT * SENDER_COUNT;
