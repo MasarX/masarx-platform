@@ -562,6 +562,8 @@ const consoleV2VitestEntries = [
 ];
 const criticalPathPolicy = readPolicy(require('../../config/ci/critical-paths.json'));
 for (const file of [
+  'AGENTS.md',
+  'DELIVERY.md',
   ...consoleV2VitestEntries,
   'config/ci/file-cost-policy.json',
   'config/ci/ci-cost-gaps.json',

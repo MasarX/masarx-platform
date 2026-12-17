@@ -11,6 +11,12 @@ const messages = {
       unavailable: 'SLA timing settings are unavailable',
     },
     returnToBranch: 'Return to branch',
+    recommendation: {
+      hold: 'Hold shipment',
+      customer_pickup: 'Customer pickup',
+      sender_return: 'Return to sender',
+      other: 'Other recommendation',
+    },
     metadataMissing: '(metadata missing)',
     resolving: 'resolving…',
     seamChip: 'Exception recovery policy',

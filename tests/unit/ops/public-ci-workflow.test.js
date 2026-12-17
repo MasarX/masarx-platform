@@ -298,6 +298,7 @@ test('literal hosted workflow inputs, npm targets and transitive runtime inputs 
     'secrets',
   ]);
   expect(criticalPaths.paths.releaseGates).toContain('.github/workflows/**');
+  expect(criticalPaths.paths.releaseGates).toEqual(expect.arrayContaining(['AGENTS.md', 'DELIVERY.md']));
   const policy = readPolicy(criticalPaths);
   const tracked = new Set(execFileSync('git', ['ls-files', '-z'], {
     cwd: root, encoding: 'utf8',
@@ -663,7 +664,7 @@ test('the push job checks the published event objects using the default branch s
 });
 
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
-const publicCiPrTypes = [...readyTypes, 'edited', 'labeled', 'unlabeled'];
+const publicCiPrTypes = [...readyTypes, 'edited', 'unlabeled'];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
   'signed-in-browser', 'fieldops-android-detox',
@@ -680,12 +681,28 @@ describe('public CI workflow contract', () => {
   test('validates pull requests and full suites with read-only permissions', () => {
     expect(workflow.name).toBe('ci');
     expect(workflow.on.pull_request.types).toEqual(publicCiPrTypes);
+    expect(workflow.on.pull_request.types).not.toContain('labeled');
     expect(Object.keys(workflow.on)).toEqual(['pull_request', 'workflow_call', 'workflow_dispatch']);
     expect(workflow.on.push).toBeUndefined();
     expect(workflow.on.workflow_call).toBeNull();
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
-    expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
+  });
+
+  test('revalidates a passing ci-gate when context-increase is removed on the same head', () => {
+    expect(workflow.on.pull_request.types).toContain('unlabeled');
+    expect(workflow.jobs['ci-gate'].if).toBe('always()');
+    const expression = workflow.concurrency['cancel-in-progress'].slice(3, -2);
+    const cancels = (action, label, event_name = 'pull_request') => runInNewContext(expression, {
+      github: { event_name, event: { action, label } },
+    }, { timeout: 1000 });
+
+    expect(cancels('unlabeled', { name: 'context-increase' })).toBe(true);
+    expect(cancels('unlabeled', { name: 'critical-review: NO_GO' })).toBe(false);
+    for (const action of [...readyTypes, 'edited']) {
+      expect(cancels(action)).toBe(true);
+    }
+    expect(cancels(undefined, undefined, 'workflow_dispatch')).toBe(false);
   });
 
   test('PRs and forks can restore caches but only successful main work can save or regenerate baselines', () => {

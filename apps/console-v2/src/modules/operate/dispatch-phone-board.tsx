@@ -23,6 +23,7 @@ import {
 } from '@/components/RouteStopMap';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
+import { stopKindLabel } from '@/lib/decision-labels';
 import { CAP } from '@/lib/capabilities';
 import { fill, HOUR_MINUTE, useI18n } from '@/lib/i18n';
 import type { LiveConnection } from '@/lib/live-connection';
@@ -717,7 +718,7 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                         <Chip size="xs" kind={previewScan.tone} label={previewScan.label} />
                       </div>
                       <div className="map-preview-card__meta">
-                        <span>{mapPreviewStop.stop_kind ?? '—'}</span>
+                        <span>{stopKindLabel(mapPreviewStop.stop_kind, t)}</span>
                         <span className="mono">
                           <bdi>
                             {fmtTimeRange(
@@ -876,7 +877,7 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                       <div className="stop-kv">
                         <div className="stop-kv__item">
                           <span className="stop-kv__k">{t('dispatch.stops.colKind')}</span>
-                          <span className="stop-kv__v">{activeStop.stop_kind ?? '—'}</span>
+                          <span className="stop-kv__v">{stopKindLabel(activeStop.stop_kind, t)}</span>
                         </div>
                         <div className="stop-kv__item">
                           <span className="stop-kv__k">{t('dispatch.stops.colCod')}</span>

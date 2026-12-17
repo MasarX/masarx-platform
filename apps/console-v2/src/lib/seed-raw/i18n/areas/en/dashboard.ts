@@ -145,6 +145,10 @@ const messages = {
       global: 'Global default',
       tenant: 'Tenant rule',
       client: 'Client rule',
+      sender: 'Sender rule',
+      source: 'Source rule',
+      resource: 'Resource rule',
+      other: 'Other rule',
     },
     col: {
       task: 'Task',
@@ -167,8 +171,33 @@ const messages = {
       remitted: 'remitted',
       variance: 'variance',
     },
+    webhook: {
+      status: {
+        pending: 'Pending',
+        processing: 'Processing',
+        processed: 'Processed',
+        succeeded: 'Succeeded',
+        failed: 'Failed',
+        dead_letter: 'Dead letter',
+      },
+      event: {
+        shipment_created: 'Shipment created',
+        shipment_updated: 'Shipment updated',
+        shipment_cancelled: 'Shipment cancelled',
+        other: 'Other webhook event',
+      },
+    },
     audit: {
       record: 'record',
+      operation: {
+        INSERT: 'Added',
+        UPDATE: 'Updated',
+        DELETE: 'Deleted',
+        TRUNCATE: 'Table cleared',
+        other: 'Change',
+      },
+      settingsVersion: 'Settings version',
+      operator: 'Operator',
       recordRef: 'record #{id}',
     },
     command: {
