@@ -4511,7 +4511,13 @@ function computeShellLineBoundaries(beforeLines) {
         i++;
         continue;
       }
-      if (ch === '<' && line[i + 1] === '<' && line[i + 2] !== '<') {
+      if (ch === '<' && line[i + 1] === '<' && line[i + 2] === '<') {
+        lastSig = 'WORD';
+        wordStart = true;
+        i += 3;
+        continue;
+      }
+      if (ch === '<' && line[i + 1] === '<') {
         let j = i + 2;
         const stripTabs = line[j] === '-';
         if (stripTabs) j++;
@@ -6436,9 +6442,59 @@ async function checkVerdicts(temp) {
   }
 }
 
+function checkShellHereStrings(policy) {
+  const quotedBase = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'assert_eq() { [ "$1" = "$2" ]; }',
+    'out="ready"',
+    'grep -q ready <<<"$out"',
+    '',
+  ].join('\n');
+  const unquotedBase = quotedBase.replace('<<<"$out"', '<<<$out');
+  const addedAssertion = 'assert_eq "$(./run.sh --count)" 3\n';
+  for (const [label, filename, base] of [
+    ['quoted here-string followed by pure assertion addition', 'tests/shell-herestring-quoted.test.sh', quotedBase],
+    ['unquoted here-string followed by pure assertion addition', 'tests/shell-herestring-unquoted.test.sh', unquotedBase],
+  ]) {
+    const result = classifyChanges([{ filename, status: 'modified' }], policy, {
+      before: { [filename]: base },
+      after: { [filename]: base + addedAssertion },
+    });
+    assert.deepEqual(result.critical, [], label);
+  }
+  const heredocBase = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'assert_eq() { [ "$1" = "$2" ]; }',
+    'cat <<EOF',
+    'line one',
+    'EOF',
+    '',
+  ].join('\n');
+  const insideHeredoc = classifyChanges([{ filename: 'tests/shell-heredoc-inside.test.sh', status: 'modified' }], policy, {
+    before: { 'tests/shell-heredoc-inside.test.sh': heredocBase },
+    after: { 'tests/shell-heredoc-inside.test.sh': heredocBase.replace('EOF\n', addedAssertion + 'EOF\n') },
+  });
+  assert.deepEqual(insideHeredoc.critical, ['tests/shell-heredoc-inside.test.sh'],
+    'addition inside existing heredoc body must remain critical');
+  const unclosedHeredocBase = heredocBase.replace('EOF\n', '');
+  const afterUnclosedHeredoc = classifyChanges(
+    [{ filename: 'tests/shell-heredoc-unclosed.test.sh', status: 'modified' }],
+    policy,
+    {
+      before: { 'tests/shell-heredoc-unclosed.test.sh': unclosedHeredocBase },
+      after: { 'tests/shell-heredoc-unclosed.test.sh': unclosedHeredocBase + addedAssertion },
+    },
+  );
+  assert.deepEqual(afterUnclosedHeredoc.critical, ['tests/shell-heredoc-unclosed.test.sh'],
+    'addition after unclosed heredoc must remain critical');
+}
+
 async function selfCheck(root, policy) {
   checkDocumentedPaths(readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), policy);
   checkPolicyPaths(policy, gitObjects(root).files());
+  checkShellHereStrings(policy);
   const temp = mkdtempSync(path.join(tmpdir(), 'review-verdict-'));
   try {
     await checkVerdicts(temp);

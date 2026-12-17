@@ -1193,6 +1193,29 @@ describe('Shell and SQL pure-addition bypass closure (S4-S14, Q3-Q9, controls, l
     '',
   ].join('\n');
 
+  const shHereStringQuotedBase = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'assert_eq() { [ "$1" = "$2" ]; }',
+    'out="ready"',
+    'grep -q ready <<<"$out"',
+    '',
+  ].join('\n');
+
+  const shHereStringUnquotedBase = shHereStringQuotedBase.replace('<<<"$out"', '<<<$out');
+
+  const shHeredocBase = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'assert_eq() { [ "$1" = "$2" ]; }',
+    'cat <<EOF',
+    'ready',
+    'EOF',
+    '',
+  ].join('\n');
+
+  const shUnclosedHeredocBase = shHeredocBase.replace('EOF\n', '');
+
   const sqlBase = [
     'BEGIN;',
     'SELECT plan(1);',
@@ -1317,6 +1340,10 @@ describe('Shell and SQL pure-addition bypass closure (S4-S14, Q3-Q9, controls, l
       shBase + 'echo "$(set -n)"\n'],
     ['Shell insertion inside existing multiline function body', 'tests/sh-sql/s14s.test.sh', shMultilineFnBase,
       shMultilineFnBase.replace('}\n', '  echo "override exit status"\n}\n')],
+    ['Shell insertion inside existing heredoc body', 'tests/sh-sql/heredoc-inside.test.sh', shHeredocBase,
+      shHeredocBase.replace('EOF\n', 'assert_eq "$(./run.sh --count)" 3\nEOF\n')],
+    ['Shell addition after unclosed heredoc', 'tests/sh-sql/heredoc-unclosed.test.sh', shUnclosedHeredocBase,
+      shUnclosedHeredocBase + 'assert_eq "$(./run.sh --count)" 3\n'],
 
     // SQL Q3-Q9 and sibling pure-addition bypasses:
     ['Q3 psql conditional if-false ... endif meta-command', 'supabase/tests/pgtap/900_q3.sql', sqlBase,
@@ -1387,6 +1414,10 @@ describe('Shell and SQL pure-addition bypass closure (S4-S14, Q3-Q9, controls, l
       shBase + 'check_extra() {\n  local actual="2"\n  [ "$actual" = "2" ]\n  assert_eq "$actual" "2"\n}\ncheck_extra\n'],
     ['Shell comment with apostrophe and /dev/null 2>&1 redirection', 'tests/sh-sql/pos4.test.sh', shBase,
       shBase + "# don't break existing assertions\nassert_eq \"ok\" \"ok\" >/dev/null 2>&1\n"],
+    ['Shell quoted here-string followed by pure assertion addition', 'tests/sh-sql/herestring-quoted.test.sh',
+      shHereStringQuotedBase, shHereStringQuotedBase + 'assert_eq "$(./run.sh --count)" 3\n'],
+    ['Shell unquoted here-string followed by pure assertion addition', 'tests/sh-sql/herestring-unquoted.test.sh',
+      shHereStringUnquotedBase, shHereStringUnquotedBase + 'assert_eq "$(./run.sh --count)" 3\n'],
     ['SQL pure SELECT ok and SELECT is additions', 'supabase/tests/pgtap/900_pos1.sql', sqlBase,
       sqlBase.replace('SELECT * FROM finish();\n', "SELECT ok(1 = 1, 'one');\nSELECT is(1 + 1, 2, 'two');\nSELECT * FROM finish();\n")],
     ['SQL pure multiline SELECT is addition', 'supabase/tests/pgtap/900_pos2.sql', sqlBase,
