@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(20);
+SELECT plan(21);
 
 CREATE FUNCTION pg_temp.test_dashboard_dispatch_pickups()
 RETURNS SETOF text
@@ -110,8 +110,11 @@ BEGIN
   RETURN NEXT is(page->>'total', '101', 'all due pickups counted before paging, excluding closed and outside-day rows');
   RETURN NEXT is(jsonb_array_length(page->'items'), 1, 'one pickup on the second page');
   RETURN NEXT is(page#>>'{items,0,tracking_number}', 'DST-' || own_org || '-100', 'last matching pickup');
+  RETURN NEXT throws_ok($$SELECT api.ui_dispatch_queue_v1('pickups_due_today', '2026-03-08 05:00:00+00')$$, '22023', NULL, 'zone required');
+
   PERFORM set_config('request.jwt.claim.sub', route_user::text, TRUE);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', route_user, 'role', 'authenticated')::text, TRUE);
+  RETURN NEXT throws_ok($$SELECT api.ui_dispatch_queue_v1('pickups_due_today', '2026-03-08 05:00:00+00')$$, '42501', NULL, 'route-only user denied before pickup zone validation');
   RETURN NEXT is(api.ui_dispatch_queue_v1('late_routes', cutoff),
     '{"total":2,"items":[]}'::jsonb, 'only overdue, unfinished tenant routes count');
   RETURN NEXT is((api.ui_dispatch_queue_v1('late_routes', cutoff, NULL, 1, 0)#>>'{items,0,id}')::uuid,
@@ -121,7 +124,6 @@ BEGIN
   RETURN NEXT is(api.ui_dispatch_queue_v1('late_routes', cutoff, NULL, 1, 2),
     '{"total":2,"items":[]}'::jsonb, 'empty page keeps the exact count');
   RETURN NEXT throws_ok($$SELECT api.ui_dispatch_queue_v1('unknown', '2026-03-08 05:00:00+00')$$, '22023', NULL, 'unknown queue denied');
-  RETURN NEXT throws_ok($$SELECT api.ui_dispatch_queue_v1('pickups_due_today', '2026-03-08 05:00:00+00')$$, '22023', NULL, 'zone required');
   RETURN NEXT throws_ok($$SELECT api.ui_dispatch_queue_v1('late_routes', '2026-03-08 05:00:00+00', NULL, 101)$$, '22023', NULL, 'page bounded');
 
   PERFORM set_config('request.jwt.claim.sub', driver_user::text, TRUE);
