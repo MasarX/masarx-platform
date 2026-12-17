@@ -67,6 +67,13 @@ import type { ChipKind } from '@/components/Chip';
 import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
+import {
+  PublicTrackingContactChip,
+  PublicTrackingContactPanel,
+  publicTrackingContactInfo,
+  supportCaseSubject,
+  supportMessageAuthorName,
+} from './public-tracking-contact';
 
 // ─── Strict canonical lookup resolvers (NO fallback constants) ────────────
 //
@@ -1560,7 +1567,7 @@ export function SupportCasesModule() {
   function openDetailDrawer() {
     if (!activeCase) return;
     drawer.open({
-      title: fill(t('supportCases.supportCasesModule.caseSubject'), { subject: String(activeCase.subject) }),
+      title: fill(t('supportCases.supportCasesModule.caseSubject'), { subject: supportCaseSubject(activeCase, t) }),
       size: 'xl',
       body: (
         <DetailDrawerBody
@@ -1977,6 +1984,8 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
   const fallbackAssignee = users.find((u) => u.id === row.assigned_to) ?? null;
   const assigneeLabel = row.assignee_label ?? fallbackAssignee?.name ?? null;
   const publicTrackingReview = publicTrackingReviewInfo(row);
+  const publicTrackingContact = publicTrackingContactInfo(row);
+  const subject = supportCaseSubject(row, t);
   return (
     <button
       type="button"
@@ -2023,6 +2032,7 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
             size="xs"
           />
         ) : null}
+        {publicTrackingContact ? <PublicTrackingContactChip contact={publicTrackingContact} /> : null}
         <span style={{ flex: 1 }} />
         <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
           {fmtRelative(row.opened_at, now.getTime())}
@@ -2037,9 +2047,9 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
         }}
-        title={row.subject}
+        title={subject}
       >
-        {row.subject}
+        {subject}
       </div>
       <div
         style={{
@@ -2278,10 +2288,12 @@ function ThreadPane({
   const threadMessages: ThreadMessage[] = messages.map((m) => {
     const proj = messageDirectoryById.get(m.id);
     const role = (proj?.author_role ?? m.author_role) as MessageRole;
-    const name =
+    const name = supportMessageAuthorName(
       proj?.author_label ??
-      m.author_name ??
-      operatorReference(t, m.author_user_id ? t('supportCases.threadPane.user') : t('supportCases.threadPane.actor'), m.author_user_id ?? role);
+        m.author_name ??
+        operatorReference(t, m.author_user_id ? t('supportCases.threadPane.user') : t('supportCases.threadPane.actor'), m.author_user_id ?? role),
+      t,
+    );
     return {
       id: m.id,
       at: String(proj?.sent_at ?? m.sent_at ?? m.created_at ?? new Date().toISOString()),
@@ -2302,6 +2314,8 @@ function ThreadPane({
     caseRow.priority !== escalationTargetPriority;
   const canReopenCase = caseRow.effective_is_resolved;
   const reviewInfo = publicTrackingReviewInfo(caseRow);
+  const contactInfo = publicTrackingContactInfo(caseRow);
+  const subject = supportCaseSubject(caseRow, t);
 
   return (
     <section
@@ -2328,10 +2342,10 @@ function ThreadPane({
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <h3
             style={{ fontSize: 14, margin: 0, flex: 1, minWidth: 0 }}
-            title={caseRow.subject}
+            title={subject}
             data-testid="support-thread-subject"
           >
-            {caseRow.subject}
+            {subject}
           </h3>
           {(() => {
             const r = lookupRow('support_case_status', caseRow.status);
@@ -2473,6 +2487,7 @@ function ThreadPane({
         </div>
       </header>
 
+      {contactInfo ? <PublicTrackingContactPanel contact={contactInfo} compact /> : null}
       {reviewInfo ? (
         <PublicTrackingReviewPanel
           review={reviewInfo}
@@ -2905,6 +2920,7 @@ function DetailDrawerBody({
 }: DetailDrawerBodyProps) {
   const { t, tCount } = useI18n();
   const reviewInfo = publicTrackingReviewInfo(caseRow);
+  const contactInfo = publicTrackingContactInfo(caseRow);
   // W26 — prefer the projection's author_label for the attachment "from"
   // breadcrumb so the drawer renders the canonical user name resolution
   // (users.full_name OR actor_system OR 'system') consistently with the
@@ -2913,13 +2929,13 @@ function DetailDrawerBody({
     const out: Array<{ id: string; name: string; href?: string; from: string }> = [];
     for (const m of messages) {
       const proj = messageDirectoryById.get(m.id);
-      const from = proj?.author_label ?? m.author_name;
+      const from = supportMessageAuthorName(proj?.author_label ?? m.author_name, t);
       for (const a of m.attachments ?? []) {
         out.push({ ...a, from });
       }
     }
     return out;
-  }, [messages, messageDirectoryById]);
+  }, [messages, messageDirectoryById, t]);
 
   const timelineEvents: TimelineEvent[] = useMemo(
     () =>
@@ -2990,10 +3006,12 @@ function DetailDrawerBody({
   const threadMessages: ThreadMessage[] = messages.map((m) => {
     const proj = messageDirectoryById.get(m.id);
     const role = (proj?.author_role ?? m.author_role) as MessageRole;
-    const name =
+    const name = supportMessageAuthorName(
       proj?.author_label ??
-      m.author_name ??
-      operatorReference(t, m.author_user_id ? t('supportCases.detailDrawerBody.user') : t('supportCases.detailDrawerBody.actor'), m.author_user_id ?? role);
+        m.author_name ??
+        operatorReference(t, m.author_user_id ? t('supportCases.detailDrawerBody.user') : t('supportCases.detailDrawerBody.actor'), m.author_user_id ?? role),
+      t,
+    );
     return {
       id: m.id,
       at: String(proj?.sent_at ?? m.sent_at ?? m.created_at ?? new Date().toISOString()),
@@ -3018,6 +3036,7 @@ function DetailDrawerBody({
         }}
       >
         <div>
+          {contactInfo ? <PublicTrackingContactPanel contact={contactInfo} /> : null}
           {reviewInfo ? (
             <PublicTrackingReviewPanel
               review={reviewInfo}
