@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { mkdir } = require('node:fs/promises');
+const { mkdir, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { appOrigins, coreScreens, loopback, origin, ports, startFixture } = require('../../scripts/ci-hosted/preview-sweep-fixture.cjs');
 const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
@@ -10,6 +10,8 @@ const locale = process.env.SWEEP_LOCALE;
 // The page must show this locale's catalog text, so an untranslated value fails once the catalog is translated.
 const emptyMessage = require('../../packages/config/messages/' + locale + '.json').ui.resourcePage.table.empty;
 const output = join(process.env.RUNNER_TEMP, 'signed-in-previews');
+// Each capture's record names the commit the job checked out, so Design reviews screens at one exact commit.
+const commit = process.env.GITHUB_SHA;
 const allowedOrigins = new Set([...appOrigins, origin(ports.fixture)]);
 const viewports = {
   desktop: { width: 1440, height: 900 },
@@ -18,6 +20,7 @@ const viewports = {
 let fixture;
 
 test.beforeAll(async () => {
+  if (!/^[0-9a-f]{40}$/.test(commit ?? '')) throw new Error('Preview captures require the checked-out GITHUB_SHA');
   await mkdir(output, { recursive: true });
   fixture = await startFixture();
 });
@@ -32,6 +35,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
         const path = v2 ? '/operate/shipments' : '/resources/shipments';
         const reader = app === 'portal' ? 'sender_user' : 'dispatcher';
         const checkpoint = stage => console.log('\nSWEEP', app, locale, theme, size, stage);
+        let activeRole;
 
         async function check(state, code, run) {
           try {
@@ -47,6 +51,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
 
         async function withPage(role, state, capture, route = path) {
           checkpoint('session');
+          activeRole = role;
           const account = await check(state, 'new-session', () => fixture.session(role, state));
           const context = await check(state, 'new-context', () => browser.newContext({
             baseURL, viewport, colorScheme: theme, reducedMotion: 'reduce',
@@ -174,13 +179,18 @@ for (const app of ['console', 'console-v2', 'portal']) {
             if (!v2) await expect(page.locator('[data-evidence-mask="context-identity"]')).not.toHaveCount(0);
             await assertMasksUncovered(masks);
           });
+          const name = [app, locale, theme, size, state].join('-');
           await check(state, 'screenshot', () => page.screenshot({
-            path: join(output, [app, locale, theme, size, state].join('-') + '.png'),
+            path: join(output, name + '.png'),
             animations: 'disabled',
             mask: [masks],
             maskColor: '#777777',
             style: 'nextjs-portal { display: none }',
           }));
+          await check(state, 'record', () => writeFile(join(output, name + '.json'), JSON.stringify({
+            image: name + '.png', app, route: new URL(page.url()).pathname, state, role: activeRole,
+            locale, theme, viewport, commit,
+          }, null, 2) + '\n', { flag: 'wx' }));
         }
 
         await withPage(reader, 'empty', async (page, release) => {
