@@ -237,7 +237,7 @@ test('the production Jest gate enforces the inclusive ceiling per file without c
   }
 });
 
-test('Jest keeps active gaps visible without waiving the ceiling and rejects expiry', t => {
+test('Jest keeps active gaps visible without waiving the ceiling or locking out expired target rows', t => {
   const read = fs.readFileSync;
   const rows = [{ ...cold, cohort: 'full-unit' }, cold];
   t.mock.method(fs, 'readFileSync', (name, ...args) =>
@@ -247,7 +247,17 @@ test('Jest keeps active gaps visible without waiving the ceiling and rejects exp
   assert.equal(active.costIssues[0].status, 'gap');
   assert.deepEqual(passingJest([30000], { lane: 'ui' }).costIssues, []);
   assert.deepEqual(passingJest([30001]).reasons, ['FILE_COST_CEILING_EXCEEDED']);
-  assert.throws(() => passingJest([1], { now: '2026-12-17T00:00:00Z' }), /Expired cost gap/);
+  // Target-base gap expiry is enforced by selfcheck against candidate rows, so
+  // an expired target row cannot lock out Jest (including the PR resolving it).
+  const expiredCovered = passingJest([1], { now: '2026-12-17T00:00:00Z' });
+  assert.equal(expiredCovered.ok, true);
+  assert.equal(expiredCovered.costIssues[0].status, 'gap');
+  const expiredUnrelated = passingJest([1], { lane: 'ui', now: '2026-12-17T00:00:00Z' });
+  assert.equal(expiredUnrelated.ok, true);
+  assert.deepEqual(expiredUnrelated.costIssues, []);
+  assert.deepEqual(passingJest([30001], { now: '2026-12-17T00:00:00Z' }).reasons, ['FILE_COST_CEILING_EXCEEDED']);
+  rows.splice(0, rows.length, { ...cold, status: 'bogus' });
+  assert.throws(() => passingJest([1]), /Invalid or duplicate cost gap/);
   rows.length = 0;
   assert.deepEqual(passingJest([30001]).reasons, ['FILE_COST_CEILING_EXCEEDED']);
 });

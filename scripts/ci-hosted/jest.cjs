@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { checkCommand, checkResults } = require('./test-selection-guard.cjs');
-const { jestWalls, assessCost, costDecision, validateGaps, validatePolicy } = require('./file-cost.cjs');
+const { jestWalls, assessCost, costDecision, gapIndex, validatePolicy } = require('./file-cost.cjs');
 const { weightedShards, evidence, partitionPlan, terminalPartition, prLayout, verifyShardPartition } = require('./shard-completeness.cjs');
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { sanitize, failureDetails } = require('./diagnostics.cjs');
@@ -51,13 +51,15 @@ function collectedIds(report, expectedFiles, root, selected = expectedFiles) {
   if (assigned.size !== selected.length || selected.some(file => !files.has(file))) throw new Error('Invalid Jest assignment');
   return ids;
 }
-function jestCostIssues(walls, root, base, lane, now) {
+function jestCostIssues(walls, root, base, lane) {
   const costIssues = [];
   // The hosted guard runs from a temporary directory. Never substitute
   // candidate files for missing or unreadable blobs on a pinned base.
   const read = file => JSON.parse(base ? targetFile(file, base) : fs.readFileSync(file, 'utf8'));
   const policy = validatePolicy(read('config/ci/file-cost-policy.json'));
-  const gaps = validateGaps(read('config/ci/ci-cost-gaps.json'), [], now);
+  // Self-check enforces gap expiry against candidate rows so a PR resolving an
+  // expired target entry is not locked out by target-base Jest shards.
+  const gaps = gapIndex(read('config/ci/ci-cost-gaps.json'));
   const plan = policy.plans.fast.some(mode => mode === process.env.GITHUB_EVENT_NAME || mode === process.env.TIA_MODE)
     ? 'fast' : 'full';
   const cohort = `${plan}-${lane}`;
@@ -75,7 +77,7 @@ function jestCostIssues(walls, root, base, lane, now) {
   return costIssues;
 }
 function evaluate(report, expected, exitCode, root, {
-  expectedFiles, expectedIds, base, lane = 'unit', now = new Date().toISOString(),
+  expectedFiles, expectedIds, base, lane = 'unit',
 } = {}) {
   const failed = new Set();
   const executed = new Set();
@@ -85,7 +87,7 @@ function evaluate(report, expected, exitCode, root, {
   let walls;
   try { walls = jestWalls(report); }
   catch { suiteReasons.add('INVALID_FILE_WALL_TIMES'); }
-  const costIssues = walls ? jestCostIssues(walls, root, base, lane, now) : [];
+  const costIssues = walls ? jestCostIssues(walls, root, base, lane) : [];
   if (costIssues.some(issue => issue.status === 'needs-confirmation')) suiteReasons.add('FILE_COST_CEILING_EXCEEDED');
   let cases = 0;
   let skipped = 0;

@@ -16,7 +16,10 @@ test('FieldOps inventories, discovers and executes the entire lane in band on UI
   const stub = path.join(cwd, 'runner.cjs');
   const blobs = {
     'config/ci/file-cost-policy.json': fs.readFileSync(path.resolve(__dirname, '../../config/ci/file-cost-policy.json'), 'utf8'),
-    'config/ci/ci-cost-gaps.json': '[]',
+    'config/ci/ci-cost-gaps.json': JSON.stringify([{
+      cohort: 'full-unit', file: 'tests/unit/expired.test.js', observations: [],
+      cause: 'cold-history', owner: 'Delivery', original_due: '2020-01-01', status: 'active',
+    }]),
   };
   fs.writeFileSync(stub, `
     const assert = require('node:assert/strict');

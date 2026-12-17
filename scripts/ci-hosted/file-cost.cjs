@@ -216,4 +216,4 @@ function costDecision(index, identity, result) {
   throw new Error('Blocking file cost evidence: ' + result.status);
 }
 
-module.exports = { utc, fileWall, validWall, jestWalls, runTiming, validatePolicy, historyStats, assessCost, validateGaps, costDecision };
+module.exports = { utc, fileWall, validWall, jestWalls, runTiming, validatePolicy, historyStats, assessCost, gapIndex, validateGaps, costDecision };
