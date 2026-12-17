@@ -7,12 +7,12 @@ jest.mock('dns', () => ({
   },
 }));
 
+const pgHostaddr = require('../../../scripts/utils/pg-hostaddr');
 const {
   ensureHostaddr,
-  ensureIpv4Hostname,
   isSupabaseDirectHost,
   isSupabasePoolerHost,
-} = require('../../../scripts/utils/pg-hostaddr');
+} = pgHostaddr;
 
 describe('utils/pg-hostaddr', () => {
   beforeEach(() => {
@@ -41,31 +41,35 @@ describe('utils/pg-hostaddr', () => {
     expect(mockResolve4).not.toHaveBeenCalled();
   });
 
-  test('ensureIpv4Hostname rewrites supabase host to ipv4 literal', async () => {
-    mockResolve4.mockResolvedValue(['192.0.2.10']);
+  test('ensureHostaddr keeps existing hostaddr unchanged without lookup', async () => {
+    const dsn = (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'sslmode=require&hostaddr=192.0.2.10'].join(""));
 
-    const dsn = (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'sslmode=require'].join(""));
-    const actual = await ensureIpv4Hostname(dsn);
-
-    expect(actual).toBe((['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'192.0.2.10',":",'5432',"/",'postgres',"?",'sslmode=require'].join("")));
-  });
-
-  test('ensureIpv4Hostname keeps ipv4 host unchanged', async () => {
-    const dsn = (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'192.0.2.10',":",'5432',"/",'postgres',"?",'sslmode=require'].join(""));
-
-    const actual = await ensureIpv4Hostname(dsn);
+    const actual = await ensureHostaddr(dsn);
 
     expect(actual).toBe(dsn);
     expect(mockResolve4).not.toHaveBeenCalled();
   });
 
-  test('ensureIpv4Hostname keeps original DSN when lookup fails', async () => {
+  test('ensureHostaddr keeps ipv4 host unchanged', async () => {
+    const dsn = (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'192.0.2.10',":",'5432',"/",'postgres',"?",'sslmode=require'].join(""));
+
+    const actual = await ensureHostaddr(dsn);
+
+    expect(actual).toBe(dsn);
+    expect(mockResolve4).not.toHaveBeenCalled();
+  });
+
+  test('ensureHostaddr keeps original DSN when lookup fails', async () => {
     mockResolve4.mockRejectedValue(new Error('lookup failed'));
 
     const dsn = (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'sslmode=require'].join(""));
-    const actual = await ensureIpv4Hostname(dsn);
+    const actual = await ensureHostaddr(dsn);
 
     expect(actual).toBe(dsn);
+  });
+
+  test('does not export IP-literal hostname rewriting helper ensureIpv4Hostname', () => {
+    expect(pgHostaddr.ensureIpv4Hostname).toBeUndefined();
   });
 
   test('distinguishes Supabase direct and pooler hosts', () => {
