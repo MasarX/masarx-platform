@@ -175,8 +175,14 @@ test('the unit and UI jobs bind the reporter to the uploaded Jest result', () =>
   for (const lane of ['unit', 'ui']) {
     const job = workflow.jobs[lane];
     const upload = job.steps.findIndex(step => step.id === 'jest_report');
-    const report = job.steps[upload + 1];
+    const report = job.steps[upload + 2];
     expect(upload).toBeGreaterThanOrEqual(0);
+    expect(job.steps[upload]['continue-on-error']).toBe(true);
+    expect(job.steps[upload + 1]).toEqual({
+      name: 'Require successful upload',
+      if: "always() && steps.jest_report.outcome == 'failure'",
+      run: 'exit 1',
+    });
     expect(job.steps[upload].uses).toMatch(/^actions\/upload-artifact@/);
     expect(job.steps[upload].with.name).toBe('${{ env.JEST_ARTIFACT_NAME }}');
     expect(job.env.JEST_ARTIFACT_NAME).toMatch(new RegExp('^' + lane + '-summary-'));

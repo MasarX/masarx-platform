@@ -142,8 +142,19 @@ async function checkDatabaseLog(temp) {
     assert.match(job, /steps:(?: &database_build_steps)?\n      - name: Record database job start\n        run: echo "JOB_STARTED_AT=\$\(date \+%s\)" >> "\$GITHUB_ENV"\n/, jobId);
     assert.match(job, /id: qualification\n +if: steps\.subject\.outputs\.present == 'true'\n +run: node scripts\/ci-hosted\/backend\.cjs\n/, jobId);
     if (!/^      PGTAP_SHARD:/m.test(job)) hostedBuilds.push(jobId);
-    assert.match(job, /- name: Upload Postgres server log\n +if: \$\{\{ !cancelled\(\) && steps\.qualification\.outputs\.postgres_log == 'true' \}\}\n +uses: actions\/upload-artifact@[a-f0-9]{40}/, jobId);
-    assert.match(job, /path: ci-reports\/postgres-server\.log\n +if-no-files-found: ignore\n +retention-days: 1\n/, jobId);
+    const uploadId = jobId === 'database-build' ? 'upload_backend_postgres_log' : 'upload_pgtap_postgres_log';
+    const steps = job.split(/^      - /m);
+    const index = steps.findIndex(step => step.startsWith('name: Upload Postgres server log\n'));
+    assert.ok(index > 0, jobId + ' missing Postgres log upload');
+    const upload = steps[index];
+    assert.match(upload, /^name: Upload Postgres server log\n +if: \$\{\{ !cancelled\(\) && steps\.qualification\.outputs\.postgres_log == 'true' \}\}\n/, jobId);
+    assert.equal(upload.match(/^        id: (\S+)$/m)?.[1], uploadId, jobId);
+    assert.match(upload, /^        continue-on-error: true\n        uses: actions\/upload-artifact@[a-f0-9]{40}(?: #.*)?$/m, jobId);
+    assert.match(upload, /path: ci-reports\/postgres-server\.log\n +if-no-files-found: ignore\n +retention-days: 1\n +include-hidden-files: false\n$/, jobId);
+    assert.equal(steps[index + 1], `name: Require successful upload
+        if: always() && steps.${uploadId}.outcome == 'failure'
+        run: exit 1
+`, jobId + ' must fail on a failed Postgres log upload');
   }
   assert.deepEqual(hostedBuilds, ['database-build']);
   assert.equal(needsHostedDatabaseInit({
