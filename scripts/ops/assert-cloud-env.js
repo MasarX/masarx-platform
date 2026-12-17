@@ -5,6 +5,7 @@
  * This enforces "live cloud tests only" (no localhost, no mocks) for gating.
  */
 /* eslint-disable no-console */
+const net = require('net');
 const { loadEnv } = require('../utils/load-env');
 const { getJwtRole } = require('../utils/jwt');
 const { resolveConfig: resolveGuardedEgressProxyProofConfig } = require('./verify-api-caller-guarded-egress-proxy');
@@ -106,11 +107,108 @@ function isSupabaseHost(host) {
   return /\.supabase\.(co|com)$/i.test(String(host || '').trim());
 }
 
-function isIpLiteralHost(host) {
-  const normalized = String(host || '').trim();
+function stripHostBrackets(host) {
+  return String(host || '').trim().replace(/^\[|\]$/g, '');
+}
+
+function isLoopbackOrLocalHost(host) {
+  const normalized = stripHostBrackets(host).toLowerCase();
   if (!normalized) return false;
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(normalized)) return true;
-  return normalized.includes(':');
+  // objectives:allow LOCALHOST Justification: guard rejects localhost/loopback addresses to enforce cloud usage
+  return (
+    normalized === 'localhost'
+    || normalized === '0.0.0.0'
+    || normalized === '::1'
+    || normalized === '::'
+    || normalized === '0:0:0:0:0:0:0:1'
+    || normalized === '0:0:0:0:0:0:0:0'
+    || /^127(?:\.\d{1,3}){3}$/.test(normalized)
+    || /^::ffff:(?:127(?:\.\d{1,3}){3}|7f[0-9a-f]{2}:[0-9a-f]{1,4}|0\.0\.0\.0|0:0)$/i.test(normalized)
+    || /\.local$/i.test(normalized)
+  );
+}
+
+function extractPgConnectionParams(dsn) {
+  const v = String(dsn || '').trim();
+  const params = {
+    hosts: [],
+    hostaddrs: [],
+    hasService: false,
+  };
+  if (!v) return params;
+
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) {
+    const collectSearchParams = (searchParams) => {
+      for (const [rawKey, rawVal] of searchParams.entries()) {
+        const key = String(rawKey || '').trim().toLowerCase();
+        const val = String(rawVal || '').trim();
+        if (!val) continue;
+        if (key === 'service' || key === 'servicefile') {
+          params.hasService = true;
+        } else if (key === 'host') {
+          for (const entry of val.split(',')) {
+            const item = entry.trim();
+            if (item) params.hosts.push(item);
+          }
+        } else if (key === 'hostaddr') {
+          for (const entry of val.split(',')) {
+            const item = entry.trim();
+            if (item) params.hostaddrs.push(item);
+          }
+        }
+      }
+    };
+    try {
+      const rewritten = v.replace(/^[a-z][a-z0-9+.-]*:\/\//i, (m) =>
+        m.toLowerCase().startsWith('http') ? m : 'http://',
+      );
+      const u = new URL(rewritten);
+      collectSearchParams(u.searchParams);
+      return params;
+    } catch {
+      const withoutScheme = v.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+      const queryIdx = withoutScheme.indexOf('?');
+      const beforeQuery = queryIdx >= 0 ? withoutScheme.slice(0, queryIdx) : withoutScheme;
+      const authority = beforeQuery.split('/')[0];
+      const hostSection = authority.includes('@') ? authority.slice(authority.lastIndexOf('@') + 1) : authority;
+      if (hostSection.includes(',')) {
+        for (const rawEntry of hostSection.split(',')) {
+          const trimmed = rawEntry.trim();
+          const entryHost = trimmed.startsWith('[')
+            ? trimmed.replace(/\]:\d+$/, ']')
+            : trimmed.split(':')[0];
+          if (entryHost) params.hosts.push(entryHost);
+        }
+      }
+      if (queryIdx >= 0) {
+        const rawQuery = withoutScheme.slice(queryIdx + 1).split('#')[0];
+        collectSearchParams(new URLSearchParams(rawQuery));
+      }
+      return params;
+    }
+  }
+
+  const kvRegex = /\b(host|hostaddr|service|servicefile)=('[^']*'|"[^"]*"|[^\s]+)/gi;
+  let match;
+  while ((match = kvRegex.exec(v)) !== null) {
+    const key = String(match[1] || '').toLowerCase();
+    const val = String(match[2] || '').replace(/^['"]|['"]$/g, '').trim();
+    if (!val) continue;
+    if (key === 'service' || key === 'servicefile') {
+      params.hasService = true;
+    } else if (key === 'host') {
+      for (const entry of val.split(',')) {
+        const item = entry.trim();
+        if (item) params.hosts.push(item);
+      }
+    } else if (key === 'hostaddr') {
+      for (const entry of val.split(',')) {
+        const item = entry.trim();
+        if (item) params.hostaddrs.push(item);
+      }
+    }
+  }
+  return params;
 }
 
 function normalizeHostLike(value) {
@@ -183,22 +281,6 @@ function parseAllowedCustomSupabaseHosts(value) {
     .filter(Boolean);
 }
 
-function isDbSmokeHostFallbackSelected(env) {
-  const selected = String(env?.DB_SMOKE_SELECTED_DSN_NAME || '').trim();
-  return /(?:\+ipv4host|\+hostaddr)$/i.test(selected);
-}
-
-function isSelectedDbHostFallback(env, dbUrl) {
-  const explicitSelections = [
-    String(env?.DATABASE_URL_SELECTED_DSN_NAME || '').trim(),
-    String(env?.DB_SMOKE_SELECTED_DSN_NAME || '').trim(),
-  ].filter(Boolean);
-  if (explicitSelections.some((selected) => /(?:\+ipv4host|\+hostaddr)$/i.test(selected))) {
-    return true;
-  }
-  return /\bhostaddr=\d{1,3}(?:\.\d{1,3}){3}\b/i.test(String(dbUrl || '').trim());
-}
-
 function validateCloudEnv({ env } = {}) {
   const processEnv = env || process.env;
   const dbUrl = requireEnv(processEnv, 'DATABASE_URL');
@@ -240,31 +322,35 @@ function validateCloudEnv({ env } = {}) {
   const host = parsePgHost(dbUrl);
   if (!host) throw new Error('Could not parse DATABASE_URL host');
 
-  // objectives:allow LOCALHOST Justification: guard rejects localhost/127.0.0.1 to enforce cloud usage
   // Disallow local endpoints for gating
-  const localHosts = ['localhost', '127.0.0.1'];
-  if (localHosts.includes(host) || /\.local$/i.test(host)) {
+  if (isLoopbackOrLocalHost(host)) {
     throw new Error(`DATABASE_URL must point to cloud; got host=${host}`);
   }
 
-  const canonicalFallbackHosts = [
-    parsePgHost(String(processEnv.DATABASE_URL_DIRECT || '')),
-    parsePgHost(String(processEnv.DATABASE_URL_POOLER || '')),
-  ].filter(Boolean);
-  const hasCanonicalSupabaseFallback = canonicalFallbackHosts.some((candidateHost) =>
-    isSupabaseHost(candidateHost),
-  );
-  const dbSmokeFallbackSelected = isDbSmokeHostFallbackSelected(processEnv);
-  const selectedDbHostFallback = isSelectedDbHostFallback(processEnv, dbUrl);
-
-  // Enforce Supabase cloud endpoints for this repository.
-  // Allow temporary db-smoke hostaddr/ipv4 fallback only when canonical direct/pooler DSN
-  // still resolves to a Supabase host, preserving fail-closed source validation.
-  // Preview/project env overlays can also persist the selected fallback candidate explicitly
-  // via DATABASE_URL_SELECTED_DSN_NAME when the canonical direct/pooler DSNs remain intact.
+  // Enforce Supabase cloud endpoints for this repository on the configured route.
   if (!isSupabaseHost(host)) {
-    if (!((dbSmokeFallbackSelected || selectedDbHostFallback) && hasCanonicalSupabaseFallback)) {
-      throw new Error(`DATABASE_URL host must end with .supabase.co or .supabase.com; got ${host}`);
+    throw new Error(`DATABASE_URL host must end with .supabase.co or .supabase.com; got ${host}`);
+  }
+
+  const pgParams = extractPgConnectionParams(dbUrl);
+  if (pgParams.hasService) {
+    throw new Error('DATABASE_URL must not use service or servicefile parameters');
+  }
+  for (const paramHost of pgParams.hosts) {
+    if (isLoopbackOrLocalHost(paramHost)) {
+      throw new Error(`DATABASE_URL must point to cloud; got host=${paramHost}`);
+    }
+    if (!isSupabaseHost(paramHost)) {
+      throw new Error(`DATABASE_URL host must end with .supabase.co or .supabase.com; got ${paramHost}`);
+    }
+  }
+  for (const paramHostaddr of pgParams.hostaddrs) {
+    const normalizedAddr = stripHostBrackets(paramHostaddr);
+    if (isLoopbackOrLocalHost(normalizedAddr)) {
+      throw new Error(`DATABASE_URL must point to cloud; got hostaddr=${paramHostaddr}`);
+    }
+    if (net.isIP(normalizedAddr) === 0) {
+      throw new Error(`DATABASE_URL hostaddr must be a valid IP literal; got ${paramHostaddr}`);
     }
   }
 
@@ -390,6 +476,5 @@ module.exports = {
   parseProjectRefFromSupabaseHost,
   parseProjectRefFromJwtClaims,
   parseAllowedCustomSupabaseHosts,
-  isSelectedDbHostFallback,
   validateCloudEnv,
 };

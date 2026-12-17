@@ -2,10 +2,8 @@ const { supabasePoolerHost } = require('../../fixtures/builders/hosts');
 
 const eastPooler1 = supabasePoolerHost(1, 'us-test-1');
 
-const {
-  isSelectedDbHostFallback,
-  validateCloudEnv,
-} = require('../../../scripts/ops/assert-cloud-env');
+const assertCloudEnv = require('../../../scripts/ops/assert-cloud-env');
+const { validateCloudEnv } = assertCloudEnv;
 
 function b64url(obj) {
   return Buffer.from(JSON.stringify(obj))
@@ -199,7 +197,11 @@ describe('assert-cloud-env', () => {
     ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com/i);
   });
 
-  test('allows db-smoke ipv4host fallback when canonical direct/pooler DSN remains supabase', () => {
+  test('does not expose the removed temporary fallback helper', () => {
+    expect(assertCloudEnv.isSelectedDbHostFallback).toBeUndefined();
+  });
+
+  test('rejects non-supabase DATABASE_URL host even with db-smoke ipv4host marker and canonical fallback env', () => {
     expect(() =>
       validateCloudEnv({
         env: baseEnv({
@@ -213,10 +215,10 @@ describe('assert-cloud-env', () => {
           LABEL_RENDERER_DB_JWT: makeJwt({ role: 'edge_label_renderer_role' }),
         }),
       }),
-    ).not.toThrow();
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com/i);
   });
 
-  test('allows explicitly selected preview ipv4 fallback when canonical direct/pooler DSN remains supabase', () => {
+  test('rejects non-supabase DATABASE_URL host even with selected preview ipv4host/hostaddr markers and canonical pooler DSN', () => {
     expect(() =>
       validateCloudEnv({
         env: baseEnv({
@@ -232,27 +234,19 @@ describe('assert-cloud-env', () => {
           LABEL_RENDERER_DB_JWT: makeJwt({ role: 'edge_label_renderer_role' }),
         }),
       }),
-    ).not.toThrow();
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com/i);
   });
 
-  test('recognizes hostaddr fallback on selected preview DATABASE_URL', () => {
-    expect(
-      isSelectedDbHostFallback(
-        {
-          DATABASE_URL:
-            (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'hostaddr=192.0.2.10'].join("")),
-        },
-        (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'hostaddr=192.0.2.10'].join("")),
-      ),
-    ).toBe(true);
-  });
-
-  test('rejects db-smoke fallback when canonical DSN proof is missing', () => {
+  test('rejects non-supabase DATABASE_URL host even when hostaddr query param and canonical DSNs are present', () => {
     expect(() =>
       validateCloudEnv({
         env: baseEnv({
-          DATABASE_URL: (['postgresql',":","/","/",'postgres',":",'pass',"@",'192.0.2.10',":",'5432',"/",'postgres'].join("")),
-          DB_SMOKE_SELECTED_DSN_NAME: 'DATABASE_URL+ipv4host',
+          DATABASE_URL: (['postgresql',":","/","/",'postgres',":",'pass',"@",'evil.example.invalid',":",'5432',"/",'postgres',"?",'hostaddr=192.0.2.10'].join("")),
+          DATABASE_URL_DIRECT: (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres'].join("")),
+          DATABASE_URL_POOLER:
+            (['postgresql',":","/","/",'postgres.abcdefghijklmnopqrst',":",'fake-db-password',"@",eastPooler1,":",'5432',"/",'postgres'].join("")),
+          DB_SMOKE_SELECTED_DSN_NAME: 'DATABASE_URL_POOLER+hostaddr',
+          DATABASE_URL_SELECTED_DSN_NAME: 'DATABASE_URL_POOLER+hostaddr',
           EDGE_REQUIRE_DB_JWT: '1',
           API_GATEWAY_DB_JWT: makeJwt({ role: 'edge_api_gateway_role' }),
           WEBHOOK_DB_JWT: makeJwt({ role: 'edge_webhook_role' }),
@@ -261,6 +255,122 @@ describe('assert-cloud-env', () => {
         }),
       }),
     ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com/i);
+  });
+
+  test('accepts canonical Supabase pooler DATABASE_URL with explicit non-loopback hostaddr', () => {
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          DATABASE_URL: (['postgresql',":","/","/",'postgres.abcdefghijklmnopqrst',":",'fake-db-password',"@",eastPooler1,":",'5432',"/",'postgres',"?",'sslmode=require&hostaddr=192.0.2.10'].join("")),
+          EDGE_REQUIRE_DB_JWT: '1',
+          API_GATEWAY_DB_JWT: makeJwt({ role: 'edge_api_gateway_role' }),
+          WEBHOOK_DB_JWT: makeJwt({ role: 'edge_webhook_role' }),
+          API_CALLER_DB_JWT: makeJwt({ role: 'edge_api_caller_role' }),
+          LABEL_RENDERER_DB_JWT: makeJwt({ role: 'edge_label_renderer_role' }),
+        }),
+      }),
+    ).not.toThrow();
+  });
+
+  test('rejects canonical Supabase URL when hostaddr, host, or service params divert to loopback or non-Supabase targets', () => {
+    const validJwtEnv = {
+      EDGE_REQUIRE_DB_JWT: '1',
+      API_GATEWAY_DB_JWT: makeJwt({ role: 'edge_api_gateway_role' }),
+      WEBHOOK_DB_JWT: makeJwt({ role: 'edge_webhook_role' }),
+      API_CALLER_DB_JWT: makeJwt({ role: 'edge_api_caller_role' }),
+      LABEL_RENDERER_DB_JWT: makeJwt({ role: 'edge_label_renderer_role' }),
+    };
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'hostaddr=127.0.0.1'].join("")),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must point to cloud; got hostaddr=127\.0\.0\.1/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'hostaddr=::1'].join("")),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must point to cloud; got hostaddr=::1/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'hostaddr=not-an-ip'].join("")),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL hostaddr must be a valid IP literal/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'host=evil.example.invalid'].join("")),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com; got evil\.example\.invalid/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'service=local'].join("")),
+        }),
+      }),
+    ).toThrow(/must not use service or servicefile/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co:5432,evil.example.invalid:5432',"/",'postgres'].join("")),
+        }),
+      }),
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com; got evil\.example\.invalid/i);
+  });
+
+  test('validates libpq key-value DATABASE_URL strictly without allowing hostaddr-only routes', () => {
+    const validJwtEnv = {
+      EDGE_REQUIRE_DB_JWT: '1',
+      API_GATEWAY_DB_JWT: makeJwt({ role: 'edge_api_gateway_role' }),
+      WEBHOOK_DB_JWT: makeJwt({ role: 'edge_webhook_role' }),
+      API_CALLER_DB_JWT: makeJwt({ role: 'edge_api_caller_role' }),
+      LABEL_RENDERER_DB_JWT: makeJwt({ role: 'edge_label_renderer_role' }),
+    };
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host=db.abcdefghijklmnopqrst.supabase.co hostaddr=192.0.2.10 port=5432 dbname=postgres',
+        }),
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'hostaddr=192.0.2.10 port=5432 dbname=postgres',
+        }),
+      }),
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com; got 192\.0\.2\.10/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host=db.abcdefghijklmnopqrst.supabase.co hostaddr=127.0.0.1 port=5432 dbname=postgres',
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must point to cloud; got hostaddr=127\.0\.0\.1/i);
   });
 
   test('rejects custom SUPABASE_URL host unless explicitly allowed', () => {
