@@ -78,3 +78,34 @@ test.each(['stop', 'start'])('reports the timed-out service during %s without ra
   expect(clone).toHaveBeenCalledTimes(step === 'stop' ? 0 : 1);
   expect(checked.mock.calls.filter(([, args]) => args[0] === 'start')).toHaveLength(step === 'stop' ? 0 : 2);
 });
+
+test.each(['pause', 'unpause'])('fails a rollback snapshot on %s timeout and resumes every confirmed pause', async step => {
+  const checked = jest.fn(async (_command, args) => {
+    if (args[0] === 'ps') return names;
+    if (args[0] === step && args.at(-1) === auth) {
+      throw Object.assign(new Error('Synthetic daemon detail'), { failure: { timeout: true } });
+    }
+    return '';
+  });
+  const clone = jest.fn();
+  const summary = { stages: [] };
+  const error = await withHostedCloneServices({ checked, env, project, summary, pause: true }, clone).catch(error => error);
+  expect(error.message).toBe(`Docker ${step} timed out for supabase_auth`);
+  expect(error.failure).toEqual({ timeout: true });
+  expect(clone).toHaveBeenCalledTimes(step === 'pause' ? 0 : 1);
+  expect(checked.mock.calls.slice(1).map(([, args, , timeout]) => [args, timeout])).toEqual([
+    [['pause', storage], 15000],
+    [['pause', auth], 15000],
+    [['unpause', storage], 15000],
+    ...(step === 'unpause' ? [[['unpause', auth], 15000]] : []),
+  ]);
+});
+
+test('resumes rollback clients after a failed copy and preserves its error', async () => {
+  const checked = jest.fn().mockResolvedValueOnce(names).mockResolvedValue('');
+  const failure = new Error('Synthetic copy failure');
+  const clone = jest.fn().mockRejectedValue(failure);
+  const summary = { stages: [] };
+  await expect(withHostedCloneServices({ checked, env, project, summary, pause: true }, clone)).rejects.toBe(failure);
+  expect(checked.mock.calls.slice(3).map(([, args]) => args)).toEqual([['unpause', storage], ['unpause', auth]]);
+});
