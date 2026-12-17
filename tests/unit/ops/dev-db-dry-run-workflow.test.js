@@ -68,7 +68,7 @@ test('runs the API proof only after successful DEV health and Edge publication f
     "needs.dev-health.result == 'success' && needs.database.result == 'success'",
     "needs.database.outputs.edge_deployed == 'true'",
   ].join(' && '));
-  const [check, results] = proof.steps.slice(-2);
+  const [check, results] = proof.steps.slice(-3);
   expect(check.run).toBe('node scripts/deploy/dev-api-caller-proof.cjs');
   expect(check.env.API_CALLER_PUBLICATION).toBe('${{ needs.database.outputs.api_caller_publication }}');
   expect(check.env.SUPABASE_PROJECT_REF).toBe('${{ vars.SUPABASE_PROJECT_REF }}');
@@ -78,6 +78,7 @@ test('runs the API proof only after successful DEV health and Edge publication f
   expect(results.with).toEqual({
     name: 'dev-api-caller-proof-results-${{ github.run_id }}-${{ github.run_attempt }}',
     path: '${{ runner.temp }}/api-caller-proof-results.json',
+    'retention-days': 3, 'include-hidden-files': false,
     'if-no-files-found': 'error',
   });
   expect(workflow.jobs.summary.needs).toContain('api-caller-proof');
