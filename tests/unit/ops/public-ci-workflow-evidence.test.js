@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { matrixAxisValues } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const {
-  databaseCheckoutCondition, fullEvent, readWorkflow, workflow, workflowSource,
+  databaseCheckoutCondition, fullEvent, readWorkflow, runnerLegReset, workflow, workflowSource,
 } = require('./public-ci-workflow.fixture');
 
 describe('public CI workflow contract', () => {
@@ -342,7 +342,7 @@ describe('public CI workflow contract', () => {
       fs.writeFileSync(environment, '');
       return spawnSync('bash', ['-eo', 'pipefail', '-c', source], {
         cwd, encoding: 'utf8', env: {
-          ...process.env, RUNNER_TEMP: root, GITHUB_OUTPUT: output, GITHUB_ENV: environment, GITHUB_REPOSITORY: 'example/project',
+          ...process.env, ...runnerLegReset, RUNNER_TEMP: root, GITHUB_OUTPUT: output, GITHUB_ENV: environment, GITHUB_REPOSITORY: 'example/project',
           GITHUB_SERVER_URL: pathToFileURL(root).href.replace(/\/$/, ''), GITHUB_EVENT_NAME: 'workflow_dispatch',
           GITHUB_RUN_ID: '50088097148', GITHUB_RUN_ATTEMPT: '1', DEFAULT_BRANCH: 'main', PR_HEAD: '', POLICY_BASE: '', ...extra,
         },
