@@ -548,15 +548,12 @@ jobs:
     outputs:
       jest_plan: ${{ matrix.shard == 1 && steps.jest_gate.outputs.plan || '' }}
       jest_1: ${{ matrix.shard == 1 && steps.jest_gate.outputs.reports || '' }}
-      jest_2: ${{ matrix.shard == 2 && steps.jest_gate.outputs.reports || '' }}
       partition_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.partition_inventory || '' }}
       ui_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}
       self_gate_unit_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.unit || '' }}
-      self_gate_unit_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.unit || '' }}
       provenance_1: ${{ matrix.shard == 1 && steps.evidence.outputs.provenance || '' }}
       provenance_2: ${{ matrix.shard == 2 && steps.evidence.outputs.provenance || '' }}
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
-      self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -665,7 +662,7 @@ jobs:
       - *timing_work
       - name: Run subject
         id: jest_gate
-        timeout-minutes: 5
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 7 || 5 }}
         if: >-
           ${{ !cancelled() && steps.install.outcome == 'success' && steps.unit_subject.outputs.present == 'true'
           && (steps.deno.outcome == 'success' || steps.deno.outcome == 'skipped')
@@ -702,10 +699,12 @@ jobs:
             | .tests[] | select(.fullName | contains("checks the frozen Edge lock with a "))
             | "\(.status) \(.fullName)"' ci-reports/jest-results.unit.*-of-*.json
       - name: Check proposed test-result capture
+        timeout-minutes: 3
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.unit_subject.outputs.present == 'true' }}
         env:
           JEST_DIAGNOSTIC_PROPOSAL: '1'
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
+          JEST_SHARD: '8/8'
         run: |
           if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/jest-discovery.cjs scripts/ci-hosted/test-selection-guard.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
             node scripts/ci-hosted/jest.cjs unit
@@ -841,7 +840,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1]' || '[1, 2]') }}
     env:
       HOSTED_JEST_LANE: unit
       JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1033,9 +1032,9 @@ jobs:
             echo "Preview sweep locale: $locale"
             SWEEP_LOCALE="$locale" node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
               sed -u -nE \
-                -e '/^SWEEP (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (session|loading|empty|error|denied|dashboard|complete)$/p' \
-                -e '/^SWEEP-GEOM (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard) [0-9]+ [0-9]+ (-?[0-9]+\.[0-9]{3} ){2}([0-9]+\.[0-9]{3} ){2}(0\.[0-9]{9}|1\.000000000)$/p' \
-                -e '/^SWEEP-FAIL (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard) (new-session|new-context|route-guard|session-cookie|init-session|new-page|open-shell|shell-theme|open-mobile-menu|follow-route-link|close-mobile-menu|open-route|signed-in|marker|marker-in-view|language|direction|theme|mask-covered|screenshot|close-context)$/p' \
+                -e '/^SWEEP (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (session|loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create|complete)$/p' \
+                -e '/^SWEEP-GEOM (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create) [0-9]+ [0-9]+ (-?[0-9]+\.[0-9]{3} ){2}([0-9]+\.[0-9]{3} ){2}(0\.[0-9]{9}|1\.000000000)$/p' \
+                -e '/^SWEEP-FAIL (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create) (new-session|new-context|route-guard|session-cookie|init-session|new-page|open-shell|shell-theme|open-mobile-menu|follow-route-link|close-mobile-menu|open-route|signed-in|marker|marker-in-view|language|direction|theme|mask-covered|screenshot|close-context)$/p' \
                 -e 's/^SWEEP-ERROR (Error: )?strict mode violation: .* resolved to ([0-9]+) elements:$/SWEEP-ERROR strict mode violation: resolved to \2 elements/p' \
                 -e 's/^SWEEP-ERROR *(Error: |- )?(expect\(locator\)\.toBeVisible\(\) failed|Timeout: +[0-9]+ms|Target page, context or browser has been closed|Page crashed|Frame was detached|Execution context was destroyed, most likely because of a navigation)\.?$/SWEEP-ERROR \2/p' \
                 -e '/^PLAYWRIGHT-TERMINAL planned=[0-9]+ executed=[0-9]+ (ok|failed( [A-Z_]+)+)$/p'
@@ -1416,13 +1415,15 @@ jobs:
               ui_out = needs.get('ui', {}).get('outputs', {})
               for key, expected_val in (
                   ('self_gate_unit_1', expected_unit),
-                  ('self_gate_unit_2', expected_unit),
                   ('self_gate_ui_1', expected_ui),
-                  ('self_gate_ui_2', expected_ui),
               ):
                   actual = unit_out.get(key, '')
                   if actual != expected_val:
                       print(f'unit.{key}: {actual!r} != append-only {expected_val!r}; FAIL')
+                      good = False
+              for key in ('self_gate_unit_2', 'self_gate_ui_2'):
+                  if unit_out.get(key, ''):
+                      print(f'unit.{key}: unexpected leg-2 output on PR; FAIL')
                       good = False
               for key in ('self_gate_ui_1', 'self_gate_ui_2'):
                   actual = ui_out.get(key, '')
@@ -1471,8 +1472,12 @@ jobs:
                ['unit', 'ui', 'typecheck', 'console_v2_vitest'].some(key => !['true', 'false'].includes(selector[key])))) {
             throw new Error('Invalid selection or PR pin');
           }
-          for (const [job, outputs] of [['unit', unit], ['ui', reports]]) {
-            for (const leg of ['1', '2']) {
+          const unitLegs = process.env.GITHUB_EVENT_NAME === 'pull_request' ? ['1'] : ['1', '2'];
+          if (process.env.GITHUB_EVENT_NAME === 'pull_request' && unit.provenance_2) {
+            throw new Error('Unexpected unit provenance');
+          }
+          for (const [job, outputs, legs] of [['unit', unit, unitLegs], ['ui', reports, ['1', '2']]]) {
+            for (const leg of legs) {
               if (!matches(JSON.parse(outputs['provenance_' + leg]), job, leg)) throw new Error('Invalid ' + job + ' provenance');
             }
           }

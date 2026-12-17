@@ -30,6 +30,37 @@ const shipmentsNavigation = {
   id: 'operate', label: 'Operate', label_ar: 'التشغيل',
   items: [{ id: 'shipments', label: 'Shipments', label_ar: 'الشحنات', href: '/resources/shipments' }],
 };
+// Core screens beyond Shipments and the home dashboard. Each sweep role reaches one state per screen, and
+// `region` names the visible element that shows it (`phone` where the phone layout differs). `pickups.read`
+// belongs to no sweep role, so Console V2 Pickups shows the permission-denied state.
+const coreScreens = {
+  console: [
+    { screen: 'dispatch', path: '/operations/routes', role: 'dispatcher', region: '[data-testid="console-route-operations-ready"]' },
+  ],
+  'console-v2': [
+    { screen: 'home', path: '/', role: 'dispatcher', region: '.state--empty' },
+    { screen: 'dispatch', path: '/operate/dispatch', role: 'dispatcher', region: '.state--empty',
+      phone: '[data-testid="dispatch-phone-panel-runs"]' },
+    { screen: 'pickups', path: '/operate/pickups', role: 'dispatcher', region: '.state--denied' },
+    { screen: 'exceptions', path: '/operate/exceptions', role: 'dispatcher', region: '.state--empty' },
+    { screen: 'tracking', path: '/operate/tracking-map', role: 'dispatcher', region: '.tracking-map-layout' },
+    { screen: 'cod', path: '/finance/cod', role: 'finance_viewer', region: '.state--empty' },
+  ],
+  portal: [
+    { screen: 'create', path: '/resources/shipments/new', role: 'sender_user', region: '[data-testid="portal-shipment-manual-create-ready"]' },
+  ],
+};
+const screenStates = new Set(Object.values(coreScreens).flat().map(({ screen }) => screen));
+// Settings the core screens resolve before they render. The map policy names no tile provider,
+// so the tracking map requests no external tiles.
+const screenSettings = {
+  map_policy: {
+    clustering: { enabled: true, grid_px: 32, min_count: 5, show_legend: true },
+    default_viewport: { minLat: 24.62, maxLat: 24.81, minLng: 46.55, maxLng: 46.8 },
+    zoom_padding: { lat: 0.01, lng: 0.01 },
+  },
+  cod_policy: { handover_sla_hours: 48, variance_tolerance_sar: 0, handover: { window_hours: 48, variance_threshold_sar: 0 } },
+};
 const journeyNavigation = [
   { id: 'operations', label: 'Operations', items: [
     { id: 'route-plans', label: 'Route plans', href: '/resources/route_plans', resource: 'route_plans', capability: 'route_plans.read' },
@@ -92,6 +123,15 @@ function createFixture(credentials = {}) {
       case 'ui_settings_preview_v1':
       case 'ui_table_views_v1': return reply(200, {});
       case 'list_lookup_values_v1': return reply(200, []);
+      case 'resolve_console_settings_v1': {
+        const { p_category: category } = await readBody(request);
+        if (!screenStates.has(state) || !Object.hasOwn(screenSettings, category)) break;
+        return reply(200, [{ value: screenSettings[category], scope_type: 'global', scope_id: null,
+          scope_path: [{ scope_type: 'global', scope_id: null }], version: 1, settings_resolution_id: randomUUID() }]);
+      }
+      case 'compute_cod_payment_collection_summary_v1':
+        if (!screenStates.has(state)) break;
+        return reply(200, { expected_amount: 0, collected_amount: 0, remitted_amount: 0, variance_amount: 0 });
       case 'ui_dashboard_config_v1':
         if (state === 'journey' || state === 'dashboard') return reply(200, {});
         break;
@@ -210,4 +250,4 @@ if (require.main === module) {
     .catch(() => { console.error('Signed-in journey fixture setup failed'); process.exitCode = 1; });
 }
 
-module.exports = { loopback, ports, origin, appOrigins, createFixture, startFixture };
+module.exports = { loopback, ports, origin, appOrigins, coreScreens, createFixture, startFixture };
