@@ -10,7 +10,7 @@ jest.mock('node:child_process', () => {
 const { execFileSync, spawnSync } = require('node:child_process');
 const { execFileSync: run } = jest.requireActual('node:child_process');
 const {
-  hostedAdmissionPlan, loadHostedWorkflows, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, peakHostedJobs, workflowAt, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 
 const root = path.resolve(__dirname, '../../..');
@@ -141,4 +141,17 @@ test('reserve an image runner only for main revisions that still publish on push
   expect(hostedAdmissionPlan(workflows, legacy, 'pull_request').reserve[publisher]).toBe(1);
   expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').reserve[publisher]).toBeUndefined();
   expect(hostedAdmissionPlan(workflows, workflows, 'workflow_dispatch', 'dev-container-images.yml').planned).toBe(1);
+});
+
+test('consolidates public-ci unit shard matrix to [1] on pull_request while preserving [1, 2] on full CI', () => {
+  const workflows = loadHostedWorkflows(root);
+  const publicCi = workflowAt(workflows, './.github/workflows/public-ci.yml');
+  const readCalled = called => workflowAt(workflows, called);
+  expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'pull_request')).toEqual([1]);
+  expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'schedule')).toEqual([1, 2]);
+  expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'workflow_dispatch')).toEqual([1, 2]);
+  // One consolidated Unit leg plus the Console V2 visual comparison: append-only, unit, ui x2, console-v2-visual, ci-gate.
+  expect(countHostedJobs(publicCi.jobs, 'pull_request', readCalled)).toBe(6);
+  expect(countHostedJobs(publicCi.jobs, 'schedule', readCalled)).toBe(22);
+  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').planned).toBe(9);
 });

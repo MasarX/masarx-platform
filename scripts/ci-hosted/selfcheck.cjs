@@ -578,9 +578,9 @@ for (const { job, output, legs } of Object.values(prLayout)) {
   }
 }
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-// unit and ui start at t=0 in parallel with append-only (+1 concurrent PR wave vs sequential waterfall),
+// unit (1 consolidated PR leg) and ui (2 shards) start at t=0 in parallel with append-only,
 // and pr-hygiene.yml runs 1 PR report job (+1).
-assert.equal(prAdmission.planned, 10);
+assert.equal(prAdmission.planned, 9);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
@@ -621,7 +621,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 7, workflow_call: 22, schedule: 22 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 22, schedule: 22 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 // A leading negated input guard skips its job only in the dispatch case that sets the input.

@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { matrixAxisValues } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const {
   databaseCheckoutCondition, fullEvent, readWorkflow, workflow, workflowSource,
 } = require('./public-ci-workflow.fixture');
@@ -161,7 +162,10 @@ describe('public CI workflow contract', () => {
     const { unit, ui, 'append-only': selector, 'ci-gate': gate } = workflow.jobs;
     const { prLayout } = require('../../../scripts/ci-hosted/shard-completeness.cjs');
     for (const [suite, job] of [['unit', unit], ['ui', ui], ['vitest', ui]]) {
-      expect([...new Set(prLayout[suite].legs)]).toEqual(job.strategy.matrix.shard.map(String));
+      expect([...new Set(prLayout[suite].legs)])
+        .toEqual(matrixAxisValues(job.strategy.matrix.shard, 'pull_request').map(String));
+      expect(matrixAxisValues(job.strategy.matrix.shard, 'schedule').map(String))
+        .toEqual(prLayout[suite].legs.map((_, index) => String(index + 1)));
       expect(job.env.RUNNER_LEG).toBe('${{ matrix.shard }}');
       expect(job.steps.find(step => step.id === 'evidence').run).toContain('const leg = process.env.RUNNER_LEG');
       expect(job.steps.find(step => step.id === 'jest_gate').env.PR_PARTITION_PROOF).toBe("${{ github.event_name == 'pull_request' }}");
@@ -170,7 +174,9 @@ describe('public CI workflow contract', () => {
       .toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia --partition-plan');
     expect(selector.outputs.partition_selection).toBe('${{ steps.partition_selector.outputs.partition_selection }}');
     expect(unit.outputs.partition_inventory).toBe("${{ matrix.shard == 1 && steps.suite_coverage.outputs.partition_inventory || '' }}");
-    for (const key of ['jest_1', 'jest_2', 'jest_plan']) expect(unit.outputs[key]).toBe(ui.outputs[key]);
+    for (const key of ['jest_1', 'jest_plan']) expect(unit.outputs[key]).toBe(ui.outputs[key]);
+    expect(unit.outputs.jest_2).toBeUndefined();
+    expect(ui.outputs.jest_2).toBe("${{ matrix.shard == 2 && steps.jest_gate.outputs.reports || '' }}");
     const verify = gate.steps.find(step => step.run === 'node scripts/ci-hosted/test-selection-guard.cjs --verify-pr');
     expect(verify.if).toBe("${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}");
     expect(verify['continue-on-error']).toBeUndefined();
@@ -193,13 +199,13 @@ describe('public CI workflow contract', () => {
       workflow: 'example/project/.github/workflows/ci.yml@refs/pull/2/merge', workflow_sha: sha,
       run_id: '1', run_attempt: '1', producer_job, leg,
     });
-    const matrix = job => ({
-      provenance_1: JSON.stringify(provenance(job, '1')), provenance_2: JSON.stringify(provenance(job, '2')),
-    });
+    const matrix = (job, legs = ['1', '2']) => Object.fromEntries(
+      legs.map(leg => ['provenance_' + leg, JSON.stringify(provenance(job, leg))]),
+    );
     const selector = { provenance: JSON.stringify(provenance('append-only')), pr_pin_attempt: '1',
       pr_base: provenance('append-only').base_sha, unit: 'true', ui: 'true', console_v2_vitest: 'true', typecheck: 'true' };
     const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha, GITHUB_EVENT_NAME: 'pull_request', UI_REQUESTED: 'true',
-      GATE_PROVENANCE: JSON.stringify(provenance('ci-gate')), SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(matrix('unit')) };
+      GATE_PROVENANCE: JSON.stringify(provenance('ci-gate')), SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(matrix('unit', ['1'])) };
     const reports = path.join(cwd, 'ci-reports');
     const output = path.join(cwd, 'output');
     const first = 'tests/ui/first.test.tsx';
@@ -274,6 +280,12 @@ describe('public CI workflow contract', () => {
       }
       expect(verify({ ...shards, ui_shard_3: ui_shard_1 }).status).toBe(1);
       expect(verify({ ...shards, provenance_2: matrix('unit').provenance_2 }).status).toBe(1);
+      expect(verify(shards, inventory, '1', { UNIT_SHARDS: JSON.stringify(matrix('unit', ['1', '2'])) }).stderr)
+        .toContain('Unexpected unit provenance');
+      expect(verify(shards, inventory, '1', { GITHUB_EVENT_NAME: 'schedule', UNIT_SHARDS: JSON.stringify(matrix('unit', ['1'])) }).status)
+        .toBe(1);
+      expect(verify(shards, inventory, '1', { GITHUB_EVENT_NAME: 'schedule', UNIT_SHARDS: JSON.stringify(matrix('unit', ['1', '2'])) }).status)
+        .toBe(0);
       expect(verify(shards, inventory, '2', { SELECTOR: JSON.stringify({ ...selector, pr_pin_attempt: '2' }) }).status).toBe(1);
       expect(verify(shards, inventory, '2', { UNIT_SHARDS: '{}' }).status).toBe(1);
       const later = { ...JSON.parse(ui_shard_1), provenance: { ...provenance('ui', '1'), run_attempt: '2' } };
