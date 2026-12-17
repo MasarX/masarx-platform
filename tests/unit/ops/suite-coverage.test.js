@@ -332,6 +332,8 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
     ['template-literal quoting', 'run(`npx`, [`playwright`, `test`]);'],
     ['shell string', "spawnSync('npx playwright test', { shell: true });"],
     ['template-literal scoped CLI', 'run(process.execPath, [require.resolve(`@playwright/test/cli`), `test`]);'],
+    ['second visual image run', "await visualRun('test:visual', []);"],
+    ['unpinned Playwright image', "const otherImage = 'mcr.microsoft.com/playwright:v1.65.1-noble';"],
   ])('rejects a tasks.cjs browser command that bypasses reconciliation: %s', (_label, snippet) => {
     const bypass = tasks + '\n' + snippet + '\n';
     expect(() => checkTerminalLegs(ci, bypass)).toThrow('tasks.cjs runs Playwright without terminal-ID reconciliation');
