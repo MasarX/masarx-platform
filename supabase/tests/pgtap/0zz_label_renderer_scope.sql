@@ -1,6 +1,6 @@
 BEGIN;
 
-SELECT plan(19);
+SELECT plan(24);
 
 SELECT ok(
     NOT has_function_privilege('authenticated', 'public.invoke_label_renderer(integer)', 'EXECUTE'),
@@ -114,6 +114,49 @@ SELECT results_eq(
     'resolve_label_files_for_bundle accepts client/sender filters and returns empty when none match'
 );
 
+-- Use a fresh organization ID so the batch cannot claim another fixture's jobs.
+CREATE FUNCTION pg_temp.check_renderer_calls() RETURNS SETOF text LANGUAGE plpgsql AS $test$
+DECLARE
+  fixture_org uuid := gen_random_uuid();
+  bundle_id uuid := gen_random_uuid();
+  logged_id uuid;
+  lease_sql text := format(
+    'SELECT count(*)::integer FROM api.lease_label_jobs(p_organization_id => %L::uuid, p_lease_seconds => 60, p_max_jobs => 2)',
+    fixture_org);
+  leased integer;
+BEGIN
+  INSERT INTO public.organizations (id, name, slug)
+  VALUES (fixture_org, 'Renderer fixture', 'renderer-' || fixture_org);
+  PERFORM set_config('request.jwt.claims', '{"sub":"edge-function","role":"edge_label_renderer_role"}', true);
+  SET LOCAL ROLE edge_label_renderer_role;
+  EXECUTE lease_sql INTO STRICT leased;
+  logged_id := api.log_decision(fixture_org, 'label_print', 'label_bundle', bundle_id,
+    'bundle_edge', 'completed', 'label_renderer');
+  RESET ROLE;
+  RETURN NEXT is(leased, 0, 'The renderer can request a batch from an empty organization through the generated API');
+  RETURN NEXT ok(EXISTS (
+    SELECT 1 FROM public.decision_log
+    WHERE id = logged_id AND organization_id = fixture_org AND resource_id = bundle_id
+      AND decision_point = 'bundle_edge' AND decision_outcome = 'completed'
+  ), 'The renderer records the bundle decision through the generated API');
+  PERFORM set_config('request.jwt.claims', '{"role":"anon"}', true);
+  SET LOCAL ROLE anon;
+  RETURN NEXT throws_ok(format(
+    'SELECT api.log_decision(%L::uuid, %L, %L, %L::uuid, %L, %L, %L)',
+    fixture_org, 'label_print', 'label_bundle', bundle_id, 'bundle_edge', 'completed', 'label_renderer'),
+    '42501', 'permission denied for function log_decision', 'Anonymous calls cannot record renderer decisions');
+  RETURN NEXT throws_ok(lease_sql, '42501', 'permission denied for function lease_label_jobs',
+    'Anonymous calls cannot lease a renderer batch through the API');
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '{"role":"authenticated"}', true);
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT throws_ok(lease_sql, '42501', 'permission denied for function lease_label_jobs',
+    'Signed-in clients cannot lease a renderer batch through the API');
+  RESET ROLE;
+END;
+$test$;
+
+SELECT * FROM pg_temp.check_renderer_calls();
 SELECT * FROM finish();
 
 ROLLBACK;
