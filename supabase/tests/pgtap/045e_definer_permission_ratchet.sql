@@ -88,7 +88,7 @@ WHERE p.prosecdef
 CREATE TEMP TABLE definer_permission_before_fixture AS
 SELECT observed FROM pg_temp.definer_permission_count;
 
-WITH expected(baseline) AS (VALUES (799))
+WITH expected(baseline) AS (VALUES (794))
 SELECT ok(
   observed = baseline,
   CASE
