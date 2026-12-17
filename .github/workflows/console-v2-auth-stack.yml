@@ -29,6 +29,7 @@ name: Console V2 Auth stack proof
       - 'scripts/ci-hosted/docker-images.cjs'
       - 'scripts/ci-hosted/fieldops-fixture.cjs'
       - 'scripts/ci-hosted/file-cost.cjs'
+      - 'scripts/ci-hosted/hook-tools.cjs'
       - 'scripts/ci-hosted/images.cjs'
       - 'scripts/ci-hosted/integration-timings.json'
       - 'scripts/ci-hosted/integration.cjs'

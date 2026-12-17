@@ -81,7 +81,8 @@
       "scripts/utils/supabase-storage.js",
       "scripts/workers/**",
       "supabase/functions/**",
-      "supabase/migrations/**"
+      "supabase/migrations/**",
+      "supabase/tests/pgtap/045e_definer_permission_ratchet.sql"
     ],
     "safetyRules": [
       "apps/fieldops/src/components/ContactlessPodQR.types.ts",
@@ -94,7 +95,9 @@
     "releaseGates": [
       ".github/**",
       ".github/workflows/**",
+      "AGENTS.md",
       "CODEOWNERS",
+      "DELIVERY.md",
       "apps/console-v2/eslint.component-timeouts.config.js",
       "apps/console-v2/eslint-rules/**",
       "apps/console-v2/playwright.a11y.config.ts",
@@ -181,6 +184,7 @@
       "tests/e2e/fieldops-e2e-detox/boot-emulator.sh",
       "tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh",
       "tests/e2e/fieldops-e2e-detox/gradle-failure.cjs",
+      "tests/e2e/fieldops-e2e-detox/hosted-evidence.cjs",
       "tests/e2e/fieldops-e2e-detox/jest.detox.config.js",
       "tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh",
       "tests/e2e/fieldops-mobile/playwright.config.ts",

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { loadDemoContext } from "./utils/demo-accounts";
+import { expectNoAxeViolations } from "./utils/axe-evidence";
 import { expectSignedIn, signInWithPassword } from "./utils/auth";
 import { getConsoleBaseUrl, getPortalBaseUrl } from "./utils/base-urls";
 import { isStrictE2EEnv } from "./utils/env";
@@ -57,16 +58,6 @@ function enforceDemoContext(scopeLabel: string, users: Array<{ email: string }>)
   }
 }
 
-async function runA11y(page: import("@playwright/test").Page, surface: string) {
-  const results = await new AxeBuilder({ page }).analyze();
-  // Lead with rule ids and targets: nightly failure tails keep only the first 200 characters.
-  const ruleIds = results.violations.map((violation) => violation.id).join(",");
-  const targets = results.violations
-    .flatMap((violation) => violation.nodes.map((node) => node.target.join(" ")))
-    .join(" | ");
-  expect(results.violations, `axe ${surface}: ${ruleIds} @ ${targets}`).toEqual([]);
-}
-
 async function openPanelA11y(params: {
   page: import("@playwright/test").Page;
   testIdPrefix: string;
@@ -85,7 +76,7 @@ async function openPanelA11y(params: {
     );
     if ((await panel.count()) > 0) {
       await expect(panel).toBeVisible();
-      await runA11y(page, `${scopeLabel} ${panelKey} panel`);
+      await expectNoAxeViolations(new AxeBuilder({ page }), `${scopeLabel} ${panelKey} panel`);
     }
     await control.first().click();
     return true;
@@ -196,7 +187,7 @@ for (const config of appConfigs) {
           `[data-testid="${config.resourceTestIdPrefix}-detail"]`
         )
       ).toBeVisible();
-      await runA11y(page, `${config.label} detail`);
+      await expectNoAxeViolations(new AxeBuilder({ page }), `${config.label} detail`);
     });
   });
 }
