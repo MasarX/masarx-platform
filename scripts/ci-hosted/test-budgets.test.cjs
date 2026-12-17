@@ -128,6 +128,8 @@ test('rejects stale timeout line numbers, commented settings, and calls without 
       'test("no timeout arg", () => {});',
       '',
       'test("with timeout", () => {}, 20_000);',
+      'test.setTimeout(30_000);',
+      'jest.setTimeout(30_000);',
     ].join('\n') + '\n',
   }, repoRoot => {
     const baseEntry = { kind: 'unit', metric: 'timeout', configured_s: 20, cap_s: 10, expires: row.expires, issue: 123 };
@@ -147,9 +149,21 @@ test('rejects stale timeout line numbers, commented settings, and calls without 
       () => validateBudgets(JSON.stringify([{ ...baseEntry, test: 'tests/unit/stale.test.js:99 :: test timeout' }]), null, today, { repoRoot }),
       /timeout setting "test timeout" not found at tests\/unit\/stale\.test\.js:99/,
     );
+    assert.throws(
+      () => validateBudgets(JSON.stringify([{ ...baseEntry, test: 'tests/unit/stale.test.js:4 :: test.setTimeout' }]), null, today, { repoRoot }),
+      /timeout setting "test\.setTimeout" not found at tests\/unit\/stale\.test\.js:4/,
+    );
+    assert.throws(
+      () => validateBudgets(JSON.stringify([{ ...baseEntry, test: 'tests/unit/stale.test.js:5 :: jest.setTimeout' }]), null, today, { repoRoot }),
+      /timeout setting "jest\.setTimeout" not found at tests\/unit\/stale\.test\.js:5/,
+    );
     assert.equal(
-      validateBudgets(JSON.stringify([{ ...baseEntry, test: 'tests/unit/stale.test.js:4 :: test timeout' }]), null, today, { repoRoot }),
-      1,
+      validateBudgets(JSON.stringify([
+        { ...baseEntry, test: 'tests/unit/stale.test.js:4 :: test timeout' },
+        { ...baseEntry, test: 'tests/unit/stale.test.js:5 :: test.setTimeout' },
+        { ...baseEntry, test: 'tests/unit/stale.test.js:6 :: jest.setTimeout' },
+      ]), null, today, { repoRoot }),
+      3,
     );
   });
 });
@@ -256,6 +270,56 @@ test('rejects moves that loosen expiry or limits, split 1-to-many, or leave the 
   });
 });
 
+test('rejects moves that change expression, issue, cap_s, setting name, or kind', () => {
+  withFixture({
+    'tests/unit/example.test.js': [
+      '// old line 12 target removed',
+      'test("moved timeout", () => {}, 15000);',
+      'jest.setTimeout(Number(process.env.TIMEOUT || 90000));',
+    ].join('\n') + '\n',
+    'tests/unit/split.test.js': 'test("exercises one case", () => {});\n',
+  }, repoRoot => {
+    const exprBaseRow = {
+      test: 'tests/unit/example.test.js:12 :: jest.setTimeout',
+      kind: 'integration',
+      metric: 'timeout',
+      expression: 'Number(process.env.TIMEOUT || 90000)',
+      cap_s: 60,
+      expires: row.expires,
+      issue: 123,
+    };
+    const exprBase = JSON.stringify([exprBaseRow]);
+
+    // Valid expression move (baseline control)
+    const validExprMove = { ...exprBaseRow, test: 'tests/unit/example.test.js:3 :: jest.setTimeout' };
+    assert.equal(validateBudgets(JSON.stringify([validExprMove]), exprBase, today, { repoRoot }), 1);
+
+    // Changing expression on move -> rejected by canIdentityMove
+    const changedExpr = { ...validExprMove, expression: 'Number(process.env.TIMEOUT || 180000)' };
+    assert.throws(() => validateBudgets(JSON.stringify([changedExpr]), exprBase, today, { repoRoot }), /measurements changed/);
+
+    // Changing cap_s on move -> rejected by canIdentityMove
+    const changedCap = { ...validExprMove, cap_s: 90 };
+    assert.throws(() => validateBudgets(JSON.stringify([changedCap]), exprBase, today, { repoRoot }), /measurements changed/);
+
+    // Changing issue on move -> rejected by canIdentityMove
+    const changedIssue = { ...validExprMove, issue: 456 };
+    assert.throws(() => validateBudgets(JSON.stringify([changedIssue]), exprBase, today, { repoRoot }), /Added budget/);
+
+    // Changing timeout setting name on move -> rejected by sameMoveTarget
+    const changedSetting = { ...timeoutRow, test: 'tests/unit/example.test.js:3 :: jest.setTimeout' };
+    assert.throws(() => validateBudgets(JSON.stringify([changedSetting]), JSON.stringify([timeoutRow]), today, { repoRoot }), /Added budget/);
+
+    // Changing kind on timeout move -> rejected by sameMoveTarget
+    const changedTimeoutKind = { ...timeoutRow, test: 'tests/unit/example.test.js:2 :: test timeout', kind: 'component' };
+    assert.throws(() => validateBudgets(JSON.stringify([changedTimeoutKind]), JSON.stringify([timeoutRow]), today, { repoRoot }), /Added budget/);
+
+    // Changing kind on runtime move -> rejected by sameMoveTarget
+    const changedRuntimeKind = { ...row, test: 'tests/unit/split.test.js :: exercises one case', kind: 'component' };
+    assert.throws(() => validateBudgets(JSON.stringify([changedRuntimeKind]), baseline, today, { repoRoot }), /Added budget/);
+  });
+});
+
 test('the live repository seed resolves completely against the checked-out tree', () => {
   const seed = readFileSync('.github/test-budgets.json', 'utf8');
   const rows = JSON.parse(seed);
@@ -264,6 +328,7 @@ test('the live repository seed resolves completely against the checked-out tree'
   const ids = new Set(rows.map(entry => entry.test));
   assert.equal(ids.has('tests/e2e/fieldops-e2e-detox/jest.detox.config.js:19 :: testTimeout'), true);
   assert.equal(ids.has('config/tooling/jest.config.js:14 :: testTimeout'), true);
+  assert.equal(ids.has('config/tooling/jest.bootstrap.js:9 :: jest.setTimeout'), true);
   assert.equal(
     rows.some(entry => entry.test.startsWith('tests/unit/fieldops/mobile-v2-scan-policy-guard.test.tsx')),
     false,
