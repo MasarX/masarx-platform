@@ -57,6 +57,34 @@ describe('Console V2 home work counts (#2322)', () => {
     expect(screen.queryByTestId('dashboard-work-view-only')).not.toBeInTheDocument();
   });
 
+  it('requests only registered lists readable in the current scope, even when the pages are visible', async () => {
+    vi.spyOn(api, 'getNavigation').mockReturnValue(
+      navigation([
+        { key: 'dashboard', route: '/', resource: 'dashboard' },
+        { key: 'review', route: '/workflows/review-queue', resource: 'tasks' },
+        { key: 'drivers', route: '/operate/fleet/drivers', resource: 'drivers' },
+        { key: 'shipments', route: '/operate/shipments', resource: 'shipments' },
+      ]),
+    );
+    vi.spyOn(api, 'getReadRegistry').mockReturnValue({
+      tasks: { capability_read: 'tasks.read' },
+      drivers: { capability_read: 'fleet.read', read_scope_types: ['tenant'] },
+      shipments: { capability_read: 'shipments.read' },
+    });
+    const counts = vi
+      .spyOn(api, 'dashboardWorkCounts')
+      .mockResolvedValue([{ resource: 'shipments', total: 0 }]);
+
+    renderWithProviders(<WorkCountsStrip />, {
+      identity: { user: { access_scope_type: 'platform' }, capabilities: ['shipments.read', 'fleet.read'] },
+    });
+
+    const strip = await screen.findByTestId('dashboard-work-counts');
+    expect(counts).toHaveBeenCalledTimes(1);
+    expect(counts).toHaveBeenCalledWith(['shipments']);
+    expect(within(strip).getByRole('link')).toHaveAttribute('href', '/operate/shipments');
+  });
+
   it.each(['en', 'ar'] as const)(
     'shows the single view line when no count can be read (%s)',
     async (locale) => {

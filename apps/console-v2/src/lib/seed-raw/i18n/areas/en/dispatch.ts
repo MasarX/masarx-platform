@@ -3,6 +3,14 @@
 const messages = {
   dispatch: {
     listSeparator: ', ',
+    stopKind: {
+      delivery: 'Delivery',
+      pickup: 'Pickup',
+      swap: 'Exchange',
+      rto: 'Return to origin',
+      load: 'Loading',
+      transfer: 'Transfer',
+    },
     loadScan: {
       duplicateCount: { other: 'Duplicate x{count}' },
       duplicate: 'Duplicate',
@@ -393,7 +401,7 @@ const messages = {
       codMissingTitle: 'COD float limit is not configured',
       codMissingHint: 'Seed the COD float policy before rendering the dispatch insight rail.',
       codFloat: 'COD float',
-      codLimitScope: 'COD float limit - {limit} - scope: {scope}',
+      codLimitScope: 'COD float limit {limit} · {scope}',
       codLimit: 'COD float limit - {limit}',
       policy: 'Route assignment policy',
       resolved: 'Resolution confirmed',
@@ -401,6 +409,21 @@ const messages = {
       targetRun: 'Target run',
       assignDriver: 'Assign driver',
       driversSection: 'Drivers',
+    },
+    assignmentLabel: {
+      assigned: 'Assigned',
+      accepted: 'Accepted',
+      acknowledged: 'Acknowledged',
+      refused: 'Refused',
+      pending: 'Pending',
+      departed: 'Departed',
+      completed: 'Completed',
+      handed_off: 'Handed off',
+      cancelled: 'Cancelled',
+      reassigned: 'Reassigned',
+      internal_driver: 'Internal driver',
+      partner_fleet: 'Partner fleet',
+      alternate_capacity_pool: 'Alternate capacity pool',
     },
     assignment: {
       title: 'Active route assignment',

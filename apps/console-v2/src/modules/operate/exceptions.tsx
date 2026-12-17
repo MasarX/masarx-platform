@@ -40,7 +40,7 @@ import {
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-// W54-C — strict canonical lookup resolver for chip tone (NO inline ternaries).
+import { catalogLabel } from '@/lib/decision-labels';
 import { lookupRow } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
@@ -236,9 +236,29 @@ function RecommendedChip({ task }: { task: TaskRow }) {
   }
   const row = lookupRow('ndr_branch_next_action', data) as { tone?: string; label?: string } | null;
   const tone = (row?.tone as 'good' | 'warn' | 'danger' | 'info' | undefined) ?? 'danger';
-  // Chip label keeps the raw canonical action value (e.g. `reschedule`)
-  // so the operator sees the SSOT enum identifier directly.
-  return <Chip size="xs" kind={tone} label={data} />;
+  return <Chip size="xs" kind={tone} label={recommendationLabel(data, t)} />;
+}
+
+function recommendationLabel(action: string, t: Translate) {
+  switch (action) {
+    case 'retry':
+    case 'reattempt':
+      return t('common.retry');
+    case 'reschedule':
+      return t('common.reschedule');
+    case 'cancel':
+      return t('common.cancel');
+    case 'reassign':
+      return t('common.reassign');
+    case 'rtb':
+    case 'return_to_branch':
+    case NDR_RETURN_TO_BRANCH_ACTION:
+      return t('exceptions.returnToBranch');
+    case 'return_to_sender':
+      return t('exceptions.recommendation.sender_return');
+    default:
+      return catalogLabel(t, 'exceptions.recommendation', action) ?? t('exceptions.recommendation.other');
+  }
 }
 
 export function ExceptionsModule() {

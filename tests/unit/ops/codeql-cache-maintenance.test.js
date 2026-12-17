@@ -289,6 +289,14 @@ test.each([
   });
 });
 
+test('below the cap only obsolete TRAP family entries are deleted, even after a rollback', () => {
+  const caches = mainCaches({ size: () => 1_000_000 });
+  caches.find(entry => entry.id === 4).last_accessed_at = '2026-02-02T00:00:00Z';
+  caches.find(entry => entry.id === 10).size_in_bytes = pruneCap() - 20_000_000 - (caches.length - 1) * 1_000_000;
+
+  expect(runPrune({ caches })).toMatchObject({ status: 0, deleted: [2, 3], githubOutput: '' });
+});
+
 test('a CodeQL rollback protects both the newest TRAP save and the last restore across CLI versions', () => {
   const cap = pruneCap();
   const caches = mainCaches({ size: () => cap / 2 }).filter(entry => [1, 2, 3, 4].includes(entry.id));

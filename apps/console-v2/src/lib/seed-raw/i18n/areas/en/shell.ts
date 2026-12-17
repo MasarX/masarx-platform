@@ -286,6 +286,11 @@ const messages = {
       inherit: 'inherit',
       none: 'none',
       fields: {
+        capacity: 'Capacity',
+        enabled: 'Enabled',
+        version: 'Version',
+        threshold: 'Threshold',
+        mode: 'Mode',
         default_capacity: 'Default capacity',
         prefer_internal: 'Prefer internal drivers',
         allow_partner_handoff: 'Allow partner handoff',

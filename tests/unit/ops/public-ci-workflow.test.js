@@ -298,6 +298,7 @@ test('literal hosted workflow inputs, npm targets and transitive runtime inputs 
     'secrets',
   ]);
   expect(criticalPaths.paths.releaseGates).toContain('.github/workflows/**');
+  expect(criticalPaths.paths.releaseGates).toEqual(expect.arrayContaining(['AGENTS.md', 'DELIVERY.md']));
   const policy = readPolicy(criticalPaths);
   const tracked = new Set(execFileSync('git', ['ls-files', '-z'], {
     cwd: root, encoding: 'utf8',
@@ -349,7 +350,6 @@ test('literal hosted workflow inputs, npm targets and transitive runtime inputs 
     'scripts/utils/resolve-local-web-server-port.js',
     'tests/e2e/fieldops-e2e-detox/android-window-hierarchy.cjs',
     'tests/e2e/fieldops-e2e-detox/android.init.gradle',
-    'tests/e2e/fieldops-e2e-detox/hosted-evidence.cjs',
     'tests/e2e/fieldops-e2e-detox/hosted-jest-environment.cjs',
   ]);
   const isNonGateWorkflowInput = file =>
@@ -772,6 +772,19 @@ describe('public CI workflow contract', () => {
       }, { timeout: 1000 });
       expect(evaluate(branch, '123/merge')).toBe(branch);
       expect(evaluate(undefined, branch)).toBe(branch);
+    }
+  });
+
+  test('runs proposed Jest capture with the gate cache directory so configs need no write outside temp', () => {
+    for (const lane of ['unit', 'ui']) {
+      const steps = workflow.jobs[lane].steps;
+      const gate = steps.find(step => step.id === 'jest_gate');
+      const proposed = steps.find(step => step.name === 'Check proposed test-result capture');
+      expect(gate.env.JEST_CACHE_DIR).toBe(`\${{ runner.temp }}/jest-cache-${lane}`);
+      expect(proposed.env).toEqual(expect.objectContaining({
+        JEST_DIAGNOSTIC_PROPOSAL: '1',
+        JEST_CACHE_DIR: gate.env.JEST_CACHE_DIR,
+      }));
     }
   });
 
