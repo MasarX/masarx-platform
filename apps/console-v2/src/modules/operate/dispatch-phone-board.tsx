@@ -25,6 +25,7 @@ import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import { stopKindLabel } from '@/lib/decision-labels';
 import { CAP } from '@/lib/capabilities';
+import { routeLoadScanFailureKey } from './route-load-scan';
 import { fill, HOUR_MINUTE, useI18n } from '@/lib/i18n';
 import type { LiveConnection } from '@/lib/live-connection';
 import type {
@@ -945,8 +946,11 @@ export default function DispatchPhoneBoard(props: DispatchPhoneBoardProps) {
                             }
                             try {
                               await onRecordLoadScan(activeStop);
-                            } catch {
-                              pushToast(t('dispatch.toast.loadScanFailed'), 'danger');
+                            } catch (err) {
+                              pushToast(
+                                t(routeLoadScanFailureKey(err, 'dispatch.toast.loadScanFailed')),
+                                'danger',
+                              );
                             }
                           }}
                         />
