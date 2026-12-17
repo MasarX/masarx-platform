@@ -27,6 +27,8 @@ import { createUiTranslator, resolveRowDisplayText, resolveUiTimeZone } from "./
 import { Input } from "./input";
 import { LoadingState } from "./loading-state";
 import { PageHeader } from "./page-header";
+import { resolveSenderHealth, type SenderHealth } from "./portal-sender-health";
+import { PortalSenderHealthSummary } from "./portal-sender-health-summary";
 import {
   DEFAULT_LIMIT,
   resolvePaginationDisplay,
@@ -71,6 +73,8 @@ import {
 
 type PortalShipmentListPageProps = {
   appBasePath: string;
+  /** The app whose shipment reporting configuration applies; without it no health summary is shown. */
+  appKey?: string;
   searchParams: SearchParams;
   testIdPrefix?: string;
 };
@@ -119,6 +123,18 @@ function resolveRowTrackingReference(
 
   return { primary, secondaryOrderRef };
 }
+
+// Shown when the reporting configuration itself cannot be read: every count is unavailable, never zero.
+const UNAVAILABLE_HEALTH: SenderHealth = {
+  partial: true,
+  total: null,
+  cards: [
+    { key: "active", value: null },
+    { key: "exceptions", value: null },
+    { key: "late", value: null },
+  ],
+  statuses: [],
+};
 
 const SUMMARY_FIELDS = new Set([
   "status", "shipment_status", "promised_delivery_date", "promised_window_start_at",
@@ -216,6 +232,7 @@ export function PortalShipmentListLoading({
  */
 export async function PortalShipmentListPage({
   appBasePath,
+  appKey,
   searchParams,
   testIdPrefix = "portal-resource",
 }: PortalShipmentListPageProps) {
@@ -271,6 +288,7 @@ export async function PortalShipmentListPage({
   let podAssetsError: string | null = null;
   let lookupLabels: Record<string, string> = {};
   let lookupLabelsAr: Record<string, string> = {};
+  let senderHealth: SenderHealth | null = null;
   let errorMessage: string | null = null;
   let deniedMessage: string | null = null;
   let isTimeoutError = false;
@@ -352,6 +370,16 @@ export async function PortalShipmentListPage({
         }
       : null;
 
+    // The health summary reads its scoped counts alongside the list and never blocks it (#1668).
+    const healthRead: Promise<SenderHealth | null> = appKey && !detailOpen
+      ? toPromise(() => ui.dashboardConfig())
+          .then((config) => resolveSenderHealth(
+            config?.shipment_reporting, appKey, registry,
+            resolveCapabilitySet(me?.capabilities ?? []), ui.resourceMetrics
+          ))
+          .catch(() => UNAVAILABLE_HEALTH)
+      : Promise.resolve(null);
+
     try {
       list = await ui.listResource(
         "shipments",
@@ -408,6 +436,7 @@ export async function PortalShipmentListPage({
       errorMessage = formatUiError(error, t("error.title"));
     }
 
+    senderHealth = await healthRead;
     const statusRows = await statusLookups;
     if (Array.isArray(statusRows)) {
       const maps = extractLookupLabelMaps(statusRows);
@@ -669,6 +698,13 @@ export async function PortalShipmentListPage({
 
   const shipmentListContent = (
     <div className="space-y-4">
+      {senderHealth ? (
+        <PortalSenderHealthSummary
+          health={senderHealth}
+          locale={locale}
+          testId={`${testIdPrefix}-health`}
+        />
+      ) : null}
       {searchFilterKey ? (
         <form
           method="get"

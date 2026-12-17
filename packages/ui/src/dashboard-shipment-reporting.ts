@@ -15,7 +15,8 @@ const unavailable = (): ShipmentReporting => ({
   unavailable: true, cards: [], statuses: [],
 });
 
-function parseConfig(value: unknown): Extract<UiShipmentReportingConfig, { enabled: true }> | null {
+/** The enabled reporting configuration, or null when it is missing or invalid. */
+export function parseShipmentReportingConfig(value: unknown): Extract<UiShipmentReportingConfig, { enabled: true }> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const config = value as Extract<UiShipmentReportingConfig, { enabled: true }>;
   const text = (v: unknown): v is string => typeof v === "string" && v.trim() === v && v.length > 0;
@@ -43,7 +44,7 @@ export async function resolveShipmentReporting(
 ): Promise<ShipmentReporting | null> {
   if (value == null || (typeof value === "object" && !Array.isArray(value)
     && (value as { enabled?: unknown }).enabled === false)) return null;
-  const config = parseConfig(value);
+  const config = parseShipmentReportingConfig(value);
   if (!config) return unavailable();
   if (!config.app_keys.includes(appKey)) return null;
   const authority = resolveDashboardResourceReadState(config.resource, registry, capabilities);

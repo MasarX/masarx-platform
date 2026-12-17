@@ -3186,6 +3186,25 @@
         "rangeEstimated": "Showing {start}-{end} of ~{total}",
         "count": "{count, plural, one {# shipment} other {# shipments}}"
       },
+      "health": {
+        "title": "Shipment health",
+        "total": "{count, plural, one {# shipment in total} other {# shipments in total}}",
+        "partial": "Some counts are unavailable right now. The counts shown are up to date.",
+        "unavailable": "Unavailable",
+        "empty": "No shipments yet. Counts appear here once your first shipment is created.",
+        "breakdown": "Shipments by status",
+        "otherStatus": "Other status",
+        "cards": {
+          "active": "Active deliveries",
+          "exceptions": "Exceptions",
+          "late": "Late",
+          "openRequests": "Open requests"
+        },
+        "hints": {
+          "late": "Past the promised delivery window",
+          "openRequests": "Change requests awaiting review"
+        }
+      },
       "search": {
         "label": "Search shipments",
         "placeholder": "Enter tracking or order reference",

@@ -11,6 +11,7 @@ export default withPortalConfig<PageProps>(({ appKey, appBasePath }, { params, s
   params.resource === "shipments" ? (
     <PortalShipmentListPage
       appBasePath={appBasePath}
+      appKey={appKey}
       searchParams={searchParams}
       testIdPrefix="portal-resource"
     />
