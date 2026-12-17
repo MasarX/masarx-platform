@@ -427,6 +427,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
     expect(labels).toEqual([
       'Timeline',
       'Evidence',
+      'Feedback',
       'Boxes',
       'Baskets',
       'Recipient',

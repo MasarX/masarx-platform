@@ -279,6 +279,23 @@ export const comms_attempts = shipments.slice(0, 12).flatMap((shp, i) => [
   { id: `ca_${shp.id}_2`, shipment_id: shp.id, occurred_at: '2026-04-25T11:32:00Z', channel: 'sms', template: 'out_for_delivery', status: i % 5 === 0 ? 'failed' : 'delivered', recipient_id: shp.recipient_id ?? null, locale: 'ar' },
 ]);
 
+// Post-delivery customer ratings (#408). Mirrors the `feedback_events`
+// registry projection from 20261217030529_public_tracking_delivery_feedback_v1.sql:
+// one public tracking rating per delivered shipment, attributed to the delivering
+// driver. Index 5 and 13 are delivered shipments in the seed rotation above.
+export const feedback_events = [
+  { shipment: shipments[5], driver_user_id: 'usr_dr_khalid', rating: 5, comment: 'Friendly driver, right on time.', submitted_at: '2026-04-25T16:20:00Z' },
+  { shipment: shipments[13], driver_user_id: 'usr_dr_mohammed', rating: 3, comment: 'وصلت الشحنة متأخرة قليلًا لكن السائق كان لطيفًا.', submitted_at: '2026-04-25T18:05:00Z' },
+].map(({ shipment, ...row }) => ({
+  id: `fb_${shipment.id}`,
+  organization_id: shipment.organization_id,
+  client_id: shipment.client_id,
+  shipment_id: shipment.id,
+  channel: 'web',
+  created_at: row.submitted_at,
+  ...row,
+}));
+
 // CLAIM-OPERATIONS-WIRING (Phase C1) — wave_catalog seam for route-plans.tsx
 // (replaces the 3-row literal `WAVE_PRESETS`). The canonical SSOT is the
 // settings_versions / lookup_definitions surface for `pickup_policy`'s wave

@@ -407,11 +407,14 @@ describe('public CI workflow contract', () => {
     expect(unitJest.env.TIA_MODE).toBe('${{ steps.self_gate.outputs.tia_mode }}');
     expect(unitJest.env.TIA_TEST_FILES).toBe('${{ steps.self_gate.outputs.affected_unit_tests }}');
     expect(jobs.unit.outputs.self_gate_unit_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.unit || '' }}");
+    expect(jobs.unit.outputs.self_gate_unit_2).toBeUndefined();
     expect(jobs.unit.outputs.self_gate_ui_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}");
+    expect(jobs.unit.outputs.self_gate_ui_2).toBeUndefined();
     expect(jobs.ui.outputs.self_gate_ui_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}");
     expect(jobs.ui.outputs.self_gate_ui_2).toBe("${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}");
     const gateScript = jobs['ci-gate'].steps[0].run;
     expect(gateScript).toContain("('self_gate_ui_1', expected_ui)");
+    expect(gateScript).toContain("for key in ('self_gate_unit_2', 'self_gate_ui_2'):");
     expect(gateScript).toContain("for key in ('self_gate_ui_1', 'self_gate_ui_2'):");
     const appendSteps = jobs['append-only'].steps;
     expect(appendSteps.findIndex(step => step.id === 'pr-metadata-fast'))
@@ -477,7 +480,11 @@ describe('public CI workflow contract', () => {
       const step = job.steps.find(candidate => candidate.name === name);
       const stepP95 = Math.max(step_p95_seconds[name], sample.steps?.[step.id]?.p95_seconds ?? 0);
       const stepLimit = Math.ceil(stepP95 * 1.25 / 60);
-      expect(step['timeout-minutes']).toBe(stepLimit);
+      const singleShard = allowance.jobs[jobId].merge_group_single_shard;
+      const prStepLimit = jobId === 'unit' && name === 'Run subject' && singleShard?.step_p95_seconds?.[name]
+        ? `\${{ github.event_name == 'pull_request' && ${Math.ceil(singleShard.step_p95_seconds[name] * 1.25 / 60)} || ${stepLimit} }}`
+        : stepLimit;
+      expect(step['timeout-minutes']).toBe(prStepLimit);
     }
   });
 
@@ -526,9 +533,7 @@ describe('public CI workflow contract', () => {
           result: 'success',
           outputs: {
             self_gate_unit_1: 'true',
-            self_gate_unit_2: 'true',
             self_gate_ui_1: 'true',
-            self_gate_ui_2: 'true',
           },
         }];
       }
@@ -592,9 +597,21 @@ describe('public CI workflow contract', () => {
       'append-only': { result: 'success', outputs: { unit: 'false' } },
       unit: {
         result: 'success',
-        outputs: { self_gate_unit_1: 'false', self_gate_unit_2: 'false', self_gate_ui_1: 'true', self_gate_ui_2: 'true' },
+        outputs: { self_gate_unit_1: 'false', self_gate_ui_1: 'true' },
       },
     } }, 0);
+    check({ overrides: {
+      unit: {
+        result: 'success',
+        outputs: { self_gate_unit_1: 'true', self_gate_unit_2: 'true', self_gate_ui_1: 'true' },
+      },
+    } }, 1);
+    check({ overrides: {
+      unit: {
+        result: 'success',
+        outputs: { self_gate_unit_1: 'true', self_gate_ui_1: 'true', self_gate_ui_2: 'true' },
+      },
+    } }, 1);
     check({ overrides: {
       ui: { result: 'success', outputs: { self_gate_ui_1: 'false', self_gate_ui_2: 'true' } },
     } }, 1);

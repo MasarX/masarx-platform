@@ -894,7 +894,8 @@ unzip() { printf 'unpacked\n'; }
   test('keeps full Unit Jest coverage and groups app checks with two non-cancelling Ui Jest shards', () => {
     const { jobs } = workflow;
     const shard = '${{ matrix.shard }}/${{ strategy.job-total }}';
-    expect(jobs.unit.strategy.matrix.shard).toEqual([1, 2]);
+    expect(jobs.unit.strategy.matrix.shard)
+      .toBe("${{ fromJSON(github.event_name == 'pull_request' && '[1]' || '[1, 2]') }}");
     expect(jobs.unit.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.name).toBe('Ui Jest (' + shard + ')');
     expect(jobs.ui.strategy['fail-fast']).toBe(false);
@@ -996,7 +997,7 @@ unzip() { printf 'unpacked\n'; }
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
-    expect(ciCounts).toEqual({ pull_request: 6, schedule: 21, workflow_call: 21, workflow_dispatch: 22 });
+    expect(ciCounts).toEqual({ pull_request: 5, schedule: 21, workflow_call: 21, workflow_dispatch: 22 });
     expect(nightlyCounts).toEqual({ schedule: 22, workflow_dispatch: 22 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(22);
     for (const name of fullJobs.slice(2).filter(job => job !== 'signed-in-browser')) {

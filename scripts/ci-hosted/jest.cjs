@@ -373,7 +373,7 @@ function main() {
       expected.clear();
     }
     const inventory = fastIntegration ? integrationPaths : collect([]);
-    const discovery = discoverJest(script, lane, env, integrationPaths);
+    const discovery = proposedDiagnostics ? null : discoverJest(script, lane, env, integrationPaths);
     const tiaFiles = selectTiaFiles(lane, process.env, root);
     if (proof && lane === 'unit' && shard === '1/1') {
       if (proof.leg !== '1') throw new Error('Invalid consolidated Unit runner leg');
@@ -464,7 +464,7 @@ function main() {
     const output = path.join(temp, 'results.json');
     const shardTiaFiles = tiaFiles ? partitionTiaFiles(tiaFiles, shard, lane, base) : null;
     if (tiaFiles && shardTiaFiles.length === 0) {
-      collectedIds(discovery, inventory, root);
+      collectedIds(discovery ?? discoverJest(script, lane, env, integrationPaths), inventory, root);
       stage = 'tia-skip';
       if (proof) {
         const row = terminalPartition(proof, lane, shard, [], []);
@@ -491,7 +491,8 @@ function main() {
       const plan = jestPlan(proof, lane, inventory, discovery, tiaFiles, base, collect, expectedFiles);
       fs.appendFileSync(proofOutput, 'plan=' + JSON.stringify(plan) + '\n');
     }
-    expectedIds = collectedIds(discovery, inventory, root, expectedFiles);
+    const actualDiscovery = discovery ?? discoverJest(script, lane, env, expectedFiles);
+    expectedIds = collectedIds(actualDiscovery, proposedDiagnostics ? expectedFiles : inventory, root, expectedFiles);
     stage = 'execution';
     const jestArgs = paths
       ? ['--runTestsByPath', ...paths]
