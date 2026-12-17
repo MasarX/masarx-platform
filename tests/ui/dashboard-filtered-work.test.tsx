@@ -1,8 +1,10 @@
 import type { ReactElement } from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { createServerClient, getVerifiedUser } from "@masarx/auth";
 import { createUiServerClient } from "@masarx/api/server";
 import { DashboardPage } from "../../packages/ui/src/dashboard-page";
+import { formatAppDateTime } from "../../packages/ui/src/resource-utils";
+import roles from "../../config/dev/sweep-roles.json";
 import en from "../../packages/config/messages/en.json";
 import ar from "../../packages/config/messages/ar.json";
 
@@ -12,6 +14,9 @@ jest.mock("@masarx/auth", () => ({
 }));
 jest.mock("@masarx/api/server", () => ({ createUiServerClient: jest.fn() }));
 
+const at = "2026-03-01T22:00:00.000Z";
+const due = "2026-03-02T00:30:00+00:00";
+const runId = "12345678-1234-4123-8123-123456789abc";
 const resources = [
   { key: "shipments", capability_read: "shipments.read" },
   { key: "route_plans", capability_read: "route_plans.read" },
@@ -29,7 +34,20 @@ const resources = [
   { key: "dispatch_exception_review", capability_read: "tasks.read" },
 ].map((row) => ({ ...row, relation: row.key }));
 
-async function home(appKey: string, locale: "en" | "ar", searchParams = {}, dispatch = false) {
+async function home(
+  appKey: string,
+  locale: "en" | "ar",
+  searchParams = {},
+  dispatch = false,
+  options: {
+    scope?: string;
+    capabilities?: string[];
+    zone?: string;
+    empty?: boolean;
+    noPickupPage?: boolean;
+    failure?: "denied" | "missing" | "invalid";
+  } = {},
+) {
   const user = {
     id: "viewer",
     user_type: dispatch ? "dispatcher" : "finance_viewer",
@@ -43,6 +61,22 @@ async function home(appKey: string, locale: "en" | "ar", searchParams = {}, disp
     error: null,
   };
   const rpc = jest.fn().mockImplementation((name, args) => {
+    if (name === "ui_dispatch_queue_v1") {
+      const pickup = args.p_queue === "pickups_due_today";
+      if (pickup && options.failure) {
+        if (options.failure === "missing") throw new Error("missing ui_dispatch_queue_v1");
+        if (options.failure === "invalid") return { data: { total: null, items: [] } };
+        return { data: { total: 0, items: [] }, error: { message: "denied shipments.read" } };
+      }
+      const total = options.empty ? 0 : pickup ? 51 : 1;
+      const items = Array.from({ length: Math.min(args.p_limit ?? 0, total - args.p_offset) }, (_, i) => ({
+        id: runId,
+        tracking_number: pickup ? (i === 1 ? "PICK-" + runId : "PICK-" + (args.p_offset + i)) : null,
+        status: pickup ? "assigned" : "planned",
+        due_at: due,
+      }));
+      return { data: { total, items }, error: null };
+    }
     if (name === "ui_route_plan_delivery_wave_candidates_v1") return query;
     if (name === "ui_list_resource_v1")
       return {
@@ -67,11 +101,11 @@ async function home(appKey: string, locale: "en" | "ar", searchParams = {}, disp
       me: {
         user,
         org: { id: "org" },
-        timezone: "Asia/Riyadh",
-        capabilities: dispatch
-          ? ["shipments.read", "route_plans.read", "routes.read", "tasks.read"]
-          : ["settlements.read", "cod.read"],
-        access_scope: { scope_type: "tenant", scope_id: null },
+        timezone: options.zone ?? "Asia/Riyadh",
+        capabilities:
+          options.capabilities ??
+          (dispatch ? [...roles.dispatcher.required, "tasks.read"] : roles.finance_viewer.required),
+        access_scope: { scope_type: options.scope ?? "tenant", scope_id: options.scope ? "scope" : null },
       },
       navigation: {
         sections: [
@@ -81,7 +115,13 @@ async function home(appKey: string, locale: "en" | "ar", searchParams = {}, disp
             items: [
               ["plans", "/console/resources/route_plans"],
               ["routes", "/console/operations/routes"],
-              ["pickups", "/console/operations/pickups/requests"],
+              [
+                "pickups",
+                options.noPickupPage
+                  ? "/console/resources/shipments"
+                  : "/console/operations/pickups/requests",
+                "shipments.read",
+              ],
               ["settlements", "/finance/settlements", "settlements.read"],
               ["cod", "/finance/cod", "cod.read"],
               ["exceptions", "/operate/exceptions"],
@@ -109,16 +149,122 @@ async function home(appKey: string, locale: "en" | "ar", searchParams = {}, disp
   return rpc;
 }
 
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date("2026-03-03T00:00:00Z") });
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
+
 describe.each(["en", "ar"] as const)("filtered work in %s", (locale) => {
   it("counts dispatch queues even when navigation has no resource key", async () => {
-    await home("console", locale, {}, true);
+    const rpc = await home("console", locale, {}, true);
     const links = screen.getAllByTestId("home-work-count");
     expect(
       links.map((link) =>
         new URL(link.getAttribute("href")!, "https://example.invalid").searchParams.get("work"),
       ),
-    ).toEqual(["unassigned", "exceptions"]);
+    ).toEqual(["unassigned", "exceptions", "pickups", "late"]);
+    const cutoff = new URLSearchParams(links[0]!.getAttribute("href")!).get("at");
+    expect(cutoff).toBeTruthy();
+    expect(rpc).toHaveBeenCalledWith("ui_dispatch_queue_v1", {
+      p_queue: "pickups_due_today",
+      p_as_of: cutoff,
+      p_time_zone: "Asia/Riyadh",
+    });
+    expect(rpc).toHaveBeenCalledWith("ui_dispatch_queue_v1", { p_queue: "late_routes", p_as_of: cutoff });
+    for (const link of links.slice(2))
+      expect(new URLSearchParams(link.getAttribute("href")!).get("at")).toBe(cutoff);
     expect(links[1]).toHaveTextContent({ en, ar }[locale].ui.dashboard.commandCenter.work.exceptions);
+  });
+
+  it("limits the sweep dispatcher to the three queues its permissions allow", async () => {
+    await home("console", locale, {}, true, { capabilities: roles.dispatcher.required });
+    const links = screen.getAllByTestId("home-work-count");
+    expect(links.map((tile) => new URLSearchParams(tile.getAttribute("href")!).get("work"))).toEqual([
+      "unassigned",
+      "pickups",
+      "late",
+    ]);
+  });
+
+  it("uses the linked cutoff across midnight and shows the requested pickup page", async () => {
+    const rpc = await home("console", locale, { work: "pickups", at, offset: "25", timeZone: "UTC" }, true);
+    expect(rpc).toHaveBeenCalledWith("ui_dispatch_queue_v1", {
+      p_queue: "pickups_due_today",
+      p_as_of: at,
+      p_time_zone: "Asia/Riyadh",
+      p_limit: 25,
+      p_offset: 25,
+    });
+    expect(rpc).toHaveBeenCalledWith("ui_dispatch_queue_v1", { p_queue: "late_routes", p_as_of: at });
+    const copy = { en, ar }[locale].ui.dashboard.commandCenter.work;
+    const list = within(screen.getByRole("region", { name: copy.pickups }));
+    expect(list.getAllByRole("listitem")).toHaveLength(25);
+    const first = list.getAllByRole("listitem")[0]!;
+    expect(first).toHaveTextContent("PICK-25");
+    expect(list.queryByText(new RegExp(runId))).toBeNull();
+    expect(first).toHaveTextContent(formatAppDateTime(due, locale, "Asia/Riyadh")!);
+    const prefix = "?work=pickups&at=" + encodeURIComponent(at) + "&offset=";
+    expect(list.getByText(copy.previous)).toHaveAttribute("href", prefix + "0");
+    expect(list.getByText(copy.next)).toHaveAttribute("href", prefix + "50");
+  });
+
+  it("shows only visible late runs with due time and a short reference", async () => {
+    const rpc = await home("console", locale, { work: "late", at }, true);
+    expect(rpc).toHaveBeenCalledWith("ui_dispatch_queue_v1", {
+      p_queue: "late_routes",
+      p_as_of: at,
+      p_limit: 25,
+      p_offset: 0,
+    });
+    const list = screen.getByRole("region", {
+      name: { en, ar }[locale].ui.dashboard.commandCenter.work.late,
+    });
+    expect(list).toHaveTextContent("REF-12349ABC");
+    expect(list).toHaveTextContent(formatAppDateTime(due, locale, "Asia/Riyadh")!);
+    expect(list).not.toHaveTextContent(runId);
+  });
+
+  it("distinguishes a confirmed empty pickup list from an unavailable one", async () => {
+    await home("console", locale, { work: "pickups", at }, true, { empty: true });
+    const copy = { en, ar }[locale].ui.dashboard.commandCenter.work;
+    expect(screen.getByText(copy.empty)).toBeInTheDocument();
+    expect(screen.queryByText(copy.unavailable)).toBeNull();
+    expect(screen.getAllByTestId("home-work-count")[2]).toHaveTextContent(
+      new Intl.NumberFormat(locale).format(0),
+    );
+  });
+
+  it.each(["denied", "missing", "invalid"] as const)(
+    "treats a pickup read as unavailable (%s)",
+    async (failure) => {
+      await home("console", locale, { work: "pickups", at }, true, { failure });
+      const copy = { en, ar }[locale].ui.dashboard.commandCenter.work;
+      expect(screen.getByText(copy.unavailable)).toBeInTheDocument();
+      expect(screen.queryByText(copy.empty)).toBeNull();
+      expect(screen.getAllByTestId("home-work-count")).toHaveLength(3);
+      expect(screen.queryByText(/denied shipments\.read|ui_dispatch_queue_v1/)).toBeNull();
+      expect(screen.getByRole("region", { name: copy.pickups })).not.toHaveTextContent(/shipments\.read/);
+    },
+  );
+
+  it.each(["sender", "client", "platform"])("rejects forged dispatch links for %s", async (scope) => {
+    const rpc = await home("console", locale, { work: "late", at }, true, { scope });
+    expect(rpc.mock.calls.some(([name]) => name === "ui_dispatch_queue_v1")).toBe(false);
+  });
+
+  it("does not fall back to the system day when the tenant zone is missing", async () => {
+    const rpc = await home("console", locale, { work: "pickups", at }, true, { zone: "" });
+    expect(rpc.mock.calls.some(([, args]) => args?.p_queue === "pickups_due_today")).toBe(false);
+    expect(
+      screen.getByText({ en, ar }[locale].ui.dashboard.commandCenter.work.unavailable),
+    ).toBeInTheDocument();
+  });
+
+  it("requires pickup navigation in addition to shipment access", async () => {
+    const rpc = await home("console", locale, { work: "pickups" }, true, { noPickupPage: true });
+    expect(rpc.mock.calls.some(([, args]) => args?.p_queue === "pickups_due_today")).toBe(false);
   });
 
   it.each(["console", "portal"])("opens only the visible locked and COD queues in %s", async (app) => {

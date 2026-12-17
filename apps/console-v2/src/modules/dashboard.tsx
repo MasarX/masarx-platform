@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'r
 import { useQuery } from '@tanstack/react-query';
 import { useScopedSearch } from '@/hooks/useScopedSearch';
 import { getSupabaseClient } from '@/lib/supabase';
-import { visibleWorkQueues, loadDashboardWork } from '@masarx/ui/dashboard-work';
+import { visibleWorkQueues, loadDashboardWork, usesWorkCutoff } from '@masarx/ui/dashboard-work';
 import { DashboardWorkList } from '@masarx/ui/dashboard-work-list';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
@@ -443,7 +443,7 @@ export function DashboardModule() {
 
 // Both dashboards resolve the same queues before considering generic list totals.
 export function WorkCountsStrip() {
-  const { t, fmtNumber, fmtDateTime } = useI18n();
+  const { t, locale, fmtNumber } = useI18n();
   const search = useScopedSearch();
   const go = useConsoleNavigator();
   const identity = useIdentity();
@@ -455,6 +455,7 @@ export function WorkCountsStrip() {
           if (!canAccessNavItem(item, identity)) return false;
           // Legacy links can name a different capability from the V2 destination.
           const path = item.routePath.split(/[?#]/, 1)[0];
+          if (path === '/operate/pickups') return identity.hasCapability(CAP.PICKUPS_READ);
           if (path === '/operate/exceptions') return identity.hasCapability(CAP.SHIPMENTS_READ);
           return true;
         }),
@@ -469,28 +470,28 @@ export function WorkCountsStrip() {
     if (!capability || !identity.hasCapability(capability)) return null;
     const scopes = resource.read_scope_types;
     if (scopes !== undefined && (!Array.isArray(scopes) || !scopes.includes(scope.type))) return null;
-    return { filters: resource.filters };
+    return { filters: resource.filters, capability_read: capability };
   };
   const queues = client ? visibleWorkQueues(
     pages.map(page => ({ path: page.routePath, resourceKey: page.resourceKey })), readable, scope,
   ) : [];
   const filtered = useQuery({
-    queryKey: ['dashboard_work', identity.user.id, scope, queues, search],
+    queryKey: ['dashboard_work', identity.user.id, identity.currentTenantId(), scope, queues, search],
     enabled: Boolean(client && queues.length),
     queryFn: async () => {
       if (!client) return null;
       // ui_me carries the organization's timezone. The browser timezone
       // can fall on another day. A platform lens uses its own policy.
       let timeZone: string | undefined;
-      if (queues.some(queue => queue.key === 'unassigned')) {
+      if (queues.some(usesWorkCutoff)) {
         if (scope.type === 'platform') {
           const { data } = await client.rpc('resolve_console_settings_v1', {
             p_category: 'tenant_default_timezone', p_context: { organization_id: scope.tenant },
           });
           timeZone = data?.[0]?.value?.iana;
         } else {
-          const { data } = await client.rpc('ui_me_v1');
-          timeZone = data?.timezone;
+          const { data, error } = await client.rpc('ui_me_v1');
+          if (!error) timeZone = data?.timezone;
         }
       }
       return loadDashboardWork(client, queues, { ...scope, timeZone }, search);
@@ -508,7 +509,7 @@ export function WorkCountsStrip() {
   const work = filtered.data;
   const workLabel = (key: string) => t(`dashboard.work.${key}`);
   const list = work
-    ? <DashboardWorkList work={work} label={workLabel} home="/" formatTime={fmtDateTime} />
+    ? <DashboardWorkList work={work} label={workLabel} home="/" locale={locale} />
     : filtered.isError ? <p role="status">{workLabel('unavailable')}</p> : null;
   const pageLabel = (page: { routePath: string; label: string }) => {
     const pathname = page.routePath.split(/[?#]/, 1)[0] || '/';

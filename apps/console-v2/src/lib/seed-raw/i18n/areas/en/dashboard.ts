@@ -58,6 +58,8 @@ const messages = {
     },
     // Home work counts (#2322), worded like the Console and Portal home.
     work: {
+      pickups: 'Pickups due today',
+      late: 'Late routes',
       unassigned: 'Unassigned shipments',
       exceptions: 'Open exceptions',
       settlements: 'Settlements awaiting review',

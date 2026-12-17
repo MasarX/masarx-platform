@@ -59,6 +59,8 @@ const messages: CatalogShape<typeof English> = {
     },
     // Home work counts (#2322), worded like the Console and Portal home.
     work: {
+      pickups: 'طلبات الاستلام المستحقة اليوم',
+      late: 'مسارات متأخرة',
       unassigned: 'شحنات غير مسندة',
       exceptions: 'استثناءات مفتوحة',
       settlements: 'تسويات بانتظار المراجعة',

@@ -1442,6 +1442,8 @@
         "viewOnly": "Your role can view records here but cannot start actions.",
         "viewOnlyOpen": "Open {page}",
         "work": {
+          "pickups": "Pickups due today",
+          "late": "Late routes",
           "unassigned": "Unassigned shipments",
           "exceptions": "Open exceptions",
           "settlements": "Settlements awaiting review",

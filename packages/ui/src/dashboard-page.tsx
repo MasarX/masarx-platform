@@ -39,7 +39,7 @@ import { normalizeAppHref } from "./navigation-paths";
 import { PageHeader } from "./page-header";
 import { PageContainer } from "./page-container";
 import { Section } from "./section";
-import { formatAppDateTime, formatReferenceValue } from "./resource-utils";
+import { formatReferenceValue } from "./resource-utils";
 import { fetchResourceMetrics } from "./metrics-fetch";
 import {
   loadDashboardMetricsPolicy,
@@ -650,8 +650,7 @@ export async function DashboardPage({
         collapseKey="dashboard.command-center"
       >
         {work ? (
-          <DashboardWorkList work={work} label={workLabel} home="?"
-            formatTime={iso => formatAppDateTime(iso, locale, me.timezone) ?? ""} />
+          <DashboardWorkList work={work} label={workLabel} home="?" locale={locale} />
         ) : null}
         {showViewLine ? (
           <p

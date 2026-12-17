@@ -23,6 +23,22 @@ const queues = [
     filters: {},
   },
   {
+    key: "pickups",
+    dispatch: "pickups_due_today",
+    capability: "shipments.read",
+    resource: "shipments",
+    paths: ["/operations/pickups/requests", "/operate/pickups"],
+    filters: {},
+  },
+  {
+    key: "late",
+    dispatch: "late_routes",
+    capability: "routes.read",
+    resource: "route_runs",
+    paths: ["/operations/routes", "/operations/routes/route_runs", "/operate/dispatch"],
+    filters: {},
+  },
+  {
     key: "settlements",
     resource: "settlement_batches",
     paths: ["/finance/settlements", "/resources/settlements"],
@@ -46,7 +62,11 @@ type WorkScope = {
   timeZone?: string | null;
 };
 type WorkPage = { path: string; resourceKey?: string | null };
-type RegistryEntry = { filters?: unknown };
+type RegistryEntry = { filters?: unknown; capability_read?: string | null };
+
+export function usesWorkCutoff(queue: Queue) {
+  return queue.key === "unassigned" || "dispatch" in queue;
+}
 
 export function visibleWorkQueues(
   pages: WorkPage[],
@@ -57,10 +77,14 @@ export function visibleWorkQueues(
   if (scope.type === "platform" && !scope.tenant) return [];
   if (["client", "sender"].includes(scope.type) && !scope.id) return [];
   return queues
-    .filter(({ key, resource, paths, filters }) => {
+    .filter((queue) => {
+      const { key, resource, paths, filters } = queue;
       if (key === "unassigned" && !["tenant", "platform"].includes(scope.type)) return false;
       const entry = readable(resource);
       if (!entry) return false;
+      if ("dispatch" in queue && (scope.type !== "tenant" || entry.capability_read !== queue.capability)) {
+        return false;
+      }
       const required = Object.keys(filters);
       // The COD shortcut has no tenant parameter. A platform lens must use
       // the registry filter for both metrics and rows, or omit this queue.
@@ -76,7 +100,8 @@ export function visibleWorkQueues(
         return false;
       return pages.some(({ path, resourceKey }) => {
         const pathname = (path.split(/[?#]/, 1)[0] ?? "").replace(/^\/(console|portal)\//, "/");
-        return resourceKey === resource || paths.some((p) => p === pathname);
+        // A general shipment list does not grant a pickup destination.
+        return (key !== "pickups" && resourceKey === resource) || paths.some((p) => p === pathname);
       });
     })
     .slice(0, MAX_WORK_COUNT_TILES);
@@ -95,6 +120,36 @@ async function readQueue(client: Client, queue: Queue, scope: WorkScope, at: str
   const { key, resource, filters } = queue;
   const lens = scope.type === "platform" ? scope.tenant : null;
   const head = offset === undefined;
+  if ("dispatch" in queue) {
+    if (scope.type !== "tenant" || (key === "pickups" && !scope.timeZone?.trim())) {
+      throw new Error("Dispatch context unavailable");
+    }
+    // The invoker applies manifest visibility. Never hydrate from a broader list.
+    const { data, error } = await client.rpc("ui_dispatch_queue_v1", {
+      p_queue: queue.dispatch,
+      p_as_of: at,
+      ...(key === "pickups" ? { p_time_zone: scope.timeZone } : {}),
+      ...(head ? {} : { p_limit: limit, p_offset: offset }),
+    });
+    if (error || !Number.isSafeInteger(data?.total) || data.total < 0) {
+      throw new Error("Dispatch queue unavailable");
+    }
+    const items = workRows(data.items);
+    if (
+      items.length !== (head ? 0 : Math.min(limit, Math.max(0, data.total - offset))) ||
+      items.some(
+        (row) =>
+          typeof row.id !== "string" ||
+          !row.id.trim() ||
+          typeof row.due_at !== "string" ||
+          !Number.isFinite(Date.parse(row.due_at)) ||
+          typeof row.status !== "string" ||
+          (row.tracking_number !== null && typeof row.tracking_number !== "string"),
+      )
+    )
+      throw new Error("Invalid dispatch page");
+    return { count: data.total, items };
+  }
   if (key !== "unassigned") {
     const args = {
       p_resource: resource,
@@ -154,22 +209,22 @@ export async function loadDashboardWork(
       ? Date.parse(search.at)
       : NaN;
   const at =
-    active?.key === "unassigned" && Number.isFinite(stamp) && stamp <= now.getTime()
+    active && usesWorkCutoff(active) && Number.isFinite(stamp) && stamp <= now.getTime()
       ? new Date(stamp).toISOString()
       : now.toISOString();
   const offset =
     typeof search.offset === "string" || typeof search.offset === "number" ? Number(search.offset) : 0;
   const start = Number.isSafeInteger(offset) && offset > 0 && offset <= 2147483647 ? offset : 0;
-  const href = (key: string, position = 0) =>
-    `?work=${key}${key === "unassigned" ? "&at=" + encodeURIComponent(at) : ""}&offset=${position}`;
+  const href = (queue: Queue, position = 0) =>
+    `?work=${queue.key}${usesWorkCutoff(queue) ? "&at=" + encodeURIComponent(at) : ""}&offset=${position}`;
   const reads = await Promise.allSettled(
     selected.map((queue) => readQueue(client, queue, scope, at, queue === active ? start : undefined)),
   );
-  const counts = selected.map(({ key }, index) => {
+  const counts = selected.map((queue, index) => {
     const result = reads[index];
     return {
-      key,
-      href: href(key),
+      key: queue.key,
+      href: href(queue),
       count: result?.status === "fulfilled" ? result.value.count : null,
     };
   });
@@ -180,11 +235,12 @@ export async function loadDashboardWork(
     list: active
       ? {
           key: active.key,
+          timeZone: scope.timeZone,
           items: page?.items ?? null,
-          previous: start > 0 ? href(active.key, Math.max(0, start - limit)) : null,
+          previous: start > 0 ? href(active, Math.max(0, start - limit)) : null,
           next:
             page && page.items.length && start + page.items.length < page.count
-              ? href(active.key, start + page.items.length)
+              ? href(active, start + page.items.length)
               : null,
         }
       : null,
