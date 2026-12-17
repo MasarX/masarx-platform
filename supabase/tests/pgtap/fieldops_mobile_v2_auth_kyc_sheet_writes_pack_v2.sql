@@ -286,7 +286,7 @@ DECLARE
   v_stop_b UUID := gen_random_uuid();
   v_ship   UUID := gen_random_uuid();
   v_ship_b UUID := gen_random_uuid();
-  v_parcel UUID := gen_random_uuid();
+  v_parcel UUID := v_ship;
   v_resp   JSONB;
   v_resp2  JSONB;
   v_log_id UUID;
@@ -352,6 +352,15 @@ BEGIN
     (v_org, 'fieldops-evidence', v_org::text || '/vehicle-photos/right.jpg', 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2'),
     (v_org, 'fieldops-evidence', v_org::text || '/cleaning/photo.jpg', 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2')
   ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
+  VALUES
+    (v_org, 'fieldops-evidence', 'incidents/p1.jpg', v_driver, 'fieldops_mobile_v2',
+      jsonb_build_object('surface', 'mobile_v2_incident', 'artifact_kind', 'photo', 'route_stop_id', v_stop)),
+    (v_org, 'fieldops-evidence', 'dh/photo.jpg', v_driver, 'fieldops_mobile_v2',
+      jsonb_build_object('surface', 'mobile_v2_damage_hold', 'artifact_kind', 'photo', 'route_stop_id', v_stop, 'parcel_id', v_parcel));
+  INSERT INTO storage.objects (bucket_id, name, owner) VALUES
+    ('fieldops-evidence', 'incidents/p1.jpg', v_driver), ('fieldops-evidence', 'dh/photo.jpg', v_driver);
 
   INSERT INTO public.clients (id, organization_id, name, slug)
   VALUES
