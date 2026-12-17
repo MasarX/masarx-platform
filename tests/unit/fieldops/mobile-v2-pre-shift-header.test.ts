@@ -16,6 +16,11 @@ import type { MobileV2Pickup } from "../../../apps/fieldops/src/mobile-v2-pickup
 import type { MobileV2Trip } from "../../../apps/fieldops/src/mobile-v2-trips-screen";
 import type { MobileV2RouteEnvelope } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 
+const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
+const shellModule = "../../../apps/fieldops/src/mobile-v2-shell";
+const rpcHooksModule = "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+const themeContextModule = "../../../apps/fieldops/src/mobile-v2-theme-context";
+
 const RAW_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const ROUTE_RUN_UUID = "4f8c9a12-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
 const OPS_SESSION_UUID = "9a8b7c6d-1234-4567-89ab-cdef01234567";
@@ -173,11 +178,6 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
 });
 
 describe("MobileV2PreviewScreen live app-bar subtitles omit raw UUIDs (#2576)", () => {
-  const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
-  const shellModule = "../../../apps/fieldops/src/mobile-v2-shell";
-  const rpcHooksModule = "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
-  const themeContextModule = "../../../apps/fieldops/src/mobile-v2-theme-context";
-
   type NavItem = { readonly id: string; readonly label: string };
   type ShellProps = {
     readonly children?: React.ReactNode;
