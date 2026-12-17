@@ -1,7 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { Client } = require('pg');
 const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local');
-const { withFence, pause } = require('../../scripts/deploy/dev-apply-fence.cjs');
+const { withFence, acquireFence } = require('../../scripts/deploy/dev-apply-fence.cjs');
 
 async function connect(applicationName) {
   const { DATABASE_URL } = process.env;
@@ -59,7 +59,7 @@ test('the recovery command cannot resume a live apply and restores a disconnecte
   const before = await snapshot(observer);
   let fence;
   try {
-    fence = await pause(owner);
+    fence = await acquireFence(owner);
     await observer.query(fence.restore);
     expect((await snapshot(observer)).jobs).toHaveLength(1);
   } finally {

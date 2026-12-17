@@ -15,7 +15,7 @@ const owned = 'username = current_user AND database = current_database()';
 
 // Commit a self-removing recovery job with the pause. Even a lost runner releases
 // the session lock. The recovery job then runs exactly the same cleanup as finally.
-async function pause(db) {
+async function acquireFence(db) {
   const name = recoveryPrefix + randomUUID();
   await db.query('BEGIN');
   const { rows: [state] } = await db.query(`SELECT
@@ -109,7 +109,7 @@ async function withFence(db, push, report) {
   process.on('SIGINT', stop);
   try {
     await db.query(`SET lock_timeout = '${LOCK_TIMEOUT}'; SET statement_timeout = '15s'`);
-    fence = await pause(db);
+    fence = await acquireFence(db);
     report(`Paused ${fence.count} scheduled jobs. Outbound wake ${fence.wake ? 'paused' : 'unchanged'}.`);
     stage = 'drain';
     await waitForCronJobsIdle(db);
@@ -191,4 +191,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { withFence, pause, pushOnce };
+module.exports = { withFence, acquireFence, pushOnce };

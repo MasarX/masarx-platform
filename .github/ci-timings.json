@@ -193,9 +193,9 @@
           "minimum_headroom_percent": 15,
           "workload_deadline_seconds": 1080,
           "formula": "headroom = 1 - 1.11 * (overheadSeconds + sum(fileSeconds)) / (1080 - baseSeconds - 167)",
-          "required_file_seconds": 1557.038,
+          "required_file_seconds": 1558.148,
           "available_file_seconds": 1234.391,
-          "minimum_mean_setup_savings_seconds": 63.264
+          "minimum_mean_setup_savings_seconds": 63.482
         },
         "replay_projection": {
           "formula": "replay wall = database build completion - workflow creation + max(shard job elapsed - migrations stage elapsed)",
@@ -231,7 +231,7 @@
             15.19,
             15.48,
             15.27,
-            15.42
+            15.12
           ],
           "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636",
           "replay_benchmark": {
