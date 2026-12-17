@@ -11,7 +11,7 @@ BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(76);
+SELECT plan(83);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID, p_org UUID)
 RETURNS VOID
@@ -109,6 +109,8 @@ DECLARE
   warehouse_role_b UUID;
   driver_role UUID;
   driver_without_screen_role UUID;
+  padded_loader_alias UUID;
+  padded_driver_key UUID;
   rider_role UUID;
   loader_split_role UUID;
   dispatcher_role UUID;
@@ -172,6 +174,14 @@ BEGIN
   INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
   VALUES (org_a, 'pgt_driver_without_screen', 'Driver without screen permissions', '{"mobile_v2_role":"driver"}')
   RETURNING id INTO driver_without_screen_role;
+  -- Neither stored value is a selectable mobile persona. Give the padded
+  -- key screen permissions so a mistaken match would also widen driver access.
+  INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
+  VALUES (org_a, 'pgt_padded_loader', 'Padded loader alias', '{"mobile_v2_role":" loader "}')
+  RETURNING id INTO padded_loader_alias;
+  INSERT INTO public.rbac_roles (organization_id, key, name, metadata)
+  VALUES (org_a, ' driver ', 'Padded driver key', '{"mobile_v2_role":""}')
+  RETURNING id INTO padded_driver_key;
   INSERT INTO public.rbac_roles (organization_id, key, name)
   VALUES (org_a, 'rider', 'Rider')
   RETURNING id INTO rider_role;
@@ -190,6 +200,8 @@ BEGIN
   FROM (VALUES
     (rider_role, 'shipments.read'),
     (rider_role, 'hold.read'),
+    (padded_driver_key, 'hold.read'),
+    (padded_driver_key, 'shipments.read'),
     (supervisor_role, 'hold.read'),
     (supervisor_role, 'shipments.read'),
     (supervisor_role, 'tasks.read'),
@@ -208,12 +220,15 @@ BEGIN
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id) VALUES
     (org_a, loader_one, warehouse_role_a),
     (org_a, loader_one, dispatcher_role),
+    (org_a, loader_one, padded_driver_key),
     (org_a, loader_two, warehouse_role_a),
     (org_a, loader_none, warehouse_role_a),
     (org_b, loader_b, warehouse_role_b),
     (org_a, driver_one, driver_role),
     (org_a, driver_one, dispatcher_role),
+    (org_a, driver_one, padded_loader_alias),
     (org_a, driver_two, driver_without_screen_role),
+    (org_a, driver_two, padded_driver_key),
     (org_a, driver_two, dispatcher_role),
     (org_a, rider, rider_role),
     (org_a, loader_split, loader_split_role),
@@ -334,7 +349,9 @@ BEGIN
   PERFORM pg_temp.act_as(loader_one, org_a);
   RETURN NEXT is(api.auth_get_active_role_v1() - ARRAY['organization_id', 'switched_at'],
     '{"active_role":null,"assigned_roles":["loader"]}'::jsonb,
-    'active role: a first-use loader with dispatcher has only loader in the mobile role list');
+    'active role: dispatcher and a padded driver key leave only loader on first use');
+  RETURN NEXT throws_ok('SELECT api.auth_set_active_role_v1(''driver'')', '42501', NULL,
+    'active role: a padded driver key does not allow selecting driver');
   RETURN NEXT is(pg_temp.hold_ids('loader'), ARRAY[hold_one],
     'hold: first-use loader with dispatcher sees only the current hold at their warehouse');
   SELECT array_agg(k ORDER BY k) INTO v_keys
@@ -350,14 +367,16 @@ BEGIN
   PERFORM pg_temp.act_as(driver_one, org_a);
   RETURN NEXT is(api.auth_get_active_role_v1() - ARRAY['organization_id', 'switched_at'],
     '{"active_role":null,"assigned_roles":["driver"]}'::jsonb,
-    'active role: a first-use driver with dispatcher has only driver in the mobile role list');
+    'active role: dispatcher and a padded loader alias leave only driver on first use');
+  RETURN NEXT throws_ok('SELECT api.auth_set_active_role_v1(''loader'')', '42501', NULL,
+    'active role: a padded loader alias does not allow selecting loader');
   RETURN NEXT is(pg_temp.hold_ids('driver'), ARRAY[hold_one],
     'hold: first-use driver with dispatcher sees only the current hold on their route');
   RETURN NEXT throws_ok('SELECT pg_temp.hold_ids(''loader'')', '42501', NULL,
     'hold: driver cannot claim the loader role');
   PERFORM pg_temp.act_as(driver_two, org_a);
   RETURN NEXT is(pg_temp.hold_ids('driver'), ARRAY[]::UUID[],
-    'hold: a dispatcher permission cannot authorize the driver persona on its own route');
+    'hold: neither dispatcher nor a padded driver key grants the selected driver access');
   PERFORM pg_temp.act_as(dispatcher, org_a);
   RETURN NEXT is(pg_temp.hold_ids('dispatcher'), ARRAY[]::UUID[],
     'hold: dispatcher gets no holds');
@@ -382,7 +401,7 @@ BEGIN
     'lookup: driver cannot claim the loader role');
   PERFORM pg_temp.act_as(driver_two, org_a);
   RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix), ARRAY[]::UUID[],
-    'lookup: a dispatcher permission cannot authorize the driver persona on its own route');
+    'lookup: neither dispatcher nor a padded driver key grants the selected driver access');
   PERFORM pg_temp.act_as(dispatcher, org_a);
   RETURN NEXT is(pg_temp.lookup_ids('dispatcher', v_prefix), ARRAY[]::UUID[],
     'lookup: dispatcher finds nothing');
@@ -515,9 +534,20 @@ BEGIN
     'sortation: tasks.read permits the caller induction, without borrowing another role warehouse membership');
 
   PERFORM pg_temp.act_as(driver_one, org_a);
+  RETURN NEXT is(ARRAY(
+    SELECT role_key FROM jsonb_array_elements_text(api.auth_get_active_role_v1()->'assigned_roles') AS roles(role_key)
+    ORDER BY role_key
+  ), ARRAY['driver', 'loader'], 'active role: a valid second assignment offers both mobile roles');
+  RETURN NEXT throws_ok('SELECT pg_temp.hold_ids(''driver'')', '42501', NULL,
+    'hold: multiple mobile roles require a saved selection');
   RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'driver', v_prefix), '42501', NULL,
     'lookup: a first-use account with multiple mobile roles needs a saved selection');
-  PERFORM api.auth_set_active_role_v1('loader');
+  RETURN NEXT throws_ok('SELECT api.resolve_fieldops_sortation_v1(''loader'', ''{}'')', '42501', NULL,
+    'sortation: multiple mobile roles require a saved selection');
+  RETURN NEXT is(api.auth_set_active_role_v1('loader')->>'active_role', 'loader',
+    'active role: a valid loader assignment permits explicit selection');
+  RETURN NEXT ok(pg_temp.is_empty_sortation(api.resolve_fieldops_sortation_v1('loader', '{}')),
+    'sortation: selecting loader does not confer warehouse membership or driver route access');
   RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'driver', v_prefix), '42501', NULL,
     'lookup: a held driver persona stops authorizing reads after switching to loader');
   RETURN NEXT throws_ok('SELECT pg_temp.hold_ids(''driver'')', '42501', NULL,

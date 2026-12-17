@@ -44,7 +44,9 @@ BEGIN
   WHERE active_role.user_id = v_user_id AND active_role.organization_id = p_org;
 
   WITH held AS (
-    SELECT r.id, lower(COALESCE(NULLIF(btrim(r.metadata->>'mobile_v2_role'), ''), btrim(r.key))) AS persona
+    -- Match auth_get_active_role_v1 and auth_set_active_role_v1. Only an
+    -- absent or empty alias falls back to the key. Stored spaces matter.
+    SELECT r.id, lower(COALESCE(NULLIF(r.metadata->>'mobile_v2_role', ''), r.key)) AS persona
     FROM public.rbac_user_role_assignments a
     JOIN public.rbac_roles r ON r.id = a.role_id AND r.organization_id = a.organization_id
     WHERE a.user_id = v_user_id AND a.organization_id = p_org AND a.revoked_at IS NULL AND r.is_active
