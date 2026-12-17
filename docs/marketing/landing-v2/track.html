@@ -255,7 +255,9 @@
                   <h3 id="track-feedback-title" tabindex="-1" data-track-feedback-title data-i18n="track_feedback_title">Rate your delivery</h3>
                   <span class="track-lock" data-i18n="track_feedback_pill">One rating</span>
                 </div>
-                <form class="track-form" data-track-feedback-form novalidate hidden>
+                <!-- The form stays shown and holds the card's one status region (WCAG 4.1.3); only its fields hide after sending. -->
+                <form class="track-feedback-body" data-track-feedback-body novalidate>
+                <div class="track-form" data-track-feedback-form hidden>
                   <fieldset class="track-feedback-stars" role="radiogroup" aria-labelledby="track-feedback-legend" data-track-feedback-stars>
                     <legend id="track-feedback-legend" data-i18n="track_feedback_legend">How was your delivery?</legend>
                   </fieldset>
@@ -266,7 +268,7 @@
                   </label>
                   <p class="track-option-counter" id="track-feedback-counter" data-track-feedback-counter></p>
                   <button class="btn btn-primary" type="submit" data-track-feedback-submit data-i18n="track_feedback_submit">Send feedback</button>
-                </form>
+                </div>
                 <div class="track-feedback-done" data-track-feedback-done hidden>
                   <dl class="track-definition">
                     <dt data-i18n="track_feedback_done_rating">Rating</dt>
@@ -288,6 +290,7 @@
                   </div>
                   <p class="form-status" id="track-feedback-status" data-track-feedback-status></p>
                 </div>
+                </form>
               </article>
               <div class="track-request-banner" data-track-request-banner hidden>
                 <span class="track-request-banner-badge" data-track-request-banner-badge></span>
