@@ -26,6 +26,8 @@ test('distinguishes test strings, reviewed configuration and real filtering', ()
   checkSource(file, reviewedSource, { config: true, reviewedSource });
   expect(() => checkSource(file, 'defineConfig({grep: /other/})', { config: true, reviewedSource })).toThrow();
   expect(() => checkSource(file, 'defineConfig({testNamePattern: "foo"})', { config: true })).toThrow();
+  expect(() => checkSource(file, 'import { describe as group } from "vitest"; group.only("red", fn)'))
+    .toThrow(/focus or skip/);
   expect(() => checkSource(file, 'import { it as example } from "vitest"; example.only("hidden", fn)')).toThrow();
 });
 

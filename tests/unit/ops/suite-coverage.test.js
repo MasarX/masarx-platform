@@ -208,3 +208,20 @@ describe('nightly fixture for role-generated Playwright cases', () => {
     }
   });
 });
+
+test.each([
+  ['tests/unit/one.test.ts', 'test.only'],
+  ['tests/e2e/one.e2e.ts', 'fit'],
+  ['src/__tests__/one.tsx', 'fdescribe'],
+  ['src/__tests__/two.js', 'scenario.only'],
+  ['tests/unit/saved.test.ts', 'const run = test.only; run'],
+  ['tests/unit/alias.test.ts', 'import { fit as run } from "vitest"; run'],
+  ['tests/unit/example.test.ts', 'test.describe.serial.only'],
+])('Tier 1 rejects focus in %s even with identical reviewed source', (file, marker) => {
+  const { inventory } = require('../../../scripts/ci-hosted/suite-coverage.cjs');
+  const { checkSource } = require('../../../scripts/ci-hosted/test-selection-guard.cjs');
+  expect(inventory([file])).toContain(file);
+  expect(() => checkSource(file, 'expect(copy.fit.good).toBeDefined()')).not.toThrow();
+  const source = marker + '("focused", fn)';
+  expect(() => checkSource(file, source, { conditional: true, reviewedSource: source })).toThrow('Unauthorized focus');
+});

@@ -56,7 +56,7 @@ function checkOverrides(file, source, ceiling, previous = '') {
   }
 }
 
-function checkDeadlines(files) {
+function checkDeadlines(files, discoveredTest) {
   const base = targetBase();
   const today = new Date().toISOString().slice(0, 10);
   const history = JSON.parse(git(['show', base + ':.github/ci-timings.json']));
@@ -77,7 +77,7 @@ function checkDeadlines(files) {
   for (const file of files) {
     const browser = /(?:^|\/)(?:playwright[^/]*|preview-sweep|dev-journeys)\.config\.[cm]?[tj]s$/.test(file);
     const vitest = file.endsWith('/vitest.config.ts');
-    if (!browser && !vitest && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)) continue;
+    if (!browser && !vitest && !(discoveredTest.test(file) && /\.[cm]?[jt]sx?$/i.test(file))) continue;
     const text = fs.readFileSync(file, 'utf8');
     let priorSource;
     const previous = () => priorSource ??= tracked.has(file) ? git(['show', base + ':' + file]) : '';
