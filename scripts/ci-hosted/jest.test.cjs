@@ -146,12 +146,14 @@ test('empty TIA assignments need an explicit empty plan and terminal acknowledge
   assert.throws(() => check(), /logical partition/i);
 });
 
-test('the protected PR gate requires both reports even when both physical jobs succeeded', () => {
-  const { plan, reports } = fixture(['1', '2']);
-  function execute(second) {
+test('the protected PR gate requires consolidated Unit reports on leg 1 and rejects legacy 2-leg reports', () => {
+  const { plan, reports } = fixture(['1', '1']);
+  const legacy = fixture(['1', '2']);
+  function execute(unitOverrides = {}) {
     const unit = {
       partition_inventory: JSON.stringify({ provenance: plan[0].provenance, unit: plan.map(row => row.files) }),
-      jest_plan: JSON.stringify(plan), jest_1: JSON.stringify(reports['unit/1']), jest_2: second,
+      jest_plan: JSON.stringify(plan), jest_1: JSON.stringify(reports['unit/1']),
+      ...unitOverrides,
     };
     const selector = { unit: 'true', ui: 'false', partition_selection: JSON.stringify({
       provenance: { ...context, producer_job: 'append-only' }, unitFiles: null, vitest: false,
@@ -161,20 +163,27 @@ test('the protected PR gate requires both reports even when both physical jobs s
         SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(unit), UI_SHARDS: '{}' },
     });
   }
-  const valid = execute(JSON.stringify(reports['unit/2']));
+  const valid = execute();
   assert.equal(valid.status, 0, valid.stderr);
-  assert.equal(execute('').status, 1);
-  assert.equal(execute(JSON.stringify(reports['unit/1'])).status, 1);
+  assert.equal(execute({ jest_1: JSON.stringify([reports['unit/1'][0]]) }).status, 1);
+  assert.equal(execute({ jest_1: JSON.stringify([reports['unit/1'][0], reports['unit/1'][0]]) }).status, 1);
+  assert.equal(execute({
+    jest_plan: JSON.stringify(legacy.plan),
+    jest_1: JSON.stringify(legacy.reports['unit/1']),
+    jest_2: JSON.stringify(legacy.reports['unit/2']),
+  }).status, 1);
 });
 
 test('only the pinned TIA decision can authorize an empty Unit partition', () => {
   const { verifyPrPartitions } = require('./test-selection-guard.cjs');
-  const { plan, reports } = fixture(['1', '2']);
+  const { plan, reports } = fixture(['1', '1']);
   const inventory = { provenance: plan[0].provenance, unit: plan.map(row => row.files) };
-  const unit = { partition_inventory: JSON.stringify(inventory), jest_1: JSON.stringify(reports['unit/1']) };
   Object.assign(plan[1], { files: digest([]), ids: digest([]) });
-  unit.jest_plan = JSON.stringify(plan);
-  unit.jest_2 = JSON.stringify([{ ...plan[1], status: 'empty' }]);
+  const unit = {
+    partition_inventory: JSON.stringify(inventory),
+    jest_plan: JSON.stringify(plan),
+    jest_1: JSON.stringify([reports['unit/1'][0], { ...plan[1], status: 'empty' }]),
+  };
   const verify = unitFiles => verifyPrPartitions(context, { unit: 'true', ui: 'false',
     partition_selection: JSON.stringify({ provenance: { ...context, producer_job: 'append-only' }, unitFiles, vitest: false }),
   }, unit, {});
@@ -238,15 +247,22 @@ function createConsolidatedUnitFixture(t) {
       if (args.includes('--listTests')) return { status: 0, stdout: JSON.stringify(files) };
       const collecting = args.some(arg => arg.startsWith('--testRunner='));
       if (collecting) {
-        const testResults = files.map(file => ({
+        const discoverIdx = args.indexOf('--runTestsByPath');
+        const discovered = discoverIdx >= 0
+          ? args.slice(discoverIdx + 1).filter(arg => !arg.startsWith('--')).map(f => path.resolve(f))
+          : files;
+        if (process.env.DISCOVERY_LOG) {
+          fs.appendFileSync(process.env.DISCOVERY_LOG, discovered.map(f => path.basename(f)).join(',') + '\\n');
+        }
+        const testResults = discovered.map(file => ({
           name: file, status: 'skipped',
           assertionResults: casesByFile[file].map(fullName => ({ fullName, status: 'pending' })),
         }));
         return {
           status: 0,
           stdout: JSON.stringify({
-            success: true, wasInterrupted: false, numTotalTestSuites: files.length,
-            numTotalTests: files.reduce((n, f) => n + casesByFile[f].length, 0),
+            success: true, wasInterrupted: false, numTotalTestSuites: discovered.length,
+            numTotalTests: discovered.reduce((n, f) => n + casesByFile[f].length, 0),
             testResults,
           }),
         };
@@ -485,4 +501,28 @@ test('consolidated Unit runner records active comparison gaps in partition summa
   assert.equal(s1.costIssues, undefined);
   assert.equal(s2.ok, true);
   assert.deepEqual(s2.costIssues, [{ cohort: 'fast-unit', file: 'tests/unit/beta.test.js', status: 'gap' }]);
+});
+
+test('proposed diagnostic capture scopes discovery to the selected shard and writes .proposed artifacts', t => {
+  const { cwd, stub, timings } = createConsolidatedUnitFixture(t);
+  const shardLog = path.join(cwd, 'shards.log');
+  const discoveryLog = path.join(cwd, 'discovery.log');
+  fs.writeFileSync(shardLog, '');
+  fs.writeFileSync(discoveryLog, '');
+  const run = spawnSync(process.execPath, ['--require', stub, require.resolve('./jest.cjs'), 'unit'], {
+    cwd, encoding: 'utf8', timeout: 5000,
+    env: {
+      ...process.env, TIMINGS: timings, SHARD_LOG: shardLog, DISCOVERY_LOG: discoveryLog,
+      GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: context.tested_sha,
+      JEST_SHARD: '2/2', JEST_DIAGNOSTIC_PROPOSAL: '1', TIA_MODE: '', TIA_TEST_FILES: '',
+    },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(fs.readFileSync(discoveryLog, 'utf8').trim().split('\n'), ['beta.test.js']);
+  assert.deepEqual(fs.readFileSync(shardLog, 'utf8').trim().split('\n'), ['2/2:beta.test.js']);
+  const summary = JSON.parse(fs.readFileSync(path.join(cwd, 'ci-reports/unit.2-of-2.proposed.json'), 'utf8'));
+  assert.equal(summary.ok, true);
+  assert.equal(summary.proposedDiagnostics, true);
+  assert.equal(summary.shard, '2/2');
+  assert(fs.existsSync(path.join(cwd, 'ci-reports/jest-results.unit.2-of-2.proposed.json')));
 });
