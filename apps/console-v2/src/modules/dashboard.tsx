@@ -16,7 +16,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { KPICard } from '@/components/KPICard';
 import { DataTable } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
-import { normalizeWorkResourceKey, selectWorkCountTiles } from '@masarx/ui/work-count-tiles';
+import { MAX_WORK_COUNT_TILES, normalizeWorkResourceKey, selectWorkCountTiles } from '@masarx/ui/work-count-tiles';
 import { canAccessNavItem, loadNavigation } from '@/shell/navigation';
 import {
   useDashboardKpis,
@@ -37,6 +37,8 @@ import { catalogLabel, decisionResourceLabel } from '@/lib/decision-labels';
 import { formatDecisionCategory } from '@/shell/Statusbar';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import * as api from '@/lib/api';
+import { objectRecord } from '@/lib/data-source';
+import { asNonEmptyString } from '@/lib/data-source/shared';
 import { CAP, formatCapabilityRequirement, formatCapabilityTitle } from '@/lib/capabilities';
 import { isShipmentRisk } from './operate/shipments';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
@@ -448,10 +450,24 @@ export function WorkCountsStrip() {
         .filter((item) => canAccessNavItem(item, identity)),
     [identity],
   );
-  const resources = useMemo(
-    () => [...new Set(pages.flatMap((page) => (page.resourceKey ? [page.resourceKey] : [])))].slice(0, 32),
-    [pages],
-  );
+  const resources = useMemo(() => {
+    // Navigation also names workbenches without a list. One unknown key rejects the whole metrics batch.
+    const registry = objectRecord(api.getReadRegistry());
+    const keys = new Set<string>();
+    for (const { resourceKey } of pages) {
+      if (!resourceKey) continue;
+      const resource = objectRecord(registry[resourceKey]);
+      const capability = asNonEmptyString(resource.capability_read);
+      if (!capability || !identity.hasCapability(capability)) continue;
+      const scopes = resource.read_scope_types;
+      if (scopes !== undefined && (!Array.isArray(scopes) || !scopes.includes(identity.currentScopeType()))) {
+        continue;
+      }
+      keys.add(resourceKey);
+      if (keys.size === MAX_WORK_COUNT_TILES) break;
+    }
+    return [...keys];
+  }, [pages, identity]);
   const { data, isLoading } = useDashboardWorkCounts(resources);
   if (resources.length > 0 && isLoading) return null;
   const pageLabel = (page: { routePath: string; label: string }) => {

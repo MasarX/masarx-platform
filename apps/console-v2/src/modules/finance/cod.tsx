@@ -1131,10 +1131,7 @@ export function CodModule() {
       mono: true,
       sortable: false,
       filterable: false,
-      render: (_raw, row) => {
-        const tracking = trackingOf(row);
-        return tracking ? <span className="mono">{tracking}</span> : <span>—</span>;
-      },
+      render: (_raw, row) => trackingOf(row) || '—',
     },
     {
       key: 'metadata.driver',
