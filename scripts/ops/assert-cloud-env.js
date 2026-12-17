@@ -152,8 +152,9 @@ function parseLibpqKeyValuePairs(dsn) {
     }
 
     let value = '';
-    if (v[i] === "'" || v[i] === '"') {
-      const quote = v[i];
+    // Per PostgreSQL libpq conninfo_parse, only single quote opens a quoted value;
+    // double quote is a literal character inside unquoted values.
+    if (v[i] === "'") {
       i += 1;
       let closed = false;
       while (i < len) {
@@ -162,7 +163,7 @@ function parseLibpqKeyValuePairs(dsn) {
           i += 2;
           continue;
         }
-        if (v[i] === quote) {
+        if (v[i] === "'") {
           closed = true;
           i += 1;
           break;

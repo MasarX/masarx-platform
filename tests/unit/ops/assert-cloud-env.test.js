@@ -540,6 +540,69 @@ describe('assert-cloud-env', () => {
         }),
       }),
     ).not.toThrow();
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host=db.abcdefghijklmnopqrst.supabase.co dbname=postgres application_name="batch',
+        }),
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host=db.abcdefghijklmnopqrst.supabase.co dbname=postgres application_name="batch"',
+        }),
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: "host=db.abcdefghijklmnopqrst.supabase.co dbname=postgres application_name='it\\'s \\\\ ok'",
+        }),
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: "host=db.abcdefghijklmnopqrst.supabase.co application_name='batch",
+        }),
+      }),
+    ).toThrow(/DATABASE_URL contains malformed libpq key-value syntax/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host="127.0.0.1" dbname=postgres',
+        }),
+      }),
+    ).toThrow(/DATABASE_URL host must end with \.supabase\.co or \.supabase\.com; got "127\.0\.0\.1"/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host=db.abcdefghijklmnopqrst.supabase.co hostaddr="127.0.0.1" dbname=postgres',
+        }),
+      }),
+    ).toThrow(/DATABASE_URL hostaddr must be a valid IP literal; got "127\.0\.0\.1"/i);
+
+    expect(() =>
+      validateCloudEnv({
+        env: baseEnv({
+          ...validJwtEnv,
+          DATABASE_URL: 'host=db.abcdefghijklmnopqrst.supabase.co application_name="a hostaddr=127.0.0.1 options=b"',
+        }),
+      }),
+    ).toThrow(/DATABASE_URL must point to cloud; got hostaddr=127\.0\.0\.1/i);
   });
 
   test('rejects non-canonical IPv6 loopback/unspecified hostaddr and bracketed URI loopback forms', () => {
