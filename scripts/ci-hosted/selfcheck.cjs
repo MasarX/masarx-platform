@@ -593,6 +593,7 @@ const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 's
 assert.equal(nightlySchedule.planned, 24);
 assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bug.yml', './.github/workflows/nightly-bug.yml']);
 assert.deepEqual(prAdmission.reserve, {
+  './.github/workflows/api-ingress-artifact.yml': 1,
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
   './.github/workflows/main-fast-guard.yml': 5,
