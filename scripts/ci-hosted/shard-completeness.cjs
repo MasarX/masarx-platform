@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 
 // Deterministic proof that a set of shards partitions an inventory with
 // 100% coverage, zero gaps, zero overlaps, zero unexpected files and zero empty shards.
@@ -38,6 +39,84 @@ function verifyShardPartition(inventory, shards, { label = 'shard', minShards = 
     shards: shards.length,
     counts: shards.map(files => files.length),
   };
+}
+
+// Indexed by logical partition. Repeated legs assign multiple partitions to one job.
+const prLayout = {
+  unit: { job: 'unit', output: 'jest', legs: ['1', '2'] },
+  ui: { job: 'ui', output: 'jest', legs: ['1', '2'] },
+  'ui:fieldops': { job: 'ui', output: 'fieldops', legs: ['1'] },
+  vitest: { job: 'ui', output: 'vitest', legs: ['1', '2'] },
+};
+
+function evidence(values) {
+  assert(Array.isArray(values) && values.every(value => typeof value === 'string' && value.trim()) &&
+    new Set(values).size === values.length, 'Invalid or duplicate partition identities');
+  return { count: values.length, digest: createHash('sha256').update(JSON.stringify([...values].sort())).digest('hex') };
+}
+
+// Keep the step output path out of runner subprocess environments.
+function takeProofOutput() {
+  const output = process.env.GITHUB_OUTPUT;
+  assert(output, 'Missing partition output path');
+  delete process.env.GITHUB_OUTPUT;
+  delete process.env.PR_PARTITION_PROOF;
+  return output;
+}
+
+function partitionIdentity(context, suite, logicalShard) {
+  return { provenance: context, physicalJob: context.producer_job + '/' + context.leg, suite, logicalShard };
+}
+
+function partitionPlan(context, suite, assignments, layout = prLayout[suite].legs) {
+  assert.equal(assignments.length, layout.length, 'Invalid partition plan length');
+  const { job: producer_job } = prLayout[suite];
+  return layout.map((leg, i) => ({
+    ...partitionIdentity({ ...context, producer_job, leg }, suite, (i + 1) + '/' + layout.length),
+    files: assignments[i].files, ids: assignments[i].ids,
+  }));
+}
+
+function terminalPartition(context, suite, logicalShard, files, ids) {
+  return { ...partitionIdentity(context, suite, logicalShard), files: evidence(files), ids: evidence(ids),
+    status: files.length ? 'complete' : 'empty' };
+}
+
+// The gate owns the layout. Never count successful jobs or accept a report's
+// claimed physical job as proof of the output slot it arrived on.
+function verifyPartitions(context, suite, layout, plan, reports) {
+  assert.equal(context.run_attempt, '1', 'Invalid logical partition attempt');
+  assert(Array.isArray(plan) && plan.length && plan.length === layout.length, 'Missing or invalid partition plan');
+  const expected = partitionPlan(context, suite, plan, layout);
+  assert.deepEqual(plan, expected, 'Invalid logical partition plan binding');
+  const pending = new Map();
+  for (const row of expected) {
+    for (const value of [row.files, row.ids]) {
+      assert(Number.isSafeInteger(value?.count) && value.count >= 0 && typeof value.digest === 'string' &&
+        /^[a-f0-9]{64}$/.test(value.digest), 'Invalid logical partition digest');
+      assert.deepEqual(Object.keys(value).sort(), ['count', 'digest'], 'Invalid logical partition schema');
+    }
+    if (!row.files.count) {
+      assert.equal(suite, 'unit', 'Unexpected empty logical partition');
+      assert.deepEqual(row.files, evidence([]), 'Invalid empty logical partition');
+      assert.deepEqual(row.ids, evidence([]), 'Invalid empty logical partition IDs');
+    } else {
+      assert(row.ids.count >= row.files.count, 'Missing logical partition IDs');
+    }
+    pending.set(row.logicalShard, row);
+  }
+  assert.deepEqual(new Set(Object.keys(reports)), new Set(expected.map(row => row.physicalJob)), 'Wrong logical partition producers');
+  for (const [job, rows] of Object.entries(reports)) {
+    assert(Array.isArray(rows), 'Missing logical partition reports for ' + job);
+    for (const report of rows) {
+      const row = pending.get(report?.logicalShard);
+      assert(row && row.physicalJob === job, 'Duplicate, misplaced or unexpected logical partition for ' + job);
+      assert.deepEqual(report, { ...row, status: row.files.count ? 'complete' : 'empty' },
+        'Incomplete or mismatched logical partition ' + suite + ' ' + row.logicalShard);
+      pending.delete(row.logicalShard);
+    }
+  }
+  assert(!pending.size, 'Missing logical partition ' + suite + ' ' + [...pending.keys()].join(', '));
 }
 
 const positive = value => Number.isFinite(value) && value > 0;
@@ -87,4 +166,5 @@ function weightedShards(inventory, seconds, count, { label = 'weighted', jobs = 
   return files;
 }
 
-module.exports = { verifyShardPartition, measuredDefault, shardSkew, weightedShards };
+module.exports = { verifyShardPartition, measuredDefault, shardSkew, weightedShards,
+  prLayout, evidence, partitionPlan, terminalPartition, verifyPartitions, takeProofOutput };

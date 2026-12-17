@@ -43,3 +43,84 @@ test('Vitest requires clean completion and a successful exit', () => {
   assert.throws(() => check({ unhandledErrors: 1 }), /Unhandled/);
   for (const code of [1, 2, null]) assert.throws(() => check({}, code), /process failed/);
 });
+
+test('the PR gate reconciles UI, FieldOps and native Vitest IDs against independent inventories', () => {
+  const { partitionCases } = require('./vitest-discovery.cjs');
+  const { partitionPlan, terminalPartition, evidence } = require('./shard-completeness.cjs');
+  const { verifyPrPartitions } = require('./test-selection-guard.cjs');
+  const context = { schema: 1, repo: 'example/project', run_id: '1', run_attempt: '1', producer_job: 'ci-gate', leg: '',
+    base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), tested_sha: 'c'.repeat(40), workflow_sha: 'c'.repeat(40),
+    workflow: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge' };
+  const inventory = { provenance: { ...context, producer_job: 'unit', leg: '1' } };
+  const ui = {};
+  const selection = { provenance: { ...context, producer_job: 'append-only' }, unitFiles: null, vitest: true };
+  function verify() {
+    verifyPrPartitions(context, { unit: 'false', ui: 'true', partition_selection: JSON.stringify(selection) },
+      { partition_inventory: JSON.stringify(inventory) }, ui);
+  }
+  for (const [suite, key, count] of [['ui', 'jest', 2], ['ui:fieldops', 'fieldops', 1], ['vitest', 'vitest', 2]]) {
+    const assignments = [];
+    for (let i = 1; i <= count; i++) {
+      const rows = collecting => partitionCases(cases(collecting ? ['A', 'B'] : ['B', 'A'], collecting)
+        .map(row => ({ ...row, file: suite + i + '.test.ts' })));
+      const expected = rows(true);
+      assignments.push({ files: evidence(expected.files), ids: evidence(expected.ids) });
+      const actual = rows(false);
+      const producer = { ...context, producer_job: 'ui', leg: String(i) };
+      ui[key + '_' + i] = JSON.stringify([terminalPartition(producer, suite, i + '/' + count, actual.files, actual.ids)]);
+    }
+    const expected = partitionPlan(context, suite, assignments);
+    if (suite === 'ui') {
+      ui.jest_plan = JSON.stringify(expected);
+      inventory.ui = expected.map(row => row.files);
+    } else inventory[suite] = expected;
+  }
+  verify();
+  const second = ui.vitest_2;
+  const [row] = JSON.parse(second);
+  ui.vitest_2 = JSON.stringify([{ ...row, ids: evidence(['other', 'replacement']) }]);
+  assert.throws(verify, /mismatched logical partition/);
+  ui.vitest_2 = second;
+  selection.vitest = false;
+  assert.throws(verify, /Unexpected logical partition/);
+  delete ui.vitest_1;
+  delete ui.vitest_2;
+  verify();
+  delete ui.fieldops_1;
+  assert.throws(verify, /partition producers/);
+});
+
+test('Vitest CLI publishes only PR terminal IDs with the actual runner provenance', t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'vitest-proof-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const stub = path.join(dir, 'runner.cjs');
+  const output = path.join(dir, 'output');
+  const provenance = { producer_job: 'ui', leg: '1', run_attempt: '1' };
+  fs.writeFileSync(stub, `
+    const discovery = require(${JSON.stringify(require.resolve('./vitest-discovery.cjs'))});
+    discovery.discover = async () => JSON.parse(process.env.FIXTURE_PLAN);
+    require('node:child_process').spawnSync = (command, args, { env }) => {
+      require('node:assert/strict').equal(env.GITHUB_OUTPUT, undefined);
+      require('node:fs').writeFileSync(env.VITEST_TERMINAL_REPORT, process.env.FIXTURE_REPORT);
+      return { status: 0 };
+    };
+  `);
+  for (const enabled of ['false', 'true']) {
+    const result = spawnSync(process.execPath, ['--require', stub, require.resolve('./vitest.cjs'), shard], {
+      cwd: path.resolve(__dirname, '../..'), encoding: 'utf8', timeout: 5000,
+      env: { ...process.env, FIXTURE_PLAN: JSON.stringify(plan), FIXTURE_REPORT: JSON.stringify(complete),
+        GITHUB_OUTPUT: enabled === 'true' ? output : undefined, PR_PARTITION_PROOF: enabled,
+        GATE_PROVENANCE: JSON.stringify(provenance) },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    if (enabled === 'false') assert(!fs.existsSync(output));
+  }
+  const [row] = JSON.parse(fs.readFileSync(output, 'utf8').replace(/^reports=/, ''));
+  assert.deepEqual(row.provenance, provenance);
+  assert.equal(row.physicalJob, 'ui/1');
+  assert.equal(row.logicalShard, '1/2');
+  assert.equal(row.ids.count, 2);
+});
