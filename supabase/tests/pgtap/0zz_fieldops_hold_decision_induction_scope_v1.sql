@@ -8,7 +8,7 @@ BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(49);
+SELECT plan(54);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID, p_org UUID)
 RETURNS VOID
@@ -85,6 +85,7 @@ DECLARE
   driver_role UUID;
   dispatcher_role UUID;
   reader_role UUID;
+  manifest_reader_role UUID;
   hold_key UUID := gen_random_uuid();
   hold_decision TEXT;
   induction_decision TEXT;
@@ -141,6 +142,9 @@ BEGIN
   INSERT INTO public.rbac_roles (organization_id, key, name)
   VALUES (org_a, 'pgt_wscope_dispatcher', 'Writer scope dispatcher')
   RETURNING id INTO dispatcher_role;
+  INSERT INTO public.rbac_roles (organization_id, key, name)
+  VALUES (org_a, 'pgt_wscope_manifest_reader', 'Read-only warehouse manifest role')
+  RETURNING id INTO manifest_reader_role;
   INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
   SELECT org_a, grant_row.role_id, permission.id
   FROM (VALUES
@@ -148,7 +152,8 @@ BEGIN
     (driver_role, 'hold.read'),
     (reader_role, 'hold.read'),
     (dispatcher_role, 'hold.read'),
-    (dispatcher_role, 'tasks.read')
+    (dispatcher_role, 'tasks.read'),
+    (manifest_reader_role, 'route_execution_manifest.read')
   ) AS grant_row(role_id, permission_key)
   JOIN public.lookup_values permission
     ON permission.organization_id IS NULL AND permission.value = grant_row.permission_key
@@ -161,13 +166,15 @@ BEGIN
     (org_a, loader_none, warehouse_role_a),
     (org_b, loader_b, warehouse_role_b),
     (org_a, driver_one, driver_role),
+    (org_a, driver_one, manifest_reader_role),
     (org_a, driver_two, reader_role),
     (org_a, dispatcher, dispatcher_role);
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key, effective_from, effective_to) VALUES
     (warehouse_one, loader_one, 'warehouse_operator', now(), NULL),
     (warehouse_two, loader_two, 'warehouse_operator', now(), NULL),
     (warehouse_b, loader_b, 'warehouse_operator', now(), NULL),
-    (warehouse_one, dispatcher, 'pgt_wscope_dispatcher', now(), NULL);
+    (warehouse_one, dispatcher, 'pgt_wscope_dispatcher', now(), NULL),
+    (warehouse_two, driver_one, 'pgt_wscope_manifest_reader', now(), NULL);
 
   -- ship_one: route at warehouse one driven by driver_one; ship_two: route at
   -- warehouse two driven by driver_two; ship_unrouted: on no route; ship_b:
@@ -227,9 +234,17 @@ BEGIN
   PERFORM pg_temp.act_as(driver_one, org_b);
   RETURN NEXT throws_ok(pg_temp.decide_sql(hold_driver), '42501', NULL,
     'hold decision: an inconsistent organization claim cannot authorize an assigned route');
+  PERFORM set_config('request.jwt.claims',
+    jsonb_build_object('sub', driver_one, 'role', 'authenticated', 'organization_id', NULL)::text, true);
+  RETURN NEXT throws_ok(pg_temp.decide_sql(hold_driver), '42501', NULL,
+    'hold decision: a non-string organization claim is refused');
   PERFORM pg_temp.act_as(driver_one, org_a);
+  RETURN NEXT ok(
+    api.resolve_fieldops_hold_v1('loader', '{}'::jsonb)
+      @> jsonb_build_array(jsonb_build_object('id', hold_box, 'can_decide', FALSE)),
+    'hold queue: read-only warehouse membership without hold.write does not enable actions');
   RETURN NEXT throws_ok(pg_temp.decide_sql(hold_box), '42501', NULL,
-    'hold decision: driver cannot decide a hold on another driver route');
+    'hold decision: driver cannot decide a hold on another driver route even with read-only warehouse membership');
   PERFORM pg_temp.act_as(driver_two, org_a);
   RETURN NEXT ok(
     api.resolve_fieldops_hold_v1('driver', '{}'::jsonb)
@@ -321,10 +336,25 @@ BEGIN
   RETURN NEXT is(v_resp->>'shipment_id', ship_b::text,
     'induction: a loader can induct at their warehouse in the other tenant');
 
+  PERFORM pg_temp.act_as(loader_one, org_b);
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1'), '42501', NULL,
+    'induction: an inconsistent organization claim is refused');
   EXECUTE 'RESET ROLE';
+  UPDATE public.users SET access_scope_type = 'platform' WHERE id = loader_one;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM pg_temp.act_as(loader_one, org_a);
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1', gen_random_uuid(), ''), '42501', NULL,
+    'induction: a platform-scoped account is refused before input validation');
+  EXECUTE 'RESET ROLE';
+  UPDATE public.users SET access_scope_type = 'tenant' WHERE id = loader_one;
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key, effective_from)
   VALUES (warehouse_two, loader_one, 'warehouse_operator', now());
+  INSERT INTO public.branch_memberships (branch_id, user_id, role_key, effective_from)
+  VALUES (warehouse_one, loader_two, 'warehouse_operator', now());
   EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM pg_temp.act_as(loader_two, org_a);
+  RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A1', v_idem, 'BAY-1'), '22023', NULL,
+    'induction: a retry key is bound to the actor who recorded the induction');
   PERFORM pg_temp.act_as(loader_one, org_a);
   RETURN NEXT throws_ok(pg_temp.induct_sql(v_prefix || 'A2'), '42501', v_unavailable,
     'induction: two eligible shipments for the tracking number are ambiguous');

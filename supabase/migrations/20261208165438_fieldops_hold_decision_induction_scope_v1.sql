@@ -46,11 +46,17 @@ BEGIN
   IF v_user_id IS NULL OR v_org IS NULL
      OR public.current_user_scope_type() IS DISTINCT FROM 'tenant'
      OR public.current_user_scope_id() IS DISTINCT FROM v_org
-     OR (v_claims ? 'organization_id' AND lower(v_claims->>'organization_id') IS DISTINCT FROM v_org::text) THEN
+     OR (
+       v_claims ? 'organization_id'
+       AND (
+         jsonb_typeof(v_claims->'organization_id') IS DISTINCT FROM 'string'
+         OR lower(v_claims->>'organization_id') IS DISTINCT FROM v_org::text
+       )
+     ) THEN
     RETURN;
   END IF;
 
-  v_branch_ids := ARRAY(SELECT public.warehouse_manifest_branch_ids_v1('route_execution_manifest.read'));
+  v_branch_ids := ARRAY(SELECT public.warehouse_manifest_branch_ids_v1('hold.write'));
 
   RETURN QUERY
     SELECT h.id
@@ -77,8 +83,15 @@ BEGIN
         rr.branch_id = ANY(v_branch_ids)
         OR CASE WHEN a.id IS NOT NULL THEN
           a.assignment_status IN ('assigned', 'acknowledged', 'accepted') AND a.driver_user_id = v_user_id
-        ELSE COALESCE(rr.driver_user_id::text, NULLIF(lower(btrim(rr.metadata #>> '{route_assignment,driver_user_id}')), ''))
-          = v_user_id::text
+        ELSE COALESCE(
+          rr.driver_user_id::text,
+          CASE
+            WHEN NULLIF(lower(btrim(rr.metadata #>> '{route_assignment,assignment_status}')), '') IS NULL
+              OR lower(btrim(rr.metadata #>> '{route_assignment,assignment_status}')) IN ('assigned', 'acknowledged', 'accepted')
+            THEN NULLIF(lower(btrim(rr.metadata #>> '{route_assignment,driver_user_id}')), '')
+            ELSE NULL
+          END
+        ) = v_user_id::text
         END
       );
 END;
@@ -102,9 +115,12 @@ SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
   v_rows JSONB := public.resolve_fieldops_hold_v1(p_active_role, p_context);
+  v_org UUID := public.current_user_org_id();
   v_actionable_ids UUID[] := ARRAY[]::UUID[];
 BEGIN
-  IF COALESCE(public.user_has_permission_v1('hold.write', public.current_user_org_id()), FALSE) THEN
+  IF v_org IS NOT NULL
+     AND jsonb_array_length(v_rows) > 0
+     AND COALESCE(public.user_has_permission_v1('hold.write', v_org), FALSE) THEN
     v_actionable_ids := ARRAY(
       SELECT public.fieldops_hold_ids_in_decision_scope_v1(
         ARRAY(SELECT (entry->>'id')::uuid FROM jsonb_array_elements(v_rows) entry)
@@ -139,6 +155,7 @@ AS $$
 DECLARE
   v_user_id UUID := auth.uid();
   v_org UUID;
+  v_claims JSONB := auth.jwt();
   v_action TEXT := lower(btrim(COALESCE(p_action, '')));
   v_note TEXT := NULLIF(btrim(COALESCE(p_note, '')), '');
   v_existing UUID;
@@ -156,6 +173,19 @@ BEGIN
   v_org := public.current_user_org_id();
   IF v_org IS NULL THEN
     RAISE EXCEPTION 'submit_fieldops_hold_decision_v1 requires organization context'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF public.current_user_scope_type() IS DISTINCT FROM 'tenant'
+     OR public.current_user_scope_id() IS DISTINCT FROM v_org
+     OR (
+       v_claims ? 'organization_id'
+       AND (
+         jsonb_typeof(v_claims->'organization_id') IS DISTINCT FROM 'string'
+         OR lower(v_claims->>'organization_id') IS DISTINCT FROM v_org::text
+       )
+     ) THEN
+    RAISE EXCEPTION 'submit_fieldops_hold_decision_v1 requires tenant organization scope'
       USING ERRCODE = '42501';
   END IF;
 
@@ -307,6 +337,7 @@ AS $$
 DECLARE
   v_user_id  UUID := auth.uid();
   v_org      UUID;
+  v_claims   JSONB := auth.jwt();
   v_bay      TEXT := NULLIF(btrim(COALESCE(p_bay, '')), '');
   v_tracking TEXT := NULLIF(btrim(COALESCE(p_tracking_number, '')), '');
   v_shipment_id UUID;
@@ -324,6 +355,17 @@ BEGIN
   v_org := public.current_user_org_id();
   IF v_org IS NULL THEN
     RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires organization context' USING ERRCODE = '42501';
+  END IF;
+  IF public.current_user_scope_type() IS DISTINCT FROM 'tenant'
+     OR public.current_user_scope_id() IS DISTINCT FROM v_org
+     OR (
+       v_claims ? 'organization_id'
+       AND (
+         jsonb_typeof(v_claims->'organization_id') IS DISTINCT FROM 'string'
+         OR lower(v_claims->>'organization_id') IS DISTINCT FROM v_org::text
+       )
+     ) THEN
+    RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires tenant organization scope' USING ERRCODE = '42501';
   END IF;
   IF NOT COALESCE(public.user_has_permission_v1('route_execution_manifest.load', v_org), FALSE) THEN
     RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires route_execution_manifest.load' USING ERRCODE = '42501';
@@ -364,7 +406,7 @@ BEGIN
          d.resource_type = 'shipment' AND d.resource_id = v_shipment_id
            AND d.decision_outcome = 'inducted'
            AND d.decision_inputs @> jsonb_build_object(
-             'client_id', v_client_id, 'actor_user_id', v_user_id, 'tracking_number', v_tracking, 'bay', v_bay
+             'shipment_id', v_shipment_id, 'client_id', v_client_id, 'actor_user_id', v_user_id, 'tracking_number', v_tracking, 'bay', v_bay
            )
     INTO v_existing, v_replay_matches
     FROM public.decision_log d
