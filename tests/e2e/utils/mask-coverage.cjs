@@ -7,7 +7,8 @@
 // visible slice. A target wholly outside a viewport-only capture is not in the image, so it is no
 // fault; a target that continues past the bottom viewport fold has its on-screen slice hit-tested
 // so sticky footers and scroll-container clips fail while normal below-the-fold content passes.
-// A full-page capture treats every target as in view.
+// A full-page capture runs with the viewport grown to the whole layout, so every probe point of
+// every target must be on screen and is hit-tested; a point off screen fails as MASK_NOT_IN_VIEW.
 function findUncoveredMaskFault(elements, fullPage = false) {
   const width = window.innerWidth;
   const height = window.innerHeight;
@@ -85,9 +86,8 @@ function findUncoveredMaskFault(elements, fullPage = false) {
       [(rect.left + rect.right) / 2, (rect.top + probeBottom) / 2],
     ];
     for (const [x, y] of points) {
-      // shortcut: elementFromPoint sees only the viewport, so full page checks on-screen points;
-      // hit-test per scroll step once a caller captures full page.
-      if (fullPage && (x < 0 || y < 0 || x > width || y > height)) continue;
+      // elementFromPoint sees only the viewport, so an off-screen point cannot be verified.
+      if (fullPage && (x < 0 || y < 0 || x > width || y > height)) return 'MASK_NOT_IN_VIEW';
       const hit = document.elementFromPoint(x, y);
       if (!hit || !element.contains(hit)) return 'MASK_COVERED';
     }
