@@ -18,6 +18,7 @@ const { functionsForDeploy, loadRegistry } = require('../edge/functions-registry
 const { rendererInvocationEnvironment } = require('./integration.cjs');
 const { run } = require('./process.cjs');
 const { ClassifiedFailure, failureClass } = require('./diagnostics.cjs');
+const { captureIntegrationEdge } = require('./stack-diagnostics.cjs');
 const { checkDockerBindings, stackEnvironment } = require('../ci/nightly-local.cjs');
 const { loadLaneConfig, readSupabaseConfig } = require('../ops/ci/cloud-pool-db-local.js');
 const { readDisposableInviteCallback } = require('../../apps/shared/tenant-user-invite-origin');
@@ -102,17 +103,58 @@ function disposableAuthConfig(workdir, jwtSecret) {
   return [...auth, '[auth.email.template.recovery]', 'content_path = "./' + templatePath + '"'];
 }
 
-async function checkEdgeHealth(url, name, headers) {
+async function rendererCounters(project, since) {
+  try {
+    const { edgeLogs, gatewayLogs, lifecycle } = await captureIntegrationEdge({ project, env, since });
+    // Docker events use --since, but the classified logs also include earlier startup messages.
+    const start = Date.parse(since);
+    const count = (rows, kind) => rows?.filter(row => row.kind === kind && Date.parse(row.at) >= start).length;
+    const exits = service => lifecycle?.filter(row => row.service === service && row.action === 'die').length;
+    return {
+      gatewayTimeouts: count(gatewayLogs, 'upstream_timeout'),
+      workerBootFailures: count(edgeLogs, 'worker_boot'),
+      workerShutdowns: count(edgeLogs, 'worker_shutdown'),
+      edgeExits: exits('edge'),
+      gatewayExits: exits('gateway'),
+    };
+  } catch {
+    // Omit unavailable counters and preserve the probe failure.
+    return {};
+  }
+}
+
+async function checkEdgeHealth(url, name, headers, project) {
   const { dev_smoke: smoke } = require('../../config/edge/functions.json');
   const { method, status: expectedStatus, field, value } = smoke[name];
-  const result = await fetch(`${url}/functions/v1/${name}`, {
-    method, headers, redirect: 'error', signal: AbortSignal.timeout(5_000),
-  });
-  if (result.status !== expectedStatus) {
-    await result.body?.cancel();
-    throw new ClassifiedFailure('Edge function health check failed', `HTTP ${result.status}`);
+  const since = new Date().toISOString();
+  const started = performance.now();
+  let phase = 'await-headers';
+  let status;
+  try {
+    const result = await fetch(`${url}/functions/v1/${name}`, {
+      method, headers, redirect: 'error', signal: AbortSignal.timeout(5_000),
+    });
+    phase = 'check-status';
+    assert(Number.isInteger(result.status) && result.status >= 100 && result.status <= 599);
+    status = result.status;
+    if (status !== expectedStatus) {
+      phase = 'cancel-body';
+      await result.body?.cancel();
+      phase = 'check-status';
+      throw new ClassifiedFailure('Edge function health check failed', `HTTP ${status}`);
+    }
+    phase = 'read-json';
+    const body = await result.json();
+    phase = 'check-body';
+    assert(body?.[field] === value, 'Unexpected Edge function health response');
+  } catch (error) {
+    if (name === labelRenderer) {
+      const elapsedMs = Math.round(performance.now() - started);
+      const counters = await rendererCounters(project, since);
+      console.error('Disposable backend: label renderer probe ' + JSON.stringify({ phase, elapsedMs, status, ...counters }));
+    }
+    throw error;
   }
-  assert((await result.json())?.[field] === value, 'Unexpected Edge function health response');
 }
 
 async function start(workdir, withDownloadSigner, requestedFunctions, { deterministicLoopbackAuth = false } = {}) {
@@ -361,7 +403,7 @@ async function start(workdir, withDownloadSigner, requestedFunctions, { determin
       // The gateway accepts this JWT. The worker must reject the missing invocation token.
       await checkEdgeHealth(SUPABASE_URL, labelRenderer, {
         apikey: SUPABASE_ANON_KEY, authorization: `Bearer ${edgeEnv.LABEL_RENDERER_GATEWAY_JWT}`,
-      });
+      }, project);
       console.log('Label renderer health: PASS');
     }
     step = 'start: connection binding';
