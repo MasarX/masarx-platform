@@ -185,6 +185,11 @@ test('the signed-in workflow selects Console V2 live readiness and uploads its r
   expect(readiness.env.E2E_CONSOLE_LIVE).toBe('1');
   expect(readiness.run).toContain('node scripts/ci-hosted/console-v2-readiness-fixture.cjs');
   expect(readiness.run).toContain('test -c scripts/ci-hosted/playwright.console-live.config.cjs');
+  const map = steps.find((step) => step.name === 'Upload Console V2 tracking map screenshots');
+  expect(map.if).toContain("steps.console_readiness.outcome == 'success'");
+  expect(map.with.path).toBe('${{ runner.temp }}/console-v2-readiness-results/*/tracking-map-*.png');
+  expect(map.with['if-no-files-found']).toBe('error');
+  expect(map.with['retention-days']).toBe(1);
   const upload = steps.find((step) => step.name === 'Upload Console V2 readiness results');
   expect(upload.if).toContain("steps.console_readiness.outcome == 'failure'");
   expect(upload.with.path).toBe('${{ runner.temp }}/console-v2-readiness.json');

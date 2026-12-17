@@ -6,6 +6,31 @@ const { writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { connection, fixtureDirectory } = require('./fieldops-fixture.cjs');
 
+async function mappedShipment(db, viewport, organizationId, clientId, senderId, status, x, y) {
+  const tracking = 'MAP-' + randomUUID().slice(0, 8);
+  const { rows: [address] } = await db.query(
+    `INSERT INTO public.addresses (organization_id, client_id, raw_input, city, province, country, validation_status)
+     VALUES ($1, $2, $3, 'Riyadh', 'Riyadh', 'SA', 'pending') RETURNING id`,
+    [organizationId, clientId, tracking],
+  );
+  // Place isolated points inside the configured viewport, independently of the browser projection.
+  const { minLng, maxLng, minLat, maxLat } = viewport.bounds;
+  const lng = minLng + x * (maxLng - minLng);
+  const lat = maxLat - y * (maxLat - minLat);
+  const { rows: [point] } = await db.query(
+    `INSERT INTO public.geocodes (organization_id, client_id, address_id, provider_name, coordinates, is_primary)
+     VALUES ($1, $2, $3, 'fixture', ST_SetSRID(ST_MakePoint($4, $5), 4326)::geography, true)
+     RETURNING id`,
+    [organizationId, clientId, address.id, lng, lat],
+  );
+  const { rows: [shipment] } = await db.query(
+    `INSERT INTO public.shipments (organization_id, client_id, sender_id, service_type, tracking_number, status, destination_address_id)
+     VALUES ($1, $2, $3, 'delivery', $4, $5, $6) RETURNING id, tracking_number, status, destination_address_id`,
+    [organizationId, clientId, senderId, tracking, status, address.id],
+  );
+  return { shipment, geocodeId: point.id, lat, lng, x, y };
+}
+
 let phase = 'connection';
 async function seedReadinessFixture(values, manifest) {
   process.env.DATABASE_URL = values.DATABASE_URL;
@@ -34,7 +59,9 @@ async function seedReadinessFixture(values, manifest) {
   const { id: userId, email, password } = await account();
   const operator = await account();
   const driver = { ...await account(), name: 'Readiness Driver ' + randomUUID().slice(0, 8) };
-  let dispatch;
+  const otherOperator = await account();
+  const viewer = await account();
+  let dispatch, tracking, exception;
 
   phase = 'tenant and membership';
   const db = new Client({
@@ -61,6 +88,49 @@ async function seedReadinessFixture(values, manifest) {
        VALUES ($1, $2, 'active') ON CONFLICT (organization_id, user_id) DO UPDATE SET status = 'active'`,
       [organizationId, driver.id],
     );
+
+    phase = 'tracking map tenants';
+    await db.query('SET LOCAL search_path TO public, extensions, pg_temp');
+    const { id: otherOrg } = await createOrganization(db, 'Map Control', { locale: 'en' });
+    const { id: otherClient } = await createClient(db, otherOrg, 'Map Control Client');
+    const otherSender = await createSender(db, otherClient, 'Map Control Sender');
+    await createUser(db, otherOrg, otherOperator.email, {
+      id: otherOperator.id, userType: 'ops_admin', fullName: 'Map Operator',
+    });
+    const { rows: [viewport] } = await db.query(
+      `SELECT cached_value->'default_viewport' AS bounds FROM public.settings
+       WHERE category = 'map_policy' AND scope_type = 'global' AND scope_id IS NULL`,
+    );
+    tracking = {
+      otherOperator,
+      own: [
+        await mappedShipment(db, viewport, organizationId, clientId, senderId, 'created', 0.25, 0.35),
+        await mappedShipment(db, viewport, organizationId, clientId, senderId, 'pending', 0.75, 0.65),
+      ],
+      control: await mappedShipment(db, viewport, otherOrg, otherClient, otherSender, 'created', 0.5, 0.5),
+    };
+
+    phase = 'dispatch exception';
+    await createUser(db, organizationId, viewer.email, {
+      id: viewer.id, userType: 'finance_viewer', provisionRbac: false, fullName: 'Finance Viewer',
+    });
+    const subject = 'Missed delivery ' + randomUUID().slice(0, 8);
+    const { rows: [review] } = await db.query(
+      `WITH shipment AS (
+         INSERT INTO public.shipments (organization_id, client_id, sender_id, service_type, tracking_number, status)
+         VALUES ($1, $2, $3, 'delivery', $4, 'pending') RETURNING id
+       )
+       INSERT INTO public.tasks (organization_id, client_id, sender_id, task_type_id, task_type_key,
+         resource_type, resource_id, status, priority, assigned_to, assigned_at, sla_due_at, metadata)
+       SELECT $1, $2, $3, public.ensure_task_type_from_catalog_v1(
+         $1, 'dispatch_exception_review', jsonb_build_object('organization_id', $1::uuid)),
+         'dispatch_exception_review', 'shipment', shipment.id, 'open', 1, $5, now(), now() + interval '1 hour', $6
+       FROM shipment RETURNING id`,
+      [organizationId, clientId, senderId, 'NDR-' + randomUUID(), operator.id, {
+        subject, dispatch_exception_reason: 'no_answer', allowed_ndr_actions: ['reattempt'], evidence_required: true,
+      }],
+    );
+    exception = { id: review.id, subject, viewer };
 
     // The shipment story uses the live form's first active offering and needs an existing row.
     phase = 'service offering';
@@ -147,7 +217,7 @@ async function seedReadinessFixture(values, manifest) {
   assert(!logout.error);
 
   phase = 'auth manifest';
-  writeFileSync(manifest, JSON.stringify({ dispatch, password, users: [{ email, user_type: 'super_admin' }] }), {
+  writeFileSync(manifest, JSON.stringify({ dispatch, tracking, exception, password, users: [{ email, user_type: 'super_admin' }] }), {
     mode: 0o600, flag: 'wx',
   });
   console.log('Console V2 readiness fixture: platform role and tenant verified');

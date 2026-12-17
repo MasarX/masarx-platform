@@ -366,6 +366,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Upload Console V2 tracking map screenshots
+        if: ${{ !cancelled() && steps.console_readiness.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-v2-tracking-map-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/console-v2-readiness-results/*/tracking-map-*.png
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: false
       - name: Upload Console V2 readiness results
         if: ${{ !cancelled() && (steps.console_readiness.outcome == 'success' || steps.console_readiness.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
