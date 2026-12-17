@@ -1,9 +1,21 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { createUiTranslator } from "./i18n";
 import { LoadingState } from "./loading-state";
 
-/**
- * Shared loading component for Next.js route loading.tsx files.
- * Uses LoadingState with page variant for full-page shimmer skeleton.
- */
+function useLoadingMessage() {
+  let t;
+  try {
+    t = useTranslations("ui.skeleton");
+  } catch {
+    // Standalone fallbacks can render outside the app's intl provider.
+  }
+  return t?.has("loading") ? t("loading") : createUiTranslator("ui.skeleton")("loading");
+}
+
+/** Shared fallback for Next.js route loading.tsx files. */
 export function RouteLoadingPage() {
-  return <LoadingState variant="page" testId="route-loading-page" />;
+  const message = useLoadingMessage();
+  return <LoadingState variant="page" testId="route-loading-page" message={message} />;
 }
