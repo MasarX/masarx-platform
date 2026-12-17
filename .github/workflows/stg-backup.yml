@@ -53,6 +53,8 @@ jobs:
           STG_BACKUP_PASSPHRASE: ${{ secrets.STG_BACKUP_PASSPHRASE }}
         run: bash scripts/deploy/stg-backup-restore.sh
       - name: Retain the encrypted staging backup
+        id: upload_stg_backup
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stg-backup-${{ github.run_id }}-${{ github.run_attempt }}
@@ -60,3 +62,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_stg_backup.outcome == 'failure'
+        run: exit 1

@@ -34,6 +34,8 @@ jobs:
         run: node scripts/ci-hosted/backend.cjs performance
       - name: Upload performance evidence
         if: always()
+        id: upload_load_performance
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: load-performance-${{ github.run_id }}-${{ github.run_attempt }}
@@ -41,4 +43,8 @@ jobs:
             ci-reports/load-performance.json
             ci-reports/backend.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_load_performance.outcome == 'failure'
+        run: exit 1

@@ -63,17 +63,17 @@ test('uploads only the encrypted archive after a successful rehearsal called by 
     expected_sha: { type: 'string', required: true },
     stg_database_binding: { type: 'string', required: true },
   });
-  expect(job.steps.at(-4).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
-  expect(job.steps.at(-3)).toMatchObject({
+  expect(job.steps.at(-5).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
+  expect(job.steps.at(-4)).toMatchObject({
     env: { STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}' },
     run: 'node scripts/deploy/stg-database.cjs verify',
   });
-  expect(job.steps.at(-2).run).toBe(`bash ${script}`);
-  expect(job.steps.at(-2).env.STG_BACKUP_POOLER_HOST).toBe('${{ secrets.STG_BACKUP_POOLER_HOST }}');
-  expect(job.steps.at(-1)).toMatchObject({ with: {
+  expect(job.steps.at(-3).run).toBe(`bash ${script}`);
+  expect(job.steps.at(-3).env.STG_BACKUP_POOLER_HOST).toBe('${{ secrets.STG_BACKUP_POOLER_HOST }}');
+  expect(job.steps.at(-2)).toMatchObject({ with: {
     path: '${{ runner.temp }}/stg-backup.tar.gpg', 'retention-days': 1, 'if-no-files-found': 'error',
   } });
-  expect(job.steps.at(-1).if).toBeUndefined();
+  expect(job.steps.at(-2).if).toBeUndefined();
 });
 
 test.each([true, false])('validates the annotated candidate before backup with matching SHA %s', async matches => {
