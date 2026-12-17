@@ -81,6 +81,13 @@ BEGIN
   INSERT INTO public.senders (id, client_id, name, brand_name, auto_provisioned, status)
   VALUES (v_sender, v_client, 'Fixture sender', 'Fixture sender', TRUE, 'active');
   PERFORM public.bootstrap_tenant_onboarding_v1(v_org, 'pgtap:cash-drop-currency');
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['fieldops_money_driver'], NULL);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org, drivers.driver, r.id
+    FROM unnest(ARRAY[v_driver, v_legacy_driver]) AS drivers(driver)
+    JOIN public.rbac_roles r
+      ON r.organization_id = v_org AND r.key = 'fieldops_money_driver'
+  ON CONFLICT DO NOTHING;
   PERFORM public.upsert_settings_value_v1(
     'tenant_currency', 'global', NULL, '{"iso_code":"AED"}'::jsonb, 1, 'pgTAP cash-drop fallback'
   );
