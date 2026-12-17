@@ -504,7 +504,9 @@ export async function captureRouteEvidence(
     } else {
       layout = await captureFullLayout(page, mask, imagePath);
     }
-    await info.attach(args.screenshotName ?? "route-evidence-image", { path: imagePath, contentType: "image/png" });
+    // Playwright copies an attachment to `attachments/<name>-<sha1 of path>.png`. A fixed name keeps
+    // that copy out of the numbered rotation set the nightly admission step counts (#2266).
+    await info.attach("route-evidence-image", { path: imagePath, contentType: "image/png" });
     const recordPath = info.outputPath(image.replace(/\.png$/, ".json"));
     fs.writeFileSync(recordPath, JSON.stringify({
       ...entry,

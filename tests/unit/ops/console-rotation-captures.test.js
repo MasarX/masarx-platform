@@ -145,4 +145,21 @@ describe('admits the exact Design rotation set', () => {
     expect(() => verifyCaptures(root, '')).toThrow('BAD_CHECKOUT_SHA');
     expect(readdirSync(root).sort()).toEqual(['ar', 'en']);
   });
+
+  // Run 49941752899: Playwright copied each attachment to `attachments/<name>-<sha1 of path>.png`.
+  // Copies under the fixed helper names are not rotation files; a numbered copy still blocks.
+  test('ignores Playwright attachment copies under fixed names and rejects numbered copies', () => {
+    expected.forEach(item => write(item));
+    const first = expected.find(item => item.name === '50-operations-pickups-requests-en');
+    const attachments = join(root, first.locale, 'console-test-' + first.capture, 'attachments');
+    mkdirSync(attachments);
+    const hash = 'fd4b7867644aaff456b53bcbbbb14291face0260';
+    writeFileSync(join(attachments, 'route-evidence-image-' + hash + '.png'), png(viewport, [box]));
+    writeFileSync(join(attachments, 'route-evidence-record-' + hash + '.json'), '{}');
+    expect(verifyCaptures(root, sha)).toHaveLength(16);
+
+    writeFileSync(join(attachments, first.name + '-' + hash + '.png'), png(viewport, [box]));
+    expect(() => verifyCaptures(root, sha)).toThrow('UNEXPECTED_FILE ' + first.name + '-' + hash + '.png');
+    expect(readdirSync(root).sort()).toEqual(['ar', 'en']);
+  });
 });

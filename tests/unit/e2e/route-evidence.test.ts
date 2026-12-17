@@ -555,7 +555,7 @@ test("captures a rotation route in the expanded layout and admits it only with p
       viewport: { width: 40, height: 30 },
       maskBoxes: [box],
     });
-    expect(attach.mock.calls.map(([name]) => name)).toStrictEqual(["1-dashboard-en", "route-evidence-record"]);
+    expect(attach.mock.calls.map(([name]) => name)).toStrictEqual(["route-evidence-image", "route-evidence-record"]);
 
     // The mask moved between the coverage check and the image: nothing is written or attached.
     jest.mocked(writeFileSync).mockClear();
