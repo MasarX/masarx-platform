@@ -52,7 +52,7 @@ export function DrawerContent({
 }: DrawerContentProps) {
   return (
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-sm motion-safe:animate-fade-in" />
+      <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-sm motion-safe:animate-drawer-fade-in" />
       <Dialog.Content
         className={cn(
           "fixed inset-y-0 z-[90] w-full max-w-md overflow-y-auto border border-ui-border bg-ui-paper p-6 shadow-2xl motion-safe:animate-slide-up",

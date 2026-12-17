@@ -1,5 +1,5 @@
 /* Tokens. The landing build prepends the shared --ui-* tokens from
-   packages/ui/src/styles.css. Landing names whose values equal a shared token
+   packages/ui/src/tokens.css. Landing names whose values equal a shared token
    alias it; every other value below is the landing override listed in
    DESIGN.md section 2 (#162). */
 :root {
@@ -28,9 +28,9 @@
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.04), 0 8px 24px rgba(0,0,0,0.06);
   --shadow-md: 0 2px 4px rgba(0,0,0,0.04), 0 12px 40px rgba(0,0,0,0.08);
 
-  --dur-fast: 130ms;
-  --dur: 220ms;
-  --dur-slow: 420ms;
+  --dur-fast: var(--ui-dur-fast);
+  --dur: var(--ui-dur-base);
+  --dur-slow: var(--ui-dur-drawer);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -1753,7 +1753,7 @@ html[data-motion="off"], html[data-motion="off"] *, html[data-motion="off"] *::b
   text-shadow: 0 1px 0 color-mix(in srgb, var(--scrim) 14%, transparent);
   box-shadow: 0 18px 36px color-mix(in srgb, var(--brand) 26%, transparent);
   transform: translateX(-50%);
-  transition: transform 180ms ease, box-shadow 180ms ease, opacity 180ms ease, background 180ms ease;
+  transition: transform var(--dur-fast) ease, box-shadow var(--dur-fast) ease, opacity var(--dur-fast) ease, background var(--dur-fast) ease;
 }
 
 .track-map-confirm:hover {
