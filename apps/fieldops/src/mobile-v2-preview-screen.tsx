@@ -8615,7 +8615,7 @@ function MobileV2NativeShellBody(props: {
     [networkState, queueCountQuery.data, syncing],
   );
 
-  useMobileV2OutboxDrainer({ outbox, online: connectivity.online });
+  useMobileV2OutboxDrainer({ outbox, deviceId, online: connectivity.online });
 
   const pushDeviceEligible = isMobilePushDeviceEligible({
     platform: Platform.OS,
@@ -8860,6 +8860,7 @@ function MobileV2NativeShellBody(props: {
       const result = await drainMobileV2Outbox({
         supabase: rpcCtx.supabase,
         outbox,
+        deviceId,
         force: true,
         trigger: "manual",
         attestRpc: rpcCtx.attestRpc,
@@ -8875,7 +8876,7 @@ function MobileV2NativeShellBody(props: {
       void queueCountQuery.refetch();
       void outboxRowsQuery.refetch();
     }
-  }, [outbox, rpcCtx.onOutboxEntrySucceeded, rpcCtx.supabase, rpcCtx.attestRpc, rpcCtx.readSyncPolicy, queryClient, queueCountQuery, outboxRowsQuery]);
+  }, [outbox, deviceId, rpcCtx.onOutboxEntrySucceeded, rpcCtx.supabase, rpcCtx.attestRpc, rpcCtx.readSyncPolicy, queryClient, queueCountQuery, outboxRowsQuery]);
 
   const handleStartDriverShift = React.useCallback((): void => {
     if (shiftMutationInFlightRef.current || activeDriverShift !== null) {
