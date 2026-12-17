@@ -2302,7 +2302,8 @@ button.pod-thumb {
 }
 
 /* --- Post-delivery feedback (#408): each star radio fills a 44px target and shows the shared focus ring --- */
-.track-feedback {
+.track-feedback,
+.track-feedback-body {
   display: grid;
   gap: 1rem;
 }
