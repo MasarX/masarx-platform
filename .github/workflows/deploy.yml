@@ -675,6 +675,28 @@ jobs:
       - name: Build Edge bundles for upload
         if: *prepare-dev-edge
         run: &verify-edge-lock node scripts/edge/verify-frozen-lock.cjs
+      - name: Check deployed Edge inventory
+        if: *prepare-dev-edge
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          if ! retired="$( "$RUNNER_TEMP/deploy-tools/supabase" functions list --project-ref "${SUPABASE_PROJECT_REF:?}" --output json 2>/dev/null |
+            jq -ers --rawfile plan edge-deploy.tsv '
+              select(length == 1) | .[0] | arrays |
+              select(all(.[]; .slug | type == "string" and test("\\A[A-Za-z0-9_-]+\\z"))) |
+              ($plan | split("\n") | map(select(length > 0) | split("\t")[0])) as $enabled |
+              select($enabled | length > 0) |
+              (map(.slug) - $enabled) | unique | join(", ")
+            ' 2>/dev/null )"; then
+            echo '::error::Could not verify deployed Edge inventory.' >&2
+            exit 1
+          fi
+          if [[ -n "$retired" ]]; then
+            echo "::error::Deployed Edge functions outside the enabled registry: $retired" >&2
+            exit 1
+          fi
       - name: Seal DEV database health receipt
         id: database-receipt
         if: >-
