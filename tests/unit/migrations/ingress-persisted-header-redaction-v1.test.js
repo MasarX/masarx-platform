@@ -236,8 +236,12 @@ describe('ingress persisted header and query redaction migration', () => {
     const sql = readMigration();
     const relationKinds = new Map();
     const removedRelations = new Set();
-    for (const migrationName of fs.readdirSync(path.dirname(migrationPath)).filter((name) => name.endsWith('.sql')).sort()) {
-      const migrationSource = fs.readFileSync(path.join(path.dirname(migrationPath), migrationName), 'utf8');
+    const migrationDirectory = path.dirname(migrationPath);
+    const registryMigration = path.basename(migrationPath);
+    const laterMigrations = [];
+    for (const migrationName of fs.readdirSync(migrationDirectory).filter((name) => name.endsWith('.sql')).sort()) {
+      const migrationSource = fs.readFileSync(path.join(migrationDirectory, migrationName), 'utf8');
+      if (migrationName > registryMigration) laterMigrations.push(migrationSource);
       for (const relation of migrationSource.matchAll(/(?:CREATE\s+(?:OR\s+REPLACE\s+)?(TABLE|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?|DROP\s+(TABLE|VIEW)\s+(?:IF\s+EXISTS\s+)?)(?:"?public"?\.)?"?([a-z0-9_]+)"?/gi)) {
         const relationName = relation[3].toLowerCase();
         if (relation[1]) {
@@ -346,8 +350,10 @@ describe('ingress persisted header and query redaction migration', () => {
       // inspectCall requires a literal first argument. Keep ambiguous syntax
       // (comments, type arguments, optional calls and escapes) for the parser.
       const endpointPattern = /\/(?:rest\/v1|api)\/([a-z0-9_]+)/i;
-      const mayWriteTable = /\.\s*(?:from\s*(?:\(\s*['"/]|[<?/])|\/[*/])/.test(candidate)
-        && /\.\s*(?:(?:insert|upsert|update)\b|\/[*/])/.test(candidate);
+      // A dot before a comment is common in prose. Look for both call
+      // names instead, allowing comments on either side of each name.
+      const mayWriteTable = /\bfrom\s*(?:\(\s*['"/]|[<?/])/.test(candidate)
+        && /\b(?:insert|upsert|update)\s*[(<?/]/.test(candidate);
       const mayPostPayload = /\bfetch\s*(?:\(\s*['"/]|[<?/])/.test(candidate)
         && candidate.includes('JSON')
         && candidate.includes('stringify')
@@ -503,14 +509,8 @@ describe('ingress persisted header and query redaction migration', () => {
       inspectCall(sourceFile);
       assertRegistered();
     };
-    const migrationDirectory = path.dirname(migrationPath);
-    const laterMigrationSource = fs.readdirSync(migrationDirectory)
-      .filter((name) => name.endsWith('.sql') && name > path.basename(migrationPath))
-      .sort()
-      .map((name) => fs.readFileSync(path.join(migrationDirectory, name), 'utf8'))
-      .join('\n');
     expect(() => discoverWithExpandedSensitiveNames(sql)).not.toThrow();
-    expect(() => discoverWithExpandedSensitiveNames(`${sql}\n${laterMigrationSource}`)).not.toThrow();
+    expect(() => discoverWithExpandedSensitiveNames(`${sql}\n${laterMigrations.join('\n')}`)).not.toThrow();
     // Earlier migrations are immutable execution history: this migration's
     // registry, trigger installation, and backfill reconcile their final
     // schema. Scan live writers here; later migrations are scanned above.
@@ -563,6 +563,8 @@ describe('ingress persisted header and query redaction migration', () => {
     for (const call of [
       "client.from( /* table */ 'workflow_runs'). /* write */ insert(payload)",
       "fetch( /* endpoint */ '/api/workflow_runs', { body: JSON.stringify(payload) })",
+      "client.from('workflow_runs'). // write\n update /* typed */ <Row>(payload)",
+      "client.from('workflow_runs').insert?.(payload)",
       "client?.from<Row>('workflow_runs')?.upsert(payload)",
       "client.from('workflow_runs').upd\\u0061te(payload)",
       "fetch<Request>('\\x2fapi/workflow_runs', { body: JSON /* encoding */ .stringify(payload) })",
