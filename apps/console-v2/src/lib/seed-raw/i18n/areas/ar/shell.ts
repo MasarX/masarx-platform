@@ -73,7 +73,7 @@ const messages: CatalogShape<typeof English> = {
       evidenceTitle: 'أحدث دليل قرار · انقر للتوسيع',
       awaiting: 'بانتظار…',
       freshnessTitle: 'حداثة البيانات · انقر للتحديث',
-      asOf: 'حتى {time}',
+      asOf: 'آخر تحديث {time}',
       shortcutsTitle: 'اختصارات لوحة المفاتيح (?)',
       telemetryState: {
         restricted: 'مقيّد',

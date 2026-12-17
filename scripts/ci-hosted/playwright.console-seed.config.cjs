@@ -17,6 +17,7 @@ module.exports = defineConfig({
     hosted.webServer[0],
     { ...hosted.webServer[1], command: 'npm run preview:e2e' },
   ],
-  reporter: [['list']],
+  // The hosted runner sets PLAYWRIGHT_JSON_OUTPUT_NAME to reconcile terminal test IDs.
+  reporter: [['list'], ...(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['json']] : [])],
   outputDir: path.join(root, 'test-results/console-seed'),
 });
