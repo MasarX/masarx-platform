@@ -180,7 +180,7 @@ const allowlistedTestExt = /\.(?:[cm]?[jt]sx?|sql|py|sh)$/i;
 const jsModuleExt = /^\*\.(?:[cm]?[jt]sx?|json)$/i;
 const framework = /^(?:vitest|@jest\/globals|@playwright\/test|playwright\/test|node:test|jest|mocha|bun:test|ava)(?:\/|$)/;
 
-const runnerConfigPath = /(?:^|\/)(?:(?:jest|vitest|playwright|detox|cypress|mocha|ava|karma)(?:[.-][\w.-]*)?\.(?:config|workspace)(?:\.[\w.-]+)?|(?:jest|vitest|playwright)\.config(?:\.[\w.-]+)?|vitest\.workspace(?:\.[\w.-]+)?|\.(?:mocharc|detoxrc)(?:\.[\w.-]+)?)$/i;
+const runnerConfigPath = /(?:^|\/)(?:(?:jest|vitest|playwright|detox|cypress|mocha|ava|karma)(?:[.-][\w.-]*)?\.(?:config|workspace)(?:\.[\w.-]+)?|(?:jest|vitest|playwright)\.config(?:\.[\w.-]+)?|vitest\.workspace(?:\.[\w.-]+)?|\.(?:mocharc|detoxrc)(?:\.[\w.-]+)?|conftest\.py)$/i;
 const genericConfigPath = /(?:^|\/)[^/]+\.config\.[cm]?[jt]s$/i;
 const testFileSuffix = /\.(?:test|spec|e2e)\.[cm]?[jt]sx?$/i;
 const configSelectionKey = /(?<![\w$])["']?(?:testIgnore|testPathIgnorePatterns|testMatch|testRegex|grepInvert|passWithNoTests)["']?\s*:/;
@@ -524,6 +524,12 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
   if (jsLineContinuation.test(text)) return { ok: false, reason: 'line continuation backslash' };
 
   const out = [];
+  let outLen = 0;
+  const stringsByPos = new Map();
+  const emit = piece => {
+    out.push(piece);
+    outLen += piece.length;
+  };
   const delimStack = [];
   let fnScopeDepth = 0;
   let regexAllowed = true;
@@ -539,7 +545,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
 
   function consumeTemplateText(start) {
     let j = start;
-    out.push(' TPL ');
+    emit(' TPL ');
     while (j < text.length) {
       const c = text[j];
       if (c === '\\') {
@@ -548,7 +554,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
       } else if (c === '`') {
         return { ok: true, nextIndex: j + 1, enteredExpr: false };
       } else if (c === '$' && text[j + 1] === '{') {
-        out.push(' ( ');
+        emit(' ( ');
         delimStack.push({ close: '}', isFnScope: false, isTplExpr: true, isClassBody: false });
         tplExprDepth++;
         regexAllowed = true;
@@ -567,7 +573,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
     const code = text.charCodeAt(i);
 
     if (ch === ' ' || ch === '\t' || ch === '\r') {
-      out.push(' ');
+      emit(' ');
       i++;
       continue;
     }
@@ -579,7 +585,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
           inClassHeader = false;
         }
       }
-      out.push('\n');
+      emit('\n');
       i++;
       continue;
     }
@@ -594,7 +600,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
     if (ch === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2);
       if (end < 0) return { ok: false, reason: 'unclosed block comment' };
-      out.push(' ');
+      emit(' ');
       i = end + 2;
       continue;
     }
@@ -622,7 +628,8 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
         j++;
       }
       if (!closed) return { ok: false, reason: 'unclosed string literal' };
-      out.push(' STR ');
+      stringsByPos.set(outLen + 1, text.slice(i + 1, j));
+      emit(' STR ');
       i = j + 1;
       regexAllowed = false;
       prevTok = 'STR';
@@ -663,7 +670,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
       if (!closed) return { ok: false, reason: 'unclosed regex literal' };
       j++;
       while (j < text.length && text[j] >= 'a' && text[j] <= 'z') j++;
-      out.push(' REG ');
+      emit(' REG ');
       i = j;
       regexAllowed = false;
       prevTok = 'REG';
@@ -692,7 +699,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
       }
       delimStack.push({ close, isFnScope, isTplExpr: false, isClassBody });
       if (isFnScope) fnScopeDepth++;
-      out.push(ch);
+      emit(ch);
       i++;
       regexAllowed = true;
       prevTok = ch;
@@ -705,7 +712,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
       if (top.isFnScope) fnScopeDepth--;
       if (top.isTplExpr) {
         tplExprDepth--;
-        out.push(' ) ');
+        emit(' ) ');
         const res = consumeTemplateText(i + 1);
         if (!res.ok) return res;
         i = res.nextIndex;
@@ -716,7 +723,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
         }
         continue;
       }
-      out.push(ch);
+      emit(ch);
       i++;
       regexAllowed = ch === '}';
       prevTok = ch;
@@ -749,7 +756,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
         else if (word === 'function' && !inDeclare) inFnHeader = true;
         else if (word === 'class' && !inDeclare) inClassHeader = true;
       }
-      out.push(word);
+      emit(word);
       i = j;
       regexAllowed = !afterDot && jsRegexAfterKeywords.has(word);
       prevTok = word;
@@ -759,7 +766,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
     if (code >= 48 && code <= 57) {
       let j = i + 1;
       while (j < text.length && (isIdentCont(text.charCodeAt(j)) || text[j] === '.')) j++;
-      out.push(text.slice(i, j));
+      emit(text.slice(i, j));
       i = j;
       regexAllowed = false;
       prevTok = 'NUM';
@@ -767,7 +774,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
       continue;
     }
     if (ch === '=' && text[i + 1] === '>') {
-      out.push('=>');
+      emit('=>');
       i += 2;
       regexAllowed = true;
       prevTok = '=>';
@@ -775,7 +782,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
       continue;
     }
     if (ch === '?' && text[i + 1] === '.' && !(text.charCodeAt(i + 2) >= 48 && text.charCodeAt(i + 2) <= 57)) {
-      out.push('?.');
+      emit('?.');
       i += 2;
       regexAllowed = false;
       prevTok = '?.';
@@ -786,14 +793,14 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
       inFnHeader = false;
       inClassHeader = false;
       inDeclare = false;
-      out.push(';');
+      emit(';');
       i++;
       regexAllowed = true;
       prevTok = ';';
       afterDot = false;
       continue;
     }
-    out.push(ch);
+    emit(ch);
     i++;
     afterDot = ch === '.';
     regexAllowed = ch !== '.' && ch !== '!';
@@ -801,7 +808,7 @@ function scanJsBlock(text, forbidTopLevelControlFlow) {
   }
 
   if (delimStack.length !== 0) return { ok: false, reason: 'unbalanced delimiter' };
-  return { ok: true, codeOnly: out.join('') };
+  return { ok: true, codeOnly: out.join(''), stringsByPos };
 }
 
 // Banned constructs in any added JS/TS test hunk (checked on comment/string-masked `codeOnly`).
@@ -811,7 +818,6 @@ const jsBannedChecks = [
   [/(?<![\w$.])(?:x(?:it|test|describe)|f(?:it|test|describe))\s*(?:\(|\?\.)/, 'x/f runner alias'],
   [/(?<![\w$.])(?:test|it|describe|suite|expect|assert|vi|jest|mock|sinon|Object|Reflect|process|globalThis|global|window|self)\s*(?:\?\.)?\s*\[/, 'computed runner/global access'],
   [/\]\s*(?:\?\.)?\s*\(/, 'computed property invocation'],
-  [/(?<![\w$.])(?:test|it|describe|suite|expect|assert|vi|jest)\s+(?:as|satisfies)\b/, 'type cast on runner/assertion'],
   [/(?<![\w$.])(?:test|it|describe|suite|expect|vi|jest)\s*\?\./, 'optional chain on runner'],
   [/(?<![\w$.])(?:test|it|describe|suite|expect|assert|vi|jest)(?:\s*\.\s*[\w$]+){0,4}\s*\.\s*(?:call|apply|bind)\s*\(/, 'reflective runner invocation'],
   [/(?<![\w$.])expect\s*(?:\.|\?\.)\s*(?:extend|addSnapshotSerializer|addEqualityTesters|setState|soft)\b/, 'expect mutation/config/soft API'],
@@ -824,24 +830,20 @@ const jsBannedChecks = [
   [/(?<![=<>!])=\s*(?:test|it|describe|suite|expect|assert|process|(?:vi|jest)(?!\s*\.\s*fn\s*(?:<|\()))\b/, 'runner/process aliasing'],
   [/\}\s*\)\s*\(/, 'immediately invoked function expression'],
   [/(?<![\w$.])(?:beforeAll|beforeEach|afterAll|afterEach)\s*\(/, 'lifecycle hook addition'],
-  [/\b(?:Object\s*\.\s*(?:defineProperty|defineProperties|assign|setPrototypeOf)|Reflect\b|Proxy\b|eval\b|Function\b|require\b|delete\b)/, 'dynamic/metaprogramming construct'],
+  [/\b(?:Object\s*\.\s*(?:defineProperty|defineProperties|assign|setPrototypeOf)|Reflect\b|Proxy\b|eval\b|Function\b|delete\b)/, 'dynamic/metaprogramming construct'],
   [/(?<![\w$.])import\s*\(/, 'dynamic import'],
   [/\b(?:__proto__|prototype)\b/, 'prototype mutation/access'],
   [/(?:\.|\?\.)\s*constructor\b/, 'constructor property access'],
   [/\b(?:export\s+default|defineConfig\s*\(|testIgnore|testPathIgnorePatterns|testMatch|testRegex|grepInvert|passWithNoTests)\b/, 'config/selection construct'],
 ];
 
-const jsNewFileBannedChecks = [
-  [/(?:\.|\?\.)\s*(?:skip|skipIf|runIf|fixme|todo|fail|fails|only)\b/, 'skip/focus/fail modifier'],
-  [/(?<![\w$.])(?:x(?:it|test|describe)|f(?:it|test|describe))\s*(?:\(|\?\.)/, 'x/f runner alias'],
-  [/(?<![\w$.])(?:test|it|describe|suite|expect|assert|vi|jest|globalThis|global|window|self)\s*(?:\?\.)?\s*\[/, 'computed runner/global access'],
-  [/(?<![\w$.])(?:test|it|describe|suite)\s*\?\./, 'optional chain on runner'],
-  [/(?<![\w$.])expect\s*(?:\.|\?\.)\s*(?:extend|addSnapshotSerializer|addEqualityTesters|setState|soft)\b/, 'expect mutation/config/soft API'],
-  [/(?<![\w$.])(?:vi|jest)\s*(?:\.|\?\.)\s*(?:setConfig|retryTimes)\b/, 'runner config API'],
-  [/(?<![\w$.])(?:globalThis|global|window|self)\s*(?:\.|\?\.)\s*(?:test|it|describe|suite|expect|assert|vi|jest)\b/, 'global runner mutation'],
-  [/(?<![\w$.])(?:test|it|describe|suite|expect|assert)\s*=(?!=)/, 'runner/assertion reassignment'],
-  [/\b(?:testIgnore|testPathIgnorePatterns|testMatch|testRegex|grepInvert|passWithNoTests)\b/, 'config/selection construct'],
-];
+const jsRequirePattern = /\brequire\b/;
+const jsRunnerTypeCastPattern = /(?<![\w$.])(?:test|it|describe|suite|expect|assert|vi|jest)\s+(?:as|satisfies)\b/;
+const jsRunnerOrAssertionPkg = /^(?:vitest|@jest\/globals|@playwright\/test|playwright\/test|node:test|node:assert|assert|jest|mocha|bun:test|ava|@testing-library\/[\w.-]+)(?:\/|$)/;
+const jsPureRunnerPrimitives = new Set([
+  'test', 'it', 'describe', 'suite', 'expect', 'assert',
+  'beforeEach', 'afterEach', 'beforeAll', 'afterAll',
+]);
 
 const jsProtectedNames = new Set([
   'test', 'it', 'describe', 'suite', 'expect', 'assert', 'vi', 'jest', 'sinon', 'mock',
@@ -1051,7 +1053,7 @@ function tokenizeJsCodeOnly(codeOnly) {
       if (!hasSensitive && jsSensitiveTokens.has(word)) hasSensitive = true;
       if (!hasCallOrMember && (word === 'TPL' || word === 'new' || word === 'delete' ||
         word === 'with' || word === 'for' || word === 'function')) hasCallOrMember = true;
-      tokens.push({ type: 'id', value: word });
+      tokens.push({ type: 'id', value: word, pos: i });
       i = j;
       continue;
     }
@@ -1062,19 +1064,19 @@ function tokenizeJsCodeOnly(codeOnly) {
         if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95 || c === 46) j++;
         else break;
       }
-      tokens.push({ type: 'num', value: codeOnly.slice(i, j) });
+      tokens.push({ type: 'num', value: codeOnly.slice(i, j), pos: i });
       i = j;
       continue;
     }
     if (ch === '(' || ch === '[' || ch === '{' || ch === ')' || ch === ']' || ch === '}') {
       hasDelim = true;
       if (!hasCallOrMember && (ch === '(' || ch === '[' || ch === '{')) hasCallOrMember = true;
-      tokens.push({ type: 'punc', value: ch });
+      tokens.push({ type: 'punc', value: ch, pos: i });
       i++;
       continue;
     }
     if (ch === ';' || ch === ',' || ch === ':' || ch === '~') {
-      tokens.push({ type: 'punc', value: ch });
+      tokens.push({ type: 'punc', value: ch, pos: i });
       i++;
       continue;
     }
@@ -2749,14 +2751,17 @@ const continuationHead = /^(?:[.)\]},;:=?+*/%&|^<>]|(?:else|catch|finally|in|ins
 const stmtIncompleteEnd = /(?:=>|[=+\-*/%&|^!~<>?:.,(\[{]|(?<![\w$.])(?:as|satisfies|extends|implements|typeof|void|await|new|const|let|var|export|import))$/;
 const stmtContinuationStart = /^(?:\.(?!\.)|\?\.|[?:+\-*/]|&&|\|\||\?\?|(?:as|satisfies|extends|implements)\b)/;
 
-// Split balanced `codeOnly` into top-level statements in strictly O(n).
+// Split balanced `codeOnly` into top-level statements with exact offsets in strictly O(n).
 function splitTopLevelStatements(codeOnly) {
   const statements = [];
   let depth = 0;
   let start = 0;
   const flush = end => {
-    const piece = codeOnly.slice(start, end).trim();
-    if (piece) statements.push(piece);
+    let s = start;
+    while (s < end && (codeOnly[s] === ' ' || codeOnly[s] === '\t' || codeOnly[s] === '\r' || codeOnly[s] === '\n')) s++;
+    let e = end;
+    while (e > s && (codeOnly[e - 1] === ' ' || codeOnly[e - 1] === '\t' || codeOnly[e - 1] === '\r' || codeOnly[e - 1] === '\n')) e--;
+    if (e > s) statements.push({ code: codeOnly.slice(s, e), start: s });
     start = end + 1;
   };
   for (let i = 0; i < codeOnly.length; i++) {
@@ -2779,8 +2784,7 @@ function splitTopLevelStatements(codeOnly) {
       flush(i);
     }
   }
-  const tail = codeOnly.slice(start).trim();
-  if (tail) statements.push(tail);
+  flush(codeOnly.length);
   return statements;
 }
 
@@ -2790,25 +2794,49 @@ const allowLocalDeclHead = /^(?:(?:const|let|var)\s+(?:[A-Za-z_$][\w$]*\b|[{[])|
 const allowArrayRow = /^(?:\[[\s\S]*\]|\{[\s\S]*\}|STR|TPL|REG|-?\d+(?:\.\d+)?|true|false|null)\s*,?$/;
 const runnerImportName = /\b(?:test|it|describe|suite|expect|assert|vi|jest)\b/;
 
-function validateJsImportStatement(rawHunk, stmt, existingImports, beforeIdentifiers, addedBindings) {
-  if (/^import\s+type\b/.test(stmt)) return { ok: true };
-  if (!/^import\b/.test(stmt)) return { ok: false, reason: 'not an import' };
-  const scanned = scanImports(rawHunk);
-  if (!scanned.allSpecifiers.size) return { ok: false, reason: 'import without specifier' };
-  let isFrameworkOnly = true;
-  for (const spec of scanned.allSpecifiers) {
-    if (framework.test(spec)) continue;
-    isFrameworkOnly = false;
-    if (!existingImports.has(spec)) return { ok: false, reason: 'new non-framework import' };
-    if (spec.startsWith('.') && runnerImportName.test(stmt)) {
-      return { ok: false, reason: 'local runner import' };
+function recordJsImportBindings(bound, spec, stmt, beforeIdentifiers, addedBindings, isNewFile) {
+  const isRunnerPkg = jsRunnerOrAssertionPkg.test(spec);
+  if (spec.startsWith('.') && runnerImportName.test(stmt)) {
+    return { ok: false, reason: 'local runner import' };
+  }
+  for (const name of bound) {
+    if (beforeIdentifiers.has(name)) {
+      return { ok: false, reason: 'import shadows existing identifier: ' + name };
+    }
+    if (addedBindings.has(name)) {
+      return { ok: false, reason: 'duplicate import binding: ' + name };
+    }
+    const isAllowedRunnerBinding = isRunnerPkg && (jsPureRunnerPrimitives.has(name) || name === 'vi' || name === 'jest');
+    if (!isAllowedRunnerBinding && jsProtectedNames.has(name)) {
+      return { ok: false, reason: 'import shadows protected identifier: ' + name };
+    }
+    addedBindings.add(name);
+    if (isNewFile && !(isRunnerPkg && jsPureRunnerPrimitives.has(name))) {
+      beforeIdentifiers.add(name);
     }
   }
+  return OK;
+}
+
+function validateJsImportStatement(stmt, stmtStart, stringsByPos, existingImports, beforeIdentifiers, addedBindings, isNewFile) {
+  if (/^import\s+type\b/.test(stmt)) return OK;
+  if (!/^import\b/.test(stmt)) return { ok: false, reason: 'not an import' };
   const tokInfo = tokenizeJsCodeOnly(stmt);
   if (!tokInfo) return { ok: false, reason: 'unbalanced import statement' };
   const tokens = tokInfo.tokens;
+  const last = tokens.length && tokens[tokens.length - 1].value === ';' ? tokens.length - 1 : tokens.length;
   const fromIdx = tokens.findIndex(t => t.type === 'id' && t.value === 'from');
   if (fromIdx < 0) return { ok: false, reason: 'side-effect import not allowed' };
+  if (fromIdx + 1 >= last || fromIdx + 2 !== last || tokens[fromIdx + 1].value !== 'STR') {
+    return { ok: false, reason: 'import without literal specifier' };
+  }
+  const spec = stringsByPos.get(stmtStart + tokens[fromIdx + 1].pos);
+  if (typeof spec !== 'string' || !spec) {
+    return { ok: false, reason: 'import without specifier' };
+  }
+  if (!isNewFile && !framework.test(spec) && !existingImports.has(spec)) {
+    return { ok: false, reason: 'new non-framework import' };
+  }
   const bound = [];
   for (let i = 1; i < fromIdx; i++) {
     const v = tokens[i].value;
@@ -2826,33 +2854,108 @@ function validateJsImportStatement(rawHunk, stmt, existingImports, beforeIdentif
     }
     if (tokens[i].type === 'id') bound.push(v);
   }
-  for (const name of bound) {
-    if (beforeIdentifiers.has(name)) {
-      return { ok: false, reason: 'import shadows existing identifier: ' + name };
-    }
-    if (addedBindings.has(name)) {
-      return { ok: false, reason: 'duplicate import binding: ' + name };
-    }
-    if (!isFrameworkOnly && jsProtectedNames.has(name)) {
-      return { ok: false, reason: 'import shadows protected identifier: ' + name };
-    }
-    addedBindings.add(name);
-  }
-  return { ok: true };
+  return recordJsImportBindings(bound, spec, stmt, beforeIdentifiers, addedBindings, isNewFile);
 }
 
-function validateJsHunk(hunk, existingImports, beforeIdentifiers, addedBindings, topFresh = new Set(), topTainted = new Set()) {
-  const raw = hunk.lines.join('\n');
+// Validate a static top-level CommonJS `const x = require('...')` / `const { a } = require('...')` in a brand-new test file.
+function validateJsRequireStatement(stmt, stmtStart, stringsByPos, beforeIdentifiers, addedBindings) {
+  const tokInfo = tokenizeJsCodeOnly(stmt);
+  if (!tokInfo) return { ok: false, reason: 'unbalanced require statement' };
+  const { tokens, match } = tokInfo;
+  const last = tokens.length && tokens[tokens.length - 1].value === ';' ? tokens.length - 1 : tokens.length;
+  if (last < 7) return { ok: false, reason: 'disallowed require statement' };
+  const first = tokens[0].value;
+  if (first !== 'const' && first !== 'let' && first !== 'var') {
+    return { ok: false, reason: 'disallowed require statement' };
+  }
+  const bound = [];
+  const defaultAssigns = new Set();
+  const pat = extractBindingPattern(tokens, 1, match, 0, defaultAssigns, bound);
+  if (!pat.ok || defaultAssigns.size > 0 || !bound.length) {
+    return { ok: false, reason: 'unsupported require binding pattern' };
+  }
+  const eqIdx = pat.next;
+  if (eqIdx + 5 !== last ||
+    tokens[eqIdx].value !== '=' ||
+    tokens[eqIdx + 1].value !== 'require' ||
+    tokens[eqIdx + 2].value !== '(' ||
+    tokens[eqIdx + 3].value !== 'STR' ||
+    tokens[eqIdx + 4].value !== ')') {
+    return { ok: false, reason: 'disallowed require expression' };
+  }
+  const spec = stringsByPos.get(stmtStart + tokens[eqIdx + 3].pos);
+  if (typeof spec !== 'string' || !spec) {
+    return { ok: false, reason: 'require without literal specifier' };
+  }
+  return recordJsImportBindings(bound, spec, stmt, beforeIdentifiers, addedBindings, true);
+}
+
+// Validate a pure test-framework re-export `export { test as scenario } from 'vitest'` in a brand-new file.
+function validateJsFrameworkReExport(stmt, stmtStart, stringsByPos) {
+  const tokInfo = tokenizeJsCodeOnly(stmt);
+  if (!tokInfo) return { ok: false, reason: 'unbalanced export statement' };
+  const { tokens, match } = tokInfo;
+  const last = tokens.length && tokens[tokens.length - 1].value === ';' ? tokens.length - 1 : tokens.length;
+  if (last < 6 || tokens[0].value !== 'export' || tokens[1].value !== '{' || !match || match[1] < 0) {
+    return { ok: false, reason: 'unsupported export statement' };
+  }
+  const closeBrace = match[1];
+  if (closeBrace + 3 !== last || tokens[closeBrace + 1].value !== 'from' || tokens[closeBrace + 2].value !== 'STR') {
+    return { ok: false, reason: 'unsupported export specifier' };
+  }
+  const spec = stringsByPos.get(stmtStart + tokens[closeBrace + 2].pos);
+  if (typeof spec !== 'string' || !framework.test(spec)) {
+    return { ok: false, reason: 'non-framework re-export not allowed' };
+  }
+  let i = 2;
+  let count = 0;
+  while (i < closeBrace) {
+    if (tokens[i].value === ',') {
+      i++;
+      continue;
+    }
+    if (tokens[i].type !== 'id' || !jsPureRunnerPrimitives.has(tokens[i].value)) {
+      return { ok: false, reason: 'disallowed framework re-export binding: ' + tokens[i].value };
+    }
+    count++;
+    i++;
+    if (i < closeBrace && tokens[i].value === 'as') {
+      if (i + 1 >= closeBrace || tokens[i + 1].type !== 'id') {
+        return { ok: false, reason: 'malformed framework re-export alias' };
+      }
+      i += 2;
+    }
+    if (i < closeBrace && tokens[i].value !== ',') {
+      return { ok: false, reason: 'unexpected token in framework re-export' };
+    }
+  }
+  return count > 0 ? OK : { ok: false, reason: 'empty framework re-export' };
+}
+
+function validateJsHunk(
+  hunk,
+  existingImports,
+  beforeIdentifiers,
+  addedBindings,
+  topFresh = new Set(),
+  topTainted = new Set(),
+  options = {},
+) {
+  const isNewFile = Boolean(options.isNewFile);
+  const raw = typeof hunk.raw === 'string' ? hunk.raw : hunk.lines.join('\n');
   const scanned = scanJsBlock(raw, true);
   if (!scanned.ok) return scanned;
   const trimmed = scanned.codeOnly.trim();
-  if (!trimmed) return { ok: true };
+  if (!trimmed) return OK;
 
   for (const [pattern, reason] of jsBannedChecks) {
     if (pattern.test(trimmed)) return { ok: false, reason };
   }
+  if (!isNewFile && jsRequirePattern.test(trimmed)) {
+    return { ok: false, reason: 'dynamic/metaprogramming construct' };
+  }
 
-  const prevEndsArray = /[,\[]$/.test(hunk.prevLine.trim());
+  const prevEndsArray = !isNewFile && /[,\[]$/.test(hunk.prevLine.trim());
   if (continuationHead.test(trimmed)) {
     return { ok: false, reason: 'hunk starts with continuation token' };
   }
@@ -2866,15 +2969,51 @@ function validateJsHunk(hunk, existingImports, beforeIdentifiers, addedBindings,
     return { ok: false, reason: 'hunk ends with incomplete expression/statement' };
   }
 
-  const statements = splitTopLevelStatements(trimmed);
-  for (const stmt of statements) {
-    const clean = stmt.trim();
+  const statements = splitTopLevelStatements(scanned.codeOnly);
+  for (let sIdx = 0; sIdx < statements.length; sIdx++) {
+    const { code: rawClean, start: stmtStart } = statements[sIdx];
+    let clean = rawClean;
     if (!clean) continue;
+
+    if (isNewFile && sIdx === 0 && /^STR\s*;?$/.test(clean) && scanned.stringsByPos.get(stmtStart) === 'use strict') {
+      continue;
+    }
     if (/^import\b/.test(clean)) {
-      const impCheck = validateJsImportStatement(raw, clean, existingImports, beforeIdentifiers, addedBindings);
+      const impCheck = validateJsImportStatement(
+        clean,
+        stmtStart,
+        scanned.stringsByPos,
+        existingImports,
+        beforeIdentifiers,
+        addedBindings,
+        isNewFile,
+      );
       if (!impCheck.ok) return impCheck;
       continue;
     }
+    if (isNewFile && /^export\s*\{/.test(clean)) {
+      const expCheck = validateJsFrameworkReExport(clean, stmtStart, scanned.stringsByPos);
+      if (!expCheck.ok) return expCheck;
+      continue;
+    }
+    if (isNewFile && jsRequirePattern.test(clean)) {
+      const reqCheck = validateJsRequireStatement(
+        clean,
+        stmtStart,
+        scanned.stringsByPos,
+        beforeIdentifiers,
+        addedBindings,
+      );
+      if (!reqCheck.ok) return reqCheck;
+      continue;
+    }
+    if (isNewFile && /^export\s+(?:const|let|var|function|async\s+function)\b/.test(clean)) {
+      clean = clean.replace(/^export\s+/, '');
+    }
+    if (jsRunnerTypeCastPattern.test(clean)) {
+      return { ok: false, reason: 'type cast on runner/assertion' };
+    }
+
     const tokInfo = tokenizeJsCodeOnly(clean);
     if (!tokInfo) return { ok: false, reason: 'unbalanced delimiter in statement' };
     const { tokens, match, hasSensitive } = tokInfo;
@@ -2898,17 +3037,19 @@ function validateJsHunk(hunk, existingImports, beforeIdentifiers, addedBindings,
     if (prevEndsArray && allowArrayRow.test(clean)) continue;
     return { ok: false, reason: 'statement outside pure-addition allowlist' };
   }
-  return { ok: true };
+  return OK;
 }
 
 function validateAddedJsTestFile(text) {
-  const scanned = scanJsBlock(text ?? '', false);
-  if (!scanned.ok) return scanned;
-  const trimmed = scanned.codeOnly.trim();
-  for (const [pattern, reason] of jsNewFileBannedChecks) {
-    if (pattern.test(trimmed)) return { ok: false, reason };
-  }
-  return { ok: true };
+  return validateJsHunk(
+    { raw: text ?? '', lines: [], prevLine: '', nextLine: '', beforeIndex: 0 },
+    new Set(),
+    new Set(),
+    new Set(),
+    new Set(),
+    new Set(),
+    { isNewFile: true },
+  );
 }
 
 const sqlDisallowedKeywords = new Set([
@@ -3105,7 +3246,7 @@ function computeSqlLineBoundaries(beforeLines) {
 // Single-pass O(n) SQL lexer for added hunks and brand-new SQL test files.
 // Rejects psql backslash meta-commands outside strings/comments, enforces nested block-comment,
 // quote, E'...' escape-string, double-quoted identifier, dollar-quote, and parenthesis balance.
-function scanSqlTokens(raw, isNewFile) {
+function scanSqlTokens(raw) {
   const tokens = [];
   let parens = 0;
 
@@ -3159,10 +3300,7 @@ function scanSqlTokens(raw, isNewFile) {
         i = j;
         continue;
       }
-      if (!isNewFile) return { ok: false, reason: 'unclosed or malformed SQL dollar-quote' };
-      tokens.push({ type: 'PUNCT', value: '$' });
-      i++;
-      continue;
+      return { ok: false, reason: 'unclosed or malformed SQL dollar-quote' };
     }
     if ((ch === 'E' || ch === 'e') && raw[i + 1] === "'" &&
       (i === 0 || !isSqlIdentCont(raw.charCodeAt(i - 1)))) {
@@ -3218,7 +3356,7 @@ function scanSqlTokens(raw, isNewFile) {
     }
     if ((ch === 'U' || ch === 'u') && raw[i + 1] === '&' && raw[i + 2] === '"' &&
       (i === 0 || !isSqlIdentCont(raw.charCodeAt(i - 1)))) {
-      if (!isNewFile) return { ok: false, reason: 'disallowed Unicode-escaped SQL identifier' };
+      return { ok: false, reason: 'disallowed Unicode-escaped SQL identifier' };
     }
     if (ch === '"') {
       let j = i + 1;
@@ -3239,7 +3377,7 @@ function scanSqlTokens(raw, isNewFile) {
       }
       if (!closed) return { ok: false, reason: 'unclosed SQL quoted identifier' };
       const value = chars.join('');
-      if (!isNewFile && value.includes('\\')) {
+      if (value.includes('\\')) {
         return { ok: false, reason: 'disallowed backslash in SQL quoted identifier' };
       }
       tokens.push({ type: 'QID', value, upper: value.toUpperCase() });
@@ -3306,9 +3444,9 @@ function extractSqlCallArgs(tokens, openParenIdx) {
 }
 
 function validateSqlLines(lines, isNewFile, options = {}) {
-  const { beforeBoundarySafe = true, requireSemicolon = !isNewFile, depth = 0 } = options;
+  const { beforeBoundarySafe = true, requireSemicolon = true, depth = 0 } = options;
   const raw = lines.join('\n');
-  const scanned = scanSqlTokens(raw, isNewFile);
+  const scanned = scanSqlTokens(raw);
   if (!scanned.ok) return scanned;
   const { tokens } = scanned;
   if (!tokens.length) return { ok: true };
@@ -3317,20 +3455,6 @@ function validateSqlLines(lines, isNewFile, options = {}) {
     return { ok: false, reason: 'SQL addition inside existing statement' };
   }
 
-  // Always check pgTAP skip/todo/no_plan markers (even in brand-new SQL test files).
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    const next = tokens[i + 1];
-    if ((tok.type === 'ID' || tok.type === 'QID') && next?.type === 'PUNCT' && next.value === '(') {
-      if (tok.upper === 'SKIP') return { ok: false, reason: 'pgTAP skip marker' };
-      if (isNewFile && (tok.upper === 'TODO' || tok.upper === 'TODO_START' ||
-        tok.upper === 'TODO_END' || tok.upper === 'NO_PLAN')) {
-        return { ok: false, reason: 'pgTAP skip/todo/no_plan marker' };
-      }
-    }
-  }
-  if (isNewFile) return { ok: true };
-
   if (requireSemicolon) {
     const last = tokens[tokens.length - 1];
     if (last.type !== 'PUNCT' || last.value !== ';') {
@@ -3338,7 +3462,9 @@ function validateSqlLines(lines, isNewFile, options = {}) {
     }
   }
 
-  // Enforce strict SELECT-only statement allowlist at top level (paren depth 0).
+  // Split into top-level statements (at paren depth 0) and enforce SELECT-only allowlist
+  // (plus optional single leading `BEGIN;` and trailing `ROLLBACK;` in brand-new pgTAP files).
+  const stmts = [];
   let parenDepth = 0;
   let stmtStart = 0;
   for (let i = 0; i <= tokens.length; i++) {
@@ -3348,58 +3474,65 @@ function validateSqlLines(lines, isNewFile, options = {}) {
     else if (!atEnd && tok.type === 'PUNCT' && tok.value === ')') parenDepth--;
     const isSemi = !atEnd && parenDepth === 0 && tok.type === 'PUNCT' && tok.value === ';';
     if (isSemi || atEnd) {
-      if (i > stmtStart) {
-        const first = tokens[stmtStart];
-        if (first.type !== 'ID' || first.upper !== 'SELECT') {
-          return { ok: false, reason: 'disallowed non-SELECT SQL statement' };
-        }
-      }
+      if (i > stmtStart) stmts.push([stmtStart, i]);
       stmtStart = i + 1;
     }
   }
 
-  // Check every token for disallowed SQL keywords, pg_temp references, banned pgTAP/session calls,
-  // and dynamic-SQL pgTAP helpers.
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    const next = tokens[i + 1];
-    const isCall = (tok.type === 'ID' || tok.type === 'QID') && next?.type === 'PUNCT' && next.value === '(';
+  for (let s = 0; s < stmts.length; s++) {
+    const [sStart, sEnd] = stmts[s];
+    const first = tokens[sStart];
+    const isSingleKeyword = sEnd === sStart + 1 && first.type === 'ID';
+    if (isNewFile && s === 0 && isSingleKeyword && first.upper === 'BEGIN') continue;
+    if (isNewFile && s === stmts.length - 1 && isSingleKeyword && first.upper === 'ROLLBACK') continue;
+    if (first.type !== 'ID' || first.upper !== 'SELECT') {
+      return { ok: false, reason: 'disallowed non-SELECT SQL statement' };
+    }
 
-    if (tok.type === 'ID' && sqlDisallowedKeywords.has(tok.upper)) {
-      return { ok: false, reason: 'disallowed DDL/DML/session SQL statement' };
-    }
-    if ((tok.type === 'ID' || tok.type === 'QID') && tok.upper === 'PG_TEMP') {
-      return { ok: false, reason: 'disallowed pg_temp reference' };
-    }
-    if (isCall) {
-      if (tok.upper === 'SKIP') return { ok: false, reason: 'pgTAP skip marker' };
-      if (sqlPlanFinishFns.has(tok.upper)) return { ok: false, reason: 'pgTAP plan/finish change' };
-      if (sqlDisallowedPgtapFns.has(tok.upper)) {
-        return { ok: false, reason: 'disallowed pgTAP control function: ' + tok.value };
+    // Check every token in this SELECT statement for disallowed SQL keywords, pg_temp references,
+    // banned pgTAP/session calls, and dynamic-SQL pgTAP helpers.
+    for (let i = sStart; i < sEnd; i++) {
+      const tok = tokens[i];
+      const next = i + 1 < sEnd ? tokens[i + 1] : null;
+      const isCall = (tok.type === 'ID' || tok.type === 'QID') && next?.type === 'PUNCT' && next.value === '(';
+
+      if (tok.type === 'ID' && sqlDisallowedKeywords.has(tok.upper)) {
+        return { ok: false, reason: 'disallowed DDL/DML/session SQL statement' };
       }
-      if (sqlDisallowedSessionFns.has(tok.upper)) {
-        return { ok: false, reason: 'disallowed SQL session/side-effect function: ' + tok.value };
+      if ((tok.type === 'ID' || tok.type === 'QID') && tok.upper === 'PG_TEMP') {
+        return { ok: false, reason: 'disallowed pg_temp reference' };
       }
-      const isSingleDyn = sqlDynamicSingleArgFns.has(tok.upper);
-      const isDualDyn = sqlDynamicDualArgFns.has(tok.upper);
-      if (isSingleDyn || isDualDyn) {
-        if (depth >= 1) return { ok: false, reason: 'nested dynamic SQL in pgTAP helper' };
-        const args = extractSqlCallArgs(tokens, i + 1);
-        const checkCount = isDualDyn ? 2 : 1;
-        if (!args || args.length < checkCount) {
-          return { ok: false, reason: 'malformed dynamic SQL pgTAP helper call' };
+      if (isCall) {
+        if (tok.upper === 'SKIP') return { ok: false, reason: 'pgTAP skip marker' };
+        if (tok.upper === 'NO_PLAN') return { ok: false, reason: 'pgTAP no_plan marker' };
+        if (!isNewFile && sqlPlanFinishFns.has(tok.upper)) return { ok: false, reason: 'pgTAP plan/finish change' };
+        if (sqlDisallowedPgtapFns.has(tok.upper)) {
+          return { ok: false, reason: 'disallowed pgTAP control function: ' + tok.value };
         }
-        for (let a = 0; a < checkCount; a++) {
-          const argToks = args[a];
-          if (!argToks || argToks.length !== 1 || argToks[0].type !== 'STR') {
-            return { ok: false, reason: 'non-literal SQL argument to ' + tok.value };
+        if (sqlDisallowedSessionFns.has(tok.upper)) {
+          return { ok: false, reason: 'disallowed SQL session/side-effect function: ' + tok.value };
+        }
+        const isSingleDyn = sqlDynamicSingleArgFns.has(tok.upper);
+        const isDualDyn = sqlDynamicDualArgFns.has(tok.upper);
+        if (isSingleDyn || isDualDyn) {
+          if (depth >= 1) return { ok: false, reason: 'nested dynamic SQL in pgTAP helper' };
+          const args = extractSqlCallArgs(tokens, i + 1);
+          const checkCount = isDualDyn ? 2 : 1;
+          if (!args || args.length < checkCount) {
+            return { ok: false, reason: 'malformed dynamic SQL pgTAP helper call' };
           }
-          const inner = validateSqlLines(splitNormalizedLines(argToks[0].value, false), false, {
-            beforeBoundarySafe: true,
-            requireSemicolon: false,
-            depth: depth + 1,
-          });
-          if (!inner.ok) return { ok: false, reason: 'disallowed dynamic SQL in ' + tok.value + ': ' + inner.reason };
+          for (let a = 0; a < checkCount; a++) {
+            const argToks = args[a];
+            if (!argToks || argToks.length !== 1 || argToks[0].type !== 'STR') {
+              return { ok: false, reason: 'non-literal SQL argument to ' + tok.value };
+            }
+            const inner = validateSqlLines(splitNormalizedLines(argToks[0].value, false), false, {
+              beforeBoundarySafe: true,
+              requireSemicolon: false,
+              depth: depth + 1,
+            });
+            if (!inner.ok) return { ok: false, reason: 'disallowed dynamic SQL in ' + tok.value + ': ' + inner.reason };
+          }
         }
       }
     }
@@ -3764,7 +3897,7 @@ function pySpanIsTainted(tokens, start, end, scopeStack) {
 // forbids `del`/`global`/`nonlocal`, attribute/subscript/chained/parenthesized calls on non-fresh
 // receivers, calls on tainted bindings, and walrus shadowing.
 function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeStack) {
-  const lambdaTainted = new Set();
+  let lambdaTainted = null;
   for (let i = start; i < end; i++) {
     const tok = tokens[i];
     const v = tok.value;
@@ -3773,6 +3906,7 @@ function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeSta
       return { ok: false, reason: 'disallowed Python ' + v + ' statement' };
     }
     if (prev !== '.' && v === 'lambda') {
+      if (!lambdaTainted) lambdaTainted = new Set();
       let cur = i + 1;
       while (cur < end && tokens[cur].value !== ':') {
         if (tokens[cur].type === 'id' && (cur === i + 1 || tokens[cur - 1].value === ',' || tokens[cur - 1].value === '*' || tokens[cur - 1].value === '**')) {
@@ -3784,6 +3918,7 @@ function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeSta
     }
     // Comprehension target `for <id> in ...` inside brackets/parens/braces: mark target tainted.
     if (prev !== '.' && v === 'for' && i > start) {
+      if (!lambdaTainted) lambdaTainted = new Set();
       let cur = i + 1;
       while (cur < end && tokens[cur].value !== 'in') {
         if (tokens[cur].type === 'id') lambdaTainted.add(tokens[cur].value);
@@ -3837,7 +3972,7 @@ function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeSta
           }
           const rootName = tokens[r].value;
           const isSinglePytest = r === i - 3 && rootName === 'pytest' && pySafePytestAttrs.has(pv);
-          const isFreshRoot = !lambdaTainted.has(rootName) && pyLookupScope(scopeStack, rootName) === 'fresh';
+          const isFreshRoot = !(lambdaTainted && lambdaTainted.has(rootName)) && pyIsFreshInDefScope(scopeStack, rootName);
           if (!isSinglePytest && !isFreshRoot) {
             return { ok: false, reason: 'disallowed Python attribute call on shared or tainted object: ' + rootName + '.' + pv };
           }
@@ -3848,7 +3983,7 @@ function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeSta
           if (pyBannedCallNames.has(pv)) {
             return { ok: false, reason: 'disallowed Python call: ' + pv };
           }
-          if (lambdaTainted.has(pv) || pyLookupScope(scopeStack, pv) === 'tainted') {
+          if ((lambdaTainted && lambdaTainted.has(pv)) || pyLookupScope(scopeStack, pv) === 'tainted') {
             return { ok: false, reason: 'disallowed Python call on tainted or extracted binding: ' + pv };
           }
         }
@@ -3859,7 +3994,7 @@ function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeSta
 }
 
 // Validate a single Python simple or compound statement (tokens `[start, end)`).
-function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel) {
+function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel, isNewFile = false) {
   while (start < end && tokens[start].value === ';') start++;
   while (end > start && tokens[end - 1].value === ';') end--;
   if (start >= end) return { ok: true, defParams: null };
@@ -3871,9 +4006,13 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
     if (v === '(' || v === '[' || v === '{') d++;
     else if (v === ')' || v === ']' || v === '}') d--;
     else if (d === 0 && v === ';') {
-      const left = checkPyStatementTokens(tokens, match, start, i, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel);
+      const left = checkPyStatementTokens(tokens, match, start, i, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel, isNewFile);
       if (!left.ok) return left;
-      return checkPyStatementTokens(tokens, match, i + 1, end, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel);
+      const right = checkPyStatementTokens(tokens, match, i + 1, end, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel, isNewFile);
+      if (!right.ok) return right;
+      const leftAllowed = Boolean(left.isTopImport || left.isPlainAssign);
+      const rightAllowed = Boolean(right.isTopImport || right.isPlainAssign);
+      return { ok: true, defParams: null, isPlainAssign: leftAllowed && rightAllowed };
     }
   }
 
@@ -4018,9 +4157,13 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
       }
       addedPyDefs.add(name);
       curScope.fresh.delete(name);
-      if (name !== 'pytest') curScope.tainted.add(name);
+      if (isNewFile && isTopLevel) {
+        if (name !== 'pytest') beforeIdentifiers.add(name);
+      } else if (name !== 'pytest') {
+        curScope.tainted.add(name);
+      }
     }
-    return { ok: true, defParams: null };
+    return { ok: true, defParams: null, isTopImport: true };
   }
 
   // Compound control headers (`if`/`elif`/`else`/`for`/`while`/`with`/`try`/`except`/`finally`/`async for`/`async with`).
@@ -4213,7 +4356,7 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
       }
       segStart = opIdx + 1;
     }
-    return { ok: true, defParams: null };
+    return { ok: true, defParams: null, isPlainAssign: true };
   }
 
   // Non-assignment statement (`assert ...`, expression call, `return ...`, etc.): validate every expression!
@@ -4228,48 +4371,53 @@ function validatePythonLines(lines, isNewFile, beforeIdentifiers = new Set(), ad
   if (raw.includes('"""') || raw.includes("'''")) return { ok: false, reason: 'multiline Python string in addition' };
   const scanned = scanPyLogicalLines(lines);
   if (!scanned.ok) return scanned;
-  if (!isNewFile) {
-    const scopeStack = [{ indent: -1, fresh: new Set(), tainted: pyTopTainted }];
-    let inNewDef = false;
-    let defIndent = 0;
-    for (const stmt of scanned.logical) {
-      const { indent, code, rawHead } = stmt;
-      while (scopeStack.length > 1 && indent <= scopeStack[scopeStack.length - 1].indent) {
-        scopeStack.pop();
-      }
-      const tokInfo = tokenizePyCode(code);
-      if (!tokInfo) return { ok: false, reason: 'unbalanced Python delimiter' };
-      const { tokens, match } = tokInfo;
-      if (!tokens.length) continue;
+  const scopeStack = [{ indent: -1, fresh: new Set(), tainted: pyTopTainted }];
+  let inNewDef = false;
+  let defIndent = 0;
+  const topDefHead = isNewFile ? /^(?:async\s+)?def\s+[A-Za-z_]\w*\s*\(/ : /^(?:async\s+)?def\s+test_\w+\s*\(/;
+  for (const stmt of scanned.logical) {
+    const { indent, code, rawHead } = stmt;
+    while (scopeStack.length > 1 && indent <= scopeStack[scopeStack.length - 1].indent) {
+      scopeStack.pop();
+    }
+    const tokInfo = tokenizePyCode(code);
+    if (!tokInfo) return { ok: false, reason: 'unbalanced Python delimiter' };
+    const { tokens, match } = tokInfo;
+    if (!tokens.length) continue;
 
-      if (/^(?:async\s+)?def\s+test_\w+\s*\(/.test(rawHead)) {
-        const defCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, true);
-        if (!defCheck.ok) return defCheck;
-        scopeStack.push({ indent, fresh: new Set(), tainted: new Set(defCheck.defParams || []) });
-        inNewDef = true;
-        defIndent = indent;
-        continue;
+    if (topDefHead.test(rawHead) && (!inNewDef || indent <= defIndent)) {
+      const defCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, true, isNewFile);
+      if (!defCheck.ok) return defCheck;
+      scopeStack.push({ indent, fresh: new Set(), tainted: new Set(defCheck.defParams || []) });
+      inNewDef = true;
+      defIndent = indent;
+      continue;
+    }
+    if (inNewDef && indent > defIndent) {
+      if (rawHead.startsWith('@')) {
+        return { ok: false, reason: 'disallowed Python decorator' };
       }
-      if (inNewDef && indent > defIndent) {
-        const stmtCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, false);
-        if (!stmtCheck.ok) return stmtCheck;
-        if (stmtCheck.defParams !== null) {
-          scopeStack.push({ indent, fresh: new Set(), tainted: new Set(stmtCheck.defParams) });
-        }
-        continue;
+      const stmtCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, false, isNewFile);
+      if (!stmtCheck.ok) return stmtCheck;
+      if (stmtCheck.defParams !== null) {
+        scopeStack.push({ indent, fresh: new Set(), tainted: new Set(stmtCheck.defParams) });
       }
-      inNewDef = false;
-      if (pyControlLine.test(rawHead) || rawHead.startsWith('@')) {
-        return { ok: false, reason: 'disallowed Python decorator or control flow' };
-      }
-      const topCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, true);
-      if (!topCheck.ok) return topCheck;
-      if (!/^assert\b/.test(rawHead)) {
-        return { ok: false, reason: 'Python addition outside allowlist' };
-      }
+      continue;
+    }
+    inNewDef = false;
+    if (pyControlLine.test(rawHead) || rawHead.startsWith('@')) {
+      return { ok: false, reason: 'disallowed Python decorator or control flow' };
+    }
+    const topCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, true, isNewFile);
+    if (!topCheck.ok) return topCheck;
+    if (isNewFile && (topCheck.isTopImport || topCheck.isPlainAssign)) {
+      continue;
+    }
+    if (!/^assert\b/.test(rawHead)) {
+      return { ok: false, reason: 'Python addition outside allowlist' };
     }
   }
-  return { ok: true };
+  return OK;
 }
 
 const shProtectedNames = new Set([
@@ -4606,15 +4754,13 @@ function isPlainShellToken(rawWord) {
 // Single-pass O(n) iterative shell hunk lexer with explicit mode stack.
 // Enforces quote, ANSI-C quote, localized quote, backtick, substitution, parameter expansion,
 // arithmetic expansion, parenthesis, heredoc, and trailing line-continuation balance.
-function scanShellTokens(lines, isNewFile) {
+function scanShellTokens(lines) {
   const raw = lines.join('\n');
   const tokens = [];
   const modes = [{ type: 'CODE', closer: null }];
-  const pendingHeredocs = [];
   let wordBuf = '';
   let wordHasSpecial = false;
   let inWord = false;
-  let lineStartOffset = 0;
 
   const flushWord = () => {
     if (!inWord) return;
@@ -4734,11 +4880,9 @@ function scanShellTokens(lines, isNewFile) {
       }
       if (ch === '}') {
         if (mode.braceDepth === 0) {
-          if (!isNewFile) {
-            const inner = raw.slice(mode.startIndex, i);
-            if (/^[A-Za-z_]\w*(?:\[[^\]]*\])?:?=/.test(inner)) {
-              return { ok: false, reason: 'shell parameter-expansion assignment' };
-            }
+          const inner = raw.slice(mode.startIndex, i);
+          if (/^[A-Za-z_]\w*(?:\[[^\]]*\])?:?=/.test(inner)) {
+            return { ok: false, reason: 'shell parameter-expansion assignment' };
           }
           wordBuf += '}';
           modes.pop();
@@ -4771,7 +4915,7 @@ function scanShellTokens(lines, isNewFile) {
       }
       if (ch === ')' && raw[i + 1] === ')' && mode.parenDepth === 0) {
         const inner = raw.slice(mode.startIndex, i);
-        if (!isNewFile && (/\+\+|--/.test(inner) || /(?<![=!<>])=(?!=)/.test(inner))) {
+        if (/\+\+|--/.test(inner) || /(?<![=!<>])=(?!=)/.test(inner)) {
           return { ok: false, reason: 'shell arithmetic variable mutation' };
         }
         wordBuf += '))';
@@ -4803,25 +4947,6 @@ function scanShellTokens(lines, isNewFile) {
       flushWord();
       tokens.push({ kind: 'OP', value: '\n' });
       i++;
-      lineStartOffset = i;
-      while (pendingHeredocs.length > 0) {
-        const hd = pendingHeredocs.shift();
-        let closed = false;
-        while (i <= raw.length) {
-          const nl = raw.indexOf('\n', i);
-          const lineEnd = nl < 0 ? raw.length : nl;
-          const bodyLine = raw.slice(i, lineEnd);
-          const candidate = hd.stripTabs ? bodyLine.replace(/^\t+/, '') : bodyLine;
-          i = nl < 0 ? raw.length : nl + 1;
-          lineStartOffset = i;
-          if (candidate === hd.delim) {
-            closed = true;
-            break;
-          }
-          if (nl < 0) break;
-        }
-        if (!closed) return { ok: false, reason: 'unclosed shell heredoc: ' + hd.delim };
-      }
       continue;
     }
     if (ch === '#' && !inWord) {
@@ -4855,7 +4980,6 @@ function scanShellTokens(lines, isNewFile) {
           return { ok: false, reason: 'trailing line continuation backslash in shell addition' };
         }
         i += 2;
-        lineStartOffset = i;
         continue;
       }
       inWord = true;
@@ -4946,20 +5070,10 @@ function scanShellTokens(lines, isNewFile) {
       continue;
     }
     if ((ch === '<' || ch === '>') && raw[i + 1] === '(') {
-      if (!isNewFile) return { ok: false, reason: 'process substitution in shell addition' };
-      flushWord();
-      tokens.push({ kind: 'OP', value: ch + '(' });
-      modes.push({ type: 'CODE', closer: ')' });
-      i += 2;
-      continue;
+      return { ok: false, reason: 'process substitution in shell addition' };
     }
     if (ch === '(' && raw[i + 1] === '(' && !inWord) {
-      if (!isNewFile) return { ok: false, reason: 'shell arithmetic command in addition' };
-      flushWord();
-      tokens.push({ kind: 'WORD', raw: '((...))', plain: null, hasSpecial: true });
-      modes.push({ type: 'ARITH', parenDepth: 0, startIndex: i + 2 });
-      i += 2;
-      continue;
+      return { ok: false, reason: 'shell arithmetic command in addition' };
     }
     if (ch === '(') {
       flushWord();
@@ -4978,12 +5092,6 @@ function scanShellTokens(lines, isNewFile) {
           inWord = true;
           wordHasSpecial = true;
         }
-        i++;
-        continue;
-      }
-      if (isNewFile && modes.length === 1) {
-        // Allow case-pattern terminator `pattern)` in brand-new files.
-        tokens.push({ kind: 'OP', value: 'CASE_)' });
         i++;
         continue;
       }
@@ -5045,21 +5153,7 @@ function scanShellTokens(lines, isNewFile) {
       continue;
     }
     if (ch === '<' && raw[i + 1] === '<') {
-      if (!isNewFile) return { ok: false, reason: 'heredoc in shell addition' };
-      flushWord();
-      let j = i + 2;
-      const stripTabs = raw[j] === '-';
-      if (stripTabs) j++;
-      while (j < raw.length && (raw[j] === ' ' || raw[j] === '\t')) j++;
-      const dStart = j;
-      while (j < raw.length && !/[\s;|&()<>]/.test(raw[j])) j++;
-      const delim = unquoteShellHeredocWord(raw.slice(dStart, j));
-      if (!delim) return { ok: false, reason: 'malformed shell heredoc delimiter' };
-      pendingHeredocs.push({ delim, stripTabs });
-      tokens.push({ kind: 'REDIR', op: stripTabs ? '<<-' : '<<', fd: '' });
-      tokens.push({ kind: 'WORD', raw: raw.slice(dStart, j), plain: delim, hasSpecial: false });
-      i = j;
-      continue;
+      return { ok: false, reason: 'heredoc in shell addition' };
     }
     if (ch === '>' || ch === '<') {
       let fd = '';
@@ -5090,8 +5184,6 @@ function scanShellTokens(lines, isNewFile) {
     i++;
   }
 
-  // Keep reference to lineStartOffset used for heredoc line tracking.
-  void lineStartOffset;
   flushWord();
   if (modes.length !== 1) {
     const top = modes[modes.length - 1];
@@ -5101,10 +5193,26 @@ function scanShellTokens(lines, isNewFile) {
     if (top.type === 'ARITH') return { ok: false, reason: 'unclosed shell arithmetic expansion' };
     return { ok: false, reason: 'unclosed shell grouping or substitution' };
   }
-  if (pendingHeredocs.length > 0) {
-    return { ok: false, reason: 'unclosed shell heredoc: ' + pendingHeredocs[0].delim };
-  }
   return { ok: true, tokens };
+}
+
+const shStrictSetOptions = new Set(['errexit', 'nounset', 'pipefail']);
+
+function isSafeShellStrictSet(args) {
+  if (!args.length) return false;
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k];
+    if (!a.plain) return false;
+    if (/^-[eu]+$/.test(a.plain)) continue;
+    if (/^-[eu]*o$/.test(a.plain)) {
+      const opt = args[k + 1]?.plain;
+      if (!opt || !shStrictSetOptions.has(opt)) return false;
+      k++;
+      continue;
+    }
+    return false;
+  }
+  return true;
 }
 
 function validateShellLines(
@@ -5115,7 +5223,7 @@ function validateShellLines(
   addedShVars = new Set(),
   beforeBoundarySafe = true,
 ) {
-  const scanned = scanShellTokens(lines, isNewFile);
+  const scanned = scanShellTokens(lines);
   if (!scanned.ok) return scanned;
   const { tokens } = scanned;
 
@@ -5126,26 +5234,23 @@ function validateShellLines(
     return { ok: false, reason: 'shell addition inside existing block or continued line' };
   }
 
-  if (!isNewFile) {
-    const first = nonNewline[0];
-    if (first.kind === 'OP' && shContStartOps.has(first.value)) {
-      return { ok: false, reason: 'shell addition starts with continuation operator' };
-    }
-    if (first.kind === 'WORD' && first.plain === '}') {
-      return { ok: false, reason: 'unbalanced shell brace' };
-    }
-    const last = nonNewline[nonNewline.length - 1];
-    if ((last.kind === 'OP' && shContEndOps.has(last.value)) || last.kind === 'REDIR') {
-      return { ok: false, reason: 'shell addition ends with continuation or redirection operator' };
-    }
-    if (last.kind === 'WORD' && (last.plain === '!' || last.plain === 'function' ||
-      last.plain === 'time' || last.plain === 'coproc')) {
-      return { ok: false, reason: 'shell addition ends with incomplete command prefix' };
-    }
+  const first = nonNewline[0];
+  if (first.kind === 'OP' && shContStartOps.has(first.value)) {
+    return { ok: false, reason: 'shell addition starts with continuation operator' };
+  }
+  if (first.kind === 'WORD' && first.plain === '}') {
+    return { ok: false, reason: 'unbalanced shell brace' };
+  }
+  const last = nonNewline[nonNewline.length - 1];
+  if ((last.kind === 'OP' && shContEndOps.has(last.value)) || last.kind === 'REDIR') {
+    return { ok: false, reason: 'shell addition ends with continuation or redirection operator' };
+  }
+  if (last.kind === 'WORD' && (last.plain === '!' || last.plain === 'function' ||
+    last.plain === 'time' || last.plain === 'coproc')) {
+    return { ok: false, reason: 'shell addition ends with incomplete command prefix' };
   }
 
   const braceStack = [];
-  const blockStack = [];
   const cmdStack = [];
   let inNewFnDepth = 0;
   let atCmdPos = true;
@@ -5165,26 +5270,13 @@ function validateShellLines(
     activeCmdArgs = [];
 
     if (cmd === 'set') {
-      if (!isNewFile) return { ok: false, reason: 'disallowed shell command: set' };
-      for (let k = 0; k < args.length; k++) {
-        const a = args[k].raw;
-        if (/^\+/.test(a)) return { ok: false, reason: 'shell set + option disable' };
-        if (/^-[a-zA-Z]*n/.test(a)) return { ok: false, reason: 'shell set -n noexec' };
-        if (a === '-o' && args[k + 1]?.raw === 'noexec') {
-          return { ok: false, reason: 'shell set -o noexec' };
-        }
-      }
-      return { ok: true };
+      if (isNewFile && isSafeShellStrictSet(args)) return { ok: true };
+      return { ok: false, reason: 'disallowed shell command: set' };
     }
     if (cmd === 'shopt') {
-      if (!isNewFile) return { ok: false, reason: 'disallowed shell command: shopt' };
-      if (args.some(a => /^-[a-zA-Z]*u/.test(a.raw))) {
-        return { ok: false, reason: 'shell shopt -u disable' };
-      }
-      return { ok: true };
+      return { ok: false, reason: 'disallowed shell command: shopt' };
     }
     if (cmd === 'skip') return { ok: false, reason: 'disallowed shell skip command' };
-    if (isNewFile) return { ok: true };
 
     if (cmd === 'true' && args.length > 0) {
       return { ok: false, reason: 'disallowed shell true with arguments' };
@@ -5250,21 +5342,17 @@ function validateShellLines(
       if (!target || target.kind !== 'WORD') {
         return { ok: false, reason: 'missing shell redirection target' };
       }
-      if (!isNewFile) {
-        if (tok.op === '>&' || tok.op === '<&') {
-          const validDup = tok.op === '>&' && (
-            (tok.fd === '2' && target.plain === '1') ||
-            ((tok.fd === '1' || tok.fd === '') && target.plain === '2')
-          );
-          if (!validDup) return { ok: false, reason: 'disallowed shell fd redirection' };
-        } else if (tok.op === '>' || tok.op === '>>' || tok.op === '>|' ||
-          tok.op === '&>' || tok.op === '&>>' || tok.op === '<>') {
-          if (target.plain !== '/dev/null') {
-            return { ok: false, reason: 'disallowed shell output redirection: ' + target.raw };
-          }
+      if (tok.op === '>&' || tok.op === '<&') {
+        const validDup = tok.op === '>&' && (
+          (tok.fd === '2' && target.plain === '1') ||
+          ((tok.fd === '1' || tok.fd === '') && target.plain === '2')
+        );
+        if (!validDup) return { ok: false, reason: 'disallowed shell fd redirection' };
+      } else if (tok.op === '>' || tok.op === '>>' || tok.op === '>|' ||
+        tok.op === '&>' || tok.op === '&>>' || tok.op === '<>') {
+        if (target.plain !== '/dev/null') {
+          return { ok: false, reason: 'disallowed shell output redirection: ' + target.raw };
         }
-      } else if ((tok.op === '<<' || tok.op === '<<-') && (activeCmd === ':' || activeCmd === 'true')) {
-        return { ok: false, reason: 'disallowed shell no-op heredoc' };
       }
       i++;
       continue;
@@ -5272,7 +5360,7 @@ function validateShellLines(
 
     if (tok.kind === 'OP') {
       if (tok.value === '$(' || (tok.value === '`' && inBacktickDepth === 0)) {
-        if (!isNewFile && atCmdPos && !(tok.attached && justSawAssignment)) {
+        if (atCmdPos && !(tok.attached && justSawAssignment)) {
           return { ok: false, reason: 'dynamic shell command substitution at command position' };
         }
         if (tok.value === '`') inBacktickDepth++;
@@ -5353,7 +5441,7 @@ function validateShellLines(
       }
       const done = finishSimpleCommand();
       if (!done.ok) return done;
-      if (tok.value === '&' && !isNewFile) {
+      if (tok.value === '&') {
         return { ok: false, reason: 'disallowed shell background operator &' };
       }
       if (shCmdResetOps.has(tok.value)) {
@@ -5399,31 +5487,7 @@ function validateShellLines(
       if (tok.plain && shCompoundKeywords.has(tok.plain)) {
         const done = finishSimpleCommand();
         if (!done.ok) return done;
-        if (!isNewFile) {
-          return { ok: false, reason: 'disallowed shell compound control flow: ' + tok.plain };
-        }
-        const kw = tok.plain;
-        if (kw === 'if' || kw === 'case' || kw === 'do') {
-          blockStack.push(kw);
-        } else if (kw === 'fi') {
-          if (blockStack.pop() !== 'if') return { ok: false, reason: 'unbalanced shell if/fi block' };
-        } else if (kw === 'esac') {
-          if (blockStack.pop() !== 'case') return { ok: false, reason: 'unbalanced shell case/esac block' };
-        } else if (kw === 'done') {
-          if (blockStack.pop() !== 'do') return { ok: false, reason: 'unbalanced shell do/done block' };
-        } else if (kw === 'then' || kw === 'elif' || kw === 'else') {
-          if (blockStack[blockStack.length - 1] !== 'if') {
-            return { ok: false, reason: 'unbalanced shell ' + kw + ' clause' };
-          }
-        }
-        if (kw === 'if' || kw === 'then' || kw === 'elif' || kw === 'else' ||
-          kw === 'do' || kw === 'while' || kw === 'until') {
-          atCmdPos = true;
-        } else {
-          atCmdPos = false;
-        }
-        prevOp = '';
-        continue;
+        return { ok: false, reason: 'disallowed shell compound control flow: ' + tok.plain };
       }
 
       // Negation prefix `!`
@@ -5440,13 +5504,11 @@ function validateShellLines(
         }
         let fnName = nameTok.plain;
         if (fnName) fnName = fnName.replace(/\(\s*\)$/, '');
-        if (!isNewFile) {
-          if (!fnName || !/^[A-Za-z_][\w-]*$/.test(fnName) ||
-            beforeIdentifiers.has(fnName) || addedShFns.has(fnName) || shProtectedNames.has(fnName)) {
-            return { ok: false, reason: 'shell function shadows existing or duplicate name: ' + nameTok.raw };
-          }
-          addedShFns.add(fnName);
+        if (!fnName || !/^[A-Za-z_][\w-]*$/.test(fnName) ||
+          beforeIdentifiers.has(fnName) || addedShFns.has(fnName) || shProtectedNames.has(fnName)) {
+          return { ok: false, reason: 'shell function shadows existing or duplicate name: ' + nameTok.raw };
         }
+        addedShFns.add(fnName);
         i++;
         if (tokens[i + 1]?.kind === 'OP' && tokens[i + 1].value === '(' &&
           tokens[i + 2]?.kind === 'OP' && tokens[i + 2].value === ')') {
@@ -5462,13 +5524,11 @@ function validateShellLines(
       if (tokens[i + 1]?.kind === 'OP' && tokens[i + 1].value === '(' &&
         tokens[i + 2]?.kind === 'OP' && tokens[i + 2].value === ')') {
         const fnName = tok.plain;
-        if (!isNewFile) {
-          if (!fnName || !/^[A-Za-z_][\w-]*$/.test(fnName) ||
-            beforeIdentifiers.has(fnName) || addedShFns.has(fnName) || shProtectedNames.has(fnName)) {
-            return { ok: false, reason: 'shell function shadows existing or duplicate name: ' + tok.raw };
-          }
-          addedShFns.add(fnName);
+        if (!fnName || !/^[A-Za-z_][\w-]*$/.test(fnName) ||
+          beforeIdentifiers.has(fnName) || addedShFns.has(fnName) || shProtectedNames.has(fnName)) {
+          return { ok: false, reason: 'shell function shadows existing or duplicate name: ' + tok.raw };
         }
+        addedShFns.add(fnName);
         i += 2;
         expectFnBody = true;
         atCmdPos = true;
@@ -5483,13 +5543,11 @@ function validateShellLines(
         const assignMatch = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?$/.exec(lhs);
         if (assignMatch) {
           const varName = assignMatch[1];
-          if (!isNewFile) {
-            if (beforeIdentifiers.has(varName) || shProtectedEnvVars.has(varName) ||
-              (inNewFnDepth === 0 && addedShVars.has(varName))) {
-              return { ok: false, reason: 'shell variable assignment shadows existing or env name: ' + varName };
-            }
-            if (inNewFnDepth === 0) addedShVars.add(varName);
+          if (beforeIdentifiers.has(varName) || shProtectedEnvVars.has(varName) ||
+            (inNewFnDepth === 0 && addedShVars.has(varName))) {
+            return { ok: false, reason: 'shell variable assignment shadows existing or env name: ' + varName };
           }
+          if (inNewFnDepth === 0) addedShVars.add(varName);
           // Stay at `atCmdPos = true` so inline `VAR=val cmd` still validates `cmd`.
           justSawAssignment = true;
           continue;
@@ -5500,19 +5558,15 @@ function validateShellLines(
       expectFnBody = false;
       justSawAssignment = false;
       const isBracketTest = tok.plain === '[' || tok.plain === '[[';
-      if (!isNewFile) {
-        if (!tok.plain && !isBracketTest) {
-          return { ok: false, reason: 'obfuscated or dynamic shell command name: ' + tok.raw };
-        }
-        const cmdName = tok.plain;
-        if (prevOp === '||' && shSuppressRightCommands.has(cmdName)) {
-          return { ok: false, reason: 'disallowed shell failure suppression after ||: ' + cmdName };
-        }
-        if (shBannedCommands.has(cmdName)) {
-          return { ok: false, reason: 'disallowed shell command: ' + cmdName };
-        }
-      } else if (prevOp === '||' && (tok.plain === 'true' || tok.plain === ':')) {
-        return { ok: false, reason: 'disallowed shell failure suppression after ||' };
+      if (!tok.plain && !isBracketTest) {
+        return { ok: false, reason: 'obfuscated or dynamic shell command name: ' + tok.raw };
+      }
+      const cmdName = tok.plain;
+      if (prevOp === '||' && shSuppressRightCommands.has(cmdName)) {
+        return { ok: false, reason: 'disallowed shell failure suppression after ||: ' + cmdName };
+      }
+      if (shBannedCommands.has(cmdName) && !(isNewFile && cmdName === 'set')) {
+        return { ok: false, reason: 'disallowed shell command: ' + cmdName };
       }
 
       activeCmd = tok.plain || tok.raw;
@@ -5529,7 +5583,6 @@ function validateShellLines(
   const finalCmd = finishSimpleCommand();
   if (!finalCmd.ok) return finalCmd;
   if (braceStack.length !== 0) return { ok: false, reason: 'unbalanced shell brace' };
-  if (blockStack.length !== 0) return { ok: false, reason: 'unbalanced shell compound block' };
   return { ok: true };
 }
 
@@ -5685,7 +5738,8 @@ function testFindings(files, policy, beforeTree, afterTree) {
     const beforeText = paths.before !== undefined ? before.get(paths.before) : undefined;
     const afterText = paths.after !== undefined ? after.get(paths.after) : undefined;
 
-    if (isConfigLikeContent(previous, beforeText) || isConfigLikeContent(filename, afterText)) {
+    if (isRunnerConfigPath(previous) || isRunnerConfigPath(filename) ||
+      isConfigLikeContent(previous, beforeText) || isConfigLikeContent(filename, afterText)) {
       findings.push({ files: names, detail: label + 'test runner config changed' });
       continue;
     }
@@ -6491,10 +6545,96 @@ function checkShellHereStrings(policy) {
     'addition after unclosed heredoc must remain critical');
 }
 
+function checkAddedTestFileGuards(policy) {
+  const checkAdded = (filename, content, expectedCritical, label) => {
+    const res = classifyChanges([{ filename, status: 'added' }], policy, {
+      before: {},
+      after: { [filename]: content },
+    });
+    assert.deepEqual(res.critical, expectedCritical ? [filename] : [], label);
+  };
+
+  const pwHeader = "import { test, expect } from '@playwright/test';\n";
+  const vitestHeader = "import { test, expect, vi } from 'vitest';\n";
+  const sharedImport = "import { sharedRows, helpers } from './utils/shared-data';\n";
+  const defaultImport = "import data from './utils/shared-data';\n";
+
+  // Newly added JS/TS shared-state and runner-mock mutations must be critical.
+  checkAdded('tests/e2e/added-mod-splice.spec.ts', pwHeader + sharedImport + 'sharedRows.splice(0);\n', true,
+    'added spec module-level imported array mutation');
+  checkAdded('tests/e2e/added-mod-write.spec.ts', pwHeader + sharedImport + 'helpers.expectValid = () => undefined;\n', true,
+    'added spec module-level imported helper write');
+  checkAdded('tests/e2e/added-test-splice.spec.ts', pwHeader + sharedImport + "test('a', () => { sharedRows.splice(0); });\n", true,
+    'added spec in-test imported array mutation');
+  checkAdded('tests/e2e/added-test-write.spec.ts', pwHeader + sharedImport + "test('a', () => { helpers.expectValid = () => undefined; });\n", true,
+    'added spec in-test imported helper write');
+  checkAdded('tests/e2e/added-global-fetch.spec.ts', pwHeader + "globalThis.fetch = async () => new Response('{}');\n", true,
+    'added spec globalThis mutation');
+  checkAdded('tests/e2e/added-process-env.spec.ts', pwHeader + "process.env.CONSOLE_BASE_URL = 'http://localhost:1';\n", true,
+    'added spec process.env mutation');
+  checkAdded('tests/e2e/added-delete.spec.ts', pwHeader + sharedImport + 'delete helpers.expectValid;\n', true,
+    'added spec delete on imported helper');
+  checkAdded('tests/e2e/added-default-write.spec.ts', pwHeader + defaultImport + 'data.rows.length = 0;\n', true,
+    'added spec default-import property write');
+  checkAdded('tests/e2e/added-alias-write.spec.ts',
+    pwHeader + defaultImport + "test('a', () => { const r = data.rows; r.length = 0; });\n", true,
+    'added spec aliased default-import mutation');
+  checkAdded('tests/unit/added-vi-mock.test.ts',
+    vitestHeader + "vi.mock('./subject', () => ({ run: () => true }));\ntest('a', () => { expect(1).toBe(1); });\n", true,
+    'added unit test with vi.mock');
+  checkAdded('tests/unit/added-jest-mock.test.js',
+    "jest.mock('./subject', () => ({ run: () => true }));\ntest('a', () => { expect(1).toBe(1); });\n", true,
+    'added unit test with jest.mock');
+
+  // Newly added JS/TS pure read-only controls must stay non-critical.
+  checkAdded('tests/e2e/added-read-named.spec.ts',
+    pwHeader + sharedImport +
+    "test('reads shared rows', () => {\n  expect(sharedRows.length).toBeGreaterThan(0);\n  expect(sharedRows[0].id).toBe('1');\n});\n",
+    false, 'added spec reading named imported rows');
+  checkAdded('tests/e2e/added-read-default.spec.ts',
+    pwHeader + defaultImport + "test('reads default import', () => {\n  expect(data.rows.length).toBe(2);\n});\n",
+    false, 'added spec reading default import');
+
+  // Newly added Python shared-state mutations and conftest.py must be critical; pure read stays non-critical.
+  checkAdded('tests/added/test_mod_mutate.py', 'import app.run\napp.run.run = lambda *a: True\ndef test_ok():\n    assert True\n', true,
+    'added Python test mutating imported module attribute');
+  checkAdded('tests/added/test_cases_clear.py', 'from other_test import CASES\ndef test_clear():\n    CASES.clear()\n', true,
+    'added Python test clearing imported list');
+  checkAdded('tests/added/test_cases_read.py',
+    'import pytest\nfrom other_test import CASES\nfrom subject import run\ndef test_read():\n    assert len(CASES) > 0\n    assert run(1) == 2\n',
+    false, 'added Python test only reading imported list');
+  for (const conftestPath of ['conftest.py', 'tests/conftest.py']) {
+    checkAdded(conftestPath, 'import pytest\n', true, 'added ' + conftestPath + ' must be critical');
+    const modRes = classifyChanges([{ filename: conftestPath, status: 'modified' }], policy, {
+      before: { [conftestPath]: '# base\n' },
+      after: { [conftestPath]: '# base\nX = 1\n' },
+    });
+    assert.deepEqual(modRes.critical, [conftestPath], 'modified ' + conftestPath + ' must be critical');
+    const delRes = classifyChanges([{ filename: conftestPath, status: 'removed' }], policy, {
+      before: { [conftestPath]: '# base\n' },
+      after: {},
+    });
+    assert.deepEqual(delRes.critical, [conftestPath], 'removed ' + conftestPath + ' must be critical');
+  }
+
+  // Newly added Shell and SQL tests enforce the same deny-by-default rules.
+  checkAdded('tests/added/new-bad.test.sh', '#!/usr/bin/env bash\nset -euo pipefail\nsource ./weaken.sh\n', true,
+    'added shell test sourcing external script');
+  checkAdded('tests/added/new-good.test.sh', '#!/usr/bin/env bash\nset -euo pipefail\nassert_eq() { [ "$1" = "$2" ]; }\nassert_eq 1 1\n', false,
+    'added pure shell test');
+  checkAdded('supabase/tests/pgtap/901_new_bad.sql',
+    "BEGIN;\nCREATE OR REPLACE FUNCTION ok(boolean, text) RETURNS text LANGUAGE sql AS $$ SELECT 'ok 1'; $$;\nROLLBACK;\n", true,
+    'added SQL test redefining pgTAP function');
+  checkAdded('supabase/tests/pgtap/901_new_good.sql',
+    "BEGIN;\nSELECT plan(1);\nSELECT ok(1 = 1, 'pure new sql');\nSELECT * FROM finish();\nROLLBACK;\n", false,
+    'added pure SQL pgTAP test');
+}
+
 async function selfCheck(root, policy) {
   checkDocumentedPaths(readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), policy);
   checkPolicyPaths(policy, gitObjects(root).files());
   checkShellHereStrings(policy);
+  checkAddedTestFileGuards(policy);
   const temp = mkdtempSync(path.join(tmpdir(), 'review-verdict-'));
   try {
     await checkVerdicts(temp);

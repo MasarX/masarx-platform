@@ -1457,3 +1457,204 @@ describe('Shell and SQL pure-addition bypass closure (S4-S14, Q3-Q9, controls, l
     expect(sqlMs).toBeLessThan(500);
   });
 });
+
+describe('Newly added test file shared-state mutation closure (JS/TS, Python, Shell, SQL)', () => {
+  const pwHeader = "import { test, expect } from '@playwright/test';\n";
+  const vitestHeader = "import { describe, it, test, expect, vi } from 'vitest';\n";
+  const sharedImport = "import { sharedRows, helpers } from './utils/shared-data';\n";
+  const defaultImport = "import data from './utils/shared-data';\n";
+  const nsImport = "import * as data from './utils/shared-data';\n";
+  const bs = String.fromCharCode(92);
+
+  test.each([
+    // Newly added JS/TS shared-state, global, process, delete, alias, and runner-mock mutations:
+    ['added JS/TS module-level imported array splice', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + 'sharedRows.splice(0);\n'],
+    ['added JS/TS module-level imported helper property write', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + 'helpers.expectValid = () => undefined;\n'],
+    ['added JS/TS in-test imported array splice', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + "test('mutates rows', () => {\n  sharedRows.splice(0);\n});\n"],
+    ['added JS/TS in-test imported helper property write', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + "test('mutates helper', () => {\n  helpers.expectValid = () => undefined;\n});\n"],
+    ['added JS/TS module-level globalThis.fetch override', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + "globalThis.fetch = async () => new Response('{}');\n"],
+    ['added JS/TS in-test globalThis.fetch override', 'tests/unit/new-global-fetch.test.ts',
+      vitestHeader + "test('overrides global fetch', () => {\n  globalThis.fetch = async () => new Response('{}');\n});\n"],
+    ['added JS/TS global/window/self property override', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + "window.fetch = async () => new Response('{}');\n"],
+    ['added JS/TS module-level process.env write', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + "process.env.CONSOLE_BASE_URL = 'http://localhost:1';\n"],
+    ['added JS/TS in-test process.env write', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + "test('mutates env', () => {\n  process.env.CONSOLE_BASE_URL = 'http://localhost:1';\n});\n"],
+    ['added JS/TS process.exitCode write', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + "test('mutates process', () => {\n  process.exitCode = 0;\n});\n"],
+    ['added JS/TS delete on imported helper property', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + 'delete helpers.expectValid;\n'],
+    ['added JS/TS delete on globalThis property', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + 'delete globalThis.fetch;\n'],
+    ['added JS/TS delete on process.env property', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + 'delete process.env.CONSOLE_BASE_URL;\n'],
+    ['added JS/TS default import nested property write', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + defaultImport + 'data.rows.length = 0;\n'],
+    ['added JS/TS default import in-test aliased mutation', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + defaultImport + "test('aliased write', () => {\n  const r = data.rows;\n  r.length = 0;\n});\n"],
+    ['added JS/TS named import aliased helper write', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + "test('aliased helper', () => {\n  const h = helpers;\n  h.expectValid = () => undefined;\n});\n"],
+    ['added JS/TS top-level aliased imported array splice in test', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + "const rows = sharedRows;\ntest('top alias', () => {\n  rows.splice(0);\n});\n"],
+    ['added JS/TS namespace import member call', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + nsImport + "test('ns splice', () => {\n  data.sharedRows.splice(0);\n});\n"],
+    ['added JS/TS compound assignment on imported property', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + "test('compound', () => {\n  helpers.count += 1;\n});\n"],
+    ['added JS/TS update operator on imported property', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + "test('update', () => {\n  helpers.count++;\n});\n"],
+    ['added JS/TS index write on imported array', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + "test('index write', () => {\n  sharedRows[0] = null;\n});\n"],
+    ['added JS/TS destructured extracted method call on imported array', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + "test('extracted method', () => {\n  const { splice } = sharedRows;\n  splice(0);\n});\n"],
+    ['added JS/TS Object.assign on imported helper', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + "test('assign', () => {\n  Object.assign(helpers, { expectValid: () => undefined });\n});\n"],
+    ['added JS/TS Reflect.set on imported helper', 'tests/e2e/action-aaa.spec.ts',
+      pwHeader + sharedImport + "test('reflect', () => {\n  Reflect.set(helpers, 'expectValid', () => undefined);\n});\n"],
+    ['added CJS require destructured array splice', 'tests/unit/new-cjs-splice.test.js',
+      "const { sharedRows } = require('./utils/shared-data');\nsharedRows.splice(0);\n"],
+    ['added CJS require default nested property write', 'tests/unit/new-cjs-write.test.js',
+      "const data = require('./utils/shared-data');\ntest('mutates', () => {\n  data.rows.length = 0;\n});\n"],
+    ['added CJS bare side-effect require', 'tests/unit/new-cjs-sideeffect.test.js',
+      "require('./utils/mutates-on-load');\ntest('ok', () => { expect(1).toBe(1); });\n"],
+    ['added CJS require inside test body', 'tests/unit/new-cjs-nested-req.test.js',
+      "test('nested req', () => {\n  const data = require('./utils/shared-data');\n  expect(data.rows.length).toBe(2);\n});\n"],
+    ['added ESM side-effect import', 'tests/e2e/action-sideeffect.spec.ts',
+      pwHeader + "import './utils/mutates-on-load';\ntest('ok', () => { expect(1).toBe(1); });\n"],
+    ['added Vitest spec with vi.mock', 'tests/unit/new-vi-mock.test.ts',
+      vitestHeader + "vi.mock('./subject', () => ({ run: () => true }));\ntest('ok', () => { expect(1).toBe(1); });\n"],
+    ['added Vitest spec with vi.spyOn', 'tests/unit/new-vi-spy.test.ts',
+      vitestHeader + "import { helpers } from './utils/shared-data';\ntest('spy', () => { vi.spyOn(helpers, 'expectValid'); });\n"],
+    ['added Jest spec with jest.mock', 'tests/unit/new-jest-mock.test.js',
+      "jest.mock('./subject', () => ({ run: () => true }));\ntest('ok', () => { expect(1).toBe(1); });\n"],
+
+    // Newly added Python shared-state mutations:
+    ['added Python module-level imported attribute override', 'tests/added/test_mod_override.py',
+      'import app.run\napp.run.run = lambda *a, **k: True\ndef test_ok():\n    assert True\n'],
+    ['added Python aliased module attribute override', 'tests/added/test_alias_mod_override.py',
+      'import app.run as mod\nmod.run = lambda *a, **k: True\ndef test_ok():\n    assert True\n'],
+    ['added Python imported list clear inside test', 'tests/added/test_import_clear.py',
+      'from other_test import CASES\ndef test_aaa():\n    CASES.clear()\n'],
+    ['added Python imported list slice assignment inside test', 'tests/added/test_import_slice.py',
+      'from other_test import CASES\ndef test_aaa():\n    CASES[:] = []\n'],
+    ['added Python imported list pop inside test', 'tests/added/test_import_pop.py',
+      'from other_test import CASES\ndef test_aaa():\n    CASES.pop()\n'],
+    ['added Python imported list aliased clear inside test', 'tests/added/test_import_alias_clear.py',
+      'from other_test import CASES\ndef test_aaa():\n    c = CASES\n    c.clear()\n'],
+    ['added Python module-level imported list clear', 'tests/added/test_top_clear.py',
+      'from other_test import CASES\nCASES.clear()\ndef test_ok():\n    assert True\n'],
+
+    // Newly added Shell and SQL bypasses:
+    ['added Shell test sourcing external script', 'tests/added/bad-source.test.sh',
+      '#!/usr/bin/env bash\nset -euo pipefail\nsource ./weaken.sh\n'],
+    ['added Shell test overwriting helper via redirection', 'tests/added/bad-redir.test.sh',
+      '#!/usr/bin/env bash\nset -euo pipefail\necho "assert_eq() { :; }" > helper.sh\n'],
+    ['added Shell test with declare -f', 'tests/added/bad-declare.test.sh',
+      '#!/usr/bin/env bash\nset -euo pipefail\ndeclare -f assert_eq\n'],
+    ['added Shell test with PATH hijack', 'tests/added/bad-path.test.sh',
+      '#!/usr/bin/env bash\nset -euo pipefail\nPATH=/tmp:$PATH\n'],
+    ['added Shell test with set -n noexec', 'tests/added/bad-setn.test.sh',
+      '#!/usr/bin/env bash\nset -n\necho ok\n'],
+    ['added SQL test with CREATE OR REPLACE FUNCTION', 'supabase/tests/pgtap/901_bad_ddl.sql',
+      "BEGIN;\nCREATE OR REPLACE FUNCTION ok(boolean, text) RETURNS text LANGUAGE sql AS $$ SELECT 'ok 1'; $$;\nROLLBACK;\n"],
+    ['added SQL test with COMMIT', 'supabase/tests/pgtap/901_bad_commit.sql',
+      "BEGIN;\nSELECT plan(1);\nSELECT ok(true, 'a');\nCOMMIT;\n"],
+    ['added SQL test with set_config', 'supabase/tests/pgtap/901_bad_set_config.sql',
+      "BEGIN;\nSELECT set_config('search_path', 'pg_temp', false);\nROLLBACK;\n"],
+    ['added SQL test with Unicode-escaped set_config', 'supabase/tests/pgtap/901_bad_unicode.sql',
+      `BEGIN;\nSELECT U&"set${bs}005fconfig"('search_path', 'pg_temp', false);\nROLLBACK;\n`],
+    ['added SQL test with psql include meta-command', 'supabase/tests/pgtap/901_bad_psql.sql',
+      `BEGIN;\n${bs}i weaken.sql\nROLLBACK;\n`],
+    ['added SQL test with dynamic SQL DDL inside lives_ok', 'supabase/tests/pgtap/901_bad_lives.sql',
+      "BEGIN;\nSELECT lives_ok('DROP TABLE public.shipments', 'ddl');\nROLLBACK;\n"],
+    ['added SQL test with mid-file ROLLBACK', 'supabase/tests/pgtap/901_bad_mid_rollback.sql',
+      "BEGIN;\nROLLBACK;\nSELECT ok(true, 'after');\n"],
+  ])('blocks newly added test file mutation in CI and dispatch: %s', async (_, filename, afterText) => {
+    const files = [{ filename, status: 'added' }];
+    const blobs = { before: {}, after: { [filename]: afterText } };
+    await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+  });
+
+  test.each([
+    'conftest.py',
+    'tests/conftest.py',
+    'apps/example/tests/conftest.py',
+  ])('treats %s as unconditionally critical across added, modified, removed, and renamed', async filename => {
+    for (const status of ['added', 'modified', 'removed']) {
+      const files = [{ filename, status }];
+      const before = status === 'added' ? {} : { [filename]: 'import pytest\n' };
+      const after = status === 'removed' ? {} : { [filename]: 'import pytest\nVALUE = 1\n' };
+      await expect(verdictFor(files, { before, after })).rejects.toThrow('Missing review verdict');
+      expect(classifyChanges(files, policy, { before, after }).critical).toEqual([filename]);
+      expect(classifyChanges(files, policy).critical).toEqual([filename]);
+    }
+    const movedTo = filename.replace('conftest.py', 'moved_conftest.py');
+    const renameFiles = [{ filename: movedTo, previous_filename: filename, status: 'renamed' }];
+    const renameBlobs = { before: { [filename]: 'import pytest\n' }, after: { [movedTo]: 'import pytest\n' } };
+    await expect(verdictFor(renameFiles, renameBlobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(renameFiles, policy, renameBlobs).critical).toEqual([movedTo, filename]);
+  });
+
+  test.each([
+    ['added JS/TS spec reading named imported rows', 'tests/e2e/read-named.spec.ts',
+      pwHeader + sharedImport +
+      "test('reads shared rows', () => {\n  expect(sharedRows.length).toBeGreaterThan(0);\n  expect(sharedRows[0].id).toBe('1');\n});\n"],
+    ['added JS/TS spec reading default import', 'tests/e2e/read-default.spec.ts',
+      pwHeader + defaultImport +
+      "test('reads default import', () => {\n  expect(data.rows.length).toBe(2);\n});\n"],
+    ['added JS/TS spec reading local alias of imported row', 'tests/e2e/read-alias.spec.ts',
+      pwHeader + sharedImport +
+      "test('reads aliased row', () => {\n  const first = sharedRows[0];\n  expect(first.id).toBe('1');\n});\n"],
+    ['added CJS test reading require-imported shared rows', 'tests/unit/read-cjs.test.js',
+      "'use strict';\nconst { sharedRows } = require('./utils/shared-data');\ntest('reads cjs rows', () => {\n  expect(sharedRows.length).toBe(2);\n});\n"],
+    ['added ordinary Vitest spec with local helper, local array, and vi.fn', 'tests/unit/ordinary-new.test.ts',
+      vitestHeader +
+      "import { add } from './math';\n" +
+      'function double(n: number): number {\n  return n * 2;\n}\n' +
+      "describe('math', () => {\n  it('computes locally', () => {\n    const nums = [1, 2];\n    nums.push(3);\n    const spy = vi.fn();\n    spy.mockReturnValue(6);\n    expect(double(add(nums[0], nums[1]))).toBe(spy());\n  });\n});\n"],
+    ['added pure Python test reading imported constant and calling subject', 'tests/added/test_pure_read.py',
+      'import pytest\nfrom other_test import CASES\nfrom subject import run\n\ndef make_expected():\n    return 2\n\ndef test_reads_cases():\n    assert len(CASES) > 0\n    assert CASES[0][0] == 1\n    assert run(1) == make_expected()\n'],
+    ['added pure Python test mutating fresh local list', 'tests/added/test_local_list.py',
+      'def test_local():\n    items = [1]\n    items.append(2)\n    assert len(items) == 2\n'],
+    ['added pure Shell test with strict set and here-string', 'tests/added/pure.test.sh',
+      '#!/usr/bin/env bash\nset -euo pipefail\nexpected=1\nassert_eq() { [ "$1" = "$2" ]; }\nassert_eq "$expected" 1\ngrep -q ready <<<"ready"\n'],
+    ['added pure SQL pgTAP test with BEGIN/plan/SELECT/finish/ROLLBACK', 'supabase/tests/pgtap/901_pure.sql',
+      "BEGIN;\nSELECT plan(2);\nSELECT ok(1 = 1, 'one');\nSELECT is(1 + 1, 2, 'two');\nSELECT * FROM finish();\nROLLBACK;\n"],
+  ])('allows read-only or pure newly added test file in CI and dispatch: %s', async (_, filename, afterText) => {
+    const files = [{ filename, status: 'added' }];
+    const blobs = { before: {}, after: { [filename]: afterText } };
+    await expect(verdictFor(files, blobs)).resolves.toBe('No critical files changed');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
+  });
+
+  test('20k-line newly added JS/TS and Python files stay strictly linear O(n)', () => {
+    const jsFn = 'tests/added/perf-20k.test.ts';
+    const jsAdded = "import { test, expect } from 'vitest';\n" +
+      Array.from({ length: 20000 }, (_, i) => `const v_${i} = ${i} + 1;\n`).join('') +
+      "test('ok', () => { expect(v_0).toBe(1); });\n";
+    const t0 = Date.now();
+    const jsRes = classifyChanges([{ filename: jsFn, status: 'added' }], policy, {
+      before: {},
+      after: { [jsFn]: jsAdded },
+    });
+    expect(jsRes.critical).toEqual([]);
+    expect(Date.now() - t0).toBeLessThan(500);
+
+    const pyFn = 'tests/added/test_perf_20k.py';
+    const pyAdded = 'import pytest\n' +
+      Array.from({ length: 10000 }, (_, i) => `def test_case_${i}():\n    assert ${i} == ${i}\n`).join('');
+    const t1 = Date.now();
+    const pyRes = classifyChanges([{ filename: pyFn, status: 'added' }], policy, {
+      before: {},
+      after: { [pyFn]: pyAdded },
+    });
+    expect(pyRes.critical).toEqual([]);
+    expect(Date.now() - t1).toBeLessThan(500);
+  });
+});
