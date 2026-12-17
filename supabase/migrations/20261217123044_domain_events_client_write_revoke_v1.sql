@@ -1,25 +1,22 @@
 -- Migration: domain_events client write revoke
--- Date: 2026-12-08
 --
 -- Purpose:
---   domain_events rows are written only by SECURITY DEFINER functions (which
---   run as their owner), by the workers and by service_role. No migration
---   set this table's privileges for anon or authenticated, so the platform
---   default privileges applied, and the domain_events_authenticated_insert
---   policy checked only the organisation. enqueue_domain_event also kept the
---   anon and authenticated EXECUTE it got at creation.
+--   Application writes use SECURITY DEFINER functions, workers or service_role.
+--   Client roles inherited table privileges and EXECUTE on enqueue_domain_event.
+--   The domain_events_authenticated_insert policy checked only the organization.
 --
 --   This migration removes direct writes and the enqueue helper from client
 --   roles. Signed-in users keep SELECT, filtered by
 --   domain_events_authenticated_select, for request history.
 --
 -- Callers checked (replayed migrations, edge functions, apps, tests):
---   - Every function that inserts into domain_events or calls
---     enqueue_domain_event is SECURITY DEFINER, except the trigger functions
---     integration_plugin_versions_draft_governance_lineage_v1 and
---     mapping_operation_reports_plugin_studio_lineage_correlation_v1. Their
---     tables are written only by SECURITY DEFINER RPCs, so they also run as
---     the owner.
+--   - Plugin Studio uses the SECURITY DEFINER functions
+--     integration_plugin_generate_draft_v1 and ui_create_mapping_operation_report_v1.
+--     The lineage triggers use the invoking role's privileges. The authenticated
+--     role retains INSERT and UPDATE on integration_plugin_versions and
+--     mapping_operation_reports under RLS.
+--     A direct client write that makes a trigger insert or update a domain
+--     event will fail.
 --   - The generic UI RPCs run as ui_rpc_executor, which has its own grants
 --     and policies; this migration does not change them.
 --   - No edge function or app writes domain_events (directly or through the

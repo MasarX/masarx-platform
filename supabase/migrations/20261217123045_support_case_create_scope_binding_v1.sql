@@ -1,5 +1,4 @@
 -- Migration: support case create scope and resource binding
--- Date: 2026-12-08
 --
 -- Purpose:
 --   create_support_case_v1 applies the caller's scope to two more inputs:
@@ -20,8 +19,9 @@
 --     separate index change.
 --
 -- Compatibility (AGENTS.md rule 3):
---   The body is the latest definition (20261208140136_support_write_scope_by_caller_v1.sql)
---   plus these two checks. Signature, return shape and grants are unchanged.
+--   Requires the support_write_scope_by_caller_v1 migration from #2157.
+--   Retain its caller check through public.support_case_write_scope_v1 and
+--   add the two checks above. Signature, return shape and grants are unchanged.
 --   Console V2, the only caller, sends subject, priority, channel, client_id
 --   and sla_minutes, and no idempotency key or resource. Operators keep linking
 --   resource kinds other than shipment and recipient as before. Operators who
@@ -136,7 +136,8 @@ BEGIN
   END IF;
   IF v_resource_type IN ('shipment', 'recipient') OR (v_scope <> 'operator' AND (
        v_resource_type IS NOT NULL OR v_resource_id IS NOT NULL)) THEN
-    IF NOT (
+    -- A missing type makes the comparisons NULL. Require a positive match.
+    IF (
       (v_resource_type = 'shipment'
        AND public.user_has_resource_capability_v1('shipments', 'read')
        AND EXISTS (
@@ -160,7 +161,7 @@ BEGIN
                     WHERE sh.recipient_id = r.id
                       AND sh.client_id = r.client_id
                       AND sh.sender_id = v_sender_id)))))
-    ) THEN
+    ) IS NOT TRUE THEN
       RAISE EXCEPTION 'create_support_case_v1: support_case_resource_denied' USING ERRCODE = '42501';
     END IF;
   END IF;

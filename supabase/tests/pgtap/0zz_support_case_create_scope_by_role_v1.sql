@@ -12,7 +12,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(49);
+SELECT plan(50);
 
 CREATE FUNCTION pg_temp.scc_act(p_user uuid)
 RETURNS void LANGUAGE plpgsql AS $act$
@@ -110,15 +110,16 @@ BEGIN
     (v_other_client_case, v_org, v_other_client, v_other_client_sender, 'open', 'medium', v_key_other_client);
 
   -- Configuration grants support.write to the client and sender users.
-  SELECT policy INTO v_policy FROM public.resolve_access_control_policy_v1('tenant', v_org, FALSE);
-  SELECT version INTO v_schema FROM public.schema_registry
+  SELECT policy INTO STRICT v_policy FROM public.resolve_access_control_policy_v1('tenant', v_org, FALSE);
+  SELECT version INTO STRICT v_schema FROM public.schema_registry
    WHERE category = 'access_control_policy' AND is_active ORDER BY version DESC LIMIT 1;
   v_policy := jsonb_set(v_policy, '{roles}', COALESCE(v_policy->'roles', '[]'::jsonb) || jsonb_build_array(
     jsonb_build_object('key', v_role, 'capability_keys', jsonb_build_array('support.write'))));
+  -- A user assignment replaces default roles. Preserve the resource reads under test.
   v_policy := jsonb_set(v_policy, '{assignments}', COALESCE(v_policy->'assignments', '{}'::jsonb) || jsonb_build_object(
     'user_id', COALESCE(v_policy#>'{assignments,user_id}', '{}'::jsonb) || jsonb_build_object(
-      u_client::text, jsonb_build_array(v_role),
-      u_sender::text, jsonb_build_array(v_role),
+      u_client::text, public.resolve_role_keys_v1(v_policy, u_client, 'client_admin') || ARRAY[v_role],
+      u_sender::text, public.resolve_role_keys_v1(v_policy, u_sender, 'sender_user') || ARRAY[v_role],
       u_billing::text, jsonb_build_array(v_role))));
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'tenant', v_org, v_policy, v_schema, 'Rollback-only support write grant');
   PERFORM public.upsert_settings_value_v1('access_control_policy', 'client', v_client, v_policy, v_schema, 'Rollback-only support write grant');
@@ -156,6 +157,10 @@ BEGIN
   RETURN NEXT lives_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
       'client_id', v_client, 'resource_type', 'recipient', 'resource_id', v_rec_own)),
     'client links a case to its own recipient');
+  RETURN NEXT throws_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
+      'client_id', v_client, 'resource_type', '  ', 'resource_id', v_rec_own)),
+    '42501', 'create_support_case_v1: support_case_resource_denied',
+    'client cannot link a readable recipient with a blank resource type');
   RETURN NEXT throws_ok(pg_temp.scc_call('create_support_case_v1', jsonb_build_object(
       'client_id', v_client, 'resource_type', 'recipient', 'resource_id', v_rec_other_client)),
     '42501', 'create_support_case_v1: support_case_resource_denied',

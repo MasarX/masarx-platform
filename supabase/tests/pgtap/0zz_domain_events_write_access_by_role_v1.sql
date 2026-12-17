@@ -3,15 +3,16 @@
 -- without an app profile, or a tenant operator) writes rows or calls
 -- enqueue_domain_event directly; definer RPCs and service_role still enqueue.
 -- Support message domain events stay readable by the owning operator only.
--- v_support_case_directory: each role sees the cases it owns, and the
--- message count and last message time it sees match the support messages that
--- role can read directly.
--- Generic UI read RPCs (ui_rpc_executor) never return more support rows than
--- the caller can read directly.
+-- Direct directory reads are denied. Under the same claims, the UI executor
+-- sees the caller's cases and aggregates only messages the caller can read.
+-- Generic UI reads must enforce support.read and return the exact visible IDs.
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(74);
+SELECT plan(83);
+
+-- Allow only the test login to switch roles inside this rolled-back transaction.
+GRANT ui_rpc_executor TO postgres WITH INHERIT FALSE, SET TRUE;
 
 CREATE FUNCTION pg_temp.dew_claims(p_sub uuid, p_role text)
 RETURNS void LANGUAGE plpgsql AS $claims$
@@ -52,9 +53,11 @@ DECLARE
   v_stmt record;
   v_seen text[];
   v_count bigint;
-  v_direct bigint;
-  v_generic bigint;
-  v_ok boolean;
+  v_messages jsonb;
+  v_directory jsonb;
+  v_direct uuid[];
+  v_generic uuid[];
+  v_items jsonb;
   v_state text;
   v_rows_before jsonb;
   v_rows_after jsonb;
@@ -85,10 +88,11 @@ BEGIN
   INSERT INTO public.support_cases (id, organization_id, client_id, sender_id, status, priority, subject) VALUES
     (v_case, v_org, v_client, v_sender, 'open', 'medium', 'case1'),
     (v_sibling_case, v_org, v_client, v_sibling_sender, 'open', 'medium', 'case2');
-  INSERT INTO public.support_messages (support_case_id, organization_id, direction, channel, actor_user_id, body) VALUES
-    (v_case, v_org, 'inbound', 'in_app', u_sender, 'case1-inbound'),
-    (v_case, v_org, 'internal', 'internal', u_operator, 'case1-internal'),
-    (v_sibling_case, v_org, 'inbound', 'in_app', u_sibling_sender, 'case2-inbound');
+  -- A later internal message makes a leaked last_message_at distinguishable.
+  INSERT INTO public.support_messages (support_case_id, organization_id, direction, channel, actor_user_id, body, created_at) VALUES
+    (v_case, v_org, 'inbound', 'in_app', u_sender, 'case1-inbound', now() - interval '1 hour'),
+    (v_case, v_org, 'internal', 'internal', u_operator, 'case1-internal', now() + interval '1 minute'),
+    (v_sibling_case, v_org, 'inbound', 'in_app', u_sibling_sender, 'case2-inbound', now() - interval '2 hours');
 
   -- Privileges and policies.
   RETURN NEXT ok(NOT has_table_privilege('anon', 'public.domain_events', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'),
@@ -235,28 +239,36 @@ BEGIN
   LOOP
     PERFORM pg_temp.dew_claims(v_role.user_id, 'authenticated');
     SET LOCAL ROLE authenticated;
-    SELECT COALESCE(array_agg(d.subject ORDER BY d.subject), ARRAY[]::text[]) INTO v_seen
-      FROM public.v_support_case_directory d WHERE d.id = ANY (v_case_ids);
-    SELECT COALESCE(bool_and(
-             d.message_count = (SELECT count(*) FROM public.support_messages m WHERE m.support_case_id = d.id)
-             AND d.last_message_at IS NOT DISTINCT FROM
-               (SELECT max(m.created_at) FROM public.support_messages m WHERE m.support_case_id = d.id)
-           ), true) INTO v_ok
+    -- The invoker view joins users, which authenticated cannot read.
+    RETURN NEXT throws_ok('SELECT count(*) FROM public.v_support_case_directory', '42501', NULL,
+      'direct directory read denied for the ' || v_role.label);
+    SELECT COALESCE(jsonb_object_agg(m.support_case_id, jsonb_build_array(m.n, m.latest)), '{}')
+      INTO v_messages
+      FROM (
+        SELECT support_case_id, count(*) AS n, max(created_at) AS latest
+          FROM public.support_messages WHERE support_case_id = ANY (v_case_ids)
+         GROUP BY support_case_id
+      ) m;
+
+    SET LOCAL ROLE ui_rpc_executor;
+    SELECT COALESCE(array_agg(d.subject ORDER BY d.subject), ARRAY[]::text[]),
+           COALESCE(jsonb_object_agg(d.id, jsonb_build_array(d.message_count, d.last_message_at)), '{}')
+      INTO v_seen, v_directory
       FROM public.v_support_case_directory d WHERE d.id = ANY (v_case_ids);
     SET LOCAL ROLE postgres;
-    RETURN NEXT is(v_seen, v_role.expected, 'v_support_case_directory cases visible to the ' || v_role.label);
-    RETURN NEXT ok(v_ok, 'v_support_case_directory message count and last message time match the messages the '
-      || v_role.label || ' can read');
+    RETURN NEXT is(v_seen, v_role.expected, 'UI executor directory cases visible to the ' || v_role.label);
+    RETURN NEXT is(v_directory, v_messages, 'UI executor directory counts and latest times match direct messages for the '
+      || v_role.label);
   END LOOP;
 
-  -- Generic UI read RPCs return no more rows than direct reads.
+  -- Call the real RPC as authenticated. Only the operators have support.read.
   FOR v_role IN
     SELECT * FROM (VALUES
       ('sender owning the case', u_sender, false),
       ('client owning the cases', u_client, false),
-      ('operator of another tenant', u_other_org_operator, false),
+      ('operator of another tenant', u_other_org_operator, true),
       ('operator of the owning tenant', u_operator, true)
-    ) AS roles(label, user_id, expect_rows)
+    ) AS roles(label, user_id, can_list)
   LOOP
     FOR v_resource IN
       SELECT * FROM (VALUES
@@ -266,26 +278,25 @@ BEGIN
     LOOP
       PERFORM pg_temp.dew_claims(v_role.user_id, 'authenticated');
       SET LOCAL ROLE authenticated;
+      IF NOT v_role.can_list THEN
+        RETURN NEXT throws_ok(format('SELECT public.ui_list_resource_v1(%L, %L::jsonb, 100, 0, NULL::jsonb)',
+          v_resource.resource_key, v_resource.filters), '42501', NULL,
+          v_resource.resource_key || ' generic read denied for the ' || v_role.label);
+        SET LOCAL ROLE postgres;
+        CONTINUE;
+      END IF;
+
       IF v_resource.resource_key = 'support_case_directory' THEN
-        SELECT count(*) INTO v_direct FROM public.v_support_case_directory;
+        SELECT ARRAY(SELECT id FROM public.support_cases ORDER BY id) INTO v_direct;
       ELSE
-        SELECT count(*) INTO v_direct FROM public.support_case_events e WHERE e.support_case_id = v_case;
+        SELECT ARRAY(SELECT id FROM public.support_case_events WHERE support_case_id = v_case ORDER BY id) INTO v_direct;
       END IF;
-      BEGIN
-        v_generic := jsonb_array_length(COALESCE(
-          public.ui_list_resource_v1(v_resource.resource_key, v_resource.filters, 100, 0, NULL::jsonb)->'items',
-          '[]'::jsonb));
-      EXCEPTION WHEN OTHERS THEN
-        v_generic := NULL;
-      END;
+      v_items := public.ui_list_resource_v1(v_resource.resource_key, v_resource.filters, 100, 0, NULL::jsonb)->'items';
+      SELECT ARRAY(SELECT (item->>'id')::uuid FROM jsonb_array_elements(v_items) item ORDER BY 1) INTO v_generic;
       SET LOCAL ROLE postgres;
-      IF v_role.expect_rows THEN
-        RETURN NEXT ok(v_generic > 0 AND v_generic <= v_direct,
-          v_resource.resource_key || ' generic read returns rows for the ' || v_role.label || ', no more than direct reads');
-      ELSE
-        RETURN NEXT ok(v_generic IS NULL OR v_generic <= v_direct,
-          v_resource.resource_key || ' generic read returns no more than direct reads for the ' || v_role.label);
-      END IF;
+      RETURN NEXT ok(v_items IS NOT NULL AND v_generic = v_direct
+        AND cardinality(v_generic) = CASE WHEN v_role.user_id = u_operator THEN 2 ELSE 0 END,
+        v_resource.resource_key || ' generic read returns exactly the visible IDs for the ' || v_role.label);
     END LOOP;
   END LOOP;
 END;
