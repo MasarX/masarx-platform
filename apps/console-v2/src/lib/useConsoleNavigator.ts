@@ -1,15 +1,13 @@
 import { useCallback } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import {
-  normalizeConsoleHref,
+  consoleTargetHref,
   resolveLegacyHashNavigation,
   type ConsoleNavigationTarget,
 } from './legacy-hash-navigation';
 
 function applyBrowserHistoryTarget(target: ConsoleNavigationTarget) {
-  const query = new URLSearchParams(target.search as Record<string, string>).toString();
-  const nextUrl = query ? `${target.to}?${query}` : target.to;
-  window.history.pushState(null, '', nextUrl);
+  window.history.pushState(null, '', consoleTargetHref(target));
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
@@ -18,18 +16,14 @@ export function useConsoleNavigator() {
 
   return useCallback(
     (href: string) => {
-      const normalized = normalizeConsoleHref(href);
-      const target = resolveLegacyHashNavigation(normalized);
+      const target = resolveLegacyHashNavigation(href);
       if (!target) {
-        window.location.assign(normalized);
+        window.location.assign(href);
         return;
       }
 
       try {
-        const result = navigate({
-          to: target.to as never,
-          search: target.search as never,
-        });
+        const result = navigate(target as never);
         void Promise.resolve(result).catch(() => applyBrowserHistoryTarget(target));
       } catch {
         applyBrowserHistoryTarget(target);

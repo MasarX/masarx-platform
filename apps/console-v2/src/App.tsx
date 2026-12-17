@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createRouter } from '@tanstack/react-router';
 import { routeTree } from './routeTree.gen';
+import { consoleSearchOptions } from './lib/url-params';
 import { I18nProvider, TenantTimeZoneSync } from './lib/i18n';
 import { IdentityProvider } from '@/lib/identity';
 import { ThemeProvider } from './lib/theme';
@@ -29,6 +30,7 @@ const queryClient = new QueryClient({
 
 const router = createRouter({
   routeTree,
+  ...consoleSearchOptions,
   defaultPreload: 'intent',
   defaultPreloadStaleTime: 0,
   context: { queryClient },
