@@ -529,18 +529,42 @@ for (const file of edgeVerifierPaths) {
   assert.deepEqual(select([file], 'merge_group'), select(), file);
 }
 
-// The full graph adds one short policy pin that runs before its dependents (#2659). Peak concurrency is unchanged.
-const hostedJobLimit = 23;
+const hostedJobLimit = 22;
 
 const {
   countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
+// Full CI resolves the default-branch policy once, before the producers that record it (#2659).
+// Only this exact job in this workflow sits outside the limit, and only while it is one job that adds no runner wave.
+const policyPin = { file: './.github/workflows/public-ci.yml', job: 'policy-base', name: 'Pin the default-branch policy' };
+
+function withoutJob(jobs, removed) {
+  return Object.fromEntries(Object.entries(jobs).filter(([id]) => id !== removed).map(([id, job]) => [id,
+    job.needs === undefined ? job : { ...job, needs: [].concat(job.needs).filter(need => need !== removed) }]));
+}
+
+function policyPinAllowance(jobs, event, readWorkflow, file) {
+  const pin = jobs[policyPin.job];
+  if (file !== policyPin.file || !pin) return 0;
+  const [step, ...extraSteps] = pin.steps ?? [];
+  // One shell step whose only job output is the pinned commit: no matrix, needs, call, services or extra access.
+  const keys = new Set(['name', 'if', 'runs-on', 'timeout-minutes', 'outputs', 'steps']);
+  if (pin.name !== policyPin.name || Object.keys(pin).some(key => !keys.has(key)) || pin['runs-on'] !== 'ubuntu-24.04' ||
+      !(pin['timeout-minutes'] <= 3) || JSON.stringify(pin.outputs) !== JSON.stringify({ base: '${{ steps.pin.outputs.base }}' }) ||
+      extraSteps.length || step?.id !== 'pin' || step.uses || typeof step.run !== 'string') return 0;
+  const unpinned = withoutJob(jobs, policyPin.job);
+  if (countHostedJobs(jobs, event, readWorkflow) !== countHostedJobs(unpinned, event, readWorkflow) + 1) return 0;
+  return peakHostedJobs(jobs, event, readWorkflow) === peakHostedJobs(unpinned, event, readWorkflow) ? 1 : 0;
+}
+
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
   // The Tier 3 suite and subsequent DEV promotion and image publication occupy separate runner waves.
-  const count = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
-  assert.ok(count <= hostedJobLimit,
-    `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
+  const total = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
+  const pinned = policyPinAllowance(jobs, event, readWorkflow, file);
+  const count = total - pinned;
+  assert.ok(count <= hostedJobLimit, `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})` +
+    `${pinned ? ' besides the policy pin' : ''}${file ? ` in ${file}` : ''}`);
 }
 
 const hostedWorkflows = loadHostedWorkflows(root);
@@ -622,8 +646,12 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 23, schedule: 23 })) {
-  assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
+// Full CI runs 22 counted jobs plus the policy pin. Pull requests never run the pin.
+for (const [event, expected, pin] of [
+  ['pull_request', 6, 0], ['workflow_call', 22, 1], ['schedule', 22, 1], ['workflow_dispatch', 22, 1],
+]) {
+  assert.equal(policyPinAllowance(ciJobs, event, readHostedWorkflow, policyPin.file), pin, event);
+  assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow) - pin, expected, event);
 }
 // A leading negated input guard skips its job only in the dispatch case that sets the input.
 const inputToggle = {
@@ -655,13 +683,46 @@ assert.throws(() => checkHostedJobLimit(syntheticHostedJobs, 'pull_request', syn
   /pull_request can select \d+ hosted CI jobs \(limit \d+\)/);
 
 const syntheticNightlyJobs = { ...syntheticHostedJobs, extended: {} };
-const readSyntheticNightlyCall = syntheticReadJobs(hostedJobLimit - 1, {
+const readSyntheticNightlyCall = syntheticReadJobs(21, {
   visual: { if: "github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines" },
 });
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'schedule', readSyntheticNightlyCall));
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_dispatch', readSyntheticNightlyCall));
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
-  new RegExp(`schedule can select ${hostedJobLimit + 1} hosted CI jobs \\(limit ${hostedJobLimit}\\)`));
+  /schedule can select 23 hosted CI jobs \(limit 22\)/);
+
+// The policy pin allowance covers one exact job in public CI only. Any other extra job, workflow or wider pin is refused.
+{
+  const pin = ciJobs[policyPin.job];
+  const counted = Object.fromEntries(Array.from({ length: hostedJobLimit }, (_, index) => ['job' + index, { needs: [policyPin.job] }]));
+  const pinned = { [policyPin.job]: pin, ...counted };
+  const check = (jobs, file = policyPin.file, event = 'workflow_dispatch') => () => checkHostedJobLimit(jobs, event, readHostedWorkflow, file);
+  // No allowance applies when the file follows the limit directly.
+  const refused = count => new RegExp(`workflow_dispatch can select ${count} hosted CI jobs \\(limit 22\\) in `);
+  assert.doesNotThrow(check(pinned));
+  assert.doesNotThrow(check(pinned, policyPin.file, 'schedule'));
+  assert.throws(check({ ...pinned, extra: { needs: [policyPin.job] } }), /can select 23 hosted CI jobs \(limit 22\) besides the policy pin/);
+  assert.throws(check(pinned, './.github/workflows/other.yml'), refused(23));
+  const variants = {
+    renamed: { ...pin, name: 'Another pin' },
+    matrix: { ...pin, strategy: { matrix: { shard: [1, 2] } } },
+    dependent: { ...pin, needs: ['job0'] },
+    permissions: { ...pin, permissions: { contents: 'write' } },
+    called: { ...pin, steps: [{ ...pin.steps[0], uses: 'actions/checkout@v4' }] },
+    second_step: { ...pin, steps: [...pin.steps, { run: 'true' }] },
+    second_output: { ...pin, outputs: { ...pin.outputs, other: 'value' } },
+    slower: { ...pin, 'timeout-minutes': 4 },
+  };
+  for (const [variant, job] of Object.entries(variants)) {
+    const jobs = { ...pinned, [policyPin.job]: job };
+    if (variant === 'dependent') jobs.job0 = {};
+    assert.throws(check(jobs), refused(variant === 'matrix' ? 24 : 23), variant);
+  }
+  // A pin that shares a runner wave with the counted jobs would raise peak concurrency.
+  const parallel = { [policyPin.job]: pin, ...Object.fromEntries(Object.keys(counted).map(id => [id, {}])) };
+  assert.throws(check(parallel), refused(23));
+  assert.equal(policyPinAllowance(pinned, 'workflow_dispatch', readHostedWorkflow, policyPin.file), 1);
+}
 
 // A choice input in a disjunction keeps mutually exclusive database builds from both counting.
 const syntheticDispatchJobs = {

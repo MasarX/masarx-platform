@@ -203,6 +203,7 @@ test('consolidates public-ci unit shard matrix to [1] on pull_request while pres
   expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'workflow_dispatch')).toEqual([1, 2]);
   // One consolidated Unit leg plus the Console V2 visual comparison: append-only, unit, ui x2, console-v2-visual, ci-gate.
   expect(countHostedJobs(publicCi.jobs, 'pull_request', readCalled)).toBe(6);
+  // The full graph's 22 jobs plus the policy pin (#2659).
   expect(countHostedJobs(publicCi.jobs, 'schedule', readCalled)).toBe(23);
   expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').planned).toBe(9);
 });

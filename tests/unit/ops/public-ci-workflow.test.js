@@ -989,6 +989,10 @@ unzip() { printf 'unpacked\n'; }
           const { jobs } = successfulJobGraph('workflow_dispatch', { suites, reuse_database_replay, regenerate_visual_baselines });
           const selected = Object.fromEntries(jobs.map(id => [id, { ...workflow.jobs[id], if: undefined }]));
           const count = countHostedJobs(selected, 'workflow_dispatch', readCalledWorkflow);
+          // Every dispatch graph adds only the one policy pin to the existing job bound (#2659).
+          const { 'policy-base': pin, ...unpinned } = selected;
+          expect(pin).toBeDefined();
+          expect(countHostedJobs(unpinned, 'workflow_dispatch', readCalledWorkflow)).toBe(suites === 'pgtap' ? 8 : 22);
           expect(count).toBe(suites === 'pgtap' ? 9 : 23);
           counts.push(count);
         }
@@ -998,10 +1002,21 @@ unzip() { printf 'unpacked\n'; }
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
-    // The policy pin (#2659) adds one short job before the full graph. It does not raise peak concurrency.
+    // Full CI runs one policy pin (#2659) before its dependents. Without it the graph keeps the 22-job bound,
+    // and with it peak concurrency is unchanged.
     expect(ciCounts).toEqual({ pull_request: 6, schedule: 23, workflow_call: 23, workflow_dispatch: 23 });
+    const { 'policy-base': pin, ...unpinnedJobs } = workflow.jobs;
+    expect(pin.needs).toBeUndefined();
+    const withoutPin = Object.fromEntries(Object.entries(unpinnedJobs).map(([id, job]) => [id,
+      { ...job, needs: job.needs && [].concat(job.needs).filter(need => need !== 'policy-base') }]));
+    const unpinnedCounts = Object.fromEntries(Object.keys(ciCounts)
+      .map(event => [event, countHostedJobs(withoutPin, event, readCalledWorkflow)]));
+    expect(unpinnedCounts).toEqual({ pull_request: 6, schedule: 22, workflow_call: 22, workflow_dispatch: 22 });
+    for (const event of Object.keys(ciCounts)) {
+      expect(peakHostedJobs(workflow.jobs, event, readCalledWorkflow)).toBe(peakHostedJobs(withoutPin, event, readCalledWorkflow));
+    }
     expect(nightlyCounts).toEqual({ schedule: 22, workflow_dispatch: 22 });
-    expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(23);
+    expect(Math.max(...Object.values(unpinnedCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(22);
     // The policy pin also runs on a pgTAP dispatch, whose producers record it (#2659).
     for (const name of fullJobs.slice(2).filter(job => !['signed-in-browser', 'policy-base'].includes(job))) {
       expect(workflow.jobs[name].if).toBe(fullRunning);
