@@ -307,6 +307,8 @@ jobs:
         if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' && steps.shipment_build.outcome == 'success' }}
         env:
           DEPLOY_ENV: ci
+          E2E_ALLOW_MUTATIONS: '1'
+          E2E_MUTATION_ENV: dedicated
           E2E_SUPABASE_SIGNIN_ATTEMPTS: '1'
           NEXT_PUBLIC_AUTH_METHODS: password
           NEXT_PUBLIC_LOCALE: en
