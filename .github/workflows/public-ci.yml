@@ -12,7 +12,7 @@ name: ci
         options: [all, pgtap]
         default: all
       regenerate_visual_baselines:
-        description: Regenerate restored visual specs using the audited local visual config
+        description: Regenerate Console V2 visual baseline candidates for Design review
         type: boolean
         required: false
         default: false
@@ -348,6 +348,7 @@ jobs:
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
       console_v2_vitest: ${{ steps.changes.outputs.console_v2_vitest }}
+      console_v2_visual: ${{ steps.changes.outputs.console_v2_visual }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -427,7 +428,9 @@ jobs:
             [[ -s "$selector_dir/$file" ]] || exit 1
           done
           gates=$(node "$selector_dir/changes.cjs" "$base")
-          for gate in unit ui typecheck console_v2_vitest; do
+          # A base selector without the visual gate (before #683) runs the visual check.
+          grep -q '^console_v2_visual=' <<< "$gates" || gates+=$'\nconsole_v2_visual=true'
+          for gate in unit ui typecheck console_v2_vitest console_v2_visual; do
             [[ "$(grep -c "^$gate=" <<< "$gates")" == 1 ]]
             grep -Ex "$gate=(true|false)" <<< "$gates" >> "$GITHUB_OUTPUT"
           done
@@ -465,7 +468,7 @@ jobs:
         run: |
           if ! git diff --quiet "$BASE" HEAD -- scripts/ci-hosted/{changes,workspace-tia}.cjs; then
             proposal=$(node scripts/ci-hosted/changes.cjs "$BASE")
-            for key in unit ui typecheck console_v2_vitest; do
+            for key in unit ui typecheck console_v2_vitest console_v2_visual; do
               [[ "$(grep -c "^$key=" <<< "$proposal")" == 1 ]]
               value=$(grep -Ex "$key=(true|false)" <<< "$proposal")
               if [[ "$value" == "$key=false" && "$(jq -r --arg key "$key" '.[$key]' <<< "$PROTECTED")" != false ]]; then
@@ -1037,9 +1040,9 @@ jobs:
             echo "Preview sweep locale: $locale"
             SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
               sed -u -nE \
-                -e '/^SWEEP (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (session|loading|empty|error|denied|dashboard|complete)$/p' \
-                -e '/^SWEEP-GEOM (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard) [0-9]+ [0-9]+ (-?[0-9]+\.[0-9]{3} ){2}([0-9]+\.[0-9]{3} ){2}(0\.[0-9]{9}|1\.000000000)$/p' \
-                -e '/^SWEEP-FAIL (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard) (new-session|new-context|route-guard|session-cookie|init-session|new-page|open-shell|shell-theme|open-mobile-menu|follow-route-link|close-mobile-menu|open-route|signed-in|marker|marker-in-view|language|direction|theme|mask-covered|screenshot|close-context)$/p' \
+                -e '/^SWEEP (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (session|loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create|complete)$/p' \
+                -e '/^SWEEP-GEOM (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create) [0-9]+ [0-9]+ (-?[0-9]+\.[0-9]{3} ){2}([0-9]+\.[0-9]{3} ){2}(0\.[0-9]{9}|1\.000000000)$/p' \
+                -e '/^SWEEP-FAIL (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create) (new-session|new-context|route-guard|session-cookie|init-session|new-page|open-shell|shell-theme|open-mobile-menu|follow-route-link|close-mobile-menu|open-route|signed-in|marker|marker-in-view|language|direction|theme|mask-covered|screenshot|close-context)$/p' \
                 -e 's/^SWEEP-ERROR (Error: )?strict mode violation: .* resolved to ([0-9]+) elements:$/SWEEP-ERROR strict mode violation: resolved to \2 elements/p' \
                 -e 's/^SWEEP-ERROR *(Error: |- )?(expect\(locator\)\.toBeVisible\(\) failed|Timeout: +[0-9]+ms|Target page, context or browser has been closed|Page crashed|Frame was detached|Execution context was destroyed, most likely because of a navigation)\.?$/SWEEP-ERROR \2/p'
           done
@@ -1316,8 +1319,45 @@ jobs:
       run_smoke: true
       run_writes: true
 
+  console-v2-visual:
+    name: Console V2 visual baselines
+    # After e2e so the two browser jobs never share a full-run runner wave (hosted job budget).
+    needs: [append-only, e2e]
+    if: ${{ !inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && !cancelled() && needs.append-only.result == 'success' && (github.event_name != 'pull_request' || needs.append-only.outputs.console_v2_visual != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - *timing_begin
+      - name: Detect Console V2 visual subject
+        id: subject
+        run: node scripts/ci-hosted/tasks.cjs visual-preflight && printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
+      - *timing_node
+      - *setup_npm
+      - *timing_install
+      - *install_locked
+      - *timing_work
+      # The digest-pinned Playwright image supplies the lockfile Chromium build and the fonts the baselines use.
+      - name: Compare Console V2 visual baselines
+        id: compare
+        timeout-minutes: 12
+        run: node scripts/ci-hosted/tasks.cjs visual-compare
+      - *timing_report
+      - name: Upload Console V2 visual differences
+        if: ${{ failure() && steps.compare.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: console-v2-visual-diff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/console-v2/test-results/visual/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+          include-hidden-files: false
+
   visual-baselines:
-    name: Visual baselines (manual, prerequisites required)
+    name: Console V2 visual baseline candidates (manual)
     if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -1336,13 +1376,8 @@ jobs:
       - name: Check visual prerequisites before installation
         run: node scripts/ci-hosted/tasks.cjs visual-preflight
       - *install_locked
-      - name: Install lockfile-selected Chromium
-        id: chromium
-        uses: ./.github/actions/ci-chromium
-      - *chromium_install_failure
       - *timing_work
       - name: Regenerate visual baselines
-        if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs visual
       - *timing_report
       - name: Upload visual-baselines
@@ -1350,15 +1385,14 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: visual-baselines-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            tests/e2e/**/*-snapshots/*.png
+          path: apps/console-v2/tests/visual/**/*-snapshots/*.png
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
 
   ci-gate:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' && 'pgTAP dispatch gate' || 'ci-gate' }}
-    needs: [database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
+    needs: [database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, console-v2-visual, visual-baselines]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1378,6 +1412,8 @@ jobs:
           PGTAP_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}
           AFFECTED_REQUESTED: ${{ github.event_name == 'pull_request' }}
           VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
+          # Any regeneration request skips the compare job, including one refused on another branch.
+          VISUAL_INPUT: ${{ inputs.regenerate_visual_baselines == true }}
         run: |
           python3 -I - <<'PY'
           import json, os, sys, time
@@ -1385,7 +1421,7 @@ jobs:
           needs = json.loads(os.environ['NEEDS_JSON'])
           full_jobs = {'database-build', 'database-replay-build', 'database-pgtap', 'build-console', 'build-portal-landing',
                        'e2e', 'signed-in-browser', 'fieldops-android-detox'}
-          expected = full_jobs | {'append-only', 'unit', 'ui', 'visual-baselines'}
+          expected = full_jobs | {'append-only', 'unit', 'ui', 'console-v2-visual', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           pgtap_only = os.environ['PGTAP_ONLY'] == 'true'
           pgtap_jobs = {'database-replay-build', 'database-pgtap'}
@@ -1403,7 +1439,7 @@ jobs:
           gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}
           # unit and ui start at t=0 and self-gate internally (typecheck and lint stay always-on),
           # so neither job may be skipped on a ready PR.
-          affected_jobs = {}
+          affected_jobs = {'console-v2-visual': ('console_v2_visual',)}
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
@@ -1414,6 +1450,8 @@ jobs:
               elif name == inactive_build:
                   allowed = {'skipped'}
               elif name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':
+                  allowed = {'skipped'}
+              elif name == 'console-v2-visual' and os.environ['VISUAL_INPUT'] == 'true':
                   allowed = {'skipped'}
               elif (os.environ['AFFECTED_REQUESTED'] == 'true' and name in affected_jobs
                       and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):
@@ -1581,7 +1619,8 @@ jobs:
           SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
         run: |
           result=$(cd "$RUNNER_TEMP/parents.git" && node "$GITHUB_WORKSPACE/scripts/ci-hosted/changes.cjs" "$VERDICT_BASE")
-          for key in unit ui typecheck console_v2_vitest; do
+          grep -q '^console_v2_visual=' <<< "$result" || result+=$'\nconsole_v2_visual=true'
+          for key in unit ui typecheck console_v2_vitest console_v2_visual; do
             expected=$(grep -Ex "$key=(true|false)" <<< "$result")
             [[ "$expected" == "$key=$(jq -r --arg key "$key" '.[$key]' <<< "$SELECTOR")" ]] || { echo "::error::Incorrect $key selection"; exit 1; }
           done

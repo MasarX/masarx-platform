@@ -177,7 +177,8 @@ test('consolidates public-ci unit shard matrix to [1] on pull_request while pres
   expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'pull_request')).toEqual([1]);
   expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'schedule')).toEqual([1, 2]);
   expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'workflow_dispatch')).toEqual([1, 2]);
-  expect(countHostedJobs(publicCi.jobs, 'pull_request', readCalled)).toBe(5);
-  expect(countHostedJobs(publicCi.jobs, 'schedule', readCalled)).toBe(21);
+  // One consolidated Unit leg plus the Console V2 visual comparison: append-only, unit, ui x2, console-v2-visual, ci-gate.
+  expect(countHostedJobs(publicCi.jobs, 'pull_request', readCalled)).toBe(6);
+  expect(countHostedJobs(publicCi.jobs, 'schedule', readCalled)).toBe(22);
   expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').planned).toBe(9);
 });

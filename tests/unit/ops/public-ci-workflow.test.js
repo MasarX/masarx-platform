@@ -988,7 +988,7 @@ unzip() { printf 'unpacked\n'; }
           const { jobs } = successfulJobGraph('workflow_dispatch', { suites, reuse_database_replay, regenerate_visual_baselines });
           const selected = Object.fromEntries(jobs.map(id => [id, { ...workflow.jobs[id], if: undefined }]));
           const count = countHostedJobs(selected, 'workflow_dispatch', readCalledWorkflow);
-          expect(count).toBe(suites === 'pgtap' ? 8 : regenerate_visual_baselines ? 22 : 21);
+          expect(count).toBe(suites === 'pgtap' ? 8 : 22);
           counts.push(count);
         }
       }
@@ -997,7 +997,7 @@ unzip() { printf 'unpacked\n'; }
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
-    expect(ciCounts).toEqual({ pull_request: 5, schedule: 21, workflow_call: 21, workflow_dispatch: 22 });
+    expect(ciCounts).toEqual({ pull_request: 6, schedule: 22, workflow_call: 22, workflow_dispatch: 22 });
     expect(nightlyCounts).toEqual({ schedule: 22, workflow_dispatch: 22 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(22);
     for (const name of fullJobs.slice(2).filter(job => job !== 'signed-in-browser')) {
@@ -1017,17 +1017,17 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.jobs['ci-gate'].steps[0].env.PGTAP_ONLY)
       .toBe("${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}");
     const full = ['database-build', 'database-pgtap', 'append-only', 'unit', 'ui', 'build-console',
-      'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'ci-gate'];
+      'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'console-v2-visual', 'ci-gate'];
     const diagnostic = ['database-replay-build', 'database-pgtap', 'ci-gate'];
     const branchDispatch = 'workflow_dispatch';
     const cases = [
       [branchDispatch, {}, full, 'ci-gate'],
       [branchDispatch, { suites: 'all' }, full, 'ci-gate'],
       [branchDispatch, { suites: 'all', reuse_database_replay: true, regenerate_visual_baselines: true },
-        [...full.slice(1, -1), 'database-replay-build', 'visual-baselines', 'ci-gate'], 'ci-gate'],
+        [...full.slice(1, -2), 'database-replay-build', 'visual-baselines', 'ci-gate'], 'ci-gate'],
       [branchDispatch, { suites: 'pgtap' }, diagnostic, 'pgTAP dispatch gate'],
       [branchDispatch, { suites: 'pgtap', regenerate_visual_baselines: true }, diagnostic, 'pgTAP dispatch gate'],
-      ['pull_request', {}, ['append-only', 'unit', 'ui', 'ci-gate'], 'ci-gate'],
+      ['pull_request', {}, ['append-only', 'unit', 'ui', 'console-v2-visual', 'ci-gate'], 'ci-gate'],
       ['workflow_call', {}, full, 'ci-gate'],
       ['push', {}, full, 'ci-gate'],
       ['schedule', {}, full, 'ci-gate'],
