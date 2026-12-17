@@ -92,6 +92,7 @@ const formProps = {
 describe.each(locales)('$name manual shipment create', ({ locale, catalog, messages }: Locale) => {
   const sc = catalog.ui.shipmentCreate as Record<string, string>;
   const statusOptions = catalog.ui.shipmentCreate.statusOptions as Record<string, string>;
+  const serviceLevels = (catalog.ui.resourceDetail as { values: { service_level: Record<string, string> } }).values.service_level;
   const page = catalog.ui.shipmentCreatePage as Record<string, string>;
   const render = (ui: React.ReactElement) => renderWithIntl(ui, messages ? { locale, messages } : { locale });
   const fill = (template: string, detail: string) => template.replace('{detail}', detail);
@@ -114,6 +115,7 @@ describe.each(locales)('$name manual shipment create', ({ locale, catalog, messa
     expect(screen.getByTestId(`${prefix}-scope`)).toHaveTextContent(sc.tenantScope);
     for (const [testId, key] of [
       ['client-id', 'clientIdPlaceholder'], ['sender-id', 'senderIdPlaceholder'],
+      ['service-type', 'serviceTypePlaceholder'],
       ['tracking-number', 'trackingNumberPlaceholder'], ['client-reference', 'clientReferencePlaceholder'],
       ['carrier-reference', 'carrierReferencePlaceholder'],
     ]) {
@@ -121,13 +123,17 @@ describe.each(locales)('$name manual shipment create', ({ locale, catalog, messa
     }
     const offering = within(screen.getByTestId(`${prefix}-service-offering`));
     expect(offering.getByRole('option', { name: sc.selectActiveOffering })).toBeInTheDocument();
+    expect(offering.getByRole('option', { name: `Synthetic offering (${serviceLevels.standard})` })).toHaveValue('offering-1');
     const status = within(screen.getByTestId(`${prefix}-status`));
     expect(status.getByRole('option', { name: statusOptions.pending })).toHaveValue('pending');
     expect(status.getByRole('option', { name: statusOptions.created })).toHaveValue('created');
     expect(screen.getByTestId(`${prefix}-cancel`)).toHaveTextContent(sc.backToShipments);
     expect(screen.getByTestId(`${prefix}-submit`)).toHaveTextContent(sc.createShipment);
     expect(unsavedGuard).toHaveBeenCalledWith(expect.objectContaining({ warningMessage: sc.unsavedDraftWarning }));
-    if (locale === 'ar') expectNoEnglish(view.container);
+    if (locale === 'ar') {
+      expectNoEnglish(view.container);
+      expect(screen.getByTestId(`${prefix}-service-type`)).not.toHaveAttribute('placeholder', 'delivery');
+    }
   }));
 
   test.each([
@@ -225,6 +231,135 @@ describe.each(locales)('$name manual shipment create', ({ locale, catalog, messa
       expect(screen.getAllByText(page[key]).length).toBeGreaterThan(0);
     }
     if (locale === 'ar') expectNoEnglish(view.container);
+  }));
+
+  test('scoped sender session displays human-readable scope names instead of raw UUIDs and submits canonical values', () => inLocale(locale, async () => {
+    const user = userEvent.setup();
+    const senderUuid = 'c9021073-19c8-4fab-91bd-3a8fa033a49c';
+    const clientUuid = 'a11b22c3-44d5-4e6f-8a9b-0c1d2e3f4a5b';
+    const orgUuid = '305f8169-1111-4222-8333-444455556666';
+    createShipment.mockResolvedValue({ shipment_id: 'shipment-scoped', operation: 'inserted', tracking_number: 'TRK-SCOPED' });
+
+    const view = render(
+      <ShipmentManualCreateForm
+        {...formProps}
+        appBasePath="/portal"
+        organizationId={orgUuid}
+        organizationName="MasarX Express"
+        accessScope={{ scope_type: 'sender', scope_id: senderUuid, scope_label: 'Al-Noor Trading' }}
+        scopeOptions={[
+          { scope_type: 'sender', scope_id: senderUuid, scope_label: 'Al-Noor Trading' },
+          { scope_type: 'client', scope_id: clientUuid, scope_label: 'Al-Noor Retail' },
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId(`${prefix}-organization`).querySelector('bdi')).toHaveTextContent('MasarX Express');
+    expect(screen.getByTestId(`${prefix}-scope`).querySelector('bdi')).toHaveTextContent('Al-Noor Trading');
+    expect(screen.getByTestId(`${prefix}-sender-scope-id`).querySelector('bdi')).toHaveTextContent('Al-Noor Trading');
+    expect(screen.getByTestId(`${prefix}-client-scope-id`).querySelector('bdi')).toHaveTextContent('Al-Noor Retail');
+    expect(view.container.textContent).not.toContain(senderUuid);
+    expect(view.container.textContent).not.toContain(clientUuid);
+    expect(view.container.textContent).not.toContain(orgUuid);
+
+    await user.type(screen.getByTestId(`${prefix}-service-type`), sc.serviceTypePlaceholder);
+    await user.selectOptions(screen.getByTestId(`${prefix}-service-offering`), 'offering-1');
+    await user.click(screen.getByTestId(`${prefix}-submit`));
+
+    await waitFor(() => expect(createShipment).toHaveBeenCalledWith(expect.objectContaining({
+      clientId: null,
+      senderId: senderUuid,
+      serviceType: 'delivery',
+      serviceOfferingId: 'offering-1',
+    })));
+    if (locale === 'ar') expectNoEnglish(view.container);
+  }));
+
+  test('scoped client session resolves label from scope options and submits canonical client UUID', () => inLocale(locale, async () => {
+    const user = userEvent.setup();
+    const clientUuid = 'b01ce98d-0c59-49cd-9db3-d0382c583b32';
+    createShipment.mockResolvedValue({ shipment_id: 'shipment-client', operation: 'inserted', tracking_number: 'TRK-CLIENT' });
+
+    const view = render(
+      <ShipmentManualCreateForm
+        {...formProps}
+        appBasePath="/portal"
+        accessScope={{ scope_type: 'client', scope_id: clientUuid }}
+        scopeOptions={[{ scope_type: 'client', scope_id: clientUuid, scope_label: 'Riyadh Retail' }]}
+      />
+    );
+
+    expect(screen.getByTestId(`${prefix}-client-scope-id`).querySelector('bdi')).toHaveTextContent('Riyadh Retail');
+    expect(screen.getByTestId(`${prefix}-scope`).querySelector('bdi')).toHaveTextContent('Riyadh Retail');
+    expect(view.container.textContent).not.toContain(clientUuid);
+
+    await user.type(screen.getByTestId(`${prefix}-service-type`), sc.serviceTypePlaceholder);
+    await user.selectOptions(screen.getByTestId(`${prefix}-service-offering`), 'offering-1');
+    await user.click(screen.getByTestId(`${prefix}-submit`));
+
+    await waitFor(() => expect(createShipment).toHaveBeenCalledWith(expect.objectContaining({
+      clientId: clientUuid,
+      serviceType: 'delivery',
+    })));
+  }));
+
+  test('fallback never leaks raw UUIDs when scope or org labels are missing or UUID-shaped', () => inLocale(locale, async () => {
+    const senderUuid = 'c9021073-19c8-4fab-91bd-3a8fa033a49c';
+    const orgUuid = '305f8169-1111-4222-8333-444455556666';
+
+    const view = render(
+      <ShipmentManualCreateForm
+        {...formProps}
+        appBasePath="/portal"
+        organizationId={orgUuid}
+        organizationName={orgUuid}
+        accessScope={{ scope_type: 'sender', scope_id: senderUuid, scope_label: senderUuid }}
+        scopeOptions={[]}
+      />
+    );
+
+    expect(screen.getByTestId(`${prefix}-organization`).querySelector('bdi')).toHaveTextContent('REF-305F6666');
+    expect(screen.getByTestId(`${prefix}-scope`).querySelector('bdi')).toHaveTextContent('REF-C902A49C');
+    expect(screen.getByTestId(`${prefix}-client-scope-id`).querySelector('bdi')).toHaveTextContent('REF-C902A49C');
+    expect(screen.getByTestId(`${prefix}-sender-scope-id`).querySelector('bdi')).toHaveTextContent('REF-C902A49C');
+    expect(view.container.textContent).not.toContain(senderUuid);
+    expect(view.container.textContent).not.toContain(orgUuid);
+  }));
+
+  test('portal page renders human-readable sender scope and localized service controls', () => inLocale(locale, async () => {
+    const senderUuid = 'c9021073-19c8-4fab-91bd-3a8fa033a49c';
+    const orgUuid = '305f8169-1111-4222-8333-444455556666';
+    serverClient.me.mockResolvedValue({
+      org: { id: orgUuid, name: null },
+      capabilities: ['shipments.write'],
+      access_scope: { scope_type: 'sender', scope_id: senderUuid, scope_label: 'Jeddah Fulfillment' },
+    });
+    serverClient.readRegistry.mockResolvedValue({
+      resources: [{ key: 'shipments', capability_write: 'shipments.write' }],
+      scopes: [
+        { scope_type: 'tenant', scope_id: orgUuid, scope_label: 'Saudi Express' },
+        { scope_type: 'sender', scope_id: senderUuid, scope_label: 'Jeddah Fulfillment' },
+      ],
+    });
+    serverClient.listResource.mockResolvedValue({
+      items: [{ id: 'offering-1', display_name: 'Jeddah Next Day', service_level_key: 'next_day' }],
+    });
+
+    const view = render(await ShipmentManualCreatePage({ appBasePath: '/portal', testIdPrefix: prefix }));
+    expect(screen.getByTestId(`${prefix}-organization`).querySelector('bdi')).toHaveTextContent('Saudi Express');
+    expect(screen.getByTestId(`${prefix}-sender-scope-id`).querySelector('bdi')).toHaveTextContent('Jeddah Fulfillment');
+    expect(screen.getByTestId(`${prefix}-client-scope-id`).querySelector('bdi')).toHaveTextContent('Jeddah Fulfillment');
+    expect(screen.getByTestId(`${prefix}-service-type`)).toHaveAttribute('placeholder', sc.serviceTypePlaceholder);
+    expect(within(screen.getByTestId(`${prefix}-service-offering`)).getByRole('option', {
+      name: `Jeddah Next Day (${serviceLevels.next_day})`,
+    })).toHaveValue('offering-1');
+    expect(view.container.textContent).not.toContain(senderUuid);
+    expect(view.container.textContent).not.toContain(orgUuid);
+    if (locale === 'ar') {
+      expectNoEnglish(view.container);
+      expect(view.container.textContent).not.toContain('next_day');
+      expect(screen.getByTestId(`${prefix}-service-type`)).not.toHaveAttribute('placeholder', 'delivery');
+    }
   }));
 
   test('status stepper accessible name comes from the catalog', () => inLocale(locale, async () => {

@@ -1084,6 +1084,11 @@
       "classify-ref": {
         "p95_minutes": 0.05,
         "elapsed_seconds": [2, 3, 2, 3, 2]
+      },
+      "console-route-screenshots": {
+        "runs": 0,
+        "status": "unsampled",
+        "reason": "New job (#2266). See the timeout_review exception; measure the first successful main run."
       }
     }
   },
@@ -1168,6 +1173,13 @@
         "reason": "The retired provenance placeholder has no normal execution cohort.",
         "jobs": [
           ".github/workflows/provenance-on-tag.yml/retired"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "New job (#2266). Its only run, branch dispatch 49905928231 (job 153808834363), failed after 2.4 minutes before completing the captures. Measure the first successful main run.",
+        "jobs": [
+          ".github/workflows/nightly.yml/console-route-screenshots"
         ]
       },
       {
