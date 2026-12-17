@@ -43,7 +43,7 @@ function verifyShardPartition(inventory, shards, { label = 'shard', minShards = 
 
 // Indexed by logical partition. Repeated legs assign multiple partitions to one job.
 const prLayout = {
-  unit: { job: 'unit', output: 'jest', legs: ['1', '2'] },
+  unit: { job: 'unit', output: 'jest', legs: ['1', '1'] },
   ui: { job: 'ui', output: 'jest', legs: ['1', '2'] },
   'ui:fieldops': { job: 'ui', output: 'fieldops', legs: ['1'] },
   vitest: { job: 'ui', output: 'vitest', legs: ['1', '2'] },

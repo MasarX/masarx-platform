@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
 const ts = require('typescript');
 const {
-  countHostedJobs, matrixAxisWidth, peakHostedJobs, workflowEvents,
+  countHostedJobs, matrixAxisValues, matrixAxisWidth, peakHostedJobs, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
 const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/changes.cjs');
@@ -915,7 +915,8 @@ unzip() { printf 'unpacked\n'; }
   test('keeps full Unit Jest coverage and groups app checks with two non-cancelling Ui Jest shards', () => {
     const { jobs } = workflow;
     const shard = '${{ matrix.shard }}/${{ strategy.job-total }}';
-    expect(jobs.unit.strategy.matrix.shard).toEqual([1, 2]);
+    expect(jobs.unit.strategy.matrix.shard)
+      .toBe("${{ fromJSON(github.event_name == 'pull_request' && '[1]' || '[1, 2]') }}");
     expect(jobs.unit.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.name).toBe('Ui Jest (' + shard + ')');
     expect(jobs.ui.strategy['fail-fast']).toBe(false);
@@ -1003,7 +1004,7 @@ unzip() { printf 'unpacked\n'; }
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
-    expect(ciCounts).toEqual({ pull_request: 6, schedule: 21, workflow_call: 21, workflow_dispatch: 22 });
+    expect(ciCounts).toEqual({ pull_request: 5, schedule: 21, workflow_call: 21, workflow_dispatch: 22 });
     expect(nightlyCounts).toEqual({ schedule: 22, workflow_dispatch: 22 });
     expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(22);
     for (const name of fullJobs.slice(2).filter(job => job !== 'signed-in-browser')) {
@@ -2087,11 +2088,14 @@ unzip() { printf 'unpacked\n'; }
     expect(unitJest.env.TIA_MODE).toBe('${{ steps.self_gate.outputs.tia_mode }}');
     expect(unitJest.env.TIA_TEST_FILES).toBe('${{ steps.self_gate.outputs.affected_unit_tests }}');
     expect(jobs.unit.outputs.self_gate_unit_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.unit || '' }}");
+    expect(jobs.unit.outputs.self_gate_unit_2).toBeUndefined();
     expect(jobs.unit.outputs.self_gate_ui_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}");
+    expect(jobs.unit.outputs.self_gate_ui_2).toBeUndefined();
     expect(jobs.ui.outputs.self_gate_ui_1).toBe("${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}");
     expect(jobs.ui.outputs.self_gate_ui_2).toBe("${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}");
     const gateScript = jobs['ci-gate'].steps[0].run;
     expect(gateScript).toContain("('self_gate_ui_1', expected_ui)");
+    expect(gateScript).toContain("for key in ('self_gate_unit_2', 'self_gate_ui_2'):");
     expect(gateScript).toContain("for key in ('self_gate_ui_1', 'self_gate_ui_2'):");
     const appendSteps = jobs['append-only'].steps;
     expect(appendSteps.findIndex(step => step.id === 'pr-metadata-fast'))
@@ -2157,7 +2161,11 @@ unzip() { printf 'unpacked\n'; }
       const step = job.steps.find(candidate => candidate.name === name);
       const stepP95 = Math.max(step_p95_seconds[name], sample.steps?.[step.id]?.p95_seconds ?? 0);
       const stepLimit = Math.ceil(stepP95 * 1.25 / 60);
-      expect(step['timeout-minutes']).toBe(stepLimit);
+      const singleShard = allowance.jobs[jobId].merge_group_single_shard;
+      const prStepLimit = jobId === 'unit' && name === 'Run subject' && singleShard?.step_p95_seconds?.[name]
+        ? `\${{ github.event_name == 'pull_request' && ${Math.ceil(singleShard.step_p95_seconds[name] * 1.25 / 60)} || ${stepLimit} }}`
+        : stepLimit;
+      expect(step['timeout-minutes']).toBe(prStepLimit);
     }
   });
 
@@ -2206,9 +2214,7 @@ unzip() { printf 'unpacked\n'; }
           result: 'success',
           outputs: {
             self_gate_unit_1: 'true',
-            self_gate_unit_2: 'true',
             self_gate_ui_1: 'true',
-            self_gate_ui_2: 'true',
           },
         }];
       }
@@ -2264,9 +2270,21 @@ unzip() { printf 'unpacked\n'; }
       'append-only': { result: 'success', outputs: { unit: 'false' } },
       unit: {
         result: 'success',
-        outputs: { self_gate_unit_1: 'false', self_gate_unit_2: 'false', self_gate_ui_1: 'true', self_gate_ui_2: 'true' },
+        outputs: { self_gate_unit_1: 'false', self_gate_ui_1: 'true' },
       },
     } }, 0);
+    check({ overrides: {
+      unit: {
+        result: 'success',
+        outputs: { self_gate_unit_1: 'true', self_gate_unit_2: 'true', self_gate_ui_1: 'true' },
+      },
+    } }, 1);
+    check({ overrides: {
+      unit: {
+        result: 'success',
+        outputs: { self_gate_unit_1: 'true', self_gate_ui_1: 'true', self_gate_ui_2: 'true' },
+      },
+    } }, 1);
     check({ overrides: {
       ui: { result: 'success', outputs: { self_gate_ui_1: 'false', self_gate_ui_2: 'true' } },
     } }, 1);
@@ -2607,7 +2625,10 @@ unzip() { printf 'unpacked\n'; }
     const { unit, ui, 'append-only': selector, 'ci-gate': gate } = workflow.jobs;
     const { prLayout } = require('../../../scripts/ci-hosted/shard-completeness.cjs');
     for (const [suite, job] of [['unit', unit], ['ui', ui], ['vitest', ui]]) {
-      expect([...new Set(prLayout[suite].legs)]).toEqual(job.strategy.matrix.shard.map(String));
+      expect([...new Set(prLayout[suite].legs)])
+        .toEqual(matrixAxisValues(job.strategy.matrix.shard, 'pull_request').map(String));
+      expect(matrixAxisValues(job.strategy.matrix.shard, 'schedule').map(String))
+        .toEqual(prLayout[suite].legs.map((_, index) => String(index + 1)));
       expect(job.env.RUNNER_LEG).toBe('${{ matrix.shard }}');
       expect(job.steps.find(step => step.id === 'evidence').run).toContain('const leg = process.env.RUNNER_LEG');
       expect(job.steps.find(step => step.id === 'jest_gate').env.PR_PARTITION_PROOF).toBe("${{ github.event_name == 'pull_request' }}");
@@ -2616,7 +2637,9 @@ unzip() { printf 'unpacked\n'; }
       .toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia --partition-plan');
     expect(selector.outputs.partition_selection).toBe('${{ steps.partition_selector.outputs.partition_selection }}');
     expect(unit.outputs.partition_inventory).toBe("${{ matrix.shard == 1 && steps.suite_coverage.outputs.partition_inventory || '' }}");
-    for (const key of ['jest_1', 'jest_2', 'jest_plan']) expect(unit.outputs[key]).toBe(ui.outputs[key]);
+    for (const key of ['jest_1', 'jest_plan']) expect(unit.outputs[key]).toBe(ui.outputs[key]);
+    expect(unit.outputs.jest_2).toBeUndefined();
+    expect(ui.outputs.jest_2).toBe("${{ matrix.shard == 2 && steps.jest_gate.outputs.reports || '' }}");
     const verify = gate.steps.find(step => step.run === 'node scripts/ci-hosted/test-selection-guard.cjs --verify-pr');
     expect(verify.if).toBe("${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}");
     expect(verify['continue-on-error']).toBeUndefined();
@@ -2639,13 +2662,13 @@ unzip() { printf 'unpacked\n'; }
       workflow: 'example/project/.github/workflows/ci.yml@refs/pull/2/merge', workflow_sha: sha,
       run_id: '1', run_attempt: '1', producer_job, leg,
     });
-    const matrix = job => ({
-      provenance_1: JSON.stringify(provenance(job, '1')), provenance_2: JSON.stringify(provenance(job, '2')),
-    });
+    const matrix = (job, legs = ['1', '2']) => Object.fromEntries(
+      legs.map(leg => ['provenance_' + leg, JSON.stringify(provenance(job, leg))]),
+    );
     const selector = { provenance: JSON.stringify(provenance('append-only')), pr_pin_attempt: '1',
       pr_base: provenance('append-only').base_sha, unit: 'true', ui: 'true', console_v2_vitest: 'true', typecheck: 'true' };
     const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha, GITHUB_EVENT_NAME: 'pull_request', UI_REQUESTED: 'true',
-      GATE_PROVENANCE: JSON.stringify(provenance('ci-gate')), SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(matrix('unit')) };
+      GATE_PROVENANCE: JSON.stringify(provenance('ci-gate')), SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(matrix('unit', ['1'])) };
     const reports = path.join(cwd, 'ci-reports');
     const output = path.join(cwd, 'output');
     const first = 'tests/ui/first.test.tsx';
@@ -2720,6 +2743,12 @@ unzip() { printf 'unpacked\n'; }
       }
       expect(verify({ ...shards, ui_shard_3: ui_shard_1 }).status).toBe(1);
       expect(verify({ ...shards, provenance_2: matrix('unit').provenance_2 }).status).toBe(1);
+      expect(verify(shards, inventory, '1', { UNIT_SHARDS: JSON.stringify(matrix('unit', ['1', '2'])) }).stderr)
+        .toContain('Unexpected unit provenance');
+      expect(verify(shards, inventory, '1', { GITHUB_EVENT_NAME: 'schedule', UNIT_SHARDS: JSON.stringify(matrix('unit', ['1'])) }).status)
+        .toBe(1);
+      expect(verify(shards, inventory, '1', { GITHUB_EVENT_NAME: 'schedule', UNIT_SHARDS: JSON.stringify(matrix('unit', ['1', '2'])) }).status)
+        .toBe(0);
       expect(verify(shards, inventory, '2', { SELECTOR: JSON.stringify({ ...selector, pr_pin_attempt: '2' }) }).status).toBe(1);
       expect(verify(shards, inventory, '2', { UNIT_SHARDS: '{}' }).status).toBe(1);
       const later = { ...JSON.parse(ui_shard_1), provenance: { ...provenance('ui', '1'), run_attempt: '2' } };
