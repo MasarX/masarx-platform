@@ -320,7 +320,7 @@ async function seed(db, values, stage, browser) {
 }
 
 async function onboardDrivers(db, { organizationId, drivers }, stage) {
-  const { setAuthContext } = require('../../tests/integration/helpers/tenant-utils');
+  const { setAuthContext, withFixtureAdminContext } = require('../../tests/integration/helpers/tenant-utils');
   const docKeys = { national_id: 'idDoc', iqama: 'iqamaDoc', driving_licence: 'licenseDoc' };
   for (const driver of drivers) {
     await setAuthContext(db, driver.id, { organization_id: organizationId });
@@ -337,9 +337,14 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
       const { rows: [{ value }] } = await db.query(sql, [...params, randomUUID()]);
       assert.equal(value.ok, true);
     };
-    const proof = () => 'fieldops-ci/' + driver.id + '/' + randomUUID() + '.jpg';
-    const registerEvidence = async (folder) => {
+    const registerEvidence = async (folder, metadata) => {
       const storageKey = `${organizationId}/${folder}/${randomUUID()}.jpg`;
+      if (metadata?.artifact_kind === 'identity') {
+        await withFixtureAdminContext(db, async (fixtureDb) => {
+          await fixtureDb.query(`INSERT INTO storage.objects (bucket_id, name, owner)
+            VALUES ('fieldops-evidence', $1, $2)`, [storageKey, driver.id]);
+        });
+      }
       const { rows: [registered] } = await db.query(
         'SELECT * FROM api.register_mobile_artifact_v1($1::jsonb)',
         [JSON.stringify({
@@ -348,6 +353,7 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
           storage_key: storageKey,
           mime_type: 'image/jpeg',
           size_bytes: 1024,
+          metadata,
           source_system: 'fieldops_mobile_v2',
         })],
       );
@@ -359,13 +365,15 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
     const { policy, requirements } = await readback();
     stage('submit generated driver documents');
     for (const key of policy.required_documents.map(kind => docKeys[kind]).filter(Boolean)) {
-      await write('SELECT api.submit_fieldops_kyc_doc_v1($1, $2, $3) AS value', [key, proof()]);
+      const storageKey = await registerEvidence('kyc', { artifact_kind: 'identity', doc_key: key });
+      await write('SELECT api.submit_fieldops_kyc_doc_v1($1, $2, $3) AS value', [key, storageKey]);
     }
 
     stage('submit generated vehicle registration');
     const vehicleRef = randomBytes(8).toString('hex').toUpperCase();
+    const istimara = await registerEvidence('kyc', { artifact_kind: 'identity', document_type: 'istimara' });
     await write('SELECT api.submit_fieldops_kyc_vehicle_v1($1, $2, $3, $4, $5, $6) AS value',
-      ['CI-' + vehicleRef.slice(0, 6), 'C' + vehicleRef, '2026', 'Fixture vehicle', proof()]);
+      ['CI-' + vehicleRef.slice(0, 6), 'C' + vehicleRef, '2026', 'Fixture vehicle', istimara]);
 
     stage('submit generated vehicle angle photos');
     const photos = {};

@@ -2,7 +2,7 @@ BEGIN;
 
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(6);
+SELECT plan(7);
 
 SELECT is(
   (SELECT array_agg(to_jsonb(sv)->>'system_actor' ORDER BY sv.version)
@@ -18,6 +18,15 @@ SELECT is(
     'migration:20261201123456_fieldops_v2_navigation_arabic_label_wording_v1.sql'
   ],
   'The replayed FieldOps navigation versions name their source migrations'
+);
+
+SELECT is(
+  (SELECT array_agg(DISTINCT sv.system_actor)
+     FROM public.settings_versions AS sv
+    WHERE sv.category = 'access_control_policy'
+      AND sv.change_reason = 'Grant money drivers withdrawal requests and self KYC'),
+  ARRAY['migration:20261217143256_fieldops_money_kyc_access_v1.sql'],
+  'All replayed money-driver policy versions name their source migration'
 );
 
 SELECT ok(

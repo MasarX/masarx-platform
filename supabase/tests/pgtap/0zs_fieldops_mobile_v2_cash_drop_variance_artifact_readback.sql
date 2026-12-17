@@ -85,6 +85,9 @@ BEGIN
 
   v_storage_key := v_org::text || '/cash-drop/envelope-' || v_artifact::text || '.jpg';
 
+  INSERT INTO storage.objects (bucket_id, name, owner)
+  VALUES ('fieldops-evidence', v_storage_key, v_driver);
+
   INSERT INTO public.artifacts (
     id, organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system, metadata
   )
@@ -140,7 +143,7 @@ BEGIN
       v_idem_unregistered
     ),
     '22023',
-    'sign_fieldops_cash_drop_v1: variance -20 requires current-tenant registered cash-drop photo artifact',
+    'sign_fieldops_cash_drop_v1 requires current-tenant registered cash-drop photo artifact',
     'cash-drop variance rejects unregistered photo artifact'
   );
 
@@ -152,7 +155,7 @@ BEGIN
       v_idem_foreign
     ),
     '22023',
-    'sign_fieldops_cash_drop_v1: variance -20 requires current-tenant registered cash-drop photo artifact',
+    'sign_fieldops_cash_drop_v1 requires current-tenant registered cash-drop photo artifact',
     'cash-drop variance rejects cross-tenant photo artifact'
   );
 
@@ -164,7 +167,7 @@ BEGIN
       v_idem_wrong_bucket
     ),
     '22023',
-    'sign_fieldops_cash_drop_v1: variance -20 requires current-tenant registered cash-drop photo artifact',
+    'sign_fieldops_cash_drop_v1 requires current-tenant registered cash-drop photo artifact',
     'cash-drop variance rejects non-envelope storage bucket'
   );
 
