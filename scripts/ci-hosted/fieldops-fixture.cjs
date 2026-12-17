@@ -337,18 +337,27 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
       const { rows: [{ value }] } = await db.query(sql, [...params, randomUUID()]);
       assert.equal(value.ok, true);
     };
-    const proof = () => 'fieldops-ci/' + driver.id + '/' + randomUUID() + '.jpg';
-    const identityProof = async (kind) => {
-      const storageKey = `${organizationId}/${proof()}`;
-      const metadata = { artifact_kind: 'identity', ...kind };
-      await withFixtureAdminContext(db, async (fixtureDb) => {
-        await fixtureDb.query(`INSERT INTO storage.objects (bucket_id, name, owner)
-          VALUES ('fieldops-evidence', $1, $2)`, [storageKey, driver.id]);
-        await fixtureDb.query(`INSERT INTO public.artifacts
-          (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
-          VALUES ($1, 'fieldops-evidence', $2, $3, 'fieldops_mobile_v2', $4)`,
-        [organizationId, storageKey, driver.id, metadata]);
-      });
+    const registerEvidence = async (folder, metadata) => {
+      const storageKey = `${organizationId}/${folder}/${randomUUID()}.jpg`;
+      if (metadata?.artifact_kind === 'identity') {
+        await withFixtureAdminContext(db, async (fixtureDb) => {
+          await fixtureDb.query(`INSERT INTO storage.objects (bucket_id, name, owner)
+            VALUES ('fieldops-evidence', $1, $2)`, [storageKey, driver.id]);
+        });
+      }
+      const { rows: [registered] } = await db.query(
+        'SELECT * FROM api.register_mobile_artifact_v1($1::jsonb)',
+        [JSON.stringify({
+          organization_id: organizationId,
+          storage_bucket: 'fieldops-evidence',
+          storage_key: storageKey,
+          mime_type: 'image/jpeg',
+          size_bytes: 1024,
+          metadata,
+          source_system: 'fieldops_mobile_v2',
+        })],
+      );
+      assert(registered?.artifact_id);
       return storageKey;
     };
 
@@ -356,24 +365,28 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
     const { policy, requirements } = await readback();
     stage('submit generated driver documents');
     for (const key of policy.required_documents.map(kind => docKeys[kind]).filter(Boolean)) {
-      const storageKey = await identityProof({ doc_key: key });
+      const storageKey = await registerEvidence('kyc', { artifact_kind: 'identity', doc_key: key });
       await write('SELECT api.submit_fieldops_kyc_doc_v1($1, $2, $3) AS value', [key, storageKey]);
     }
 
     stage('submit generated vehicle registration');
     const vehicleRef = randomBytes(8).toString('hex').toUpperCase();
-    const istimara = await identityProof({ document_type: 'istimara' });
+    const istimara = await registerEvidence('kyc', { artifact_kind: 'identity', document_type: 'istimara' });
     await write('SELECT api.submit_fieldops_kyc_vehicle_v1($1, $2, $3, $4, $5, $6) AS value',
       ['CI-' + vehicleRef.slice(0, 6), 'C' + vehicleRef, '2026', 'Fixture vehicle', istimara]);
 
     stage('submit generated vehicle angle photos');
-    const photos = Object.fromEntries(policy.vehicle_photo_angles.map(angle => [angle, proof()]));
+    const photos = {};
+    for (const angle of policy.vehicle_photo_angles) {
+      photos[angle] = await registerEvidence('vehicle-photos/' + angle);
+    }
     await write('SELECT api.submit_fieldops_vehicle_photos_v1($1, $2) AS value', [photos]);
 
     if (requirements.cleaning_required) {
       stage('attest the configured cleaning items');
       const cleaningItems = policy.cleaning_items.map(item => typeof item === 'string' ? item : item.id);
-      await write('SELECT api.record_fieldops_cleaning_check_v1($1, $2, $3) AS value', [cleaningItems, proof()]);
+      const cleaningKey = await registerEvidence('cleaning/' + driver.routeRunId);
+      await write('SELECT api.record_fieldops_cleaning_check_v1($1, $2, $3) AS value', [cleaningItems, cleaningKey]);
     }
 
     stage('clear the generated driver pre-shift gate');

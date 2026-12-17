@@ -785,14 +785,17 @@ div.tracking-map__legend,
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   font-size: 11.5px;
-  cursor: pointer;
   transition: background var(--dur-fast);
 }
+/* A row that opens a page is a native button laid out like the other rows (#2573). */
+button.activity-row { width: 100%; text-align: start; }
+/* Inset: the widget body scrolls and would clip an outer ring. */
+button.activity-row:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 0; }
 .activity-row > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.activity-row:hover { background: var(--paper-2); }
+button.activity-row:hover { background: var(--paper-2); }
 
 @media (max-width: 720px) {
   .dash-toolbar { padding: 8px 12px; }
@@ -832,10 +835,11 @@ div.tracking-map__legend,
   border: 1px solid var(--line);
   border-radius: var(--r-2);
   padding: 8px 10px;
-  cursor: pointer;
+  text-align: start;
   transition: background var(--dur-fast);
 }
 .status-cell:hover { background: var(--paper-3); }
+.status-cell > span { display: block; }
 .status-cell--healthy { border-inline-start: 3px solid var(--good); }
 .status-cell--degraded { border-inline-start: 3px solid var(--warn); background: var(--warn-soft); }
 .status-cell--unhealthy { border-inline-start: 3px solid var(--danger); background: var(--danger-soft); }

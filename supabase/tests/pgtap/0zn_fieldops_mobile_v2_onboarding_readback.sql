@@ -100,12 +100,26 @@ SELECT ok(
 );
 
 CREATE TEMP TABLE pgtap_mobile_onboarding_ctx AS
+WITH ids AS (
+  SELECT
+    gen_random_uuid() AS org_id,
+    gen_random_uuid() AS branch_id,
+    gen_random_uuid() AS client_id,
+    gen_random_uuid() AS sender_id,
+    gen_random_uuid() AS driver_id,
+    gen_random_uuid() AS other_driver_id,
+    gen_random_uuid() AS shift_run_id,
+    gen_random_uuid() AS blocked_shift_run_id
+)
 SELECT
-  gen_random_uuid() AS org_id,
-  gen_random_uuid() AS client_id,
-  gen_random_uuid() AS sender_id,
-  gen_random_uuid() AS driver_id,
-  gen_random_uuid() AS other_driver_id,
+  ids.org_id,
+  ids.branch_id,
+  ids.client_id,
+  ids.sender_id,
+  ids.driver_id,
+  ids.other_driver_id,
+  ids.shift_run_id,
+  ids.blocked_shift_run_id,
   gen_random_uuid() AS policy_version_id,
   gen_random_uuid() AS policy_setting_id,
   gen_random_uuid() AS doc_key,
@@ -115,8 +129,14 @@ SELECT
   gen_random_uuid() AS cleaning_key,
   gen_random_uuid() AS pre_shift_key,
   gen_random_uuid() AS blocked_pre_shift_key,
-  'SHIFT-PGTAP-ONBOARDING'::text AS shift_id,
-  'SHIFT-PGTAP-ONBOARDING-BLOCKED'::text AS blocked_shift_id;
+  ids.shift_run_id::text AS shift_id,
+  ids.blocked_shift_run_id::text AS blocked_shift_id,
+  ids.org_id::text || '/vehicle-photos/front.jpg' AS photo_front_path,
+  ids.org_id::text || '/vehicle-photos/rear.jpg' AS photo_rear_path,
+  ids.org_id::text || '/vehicle-photos/left.jpg' AS photo_left_path,
+  ids.org_id::text || '/vehicle-photos/right.jpg' AS photo_right_path,
+  ids.org_id::text || '/cleaning/cargo.jpg' AS cleaning_photo_path
+FROM ids;
 
 DO $$
 BEGIN
@@ -186,6 +206,46 @@ FROM public.artifacts a
 JOIN pgtap_mobile_onboarding_ctx ctx
   ON ctx.org_id = a.organization_id AND ctx.driver_id = a.created_by_user_id
 WHERE a.metadata->>'artifact_kind' = 'identity';
+
+SELECT public.provision_rbac_roles_from_templates_v1(org_id, ARRAY['driver'])
+FROM pgtap_mobile_onboarding_ctx;
+
+INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+SELECT ctx.org_id, u.user_id, r.id
+FROM pgtap_mobile_onboarding_ctx ctx
+CROSS JOIN LATERAL (VALUES (ctx.driver_id), (ctx.other_driver_id)) AS u(user_id)
+JOIN public.rbac_roles r
+  ON r.organization_id = ctx.org_id
+ AND r.key = 'driver'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.branches (id, organization_id, code, name, branch_type, timezone, is_active)
+SELECT branch_id, org_id, 'pgt-onb-' || substr(branch_id::text, 1, 8), 'Onboarding Branch', 'primary', 'Asia/Riyadh', TRUE
+FROM pgtap_mobile_onboarding_ctx
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date, planned_start_at)
+SELECT shift_run_id, org_id, branch_id, driver_id, 'planned', CURRENT_DATE, now()
+FROM pgtap_mobile_onboarding_ctx
+UNION ALL
+SELECT blocked_shift_run_id, org_id, branch_id, driver_id, 'planned', CURRENT_DATE, now()
+FROM pgtap_mobile_onboarding_ctx
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.artifacts (
+  organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system
+)
+SELECT ctx.org_id, 'fieldops-evidence', p.storage_key, 'image/jpeg', 1024, ctx.driver_id, 'fieldops_mobile_v2'
+FROM pgtap_mobile_onboarding_ctx ctx
+CROSS JOIN LATERAL (
+  VALUES
+    (ctx.photo_front_path),
+    (ctx.photo_rear_path),
+    (ctx.photo_left_path),
+    (ctx.photo_right_path),
+    (ctx.cleaning_photo_path)
+) AS p(storage_key)
+ON CONFLICT DO NOTHING;
 
 UPDATE public.settings_versions sv
    SET effective_until = GREATEST(now(), sv.effective_from + interval '1 millisecond')
@@ -299,7 +359,8 @@ SELECT ok(
 
 SELECT throws_like(
   $$
-    SELECT public.pass_fieldops_pre_shift_gate_v1('SHIFT-PGTAP-BEFORE-READY', TRUE, gen_random_uuid())
+    SELECT public.pass_fieldops_pre_shift_gate_v1(shift_id, TRUE, gen_random_uuid())
+    FROM pgtap_mobile_onboarding_ctx
   $$,
   '%requires completed Mobile V2 onboarding and cleaning readiness%',
   'pre-shift clearance fails closed before onboarding, vehicle photos, and cleaning are complete'
@@ -307,7 +368,8 @@ SELECT throws_like(
 
 SELECT throws_like(
   $$
-    SELECT public.record_fieldops_cleaning_check_v1(ARRAY['cabin', 'cargo'], 'cleaning/partial.jpg', gen_random_uuid())
+    SELECT public.record_fieldops_cleaning_check_v1(ARRAY['cabin', 'cargo'], cleaning_photo_path, gen_random_uuid())
+    FROM pgtap_mobile_onboarding_ctx
   $$,
   '%missing configured cleaning items%',
   'cleaning write rejects partial row-driven cleaning item attestations'
@@ -317,12 +379,13 @@ SELECT throws_like(
   $$
     SELECT public.submit_fieldops_vehicle_photos_v1(
       jsonb_build_object(
-        'front', 'vehicle/front.jpg',
-        'rear', 'vehicle/rear.jpg',
-        'left', 'vehicle/left.jpg'
+        'front', photo_front_path,
+        'rear', photo_rear_path,
+        'left', photo_left_path
       ),
       gen_random_uuid()
     )
+    FROM pgtap_mobile_onboarding_ctx
   $$,
   '%missing configured angle paths%',
   'vehicle photo write rejects missing row-driven angle evidence'
@@ -335,14 +398,14 @@ SELECT
   public.submit_fieldops_kyc_vehicle_v1('ABC-123', 'VIN00000001', '2026', 'Toyota Hiace', org_id || '/kyc/istimara.jpg', vehicle_key) AS vehicle_payload,
   public.submit_fieldops_vehicle_photos_v1(
     jsonb_build_object(
-      'front', 'vehicle/front.jpg',
-      'rear', 'vehicle/rear.jpg',
-      'left', 'vehicle/left.jpg',
-      'right', 'vehicle/right.jpg'
+      'front', photo_front_path,
+      'rear', photo_rear_path,
+      'left', photo_left_path,
+      'right', photo_right_path
     ),
     vehicle_photos_key
   ) AS vehicle_photos_payload,
-  public.record_fieldops_cleaning_check_v1(ARRAY['cabin', 'cargo', 'glass'], 'cleaning/cargo.jpg', cleaning_key) AS cleaning_payload,
+  public.record_fieldops_cleaning_check_v1(ARRAY['cabin', 'cargo', 'glass'], cleaning_photo_path, cleaning_key) AS cleaning_payload,
   public.pass_fieldops_pre_shift_gate_v1(shift_id, TRUE, pre_shift_key) AS pre_shift_payload
 FROM pgtap_mobile_onboarding_ctx;
 
@@ -391,29 +454,30 @@ SELECT ok(
 SELECT ok(
   (public.resolve_fieldops_onboarding_readback_v1('driver', '{}'::jsonb)#>>'{requirements,vehicle_photos_submitted}')::boolean IS TRUE
   AND (public.resolve_fieldops_onboarding_readback_v1('driver', '{}'::jsonb)#>>'{requirements,required_vehicle_photo_count}')::int = 4
-  AND public.resolve_fieldops_onboarding_readback_v1('driver', '{}'::jsonb)#>>'{latest_vehicle_photos,angle_paths,front}' = 'vehicle/front.jpg'
-  AND public.resolve_fieldops_onboarding_readback_v1('driver', '{}'::jsonb)#>>'{latest_vehicle_photos,angle_paths,rear}' = 'vehicle/rear.jpg'
-  AND public.resolve_fieldops_onboarding_readback_v1('driver', '{}'::jsonb)#>>'{latest_vehicle_photos,angle_paths,left}' = 'vehicle/left.jpg'
-  AND public.resolve_fieldops_onboarding_readback_v1('driver', '{}'::jsonb)#>>'{latest_vehicle_photos,angle_paths,right}' = 'vehicle/right.jpg',
+  AND public.resolve_fieldops_onboarding_readback_v1('driver', '{}'::jsonb)#>>'{latest_vehicle_photos,angle_paths,front}' = photo_front_path
+  AND public.resolve_fieldops_onboarding_readback_v1('driver', '{}'::jsonb)#>>'{latest_vehicle_photos,angle_paths,rear}' = photo_rear_path
+  AND public.resolve_fieldops_onboarding_readback_v1('driver', '{}'::jsonb)#>>'{latest_vehicle_photos,angle_paths,left}' = photo_left_path
+  AND public.resolve_fieldops_onboarding_readback_v1('driver', '{}'::jsonb)#>>'{latest_vehicle_photos,angle_paths,right}' = photo_right_path,
   'public resolver exposes policy-counted vehicle photo requirements and angle paths'
-);
+)
+FROM pgtap_mobile_onboarding_ctx;
 
 SELECT ok(
   (public.submit_fieldops_vehicle_photos_v1(
     jsonb_build_object(
-      'front', 'vehicle/front.jpg',
-      'rear', 'vehicle/rear.jpg',
-      'left', 'vehicle/left.jpg',
-      'right', 'vehicle/right.jpg'
+      'front', photo_front_path,
+      'rear', photo_rear_path,
+      'left', photo_left_path,
+      'right', photo_right_path
     ),
     vehicle_photos_key
   )->>'decision_log_id') = (vehicle_photos_payload->>'decision_log_id')
   AND (public.submit_fieldops_vehicle_photos_v1(
     jsonb_build_object(
-      'front', 'vehicle/front.jpg',
-      'rear', 'vehicle/rear.jpg',
-      'left', 'vehicle/left.jpg',
-      'right', 'vehicle/right.jpg'
+      'front', photo_front_path,
+      'rear', photo_rear_path,
+      'left', photo_left_path,
+      'right', photo_right_path
     ),
     vehicle_photos_key
   )->>'state') = 'replayed',
@@ -424,19 +488,19 @@ FROM pgtap_mobile_onboarding_ctx, pgtap_mobile_onboarding_writes;
 SELECT ok(
   (api.submit_fieldops_vehicle_photos_v1(
     jsonb_build_object(
-      'front', 'vehicle/front.jpg',
-      'rear', 'vehicle/rear.jpg',
-      'left', 'vehicle/left.jpg',
-      'right', 'vehicle/right.jpg'
+      'front', photo_front_path,
+      'rear', photo_rear_path,
+      'left', photo_left_path,
+      'right', photo_right_path
     ),
     vehicle_photos_key
   )->>'decision_log_id') = (vehicle_photos_payload->>'decision_log_id')
   AND (api.submit_fieldops_vehicle_photos_v1(
     jsonb_build_object(
-      'front', 'vehicle/front.jpg',
-      'rear', 'vehicle/rear.jpg',
-      'left', 'vehicle/left.jpg',
-      'right', 'vehicle/right.jpg'
+      'front', photo_front_path,
+      'rear', photo_rear_path,
+      'left', photo_left_path,
+      'right', photo_right_path
     ),
     vehicle_photos_key
   )->>'state') = 'replayed',

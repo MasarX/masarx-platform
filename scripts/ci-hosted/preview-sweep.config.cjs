@@ -96,7 +96,8 @@ module.exports = defineConfig({
   workers: 1,
   timeout: 90_000,
   expect: { timeout: 15_000 },
-  reporter: 'dot',
+  // The hosted runner sets PLAYWRIGHT_JSON_OUTPUT_NAME to reconcile terminal test IDs.
+  reporter: [['dot'], ...(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['json']] : [])],
   outputDir: join(RUNNER_TEMP, portalJourneys ? 'portal-journey-results' : consoleJourneys ? 'console-journey-results' : 'preview-sweep-results'),
   use: {
     browserName: 'chromium', serviceWorkers: 'block',

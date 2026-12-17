@@ -97,20 +97,40 @@ function getCompiledDeploySurfaceRegistry() {
   return compiledDeploySurfaceRegistry;
 }
 
-function resolveBootstrapMode(env = process.env) {
-  const explicit = String(env.CLOUD_DB_BOOTSTRAP_MODE || '').trim().toLowerCase();
-  if (explicit) return explicit;
+const RETIRED_SHARED_DEPLOY_ENV_PATTERNS = Object.freeze([
+  /^(?:api-ingress|console|db|docs|landing|mobile|portal)-(?:dev|stg|prod|staging|production)(?:-checks)?$/i,
+  /^(?:stg|staging|prod|production)-approval(?:-[a-z0-9-]+)?$/i,
+  /^(?:staging|production)$/i,
+  /-(?:staging|production)$/i,
+]);
 
+function isRetiredSharedDeployEnvironment(environmentName) {
+  const name = String(environmentName || '').trim();
+  if (!name) return false;
+  return RETIRED_SHARED_DEPLOY_ENV_PATTERNS.some((pattern) => pattern.test(name));
+}
+
+function resolveBootstrapMode(env = process.env) {
   const targetEnvironment = String(
     env.TARGET_DEPLOY_ENV || env.DEPLOY_ENV || env.DEPLOY_ENVIRONMENT || '',
   ).trim();
+  if (isRetiredSharedDeployEnvironment(targetEnvironment)) {
+    throw new Error(
+      `[cloud-db-bootstrap] Retired shared deploy target "${targetEnvironment}" is no longer valid; ` +
+      'use a current stage environment ("dev", "stg", or "prod"). Auto-bootstrap push is disabled.',
+    );
+  }
+
+  const explicit = String(env.CLOUD_DB_BOOTSTRAP_MODE || '').trim().toLowerCase();
+  if (explicit) return explicit;
+
   if (!targetEnvironment) return 'ephemeral';
 
   const registry = getCompiledDeploySurfaceRegistry();
   const deployTarget = findDeployTargetByEnvironmentName(registry, targetEnvironment);
-  if (!deployTarget) return 'ephemeral';
+  if (deployTarget) return 'shared-strict';
 
-  return 'shared-strict';
+  return 'ephemeral';
 }
 
 function resolveSharedBootstrapError({
@@ -141,6 +161,11 @@ async function ensureCloudDbBootstrap({
   qaRunId = '',
   repoRoot = process.cwd(),
 } = {}) {
+  const bootstrapMode = resolveBootstrapMode(env);
+  const targetEnvironment = String(
+    env.TARGET_DEPLOY_ENV || env.DEPLOY_ENV || env.DEPLOY_ENVIRONMENT || '',
+  ).trim();
+
   const candidates = await resolveDsnCandidates({ env });
   const result = await runConnectivitySmoke({
     candidates,
@@ -181,10 +206,6 @@ async function ensureCloudDbBootstrap({
 
   let bootstrapped = false;
   let bootstrapReason = '';
-  const bootstrapMode = resolveBootstrapMode(env);
-  const targetEnvironment = String(
-    env.TARGET_DEPLOY_ENV || env.DEPLOY_ENV || env.DEPLOY_ENVIRONMENT || '',
-  ).trim();
 
   if (!baselineOk) {
     bootstrapReason = 'baseline_missing';
@@ -245,6 +266,7 @@ module.exports = {
   getLatestRepoMigrationVersion,
   hasSchemaMigrationVersion,
   hasTable,
+  isRetiredSharedDeployEnvironment,
   resolveBootstrapMode,
   resolveSharedBootstrapError,
 };

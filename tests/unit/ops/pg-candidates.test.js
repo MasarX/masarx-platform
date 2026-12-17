@@ -13,26 +13,55 @@ const {
   resolveSelectedPoolerRoute,
 } = require('../../../scripts/utils/pg-candidates');
 
+const { validateCloudEnv } = require('../../../scripts/ops/assert-cloud-env');
+
 describe('utils/pg-candidates', () => {
-  test('builds ipv4host -> hostaddr -> raw ladder per candidate', async () => {
+  test('builds canonical hostaddr -> raw ladder per candidate without IP-literal host rewrites', async () => {
     const rawDsn = (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'sslmode=require'].join(""));
-    const ipv4Dsn = (['postgresql',":","/","/",'postgres',":",'pw',"@",'192.0.2.10',":",'5432',"/",'postgres',"?",'sslmode=require'].join(""));
     const hostaddrDsn =
       (['postgresql',":","/","/",'postgres',":",'fake-db-password',"@",'db.abcdefghijklmnopqrst.supabase.co',":",'5432',"/",'postgres',"?",'sslmode=require&hostaddr=192.0.2.10'].join(""));
 
     const candidates = await buildDbConnectionCandidates(
       [{ name: 'DATABASE_URL', dsn: rawDsn }],
       {
-        ensureIpv4HostnameFn: jest.fn(async () => ipv4Dsn),
         ensureHostaddrFn: jest.fn(async () => hostaddrDsn),
       }
     );
 
     expect(candidates).toEqual([
-      { name: 'DATABASE_URL+ipv4host', dsn: ipv4Dsn },
       { name: 'DATABASE_URL+hostaddr', dsn: hostaddrDsn },
       { name: 'DATABASE_URL', dsn: rawDsn },
     ]);
+    expect(candidates.some((candidate) => candidate.name.includes('+ipv4host'))).toBe(false);
+  });
+
+  test('every candidate produced for a canonical Supabase pooler route passes strict assert-cloud-env validation', async () => {
+    const rawPoolerDsn = (['postgresql',":","/","/",'postgres.abcdefghijklmnopqrst',":",'fake-pooler-password',"@",eastPooler1,":",'5432',"/",'postgres',"?",'sslmode=require'].join(""));
+    const candidates = await buildDbConnectionCandidates(
+      [{ name: 'DATABASE_URL_POOLER', dsn: rawPoolerDsn }],
+      {
+        ensureHostaddrFn: jest.fn(async (value) => {
+          const parsed = new URL(value);
+          parsed.searchParams.set('hostaddr', '192.0.2.10');
+          return parsed.toString();
+        }),
+      },
+    );
+
+    expect(candidates.length).toBeGreaterThan(0);
+    for (const candidate of candidates) {
+      expect(() =>
+        validateCloudEnv({
+          env: {
+            DATABASE_URL: candidate.dsn,
+            EDGE_INTERNAL_CALLER_ROLES: 'edge_api_gateway_role,edge_webhook_role,edge_api_caller_role',
+            PREVIEW_MODE: '1',
+            EDGE_REQUIRE_DB_JWT: '0',
+            GITHUB_ACTIONS: 'false',
+          },
+        }),
+      ).not.toThrow();
+    }
   });
 
   test('dedupes identical DSNs and keeps one canonical candidate', async () => {
@@ -41,7 +70,6 @@ describe('utils/pg-candidates', () => {
     const candidates = await buildDbConnectionCandidates(
       [{ name: 'DATABASE_URL', dsn: rawDsn }],
       {
-        ensureIpv4HostnameFn: jest.fn(async () => rawDsn),
         ensureHostaddrFn: jest.fn(async () => rawDsn),
       }
     );
@@ -60,7 +88,6 @@ describe('utils/pg-candidates', () => {
         { name: 'DATABASE_URL_POOLER', dsn: dsn2 },
       ],
       {
-        ensureIpv4HostnameFn: jest.fn(async (dsn) => dsn),
         ensureHostaddrFn: jest.fn(async (dsn) => dsn),
       }
     );
@@ -127,7 +154,6 @@ describe('utils/pg-candidates', () => {
       const candidates = await buildDbConnectionCandidates(
         [{ name: 'DATABASE_URL', dsn }],
         {
-          ensureIpv4HostnameFn: jest.fn(async (value) => value),
           ensureHostaddrFn: jest.fn(async (value) => value),
         }
       );
@@ -180,7 +206,6 @@ describe('utils/pg-candidates', () => {
     const candidates = await buildDbConnectionCandidates(
       [{ name: 'DATABASE_URL', dsn: staleDsn }],
       {
-        ensureIpv4HostnameFn: jest.fn(async (value) => value),
         ensureHostaddrFn: jest.fn(async (value) => {
           const parsed = new URL(value);
           if (parsed.hostname !== eastPooler0) return value;
@@ -276,7 +301,6 @@ describe('utils/pg-candidates', () => {
       [{ name: 'DATABASE_URL', dsn }],
       {
         projectRef: 'abcdefghijklmnopqrst',
-        ensureIpv4HostnameFn: jest.fn(async (value) => value),
         ensureHostaddrFn: jest.fn(async (value) => value),
       },
     );

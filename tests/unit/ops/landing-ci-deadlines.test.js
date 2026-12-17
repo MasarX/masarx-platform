@@ -1,8 +1,8 @@
 'use strict';
 
-jest.mock('node:child_process', () => ({ ...jest.requireActual('node:child_process'), spawn: jest.fn() }));
+jest.mock('node:child_process', () => ({ ...jest.requireActual('node:child_process'), spawn: jest.fn(), execFileSync: jest.fn() }));
 
-const { spawn, spawnSync } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -76,8 +76,17 @@ test('terminates a hung Playwright process inside the hosted step limit without 
   const killSignals = process.platform === 'win32' ? child.kill : killGroup;
   const killArgs = signal => process.platform === 'win32' ? [signal] : [-child.pid, signal];
   spawn.mockReturnValueOnce(child);
+  // The runner lists the selected cases before it starts Playwright (#2371).
+  execFileSync.mockReturnValueOnce(JSON.stringify({
+    config: { rootDir: path.resolve('tests/landing-e2e') }, errors: [], stats: { skipped: 1 },
+    suites: [{ file: 'example.spec.ts', specs: [{ id: 'a', title: 'a', file: 'example.spec.ts', tests: [{ projectName: 'landing' }] }] }],
+  }));
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
   try {
     const failure = expect(runLandingE2e()).rejects.toThrow('Process exceeded 165000ms');
+    expect(execFileSync).toHaveBeenCalledWith(process.execPath, [
+      cli, 'test', '-c', 'scripts/ci-hosted/playwright.landing.config.cjs', '--list', '--reporter=json', '--forbid-only',
+    ], expect.any(Object));
     expect(spawn).toHaveBeenCalledWith(process.execPath, [
       cli, 'test', '-c', 'scripts/ci-hosted/playwright.landing.config.cjs',
     ], expect.any(Object));
@@ -90,7 +99,10 @@ test('terminates a hung Playwright process inside the hosted step limit without 
     child.emit('close', null, 'SIGKILL');
     await failure;
     expect(spawn).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      'PLAYWRIGHT-TERMINAL planned=1 executed=0 failed MISSING_TERMINAL_REPORT MISSING_TEST_IDS PLAYWRIGHT_EXIT_NONZERO');
   } finally {
+    log.mockRestore();
     killGroup.mockRestore();
     jest.useRealTimers();
   }

@@ -331,6 +331,10 @@ const messages = {
     partnerVehicle: 'partner',
     runs: {
       title: 'Runs · {n} · internal + partner',
+      empty: 'No runs for this shift yet',
+      emptyHint: 'Apply a route plan to create dispatch-ready runs.',
+      emptyNoAccessHint: 'Runs appear here once a route plan is applied.',
+      openRoutePlans: 'Open route plans',
       moveHere: 'Move to this owner',
       assignDriver: 'Assign driver…',
       capacityAssigned: 'Capacity assigned',
@@ -374,6 +378,7 @@ const messages = {
         other: '{count} stops are listed for this run; stop details are restricted for this route context.',
       },
       empty: 'No stops on this run.',
+      selectRun: 'Select a run to view its stops.',
       tip: 'Tip: drag a stop row onto a driver in the Runs pane, or multi-select and use Reassign for bulk moves.',
       colSelect: 'Select',
       colShipment: 'Shipment',
