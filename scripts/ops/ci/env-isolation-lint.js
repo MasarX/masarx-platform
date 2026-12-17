@@ -461,8 +461,23 @@ function assertNoForbiddenVarKeys(envName, allowedSecretsCompiled, allowedVarsCo
     }
   }
   for (const key of allowedVarsCompiled.exact) {
-    if (allowedSecretsCompiled.exact.has(key)) {
+    if (keyAllowed(key, allowedSecretsCompiled)) {
       fail(`Key "${key}" cannot be allowed as both a secret and a variable in env "${envName}".`);
+    }
+  }
+  for (const key of allowedSecretsCompiled.exact) {
+    if (keyAllowed(key, allowedVarsCompiled)) {
+      fail(`Key "${key}" cannot be allowed as both a secret and a variable in env "${envName}".`);
+    }
+  }
+  const secretRegexPatterns = new Set(
+    (Array.isArray(allowedSecretsCompiled.raw) ? allowedSecretsCompiled.raw : []).filter((entry) =>
+      entry.startsWith('re:'),
+    ),
+  );
+  for (const pattern of Array.isArray(allowedVarsCompiled.raw) ? allowedVarsCompiled.raw : []) {
+    if (pattern.startsWith('re:') && secretRegexPatterns.has(pattern)) {
+      fail(`Pattern "${pattern}" cannot be allowed as both a secret and a variable in env "${envName}".`);
     }
   }
 }
@@ -736,7 +751,20 @@ function lintKeySet(keys, allowCompiled) {
 
 function evaluateEnvironmentPolicy({ policy, secrets, vars, requiredReviewerCount }) {
   const extraSecrets = lintKeySet(secrets, policy.allowedSecretsCompiled);
-  const extraVars = lintKeySet(vars, policy.allowedVarsCompiled);
+  const rawVars = Array.isArray(vars) ? vars : [];
+  const secretMatchingVars = rawVars.filter(
+    (key) => keyAllowed(key, policy.allowedSecretsCompiled) || SECRET_ONLY_IDENTIFIER_KEYS.includes(key),
+  );
+  const extraVars = [];
+  const seenExtraVars = new Set();
+  for (const key of rawVars) {
+    if (!keyAllowed(key, policy.allowedVarsCompiled) || secretMatchingVars.includes(key)) {
+      if (!seenExtraVars.has(key)) {
+        seenExtraVars.add(key);
+        extraVars.push(key);
+      }
+    }
+  }
   const reviewerViolation = policy.requireReviewers ? requiredReviewerCount < 1 : requiredReviewerCount > 0;
   if (!extraSecrets.length && !extraVars.length && !reviewerViolation) {
     return null;
@@ -749,6 +777,7 @@ function evaluateEnvironmentPolicy({ policy, secrets, vars, requiredReviewerCoun
     reviewers_actual: requiredReviewerCount,
     extra_secrets: extraSecrets,
     extra_vars: extraVars,
+    ...(secretMatchingVars.length ? { secret_matching_vars: secretMatchingVars } : {}),
   };
 }
 
@@ -863,6 +892,9 @@ async function main() {
     if (v.reviewers_expected != null) lines.push(`  reviewers_expected=${v.reviewers_expected} reviewers_actual=${v.reviewers_actual}`);
     if (extraSecrets.length) lines.push(`  extra_secrets=${extraSecrets.join(', ')}`);
     if (extraVars.length) lines.push(`  extra_vars=${extraVars.join(', ')}`);
+    if (Array.isArray(v.secret_matching_vars) && v.secret_matching_vars.length) {
+      lines.push(`  secret_matching_vars=${v.secret_matching_vars.join(', ')}`);
+    }
   }
   const msg = lines.join('\n');
 

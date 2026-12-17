@@ -203,4 +203,40 @@ describe('cloud-db-bootstrap', () => {
     expect(resolveBootstrapMode(env)).toBe('shared-strict');
     expect(mockSpawnSync).not.toHaveBeenCalled();
   });
+
+  test.each([
+    'mobile-dev',
+    'db-stg',
+    'db-prod',
+    'console-dev',
+    'prod-approval-db',
+    'staging',
+    'production',
+  ])('rejects retired shared target "%s" explicitly without falling back to ephemeral or pushing', async (retiredEnv) => {
+    const repoRoot = makeRepoRoot();
+    fs.writeFileSync(
+      path.join(repoRoot, 'supabase', 'migrations', '202603111200_latest.sql'),
+      '-- latest\n',
+      'utf8',
+    );
+
+    const env = { TARGET_DEPLOY_ENV: retiredEnv };
+    const logger = { warn: jest.fn(), log: jest.fn() };
+
+    expect(() => resolveBootstrapMode(env)).toThrow(
+      new RegExp(`Retired shared deploy target "${retiredEnv}" is no longer valid`),
+    );
+
+    await expect(
+      ensureCloudDbBootstrap({
+        env,
+        logger,
+        repoRoot,
+      }),
+    ).rejects.toThrow(new RegExp(`Retired shared deploy target "${retiredEnv}" is no longer valid`));
+
+    expect(mockResolveDsnCandidates).not.toHaveBeenCalled();
+    expect(mockRunConnectivitySmoke).not.toHaveBeenCalled();
+    expect(mockSpawnSync).not.toHaveBeenCalled();
+  });
 });

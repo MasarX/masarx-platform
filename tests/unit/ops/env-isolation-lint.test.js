@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const { loadDeploySurfaceRegistry, compileRegistry } = require('../../../scripts/ops/ci/deploy-surface-registry');
 const {
   SECRET_ONLY_IDENTIFIER_KEYS,
@@ -85,8 +87,14 @@ describe('env-isolation-lint', () => {
     expect(stg.allowedSecretsRaw).toEqual([
       'CLOUDFLARE_ACCOUNT_ID',
       'CLOUDFLARE_API_TOKEN',
+      'CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID',
+      'CLOUDFLARE_CONSOLE_V2_API_TOKEN',
       'MARKETING_IP_HASH_SALT',
       'MARKETING_TURNSTILE_SECRET_KEY',
+      'STG_BACKUP_PASSPHRASE',
+      'STG_BACKUP_POOLER_HOST',
+      'STG_CONSOLE_HEALTH_BYPASS',
+      'STG_PORTAL_HEALTH_BYPASS',
       'SUPABASE_ACCESS_TOKEN',
       'SUPABASE_DB_PASSWORD',
       'SUPABASE_JWT_SECRET',
@@ -98,7 +106,12 @@ describe('env-isolation-lint', () => {
     expect(stg.allowedVarsRaw).toEqual([
       'API_GATEWAY_CORS_ALLOW_ORIGINS',
       'CLOUDFLARE_PAGES_PROJECT_LANDING',
+      'CLOUDFLARE_WORKER_CONSOLE_V2',
+      'CONSOLE_V2_LEGACY_REDIRECTS',
+      'CONSOLE_V2_STG_ORIGIN',
       'CORS_ALLOW_ORIGIN',
+      'DB_APPLY_HISTORY_DAYS',
+      'DB_REARMED_AT',
       'DEPLOY_TARGET_ENV',
       'LABEL_RENDERER_CORS_ALLOW_ORIGINS',
       'LANDING_CORS_ALLOW_ORIGINS',
@@ -110,6 +123,9 @@ describe('env-isolation-lint', () => {
     ]);
     expect(stg.allowedSecretsRaw).not.toContain('DEV_SWEEP_DECRYPT_KEY');
     expect(stg.allowedVarsRaw).not.toContain('CONSOLE_V2_DEV_ORIGIN');
+    for (const secretOnlyKey of SECRET_ONLY_IDENTIFIER_KEYS) {
+      expect(stg.allowedVarsRaw).not.toContain(secretOnlyKey);
+    }
 
     const prod = map.get('prod');
     expect(prod.kind).toBe('deploy');
@@ -332,5 +348,155 @@ describe('env-isolation-lint', () => {
     expect(map.get('dev').allowedSecretsRaw).toContain('TEMP_DEV_SECRET');
     expect(map.get('dev').allowedVarsRaw).toContain('EXAMPLE_EXTRA_VARIABLE');
     expect(map.get('stg').allowedVarsRaw).toContain('EXAMPLE_EXTRA_VARIABLE');
+  });
+
+  test('stg allowlist satisfies the workflow contract across deploy.yml, deploy-stg.yml, and stg-backup.yml', () => {
+    const repoRoot = path.resolve(__dirname, '..', '..', '..');
+    const deployYml = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'deploy.yml'), 'utf8');
+    const deployStgYml = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'deploy-stg.yml'), 'utf8');
+    const stgBackupYml = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'stg-backup.yml'), 'utf8');
+
+    const extractSection = (content, startMarker, endMarker) => {
+      const start = content.indexOf(startMarker);
+      expect(start).toBeGreaterThan(-1);
+      const end = endMarker ? content.indexOf(endMarker, start + startMarker.length) : content.length;
+      expect(end).toBeGreaterThan(start);
+      return content.slice(start, end);
+    };
+    const extractKeys = (text, kind) => Array.from(
+      new Set(Array.from(text.matchAll(new RegExp(`\\b${kind}\\.([A-Z0-9_]+)`, 'g')), (m) => m[1])),
+    ).sort();
+
+    const consoleV2StgBlock = extractSection(deployYml, '\n  console-v2-stg:\n', '\n  portal:\n');
+    const stgJourneysBlock = extractSection(deployYml, '\n  stg-release-journeys:\n', '\n  summary:\n');
+
+    const { registry } = loadDeploySurfaceRegistry({});
+    const stgPolicy = buildEnvPolicyMap(compileRegistry(registry)).get('stg');
+
+    const requiredStgSecrets = Array.from(new Set([
+      ...extractKeys(consoleV2StgBlock, 'secrets'),
+      ...extractKeys(stgJourneysBlock, 'secrets'),
+      ...extractKeys(deployStgYml, 'secrets'),
+      ...extractKeys(stgBackupYml, 'secrets'),
+    ])).sort();
+    const requiredStgVars = Array.from(new Set([
+      ...extractKeys(consoleV2StgBlock, 'vars'),
+      ...extractKeys(stgJourneysBlock, 'vars'),
+      ...extractKeys(deployStgYml, 'vars'),
+      ...extractKeys(stgBackupYml, 'vars'),
+    ])).sort();
+
+    expect(requiredStgSecrets).toEqual(expect.arrayContaining([
+      'CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID',
+      'CLOUDFLARE_CONSOLE_V2_API_TOKEN',
+      'STG_BACKUP_PASSPHRASE',
+      'STG_BACKUP_POOLER_HOST',
+      'STG_CONSOLE_HEALTH_BYPASS',
+      'STG_PORTAL_HEALTH_BYPASS',
+      'SUPABASE_ACCESS_TOKEN',
+      'SUPABASE_DB_PASSWORD',
+    ]));
+    expect(requiredStgVars).toEqual(expect.arrayContaining([
+      'CLOUDFLARE_WORKER_CONSOLE_V2',
+      'CONSOLE_V2_STG_ORIGIN',
+      'CORS_ALLOW_ORIGIN',
+      'DB_APPLY_HISTORY_DAYS',
+      'DB_REARMED_AT',
+      'DEPLOY_TARGET_ENV',
+      'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+      'NEXT_PUBLIC_SUPABASE_URL',
+      'SUPABASE_PROJECT_REF',
+    ]));
+
+    for (const secretName of requiredStgSecrets) {
+      expect(stgPolicy.allowedSecretsRaw).toContain(secretName);
+      expect(stgPolicy.allowedVarsRaw).not.toContain(secretName);
+    }
+    for (const varName of requiredStgVars) {
+      expect(stgPolicy.allowedVarsRaw).toContain(varName);
+      expect(stgPolicy.allowedSecretsRaw).not.toContain(varName);
+    }
+
+    expect(evaluateEnvironmentPolicy({
+      policy: stgPolicy,
+      secrets: requiredStgSecrets,
+      vars: requiredStgVars,
+      requiredReviewerCount: 0,
+    })).toBeNull();
+  });
+
+  test('rejects mixed exact and pattern secret/variable overlaps in policy and actual evaluation', () => {
+    const { registry } = loadDeploySurfaceRegistry({});
+    const compiled = compileRegistry(registry);
+
+    // 1. Variable pattern matching an exact secret
+    const varPatternMatchingExactSecret = compileExtraKeyPolicy({
+      allow_extra_keys_by_environment: {
+        dev: {
+          owner: 'MasarX Delivery',
+          expires_on: '2026-12-31',
+          vars: ['re:^SUPABASE_ACCESS_.*$'],
+          secrets: [],
+        },
+      },
+    }, { now: FIXED_NOW });
+    expect(() => buildEnvPolicyMap(compiled, { extraKeyPolicy: varPatternMatchingExactSecret })).toThrow(
+      /Key "SUPABASE_ACCESS_TOKEN" cannot be allowed as both a secret and a variable/,
+    );
+
+    // 2. Secret pattern matching an exact variable
+    const secretPatternMatchingExactVar = compileExtraKeyPolicy({
+      allow_extra_keys_by_environment: {
+        dev: {
+          owner: 'MasarX Delivery',
+          expires_on: '2026-12-31',
+          vars: [],
+          secrets: ['re:^SUPABASE_PROJECT_.*$'],
+        },
+      },
+    }, { now: FIXED_NOW });
+    expect(() => buildEnvPolicyMap(compiled, { extraKeyPolicy: secretPatternMatchingExactVar })).toThrow(
+      /Key "SUPABASE_PROJECT_REF" cannot be allowed as both a secret and a variable/,
+    );
+
+    // 3. Identical regex pattern in both secret and variable allowlists
+    const identicalPatternOverlap = compileExtraKeyPolicy({
+      allow_extra_keys_by_environment: {
+        dev: {
+          owner: 'MasarX Delivery',
+          expires_on: '2026-12-31',
+          vars: ['re:^CUSTOM_SHARED_.*$'],
+          secrets: ['re:^CUSTOM_SHARED_.*$'],
+        },
+      },
+    }, { now: FIXED_NOW });
+    expect(() => buildEnvPolicyMap(compiled, { extraKeyPolicy: identicalPatternOverlap })).toThrow(
+      /Pattern "re:\^CUSTOM_SHARED_\.\*\$" cannot be allowed as both a secret and a variable/,
+    );
+
+    // 4. Distinct secret and variable regex patterns overlapping on an actual variable name
+    const overlappingRegexPolicy = compileExtraKeyPolicy({
+      allow_extra_keys_by_environment: {
+        dev: {
+          owner: 'MasarX Delivery',
+          expires_on: '2026-12-31',
+          vars: ['re:^CUSTOM_APP_.*$'],
+          secrets: ['re:^CUSTOM_APP_.*_TOKEN$'],
+        },
+      },
+    }, { now: FIXED_NOW });
+    const devWithPatterns = buildEnvPolicyMap(compiled, { extraKeyPolicy: overlappingRegexPolicy }).get('dev');
+    const violation = evaluateEnvironmentPolicy({
+      policy: devWithPatterns,
+      secrets: ['CUSTOM_APP_API_TOKEN'],
+      vars: ['CUSTOM_APP_MODE', 'CUSTOM_APP_API_TOKEN'],
+      requiredReviewerCount: 0,
+    });
+    expect(violation).toMatchObject({
+      env: 'dev',
+      extra_secrets: [],
+      extra_vars: ['CUSTOM_APP_API_TOKEN'],
+      secret_matching_vars: ['CUSTOM_APP_API_TOKEN'],
+    });
   });
 });

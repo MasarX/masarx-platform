@@ -1626,6 +1626,15 @@
         "MARKETING_TURNSTILE_SECRET_KEY"
       ],
       "allowed_secret_keys_by_stage": {
+        "stg": [
+          "SUPABASE_ACCESS_TOKEN",
+          "SUPABASE_DB_PASSWORD",
+          "SUPABASE_JWT_SECRET",
+          "MARKETING_IP_HASH_SALT",
+          "MARKETING_TURNSTILE_SECRET_KEY",
+          "STG_BACKUP_POOLER_HOST",
+          "STG_BACKUP_PASSPHRASE"
+        ],
         "prod": []
       },
       "allowed_var_keys": [
@@ -1648,7 +1657,9 @@
           "LABEL_RENDERER_CORS_ALLOW_ORIGINS",
           "LANDING_CORS_ALLOW_ORIGINS",
           "PUBLIC_TRACKING_CORS_ALLOW_ORIGINS",
-          "DEPLOY_TARGET_ENV"
+          "DEPLOY_TARGET_ENV",
+          "DB_REARMED_AT",
+          "DB_APPLY_HISTORY_DAYS"
         ],
         "prod": []
       },
@@ -1877,6 +1888,14 @@
           "DEV_SWEEP_DECRYPT_KEY",
           "DEV_SWEEP_JOURNEY_PASSWORDS"
         ],
+        "stg": [
+          "VERCEL_TOKEN",
+          "VERCEL_ORG_ID",
+          "VERCEL_PROJECT_ID_CONSOLE",
+          "CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID",
+          "CLOUDFLARE_CONSOLE_V2_API_TOKEN",
+          "STG_CONSOLE_HEALTH_BYPASS"
+        ],
         "prod": []
       },
       "allowed_var_keys": [
@@ -1891,6 +1910,14 @@
           "CORS_ALLOW_ORIGIN",
           "CLOUDFLARE_WORKER_CONSOLE_V2",
           "CONSOLE_V2_DEV_ORIGIN"
+        ],
+        "stg": [
+          "NEXT_PUBLIC_SUPABASE_URL",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+          "CORS_ALLOW_ORIGIN",
+          "CLOUDFLARE_WORKER_CONSOLE_V2",
+          "CONSOLE_V2_STG_ORIGIN",
+          "CONSOLE_V2_LEGACY_REDIRECTS"
         ],
         "prod": []
       },
@@ -2029,6 +2056,12 @@
           "VERCEL_ORG_ID",
           "VERCEL_PROJECT_ID_PORTAL",
           "DEV_PORTAL_HEALTH_BYPASS"
+        ],
+        "stg": [
+          "VERCEL_TOKEN",
+          "VERCEL_ORG_ID",
+          "VERCEL_PROJECT_ID_PORTAL",
+          "STG_PORTAL_HEALTH_BYPASS"
         ],
         "prod": []
       },

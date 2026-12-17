@@ -23,10 +23,12 @@ test.each([
   }
 });
 
-test('console dev stage keeps Console V2 account ID in secrets only', () => {
+test('console dev and stg stages keep Console V2 account ID in secrets only', () => {
   const consoleSurface = surfaces.find(({ surface_id }) => surface_id === 'console');
-  expect(consoleSurface.allowed_secret_keys_by_stage.dev).toContain('CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID');
-  expect(consoleSurface.allowed_var_keys_by_stage.dev).not.toContain('CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID');
+  for (const stage of ['dev', 'stg']) {
+    expect(consoleSurface.allowed_secret_keys_by_stage[stage]).toContain('CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID');
+    expect(consoleSurface.allowed_var_keys_by_stage[stage]).not.toContain('CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID');
+  }
 });
 
 test('no surface stage or utility environment allows private hosting identifiers as variables', () => {
