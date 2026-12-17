@@ -1017,7 +1017,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 input:user-valid:not(:placeholder-shown) {
   border-color: color-mix(in srgb, var(--accent-2) 50%, var(--border));
 }
-input:user-invalid:not(:focus):not(:placeholder-shown) {
+input:user-invalid:not(:focus):not(:placeholder-shown),
+[aria-invalid="true"]:is(input, textarea, select):not(:focus) {
   border-color: color-mix(in srgb, #ef4444 50%, var(--border));
 }
 
