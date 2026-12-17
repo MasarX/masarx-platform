@@ -29,7 +29,7 @@
 // now > sla_due_at). The same helper drives the queue chip and the KPI
 // counter so there is a single source of truth.
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -59,6 +59,13 @@ import {
   usePublicTrackingReviewRequest,
 } from '@/lib/queries';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
+import {
+  LinkedShipmentNote,
+  shipmentCaseDefaults,
+  useSupportCaseShipmentPrefill,
+  type SupportCaseShipmentPrefill,
+} from '@/lib/support-case-prefill';
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
@@ -1058,6 +1065,43 @@ export function SupportCasesModule() {
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [pendingReadback, setPendingReadback] = useState<PendingSupportReadback | null>(null);
   const [mutationReadback, setMutationReadback] = useState<SupportMutationReadback | null>(null);
+  // #2582 — a shipment's low-rating follow-up link opens this form once, pre-linked.
+  const openNewCase = useLatestCallback((prefill: SupportCaseShipmentPrefill | null = null) => {
+    modal.open({
+      title: t('supportCases.supportCasesModule.newSupportCase'),
+      body: (
+        <NewCaseForm
+          prefill={prefill}
+          // W58-Finance+Support REDO closure: NewCaseForm.submit()
+          // owns the canonical `create_support_case_v1` mutation.
+          // The modal `onConfirm` simply closes — no page-level
+          // helper announcing the RPC name (was redundant + misleading).
+          onConfirm={() => modal.close()}
+          onCancel={() => modal.close()}
+          onCreated={(res) => {
+            const caseId = mutationResponseValue(res, 'support_case_id');
+            if (!caseId) return;
+            setActiveCaseId(caseId);
+            setPendingReadback({
+              kind: 'created',
+              caseId,
+              expectedStatus: 'open',
+              expectedEventType: 'support_case.created',
+              correlationId: mutationResponseValue(res, 'correlation_id'),
+              settingsResolutionId: mutationResponseValue(res, 'settings_resolution_id'),
+            });
+          }}
+        />
+      ),
+    });
+  });
+  const shipmentPrefill = useSupportCaseShipmentPrefill();
+  const openedPrefillRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!shipmentPrefill || !canRead || !canWrite || openedPrefillRef.current === shipmentPrefill.shipmentId) return;
+    openedPrefillRef.current = shipmentPrefill.shipmentId;
+    openNewCase(shipmentPrefill);
+  }, [shipmentPrefill, canRead, canWrite, openNewCase]);
   // Auto-select first case in the visible queue when none selected.
   useEffect(() => {
     if (!activeCaseId && filteredCases.length > 0) {
@@ -1619,34 +1663,7 @@ export function SupportCasesModule() {
             iconName="plus"
             kind="primary"
             capability={CAP.SUPPORT_WRITE}
-            onClick={() => {
-              modal.open({
-                title: t('supportCases.supportCasesModule.newSupportCase'),
-                body: (
-                  <NewCaseForm
-                    // W58-Finance+Support REDO closure: NewCaseForm.submit()
-                    // owns the canonical `create_support_case_v1` mutation.
-                    // The modal `onConfirm` simply closes — no page-level
-                    // helper announcing the RPC name (was redundant + misleading).
-                    onConfirm={() => modal.close()}
-                    onCancel={() => modal.close()}
-                    onCreated={(res) => {
-                      const caseId = mutationResponseValue(res, 'support_case_id');
-                      if (!caseId) return;
-                      setActiveCaseId(caseId);
-                      setPendingReadback({
-                        kind: 'created',
-                        caseId,
-                        expectedStatus: 'open',
-                        expectedEventType: 'support_case.created',
-                        correlationId: mutationResponseValue(res, 'correlation_id'),
-                        settingsResolutionId: mutationResponseValue(res, 'settings_resolution_id'),
-                      });
-                    }}
-                  />
-                ),
-              });
-            }}
+            onClick={() => openNewCase()}
           />,
           <Button
             key="bulk-assign"
@@ -3418,10 +3435,12 @@ function NewCaseForm({
   onConfirm,
   onCancel,
   onCreated,
+  prefill,
 }: {
   onConfirm: () => void;
   onCancel: () => void;
   onCreated?: (res: unknown) => void;
+  prefill?: SupportCaseShipmentPrefill | null;
 }) {
   const fieldId = useId();
   const { t } = useI18n();
@@ -3449,7 +3468,8 @@ function NewCaseForm({
   );
   const defaultPriority = priorityOptions[0]?.value ?? '';
   const defaultChannel = channelOptions[0]?.value ?? '';
-  const [subject, setSubject] = useState('');
+  const caseDefaults = shipmentCaseDefaults(prefill, t);
+  const [subject, setSubject] = useState(caseDefaults.subject);
   const [priority, setPriority] = useState<string>(defaultPriority);
   const [channel, setChannel] = useState<string>(defaultChannel);
 
@@ -3466,6 +3486,7 @@ function NewCaseForm({
         subject: subject || t('supportCases.newCaseForm.newSupportCase'),
         priority,
         channel,
+        ...caseDefaults.link,
       },
       {
         onSuccess: (res) => {
@@ -3484,6 +3505,7 @@ function NewCaseForm({
       <p className="state__hint">
         {t('supportCases.newCaseForm.opensANewSupport')}
       </p>
+      <LinkedShipmentNote prefill={prefill} t={t} />
       <div className="field">
         <label htmlFor={`${fieldId}-subject`} className="field__label">{t('supportCases.newCaseForm.subject')}</label>
         <input

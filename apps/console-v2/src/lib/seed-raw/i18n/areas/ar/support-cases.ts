@@ -266,6 +266,8 @@ const messages: CatalogShape<typeof English> = {
       createCase: 'إنشاء الطلب',
       created: 'تم الإنشاء',
       cannotCreateCaseOptionsMissing: 'تعذّر إنشاء الطلب - خيارات الأولوية أو القناة مفقودة.',
+      linkedShipment: 'الشحنة المرتبطة',
+      lowRatingSubject: 'متابعة تقييم منخفض ({rating}/{max}): {tracking}',
     },
     queueFilters: {
       assignedToMe: 'المُسنَدة إليّ',

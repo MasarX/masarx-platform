@@ -2468,3 +2468,45 @@ div.tracking-map__legend,
     min-width: 44px;
   }
 }
+
+/* Shipments customer ratings (#2582): the rating chip and the "Low ratings" view toggle. */
+.rating-chip {
+  white-space: nowrap;
+}
+.rating-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-block: var(--s-2);
+}
+.rating-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-block-size: 32px;
+  padding-inline: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--paper);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.rating-filter.is-active {
+  border-color: var(--ink);
+  background: var(--paper-3);
+  color: var(--ink);
+  font-weight: 600;
+}
+.rating-filter-bar__status {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+@media (max-width: 720px) {
+  .rating-filter,
+  .rating-filter-bar .btn {
+    min-block-size: 44px;
+  }
+}
