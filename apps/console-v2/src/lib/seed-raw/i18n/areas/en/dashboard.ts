@@ -104,6 +104,15 @@ const messages = {
       latency: '{ms}ms',
       counterNotConfigured: 'Counter board source not configured.',
       noCards: 'No execution cards.',
+      activityNotConfigured: 'Activity feed source is not configured.',
+      // Empty widget bodies (#2573).
+      noKpis: 'No live operations numbers for this scope yet.',
+      noDecisions: 'No decisions recorded yet.',
+      noAudit: 'No audit activity yet.',
+      noWebhooks: 'No webhook deliveries received yet.',
+      noProviders: 'No integration health checks yet.',
+      noRouteRuns: 'No route runs in this scope yet.',
+      noCommands: 'No quick commands are set up yet.',
     },
     resource: {
       tasks: 'Task queue',

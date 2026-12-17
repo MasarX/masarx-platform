@@ -142,5 +142,38 @@ describe("ShipmentStatusStepper top alignment for wrapped labels (#2491)", () =>
         "mixed"
       );
     });
+
+    it("keeps every connector visible on phone width when labels wrap (#2577)", () => {
+      render(
+        <div dir={dir} style={{ width: 326 }}>
+          <ShipmentStatusStepper status="in_transit" testIdPrefix="phone" />
+        </div>
+      );
+
+      // jsdom has no layout, so assert the min-width contract that the 390px browser measurement relies on.
+      const connectors = DEFAULT_STEP_KEYS.flatMap((stepKey, index) => {
+        const stepWrapper = screen.getByTestId(`phone-status-step-${stepKey}`);
+        // Equal slots: a long label cannot grow its step and starve a neighboring connector.
+        expect(classTokens(stepWrapper)).toEqual(expect.arrayContaining(["min-w-0", "flex-1"]));
+        // The label column yields width to the connector instead of the reverse.
+        expect(classTokens(stepWrapper.firstElementChild)).toContain("min-w-0");
+
+        const stepConnectors = Array.from(stepWrapper.children).filter(
+          (child) => child.getAttribute("aria-hidden") === "true"
+        );
+        expect(stepConnectors).toHaveLength(index < DEFAULT_STEP_KEYS.length - 1 ? 1 : 0);
+        return stepConnectors;
+      });
+
+      expect(connectors).toHaveLength(4);
+      for (const connector of connectors) {
+        expect(classTokens(connector)).toEqual(
+          expect.arrayContaining(["min-w-3", "flex-1", "h-0.5", "mt-4", "-translate-y-1/2"])
+        );
+        expect(classTokens(connector)).not.toContain("min-w-0");
+      }
+
+      assertTopAlignedStepper(DEFAULT_STEP_KEYS, "phone");
+    });
   });
 });

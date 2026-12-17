@@ -25,6 +25,7 @@ import {
   useResourceList,
   useDecisionLog,
   useAuditLog,
+  useExecutionCards,
   useCodSummary,
   useResolveSettings,
 } from '@/lib/queries';
@@ -634,10 +635,29 @@ function WidgetBody({ widget }: { widget: Widget }) {
 
 // ---------- Widget bodies ----------
 
+interface WidgetRead {
+  isLoading: boolean;
+  isError: boolean;
+  refetch: () => unknown;
+}
+
+/**
+ * The widget body while its read loads, after it fails (with Retry) or when it has nothing to show;
+ * null once there is content. A failed read never looks like an empty one (#2573).
+ */
+function widgetState(read: WidgetRead, emptyHint?: string): ReactNode {
+  if (read.isLoading) return <StateView kind="loading" />;
+  if (read.isError) return <StateView kind="error" onRetry={() => void read.refetch()} />;
+  if (emptyHint) return <StateView kind="empty" hint={emptyHint} />;
+  return null;
+}
+
 function KpiStripWidget() {
   const { t } = useI18n();
-  const { data, isLoading } = useDashboardKpis();
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
+  const query = useDashboardKpis();
+  const { data } = query;
+  const state = widgetState(query, data?.length ? undefined : t('dashboard.widget.noKpis'));
+  if (state) return state;
   return (
     <div className="kpi-strip" style={{ borderTop: 'none' }}>
       {(data ?? []).map((k) => (
@@ -657,8 +677,10 @@ function KpiStripWidget() {
 function TasksQueueBody({ filter, limit }: { filter: Parameters<typeof useTasks>[0]; limit: number }) {
   const { t } = useI18n();
   const go = useConsoleNavigator();
-  const { data, isLoading } = useTasks(filter);
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
+  const query = useTasks(filter);
+  const state = widgetState(query);
+  if (state) return state;
+  const { data } = query;
   return (
     <DataTable
       columns={[
@@ -693,8 +715,10 @@ function TasksQueueBody({ filter, limit }: { filter: Parameters<typeof useTasks>
 function ShipmentsQueueBody({ filter, limit }: { filter?: string; limit: number }) {
   const { t } = useI18n();
   const go = useConsoleNavigator();
-  const { data, isLoading } = useResourceList<Record<string, unknown>>('shipments');
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
+  const query = useResourceList<Record<string, unknown>>('shipments');
+  const state = widgetState(query);
+  if (state) return state;
+  const { data } = query;
   const rows = data?.rows ?? [];
   // W13-2: derive at-risk via canonical isShipmentRisk() — `risk_flag` was a
   // fictional column on `public.shipments` and is not on the FE row interface.
@@ -721,8 +745,10 @@ function ShipmentsQueueBody({ filter, limit }: { filter?: string; limit: number 
 function SettlementsQueueBody({ limit }: { limit: number }) {
   const { t } = useI18n();
   const go = useConsoleNavigator();
-  const { data, isLoading } = useResourceList<Record<string, unknown>>('settlement_batches');
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
+  const query = useResourceList<Record<string, unknown>>('settlement_batches');
+  const state = widgetState(query);
+  if (state) return state;
+  const { data } = query;
   return (
     <DataTable
       columns={[
@@ -744,8 +770,10 @@ function SettlementsQueueBody({ limit }: { limit: number }) {
 function IntegrationsQueueBody({ limit }: { limit: number }) {
   const { t } = useI18n();
   const go = useConsoleNavigator();
-  const { data, isLoading } = useResourceList<Record<string, unknown>>('integration_plugins');
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
+  const query = useResourceList<Record<string, unknown>>('integration_plugins');
+  const state = widgetState(query);
+  if (state) return state;
+  const { data } = query;
   return (
     <DataTable
       columns={[
@@ -791,13 +819,25 @@ function ActivityFeedWidget({ config }: { config: Record<string, unknown> }) {
   const cfg = config as { source?: string; limit?: number };
   const limit = cfg.limit || 10;
   const canReadDecisionLog = useCapability(CAP.OBSERVABILITY_READ);
+  const canReadAuditLog = useCapability(CAP.AUDIT_LOG_READ);
+  const { t } = useI18n();
 
-  if (cfg.source === 'decision_log' && canReadDecisionLog) {
-    return <DecisionLogFeed limit={limit} />;
+  if (cfg.source === 'decision_log') {
+    return canReadDecisionLog ? (
+      <DecisionLogFeed limit={limit} />
+    ) : (
+      <StateView kind="denied" capability={CAP.OBSERVABILITY_READ} />
+    );
   }
-  if (cfg.source === 'audit_log') return <AuditLogFeed limit={limit} />;
+  if (cfg.source === 'audit_log') {
+    return canReadAuditLog ? (
+      <AuditLogFeed limit={limit} />
+    ) : (
+      <StateView kind="denied" capability={CAP.AUDIT_LOG_READ} hint={t('dashboard.widget.auditDenied')} />
+    );
+  }
   if (cfg.source === 'webhook_inbox') return <WebhookInboxFeed limit={limit} />;
-  return null;
+  return <div className="state__hint" style={{ padding: '12px' }}>{t('dashboard.widget.activityNotConfigured')}</div>;
 }
 
 /**
@@ -870,12 +910,14 @@ function settingsResolutionLabel(value: unknown, t: Translate): string {
 function DecisionLogFeed({ limit }: { limit: number }) {
   const { t, locale } = useI18n();
   const go = useConsoleNavigator();
-  const { data, isLoading } = useDecisionLog({ limit });
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
+  const query = useDecisionLog({ limit });
+  const { data } = query;
+  const state = widgetState(query, data?.length ? undefined : t('dashboard.widget.noDecisions'));
+  if (state) return state;
   return (
     <div className="activity-feed">
       {(data ?? []).map((d) => (
-        <div key={String(d.id)} className="activity-row" onClick={() => go('/insights/decisions')}>
+        <button key={String(d.id)} type="button" className="activity-row" onClick={() => go('/insights/decisions')}>
           <FeedTime at={d.timestamp} />
           <Chip
             size="xs"
@@ -888,7 +930,7 @@ function DecisionLogFeed({ limit }: { limit: number }) {
           <span style={{ fontSize: '10px', color: 'var(--ink-3)' }}>
             {decisionScopeLabel(d.resolved_from, t, locale)}
           </span>
-        </div>
+        </button>
       ))}
     </div>
   );
@@ -897,9 +939,10 @@ function DecisionLogFeed({ limit }: { limit: number }) {
 function AuditLogFeed({ limit }: { limit: number }) {
   const { user } = useIdentity();
   const { t } = useI18n();
-  const { data, isLoading, error } = useAuditLog({ limit });
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
-  if (error) return <div className="state__hint">{t('dashboard.widget.auditDenied')}</div>;
+  const query = useAuditLog({ limit });
+  const { data } = query;
+  const state = widgetState(query, data?.length ? undefined : t('dashboard.widget.noAudit'));
+  if (state) return state;
   return (
     <div className="activity-feed">
       {((data ?? []) as Array<Record<string, unknown>>).map((a, i) => (
@@ -933,9 +976,10 @@ function formatAuditReference(value: unknown, t: Translate): string {
 
 function WebhookInboxFeed({ limit }: { limit: number }) {
   const { t } = useI18n();
-  const { data, isLoading } = useResourceList<Record<string, unknown>>('webhook_inbox');
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
-  const rows = (data?.rows ?? []).slice(0, limit);
+  const query = useResourceList<Record<string, unknown>>('webhook_inbox');
+  const rows = (query.data?.rows ?? []).slice(0, limit);
+  const state = widgetState(query, rows.length ? undefined : t('dashboard.widget.noWebhooks'));
+  if (state) return state;
   return (
     <div className="activity-feed">
       {rows.map((wb, i) => {
@@ -961,27 +1005,30 @@ function WebhookInboxFeed({ limit }: { limit: number }) {
 function StatusGridWidget() {
   const { t } = useI18n();
   const go = useConsoleNavigator();
-  const { data, isLoading } = useResourceList<Record<string, unknown>>('provider_health_latest');
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
+  const query = useResourceList<Record<string, unknown>>('provider_health_latest');
+  const rows = query.data?.rows ?? [];
+  const state = widgetState(query, rows.length ? undefined : t('dashboard.widget.noProviders'));
+  if (state) return state;
   return (
     <div className="status-grid">
-      {(data?.rows ?? []).map((p, i) => (
-        <div
+      {rows.map((p, i) => (
+        <button
           key={`${p.provider_id ?? i}`}
+          type="button"
           className={`status-cell status-cell--${String(p.status)}`}
           onClick={() => {
             go('/integrations/health');
           }}
         >
-          <div className="mono" style={{ fontWeight: 600, fontSize: '11.5px' }}>{String(p.provider_id)}</div>
-          <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', marginTop: '2px' }}>
+          <span className="mono" style={{ fontWeight: 600, fontSize: '11.5px' }}>{String(p.provider_id)}</span>
+          <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', marginTop: '2px' }}>
             {String(p.status)}
-          </div>
-          <div className="mono" style={{ fontSize: '10.5px', marginTop: '4px' }}>
+          </span>
+          <span className="mono" style={{ fontSize: '10.5px', marginTop: '4px' }}>
             <span>{`${(Number(p.success_rate_24h ?? 0) * 100).toFixed(1)}%`}</span>
             <span style={{ marginInlineStart: '6px', color: 'var(--ink-3)' }}>{fill(t('dashboard.widget.latency'), { ms: String(p.avg_latency_ms ?? 0) })}</span>
-          </div>
-        </div>
+          </span>
+        </button>
       ))}
     </div>
   );
@@ -989,10 +1036,12 @@ function StatusGridWidget() {
 
 function RouteRunsCounters() {
   const { t } = useI18n();
-  const { data, isLoading } = useResourceList<Record<string, unknown>>('route_runs');
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
+  const query = useResourceList<Record<string, unknown>>('route_runs');
+  const rows = query.data?.rows ?? [];
+  const state = widgetState(query, rows.length ? undefined : t('dashboard.widget.noRouteRuns'));
+  if (state) return state;
   const counts: Record<string, number> = {};
-  (data?.rows ?? []).forEach((r) => {
+  rows.forEach((r) => {
     const status = String(r.status);
     counts[status] = (counts[status] || 0) + 1;
   });
@@ -1014,8 +1063,10 @@ function CodCounters() {
   // No hardcoded tenant fallback. In seed mode scope.tenant.id is populated
   // from seed.current_scope; in live mode IdentityProvider hydrates from
   // the real Supabase session. Empty string signals pre-auth/unset state.
-  const { data, isLoading } = useCodSummary({ tenant: scope.tenant?.id ?? '' });
-  if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
+  const query = useCodSummary({ tenant: scope.tenant?.id ?? '' });
+  const state = widgetState(query);
+  if (state) return state;
+  const { data } = query;
   const summary = (data ?? {}) as { expected?: number; collected?: number; remitted?: number; variance?: number };
   return (
     <div className="counter-board">
@@ -1040,10 +1091,12 @@ function CounterBoardWidget({ config }: { config: Record<string, unknown> }) {
 function ScopeCardWidget({ config }: { config: Record<string, unknown> }) {
   const cfg = config as { category?: string };
   const cat = cfg.category || 'pod.required_evidence';
-  const { data, isLoading } = useResolveSettings(cat);
+  const query = useResolveSettings(cat);
+  const { data } = query;
   const { scope } = useIdentity();
   const { t, tCount } = useI18n();
-  if (isLoading || !data) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
+  const state = widgetState(query, data ? undefined : t('dashboard.setting.notConfigured'));
+  if (state || !data) return state;
   // No hardcoded tenant fallback for the ScopePill display id; pull from
   // the active identity scope when the resolver reports a tenant winner.
   return (
@@ -1078,10 +1131,13 @@ function ScopeCardWidget({ config }: { config: Record<string, unknown> }) {
 function CommandsWidget({ config }: { config: Record<string, unknown> }) {
   const cfg = config as { limit?: number };
   const limit = cfg.limit || 5;
+  const { t } = useI18n();
+  // The registry is read synchronously and fails closed to an empty list, so it has no error state.
   const registry = useMemo(
-    () => api.getCommandRegistry() as CommandRegistryRow[],
+    () => (api.getCommandRegistry() as CommandRegistryRow[] | null) ?? [],
     [],
   );
+  if (!registry.length) return <StateView kind="empty" hint={t('dashboard.widget.noCommands')} />;
   return (
     <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
       {registry.slice(0, limit).map((c) => (
@@ -1202,16 +1258,10 @@ function CommandRow({ cmd }: { cmd: CommandRegistryRow }) {
 
 function PlanningOsWidget() {
   const { t } = useI18n();
-  const [cards, setCards] = useState<Array<{ issue_number: number; title: string; status: string }> | null>(null);
-  useEffect(() => {
-    (async () => {
-      const list = await ((api as unknown) as { listExecutionCards?: () => Promise<Array<{ issue_number: number; title: string; status: string }>> })
-        .listExecutionCards?.();
-      setCards(list ?? []);
-    })();
-  }, []);
-  if (cards == null) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
-  if (!cards.length) return <StateView kind="empty" hint={t('dashboard.widget.noCards')} />;
+  const query = useExecutionCards();
+  const cards = query.data ?? [];
+  const state = widgetState(query, cards.length ? undefined : t('dashboard.widget.noCards'));
+  if (state) return state;
   return (
     <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
       {cards.slice(0, 5).map((c) => (
