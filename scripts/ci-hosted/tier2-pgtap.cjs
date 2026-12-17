@@ -33,7 +33,17 @@ const RUNNER_PATHS = new Set([
   'scripts/ci-hosted/pgtap.cjs',
   'scripts/ci-hosted/tier2-pgtap.cjs',
   'scripts/ci-hosted/db-ephemeral.cjs',
+  'scripts/ci-hosted/backend.cjs',
+  'scripts/ci-hosted/images.cjs',
+  'scripts/ci-hosted/partition-lookback.sql',
+  'scripts/tests/run-pgtap-cloud.js',
+  'config/ci/hosted-supabase-images.json',
+  'supabase/config.toml',
 ]);
+
+// Only completed conclusions where the guard actually ran qualify as a verified prior base.
+const QUALIFYING_RUN_CONCLUSIONS = new Set(['success', 'failure', 'timed_out']);
+const ACTIONS_RUNS_PER_PAGE = 10;
 
 const DEFAULT_JOB_TIMEOUT_MINUTES = 10;
 const LOG_CAPTURE_MARGIN_MS = 60_000;
@@ -147,16 +157,25 @@ async function fetchLastCompletedMainGuardSha({
   fetchImpl = globalThis.fetch,
   workflowFile = 'main-fast-guard.yml',
   headSha = '',
+  perPage = ACTIONS_RUNS_PER_PAGE,
 } = {}) {
+  const inGithubActions = String(env.GITHUB_ACTIONS || '').trim().toLowerCase() === 'true';
   const token = String(env.GITHUB_TOKEN || '').trim();
   const repo = String(env.GITHUB_REPOSITORY || '').trim();
   const currentRunId = String(env.GITHUB_RUN_ID || '').trim();
-  if (!token || !/^[\w.-]+\/[\w.-]+$/.test(repo) || typeof fetchImpl !== 'function') return null;
+  if (!token || !/^[\w.-]+\/[\w.-]+$/.test(repo) || typeof fetchImpl !== 'function') {
+    if (inGithubActions) {
+      return { status: 'error', reason: 'missing-github-context' };
+    }
+    return { status: 'skipped' };
+  }
 
+  const pageSize = Number.isInteger(perPage) && perPage > 0 ? perPage : ACTIONS_RUNS_PER_PAGE;
   const apiBase = String(env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '');
-  const url = `${apiBase}/repos/${repo}/actions/workflows/${workflowFile}/runs?branch=main&event=push&status=completed&per_page=10`;
+  const url = `${apiBase}/repos/${repo}/actions/workflows/${workflowFile}/runs?branch=main&event=push&status=completed&per_page=${pageSize}`;
+  let response;
   try {
-    const response = await fetchImpl(url, {
+    response = await fetchImpl(url, {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json',
@@ -164,19 +183,55 @@ async function fetchLastCompletedMainGuardSha({
       },
       signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok) return null;
-    const payload = await response.json();
-    const runs = Array.isArray(payload?.workflow_runs) ? payload.workflow_runs : [];
-    for (const item of runs) {
-      if (currentRunId && String(item?.id || '') === currentRunId) continue;
-      if (item?.conclusion === 'cancelled' || item?.conclusion === 'skipped') continue;
-      const sha = String(item?.head_sha || '').trim();
-      if (SHA_RE.test(sha) && sha !== headSha) return sha;
-    }
-    return null;
-  } catch {
-    return null;
+  } catch (error) {
+    const reason = error?.name === 'TimeoutError' || error?.name === 'AbortError'
+      ? 'request-timeout'
+      : 'network-error';
+    return { status: 'error', reason };
   }
+
+  if (!response || !response.ok) {
+    return { status: 'error', reason: `http-${response?.status || 'unknown'}` };
+  }
+
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    return { status: 'error', reason: 'invalid-json' };
+  }
+
+  if (!payload || !Array.isArray(payload.workflow_runs)) {
+    return { status: 'error', reason: 'invalid-payload' };
+  }
+
+  const runs = payload.workflow_runs;
+  if (runs.length === 0) {
+    return { status: 'empty' };
+  }
+
+  let sawNonQualifying = false;
+  for (const item of runs) {
+    if (currentRunId && String(item?.id || '') === currentRunId) continue;
+    const sha = String(item?.head_sha || '').trim();
+    if (sha && sha === headSha) continue;
+
+    const conclusion = typeof item?.conclusion === 'string' ? item.conclusion.trim() : '';
+    if (!QUALIFYING_RUN_CONCLUSIONS.has(conclusion)) {
+      sawNonQualifying = true;
+      continue;
+    }
+
+    if (SHA_RE.test(sha) && sha !== ZERO_SHA) {
+      return { status: 'found', sha };
+    }
+    sawNonQualifying = true;
+  }
+
+  if (!sawNonQualifying && runs.length < pageSize) {
+    return { status: 'empty' };
+  }
+  return { status: 'exhausted' };
 }
 
 function ensureReachableCommit(sha, headSha, read) {
@@ -186,9 +241,6 @@ function ensureReachableCommit(sha, headSha, read) {
     if (read(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
       // Bounded deepen covers multi-commit pushes and cancelled-run bursts without unshallowing full history.
       read(['fetch', '--no-tags', '--filter=blob:none', '--deepen=50', 'origin', headSha]);
-      if (!isCommitPresent(sha, read)) {
-        read(['fetch', '--no-tags', '--filter=blob:none', '--depth=1', 'origin', sha]);
-      }
     }
   } catch {
     return false;
@@ -209,15 +261,40 @@ async function resolvePushSelection({
   try {
     headSha = read(['rev-parse', '--verify', `${head}^{commit}`]).trim();
   } catch {
-    return selectTier2Pgtap(null, { existingFiles, fallbackReason: 'unresolvable-head-sha' });
+    return {
+      ...selectTier2Pgtap(null, { existingFiles, fallbackReason: 'unresolvable-head-sha' }),
+      baseSha: null,
+      headSha: null,
+      baseSource: 'fallback',
+    };
   }
 
   const normalizedBefore = String(before || '').trim();
   const validBefore = SHA_RE.test(normalizedBefore) && normalizedBefore !== ZERO_SHA ? normalizedBefore : '';
 
-  const priorSha = lastCompletedSha !== undefined
-    ? lastCompletedSha
-    : await fetchLastCompletedMainGuardSha({ env, fetchImpl, headSha });
+  let priorSha = null;
+  if (lastCompletedSha !== undefined) {
+    priorSha = lastCompletedSha;
+  } else {
+    const lookup = await fetchLastCompletedMainGuardSha({ env, fetchImpl, headSha });
+    if (lookup.status === 'found') {
+      priorSha = lookup.sha;
+    } else if (lookup.status === 'exhausted') {
+      return {
+        ...selectTier2Pgtap(null, { existingFiles, fallbackReason: 'cancelled-run-burst-exhausted' }),
+        baseSha: null,
+        headSha,
+        baseSource: 'fallback',
+      };
+    } else if (lookup.status !== 'empty' && lookup.status !== 'skipped') {
+      return {
+        ...selectTier2Pgtap(null, { existingFiles, fallbackReason: 'actions-lookup-failed' }),
+        baseSha: null,
+        headSha,
+        baseSource: 'fallback',
+      };
+    }
+  }
 
   let baseSha = '';
   let baseSource = 'before';
@@ -614,8 +691,11 @@ module.exports = {
   PGTAP_PREFIX,
   MIGRATIONS_PREFIX,
   RUNNER_PATHS,
+  QUALIFYING_RUN_CONCLUSIONS,
+  ACTIONS_RUNS_PER_PAGE,
   selectTier2Pgtap,
   parseNameStatusZ,
+  ensureReachableCommit,
   resolvePushSelection,
   fetchLastCompletedMainGuardSha,
   parseSelectedFiles,
