@@ -18,13 +18,13 @@ const placeholders = (text: string) =>
 
 describe("Arabic catalog for route operations workspace", () => {
   it.each([
-    ["routeOperations.errors.loadCommands", "تعذر تحميل سجل أوامر سير العمل لعمليات المسارات."],
+    ["routeOperations.errors.loadCommands", "تعذر تحميل إجراءات سير العمل لعمليات المسارات."],
     ["routeOperations.summary.timelineLanes", "مسارات الجدول الزمني"],
     ["routeOperations.summary.workflowCommands", "أوامر سير العمل"],
     ["routeOperations.lanes.openLane", "فتح المسار"],
     ["routeOperations.lanes.openLaneCommands", "فتح سير العمل ({count})"],
     ["routeOperations.monitor.title", "إعدادات مراقبة المسار الجاهزة"],
-    ["routeOperations.monitor.commandRegistryWarning", "سجل الأوامر غير متاح لإعدادات مراقبة المسار الجاهزة ({detail})."],
+    ["routeOperations.monitor.commandRegistryWarning", "إعدادات مراقبة المسار الجاهزة غير متاحة لأن الإجراءات لم تُحمَّل ({detail})."],
     ["routeOperations.monitor.signals.enabled", "مفعّل"],
     ["routeOperations.constraints.title", "ضوابط القيود"],
     ["routeOperations.constraints.openSettingsRequests", "فتح طلبات الإعدادات"],

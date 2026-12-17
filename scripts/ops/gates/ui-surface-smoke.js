@@ -267,7 +267,7 @@ async function checkUrl({ label, url, timeoutMs, retries, retryDelayMs, fetchImp
       };
     } catch (err) {
       lastErr = err;
-      if (isRedirectLoopError(err)) {
+      if (attemptLimit > 1 && isRedirectLoopError(err)) {
         try {
           const redirectProbe = await probeManualRedirect(url, { timeoutMs, fetchImpl });
           if (redirectProbe) {

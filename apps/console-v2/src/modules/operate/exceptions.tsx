@@ -40,11 +40,11 @@ import {
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-// W54-C — strict canonical lookup resolver for chip tone (NO inline ternaries).
+import { catalogLabel } from '@/lib/decision-labels';
 import { lookupRow } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
-import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
+import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 
 // Wave 6 schema-drift remediation (OPERATIONS Section 4):
 // FE TaskRow annotated against canonical `public.tasks` (registry projection
@@ -236,14 +236,35 @@ function RecommendedChip({ task }: { task: TaskRow }) {
   }
   const row = lookupRow('ndr_branch_next_action', data) as { tone?: string; label?: string } | null;
   const tone = (row?.tone as 'good' | 'warn' | 'danger' | 'info' | undefined) ?? 'danger';
-  // Chip label keeps the raw canonical action value (e.g. `reschedule`)
-  // so the operator sees the SSOT enum identifier directly.
-  return <Chip size="xs" kind={tone} label={data} />;
+  return <Chip size="xs" kind={tone} label={recommendationLabel(data, t)} />;
+}
+
+function recommendationLabel(action: string, t: Translate) {
+  switch (action) {
+    case 'retry':
+    case 'reattempt':
+      return t('common.retry');
+    case 'reschedule':
+      return t('common.reschedule');
+    case 'cancel':
+      return t('common.cancel');
+    case 'reassign':
+      return t('common.reassign');
+    case 'rtb':
+    case 'return_to_branch':
+    case NDR_RETURN_TO_BRANCH_ACTION:
+      return t('exceptions.returnToBranch');
+    case 'return_to_sender':
+      return t('exceptions.recommendation.sender_return');
+    default:
+      return catalogLabel(t, 'exceptions.recommendation', action) ?? t('exceptions.recommendation.other');
+  }
 }
 
 export function ExceptionsModule() {
   const fieldId = useId();
   const t = useT();
+  const tCount = useTCount();
   const { fmtDateTime, fmtTime } = useI18n();
   const { scope } = useIdentity();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
@@ -703,7 +724,7 @@ export function ExceptionsModule() {
         .filter((r): r is TaskRow => Boolean(r));
       try {
         await Promise.all(okRows.map((r) => applyExceptionResolutionWithReadback(r, resolution)));
-        pushToast(fill(t('exceptions.toast.bulkApplied'), { n: okRows.length }), 'good');
+        pushToast(tCount('exceptions.toast.bulkApplied', okRows.length), 'good');
         modal.close();
       } catch (err) {
         notifyExceptionResolutionError(err);
@@ -871,7 +892,7 @@ export function ExceptionsModule() {
                 await Promise.all(
                   rs.map((r) => transition.mutateAsync({ taskId: r.id, transition: { next_status: nextStatus } })),
                 );
-                pushToast(fill(t('exceptions.toast.escalatedMany'), { n: rs.length }), 'warn');
+                pushToast(tCount('exceptions.toast.escalatedMany', rs.length), 'warn');
               },
             },
           ]}
@@ -965,6 +986,7 @@ export function ExceptionsModule() {
 
 function ExceptionResolutionReadbackPanel({ readback }: { readback: ExceptionResolutionReadback }) {
   const t = useT();
+  const tCount = useTCount();
   return (
     <section
       className="panel"
@@ -987,8 +1009,8 @@ function ExceptionResolutionReadbackPanel({ readback }: { readback: ExceptionRes
           k={t('exceptions.kv.queueStatus')}
           v={
             readback.rowVisible
-              ? fill(t('exceptions.readback.queueUpdated'), { n: readback.queueCount, status: readback.rowStatus })
-              : fill(t('exceptions.readback.queueAwaiting'), { n: readback.queueCount })
+              ? fill(tCount('exceptions.readback.queueUpdated', readback.queueCount), { status: readback.rowStatus })
+              : tCount('exceptions.readback.queueAwaiting', readback.queueCount)
           }
         />
       </div>

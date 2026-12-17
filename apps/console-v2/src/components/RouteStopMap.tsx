@@ -1,3 +1,4 @@
+import { useFmtNumber } from '@/lib/i18n';
 import { GeoPointMap, type GeoPoint } from './GeoPointMap';
 import type { MapBounds } from './OpenStreetMapTileLayer';
 
@@ -102,6 +103,7 @@ export function buildRouteStopGeoPoints(
   stops: RouteStopMapStop[],
   shipments: RouteStopMapShipment[],
   geocodes: RouteStopMapGeocode[],
+  formatNumber: (value: number) => string = String,
 ): GeoPoint[] {
   const shipmentById = new Map(shipments.map((shipment) => [shipment.id, shipment]));
   const geocodeByAddressId = new Map<string, RouteStopMapGeocode>();
@@ -115,7 +117,7 @@ export function buildRouteStopGeoPoints(
   }
 
   return stops
-    .map<GeoPoint | null>((stop) => {
+    .map<GeoPoint | null>((stop, index) => {
       const shipment = shipmentById.get(stop.shipment_id);
       const addressId = shipmentAddressId(shipment);
       const geocode = addressId ? geocodeByAddressId.get(addressId) : undefined;
@@ -123,13 +125,15 @@ export function buildRouteStopGeoPoints(
       const lng = toNumber(geocode?.longitude ?? geocode?.lng);
       if (lat == null || lng == null) return null;
       const confidence = toNumber(geocode?.confidence_score ?? geocode?.confidence);
-      const sequence = Number.isFinite(Number(stop.sequence_order)) ? `#${stop.sequence_order}` : 'Stop';
-      const label = `${sequence} ${shipment?.tracking_number ?? stop.shipment_id}`;
+      const order = stop.sequence_order ?? index + 1;
+      const sequence = `#${formatNumber(Number.isFinite(order) ? order : index + 1)}`;
+      const label = shipment?.tracking_number ? `${sequence} ${shipment.tracking_number}` : sequence;
       return {
         id: stop.id,
         lat,
         lng,
         label,
+        badge: sequence,
         detail: [
           geocode?.provider_name ? `${geocode.provider_name} geocode` : 'geocoded stop',
           confidence != null ? `${Math.round(confidence * 100)}%` : null,
@@ -153,7 +157,8 @@ export function RouteStopMap({
   emptyLabel = 'No geocoded stops for this route yet.',
   testId = 'route-stop-map',
 }: RouteStopMapProps) {
-  const points = buildRouteStopGeoPoints(stops, shipments, geocodes);
+  const formatNumber = useFmtNumber();
+  const points = buildRouteStopGeoPoints(stops, shipments, geocodes, formatNumber);
 
   return (
     <div data-testid={testId}>

@@ -3,6 +3,9 @@
 import { chromium } from 'playwright';
 
 const BASE = process.env.VERIFY_BASE || 'http://localhost:5175';
+const ROUTE_READY_TIMEOUT_MS = Number(process.env.SMOKE_ROUTE_READY_TIMEOUT_MS || 5000);
+const waitVisible = (page, selector, timeout = ROUTE_READY_TIMEOUT_MS) =>
+  page.locator(selector).first().waitFor({ state: 'visible', timeout }).catch(() => {});
 const results = [];
 const log = (name, ok, detail = '') => {
   results.push({ name, ok, detail });
@@ -19,7 +22,7 @@ const log = (name, ok, detail = '') => {
 
   // 1. Dashboard renders KPI strip
   await page.goto(`${BASE}/`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '.kpi');
   log('Dashboard renders', (await page.locator('.kpi').count()) >= 4, `${await page.locator('.kpi').count()} KPI cards`);
 
   // 2. Sidebar nav has all 9 domains
@@ -29,7 +32,7 @@ const log = (name, ok, detail = '') => {
   // 3. Shipments page → table renders → row click opens drawer
   //
   // Drawer-open robustness (W15 close-out fix): the previous test used a
-  // bare `waitForTimeout(500)` after the row click and counted `.drawer`
+  // bare fixed timeout after the row click and counted `.drawer`
   // synchronously. That races React hydration on a freshly-compiled dev
   // server (the click can land before the row's onClick handler is wired
   // up, and Radix's `Dialog.Portal` mount + the `.is-open`
@@ -42,7 +45,6 @@ const log = (name, ok, detail = '') => {
   const DRAWER_OPEN_TIMEOUT_MS = Number(process.env.SMOKE_DRAWER_OPEN_TIMEOUT_MS || 5000);
   const DRAWER_CLOSE_TIMEOUT_MS = Number(process.env.SMOKE_DRAWER_CLOSE_TIMEOUT_MS || 3000);
   await page.goto(`${BASE}/operate/shipments`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
   // Wait for at least one row to actually be present (interactable) before
   // we click — avoids racing the hydration that wires the onRowClick
   // handler.
@@ -51,7 +53,7 @@ const log = (name, ok, detail = '') => {
   log('Shipments table renders', shipmentRows >= 5, `${shipmentRows} rows`);
 
   await page.locator('.dt__table tbody tr').first().click();
-  // Active wait for the drawer instead of a fixed `waitForTimeout` — the
+  // Active wait for the drawer instead of a fixed timeout — the
   // drawer is rendered through Radix `Dialog.Portal` and its `.is-open`
   // class is gated on a `requestAnimationFrame`, so the first frame after
   // click can briefly miss the selector. waitForSelector resolves as soon
@@ -78,12 +80,24 @@ const log = (name, ok, detail = '') => {
   const themeBtn = page.locator('#btn-theme, [aria-label*="theme" i], [title*="theme" i]').first();
   if (await themeBtn.count()) {
     await themeBtn.click();
-    await page.waitForTimeout(300);
+    await page
+      .waitForFunction(
+        (prev) => document.documentElement.dataset.theme !== prev,
+        startTheme,
+        { timeout: 3000 },
+      )
+      .catch(() => {});
     const newTheme = await page.evaluate(() => document.documentElement.dataset.theme);
     log('Theme toggle', startTheme !== newTheme, `${startTheme} → ${newTheme}`);
     // restore
     await themeBtn.click();
-    await page.waitForTimeout(200);
+    await page
+      .waitForFunction(
+        (expected) => document.documentElement.dataset.theme === expected,
+        startTheme,
+        { timeout: 3000 },
+      )
+      .catch(() => {});
   } else {
     log('Theme toggle', false, 'button not found');
   }
@@ -94,44 +108,56 @@ const log = (name, ok, detail = '') => {
   const langBtn = page.locator('#btn-lang, [aria-label*="language" i], [aria-label*="locale" i]').first();
   if (await langBtn.count()) {
     await langBtn.click();
-    await page.waitForTimeout(300);
+    await page
+      .waitForFunction(
+        (prev) => document.documentElement.lang !== prev,
+        startLang,
+        { timeout: 3000 },
+      )
+      .catch(() => {});
     const newLang = await page.evaluate(() => document.documentElement.lang);
     const newDir = await page.evaluate(() => document.documentElement.dir);
     log('Locale toggle', startLang !== newLang, `${startLang}/${startDir} → ${newLang}/${newDir}`);
     // restore
     await langBtn.click();
-    await page.waitForTimeout(200);
+    await page
+      .waitForFunction(
+        (expected) => document.documentElement.lang === expected,
+        startLang,
+        { timeout: 3000 },
+      )
+      .catch(() => {});
   } else {
     log('Locale toggle', false, 'button not found');
   }
 
   // 7. Workflow Studio: bezier graph renders
   await page.goto(`${BASE}/workflows/templates`, { waitUntil: 'load' });
-  await page.waitForTimeout(900);
+  await waitVisible(page, '.wf-node, .wf-tpl-card');
   const wfNodes = await page.locator('.wf-node, .wf-tpl-card').count();
   log('Workflow Studio nodes', wfNodes >= 3, `${wfNodes} cards/nodes`);
 
   // 8. Review Queue: SLA rings render
   await page.goto(`${BASE}/workflows/review-queue`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '.wf-rq-row, [class*="rq-row"]');
   const taskRows = await page.locator('.wf-rq-row, [class*="rq-row"]').count();
   log('Review queue rows', taskRows >= 1, `${taskRows} task rows`);
 
   // 9. Settings page: scope ladder visualizer
   await page.goto(`${BASE}/platform/config`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '.ladder__step, [class*="ladder"]');
   const ladderSteps = await page.locator('.ladder__step, [class*="ladder"]').count();
   log('Scope ladder visualizer', ladderSteps >= 1, `${ladderSteps} ladder elements`);
 
   // 10. Status bar evidence heartbeat (should be live)
   await page.goto(`${BASE}/`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '.status-evidence, [class*="evidence"]');
   const evidenceText = await page.locator('.status-evidence, [class*="evidence"]').first().textContent().catch(() => '');
   log('Statusbar evidence heartbeat', !!evidenceText, evidenceText?.slice(0, 60) || 'no text');
 
   // 11. CLAIM-B · Route Plans page renders DataTable rows.
   await page.goto(`${BASE}/operate/route-plans`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '.dt__table tbody tr');
   const planRows = await page.locator('.dt__table tbody tr').count();
   log('Route Plans table renders', planRows >= 3, `${planRows} plan rows`);
 
@@ -147,7 +173,8 @@ const log = (name, ok, detail = '') => {
 
   // 13. CLAIM-B · Dispatch canvas renders 3 panes + KPI strip.
   await page.goto(`${BASE}/operate/dispatch`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '.pane');
+  await waitVisible(page, '.run-row');
   const dispatchPanes = await page.locator('.pane').count();
   log('Dispatch 3-pane layout', dispatchPanes === 3, `${dispatchPanes} panes`);
   const dispatchRuns = await page.locator('.run-row').count();
@@ -155,7 +182,7 @@ const log = (name, ok, detail = '') => {
 
   // 14. CLAIM-B · Tracking map renders SVG canvas + clustering pill.
   await page.goto(`${BASE}/operate/tracking-map`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '.map-canvas svg');
   const mapCanvas = await page.locator('.map-canvas svg').count();
   log('Tracking map SVG canvas', mapCanvas >= 1, mapCanvas ? `${mapCanvas} svg layers present` : 'svg missing');
   const mapPill = await page.locator('text=Clustering policy').count();
@@ -163,7 +190,8 @@ const log = (name, ok, detail = '') => {
 
   // 15. Basket operations page renders KPI strip and row drawer.
   await page.goto(`${BASE}/operate/baskets`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '[data-testid="baskets-kpi-strip"] .kpi');
+  await waitVisible(page, '.dt__table tbody tr');
   const basketKpis = await page.locator('[data-testid="baskets-kpi-strip"] .kpi').count();
   log('Baskets KPI strip', basketKpis >= 4, `${basketKpis} KPI cards`);
   await page.locator('.dt__table tbody tr').first().click();
@@ -175,19 +203,19 @@ const log = (name, ok, detail = '') => {
 
   // 16. Driver applications intake review queue renders the KPI strip.
   await page.goto(`${BASE}/operate/fleet/driver-applications`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '.kpi');
   const driverApplicationKpis = await page.locator('.kpi').count();
   log('Driver applications queue renders', driverApplicationKpis >= 4, `${driverApplicationKpis} KPI cards`);
 
   // 17. Onboarding readiness page renders readiness proof.
   await page.goto(`${BASE}/platform/onboarding-readiness`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '[data-testid="onboarding-readiness-status"]');
   const readinessProof = await page.locator('[data-testid="onboarding-readiness-status"]').count();
   log('Onboarding readiness proof', readinessProof >= 1, `${readinessProof} proof chips`);
 
   // 18. Release proof governance page renders proof KPI strip.
   await page.goto(`${BASE}/platform/release-proof`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '[data-testid="release-proof-kpis"] .kpi');
   const releaseProofKpis = await page.locator('[data-testid="release-proof-kpis"] .kpi').count();
   log('Release proof governance renders', releaseProofKpis >= 4, `${releaseProofKpis} KPI cards`);
 
@@ -195,7 +223,7 @@ const log = (name, ok, detail = '') => {
   //     Open Shipments → click first row → click "Reschedule…" → set date →
   //     verify window chips render.
   await page.goto(`${BASE}/operate/shipments`, { waitUntil: 'load' });
-  await page.waitForTimeout(800);
+  await waitVisible(page, '.dt__table tbody tr', DRAWER_OPEN_TIMEOUT_MS);
   await page.locator('.dt__table tbody tr').first().click();
   // Active-wait for the drawer footer rather than a fixed 400 ms timeout
   // — Reschedule lives in the footer and the same Radix Portal +
@@ -204,14 +232,14 @@ const log = (name, ok, detail = '') => {
   const rescheduleBtn = page.locator('.drawer__footer button', { hasText: /Reschedule/ }).first();
   if (await rescheduleBtn.count()) {
     await rescheduleBtn.click();
-    await page.waitForTimeout(300);
     const dateInput = page.locator('[data-testid="reschedule-date"]');
+    await dateInput.first().waitFor({ state: 'visible', timeout: DRAWER_OPEN_TIMEOUT_MS }).catch(() => {});
     const dateVisible = await dateInput.count();
     if (dateVisible) {
       // Real Chromium accepts page.fill for type="date" — use it (most
       // reliable across React-controlled inputs).
       await dateInput.fill('2026-04-26');
-      await page.waitForTimeout(500);
+      await waitVisible(page, '[data-testid^="reschedule-window-win_"]', 3000);
       let windowChips = await page.locator('[data-testid^="reschedule-window-win_"]').count();
       if (windowChips === 0) {
         // Fallback: synthesize change events explicitly.
@@ -222,7 +250,7 @@ const log = (name, ok, detail = '') => {
           input.dispatchEvent(new Event('input', { bubbles: true }));
           input.dispatchEvent(new Event('change', { bubbles: true }));
         });
-        await page.waitForTimeout(500);
+        await waitVisible(page, '[data-testid^="reschedule-window-win_"]', 3000);
         windowChips = await page.locator('[data-testid^="reschedule-window-win_"]').count();
       }
       log('Reschedule modal slot picker', windowChips >= 2, `${windowChips} window chips for 2026-04-26`);
@@ -230,7 +258,7 @@ const log = (name, ok, detail = '') => {
       log('Reschedule modal slot picker', false, 'date input not found');
     }
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
+    await dateInput.first().waitFor({ state: 'hidden', timeout: DRAWER_CLOSE_TIMEOUT_MS }).catch(() => {});
   } else {
     log('Reschedule modal slot picker', false, 'Reschedule button not found in drawer footer');
   }

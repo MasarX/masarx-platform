@@ -13,7 +13,7 @@ const messages: CatalogShape<typeof English> = {
     },
   },
   cod: {
-    denied: 'ليس لديك إذن لعرض تقارير الدفع عند الاستلام (cod.read).',
+    denied: 'ليس لديك إذن لعرض تقارير الدفع عند الاستلام.',
     policy: {
       notReadyTitle: 'سياسة الدفع عند الاستلام غير جاهزة',
       notReadyHint: 'مهلة التسليم وحدود الفروقات غير موجودة في الإعدادات المالية. زامِن الإعدادات قبل مطابقة مبالغ الدفع عند الاستلام.',
@@ -26,6 +26,28 @@ const messages: CatalogShape<typeof English> = {
       incomplete: 'إجماليات إقفال الدفع عند الاستلام غير مكتملة. زامِن إجماليات الدفع قبل المطابقة.',
     },
     entriesUnavailable: 'قيود الدفع عند الاستلام غير متاحة',
+    status: {
+      open: 'مفتوح',
+      locked: 'مقفل',
+      approved: 'معتمد',
+      posted: 'مُرحَّل',
+      pending: 'قيد الانتظار',
+      collected: 'تم التحصيل',
+      shortfall: 'عجز',
+      remitted: 'تم التحويل',
+      handed_over: 'تم التسليم',
+      running: 'قيد التشغيل',
+      in_progress: 'قيد التنفيذ',
+      succeeded: 'نجحت العملية',
+      failed: 'فشلت العملية',
+      timeout: 'انتهاء المهلة',
+      timed_out: 'انتهت المهلة',
+      skipped: 'تم التخطي',
+      cancelled: 'ملغى',
+      canceled: 'ملغى',
+      stopped: 'متوقف',
+      paused: 'متوقف مؤقتًا',
+    },
     unknownStatus: 'حالة غير معروفة',
     reasons: {
       contextMissingBranch: 'يتطلب سير عمل تسوية الدفع عند الاستلام سياق فرع الشحنة.',
@@ -163,7 +185,7 @@ const messages: CatalogShape<typeof English> = {
     kpi: {
       variance: 'التباين',
       expectedDelta: 'من تحصيلات التسليم',
-      gateTriggers: 'تُفعِّل البوابة',
+      exceeded: 'تجاوز الفرق الحد المسموح به',
       tolerance: 'السماحية {amount}',
     },
     actions: {
@@ -274,7 +296,7 @@ const messages: CatalogShape<typeof English> = {
       updateDraft: 'تحديث المسودة',
     },
     states: {
-      denied: 'ليس لديك إذن لعرض الفوترة (billing.read).',
+      denied: 'ليس لديك إذن لعرض الفوترة.',
       policyMissingTitle: 'سياسة الفوترة غير مُعدّة',
       policyMissingHint: 'إعداد تقادم المتأخرات مفقود. اطلب من المسؤول إكمال إعداد سياسة الفوترة قبل استخدام هذه الصفحة.',
     },
@@ -570,7 +592,7 @@ const messages: CatalogShape<typeof English> = {
     },
   },
   settlements: {
-    denied: 'ليس لديك إذن لعرض التسويات (settlements.read).',
+    denied: 'ليس لديك إذن لعرض التسويات.',
     loadError: 'تعذّر تحميل دفعات التسوية',
     policyMissing: {
       title: 'سياسة التسوية غير مضبوطة',
@@ -653,7 +675,7 @@ const messages: CatalogShape<typeof English> = {
     noBatches: 'لا توجد دفعات',
   },
   disputes: {
-    denied: 'ليست لديك صلاحية عرض النزاعات (disputes.read).',
+    denied: 'ليست لديك صلاحية عرض النزاعات.',
     loadErrorTitle: 'تعذّر تحميل النزاعات',
     policyMissingTitle: 'سياسة حل النزاعات غير موجودة',
     policyMissingHint: 'اضبط مهلة حل النزاعات قبل استخدام هذه الصفحة.',

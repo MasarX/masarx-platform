@@ -36,8 +36,7 @@ describe('workflow engine lifecycle semantics', () => {
     connectionString: process.env.DATABASE_URL,
   });
 
-  const workflowRunIds = [];
-  const workflowTemplateIds = [];
+  let client;
   const insertedSettings = [];
   let templateId = null;
   let templateName = null;
@@ -45,7 +44,7 @@ describe('workflow engine lifecycle semantics', () => {
   let clientId = null;
 
   async function createWorkflowTemplate({ name, description, steps }) {
-    const { rows: templateRows } = await pool.query(
+    const { rows: templateRows } = await client.query(
       `
         INSERT INTO workflow_templates (
           name, description, version, status, scope_type, scope_id, created_at, updated_at
@@ -57,10 +56,9 @@ describe('workflow engine lifecycle semantics', () => {
     );
 
     const workflowTemplateId = templateRows[0].id;
-    workflowTemplateIds.push(workflowTemplateId);
 
     for (const step of steps) {
-      await pool.query(
+      await client.query(
         `
           INSERT INTO workflow_template_steps (
             workflow_template_id,
@@ -115,13 +113,11 @@ describe('workflow engine lifecycle semantics', () => {
       ...contextOverrides,
     };
 
-    const { rows } = await pool.query(
+    const { rows } = await client.query(
       'SELECT public.start_workflow_run($1::uuid, $2::jsonb) AS run_id',
       [workflowTemplateId, workflowContext],
     );
-    const runId = rows[0].run_id;
-    workflowRunIds.push(runId);
-    return runId;
+    return rows[0].run_id;
   }
 
   async function progressWorkflow(functionName, runId, operationResult = {}) {
@@ -129,7 +125,7 @@ describe('workflow engine lifecycle semantics', () => {
       throw new Error(`Unsupported workflow function: ${functionName}`);
     }
 
-    const { rows } = await pool.query(
+    const { rows } = await client.query(
       `SELECT public.${functionName}($1::uuid, $2::jsonb) AS result`,
       [runId, JSON.stringify(operationResult)],
     );
@@ -138,7 +134,7 @@ describe('workflow engine lifecycle semantics', () => {
   }
 
   async function readWorkflowState(runId) {
-    const { rows: workflowRows } = await pool.query(
+    const { rows: workflowRows } = await client.query(
       `
         SELECT workflow_status, current_step_id, completed_at, context, failure_reason, last_error
         FROM public.workflow_runs
@@ -147,7 +143,7 @@ describe('workflow engine lifecycle semantics', () => {
       [runId],
     );
 
-    const { rows: stepRows } = await pool.query(
+    const { rows: stepRows } = await client.query(
       `
         SELECT
           sequence_order,
@@ -277,28 +273,27 @@ describe('workflow engine lifecycle semantics', () => {
     );
   });
 
+  // Keep every run and its intermediate steps invisible to other worker sessions.
+  beforeEach(async () => {
+    client = await pool.connect();
+    await client.query('BEGIN');
+  });
+
+  afterEach(async () => {
+    if (!client) return;
+    try {
+      await client.query('ROLLBACK');
+    } finally {
+      client.release();
+      client = null;
+    }
+  });
+
   afterAll(async () => {
     try {
-      if (workflowRunIds.length) {
-        await pool.query(
-          `DELETE FROM workflow_run_steps WHERE workflow_run_id = ANY($1::uuid[])`,
-          [workflowRunIds],
-        );
-        await pool.query(
-          `DELETE FROM workflow_runs WHERE id = ANY($1::uuid[])`,
-          [workflowRunIds],
-        );
-      }
-
-      for (const cleanupTemplateId of new Set([templateId, ...workflowTemplateIds].filter(Boolean))) {
-        await pool.query(
-          `DELETE FROM workflow_template_steps WHERE workflow_template_id = $1`,
-          [cleanupTemplateId],
-        );
-        await pool.query(
-          `DELETE FROM workflow_templates WHERE id = $1`,
-          [cleanupTemplateId],
-        );
+      if (templateId) {
+        await pool.query('DELETE FROM workflow_template_steps WHERE workflow_template_id = $1', [templateId]);
+        await pool.query('DELETE FROM workflow_templates WHERE id = $1', [templateId]);
       }
       if (insertedSettings.length) {
         for (const entry of insertedSettings) {
@@ -332,29 +327,51 @@ describe('workflow engine lifecycle semantics', () => {
     }
   });
 
-  test('workflow transitions through lifecycle states and records decision data', async () => {
-    const { rows } = await pool.query(
-      'SELECT start_workflow_run($1::uuid, $2::jsonb) AS run_id',
-      [
-        templateId,
-        {
-          organization_id: organizationId,
-          client_id: clientId,
-          tracking_scope_type: 'client',
-          tracking_scope_id: clientId,
-        },
-      ],
-    );
-    const runId = rows[0].run_id;
-    workflowRunIds.push(runId);
+  test('the workflow worker claims the pending step only at its due time', async () => {
+    const runId = await startWorkflowRun();
+    const outside = await pool.query('SELECT id FROM workflow_runs WHERE id = $1', [runId]);
+    expect(outside.rowCount).toBe(0);
 
-    const { rows: initialRows } = await pool.query(
+    // The worker compares run_at to now(), which is fixed at BEGIN.
+    const tick = async () => {
+      const { rows } = await client.query(
+        'SELECT public.run_workflow_engine_worker_step_v1($1::uuid) AS result',
+        [runId],
+      );
+      return rows[0].result;
+    };
+    await client.query(
+      `UPDATE workflow_run_steps SET run_at = now() + interval '1 millisecond'
+       WHERE workflow_run_id = $1`,
+      [runId],
+    );
+    expect(await tick()).toMatchObject({ status: 'idle', items_processed: 0 });
+    const pending = await readWorkflowState(runId);
+    expect(pending.workflow_status).toBe('pending');
+    expect(pending.steps[0].step_status).toBe('pending');
+
+    await client.query('UPDATE workflow_run_steps SET run_at = now() WHERE workflow_run_id = $1', [runId]);
+    expect(await tick()).toMatchObject({
+      status: 'completed',
+      workflow_run_id: runId,
+      items_processed: 1,
+      error_occurred: false,
+    });
+    const progressed = await readWorkflowState(runId);
+    expect(progressed.workflow_status).toBe('in_progress');
+    expect(progressed.steps[0].step_status).toBe('completed');
+  });
+
+  test('workflow transitions through lifecycle states and records decision data', async () => {
+    const runId = await startWorkflowRun();
+
+    const { rows: initialRows } = await client.query(
       `SELECT workflow_status
        FROM workflow_runs
        WHERE id = $1`,
       [runId],
     );
-    const { rows: defaultsRows } = await pool.query(
+    const { rows: defaultsRows } = await client.query(
       `SELECT resolve_settings('workflow_defaults', 'tenant', $1::uuid) AS defaults`,
       [organizationId],
     );
@@ -369,7 +386,7 @@ describe('workflow engine lifecycle semantics', () => {
       expect(initialRows[0].workflow_status).toBe('pending');
     }
 
-    const { rows: firstProgressRows } = await pool.query(
+    const { rows: firstProgressRows } = await client.query(
       'SELECT progress_workflow_run($1::uuid) AS result',
       [runId],
     );
@@ -384,7 +401,7 @@ describe('workflow engine lifecycle semantics', () => {
     if (handlerKey) {
       expect(handlerKey).toBe('reserve_shipment_identifiers');
     } else {
-      const { rows: handlerRows } = await pool.query(
+      const { rows: handlerRows } = await client.query(
         `SELECT handler_key
            FROM workflow_run_steps
           WHERE workflow_run_id = $1::uuid
@@ -395,7 +412,7 @@ describe('workflow engine lifecycle semantics', () => {
       expect(handlerRows[0]?.handler_key).toBe('reserve_shipment_identifiers');
     }
 
-    const { rows: midRunRows } = await pool.query(
+    const { rows: midRunRows } = await client.query(
       `SELECT workflow_status, current_step_id, context
        FROM workflow_runs
        WHERE id = $1`,
@@ -406,7 +423,7 @@ describe('workflow engine lifecycle semantics', () => {
     if (!midRun.context?.planned_tracking_number) {
       // eslint-disable-next-line no-console
       console.warn('[engine-lifecycle] mid-run context', midRun.context);
-      const { rows: debugSteps } = await pool.query(
+      const { rows: debugSteps } = await client.query(
         `
           SELECT sequence_order, step_status, handler_key, operation_result, last_error
           FROM workflow_run_steps
@@ -419,7 +436,7 @@ describe('workflow engine lifecycle semantics', () => {
       console.warn('[engine-lifecycle] workflow_run_steps', debugSteps);
     }
     expect(midRun.context.planned_tracking_number).toMatch(/^[A-Z0-9-]+$/);
-    const { rows: stepRows } = await pool.query(
+    const { rows: stepRows } = await client.query(
       `
         SELECT step_status,
                operation_started_at,
@@ -438,7 +455,7 @@ describe('workflow engine lifecycle semantics', () => {
     expect(step.operation_completed_at).toBeTruthy();
     expect(step.decision_log_id).toBeTruthy();
     expect(step.operation_result.planned_tracking_number).toBe(midRun.context.planned_tracking_number);
-    const { rows: decisionRows } = await pool.query(
+    const { rows: decisionRows } = await client.query(
       `
         SELECT decision_inputs->>'handler_key' AS handler_key
         FROM decision_log
@@ -448,14 +465,14 @@ describe('workflow engine lifecycle semantics', () => {
     );
     expect(decisionRows[0].handler_key).toBe('reserve_shipment_identifiers');
 
-    const { rows: finalProgressRows } = await pool.query(
+    const { rows: finalProgressRows } = await client.query(
       'SELECT progress_workflow_run($1::uuid) AS result',
       [runId],
     );
     const finalProgress = finalProgressRows[0].result;
     expect(finalProgress.status).toBe('completed');
 
-    const { rows: finalRows } = await pool.query(
+    const { rows: finalRows } = await client.query(
       `SELECT workflow_status, current_step_id, completed_at
        FROM workflow_runs
        WHERE id = $1`,
@@ -553,7 +570,7 @@ describe('workflow engine lifecycle semantics', () => {
 
     const runId = await startWorkflowRun({}, sequenceTemplateId);
 
-    await pool.query(
+    await client.query(
       `
         UPDATE public.workflow_runs
         SET workflow_status = 'pending',
@@ -572,7 +589,7 @@ describe('workflow engine lifecycle semantics', () => {
       [runId, organizationId, clientId],
     );
 
-    await pool.query(
+    await client.query(
       `
         UPDATE public.workflow_run_steps
         SET step_status = 'pending',
@@ -697,7 +714,7 @@ describe('workflow engine lifecycle semantics', () => {
     expect(midRunState.workflow_status).toBe('in_progress');
     expect(midRunState.steps.map((step) => step.step_status)).toEqual(['completed', 'pending']);
 
-    await pool.query(
+    await client.query(
       `
         UPDATE public.workflow_runs
         SET workflow_status = 'completed',
