@@ -231,6 +231,13 @@ BEGIN
     )
   );
 
+  UPDATE public.settings_versions
+     SET effective_until = GREATEST(now(), effective_from + interval '1 millisecond')
+   WHERE category = 'mobile_pre_shift_gate_policy'
+     AND scope_type = 'tenant'
+     AND scope_hash = v_org_a
+     AND effective_until IS NULL;
+
   INSERT INTO public.settings_versions (
     id, category, scope_type, scope_id, scope_hash, version, value, schema_version,
     change_reason, approved_at, effective_from, effective_until
