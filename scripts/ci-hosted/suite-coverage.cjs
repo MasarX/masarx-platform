@@ -252,7 +252,9 @@ function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
   // Match complete, uncommented run_browser calls in the corresponding shard, including filters.
   const lines = logicalLines(runner).split('\n').map(line => line.trim());
   assert(lines.includes('if "$@" > "$step_output" 2>&1; then'));
-  assert(lines.includes('PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$report" run_suite "$name" red "$report" "$@" --forbid-only --retries=0 --reporter=list,json'));
+  assert(lines.includes('local reporters=list,json'));
+  assert(lines.includes('if [[ $hosted == 1 ]]; then reporters+=",$PWD/scripts/ci/nightly-browser-reporter.cjs"; fi'));
+  assert(lines.includes('NIGHTLY_BROWSER_SUITE="$name" PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$report" run_suite "$name" red "$report" "$@" --forbid-only --retries=0 --reporter="$reporters"'));
   function requireBrowser(shard, args) {
     const matches = lines.filter(line => /^run_browser '[^']+' [\w-]+ /.test(line)
       && line.replace(/^run_browser '[^']+' [\w-]+ /, '') === args + ' || :');
