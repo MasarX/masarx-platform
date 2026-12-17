@@ -297,6 +297,7 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
     ['backtick-quoted CLI path', 'node `node_modules/playwright/cli.js` test -c scripts/ci-hosted/preview-sweep.config.cjs'],
     ['npm exec separator', 'npm exec playwright -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
     ['npm exec version-pinned separator', 'npm exec playwright@1.65.1 -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm exec repeated separator', 'npm exec playwright -- -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
     ['npm exec scoped package separator', 'npm exec @playwright/test -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
     ['npm x alias separator', 'npm x playwright -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
     ['pnpm run script', 'pnpm run test:e2e'],
