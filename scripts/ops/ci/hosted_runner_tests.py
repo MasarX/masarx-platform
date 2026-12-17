@@ -50,7 +50,7 @@ def git(cwd, *args):
 
 
 def workflow(name, event, width=1, matrix_extra=""):
-    lines = [f"name: {name}", f"on: [{event}]", "jobs:", "  work:", "    runs-on: ubuntu-latest"]
+    lines = [f"name: {name}", f"'on': [{event}]", "jobs:", "  work:", "    runs-on: ubuntu-latest"]
     if width > 1 or matrix_extra:
         lines += ["    strategy:", "      matrix:", f"        leg: {list(range(1, width + 1))}"]
         lines += [f"        {matrix_extra}"] if matrix_extra else []
