@@ -286,8 +286,12 @@ request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
 `labelRenderFailure` in `pgtap-diagnostic.json` or `backend-diagnostic.json`. Match the request ID to Kong's
 access row to read the upstream status and response time.
 
-When any hosted integration file fails, the same diagnostic file lists it under `failedSuiteFunctionLogs`
-with the Edge Runtime and Kong logs for that file's run window. Edge rows keep request dispatch and worker
+For failed files in the integration inventory, `failedSuiteFunctionLogs` contains Edge Runtime and Kong logs
+for the Jest start and end times. If these times are missing or identical, as on some teardown failures,
+capture uses the [reporter's](../../scripts/ci-hosted/jest-file-wall.cjs) file interval after validating
+the complete timing inventory. Files without a usable interval are omitted.
+The driver signup test reports policy restoration failures separately from request failures.
+Edge rows keep request dispatch and worker
 boot, retire and termination lines. Kong rows keep `/functions/v1/` routes and the status and timing row for
 requests tagged with `x-masarx-test-request-id`. The capture covers at most the first 5 failed files and keeps
 the last 400 matching lines per service for each file; earlier lines are dropped.
