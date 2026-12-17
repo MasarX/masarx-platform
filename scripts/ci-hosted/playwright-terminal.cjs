@@ -10,13 +10,36 @@ const { caseKey, checkCollection, checkCommand } = require('./test-selection-gua
 
 const cli = () => require.resolve('@playwright/test/cli');
 
+// JSON lists project defaults but omits suite overrides. Inspect the native
+// case tree on both listing and execution, even if every first attempt passes.
+class AttemptReporter {
+  onBegin(config, suite) {
+    this.valid = validProjects(config.projects) && suite.allTests().every(test => test.retries === 0 && test.repeatEachIndex === 0);
+  }
+
+  onEnd() {
+    // Playwright catches reporter exceptions. Return a failed run explicitly.
+    if (!this.valid) {
+      console.error('Invalid Playwright attempt settings on a case');
+      return { status: 'failed' };
+    }
+  }
+}
+
+function validProjects(projects) {
+  return projects.every(project => project.retries === 0 && project.repeatEach === 1);
+}
+
 function listPlaywrightReport(config, { filters = [], cwd = process.cwd(), env = process.env } = {}) {
   // An inherited JSON destination would divert the listing away from stdout.
   const listEnv = { ...env };
   for (const name of ['PLAYWRIGHT_JSON_OUTPUT_NAME', 'PLAYWRIGHT_JSON_OUTPUT_FILE', 'PLAYWRIGHT_JSON_OUTPUT_DIR']) delete listEnv[name];
-  return JSON.parse(execFileSync(process.execPath, [cli(), 'test', '-c', config, '--list', '--reporter=json', ...filters], {
+  checkCommand(filters.join(' '));
+  const report = JSON.parse(execFileSync(process.execPath, [cli(), 'test', '-c', config, '--list', '--reporter=json,' + __filename, ...filters], {
     cwd, env: listEnv, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
   }));
+  assert(Array.isArray(report.config.projects) && report.config.projects.length, 'Missing Playwright projects in ' + config);
+  return report;
 }
 
 // spec.file may point to a shared registration helper. The top-level suite
@@ -40,6 +63,7 @@ function nativeRows(report, config, leg) {
 }
 
 function playwrightCases(report, config, leg, projects = []) {
+  assert(validProjects(report.config.projects || []), 'Invalid Playwright attempt settings in ' + config);
   const { rows, files } = nativeRows(report, config, leg);
   const cases = rows.map(({ test, ...row }) => row);
   checkCollection({ cases, errors: report.errors, complete: report.stats?.skipped === cases.length }, files);
@@ -61,6 +85,7 @@ function reconcile(planned, report, exitCode, config, leg = config) {
   else {
     if (!Array.isArray(report.errors) || report.errors.length) reasons.add('RUN_ERRORS');
     try {
+      if (!validProjects(report.config.projects || [])) reasons.add('INVALID_PLAYWRIGHT_ATTEMPTS');
       for (const { test, title, ...row } of nativeRows(report, config, leg).rows) {
         const key = caseKey(row);
         const results = Array.isArray(test.results) ? test.results : [];
@@ -70,8 +95,9 @@ function reconcile(planned, report, exitCode, config, leg = config) {
         if (results.some(result => result.status === 'interrupted')) reasons.add('INTERRUPTED_TEST_IDS');
         else if (!results.length || test.status === 'skipped' || results.some(result => result.status === 'skipped')) {
           reasons.add('SKIPPED_TEST_IDS');
-        } else if (results.length > 1) reasons.add('RETRIED_TEST_IDS');
-        else if (!terminal.has(results[0].status)) reasons.add('NON_TERMINAL_TEST_IDS');
+        } else if (results.length > 1 || (results[0].retry !== undefined && results[0].retry !== 0)) {
+          reasons.add('RETRIED_TEST_IDS');
+        } else if (!terminal.has(results[0].status)) reasons.add('NON_TERMINAL_TEST_IDS');
         else {
           executed.add(key);
           if (test.expectedStatus !== 'passed' || test.status !== 'expected' || results[0].status !== 'passed') {
@@ -93,12 +119,13 @@ const summary = proof => ['PLAYWRIGHT-TERMINAL', 'planned=' + proof.planned, 'ex
 
 // `timeout` uses the process-group deadline runner; otherwise output streams unchanged.
 async function runPlaywright(config, { args = [], env = process.env, leg = config, timeout } = {}) {
-  checkCommand(args.join(' '));
   const planned = playwrightCases(listPlaywrightReport(config, { env, filters: ['--forbid-only', ...args] }), config, leg);
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'playwright-terminal-'));
   const output = path.join(temp, 'results.json');
   // Each hosted config appends ['json'] when this is set; Playwright writes the report here.
-  const childEnv = { ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: output };
+  // Playwright appends PW_TEST_REPORTER without replacing the configured
+  // evidence reporters. A suite can register different options after --list.
+  const childEnv = { ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: output, PW_TEST_REPORTER: __filename };
   delete childEnv.PLAYWRIGHT_JSON_OUTPUT_FILE;
   delete childEnv.PLAYWRIGHT_JSON_OUTPUT_DIR;
   const command = [cli(), 'test', '-c', config, ...args];
@@ -130,4 +157,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { listPlaywrightReport, playwrightCases, reconcile, runPlaywright, summary };
+module.exports = { default: AttemptReporter, listPlaywrightReport, playwrightCases, reconcile, runPlaywright, summary };

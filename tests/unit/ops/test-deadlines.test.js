@@ -89,3 +89,16 @@ test.each(['setup', 'test', 'teardown'])('hung %s reports sanitized active conte
     jest.useRealTimers();
   }
 });
+
+test('checks Detox runner retries in global and configuration-specific options and the hosted command', () => {
+  const { checkDetoxAttempts } = require('../../../scripts/ci-hosted/test-deadlines.cjs');
+  const check = (testRunner, local, flags = '') => checkDetoxAttempts({
+    testRunner, configurations: { device: { testRunner: local } },
+  }, 'npm exec -- detox test --configuration device ' + flags);
+  for (const value of [1, -1, '0', null]) {
+    expect(() => check({ retries: value })).toThrow(/attempt/);
+    expect(() => check({}, { retries: value })).toThrow(/attempt/);
+  }
+  expect(() => check({}, {}, '--retries=1')).toThrow(/attempt/);
+  check({}, { retries: 0 }, '--retries=0');
+});

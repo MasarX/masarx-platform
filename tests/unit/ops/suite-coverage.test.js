@@ -252,6 +252,17 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
     expect(reasons(rows)).toEqual(expected);
   });
 
+  test('rejects effective Playwright project attempts even with one passing result', () => {
+    const rows = [['a', passed()], ['b', passed()]];
+    for (const options of [{ retries: 1 }, { repeatEach: 2 }, { repeatEach: 0 }, { retries: '0' }]) {
+      const config = { rootDir, projects: [{ retries: 0, repeatEach: 1, ...options }] };
+      expect(reasons(rows, 0, { config })).toContain('INVALID_PLAYWRIGHT_ATTEMPTS');
+      expect(() => playwrightCases({ ...listed(['a', 'b']), config }, 'ui', 'en')).toThrow(/Playwright attempt/);
+    }
+    expect(reasons([['a', passed()], ['b', passed({ results: [{ status: 'passed', retry: 1 }] })]]))
+      .toContain('RETRIED_TEST_IDS');
+  });
+
   test('rejects run errors, a non-zero exit and a missing or malformed report', () => {
     const rows = [['a', passed()], ['b', passed()]];
     expect(reasons(rows, 0, { errors: [{ message: 'Timed out waiting 150s for the test suite to run' }] })).toEqual(['RUN_ERRORS']);
@@ -380,6 +391,33 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
         log.mockRestore();
       }
     }, 60_000);
+
+    test('listing checks resolved suite retries from a shared fixture without executing its case', () => {
+      const { listPlaywrightReport } = require('../../../scripts/ci-hosted/playwright-terminal.cjs');
+      const helper = path.join(dir, 'helper.js');
+      const file = write(`const run = test.extend({}); require('./helper')(run); run('passes', () => {});`);
+      const list = () => listPlaywrightReport(file, { env: env() });
+      fs.writeFileSync(helper, "module.exports = run => run.describe.configure({ mode: 'parallel', retries: 0 });");
+      expect(list().stats.skipped).toBe(1);
+      fs.writeFileSync(helper, "module.exports = run => run.describe.configure({ ['re' + 'tries']: 1 });");
+      expect(list).toThrow(/Playwright attempt/);
+    });
+
+    test('listing checks generated project settings after config mutation', () => {
+      const { listPlaywrightReport } = require('../../../scripts/ci-hosted/playwright-terminal.cjs');
+      const file = write("test('passes', () => {});");
+      fs.appendFileSync(file, `
+        const projects = [{ name: 'web', repeatEach: 1 }];
+        projects.map = () => [{ name: 'web', repeatEach: 3 }];
+        module.exports.projects = projects.map(project => project);`);
+      expect(() => listPlaywrightReport(file, { env: env() })).toThrow(/Playwright attempt/);
+    });
+
+    test('fails a first-pass browser run if execution alone enables suite retries', async () => {
+      const file = write(`test.describe.configure({ retries: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? 1 : 0 });
+        test('passes', () => {});`);
+      await expect(runPlaywright(file, { env: env() })).rejects.toThrow(/Playwright failed/);
+    });
 
     test('refuses a name filter before running', async () => {
       await expect(runPlaywright(write("test('first', () => {});"), { env: env(), args: ['--grep', 'first'] }))
