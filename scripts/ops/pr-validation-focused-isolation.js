@@ -157,16 +157,15 @@ function classifyStatementHazard(statement, options = {}) {
   return '';
 }
 
-function analyzeDecodedSql(value, sourceLabel, depth = 0, { allowFinalCommit = false } = {}) {
+function analyzeDecodedSql(value, sourceLabel, depth = 0) {
   const lexed = lexSqlForIsolation(value);
   const statements = splitTopLevelSqlStatements(lexed);
   const hazards = [];
   for (const error of lexed.errors) hazards.push({ code: error.code, line: error.line, column: error.column, source: sourceLabel });
   for (const meta of lexed.metaCommands) hazards.push({ code: meta.code, line: meta.line, column: meta.column, source: sourceLabel });
-  for (const [index, statement] of statements.entries()) {
+  for (const statement of statements) {
     const statementHazard = classifyStatementHazard(statement);
-    const isAllowedCommit = allowFinalCommit && statementHazard === 'transaction_commit' && index === statements.length - 1;
-    if (statementHazard && !isAllowedCommit) {
+    if (statementHazard) {
       hazards.push({ code: statementHazard, line: statement.line, column: statement.column, source: sourceLabel });
     }
     for (const call of calledFunctions(statement.tokens)) {
@@ -179,10 +178,6 @@ function analyzeDecodedSql(value, sourceLabel, depth = 0, { allowFinalCommit = f
     }
   }
   return { hazards, statementCount: statements.length };
-}
-
-function analyzeMigrationReplay(sql) {
-  return analyzeDecodedSql(sql, 'migration', 0, { allowFinalCommit: true });
 }
 
 function inspectExecuteExpression(tokens, executeIndex, statement, depth = 0) {
@@ -514,7 +509,6 @@ function analyzeFocusedPgtapParallelEligibility(options = {}) {
   };
 }
 module.exports = {
-  analyzeMigrationReplay,
   analyzeFocusedPgtapParallelEligibility,
   analyzeFocusedPgtapIsolation,
   lexSqlForIsolation,

@@ -46,7 +46,9 @@ test('binds each hosted function CORS input from GitHub variables and validates 
   const lines = deploy.run.split('\n');
   const validation = lines.indexOf(`node ${script}`);
   expect(validation).toBeGreaterThan(-1);
-  expect(validation).toBeLessThan(lines.findIndex(line => line.startsWith('"$cli" db push ')));
+  for (const push of ['node scripts/deploy/dev-apply-fence.cjs ', '"$cli" db push ']) {
+    expect(validation).toBeLessThan(lines.findIndex(line => line.trimStart().startsWith(push)));
+  }
   expect(validation).toBeLessThan(lines.findIndex(line =>
     line.startsWith('"$cli" secrets set ') && line.endsWith('--env-file "$secret_file"'),
   ));

@@ -515,8 +515,8 @@ jobs:
       - name: Check deploy branch references
         timeout-minutes: 1
         run: node scripts/ci-hosted/deploy-branch-refs.cjs
-      - name: Test database deploy retry
-        run: bash scripts/deploy/supabase-db-push-retry.test.sh
+      - name: Test single-attempt database deploy
+        run: bash scripts/deploy/database-apply.test.sh
       - name: Check pull request opener
         if: github.event_name == 'pull_request'
         run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/identity-guard.cjs"

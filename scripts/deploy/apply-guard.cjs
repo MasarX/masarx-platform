@@ -293,14 +293,7 @@ function summarize(log, status, elapsed, env) {
   const applied = new Set();
   let pending;
   let failed = false;
-  let retries = 0;
   for (const line of log.split(/\r?\n/)) {
-    if (line.startsWith('::warning::Supabase db push failed with SQLSTATE ')) {
-      if (line.startsWith('::warning::Supabase db push failed with SQLSTATE 40P01 ')) retries++;
-      pending = undefined;
-      failed = false;
-      continue;
-    }
     if (failed) continue;
     if (line.startsWith('ERROR: ')) {
       pending = undefined;
@@ -327,7 +320,6 @@ function summarize(log, status, elapsed, env) {
     `- Migrations applied: ${names.length}${status === '0' ? '' : ' (confirmed from CLI progress; push failed)'}`,
     `- First migration: ${redact(names[0])}`,
     `- Last migration: ${redact(names.at(-1))}`,
-    `- 40P01 retries: ${retries}`,
     '',
   ].join('\n');
 }
