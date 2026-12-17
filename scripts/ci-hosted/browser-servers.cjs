@@ -3,6 +3,7 @@ const { createServer } = require('node:net');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { run } = require('./process.cjs');
+const { runPlaywright } = require('./playwright-terminal.cjs');
 
 const managed = 'HOSTED_BROWSER_SERVERS_OWNED';
 const landingBrowserTimeout = 165_000;
@@ -124,7 +125,7 @@ async function withBrowserServers(servers, execute, startServer = startBrowserSe
 }
 
 function runBrowserTest(suite, options) {
-  return run(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', browserSuites[suite]], options);
+  return runPlaywright(browserSuites[suite], options);
 }
 
 function runLandingE2e(options) {

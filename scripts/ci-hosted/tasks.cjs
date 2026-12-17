@@ -1,9 +1,10 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const { run: checked, retry } = require('./process.cjs');
+const { listPlaywrightReport, runPlaywright } = require('./playwright-terminal.cjs');
 
 const root = process.cwd();
 const appSpeedConfig = 'scripts/ci-hosted/playwright.app-speed.config.cjs';
@@ -16,12 +17,6 @@ const nextApps = () => !exists('apps') ? [] : fs.readdirSync('apps').filter(name
 function run(command, args) {
   const result = spawnSync(command, args, { stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw new Error(`${command} failed`);
-}
-function listPlaywrightReport(config, { filters = [], cwd = root, env } = {}) {
-  const cli = require.resolve('@playwright/test/cli');
-  return JSON.parse(execFileSync(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json', ...filters], {
-    cwd, env, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
-  }));
 }
 function npmScript(name, prefix) {
   const manifest = prefix ? read(`${prefix}/package.json`) : read('package.json');
@@ -64,8 +59,7 @@ async function visualRun(script, args) {
 }
 function appSpeed(app) {
   process.env.SPEED_APP = app;
-  run(process.execPath, [require.resolve('@playwright/test/cli'), 'test',
-    '-c', appSpeedConfig]);
+  return runPlaywright(appSpeedConfig);
 }
 function detect(subject) {
   let present;
@@ -214,7 +208,7 @@ async function main() {
     }
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = crypto.randomBytes(32).toString('hex');
     npmScript('build', subject);
-    if (measurePortal) appSpeed('portal');
+    if (measurePortal) await appSpeed('portal');
     return;
   }
   if (command === 'console-v2-speed') {
