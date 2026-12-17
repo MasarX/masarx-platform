@@ -10,7 +10,7 @@ jest.mock('node:child_process', () => {
 const { execFileSync, spawnSync } = require('node:child_process');
 const { execFileSync: run } = jest.requireActual('node:child_process');
 const {
-  hostedAdmissionPlan, loadHostedWorkflows, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, peakHostedJobs, workflowAt, workflowEvents,
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 
 const root = path.resolve(__dirname, '../../..');
@@ -98,6 +98,33 @@ jobs:
   } finally {
     fs.rmSync(fixture, { recursive: true, force: true });
   }
+});
+
+test('counts dispatch input guards in any conjunct, including choice inputs and input disjunctions', () => {
+  const jobs = {
+    cold: { if: "${{ github.event_name != 'pull_request' && !inputs.reuse && inputs.suites != 'pgtap' && !cancelled() }}" },
+    replay: { if: "${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse) }}" },
+    // GitHub compares strings without case.
+    full: { if: "${{ inputs.suites != 'PGTAP' && !cancelled() }}" },
+    always: {},
+  };
+  // pgtap: replay + always. Other suites: one database build + full + always.
+  expect(countHostedJobs(jobs, 'workflow_dispatch')).toBe(3);
+  expect(peakHostedJobs(jobs, 'workflow_dispatch')).toBe(3);
+  // Absent inputs read as null, so non-dispatch events keep the cold build and full jobs.
+  for (const event of ['schedule', 'workflow_call']) expect(countHostedJobs(jobs, event)).toBe(3);
+  // A called workflow cannot exclude a job by an input it declares but the caller may set.
+  const called = { on: { workflow_call: { inputs: { suites: {}, reuse: {} } } }, jobs };
+  expect(countHostedJobs({ call: { uses: './.github/workflows/called.yml' } }, 'workflow_dispatch', () => called))
+    .toBe(4);
+
+  // Mixed top-level operators and disjunctions with non-input terms stay counted.
+  const unparsed = {
+    mixed: { if: "${{ inputs.suites == 'pgtap' && inputs.reuse || always() }}" },
+    partial: { if: "${{ (inputs.suites == 'pgtap' || github.ref == 'refs/heads/main') && !cancelled() }}" },
+  };
+  expect(countHostedJobs(unparsed, 'workflow_dispatch')).toBe(2);
+  expect(countHostedJobs(unparsed, 'schedule')).toBe(2);
 });
 
 test('propagates an installed Ruby loader failure', () => {

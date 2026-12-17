@@ -1012,9 +1012,9 @@ unzip() { printf 'unpacked\n'; }
 
   test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
     const readCalledWorkflow = name => readWorkflow(path.basename(name));
-    const ciCounts = Object.fromEntries(['pull_request', 'schedule', 'workflow_call']
+    const ciCounts = Object.fromEntries(['pull_request', 'schedule', 'workflow_call', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
-    // Evaluate mutually exclusive builds before counting matrix legs and reusable jobs.
+    // The production counter must match the widest evaluated dispatch graph.
     const counts = [];
     for (const suites of workflow.on.workflow_dispatch.inputs.suites.options) {
       for (const reuse_database_replay of [false, true]) {
@@ -1027,7 +1027,7 @@ unzip() { printf 'unpacked\n'; }
         }
       }
     }
-    ciCounts.workflow_dispatch = Math.max(...counts);
+    expect(ciCounts.workflow_dispatch).toBe(Math.max(...counts));
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));

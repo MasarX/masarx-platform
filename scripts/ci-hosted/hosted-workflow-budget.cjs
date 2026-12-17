@@ -23,18 +23,77 @@ function matrixAxisWidth(matrix, id, event) {
 const conditionText = condition => String(condition ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
 const conjunctionTail = String.raw`(?: && (?:[^|()]|\([^()]*\))+)?$`;
 const leadingEvent = new RegExp(String.raw`^github\.event_name (==|!=) '([a-z_]+)'` + conjunctionTail);
-const leadingBooleanInput = new RegExp(String.raw`^github\.event_name [!=]= '[a-z_]+' && (!?)inputs\.([a-z_]+)` + conjunctionTail);
-const booleanInput = condition => leadingBooleanInput.exec(conditionText(condition));
+
+// Split on a top-level operator. Returns null when the text mixes operators at that level.
+function topLevelTerms(text, operator) {
+  const terms = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "'") quoted = !quoted;
+    if (quoted) continue;
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+    if (depth) continue;
+    if (text.startsWith(` ${operator} `, index)) {
+      terms.push(text.slice(start, index).trim());
+      start = index + operator.length + 2;
+    } else if (text.startsWith(` ${operator === '&&' ? '||' : '&&'} `, index)) {
+      return null;
+    }
+  }
+  return [...terms, text.slice(start).trim()];
+}
+
+// One input term: `!?inputs.<name>` or `inputs.<name> ==|!= '<literal>'`.
+const INPUT_TERM = /^(!?)inputs\.([a-z_]+)(?: (==|!=) '([^']*)')?$/;
+
+// Each top-level conjunct that reads only inputs, alone or as a parenthesized disjunction.
+function inputGuards(condition) {
+  const conjuncts = topLevelTerms(conditionText(condition), '&&') ?? [];
+  return conjuncts.flatMap(conjunct => {
+    const group = /^\((.*)\)$/.exec(conjunct);
+    const terms = group ? topLevelTerms(group[1], '||') : [conjunct];
+    const parsed = terms?.map(term => INPUT_TERM.exec(term));
+    if (!parsed?.every(term => term && !(term[1] && term[3]))) return [];
+    return [parsed.map(([, negated, name, operator, literal]) => ({ negated: Boolean(negated), name, operator, literal }))];
+  });
+}
+
+// GitHub reads an absent input as null: falsy and unequal to every literal. Unknown values select the job.
+// String equality ignores case in GitHub expressions.
+function inputTerm({ negated, operator, literal }, value) {
+  if (value === undefined) return undefined;
+  if (!operator) return Boolean(value) !== negated;
+  const equal = typeof value === 'string' && value.toLowerCase() === literal.toLowerCase();
+  return equal === (operator === '==');
+}
+
+function inputGuardSkips(condition, valueOf) {
+  return inputGuards(condition).some(terms => {
+    const values = terms.map(term => inputTerm(term, valueOf(term.name)));
+    return values.every(value => value === false);
+  });
+}
 
 function maxDispatchCases(jobs, event, callInputs, measure) {
   if (event !== 'workflow_dispatch' || callInputs) return measure({});
-  // Positive-only guards can all run together. A negative guard needs both possible values counted.
-  const toggles = new Set(Object.values(jobs).map(job => booleanInput(job.if)).filter(guard => guard?.[1])
-    .map(guard => guard[2]));
+  // Count every combination of the input values that job guards test, and keep the widest.
+  const domains = new Map();
+  for (const job of Object.values(jobs)) {
+    for (const term of inputGuards(job.if).flat()) {
+      const domain = domains.get(term.name) ?? new Set();
+      if (term.operator) domain.add(term.literal).add(null);
+      else domain.add(false).add(true);
+      domains.set(term.name, domain);
+    }
+  }
   let cases = [{}];
-  for (const name of toggles) cases = cases.flatMap(inputs => [
-    { ...inputs, [name]: false }, { ...inputs, [name]: true },
-  ]);
+  for (const [name, domain] of domains) {
+    cases = cases.flatMap(inputs => [...domain].map(value => ({ ...inputs, [name]: value })));
+  }
   return Math.max(...cases.map(measure));
 }
 
@@ -60,13 +119,8 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     // Count branch-dependent jobs conservatively. Only a top-level event guard can exclude a job.
     const eventGuard = leadingEvent.exec(condition);
     if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
-    const guard = booleanInput(condition);
-    if (guard) {
-      const [, negated, name] = guard;
-      const absent = callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch';
-      const value = absent ? false : dispatchInputs[name];
-      if (value === Boolean(negated)) continue;
-    }
+    const absent = name => (callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch');
+    if (inputGuardSkips(condition, name => (absent(name) ? null : dispatchInputs[name]))) continue;
     // A reusable call inherits the event but can only read its declared inputs.
     const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);
     if (inputGuard && callInputs && !Object.hasOwn(callInputs, inputGuard[1])) continue;
