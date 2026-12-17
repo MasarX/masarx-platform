@@ -308,7 +308,13 @@ assert.equal(buckets.includes('[storage.buckets.one]'), true);
 for (const [url, expected] of [['/healthz', 200], ['http://external.invalid/healthz', 403]]) {
   let status; handleRequest({ url }, { writeHead: code => { status = code; }, end: () => {} }); assert.equal(status, expected);
 }
-let response; handleConnect({}, { end: text => { response = text; } }); assert.equal(response.startsWith('HTTP/1.1 403'), true);
+const deniedSocket = new (require('node:events').EventEmitter)();
+let response;
+deniedSocket.end = text => { response = text; };
+handleConnect({}, deniedSocket);
+assert.equal(response.startsWith('HTTP/1.1 403'), true);
+const unexpectedError = new Error('Unexpected CONNECT failure');
+assert.throws(() => deniedSocket.emit('error', unexpectedError), error => error === unexpectedError);
 const old = 'supabase/migrations/20260101000000_old.sql'; const newer = 'supabase/migrations/20260102000000_new.sql';
 const earlier = 'supabase/migrations/20251231000000_early.sql'; const digest = hash('reviewed SQL');
 const objects = new Map([old, newer, earlier].map(file => [file, { mode: '100644', digest }]));
