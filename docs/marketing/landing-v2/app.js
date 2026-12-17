@@ -310,6 +310,7 @@
   const trackOptionStatus = document.querySelector('[data-track-option-status]');
   const trackFeedback = document.querySelector('[data-track-feedback]');
   const trackFeedbackTitle = document.querySelector('[data-track-feedback-title]');
+  const trackFeedbackBody = document.querySelector('[data-track-feedback-body]');
   const trackFeedbackForm = document.querySelector('[data-track-feedback-form]');
   const trackFeedbackStars = document.querySelector('[data-track-feedback-stars]');
   const trackFeedbackChoice = document.querySelector('[data-track-feedback-choice]');
@@ -2871,7 +2872,7 @@
     const feedback = (payload?.tracking || payload)?.feedback;
     const submitted = readFeedbackSubmitted(feedback?.submitted);
     invalidateTrackingRequests(['feedback']);
-    if (trackFeedbackForm) trackFeedbackForm.reset();
+    if (trackFeedbackBody) trackFeedbackBody.reset();
     setFormStatus(trackFeedbackStatus, '');
     state.feedback.submitted = submitted;
     if (submitted) setFeedbackView('done');
@@ -2999,7 +3000,7 @@
 
   function resetFeedback() {
     invalidateTrackingRequests(['feedback']);
-    if (trackFeedbackForm) trackFeedbackForm.reset();
+    if (trackFeedbackBody) trackFeedbackBody.reset();
     setFormStatus(trackFeedbackStatus, '');
     state.feedback.submitted = null;
     setFeedbackView('none');
@@ -4277,16 +4278,16 @@
       });
     }
 
-    if (trackFeedbackForm) {
-      trackFeedbackForm.addEventListener('submit', (e) => {
+    if (trackFeedbackBody) {
+      trackFeedbackBody.addEventListener('submit', (e) => {
         e.preventDefault();
         submitFeedback();
       });
-      trackFeedbackForm.addEventListener('input', (e) => {
+      trackFeedbackBody.addEventListener('input', (e) => {
         if (!state.trackingRequestInFlight.feedback) setFormStatus(trackFeedbackStatus, '');
         if (e.target === trackFeedbackComment) renderFeedbackCounter();
       });
-      trackFeedbackForm.addEventListener('change', () => renderFeedbackStars());
+      trackFeedbackBody.addEventListener('change', () => renderFeedbackStars());
     }
 
     bindMapPicker(trackMapPicker);
