@@ -477,7 +477,23 @@ describe('public CI workflow contract', () => {
     expect(measuredSteps.length).toBeGreaterThan(0);
     for (const name of measuredSteps) {
       const step = job.steps.find(candidate => candidate.name === name);
-      const stepP95 = Math.max(step_p95_seconds[name], sample.steps?.[step.id]?.p95_seconds ?? 0);
+      const stepSample = sample.steps?.[step.id];
+      const cancelled = stepSample?.cancelled_at_limit;
+      let censoredFloor = 0;
+      if (jobId === 'e2e' && step.id === 'console_a11y') {
+        // #2299 / #2299#issuecomment-7638663216 (prior GO #7639421447): the 4m p95 limit stopped the 100-case
+        // axe suite at 94/100 at 253s; apply the 25% margin to the recorded right-censored lower bound (253s -> 6m).
+        expect(Array.isArray(cancelled) && cancelled.length > 0).toBe(true);
+        for (const entry of cancelled) {
+          expect(Number.isSafeInteger(entry.run) && entry.run > 0).toBe(true);
+          expect(Number.isSafeInteger(entry.job) && entry.job > 0).toBe(true);
+          expect(Number.isSafeInteger(entry.elapsed_seconds) && entry.elapsed_seconds > 0).toBe(true);
+        }
+        censoredFloor = Math.max(...cancelled.map(entry => entry.elapsed_seconds));
+      } else {
+        expect(cancelled).toBeUndefined();
+      }
+      const stepP95 = Math.max(step_p95_seconds[name], stepSample?.p95_seconds ?? 0, censoredFloor);
       const stepLimit = Math.ceil(stepP95 * 1.25 / 60);
       const singleShard = allowance.jobs[jobId].merge_group_single_shard;
       const prStepLimit = jobId === 'unit' && name === 'Run subject' && singleShard?.step_p95_seconds?.[name]
@@ -817,5 +833,27 @@ describe('public CI workflow contract', () => {
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
+  });
+
+  test('reconstructs the axe timing percentiles from completed and timed-out first attempts', () => {
+    const { jobs } = require('../../../.github/ci-timings.json');
+    const { sample, runs, p95_seconds: p95, max_completed_seconds: maxCompleted, cancelled_at_limit: cancellations } =
+      jobs.e2e.steps.console_a11y;
+    expect(sample.merge_group.length).toBeGreaterThan(0);
+    expect(sample.main_nightly.length).toBeGreaterThan(0);
+    expect(cancellations.length).toBeGreaterThan(0);
+    const completed = [...sample.merge_group, ...sample.main_nightly];
+    const observations = [...completed, ...cancellations];
+    expect(observations).toHaveLength(runs);
+    for (const row of observations) {
+      expect(Number.isSafeInteger(row.run) && row.run > 0).toBe(true);
+      expect(Number.isSafeInteger(row.job) && row.job > 0).toBe(true);
+      expect(Number.isSafeInteger(row.elapsed_seconds) && row.elapsed_seconds > 0).toBe(true);
+    }
+    expect(new Set(observations.map(row => row.run)).size).toBe(runs);
+    expect(new Set(observations.map(row => row.job)).size).toBe(runs);
+    const elapsed = observations.map(row => row.elapsed_seconds).sort((a, b) => a - b);
+    expect(p95).toBe(elapsed[Math.ceil(runs * 0.95) - 1]);
+    expect(maxCompleted).toBe(Math.max(...completed.map(row => row.elapsed_seconds)));
   });
 });
