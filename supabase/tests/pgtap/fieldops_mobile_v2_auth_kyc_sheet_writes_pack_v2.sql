@@ -332,6 +332,13 @@ BEGIN
     (v_other_driver, v_org,   'pgt-fow2-' || substr(v_other_driver::text, 1, 8) || '@e.test', 'Driver A2', 'active')
   ON CONFLICT DO NOTHING;
 
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], NULL);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org, v_driver, r.id
+    FROM public.rbac_roles r
+   WHERE r.organization_id = v_org AND r.key = 'driver'
+  ON CONFLICT DO NOTHING;
+
   INSERT INTO public.clients (id, organization_id, name, slug)
   VALUES
     (v_client,   v_org,   'Client A', 'pgt-fow2-c-' || substr(v_client::text, 1, 8)),

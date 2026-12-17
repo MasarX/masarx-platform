@@ -22,7 +22,7 @@
   - Telemetry + ingest policies: `mobile_ingest_policy`, `location_tracking_policy`, `scan_policy`, `pod_policy`, `mobile_push_policy`, `mobile_attestation_policy`.
   - Idempotent RPCs: `register_user_device_v1`, `record_location_ping_v1`, `record_scan_event_v1`, `record_scan_events_batch_v1`, `open_ops_session_v1`, `transition_ops_session_v1`, `transition_task_v1`.
   - Mobile/PostgREST clients pinned to `db.schema=api` must call the `api.*` wrappers for browser-safe schema access. Batch 3 explicitly requires `api.record_scan_events_batch_v1` and `api.transition_task_v1`, while `public.*` remains the canonical implementation layer.
-  - UI telemetry: `ui_event_log` via `ui_log_events_v1`.
+  - UI telemetry: `ui_event_log` via `ui_log_events_v1` (enforces active account/org scope, JWT `organization_id` claim match, app-bound RBAC/policy authorization across `mobile`/`fieldops`, `console`/`console-v2`, and `portal`, bounded batches up to 200 events, and event `scopeType`/`scopeId` containment).
 
 ## Row-driven UI model (mobile = config)
 - Navigation/modules come from `ui_navigation` with `apps.mobile` (ladder-resolved) and are filtered by capabilities/access policy server-side.
@@ -65,6 +65,7 @@ Native tool routes (mobile `href`)
     - Settlement detail extension supports counted-amount entry with double-confirm behavior driven by `ux_safety_policy.require_double_tap_for`.
     - Settlement list cards are surface-aware (status/expected/counted) using dynamic key extraction.
   - `/mobile/more` (policy controls for visibility, route view, diagnostics, and safety summaries)
+    - Role preference writers (`api.submit_fieldops_role_set_v1` and `api.ui_set_fieldops_active_role_v1`) require tenant scope, JWT `organization_id` claim match, FieldOps RBAC permission (`tasks.read` or `fieldops_approvals.decide`), and an active RBAC assignment for the requested role in the caller's own organization; `ui_set_fieldops_active_role_v1` also requires an active caller-owned device, and `submit_fieldops_role_set_v1` binds idempotency replays to the original actor and requested role.
     - After opening a driver shift, the app confirms it through `api.read_driver_shift_session_v1` before storing and displaying the active shift. The RPC returns the caller's own open shift only when the requested device matches the recorded binding. Shift closure still uses the generic session readback.
     - The active shift card shows the start date and time in the selected app language and the display time zone from `ui_me_v1`, through the shared FieldOps time formatter. An invalid start time or zone shows the catalog "unavailable" text.
     - Diagnostics mode may apply a temporary platform override (`android`/`ios`/`scanner`) for QA parity checks; runtime platform remains the default when override is off.
