@@ -653,6 +653,7 @@ export const EN_STRINGS = {
     preShiftMany: "Shift {shift} - {count} stops",
     preShiftOther: "Shift {shift} - {count} stops",
     shiftNotStarted: "not started",
+    shiftActive: "active",
     stepSub: "Step {step} of {steps} - {label}",
     cleaningStep: "Daily attestation",
     kycIdStep: "KYC",

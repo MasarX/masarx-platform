@@ -355,7 +355,7 @@
               </ul>
             </div>
 
-            <form class="card card-pad" data-contact-form>
+            <form class="card card-pad" data-contact-form novalidate>
               <div class="form-row">
                 <label>
                   <span data-i18n="form_full_name">Full name</span>
@@ -408,8 +408,8 @@
               <button class="btn btn-primary" type="submit" data-i18n="form_submit">Submit request</button>
               <button class="btn btn-secondary" type="button" data-tenant-signup-submit data-i18n="tenant_form_submit">Request tenant signup</button>
               <p class="form-note" data-i18n="tenant_form_intent">Choose tenant signup only to submit these details for organization onboarding review.</p>
-              <p class="form-status" data-tenant-signup-status aria-live="polite"></p>
-              <p class="form-status" data-contact-status aria-live="polite"></p>
+              <p class="form-status" id="tenant-signup-status" data-tenant-signup-status aria-live="polite"></p>
+              <p class="form-status" id="contact-status" data-contact-status aria-live="polite"></p>
               <p class="form-note" data-i18n="form_privacy_note">We only use this information to respond to your request. No spam.</p>
               <p class="form-note" data-i18n="form_response_time">We typically respond within one business day.</p>
             </form>
@@ -434,7 +434,7 @@
               </ul>
             </div>
 
-            <form class="card card-pad" data-driver-form>
+            <form class="card card-pad" data-driver-form novalidate>
               <div class="form-row">
                 <label>
                   <span data-i18n="driver_form_full_name">Full name</span>
@@ -487,12 +487,12 @@
               </label>
               <div class="turnstile" data-driver-turnstile></div>
               <button class="btn btn-primary" type="submit" data-i18n="driver_form_submit">Apply now</button>
-              <p class="form-status" data-driver-status aria-live="polite"></p>
+              <p class="form-status" id="driver-status" data-driver-status aria-live="polite"></p>
               <p class="form-note" data-i18n="driver_form_privacy_note">We only use this information to review your driver application.</p>
               <p class="form-note" data-i18n="driver_form_response_time">Approved drivers receive the next-step invite by email.</p>
             </form>
 
-            <form class="card card-pad" data-driver-status-form>
+            <form class="card card-pad" data-driver-status-form novalidate>
               <h3 class="card-title" data-i18n="driver_status_title">Check application status</h3>
               <p class="form-note" data-i18n="driver_status_sub">
                 Use the status token from your application receipt to check the latest review state.
@@ -502,20 +502,20 @@
                 <input type="text" name="status_token" autocomplete="off" required data-i18n-placeholder="driver_status_token_ph" placeholder="Paste your token" />
               </label>
               <button class="btn btn-secondary" type="submit" data-i18n="driver_status_submit">Check status</button>
-              <p class="form-status" data-driver-status-lookup aria-live="polite"></p>
+              <p class="form-status" id="driver-status-lookup" data-driver-status-lookup aria-live="polite"></p>
               <p class="form-note" data-driver-review-note aria-live="polite" hidden></p>
               <p class="form-note" data-driver-status-token-note data-i18n="driver_status_help">
                 Keep your token. It is the browser-safe reference for future status checks.
               </p>
             </form>
-            <form class="card card-pad" method="post" data-driver-documents-form hidden>
+            <form class="card card-pad" method="post" data-driver-documents-form hidden novalidate>
               <h3 class="card-title" data-i18n="driver_documents_requested">Additional documents requested</h3>
               <p data-i18n="driver_documents_limits"></p>
               <div data-driver-documents-fields></div>
               <label><span data-i18n="driver_documents_note">Note for the reviewer</span><textarea name="note" maxlength="2000"></textarea></label>
               <button class="btn btn-primary" type="submit" data-i18n="driver_documents_submit">Submit documents / check receipt</button>
               <button class="btn btn-secondary" type="button" data-driver-documents-abandon data-i18n="driver_documents_abandon" hidden></button>
-              <p class="form-status" data-driver-documents-status aria-live="polite"></p>
+              <p class="form-status" id="driver-documents-status" data-driver-documents-status aria-live="polite"></p>
             </form>
           </div>
         </div>

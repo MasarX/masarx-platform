@@ -278,4 +278,20 @@ describe('load-env precedence and overrides', () => {
     expect(resolveDotenv).toHaveBeenCalledTimes(1);
     expect(process.env.SUPABASE_URL).toBe('https://stdlib-fallback.supabase.co');
   });
+
+  test('does not mutate dns.setDefaultResultOrder even when CI or DNS_IPV4FIRST is set', () => {
+    const repo = makeTempRepo('https://explicit-route.supabase.co');
+    process.chdir(repo);
+    useDefaultPrecedence();
+    delete process.env.ENV_FILE;
+    process.env.CI = '1';
+    process.env.DNS_IPV4FIRST = '1';
+    dns.setDefaultResultOrder('verbatim');
+
+    const dnsSpy = jest.spyOn(dns, 'setDefaultResultOrder');
+    load();
+
+    expect(dnsSpy).not.toHaveBeenCalled();
+    expect(dns.getDefaultResultOrder()).toBe('verbatim');
+  });
 });
