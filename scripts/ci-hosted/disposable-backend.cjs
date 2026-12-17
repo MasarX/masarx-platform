@@ -55,32 +55,56 @@ const describeFailure = (step, error) =>
   `Disposable backend: ${step} failed: ${error?.[commandName] ? error[commandName] + ' ' : ''}${failureClass(error)}`;
 
 async function stop(workdir) {
-  if (!fs.existsSync(workdir)) return;
-  const project = fs.readFileSync(path.join(workdir, 'project'), 'utf8');
-  assert.match(project, /^journey-[a-f0-9]{16}$/);
-  if (fs.existsSync(path.join(workdir, 'started'))) {
-    await quiet(path.join(workdir, 'bin', 'supabase'),
-      ['stop', '--workdir', workdir, '--no-backup'], env, 120_000);
-    const filter = ['--filter', `label=com.supabase.cli.project=${project}`, '--quiet'];
-    assert(!(await quiet('docker', ['ps', '--all', ...filter])).trim(), 'Project containers remain after stop');
-    assert(!(await quiet('docker', ['volume', 'ls', ...filter])).trim(), 'Project volumes remain after stop');
-  }
-  if (fs.existsSync(path.join(workdir, 'network'))) {
-    const networks = await quiet('docker', ['network', 'ls', '--format', '{{.Name}}']);
-    if (networks.trim().split('\n').includes(project)) await quiet('docker', ['network', 'rm', project]);
-  }
-  if (fs.existsSync(path.join(workdir, 'shm-volume.json'))) {
-    const { shmDir, image } = JSON.parse(fs.readFileSync(path.join(workdir, 'shm-volume.json'), 'utf8'));
-    if (shmDir) {
-      await cleanupHostedTmpfsDir({
-        shmDir, image,
-        checked: (command, args, _cmdEnv, timeout, options) => quiet(command, args, env, timeout, options),
-        env, fsImpl: fs,
-      });
+  if (!fs.existsSync(workdir)) return true;
+  let step = 'stop: workspace';
+  try {
+    const project = fs.readFileSync(path.join(workdir, 'project'), 'utf8');
+    assert.match(project, /^journey-[a-f0-9]{16}$/);
+    const tmpfsFile = path.join(workdir, 'shm-volume.json');
+    if (fs.existsSync(path.join(workdir, 'started'))) {
+      step = 'stop: stack';
+      await quiet(path.join(workdir, 'bin', 'supabase'),
+        ['stop', '--workdir', workdir, '--no-backup'], env, 120_000);
+      const filter = ['--filter', `label=com.supabase.cli.project=${project}`];
+      step = 'stop: container check';
+      assert(!(await quiet('docker', ['ps', '--all', ...filter, '--quiet'])).trim(), 'Project containers remain after stop');
+      if (fs.existsSync(tmpfsFile)) {
+        // Docker volume prune skips volumes with mount options, so the CLI keeps the bind-backed replay volume.
+        step = 'stop: database tmpfs volume';
+        const volume = (await quiet('docker',
+          ['volume', 'ls', ...filter, '--filter', 'label=com.masarx.ci.tmpfs=true', '--quiet'])).trim();
+        if (volume) {
+          assert.equal(volume, 'supabase_db_' + project, 'Unexpected RAM-backed project volume');
+          await quiet('docker', ['volume', 'rm', volume]);
+        }
+      }
+      step = 'stop: volume check';
+      assert(!(await quiet('docker', ['volume', 'ls', ...filter, '--quiet'])).trim(), 'Project volumes remain after stop');
     }
+    if (fs.existsSync(path.join(workdir, 'network'))) {
+      step = 'stop: network';
+      const networks = await quiet('docker', ['network', 'ls', '--format', '{{.Name}}']);
+      if (networks.trim().split('\n').includes(project)) await quiet('docker', ['network', 'rm', project]);
+    }
+    if (fs.existsSync(tmpfsFile)) {
+      step = 'stop: database tmpfs directory';
+      const { shmDir, image } = JSON.parse(fs.readFileSync(tmpfsFile, 'utf8'));
+      if (shmDir) {
+        await cleanupHostedTmpfsDir({
+          shmDir, image,
+          checked: (command, args, _cmdEnv, timeout, options) => quiet(command, args, env, timeout, options),
+          env, fsImpl: fs,
+        });
+      }
+    }
+    step = 'stop: workspace';
+    fs.rmSync(workdir, { recursive: true });
+  } catch (error) {
+    console.error(describeFailure(step, error));
+    return false;
   }
-  fs.rmSync(workdir, { recursive: true });
   console.log('Disposable backend teardown: PASS');
+  return true;
 }
 
 function disposableAuthConfig(workdir, jwtSecret) {
@@ -449,8 +473,9 @@ async function main() {
   const edgeFunctions = options.slice(index);
   if (command === 'start' && edgeFunctions.every(name => !name.startsWith('-'))) {
     if (!await start(workdir, withDownloadSigner, edgeFunctions, { deterministicLoopbackAuth })) process.exitCode = 1;
-  } else if (command === 'stop' && options.length === 0) await stop(workdir);
-  else {
+  } else if (command === 'stop' && options.length === 0) {
+    if (!await stop(workdir)) process.exitCode = 1;
+  } else {
     const usage = 'start [--download-signer] [--deterministic-loopback-auth] [edge-function ...] or stop';
     throw new ClassifiedFailure(`Expected ${usage}`, `expected ${usage}`);
   }
