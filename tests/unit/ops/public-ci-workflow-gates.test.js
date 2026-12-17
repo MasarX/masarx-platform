@@ -5,7 +5,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
 const {
-  body, downloadArtifact, fullJobs, fullRunning, readWorkflow, shellLines, workflow,
+  body, downloadArtifact, fullJobs, fullRunning, readWorkflow, shellLines, successfulJobGraph, workflow,
 } = require('./public-ci-workflow.fixture');
 
 describe('public CI workflow contract', () => {
@@ -264,7 +264,7 @@ describe('public CI workflow contract', () => {
       expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
-    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
+    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
     expect(visual.steps.findIndex(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual-preflight'))
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
   });
@@ -397,7 +397,7 @@ describe('public CI workflow contract', () => {
     expect(jobs.lint).toBeUndefined();
     expect(jobs.unit.needs).toBeUndefined();
     expect(jobs.unit.if).toBe(
-      "${{ !cancelled() && "
+      "${{ inputs.suites != 'pgtap' && !cancelled() && "
       + "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
     );
     expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
@@ -512,7 +512,7 @@ describe('public CI workflow contract', () => {
 
   test('requires every producer and rejects unexpected skips', () => {
     const result = workflow.jobs['ci-gate'];
-    expect(result.name).toBe('ci-gate');
+    expect(successfulJobGraph('pull_request').gateName).toBe('ci-gate');
     expect(result.if).toBe('always()');
     expect([...result.needs].sort()).toEqual(Object.keys(workflow.jobs).filter(name => name !== 'ci-gate').sort());
     const command = result.steps[0].run;
@@ -565,11 +565,17 @@ describe('public CI workflow contract', () => {
       }
       return [name, { result: 'success' }];
     }));
-    return function check({ draft = false, full = false, replay = false, regen = false, overrides = {}, missing, summary = os.devNull }, expected) {
+    return function check({ draft = false, full = false, replay = false, regen = false, pgtapOnly = false,
+      databasePresent = true, overrides = {}, missing, summary = os.devNull }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
       if (!full) for (const name of fullJobs) needs[name] = { result: 'skipped' };
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
+      if (pgtapOnly) {
+        for (const name of gate.needs) {
+          if (!['database-replay-build', 'database-pgtap'].includes(name)) needs[name] = { result: 'skipped' };
+        }
+      }
       if (regen) Object.assign(needs, { 'visual-baselines': { result: 'success' }, 'console-v2-visual': { result: 'skipped' } });
       Object.assign(needs, overrides);
       if (missing) delete needs[missing];
@@ -580,6 +586,8 @@ describe('public CI workflow contract', () => {
           NEEDS_JSON: JSON.stringify(needs),
           DRAFT_REQUEST: String(draft),
           DATABASE_REQUESTED: String(full),
+          PGTAP_ONLY: String(pgtapOnly),
+          DATABASE_PRESENT: String(databasePresent),
           DATABASE_REPLAY_REQUESTED: String(replay),
           AFFECTED_REQUESTED: String(!full),
           VISUAL_REQUESTED: String(regen),
@@ -668,6 +676,12 @@ describe('public CI workflow contract', () => {
     check({ full: true, replay: true, overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-replay-build': { result: 'skipped' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    const pgtapProof = { full: true, replay: true, pgtapOnly: true };
+    check(pgtapProof, 0);
+    check({ ...pgtapProof, databasePresent: false }, 1);
+    check({ ...pgtapProof, overrides: { 'database-replay-build': { result: 'failure' } } }, 1);
+    check({ ...pgtapProof, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    check({ ...pgtapProof, overrides: { unit: { result: 'success' } } }, 1);
 
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
     const changed = 'tests/unit/affected.test.js';

@@ -623,6 +623,6 @@
   {"test": "tests/unit/ops/hosted-signed-in-ownership.test.js:73 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 70, "cap_s": 10, "expires": "2027-01-07", "issue": 2355},
   {"test": "tests/unit/ops/landing-ci-deadlines.test.js:17 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 20, "cap_s": 10, "expires": "2027-01-07", "issue": 2355},
   {"test": "tests/unit/ops/playwright-artifacts-config.test.js:5 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 20, "cap_s": 10, "expires": "2027-01-07", "issue": 2355},
-  {"test": "tests/unit/ops/public-ci-workflow-gates.test.js:602 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 15, "cap_s": 10, "expires": "2027-01-07", "issue": 2355},
+  {"test": "tests/unit/ops/public-ci-workflow-gates.test.js:610 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 15, "cap_s": 10, "expires": "2027-01-07", "issue": 2355},
   {"test": "tests/unit/tooling/ui-jest-load-failure.test.js:64 :: test timeout", "kind": "unit", "metric": "timeout", "configured_s": 20, "cap_s": 10, "expires": "2027-01-07", "issue": 2355}
 ]
