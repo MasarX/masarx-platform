@@ -1,7 +1,7 @@
 name: DEV sweep capture
 
 # Read-only design sweep of the deployed DEV Console V2, Portal and Landing (#456).
-# Non-gating: it reports findings and never blocks merges or deploys.
+# Non-gating: findings never fail merges or deploys; the run only queues with DEV deploys.
 'on':
   workflow_dispatch:
   schedule:
@@ -9,8 +9,10 @@ name: DEV sweep capture
 
 permissions: {}
 
+# Share the DEV release queue so a deploy cannot replace the swept build mid-run.
 concurrency:
-  group: dev-sweep-capture
+  group: dev-release
+  queue: max
   cancel-in-progress: false
 
 env:

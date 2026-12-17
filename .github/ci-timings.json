@@ -1108,6 +1108,7 @@
           ".github/workflows/dev-executor-plan-diagnostic.yml/executor-plan",
           ".github/workflows/dev-outbound-probe.yml/probe",
           ".github/workflows/dev-sweep-users.yml/provision",
+          ".github/workflows/dev-sweep-capture.yml/capture",
           ".github/workflows/fieldops-play-internal.yml/reject-non-main",
           ".github/workflows/fieldops-play-internal.yml/publish",
           ".github/workflows/guarded-egress-probe.yml/probe",

@@ -32,6 +32,7 @@ describe('DEV sweep capture workflow', () => {
     expect(job['runs-on']).toBe('ubuntu-24.04');
     expect(job.environment).toEqual({ name: 'dev', deployment: false });
     expect(job['continue-on-error']).toBeUndefined();
+    expect(workflow.concurrency).toEqual({ group: 'dev-release', queue: 'max', 'cancel-in-progress': false });
   });
 
   test('uses least privilege, pinned actions and no install scripts', () => {
