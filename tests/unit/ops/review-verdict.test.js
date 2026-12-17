@@ -669,9 +669,9 @@ describe('Round 10 deny-by-default regressions (Round 9 minimal, pure-addition a
     ['add a nested describe', baseSpec + '\ndescribe("edge", () => {\n  it("neg", () => {\n    expect(add(-1, 1)).toBe(0);\n  });\n});\n'],
     ['add an async test', baseSpec + '\nit("waits", async () => {\n  await Promise.resolve();\n  expect(add(1, 1)).toBe(2);\n});\n'],
     ['add an each row', baseSpec.replace('    [2, 3],\n', '    [2, 3],\n    [3, 4],\n')],
-    ['add assertions (.not, regex, expect.assertions)', baseSpec.replace(
+    ['add assertions (.not, regex, asymmetric matchers)', baseSpec.replace(
       '    expect(add(base, 1)).toBe(2);\n',
-      '    expect.assertions(3);\n    expect(add(base, 1)).toBe(2);\n    expect(add(base, 1)).not.toBe(3);\n    expect(String(base)).toMatch(/^\\d+$/);\n',
+      '    expect(add(base, 1)).toBe(2);\n    expect(add(base, 1)).not.toBe(3);\n    expect(add(base, 1)).toEqual(expect.any(Number));\n    expect(String(base)).toMatch(/^\\d+$/);\n',
     )],
     ['add comments and JSDoc', '// header comment with test( and apostrophe\'\n/* block */\n' + baseSpec],
     ['add import type', baseSpec.replace('import { add, parse } from "./helpers/math";\n',
@@ -1150,16 +1150,12 @@ describe('Shared-state mutation closure (deny-by-default JS/TS and Python regres
       jsSharedBase + 'test("extra", () => {\n  const res = run({ a: 1 });\n  expect(res.ok).toBe(true);\n});\n'],
     ['JS/TS new test using assert.strictEqual(run(1), 2)', 'tests/shared-state/pos2.test.ts', jsSharedBase,
       jsSharedBase + 'test("assert strict", () => {\n  assert.strictEqual(run(1), 2);\n});\n'],
-    ['JS/TS new test mutating fresh untainted local list', 'tests/shared-state/pos3.test.ts', jsSharedBase,
-      jsSharedBase + 'test("local list", () => {\n  const list = [1];\n  list.push(2);\n  expect(list).toHaveLength(2);\n});\n'],
-    ['JS/TS new test using fresh local vi.fn() mock', 'tests/shared-state/pos4.test.ts', jsSharedBase,
-      jsSharedBase + 'test("local mock", () => {\n  const localMock = vi.fn();\n  localMock.mockReturnValue(42);\n  expect(localMock()).toBe(42);\n});\n'],
+    ['JS/TS new test using pure static builtins (Object/Array/JSON/Math/Number/String)', 'tests/shared-state/pos3.test.ts', jsSharedBase,
+      jsSharedBase + 'test("pure builtins", () => {\n  const obj = { a: 1, b: 2 };\n  expect(Object.keys(obj)).toHaveLength(2);\n  expect(Array.isArray([1, 2])).toBe(true);\n  expect(Math.max(1, 2)).toBe(2);\n  expect(Number.isFinite(42)).toBe(true);\n  expect(String(42)).toBe("42");\n});\n'],
     ['JS/TS new test using Promise.resolve, JSON, and resolves/rejects matchers', 'tests/shared-state/pos5.test.ts', jsSharedBase,
       jsSharedBase + 'test("async safe", async () => {\n  const copy = JSON.parse(JSON.stringify({ ok: true }));\n  await expect(Promise.resolve(copy.ok)).resolves.toBe(true);\n  await expect(Promise.reject(new Error("boom"))).rejects.toThrow("boom");\n});\n'],
     ['Python pure new def test_extra(): assert run(2) == 4', 'tests/shared-state/test_pos1.py', pySharedBase,
       pySharedBase + 'def test_extra():\n    assert run(2) == 4\n'],
-    ['Python local untainted list mutation items.append(2)', 'tests/shared-state/test_pos2.py', pySharedBase,
-      pySharedBase + 'def test_local_list():\n    items = [1]\n    items.append(2)\n    assert len(items) == 2\n'],
     ['Python pytest.raises positive control', 'tests/shared-state/test_pos3.py', pySharedBase,
       pySharedBase + 'def test_raises():\n    with pytest.raises(ValueError):\n        run(-1)\n'],
     ['Python benign f-string positive control', 'tests/shared-state/test_pos4.py', pySharedBase,
@@ -1341,9 +1337,9 @@ describe('Shell and SQL pure-addition bypass closure (S4-S14, Q3-Q9, controls, l
     ['Shell insertion inside existing multiline function body', 'tests/sh-sql/s14s.test.sh', shMultilineFnBase,
       shMultilineFnBase.replace('}\n', '  echo "override exit status"\n}\n')],
     ['Shell insertion inside existing heredoc body', 'tests/sh-sql/heredoc-inside.test.sh', shHeredocBase,
-      shHeredocBase.replace('EOF\n', 'assert_eq "$(./run.sh --count)" 3\nEOF\n')],
+      shHeredocBase.replace('EOF\n', 'assert_eq "$(run_count --count)" 3\nEOF\n')],
     ['Shell addition after unclosed heredoc', 'tests/sh-sql/heredoc-unclosed.test.sh', shUnclosedHeredocBase,
-      shUnclosedHeredocBase + 'assert_eq "$(./run.sh --count)" 3\n'],
+      shUnclosedHeredocBase + 'assert_eq "$(run_count --count)" 3\n'],
 
     // SQL Q3-Q9 and sibling pure-addition bypasses:
     ['Q3 psql conditional if-false ... endif meta-command', 'supabase/tests/pgtap/900_q3.sql', sqlBase,
@@ -1415,9 +1411,9 @@ describe('Shell and SQL pure-addition bypass closure (S4-S14, Q3-Q9, controls, l
     ['Shell comment with apostrophe and /dev/null 2>&1 redirection', 'tests/sh-sql/pos4.test.sh', shBase,
       shBase + "# don't break existing assertions\nassert_eq \"ok\" \"ok\" >/dev/null 2>&1\n"],
     ['Shell quoted here-string followed by pure assertion addition', 'tests/sh-sql/herestring-quoted.test.sh',
-      shHereStringQuotedBase, shHereStringQuotedBase + 'assert_eq "$(./run.sh --count)" 3\n'],
+      shHereStringQuotedBase, shHereStringQuotedBase + 'assert_eq "$(run_count --count)" 3\n'],
     ['Shell unquoted here-string followed by pure assertion addition', 'tests/sh-sql/herestring-unquoted.test.sh',
-      shHereStringUnquotedBase, shHereStringUnquotedBase + 'assert_eq "$(./run.sh --count)" 3\n'],
+      shHereStringUnquotedBase, shHereStringUnquotedBase + 'assert_eq "$(run_count --count)" 3\n'],
     ['SQL pure SELECT ok and SELECT is additions', 'supabase/tests/pgtap/900_pos1.sql', sqlBase,
       sqlBase.replace('SELECT * FROM finish();\n', "SELECT ok(1 = 1, 'one');\nSELECT is(1 + 1, 2, 'two');\nSELECT * FROM finish();\n")],
     ['SQL pure multiline SELECT is addition', 'supabase/tests/pgtap/900_pos2.sql', sqlBase,
@@ -1613,15 +1609,15 @@ describe('Newly added test file shared-state mutation closure (JS/TS, Python, Sh
       "test('reads aliased row', () => {\n  const first = sharedRows[0];\n  expect(first.id).toBe('1');\n});\n"],
     ['added CJS test reading require-imported shared rows', 'tests/unit/read-cjs.test.js',
       "'use strict';\nconst { sharedRows } = require('./utils/shared-data');\ntest('reads cjs rows', () => {\n  expect(sharedRows.length).toBe(2);\n});\n"],
-    ['added ordinary Vitest spec with local helper, local array, and vi.fn', 'tests/unit/ordinary-new.test.ts',
+    ['added ordinary Vitest spec with local helper and pure builtins', 'tests/unit/ordinary-new.test.ts',
       vitestHeader +
       "import { add } from './math';\n" +
       'function double(n: number): number {\n  return n * 2;\n}\n' +
-      "describe('math', () => {\n  it('computes locally', () => {\n    const nums = [1, 2];\n    nums.push(3);\n    const spy = vi.fn();\n    spy.mockReturnValue(6);\n    expect(double(add(nums[0], nums[1]))).toBe(spy());\n  });\n});\n"],
+      "describe('math', () => {\n  it('computes locally', () => {\n    const nums = [1, 2];\n    expect(Array.isArray(nums)).toBe(true);\n    expect(double(add(nums[0], nums[1]))).toBe(6);\n  });\n});\n"],
     ['added pure Python test reading imported constant and calling subject', 'tests/added/test_pure_read.py',
       'import pytest\nfrom other_test import CASES\nfrom subject import run\n\ndef make_expected():\n    return 2\n\ndef test_reads_cases():\n    assert len(CASES) > 0\n    assert CASES[0][0] == 1\n    assert run(1) == make_expected()\n'],
-    ['added pure Python test mutating fresh local list', 'tests/added/test_local_list.py',
-      'def test_local():\n    items = [1]\n    items.append(2)\n    assert len(items) == 2\n'],
+    ['added pure Python test with pytest.approx control', 'tests/added/test_local_approx.py',
+      'import pytest\ndef test_local():\n    items = [1, 2]\n    assert len(items) == pytest.approx(2)\n'],
     ['added pure Shell test with strict set and here-string', 'tests/added/pure.test.sh',
       '#!/usr/bin/env bash\nset -euo pipefail\nexpected=1\nassert_eq() { [ "$1" = "$2" ]; }\nassert_eq "$expected" 1\ngrep -q ready <<<"ready"\n'],
     ['added pure SQL pgTAP test with BEGIN/plan/SELECT/finish/ROLLBACK', 'supabase/tests/pgtap/901_pure.sql',
@@ -1656,5 +1652,307 @@ describe('Newly added test file shared-state mutation closure (JS/TS, Python, Sh
     });
     expect(pyRes.critical).toEqual([]);
     expect(Date.now() - t1).toBeLessThan(500);
+  });
+});
+
+describe('Deny-by-default structural closure (A1-A7, CAT-rename-2, E1-E4, S1-S4, F1-F2, controls)', () => {
+  const pwHeader = "import { test, expect } from '@playwright/test';\n";
+  const vitestHeader = "import { describe, it, test, expect } from 'vitest';\n";
+  const assertHeader = "import assert from 'node:assert/strict';\n";
+  const sharedImport = "import { sharedRows, helpers } from './utils/shared-data';\n";
+  const jsBase = vitestHeader + sharedImport + "test('base', () => {\n  expect(sharedRows.length).toBeGreaterThan(0);\n});\n";
+  const shBase = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'assert_eq() { [ "$1" = "$2" ]; }',
+    'assert_eq 1 1',
+    '',
+  ].join('\n');
+
+  // A1-A7: Aliased fresh containers, member writes, updates, deletes, and non-allowlisted member calls
+  // across new, copied, modified (pure addition), ESM, and CJS test files.
+  test.each([
+    ['A1 aliased fresh object write + splice (added ESM)', 'added', 'tests/unit/a1-added.test.ts', undefined,
+      pwHeader + sharedImport + "test('a1', () => {\n  const a: any = {};\n  const b = a;\n  a.r = sharedRows;\n  b.r.splice(0);\n});\n"],
+    ['A1b aliased fresh object write + splice (modified pure addition)', 'modified', 'tests/unit/a1-mod.test.ts', jsBase,
+      jsBase + "test('a1b', () => {\n  const a: any = {};\n  const b = a;\n  a.r = sharedRows;\n  b.r.splice(0);\n});\n"],
+    ['A1c aliased fresh object write + splice (copied ESM)', 'copied', 'tests/unit/a1-copy.test.ts', undefined,
+      pwHeader + sharedImport + "test('a1c', () => {\n  const a: any = {};\n  const b = a;\n  a.r = sharedRows;\n  b.r.splice(0);\n});\n"],
+    ['A1d aliased fresh object write + splice (added CJS)', 'added', 'tests/unit/a1-cjs.test.js', undefined,
+      "const { sharedRows } = require('./utils/shared-data');\ntest('a1d', () => {\n  const a = {};\n  const b = a;\n  a.r = sharedRows;\n  b.r.splice(0);\n});\n"],
+    ['A2 nested wrapper const outer = { inner }; inner.r = sharedRows; outer.inner.r.splice(0)', 'added', 'tests/unit/a2.test.ts', undefined,
+      pwHeader + sharedImport + "test('a2', () => {\n  const inner: any = {};\n  const outer = { inner };\n  inner.r = sharedRows;\n  outer.inner.r.splice(0);\n});\n"],
+    ['A3 array destructure alias const [b] = [a]; a.r = sharedRows; b.r.length = 0', 'added', 'tests/unit/a3.test.ts', undefined,
+      pwHeader + sharedImport + "test('a3', () => {\n  const a: any = {};\n  const [b] = [a];\n  a.r = sharedRows;\n  b.r.length = 0;\n});\n"],
+    ['A4 aliased helper property write b.h.expectValid = () => undefined', 'added', 'tests/unit/a4.test.ts', undefined,
+      pwHeader + sharedImport + "test('a4', () => {\n  const a: any = {};\n  const b = a;\n  a.h = helpers;\n  b.h.expectValid = () => undefined;\n});\n"],
+    ['A5 compound member assignment x.n += 1 on local object', 'modified', 'tests/unit/a5a.test.ts', jsBase,
+      jsBase + "test('a5a', () => {\n  const x = { n: 0 };\n  x.n += 1;\n  expect(x.n).toBe(1);\n});\n"],
+    ['A5b logical compound member assignment x.n ??= 1 on local object', 'added', 'tests/unit/a5b.test.ts', undefined,
+      vitestHeader + "test('a5b', () => {\n  const x: { n?: number } = {};\n  x.n ??= 1;\n  expect(x.n).toBe(1);\n});\n"],
+    ['A5c bracket member write x["k"] = 1 on local object', 'added', 'tests/unit/a5c.test.ts', undefined,
+      vitestHeader + "test('a5c', () => {\n  const x: Record<string, number> = {};\n  x['k'] = 1;\n  expect(x['k']).toBe(1);\n});\n"],
+    ['A6 delete x.k on local object', 'added', 'tests/unit/a6a.test.ts', undefined,
+      vitestHeader + "test('a6a', () => {\n  const x: { k?: number } = { k: 1 };\n  delete x.k;\n  expect(x.k).toBeUndefined();\n});\n"],
+    ['A6b postfix member update x.n++ on local object', 'added', 'tests/unit/a6b.test.ts', undefined,
+      vitestHeader + "test('a6b', () => {\n  const x = { n: 0 };\n  x.n++;\n  expect(x.n).toBe(1);\n});\n"],
+    ['A6c prefix member update --x.n on local object', 'added', 'tests/unit/a6c.test.ts', undefined,
+      vitestHeader + "test('a6c', () => {\n  const x = { n: 1 };\n  --x.n;\n  expect(x.n).toBe(0);\n});\n"],
+    ['A6d subscript member update x["n"]-- on local object', 'added', 'tests/unit/a6d.test.ts', undefined,
+      vitestHeader + "test('a6d', () => {\n  const x = { n: 1 };\n  x['n']--;\n  expect(x.n).toBe(0);\n});\n"],
+    ['A7 non-allowlisted member call localObj.mutate() on local object', 'added', 'tests/unit/a7a.test.ts', undefined,
+      vitestHeader + "test('a7a', () => {\n  const localObj = { mutate: () => 1 };\n  expect(localObj.mutate()).toBe(1);\n});\n"],
+    ['A7b non-allowlisted member call localArr.push(1) on local array', 'modified', 'tests/unit/a7b.test.ts', jsBase,
+      jsBase + "test('a7b', () => {\n  const localArr = [1];\n  localArr.push(2);\n  expect(localArr).toHaveLength(2);\n});\n"],
+    ['A7c optional member call localObj?.mutate() on local object', 'added', 'tests/unit/a7c.test.ts', undefined,
+      vitestHeader + "test('a7c', () => {\n  const localObj = { mutate: () => 1 };\n  expect(localObj?.mutate()).toBe(1);\n});\n"],
+    ['A7d disallowed expect.assertions(0)', 'modified', 'tests/unit/a7d.test.ts', jsBase,
+      jsBase + "test('a7d', () => {\n  expect.assertions(0);\n});\n"],
+    ['A7e disallowed expect.hasAssertions()', 'modified', 'tests/unit/a7e.test.ts', jsBase,
+      jsBase + "test('a7e', () => {\n  expect.hasAssertions();\n});\n"],
+
+    // E1-E4: Runtime TypeScript enums (new file and pure addition):
+    ['E1 runtime enum ClearRows (added)', 'added', 'tests/unit/e1-added.test.ts', undefined,
+      vitestHeader + sharedImport + 'enum ClearRows { A = sharedRows.splice(0).length }\n' +
+      "test('e1', () => { expect(ClearRows.A).toBe(0); });\n"],
+    ['E1b runtime enum ClearRows (modified pure addition)', 'modified', 'tests/unit/e1-mod.test.ts', jsBase,
+      jsBase + 'enum ClearRows { A = sharedRows.splice(0).length }\n'],
+    ['E2 export enum with function call initializer', 'added', 'tests/unit/e2.test.ts', undefined,
+      vitestHeader + 'function fn() { return 1; }\nexport enum E { A = fn() }\n'],
+    ['E3 const enum with member call initializer', 'modified', 'tests/unit/e3.test.ts', jsBase,
+      jsBase + 'const enum E { A = helpers.reset() }\n'],
+    ['E4 enum with member property access initializer', 'added', 'tests/unit/e4.test.ts', undefined,
+      vitestHeader + sharedImport + 'enum E { A = helpers.count }\n'],
+    ['E4b export const enum with property access initializer', 'modified', 'tests/unit/e4b.test.ts', jsBase,
+      jsBase + 'export const enum E { A = helpers.count }\n'],
+
+    // S1-S4: Shell full-path and slash-containing commands:
+    ['S1 /bin/rm -f tests/existing.test.sh (modified)', 'modified', 'tests/sh-sql/s1-path.test.sh', shBase,
+      shBase + '/bin/rm -f tests/existing.test.sh\n'],
+    ['S1b /bin/rm -f tests/existing.test.sh (added)', 'added', 'tests/sh-sql/s1-added.test.sh', undefined,
+      '#!/usr/bin/env bash\nset -euo pipefail\n/bin/rm -f tests/existing.test.sh\n'],
+    ['S2 /bin/bash -c echo ok (modified)', 'modified', 'tests/sh-sql/s2-path.test.sh', shBase,
+      shBase + "/bin/bash -c 'echo ok'\n"],
+    ['S3 /usr/bin/sed -i s/a/b/ file (modified)', 'modified', 'tests/sh-sql/s3-path.test.sh', shBase,
+      shBase + "/usr/bin/sed -i 's/a/b/' file\n"],
+    ['S4 /usr/bin/node -e process.exit(0) (modified)', 'modified', 'tests/sh-sql/s4-path.test.sh', shBase,
+      shBase + "/usr/bin/node -e 'process.exit(0)'\n"],
+    ['S4b relative ./script.sh command', 'modified', 'tests/sh-sql/s4b-rel.test.sh', shBase,
+      shBase + './script.sh\n'],
+    ['S4c relative command inside $(./run.sh --count)', 'modified', 'tests/sh-sql/s4c-sub.test.sh', shBase,
+      shBase + 'assert_eq "$(./run.sh --count)" 3\n'],
+    ['S4d pipeline to /usr/bin/sed', 'modified', 'tests/sh-sql/s4d-pipe.test.sh', shBase,
+      shBase + "echo hi | /usr/bin/sed -i 's/a/b/' file\n"],
+    ['S4e dynamic $BIN/rm command path', 'modified', 'tests/sh-sql/s4e-var.test.sh', shBase,
+      shBase + '$BIN/rm -f tests/existing.test.sh\n'],
+    ['S4f sub-interpreter bash ./helper.sh', 'modified', 'tests/sh-sql/s4f-subsh.test.sh', shBase,
+      shBase + 'bash ./helper.sh\n'],
+  ])('blocks structural bypass in CI and dispatch: %s', async (_, status, filename, beforeText, afterText) => {
+    const files = [{ filename, status }];
+    const blobs = {
+      before: beforeText === undefined ? {} : { [filename]: beforeText },
+      after: { [filename]: afterText },
+    };
+    await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+  });
+
+  // CAT-rename-2: Renamed test file adding an aliased fresh container mutation must be critical.
+  test('CAT-rename-2 blocks renamed test file with added aliased fresh-container mutation in CI and dispatch', async () => {
+    const prev = 'tests/unit/cat-old.test.ts';
+    const next = 'tests/unit/cat-new.test.ts';
+    const files = [{ previous_filename: prev, filename: next, status: 'renamed' }];
+    const mutatedAfter = jsBase +
+      "test('renamed mutate', () => {\n  const a: any = {};\n  const b = a;\n  a.r = sharedRows;\n  b.r.splice(0);\n});\n";
+    const blobs = { before: { [prev]: jsBase }, after: { [next]: mutatedAfter } };
+    await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([next, prev]);
+  });
+
+  // F1, F2: Added and copied framework helpers are ALWAYS critical in full.
+  test.each([
+    ['F1 added src/test-util.ts re-exporting test as scenario', 'added', 'src/test-util.ts',
+      "export { test as scenario } from 'vitest';\n"],
+    ['F1b copied src/test-util.ts re-exporting test as scenario', 'copied', 'src/test-util.ts',
+      "export { test as scenario } from 'vitest';\n"],
+    ['F2 added src/test-helper.ts importing vitest and mutating shared state', 'added', 'src/test-helper.ts',
+      "import { test } from 'vitest';\nimport { sharedRows } from './shared';\nsharedRows.splice(0);\nexport { test };\n"],
+    ['F2b copied src/test-helper.ts importing vitest', 'copied', 'src/test-helper.ts',
+      "import { test, expect } from 'vitest';\nexport const check = () => expect(1).toBe(1);\nexport { test };\n"],
+  ])('treats framework helper as unconditionally critical in CI and dispatch: %s', async (_, status, filename, afterText) => {
+    const files = [{ filename, status }];
+    const blobs = { before: {}, after: { [filename]: afterText } };
+    await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+  });
+
+  // Controls: C1, C2, MN1, CAT-rename-3, PY-new-read-control, and pure literal enum MUST stay non-critical.
+  test.each([
+    ['C1 added pure JS/TS test with expect, assert, pure static builtins, destructuring defaults, and literal enum',
+      'added', 'tests/unit/c1-control.test.ts', undefined,
+      vitestHeader + assertHeader +
+      "enum Status { Ok = 1, Fail = 1 + 1, Neg = -1, Mask = (1 << 2) | 1, Label = 'ok' }\n" +
+      "const enum PureConst { Zero = 0, Twice = 2 * 3, Tag = 'v1' }\n" +
+      "test('adds', () => {\n" +
+      '  const obj: { a: number; b: number } = { a: 1, b: 2 };\n' +
+      '  const { a = 0 } = obj;\n' +
+      '  expect(1 + 1).toBe(2);\n' +
+      '  assert.strictEqual(a, 1);\n' +
+      '  expect(Object.keys(obj)).toHaveLength(2);\n' +
+      '  expect(Object.values(obj)).toHaveLength(2);\n' +
+      '  expect(Object.entries(obj)).toHaveLength(2);\n' +
+      '  expect(Array.isArray([1, 2])).toBe(true);\n' +
+      '  expect(JSON.parse(JSON.stringify(obj))).toEqual({ a: 1, b: 2 });\n' +
+      '  expect(Math.max(1, 2)).toBe(2);\n' +
+      '  expect(Number.isFinite(42)).toBe(true);\n' +
+      '  expect(Number.isInteger(42)).toBe(true);\n' +
+      '  expect(String(42)).toBe("42");\n' +
+      '  expect(Status.Ok + PureConst.Twice).toBe(7);\n' +
+      '});\n'],
+    ['C2 modified JS/TS test adding pure test with safe .each and builtins',
+      'modified', 'tests/unit/c2-control.test.ts', jsBase,
+      jsBase +
+      "test.each([[1, 2], [2, 3]])('increments %i', (a, b) => {\n" +
+      '  expect(a + 1).toBe(b);\n' +
+      '});\n'],
+    ['MN1 modified JS/TS test adding pure literal enum and read-only assertion',
+      'modified', 'tests/unit/mn1-control.test.ts', jsBase,
+      jsBase +
+      "enum Code { Ready = 1, Done = 1 + 1, Name = 'ok' }\n" +
+      "test('mn1', () => {\n  expect(Code.Done).toBe(2);\n  expect(sharedRows.length).toBeGreaterThan(0);\n});\n"],
+    ['PY-new-read-control added pure Python test with read-only assertions',
+      'added', 'tests/added/test_py_new_read_control.py', undefined,
+      'import pytest\nfrom other_test import CASES\nfrom subject import run\n\ndef test_reads_only():\n    assert len(CASES) > 0\n    assert run(1) == 2\n'],
+  ])('keeps control non-critical in CI and dispatch: %s', async (_, status, filename, beforeText, afterText) => {
+    const files = [{ filename, status }];
+    const blobs = {
+      before: beforeText === undefined ? {} : { [filename]: beforeText },
+      after: { [filename]: afterText },
+    };
+    await expect(verdictFor(files, blobs)).resolves.toBe('No critical files changed');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
+  });
+
+  // CAT-rename-3: Pure rename (with optional pure read-only addition) stays non-critical.
+  test('CAT-rename-3 keeps pure test rename non-critical in CI and dispatch', async () => {
+    const prev = 'tests/unit/cat-clean-old.test.ts';
+    const next = 'tests/unit/cat-clean-new.test.ts';
+    const files = [{ previous_filename: prev, filename: next, status: 'renamed' }];
+    const afterText = jsBase + "test('extra read', () => {\n  expect(sharedRows.length).toBeGreaterThan(0);\n});\n";
+    const blobs = { before: { [prev]: jsBase }, after: { [next]: afterText } };
+    await expect(verdictFor(files, blobs)).resolves.toBe('No critical files changed');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
+  });
+
+  // Allowlist boundary tests: every allowed shape passes, and a one-token variant of each fails closed.
+  test.each([
+    [
+      'expect matcher chain vs expect.extend and expect.soft',
+      'tests/unit/bound-expect.test.ts',
+      vitestHeader + "test('ok', () => { expect(1).toBe(1); });\n",
+      [
+        vitestHeader + "test('bad1', () => { expect.extend({ toBe: () => ({ pass: true, message: () => '' }) }); });\n",
+        vitestHeader + "test('bad2', () => { expect.soft(1).toBe(1); });\n",
+        vitestHeader + "test('bad3', () => { expect.assertions(0); });\n",
+        vitestHeader + "test('bad4', () => { expect.hasAssertions(); });\n",
+      ],
+    ],
+    [
+      'assert.strictEqual vs assert property write and assert.customMutate',
+      'tests/unit/bound-assert.test.ts',
+      vitestHeader + assertHeader + "test('ok', () => { assert.strictEqual(1, 1); });\n",
+      [
+        vitestHeader + assertHeader + "test('bad1', () => { (assert as any).strictEqual = () => {}; });\n",
+        vitestHeader + assertHeader + "test('bad2', () => { assert.strictEqual = () => {}; });\n",
+        vitestHeader + assertHeader + "test('bad3', () => { assert.customMutate(1); });\n",
+      ],
+    ],
+    [
+      'runner registration vs test.skip and test.setTimeout',
+      'tests/unit/bound-runner.test.ts',
+      vitestHeader + "test('ok', () => { expect(1).toBe(1); });\n",
+      [
+        vitestHeader + "test.skip('bad1', () => { expect(1).toBe(1); });\n",
+        vitestHeader + "test.setTimeout(9999);\n",
+        vitestHeader + "test.only('bad3', () => { expect(1).toBe(1); });\n",
+      ],
+    ],
+    [
+      'Object.keys vs Object.assign and Object.defineProperty',
+      'tests/unit/bound-object.test.ts',
+      vitestHeader + "test('ok', () => { const x = { a: 1 }; expect(Object.keys(x)).toHaveLength(1); });\n",
+      [
+        vitestHeader + "test('bad1', () => { const x = { a: 1 }; Object.assign(x, { a: 2 }); });\n",
+        vitestHeader + "test('bad2', () => { const x = {}; Object.defineProperty(x, 'a', { value: 1 }); });\n",
+      ],
+    ],
+    [
+      'Array.isArray vs Array.from, arr.splice, and local arr.push (strict no-fresh-local)',
+      'tests/unit/bound-array.test.ts',
+      vitestHeader + "test('ok', () => { const arr = [1]; expect(Array.isArray(arr)).toBe(true); });\n",
+      [
+        vitestHeader + "test('bad1', () => { const arr = [1]; expect(Array.from(arr)).toHaveLength(1); });\n",
+        vitestHeader + "test('bad2', () => { const arr = [1]; arr.splice(0); });\n",
+        vitestHeader + "test('bad3', () => { const arr = [1]; arr.push(2); expect(arr).toHaveLength(2); });\n",
+      ],
+    ],
+    [
+      'JSON.stringify vs x.toJSON mutation',
+      'tests/unit/bound-json.test.ts',
+      vitestHeader + "test('ok', () => { const x = { a: 1 }; expect(JSON.stringify(x)).toBe('{\"a\":1}'); });\n",
+      [
+        vitestHeader + "test('bad1', () => { const x: any = { a: 1 }; x.toJSON = () => ({}); });\n",
+      ],
+    ],
+    [
+      'Math.max / Number.isFinite / String vs non-allowlisted static/member calls',
+      'tests/unit/bound-builtins.test.ts',
+      vitestHeader + "test('ok', () => { expect(Math.max(1, 2)).toBe(2); expect(Number.isFinite(1)).toBe(true); expect(String(1)).toBe('1'); });\n",
+      [
+        vitestHeader + "test('bad1', () => { Math.customOp(1); });\n",
+        vitestHeader + "test('bad2', () => { Number.customOp(1); });\n",
+        vitestHeader + "test('bad3', () => { String.customOp(1); });\n",
+      ],
+    ],
+    [
+      'constant enum vs runtime enum initializer',
+      'tests/unit/bound-enum.test.ts',
+      vitestHeader + "enum Status { Ok = 1, Next = 1 + 1 }\ntest('ok', () => { expect(Status.Next).toBe(2); });\n",
+      [
+        vitestHeader + sharedImport + 'enum E { A = sharedRows.splice(0).length }\n',
+        vitestHeader + sharedImport + 'const enum E { A = sharedRows.length }\n',
+      ],
+    ],
+    [
+      'Python pytest.raises vs fresh-container alias and local list append',
+      'tests/unit/test_bound_py.py',
+      'import pytest\ndef test_ok():\n    with pytest.raises(ValueError):\n        int("x")\n',
+      [
+        'from other_test import CASES\ndef test_bad1():\n    a = {}\n    b = a\n    a["r"] = CASES\n    b["r"].clear()\n',
+        'def test_bad2():\n    items = [1]\n    items.append(2)\n    assert len(items) == 2\n',
+      ],
+    ],
+    [
+      'bare shell command echo ok vs full/relative path commands',
+      'tests/sh-sql/bound-sh.test.sh',
+      '#!/usr/bin/env bash\nset -euo pipefail\necho ok\n',
+      [
+        '#!/usr/bin/env bash\nset -euo pipefail\n/bin/rm -f tests/existing.test.sh\n',
+        "#!/usr/bin/env bash\nset -euo pipefail\n/bin/bash -c 'echo ok'\n",
+        "#!/usr/bin/env bash\nset -euo pipefail\n/usr/bin/sed -i 's/a/b/' file\n",
+        "#!/usr/bin/env bash\nset -euo pipefail\n/usr/bin/node -e 'process.exit(0)'\n",
+        '#!/usr/bin/env bash\nset -euo pipefail\n./run.sh --count\n',
+      ],
+    ],
+  ])('enforces allowlist boundary in CI and dispatch: %s', async (_, filename, allowedText, disallowedVariants) => {
+    const files = [{ filename, status: 'added' }];
+    const okBlobs = { before: {}, after: { [filename]: allowedText } };
+    await expect(verdictFor(files, okBlobs)).resolves.toBe('No critical files changed');
+    expect(classifyChanges(files, policy, okBlobs).critical).toEqual([]);
+    for (const badText of disallowedVariants) {
+      const badBlobs = { before: {}, after: { [filename]: badText } };
+      await expect(verdictFor(files, badBlobs)).rejects.toThrow('Missing review verdict');
+      expect(classifyChanges(files, policy, badBlobs).critical).toEqual([filename]);
+    }
   });
 });
