@@ -517,7 +517,8 @@ async function checkDisposableFailures(inChild = false) {
     }
     async end() {}
   }
-  function evaluate(file, command, { args = [], dependencies = {}, fetch = fetchOk, useProcess = false } = {}) {
+  function evaluate(file, command, { args = [], dependencies = {}, fetch = fetchOk, useProcess = false,
+    clock = performance, signals = AbortSignal } = {}) {
     const filename = path.join(__dirname, file);
     const fallback = createRequire(filename);
     const module = { exports: {} };
@@ -535,7 +536,8 @@ async function checkDisposableFailures(inChild = false) {
     if (command) requireStub.main = module;
     if (useProcess) process.argv = processStub.argv;
     const run = runInNewContext(fs.readFileSync(filename, 'utf8'), {
-      module, require: requireStub, process: useProcess ? process : processStub, Buffer, URL, AbortSignal, fetch, __dirname,
+      module, require: requireStub, process: useProcess ? process : processStub, Buffer, URL, AbortSignal: signals,
+      performance: clock, fetch, __dirname,
       console: useProcess ? console : {
         log(...args) { logs.push(format(...args)); },
         error(...args) { errors.push(format(...args)); },
@@ -755,19 +757,75 @@ async function checkDisposableFailures(inChild = false) {
   assert.deepEqual(rendered.health, [...observed.health, rendererUrl]);
   assert(rendered.logs.includes('Label renderer health: PASS'));
   assert(rendered.logs.includes('Disposable backend ready'));
-  for (const [response, cause] of [
-    [() => new Response(hidden, { status: 502 }), 'HTTP 502'],
-    [() => Response.json({ [rendererSmoke.field]: hidden }, { status: rendererSmoke.status }), 'validation failed'],
+  const timeout = async () => { throw fault({ name: 'TimeoutError' }); };
+  const counters = { gatewayTimeouts: 1, workerBootFailures: 2, workerShutdowns: 0, edgeExits: 1, gatewayExits: 0 };
+  for (const [phase, status, response, cause, captureFails] of [
+    ['await-headers', undefined, timeout, 'timeout'],
+    ['read-json', rendererSmoke.status, () => ({ status: rendererSmoke.status, json: timeout }), 'timeout'],
+    ['cancel-body', 502, () => ({ status: 502, body: { cancel: timeout } }), 'timeout'],
+    ['await-headers', undefined, timeout, 'timeout', true],
+    ['check-status', undefined, () => ({ status: hidden }), 'validation failed'],
+    ['check-status', 502, () => new Response(hidden, { status: 502 }), 'HTTP 502'],
+    ['check-body', rendererSmoke.status, () => Response.json({ [rendererSmoke.field]: hidden }, { status: rendererSmoke.status }), 'validation failed'],
   ]) {
-    await expectFailure('disposable-backend.cjs', 'start', [`start: label renderer health failed: ${cause}`], {
-      args: rendererArgs,
-      fetch: async url => url === rendererUrl ? response() : url === signerUrl ? signerHealth() : fetchOk(),
+    const order = [];
+    const probes = [];
+    let now = 123;
+    const elapsedMs = cause === 'timeout' ? 5003 : 37;
+    const details = { phase, elapsedMs, status, ...(!captureFails && counters) };
+    await expectFailure('disposable-backend.cjs', 'start', [
+      `label renderer probe ${JSON.stringify(details)}`,
+      `start: label renderer health failed: ${cause}`,
+    ], {
+      args: rendererArgs, clock: { now: () => now }, signals: { timeout: ms => ms },
+      async fetch(url, options) {
+        if (url !== rendererUrl) return url === signerUrl ? signerHealth() : fetchOk();
+        probes.push(options.signal);
+        now += elapsedMs;
+        return response();
+      },
+      dependencies: {
+        ...withBackend({ async imageGuard() {
+          return { ...await backend.imageGuard(), child: { kill() { order.push('cleanup'); } } };
+        } }),
+        'node:fs': { ...fixtureFs, writeFileSync(file) {
+          if (file.endsWith('connection.env')) order.push('connection');
+        } },
+        './stack-diagnostics.cjs': { async captureIntegrationEdge({ project, since }) {
+          assert.match(project, /^journey-[a-f0-9]{16}$/);
+          order.push('capture');
+          now += 2000;
+          if (captureFails) throw fault();
+          const privateData = `${rendererUrl}?${hidden}`;
+          return {
+            edge: { status: privateData }, gateway: { health: hidden },
+            gatewayLogs: [{ at: since, kind: 'upstream_timeout' }, { at: since, kind: privateData }],
+            edgeLogs: [{ at: since, kind: 'worker_boot' }, { at: since, kind: 'worker_boot' },
+              { at: '2000-01-01T00:00:00Z', kind: 'worker_shutdown' }],
+            lifecycle: [{ service: 'edge', action: 'die' }, { service: 'gateway', action: hidden }],
+          };
+        } },
+      },
     });
+    assert.deepEqual(probes, [5000]);
+    assert.deepEqual(order, ['capture', 'cleanup']);
   }
+  // The workflow runs stop even when start never published a connection file.
+  const teardown = [];
+  const stopped = evaluate('disposable-backend.cjs', 'stop', { dependencies: {
+    'node:fs': { ...fixtureFs, existsSync: file => ['disposable-backend', 'started', 'network'].includes(path.basename(file)),
+      rmSync() { teardown.push('remove'); } },
+    ...withRun((_, args) => teardown.push(args[0])),
+  } });
+  await stopped.run;
+  assert.deepEqual(stopped.errors, []);
+  assert.deepEqual(teardown, ['stop', 'ps', 'volume', 'network', 'remove']);
+  assert.deepEqual(stopped.logs, ['Disposable backend teardown: PASS']);
   await expectFailure('disposable-backend.cjs', 'start', ['prepare: configuration failed: validation failed'], {
     args: [renderer, 'unregistered-function'],
   });
   console.log('PASS: disposable renderer keeps gateway verification, uses scoped credentials and reports redacted health failures');
+  console.log('PASS: renderer timeouts distinguish headers, JSON and cancellation before cleanup with one five-second probe');
 
   const worker = await startWithEdge([...rendererArgs, 'api-caller']);
   assert.deepEqual(worker.errors, []);
