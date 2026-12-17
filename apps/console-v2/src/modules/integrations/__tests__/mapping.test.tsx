@@ -968,7 +968,7 @@ describe('MappingModule', () => {
       expect(screen.getByText('2/3 rules active')).toBeInTheDocument();
       expect(screen.getByText('Archived intake source')).toBeInTheDocument();
       expect(screen.getByText('Archived')).toBeInTheDocument();
-      expect(screen.getByText('0/1 rules active')).toBeInTheDocument();
+      expect(screen.getByText('0/1 rule active')).toBeInTheDocument();
 
       await user.click(screen.getAllByRole('button', { name: /Open source/i })[0]!);
       await waitFor(() => {
@@ -1125,7 +1125,7 @@ describe('MappingModule', () => {
     expect(document.querySelector('label[for="mapping-config-key"]')).toHaveTextContent('Key');
     expect(document.querySelector('label[for="mapping-config-target"]')).toHaveTextContent('Target');
     expect(screen.getByLabelText(/Mapping type/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/exampleparcel_ksa_v3\.shipment_inbound/)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/exampleparcel-ksa-shipment-inbound/)).toBeInTheDocument();
     expect(screen.getByLabelText(/Mapping target/i)).toHaveValue('shipments.create');
     expect(screen.getByRole('option', { name: /^Shipment create$/i })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /^Shipment update$/i })).toBeInTheDocument();
@@ -1229,7 +1229,7 @@ describe('MappingModule', () => {
       const newBtn = await screen.findByRole('button', { name: /New mapping/ });
       await waitFor(() => expect(newBtn).toBeEnabled());
       await user.click(newBtn);
-      await user.type(await screen.findByPlaceholderText(/exampleparcel_ksa_v3\.shipment_inbound/), 'unit.mapping');
+      await user.type(await screen.findByPlaceholderText(/exampleparcel-ksa-shipment-inbound/), 'unit.mapping');
       await user.selectOptions(screen.getByLabelText(/Mapping target/i), 'shipments.create');
       await user.click(screen.getByRole('button', { name: /^Create/ }));
 
@@ -1279,7 +1279,7 @@ describe('MappingModule', () => {
       const newBtn = await screen.findByRole('button', { name: /New mapping/ });
       await waitFor(() => expect(newBtn).toBeEnabled());
       await user.click(newBtn);
-      await user.type(await screen.findByPlaceholderText(/exampleparcel_ksa_v3\.shipment_inbound/), 'unit.live.noid');
+      await user.type(await screen.findByPlaceholderText(/exampleparcel-ksa-shipment-inbound/), 'unit.live.noid');
       await user.selectOptions(screen.getByLabelText(/Mapping target/i), 'shipments.create');
       await user.click(screen.getByRole('button', { name: /^Create/ }));
 
@@ -1329,7 +1329,7 @@ describe('MappingModule', () => {
       const newBtn = await screen.findByRole('button', { name: /New mapping/ });
       await waitFor(() => expect(newBtn).toBeEnabled());
       await user.click(newBtn);
-      await user.type(await screen.findByPlaceholderText(/exampleparcel_ksa_v3\.shipment_inbound/), 'unit.live.missing');
+      await user.type(await screen.findByPlaceholderText(/exampleparcel-ksa-shipment-inbound/), 'unit.live.missing');
       await user.selectOptions(screen.getByLabelText(/Mapping target/i), 'shipments.create');
       await user.click(screen.getByRole('button', { name: /^Create/ }));
 
@@ -1764,9 +1764,9 @@ describe('MappingModule', () => {
 
       const confirm = await screen.findByTestId('mapping-disable-impact-confirm');
       expect(confirm).toHaveTextContent('This mapping is used by live intake configuration');
-      expect(confirm).toHaveTextContent('1 sources');
+      expect(confirm).toHaveTextContent(/(?<!\d)1 source(?!s)/);
       expect(confirm).toHaveTextContent('2 rules');
-      expect(confirm).toHaveTextContent('1 API routes');
+      expect(confirm).toHaveTextContent(/(?<!\d)1 API route(?!s)/);
       expect(confirm).toHaveTextContent('Bound Source Guard');
       expect(upsertSpy).not.toHaveBeenCalled();
 
@@ -2025,7 +2025,7 @@ describe('MappingModule', () => {
 
       const deleteAction = await screen.findByRole('option', { name: /^Delete mapping/ });
       expect(deleteAction).toHaveClass('is-disabled');
-      expect(deleteAction).toHaveTextContent('Remove 1 sources, 2 rules, and 1 API routes before deleting this mapping.');
+      expect(deleteAction).toHaveTextContent('Remove these dependencies before deleting this mapping: 1 source, 2 rules, 1 API route.');
       await user.click(deleteAction);
       expect(document.querySelector('[data-testid="mapping-delete-confirm"]')).toBeNull();
       expect(deleteSpy).not.toHaveBeenCalled();

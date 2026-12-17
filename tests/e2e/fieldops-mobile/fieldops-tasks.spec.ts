@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { DEMO_USERS, signIn } from "./helpers/app";
+import { STRINGS, expectOnlyScreen, openShell, tab } from "./helpers/app";
 
-test("FieldOps shows task cards or the route's empty state", async ({ page }) => {
-  await signIn(page, DEMO_USERS.driver.email, DEMO_USERS.driver.password);
-  await page.getByTestId("mobile-shell-tab-tasks").click();
-  const card = page.getByTestId(/^mobile-task-card-/).first();
-  const empty = page.getByText(/no (?:assigned (?:route )?stops|tasks)/i).first();
-  await expect(card.or(empty).first()).toBeVisible();
-  await expect(page.getByTestId("mobile-shell-ready")).toBeVisible();
+test("FieldOps shows task rows or the task view's empty state", async ({ page }) => {
+  await openShell(page);
+  await tab(page, "Tasks").click();
+  const row = page.getByTestId("mobile-v2-task-row").first();
+  const empty = page.getByText(STRINGS.tasksScreen.noMatchTitle, { exact: true });
+  await expect(row.or(empty).first()).toBeVisible();
+  await expectOnlyScreen(page, "Tasks", "after selecting Tasks");
 });

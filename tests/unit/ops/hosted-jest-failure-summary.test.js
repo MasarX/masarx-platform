@@ -7,9 +7,98 @@ const yaml = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
 const scripts = path.join(root, 'scripts/ci-hosted');
-const { identity, resultDetails } = require(path.join(scripts, 'jest.cjs'));
+const { evaluate, identity, resultDetails, selectTiaFiles } = require(path.join(scripts, 'jest.cjs'));
 const { perFileResults } = require(path.join(scripts, 'jest-failure-summary.cjs'));
 const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/public-ci.yml'), 'utf8'));
+
+describe('hosted Jest execution proof', () => {
+  const files = ['tests/unit/a.test.js', 'tests/unit/b.test.js'];
+  const ids = ['A', 'B'].map(name => identity(files[0], name));
+  const assertion = (fullName, status = 'passed') => ({ fullName, status });
+  const suite = (file, ...assertionResults) => ({ name: path.join(root, file), status: 'passed', assertionResults });
+  const a = assertion('A');
+  const b = assertion('B');
+  const first = suite(files[0], a);
+  const second = suite(files[1], b);
+  const wall = { source: 'file-wall', start: 10, end: 20, durationMs: 10 };
+  const check = (testResults, plan, overrides) =>
+    evaluate({ wasInterrupted: false, testResults, fileWalls: Object.fromEntries(testResults.map(row => [row.name, wall])), ...overrides }, new Set(), 0, root, plan);
+
+  test('accepts exactly the planned files and IDs in either order', () => {
+    const expectedIds = [ids[0], identity(files[1], 'B')];
+    expect(check([second, first], { expectedFiles: files, expectedIds }))
+      .toMatchObject({ ok: true, cases: 2, skipped: 0, reasons: [] });
+    expect(check([suite(files[0], b, a)], { expectedIds: new Set(ids) }).ok).toBe(true);
+  });
+
+  test('a known failure must execute and cannot authorize a skip', () => {
+    const run = status => evaluate({
+      wasInterrupted: false, success: false, fileWalls: { [first.name]: wall },
+      testResults: [{ ...suite(files[0], a, assertion('B', status)), status: 'failed' }],
+    }, new Set([ids[1]]), 1, root, { expectedIds: ids });
+    expect(run('failed')).toMatchObject({ ok: true, cases: 2, reasons: [] });
+    expect(run('pending')).toMatchObject({ ok: false, reasons: expect.arrayContaining([
+      'MISSING_TEST_IDS', 'UNAUTHORIZED_SKIPS', 'STALE_EXPECTED_FAILURES',
+    ]) });
+  });
+
+  test('rejects a missing full-file boundary even when native Jest reports a runtime', () => {
+    expect(check([{ ...first, startTime: 10, endTime: 20 }], {}, { fileWalls: {} }))
+      .toMatchObject({ ok: false, reasons: ['INVALID_FILE_WALL_TIMES'] });
+  });
+
+  test('rejects duplicate TIA files before partitioning', () => {
+    expect(() => selectTiaFiles('unit', { TIA_MODE: 'tia', TIA_TEST_FILES: `${files[0]},./${files[0]}` }, root))
+      .toThrow('Duplicate Jest TIA file');
+  });
+
+  test.each([
+    ['missing B', [a], ['MISSING_TEST_IDS']],
+    ['substituted C', [a, assertion('C')], ['MISSING_TEST_IDS', 'UNEXPECTED_TEST_IDS']],
+    ['duplicate A', [a, a], ['MISSING_TEST_IDS', 'DUPLICATE_TEST_IDENTITIES']],
+    ['extra C', [a, b, assertion('C')], ['UNEXPECTED_TEST_IDS']],
+    ['empty report', [], ['NO_EXECUTED_ASSERTIONS', 'MISSING_TEST_IDS']],
+  ])('rejects %s within one planned file', (_label, tests, reasons) => {
+    expect(check([suite(files[0], ...tests)], { expectedIds: ids }))
+      .toMatchObject({ ok: false, reasons: expect.arrayContaining(reasons) });
+  });
+
+  test.each(['pending', 'skipped', 'todo', 'disabled', 'cancelled'])('rejects passed A beside %s B', status => {
+    expect(check([suite(files[0], a, assertion('B', status))]))
+      .toMatchObject({ ok: false, cases: 1, skipped: 1, reasons: expect.arrayContaining(['UNAUTHORIZED_SKIPS']) });
+  });
+
+  test.each([
+    ['interrupted', { wasInterrupted: true }, 'INTERRUPTED_OR_INCOMPLETE_RUN'],
+    ['missing completion flag', { wasInterrupted: undefined }, 'INTERRUPTED_OR_INCOMPLETE_RUN'],
+    ['unsuccessful', { success: false }, 'INTERRUPTED_OR_INCOMPLETE_RUN'],
+    ['unreported pending assertion', { numPendingTests: 1 }, 'UNAUTHORIZED_SKIPS'],
+    ['incomplete count', { numTotalTests: 2 }, 'INTERRUPTED_OR_INCOMPLETE_RUN'],
+  ])('rejects an exit-zero report with %s', (_label, overrides, reason) => {
+    expect(check([first], undefined, overrides)).toMatchObject({ ok: false, reasons: expect.arrayContaining([reason]) });
+  });
+
+  test.each([
+    ['silently filtered', [first], ['MISSING_TEST_FILES']],
+    ['substituted', [first, suite('tests/unit/c.test.js', b)], ['MISSING_TEST_FILES', 'UNEXPECTED_TEST_FILES']],
+    ['duplicated with different cases', [first, suite(files[0], b)], ['DUPLICATE_TEST_FILES', 'MISSING_TEST_FILES']],
+    ['empty', [first, suite(files[1])], ['FILE_WITHOUT_EXECUTED_ASSERTIONS']],
+    ['skipped', [first, suite(files[1], assertion('B', 'pending'))], ['FILE_WITHOUT_EXECUTED_ASSERTIONS']],
+    ['non-terminal', [first, { ...second, status: 'cancelled' }], ['NON_TERMINAL_SUITE']],
+  ])('rejects a %s planned file', (_label, suites, reasons) => {
+    expect(check(suites, { expectedFiles: files })).toMatchObject({ ok: false, reasons: expect.arrayContaining(reasons) });
+  });
+
+  test.each([
+    [{ expectedFiles: [] }, 'EMPTY_EXPECTED_TEST_FILES'],
+    [{ expectedIds: [] }, 'EMPTY_EXPECTED_TEST_IDS'],
+    [{ expectedIds: null }, 'INVALID_EXPECTED_TEST_IDS'],
+    [{ expectedFiles: [files[0], files[0]] }, 'DUPLICATE_EXPECTED_TEST_FILES'],
+    [{ expectedIds: [ids[0], ids[0]] }, 'DUPLICATE_EXPECTED_TEST_IDS'],
+  ])('rejects invalid plan %j', (plan, reason) => {
+    expect(check([first], plan)).toMatchObject({ ok: false, reasons: expect.arrayContaining([reason]) });
+  });
+});
 
 test('the hosted Jest result preserves measured timings and uses null when unavailable', () => {
   const report = { testResults: [
@@ -110,7 +199,7 @@ test('the unit job reports per-file results after Jest even on failure', () => {
   });
 });
 
-test('a controlled Jest failure retains its verdict and complete artifact while the summary is bounded', () => {
+test.each([false, true])('a controlled Jest failure retains its verdict and complete artifact while the summary is bounded (proof=%s)', proof => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-jest-summary-'));
   try {
     const file = 'tests/unit/example.test.js';
@@ -157,7 +246,9 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     fs.writeFileSync(path.join(temp, 'config/tooling/jest.config.unit.js'), '');
     fs.writeFileSync(path.join(temp, 'config/ci/known-failures.txt'), baseline);
     fs.writeFileSync(path.join(temp, 'package.json'), JSON.stringify({ scripts: { 'test:unit': 'jest' } }));
-    fs.writeFileSync(fixture, JSON.stringify({ testResults: [
+    fs.writeFileSync(fixture, JSON.stringify({ wasInterrupted: false,
+      fileWalls: { [path.join(temp, file)]: { source: 'file-wall', start: 1000, end: 1042, durationMs: 42 } },
+      testResults: [
       { name: path.join(temp, file), status: 'failed', startTime: 1000, endTime: 1042, assertionResults: cases },
     ] }));
     const stub = path.join(temp, 'stub.cjs');
@@ -176,6 +267,14 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
       '    if (Object.hasOwn(fixture, args[2])) return { status: 0, stdout: fixture[args[2]] };',
       '  }',
       '  if (command === "npm") {',
+      '    if ("GITHUB_OUTPUT" in options.env || "PR_PARTITION_PROOF" in options.env) throw new Error("Leaked step output to npm");',
+      '    const report = JSON.parse(fs.readFileSync(process.env.JEST_FIXTURE_INPUT));',
+      '    if (args.includes("--listTests")) return { status: 0, stdout: JSON.stringify(report.testResults.map(s => s.name)) };',
+      '    if (args.some(arg => arg.startsWith("--testRunner="))) {',
+      '      const suite = report.testResults[0]; suite.status = "skipped";',
+      '      for (const test of suite.assertionResults) test.status = "pending";',
+      '      return { status: 0, stdout: JSON.stringify({ ...report, success: true, numTotalTestSuites: 1, numTotalTests: suite.assertionResults.length }) };',
+      '    }',
       '    const output = args.find(arg => arg.startsWith("--outputFile="));',
       '    fs.copyFileSync(process.env.JEST_FIXTURE_INPUT, output.slice("--outputFile=".length));',
       '    return { status: 1, stdout: "", stderr: "" };',
@@ -186,6 +285,7 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     const options = {
       cwd: temp, encoding: 'utf8', timeout: 3000,
       env: { ...process.env, GITHUB_EVENT_NAME: 'fixture', GITHUB_SHA: 'b'.repeat(40),
+        PR_PARTITION_PROOF: undefined, GATE_PROVENANCE: undefined,
         JEST_SHARD: '', JEST_DIAGNOSTIC_PROPOSAL: '', JEST_FIXTURE_SECRET: secret,
         JEST_FIXTURE_BASELINE: baseline, JEST_FIXTURE_INPUT: fixture, JEST_FIXTURE_SOURCE: source,
         JEST_FIXTURE_REPORTER: path.join(scripts, 'jest-failure-summary.cjs'),
@@ -198,6 +298,7 @@ test('a controlled Jest failure retains its verdict and complete artifact while 
     const artifactName = 'unit-summary-1-12-1';
     const gate = spawnSync(process.execPath, ['--require', stub, path.join(scripts, 'jest.cjs'), 'unit'], {
       ...options, env: { ...options.env, GITHUB_STEP_SUMMARY: gateSummary, GITHUB_OUTPUT: gateOutput,
+        ...(proof ? { PR_PARTITION_PROOF: 'true', GATE_PROVENANCE: JSON.stringify({ producer_job: 'unit', leg: '1' }) } : {}),
         JEST_ARTIFACT_NAME: artifactName },
     });
     expect(gate.error).toBeUndefined();

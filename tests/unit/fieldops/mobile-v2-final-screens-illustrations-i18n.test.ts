@@ -270,12 +270,12 @@ describe("MobileV2InboxScreen localization (#302)", () => {
   ];
 
   test.each([
-    ["en-SA", EN_STRINGS.inboxScreen, "ltr", false, false, "1"],
-    ["ar-SA", AR_STRINGS.inboxScreen, "rtl", true, false, "١"],
-    ["ar-AE", AR_STRINGS.inboxScreen, "rtl", true, true, "1"],
+    ["en-SA", EN_STRINGS.inboxScreen, "ltr", false, false, "Online · usually replies in 1 min"],
+    ["ar-SA", AR_STRINGS.inboxScreen, "rtl", true, false, "متصل · يرد عادة خلال دقيقة واحدة"],
+    ["ar-AE", AR_STRINGS.inboxScreen, "rtl", true, true, "متصل · يرد عادة خلال دقيقة واحدة"],
   ] as const)(
     "localizes tabs, unread labels, chat status, queued timestamps, quick replies, and empty states in %s",
-    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedMinuteDigit) => {
+    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedOnline) => {
       jest.spyOn(Date, "now").mockReturnValue(fixedNow);
       const notifs = assertNoLatin ? arNotifs : enNotifs;
       const chat = assertNoLatin ? arChat : enChat;
@@ -326,11 +326,6 @@ describe("MobileV2InboxScreen localization (#302)", () => {
         }),
       );
       const chatText = collectVisibleAndAccessibleText();
-      const expectedOnline = formatFieldOpsTemplate(
-        copy.onlineStatus,
-        { minutes: expectedMinuteDigit },
-        locale,
-      );
       const expectedQueuedTime = formatFieldOpsTemplate(
         copy.chatTimeQueued,
         { time: formatClockTime(chat[1]!.atMs, locale, "Asia/Riyadh") },

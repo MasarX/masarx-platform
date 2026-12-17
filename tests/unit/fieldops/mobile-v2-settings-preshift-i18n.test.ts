@@ -10,6 +10,7 @@ import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import {
   AR_STRINGS,
   EN_STRINGS,
+  formatFieldOpsReadbackState,
   formatFieldOpsTemplate,
   resolveDirectionForLocale,
   resolveLocaleCode,
@@ -150,7 +151,7 @@ describe("MobileV2SettingsScreen localization (#302)", () => {
       expect(joined).toContain(copy.notificationsA11y);
       expect(joined).toContain(expectedRatio);
       expect(joined).toContain(
-        formatFieldOpsTemplate(copy.notificationsSub, { ratio: expectedRatio }, locale),
+        formatFieldOpsTemplate(copy.notificationsSubFew, { ratio: expectedRatio }, locale),
       );
       expect(joined).toContain(copy.sectionShift);
       expect(joined).toContain(copy.takeBreakLabel);
@@ -422,7 +423,11 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
     "renders cleared, readback, submitting, and error states in %s without English leakage",
     (locale, copy, assertNoLatin) => {
       const cleaningLabel = assertNoLatin ? "في كل وردية" : "every shift";
-      const stateLabel = assertNoLatin ? "معتمد" : "passed";
+      const rawState = "cleared";
+      const expectedState = formatFieldOpsReadbackState(
+        rawState,
+        assertNoLatin ? AR_STRINGS : EN_STRINGS,
+      );
       const errorText = assertNoLatin ? "تعذّر حفظ التحقق" : "Unable to verify shift";
 
       renderIn(
@@ -446,7 +451,7 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
             passId: "1001",
             decisionLogId: "2002",
             shiftId: "2026-0502",
-            state: stateLabel,
+            state: rawState,
           },
         }),
       );
@@ -457,7 +462,7 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
       expect(clearedJoined).toContain(copy.startRouteCta);
       expect(clearedJoined).toContain(copy.shiftStartSavedTitle);
       expect(clearedJoined).toContain(
-        formatFieldOpsTemplate(copy.shiftSavedState, { state: stateLabel }, locale),
+        formatFieldOpsTemplate(copy.shiftSavedState, { state: expectedState }, locale),
       );
       expect(clearedJoined).toContain(copy.shiftCheckRecorded);
       if (assertNoLatin) {
@@ -540,9 +545,10 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
 
     const arJoined = collectVisibleAndAccessibleText().join(" ");
     expect(arJoined).toContain("\u2068every 24h\u2069");
-    expect(arJoined).toContain("\u2068passed\u2069");
+    expect(arJoined).toContain(`\u2068${AR_STRINGS.cleaningScreen.readbackStates.passed}\u2069`);
+    expect(arJoined).not.toContain("passed");
     expect(arJoined).toContain("\u2068KYC-01\u2069");
-    expect(arJoined).toContain("\u2068١\u2069 خطوة متبقية");
+    expect(arJoined).toContain("خطوة واحدة متبقية");
 
     cleanup();
 
@@ -576,7 +582,7 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
     expect(enJoined).toContain(
       "Cadences set by your hub admin · photos every 7d, cleaning every 24h.",
     );
-    expect(enJoined).toContain("Shift saved - passed");
+    expect(enJoined).toContain("Shift saved - Passed");
     expect(enJoined).toContain("1 step remaining");
     expect(enJoined).not.toMatch(/[\u2068\u2069]/);
   });

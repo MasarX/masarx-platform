@@ -1,6 +1,7 @@
 import { formatList } from "@masarx/config";
 import type { MobileLocaleMode } from "../mobile-shell-display";
 import { resolveNumberingSystem, STATIC_NUMERAL_SYSTEM } from "../numeral-system-policy";
+import { formatFieldOpsTemplate } from "./bidi";
 import { AR_STRINGS } from "./strings-ar";
 import { EN_STRINGS, type FieldOpsStrings } from "./strings-en";
 
@@ -38,23 +39,20 @@ export function formatFieldOpsVehicleState(state: string, strings: FieldOpsStrin
   return Object.hasOwn(labels, key) ? labels[key]! : strings.header.vehicleState.needsReview;
 }
 
-export type FieldOpsPluralCategory = "zero" | "one" | "two" | "few" | "many" | "other";
-
-/** CLDR cardinal category for the shipped FieldOps catalogs (en, ar); Hermes has no Intl.PluralRules. */
-export function selectFieldOpsPluralCategory(locale: string, count: number): FieldOpsPluralCategory {
-  const normalized = Number.isFinite(count) ? Math.abs(count) : 0;
-  if (resolveLocaleCode(locale) !== "ar") return normalized === 1 ? "one" : "other";
-  if (!Number.isInteger(normalized)) return "other";
-  if (normalized === 0) return "zero";
-  if (normalized === 1) return "one";
-  if (normalized === 2) return "two";
-  const rem = normalized % 100;
-  if (rem >= 3 && rem <= 10) return "few";
-  if (rem >= 11) return "many";
-  return "other";
+export function formatFieldOpsReadbackState(state: string, strings: FieldOpsStrings): string {
+  const labels: Readonly<Record<string, string>> = strings.cleaningScreen.readbackStates;
+  const key = state.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return Object.hasOwn(labels, key) ? labels[key]! : strings.cleaningScreen.readbackStateFallback;
 }
 
-/** Use the organization zone returned by ui_me_v1, whose default is UTC. */
+export {
+  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
+  selectFieldOpsPluralText,
+  type FieldOpsPluralCategory,
+} from "./plural";
+
+/** Use the organization zone returned by ui_me_v1, whose default is UTC. `formatRange` shows a window as one value. */
 export function createFieldOpsTimeFormatter(displayLocale: string, timeZone: string | null, withDate = false) {
   const locale = resolveLocaleCode(displayLocale);
   const zone = timeZone ?? "UTC";
@@ -68,10 +66,16 @@ export function createFieldOpsTimeFormatter(displayLocale: string, timeZone: str
       minute: "2-digit",
       numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale),
     });
-    return { timeZone: zone, format: (date: Date) => clock.format(date) };
+    const formatRange = (start: Date, end: Date) =>
+      // Engines without Intl.DateTimeFormat#formatRange join both times with the catalog's range template.
+      typeof clock.formatRange === "function"
+        ? clock.formatRange(start, end)
+        : formatFieldOpsTemplate(getStrings(locale).taskControls.timeRange, { start: clock.format(start), end: clock.format(end) }, displayLocale);
+    return { timeZone: zone, format: (date: Date) => clock.format(date), formatRange };
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
-    return { timeZone: null, format: (_date: Date) => getStrings(locale).shell.unavailable };
+    const unavailable = () => getStrings(locale).shell.unavailable;
+    return { timeZone: null, format: (_date: Date) => unavailable(), formatRange: (_start: Date, _end: Date) => unavailable() };
   }
 }
 
@@ -91,6 +95,12 @@ export function formatFieldOpsDateTime(value: string | null | undefined, display
 
 export { EN_STRINGS, AR_STRINGS };
 export { formatFieldOpsTemplate, isolateFieldOpsValue } from "./bidi";
+export {
+  formatFieldOpsRoleSwitched,
+  resolveFieldOpsActiveRoleLabel,
+  resolveFieldOpsUserTypeLabel,
+  resolveFieldOpsWorkRoleLabel,
+} from "./role-label";
 export type { FieldOpsStrings };
 
 export type FieldOpsTextDirection = {

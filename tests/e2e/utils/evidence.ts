@@ -40,12 +40,16 @@ function ensureDirectoryWithoutSymlinks(directory: string) {
 
   for (const segment of segments) {
     current = path.join(current, segment);
-    try {
-      fs.mkdirSync(current, { mode: 0o700 });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    let stats = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!stats) {
+      try {
+        fs.mkdirSync(current, { mode: 0o700 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      // Another worker may have created this entry. Validate it in either case.
+      stats = fs.lstatSync(current);
     }
-    const stats = fs.lstatSync(current);
     if (stats.isSymbolicLink() || !stats.isDirectory()) {
       throw new Error("e2e_evidence_directory_parent_invalid");
     }
@@ -98,6 +102,19 @@ export function resolveEvidencePath(group: string, ...segments: string[]) {
 export async function captureFullPage(page: Page, filePath: string) {
   await stabilizePage(page);
   await page.screenshot({ path: filePath, fullPage: true });
+}
+
+/**
+ * Capture specs always run their assertions; only the screenshot write is gated on E2E_CAPTURE_UI.
+ * The path resolves lazily so evidence directories are created only when a capture is written.
+ */
+export async function captureFullPageIfEnabled(
+  page: Page,
+  evidencePath: (...segments: string[]) => string,
+  ...segments: string[]
+) {
+  if (!isCaptureEnabled()) return;
+  await captureFullPage(page, evidencePath(...segments));
 }
 
 export async function captureViewport(page: Page, filePath: string) {
@@ -170,9 +187,12 @@ type EvidenceFailure =
   | "NAVIGATION_NOT_READY"
   | "CAPTURE_FAILED";
 
-class EvidenceError extends Error {
+export class EvidenceError extends Error {
+  readonly code: EvidenceFailure;
+
   constructor(code: EvidenceFailure) {
     super("EVIDENCE_FAILED/" + code);
+    this.code = code;
   }
 }
 
@@ -256,13 +276,74 @@ function measureViewport(elements: Element[]) {
   });
 }
 
+const portalIdentifierColumns = '[data-column-key="tracking_number"], [data-column-key="id"], [data-column-key$="_id"]';
+
 export function portalTrackingEvidenceMask(page: Page) {
   return [
     page.locator("[data-evidence-mask]"),
     page.getByTestId("portal-tracking-input"),
     page.getByTestId("portal-tracking-query-readback"),
-    page.locator('[data-column-key="tracking_number"], [data-column-key="id"], [data-column-key$="_id"]'),
+    page.locator(portalIdentifierColumns),
   ];
+}
+
+async function checkRequiredMasks(page: Page, requiredMasks: string[]) {
+  const counts = await Promise.all(
+    requiredMasks.map((name) => page.locator('[data-evidence-mask="' + name + '"]').count()),
+  );
+  return counts.includes(0) ? ("MASK_MISSING" as const) : null;
+}
+
+async function checkMaskCoverage(mask: Locator[], fullPage: boolean) {
+  for (const target of mask) {
+    const fault = await target.evaluateAll(findUncoveredMaskFault, fullPage);
+    if (fault) return fault;
+  }
+  return null;
+}
+
+export async function capturePortalFailureScreenshot(
+  page: Page,
+  filePath: string,
+  expectedUrl: string,
+  extraMasks: Locator[],
+  error: unknown,
+) {
+  // A failed route capture already reported its reason. Never take a fallback image.
+  if (error instanceof EvidenceError) return error.code;
+
+  let navigated = false;
+  const markNavigation = () => { navigated = true; };
+  const isExpectedDocument = () => !navigated && page.url() === expectedUrl;
+  page.on("framenavigated", markNavigation);
+  try {
+    if (!isExpectedDocument() || await page.getByTestId("portal-app-shell-sidebar").count() !== 1) {
+      return "NAVIGATION_NOT_READY";
+    }
+    const missing = await checkRequiredMasks(page, ["context-identity"]);
+    if (missing) return missing;
+
+    const mask = [page.locator("[data-evidence-mask]"), page.locator(portalIdentifierColumns), ...extraMasks];
+    const coverageFault = await checkMaskCoverage(mask, false);
+    if (!isExpectedDocument()) return "NAVIGATION_NOT_READY";
+    if (coverageFault) return coverageFault;
+
+    // Keep the image off disk until navigation can no longer invalidate the mask checks.
+    const image = await page.screenshot({
+      timeout: 3_000,
+      type: "png",
+      animations: "disabled",
+      mask,
+      style: "nextjs-portal { display: none }",
+    });
+    if (!isExpectedDocument()) return "NAVIGATION_NOT_READY";
+    fs.writeFileSync(filePath, image);
+    return "CAPTURED";
+  } catch {
+    return isExpectedDocument() ? "CAPTURE_FAILED" : "NAVIGATION_NOT_READY";
+  } finally {
+    page.off("framenavigated", markNavigation);
+  }
 }
 
 export async function captureRouteEvidence(
@@ -287,12 +368,8 @@ export async function captureRouteEvidence(
     const requiredMasks = ["context-identity"];
     if (args.route === "dashboard") requiredMasks.push("dashboard-identity");
     if (app === "console" && args.ledgerState === "rows") requiredMasks.push("record-id");
-    const counts = await Promise.all(
-      requiredMasks.map((name) => page.locator('[data-evidence-mask="' + name + '"]').count()),
-    );
-    if (counts.includes(0)) {
-      throw new EvidenceError("MASK_MISSING");
-    }
+    const missing = await checkRequiredMasks(page, requiredMasks);
+    if (missing) throw new EvidenceError(missing);
 
     failure = "THEME_MISMATCH";
     const theme = info.project.use.colorScheme === "dark" ? "dark" : "light";
@@ -315,10 +392,8 @@ export async function captureRouteEvidence(
       : [page.locator("[data-evidence-mask]")];
     if (app === "portal" && args.ledgerState === "rows") mask.push(assertedLocator);
     const fullPage = false;
-    for (const target of mask) {
-      const fault = await target.evaluateAll(findUncoveredMaskFault, fullPage);
-      if (fault) throw new EvidenceError(fault);
-    }
+    const coverageFault = await checkMaskCoverage(mask, fullPage);
+    if (coverageFault) throw new EvidenceError(coverageFault);
     await page.screenshot({
       path: imagePath,
       type: "png",

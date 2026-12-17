@@ -367,7 +367,6 @@ export function NavigationNext({
           type="button"
           className={`flex w-full items-center justify-between rounded-md border border-ui-accent/25 bg-ui-highlight/60 px-3 py-2 text-sm text-ui-muted shadow-sm transition hover:bg-ui-highlight hover:text-ui-ink ${focusRingClasses}`}
           onClick={() => setPaletteOpen(true)}
-          aria-label={t("commandPaletteAria")}
           data-testid={`${testIdPrefix}-navigation-command-palette`}
         >
           <span className="truncate">{t("searchPlaceholder")}</span>

@@ -14,7 +14,7 @@
 
 import * as React from "react";
 import { StatusText } from "./mobile-status-announcement";
-import { redactDisplayErrorText } from "./mobile-display-error";
+import { formatMobileV2UserError } from "./mobile-display-error";
 import {
   ActivityIndicator,
   LayoutChangeEvent,
@@ -35,6 +35,7 @@ import Svg, { Path } from "react-native-svg";
 import { ContactlessPodQR } from "./components/ContactlessPodQR";
 import { formatFieldOpsList, formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
   buildMobileV2SignatureArtifactCaptureInput,
@@ -49,6 +50,7 @@ import {
   FxCard,
   FxChip,
   FxCol,
+  FxIconButton,
   FxPhotoCapture,
   FxRow,
   FxSectionHead,
@@ -381,10 +383,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       replaceArtifact(artifact);
       return artifact;
     } catch (error) {
-      const message = redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
-        strings.pod.registerFailed,
-      );
+      const message = formatMobileV2UserError(error, strings.pod.registerFailed, strings.routeReadAccess.title);
       setCaptureError(message);
       throw error;
     } finally {
@@ -423,9 +422,10 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
-        throw new Error(strings.pod.cameraNoImage);
+        setCaptureError(strings.pod.cameraNoImage);
+        return;
       }
-      await registerArtifact({
+      const artifact = await registerArtifact({
         kind: cameraCapture.kind,
         method: cameraCapture.method,
         mimeType: "image/jpeg",
@@ -437,16 +437,15 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
           artifact_kind: cameraCapture.kind,
           capture_usage: cameraCapture.usage,
         },
-      });
+      }).catch(() => null);
+      // Registration already set the specific error. Keep the camera open for retry.
+      if (!artifact) return;
       if (cameraCapture.usage === "fail") {
         setHasPhoto(true);
       }
       setCameraCapture(null);
     } catch (error) {
-      setCaptureError(redactDisplayErrorText(
-        error instanceof Error ? error.message : undefined,
-        strings.pod.captureFailed,
-      ));
+      setCaptureError(formatMobileV2UserError(error, strings.pod.captureFailed, strings.routeReadAccess.title));
     }
   }, [cameraCapture, capturingKind, registerArtifact, strings]);
 
@@ -575,20 +574,19 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
           backgroundColor: t.bg,
         }}
       >
-        <Pressable
-          onPress={props.onExit}
-          accessibilityRole="button"
+        {/* #2177: a 44x44 Back in the header's old 28px start slot (a
+            36px box less its 8px start overhang), so the title keeps its
+            place. Growing 4px toward the title and 12px into the 16px
+            padding keeps the glyph 10px from the slot start, as before. */}
+        <FxIconButton
+          icon="arrow-left"
+          iconSize={22}
+          slot={28}
+          endRoom={MOBILE_V2_SPACING.sm}
+          color={t.ink}
           accessibilityLabel={strings.shell.back}
-          style={{
-            width: 36,
-            height: 36,
-            marginLeft: -8,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <FxIcon name="arrow-left" size={22} color={t.ink} />
-        </Pressable>
+          onPress={props.onExit}
+        />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text
             style={{
@@ -716,9 +714,15 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
                   <Text style={{ ...sansSemibold, color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong, flex: 1 }}>
                     {strings.pod.failReason}
                   </Text>
-                  <Pressable onPress={props.onCloseFailSheet} accessibilityRole="button" accessibilityLabel={strings.pod.closeFailSheet}>
-                    <FxIcon name="x" size={18} color={t.muted} />
-                  </Pressable>
+                  {/* #2177: a full 44x44 box in the row, no overhang. */}
+                  <FxIconButton
+                    icon="x"
+                    iconSize={18}
+                    slot={MIN_TOUCH_TARGET_PX}
+                    color={t.muted}
+                    accessibilityLabel={strings.pod.closeFailSheet}
+                    onPress={props.onCloseFailSheet}
+                  />
                 </FxRow>
 
                 <FxCol gap={MOBILE_V2_SPACING.md}>

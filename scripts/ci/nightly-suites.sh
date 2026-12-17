@@ -5,6 +5,19 @@ umask 077
 cd "$(git rev-parse --show-toplevel)"
 sha=$(git rev-parse HEAD)
 hosted=${NIGHTLY_HOSTED_EXTENDED:-0}
+extended_shard=${NIGHTLY_EXTENDED_SHARD:-all}
+case "$extended_shard" in
+  all|console|portal-fieldops-v2) ;;
+  *)
+    echo "Extended tests received an unknown shard: $extended_shard" >&2
+    exit 1
+    ;;
+esac
+workspace_cached=${NIGHTLY_WORKSPACE_CACHED:-0}
+
+shard_includes() {
+  [[ $extended_shard == all || $extended_shard == "$1" ]]
+}
 if [[ -e result.json || -L result.json || -e nightly.log || -L nightly.log ]]; then
   echo 'Nightly evidence already exists in this checkout.' >&2
   exit 1
@@ -15,6 +28,7 @@ result=0
 stack=
 network=
 interrupted=0
+browser_accounts=
 diagnostics_dir=
 step_output="$NIGHTLY_JOB/step-output"
 # A signal trap can run while a shell function's stderr is still redirected.
@@ -27,19 +41,22 @@ flush_step_output() {
 report_step_failure() {
   local failure_log=
   if [[ -n $diagnostics_dir ]]; then failure_log="$diagnostics_dir/failure-tails.log"; fi
-  node scripts/ci/nightly-result.cjs failure-output "$step_output" "$1" "$2" "$failure_log" ||
+  node scripts/ci/nightly-result.cjs failure-output "$step_output" "$1" "$2" "$failure_log" "${3:-}" ||
     printf '[nightly] could not report output for %s\n' "$1" >&2
 } 2>&"$diagnostic_stderr"
 
 record_suite_summary() {
   if [[ -n $diagnostics_dir ]]; then
-    printf '%s %s (exit code %s)\n' "$1" "$2" "$3" >> "$diagnostics_dir/summary.txt"
+    node scripts/ci/nightly-result.cjs suite-outcome "$2" "$1" "$3" "$4"
   fi
 }
 
 finish() {
   local code=$?
   trap - EXIT
+  if [[ -n $browser_accounts ]] && ! rm -f -- "$browser_accounts"; then
+    code=1
+  fi
   if [[ $interrupted -ne 0 && -f $step_output ]]; then
     report_step_failure 'Nightly interrupted' "$code"
     flush_step_output || printf '[nightly] could not preserve interrupted suite output\n' >&2
@@ -52,10 +69,10 @@ finish() {
     code=1
   fi
   if [[ $interrupted -ne 0 ]]; then
-    record_suite_summary error 'Nightly interrupted' "$code"
+    record_suite_summary error 'Nightly interrupted' "$code" interrupted
     node scripts/ci/nightly-result.cjs record "$journal" 'Nightly interrupted' error >/dev/null
   elif [[ $code -ne 0 && $result -eq 0 ]]; then
-    record_suite_summary error 'Nightly setup' "$code"
+    record_suite_summary error 'Nightly setup' "$code" setup
     node scripts/ci/nightly-result.cjs record "$journal" 'Nightly setup' error >/dev/null
   fi
   node scripts/ci/nightly-result.cjs finish "$journal" "$sha" "$started" "$code"
@@ -69,24 +86,24 @@ export NPM_CONFIG_IGNORE_SCRIPTS=true NPM_CONFIG_FETCH_RETRIES=0 NPM_CONFIG_UPDA
 export EXPO_NO_DOTENV=1 EXPO_NO_TELEMETRY=1
 
 run_suite() {
-  local name=$1 status=$2 report=$3 code=0
+  local name=$1 status=$2 report=$3 code=0 phase=suite
   shift 3
+  if [[ $status == error ]]; then phase=setup; fi
   printf '[nightly] start %s\n' "$name" >> nightly.log
   if "$@" > "$step_output" 2>&1; then
     status=green
   else
     code=$?
   fi
-  if ! status=$(node scripts/ci/nightly-result.cjs record "$journal" "$name" "$status" "$report"); then
-    record_suite_summary error "$name" "$code"
+  if ! status=$(node scripts/ci/nightly-result.cjs record "$journal" "$name" "$status" "$report" "$code" "$phase"); then
+    record_suite_summary error "$name" "$code" runner
     report_step_failure "$name" "$code"
     flush_step_output
     echo 'Nightly could not record suite status.' >&2
     exit 1
   fi
-  record_suite_summary "$status" "$name" "$code"
   if [[ $status != green ]]; then
-    report_step_failure "$name" "$code"
+    report_step_failure "$name" "$code" "$report"
   fi
   flush_step_output
   printf '[nightly] %s %s\n' "$status" "$name" | tee -a nightly.log
@@ -137,8 +154,18 @@ start_local_stack() {
 run_browser() {
   local name=$1 report="ci-reports/$2.json"
   shift 2
-  PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$report" run_suite "$name" red "$report" "$@" \
-    --forbid-only --retries=0 --reporter=list,json
+  local reporters=list,json
+  if [[ $hosted == 1 ]]; then reporters+=",$PWD/scripts/ci/nightly-browser-reporter.cjs"; fi
+  NIGHTLY_BROWSER_SUITE="$name" PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$report" run_suite "$name" red "$report" "$@" \
+    --forbid-only --retries=0 --reporter="$reporters"
+}
+
+record_browser_cases() {
+  local report=$1 label=$2
+  if [[ -n $diagnostics_dir && -s $report ]] &&
+     ! node scripts/ci/nightly-result.cjs browser-cases "$report" >> "$diagnostics_dir/summary.txt" 2>/dev/null; then
+    echo "[nightly] could not record $label browser case outcomes" >&2
+  fi
 }
 
 console_v2() (
@@ -155,23 +182,66 @@ console_v2() (
 )
 
 has_console_v2_visual_specs() {
-  [[ -d apps/console-v2/tests/visual ]] &&
-    [[ -n $(find apps/console-v2/tests/visual -type f \
-      \( -name '*.spec.ts' -o -name '*.spec.tsx' -o -name '*.spec.js' -o -name '*.spec.jsx' \
-         -o -name '*.spec.mjs' -o -name '*.spec.cjs' -o -name '*.spec.mts' -o -name '*.spec.cts' \
-         -o -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.test.js' -o -name '*.test.jsx' \
-         -o -name '*.test.mjs' -o -name '*.test.cjs' -o -name '*.test.mts' -o -name '*.test.cts' \) \
-      -print -quit) ]]
+  local first
+  [[ -d apps/console-v2/tests/visual ]] || return 1
+  first=$(find apps/console-v2/tests/visual -type f \( -iname '*.spec.*' -o -iname '*.test.*' \) -print -quit) || exit 1
+  [[ -n $first ]]
+}
+
+database_provenance() {
+  node - "$@" <<'NODE'
+const { GITHUB_REPOSITORY: repo, GITHUB_SHA: sha, GITHUB_WORKFLOW_REF: workflow,
+  GITHUB_WORKFLOW_SHA: workflow_sha, GITHUB_RUN_ID: run_id, GITHUB_RUN_ATTEMPT: run_attempt } = process.env;
+const [producer_job, leg = ''] = process.argv.slice(2);
+console.log(JSON.stringify({ schema: 1, repo, base_sha: sha, head_sha: sha, tested_sha: sha,
+  workflow, workflow_sha, run_id, run_attempt, producer_job, leg }));
+NODE
+}
+
+database_coverage() {
+  local shard_count shard destination report build_result pgtap_result
+  # The local runner verifies a fresh main checkout and starts a new run on every invocation.
+  local -x GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_RUN_ATTEMPT=1 GITHUB_WORKFLOW_SHA="$sha"
+  GITHUB_REPOSITORY=$(node -p "new URL(require('./config/ci/nightly-target.json').origin).pathname.slice(1).replace(/\.git$/, '')")
+  GITHUB_RUN_ID=$(date +%s)$$
+  local -x GITHUB_WORKFLOW_REF="$GITHUB_REPOSITORY/.github/workflows/nightly.yml@refs/heads/main"
+  shard_count=$(node -p "require('./scripts/ci-hosted/database-result.cjs').PGTAP_SHARD_COUNT")
+  local reports=ci-reports/database-result suffix="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+  local build_dir="$reports/build/backend-summary-$suffix"
+  mkdir -p "$build_dir"
+  build_result=failure
+  if run_suite 'From-zero database build' red '' env \
+    GATE_PROVENANCE="$(database_provenance database-build)" node scripts/ci-hosted/backend.cjs &&
+    [[ -f ci-reports/backend.json ]]; then
+    mv ci-reports/backend.json "$build_dir/"
+    build_result=success
+  fi
+  pgtap_result=success
+  for ((shard = 1; shard <= shard_count; shard++)); do
+    destination="$reports/shards/pgtap-summary-$shard-$suffix"
+    mkdir -p "$destination"
+    if ! run_suite "pgTAP shard $shard of $shard_count" red ci-reports/pgtap-files.json env \
+      GATE_PROVENANCE="$(database_provenance database-pgtap "$shard")" \
+      PGTAP_SHARD="$shard/$shard_count" JOB_STARTED_AT="$(date +%s)" node scripts/ci-hosted/backend.cjs; then
+      pgtap_result=failure
+    fi
+    for report in ci-reports/pgtap* ci-reports/postgres-server.log; do
+      if [[ -f $report ]]; then mv -- "$report" "$destination/"; fi
+    done
+  done
+  run_suite 'Complete database coverage' red '' env BUILD_RESULT="$build_result" DATABASE_PRESENT=true \
+    GATE_PROVENANCE="$(database_provenance ci-gate)" PGTAP_RESULT="$pgtap_result" node scripts/ci-hosted/database-result.cjs || :
 }
 
 # Keep the log inside the job folder until the clean-checkout check completes.
 if [[ $hosted == 1 ]]; then
   if [[ $sha != "$NIGHTLY_EXPECTED_SHA" ]]; then
-    echo 'Extended tests checked out a different commit from the scheduled run.' >&2
+    echo 'Extended tests checked out a different commit from the hosted run.' >&2
     exit 1
   fi
   diagnostics_dir=ci-reports/nightly-extended
   mkdir -p -- "$diagnostics_dir"
+  export NIGHTLY_OUTCOMES_FILE="$PWD/$diagnostics_dir/outcomes.jsonl"
 elif node scripts/ci/nightly-local.cjs fresh-main "$sha" > "$step_output" 2>&1; then
   rm -- "$step_output"
 else
@@ -188,16 +258,23 @@ if ! run_suite 'Nightly suite inventory' error '' node scripts/ci/nightly-covera
 if ! run_suite 'Empty known failure baseline' error '' test ! -e config/ci/known-failures.txt; then exit 1; fi
 if ! run_suite 'Loopback fixture safety' error '' check_targets; then exit 1; fi
 if ! run_suite 'Available local fixture ports' error '' node scripts/ci/nightly-local.cjs ports-free; then exit 1; fi
-if ! run_suite 'Locked dependency install' error '' npm ci --ignore-scripts --no-audit --no-fund; then exit 1; fi
+if [[ $hosted == 1 && $workspace_cached == 1 && -d node_modules ]]; then
+  printf '[nightly] skip Locked dependency install (reusing cached locked workspace dependencies)\n' | tee -a nightly.log
+  record_suite_summary skip 'Locked dependency install' 0 setup
+else
+  if ! run_suite 'Locked dependency install' error '' npm ci --ignore-scripts --no-audit --no-fund; then exit 1; fi
+fi
 mkdir -p ci-reports
 
-property_seed=$((16#${sha:0:8}))
-property_runs=4096
-printf '[nightly] property settings PROPERTY_TEST_SEED=%s PROPERTY_TEST_RUNS=%s\n' "$property_seed" "$property_runs" | tee -a nightly.log
-run_suite 'Calendar properties and production contracts' red '' env \
-  PROPERTY_TEST_SEED="$property_seed" PROPERTY_TEST_RUNS="$property_runs" \
-  npm run test:unit -- --runInBand --reporters=default --runTestsByPath \
-  tests/unit/ops/nightly-calendar-properties.test.js tests/unit/property-contracts.test.js || :
+if shard_includes portal-fieldops-v2; then
+  property_seed=$((16#${sha:0:8}))
+  property_runs=4096
+  printf '[nightly] property settings PROPERTY_TEST_SEED=%s PROPERTY_TEST_RUNS=%s\n' "$property_seed" "$property_runs" | tee -a nightly.log
+  run_suite 'Calendar properties and production contracts' red '' env \
+    PROPERTY_TEST_SEED="$property_seed" PROPERTY_TEST_RUNS="$property_runs" \
+    npm run test:unit -- --runInBand --reporters=default --runTestsByPath \
+    tests/unit/ops/nightly-calendar-properties.test.js tests/unit/property-contracts.test.js || :
+fi
 
 if [[ $hosted == 1 ]]; then
   if ! run_suite 'Disposable loopback fixture network' error '' create_fixture_network; then exit 1; fi
@@ -218,29 +295,7 @@ run_suite 'Console V2 Vitest' red ci-reports/console-v2-vitest.json npm run test
 
 # nightly-covers: test:pgtap test:pgtap:local test:bootstrap:pgtap-fixtures
 if run_suite 'Disposable loopback fixture network' error '' create_fixture_network; then
-  shard_count=$(node -p "require('./scripts/ci-hosted/database-result.cjs').PGTAP_SHARD_COUNT")
-  reports=ci-reports/database-result
-  mkdir -p "$reports/build" "$reports/shards"
-  build_result=failure
-  if run_suite 'From-zero database build' red '' node scripts/ci-hosted/backend.cjs &&
-    [[ -f ci-reports/backend.json ]]; then
-    mv ci-reports/backend.json "$reports/build/"
-    build_result=success
-  fi
-  pgtap_result=success
-  for ((shard = 1; shard <= shard_count; shard++)); do
-    destination="$reports/shards/pgtap-$shard-1"
-    mkdir -p "$destination"
-    if ! run_suite "pgTAP shard $shard of $shard_count" red ci-reports/pgtap-files.json env \
-      PGTAP_SHARD="$shard/$shard_count" JOB_STARTED_AT="$(date +%s)" node scripts/ci-hosted/backend.cjs; then
-      pgtap_result=failure
-    fi
-    for report in ci-reports/pgtap* ci-reports/postgres-server.log; do
-      if [[ -f $report ]]; then mv -- "$report" "$destination/"; fi
-    done
-  done
-  run_suite 'Complete database coverage' red '' env BUILD_RESULT="$build_result" DATABASE_PRESENT=true \
-    PGTAP_RESULT="$pgtap_result" node scripts/ci-hosted/database-result.cjs || :
+  database_coverage
 else
   exit 1
 fi
@@ -257,7 +312,9 @@ if run_suite 'Start local Supabase' error '' start_local_stack &&
       RUN_WEBHOOK_HTTP_TESTS=true RUN_API_GATEWAY_HTTP_TESTS=true \
       node scripts/ci-hosted/jest.cjs integration || :
   fi
-  run_suite 'Edge smoke' red '' env RUN_LOCAL_EDGE_TESTS=true EDGE_SMOKE_REQUIRED=1 npm run test:edge-smoke || :
+  if shard_includes portal-fieldops-v2; then
+    run_suite 'Edge smoke' red '' env RUN_LOCAL_EDGE_TESTS=true EDGE_SMOKE_REQUIRED=1 npm run test:edge-smoke || :
+  fi
 fi
 
 playwright_install=(node -e 'require("node:child_process").execFileSync(process.execPath, [require.resolve("@playwright/test/cli"), "install", ...process.argv.slice(1)], { stdio: "inherit" })' --)
@@ -267,7 +324,16 @@ if [[ $hosted == 1 ]]; then
   browser=(node scripts/ci-hosted/tasks.cjs browser-install)
   webkit=("${playwright_install[@]}" --with-deps webkit)
 fi
-if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
+chromium_ready=0
+if [[ $hosted == 1 && $workspace_cached == 1 && -d "${PLAYWRIGHT_BROWSERS_PATH:-}" ]] &&
+  [[ -n $(find "$PLAYWRIGHT_BROWSERS_PATH" -maxdepth 3 -name 'chrome' -type f -print -quit 2>/dev/null) ]]; then
+  printf '[nightly] skip Install locked Chromium (reusing cached locked Chromium)\n' | tee -a nightly.log
+  record_suite_summary skip 'Install locked Chromium' 0 setup
+  chromium_ready=1
+elif run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
+  chromium_ready=1
+fi
+if [[ $chromium_ready -eq 1 ]]; then
   # nightly-covers: test:e2e playwright.config.ts test:e2e:fieldops playwright.fieldops.config.ts
   # nightly-covers: test:e2e:fieldops-mobile tests/e2e/fieldops-mobile/playwright.config.ts
   # nightly-covers: test:e2e:console test:e2e:console:seed test:e2e:console:live test:e2e:console:live:local apps/console-v2/playwright.e2e.config.ts
@@ -276,34 +342,66 @@ if run_suite 'Install locked Chromium' error '' "${browser[@]}"; then
   # nightly-covers: test:a11y test:visual apps/console-v2/playwright.a11y.config.ts apps/console-v2/playwright.visual.config.ts
   # nightly-covers: test:e2e:landing playwright.landing.config.ts scripts/ci-hosted/playwright.landing.config.cjs
   if [[ $stack_ready -eq 1 ]]; then
-    run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
-      E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
-    run_browser 'FieldOps mobile web E2E' fieldops-mobile env RUN_FIELDOPS_E2E=1 npm run test:e2e:fieldops-mobile -- || :
-    if run_suite 'Build local FieldOps web export' error '' npm exec --offline --workspace @masarx/fieldops -- \
-      expo export --platform web --output-dir "$stack/fieldops-web"; then
-      run_browser 'FieldOps E2E' fieldops env FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
-        npm run test:e2e:fieldops -- || :
-      if run_suite 'Install locked WebKit for FieldOps PWA' error '' "${webkit[@]}"; then
-        run_browser 'FieldOps PWA' fieldops-pwa env FIELDOPS_PWA_SMOKE=1 FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
-          npm run test:e2e:fieldops -- || :
+    browser_accounts="$NIGHTLY_JOB/browser-accounts.json"
+    if ! run_suite 'Seed browser roles' error '' node scripts/ci/nightly-local.cjs browser-accounts "$browser_accounts" ||
+       [[ ! -s $browser_accounts ]]; then
+      exit 1
+    fi
+    # Give the browser suites the completed Next build used by the hosted shipment journeys.
+    if [[ $extended_shard == all ]]; then
+      if run_suite 'Build Console and Portal against disposable Supabase' error '' env NEXT_TELEMETRY_DISABLED=1 \
+        npm run build --workspace @masarx/console --workspace @masarx/portal; then
+        run_browser 'Console Portal shared and accessibility E2E' console-portal env -u CI DEMO_ACCOUNTS_PATH="$browser_accounts" NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+          E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated npm run test:e2e -- || :
+        record_browser_cases ci-reports/console-portal.json 'Console and Portal'
+      fi
+    elif shard_includes console; then
+      if run_suite 'Build Console against disposable Supabase' error '' env NEXT_TELEMETRY_DISABLED=1 \
+        npm run build --workspace @masarx/console; then
+        run_browser 'Console E2E' console env -u CI DEMO_ACCOUNTS_PATH="$browser_accounts" NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+          E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=console \
+          npm run test:e2e -- --project=console || :
+        record_browser_cases ci-reports/console.json 'Console'
+      fi
+    elif shard_includes portal-fieldops-v2; then
+      if run_suite 'Build Console and Portal against disposable Supabase' error '' env NEXT_TELEMETRY_DISABLED=1 \
+        npm run build --workspace @masarx/console --workspace @masarx/portal; then
+        run_browser 'Portal shared and accessibility E2E' portal-a11y-shared env -u CI DEMO_ACCOUNTS_PATH="$browser_accounts" NIGHTLY_LOCAL_E2E=1 RUN_EDGE_E2E=true \
+          E2E_VISUAL=1 E2E_ALLOW_MUTATIONS=1 E2E_MUTATION_ENV=dedicated E2E_PROJECTS=portal,a11y,shared \
+          npm run test:e2e -- --project=portal --project=a11y --project=shared || :
+        record_browser_cases ci-reports/portal-a11y-shared.json 'Portal, shared and accessibility'
       fi
     fi
-    console_auth_manifest="$NIGHTLY_JOB/console-v2-readiness-auth.json"
-    if run_suite 'Seed Console V2 live-readiness fixture' error '' \
-      node scripts/ci/nightly-local.cjs console-readiness "$console_auth_manifest"; then
-      run_browser 'Console V2 backend E2E' console-v2-backend env E2E_CONSOLE_LIVE=1 VITE_USE_SEED=false \
-        E2E_CONSOLE_AUTH_MANIFEST="$console_auth_manifest" npm run test:e2e:console:live --workspace @masarx/console-v2 -- || :
+    if shard_includes portal-fieldops-v2; then
+      run_browser 'FieldOps mobile web E2E' fieldops-mobile env RUN_FIELDOPS_E2E=1 npm run test:e2e:fieldops-mobile -- || :
+      if run_suite 'Build local FieldOps web export' error '' npm exec --offline --workspace @masarx/fieldops -- \
+        expo export --platform web --output-dir "$stack/fieldops-web"; then
+        run_browser 'FieldOps E2E' fieldops env FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
+          npm run test:e2e:fieldops -- || :
+        if run_suite 'Install locked WebKit for FieldOps PWA' error '' "${webkit[@]}"; then
+          run_browser 'FieldOps PWA' fieldops-pwa env FIELDOPS_PWA_SMOKE=1 FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" \
+            npm run test:e2e:fieldops -- || :
+        fi
+      fi
+      console_auth_manifest="$NIGHTLY_JOB/console-v2-readiness-auth.json"
+      if run_suite 'Seed Console V2 live-readiness fixture' error '' \
+        node scripts/ci/nightly-local.cjs console-readiness "$console_auth_manifest"; then
+        run_browser 'Console V2 backend E2E' console-v2-backend env E2E_CONSOLE_LIVE=1 VITE_USE_SEED=false \
+          E2E_CONSOLE_AUTH_MANIFEST="$console_auth_manifest" npm run test:e2e:console:live --workspace @masarx/console-v2 -- || :
+      fi
     fi
   fi
   if [[ $hosted != 1 ]]; then
     run_browser 'Console V2 seed E2E' console-v2-seed npm run test:e2e:console:seed --workspace @masarx/console-v2 -- || :
     run_browser 'Console V2 accessibility' console-v2-a11y console_v2 true test:a11y -- || :
   fi
-  if has_console_v2_visual_specs; then
-    run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
-  else
-    printf '[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n' | tee -a nightly.log
-    record_suite_summary skip 'Console V2 visual' 0
+  if shard_includes portal-fieldops-v2; then
+    if has_console_v2_visual_specs; then
+      run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
+    else
+      printf '[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n' | tee -a nightly.log
+      record_suite_summary skip 'Console V2 visual' 0 suite
+    fi
   fi
   if [[ $hosted != 1 ]]; then
     if run_suite 'Landing build' error '' node scripts/ci-hosted/tasks.cjs build landing; then

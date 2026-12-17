@@ -7,6 +7,7 @@ import { Textarea } from "../textarea";
 import { Badge } from "../badge";
 import { cn, formatUiError } from "../utils";
 import { createUiTranslator } from "../i18n";
+import { scrollRegionProps } from "../scroll-region";
 
 // A URL format sample, the same in every language.
 const WEBHOOK_URL_EXAMPLE = "https://example.com/webhook";
@@ -111,7 +112,7 @@ export function WebhookTester({
             <span className="text-xs text-ui-muted">{t("durationMs", { ms: result.durationMs })}</span>
           </div>
           {result.body ? (
-            <pre className="max-h-48 overflow-auto rounded-lg bg-ui-highlight/50 p-3 text-xs text-ui-ink">
+            <pre {...scrollRegionProps(t("responseBodyLabel"), "max-h-48 overflow-auto rounded-lg bg-ui-highlight/50 p-3 text-xs text-ui-ink")}>
               {result.body}
             </pre>
           ) : null}

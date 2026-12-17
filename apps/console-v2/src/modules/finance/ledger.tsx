@@ -160,7 +160,7 @@ export function LedgerModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.FINANCE_READ);
   const { scope, currentTenantId } = useIdentity();
-  const { t, fmtCurrency } = useI18n();
+  const { t, tCount, fmtCurrency } = useI18n();
   const modal = useModal();
   const [recentReversal, setRecentReversal] = useState<ReversalReadback | null>(null);
   const urlScope = readFinanceUrlScope();
@@ -294,10 +294,11 @@ export function LedgerModule() {
       if (typeof window.requestAnimationFrame === 'function') {
         window.requestAnimationFrame(revoke);
       } else {
+        // eslint-disable-next-line console-v2/no-untracked-component-timeout -- Revoke the download URL after the click even if the ledger unmounts.
         window.setTimeout(revoke, 0);
       }
     }
-    pushToast(fill(t('ledger.toast.exported'), { n: selected.length }), 'good');
+    pushToast(tCount('ledger.toast.exported', selected.length), 'good');
   }
 
   async function reverseEvent(row: FinanceEventRow, reason: string): Promise<boolean> {

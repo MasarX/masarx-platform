@@ -1,3 +1,5 @@
+import { formatAppDateTime, resolveAppDateTimeFormatter } from "./resource-utils";
+
 export type PickupJsonRecord = Record<string, unknown>;
 
 export function normalizeObject(value: unknown): PickupJsonRecord | null {
@@ -71,6 +73,7 @@ export function formatPickupAddress(address: unknown): string | null {
   return rawInput ? `${parts.join(", ")} (${rawInput})` : parts.join(", ");
 }
 
+/** A date or instant through the app's date formatter (formatAppDateTime); the raw text when unreadable. */
 export function formatDateTime(
   value: unknown,
   locale?: string | null,
@@ -78,19 +81,7 @@ export function formatDateTime(
 ): string | null {
   const raw = stringValue(value)?.trim() ?? "";
   if (!raw) return null;
-
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return raw;
-
-  try {
-    return new Intl.DateTimeFormat(locale ?? undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: timeZone ?? undefined,
-    }).format(date);
-  } catch {
-    return raw;
-  }
+  return formatAppDateTime(raw, locale, timeZone) ?? raw;
 }
 
 export function formatDateTimeRange(
@@ -106,13 +97,9 @@ export function formatDateTimeRange(
   const hasEnd = Number.isFinite(endDate.getTime());
   if (!hasStart && !hasEnd) return null;
 
+  const formatter = resolveAppDateTimeFormatter(locale, fields, timeZone);
+  if (!formatter) return null;
   try {
-    const formatter = new Intl.DateTimeFormat(locale ?? undefined, {
-      ...fields,
-      calendar: "gregory",
-      hour12: true,
-      timeZone: timeZone ?? undefined,
-    });
     if (hasStart && hasEnd && startDate <= endDate) {
       return formatter.formatRange(startDate, endDate);
     }

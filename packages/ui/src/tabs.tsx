@@ -2,10 +2,18 @@
 
 import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
+import { useUiDirection } from "./direction";
 import { guardHydratedTriggerChild, useHydrated } from "./hooks/use-hydrated";
 import { cn } from "./utils";
 
-export const Tabs = TabsPrimitive.Root;
+export const Tabs = React.forwardRef<
+  HTMLDivElement,
+  React.ComponentPropsWithoutRef<typeof TabsPrimitive.Root>
+>(function Tabs({ dir, ...props }, ref) {
+  const resolvedDir = useUiDirection(dir);
+  return <TabsPrimitive.Root ref={ref} dir={resolvedDir} {...props} />;
+});
+Tabs.displayName = "Tabs";
 
 /**
  * Tabs list container with pill styling.

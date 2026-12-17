@@ -29,6 +29,7 @@ import { formatResourceValue } from "./resource-utils";
 import { resolveWorkflowRunDestination } from "./workflow-run-navigation";
 import type { WorkflowScheduleTemplateGuide } from "./workflow-schedule-template-guide";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
+import { scrollRegionProps } from "./scroll-region";
 
 type WorkflowScheduleTriggersPanelProps = {
   workflowTemplateId: string;
@@ -295,7 +296,10 @@ export function WorkflowScheduleTriggersPanel({
     [safeBasePath]
   );
 
-  const lookupOptions = useWorkflowTriggerContextLookups(canWrite && editor.open);
+  const lookupOptions = useWorkflowTriggerContextLookups(
+    canWrite && editor.open,
+    hasCapability(capabilitySet, "lookups.read"),
+  );
   const contextPatchState = parseWorkflowTriggerContextPatch(
     editor.contextPatchText, t("triggers.schedules.toast.invalidContextPatch")
   );
@@ -457,7 +461,7 @@ export function WorkflowScheduleTriggersPanel({
                 {t("triggers.schedules.shipmentGuide.exampleLabel")}
               </p>
               <pre
-                className="overflow-x-auto rounded-lg bg-ui-surface px-3 py-2 font-mono text-xs text-ui-ink"
+                {...scrollRegionProps(t("triggers.schedules.shipmentGuide.exampleLabel"), "overflow-x-auto rounded-lg bg-ui-surface px-3 py-2 font-mono text-xs text-ui-ink")}
                 data-testid={
                   resolvedTestIdPrefix
                     ? `${resolvedTestIdPrefix}-shipment-guide-example`

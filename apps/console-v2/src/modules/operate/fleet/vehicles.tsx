@@ -73,7 +73,8 @@ import {
   ui_list_resource_complete,
 } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { englishT, fill, useI18n, useT, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
 // ─── Domain types (mirror canonical columns) ──────────────────────────────
 //
@@ -335,6 +336,7 @@ interface BranchChoiceRow extends Record<string, unknown> {
 // ─── Page-level module ────────────────────────────────────────────────────
 export function VehiclesModule() {
   const t = useT();
+  const tCount = useTCount();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.FLEET_READ);
   const drawer = useDrawer();
@@ -471,7 +473,7 @@ export function VehiclesModule() {
     modal.open({
       title: rows.length === 1
         ? fill(t('fleetVehicles.oos.titleOne'), { plate: rows[0]?.plate ?? rows[0]?.plate_number ?? '' })
-        : fill(t('fleetVehicles.oos.titleMany'), { n: rows.length }),
+        : tCount('fleetVehicles.oos.titleMany', rows.length),
       body: (
         <MarkVehicleOosBody
           vehicles={rows}
@@ -1204,6 +1206,8 @@ function MarkVehicleOosBody({
 }) {
   const fieldId = useId();
   const t = useT();
+  const tCount = useTCount();
+  const { fmtNumber } = useI18n();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const trimmedReason = reason.trim();
@@ -1227,7 +1231,7 @@ function MarkVehicleOosBody({
       pushToast(
         vehicles.length === 1
           ? fill(t('fleetVehicles.oos.doneOne'), { plate: vehicles[0]?.plate ?? vehicles[0]?.plate_number ?? '' })
-          : fill(t('fleetVehicles.oos.doneMany'), { ok: okCount, n: vehicles.length }),
+          : fill(tCount('fleetVehicles.oos.doneMany', vehicles.length), { ok: fmtNumber(okCount) }),
         okCount === vehicles.length ? 'good' : 'warn',
       );
       onDone();
@@ -1953,6 +1957,7 @@ function EventsTab({
   onChanged: () => void;
 }) {
   const t = useT();
+  const tCount = useTCount();
   const [filter, setFilter] = useState<string>('all');
   const [view, setView] = useState<'table' | 'timeline'>('table');
 
@@ -2017,7 +2022,7 @@ function EventsTab({
       label: t('fleet.timeline.detail'),
       render: (raw) => (
         <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-          {summarizePayload(raw as Record<string, unknown>, t)}
+          {summarizePayload(raw as Record<string, unknown>, t, tCount)}
         </span>
       ),
     },
@@ -2035,8 +2040,8 @@ function EventsTab({
         const tone = (row?.tone as TimelineTone | undefined) ?? null;
         const eventLabel = row?.label ?? humanizeToken(e.event_type, t('fleetVehicles.events.fallbackType'));
         const summary = tone
-          ? summarizePayload(e.payload, t)
-          : fill(t('fleetVehicles.events.unconfigured'), { type: eventLabel, summary: summarizePayload(e.payload, t) });
+          ? summarizePayload(e.payload, t, tCount)
+          : fill(t('fleetVehicles.events.unconfigured'), { type: eventLabel, summary: summarizePayload(e.payload, t, tCount) });
         return {
           id: e.id,
           at: e.occurred_at,
@@ -2047,7 +2052,7 @@ function EventsTab({
           detail: <PayloadDetail payload={e.payload} />,
         };
       }),
-    [filtered, t],
+    [filtered, t, tCount],
   );
 
   // W61-Operate (P2-1) — fail loud when the canonical lookup row set is
@@ -2767,7 +2772,7 @@ function titleCase(value: string): string {
     .join(' ');
 }
 
-function summarizePayload(payload: Record<string, unknown> | null | undefined, t: Translate = englishT): string {
+function summarizePayload(payload: Record<string, unknown> | null | undefined, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (!payload) return '—';
   const keys = Object.keys(payload);
   if (keys.length === 0) return '—';
@@ -2775,7 +2780,7 @@ function summarizePayload(payload: Record<string, unknown> | null | undefined, t
     .slice(0, 3)
     .map((k) => {
       const raw = payload[k];
-      const v = payloadValueLabel(k, raw, t);
+      const v = payloadValueLabel(k, raw, t, tCount);
       return `${humanizeToken(k, t('fleetVehicles.payload.fallbackKey'))}=${v.length > 24 ? `${v.slice(0, 24)}…` : v}`;
     })
     .join(' · ');
@@ -2800,20 +2805,17 @@ function redactPayload(value: unknown): unknown {
   );
 }
 
-function payloadValueLabel(key: string, raw: unknown, t: Translate = englishT): string {
+function payloadValueLabel(key: string, raw: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (isSensitivePayloadKey(key)) return t('fleetVehicles.payload.redacted');
   const redacted = redactPayload(raw);
   if (redacted == null) return '—';
-  if (Array.isArray(redacted)) return fill(t(redacted.length === 1 ? 'fleetVehicles.payload.itemOne' : 'fleetVehicles.payload.itemOther'), { n: redacted.length });
-  if (typeof redacted === 'object') {
-    const count = Object.keys(redacted as Record<string, unknown>).length;
-    return fill(t(count === 1 ? 'fleetVehicles.payload.detailOne' : 'fleetVehicles.payload.detailOther'), { n: count });
-  }
+  if (typeof redacted === 'object') return formatPayloadCount(redacted, tCount);
   return String(redacted);
 }
 
 function PayloadDetail({ payload }: { payload: Record<string, unknown> }) {
   const t = useT();
+  const tCount = useTCount();
   const redacted = redactPayload(payload) as Record<string, unknown>;
   const entries = Object.entries(redacted);
   if (entries.length === 0) {
@@ -2833,12 +2835,12 @@ function PayloadDetail({ payload }: { payload: Record<string, unknown> }) {
         >
           <span className="eyebrow">{humanizeToken(key, t('fleet.timeline.detail'))}</span>
           <span className="mono" style={{ color: 'var(--ink-2)' }}>
-            {payloadValueLabel(key, value, t)}
+            {payloadValueLabel(key, value, t, tCount)}
           </span>
         </div>
       ))}
       {entries.length > 8 ? (
-        <span className="state__hint">{fill(t('fleetVehicles.payload.moreHidden'), { n: entries.length - 8 })}</span>
+        <span className="state__hint">{tCount('fleetVehicles.payload.moreHidden', entries.length - 8)}</span>
       ) : null}
     </div>
   );

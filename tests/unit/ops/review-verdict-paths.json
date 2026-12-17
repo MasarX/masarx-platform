@@ -1,0 +1,24 @@
+{
+  "critical": [
+    "scripts/dev/fetch-sweep-credentials.mjs",
+    "scripts/ops/workspace/docker-runtime/redaction.js",
+    "scripts/ops/workspace/docker-runtime/secret-policy.js",
+    "scripts/ops/workspace/edge-db-jwt.js",
+    "scripts/utils/jwt.js",
+    "scripts/utils/provider-auth-vault.js",
+    "scripts/ops/audit/prod-data-hygiene-audit.js",
+    "scripts/ops/prega-db-dump.js",
+    "scripts/ops/workspace/preview-supabase-config.js",
+    "scripts/utils/production-mutation-guard.js",
+    "scripts/utils/resolve-db-url.js",
+    "scripts/workers/render-label-jobs.js"
+  ],
+  "ordinary": [
+    "scripts/ops/workspace/local-auth-redirects.js",
+    "scripts/dev/debug-label-print-workflow.js",
+    "scripts/qa/run-qa-cases.js",
+    "scripts/frontend/build-landing.js",
+    "scripts/tooling/i18n-literal-baseline-preview/synthetic.txt",
+    "scripts/tooling/schema-inventory-from-migrations.js"
+  ]
+}

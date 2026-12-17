@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Pressable, StyleSheet, Text as NativeText, View } from "react-native";
 import { createFieldOpsText } from "../mobile-v2-text";
+import { MIN_TOUCH_TARGET_PX } from "../mobile-a11y-audit";
 
 import { useThemedStyles } from "../mobile-theme-context";
 import type { ThemeTokens } from "../mobile-theme";
@@ -22,9 +23,6 @@ export type {
   AppButtonSize,
   AppButtonVariant,
 } from "./AppButton.types";
-
-// Keep the touch target at least 44 density-independent pixels.
-const MIN_TOUCH_TARGET = 44 as const;
 
 /**
  * Per-variant tone palette resolved from the active theme tokens.
@@ -93,7 +91,7 @@ function buildVariantPalette(
 /**
  * Per-size dimensional preset. Heights honor the WCAG 2.5.5 floor — `md`
  * sits exactly at the policy minimum, `lg` exceeds it, and `sm` is clamped
- * up to the floor by the component (see `MIN_TOUCH_TARGET` usage below).
+ * up to the floor by the component (see `MIN_TOUCH_TARGET_PX` usage below).
  *
  * Padding/font-size mappings follow the established token ramp:
  *   sm → padding=spacing.md (12), font=scale.sm  (12)
@@ -119,7 +117,7 @@ function buildSizePreset(tokens: ThemeTokens): Record<AppButtonSize, SizePreset>
     },
     md: {
       // 44dp — sits exactly at the WCAG 2.5.5 floor. Most callers want this.
-      height: MIN_TOUCH_TARGET,
+      height: MIN_TOUCH_TARGET_PX,
       paddingHorizontal: tokens.spacing.lg,
       fontSize: tokens.font.scale.lg,
     },
@@ -209,7 +207,7 @@ export function AppButton(props: AppButtonProps): React.JSX.Element {
 
   // Clamp to the WCAG 2.5.5 floor regardless of size token. `sm` therefore
   // visually compresses padding but keeps the hit-target safe.
-  const effectiveHeight = Math.max(dims.height, MIN_TOUCH_TARGET);
+  const effectiveHeight = Math.max(dims.height, MIN_TOUCH_TARGET_PX);
 
   // Inert when disabled OR loading. We collapse both into a single press
   // gate so callers do not have to defensively guard against double-tap

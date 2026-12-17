@@ -38,6 +38,7 @@ import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import * as api from '@/lib/api';
+import { humanizeToken } from '@/lib/display-text';
 import { getLookups, lookupRow } from '@/lib/api';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
@@ -218,7 +219,7 @@ function defaultLookupValueStatus(): string | undefined {
 }
 
 export function LookupsModule() {
-  const { t, fmtNumber, fmtList } = useI18n();
+  const { t, tCount, fmtList } = useI18n();
   const modal = useModal();
   const canRead = useCapability(CAP.LOOKUPS_READ);
   const createDefMut = useCreateLookupDefinition();
@@ -390,8 +391,8 @@ export function LookupsModule() {
       });
       if (ownerRoleMissing || approvalPolicyMissing) {
         const missing = fmtList([
-          ...(ownerRoleMissing ? ['owner_role'] : []),
-          ...(approvalPolicyMissing ? ['approval_policy'] : []),
+          ...(ownerRoleMissing ? [t('catalogLookups.lookupsModule.ownerRole')] : []),
+          ...(approvalPolicyMissing ? [t('catalogLookups.lookupsModule.approvalPolicy')] : []),
         ]);
         return (
           <div>
@@ -876,17 +877,17 @@ export function LookupsModule() {
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '0 4px 6px' }}>
                   <h2 style={{ margin: 0, fontSize: 16 }} className="mono">{active.category}</h2>
-                  <Chip label={fill(t('catalogLookups.lookupsModule.valueCount'), { count: fmtNumber(active.values.length) })} kind="neutral" size="xs" />
+                  <Chip label={tCount('catalogLookups.lookupsModule.valueCount', active.values.length)} kind="neutral" size="xs" />
                   {active.owner_role ? (() => {
                     const tone = ownerTone(active.owner_role);
                     return tone == null
-                      ? <Chip label={fill(t('catalogLookups.lookupsModule.ownerRoleMissing'), { role: active.owner_role })} kind="danger" size="xs" />
+                      ? <Chip label={fill(t('catalogLookups.lookupsModule.ownerRoleMissing'), { role: humanizeToken(active.owner_role) })} kind="danger" size="xs" />
                       : <Chip label={fill(t('catalogLookups.lookupsModule.ownerRoleValue'), { role: active.owner_role })} kind={tone} size="xs" />;
                   })() : null}
                   {active.approval_policy ? (() => {
                     const tone = approvalTone(active.approval_policy);
                     return tone == null
-                      ? <Chip label={fill(t('catalogLookups.lookupsModule.approvalPolicyMissing'), { policy: active.approval_policy })} kind="danger" size="xs" />
+                      ? <Chip label={fill(t('catalogLookups.lookupsModule.approvalPolicyMissing'), { policy: humanizeToken(active.approval_policy) })} kind="danger" size="xs" />
                       : <Chip label={fill(t('catalogLookups.lookupsModule.approvalPolicyValue'), { policy: active.approval_policy })} kind={tone} size="xs" />;
                   })() : null}
                   {active.is_mutable === false ? (

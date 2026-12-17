@@ -118,10 +118,10 @@ test('staging history reads the caller workflow and counts the called database j
   expect(summarize('', '0', '1', { ...env, ...stgEnv })).toMatch(/^## STG database apply\n\n/);
 });
 
-test('DEV history ignores staging and retains its exact push output under tag-only settings', async () => {
+test.each([undefined, ''])('DEV defaults to 30 days for %p and ignores staging re-arm on push', async days => {
   const fetchRequest = githubFetch('failure', 'failure');
   await expect(guard({
-    ...env, ...devEnv, DEV_DB_REARMED_AT: daysAgo(2), DB_REARMED_AT: daysAgo(4), DB_APPLY_HISTORY_DAYS: '1',
+    ...env, ...devEnv, DEV_DB_REARMED_AT: daysAgo(2), DB_REARMED_AT: daysAgo(4), DB_APPLY_HISTORY_DAYS: days,
   }, fetchRequest)).resolves.toBe(0);
   expectHistory(fetchRequest, 'deploy.yml', ['main', 'dev'], 30);
   expect(summary()).toBe([
@@ -129,6 +129,18 @@ test('DEV history ignores staging and retains its exact push output under tag-on
     '- G3: not applicable to push', '- G2: re-armed after run 1', '',
   ].join('\n'));
   expect(fs.readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('superseded=false\n');
+});
+
+test.each([
+  ['push', '1', 'G2: no previous apply found'],
+  ['workflow_dispatch', '400', 'G2: previous apply at run 1 concluded success'],
+])('DEV %s queries both branches for the configured %s days', async (event, days, decision) => {
+  const fetchRequest = githubFetch('success', 'failure');
+  await expect(guard({
+    ...env, ...devEnv, GITHUB_EVENT_NAME: event, EXPECTED_SHA: sha, DB_APPLY_HISTORY_DAYS: days,
+  }, fetchRequest)).resolves.toBe(0);
+  expectHistory(fetchRequest, 'deploy.yml', ['main', 'dev'], Number(days));
+  expect(summary()).toContain(decision);
 });
 
 test('staging fails closed when a database job does not match its check', async () => {
@@ -193,12 +205,22 @@ test('a custom staging history window excludes runs older than the window', asyn
   expect(summary()).toContain('G2: no previous apply found');
 });
 
-test.each(['0', '-2', '2.5', 'invalid', '401', '30000', '99999999', '999999999999999999999'])('refuses invalid history days %s', async days => {
-  const fetchRequest = githubFetch('success', 'success');
-  await expect(guard({ ...env, ...stgEnv, DB_APPLY_HISTORY_DAYS: days }, fetchRequest)).resolves.toBe(1);
-  expect(fetchRequest).toHaveBeenCalledTimes(1);
-  expect(summary()).toContain('DB_APPLY_HISTORY_DAYS must be a positive whole number of days');
-  expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(false);
+describe.each([
+  ['staging tag', stgEnv],
+  ['DEV push', devEnv],
+  ['DEV stale push', { ...devEnv, GITHUB_SHA: 'c'.repeat(40) }],
+  ['DEV dispatch', { ...devEnv, GITHUB_EVENT_NAME: 'workflow_dispatch', EXPECTED_SHA: sha }],
+])('%s history validation', (_label, target) => {
+  test.each([
+    '0', '-2', '2.5', 'invalid', ' ', ' 1', '1 ', '01', '401', '30000', '99999999', '999999999999999999999',
+  ])('refuses invalid history days %p before querying runs', async days => {
+    const fetchRequest = githubFetch('success', 'success');
+    await expect(guard({ ...env, ...target, DB_APPLY_HISTORY_DAYS: days }, fetchRequest)).resolves.toBe(1);
+    expect(fetchRequest).toHaveBeenCalledTimes(1);
+    expect(fetchRequest.mock.calls[0][0]).toMatch(/\/git\/ref\/heads\/main$/);
+    expect(summary()).toContain('DB_APPLY_HISTORY_DAYS must be a positive whole number of days, at most 400');
+    expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(false);
+  });
 });
 
 test('refuses a malformed workflow ref before querying history', async () => {

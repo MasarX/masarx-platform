@@ -126,7 +126,7 @@ type SourceType = string;
 type PluginKind = string;
 
 export function PluginStudioModule() {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const identity = useIdentity();
@@ -399,7 +399,7 @@ export function PluginStudioModule() {
       const fieldCount = Array.isArray((res.mapping_suggestion as { fields?: unknown[] }).fields)
         ? ((res.mapping_suggestion as { fields: unknown[] }).fields.length)
         : 0;
-      pushToast(fill(t(fieldCount === 1 ? 'integrationsPluginStudio.pluginStudioModule.inferredMappingFieldOne' : 'integrationsPluginStudio.pluginStudioModule.inferredMappingFieldOther'), { fieldCount: String(fieldCount) }), 'good');
+      pushToast(tCount('integrationsPluginStudio.pluginStudioModule.inferredMappingField', fieldCount), 'good');
     } catch (err) {
       const message = (err as Error)?.message ?? t('integrationsPluginStudio.pluginStudioModule.inferFailedNoDetail');
       setErrMsg(message);
@@ -432,7 +432,11 @@ export function PluginStudioModule() {
       const blocking = res.review.review_summary.blocking_count;
       const tone = blocking > 0 ? 'warn' : 'good';
       pushToast(
-        fill(t(res.review.review_summary.coercion_count === 1 ? 'integrationsPluginStudio.pluginStudioModule.previewBlockingWarningCoercionOne' : 'integrationsPluginStudio.pluginStudioModule.previewBlockingWarningCoercionOther'), { blocking: String(blocking), warning_count: String(res.review.review_summary.warning_count), coercion_count: String(res.review.review_summary.coercion_count) }),
+        fill(t('integrationsPluginStudio.pluginStudioModule.previewBlockingWarningCoercion'), {
+          blocking: String(blocking),
+          warning_count: String(res.review.review_summary.warning_count),
+          coercions: tCount('integrationsPluginStudio.pluginStudioModule.coercionCount', res.review.review_summary.coercion_count),
+        }),
         tone,
       );
     } catch (err) {
@@ -450,7 +454,7 @@ export function PluginStudioModule() {
       return;
     }
     if (blockingCount > 0) {
-      pushToast(fill(t(blockingCount === 1 ? 'integrationsPluginStudio.pluginStudioModule.cannotSaveBlockingReviewOne' : 'integrationsPluginStudio.pluginStudioModule.cannotSaveBlockingReviewOther'), { blockingCount: String(blockingCount) }), 'danger');
+      pushToast(tCount('integrationsPluginStudio.pluginStudioModule.cannotSaveBlockingReview', blockingCount), 'danger');
       return;
     }
     if (!recommendedSaveMode) {
@@ -776,7 +780,7 @@ export function PluginStudioModule() {
                     size="xs"
                   />
                   <Chip
-                    label={fill(t(review.review_summary.coercion_count === 1 ? 'integrationsPluginStudio.pluginStudioModule.coercionOne' : 'integrationsPluginStudio.pluginStudioModule.coercionOther'), { coercion_count: String(review.review_summary.coercion_count) })}
+                    label={tCount('integrationsPluginStudio.pluginStudioModule.coercionCount', review.review_summary.coercion_count)}
                     kind={review.review_summary.coercion_count > 0 ? 'info' : 'neutral'}
                     size="xs"
                   />

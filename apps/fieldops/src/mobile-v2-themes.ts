@@ -291,6 +291,8 @@ export const MOBILE_V2_DIMENSIONS = Object.freeze({
   sheetDragHandleHeight: 4,
   /** Bottom-sheet close button tile (32x32). */
   sheetCloseTile: 32,
+  /** App-bar right-rail icon action footprint (36x36). */
+  appBarActionSlot: 36,
   /** Severity / type icon tile inside sheet row pickers (34x34). */
   sheetTypeIcon: 34,
   /** Notif-prefs / settings custom switch (44x26 with 20px knob). */

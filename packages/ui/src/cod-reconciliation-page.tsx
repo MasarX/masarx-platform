@@ -12,6 +12,7 @@ import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { resolvePaginationSettings } from "./pagination-utils";
 import { resolveSafeHref } from "./url-guard";
 import { readCodAmounts, formatCodMinor, totalCodAmounts, type CodAmounts } from "./cod-reconciliation-values";
+import { scrollRegionProps } from "./scroll-region";
 
 type Props = {
   appBasePath: string;
@@ -128,7 +129,7 @@ export async function CodReconciliationPage({ appBasePath, searchParams = {}, te
         </div>)}
       </dl>)}
     </section>
-    {rows.length === 0 ? <p>{t("empty")}</p> : <div className="overflow-x-auto">
+    {rows.length === 0 ? <p>{t("empty")}</p> : <div {...scrollRegionProps(t("tableCaption"), "overflow-x-auto")}>
       <table className="w-full text-start text-sm">
         <caption className="text-start">{t("tableCaption")}</caption>
         <thead><tr>{["order", "tracking", ...moneyKeys, "status"].map((key) =>

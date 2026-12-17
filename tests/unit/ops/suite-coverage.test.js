@@ -1,0 +1,210 @@
+'use strict';
+
+const {
+  coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory,
+} = require('../../../scripts/ci-hosted/suite-coverage.cjs');
+
+const plan = nightlyPlan();
+const extended = ({ suite }) => suite.jobs['extended-tests'];
+const producer = input => extended(input).steps.find(step => step.run?.includes('nightly-full.sh'));
+
+test('requires the scheduled, gated nightly jobs and both browser shards', () => {
+  expect(() => verifyNightlyPlan(plan)).not.toThrow();
+  expect(require('../../../config/ci/test-suite-quarantine.json')).toEqual([]);
+});
+
+test.each([
+  ['schedule', input => { delete input.nightly.on.schedule; }],
+  ['workflow call', input => { input.nightly.jobs.tier3.uses = './unrelated.yml'; }],
+  ['matrix shard', input => { extended(input).strategy.matrix.shard.pop(); }],
+  ['command step', input => { extended(input).steps = extended(input).steps.filter(step => step !== producer(input)); }],
+  ['gate dependency', input => { input.suite.jobs['nightly-gate'].needs = ['hosted-ci']; }],
+  ['gate success condition', input => { input.suite.jobs['nightly-gate'].if = 'always()'; }],
+  ['optional job', input => { extended(input)['continue-on-error'] = true; }],
+  ['optional step', input => { producer(input)['continue-on-error'] = true; }],
+  ['skipped step', input => { producer(input).if = 'false'; }],
+  ['launcher', input => { input.full = input.full.replace('nightly-suites.sh', 'missing.sh'); }],
+  ['filtered script', input => { input.scripts['test:e2e'] += ' --grep @smoke'; }],
+  ['hidden Vitest filter', input => { input.visual.test += ' -t narrow'; }],
+  ['extra seed filter', input => { input.visual['test:e2e:console:seed'] += ' --grep smoke'; }],
+  ['hidden browser filter', input => { input.runner = input.runner.replace('test:a11y --', 'test:a11y -- --grep smoke'); }],
+  ['unrelated visual config', input => { input.visual['test:visual:update'] = 'playwright test'; }],
+])('rejects broken nightly wiring: %s', (_label, mutate) => {
+  const input = JSON.parse(JSON.stringify(plan));
+  mutate(input);
+  expect(() => verifyNightlyPlan(input)).toThrow();
+});
+
+test.each([
+  'local reporters=list,json', 'nightly-browser-reporter.cjs', '--forbid-only --retries=0',
+  '--project=console', '--project=portal', '--project=a11y', '--project=shared',
+  'npm run test:e2e:fieldops --', 'npm run test:e2e:fieldops-mobile --', 'FIELDOPS_PWA_SMOKE=1',
+  "find apps/console-v2/tests/visual", 'console_v2 true test:visual --', 'if has_console_v2_visual_specs; then', 'browser-accounts "$browser_accounts"',
+])('requires the executable nightly command containing %s', command => {
+  const runner = plan.runner.replace(command, 'removed');
+  expect(() => verifyNightlyPlan({ ...plan, runner })).toThrow();
+});
+
+test.each([
+  'tests/e2e/unknown.spec.ts', 'tests/fieldops-e2e/nested/unknown.spec.ts',
+  'apps/console-v2/tests/visual/new.spec.ts', 'apps/console-v2/tests/visual/nested/new.spec.mjs',
+])('rejects a missing spec even with another file listed: %s', spec => {
+  expect(() => verifyBrowserInventory([spec], new Set(['tests/e2e/other.spec.ts']))).toThrow(spec);
+  expect(() => verifyBrowserInventory([spec], new Set([spec]))).not.toThrow();
+});
+
+test('an expired exemption blocks even when its selector still matches', () => {
+  const file = 'tests/example/new.test.js';
+  const row = { owner: 'MasarX QA', reason: 'Example', expires: '2026-12-17', match: [file] };
+  expect(coverageErrors([file], new Set(), [row], '2026-12-18')).toEqual(['Expired quarantine (2026-12-17): ' + file]);
+});
+
+describe('nightly fixture for role-generated Playwright cases', () => {
+  const { browserAccounts, seedBrowserAccounts, runBrowserAccounts } = require('../../../scripts/ci/nightly-local.cjs');
+  const { origin, ports } = require('../../../scripts/ci-hosted/preview-sweep-fixture.cjs');
+  const status = {
+    API_URL: origin(ports.fixture), DB_URL: 'postgresql://127.0.0.1:54322/postgres',
+    ANON_KEY: 'listing', SERVICE_ROLE_KEY: 'fixture',
+  };
+
+  test('refuses remote identity provisioning', async () => {
+    await expect(seedBrowserAccounts({ ...status, API_URL: 'https://example.invalid' }, 'unused'))
+      .rejects.toThrow('remote_dsn_rejected');
+  });
+
+  test('lists the same role-generated cases with fresh passwords', () => {
+    const first = browserAccounts();
+    const second = browserAccounts();
+    expect(first.mode).toBe('ephemeral');
+    expect(first.users).toEqual(second.users);
+    expect(first.users.map(user => [user.user_type, user.scope_type])).toEqual([
+      ['super_admin', 'platform'], ['ops_admin', 'tenant'], ['client_admin', 'client'], ['sender_user', 'sender'],
+      ['account_manager', 'tenant'], ['client_admin', 'client'],
+    ]);
+    expect(first.users.map(user => user.email.split('-')[0])).toEqual([
+      'super_admin', 'ops_admin', 'client_admin', 'sender_user', 'account_manager', 'client_reader',
+    ]);
+    expect(first.password.length).toBeGreaterThanOrEqual(32);
+    expect(first.password === second.password).toBe(false);
+  });
+
+  test('publishes only after all scoped users and their shipments have been provisioned', async () => {
+    const result = { status: 'shipment_created', shipment_id: 'shipment', workflow_run_id: 'run' };
+    const existing = { resource: 'shipments', id: 'existing', href: '/console/resources/shipments' };
+    const navigation = { apps: { console: { sections: [{ items: [existing] }] }, portal: { sections: [] } } };
+    const capabilities = ['labels.read', 'shipments.read'];
+    const readerCapabilities = jest.fn(() => capabilities);
+    const labelJobId = jest.fn(() => 'job');
+    const query = jest.fn(async (sql, args) => {
+      if (sql.includes('ui_me_v1')) return { rows: [{ capabilities: readerCapabilities() }] };
+      if (sql.includes('FROM public.settings')) return { rows: [{ value: structuredClone(navigation), schema_version: 1 }] };
+      if (sql.includes('ui_create_shipment_v1')) return { rows: [{ result }] };
+      if (sql.includes('request_label_generation')) return { rows: [{ id: labelJobId() }] };
+      if (sql.includes('ui_list_resource_v1')) {
+        return { rows: [{ payload: { items: [{ id: { labels: 'label', label_jobs: 'job' }[args[0]] ?? 'shipment' }] } }] };
+      }
+      return { rows: [] };
+    });
+    const setAuthContext = jest.fn();
+    const db = { connect: jest.fn(), end: jest.fn(), query };
+    const createUser = jest.fn();
+    const setFixtureUserPolicyCapabilities = jest.fn();
+    const createLabel = jest.fn(async () => ({ id: 'label' }));
+    let userId = 0;
+    const provision = jest.fn(async () => ({ data: { user: { id: 'synthetic-' + ++userId } } }));
+    jest.doMock('pg', () => ({ Client: jest.fn(() => db) }));
+    jest.doMock('@supabase/supabase-js', () => ({
+      createClient: () => ({ auth: { admin: { createUser: provision } } }),
+    }));
+    jest.doMock('../../integration/helpers/tenant-utils', () => ({
+      createOrganization: () => ({ id: 'organization' }), createClient: () => ({ id: 'client', slug: 'nightly' }),
+      createSender: () => 'sender', createUser, setAuthContext, createLabel, setFixtureUserPolicyCapabilities,
+      withFixtureAdminContext: (client, operation) => operation(client),
+    }));
+    const write = jest.spyOn(require('node:fs'), 'writeFileSync').mockImplementation(() => {});
+    try {
+      await seedBrowserAccounts(status, 'manifest');
+      expect(createUser.mock.calls.map(call => call[3])).toEqual([
+        { id: 'synthetic-1', userType: 'super_admin', accessScopeType: 'platform', accessScopeId: null },
+        { id: 'synthetic-2', userType: 'ops_admin', accessScopeType: 'tenant', accessScopeId: null },
+        { id: 'synthetic-3', userType: 'client_admin', accessScopeType: 'client', accessScopeId: 'client' },
+        { id: 'synthetic-4', userType: 'sender_user', accessScopeType: 'sender', accessScopeId: 'sender' },
+        { id: 'synthetic-5', userType: 'account_manager', accessScopeType: 'tenant', accessScopeId: null, provisionRbac: false },
+        { id: 'synthetic-6', userType: 'client_admin', accessScopeType: 'client', accessScopeId: 'client', provisionRbac: false },
+      ]);
+      expect(setFixtureUserPolicyCapabilities.mock.calls).toEqual([
+        [db, 'organization', 'synthetic-5', ['shipments.read', 'labels.read'], { scopeType: 'tenant', scopeId: 'organization' }],
+        [db, 'organization', 'synthetic-6', ['shipments.read', 'labels.read'], { scopeType: 'client', scopeId: 'client' }],
+      ]);
+      expect(query.mock.calls.map(([sql]) => sql.trim().split('(')[0])).toEqual([
+        'BEGIN', expect.stringContaining('FROM public.settings'), 'SELECT public.upsert_settings_value_v1',
+        'SELECT public.ui_create_shipment_v1', 'SELECT public.request_label_generation',
+        ...Array(8).fill('SELECT public.ui_list_resource_v1'),
+        'SELECT public.ui_me_v1', 'SELECT public.ui_list_resource_v1',
+        'SELECT public.ui_list_resource_v1', 'SELECT public.ui_me_v1', 'SELECT public.ui_list_resource_v1',
+        'SELECT public.ui_list_resource_v1', 'COMMIT',
+      ]);
+      const { console, portal } = JSON.parse(query.mock.calls[2][1][0]).apps;
+      expect(console.sections[0].items).toEqual([existing]);
+      expect(console.sections[1].items.map(item => item.resource)).toEqual(['labels']);
+      expect(portal.sections[0].items.map(item => item.resource)).toEqual(['shipments', 'labels']);
+      expect(query.mock.calls[3][1].slice(0, 2)).toEqual(['client', 'sender']);
+      expect(createLabel).toHaveBeenCalledWith(db, { shipmentId: 'shipment' });
+      expect(query.mock.calls.filter(([sql]) => sql.includes('ui_list_resource_v1')).map(([, args]) => args[0])).toEqual([
+        'shipments', 'labels', 'shipments', 'labels', 'shipments', 'labels', 'shipments', 'shipments', 'labels',
+        'shipments', 'labels', 'label_jobs',
+      ]);
+      expect(setAuthContext.mock.calls.map(([, id]) => id)).toEqual([
+        'synthetic-2', 'synthetic-1', 'synthetic-1', 'synthetic-2', 'synthetic-2',
+        'synthetic-3', 'synthetic-3', 'synthetic-4', 'synthetic-5', 'synthetic-5', 'synthetic-6', 'synthetic-6',
+        'synthetic-6',
+      ]);
+      expect(write).toHaveBeenCalledWith('manifest', expect.any(String), { mode: 0o600, flag: 'wx' });
+      const manifest = JSON.parse(write.mock.calls[0][1]);
+      expect(manifest).toMatchObject({
+        mode: 'ephemeral', organization: { id: 'organization' }, clients: [{ id: 'client', slug: 'nightly' }],
+        senders: [{ id: 'sender', client_slug: 'nightly' }],
+      });
+      expect(manifest.users.map(user => user.user_type)).toEqual(browserAccounts().users.map(user => user.user_type));
+      expect(manifest.users.map(user => user.auth_user_id)).toEqual(createUser.mock.calls.map(call => call[3].id));
+      expect(manifest.users.every(user => user.email.endsWith('@example.invalid'))).toBe(true);
+      expect(new Set(manifest.users.map(user => user.email)).size).toBe(6);
+      expect(manifest.users.map(user => user.email)).toEqual(provision.mock.calls.map(([user]) => user.email));
+      expect(provision.mock.calls.every(([user]) => user.password === manifest.password && user.email_confirm)).toBe(true);
+      provision.mockResolvedValueOnce({ error: true });
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Could not provision');
+      query.mockRejectedValueOnce(new Error('fixture failure'));
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('fixture failure');
+      result.status = 'failed';
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Incomplete nightly browser shipment workflow');
+      result.status = 'shipment_created';
+      result.shipment_id = 'missing';
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Missing nightly browser shipment sample');
+      result.shipment_id = 'shipment';
+      createLabel.mockResolvedValueOnce({ id: 'missing' });
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Missing nightly browser label sample');
+      labelJobId.mockReturnValueOnce('missing');
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Missing nightly browser label job sample');
+      capabilities.push('settings.request');
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Unexpected nightly browser reader permissions');
+      capabilities.pop();
+      for (const grants of [['shipments.read'], ['*', 'labels.read'], [...capabilities, 'labels.download']]) {
+        readerCapabilities.mockReturnValueOnce(capabilities).mockReturnValueOnce(grants);
+        await expect(runBrowserAccounts(status, 'manifest')).rejects.toEqual(
+          new Error('Nightly browser role provisioning failed at check ui_me_v1 for client reader: unexpected capabilities'));
+      }
+      const sensitive = manifest.users[5].email + ' ' + manifest.password;
+      setFixtureUserPolicyCapabilities.mockResolvedValueOnce().mockRejectedValueOnce(
+        Object.assign(new Error(sensitive), { severity: 'ERROR', code: '42501', detail: sensitive }));
+      await expect(runBrowserAccounts(status, 'manifest')).rejects.toEqual(
+        new Error('Nightly browser role provisioning failed at assign policy for client reader: SQLSTATE 42501'));
+      provision.mockRejectedValueOnce(Object.assign(new Error(sensitive), { severity: 'ERROR', code: sensitive }));
+      await expect(runBrowserAccounts(status, 'manifest')).rejects.toEqual(
+        new Error('Nightly browser role provisioning failed at create Auth account for super_admin: operation error'));
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(db.end).toHaveBeenCalledTimes(13);
+    } finally {
+      write.mockRestore();
+    }
+  });
+});
