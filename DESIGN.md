@@ -272,9 +272,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - These checks named in this file have no CI job yet:
   - The full application ESLint configs in section 8 (Lint). [#431](https://github.com/MasarX/masarx-platform/issues/431)
   - Accessibility of uncovered Next.js Console and Portal screens: rendered contrast, tab order and 24 by 24 pixel targets (`console-a11y` already runs in CI and nightly for covered Console V2 routes, and Landing E2E covers landing and public tracking). [#301](https://github.com/MasarX/masarx-platform/issues/301), [#270](https://github.com/MasarX/masarx-platform/issues/270)
-  - Signed-in previews beyond Shipments and the home dashboard in Next.js Console and Portal, and beyond Shipments in Console V2. [#432](https://github.com/MasarX/masarx-platform/issues/432)
   - Scheduled captures of deployed DEV Console V2 with the synthetic sweep accounts. [#456](https://github.com/MasarX/masarx-platform/issues/456)
-  - CI comparison of visual baselines. [#683](https://github.com/MasarX/masarx-platform/issues/683)
 
 ### Review and sweeps
 
@@ -285,6 +283,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
 - In the [full CI suite](DELIVERY.md#checks), Ui Jest shard 2 captures signed-in screens from a runner-local synthetic fixture based on the [sweep roles](config/dev/sweep-roles.json). The [nightly suite](.github/workflows/nightly.yml) runs it on `main` every six hours.
   - The Shipments view for Console, Console V2 and Portal, in its loading, empty, error and permission-denied states.
   - The loaded home dashboards for Console and Portal.
+  - Core screens beyond those, each in the state its sweep role reaches: Dispatch in Console; Create shipment in Portal; and Home, Dispatch, Exceptions, Tracking map, COD and the permission-denied Pickups screen in Console V2. Screens for one role share a session, and the [fixture](scripts/ci-hosted/preview-sweep-fixture.cjs) lists them.
   - Each capture is in English and Arabic, light and dark, at desktop and phone widths. The `signed-in-previews` artifact is kept for one day.
 - That shard captures the signed-in journeys in the `console-journeys` artifact. The Portal sender shipment list contributes a masked screenshot for each populated and empty state at desktop and phone widths in light and dark. See [the delivery checks](DELIVERY.md#checks).
 - When the nightly suite passes, it deploys DEV. That deploy runs the Console and Portal signed-in journeys against the deployed apps with the synthetic sweep accounts and keeps the masked `dev-signed-in-journeys` artifact for one day.
