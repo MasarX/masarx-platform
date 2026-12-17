@@ -9,7 +9,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(54);
+SELECT plan(60);
 
 -------------------------------------------------------------------------------
 -- 1) Signatures, policy configuration, cron wiring, search_path, grants, bounds
@@ -90,10 +90,11 @@ SELECT ok(
     SELECT 1
     FROM cron.job
     WHERE jobname = 'public_tracking_retention_cleanup'
-      AND schedule = '23 2 * * *'
-      AND command = 'SELECT public.cleanup_expired_public_tracking_records_v1();'
+      AND active AND username = current_user
+      AND schedule = '7-59/15 * * * *'
+      AND position('batch := public.cleanup_expired_public_tracking_records_v1();' IN command) > 0
   ),
-  'daily public_tracking_retention_cleanup pg_cron job is scheduled'
+  'public_tracking_retention_cleanup runs every 15 minutes'
 );
 
 SELECT ok(
@@ -288,6 +289,9 @@ DECLARE
   v_geo_del3 INTEGER;
   v_geo_wrapper_del INTEGER;
   v_worker_res JSON;
+  v_cron_command TEXT;
+  v_cron_due TIMESTAMPTZ := now() - interval '60 days';
+  v_caller_path TEXT := current_setting('search_path');
   v_saved_policy JSONB;
 BEGIN
   -- Clear any pre-existing due rows before bounded count assertions inside this rolled-back test.
@@ -524,6 +528,20 @@ BEGIN
     'geocode cache write with cache_ttl_minutes=0 enforces finite 90-day maximum expiry'
   );
 
+  -- Exercise the runtime wrapper as well as the base handler. A session-level
+  -- search_path change in the base leaks through both wrappers to the caller.
+  v_cache_resp := workflow_handlers.execute_geocode_cache_v1(
+    (SELECT wrs FROM public.workflow_run_steps wrs WHERE id = v_wf_step_read),
+    (SELECT wr FROM public.workflow_runs wr WHERE id = v_wf_run),
+    '{}'::jsonb
+  );
+  RETURN NEXT is(current_setting('search_path'), v_caller_path, 'geocode cache restores the caller search path');
+  RETURN NEXT ok(
+    (v_cache_resp.operation_result->>'cache_hit')::boolean
+    AND (v_cache_resp.operation_result #>> '{geocode,id}')::uuid IN (v_written_id_over, v_written_id_zero),
+    'the runtime geocode reader returns a fresh capped row for this address'
+  );
+
   -- Case C: cache read ignores rows older than 90 days even if expires_at is far in the future.
   DELETE FROM public.geocodes WHERE address_id = v_addr_cap;
   INSERT INTO public.geocodes (
@@ -545,6 +563,17 @@ BEGIN
     (v_cache_resp.operation_result->>'cache_hit')::boolean,
     FALSE,
     'geocode cache read treats rows older than 90 days as a cache miss even with future expires_at'
+  );
+
+  v_cache_resp := workflow_handlers.execute_geocode_cache_v1(
+    (SELECT wrs FROM public.workflow_run_steps wrs WHERE id = v_wf_step_read),
+    (SELECT wr FROM public.workflow_runs wr WHERE id = v_wf_run),
+    '{}'::jsonb
+  );
+  RETURN NEXT is(
+    (v_cache_resp.operation_result->>'cache_hit')::boolean,
+    FALSE,
+    'the runtime geocode reader also ignores the stale row before cleanup'
   );
 
   -- Verify run_cache_cleanup_worker() purges due tracking sessions & access events end to end.
@@ -575,6 +604,39 @@ BEGIN
     AND NOT EXISTS (SELECT 1 FROM public.public_tracking_access_events WHERE id = v_worker_ev_due)
     AND EXISTS (SELECT 1 FROM public.public_tracking_access_events WHERE id = v_worker_ev_fresh),
     'run_cache_cleanup_worker purges due tracking sessions/events while preserving fresh records'
+  );
+
+  -- Run the stored command itself. Sessions finish on pass two while events
+  -- fill the five-batch budget. A later tick must pick up the remaining event.
+  SELECT command INTO STRICT v_cron_command FROM cron.job
+  WHERE jobname = 'public_tracking_retention_cleanup' AND active AND username = current_user;
+
+  INSERT INTO public.tracking_sessions (id, organization_id, client_id, shipment_id, token, status, expires_at)
+  SELECT gen_random_uuid(), v_org_a, v_client_a, v_ship_a, gen_random_uuid()::text, 'expired', v_cron_due
+  FROM generate_series(1, 1001);
+
+  INSERT INTO public.public_tracking_access_events (
+    id, action_name, ip_hash, organization_id, client_id, shipment_id, outcome, created_at
+  )
+  SELECT gen_random_uuid(), 'lookup', gen_random_uuid()::text, v_org_b, v_client_b, v_ship_b, 'accepted', v_cron_due
+  FROM generate_series(1, 5001);
+
+  EXECUTE v_cron_command;
+  RETURN NEXT is(
+    (SELECT count(*) FROM public.tracking_sessions WHERE shipment_id = v_ship_a AND expires_at = v_cron_due),
+    0::bigint, 'one scheduled tick clears all 1,001 expired sessions'
+  );
+  RETURN NEXT is(
+    (SELECT count(*) FROM public.public_tracking_access_events WHERE shipment_id = v_ship_b AND created_at = v_cron_due),
+    1::bigint, 'one scheduled tick stops after deleting 5,000 of 5,001 aged events'
+  );
+
+  EXECUTE v_cron_command;
+  RETURN NEXT ok(
+    NOT EXISTS (SELECT 1 FROM public.public_tracking_access_events WHERE shipment_id = v_ship_b AND created_at = v_cron_due)
+    AND EXISTS (SELECT 1 FROM public.tracking_sessions WHERE id = v_worker_ts_fresh)
+    AND EXISTS (SELECT 1 FROM public.public_tracking_access_events WHERE id = v_worker_ev_fresh),
+    'the next scheduled tick drains the backlog and preserves fresh sessions and events'
   );
 
   -- Fail-closed validation when maintenance_cleanup_policy exceeds approved ceilings.

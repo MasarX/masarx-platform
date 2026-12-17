@@ -6,7 +6,7 @@
 --     cache reads/writes.
 --   - Add bounded, fixed-clock cleanup_expired_public_tracking_records_v1 and
 --     cleanup_expired_geocodes_v2, update cleanup_expired_geocodes(integer) with prior-release
---     signature compatibility, wire tracking cleanup into run_cache_cleanup_worker and daily pg_cron,
+--     signature compatibility, wire tracking cleanup into run_cache_cleanup_worker and pg_cron,
 --     and enforce deny-by-default EXECUTE grants (service_role / owner only).
 
 BEGIN;
@@ -461,7 +461,7 @@ DECLARE
     v_reverse_geocode_raw TEXT := NULL;
     v_reverse_geocode BOOLEAN := FALSE;
 BEGIN
-    PERFORM set_config('search_path', 'public, workflow_handlers, extensions, pg_temp', false);
+    PERFORM set_config('search_path', 'public, workflow_handlers, extensions, pg_temp', true);
 
     SELECT * INTO v_ctx FROM geocoding_extract_context(p_run);
     v_policy := workflow_handlers.geocoding_resolve_policy_for_run(p_run);
@@ -902,7 +902,7 @@ END;
 $$;
 
 -------------------------------------------------------------------------------
--- 5) Wire public tracking cleanup into run_cache_cleanup_worker & daily pg_cron
+-- 5) Wire public tracking cleanup into run_cache_cleanup_worker & pg_cron
 -------------------------------------------------------------------------------
 
 CREATE OR REPLACE FUNCTION public.run_cache_cleanup_worker()
@@ -995,10 +995,26 @@ REVOKE ALL ON FUNCTION public.run_cache_cleanup_worker()
 GRANT EXECUTE ON FUNCTION public.run_cache_cleanup_worker()
   TO service_role;
 
+-- Stagger starts with the other maintenance jobs. Each tick handles at most
+-- five batches per table, even when one queue is much busier than the other.
 SELECT cron.schedule(
   'public_tracking_retention_cleanup',
-  '23 2 * * *',
-  'SELECT public.cleanup_expired_public_tracking_records_v1();'
+  '7-59/15 * * * *',
+  $cron$
+  DO $purge$
+  DECLARE
+    batch jsonb;
+  BEGIN
+    FOR pass IN 1..5 LOOP
+      batch := public.cleanup_expired_public_tracking_records_v1();
+      EXIT WHEN greatest(
+        (batch->>'tracking_sessions_deleted')::integer,
+        (batch->>'public_tracking_access_events_deleted')::integer
+      ) < (batch->>'batch_limit')::integer;
+    END LOOP;
+  END;
+  $purge$;
+  $cron$
 );
 
 COMMIT;
