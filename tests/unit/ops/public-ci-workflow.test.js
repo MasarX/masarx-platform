@@ -989,7 +989,11 @@ unzip() { printf 'unpacked\n'; }
           const { jobs } = successfulJobGraph('workflow_dispatch', { suites, reuse_database_replay, regenerate_visual_baselines });
           const selected = Object.fromEntries(jobs.map(id => [id, { ...workflow.jobs[id], if: undefined }]));
           const count = countHostedJobs(selected, 'workflow_dispatch', readCalledWorkflow);
-          expect(count).toBe(suites === 'pgtap' ? 8 : 22);
+          // Every dispatch graph adds only the one policy pin to the existing job bound (#2659).
+          const { 'policy-base': pin, ...unpinned } = selected;
+          expect(pin).toBeDefined();
+          expect(countHostedJobs(unpinned, 'workflow_dispatch', readCalledWorkflow)).toBe(suites === 'pgtap' ? 8 : 22);
+          expect(count).toBe(suites === 'pgtap' ? 9 : 23);
           counts.push(count);
         }
       }
@@ -998,10 +1002,23 @@ unzip() { printf 'unpacked\n'; }
     const nightly = readWorkflow('nightly.yml');
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
-    expect(ciCounts).toEqual({ pull_request: 6, schedule: 22, workflow_call: 22, workflow_dispatch: 22 });
+    // Full CI runs one policy pin (#2659) before its dependents. Without it the graph keeps the 22-job bound,
+    // and with it peak concurrency is unchanged.
+    expect(ciCounts).toEqual({ pull_request: 6, schedule: 23, workflow_call: 23, workflow_dispatch: 23 });
+    const { 'policy-base': pin, ...unpinnedJobs } = workflow.jobs;
+    expect(pin.needs).toBeUndefined();
+    const withoutPin = Object.fromEntries(Object.entries(unpinnedJobs).map(([id, job]) => [id,
+      { ...job, needs: job.needs && [].concat(job.needs).filter(need => need !== 'policy-base') }]));
+    const unpinnedCounts = Object.fromEntries(Object.keys(ciCounts)
+      .map(event => [event, countHostedJobs(withoutPin, event, readCalledWorkflow)]));
+    expect(unpinnedCounts).toEqual({ pull_request: 6, schedule: 22, workflow_call: 22, workflow_dispatch: 22 });
+    for (const event of Object.keys(ciCounts)) {
+      expect(peakHostedJobs(workflow.jobs, event, readCalledWorkflow)).toBe(peakHostedJobs(withoutPin, event, readCalledWorkflow));
+    }
     expect(nightlyCounts).toEqual({ schedule: 22, workflow_dispatch: 22 });
-    expect(Math.max(...Object.values(ciCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(22);
-    for (const name of fullJobs.slice(2).filter(job => job !== 'signed-in-browser')) {
+    expect(Math.max(...Object.values(unpinnedCounts), ...Object.values(nightlyCounts))).toBeLessThanOrEqual(22);
+    // The policy pin also runs on a pgTAP dispatch, whose producers record it (#2659).
+    for (const name of fullJobs.slice(2).filter(job => !['signed-in-browser', 'policy-base'].includes(job))) {
       expect(workflow.jobs[name].if).toBe(fullRunning);
     }
     expect(workflow.jobs['signed-in-browser'].if).toBe(browserEvent);
@@ -1017,15 +1034,16 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.on.workflow_call?.inputs?.suites).toBeUndefined();
     expect(workflow.jobs['ci-gate'].steps[0].env.PGTAP_ONLY)
       .toBe("${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}");
-    const full = ['database-build', 'database-pgtap', 'append-only', 'unit', 'ui', 'build-console',
+    const full = ['policy-base', 'database-build', 'database-pgtap', 'append-only', 'unit', 'ui', 'build-console',
       'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox', 'console-v2-visual', 'ci-gate'];
-    const diagnostic = ['database-replay-build', 'database-pgtap', 'ci-gate'];
+    // The pgTAP producers record the run's policy pin (#2659).
+    const diagnostic = ['policy-base', 'database-replay-build', 'database-pgtap', 'ci-gate'];
     const branchDispatch = 'workflow_dispatch';
     const cases = [
       [branchDispatch, {}, full, 'ci-gate'],
       [branchDispatch, { suites: 'all' }, full, 'ci-gate'],
       [branchDispatch, { suites: 'all', reuse_database_replay: true, regenerate_visual_baselines: true },
-        [...full.slice(1, -2), 'database-replay-build', 'visual-baselines', 'ci-gate'], 'ci-gate'],
+        [full[0], ...full.slice(2, -2), 'database-replay-build', 'visual-baselines', 'ci-gate'], 'ci-gate'],
       [branchDispatch, { suites: 'pgtap' }, diagnostic, 'pgTAP dispatch gate'],
       [branchDispatch, { suites: 'pgtap', regenerate_visual_baselines: true }, diagnostic, 'pgTAP dispatch gate'],
       ['pull_request', {}, ['append-only', 'unit', 'ui', 'console-v2-visual', 'ci-gate'], 'ci-gate'],
@@ -1050,7 +1068,7 @@ unzip() { printf 'unpacked\n'; }
     const { jobs } = workflow;
     const appendOnly = jobs['append-only'];
     const guard = appendOnly.steps.find(step => step.name === 'Migrations are append-only');
-    expect(appendOnly.needs).toBeUndefined();
+    expect(appendOnly.needs).toEqual(['policy-base']);
     expect(appendOnly.steps[0].with).toEqual({ 'persist-credentials': false, 'fetch-depth': 2 });
     expect(guard.if).toBeUndefined();
     expect(guard.run).toContain("base=$(git rev-parse --verify 'HEAD^1^{commit}')");
@@ -1175,7 +1193,7 @@ unzip() { printf 'unpacked\n'; }
       for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
     }
     for (const id of ['unit', 'ui']) {
-      expect(workflow.jobs[id].needs).toBeUndefined();
+      expect(workflow.jobs[id].needs).toEqual(['policy-base']);
       expect(workflow.jobs[id].if).toContain('!github.event.pull_request.draft');
       expect(workflow.jobs[id].if).toContain('!cancelled()');
     }
@@ -1446,6 +1464,7 @@ unzip() { printf 'unpacked\n'; }
       'public-ci.yml/database-build/Record database job start',
       'public-ci.yml/database-pgtap/Record database job start',
       'public-ci.yml/database-replay-build/Record database job start',
+      'public-ci.yml/policy-base/pin',
     ]);
     // Both proof commands name the driver in the first checkout explicitly (asserted below).
     expect(nondefaultDirectories).toEqual([
@@ -1555,7 +1574,7 @@ unzip() { printf 'unpacked\n'; }
     expect(shards.strategy.matrix.shard).toEqual(Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1));
     expect(shards.strategy['fail-fast']).toBe(false);
     expect(shards.env.PGTAP_SHARD).toBe('${{ matrix.shard }}/${{ strategy.job-total }}');
-    expect(shards.needs).toEqual(['database-replay-build']);
+    expect(shards.needs).toEqual(['database-replay-build', 'policy-base']);
     for (const job of [coldBuild, build, shards]) {
       expect(job['timeout-minutes']).toBe(20);
       expect(job.steps.find(step => step.id === 'subject').run).toBe('node scripts/ci-hosted/tasks.cjs detect database');

@@ -5,7 +5,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
 const {
-  body, downloadArtifact, fullJobs, fullRunning, readWorkflow, shellLines, successfulJobGraph, workflow,
+  body, downloadArtifact, fullJobs, fullRunning, readWorkflow, runnerLegReset, shellLines, successfulJobGraph, workflow,
 } = require('./public-ci-workflow.fixture');
 
 describe('public CI workflow contract', () => {
@@ -43,7 +43,7 @@ describe('public CI workflow contract', () => {
     for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest', 'console_v2_visual']) {
       expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
-    expect(jobs.ui.needs).toBeUndefined();
+    expect(jobs.ui.needs).toEqual(['policy-base']);
     expect(jobs.ui.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
     expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
   });
@@ -395,7 +395,7 @@ describe('public CI workflow contract', () => {
   test('keeps Lint required and reports its outcome separately from Unit Jest', () => {
     const { jobs } = workflow;
     expect(jobs.lint).toBeUndefined();
-    expect(jobs.unit.needs).toBeUndefined();
+    expect(jobs.unit.needs).toEqual(['policy-base']);
     expect(jobs.unit.if).toBe(
       "${{ inputs.suites != 'pgtap' && !cancelled() && "
       + "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
@@ -573,7 +573,7 @@ describe('public CI workflow contract', () => {
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
       if (pgtapOnly) {
         for (const name of gate.needs) {
-          if (!['database-replay-build', 'database-pgtap'].includes(name)) needs[name] = { result: 'skipped' };
+          if (!['policy-base', 'database-replay-build', 'database-pgtap'].includes(name)) needs[name] = { result: 'skipped' };
         }
       }
       if (regen) Object.assign(needs, { 'visual-baselines': { result: 'success' }, 'console-v2-visual': { result: 'skipped' } });
@@ -681,6 +681,9 @@ describe('public CI workflow contract', () => {
     check({ ...pgtapProof, databasePresent: false }, 1);
     check({ ...pgtapProof, overrides: { 'database-replay-build': { result: 'failure' } } }, 1);
     check({ ...pgtapProof, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    // The pgTAP producers record the run's policy pin, so the gate requires it in this mode too (#2659).
+    check({ ...pgtapProof, overrides: { 'policy-base': { result: 'skipped' } } }, 1);
+    check({ ...pgtapProof, overrides: { 'policy-base': { result: 'failure' } } }, 1);
     check({ ...pgtapProof, overrides: { unit: { result: 'success' } } }, 1);
 
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
@@ -747,7 +750,7 @@ describe('public CI workflow contract', () => {
     const environment = path.join(root, 'env');
     const run = (step, extra = {}) => spawnSync('bash', ['-eo', 'pipefail', '-c', step.run], {
       cwd, encoding: 'utf8', env: {
-        ...process.env, RUNNER_TEMP: root, GITHUB_EVENT_NAME: 'pull_request', GITHUB_OUTPUT: output,
+        ...process.env, ...runnerLegReset, RUNNER_TEMP: root, GITHUB_EVENT_NAME: 'pull_request', GITHUB_OUTPUT: output,
         GITHUB_ENV: environment, GITHUB_REPOSITORY: 'example/project', GITHUB_SERVER_URL: pathToFileURL(root).href,
         GITHUB_RUN_ID: '123', GITHUB_REF: 'refs/pull/1/merge', GITHUB_JOB: 'ci-gate', GITHUB_RUN_ATTEMPT: '2',
         GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge',
@@ -780,7 +783,7 @@ describe('public CI workflow contract', () => {
       const evidence = gate.find(step => step.id === 'evidence');
       expect(run(evidence, pin).status).toBe(0);
       const context = JSON.parse(fs.readFileSync(environment, 'utf8').split('GATE_PROVENANCE=')[1]);
-      expect(context).toMatchObject({ base_sha: base, tested_sha: tested, head_sha: head, run_attempt: '1', producer_job: 'ci-gate' });
+      expect(context).toMatchObject({ base_sha: base, tested_sha: tested, head_sha: head, run_attempt: '1', producer_job: 'ci-gate', leg: '' });
       expect(run(evidence, { ...pin, VERDICT_BASE: head }).status).toBe(1);
       expect(run(evidence, { ...pin, PR_HEAD: base }).status).toBe(1);
       expect(run(evidence, { ...pin, GITHUB_WORKFLOW_SHA: base }).status).toBe(1);

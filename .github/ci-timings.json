@@ -48,6 +48,13 @@
     }
   },
   "jobs": {
+    "policy-base": {
+      "measured_at": "2026-12-17",
+      "runs": 25,
+      "p95_minutes": 0.066667,
+      "max_minutes": 0.066667,
+      "basis": "Projected from the Append-only migrations job in the latest 25 completed branch workflow_dispatch runs (46373044464 to 50088097148). The p95 of Set up job plus Complete job is 2 seconds. Add the slowest evidence step that resolved the default branch with the same ls-remote (2 seconds in runs 49923721616 and 50088097148). Resample after the job runs on hosted CI under #1044."
+    },
     "database-build": {
       "measured_at": "2026-12-14",
       "runs": 25,
