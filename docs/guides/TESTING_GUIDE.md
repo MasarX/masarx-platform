@@ -39,9 +39,9 @@ For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-p
 
 ### Unit and UI Jest isolation
 
-The [shared setup](../../config/tooling/jest.runtime-env-isolation.js) clears runner command and lease paths before module loading and around each test. Use a synthetic environment object for runner fixtures. Mock external requests with a test transport or a fetch spy. Local servers must bind explicitly to `127.0.0.1`, `::1` or `localhost`. Native fetch refuses automatic redirects, so inspect them with `redirect: "manual"`. Mock fetch in jsdom.
+The [shared setup](../../config/tooling/jest.runtime-env-isolation.js) clears runner command and lease paths before module loading and around each test. Use a synthetic environment object for runner fixtures. Mock external requests with a test transport or a fetch spy. Local servers must bind explicitly to `127.0.0.1`, `::1` or `localhost`, and DNS queries resolve only those names. For `resolve*` or `reverse`, use a `Resolver` with only loopback servers. Changing the global DNS servers is blocked. Native fetch refuses automatic redirects, so inspect them with `redirect: "manual"`. Mock fetch in jsdom.
 
-Use a unique directory under `os.tmpdir()` for file fixtures and remove it after the test. Existing checkout fixtures use `.tmp/` and `tests/.tmp/`. Run browser launches in the Playwright suite. These guards cover in-process Node APIs and Playwright imports. A subprocess runs its own code and needs its own isolated fixtures.
+Use a unique directory under `os.tmpdir()` for file fixtures and remove it after the test. Existing checkout fixtures use `.tmp/` and `tests/.tmp/`. `require('fs')` returns the guarded copy, so stub it with `jest.spyOn`; a guard test rejects `jest.requireActual('fs')` and `jest.unmock('fs')`. Run browser launches in the Playwright suite. These guards cover in-process Node APIs and Playwright imports. A subprocess runs its own code and needs its own isolated fixtures. Subprocesses still cannot start a browser binary directly, through a shell or with `fork`, and never receive the host's absolute `GITHUB_*` runner paths or `GITHUB_TOKEN`.
 
 ### Replay generated property tests
 
@@ -286,7 +286,8 @@ with the Edge Runtime and Kong logs for that file's run window. Edge rows keep r
 boot, retire and termination lines. Kong rows keep `/functions/v1/` routes and the status and timing row for
 requests tagged with `x-masarx-test-request-id`. The capture covers at most the first 5 failed files and keeps
 the last 400 matching lines per service for each file; earlier lines are dropped.
-Before storage, the shared CI sanitizer redacts secrets, tokens and email addresses. The capture then redacts IP
+Before storage, the shared CI sanitizer redacts secrets, tokens and email addresses (also percent-encoded or on
+internationalized domains). The capture then redacts IP
 addresses, URL hosts (including any user name and password) and `host`, `server` and `client` field values.
 Other bare host names, such as `connecting to name:9000`, are kept.
 
@@ -408,7 +409,7 @@ Tag identity and record fields with `data-evidence-mask`. The helper requires `c
 
 When the asserted element fails the in-view check, the `console-journeys` artifact contains a `*-not-in-view.json` record with the route case, variant, viewport dimensions, element bounds and intersection ratio.
 
-The hosted Portal shipment-detail journey records the failed checkpoint, completed checkpoints, and fixed diagnostic categories in its failure JSON. It saves a failure screenshot only while the expected Portal document is open and the mask checks pass. [Shipment-detail spec](../../tests/e2e/sender-shipment-detail.spec.ts)
+If a hosted Portal shipment-detail checkpoint fails, the `portal-shipment-detail` artifact records the failed and completed checkpoints, navigation status and interruption, and bounded route and record observations in `portal-detail-failure.json`. The journey saves a failure screenshot only while the expected Portal document is open and the mask checks pass. Fixture setup and sign-in run before these checkpoints. [Shipment-detail spec](../../tests/e2e/sender-shipment-detail.spec.ts)
 
 For the protected DEV journeys, pass the verified Console and Portal build SHAs as `E2E_CONSOLE_SERVED_SHA` and `E2E_PORTAL_SERVED_SHA`. The route records keep `servedSha` and `checkoutSha` as separate fields. The pull-request preview fixture runs from the checked-out source and supplies no deployed SHA. [Protected journey binding](https://github.com/MasarX/masarx-platform/issues/1183#issuecomment-7284078239)
 

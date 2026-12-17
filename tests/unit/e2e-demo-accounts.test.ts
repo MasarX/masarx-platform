@@ -3,17 +3,15 @@ const mockSignOut = jest.fn();
 const mockCreateClient = jest.fn();
 const mockExistsSync = jest.fn();
 const mockReadFileSync = jest.fn();
-const actualFs = jest.requireActual("fs");
+// demo-accounts loads this isolation-guarded fs object again after jest.resetModules().
+const guardedFs = require("fs");
+const actualReadFileSync = guardedFs.readFileSync;
+jest.spyOn(guardedFs, "existsSync").mockImplementation((...args: unknown[]) => mockExistsSync(...args));
+jest.spyOn(guardedFs, "readFileSync").mockImplementation((...args: unknown[]) => mockReadFileSync(...args));
 
 jest.mock("@supabase/supabase-js", () => ({
   ...jest.requireActual("@supabase/supabase-js"),
   createClient: (...args: unknown[]) => mockCreateClient(...args),
-}));
-
-jest.mock("fs", () => ({
-  ...jest.requireActual("fs"),
-  existsSync: (...args: unknown[]) => mockExistsSync(...args),
-  readFileSync: (...args: unknown[]) => mockReadFileSync(...args),
 }));
 
 function configureManifest(password = "EXAMPLE_PASSWORD") {
@@ -31,7 +29,7 @@ function configureManifest(password = "EXAMPLE_PASSWORD") {
         users: [{ email: "synthetic-user@demo.local", scope_type: "platform" }],
       });
     }
-    return actualFs.readFileSync(target, encoding as BufferEncoding | undefined);
+    return actualReadFileSync(target, encoding as BufferEncoding | undefined);
   });
   return manifestPath;
 }
