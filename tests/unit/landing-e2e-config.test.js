@@ -1,4 +1,4 @@
-const fs = jest.requireActual("fs");
+const fs = require("fs");
 const path = jest.requireActual("path");
 const { spawnSync } = jest.requireActual("child_process");
 const vm = jest.requireActual("vm");

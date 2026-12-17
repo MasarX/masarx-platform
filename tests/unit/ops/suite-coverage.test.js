@@ -36,6 +36,7 @@ test.each([
 });
 
 test.each([
+  'local reporters=list,json', 'nightly-browser-reporter.cjs', '--forbid-only --retries=0',
   '--project=console', '--project=portal', '--project=a11y', '--project=shared',
   'npm run test:e2e:fieldops --', 'npm run test:e2e:fieldops-mobile --', 'FIELDOPS_PWA_SMOKE=1',
   "find apps/console-v2/tests/visual", 'console_v2 true test:visual --', 'if has_console_v2_visual_specs; then', 'browser-accounts "$browser_accounts"',
@@ -59,7 +60,7 @@ test('an expired exemption blocks even when its selector still matches', () => {
 });
 
 describe('nightly fixture for role-generated Playwright cases', () => {
-  const { browserAccounts, seedBrowserAccounts } = require('../../../scripts/ci/nightly-local.cjs');
+  const { browserAccounts, seedBrowserAccounts, runBrowserAccounts } = require('../../../scripts/ci/nightly-local.cjs');
   const { origin, ports } = require('../../../scripts/ci-hosted/preview-sweep-fixture.cjs');
   const status = {
     API_URL: origin(ports.fixture), DB_URL: 'postgresql://127.0.0.1:54322/postgres',
@@ -92,11 +93,16 @@ describe('nightly fixture for role-generated Playwright cases', () => {
     const existing = { resource: 'shipments', id: 'existing', href: '/console/resources/shipments' };
     const navigation = { apps: { console: { sections: [{ items: [existing] }] }, portal: { sections: [] } } };
     const capabilities = ['labels.read', 'shipments.read'];
+    const readerCapabilities = jest.fn(() => capabilities);
+    const labelJobId = jest.fn(() => 'job');
     const query = jest.fn(async (sql, args) => {
-      if (sql.includes('ui_me_v1')) return { rows: [{ capabilities }] };
+      if (sql.includes('ui_me_v1')) return { rows: [{ capabilities: readerCapabilities() }] };
       if (sql.includes('FROM public.settings')) return { rows: [{ value: structuredClone(navigation), schema_version: 1 }] };
       if (sql.includes('ui_create_shipment_v1')) return { rows: [{ result }] };
-      if (sql.includes('ui_list_resource_v1')) return { rows: [{ payload: { items: [{ id: args[0] === 'labels' ? 'label' : 'shipment' }] } }] };
+      if (sql.includes('request_label_generation')) return { rows: [{ id: labelJobId() }] };
+      if (sql.includes('ui_list_resource_v1')) {
+        return { rows: [{ payload: { items: [{ id: { labels: 'label', label_jobs: 'job' }[args[0]] ?? 'shipment' }] } }] };
+      }
       return { rows: [] };
     });
     const setAuthContext = jest.fn();
@@ -124,17 +130,19 @@ describe('nightly fixture for role-generated Playwright cases', () => {
         { id: 'synthetic-3', userType: 'client_admin', accessScopeType: 'client', accessScopeId: 'client' },
         { id: 'synthetic-4', userType: 'sender_user', accessScopeType: 'sender', accessScopeId: 'sender' },
         { id: 'synthetic-5', userType: 'account_manager', accessScopeType: 'tenant', accessScopeId: null, provisionRbac: false },
-        { id: 'synthetic-6', userType: 'client_admin', accessScopeType: 'client', accessScopeId: 'client' },
+        { id: 'synthetic-6', userType: 'client_admin', accessScopeType: 'client', accessScopeId: 'client', provisionRbac: false },
       ]);
       expect(setFixtureUserPolicyCapabilities.mock.calls).toEqual([
-        [db, 'organization', 'synthetic-5', ['shipments.read', 'labels.read']],
-        [db, 'organization', 'synthetic-6', ['shipments.read', 'labels.read']],
+        [db, 'organization', 'synthetic-5', ['shipments.read', 'labels.read'], { scopeType: 'tenant', scopeId: 'organization' }],
+        [db, 'organization', 'synthetic-6', ['shipments.read', 'labels.read'], { scopeType: 'client', scopeId: 'client' }],
       ]);
       expect(query.mock.calls.map(([sql]) => sql.trim().split('(')[0])).toEqual([
         'BEGIN', expect.stringContaining('FROM public.settings'), 'SELECT public.upsert_settings_value_v1',
-        'SELECT public.ui_create_shipment_v1', ...Array(8).fill('SELECT public.ui_list_resource_v1'),
+        'SELECT public.ui_create_shipment_v1', 'SELECT public.request_label_generation',
+        ...Array(8).fill('SELECT public.ui_list_resource_v1'),
         'SELECT public.ui_me_v1', 'SELECT public.ui_list_resource_v1',
-        'SELECT public.ui_list_resource_v1', 'SELECT public.ui_me_v1', 'SELECT public.ui_list_resource_v1', 'COMMIT',
+        'SELECT public.ui_list_resource_v1', 'SELECT public.ui_me_v1', 'SELECT public.ui_list_resource_v1',
+        'SELECT public.ui_list_resource_v1', 'COMMIT',
       ]);
       const { console, portal } = JSON.parse(query.mock.calls[2][1][0]).apps;
       expect(console.sections[0].items).toEqual([existing]);
@@ -144,11 +152,12 @@ describe('nightly fixture for role-generated Playwright cases', () => {
       expect(createLabel).toHaveBeenCalledWith(db, { shipmentId: 'shipment' });
       expect(query.mock.calls.filter(([sql]) => sql.includes('ui_list_resource_v1')).map(([, args]) => args[0])).toEqual([
         'shipments', 'labels', 'shipments', 'labels', 'shipments', 'labels', 'shipments', 'shipments', 'labels',
-        'shipments', 'labels',
+        'shipments', 'labels', 'label_jobs',
       ]);
       expect(setAuthContext.mock.calls.map(([, id]) => id)).toEqual([
         'synthetic-2', 'synthetic-1', 'synthetic-1', 'synthetic-2', 'synthetic-2',
         'synthetic-3', 'synthetic-3', 'synthetic-4', 'synthetic-5', 'synthetic-5', 'synthetic-6', 'synthetic-6',
+        'synthetic-6',
       ]);
       expect(write).toHaveBeenCalledWith('manifest', expect.any(String), { mode: 0o600, flag: 'wx' });
       const manifest = JSON.parse(write.mock.calls[0][1]);
@@ -174,10 +183,26 @@ describe('nightly fixture for role-generated Playwright cases', () => {
       result.shipment_id = 'shipment';
       createLabel.mockResolvedValueOnce({ id: 'missing' });
       await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Missing nightly browser label sample');
+      labelJobId.mockReturnValueOnce('missing');
+      await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Missing nightly browser label job sample');
       capabilities.push('settings.request');
       await expect(seedBrowserAccounts(status, 'manifest')).rejects.toThrow('Unexpected nightly browser reader permissions');
+      capabilities.pop();
+      for (const grants of [['shipments.read'], ['*', 'labels.read'], [...capabilities, 'labels.download']]) {
+        readerCapabilities.mockReturnValueOnce(capabilities).mockReturnValueOnce(grants);
+        await expect(runBrowserAccounts(status, 'manifest')).rejects.toEqual(
+          new Error('Nightly browser role provisioning failed at check ui_me_v1 for client reader: unexpected capabilities'));
+      }
+      const sensitive = manifest.users[5].email + ' ' + manifest.password;
+      setFixtureUserPolicyCapabilities.mockResolvedValueOnce().mockRejectedValueOnce(
+        Object.assign(new Error(sensitive), { severity: 'ERROR', code: '42501', detail: sensitive }));
+      await expect(runBrowserAccounts(status, 'manifest')).rejects.toEqual(
+        new Error('Nightly browser role provisioning failed at assign policy for client reader: SQLSTATE 42501'));
+      provision.mockRejectedValueOnce(Object.assign(new Error(sensitive), { severity: 'ERROR', code: sensitive }));
+      await expect(runBrowserAccounts(status, 'manifest')).rejects.toEqual(
+        new Error('Nightly browser role provisioning failed at create Auth account for super_admin: operation error'));
       expect(write).toHaveBeenCalledTimes(1);
-      expect(db.end).toHaveBeenCalledTimes(7);
+      expect(db.end).toHaveBeenCalledTimes(13);
     } finally {
       write.mockRestore();
     }

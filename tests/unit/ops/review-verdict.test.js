@@ -42,7 +42,9 @@ const criticalInputs = [
   '.github/workflows/public-ci.yml',
   '.github/workflows/dev-container-images.yml',
   '.github/workflows/nightly.yml',
+  'AGENTS.md',
   'CODEOWNERS',
+  'DELIVERY.md',
   'apps/console-v2/vitest.config.ts',
   'apps/console-v2/src/test/setup.ts',
   'config/ci/critical-paths.json',
@@ -98,6 +100,9 @@ const criticalInputs = [
   'tests/unit/ops/hosted-pgtap-shard-balance.test.js',
   'tests/unit/ops/hosted-workflow-budget.test.js',
   'tests/unit/ops/main-fast-guard-workflow.test.js',
+  'tests/unit/ops/nightly-full-hosted-dispatch.test.js',
+  'tests/unit/ops/nightly-full-hosted-shards.test.js',
+  'tests/unit/ops/nightly-full.fixture.js',
   'tests/unit/ops/nightly-full.test.js',
   'tests/unit/ops/review-verdict.test.js',
   'tests/unit/ops/review-verdict-paths.json',
@@ -105,6 +110,9 @@ const criticalInputs = [
   'tests/unit/ops/ui-flake-quarantine.test.js',
   'tests/unit/ops/workspace-tia.test.js',
   'tests/unit/ops/nightly-workflow.test.js',
+  'tests/unit/ops/public-ci-workflow-evidence.test.js',
+  'tests/unit/ops/public-ci-workflow-gates.test.js',
+  'tests/unit/ops/public-ci-workflow.fixture.js',
   'tests/unit/ops/public-ci-workflow.test.js',
   'tests/unit/ops/unit-layer-purity.test.js',
   'tests/unit/ops/workflow-timeout-limits.test.js',
@@ -140,6 +148,7 @@ test.each(criticalInputs)('changing %s requires a review verdict', async filenam
 });
 
 test.each([
+  'docs/guides/TESTING_GUIDE.md',
   // UI components (server is the exposure boundary per r56 §3)
   'apps/fieldops/App.tsx',
   'apps/console-v2/src/shell/UserMenuDrawer.tsx',

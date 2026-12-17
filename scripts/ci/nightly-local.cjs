@@ -5,6 +5,7 @@ const { execFileSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { assertLoopbackOnly } = require('../ops/ci/cloud-pool-db-local.js');
+const { ClassifiedFailure, failureClass } = require('../ci-hosted/diagnostics.cjs');
 const target = require('../../config/ci/nightly-target.json');
 
 function query(command, args) {
@@ -117,6 +118,7 @@ function stackEnvironment(status) {
 // Readers come last so first-match lookups keep the full-access users; their
 // policy grants only reads, so each app shows a capability-denied bulk action.
 const BROWSER_READERS = ['account_manager', 'client_reader'];
+const READER_CAPABILITIES = ['shipments.read', 'labels.read'];
 function browserAccounts(namespace = 'list') {
   const users = [
     ['super_admin', 'platform'], ['ops_admin', 'tenant'],
@@ -159,7 +161,7 @@ async function seedBrowserNavigation(db) {
   }
 }
 
-async function seedBrowserAccounts(status, manifest) {
+async function seedBrowserAccounts(status, manifest, stage = () => {}) {
   const values = stackEnvironment(status);
   const { Client } = require('pg');
   const { createClient: supabase } = require('@supabase/supabase-js');
@@ -173,64 +175,118 @@ async function seedBrowserAccounts(status, manifest) {
   });
   const db = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15000, query_timeout: 15000 });
   const accounts = browserAccounts(randomBytes(12).toString('hex'));
+  const readers = accounts.users.filter(user => BROWSER_READERS.includes(user.email.split('-')[0]));
+  const roleFor = user => readers.includes(user) ? user.scope_type + ' reader' : user.user_type;
+  stage('connect to database');
   await db.connect();
   try {
+    stage('create organization');
     const org = await createOrganization(db, 'Nightly browser fixture', { locale: 'en-US' });
+    stage('create client');
     const client = await createClient(db, org.id, 'Nightly client');
     const senderName = 'Nightly sender';
+    stage('create sender');
     const senderId = await createSender(db, client.id, senderName);
     const scopeIds = { platform: null, tenant: null, client: client.id, sender: senderId };
     for (const user of accounts.users) {
       const { email, user_type: userType, scope_type: accessScopeType } = user;
+      const role = roleFor(user);
+      stage('create Auth account for ' + role);
       const { data, error } = await admin.auth.admin.createUser({ email, password: accounts.password, email_confirm: true });
-      if (error || !data.user?.id) throw new Error('Could not provision nightly browser role');
+      if (error || !data?.user?.id) {
+        throw new ClassifiedFailure('Could not provision nightly browser role', error ? failureClass(error) : 'missing user ID');
+      }
+      stage('create profile for ' + role);
       await createUser(db, org.id, email, {
         id: data.user.id, userType, accessScopeType, accessScopeId: scopeIds[accessScopeType],
-        ...(userType === 'account_manager' && { provisionRbac: false }),
+        ...(readers.includes(user) && { provisionRbac: false }),
       });
       user.auth_user_id = data.user.id;
     }
     // The integration helpers use transaction-local authenticated roles.
     const operator = accounts.users.find(user => user.user_type === 'ops_admin');
-    const readers = accounts.users.filter(user => BROWSER_READERS.includes(user.email.split('-')[0]));
+    stage('begin fixture transaction');
     await db.query('BEGIN');
+    stage('seed navigation');
     await seedBrowserNavigation(db);
-    // Tenant policy assignments reach client users through the merged scope path.
+    // Onboarding seeds a client roles array that replaces tenant roles during policy resolution.
+    // Keep the assignment and its role together at the reader's effective scope.
     for (const reader of readers) {
-      await setFixtureUserPolicyCapabilities(db, org.id, reader.auth_user_id, ['shipments.read', 'labels.read']);
+      const scopeType = reader.scope_type;
+      stage('assign policy for ' + roleFor(reader));
+      await setFixtureUserPolicyCapabilities(db, org.id, reader.auth_user_id, READER_CAPABILITIES,
+        { scopeType, scopeId: scopeIds[scopeType] ?? org.id });
     }
+    stage('create shipment');
     const shipment = await createShipmentViaUi(db, {
       organizationId: org.id, clientId: client.id, senderId, userId: operator.auth_user_id,
     });
     if (shipment.result.status !== 'shipment_created' || !shipment.shipmentId || !shipment.workflowRunId) {
-      throw new Error('Incomplete nightly browser shipment workflow');
+      throw new ClassifiedFailure('Incomplete nightly browser shipment workflow', 'incomplete workflow');
     }
+    stage('create label');
     const label = await withFixtureAdminContext(db, clientDb =>
       createLabel(clientDb, { shipmentId: shipment.shipmentId }));
+    // Portal links Labels only with labels.download, so its reader meets the
+    // denied download on Label jobs, which needs only labels.read.
+    stage('create label job');
+    const { rows: [labelJob] } = await withFixtureAdminContext(db, clientDb => clientDb.query(
+      "SELECT public.request_label_generation($1::uuid, 'shipping', NULL, 'nightly_browser_fixture') AS id",
+      [shipment.shipmentId]));
     for (const user of accounts.users) {
+      const role = roleFor(user);
       const scope = { organizationId: org.id, userId: user.auth_user_id, limit: 1 };
+      stage('list shipments for ' + role);
       const sample = await listUiResource(db, { ...scope, resourceKey: 'shipments' });
-      if (sample?.items?.[0]?.id !== shipment.shipmentId) throw new Error('Missing nightly browser shipment sample');
+      if (sample?.items?.[0]?.id !== shipment.shipmentId) {
+        throw new ClassifiedFailure('Missing nightly browser shipment sample', 'missing shipment');
+      }
       if (readers.includes(user)) {
+        stage('check ui_me_v1 for ' + role);
         const { rows: [me] } = await db.query("SELECT public.ui_me_v1()->'capabilities' AS capabilities");
-        if (!Array.isArray(me.capabilities) ||
-            me.capabilities.some(key => ['*', 'settings.request', 'labels.download'].includes(key))) {
-          throw new Error('Unexpected nightly browser reader permissions');
+        if (!Array.isArray(me?.capabilities) || me.capabilities.length !== READER_CAPABILITIES.length ||
+            !READER_CAPABILITIES.every(key => me.capabilities.includes(key))) {
+          throw new ClassifiedFailure('Unexpected nightly browser reader permissions', 'unexpected capabilities');
         }
       }
       // The label registry exposes tenant and client columns, not a sender column.
       if (user.scope_type !== 'sender') {
+        stage('list labels for ' + role);
         const labels = await listUiResource(db, { ...scope, resourceKey: 'labels' });
-        if (labels?.items?.[0]?.id !== label.id) throw new Error('Missing nightly browser label sample');
+        if (labels?.items?.[0]?.id !== label.id) {
+          throw new ClassifiedFailure('Missing nightly browser label sample', 'missing label');
+        }
+      }
+      if (readers.includes(user) && user.scope_type === 'client') {
+        stage('list label jobs for ' + role);
+        const jobs = await listUiResource(db, { ...scope, resourceKey: 'label_jobs' });
+        if (!labelJob?.id || jobs?.items?.[0]?.id !== labelJob.id) {
+          throw new ClassifiedFailure('Missing nightly browser label job sample', 'missing label job');
+        }
       }
     }
+    stage('commit fixture');
     await db.query('COMMIT');
     accounts.organization = org;
     accounts.clients = [client];
     accounts.senders = [{ id: senderId, client_slug: client.slug, sender_name: senderName }];
+    stage('write manifest');
     fs.writeFileSync(manifest, JSON.stringify(accounts), { mode: 0o600, flag: 'wx' });
+    stage('close database connection');
   } finally {
     await db.end();
+  }
+}
+
+async function runBrowserAccounts(status, manifest) {
+  let step = 'initialize fixture';
+  try {
+    await seedBrowserAccounts(status, manifest, value => { step = value; });
+  } catch (error) {
+    // Never print provider messages, query details, generated identities or credentials.
+    const cause = typeof error?.severity === 'string' && typeof error.code === 'string' && /^[A-Z0-9]{5}$/.test(error.code)
+      ? 'SQLSTATE ' + error.code : failureClass(error);
+    throw new Error('Nightly browser role provisioning failed at ' + step + ': ' + cause);
   }
 }
 
@@ -266,8 +322,8 @@ if (require.main === module) {
     const status = { DB_URL: process.env.DATABASE_URL, API_URL: process.env.SUPABASE_URL,
       ANON_KEY: process.env.SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY };
     if (process.argv[2] === 'browser-accounts') {
-      seedBrowserAccounts(status, manifest).catch(() => {
-        console.error('Nightly browser role provisioning failed');
+      runBrowserAccounts(status, manifest).catch(error => {
+        console.error(error.message);
         process.exitCode = 1;
       });
     } else seedReadinessFixture(stackEnvironment(status), manifest).catch(reportFixtureFailure);
@@ -277,6 +333,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  browserAccounts, seedBrowserAccounts, assertFreshMain, assertPortsFree, assertPublishedPorts,
+  browserAccounts, seedBrowserAccounts, runBrowserAccounts, assertFreshMain, assertPortsFree, assertPublishedPorts,
   checkDockerBindings, checkFixtureNetwork, stackEnvironment,
 };

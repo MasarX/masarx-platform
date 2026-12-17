@@ -135,7 +135,24 @@ function writeOutputs(values, outputFile = process.env.GITHUB_OUTPUT) {
 if (require.main === module) {
   const withTia = process.argv.slice(2).includes('--with-tia') || process.env.CI_COMPUTE_TIA === '1';
   const result = evaluateSelfGate({ withTia });
-  writeOutputs(result);
+  if (process.argv.includes('--partition-plan')) {
+    const { selectTiaFiles, partitionTiaFiles } = require('./jest.cjs');
+    const { prLayout, evidence, verifyShardPartition } = require('./shard-completeness.cjs');
+    const provenance = JSON.parse(process.env.GATE_PROVENANCE);
+    if (result.base !== provenance.base_sha) throw new Error('Unexpected partition selector base');
+    const files = selectTiaFiles('unit', { TIA_MODE: result.tia_mode, TIA_TEST_FILES: result.affected_unit_tests });
+    let unitFiles = null;
+    if (files) {
+      const { legs } = prLayout.unit;
+      const assignments = legs.map((_, i) => partitionTiaFiles(files, (i + 1) + '/' + legs.length, 'unit', result.base));
+      verifyShardPartition(files, assignments.filter(part => part.length), { label: 'Unit TIA' });
+      unitFiles = assignments.map(evidence);
+    }
+    const selection = { provenance, unitFiles, vitest: result.console_v2_vitest !== 'false' };
+    writeOutputs({ partition_selection: JSON.stringify(selection) });
+  } else {
+    writeOutputs(result);
+  }
 }
 
 module.exports = { evaluateSelfGate, parseKeyValues, FAIL_CLOSED_OUTPUTS };

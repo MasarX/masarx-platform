@@ -171,8 +171,33 @@ const messages: CatalogShape<typeof English> = {
       remitted: 'المحوّل',
       variance: 'الفرق',
     },
+    webhook: {
+      status: {
+        pending: 'قيد الانتظار',
+        processing: 'قيد المعالجة',
+        processed: 'تمت المعالجة',
+        succeeded: 'نجحت العملية',
+        failed: 'فشلت المعالجة',
+        dead_letter: 'تعذّرت المعالجة نهائيًا',
+      },
+      event: {
+        shipment_created: 'إنشاء شحنة',
+        shipment_updated: 'تحديث شحنة',
+        shipment_cancelled: 'إلغاء شحنة',
+        other: 'حدث ويب هوك آخر',
+      },
+    },
     audit: {
       record: 'السجل',
+      operation: {
+        INSERT: 'إضافة',
+        UPDATE: 'تحديث',
+        DELETE: 'حذف',
+        TRUNCATE: 'مسح محتوى الجدول',
+        other: 'تغيير',
+      },
+      settingsVersion: 'إصدار الإعدادات',
+      operator: 'المشغّل',
       recordRef: 'السجل #{id}',
     },
     command: {

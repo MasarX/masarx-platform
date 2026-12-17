@@ -234,7 +234,7 @@ describe('ShipmentsModule', () => {
     expect(canEditShipmentTaskStatus(false, true)).toBe(true);
   });
 
-  it('opens the canonical 14-tab shipment workbench when a row is clicked', async () => {
+  it('opens the canonical 15-tab shipment workbench when a row is clicked', async () => {
     const user = userEvent.setup();
     renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
     await user.click(await findShipmentDataRow());
@@ -242,9 +242,9 @@ describe('ShipmentsModule', () => {
       expect(document.querySelector('.drawer')).not.toBeNull();
     });
     // Each tab in the rail surfaces `.rail-tab`. Shipment-related basket and
-    // evidence context belong in the shipment workbench, so the canonical count is 14.
+    // evidence context and the customer feedback belong in the shipment workbench, so the canonical count is 15.
     await waitFor(() => {
-      expect(document.querySelectorAll('.rail-tab').length).toBe(14);
+      expect(document.querySelectorAll('.rail-tab').length).toBe(15);
     });
   });
 
