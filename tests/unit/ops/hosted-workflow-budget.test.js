@@ -127,6 +127,30 @@ test('counts dispatch input guards in any conjunct, including choice inputs and 
   expect(countHostedJobs(unparsed, 'schedule')).toBe(2);
 });
 
+test('keeps a dispatch job when any disjunct of its input guard can hold, and compares literals without case', () => {
+  // One true disjunct selects the job: a null and b true run all three jobs.
+  const disjunction = {
+    either: { if: "${{ (inputs.a == 'x' || inputs.b) }}" },
+    other: { if: "${{ inputs.a != 'x' }}" },
+    flag: { if: '${{ inputs.b }}' },
+  };
+  expect(countHostedJobs(disjunction, 'workflow_dispatch')).toBe(3);
+  expect(peakHostedJobs(disjunction, 'workflow_dispatch')).toBe(3);
+  // A case-only literal pair selects both jobs for one value.
+  const caseless = {
+    lower: { if: "${{ inputs.a == 'x' }}" },
+    upper: { if: "${{ inputs.a == 'X' }}" },
+  };
+  expect(countHostedJobs(caseless, 'workflow_dispatch')).toBe(2);
+  expect(peakHostedJobs(caseless, 'workflow_dispatch')).toBe(2);
+
+  // The live egress probe runs for either environment literal in its disjunction.
+  const workflows = loadHostedWorkflows(root);
+  const { jobs } = workflowAt(workflows, './.github/workflows/guarded-egress-probe.yml');
+  expect(countHostedJobs(jobs, 'workflow_dispatch')).toBe(1);
+  expect(peakHostedJobs(jobs, 'workflow_dispatch')).toBe(1);
+});
+
 test('propagates an installed Ruby loader failure', () => {
   const failure = Object.assign(new Error('Ruby YAML parse failure'), { status: 1 });
   execFileSync.mockImplementationOnce(() => { throw failure; });
