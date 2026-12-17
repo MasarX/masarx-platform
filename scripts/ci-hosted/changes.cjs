@@ -48,6 +48,13 @@ function selectConsoleV2Vitest(files, event = 'pull_request') {
     || !isolatedPaths.some(pattern => pattern.test(file)));
 }
 
+// Console V2 visual baselines (#683): the app, its shared packages (UI, theme tokens, config) and
+// every global trigger, which covers the lockfile, the hosted Playwright configs and this workflow.
+function selectConsoleV2Visual(files, event = 'pull_request') {
+  if (!files || event !== 'pull_request') return true;
+  return files.some(file => sharedInputs.some(pattern => pattern.test(file)) || CONSOLE_V2_DIRECT_TRIGGER_RE.test(file));
+}
+
 function changedPaths(base, read = execFileSync) {
   return workspaceTia.gitChangedPaths(base, { read });
 }
@@ -56,7 +63,11 @@ const CONSOLE_V2_NON_IMPORT_TRIGGER_RE = /^(?:supabase\/)|^docs\/marketing\/land
 const CONSOLE_V2_DIRECT_TRIGGER_RE = /^apps\/console-v2\//;
 
 function selectWithTia(files, event = 'pull_request', options = {}) {
-  const gatesSelected = { ...select(files, event), console_v2_vitest: selectConsoleV2Vitest(files, event) };
+  const gatesSelected = {
+    ...select(files, event),
+    console_v2_vitest: selectConsoleV2Vitest(files, event),
+    console_v2_visual: selectConsoleV2Visual(files, event),
+  };
   if (options.computeTia === false || (!gatesSelected.unit && !gatesSelected.ui)) {
     return {
       ...gatesSelected,
@@ -106,4 +117,4 @@ if (require.main === module) {
     console.log(`${gate}=${enabled}`);
   }
 }
-module.exports = { changedPaths, select, selectConsoleV2Vitest, selectWithTia };
+module.exports = { changedPaths, select, selectConsoleV2Visual, selectConsoleV2Vitest, selectWithTia };
