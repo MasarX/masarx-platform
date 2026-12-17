@@ -229,6 +229,8 @@ shards upload their reports. `ci-gate` lists the results in its job summary and
 fails if the build or shard reports do not prove complete pgTAP and integration
 coverage.
 
+For an exact-commit database proof, manually dispatch [ci](../../.github/workflows/public-ci.yml) on the branch with `suites=pgtap` to run the from-zero replay and all six shards under the `pgTAP dispatch gate` check.
+
 The from-zero build runs the [rollback SQL suite](../../supabase/rollback/tests)
 on disposable copies taken immediately after the corresponding forward
 migrations. The build checks the inverse with pgTAP and verifies each expected
@@ -497,7 +499,9 @@ to the disposable connection file.
 
 In full CI, the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
 uses the existing Console build and Chromium to run `npm run test:e2e:tenant-invite`.
-The dedicated Playwright configuration starts Console at the callback origin
+The invite step sets `E2E_ALLOW_MUTATIONS=1` and `E2E_MUTATION_ENV=dedicated`
+for the shared generated manager fixture. The dedicated Playwright
+configuration starts Console at the callback origin
 with the disposable Auth endpoint. The browser tests generate accounts at
 runtime, check that mailbox acceptance creates an Auth session while tenant
 access awaits manager confirmation, then verify the recipient's tenant

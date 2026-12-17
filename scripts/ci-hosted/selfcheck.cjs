@@ -662,6 +662,17 @@ assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_di
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
   /schedule can select 23 hosted CI jobs \(limit 22\)/);
 
+// A choice input in a disjunction keeps mutually exclusive database builds from both counting.
+const syntheticDispatchJobs = {
+  cold: { if: "${{ github.event_name != 'pull_request' && !inputs.reuse && inputs.suites != 'pgtap' && !cancelled() }}" },
+  replay: { if: "${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse) }}" },
+  full: { if: "${{ inputs.suites != 'pgtap' && !cancelled() }}" },
+};
+assert.equal(countHostedJobs(syntheticDispatchJobs, 'workflow_dispatch'), 2);
+assert.equal(countHostedJobs(syntheticDispatchJobs, 'schedule'), 2);
+assert.equal(countHostedJobs({ ...syntheticDispatchJobs, mixed: { if: "${{ inputs.suites == 'pgtap' || inputs.reuse && x }}" } },
+  'workflow_dispatch'), 3);
+
 const sharedPin = '0c415b795f020aa7d1a088e6be3324c66766b3fb';
 const sharedLabelSync = { sync: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/label-sync.yml@${sharedPin}` } };
 const sharedPrHygieneReport = { report: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene-report.yml@${sharedPin}` } };
