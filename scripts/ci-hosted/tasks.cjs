@@ -38,6 +38,38 @@ function npmScript(name, prefix) {
   if (!manifest.scripts?.[name]) throw new Error(`Missing script ${prefix || '.'}:${name}`);
   run('npm', [...(prefix ? ['--prefix', prefix] : []), 'run', name]);
 }
+// Console V2 visual baselines render in the Playwright image for the lockfile version, pinned by digest,
+// so local, PR, nightly and regeneration runs share one Chromium build, system libraries and font set.
+const visualImage = 'mcr.microsoft.com/playwright:v1.65.1-noble@sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9';
+const visualWorkspace = 'apps/console-v2';
+const visualSnapshots = `${visualWorkspace}/tests/visual/**/*-snapshots/*.png`;
+function visualPreflight() {
+  const config = `${visualWorkspace}/playwright.visual.config.ts`;
+  if (!exists(config)) throw new Error(`Visual prerequisite missing: ${config}`);
+  if (!fs.globSync(`${visualWorkspace}/tests/visual/**/*.spec.ts`, { cwd: root }).length) {
+    throw new Error(`No Console V2 visual specs under ${visualWorkspace}/tests/visual`);
+  }
+}
+function visualDockerArgs(script, args, { cwd = root, env = process.env, uid = process.getuid?.(), gid = process.getgid?.() } = {}) {
+  // A linked worktree may point node_modules at another checkout's install, whose workspace packages
+  // link back into that checkout. Mount that checkout read-only at its own path so the links resolve.
+  // node_modules stays writable because Vite bundles its config into node_modules/.vite-temp.
+  const modules = fs.realpathSync(path.join(cwd, 'node_modules'));
+  const shared = path.dirname(modules) === fs.realpathSync(cwd) ? []
+    : ['--volume', `${path.dirname(modules)}:${path.dirname(modules)}:ro`, '--volume', `${modules}:${modules}`];
+  const forwarded = ['CI', 'PLAYWRIGHT_JSON_OUTPUT_NAME', 'NIGHTLY_BROWSER_SUITE'].filter(name => env[name] !== undefined);
+  return ['run', '--rm', '--init', '--ipc=host',
+    ...(uid === undefined ? [] : ['--user', `${uid}:${gid}`]),
+    '--env', 'HOME=/tmp', ...forwarded.flatMap(name => ['--env', name]),
+    '--volume', `${cwd}:${cwd}`, ...shared, '--workdir', cwd,
+    visualImage, 'npm', '--prefix', visualWorkspace, 'run', script, '--', ...args];
+}
+async function visualRun(script, args) {
+  await retry('Playwright image pull', () => checked('docker', ['pull', '--quiet', visualImage], { timeout: 300_000 }));
+  // The config's own seed server and egress guard run inside the container. Keep its default network so
+  // Chromium reports online; with only loopback the screens would render their offline state.
+  run('docker', visualDockerArgs(script, args));
+}
 function appSpeed(app) {
   process.env.SPEED_APP = app;
   run(process.execPath, [require.resolve('@playwright/test/cli'), 'test',
@@ -204,24 +236,18 @@ async function main() {
       : ['test', '-c', browserSuites[command]];
     return run(process.execPath, [require.resolve('@playwright/test/cli'), ...args]);
   }
-  if (command === 'visual' || command === 'visual-preflight') {
-    for (const file of [
-      'tests/e2e/console-visual.spec.ts', 'tests/e2e/portal-visual.spec.ts',
-      'tests/e2e/utils/visual.ts', 'tests/ui/visual-snapshot-locale.test.ts',
-      'tests/unit/e2e/visual-navigation-readiness.test.js',
-      'playwright.hosted-visual.config.ts',
-    ]) if (!exists(file)) throw new Error(`Visual prerequisite missing: ${file}`);
+  if (command === 'visual' || command === 'visual-compare' || command === 'visual-preflight') {
+    visualPreflight();
     if (command === 'visual-preflight') return;
-    // The dedicated config must own its local servers/fixtures and deny external network.
-    run(process.execPath, [require.resolve('@playwright/test/cli'), 'test',
-      '-c', 'playwright.hosted-visual.config.ts', '--update-snapshots', '--workers=2', '--retries=0',
-      'tests/e2e/console-visual.spec.ts', 'tests/e2e/portal-visual.spec.ts']);
-    const snapshots = fs.globSync('tests/e2e/**/*-snapshots/*.png');
-    const bytes = snapshots.reduce((sum, file) => sum + fs.statSync(file).size, 0);
+    const update = command === 'visual';
+    await visualRun(update ? 'test:visual:update' : 'test:visual', process.argv.slice(3));
+    if (!update) return;
+    const snapshots = fs.globSync(visualSnapshots, { cwd: root });
+    const bytes = snapshots.reduce((sum, file) => sum + fs.statSync(path.join(root, file)).size, 0);
     if (!snapshots.length || bytes > 64 * 1024 * 1024) throw new Error('Visual artifact must contain PNG baselines and stay below 64 MiB');
     return;
   }
   throw new Error('Unknown command');
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { sourceLintScopes, sourcePattern, nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e, listPlaywrightReport };
+module.exports = { sourceLintScopes, sourcePattern, nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e, listPlaywrightReport, visualImage, visualDockerArgs };

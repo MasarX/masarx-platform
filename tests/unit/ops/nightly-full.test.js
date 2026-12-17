@@ -664,6 +664,8 @@ test('hosted nightly skips non-spec visual directory contents and runs fail-clos
   const executed = runNightlyShell(':', ':', { hosted: true, npmFixture, visualFiles: ['overview.spec.ts'] });
   expect(executed.status).toBe(1);
   expect(fs.readFileSync(path.join(root, 'visual-ran'), 'utf8')).toBe('visual ran\n');
+  expect(fs.readFileSync(path.join(root, 'visual-args'), 'utf8'))
+    .toMatch(/^visual-compare --forbid-only --retries=0 --reporter=list,json,\S+\/scripts\/ci\/nightly-browser-reporter\.cjs$/);
   expect(executed.stdout).toContain('[nightly] red Console V2 visual\n');
 });
 
@@ -999,6 +1001,8 @@ function runNightlyShell(signal, supabase = 'exit 1', {
     '    printf \'{"name":"%s","status":"%s","failed_tests":[],"skipped":0}\\n\' "$4" "$5" >> "$3"; echo "$5" ;;',
     '  "scripts/ci/nightly-result.cjs "*|"-p new Date().toISOString()") exec ' + realNode + ' "$@" ;;',
     '  *"@playwright/test/cli"*) exec ' + realNode + ' "$@" ;;',
+    // The containerized visual wrapper: record its arguments and hand them to the npm fixture.
+    '  "scripts/ci-hosted/tasks.cjs visual-compare "*) printf "%s" "${*:2}" > visual-args; shift 2; exec npm run test:visual -- "$@" ;;',
     '  "scripts/ci/nightly-local.cjs fresh-main "*) ' + preflightFixture + ' ;;',
     '  "scripts/ci/nightly-local.cjs browser-accounts "*) echo "browser fixture" > "$3" ;;',
     '  "scripts/ci/nightly-local.cjs console-readiness "*) echo "readiness fixture" > "$3" ;;',

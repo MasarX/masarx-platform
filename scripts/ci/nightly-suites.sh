@@ -396,8 +396,9 @@ if [[ $chromium_ready -eq 1 ]]; then
     run_browser 'Console V2 accessibility' console-v2-a11y console_v2 true test:a11y -- || :
   fi
   if shard_includes portal-fieldops-v2; then
+    # The wrapper runs test:visual in the digest-pinned Playwright image that rendered the baselines.
     if has_console_v2_visual_specs; then
-      run_browser 'Console V2 visual' console-v2-visual console_v2 true test:visual -- || :
+      run_browser 'Console V2 visual' console-v2-visual node scripts/ci-hosted/tasks.cjs visual-compare || :
     else
       printf '[nightly] skip Console V2 visual (no visual spec files under apps/console-v2/tests/visual; #683)\n' | tee -a nightly.log
       record_suite_summary skip 'Console V2 visual' 0 suite
