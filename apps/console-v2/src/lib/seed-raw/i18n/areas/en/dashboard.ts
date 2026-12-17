@@ -63,7 +63,7 @@ const messages = {
       open: 'Open {page}',
     },
     toolbar: {
-      openPalette: 'Open palette · ⌘K',
+      openPalette: 'Open palette',
       switchView: 'Switch view',
       timeRange: 'Time range',
       range: 'Range',
