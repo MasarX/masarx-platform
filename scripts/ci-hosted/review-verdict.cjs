@@ -449,6 +449,7 @@ function alignPureAdditions(bLines, aLines, useSuffix) {
         lines: aLines.slice(prefix, aEnd),
         prevLine: prefix > 0 ? aLines[prefix - 1] : '',
         nextLine: aEnd < aLines.length ? aLines[aEnd] : '',
+        beforeIndex: prefix,
       });
     }
     return { ok: true, hunks };
@@ -463,6 +464,7 @@ function alignPureAdditions(bLines, aLines, useSuffix) {
           lines: aLines.slice(hunkStart, ai),
           prevLine: hunkStart > 0 ? aLines[hunkStart - 1] : '',
           nextLine: aLines[ai],
+          beforeIndex: bi,
         });
         hunkStart = -1;
       }
@@ -479,6 +481,7 @@ function alignPureAdditions(bLines, aLines, useSuffix) {
       lines: aLines.slice(hunkStart, aEnd),
       prevLine: hunkStart > 0 ? aLines[hunkStart - 1] : '',
       nextLine: aEnd < aLines.length ? aLines[aEnd] : '',
+      beforeIndex: bEnd,
     });
   }
   return { ok: true, hunks };
@@ -2908,17 +2911,212 @@ function validateAddedJsTestFile(text) {
   return { ok: true };
 }
 
-const sqlDisallowedMutation = /\b(?:CREATE|ALTER|DROP|DO|SET|RESET|GRANT|REVOKE|TRUNCATE|UPDATE|DELETE|INSERT|COPY|CALL|EXECUTE|PREPARE|DEALLOCATE|COMMIT|ROLLBACK|SAVEPOINT|DISCARD|LOAD)\b|\bset_config\s*\(/i;
+const sqlDisallowedKeywords = new Set([
+  'CREATE', 'ALTER', 'DROP', 'DO', 'SET', 'RESET', 'GRANT', 'REVOKE', 'TRUNCATE',
+  'UPDATE', 'DELETE', 'INSERT', 'MERGE', 'COPY', 'CALL', 'EXECUTE', 'PREPARE',
+  'DEALLOCATE', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE', 'BEGIN', 'START',
+  'ABORT', 'LOCK', 'LOAD', 'DISCARD', 'WITH', 'EXPLAIN', 'VACUUM', 'ANALYZE',
+  'LISTEN', 'NOTIFY', 'UNLISTEN', 'DECLARE', 'FETCH', 'MOVE', 'CLOSE', 'INTO',
+  'PERFORM', 'REASSIGN', 'REFRESH', 'REINDEX', 'CLUSTER', 'CHECKPOINT', 'IMPORT',
+]);
+const sqlPlanFinishFns = new Set(['PLAN', 'NO_PLAN', 'FINISH']);
+const sqlDisallowedPgtapFns = new Set([
+  'TODO', 'TODO_START', 'TODO_END', 'IN_TODO', 'CHECK_TEST', 'PASS', 'FAIL',
+  'DIAG', '_SET', 'ADD_RESULT',
+]);
+const sqlDisallowedSessionFns = new Set([
+  'SET_CONFIG', 'PG_TERMINATE_BACKEND', 'PG_CANCEL_BACKEND', 'PG_SLEEP',
+  'PG_SLEEP_FOR', 'PG_SLEEP_UNTIL', 'PG_RELOAD_CONF', 'PG_ROTATE_LOGFILE',
+  'PG_READ_FILE', 'PG_READ_BINARY_FILE', 'PG_LS_DIR', 'PG_STAT_FILE',
+  'LO_IMPORT', 'LO_EXPORT', 'LO_CREATE', 'LO_UNLINK', 'LO_OPEN', 'LO_WRITE',
+  'LO_PUT', 'LO_FROM_BYTEA', 'DBLINK', 'DBLINK_EXEC', 'DBLINK_CONNECT',
+  'DBLINK_SEND_QUERY', 'SETVAL', 'NEXTVAL', 'PG_ADVISORY_LOCK',
+  'PG_ADVISORY_UNLOCK', 'PG_NOTIFY', 'QUERY_TO_XML', 'TABLE_TO_XML',
+  'CURSOR_TO_XML', 'PG_EXPORT_SNAPSHOT',
+]);
+const sqlDynamicSingleArgFns = new Set([
+  'LIVES_OK', 'THROWS_OK', 'THROWS_LIKE', 'THROWS_ILIKE', 'THROWS_MATCHING',
+  'THROWS_IMATCHING', 'PERFORMS_OK', 'PERFORMS_WITHIN', 'IS_EMPTY', 'ISNT_EMPTY',
+]);
+const sqlDynamicDualArgFns = new Set([
+  'RESULTS_EQ', 'RESULTS_NE', 'SET_EQ', 'SET_NE', 'SET_HAS', 'SET_HASNT',
+  'BAG_EQ', 'BAG_NE', 'BAG_HAS', 'BAG_HASNT', 'ROW_EQ',
+]);
 
-function validateSqlLines(lines, isNewFile) {
-  const raw = lines.join('\n');
-  const out = [];
+function isSqlIdentStart(code) {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+function isSqlIdentCont(code) {
+  return isSqlIdentStart(code) || (code >= 48 && code <= 57) || code === 36;
+}
+
+function matchSqlDollarTag(text, start) {
+  if (text[start] !== '$') return null;
+  if (text[start + 1] === '$') return '$$';
+  const next = text.charCodeAt(start + 1);
+  if (!isSqlIdentStart(next)) return null;
+  let j = start + 2;
+  while (j < text.length) {
+    const c = text.charCodeAt(j);
+    if (isSqlIdentStart(c) || (c >= 48 && c <= 57)) j++;
+    else break;
+  }
+  if (j < text.length && text[j] === '$') return text.slice(start, j + 1);
+  return null;
+}
+
+// Single-pass O(n) tracker of top-level SQL statement boundaries across `beforeLines`.
+// Returns a boolean array of length `beforeLines.length + 1` where `boundaries[idx]` is true
+// iff line index `idx` is outside comments, strings, dollar-quotes, parentheses, and unfinished statements.
+function computeSqlLineBoundaries(beforeLines) {
+  const boundaries = new Array(beforeLines.length + 1);
+  let blockDepth = 0;
+  let inSingle = false;
+  let singleEscape = false;
+  let inDouble = false;
+  let dollarTag = null;
   let parens = 0;
+  let inStatement = false;
+
+  const isSafe = () => (
+    blockDepth === 0 && !inSingle && !inDouble && dollarTag === null && parens === 0 && !inStatement
+  );
+  boundaries[0] = true;
+
+  for (let li = 0; li < beforeLines.length; li++) {
+    const line = beforeLines[li];
+    for (let i = 0; i < line.length;) {
+      if (blockDepth > 0) {
+        if (line[i] === '/' && line[i + 1] === '*') {
+          blockDepth++;
+          i += 2;
+        } else if (line[i] === '*' && line[i + 1] === '/') {
+          blockDepth--;
+          i += 2;
+        } else {
+          i++;
+        }
+        continue;
+      }
+      if (dollarTag !== null) {
+        const end = line.indexOf(dollarTag, i);
+        if (end < 0) break;
+        i = end + dollarTag.length;
+        dollarTag = null;
+        continue;
+      }
+      if (inSingle) {
+        const ch = line[i];
+        if (singleEscape && ch === '\\') {
+          i += 2;
+          continue;
+        }
+        if (ch === "'") {
+          if (line[i + 1] === "'") {
+            i += 2;
+            continue;
+          }
+          inSingle = false;
+          singleEscape = false;
+        }
+        i++;
+        continue;
+      }
+      if (inDouble) {
+        if (line[i] === '"') {
+          if (line[i + 1] === '"') {
+            i += 2;
+            continue;
+          }
+          inDouble = false;
+        }
+        i++;
+        continue;
+      }
+
+      const ch = line[i];
+      if (ch === ' ' || ch === '\t' || ch === '\r') {
+        i++;
+        continue;
+      }
+      if (ch === '-' && line[i + 1] === '-') break;
+      if (ch === '/' && line[i + 1] === '*') {
+        blockDepth = 1;
+        i += 2;
+        continue;
+      }
+      if (ch === '\\' && !inStatement && parens === 0) break;
+      if (ch === '$') {
+        const tag = matchSqlDollarTag(line, i);
+        if (tag) {
+          inStatement = true;
+          dollarTag = tag;
+          i += tag.length;
+          continue;
+        }
+      }
+      if ((ch === 'E' || ch === 'e') && line[i + 1] === "'" &&
+        (i === 0 || !isSqlIdentCont(line.charCodeAt(i - 1)))) {
+        inStatement = true;
+        inSingle = true;
+        singleEscape = true;
+        i += 2;
+        continue;
+      }
+      if (ch === "'") {
+        inStatement = true;
+        inSingle = true;
+        singleEscape = false;
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        inStatement = true;
+        inDouble = true;
+        i++;
+        continue;
+      }
+      if (ch === '(') {
+        inStatement = true;
+        parens++;
+        i++;
+        continue;
+      }
+      if (ch === ')') {
+        if (parens > 0) parens--;
+        inStatement = true;
+        i++;
+        continue;
+      }
+      if (ch === ';' && parens === 0) {
+        inStatement = false;
+        i++;
+        continue;
+      }
+      inStatement = true;
+      i++;
+    }
+    boundaries[li + 1] = isSafe();
+  }
+  return boundaries;
+}
+
+// Single-pass O(n) SQL lexer for added hunks and brand-new SQL test files.
+// Rejects psql backslash meta-commands outside strings/comments, enforces nested block-comment,
+// quote, E'...' escape-string, double-quoted identifier, dollar-quote, and parenthesis balance.
+function scanSqlTokens(raw, isNewFile) {
+  const tokens = [];
+  let parens = 0;
+
   for (let i = 0; i < raw.length;) {
     const ch = raw[i];
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      i++;
+      continue;
+    }
     if (ch === '-' && raw[i + 1] === '-') {
       while (i < raw.length && raw[i] !== '\n') i++;
-      out.push('\n');
       continue;
     }
     if (ch === '/' && raw[i + 1] === '*') {
@@ -2931,60 +3129,280 @@ function validateSqlLines(lines, isNewFile) {
         } else if (raw[i] === '*' && raw[i + 1] === '/') {
           depth--;
           i += 2;
-        } else i++;
+        } else {
+          i++;
+        }
       }
       if (depth !== 0) return { ok: false, reason: 'unclosed SQL block comment' };
-      out.push(' ');
       continue;
     }
+    if (ch === '*' && raw[i + 1] === '/') {
+      return { ok: false, reason: 'stray SQL block comment close' };
+    }
+    if (ch === '\\') {
+      return { ok: false, reason: 'psql meta-command or backslash in SQL' };
+    }
     if (ch === '$') {
-      let j = i + 1;
-      while (j < raw.length && /[A-Za-z0-9_]/.test(raw[j])) j++;
-      if (j < raw.length && raw[j] === '$') {
-        const tag = raw.slice(i, j + 1);
-        const end = raw.indexOf(tag, j + 1);
+      const tag = matchSqlDollarTag(raw, i);
+      if (tag) {
+        const end = raw.indexOf(tag, i + tag.length);
         if (end < 0) return { ok: false, reason: 'unclosed SQL dollar-quoted string' };
-        out.push(' STR ');
+        tokens.push({ type: 'STR', value: raw.slice(i + tag.length, end) });
         i = end + tag.length;
         continue;
       }
+      const nextCode = raw.charCodeAt(i + 1);
+      if (nextCode >= 48 && nextCode <= 57) {
+        let j = i + 2;
+        while (j < raw.length && raw.charCodeAt(j) >= 48 && raw.charCodeAt(j) <= 57) j++;
+        tokens.push({ type: 'PARAM', value: raw.slice(i, j) });
+        i = j;
+        continue;
+      }
+      if (!isNewFile) return { ok: false, reason: 'unclosed or malformed SQL dollar-quote' };
+      tokens.push({ type: 'PUNCT', value: '$' });
+      i++;
+      continue;
     }
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      let j = i + 1;
+    if ((ch === 'E' || ch === 'e') && raw[i + 1] === "'" &&
+      (i === 0 || !isSqlIdentCont(raw.charCodeAt(i - 1)))) {
+      let j = i + 2;
       let closed = false;
+      const chars = [];
       while (j < raw.length) {
-        if (raw[j] === quote) {
-          if (raw[j + 1] === quote) {
+        const c = raw[j];
+        if (c === '\\') {
+          if (j + 1 >= raw.length) return { ok: false, reason: 'unclosed SQL escape string' };
+          chars.push(raw[j + 1]);
+          j += 2;
+          continue;
+        }
+        if (c === "'") {
+          if (raw[j + 1] === "'") {
+            chars.push("'");
             j += 2;
             continue;
           }
           closed = true;
           break;
         }
+        chars.push(c);
         j++;
       }
-      if (!closed) return { ok: false, reason: 'unclosed SQL string' };
-      out.push(' STR ');
+      if (!closed) return { ok: false, reason: 'unclosed SQL escape string' };
+      tokens.push({ type: 'STR', value: chars.join('') });
       i = j + 1;
       continue;
     }
-    if (ch === '(') parens++;
-    else if (ch === ')') {
+    if (ch === "'") {
+      let j = i + 1;
+      let closed = false;
+      const chars = [];
+      while (j < raw.length) {
+        if (raw[j] === "'") {
+          if (raw[j + 1] === "'") {
+            chars.push("'");
+            j += 2;
+            continue;
+          }
+          closed = true;
+          break;
+        }
+        chars.push(raw[j]);
+        j++;
+      }
+      if (!closed) return { ok: false, reason: 'unclosed SQL string' };
+      tokens.push({ type: 'STR', value: chars.join('') });
+      i = j + 1;
+      continue;
+    }
+    if ((ch === 'U' || ch === 'u') && raw[i + 1] === '&' && raw[i + 2] === '"' &&
+      (i === 0 || !isSqlIdentCont(raw.charCodeAt(i - 1)))) {
+      if (!isNewFile) return { ok: false, reason: 'disallowed Unicode-escaped SQL identifier' };
+    }
+    if (ch === '"') {
+      let j = i + 1;
+      let closed = false;
+      const chars = [];
+      while (j < raw.length) {
+        if (raw[j] === '"') {
+          if (raw[j + 1] === '"') {
+            chars.push('"');
+            j += 2;
+            continue;
+          }
+          closed = true;
+          break;
+        }
+        chars.push(raw[j]);
+        j++;
+      }
+      if (!closed) return { ok: false, reason: 'unclosed SQL quoted identifier' };
+      const value = chars.join('');
+      if (!isNewFile && value.includes('\\')) {
+        return { ok: false, reason: 'disallowed backslash in SQL quoted identifier' };
+      }
+      tokens.push({ type: 'QID', value, upper: value.toUpperCase() });
+      i = j + 1;
+      continue;
+    }
+    if (ch === '(') {
+      parens++;
+      tokens.push({ type: 'PUNCT', value: '(' });
+      i++;
+      continue;
+    }
+    if (ch === ')') {
       parens--;
       if (parens < 0) return { ok: false, reason: 'unbalanced SQL parentheses' };
+      tokens.push({ type: 'PUNCT', value: ')' });
+      i++;
+      continue;
     }
-    out.push(ch);
+    const code = raw.charCodeAt(i);
+    if (isSqlIdentStart(code)) {
+      let j = i + 1;
+      while (j < raw.length && isSqlIdentCont(raw.charCodeAt(j))) j++;
+      const value = raw.slice(i, j);
+      tokens.push({ type: 'ID', value, upper: value.toUpperCase() });
+      i = j;
+      continue;
+    }
+    if (code >= 48 && code <= 57) {
+      let j = i + 1;
+      while (j < raw.length && ((raw.charCodeAt(j) >= 48 && raw.charCodeAt(j) <= 57) || raw[j] === '.')) j++;
+      tokens.push({ type: 'NUM', value: raw.slice(i, j) });
+      i = j;
+      continue;
+    }
+    tokens.push({ type: 'PUNCT', value: ch });
     i++;
   }
   if (parens !== 0) return { ok: false, reason: 'unbalanced SQL parentheses' };
-  const code = out.join('');
-  if (/\bskip\s*\(/i.test(code)) return { ok: false, reason: 'pgTAP skip marker' };
-  if (!isNewFile && /\b(?:plan|finish)\s*\(/i.test(code)) {
-    return { ok: false, reason: 'pgTAP plan/finish change' };
+  return { ok: true, tokens };
+}
+
+// Extract top-level comma-separated argument token slices from a SQL function call starting at `openParenIdx`.
+function extractSqlCallArgs(tokens, openParenIdx) {
+  const args = [];
+  let depth = 0;
+  let argStart = openParenIdx + 1;
+  for (let i = openParenIdx; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok.type === 'PUNCT' && tok.value === '(') {
+      depth++;
+    } else if (tok.type === 'PUNCT' && tok.value === ')') {
+      depth--;
+      if (depth === 0) {
+        if (i > argStart) args.push(tokens.slice(argStart, i));
+        return args;
+      }
+    } else if (depth === 1 && tok.type === 'PUNCT' && tok.value === ',') {
+      args.push(tokens.slice(argStart, i));
+      argStart = i + 1;
+    }
   }
-  if (!isNewFile && sqlDisallowedMutation.test(code)) {
-    return { ok: false, reason: 'disallowed DDL/DML/session SQL statement' };
+  return null;
+}
+
+function validateSqlLines(lines, isNewFile, options = {}) {
+  const { beforeBoundarySafe = true, requireSemicolon = !isNewFile, depth = 0 } = options;
+  const raw = lines.join('\n');
+  const scanned = scanSqlTokens(raw, isNewFile);
+  if (!scanned.ok) return scanned;
+  const { tokens } = scanned;
+  if (!tokens.length) return { ok: true };
+
+  if (!isNewFile && !beforeBoundarySafe) {
+    return { ok: false, reason: 'SQL addition inside existing statement' };
+  }
+
+  // Always check pgTAP skip/todo/no_plan markers (even in brand-new SQL test files).
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const next = tokens[i + 1];
+    if ((tok.type === 'ID' || tok.type === 'QID') && next?.type === 'PUNCT' && next.value === '(') {
+      if (tok.upper === 'SKIP') return { ok: false, reason: 'pgTAP skip marker' };
+      if (isNewFile && (tok.upper === 'TODO' || tok.upper === 'TODO_START' ||
+        tok.upper === 'TODO_END' || tok.upper === 'NO_PLAN')) {
+        return { ok: false, reason: 'pgTAP skip/todo/no_plan marker' };
+      }
+    }
+  }
+  if (isNewFile) return { ok: true };
+
+  if (requireSemicolon) {
+    const last = tokens[tokens.length - 1];
+    if (last.type !== 'PUNCT' || last.value !== ';') {
+      return { ok: false, reason: 'unterminated SQL statement' };
+    }
+  }
+
+  // Enforce strict SELECT-only statement allowlist at top level (paren depth 0).
+  let parenDepth = 0;
+  let stmtStart = 0;
+  for (let i = 0; i <= tokens.length; i++) {
+    const atEnd = i === tokens.length;
+    const tok = atEnd ? null : tokens[i];
+    if (!atEnd && tok.type === 'PUNCT' && tok.value === '(') parenDepth++;
+    else if (!atEnd && tok.type === 'PUNCT' && tok.value === ')') parenDepth--;
+    const isSemi = !atEnd && parenDepth === 0 && tok.type === 'PUNCT' && tok.value === ';';
+    if (isSemi || atEnd) {
+      if (i > stmtStart) {
+        const first = tokens[stmtStart];
+        if (first.type !== 'ID' || first.upper !== 'SELECT') {
+          return { ok: false, reason: 'disallowed non-SELECT SQL statement' };
+        }
+      }
+      stmtStart = i + 1;
+    }
+  }
+
+  // Check every token for disallowed SQL keywords, pg_temp references, banned pgTAP/session calls,
+  // and dynamic-SQL pgTAP helpers.
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const next = tokens[i + 1];
+    const isCall = (tok.type === 'ID' || tok.type === 'QID') && next?.type === 'PUNCT' && next.value === '(';
+
+    if (tok.type === 'ID' && sqlDisallowedKeywords.has(tok.upper)) {
+      return { ok: false, reason: 'disallowed DDL/DML/session SQL statement' };
+    }
+    if ((tok.type === 'ID' || tok.type === 'QID') && tok.upper === 'PG_TEMP') {
+      return { ok: false, reason: 'disallowed pg_temp reference' };
+    }
+    if (isCall) {
+      if (tok.upper === 'SKIP') return { ok: false, reason: 'pgTAP skip marker' };
+      if (sqlPlanFinishFns.has(tok.upper)) return { ok: false, reason: 'pgTAP plan/finish change' };
+      if (sqlDisallowedPgtapFns.has(tok.upper)) {
+        return { ok: false, reason: 'disallowed pgTAP control function: ' + tok.value };
+      }
+      if (sqlDisallowedSessionFns.has(tok.upper)) {
+        return { ok: false, reason: 'disallowed SQL session/side-effect function: ' + tok.value };
+      }
+      const isSingleDyn = sqlDynamicSingleArgFns.has(tok.upper);
+      const isDualDyn = sqlDynamicDualArgFns.has(tok.upper);
+      if (isSingleDyn || isDualDyn) {
+        if (depth >= 1) return { ok: false, reason: 'nested dynamic SQL in pgTAP helper' };
+        const args = extractSqlCallArgs(tokens, i + 1);
+        const checkCount = isDualDyn ? 2 : 1;
+        if (!args || args.length < checkCount) {
+          return { ok: false, reason: 'malformed dynamic SQL pgTAP helper call' };
+        }
+        for (let a = 0; a < checkCount; a++) {
+          const argToks = args[a];
+          if (!argToks || argToks.length !== 1 || argToks[0].type !== 'STR') {
+            return { ok: false, reason: 'non-literal SQL argument to ' + tok.value };
+          }
+          const inner = validateSqlLines(splitNormalizedLines(argToks[0].value, false), false, {
+            beforeBoundarySafe: true,
+            requireSemicolon: false,
+            depth: depth + 1,
+          });
+          if (!inner.ok) return { ok: false, reason: 'disallowed dynamic SQL in ' + tok.value + ': ' + inner.reason };
+        }
+      }
+    }
   }
   return { ok: true };
 }
@@ -3854,13 +4272,50 @@ function validatePythonLines(lines, isNewFile, beforeIdentifiers = new Set(), ad
   return { ok: true };
 }
 
-const shBanned = /(?<![\w-])(?:exit|return|skip|if|elif|else|fi|case|esac|break|continue|eval|exec|alias|unalias|unset|trap|enable)\b|shellcheck\s+disable|(?<![\w-])set\b[^#\n;|&]*\s\+|(?<![\w-])shopt\s+-[a-z]*u\b|\|\|\s*(?:true|:)(?:\b|$|[\s;|&)])|<<-?\s*['"]?\w/i;
 const shProtectedNames = new Set([
-  'test', 'command', 'builtin', 'type', 'true', 'false', 'echo', 'printf', 'grep', 'awk',
-  'sed', 'diff', 'cmp', 'jq', 'node', 'python', 'python3', 'bash', 'sh', 'set', 'shopt',
-  'trap', 'exit', 'return', 'alias', 'unset', 'eval', 'exec',
+  '[', '[[', 'test', 'command', 'builtin', 'type', 'true', 'false', 'echo', 'printf',
+  'grep', 'egrep', 'fgrep', 'awk', 'gawk', 'mawk', 'nawk', 'sed', 'diff', 'cmp', 'jq',
+  'node', 'python', 'python3', 'perl', 'ruby', 'bash', 'sh', 'zsh', 'dash', 'ksh', 'env',
+  'cat', 'head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'tr', 'tee', 'xargs', 'find', 'ls',
+  'mkdir', 'rm', 'rmdir', 'mv', 'cp', 'touch', 'chmod', 'chown', 'ln', 'dd', 'truncate',
+  'date', 'sleep', 'kill', 'read', 'set', 'shopt', 'trap', 'exit', 'return', 'alias',
+  'unalias', 'unset', 'eval', 'exec', 'source', '.', 'export', 'declare', 'typeset',
+  'readonly', 'local', 'shift', 'cd', 'pwd', 'let', 'umask', 'ulimit', 'hash', 'enable',
+  'assert', 'ok', 'fail', 'skip',
 ]);
-const shProtectedEnvVars = new Set(['PATH', 'IFS', 'SHELLOPTS', 'BASHOPTS', 'BASH_ENV', 'ENV']);
+const shProtectedEnvVars = new Set([
+  'PATH', 'IFS', 'SHELLOPTS', 'BASHOPTS', 'BASH_ENV', 'ENV',
+  'LD_PRELOAD', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH',
+  'NODE_OPTIONS', 'NODE_PATH', 'PYTHONPATH', 'PYTHONSTARTUP', 'PERL5OPT', 'RUBYOPT',
+  'CDPATH', 'FPATH', 'GLOBIGNORE', 'EXECIGNORE', 'PROMPT_COMMAND', 'PS4',
+  'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'CI', 'GITHUB_ACTIONS',
+  'DEBUG', 'VERBOSE', 'STRICT', 'FAIL_FAST', 'NO_COLOR', 'TERM', 'SHELL', 'USER',
+  'PWD', 'OLDPWD', 'OPTIND', 'OPTARG', 'REPLY', 'SECONDS', 'RANDOM', 'LINENO',
+  'FUNCNAME', 'BASH_COMMAND', 'PIPESTATUS', 'ERRNO', 'STATUS',
+]);
+const shCompoundKeywords = new Set([
+  'if', 'then', 'elif', 'else', 'fi', 'case', 'esac',
+  'for', 'while', 'until', 'select', 'do', 'done',
+]);
+const shBannedCommands = new Set([
+  'set', 'shopt', 'source', '.', 'exec', 'eval', 'trap', 'alias', 'unalias',
+  'unset', 'enable', 'builtin', 'command', 'exit', 'return', 'kill', 'pkill',
+  'killall', 'break', 'continue', 'skip', 'logout', 'suspend', 'hash', 'bind',
+  'complete', 'compopt', 'coproc', 'bg', 'fg', 'disown', 'wait', 'jobs', 'fc',
+  'history', 'export', 'declare', 'typeset', 'readonly', 'shift', 'let', 'read',
+  'mapfile', 'readarray', 'getopts', 'cd', 'pushd', 'popd', 'umask', 'ulimit',
+  'env', 'xargs', ':', 'rm', 'rmdir', 'mv', 'cp', 'truncate', 'chmod', 'chown',
+  'chgrp', 'ln', 'dd', 'tee', 'install', 'patch', 'sponge', 'shred', 'unlink',
+  'mkfifo', 'mknod', 'git', 'time', 'nohup', 'nice', 'ionice', 'timeout',
+  'stdbuf', 'sudo', 'su', 'doas', 'chroot', 'setsid', 'strace', 'ltrace',
+]);
+const shSuppressRightCommands = new Set(['true', ':', 'echo', 'printf', 'exit', 'return', 'break', 'continue']);
+const shCmdResetOps = new Set(['\n', ';', '&&', '||', '|', '|&', '(', '$(', '`', ';;', ';&', ';;&']);
+const shContStartOps = new Set(['&&', '||', '|', '|&', ';', ';;', ';&', ';;&', '&', ')']);
+const shContEndOps = new Set([
+  '&&', '||', '|', '|&', '&', '<', '>', '>>', '>|', '&>', '&>>', '<>', '<&', '>&', '<<<',
+]);
+const shShellcheckDisable = /shellcheck\s+disable/i;
 
 function collectShellIdentifiers(text) {
   const ids = new Set();
@@ -3877,7 +4332,7 @@ function collectShellIdentifiers(text) {
       }
       if (ch === "'" && !inDouble) inSingle = !inSingle;
       else if (ch === '"' && !inSingle) inDouble = !inDouble;
-      else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(rawLine[i - 1]))) {
+      else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /[\s;|&()]/.test(rawLine[i - 1]))) {
         end = i;
         break;
       }
@@ -3886,73 +4341,1189 @@ function collectShellIdentifiers(text) {
     for (const m of code.matchAll(/(?<![\w-])([A-Za-z_][\w-]*)/g)) {
       ids.add(m[1]);
     }
+    for (const m of code.matchAll(/(?<![A-Za-z0-9_])([A-Za-z_]\w*)/g)) {
+      ids.add(m[1]);
+    }
   }
   return ids;
 }
 
-function stripShellCommentAndQuotes(line) {
-  const out = [];
+function unquoteShellHeredocWord(word) {
+  let out = '';
   let inSingle = false;
   let inDouble = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '\\' && !inSingle) {
+  for (let i = 0; i < word.length; i++) {
+    const ch = word[i];
+    if (ch === '\\' && !inSingle && i + 1 < word.length) {
+      out += word[++i];
+    } else if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+    } else if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+// Single-pass O(n) tracker of top-level shell boundaries across `beforeLines`.
+// Marks line boundaries as unsafe if inside quotes, heredocs, braces/parens/compound blocks,
+// or immediately after a trailing line continuation (`\`) or binary continuation operator (`&&`, `||`, `|`, `|&`).
+function computeShellLineBoundaries(beforeLines) {
+  const boundaries = new Array(beforeLines.length + 1);
+  let inSingle = false;
+  let inDouble = false;
+  let inAnsiC = false;
+  let inBacktick = false;
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let blockDepth = 0;
+  const pendingHeredocs = [];
+  let activeHeredoc = null;
+
+  boundaries[0] = true;
+
+  for (let li = 0; li < beforeLines.length; li++) {
+    const line = beforeLines[li];
+    if (activeHeredoc) {
+      const candidate = activeHeredoc.stripTabs ? line.replace(/^\t+/, '') : line;
+      if (candidate === activeHeredoc.delim) {
+        activeHeredoc = pendingHeredocs.length ? pendingHeredocs.shift() : null;
+      }
+      boundaries[li + 1] = !activeHeredoc && !pendingHeredocs.length &&
+        !inSingle && !inDouble && !inAnsiC && !inBacktick &&
+        braceDepth === 0 && parenDepth === 0 && blockDepth === 0;
+      continue;
+    }
+
+    let trailingBackslash = false;
+    let lastSig = '';
+    let wordStart = true;
+
+    for (let i = 0; i < line.length;) {
+      const ch = line[i];
+      if (inSingle) {
+        if (ch === "'") inSingle = false;
+        i++;
+        continue;
+      }
+      if (inAnsiC) {
+        if (ch === '\\') {
+          if (i + 1 >= line.length) trailingBackslash = true;
+          i += 2;
+        } else if (ch === "'") {
+          inAnsiC = false;
+          i++;
+        } else {
+          i++;
+        }
+        continue;
+      }
+      if (inDouble) {
+        if (ch === '\\') {
+          if (i + 1 >= line.length) trailingBackslash = true;
+          i += 2;
+        } else if (ch === '"') {
+          inDouble = false;
+          i++;
+        } else {
+          i++;
+        }
+        continue;
+      }
+      if (inBacktick) {
+        if (ch === '\\') {
+          if (i + 1 >= line.length) trailingBackslash = true;
+          i += 2;
+        } else if (ch === '`') {
+          inBacktick = false;
+          i++;
+        } else {
+          i++;
+        }
+        continue;
+      }
+
+      if (ch === ' ' || ch === '\t' || ch === '\r') {
+        wordStart = true;
+        i++;
+        continue;
+      }
+      if (ch === '#' && wordStart) break;
+      if (ch === '\\') {
+        if (i + 1 >= line.length) {
+          trailingBackslash = true;
+          break;
+        }
+        lastSig = 'WORD';
+        wordStart = false;
+        i += 2;
+        continue;
+      }
+      if (ch === '$' && line[i + 1] === "'") {
+        inAnsiC = true;
+        lastSig = 'WORD';
+        wordStart = false;
+        i += 2;
+        continue;
+      }
+      if (ch === '$' && line[i + 1] === '"') {
+        inDouble = true;
+        lastSig = 'WORD';
+        wordStart = false;
+        i += 2;
+        continue;
+      }
+      if (ch === '$' && line[i + 1] === '{') {
+        // Consume simple ${...} on same line without affecting braceDepth.
+        let depth = 1;
+        let j = i + 2;
+        while (j < line.length && depth > 0) {
+          if (line[j] === '\\') j += 2;
+          else if (line[j] === '{') { depth++; j++; }
+          else if (line[j] === '}') { depth--; j++; }
+          else j++;
+        }
+        lastSig = 'WORD';
+        wordStart = false;
+        i = j;
+        continue;
+      }
+      if (ch === "'") {
+        inSingle = true;
+        lastSig = 'WORD';
+        wordStart = false;
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        inDouble = true;
+        lastSig = 'WORD';
+        wordStart = false;
+        i++;
+        continue;
+      }
+      if (ch === '`') {
+        inBacktick = true;
+        lastSig = 'WORD';
+        wordStart = false;
+        i++;
+        continue;
+      }
+      if (ch === '<' && line[i + 1] === '<' && line[i + 2] !== '<') {
+        let j = i + 2;
+        const stripTabs = line[j] === '-';
+        if (stripTabs) j++;
+        while (j < line.length && (line[j] === ' ' || line[j] === '\t')) j++;
+        const dStart = j;
+        while (j < line.length && !/[\s;|&()<>]/.test(line[j])) j++;
+        const delim = unquoteShellHeredocWord(line.slice(dStart, j));
+        if (delim) pendingHeredocs.push({ delim, stripTabs });
+        lastSig = 'WORD';
+        wordStart = true;
+        i = j;
+        continue;
+      }
+      if ((ch === '&' && line[i + 1] === '&') || (ch === '|' && (line[i + 1] === '|' || line[i + 1] === '&'))) {
+        lastSig = line.slice(i, i + 2);
+        wordStart = true;
+        i += 2;
+        continue;
+      }
+      if (ch === '|') {
+        lastSig = '|';
+        wordStart = true;
+        i++;
+        continue;
+      }
+      if (ch === ';') {
+        lastSig = ';';
+        wordStart = true;
+        i++;
+        continue;
+      }
+      if (ch === '(') {
+        parenDepth++;
+        lastSig = '(';
+        wordStart = true;
+        i++;
+        continue;
+      }
+      if (ch === ')') {
+        if (parenDepth > 0) parenDepth--;
+        lastSig = ')';
+        wordStart = true;
+        i++;
+        continue;
+      }
+      if (wordStart) {
+        let j = i;
+        while (j < line.length && !/[\s;|&()<>'"`\\#]/.test(line[j])) j++;
+        const w = line.slice(i, j);
+        if (w === '{') braceDepth++;
+        else if (w === '}') { if (braceDepth > 0) braceDepth--; }
+        else if (w === 'if' || w === 'case' || w === 'do') blockDepth++;
+        else if (w === 'fi' || w === 'esac' || w === 'done') { if (blockDepth > 0) blockDepth--; }
+        if (j > i) {
+          lastSig = w;
+          wordStart = false;
+          i = j;
+          continue;
+        }
+      }
+      lastSig = ch;
+      wordStart = false;
+      i++;
+    }
+
+    if (!activeHeredoc && pendingHeredocs.length) {
+      activeHeredoc = pendingHeredocs.shift();
+    }
+    const trailingOp = lastSig === '&&' || lastSig === '||' || lastSig === '|' || lastSig === '|&';
+    boundaries[li + 1] = !activeHeredoc && !pendingHeredocs.length &&
+      !trailingBackslash && !trailingOp &&
+      !inSingle && !inDouble && !inAnsiC && !inBacktick &&
+      braceDepth === 0 && parenDepth === 0 && blockDepth === 0;
+  }
+  return boundaries;
+}
+
+function isPlainShellToken(rawWord) {
+  if (rawWord === '{' || rawWord === '}' || rawWord === '[' || rawWord === ']' ||
+    rawWord === '[[' || rawWord === ']]') {
+    return true;
+  }
+  return !/['"`\\$*?{}<>[\]]/.test(rawWord);
+}
+
+// Single-pass O(n) iterative shell hunk lexer with explicit mode stack.
+// Enforces quote, ANSI-C quote, localized quote, backtick, substitution, parameter expansion,
+// arithmetic expansion, parenthesis, heredoc, and trailing line-continuation balance.
+function scanShellTokens(lines, isNewFile) {
+  const raw = lines.join('\n');
+  const tokens = [];
+  const modes = [{ type: 'CODE', closer: null }];
+  const pendingHeredocs = [];
+  let wordBuf = '';
+  let wordHasSpecial = false;
+  let inWord = false;
+  let lineStartOffset = 0;
+
+  const flushWord = () => {
+    if (!inWord) return;
+    tokens.push({
+      kind: 'WORD',
+      raw: wordBuf,
+      plain: !wordHasSpecial && isPlainShellToken(wordBuf) ? wordBuf : null,
+      hasSpecial: wordHasSpecial,
+    });
+    wordBuf = '';
+    wordHasSpecial = false;
+    inWord = false;
+  };
+
+  for (let i = 0; i < raw.length;) {
+    const mode = modes[modes.length - 1];
+
+    if (mode.type === 'DQUOTE') {
+      const ch = raw[i];
+      if (ch === '\\') {
+        if (i + 1 >= raw.length) return { ok: false, reason: 'unclosed shell double quote' };
+        wordBuf += raw.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        wordBuf += '"';
+        modes.pop();
+        i++;
+        continue;
+      }
+      if (ch === '$' && raw[i + 1] === '(' && raw[i + 2] === '(') {
+        wordBuf += '$((';
+        modes.push({ type: 'ARITH', parenDepth: 0, startIndex: i + 3 });
+        i += 3;
+        continue;
+      }
+      if (ch === '$' && raw[i + 1] === '(') {
+        const attached = inWord;
+        if (attached) wordHasSpecial = true;
+        flushWord();
+        tokens.push({ kind: 'OP', value: '$(', attached });
+        modes.push({ type: 'CODE', closer: ')', fromDquote: true });
+        i += 2;
+        continue;
+      }
+      if (ch === '$' && raw[i + 1] === '{') {
+        wordBuf += '${';
+        modes.push({ type: 'PARAM', braceDepth: 0, startIndex: i + 2 });
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        const attached = inWord;
+        if (attached) wordHasSpecial = true;
+        flushWord();
+        tokens.push({ kind: 'OP', value: '`', attached });
+        modes.push({ type: 'BACKTICK', closer: '`', fromDquote: true });
+        i++;
+        continue;
+      }
+      wordBuf += ch;
       i++;
       continue;
     }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      out.push(' ');
+
+    if (mode.type === 'PARAM') {
+      const ch = raw[i];
+      if (ch === '\\') {
+        if (i + 1 >= raw.length) return { ok: false, reason: 'unclosed shell parameter expansion' };
+        wordBuf += raw.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch === "'") {
+        const end = raw.indexOf("'", i + 1);
+        if (end < 0) return { ok: false, reason: 'unclosed shell single quote in parameter expansion' };
+        wordBuf += raw.slice(i, end + 1);
+        i = end + 1;
+        continue;
+      }
+      if (ch === '"') {
+        wordBuf += '"';
+        modes.push({ type: 'DQUOTE' });
+        i++;
+        continue;
+      }
+      if (ch === '$' && raw[i + 1] === '(' && raw[i + 2] === '(') {
+        wordBuf += '$((';
+        modes.push({ type: 'ARITH', parenDepth: 0, startIndex: i + 3 });
+        i += 3;
+        continue;
+      }
+      if (ch === '$' && raw[i + 1] === '(') {
+        const attached = inWord;
+        if (attached) wordHasSpecial = true;
+        flushWord();
+        tokens.push({ kind: 'OP', value: '$(', attached });
+        modes.push({ type: 'CODE', closer: ')', fromParam: true });
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        const attached = inWord;
+        if (attached) wordHasSpecial = true;
+        flushWord();
+        tokens.push({ kind: 'OP', value: '`', attached });
+        modes.push({ type: 'BACKTICK', closer: '`', fromParam: true });
+        i++;
+        continue;
+      }
+      if (ch === '{') {
+        mode.braceDepth++;
+        wordBuf += '{';
+        i++;
+        continue;
+      }
+      if (ch === '}') {
+        if (mode.braceDepth === 0) {
+          if (!isNewFile) {
+            const inner = raw.slice(mode.startIndex, i);
+            if (/^[A-Za-z_]\w*(?:\[[^\]]*\])?:?=/.test(inner)) {
+              return { ok: false, reason: 'shell parameter-expansion assignment' };
+            }
+          }
+          wordBuf += '}';
+          modes.pop();
+          i++;
+          continue;
+        }
+        mode.braceDepth--;
+        wordBuf += '}';
+        i++;
+        continue;
+      }
+      wordBuf += ch;
+      i++;
       continue;
     }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      out.push(' ');
+
+    if (mode.type === 'ARITH') {
+      const ch = raw[i];
+      if (ch === '\\') {
+        if (i + 1 >= raw.length) return { ok: false, reason: 'unclosed shell arithmetic expansion' };
+        wordBuf += raw.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch === '(') {
+        mode.parenDepth++;
+        wordBuf += '(';
+        i++;
+        continue;
+      }
+      if (ch === ')' && raw[i + 1] === ')' && mode.parenDepth === 0) {
+        const inner = raw.slice(mode.startIndex, i);
+        if (!isNewFile && (/\+\+|--/.test(inner) || /(?<![=!<>])=(?!=)/.test(inner))) {
+          return { ok: false, reason: 'shell arithmetic variable mutation' };
+        }
+        wordBuf += '))';
+        modes.pop();
+        i += 2;
+        continue;
+      }
+      if (ch === ')') {
+        if (mode.parenDepth === 0) return { ok: false, reason: 'unbalanced shell arithmetic parenthesis' };
+        mode.parenDepth--;
+        wordBuf += ')';
+        i++;
+        continue;
+      }
+      wordBuf += ch;
+      i++;
       continue;
     }
-    if (!inSingle && !inDouble) {
-      if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) break;
-      out.push(ch);
+
+    // CODE or BACKTICK mode
+    const ch = raw[i];
+
+    if (ch === ' ' || ch === '\t' || ch === '\r') {
+      flushWord();
+      i++;
+      continue;
     }
+    if (ch === '\n') {
+      flushWord();
+      tokens.push({ kind: 'OP', value: '\n' });
+      i++;
+      lineStartOffset = i;
+      while (pendingHeredocs.length > 0) {
+        const hd = pendingHeredocs.shift();
+        let closed = false;
+        while (i <= raw.length) {
+          const nl = raw.indexOf('\n', i);
+          const lineEnd = nl < 0 ? raw.length : nl;
+          const bodyLine = raw.slice(i, lineEnd);
+          const candidate = hd.stripTabs ? bodyLine.replace(/^\t+/, '') : bodyLine;
+          i = nl < 0 ? raw.length : nl + 1;
+          lineStartOffset = i;
+          if (candidate === hd.delim) {
+            closed = true;
+            break;
+          }
+          if (nl < 0) break;
+        }
+        if (!closed) return { ok: false, reason: 'unclosed shell heredoc: ' + hd.delim };
+      }
+      continue;
+    }
+    if (ch === '#' && !inWord) {
+      const nl = raw.indexOf('\n', i);
+      const end = nl < 0 ? raw.length : nl;
+      const comment = raw.slice(i, end);
+      if (shShellcheckDisable.test(comment)) {
+        return { ok: false, reason: 'shellcheck disable directive' };
+      }
+      i = end;
+      continue;
+    }
+    if (mode.type === 'BACKTICK' && ch === '`') {
+      flushWord();
+      const closed = modes.pop();
+      const resumesWord = Boolean(closed.fromDquote || closed.fromParam);
+      tokens.push({ kind: 'OP', value: '`', resumesWord });
+      if (resumesWord) {
+        inWord = true;
+        wordHasSpecial = true;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '\\') {
+      if (i + 1 >= raw.length) {
+        return { ok: false, reason: 'trailing line continuation backslash in shell addition' };
+      }
+      if (raw[i + 1] === '\n') {
+        if (i + 2 >= raw.length) {
+          return { ok: false, reason: 'trailing line continuation backslash in shell addition' };
+        }
+        i += 2;
+        lineStartOffset = i;
+        continue;
+      }
+      inWord = true;
+      wordHasSpecial = true;
+      wordBuf += raw.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === "'") {
+      const end = raw.indexOf("'", i + 1);
+      if (end < 0) return { ok: false, reason: 'unclosed shell single quote' };
+      inWord = true;
+      wordHasSpecial = true;
+      wordBuf += raw.slice(i, end + 1);
+      i = end + 1;
+      continue;
+    }
+    if (ch === '$' && raw[i + 1] === "'") {
+      let j = i + 2;
+      let closed = false;
+      while (j < raw.length) {
+        if (raw[j] === '\\') {
+          if (j + 1 >= raw.length) return { ok: false, reason: 'unclosed shell ANSI-C quote' };
+          j += 2;
+          continue;
+        }
+        if (raw[j] === "'") {
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      if (!closed) return { ok: false, reason: 'unclosed shell ANSI-C quote' };
+      inWord = true;
+      wordHasSpecial = true;
+      wordBuf += raw.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+    if (ch === '$' && raw[i + 1] === '"') {
+      inWord = true;
+      wordHasSpecial = true;
+      wordBuf += '$"';
+      modes.push({ type: 'DQUOTE' });
+      i += 2;
+      continue;
+    }
+    if (ch === '"') {
+      inWord = true;
+      wordHasSpecial = true;
+      wordBuf += '"';
+      modes.push({ type: 'DQUOTE' });
+      i++;
+      continue;
+    }
+    if (ch === '$' && raw[i + 1] === '(' && raw[i + 2] === '(') {
+      inWord = true;
+      wordHasSpecial = true;
+      wordBuf += '$((';
+      modes.push({ type: 'ARITH', parenDepth: 0, startIndex: i + 3 });
+      i += 3;
+      continue;
+    }
+    if (ch === '$' && raw[i + 1] === '(') {
+      const attached = inWord;
+      if (attached) wordHasSpecial = true;
+      flushWord();
+      tokens.push({ kind: 'OP', value: '$(', attached });
+      modes.push({ type: 'CODE', closer: ')' });
+      i += 2;
+      continue;
+    }
+    if (ch === '$' && raw[i + 1] === '{') {
+      inWord = true;
+      wordHasSpecial = true;
+      wordBuf += '${';
+      modes.push({ type: 'PARAM', braceDepth: 0, startIndex: i + 2 });
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      const attached = inWord;
+      if (attached) wordHasSpecial = true;
+      flushWord();
+      tokens.push({ kind: 'OP', value: '`', attached });
+      modes.push({ type: 'BACKTICK', closer: '`' });
+      i++;
+      continue;
+    }
+    if ((ch === '<' || ch === '>') && raw[i + 1] === '(') {
+      if (!isNewFile) return { ok: false, reason: 'process substitution in shell addition' };
+      flushWord();
+      tokens.push({ kind: 'OP', value: ch + '(' });
+      modes.push({ type: 'CODE', closer: ')' });
+      i += 2;
+      continue;
+    }
+    if (ch === '(' && raw[i + 1] === '(' && !inWord) {
+      if (!isNewFile) return { ok: false, reason: 'shell arithmetic command in addition' };
+      flushWord();
+      tokens.push({ kind: 'WORD', raw: '((...))', plain: null, hasSpecial: true });
+      modes.push({ type: 'ARITH', parenDepth: 0, startIndex: i + 2 });
+      i += 2;
+      continue;
+    }
+    if (ch === '(') {
+      flushWord();
+      tokens.push({ kind: 'OP', value: '(' });
+      modes.push({ type: 'CODE', closer: ')' });
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      flushWord();
+      if (mode.closer === ')') {
+        const closed = modes.pop();
+        const resumesWord = Boolean(closed.fromDquote || closed.fromParam);
+        tokens.push({ kind: 'OP', value: ')', resumesWord });
+        if (resumesWord) {
+          inWord = true;
+          wordHasSpecial = true;
+        }
+        i++;
+        continue;
+      }
+      if (isNewFile && modes.length === 1) {
+        // Allow case-pattern terminator `pattern)` in brand-new files.
+        tokens.push({ kind: 'OP', value: 'CASE_)' });
+        i++;
+        continue;
+      }
+      return { ok: false, reason: 'unbalanced shell parenthesis' };
+    }
+    if (ch === ';' && raw[i + 1] === ';' && raw[i + 2] === '&') {
+      flushWord();
+      tokens.push({ kind: 'OP', value: ';;&' });
+      i += 3;
+      continue;
+    }
+    if (ch === ';' && (raw[i + 1] === ';' || raw[i + 1] === '&')) {
+      flushWord();
+      tokens.push({ kind: 'OP', value: raw.slice(i, i + 2) });
+      i += 2;
+      continue;
+    }
+    if (ch === ';') {
+      flushWord();
+      tokens.push({ kind: 'OP', value: ';' });
+      i++;
+      continue;
+    }
+    if (ch === '&' && raw[i + 1] === '>' && raw[i + 2] === '>') {
+      flushWord();
+      tokens.push({ kind: 'REDIR', op: '&>>', fd: '' });
+      i += 3;
+      continue;
+    }
+    if (ch === '&' && raw[i + 1] === '>') {
+      flushWord();
+      tokens.push({ kind: 'REDIR', op: '&>', fd: '' });
+      i += 2;
+      continue;
+    }
+    if ((ch === '&' && raw[i + 1] === '&') || (ch === '|' && (raw[i + 1] === '|' || raw[i + 1] === '&'))) {
+      flushWord();
+      tokens.push({ kind: 'OP', value: raw.slice(i, i + 2) });
+      i += 2;
+      continue;
+    }
+    if (ch === '|' || ch === '&') {
+      flushWord();
+      tokens.push({ kind: 'OP', value: ch });
+      i++;
+      continue;
+    }
+    if (ch === '<' && raw[i + 1] === '<' && raw[i + 2] === '<') {
+      let fd = '';
+      if (inWord && /^\d+$/.test(wordBuf) && !wordHasSpecial) {
+        fd = wordBuf;
+        wordBuf = '';
+        inWord = false;
+      } else {
+        flushWord();
+      }
+      tokens.push({ kind: 'REDIR', op: '<<<', fd });
+      i += 3;
+      continue;
+    }
+    if (ch === '<' && raw[i + 1] === '<') {
+      if (!isNewFile) return { ok: false, reason: 'heredoc in shell addition' };
+      flushWord();
+      let j = i + 2;
+      const stripTabs = raw[j] === '-';
+      if (stripTabs) j++;
+      while (j < raw.length && (raw[j] === ' ' || raw[j] === '\t')) j++;
+      const dStart = j;
+      while (j < raw.length && !/[\s;|&()<>]/.test(raw[j])) j++;
+      const delim = unquoteShellHeredocWord(raw.slice(dStart, j));
+      if (!delim) return { ok: false, reason: 'malformed shell heredoc delimiter' };
+      pendingHeredocs.push({ delim, stripTabs });
+      tokens.push({ kind: 'REDIR', op: stripTabs ? '<<-' : '<<', fd: '' });
+      tokens.push({ kind: 'WORD', raw: raw.slice(dStart, j), plain: delim, hasSpecial: false });
+      i = j;
+      continue;
+    }
+    if (ch === '>' || ch === '<') {
+      let fd = '';
+      if (inWord && /^\d+$/.test(wordBuf) && !wordHasSpecial) {
+        fd = wordBuf;
+        wordBuf = '';
+        inWord = false;
+      } else {
+        flushWord();
+      }
+      let op = ch;
+      if (ch === '>' && (raw[i + 1] === '>' || raw[i + 1] === '|' || raw[i + 1] === '&')) {
+        op = raw.slice(i, i + 2);
+        i += 2;
+      } else if (ch === '<' && (raw[i + 1] === '&' || raw[i + 1] === '>')) {
+        op = raw.slice(i, i + 2);
+        i += 2;
+      } else {
+        i++;
+      }
+      tokens.push({ kind: 'REDIR', op, fd });
+      continue;
+    }
+
+    inWord = true;
+    if (ch === '$') wordHasSpecial = true;
+    wordBuf += ch;
+    i++;
   }
-  return out.join('');
+
+  // Keep reference to lineStartOffset used for heredoc line tracking.
+  void lineStartOffset;
+  flushWord();
+  if (modes.length !== 1) {
+    const top = modes[modes.length - 1];
+    if (top.type === 'DQUOTE') return { ok: false, reason: 'unclosed shell double quote' };
+    if (top.type === 'BACKTICK') return { ok: false, reason: 'unclosed shell backtick' };
+    if (top.type === 'PARAM') return { ok: false, reason: 'unclosed shell parameter expansion' };
+    if (top.type === 'ARITH') return { ok: false, reason: 'unclosed shell arithmetic expansion' };
+    return { ok: false, reason: 'unclosed shell grouping or substitution' };
+  }
+  if (pendingHeredocs.length > 0) {
+    return { ok: false, reason: 'unclosed shell heredoc: ' + pendingHeredocs[0].delim };
+  }
+  return { ok: true, tokens };
 }
 
-function validateShellLines(lines, isNewFile = false, beforeIdentifiers = new Set(), addedShFns = new Set()) {
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) {
-      if (/shellcheck\s+disable/i.test(trimmed)) return { ok: false, reason: 'shellcheck disable directive' };
-      continue;
+function validateShellLines(
+  lines,
+  isNewFile = false,
+  beforeIdentifiers = new Set(),
+  addedShFns = new Set(),
+  addedShVars = new Set(),
+  beforeBoundarySafe = true,
+) {
+  const scanned = scanShellTokens(lines, isNewFile);
+  if (!scanned.ok) return scanned;
+  const { tokens } = scanned;
+
+  const nonNewline = tokens.filter(tok => !(tok.kind === 'OP' && tok.value === '\n'));
+  if (!nonNewline.length) return { ok: true };
+
+  if (!isNewFile && !beforeBoundarySafe) {
+    return { ok: false, reason: 'shell addition inside existing block or continued line' };
+  }
+
+  if (!isNewFile) {
+    const first = nonNewline[0];
+    if (first.kind === 'OP' && shContStartOps.has(first.value)) {
+      return { ok: false, reason: 'shell addition starts with continuation operator' };
     }
-    if (shBanned.test(trimmed)) return { ok: false, reason: 'disallowed shell control/skip/option construct' };
-    if (!isNewFile) {
-      const unquoted = stripShellCommentAndQuotes(trimmed);
-      // Detect any POSIX `name()` or Bash `function name` definitions.
-      for (const m of unquoted.matchAll(/(?:^|[;&|{(]\s*)([^\s;&|{(]+)\s*\(\s*\)/g)) {
-        const fnName = m[1];
-        if (!/^[A-Za-z_][\w-]*$/.test(fnName) || beforeIdentifiers.has(fnName) ||
-          addedShFns.has(fnName) || shProtectedNames.has(fnName)) {
-          return { ok: false, reason: 'shell function shadows existing or duplicate name: ' + fnName };
-        }
-        addedShFns.add(fnName);
-      }
-      for (const m of unquoted.matchAll(/(?:^|[;&|{(]\s*)function\s+([^\s;&|{(]+)/g)) {
-        const fnName = m[1].replace(/\(\s*\)$/, '');
-        if (!/^[A-Za-z_][\w-]*$/.test(fnName) || beforeIdentifiers.has(fnName) ||
-          addedShFns.has(fnName) || shProtectedNames.has(fnName)) {
-          return { ok: false, reason: 'shell function shadows existing or duplicate name: ' + fnName };
-        }
-        addedShFns.add(fnName);
-      }
-      for (const m of unquoted.matchAll(/(?:^|[;&|{(]\s*)(?:(?:export|local|declare|typeset|readonly)\s+(?:-[A-Za-z]+\s+)*)?([A-Za-z_]\w*)=/g)) {
-        const varName = m[1];
-        if (beforeIdentifiers.has(varName) || shProtectedEnvVars.has(varName)) {
-          return { ok: false, reason: 'shell variable assignment shadows existing or env name: ' + varName };
-        }
-      }
+    if (first.kind === 'WORD' && first.plain === '}') {
+      return { ok: false, reason: 'unbalanced shell brace' };
+    }
+    const last = nonNewline[nonNewline.length - 1];
+    if ((last.kind === 'OP' && shContEndOps.has(last.value)) || last.kind === 'REDIR') {
+      return { ok: false, reason: 'shell addition ends with continuation or redirection operator' };
+    }
+    if (last.kind === 'WORD' && (last.plain === '!' || last.plain === 'function' ||
+      last.plain === 'time' || last.plain === 'coproc')) {
+      return { ok: false, reason: 'shell addition ends with incomplete command prefix' };
     }
   }
+
+  const braceStack = [];
+  const blockStack = [];
+  const cmdStack = [];
+  let inNewFnDepth = 0;
+  let atCmdPos = true;
+  let prevOp = '';
+  let expectFnBody = false;
+  let activeCmd = '';
+  let activeCmdArgs = [];
+  let inBacktickDepth = 0;
+  let justSawAssignment = false;
+  let skipAssignTail = false;
+
+  const finishSimpleCommand = () => {
+    if (!activeCmd) return { ok: true };
+    const cmd = activeCmd;
+    const args = activeCmdArgs;
+    activeCmd = '';
+    activeCmdArgs = [];
+
+    if (cmd === 'set') {
+      if (!isNewFile) return { ok: false, reason: 'disallowed shell command: set' };
+      for (let k = 0; k < args.length; k++) {
+        const a = args[k].raw;
+        if (/^\+/.test(a)) return { ok: false, reason: 'shell set + option disable' };
+        if (/^-[a-zA-Z]*n/.test(a)) return { ok: false, reason: 'shell set -n noexec' };
+        if (a === '-o' && args[k + 1]?.raw === 'noexec') {
+          return { ok: false, reason: 'shell set -o noexec' };
+        }
+      }
+      return { ok: true };
+    }
+    if (cmd === 'shopt') {
+      if (!isNewFile) return { ok: false, reason: 'disallowed shell command: shopt' };
+      if (args.some(a => /^-[a-zA-Z]*u/.test(a.raw))) {
+        return { ok: false, reason: 'shell shopt -u disable' };
+      }
+      return { ok: true };
+    }
+    if (cmd === 'skip') return { ok: false, reason: 'disallowed shell skip command' };
+    if (isNewFile) return { ok: true };
+
+    if (cmd === 'true' && args.length > 0) {
+      return { ok: false, reason: 'disallowed shell true with arguments' };
+    }
+    if (cmd === 'local') {
+      if (inNewFnDepth <= 0) return { ok: false, reason: 'shell local outside newly added function' };
+      for (const arg of args) {
+        if (arg.raw.startsWith('-')) {
+          if (/[gxnrfAia]/.test(arg.raw) || arg.raw.startsWith('--')) {
+            return { ok: false, reason: 'disallowed shell local option: ' + arg.raw };
+          }
+          continue;
+        }
+        const m = /^([A-Za-z_]\w*)(?:=|$)/.exec(arg.raw);
+        if (!m || arg.raw.includes('[') || beforeIdentifiers.has(m[1]) || shProtectedEnvVars.has(m[1])) {
+          return { ok: false, reason: 'shell local shadows existing or invalid variable: ' + arg.raw };
+        }
+      }
+      return { ok: true };
+    }
+    if (cmd === 'printf' && args.some(a => /^-[a-zA-Z]*v/.test(a.raw) || (a.hasSpecial && a.raw === '$(...)'))) {
+      return { ok: false, reason: 'disallowed shell printf -v variable mutation' };
+    }
+    if (cmd === 'sed' && args.some(a => a.raw === '--in-place' || a.raw.startsWith('--in-place=') ||
+      /^-[a-zA-Z]*i/.test(a.raw) || (a.hasSpecial && a.raw === '$(...)'))) {
+      return { ok: false, reason: 'disallowed shell in-place sed' };
+    }
+    if ((cmd === 'bash' || cmd === 'sh' || cmd === 'zsh' || cmd === 'dash' || cmd === 'ksh') &&
+      args.some(a => /^-[a-zA-Z]*c/.test(a.raw))) {
+      return { ok: false, reason: 'disallowed shell sub-interpreter -c invocation' };
+    }
+    if ((cmd === 'python' || cmd === 'python3') && args.some(a => /^-[a-zA-Z]*c/.test(a.raw))) {
+      return { ok: false, reason: 'disallowed python -c invocation in shell addition' };
+    }
+    if (cmd === 'node' && args.some(a => a.raw === '-e' || a.raw === '--eval' || a.raw === '-p' || a.raw === '--print')) {
+      return { ok: false, reason: 'disallowed node -e invocation in shell addition' };
+    }
+    if ((cmd === 'perl' || cmd === 'ruby' || cmd === 'php' || cmd === 'lua') &&
+      args.some(a => /^-[a-zA-Z]*[ieEr]/.test(a.raw))) {
+      return { ok: false, reason: 'disallowed inline interpreter execution in shell addition' };
+    }
+    if ((cmd === 'awk' || cmd === 'gawk' || cmd === 'mawk' || cmd === 'nawk') &&
+      args.some(a => /\bsystem\s*\(|\bgetline\b|[>|]/.test(a.raw))) {
+      return { ok: false, reason: 'disallowed awk side-effect in shell addition' };
+    }
+    if (cmd === 'find' && args.some(a => a.raw === '-delete' || a.raw === '-exec' || a.raw === '-execdir' || a.raw === '-ok' || a.raw === '-okdir')) {
+      return { ok: false, reason: 'disallowed mutating find action in shell addition' };
+    }
+    if (cmd === '[' && (!args.length || args[args.length - 1].plain !== ']')) {
+      return { ok: false, reason: 'unbalanced shell [ test command' };
+    }
+    if (cmd === '[[' && (!args.length || args[args.length - 1].plain !== ']]')) {
+      return { ok: false, reason: 'unbalanced shell [[ test command' };
+    }
+    return { ok: true };
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+
+    if (tok.kind === 'REDIR') {
+      const target = tokens[i + 1];
+      if (!target || target.kind !== 'WORD') {
+        return { ok: false, reason: 'missing shell redirection target' };
+      }
+      if (!isNewFile) {
+        if (tok.op === '>&' || tok.op === '<&') {
+          const validDup = tok.op === '>&' && (
+            (tok.fd === '2' && target.plain === '1') ||
+            ((tok.fd === '1' || tok.fd === '') && target.plain === '2')
+          );
+          if (!validDup) return { ok: false, reason: 'disallowed shell fd redirection' };
+        } else if (tok.op === '>' || tok.op === '>>' || tok.op === '>|' ||
+          tok.op === '&>' || tok.op === '&>>' || tok.op === '<>') {
+          if (target.plain !== '/dev/null') {
+            return { ok: false, reason: 'disallowed shell output redirection: ' + target.raw };
+          }
+        }
+      } else if ((tok.op === '<<' || tok.op === '<<-') && (activeCmd === ':' || activeCmd === 'true')) {
+        return { ok: false, reason: 'disallowed shell no-op heredoc' };
+      }
+      i++;
+      continue;
+    }
+
+    if (tok.kind === 'OP') {
+      if (tok.value === '$(' || (tok.value === '`' && inBacktickDepth === 0)) {
+        if (!isNewFile && atCmdPos && !(tok.attached && justSawAssignment)) {
+          return { ok: false, reason: 'dynamic shell command substitution at command position' };
+        }
+        if (tok.value === '`') inBacktickDepth++;
+        if (activeCmd) {
+          activeCmdArgs.push({ kind: 'WORD', raw: '$(...)', plain: null, hasSpecial: true });
+        }
+        cmdStack.push({
+          activeCmd,
+          activeCmdArgs,
+          prevOp,
+          expectFnBody,
+          wasAssignValue: atCmdPos && tok.attached && justSawAssignment,
+        });
+        activeCmd = '';
+        activeCmdArgs = [];
+        atCmdPos = true;
+        prevOp = '';
+        expectFnBody = false;
+        justSawAssignment = false;
+        continue;
+      }
+      if (tok.value === '`' && inBacktickDepth > 0) {
+        const done = finishSimpleCommand();
+        if (!done.ok) return done;
+        inBacktickDepth--;
+        const restored = cmdStack.pop();
+        if (restored) {
+          activeCmd = restored.activeCmd;
+          activeCmdArgs = restored.activeCmdArgs;
+          prevOp = restored.prevOp;
+          expectFnBody = restored.expectFnBody;
+          atCmdPos = restored.wasAssignValue ? true : !activeCmd;
+          skipAssignTail = Boolean(restored.wasAssignValue && tok.resumesWord);
+          justSawAssignment = false;
+        } else {
+          atCmdPos = false;
+          skipAssignTail = false;
+          justSawAssignment = false;
+        }
+        continue;
+      }
+      if (tok.value === '(') {
+        const done = finishSimpleCommand();
+        if (!done.ok) return done;
+        cmdStack.push({ activeCmd: '', activeCmdArgs: [], prevOp: '', expectFnBody: false, wasAssignValue: false });
+        atCmdPos = true;
+        prevOp = '(';
+        justSawAssignment = false;
+        skipAssignTail = false;
+        continue;
+      }
+      if (tok.value === ')') {
+        const done = finishSimpleCommand();
+        if (!done.ok) return done;
+        const restored = cmdStack.pop();
+        if (restored && restored.wasAssignValue) {
+          activeCmd = '';
+          activeCmdArgs = [];
+          prevOp = restored.prevOp;
+          expectFnBody = false;
+          atCmdPos = true;
+          skipAssignTail = Boolean(tok.resumesWord);
+          justSawAssignment = false;
+        } else if (restored && restored.activeCmd) {
+          activeCmd = restored.activeCmd;
+          activeCmdArgs = restored.activeCmdArgs;
+          prevOp = restored.prevOp;
+          expectFnBody = restored.expectFnBody;
+          atCmdPos = false;
+          skipAssignTail = false;
+          justSawAssignment = false;
+        } else {
+          atCmdPos = false;
+          skipAssignTail = false;
+          justSawAssignment = false;
+        }
+        continue;
+      }
+      const done = finishSimpleCommand();
+      if (!done.ok) return done;
+      if (tok.value === '&' && !isNewFile) {
+        return { ok: false, reason: 'disallowed shell background operator &' };
+      }
+      if (shCmdResetOps.has(tok.value)) {
+        atCmdPos = true;
+        justSawAssignment = false;
+        if (tok.value !== '\n') prevOp = tok.value;
+        else if (prevOp !== '||' && prevOp !== '&&') prevOp = '';
+      }
+      continue;
+    }
+
+    // WORD token
+    if (skipAssignTail) {
+      skipAssignTail = false;
+      justSawAssignment = true;
+      continue;
+    }
+    if (atCmdPos) {
+      // Closing brace `}`
+      if (tok.plain === '}') {
+        const done = finishSimpleCommand();
+        if (!done.ok) return done;
+        const popped = braceStack.pop();
+        if (!popped) return { ok: false, reason: 'unbalanced shell brace' };
+        if (popped.isNewFn) inNewFnDepth--;
+        atCmdPos = true;
+        prevOp = '';
+        continue;
+      }
+      // Opening brace `{`
+      if (tok.plain === '{') {
+        const done = finishSimpleCommand();
+        if (!done.ok) return done;
+        braceStack.push({ isNewFn: expectFnBody });
+        if (expectFnBody) inNewFnDepth++;
+        expectFnBody = false;
+        atCmdPos = true;
+        prevOp = '';
+        continue;
+      }
+
+      // Compound control-flow keywords
+      if (tok.plain && shCompoundKeywords.has(tok.plain)) {
+        const done = finishSimpleCommand();
+        if (!done.ok) return done;
+        if (!isNewFile) {
+          return { ok: false, reason: 'disallowed shell compound control flow: ' + tok.plain };
+        }
+        const kw = tok.plain;
+        if (kw === 'if' || kw === 'case' || kw === 'do') {
+          blockStack.push(kw);
+        } else if (kw === 'fi') {
+          if (blockStack.pop() !== 'if') return { ok: false, reason: 'unbalanced shell if/fi block' };
+        } else if (kw === 'esac') {
+          if (blockStack.pop() !== 'case') return { ok: false, reason: 'unbalanced shell case/esac block' };
+        } else if (kw === 'done') {
+          if (blockStack.pop() !== 'do') return { ok: false, reason: 'unbalanced shell do/done block' };
+        } else if (kw === 'then' || kw === 'elif' || kw === 'else') {
+          if (blockStack[blockStack.length - 1] !== 'if') {
+            return { ok: false, reason: 'unbalanced shell ' + kw + ' clause' };
+          }
+        }
+        if (kw === 'if' || kw === 'then' || kw === 'elif' || kw === 'else' ||
+          kw === 'do' || kw === 'while' || kw === 'until') {
+          atCmdPos = true;
+        } else {
+          atCmdPos = false;
+        }
+        prevOp = '';
+        continue;
+      }
+
+      // Negation prefix `!`
+      if (tok.plain === '!') {
+        atCmdPos = true;
+        continue;
+      }
+
+      // Bash `function name [()]` definition
+      if (tok.plain === 'function') {
+        const nameTok = tokens[i + 1];
+        if (!nameTok || nameTok.kind !== 'WORD') {
+          return { ok: false, reason: 'malformed shell function definition' };
+        }
+        let fnName = nameTok.plain;
+        if (fnName) fnName = fnName.replace(/\(\s*\)$/, '');
+        if (!isNewFile) {
+          if (!fnName || !/^[A-Za-z_][\w-]*$/.test(fnName) ||
+            beforeIdentifiers.has(fnName) || addedShFns.has(fnName) || shProtectedNames.has(fnName)) {
+            return { ok: false, reason: 'shell function shadows existing or duplicate name: ' + nameTok.raw };
+          }
+          addedShFns.add(fnName);
+        }
+        i++;
+        if (tokens[i + 1]?.kind === 'OP' && tokens[i + 1].value === '(' &&
+          tokens[i + 2]?.kind === 'OP' && tokens[i + 2].value === ')') {
+          i += 2;
+        }
+        expectFnBody = true;
+        atCmdPos = true;
+        prevOp = '';
+        continue;
+      }
+
+      // POSIX `name()` definition
+      if (tokens[i + 1]?.kind === 'OP' && tokens[i + 1].value === '(' &&
+        tokens[i + 2]?.kind === 'OP' && tokens[i + 2].value === ')') {
+        const fnName = tok.plain;
+        if (!isNewFile) {
+          if (!fnName || !/^[A-Za-z_][\w-]*$/.test(fnName) ||
+            beforeIdentifiers.has(fnName) || addedShFns.has(fnName) || shProtectedNames.has(fnName)) {
+            return { ok: false, reason: 'shell function shadows existing or duplicate name: ' + tok.raw };
+          }
+          addedShFns.add(fnName);
+        }
+        i += 2;
+        expectFnBody = true;
+        atCmdPos = true;
+        prevOp = '';
+        continue;
+      }
+
+      // Variable assignment: `VAR=...`, `VAR+=...`, `VAR[idx]=...`, `VAR[idx]+=...`
+      const eqIdx = tok.raw.indexOf('=');
+      if (eqIdx > 0) {
+        const lhs = tok.raw.slice(0, eqIdx);
+        const assignMatch = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?$/.exec(lhs);
+        if (assignMatch) {
+          const varName = assignMatch[1];
+          if (!isNewFile) {
+            if (beforeIdentifiers.has(varName) || shProtectedEnvVars.has(varName) ||
+              (inNewFnDepth === 0 && addedShVars.has(varName))) {
+              return { ok: false, reason: 'shell variable assignment shadows existing or env name: ' + varName };
+            }
+            if (inNewFnDepth === 0) addedShVars.add(varName);
+          }
+          // Stay at `atCmdPos = true` so inline `VAR=val cmd` still validates `cmd`.
+          justSawAssignment = true;
+          continue;
+        }
+      }
+
+      // Command word validation
+      expectFnBody = false;
+      justSawAssignment = false;
+      const isBracketTest = tok.plain === '[' || tok.plain === '[[';
+      if (!isNewFile) {
+        if (!tok.plain && !isBracketTest) {
+          return { ok: false, reason: 'obfuscated or dynamic shell command name: ' + tok.raw };
+        }
+        const cmdName = tok.plain;
+        if (prevOp === '||' && shSuppressRightCommands.has(cmdName)) {
+          return { ok: false, reason: 'disallowed shell failure suppression after ||: ' + cmdName };
+        }
+        if (shBannedCommands.has(cmdName)) {
+          return { ok: false, reason: 'disallowed shell command: ' + cmdName };
+        }
+      } else if (prevOp === '||' && (tok.plain === 'true' || tok.plain === ':')) {
+        return { ok: false, reason: 'disallowed shell failure suppression after ||' };
+      }
+
+      activeCmd = tok.plain || tok.raw;
+      activeCmdArgs = [];
+      atCmdPos = false;
+      prevOp = '';
+      continue;
+    }
+
+    // Argument word
+    activeCmdArgs.push(tok);
+  }
+
+  const finalCmd = finishSimpleCommand();
+  if (!finalCmd.ok) return finalCmd;
+  if (braceStack.length !== 0) return { ok: false, reason: 'unbalanced shell brace' };
+  if (blockStack.length !== 0) return { ok: false, reason: 'unbalanced shell compound block' };
   return { ok: true };
 }
 
@@ -3972,8 +5543,12 @@ function checkTestFileChange(filename, status, beforeText, afterText, beforeScan
     }
     const diff = extractPureAdditions(beforeText, afterText, false);
     if (!diff.ok) return diff.reason;
+    if (!diff.hunks.length) return null;
+    const beforeBoundaries = computeSqlLineBoundaries(splitNormalizedLines(beforeText, false));
     for (const hunk of diff.hunks) {
-      const check = validateSqlLines(hunk.lines, false);
+      const check = validateSqlLines(hunk.lines, false, {
+        beforeBoundarySafe: beforeBoundaries[hunk.beforeIndex] !== false,
+      });
       if (!check.ok) return 'disallowed addition in SQL test (' + check.reason + ')';
     }
     return null;
@@ -4006,9 +5581,18 @@ function checkTestFileChange(filename, status, beforeText, afterText, beforeScan
     if (!diff.ok) return diff.reason;
     if (!diff.hunks.length) return null;
     const beforeIdentifiers = collectShellIdentifiers(beforeText);
+    const beforeBoundaries = computeShellLineBoundaries(splitNormalizedLines(beforeText, false));
     const addedShFns = new Set();
+    const addedShVars = new Set();
     for (const hunk of diff.hunks) {
-      const check = validateShellLines(hunk.lines, false, beforeIdentifiers, addedShFns);
+      const check = validateShellLines(
+        hunk.lines,
+        false,
+        beforeIdentifiers,
+        addedShFns,
+        addedShVars,
+        beforeBoundaries[hunk.beforeIndex] !== false,
+      );
       if (!check.ok) return 'disallowed addition in shell test (' + check.reason + ')';
     }
     return null;

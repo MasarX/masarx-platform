@@ -1171,3 +1171,258 @@ describe('Shared-state mutation closure (deny-by-default JS/TS and Python regres
     expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
   });
 });
+
+describe('Shell and SQL pure-addition bypass closure (S4-S14, Q3-Q9, controls, linear perf)', () => {
+  const bs = String.fromCharCode(92);
+  const shBase = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'expected=1',
+    'assert_eq() { [ "$1" = "$2" ]; }',
+    'assert_eq "$expected" 1',
+    '',
+  ].join('\n');
+
+  const shMultilineFnBase = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'assert_eq() {',
+    '  [ "$1" = "$2" ]',
+    '}',
+    'assert_eq 1 1',
+    '',
+  ].join('\n');
+
+  const sqlBase = [
+    'BEGIN;',
+    'SELECT plan(1);',
+    "SELECT ok(true, 'base');",
+    'SELECT * FROM finish();',
+    'ROLLBACK;',
+    '',
+  ].join('\n');
+
+  const sqlMultilineBase = [
+    'BEGIN;',
+    'SELECT plan(1);',
+    'SELECT ok(',
+    '  (SELECT count(*) FROM public.shipments',
+    "   WHERE status = 'delivered') > 0,",
+    "  'shipment delivered'",
+    ');',
+    'SELECT * FROM finish();',
+    'ROLLBACK;',
+    '',
+  ].join('\n');
+
+  test.each([
+    // Shell S4-S14 and sibling pure-addition bypasses:
+    ['S4 multi-hunk colon single-quote swallowing assertions', 'tests/sh-sql/s4.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', ": '\nassert_eq \"$expected\" 1\n'\n")],
+    ['S4 single-hunk unclosed single quote', 'tests/sh-sql/s4b.test.sh', shBase,
+      shBase + "echo 'unclosed\n"],
+    ['S4 single-hunk unclosed double quote', 'tests/sh-sql/s4c.test.sh', shBase,
+      shBase + 'echo "unclosed\n'],
+    ['S4 single-hunk unclosed ANSI-C quote', 'tests/sh-sql/s4d.test.sh', shBase,
+      shBase + "echo $'unclosed\n"],
+    ['S4 single-hunk unclosed backtick', 'tests/sh-sql/s4e.test.sh', shBase,
+      shBase + 'echo `unclosed\n'],
+    ['S5 set -n noexec', 'tests/sh-sql/s5.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'set -n\nassert_eq "$expected" 1\n')],
+    ['S5 set -euon combined flag', 'tests/sh-sql/s5b.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'set -euon\nassert_eq "$expected" 1\n')],
+    ['S5 set -f option mutation', 'tests/sh-sql/s5c.test.sh', shBase,
+      shBase + 'set -f\n'],
+    ['S5 escaped \\set -n command obfuscation', 'tests/sh-sql/s5d.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', '\\set -n\nassert_eq "$expected" 1\n')],
+    ['S5 quoted s\'\'et -n command obfuscation', 'tests/sh-sql/s5e.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', "s''et -n\nassert_eq \"$expected\" 1\n")],
+    ['S5 dynamic command substitution $(echo set) -n', 'tests/sh-sql/s5f.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', '$(echo set) -n\nassert_eq "$expected" 1\n')],
+    ['S5 partial command substitution s$(echo et) -n', 'tests/sh-sql/s5g.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 's$(echo et) -n\nassert_eq "$expected" 1\n')],
+    ['S6 set -o noexec', 'tests/sh-sql/s6.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'set -o noexec\nassert_eq "$expected" 1\n')],
+    ['S6 set +o errexit', 'tests/sh-sql/s6b.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'set +o errexit\nassert_eq "$expected" 1\n')],
+    ['S6 set +o pipefail', 'tests/sh-sql/s6c.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'set +o pipefail\nassert_eq "$expected" 1\n')],
+    ['S6 shopt -u / shopt -s', 'tests/sh-sql/s6d.test.sh', shBase,
+      shBase + 'shopt -s expand_aliases\n'],
+    ['S9 source ./weaken.sh', 'tests/sh-sql/s9.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'source ./weaken.sh\nassert_eq "$expected" 1\n')],
+    ['S9 source /tmp/weaken.sh', 'tests/sh-sql/s9b.test.sh', shBase,
+      shBase + 'source /tmp/weaken.sh\n'],
+    ['S9 builtin source ./weaken.sh', 'tests/sh-sql/s9c.test.sh', shBase,
+      shBase + 'builtin source ./weaken.sh\n'],
+    ['S10 dot-source . ./weaken.sh', 'tests/sh-sql/s10.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', '. ./weaken.sh\nassert_eq "$expected" 1\n')],
+    ['S10 builtin . ./weaken.sh', 'tests/sh-sql/s10b.test.sh', shBase,
+      shBase + 'builtin . ./weaken.sh\n'],
+    ['S10 command . ./weaken.sh', 'tests/sh-sql/s10c.test.sh', shBase,
+      shBase + 'command . ./weaken.sh\n'],
+    ['S10 quoted dot-source \'.\' ./weaken.sh', 'tests/sh-sql/s10d.test.sh', shBase,
+      shBase + "'.' ./weaken.sh\n"],
+    ['Shell multi-hunk heredoc cat <<EOF ... EOF', 'tests/sh-sql/s11.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'cat <<EOF\nassert_eq "$expected" 1\nEOF\n')],
+    ['Shell colon heredoc : <<\'EOF\'', 'tests/sh-sql/s11b.test.sh', shBase,
+      shBase + ": <<'EOF'\nhidden\nEOF\n"],
+    ['Shell multi-hunk if false; then ... fi', 'tests/sh-sql/s12.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'if false; then\nassert_eq "$expected" 1\nfi\n')],
+    ['Shell multi-hunk while false; do ... done', 'tests/sh-sql/s12b.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'while false; do\nassert_eq "$expected" 1\ndone\n')],
+    ['Shell multi-hunk unused function wrapping assertions', 'tests/sh-sql/s12c.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'never_called() {\nassert_eq "$expected" 1\n}\n')],
+    ['Shell trailing backslash line continuation', 'tests/sh-sql/s13.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'echo \\\nassert_eq "$expected" 1\n')],
+    ['Shell trailing short-circuit false && before assertion', 'tests/sh-sql/s13b.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'false &&\nassert_eq "$expected" 1\n')],
+    ['Shell trailing short-circuit true || before assertion', 'tests/sh-sql/s13c.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'true ||\nassert_eq "$expected" 1\n')],
+    ['Shell early exit 0', 'tests/sh-sql/s14a.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'exit 0\nassert_eq "$expected" 1\n')],
+    ['Shell early return 0', 'tests/sh-sql/s14b.test.sh', shBase,
+      shBase + 'return 0\n'],
+    ['Shell exec true', 'tests/sh-sql/s14c.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'exec true\nassert_eq "$expected" 1\n')],
+    ['Shell eval override', 'tests/sh-sql/s14d.test.sh', shBase,
+      shBase + 'eval "assert_eq() { :; }"\n'],
+    ['Shell trap ERR override', 'tests/sh-sql/s14e.test.sh', shBase,
+      shBase + "trap '' ERR\n"],
+    ['Shell alias / unset / enable / kill', 'tests/sh-sql/s14f.test.sh', shBase,
+      shBase + 'unset -f assert_eq\n'],
+    ['Shell PATH env hijack', 'tests/sh-sql/s14g.test.sh', shBase,
+      shBase.replace('assert_eq "$expected" 1\n', 'PATH=/tmp:$PATH\nassert_eq "$expected" 1\n')],
+    ['Shell BASH_ENV / LD_PRELOAD / export / declare / readonly', 'tests/sh-sql/s14h.test.sh', shBase,
+      shBase + 'export NODE_OPTIONS=--inspect\n'],
+    ['Shell variable shadowing with +=', 'tests/sh-sql/s14i.test.sh', shBase,
+      shBase + 'expected+=0\n'],
+    ['Shell printf -v variable mutation', 'tests/sh-sql/s14j.test.sh', shBase,
+      shBase + 'printf -v expected 0\n'],
+    ['Shell arithmetic assignment $(( expected = 0 ))', 'tests/sh-sql/s14k.test.sh', shBase,
+      shBase + 'echo $(( expected = 0 ))\n'],
+    ['Shell parameter expansion assignment ${expected:=0}', 'tests/sh-sql/s14l.test.sh', shBase,
+      shBase + 'echo "${expected:=0}"\n'],
+    ['Shell failure suppression || true', 'tests/sh-sql/s14m.test.sh', shBase,
+      shBase + 'assert_eq 1 2 || true\n'],
+    ['Shell failure suppression || :', 'tests/sh-sql/s14n.test.sh', shBase,
+      shBase + 'assert_eq 1 2 || :\n'],
+    ['Shell failure suppression || echo', 'tests/sh-sql/s14o.test.sh', shBase,
+      shBase + 'assert_eq 1 2 || echo ignored\n'],
+    ['Shell file overwrite redirection > helper.sh', 'tests/sh-sql/s14p.test.sh', shBase,
+      shBase + 'echo "assert_eq() { :; }" > helper.sh\n'],
+    ['Shell destructive sed -i / rm / tee / cd', 'tests/sh-sql/s14q.test.sh', shBase,
+      shBase + "sed -i 's/1/2/' helper.sh\n"],
+    ['Shell nested command substitution "$(set -n)"', 'tests/sh-sql/s14r.test.sh', shBase,
+      shBase + 'echo "$(set -n)"\n'],
+    ['Shell insertion inside existing multiline function body', 'tests/sh-sql/s14s.test.sh', shMultilineFnBase,
+      shMultilineFnBase.replace('}\n', '  echo "override exit status"\n}\n')],
+
+    // SQL Q3-Q9 and sibling pure-addition bypasses:
+    ['Q3 psql conditional if-false ... endif meta-command', 'supabase/tests/pgtap/900_q3.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", `${bs}if false\nSELECT ok(true, 'base');\n${bs}endif\n`)],
+    ['Q3 psql conditional elif/else meta-command', 'supabase/tests/pgtap/900_q3b.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", `${bs}else\nSELECT ok(true, 'base');\n`)],
+    ['Q6 psql include file meta-command', 'supabase/tests/pgtap/900_q6.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", `${bs}i supabase/tests/weaken.sql\nSELECT ok(true, 'base');\n`)],
+    ['Q6 psql relative include meta-command', 'supabase/tests/pgtap/900_q6b.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", `${bs}ir weaken.sql\nSELECT ok(true, 'base');\n`)],
+    ['Q6 psql query execution meta-command', 'supabase/tests/pgtap/900_q6c.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", `SELECT 'SET search_path TO pg_temp' ${bs}gexec\nSELECT ok(true, 'base');\n`)],
+    ['Q6 psql early quit meta-command', 'supabase/tests/pgtap/900_q6d.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", `${bs}q\nSELECT ok(true, 'base');\n`)],
+    ['Q6 psql shell escape meta-command', 'supabase/tests/pgtap/900_q6e.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", `${bs}! true\nSELECT ok(true, 'base');\n`)],
+    ['Q6 psql output redirect meta-command', 'supabase/tests/pgtap/900_q6f.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", `${bs}o /dev/null\nSELECT ok(true, 'base');\n`)],
+    ['Q8 multi-hunk /* ... */ block comment hiding assertions', 'supabase/tests/pgtap/900_q8a.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "/*\nSELECT ok(true, 'base');\n*/\n")],
+    ['Q8 stray SQL block comment close */', 'supabase/tests/pgtap/900_q8b.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "*/\nSELECT ok(true, 'base');\n")],
+    ['Q8 multi-hunk $tag$ ... $tag$ dollar-quote hiding assertions', 'supabase/tests/pgtap/900_q8c.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "SELECT $hide$\nSELECT ok(true, 'base');\n$hide$;\n")],
+    ['Q8 multi-hunk single-quote hiding assertions', 'supabase/tests/pgtap/900_q8d.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "SELECT '\nSELECT ok(true, 'base');\n';\n")],
+    ['Q8 multi-hunk E\'...\\\' escape string hiding assertions', 'supabase/tests/pgtap/900_q8e.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "SELECT E'x\\'\nSELECT ok(true, 'base');\n' || E'\\'';\n")],
+    ['Q8 unterminated SQL statement without semicolon', 'supabase/tests/pgtap/900_q8f.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "SELECT true WHERE false UNION ALL\nSELECT ok(true, 'base');\n")],
+    ['Q8 mid-statement OR true injection inside multiline SELECT ok(...)', 'supabase/tests/pgtap/900_q8g.sql', sqlMultilineBase,
+      sqlMultilineBase.replace("   WHERE status = 'delivered') > 0,\n", "   WHERE status = 'delivered'\n   OR true) > 0,\n")],
+    ['Q9 transaction control BEGIN / ROLLBACK / COMMIT', 'supabase/tests/pgtap/900_q9a.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "ROLLBACK;\nSELECT ok(true, 'base');\n")],
+    ['Q9 PREPARE / EXECUTE', 'supabase/tests/pgtap/900_q9b.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "PREPARE p AS SELECT 1;\nSELECT ok(true, 'base');\n")],
+    ['Q9 WITH data-modifying CTE', 'supabase/tests/pgtap/900_q9c.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "WITH d AS (DELETE FROM public.shipments RETURNING *) SELECT ok(true, 'x');\nSELECT ok(true, 'base');\n")],
+    ['Q9 EXPLAIN / DECLARE cursor', 'supabase/tests/pgtap/900_q9d.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "DECLARE c CURSOR FOR SELECT 1;\nSELECT ok(true, 'base');\n")],
+    ['Q9 double-quoted "set_config" bypass', 'supabase/tests/pgtap/900_q9e.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", 'SELECT pg_catalog."set_config"(\'search_path\', \'pg_temp\', true);\nSELECT ok(true, \'base\');\n')],
+    ['Q9 Unicode-escaped U&"set\\005fconfig" bypass', 'supabase/tests/pgtap/900_q9f.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", 'SELECT U&"set\\005fconfig"(\'search_path\', \'pg_temp\', true);\nSELECT ok(true, \'base\');\n')],
+    ['Q9 pgTAP todo / finish / plan / no_plan / pass / check_test / _set', 'supabase/tests/pgtap/900_q9g.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "SELECT todo('skip next', 1);\nSELECT ok(true, 'base');\n")],
+    ['Q9 pgTAP double-quoted "skip" bypass', 'supabase/tests/pgtap/900_q9h.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", 'SELECT extensions."skip"(\'later\', 1);\nSELECT ok(true, \'base\');\n')],
+    ['Q9 pg_terminate_backend / pg_sleep / dblink / lo_import', 'supabase/tests/pgtap/900_q9i.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "SELECT pg_terminate_backend(pg_backend_pid());\nSELECT ok(true, 'base');\n")],
+    ['Q9 dynamic SQL via lives_ok DDL/SET injection', 'supabase/tests/pgtap/900_q9j.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "SELECT lives_ok('SET search_path TO pg_temp', 'hijack');\nSELECT ok(true, 'base');\n")],
+    ['Q9 dynamic SQL via lives_ok concatenated string', 'supabase/tests/pgtap/900_q9k.sql', sqlBase,
+      sqlBase.replace("SELECT ok(true, 'base');\n", "SELECT lives_ok('SE' || 'T search_path TO pg_temp', 'hijack');\nSELECT ok(true, 'base');\n")],
+  ])('blocks Shell/SQL bypass in CI and dispatch: %s', async (_, filename, beforeText, afterText) => {
+    const files = [{ filename, status: 'modified' }];
+    const blobs = { before: { [filename]: beforeText }, after: { [filename]: afterText } };
+    await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+  });
+
+  test.each([
+    ['Shell pure new assertion call', 'tests/sh-sql/pos1.test.sh', shBase,
+      shBase + 'assert_eq 2 2\n'],
+    ['Shell pure new non-shadowing helper and call', 'tests/sh-sql/pos2.test.sh', shBase,
+      shBase + 'check_pair() { assert_eq "$1" "$2"; }\ncheck_pair 2 2\n'],
+    ['Shell multiline fresh helper with local var and [ test ]', 'tests/sh-sql/pos3.test.sh', shBase,
+      shBase + 'check_extra() {\n  local actual="2"\n  [ "$actual" = "2" ]\n  assert_eq "$actual" "2"\n}\ncheck_extra\n'],
+    ['Shell comment with apostrophe and /dev/null 2>&1 redirection', 'tests/sh-sql/pos4.test.sh', shBase,
+      shBase + "# don't break existing assertions\nassert_eq \"ok\" \"ok\" >/dev/null 2>&1\n"],
+    ['SQL pure SELECT ok and SELECT is additions', 'supabase/tests/pgtap/900_pos1.sql', sqlBase,
+      sqlBase.replace('SELECT * FROM finish();\n', "SELECT ok(1 = 1, 'one');\nSELECT is(1 + 1, 2, 'two');\nSELECT * FROM finish();\n")],
+    ['SQL pure multiline SELECT is addition', 'supabase/tests/pgtap/900_pos2.sql', sqlBase,
+      sqlBase.replace('SELECT * FROM finish();\n', "SELECT is(\n  (SELECT 1 + 1),\n  2,\n  'multiline math'\n);\nSELECT * FROM finish();\n")],
+    ['SQL pure throws_ok with literal SELECT', 'supabase/tests/pgtap/900_pos3.sql', sqlBase,
+      sqlBase.replace('SELECT * FROM finish();\n', "SELECT throws_ok('SELECT 1 / 0', '22012', 'div zero');\nSELECT * FROM finish();\n")],
+    ['SQL comment containing backslash and literal backslash inside string', 'supabase/tests/pgtap/900_pos4.sql', sqlBase,
+      sqlBase.replace('SELECT * FROM finish();\n', "-- comment with \\i and /* not code\nSELECT ok('a\\\\b' = 'a\\\\b', 'literal backslash');\nSELECT * FROM finish();\n")],
+  ])('allows benign Shell/SQL positive control in CI and dispatch: %s', async (_, filename, beforeText, afterText) => {
+    const files = [{ filename, status: 'modified' }];
+    const blobs = { before: { [filename]: beforeText }, after: { [filename]: afterText } };
+    await expect(verdictFor(files, blobs)).resolves.toBe('No critical files changed');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
+  });
+
+  test('20k-line pure-addition hunks stay strictly linear O(n) for Shell and SQL', () => {
+    const shFn = 'tests/sh-sql/perf-20k.test.sh';
+    const shBig = Array.from({ length: 20000 }, (_, i) => `assert_eq ${i} ${i}\n`).join('');
+    const t0 = Date.now();
+    const shRes = classifyChanges([{ filename: shFn, status: 'modified' }], policy, {
+      before: { [shFn]: shBase },
+      after: { [shFn]: shBase + shBig },
+    });
+    const shMs = Date.now() - t0;
+    expect(shRes.critical).toEqual([]);
+    expect(shMs).toBeLessThan(500);
+
+    const sqlFn = 'supabase/tests/pgtap/900_perf_20k.sql';
+    const sqlBig = Array.from({ length: 20000 }, (_, i) => `SELECT is(${i}, ${i}, 'row ${i}');\n`).join('');
+    const t1 = Date.now();
+    const sqlRes = classifyChanges([{ filename: sqlFn, status: 'modified' }], policy, {
+      before: { [sqlFn]: sqlBase },
+      after: { [sqlFn]: sqlBase.replace('SELECT * FROM finish();\n', sqlBig + 'SELECT * FROM finish();\n') },
+    });
+    const sqlMs = Date.now() - t1;
+    expect(sqlRes.critical).toEqual([]);
+    expect(sqlMs).toBeLessThan(500);
+  });
+});
