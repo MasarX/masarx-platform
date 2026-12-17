@@ -25,7 +25,9 @@ import {
   deriveResponseStatus,
   buildRequestEnvelope,
   buildResponseEnvelope,
+  resolveTraceStepFailureStatus,
 } from './_webhook-tester/envelopes';
+import { deriveResponseStatus as helperDeriveResponseStatus } from './_helpers';
 
 const RECEIVER_READBACK_TEST_ADVANCE_MS = 2_000;
 const RECEIVER_READBACK_TEST_WINDOW_MS = 4_500;
@@ -100,31 +102,95 @@ describe('webhook-tester · derivation helpers', () => {
     expect(deriveResponseStatus([])).toBe(0);
   });
 
-  it('returns 400 when parse/verify step fails', () => {
+  it('derives HTTP status solely from trace_step_failure_class lookup metadata', () => {
+    expect(helperDeriveResponseStatus).toBe(deriveResponseStatus);
     expect(
       deriveResponseStatus([
-        { name: 'parse_payload', ok: false, ms: 1 },
+        { name: 'opaque_step', ok: false, ms: 1, failure_class: 'parse_error' },
         { name: 'shipments.create', ok: true, ms: 50 },
       ]),
     ).toBe(400);
-  });
-
-  it('returns 422 when mapping/validate step fails', () => {
+    expect(
+      deriveResponseStatus([
+        { name: 'opaque_step', ok: false, ms: 1, failure_class: 'verify_error' },
+      ]),
+    ).toBe(400);
     expect(
       deriveResponseStatus([
         { name: 'verify_signature', ok: true, ms: 1 },
-        { name: 'apply_mapping', ok: false, ms: 5 },
+        { name: 'opaque_step', ok: false, ms: 5, failure_class: 'mapping_error' },
       ]),
     ).toBe(422);
-  });
-
-  it('returns 500 when downstream step fails', () => {
     expect(
       deriveResponseStatus([
-        { name: 'verify_signature', ok: true, ms: 1 },
-        { name: 'shipments.create', ok: false, ms: 50 },
+        { name: 'opaque_step', ok: false, ms: 5, failure_class: 'validate_error' },
+      ]),
+    ).toBe(422);
+    expect(
+      deriveResponseStatus([
+        // Lookup failure_class overrides any substring present in the step name.
+        { name: 'parse_payload', ok: false, ms: 50, failure_class: 'downstream_error' },
       ]),
     ).toBe(500);
+  });
+
+  it('returns null (unclassified) when failure_class is missing or unknown and never guesses from step names', () => {
+    for (const stepName of [
+      'parse_payload',
+      'verify_signature',
+      'apply_mapping',
+      'validate_schema',
+      'bind_workflow',
+      'shipments.create',
+    ]) {
+      expect(
+        deriveResponseStatus([{ name: stepName, ok: false, ms: 5 }]),
+        `${stepName} without failure_class must not guess HTTP status`,
+      ).toBeNull();
+      expect(
+        deriveResponseStatus([{ name: stepName, ok: false, ms: 5, failure_class: 'not_in_lookup' }]),
+        `${stepName} with unknown failure_class must not guess HTTP status`,
+      ).toBeNull();
+      expect(resolveTraceStepFailureStatus({ name: stepName, ok: false, ms: 5 })).toBeNull();
+    }
+  });
+
+  it('marks unclassified failure explicitly in response envelope when failure_class is absent or unknown', () => {
+    const missingClassEnv = buildResponseEnvelope(
+      [{ name: 'parse_payload', ok: false, ms: 12 }],
+      12,
+      'auto',
+    );
+    expect(missingClassEnv.status).toBeNull();
+    expect(missingClassEnv.ok).toBe(false);
+    expect(missingClassEnv.unclassifiedFailure).toBe(true);
+    expect(missingClassEnv.body).toMatchObject({
+      accepted: false,
+      status: null,
+      failure_classification: 'unclassified',
+      message: 'Unclassified failure',
+      failed_step: 'parse_payload',
+      failure_class: null,
+      duration_ms: 12,
+    });
+
+    const unknownClassEnv = buildResponseEnvelope(
+      [{ name: 'validate_schema', ok: false, ms: 15, failure_class: 'unregistered_class' }],
+      15,
+      'auto',
+    );
+    expect(unknownClassEnv.status).toBeNull();
+    expect(unknownClassEnv.ok).toBe(false);
+    expect(unknownClassEnv.unclassifiedFailure).toBe(true);
+    expect(unknownClassEnv.body).toMatchObject({
+      accepted: false,
+      status: null,
+      failure_classification: 'unclassified',
+      message: 'Unclassified failure',
+      failed_step: 'validate_schema',
+      failure_class: 'unregistered_class',
+      duration_ms: 15,
+    });
   });
 
   it('builds a request envelope with method/url/headers/body', () => {
@@ -1511,5 +1577,74 @@ describe('webhook-tester · UI surface (market parity)', () => {
     expect(await screen.findByTestId('inspector-request')).toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: /response/i }));
     await waitFor(() => expect(screen.getByTestId('inspector-response')).toBeInTheDocument());
+  });
+
+  it('renders the lookup HTTP status for classified failed trace steps and unclassified failure when failure_class is missing', async () => {
+    const seedModeSpy = vi.spyOn(apiMod, 'isConsoleSeedModeEnabled').mockReturnValue(false);
+    const backendSpy = vi.spyOn(apiMod, 'hasConsoleLiveBackend').mockReturnValue(true);
+    const runSpy = vi
+      .spyOn(apiMod, 'runPluginTest')
+      .mockResolvedValueOnce({
+        ok: true,
+        plugin_id: 'plg_classified',
+        duration_ms: 48,
+        steps: [
+          { name: 'verify_signature', ok: true, ms: 8 },
+          { name: 'apply_mapping', ok: false, ms: 0, failure_class: 'mapping_error' },
+        ],
+      } as never)
+      .mockResolvedValueOnce({
+        ok: true,
+        plugin_id: 'plg_classified',
+        duration_ms: 32,
+        steps: [
+          { name: 'parse_payload', ok: false, ms: 0 },
+        ],
+      } as never);
+    const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource: string) => {
+      if (resource === 'integration_plugins') {
+        return {
+          rows: [{ id: 'plg_classified', name: 'Classified plugin', version: 'v1', vendor: 'MasarX' }],
+          total: 1,
+        };
+      }
+      if (resource === 'lookup_values') {
+        return {
+          rows: [{
+            id: 'payload_default',
+            value: 'default',
+            is_default: true,
+            metadata: { payload: { event: { type: 'shipment.created' } } },
+          }],
+          total: 1,
+        };
+      }
+      return { rows: [], total: 0 };
+    });
+    const user = userEvent.setup();
+    try {
+      window.history.replaceState({}, '', '/integrations/webhook-tester');
+      renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'] });
+      const runBtn = await screen.findByRole('button', { name: /^Run plugin check/ });
+
+      // 1) Classified failure (mapping_error -> HTTP 422 from trace_step_failure_class lookup).
+      await user.click(runBtn);
+      await user.click(screen.getByRole('tab', { name: /response/i }));
+      expect((await screen.findAllByText('Needs attention · HTTP 422')).length).toBeGreaterThanOrEqual(2);
+      expect(screen.queryByText('Unclassified failure')).not.toBeInTheDocument();
+
+      // 2) Missing failure_class on step named parse_payload -> Unclassified failure (never guessed 400).
+      await user.click(runBtn);
+      expect((await screen.findAllByText('Unclassified failure')).length).toBeGreaterThanOrEqual(2);
+      expect(screen.queryByText(/HTTP 400/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/HTTP 422/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/HTTP 500/)).not.toBeInTheDocument();
+    } finally {
+      window.history.replaceState({}, '', '/integrations/webhook-tester');
+      listSpy.mockRestore();
+      runSpy.mockRestore();
+      backendSpy.mockRestore();
+      seedModeSpy.mockRestore();
+    }
   });
 });

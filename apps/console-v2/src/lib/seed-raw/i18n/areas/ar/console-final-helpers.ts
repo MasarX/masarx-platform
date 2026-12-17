@@ -31,6 +31,7 @@ const messages: CatalogShape<typeof English> = {
     },
     webhookEnvelope: {
       noRunYet: 'لم يُنفَّذ أي تشغيل بعد',
+      unclassifiedFailure: 'فشل غير مصنّف',
     },
     webhookReplay: {
       inboxEventReference: 'حدث صندوق الوارد {id}',

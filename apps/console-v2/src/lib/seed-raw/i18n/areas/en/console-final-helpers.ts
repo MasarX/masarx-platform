@@ -29,6 +29,7 @@ const messages = {
     },
     webhookEnvelope: {
       noRunYet: 'no run yet',
+      unclassifiedFailure: 'Unclassified failure',
     },
     webhookReplay: {
       inboxEventReference: 'Inbox event {id}',

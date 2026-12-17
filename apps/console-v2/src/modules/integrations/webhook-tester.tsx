@@ -39,6 +39,7 @@ import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 import {
   buildRequestEnvelope,
   buildResponseEnvelope,
+  resolveTraceStepFailureStatus,
   type ForcedStatus,
   type TraceStep,
 } from './_webhook-tester/envelopes';
@@ -601,90 +602,6 @@ async function refreshReceiverDirectoryReadback(
   }
   return null;
 }
-
-// ---------- helpers (testable, exported for unit tests) ----------
-
-// Cycle E P1 #8 closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT): canonical
-// failure-class taxonomy lives in `lookups.trace_step_failure_class` with
-// `metadata.http_status` per row. The trace emitter SHOULD populate
-// `failure_class` on failed steps; when it does, the resolver below picks
-// the canonical HTTP status code. Until the emitter ships, the legacy
-// substring-on-step-name fallback below is the documented P3-deferred path
-// (TODO: drop once `failure_class` is universally emitted).
-/*
-function _legacyDeriveResponseStatus(steps: TraceStep[]): number {
-  if (!steps.length) return 0;
-  const failed = steps.find((s) => !s.ok);
-  if (!failed) return 200;
-
-  // Canonical-first: read failure_class metadata when present.
-  const failureClass = (failed as { failure_class?: string }).failure_class;
-  if (failureClass) {
-    const row = lookupRow('trace_step_failure_class', String(failureClass)) as
-      | { metadata?: { http_status?: number } }
-      | null;
-    const code = row?.metadata?.http_status;
-    if (typeof code === 'number') return code;
-  }
-
-  // TODO (P3-deferred): drop this substring fallback once the trace
-  // emitter consistently populates `failure_class` from
-  // `trace_step_failure_class`. Tracked in
-  // __audit__/SCHEMA-DRIFT/INTEGRATIONS.md.
-  const name = String(failed.name).toLowerCase();
-  if (name.includes('parse') || name.includes('verify')) return 400;
-  if (name.includes('validate') || name.includes('mapping')) return 422;
-  return 500;
-}
-
-function _legacyBuildRequestEnvelope(plugin: IntegrationPlugin | undefined, payloadJson: string) {
-  // Cycle E P3 #19 closure: surface absent plugin selection explicitly via
-  // `<no-plugin>` rather than the silent `unknown` fallback that masked
-  // the gap. Header still strips an empty x-webhook-source.
-  const id = plugin?.id ?? '<no-plugin>';
-  return {
-    method: 'POST',
-    url: `/webhook-receiver/${id}`,
-    headers: {
-      'content-type': 'application/json',
-      'x-correlation-id': '<uuid>',
-      'x-webhook-source': plugin?.id ?? '',
-    },
-    body: payloadJson,
-  };
-}
-
-function _legacyBuildResponseEnvelope(
-  steps: TraceStep[],
-  durationMs: number,
-  forcedStatus: ForcedStatus,
-) {
-  const status = forcedStatus === 'auto' ? _legacyDeriveResponseStatus(steps) : Number(forcedStatus);
-  const ok = status >= 200 && status < 300;
-  const body =
-    status === 0
-      ? { ok: false, message: 'no run yet' }
-      : ok
-      ? { accepted: true, processed_steps: steps.length, duration_ms: durationMs }
-      : {
-          accepted: false,
-          status,
-          failed_step: steps.find((s) => !s.ok)?.name ?? null,
-          duration_ms: durationMs,
-        };
-  return {
-    status,
-    ok,
-    headers: {
-      'content-type': 'application/json',
-      'x-correlation-id': '<uuid>',
-      'x-trace-step-count': String(steps.length),
-    },
-    body,
-  };
-}
-
-*/
 
 // ---------- module ----------
 
@@ -1373,6 +1290,7 @@ export function WebhookTesterModule() {
   //      4xx → warn, 5xx → danger, 0 → neutral). No hardcoded value-to-tone
   //      ternary on canonical values.
   const statusTone: ChipKind = (() => {
+    if (responseEnvelope.unclassifiedFailure || responseEnvelope.status === null) return 'danger';
     const code = responseEnvelope.status;
     if (code === 0) return 'neutral';
     const canonical = lookupRow('webhook_forced_status', String(code));
@@ -1381,6 +1299,15 @@ export function WebhookTesterModule() {
     if (code >= 400) return 'warn';
     return 'good';
   })();
+  const pluginResponseChipLabel = responseEnvelope.ok
+    ? t('integrationsWebhookTester.webhookTesterModule.completed')
+    : responseEnvelope.unclassifiedFailure
+      ? t('integrationsWebhookTester.webhookTesterModule.unclassifiedFailure')
+      : responseEnvelope.status != null
+        ? fill(t('integrationsWebhookTester.webhookTesterModule.failedWithHttpStatus'), {
+            status: String(responseEnvelope.status),
+          })
+        : t('integrationsWebhookTester.webhookTesterModule.needsAttention');
 
   return (
     <div className="page">
@@ -1923,7 +1850,16 @@ export function WebhookTesterModule() {
                     <div className="timeline__body">
                       <div className="timeline__action">{formatTraceStepLabel(s.name)}</div>
                       <div className="timeline__detail mono">
-                        {s.ok ? t('integrationsWebhookTester.webhookTesterModule.completed') : t('integrationsWebhookTester.webhookTesterModule.needsAttention')}
+                        {s.ok
+                          ? t('integrationsWebhookTester.webhookTesterModule.completed')
+                          : (() => {
+                              const stepStatus = resolveTraceStepFailureStatus(s);
+                              return stepStatus !== null
+                                ? fill(t('integrationsWebhookTester.webhookTesterModule.failedWithHttpStatus'), {
+                                    status: String(stepStatus),
+                                  })
+                                : t('integrationsWebhookTester.webhookTesterModule.unclassifiedFailure');
+                            })()}
                       </div>
                     </div>
                   </div>
@@ -1946,7 +1882,7 @@ export function WebhookTesterModule() {
                 {hasRun ? (
                   <span style={{ marginInlineStart: '6px' }}>
                     <Chip
-                      label={responseEnvelope.ok ? t('integrationsWebhookTester.webhookTesterModule.completed') : t('integrationsWebhookTester.webhookTesterModule.needsAttention')}
+                      label={pluginResponseChipLabel}
                       kind={statusTone}
                       size="xs"
                     />
@@ -2108,7 +2044,7 @@ export function WebhookTesterModule() {
                       label={t('integrationsWebhookTester.webhookTesterModule.outcome')}
                       value={
                         <Chip
-                          label={responseEnvelope.ok ? t('integrationsWebhookTester.webhookTesterModule.completed') : t('integrationsWebhookTester.webhookTesterModule.needsAttention')}
+                          label={pluginResponseChipLabel}
                           kind={statusTone}
                           size="xs"
                         />

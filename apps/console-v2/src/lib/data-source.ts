@@ -9750,7 +9750,13 @@ export interface RunPluginTestResult extends Record<string, unknown> {
   plugin_version_id?: string;
   validation_run_id?: string;
   duration_ms: number;
-  steps: Array<Record<string, unknown>>;
+  steps: Array<{
+    name: string;
+    ok: boolean;
+    ms: number;
+    failure_class?: string | null;
+    [key: string]: unknown;
+  }>;
   correlation_id?: string;
   settings_resolution_id?: string;
 }
