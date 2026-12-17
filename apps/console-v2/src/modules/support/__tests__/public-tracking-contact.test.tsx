@@ -82,8 +82,16 @@ const MESSAGE_DIRECTORY = MESSAGES.map((m) => ({
   has_artifact: false,
 }));
 
+// A customer change request from tracking (not a contact case) keeps its review panel, which now loads on demand.
+const REVIEW_CASE = {
+  ...contactCase('case_tracking_review', 'reschedule_date', 'Reschedule request', '2026-12-17T06:00:00Z'),
+  request_source: 'public_tracking',
+  request_outcome: 'pending_review',
+  metadata: { tracking_number: TRACKING, request_outcome: 'pending_review' },
+};
+
 const ROWS: Record<string, Array<Record<string, unknown>>> = {
-  support_cases: [COURIER_CASE, SUPPORT_CASE],
+  support_cases: [COURIER_CASE, SUPPORT_CASE, REVIEW_CASE],
   support_case_directory: [],
   support_messages: MESSAGES,
   support_message_directory: MESSAGE_DIRECTORY,
@@ -124,7 +132,7 @@ describe.each([
 
     const thread = await screen.findByTestId('support-thread');
     expect(within(thread).getByTestId('support-thread-subject')).toHaveTextContent(copy.subjectCourier);
-    const panel = within(thread).getByTestId('public-tracking-contact-panel');
+    const panel = await within(thread).findByTestId('public-tracking-contact-panel');
     expect(panel).toHaveAttribute('data-contact-kind', 'courier');
     expect(within(panel).getByText(copy.title)).toBeInTheDocument();
     expect(within(panel).getByText(copy.deliveryCourier)).toBeInTheDocument();
@@ -148,10 +156,25 @@ describe.each([
 
     const thread = await screen.findByTestId('support-thread');
     expect(within(thread).getByTestId('support-thread-subject')).toHaveTextContent('Where is my parcel?');
-    const panel = within(thread).getByTestId('public-tracking-contact-panel');
+    const panel = await within(thread).findByTestId('public-tracking-contact-panel');
     expect(panel).toHaveAttribute('data-contact-kind', 'support');
     expect(within(panel).getByText(copy.deliverySupport)).toBeInTheDocument();
     expect(thread.textContent).not.toMatch(RAW_KEYS);
+  });
+});
+
+describe('public tracking review panel', () => {
+  it('still shows the change request review on a public tracking case and no contact panel', async () => {
+    vi.stubEnv('VITE_USE_SEED', 'true');
+    mockContactCases();
+    renderWithProviders(<SupportCasesModule />, { locale: 'en', capabilities: ['all'] });
+
+    fireEvent.click(await screen.findByTestId(`queue-row-${REVIEW_CASE.id}`));
+    const thread = await screen.findByTestId('support-thread');
+    const review = await within(thread).findByTestId('public-tracking-review-panel');
+    expect(within(review).getByText(TRACKING)).toBeInTheDocument();
+    expect(within(review).getByTestId('public-tracking-review-actions')).toBeInTheDocument();
+    expect(within(thread).queryByTestId('public-tracking-contact-panel')).toBeNull();
   });
 });
 
