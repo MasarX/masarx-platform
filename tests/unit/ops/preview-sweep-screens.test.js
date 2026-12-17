@@ -155,9 +155,9 @@ describe('dashboard fixture state', () => {
 });
 
 describe('core screen fixture reads', () => {
-  async function rpc(state, name, body = {}) {
+  async function rpc(state, name, body = {}, role = 'finance_viewer') {
     const fixture = createFixture();
-    const account = fixture.session('finance_viewer', state);
+    const account = fixture.session(role, state);
     const result = {};
     const payload = Buffer.from(JSON.stringify(body));
     await fixture.handle({
@@ -193,6 +193,16 @@ describe('core screen fixture reads', () => {
     const thresholds = await rpc('plans', 'resolve_console_settings_v1', { p_category: 'route_plan_thresholds' });
     expect(thresholds.status).toBe(200);
     expect(thresholds.body[0].value).toEqual({ fail_count_warn: 2 });
+  });
+
+  test.each(['queue', 'tasks'])('blocks dispatcher manual review reads on %s', async screen => {
+    const { role, region } = coreScreens.console.find(entry => entry.screen === screen);
+    // The first screen opens the session shared by all dispatcher routes.
+    const state = coreScreens.console.find(entry => entry.role === role).screen;
+    await expect(rpc(state, 'ui_list_resource_v1', { p_resource: 'manual_review_tasks' }, role)).resolves.toEqual({
+      status: 403, body: { code: '42501', message: 'Missing required capability: manual_review.read' },
+    });
+    expect(region).toBe(`[data-testid="console-manual-review-${screen}-blocked"]`);
   });
 
   test('registers manual review tasks only for the core screens', async () => {

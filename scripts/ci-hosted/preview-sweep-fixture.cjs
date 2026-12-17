@@ -49,8 +49,8 @@ const shipmentsNavigation = {
 const coreScreens = {
   console: [
     { screen: 'dispatch', path: '/operations/routes', role: 'dispatcher', region: '[data-testid="console-route-operations-ready"]' },
-    { screen: 'queue', path: '/workflows/queue', role: 'dispatcher', region: '[data-testid="console-manual-review-queue-ready"]' },
-    { screen: 'tasks', path: '/workflows/tasks', role: 'dispatcher', region: '[data-testid="console-manual-review-tasks-ready"]' },
+    { screen: 'queue', path: '/workflows/queue', role: 'dispatcher', region: '[data-testid="console-manual-review-queue-blocked"]' },
+    { screen: 'tasks', path: '/workflows/tasks', role: 'dispatcher', region: '[data-testid="console-manual-review-tasks-blocked"]' },
   ],
   'console-v2': [
     { screen: 'home', path: '/', role: 'dispatcher', region: '.state--empty' },
@@ -82,12 +82,18 @@ const screenSettings = {
   cod_policy: { handover_sla_hours: 48, variance_tolerance_sar: 0, handover: { window_hours: 48, variance_threshold_sar: 0 } },
   route_plan_thresholds: { fail_count_warn: 2 },
 };
-// The Next.js Console workflow queue and task screens read manual review tasks, which the fixture lists empty.
+// The Next.js Console workflow queue and task screens read manual review tasks, which the dispatcher cannot read.
 const screenRegistry = {
   resources: [...registry.resources, {
     key: 'manual_review_tasks', relation: 'manual_review_tasks', capability_read: 'manual_review.read',
     label: 'Manual review tasks', label_ar: 'مهام المراجعة اليدوية', id_column: 'id',
     columns: [{ key: 'id', label: 'Reference', label_ar: 'المرجع' }],
+  }],
+};
+const journeyRegistry = {
+  resources: [{
+    key: 'route_plans', relation: 'route_plans', label: 'Route plans',
+    capability_read: 'route_plans.read', id_column: 'id', columns: [],
   }],
 };
 const journeyNavigation = [
@@ -138,18 +144,15 @@ function createFixture(credentials = {}) {
     const { identity, state, pending, shipment } = entry;
     const senderJourney = state === 'journey' && identity.user.user_type === 'sender_user';
     const operatorJourney = state === 'journey' && identity.user.user_type === 'ops_admin';
+    const activeRegistry = senderJourney ? senderRegistry : operatorJourney ? operatorRegistry
+      : state === 'journey' ? journeyRegistry : screenStates.has(state) ? screenRegistry : registry;
     switch (rpc) {
       case 'ui_me_v1': return reply(200, identity);
       case 'ui_navigation_v1': return reply(200, { sections: state === 'journey' && !senderJourney && !operatorJourney
         ? journeyNavigation : [shipmentsNavigation] });
       case 'ui_read_registry_v1':
         if (state === 'error') return reply(400, { code: 'P0001', message: 'Synthetic read failure' });
-        if (senderJourney) return reply(200, senderRegistry);
-        if (operatorJourney) return reply(200, operatorRegistry);
-        return reply(200, state === 'journey' ? { resources: [{
-          key: 'route_plans', relation: 'route_plans', label: 'Route plans',
-          capability_read: 'route_plans.read', id_column: 'id', columns: [],
-        }] } : screenStates.has(state) ? screenRegistry : registry);
+        return reply(200, activeRegistry);
       case 'ui_command_registry_v1': return reply(200, { commands: [] });
       case 'ui_resource_metrics_v1': return reply(200, { total: 0, columns: {} });
       case 'list_lookup_values_catalog_json_v1':
@@ -204,13 +207,15 @@ function createFixture(credentials = {}) {
       }
       case 'ui_list_resource_v1': {
         const { p_resource: resource, p_filters: filters } = await readBody(request);
+        const definition = activeRegistry.resources.find(({ key }) => key === resource);
+        const required = definition?.capability_read ?? (resource === 'shipments' ? readCapability : null);
+        if (required && !identity.capabilities.includes(required)) {
+          return reply(403, { code: '42501', message: `Missing required capability: ${required}` });
+        }
         if (operatorJourney && resource === 'service_offering_directory') {
           return reply(200, { ...emptyList, items: [serviceOffering], total: 1 });
         }
         if (resource !== 'shipments') return reply(200, emptyList);
-        if (!identity.capabilities.includes(readCapability)) {
-          return reply(403, { code: '42501', message: 'Missing required capability: shipments.read' });
-        }
         if (operatorJourney) {
           const focus = filters?.tracking_number;
           return reply(200, !focus || focus === shipment.tracking_number
