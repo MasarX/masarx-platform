@@ -9,6 +9,7 @@ import {
   resolveExpectedActionStats,
 } from "./utils/action-matrix";
 import { runWithRuntimeErrors } from "./utils/runtime-errors";
+import { PORTAL_CUSTOMER_LIST_RESOURCES } from "./utils/core-resource";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
@@ -142,6 +143,15 @@ test.describe("portal action stats matrix", () => {
               const emptyLabel = page.locator(
                 '[data-testid="portal-resource-actions-empty"]'
               );
+
+              if (PORTAL_CUSTOMER_LIST_RESOURCES.has(resourceKey)) {
+                // The customer list never shows the operator action summary.
+                await expect(emptyLabel).toHaveCount(0);
+                await expect(configuredBadge).toHaveCount(0);
+                await expect(availableBadge).toHaveCount(0);
+                await expect(blockedBadge).toHaveCount(0);
+                return;
+              }
 
               if (stats.total === 0) {
                 await expect(emptyLabel).toBeVisible();

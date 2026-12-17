@@ -47,15 +47,24 @@ describe("dashboard health readiness", () => {
 
   function createPage(appKey: "console" | "portal" = "console") {
     const dispose = jest.fn(async () => undefined);
+    type MockLocator = { selector: string; matched?: boolean };
+    const intersect = (left: MockLocator) => (right: MockLocator) => ({
+      selector: `${left.selector} & ${right.selector}`,
+      matched: left.matched !== false && right.matched !== false,
+    });
     const locator = (selector: string): object => ({
       selector,
       count: async () => selector === `[data-testid="${appKey}-app-shell-sidebar"]` ? 1 : 0,
       first: () => locator(selector),
       locator: (child: string) => locator(`${selector} ${child}`),
-      getByText: (value: string, options: { exact: boolean }) => ({
-        selector: `${selector} exact email`,
-        matched: options.exact && value === renderedEmail,
-      }),
+      and: intersect({ selector }),
+      getByText: (value: string, options: { exact: boolean }) => {
+        const text = {
+          selector: `${selector} exact email`,
+          matched: options.exact && value === renderedEmail,
+        };
+        return { ...text, and: intersect(text) };
+      },
     });
     const waitForFunction = jest.fn(async (check: typeof predicate, app: string) => {
       predicate = check;
@@ -120,7 +129,11 @@ describe("dashboard health readiness", () => {
       expect(dispose).toHaveBeenCalledTimes(1);
       expect(assertions.slice(0, 3)).toEqual([
         { selector: `[data-testid="${appKey}-dashboard-ready"]`, count: 1, timeout: 10_000 },
-        { selector: `[data-testid="${appKey}-dashboard-ready"] exact email`, count: 1, timeout: 10_000 },
+        {
+          selector: `[data-testid="${appKey}-dashboard-ready"] [data-evidence-mask="dashboard-identity"] exact email & [data-testid="${appKey}-dashboard-ready"] [data-evidence-mask="dashboard-identity"] bdi`,
+          count: 1,
+          timeout: 10_000,
+        },
         { selector: `[data-testid="${appKey}-dashboard-health"]`, count: 1, timeout: 10_000 },
       ]);
       expect(assertions.at(-1)?.selector).toBe(`[data-testid="${appKey}-app-shell-sidebar"] :scope > .opacity-0`);

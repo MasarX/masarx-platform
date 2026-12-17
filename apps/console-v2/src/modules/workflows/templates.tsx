@@ -886,7 +886,7 @@ interface TemplateCardProps {
 
 function TemplateCard({ template, isActive, matchedRunsCount, lastRunStatus, directoryRow, onClick }: TemplateCardProps) {
   const t = useTemplatesT();
-  const { fmtNumber } = useI18n();
+  const { fmtNumber, tCount } = useI18n();
   // W22 — when the canonical projection row is present, prefer its
   // counters (active_run_count + total_run_count + last_run_status)
   // over the legacy FE-side join. Falls back to FE-side counters on
@@ -950,7 +950,7 @@ function TemplateCard({ template, isActive, matchedRunsCount, lastRunStatus, dir
       </div>
       <div className="wf-tpl-card__row3">
         <Chip label={displayWorkflowEventLabel(template.trigger)} kind="info" size="xs" />
-        <span className="wf-tpl-card__runs mono">{fill(t('card.runs'), { count: fmtNumber(totalRuns) })}</span>
+        <span className="wf-tpl-card__runs mono">{tCount('workflowTemplates.card.runs', totalRuns)}</span>
         {activeRuns !== null && activeRuns > 0 ? (
           <Chip label={fill(t('card.active'), { count: fmtNumber(activeRuns) })} kind="info" size="xs" />
         ) : null}

@@ -2,7 +2,7 @@ name: Privacy on push
 
 'on':
   push:
-    branches-ignore: [main, 'gh-readonly-queue/**']
+    branches: ['**']
 
 permissions:
   contents: read
@@ -26,7 +26,9 @@ jobs:
         with:
           ref: refs/heads/${{ github.event.repository.default_branch }}
           fetch-depth: 1
-          sparse-checkout: scripts/ci-hosted
+          sparse-checkout: |
+            scripts/ci-hosted
+            config/ci
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
         with:
@@ -37,14 +39,26 @@ jobs:
         env:
           PRIVACY_BEFORE: ${{ github.event.before }}
           PRIVACY_AFTER: ${{ github.event.after }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           zero=0000000000000000000000000000000000000000
-          if [[ ! "$PRIVACY_BEFORE" =~ ^[a-f0-9]{40}$ || ! "$PRIVACY_AFTER" =~ ^[a-f0-9]{40}$ ||
+          if [[ -z "${DEFAULT_BRANCH:-}" || ! "$PRIVACY_BEFORE" =~ ^[a-f0-9]{40}$ || ! "$PRIVACY_AFTER" =~ ^[a-f0-9]{40}$ ||
                 "$PRIVACY_AFTER" == "$zero" || "$PRIVACY_AFTER" != "$GITHUB_SHA" ]]; then
             echo "::error::Invalid push event range"
             exit 1
           fi
           default_base=$(git rev-parse HEAD)
+          is_default_branch=false
+          if [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
+            is_default_branch=true
+            if [[ "$PRIVACY_BEFORE" == "$PRIVACY_AFTER" ]]; then
+              echo "::error::Invalid push event range"
+              exit 1
+            fi
+            push_base="$PRIVACY_BEFORE"
+          else
+            push_base="$default_base"
+          fi
           tips=("$default_base" "$PRIVACY_AFTER")
           if [[ "$PRIVACY_BEFORE" != "$zero" ]]; then
             tips+=("$PRIVACY_BEFORE")
@@ -56,4 +70,9 @@ jobs:
           git config remote.origin.promisor true
           git config remote.origin.partialclonefilter blob:none
           git fetch --no-tags --filter=blob:none "${history[@]}" origin "${tips[@]}"
-          node scripts/ci-hosted/privacy-check.cjs --push "$PRIVACY_BEFORE" "$PRIVACY_AFTER" "$GITHUB_REF" "$default_base"
+          status=0
+          node scripts/ci-hosted/privacy-check.cjs --push "$PRIVACY_BEFORE" "$PRIVACY_AFTER" "$GITHUB_REF" "$push_base" || status=$?
+          if [[ "$is_default_branch" == true ]]; then
+            GITHUB_EVENT_NAME=push node scripts/ci-hosted/identity-guard.cjs || status=$?
+          fi
+          exit "$status"

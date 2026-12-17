@@ -33,6 +33,25 @@ function jq(args, input) {
 }
 
 describe('release workflow contract', () => {
+  test('keeps the retired provenance workflow inert', () => {
+    const stubPath = path.resolve(__dirname, '../../../.github/workflows/provenance-on-tag.yml');
+    const stub = yaml.parse(fs.readFileSync(stubPath, 'utf8'));
+    expect(stub).toStrictEqual({
+      name: 'Provenance on tag',
+      on: { workflow_dispatch: null },
+      permissions: {},
+      env: { NPM_CONFIG_IGNORE_SCRIPTS: 'true' },
+      jobs: {
+        retired: {
+          if: false,
+          'runs-on': 'ubuntu-24.04',
+          'timeout-minutes': 1,
+          steps: [{ run: 'true' }],
+        },
+      },
+    });
+  });
+
   test('runs only on version tag pushes', () => {
     expect(workflow.on).toEqual({ push: { tags: ['v*', '!v*-rc.*'] } });
     expect(workflow.on.workflow_dispatch).toBeUndefined();
@@ -176,9 +195,12 @@ describe('release admission behavior', () => {
 
   const scheduled = { ...mergeGroup, event: 'schedule', head_branch: 'main' };
   const dispatched = { ...scheduled, event: 'workflow_dispatch' };
+  const nightlyGate = { ...success, name: 'nightly-gate' };
+  const nestedNightlyGate = { ...nightlyGate, name: 'tier3 / nightly-gate' };
   const scanned = { ...success, name: 'code-scanning-gate' };
+  const nestedScan = { ...scanned, name: 'tier3 / code-scanning-gate' };
   const newerPublicSuccess = { ...newerFailure, conclusion: 'success' };
-  const rerunScanned = { ...scanned, id: 3, check_suite: { id: 13 } };
+  const rerunNightlyGate = { ...nightlyGate, id: 3, check_suite: { id: 13 } };
   testJq.each([
     ['pull-request-only success', [pullRequest], [{ ...newerFailure, conclusion: 'success' }], false],
     ['merge-group success for a different SHA', [differentSha], [{ ...success, head_sha: differentSha.head_sha }], false],
@@ -193,25 +215,42 @@ describe('release admission behavior', () => {
     ['scheduled public CI on another branch', [{ ...scheduled, head_branch: 'dev' }], [success], false],
     ['manually dispatched public CI on another branch', [{ ...dispatched, head_branch: 'dev' }], [success], false],
     ['pull request with a main head branch', [{ ...scheduled, event: 'pull_request' }], [success], false],
-    ['scheduled Tier 3 success', [], [], true, [scheduled], [scanned]],
-    ['manually dispatched Tier 3 success', [], [], true, [dispatched], [scanned]],
-    ['Tier 3 success on another branch', [], [], false, [{ ...scheduled, head_branch: 'dev' }], [scanned]],
-    ['Tier 3 success on a pull request', [], [], false, [{ ...scheduled, event: 'pull_request' }], [scanned]],
+    ['scheduled Tier 3 success', [], [], true, [scheduled], [nightlyGate]],
+    ['manually dispatched Tier 3 success', [], [], true, [dispatched], [nightlyGate]],
+    ['scheduled nested Tier 3 success', [], [], true, [scheduled], [nestedNightlyGate]],
+    ['nested success from case-variant main', [], [], false, [{ ...dispatched, head_branch: 'Main' }], [nestedNightlyGate]],
+    ['new nested Tier 3 failure after historical success', [], [], false, [scheduled], [
+      nightlyGate, { ...nestedNightlyGate, id: 2, conclusion: 'failure' },
+    ]],
+    ['Tier 3 success on another branch', [], [], false, [{ ...scheduled, head_branch: 'dev' }], [nightlyGate]],
+    ['Tier 3 success on a pull request', [], [], false, [{ ...scheduled, event: 'pull_request' }], [nightlyGate]],
     ['Tier 3 suite with only the reusable hosted CI success', [], [], false, [scheduled], []],
-    ['successful scanning check from a different suite', [], [], false, [scheduled], [{ ...scanned, check_suite: { id: 12 } }]],
+    ['successful nightly gate check from a different suite', [], [], false, [scheduled], [{ ...nightlyGate, check_suite: { id: 12 } }]],
     ['newer Tier 3 failure over eligible public CI', [mergeGroup], [success], false,
-      [{ ...scheduled, check_suite_id: 12 }], [{ ...newerFailure, name: scanned.name }]],
+      [{ ...scheduled, check_suite_id: 12 }], [{ ...newerFailure, name: nightlyGate.name }]],
     ['older Tier 3 failure alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
-      [newerPublicSuccess], false, [scheduled], [{ ...scanned, conclusion: 'failure' }]],
-    ['older skipped Tier 3 scan alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
-      [newerPublicSuccess], false, [scheduled], [{ ...scanned, conclusion: 'skipped' }]],
-    ['older incomplete Tier 3 scan alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
-      [newerPublicSuccess], false, [scheduled], [{ ...scanned, status: 'in_progress', conclusion: null }]],
-    ['successful Tier 3 rerun after a failed scan and newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], false, [scheduled], [{ ...nightlyGate, conclusion: 'failure' }]],
+    ['older skipped Tier 3 nightly gate alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], false, [scheduled], [{ ...nightlyGate, conclusion: 'skipped' }]],
+    ['older incomplete Tier 3 nightly gate alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
+      [newerPublicSuccess], false, [scheduled], [{ ...nightlyGate, status: 'in_progress', conclusion: null }]],
+    ['successful Tier 3 rerun after a failed nightly gate and newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
       [newerPublicSuccess], true, [scheduled, { ...dispatched, check_suite_id: 13 }],
-      [{ ...scanned, conclusion: 'failure' }, rerunScanned]],
-    ['newer public CI failure after a successful Tier 3 scan', [{ ...dispatched, check_suite_id: 12 }],
-      [newerFailure], false, [scheduled], [scanned]],
+      [{ ...nightlyGate, conclusion: 'failure' }, rerunNightlyGate]],
+    ['newer public CI failure after a successful Tier 3 nightly gate', [{ ...dispatched, check_suite_id: 12 }],
+      [newerFailure], false, [scheduled], [nightlyGate]],
+    ['code-scanning-gate pass with nightly-gate absent after failed ci-gate', [mergeGroup],
+      [{ ...success, conclusion: 'failure' }], false, [{ ...scheduled, check_suite_id: 12 }],
+      [{ ...scanned, id: 2, check_suite: { id: 12 } }]],
+    ['code-scanning-gate pass with nightly-gate skipped after failed ci-gate', [mergeGroup],
+      [{ ...success, conclusion: 'failure' }], false, [{ ...scheduled, check_suite_id: 12 }],
+      [{ ...scanned, id: 2, check_suite: { id: 12 } }, { ...nightlyGate, id: 3, check_suite: { id: 12 }, conclusion: 'skipped' }]],
+    ['code-scanning-gate failure over older passing ci-gate', [mergeGroup],
+      [success], false, [{ ...scheduled, check_suite_id: 12 }],
+      [{ ...scanned, id: 2, check_suite: { id: 12 }, conclusion: 'failure' }]],
+    ['nested code-scanning-gate failure over older passing ci-gate', [mergeGroup],
+      [success], false, [{ ...scheduled, check_suite_id: 12 }],
+      [{ ...nestedScan, id: 2, check_suite: { id: 12 }, conclusion: 'failure' }]],
     ['merge-group success on a different queue', [{ ...mergeGroup, head_branch: 'gh-readonly-queue/dev/pr-1-fixture' }], [success], false],
     ['merge-group success with a missing queue', [{ ...mergeGroup, head_branch: null }], [success], false],
     ['push to a different branch', [{ ...mergeGroup, event: 'push', head_branch: 'dev' }], [success], false],
@@ -228,7 +267,7 @@ describe('release admission behavior', () => {
             printf '%s' "$FIXTURE_TIER3_RUNS" ;;
           "repos/example/platform/commits/$FIXTURE_SHA/check-runs?check_name=ci-gate&filter=all&per_page=100")
             printf '%s' "$FIXTURE_CHECKS" ;;
-          "repos/example/platform/commits/$FIXTURE_SHA/check-runs?check_name=code-scanning-gate&filter=all&per_page=100")
+          "repos/example/platform/commits/$FIXTURE_SHA/check-runs?filter=all&per_page=100")
             printf '%s' "$FIXTURE_TIER3_CHECKS" ;;
           *) return 2 ;;
         esac

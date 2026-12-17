@@ -336,6 +336,7 @@ interface BranchChoiceRow extends Record<string, unknown> {
 // ─── Page-level module ────────────────────────────────────────────────────
 export function VehiclesModule() {
   const t = useT();
+  const tCount = useTCount();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.FLEET_READ);
   const drawer = useDrawer();
@@ -472,7 +473,7 @@ export function VehiclesModule() {
     modal.open({
       title: rows.length === 1
         ? fill(t('fleetVehicles.oos.titleOne'), { plate: rows[0]?.plate ?? rows[0]?.plate_number ?? '' })
-        : fill(t('fleetVehicles.oos.titleMany'), { n: rows.length }),
+        : tCount('fleetVehicles.oos.titleMany', rows.length),
       body: (
         <MarkVehicleOosBody
           vehicles={rows}
@@ -1205,6 +1206,8 @@ function MarkVehicleOosBody({
 }) {
   const fieldId = useId();
   const t = useT();
+  const tCount = useTCount();
+  const { fmtNumber } = useI18n();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const trimmedReason = reason.trim();
@@ -1228,7 +1231,7 @@ function MarkVehicleOosBody({
       pushToast(
         vehicles.length === 1
           ? fill(t('fleetVehicles.oos.doneOne'), { plate: vehicles[0]?.plate ?? vehicles[0]?.plate_number ?? '' })
-          : fill(t('fleetVehicles.oos.doneMany'), { ok: okCount, n: vehicles.length }),
+          : fill(tCount('fleetVehicles.oos.doneMany', vehicles.length), { ok: fmtNumber(okCount) }),
         okCount === vehicles.length ? 'good' : 'warn',
       );
       onDone();
@@ -2837,7 +2840,7 @@ function PayloadDetail({ payload }: { payload: Record<string, unknown> }) {
         </div>
       ))}
       {entries.length > 8 ? (
-        <span className="state__hint">{fill(t('fleetVehicles.payload.moreHidden'), { n: entries.length - 8 })}</span>
+        <span className="state__hint">{tCount('fleetVehicles.payload.moreHidden', entries.length - 8)}</span>
       ) : null}
     </div>
   );

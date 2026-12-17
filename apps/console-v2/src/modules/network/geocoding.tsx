@@ -732,7 +732,7 @@ function AddressGeocodeAction({
 export function GeocodingModule() {
   const { scope, currentTenantId } = useIdentity();
   const go = useConsoleNavigator();
-  const { t, fmtNumber, fmtDateTime } = useI18n();
+  const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const canRead = useCapability(CAP.NETWORK_READ);
@@ -1921,9 +1921,9 @@ export function GeocodingModule() {
           <div>
             <div className="section-eyebrow" style={{ padding: 0 }}>{t('geocoding.map.coverage')}</div>
             <div className="state__hint">
-              {fill(t('geocoding.map.plotted'), { n: fmtNumber(geocodePoints.length) })}
+              {tCount('geocoding.map.plotted', geocodePoints.length)}
               {missingCoordinateCount > 0
-                ? fill(t('geocoding.map.missing'), { n: fmtNumber(missingCoordinateCount) })
+                ? tCount('geocoding.map.missing', missingCoordinateCount)
                 : ''}
             </div>
           </div>
@@ -2023,6 +2023,7 @@ function GeocodeAttemptVariantSummary({
   onOpenAttempt: (attempt: GeocodingAttemptRow) => void;
 }) {
   const t = useT();
+  const tCount = useTCount();
   const latest = attempts[0];
   const manualReview = attempts.find((attempt) =>
     isManualReviewExecution(
@@ -2091,7 +2092,7 @@ function GeocodeAttemptVariantSummary({
         />
         <PolicySignal
           label={t('geocoding.variants.providerMix')}
-          value={providerCount ? fill(t('geocoding.variants.providers'), { n: providerCount }) : t('geocoding.value.noneYet')}
+          value={providerCount ? tCount('geocoding.variants.providers', providerCount) : t('geocoding.value.noneYet')}
           kind={providerCount > 1 ? 'good' : providerCount === 1 ? 'info' : 'neutral'}
         />
         <PolicySignal
@@ -2460,7 +2461,7 @@ function PolicyValueBlock({ value }: { value: unknown }) {
         }}
       >
         <div className="state__hint" style={{ marginBottom: '6px' }}>
-          {fill(t('geocoding.valueBlock.saved'), { n: entries.length })}
+          {tCount('geocoding.valueBlock.saved', entries.length)}
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
           {summary.map((entry) => (

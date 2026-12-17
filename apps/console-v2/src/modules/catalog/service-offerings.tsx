@@ -25,6 +25,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { KPICard } from '@/components/KPICard';
@@ -52,6 +53,7 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow } from '@/lib/api';
+import { humanizeToken } from '@/lib/display-text';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { ProductContextSetupForm } from './product-context-setup';
 import type {
@@ -317,6 +319,8 @@ export function ServiceOfferingsModule() {
   const t = useOfferingsT();
   const drawer = useDrawer();
   const modal = useModal();
+  // #2306 — the bulk banner dismiss timer clears when the module unmounts.
+  const scheduleTimeout = useUnmountTimeouts();
   const canRead = useCapability(CAP.SERVICE_OFFERINGS_READ);
   const canWrite = useCapability(CAP.SERVICE_OFFERINGS_WRITE);
   const canWriteBranches = useCapability(CAP.BRANCHES_WRITE);
@@ -630,7 +634,7 @@ export function ServiceOfferingsModule() {
   // literal.
   function scheduleBulkBannerDismiss() {
     if (bulkPendingDismissMs == null) return;
-    setTimeout(() => setBulkPending(null), bulkPendingDismissMs);
+    scheduleTimeout(() => setBulkPending(null), bulkPendingDismissMs);
   }
   async function bulkToggleAvailability() {
     if (!canWrite || offerings.length === 0) return;
@@ -773,7 +777,7 @@ export function ServiceOfferingsModule() {
                         return (
                           <Chip
                             label={fill(t('serviceOfferingsModule.serviceLevelStatusMissing'), {
-                              status: statusValue ?? 'missing-lifecycle',
+                              status: humanizeToken(statusValue, '—'),
                             })}
                             kind="danger"
                             size="xs"

@@ -485,7 +485,6 @@
     {
       "id": "playwright-explicit-support-specs",
       "suite_ids": [
-        "playwright.action_shipments_print_labels",
         "playwright.labels_flows",
         "playwright.navigation_performance_budgets"
       ],
@@ -496,12 +495,6 @@
         }
       ],
       "suite_assets": {
-        "playwright.action_shipments_print_labels": [
-          {
-            "kind": "file",
-            "path": "tests/e2e/action-shipments-print-labels.spec.ts"
-          }
-        ],
         "playwright.labels_flows": [
           {
             "kind": "file",

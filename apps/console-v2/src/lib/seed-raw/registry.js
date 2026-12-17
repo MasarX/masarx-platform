@@ -2979,6 +2979,23 @@ export const ui_read_registry = {
       { key: 'status', label: 'Status', filterable: true },
     ],
   },
+  // #408 — read-only post-delivery ratings; one per shipment, written by public tracking.
+  feedback_events: {
+    relation: 'feedback_events',
+    id_column: 'id',
+    capability_read: 'shipments.read',
+    filters: [
+      { key: 'shipment_id', column: 'shipment_id', op: 'eq' },
+      { key: 'driver_user_id', column: 'driver_user_id', op: 'eq' },
+      { key: 'rating', column: 'rating', op: 'eq' },
+    ],
+    columns: [
+      { key: 'submitted_at', label: 'Submitted', format: 'datetime', sortable: true },
+      { key: 'shipment_id', label: 'Shipment', mono: true },
+      { key: 'rating', label: 'Rating', align: 'right', type: 'number' },
+      { key: 'channel', label: 'Channel', filterable: true },
+    ],
+  },
   task_events: {
     relation: 'task_events',
     id_column: 'id',

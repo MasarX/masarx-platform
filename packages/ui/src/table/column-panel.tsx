@@ -169,7 +169,7 @@ export function TableColumnPanel({
               onDragOver={onDragOver(column.key)}
               onDrop={onDrop(column.key)}
             >
-              <label className="flex flex-1 items-center gap-2">
+              <span className="flex flex-1 items-center gap-2">
                 <button
                   type="button"
                   draggable
@@ -189,13 +189,15 @@ export function TableColumnPanel({
                     {t("columns.dragAria", { label: columnLabel })}
                   </span>
                 </button>
-                <Checkbox
-                  aria-label={columnLabel}
-                  checked={visibleColumns.has(column.key)}
-                  onChange={() => onToggleColumn(column.key)}
-                />
-                <span>{columnLabel}</span>
-              </label>
+                <label className="flex flex-1 items-center gap-2">
+                  <Checkbox
+                    aria-label={columnLabel}
+                    checked={visibleColumns.has(column.key)}
+                    onChange={() => onToggleColumn(column.key)}
+                  />
+                  <span>{columnLabel}</span>
+                </label>
+              </span>
               <div className="flex items-center gap-2">
                 <Button
                   type="button"

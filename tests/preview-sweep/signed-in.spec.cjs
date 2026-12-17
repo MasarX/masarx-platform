@@ -3,7 +3,7 @@
 const { test, expect } = require('@playwright/test');
 const { mkdir } = require('node:fs/promises');
 const { join } = require('node:path');
-const { appOrigins, loopback, origin, ports, startFixture } = require('../../scripts/ci-hosted/preview-sweep-fixture.cjs');
+const { appOrigins, coreScreens, loopback, origin, ports, startFixture } = require('../../scripts/ci-hosted/preview-sweep-fixture.cjs');
 const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
 
 const locale = process.env.SWEEP_LOCALE;
@@ -45,7 +45,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
           }
         }
 
-        async function withPage(role, state, capture) {
+        async function withPage(role, state, capture, route = path) {
           checkpoint('session');
           const account = await check(state, 'new-session', () => fixture.session(role, state));
           const context = await check(state, 'new-context', () => browser.newContext({
@@ -79,7 +79,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
               await check(state, 'follow-route-link', () => page.locator('nav a[href="' + path + '"]:visible').first().click());
               if (size === 'phone') await check(state, 'close-mobile-menu', () => page.keyboard.press('Escape'));
             } else {
-              await check(state, 'open-route', () => page.goto(path, { waitUntil: 'domcontentloaded' }));
+              await check(state, 'open-route', () => page.goto(route, { waitUntil: 'domcontentloaded' }));
             }
             if (!v2) {
               await check(state, 'signed-in', () => expect(page.getByTestId(app + '-app-shell-account-open')).toBeVisible());
@@ -201,6 +201,51 @@ for (const app of ['console', 'console-v2', 'portal']) {
           page.getByTestId(v2 ? 'app-guard-metadata-error' : app + '-resource-error')));
         await withPage('finance_viewer', 'denied', page => screenshot(page, 'denied',
           v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked')));
+        if (!v2) {
+          // The Next.js Console and Portal home dashboards, loaded from the fixture's dashboard reads.
+          await withPage(reader, 'dashboard', async (page, release) => {
+            release();
+            // Section can reset a native details toggle made before hydration.
+            await check('dashboard', 'shell-theme', () => expect(page.locator('html')).toHaveAttribute('data-theme', theme));
+            const ready = page.getByTestId(app + '-dashboard-ready');
+            // Reveal the identity masks so their boxes can be checked before capture.
+            await check('dashboard', 'marker', async () => {
+              await ready.getByTestId(app + '-dashboard-account-details-summary').click();
+              await expect(ready.locator('[data-evidence-mask="dashboard-identity"]').first()).toBeVisible();
+            });
+            return screenshot(page, 'dashboard', ready, ready.getByRole('heading', { level: 1 }));
+          }, '/');
+        }
+        // Core screens beyond Shipments and the home dashboard, each in the state its sweep role reaches.
+        // Screens for one role share a session and page, so each later screen loads from a warm cache.
+        for (const role of new Set(coreScreens[app].map(entry => entry.role))) {
+          const screens = coreScreens[app].filter(entry => entry.role === role);
+          await withPage(role, screens[0].screen, async (page, release) => {
+            release();
+            const main = page.getByRole('main');
+            const heading = main.getByRole('heading', { level: 1 });
+            for (const [index, { screen, path: route, region, phone }] of screens.entries()) {
+              if (index && v2) {
+                // Console V2 is a single-page app: follow its history like an in-app link, then wait for the new title.
+                const previous = await heading.textContent();
+                await check(screen, 'open-route', async () => {
+                  await page.evaluate(path => {
+                    history.pushState(null, '', path);
+                    dispatchEvent(new PopStateEvent('popstate'));
+                  }, route);
+                  await expect(heading).not.toHaveText(previous);
+                });
+              } else if (index) {
+                await check(screen, 'open-route', () => page.goto(route, { waitUntil: 'domcontentloaded' }));
+              }
+              await check(screen, 'shell-theme', () => expect(page.locator('html')).toHaveAttribute('data-theme', theme));
+              const selector = (size === 'phone' && phone) || region;
+              // Some layouts keep a hidden copy of a region; capture the first visible one.
+              const container = main.locator(selector).filter({ visible: true }).first();
+              await screenshot(page, screen, container, selector.startsWith('.state--') ? undefined : heading);
+            }
+          }, screens[0].path);
+        }
         checkpoint('complete');
       });
     }

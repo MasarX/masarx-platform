@@ -220,6 +220,27 @@ async function publishIngress(env) {
   }
 }
 
+function writeHealthSummary(summaryPath, { deployFailed, healthResults, rollbackOutcomes }) {
+  if (!summaryPath) return;
+  const surfaces = [...new Set([...healthResults.keys(), ...rollbackOutcomes.keys()])];
+  if (surfaces.length === 0) return;
+  const lines = [
+    '### Post-deploy health & rollback',
+    '',
+    '| Surface | Health | Rollback |',
+    '| --- | --- | --- |',
+  ];
+  for (const surface of surfaces) {
+    const result = healthResults.get(surface);
+    const health = deployFailed
+      ? 'skipped (deploy-failed)'
+      : result?.ok ? 'passed' : `failed (${result?.reason || 'unknown'})`;
+    const rollback = rollbackOutcomes.get(surface) || (rollbackOutcomes.size > 0 ? 'not-applicable' : 'not-needed');
+    lines.push(`| ${surface} | ${health} | ${rollback} |`);
+  }
+  appendFileSync(summaryPath, `${lines.join('\n')}\n`);
+}
+
 async function runHealth(env = process.env, log = console) {
   const vercel = env.VERCEL_TOKEN;
   const cloudflare = env.CLOUDFLARE_API_TOKEN;
@@ -238,6 +259,7 @@ async function runHealth(env = process.env, log = console) {
   const deployFailed = env.DEPLOY_FAILED === 'true';
   let failed = deployFailed;
   const rollback = [];
+  const healthResults = new Map();
   await Promise.all(Object.entries(surfaces).map(async ([surface, [token, restore]]) => {
     const receipt = env[`${surface.toUpperCase().replace('-', '_')}_PUBLICATION`];
     if (!receipt) return;
@@ -246,6 +268,7 @@ async function runHealth(env = process.env, log = console) {
       publication = readPublication(surface, receipt, token, env);
     } catch {
       failed = true;
+      healthResults.set(surface, { ok: false, reason: 'unreadable-publication' });
       log.error(`${surface} health=unreadable-publication`);
       return;
     }
@@ -258,23 +281,32 @@ async function runHealth(env = process.env, log = console) {
         log.log('ingress cron-schedules=verified');
       }
       await checkHealth(publication);
+      healthResults.set(surface, { ok: true });
       log.log(`${surface} health=passed`);
     } catch (error) {
       failed = true;
       const reason = error instanceof HealthCheckFailure ? error.message : 'unexpected-error';
+      healthResults.set(surface, { ok: false, reason });
       log.error(`${surface} health=failed reason=${reason}`);
     }
   }));
-  if (!failed) return true;
+  const rollbackOutcomes = new Map();
+  if (!failed) {
+    writeHealthSummary(env.GITHUB_STEP_SUMMARY, { deployFailed, healthResults, rollbackOutcomes });
+    return true;
+  }
 
   await Promise.all(rollback.map(async ({ surface, publication, restore }) => {
     try {
       const outcome = restore ? await restore(publication) : 'unavailable';
+      rollbackOutcomes.set(surface, outcome);
       log.log(`${surface} rollback=${outcome}`);
     } catch {
+      rollbackOutcomes.set(surface, 'failed');
       log.error(`${surface} rollback=failed`);
     }
   }));
+  writeHealthSummary(env.GITHUB_STEP_SUMMARY, { deployFailed, healthResults, rollbackOutcomes });
   return false;
 }
 

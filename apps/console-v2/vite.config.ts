@@ -44,12 +44,27 @@ export default defineConfig(({ command, mode }) => {
   const seedMode = process.env.VITE_USE_SEED ?? env.VITE_USE_SEED;
   const seedEnabled = seedMode !== 'false';
   const cspNonce = process.env.CONSOLE_V2_CSP_NONCE_PLACEHOLDER;
-  // Console V2 uses the shared UI for label design. All other screens use its own catalogs.
+  // Console V2 uses the shared UI for label design, for the signed-in role's name (#2261: the user_type lookup value
+  // catalog and its fallback) and for seeded role template names (#2298: the role_template catalog). All other screens
+  // use its own catalogs.
   const sharedUiMessages = Object.fromEntries(['en', 'ar'].map((locale) => {
     const catalogPath = path.resolve(__dirname, '../../packages/config/messages', `${locale}.json`);
     const { ui } = JSON.parse(readFileSync(catalogPath, 'utf8'));
     if (!ui?.labelDesigner) throw new Error(`Missing labelDesigner messages in ${locale}`);
-    return [locale, { ui: { labelDesigner: ui.labelDesigner } }];
+    const userTypeValues = ui?.resourceDetail?.values?.user_type;
+    if (!userTypeValues || !ui?.signedInRole) throw new Error(`Missing signed-in role messages in ${locale}`);
+    const roleTemplateValues = ui?.resourceDetail?.values?.role_template;
+    if (!roleTemplateValues) throw new Error(`Missing role template messages in ${locale}`);
+    return [
+      locale,
+      {
+        ui: {
+          labelDesigner: ui.labelDesigner,
+          resourceDetail: { values: { user_type: userTypeValues, role_template: roleTemplateValues } },
+          signedInRole: ui.signedInRole,
+        },
+      },
+    ];
   }));
 
   const publicAssets = JSON.parse(

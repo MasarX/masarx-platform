@@ -1,5 +1,6 @@
 import type { UiScopeOption } from "@masarx/api";
-import { buildLookupFallbackValue } from "./lookup-friendly-label";
+import { resolveUiMessages } from "@masarx/config";
+import { buildLookupFallbackValue, isRawLookupReferenceLabel } from "./lookup-friendly-label";
 import { STATUS_CREATED, STATUS_PENDING } from "./status-defaults";
 
 export type LookupValueRow = {
@@ -194,7 +195,7 @@ function resolveRegistryScopeLabel(
     const optionScopeId = String(option?.scope_id ?? "").trim();
     if (optionScopeType !== scopeType || optionScopeId !== scopeId) continue;
     const optionLabel = String(option?.scope_label ?? "").trim();
-    if (optionLabel) return optionLabel;
+    if (optionLabel && !isRawLookupReferenceLabel(optionLabel)) return optionLabel;
   }
 
   return "";
@@ -209,7 +210,7 @@ export function resolveScopeDisplayLabel(
   scopeOptions?: UiScopeOption[] | null,
 ) {
   const label = typeof scope?.scope_label === "string" ? scope.scope_label.trim() : "";
-  if (label) return label;
+  if (label && !isRawLookupReferenceLabel(label)) return label;
   const registryLabel = resolveRegistryScopeLabel(scope, scopeOptions);
   if (registryLabel) return registryLabel;
   return formatContextFallbackValue(scope?.scope_id);
@@ -218,8 +219,52 @@ export function resolveScopeDisplayLabel(
 export function resolveOrganizationDisplayLabel(params: {
   organizationId?: string | null;
   organizationName?: string | null;
+  scopeOptions?: UiScopeOption[] | null;
 }) {
   const name = trimLookupValue(params.organizationName);
-  if (name) return name;
+  if (name && !isRawLookupReferenceLabel(name)) return name;
+  const registryLabel = resolveRegistryScopeLabel(
+    { scope_type: "tenant", scope_id: params.organizationId },
+    params.scopeOptions,
+  );
+  if (registryLabel) return registryLabel;
   return formatContextFallbackValue(params.organizationId);
+}
+
+let cachedServiceTypeLabelToKey: Map<string, string> | null = null;
+
+function getServiceTypeLabelToKeyMap(): Map<string, string> {
+  if (cachedServiceTypeLabelToKey) return cachedServiceTypeLabelToKey;
+  const map = new Map<string, string>();
+  for (const locale of ["en", "ar"]) {
+    try {
+      const messages = resolveUiMessages(locale) as {
+        ui?: { resourceDetail?: { values?: { service_type?: Record<string, unknown> } } };
+      };
+      const entries = messages?.ui?.resourceDetail?.values?.service_type;
+      if (!entries || typeof entries !== "object") continue;
+      for (const [key, label] of Object.entries(entries)) {
+        const normalizedKey = key.trim().toLowerCase();
+        if (normalizedKey && !map.has(normalizedKey)) {
+          map.set(normalizedKey, key.trim());
+        }
+        if (typeof label === "string") {
+          const normalizedLabel = label.trim().toLowerCase();
+          if (normalizedLabel && !map.has(normalizedLabel)) {
+            map.set(normalizedLabel, key.trim());
+          }
+        }
+      }
+    } catch {
+      // Keep canonical value passthrough if catalog messages are unavailable.
+    }
+  }
+  cachedServiceTypeLabelToKey = map;
+  return map;
+}
+
+export function resolveCanonicalServiceType(value: string) {
+  const trimmed = trimLookupValue(value);
+  if (!trimmed) return "";
+  return getServiceTypeLabelToKeyMap().get(trimmed.toLowerCase()) ?? trimmed;
 }
