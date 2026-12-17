@@ -69,7 +69,7 @@ const messages: CatalogShape<typeof English> = {
       timeRange: 'النطاق الزمني',
       range: 'النطاق',
       autoRefresh: 'التحديث التلقائي',
-      asOf: 'حتى {time}',
+      asOf: 'آخر تحديث {time}',
       toggleEdit: 'تبديل وضع التعديل',
       done: 'تم',
       addWidget: 'إضافة عنصر',
