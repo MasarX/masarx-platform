@@ -488,7 +488,7 @@ jobs:
         timeout-minutes: 1
         run: |
           node scripts/ci-hosted/selfcheck.cjs
-          python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
+          python3 -B -E -s scripts/ops/ci/hosted_job_window_tests.py
           python3 -B -E -s tooling/delivery/refresh_pr_ci.py --self-check
           npm run test:cached -- --run --target shard-selfcheck --cache-dir "${RUNNER_TEMP:-.tmp}/ci-hosted-test-cache" --inputs scripts/ci-hosted/shard-selfcheck.cjs -- node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
