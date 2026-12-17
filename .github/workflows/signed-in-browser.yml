@@ -171,6 +171,8 @@ jobs:
               -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-tracking-[a-z-]+|EVIDENCE_FAILED\/[A-Z_]+)$/p'
       - name: Upload Portal sender journey evidence
         if: ${{ !cancelled() && (steps.portal-journeys.outcome == 'success' || steps.portal-journeys.outcome == 'failure') }}
+        id: upload_portal_journeys
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: portal-journeys-${{ github.run_id }}-${{ github.run_attempt }}
@@ -182,6 +184,9 @@ jobs:
           if-no-files-found: ${{ steps.portal-journeys.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_portal_journeys.outcome == 'failure'
+        run: exit 1
       - name: Run the Portal sender shipment detail journey
         id: portal-shipment-detail
         if: ${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
@@ -202,6 +207,8 @@ jobs:
               -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/portal-detail-(open|detail-record|url|language|direction|timeline|evidence|proof-link|proof-signing|proof-bytes|sibling-refused))$/p'
       - name: Upload Portal shipment detail evidence
         if: ${{ !cancelled() && (steps.portal-shipment-detail.outcome == 'success' || steps.portal-shipment-detail.outcome == 'failure') }}
+        id: upload_portal_shipment_detail
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: portal-shipment-detail-${{ github.run_id }}-${{ github.run_attempt }}
@@ -223,6 +230,9 @@ jobs:
           if-no-files-found: ${{ steps.portal-shipment-detail.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_portal_shipment_detail.outcome == 'failure'
+        run: exit 1
       - name: Build Console and Portal against the disposable backend
         id: shipment_build
         if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.chromium.outcome == 'success' }}
@@ -259,6 +269,8 @@ jobs:
               -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/console-(label-print|shipments)-[a-z]+)$/p'
       - name: Upload Console label print evidence
         if: ${{ !cancelled() && steps.console-label-print.outcome == 'success' }}
+        id: upload_console_label_print
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: console-label-print-${{ github.run_id }}-${{ github.run_attempt }}
@@ -268,6 +280,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_label_print.outcome == 'failure'
+        run: exit 1
       - name: Exercise shipment changes
         id: shipments
         if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.shipment_build.outcome == 'success' }}
@@ -332,6 +347,8 @@ jobs:
         run: node scripts/ci-hosted/disposable-backend.cjs stop
       - name: Upload FieldOps driver evidence
         if: ${{ matrix.shard.name == 'fieldops' && !cancelled() && steps.journey.outcome != 'skipped' }}
+        id: upload_fieldops_driver_journey
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: fieldops-driver-journey-${{ github.run_id }}-${{ github.run_attempt }}
@@ -341,6 +358,9 @@ jobs:
           if-no-files-found: ${{ steps.journey.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_fieldops_driver_journey.outcome == 'failure'
+        run: exit 1
       - name: Prepare credential-free failure evidence
         id: shipment_evidence
         if: ${{ !cancelled() && steps.shipments.outcome == 'failure' }}
@@ -352,6 +372,8 @@ jobs:
           python3 -I scripts/ci-hosted/shipment-browser-evidence.py "$RUNNER_TEMP/shipment-journey-results" "$evidence"
       - name: Upload shipment failure evidence
         if: ${{ !cancelled() && steps.shipment_evidence.outcome == 'success' }}
+        id: upload_shipment_browser_failures
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: shipment-browser-failures-${{ github.run_id }}-${{ github.run_attempt }}
@@ -359,8 +381,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_shipment_browser_failures.outcome == 'failure'
+        run: exit 1
       - name: Upload Console V2 assignment screenshots
         if: ${{ !cancelled() && steps.console_readiness.outcome == 'success' }}
+        id: upload_console_v2_assignment
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: console-v2-assignment-${{ github.run_id }}-${{ github.run_attempt }}
@@ -368,8 +395,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_assignment.outcome == 'failure'
+        run: exit 1
       - name: Upload Console V2 readiness results
         if: ${{ !cancelled() && (steps.console_readiness.outcome == 'success' || steps.console_readiness.outcome == 'failure') }}
+        id: upload_console_v2_readiness
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: console-v2-readiness-${{ github.run_id }}-${{ github.run_attempt }}
@@ -377,3 +409,6 @@ jobs:
           if-no-files-found: ${{ steps.console_readiness.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_readiness.outcome == 'failure'
+        run: exit 1
