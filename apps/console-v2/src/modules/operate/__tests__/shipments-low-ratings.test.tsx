@@ -4,7 +4,7 @@
 // existing Support cases "New case" form, pre-linked to the shipment. Every rating read goes
 // through the `feedback_events` registry resource and fails closed.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import {
@@ -430,11 +430,11 @@ describe('Support cases form opened from a low rating', () => {
 
   it('does not open the form for a caller who cannot create cases', async () => {
     renderWithProviders(<SupportCasesModule />, { capabilities: ['support.read', 'shipments.read'] });
-    await screen.findAllByText(enCases.supportCases.supportCasesModule.cases);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
+    // The form opens from the URL and capabilities, which are known on first render, so once
+    // the loaded queue shows, a caller with create access would already see the form.
+    await screen.findByTestId('support-queue');
     expect(screen.queryByTestId('support-new-subject')).toBeNull();
+    expect(screen.queryByTestId('support-new-linked-shipment')).toBeNull();
   });
 });
 
