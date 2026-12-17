@@ -36,7 +36,7 @@ BEGIN
   LOOP
     PERFORM public.upsert_settings_value_v1(
       'access_control_policy', v_policy.scope_type, v_policy.scope_id, v_policy.value,
-      'migration:20261217093228_fieldops_money_kyc_access_v1.sql', v_policy.schema_version,
+      'migration:20261217143256_fieldops_money_kyc_access_v1.sql', v_policy.schema_version,
       'Grant money drivers withdrawal requests and self KYC'
     );
   END LOOP;
