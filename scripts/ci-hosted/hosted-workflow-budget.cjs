@@ -359,9 +359,7 @@ if (require.main === module) {
     throw new Error('Expected candidate SHA, default-branch SHA, event and optional workflow filename');
   }
   const workflows = loadHostedWorkflows(process.cwd(), sha);
-  const reserveRoot = process.env.HOSTED_RUNNER_RESERVE_SOURCE_DIR || process.cwd();
-  const reserve = !sha || (sha === reserveSha && reserveRoot === process.cwd())
-    ? workflows : loadHostedWorkflows(reserveRoot, reserveSha);
+  const reserve = !sha || sha === reserveSha ? workflows : loadHostedWorkflows(process.cwd(), reserveSha);
   console.log(JSON.stringify(hostedAdmissionPlan(workflows, reserve, event ?? 'pull_request', file)));
 }
 
