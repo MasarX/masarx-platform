@@ -13,7 +13,6 @@ const { browserTest, main, withBrowserServers } = require('../../../scripts/ci-h
 const cli = require.resolve('@playwright/test/cli');
 const config = require.resolve('../../../scripts/ci-hosted/playwright.landing.config.cjs');
 const reporter = require.resolve('../../../scripts/ci-hosted/playwright.landing-progress.cjs');
-const terminal = require.resolve('../../../scripts/ci-hosted/playwright-terminal.cjs');
 
 test.each([
   {
@@ -68,6 +67,7 @@ test.each([
   }
 }, 20_000);
 
+const terminal = require.resolve('../../../scripts/ci-hosted/playwright-terminal.cjs');
 const runLandingE2e = () => browserTest('landing-e2e')();
 const makeChild = pid => Object.assign(new EventEmitter(), {
   pid, stdout: new PassThrough(), stderr: new PassThrough(), kill: jest.fn(),
