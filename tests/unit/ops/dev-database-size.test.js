@@ -220,6 +220,23 @@ test('the purge summary rejects writes in a dry run and reports a refused rewrit
   expect(stopped.stopped).toBe(true);
   expect(stopped.text).toContain('stopped: low-disk-headroom free_bytes=1');
   expect(() => size.summarizePurge(lines(true).slice(0, 1))).toThrow('missing preview section');
+  const inputs = { fixture_events: 4097, tenant_children: 4096, fixture_senders: 0, identity_history: 4097,
+    scope_relations: 700, subject_events: 12, young_scopes: 1 };
+  const scopeStop = (stop = {}) => size.summarizePurge([{ section: 'purge', apply: false },
+    { section: 'stop', reason: 'fixture-scope-limit', scope_rows: 4096, inputs, ...stop }]);
+  expect(scopeStop()).toEqual({ stopped: true, text: 'stopped: fixture-scope-limit scope_rows=4096 '
+    + 'exceeded=fixture_events,identity_history rows=fixture_events:4097,tenant_children:4096,fixture_senders:0,'
+    + 'identity_history:4097,scope_relations:700,subject_events:12,young_scopes:1' });
+  const identifier = '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f';
+  for (const stop of [{ inputs: undefined }, { inputs: [] }, { scope_rows: 0 }, { scope_rows: '4096' },
+    { inputs: { ...inputs, young_scopes: 4098 } }, { inputs: { ...inputs, young_scopes: -1 } },
+    { inputs: { ...inputs, young_scopes: 1.5 } }, { inputs: { ...inputs, young_scopes: identifier } },
+    { inputs: { ...inputs, [identifier]: 1 } }, { inputs: { ...inputs, young_scopes: undefined, [identifier]: 1 } }]) {
+    const { stopped, text } = scopeStop(stop);
+    expect(stopped).toBe(true);
+    expect(text).toBe('stopped: fixture-scope-limit inputs=unreadable');
+  }
+  expect(scopeStop({ row_new: identifier }).text).not.toContain(identifier);
   const sample = { section: 'phase', phase: 'scratch_create', ordinal: 1, admitted: true,
     free_bytes: 500, reserve_bytes: 300, wal_used_bytes: 20, next_wal_bytes: 50 };
   const complete = lines(true, [{ ...sample, row_new: 'excluded' }, rewrite]);
@@ -261,6 +278,23 @@ test('the purge scope is keyed by the fixture markers and leaves live tenants al
   }
   expect(sql).toContain('AS scope_complete');
   expect(sql).toContain('AS fixture_match\n\\gset\n\\if :scope_complete');
+  // The refusal names exactly the sets the completeness check counts, in its order, with their sizes only.
+  const checked = sql.slice(sql.indexOf('SELECT (SELECT count(*) FROM fixture_events)'), sql.indexOf('AS scope_complete'));
+  const reported = sql.slice(sql.indexOf('AS scope_complete'), sql.indexOf('AS scope_limit_stop'));
+  const checkedSets = [...checked.matchAll(/\(SELECT count\(\*\) FROM (\w+)\) <= :scope_rows/g)].map(match => match[1]);
+  expect(checkedSets).toEqual(['fixture_events', 'tenant_children', 'fixture_senders', 'identity_history',
+    'scope_relations', 'subject_events', 'young_scopes']);
+  expect(checked.split('\n').filter(line => line.trim())).toHaveLength(7);
+  expect([...reported.matchAll(/'(\w+)', \(SELECT count\(\*\) FROM (\w+)\)/g)].map(([, name, set]) => name === set && set))
+    .toEqual(checkedSets);
+  expect(reported).toContain("jsonb_build_object('section', 'stop', 'reason', 'fixture-scope-limit', 'scope_rows', :scope_rows,");
+  expect(reported.replace(/'\w+', \(SELECT count\(\*\) FROM \w+\)/g, '')).not.toMatch(/\bFROM\b|->|\bimage\b|\brow_/);
+  expect(sql).toContain(String.raw`\if :scope_complete
+\else
+\echo :scope_limit_stop
+ROLLBACK;
+DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
+\endif`);
   expect(sql).toContain('\\if :ownership_clear');
   expect(sql).toContain('a.created_at < to_timestamp(%1$L)');
   expect(sql).toContain('a.organization_id = ANY (%2$L::uuid[])');
