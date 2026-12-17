@@ -28,16 +28,23 @@ BEGIN
      OR p_org IS DISTINCT FROM public.current_user_scope_id()
      OR public.current_user_scope_type() IS DISTINCT FROM 'tenant'
      OR (auth.jwt() ? 'organization_id'
-         AND lower(auth.jwt()->>'organization_id') IS DISTINCT FROM p_org::text) THEN
+         AND (
+           jsonb_typeof(auth.jwt()->'organization_id') IS DISTINCT FROM 'string'
+           OR lower(btrim(auth.jwt()->>'organization_id')) IS DISTINCT FROM p_org::text
+         )) THEN
     RAISE EXCEPTION 'FieldOps screen read requires tenant access' USING ERRCODE = '42501';
   END IF;
 
-  SELECT active_role.role_key INTO v_saved_role
+  IF p_permissions IS NULL OR cardinality(p_permissions) = 0 THEN
+    RETURN ARRAY[]::UUID[];
+  END IF;
+
+  SELECT lower(btrim(active_role.role_key)) INTO v_saved_role
   FROM public.mobile_v2_active_role active_role
   WHERE active_role.user_id = v_user_id AND active_role.organization_id = p_org;
 
   WITH held AS (
-    SELECT r.id, lower(COALESCE(NULLIF(r.metadata->>'mobile_v2_role', ''), r.key)) AS persona
+    SELECT r.id, lower(COALESCE(NULLIF(btrim(r.metadata->>'mobile_v2_role'), ''), btrim(r.key))) AS persona
     FROM public.rbac_user_role_assignments a
     JOIN public.rbac_roles r ON r.id = a.role_id AND r.organization_id = a.organization_id
     WHERE a.user_id = v_user_id AND a.organization_id = p_org AND a.revoked_at IS NULL AND r.is_active
@@ -66,7 +73,9 @@ BEGIN
       AND definition.category = 'rbac_permission'
     WHERE rp.organization_id = p_org AND rp.role_id = ANY(v_held_role_ids)
     GROUP BY rp.role_id
-    HAVING count(DISTINCT permission.value) = cardinality(p_permissions)
+    HAVING count(DISTINCT permission.value) = (
+      SELECT count(DISTINCT req_perm) FROM unnest(p_permissions) AS req_perm
+    )
   );
 END;
 $function$;
@@ -93,7 +102,10 @@ AS $function$
     AND public.current_user_scope_type() = 'tenant'
     AND (
       (NULLIF(current_setting('request.jwt.claims', TRUE), '')::jsonb ? 'organization_id') IS NOT TRUE
-      OR lower(NULLIF(current_setting('request.jwt.claims', TRUE), '')::jsonb->>'organization_id') = b.organization_id::text
+      OR (
+        jsonb_typeof(NULLIF(current_setting('request.jwt.claims', TRUE), '')::jsonb->'organization_id') = 'string'
+        AND lower(btrim(NULLIF(current_setting('request.jwt.claims', TRUE), '')::jsonb->>'organization_id')) = b.organization_id::text
+      )
     )
     AND EXISTS (
       SELECT 1
@@ -168,8 +180,8 @@ AS $function$
       AND (stop.recorded_status IS NOT NULL OR (
         COALESCE(stop.metadata #>> '{delivery_completion,completion_kind}', '') NOT IN ('full', 'partial')
         AND NOT COALESCE((
-          SELECT sa.action_data->>'outcome' = 'failed'
-            OR sa.delivery_attempt_outcome = 'failed'
+          SELECT sa.action_data->>'outcome' IN ('delivered', 'failed', 'partial')
+            OR sa.delivery_attempt_outcome IN ('delivered', 'failed', 'partial', 'partial_delivery')
             OR (sa.delivery_attempt_outcome = 'not_delivered'
               AND (sa.canonical_status = 'delivery_failed' OR sa.action_type = 'exception'))
           FROM public.shipment_actions sa
@@ -183,14 +195,24 @@ AS $function$
       ))
       AND CASE p_role
         WHEN 'loader' THEN rr.status = 'planned' AND rr.branch_id = ANY(p_branch_ids)
-        WHEN 'driver' THEN rr.driver_user_id = auth.uid()
-        WHEN 'rider' THEN rr.driver_user_id = auth.uid()
+        WHEN 'driver' THEN (
+          (assignment.id IS NULL AND rr.driver_user_id = auth.uid())
+          OR (
+            assignment.assignment_status IN ('assigned', 'acknowledged', 'accepted')
+            AND assignment.driver_user_id = auth.uid()
+            AND (rr.driver_user_id IS NULL OR rr.driver_user_id = auth.uid())
+          )
+        )
+        WHEN 'rider' THEN (
+          (assignment.id IS NULL AND rr.driver_user_id = auth.uid())
+          OR (
+            assignment.assignment_status IN ('assigned', 'acknowledged', 'accepted')
+            AND assignment.driver_user_id = auth.uid()
+            AND (rr.driver_user_id IS NULL OR rr.driver_user_id = auth.uid())
+          )
+        )
         ELSE FALSE
       END
-      AND (p_role = 'loader' OR assignment.id IS NULL OR (
-        assignment.assignment_status IN ('assigned', 'acknowledged', 'accepted')
-        AND assignment.driver_user_id = rr.driver_user_id
-      ))
   );
 $function$;
 REVOKE ALL ON FUNCTION public.fieldops_shipment_assignment_visible_v1(UUID, UUID, UUID, TEXT, UUID[])
@@ -226,11 +248,16 @@ BEGIN
 
   v_role_ids := public.fieldops_read_role_ids_v1(v_org, v_role,
     CASE WHEN v_role = 'loader' THEN ARRAY['tasks.read', 'hold.read'] ELSE ARRAY['hold.read'] END);
-  IF cardinality(v_role_ids) = 0 THEN
+  IF cardinality(v_role_ids) = 0
+     OR NOT COALESCE(public.user_has_permission_v1('hold.read', v_org), FALSE)
+     OR (v_role = 'loader' AND NOT COALESCE(public.user_has_permission_v1('tasks.read', v_org), FALSE)) THEN
     RETURN '[]'::jsonb;
   END IF;
   IF v_role = 'loader' THEN
     v_branch_ids := ARRAY(SELECT public.warehouse_manifest_branch_ids_v1('route_execution_manifest.read', v_role_ids));
+    IF cardinality(v_branch_ids) = 0 THEN
+      RETURN '[]'::jsonb;
+    END IF;
   END IF;
 
   SELECT COALESCE(
@@ -303,6 +330,7 @@ DECLARE
   v_role TEXT := lower(btrim(COALESCE(p_active_role, '')));
   v_role_ids UUID[];
   v_query TEXT := NULLIF(btrim(COALESCE(p_query, '')), '');
+  v_query_pattern TEXT;
   v_branch_ids UUID[] := ARRAY[]::UUID[];
   v_records JSONB := '[]'::jsonb;
 BEGIN
@@ -317,12 +345,19 @@ BEGIN
 
   v_role_ids := public.fieldops_read_role_ids_v1(v_org, v_role,
     CASE WHEN v_role = 'loader' THEN ARRAY['tasks.read', 'shipments.read'] ELSE ARRAY['shipments.read'] END);
-  IF cardinality(v_role_ids) = 0 THEN
+  IF cardinality(v_role_ids) = 0
+     OR NOT COALESCE(public.user_has_permission_v1('shipments.read', v_org), FALSE)
+     OR (v_role = 'loader' AND NOT COALESCE(public.user_has_permission_v1('tasks.read', v_org), FALSE)) THEN
     RETURN jsonb_build_object('records', '[]'::jsonb, 'recent', '[]'::jsonb);
   END IF;
   IF v_role = 'loader' THEN
     v_branch_ids := ARRAY(SELECT public.warehouse_manifest_branch_ids_v1('route_execution_manifest.read', v_role_ids));
+    IF cardinality(v_branch_ids) = 0 THEN
+      RETURN jsonb_build_object('records', '[]'::jsonb, 'recent', '[]'::jsonb);
+    END IF;
   END IF;
+
+  v_query_pattern := '%' || replace(replace(replace(v_query, '\', '\\'), '%', '\%'), '_', '\_') || '%';
 
   SELECT COALESCE(
     jsonb_agg(
@@ -349,9 +384,9 @@ BEGIN
       ON a.id = s.destination_address_id AND a.organization_id = s.organization_id AND a.client_id = s.client_id
     WHERE s.organization_id = v_org
       AND (
-        s.tracking_number ILIKE ('%' || v_query || '%')
-        OR s.client_reference_number ILIKE ('%' || v_query || '%')
-        OR r.name ILIKE ('%' || v_query || '%')
+        s.tracking_number ILIKE v_query_pattern ESCAPE '\'
+        OR s.client_reference_number ILIKE v_query_pattern ESCAPE '\'
+        OR r.name ILIKE v_query_pattern ESCAPE '\'
       )
       AND public.fieldops_shipment_assignment_visible_v1(
         s.organization_id, s.client_id, s.id, v_role, v_branch_ids)
@@ -412,6 +447,16 @@ BEGIN
   END IF;
 
   v_role_ids := public.fieldops_read_role_ids_v1(v_org, 'loader', ARRAY['tasks.read']);
+  IF cardinality(v_role_ids) = 0
+     OR NOT COALESCE(public.user_has_permission_v1('tasks.read', v_org), FALSE) THEN
+    RETURN jsonb_build_object(
+      'bays', '[]'::jsonb,
+      'recent', '[]'::jsonb,
+      'inducted', 0,
+      'throughput_per_hour', 0,
+      'minutes_elapsed', 0
+    );
+  END IF;
   v_branch_ids := ARRAY(SELECT public.warehouse_manifest_branch_ids_v1('route_execution_manifest.read', v_role_ids));
 
   v_context :=
@@ -442,20 +487,11 @@ BEGIN
   WITH visible AS (
     SELECT i.id, i.tracking_number, i.bay, i.created_at, i.shipment_id, i.client_id, i.organization_id
     FROM public.fieldops_v2_inductions i
-    WHERE i.organization_id = v_org AND cardinality(v_role_ids) > 0
+    WHERE i.organization_id = v_org
       AND (
         i.inducted_by_user_id = v_user_id
-        OR EXISTS (
-          SELECT 1
-          FROM public.route_stops rs
-          JOIN public.route_runs rr
-            ON rr.id = rs.route_run_id
-           AND rr.organization_id = rs.organization_id
-          WHERE rs.organization_id = i.organization_id
-            AND rs.client_id = i.client_id
-            AND rs.shipment_id = i.shipment_id
-            AND rr.branch_id = ANY(v_branch_ids)
-        )
+        OR public.fieldops_shipment_assignment_visible_v1(
+          i.organization_id, i.client_id, i.shipment_id, 'loader', v_branch_ids)
       )
   ),
   recent AS (
@@ -543,7 +579,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.resolve_fieldops_sortation_v1(TEXT, JSONB) IS
-  'Mobile V2 sortation bays, recent inductions and throughput for the active loader role: inductions the caller recorded and those of shipments on routes at the caller''s warehouses. Other roles get the empty envelope.';
+  'Mobile V2 sortation bays, recent inductions and throughput for the active loader role with tasks.read: inductions the caller recorded and those of shipments on current planned routes at the caller''s warehouses. Other roles get the empty envelope.';
 
 REVOKE ALL ON FUNCTION public.resolve_fieldops_sortation_v1(TEXT, JSONB) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.resolve_fieldops_sortation_v1(TEXT, JSONB) TO authenticated, service_role;

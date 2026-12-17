@@ -11,7 +11,7 @@ BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(68);
+SELECT plan(76);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID, p_org UUID)
 RETURNS VOID
@@ -323,6 +323,9 @@ BEGIN
     (org_a, client_a, ship_unrouted, 'B3', v_prefix || 'A3', loader_none),
     (org_a, client_shadow, ship_two, 'B4', v_prefix || 'SHADOW', NULL),
     (org_a, client_a, ship_unrouted, 'B5', v_prefix || 'SPLIT', loader_split),
+    (org_a, client_a, ship_reassigned, 'B6', v_prefix || 'MOVED', NULL),
+    (org_a, client_a, ship_completed, 'B7', v_prefix || 'COMPLETE', NULL),
+    (org_a, client_a, ship_canceled, 'B8', v_prefix || 'CANCELED', NULL),
     (org_b, client_b, ship_b, 'B9', v_prefix || 'B1', NULL);
 
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -398,8 +401,8 @@ BEGIN
     'sortation: bay counts and throughput use the same scoped inductions');
   PERFORM pg_temp.act_as(loader_two, org_a);
   RETURN NEXT is(pg_temp.sortation_parcels(public.resolve_fieldops_sortation_v1('loader', '{}'::jsonb)),
-    ARRAY[v_prefix || 'A2'],
-    'sortation: loader at another warehouse sees only that warehouse inductions');
+    ARRAY[v_prefix || 'A2', v_prefix || 'MOVED'],
+    'sortation: current warehouse sees its own and reassigned planned-route inductions');
   PERFORM pg_temp.act_as(loader_none, org_a);
   RETURN NEXT is(pg_temp.sortation_parcels(public.resolve_fieldops_sortation_v1('loader', '{}'::jsonb)),
     ARRAY[v_prefix || 'A3'],
@@ -437,8 +440,13 @@ BEGIN
   PERFORM pg_temp.act_as(loader_one, org_a);
   RETURN NEXT is(pg_temp.lookup_ids('loader', v_prefix || 'MOVED'), ARRAY[]::UUID[],
     'lookup: the former warehouse cannot find a reassigned shipment');
+  RETURN NEXT is(pg_temp.lookup_ids('loader', '%'), ARRAY[]::UUID[],
+    'lookup: wildcard characters are matched literally instead of returning arbitrary shipments');
   RETURN NEXT ok(NOT hold_reassigned = ANY(pg_temp.hold_ids('loader')),
     'hold: the former warehouse no longer owns the open hold after reassignment');
+  RETURN NEXT ok(NOT (pg_temp.sortation_parcels(public.resolve_fieldops_sortation_v1('loader', '{}'))
+      && ARRAY[v_prefix || 'MOVED', v_prefix || 'COMPLETE', v_prefix || 'CANCELED']),
+    'sortation: reassigned, completed and canceled routes do not authorize induction reads');
   PERFORM pg_temp.act_as(driver_one, org_a);
   RETURN NEXT is(pg_temp.lookup_ids('driver', v_prefix || 'MOVED'), ARRAY[]::UUID[],
     'lookup: the former driver cannot find a shipment after reassignment');
@@ -552,6 +560,26 @@ BEGIN
   PERFORM pg_temp.act_as(rider, org_a);
   RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'rider', v_prefix), '42501', NULL,
     'lookup: an inactive rider persona cannot use its saved selection');
+
+  -- Cross-tenant JWT organization_id mismatch and non-tenant scope are refused.
+  PERFORM pg_temp.act_as(loader_one, org_b);
+  RETURN NEXT throws_ok('SELECT pg_temp.hold_ids(''loader'')', '42501', NULL,
+    'hold: mismatched JWT organization_id claim is refused');
+  RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'loader', v_prefix), '42501', NULL,
+    'lookup: mismatched JWT organization_id claim is refused');
+  RETURN NEXT throws_ok('SELECT public.resolve_fieldops_sortation_v1(''loader'', ''{}''::jsonb)', '42501', NULL,
+    'sortation: mismatched JWT organization_id claim is refused');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.users SET access_scope_type = 'client', access_scope_id = client_a WHERE id = loader_one;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM pg_temp.act_as(loader_one, org_a);
+  RETURN NEXT throws_ok('SELECT pg_temp.hold_ids(''loader'')', '42501', NULL,
+    'hold: non-tenant user scope is refused');
+  RETURN NEXT throws_ok(format('SELECT pg_temp.lookup_ids(%L, %L)', 'loader', v_prefix), '42501', NULL,
+    'lookup: non-tenant user scope is refused');
+  RETURN NEXT throws_ok('SELECT public.resolve_fieldops_sortation_v1(''loader'', ''{}''::jsonb)', '42501', NULL,
+    'sortation: non-tenant user scope is refused');
 
   -- Anonymous callers are refused.
   PERFORM set_config('request.jwt.claim.role', 'anon', true);

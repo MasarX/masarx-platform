@@ -7,6 +7,7 @@ import {
   MobileV2RpcProvider,
   normalizeMobileV2Role,
   parseMobileV2ActiveRoleEnvelope,
+  useFieldopsHoldRpc,
   useFieldopsLookupRpc,
   useFieldopsSetActiveRoleMutation,
   useFieldopsSortationRpc,
@@ -52,8 +53,9 @@ describe("Mobile V2 active-role envelope", () => {
   });
 });
 
-test("a FieldOps role switch stops showing the prior role's lookup and sortation data", async () => {
+test("a FieldOps role switch stops showing the prior role's hold, lookup and sortation data", async () => {
   const roles: MobileV2Role[] = ["loader", "driver"];
+  const holdOptions = { fallback: [] };
   const lookupOptions = { query: "same search", fallback: { records: [], recent: [] } };
   const sortationOptions = {
     fallback: { bays: [], recent: [], inductedThisSession: 0, throughputPerHour: 0, minutesElapsed: 0 },
@@ -61,6 +63,12 @@ test("a FieldOps role switch stops showing the prior role's lookup and sortation
   const rpc = jest.fn(async (name: string, params: { p_role_key?: string; p_active_role?: string }) => {
     if (name === "auth_set_active_role_v1") {
       return { data: { active_role: params.p_role_key, assigned_roles: roles }, error: null };
+    }
+    if (name === "resolve_fieldops_hold_v1") {
+      return {
+        data: [{ id: `hold-${params.p_active_role}`, parcel: "WB-1", reason: "damage", note: "", atMs: 1000 }],
+        error: null,
+      };
     }
     if (name === "resolve_fieldops_lookup_v1") {
       return { data: { records: [{ id: params.p_active_role }], recent: [] }, error: null };
@@ -83,12 +91,14 @@ test("a FieldOps role switch stops showing the prior role's lookup and sortation
     React.createElement(QueryClientProvider, { client: queryClient },
       React.createElement(MobileV2RpcProvider, { value: { supabase, activeRole }, children }));
   const { result, rerender } = renderHook(() => ({
+    hold: useFieldopsHoldRpc(holdOptions),
     lookup: useFieldopsLookupRpc(lookupOptions),
     sortation: useFieldopsSortationRpc(sortationOptions),
     switchRole: useFieldopsSetActiveRoleMutation(),
   }), { wrapper });
 
   await waitFor(() => {
+    expect(result.current.hold.data?.map((item) => item.id)).toEqual(["hold-loader"]);
     expect(result.current.lookup.data?.records).toEqual([{ id: "loader" }]);
     expect(result.current.sortation.data?.bays).toEqual([{ id: "loader-bay" }]);
   });
@@ -98,13 +108,18 @@ test("a FieldOps role switch stops showing the prior role's lookup and sortation
     activeRole = selection.activeRole;
     rerender();
   });
+  expect(result.current.hold.data?.map((item) => item.id)).not.toEqual(["hold-loader"]);
   expect(result.current.lookup.data?.records).not.toEqual([{ id: "loader" }]);
   expect(result.current.sortation.data?.bays).not.toEqual([{ id: "loader-bay" }]);
 
   await waitFor(() => {
+    expect(result.current.hold.data?.map((item) => item.id)).toEqual(["hold-driver"]);
     expect(result.current.lookup.data?.records).toEqual([{ id: "driver" }]);
     expect(result.current.sortation.data?.bays).toEqual([]);
   });
+  expect(rpc).toHaveBeenCalledWith("resolve_fieldops_hold_v1", expect.objectContaining({
+    p_active_role: "driver",
+  }));
   expect(rpc).toHaveBeenCalledWith("resolve_fieldops_lookup_v1", expect.objectContaining({
     p_active_role: "driver", p_query: "same search",
   }));
