@@ -665,6 +665,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     preShiftMany: "الوردية {shift} - {count} محطة",
     preShiftOther: "الوردية {shift} - {count} محطة",
     shiftNotStarted: "لم تبدأ",
+    shiftActive: "نشطة",
     stepSub: "الخطوة {step} من {steps} - {label}",
     cleaningStep: "الإقرار اليومي",
     kycIdStep: "التحقق من الهوية",

@@ -1,10 +1,11 @@
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
 
-SELECT plan(7);
+SELECT plan(8);
 
 CREATE TEMP VIEW public_execute_functions AS
-SELECT p.oid AS function_oid
+SELECT p.oid AS function_oid,
+       format('%I.%I(%s)', n.nspname, p.proname, oidvectortypes(p.proargtypes)) AS signature
 FROM pg_proc AS p
 JOIN pg_namespace AS n ON n.oid = p.pronamespace
 WHERE n.nspname IN ('public', 'api')
@@ -24,9 +25,8 @@ WHERE n.nspname IN ('public', 'api')
     WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
   );
 
-SELECT is(
-  (SELECT count(*) FROM pg_temp.public_execute_functions),
-  0::bigint,
+SELECT is_empty(
+  'SELECT signature FROM pg_temp.public_execute_functions ORDER BY signature',
   'Application functions in public and api have no PUBLIC EXECUTE grant'
 );
 
@@ -49,6 +49,18 @@ SELECT ok(
     WHERE function_oid = 'public.public_execute_guard_fixture_v1()'::regprocedure
   ),
   'PUBLIC EXECUTE guard accepts the same function after exact-signature revocation'
+);
+
+CREATE FUNCTION api.public_execute_guard_fixture_v1()
+RETURNS integer LANGUAGE sql AS 'SELECT 1';
+
+SELECT ok(
+  (SELECT proacl IS NULL FROM pg_proc WHERE oid = 'api.public_execute_guard_fixture_v1()'::regprocedure)
+  AND EXISTS (
+    SELECT 1 FROM pg_temp.public_execute_functions
+    WHERE function_oid = 'api.public_execute_guard_fixture_v1()'::regprocedure
+  ),
+  'PUBLIC EXECUTE guard detects PostgreSQL default access on an api invoker function with a null ACL'
 );
 
 -- Read the applied statement so the regression checks the migration's exact overloads.

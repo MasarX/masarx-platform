@@ -24,7 +24,6 @@ async function runWorkflowIntakeSmoke({
   // Keep shared route ordering and policy, but let the one bounded connection resolve DNS.
   const [candidate] = await resolveDsnCandidates({
     env,
-    ensureIpv4HostnameFn: dsn => dsn,
     ensureHostaddrFn: dsn => dsn,
   });
   if (!candidate) throw new Error('Missing eligible workflow-intake-smoke connection string');
