@@ -37,8 +37,8 @@ describe.each([
     const number = new Intl.NumberFormat(resolveIntlLocale(locale), { maximumFractionDigits: 4 });
     const summary = container.querySelector('.ladder__value');
     expect(Array.from(summary!.querySelectorAll('bdi'), (item) => item.textContent)).toEqual([
-      `threshold: ${number.format(0.0001)}`,
-      'mode: {0}',
+      `${locale === 'en' ? 'Threshold' : 'الحد'}: ${number.format(0.0001)}`,
+      locale === 'en' ? 'Mode: {0}' : 'الوضع: {0}',
     ]);
     if (locale === 'ar') expect(summary).toHaveTextContent('و');
   });

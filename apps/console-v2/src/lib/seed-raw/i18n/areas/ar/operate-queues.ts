@@ -13,6 +13,12 @@ const messages: CatalogShape<typeof English> = {
       unavailable: 'إعدادات توقيت اتفاقية مستوى الخدمة غير متاحة',
     },
     returnToBranch: 'الإرجاع إلى الفرع',
+    recommendation: {
+      hold: 'تعليق الشحنة',
+      customer_pickup: 'استلام العميل',
+      sender_return: 'الإرجاع إلى المرسل',
+      other: 'توصية أخرى',
+    },
     metadataMissing: '(البيانات الوصفية مفقودة)',
     resolving: 'جارٍ التحديد…',
     seamChip: 'سياسة استعادة الاستثناءات',

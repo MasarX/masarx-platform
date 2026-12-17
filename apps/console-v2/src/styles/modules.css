@@ -277,6 +277,14 @@
   border-bottom: 1px solid var(--line);
   position: relative;
 }
+.ladder--policy .ladder__step {
+  grid-template-columns: 32px minmax(58px, 92px) minmax(0, 1fr);
+}
+.ladder--policy .ladder__level {
+  font-family: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+}
 .ladder__step:last-child { border-bottom: none; }
 .ladder__step.is-match {
   background: var(--accent-soft);
