@@ -12,7 +12,7 @@ const config = require(path.join(root, 'scripts/ci-hosted/playwright.console-a11
 
 describe('Console V2 accessibility in hosted CI', () => {
   test('the browser job runs the suite without continue-on-error', () => {
-    expect(run.run).toBe('node scripts/ci-hosted/tasks.cjs console-a11y');
+    expect(run.run).toBe('exec node scripts/ci-hosted/browser-servers.cjs console-a11y');
     expect(run['continue-on-error']).toBeUndefined();
     expect(run.if).toContain("steps.console.outputs.present == 'true'");
     expect(steps.find((step) => step.id === 'console').run).toBe('node scripts/ci-hosted/tasks.cjs detect apps/console-v2');
