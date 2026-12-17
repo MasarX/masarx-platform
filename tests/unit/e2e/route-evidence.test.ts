@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "fs";
+import { deflateSync } from "zlib";
 import { expect as browserExpect, test as browserTest, type Locator, type Page, type TestInfo } from "@playwright/test";
 import {
   buildRouteEvidenceEntry,
+  capturePortalFailureScreenshot,
   captureRouteEvidence,
+  EvidenceError,
   isFullyInView,
   readServedAppSha,
   validateRouteEvidenceOptions,
   waitForDialogClose,
 } from "../../e2e/utils/evidence";
+import { buildPortalDetailFailureDiagnostics, portalShipmentRoute, writePortalDetailFailure } from "../../e2e/utils/portal-shipment-detail";
 
 jest.mock("@playwright/test", () => ({ expect: jest.fn(), test: { info: jest.fn() } }));
 jest.mock("fs", () => ({ writeFileSync: jest.fn() }));
@@ -334,4 +338,296 @@ test("drops the runner error and exposes only the fixed failure code", async () 
   };
   await expect(captureRouteEvidence({} as Page, locator as unknown as Locator, dashboard))
     .rejects.toHaveProperty("message", "EVIDENCE_FAILED/CAPTURE_FAILED");
+});
+
+function mockPortalFailurePage() {
+  const expectedUrl = new URL("/resources/shipments", "https://example.test").href;
+  const url = jest.fn(() => expectedUrl);
+  const shellCount = jest.fn(async () => 1);
+  const identityCount = jest.fn(async () => 1);
+  const coverage = jest.fn<Promise<string | null>, []>().mockResolvedValue(null);
+  const mask = { evaluateAll: coverage };
+  const screenshot = jest.fn(async () => Buffer.from("synthetic image"));
+  const on = jest.fn();
+  const off = jest.fn();
+  const page = {
+    url, screenshot, on, off,
+    getByTestId: () => ({ count: shellCount }),
+    locator: (selector: string) => selector === '[data-evidence-mask="context-identity"]'
+      ? { count: identityCount }
+      : mask,
+  } as unknown as Page;
+  const capture = (error: unknown = new Error("Fixture assertion failed")) =>
+    capturePortalFailureScreenshot(page, "portal-detail-failure.png", expectedUrl, [], error);
+  jest.mocked(writeFileSync).mockClear();
+  return { capture, url, shellCount, identityCount, coverage, screenshot, on, off, mask };
+}
+
+test("writes a failure image after the Portal document and its masks pass", async () => {
+  const { capture, screenshot, on, off, mask } = mockPortalFailurePage();
+  await expect(capture()).resolves.toBe("CAPTURED");
+  expect(screenshot).toHaveBeenCalledWith(expect.objectContaining({ mask: [mask, mask] }));
+  expect(writeFileSync).toHaveBeenCalledWith("portal-detail-failure.png", Buffer.from("synthetic image"));
+  expect(off).toHaveBeenCalledWith("framenavigated", on.mock.calls[0]![1]);
+});
+
+test.each(["MASK_MISSING", "MASK_COVERED"] as const)(
+  "keeps structured evidence after a route capture reports %s",
+  async (code) => {
+    const { capture, screenshot, on } = mockPortalFailurePage();
+    const error = new EvidenceError(code);
+    await expect(capture(error)).resolves.toBe(code);
+    expect(buildPortalDetailFailureDiagnostics(error, {}, "phone-dark", undefined).errorKind).toBe(code);
+    expect(on).not.toHaveBeenCalled();
+    expect(screenshot).not.toHaveBeenCalled();
+    expect(writeFileSync).not.toHaveBeenCalled();
+  },
+);
+
+test("keeps structured evidence when the failure page lacks a required or uncovered mask", async () => {
+  const { capture, identityCount, coverage, screenshot } = mockPortalFailurePage();
+  identityCount.mockResolvedValueOnce(0);
+  await expect(capture()).resolves.toBe("MASK_MISSING");
+  coverage.mockResolvedValueOnce("MASK_COVERED");
+  await expect(capture()).resolves.toBe("MASK_COVERED");
+  coverage.mockRejectedValueOnce(new Error("Fixture mask check failed"));
+  await expect(capture()).resolves.toBe("CAPTURE_FAILED");
+  expect(screenshot).not.toHaveBeenCalled();
+  expect(writeFileSync).not.toHaveBeenCalled();
+});
+
+test("keeps structured evidence when the failure page has left the Portal document", async () => {
+  const { capture, url, shellCount, coverage, screenshot, on } = mockPortalFailurePage();
+  url.mockReturnValueOnce("/api/resource-download");
+  await expect(capture()).resolves.toBe("NAVIGATION_NOT_READY");
+  shellCount.mockResolvedValueOnce(0);
+  await expect(capture()).resolves.toBe("NAVIGATION_NOT_READY");
+  coverage.mockImplementationOnce(async () => {
+    on.mock.calls.at(-1)![1]();
+    return null;
+  });
+  await expect(capture()).resolves.toBe("NAVIGATION_NOT_READY");
+  expect(screenshot).not.toHaveBeenCalled();
+  expect(writeFileSync).not.toHaveBeenCalled();
+
+  screenshot.mockImplementationOnce(async () => {
+    on.mock.calls.at(-1)![1]();
+    return Buffer.from("synthetic replacement document");
+  });
+  await expect(capture()).resolves.toBe("NAVIGATION_NOT_READY");
+  expect(writeFileSync).not.toHaveBeenCalled();
+});
+
+test("projects Portal detail diagnostics onto known categories", () => {
+  const outside = new URL("/" + randomUUID(), "https://example.test").href;
+  const diagnostics = buildPortalDetailFailureDiagnostics(new Error(outside), {
+    urlMatches: true,
+    lang: outside,
+    dir: "rtl",
+    resourceReady: true,
+    resourceBlocked: outside,
+    resourceError: false,
+    detailPanels: 1,
+    primaryIdentifiers: 2,
+    ownReferenceMatches: outside,
+    extra: outside,
+  }, outside, outside);
+  expect(diagnostics).toStrictEqual({
+    checkoutSha: undefined,
+    variant: "unknown",
+    errorKind: "OPERATION_ERROR",
+    observed: {
+      urlMatches: true,
+      lang: "unknown",
+      dir: "rtl",
+      authRequired: null,
+      loading: null,
+      routeError: null,
+      resourceReady: true,
+      resourceBlocked: false,
+      resourceError: false,
+      detailVisible: null,
+      detailPanels: 1,
+      primaryIdentifiers: 2,
+      ownReferenceMatches: null,
+    },
+  });
+  expect(JSON.stringify(diagnostics)).not.toContain(outside);
+  const timeout = Object.assign(new Error(outside), { name: "TimeoutError" });
+  expect(buildPortalDetailFailureDiagnostics(
+    timeout, { lang: "ar", dir: outside }, "desktop-light", "a".repeat(40),
+  )).toMatchObject({
+    checkoutSha: "a".repeat(40),
+    variant: "desktop-light",
+    errorKind: "TIMEOUT",
+    observed: { lang: "ar", dir: "unknown" },
+  });
+});
+
+// An 8-bit RGBA PNG, white with one magenta box. The decoder under test does not read chunk CRCs.
+function syntheticPng(width: number, height: number, painted: { x: number; y: number; width: number; height: number }) {
+  const rows = [];
+  for (let y = 0; y < height; y += 1) {
+    const row = Buffer.alloc(1 + width * 4, 255);
+    row[0] = 0;
+    for (let x = 0; x < width; x += 1) {
+      const inside = x >= painted.x && x < painted.x + painted.width && y >= painted.y && y < painted.y + painted.height;
+      if (inside) row[1 + x * 4 + 1] = 0;
+    }
+    rows.push(row);
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    return Buffer.concat([length, Buffer.from(type, "latin1"), data, Buffer.alloc(4)]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.concat(rows))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+test("captures a rotation route in the expanded layout and admits it only with painted masks", async () => {
+  // The mask sits below the original 20 px viewport and is on screen only in the expanded layout.
+  const box = { x: 4, y: 22, width: 20, height: 6 };
+  const calls: string[] = [];
+  const attach = jest.fn();
+  jest.mocked(browserTest.info).mockReturnValue({
+    project: { name: "desktop-light", use: { colorScheme: "light" } },
+    outputPath: (name: string) => name,
+    attach,
+  } as unknown as TestInfo);
+  jest.mocked(browserExpect).mockReturnValue({
+    toHaveAttribute: jest.fn(),
+    toHaveCount: jest.fn(),
+    toBeVisible: jest.fn(),
+  } as unknown as ReturnType<typeof browserExpect>);
+  jest.mocked(writeFileSync).mockClear();
+  const assertedLocator = {
+    evaluateAll: jest.fn().mockResolvedValue({ viewportWidth: 40, viewportHeight: 20, x: 1, y: 1, width: 10, height: 5, ratio: 1 }),
+  };
+  const style = { evaluate: jest.fn(async () => { calls.push("remove-style"); }) };
+  const mask = {
+    evaluateAll: jest.fn(async (_check: unknown, fullPage?: boolean): Promise<unknown> => {
+      if (fullPage === undefined) return [box];
+      calls.push("coverage " + fullPage);
+      return null;
+    }),
+  };
+  const sidebar = { locator: jest.fn(), getByTestId: () => ({ getByRole: () => ({ first: () => ({}) }) }) };
+  const page = {
+    locator: jest.fn((selector: string) => selector === "[data-evidence-mask]" ? mask : { count: async () => 1 }),
+    getByTestId: jest.fn((id: string) => id === "console-app-shell-sidebar" ? sidebar : { isVisible: async () => false }),
+    viewportSize: () => ({ width: 40, height: 20 }),
+    addStyleTag: jest.fn(async () => { calls.push("style"); return style; }),
+    evaluate: jest.fn(async () => ({ width: 40, height: 30, x: 0, y: 0 })),
+    setViewportSize: jest.fn(async ({ width, height }: { width: number; height: number }) => {
+      calls.push(`viewport ${width}x${height}`);
+    }),
+    screenshot: jest.fn(async (_options: object) => { calls.push("screenshot"); return syntheticPng(40, 30, box); }),
+  };
+  const checkoutSha = "b".repeat(40);
+  const env = jest.replaceProperty(process, "env", {
+    ...process.env, SWEEP_CONSOLE_ROTATION: "1", GITHUB_SHA: checkoutSha, GITHUB_RUN_ID: "123", GITHUB_JOB: "console-route-screenshots",
+  });
+  const options = { role: "finance_viewer", route: "/", screenshotName: "1-dashboard-en" };
+
+  try {
+    await captureRouteEvidence(page as unknown as Page, assertedLocator as unknown as Locator, options);
+    expect(calls).toStrictEqual(["style", "viewport 40x30", "coverage true", "screenshot", "remove-style", "viewport 40x20"]);
+    expect(page.screenshot).toHaveBeenCalledWith(expect.objectContaining({ fullPage: false, mask: [mask], maskColor: "#FF00FF" }));
+    expect(page.screenshot).not.toHaveBeenCalledWith(expect.objectContaining({ path: expect.anything() }));
+    const writes = jest.mocked(writeFileSync).mock.calls;
+    expect(writes.map(([path]) => path)).toStrictEqual(["1-dashboard-en.png", "1-dashboard-en.json"]);
+    expect(JSON.parse(String(writes[1][1]))).toStrictEqual({
+      role: "finance_viewer",
+      route: "dashboard",
+      routePath: "/",
+      variant: "desktop-light",
+      outcome: "CAPTURED",
+      image: "1-dashboard-en.png",
+      checkoutSha,
+      runId: "123",
+      job: "console-route-screenshots",
+      viewport: { width: 40, height: 30 },
+      maskBoxes: [box],
+    });
+    expect(attach.mock.calls.map(([name]) => name)).toStrictEqual(["route-evidence-image", "route-evidence-record"]);
+
+    // The mask moved between the coverage check and the image: nothing is written or attached.
+    jest.mocked(writeFileSync).mockClear();
+    attach.mockClear();
+    page.screenshot.mockResolvedValueOnce(syntheticPng(40, 30, { ...box, y: 2 }));
+    await expect(captureRouteEvidence(page as unknown as Page, assertedLocator as unknown as Locator, options))
+      .rejects.toHaveProperty("message", "EVIDENCE_FAILED/MASK_NOT_PAINTED");
+    expect(writeFileSync).not.toHaveBeenCalled();
+    expect(attach).not.toHaveBeenCalled();
+    expect(page.setViewportSize).toHaveBeenLastCalledWith({ width: 40, height: 20 });
+
+    // A coverage fault in the expanded layout stops the capture before any image.
+    page.screenshot.mockClear();
+    mask.evaluateAll.mockImplementationOnce(async () => "MASK_NOT_IN_VIEW");
+    await expect(captureRouteEvidence(page as unknown as Page, assertedLocator as unknown as Locator, options))
+      .rejects.toHaveProperty("message", "EVIDENCE_FAILED/MASK_NOT_IN_VIEW");
+    expect(page.screenshot).not.toHaveBeenCalled();
+  } finally {
+    env.restore();
+  }
+});
+
+test("writes only the documented fields for a failed Portal shipment detail checkpoint", () => {
+  jest.mocked(writeFileSync).mockClear();
+  const reference = randomUUID();
+  const text = "Synthetic page text";
+  const target = new URL(portalShipmentRoute, "https://portal.example.test");
+  target.searchParams.set("id", reference);
+  const current = new URL("/somewhere-else", target);
+  current.searchParams.set("message", text);
+
+  writePortalDetailFailure("portal-detail-failure.json", {
+    progress: { checkpoint: "open", completed: [] },
+    capture: "NAVIGATION_NOT_READY",
+    checkoutSha: "a".repeat(40),
+    variant: "phone-dark",
+    navigationStatus: null,
+    current,
+    target,
+    error: new Error(`page.goto: net::ERR_ABORTED at ${target.href}: ${text}`),
+    observed: {
+      lang: "ar", dir: text, authRequired: false, loading: true, routeError: false,
+      resourceReady: false, resourceBlocked: false, resourceError: false, detailVisible: false,
+      detailPanels: 0, primaryIdentifiers: 0, ownReferenceMatches: 5, reference, text,
+    },
+  });
+
+  expect(writeFileSync).toHaveBeenCalledTimes(1);
+  const [[path, record]] = jest.mocked(writeFileSync).mock.calls;
+  expect(path).toBe("portal-detail-failure.json");
+  expect(JSON.parse(String(record))).toStrictEqual({
+    checkpoint: "open",
+    completed: [],
+    checkoutSha: "a".repeat(40),
+    variant: "phone-dark",
+    errorKind: "OPERATION_ERROR",
+    screenshot: false,
+    screenshotOutcome: "NAVIGATION_NOT_READY",
+    navigationStatus: null,
+    navigationInterrupted: true,
+    url: { sameOrigin: true, path: "other" },
+    observed: {
+      urlMatches: false, lang: "ar", dir: "unknown", authRequired: false, loading: true, routeError: false,
+      resourceReady: false, resourceBlocked: false, resourceError: false, detailVisible: false,
+      detailPanels: 0, primaryIdentifiers: 0, ownReferenceMatches: 2,
+    },
+  });
+  for (const privateValue of [target.href, current.href, reference, text]) {
+    expect(record).not.toContain(privateValue);
+  }
 });

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
+import { readCapabilities, requireCapabilityRead } from "./capabilities";
 import { Badge } from "./badge";
 import { resolveLookupOptionLabel } from "./lookup-friendly-label";
 import { ContextNotice } from "./context-notice";
@@ -26,6 +27,7 @@ import {
 import { buildTestId } from "./test-ids";
 import { createUiTranslator, resolveUiTimeZone } from "./i18n";
 import { pickupKindLabel } from "./pickup-text";
+import { scrollRegionProps } from "./scroll-region";
 
 type SearchParams = Record<string, string | string[] | undefined>;
 type PickupFailureRow = Record<string, unknown>;
@@ -51,7 +53,8 @@ export async function PickupFailuresPage({
   const t = createUiTranslator("ui.pickupFailures");
   const unknownStatus = createUiTranslator("ui.pickupOperations")("unknownStatus");
   const ui = createUiServerClient();
-  const meResult = await ui.me().catch(() => null);
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const meResult = requireCapabilityRead(await readCapabilities(ui)).me;
   const me = normalizeObject(meResult) as PickupUserContext | null;
   const scopeFilters = resolvePickupScopeFilters(me);
   const failuresResult = await loadPickupFailureRows<PickupFailureRow>({
@@ -114,6 +117,7 @@ export async function PickupFailuresPage({
           <div className="grid gap-4 lg:grid-cols-2">
             {failuresResult.rows.map((row) => {
               const shipmentId = stringValue(row.shipment_id) ?? "shipment";
+              const rowLabel = stringValue(row.tracking_number) ?? shipmentId;
               const tasks = Array.isArray(row.followup_tasks) ? row.followup_tasks : [];
               const failureActionData = recordValue(row.failure_action_data);
               const pickupRequest = recordValue(row.pickup_request);
@@ -132,7 +136,7 @@ export async function PickupFailuresPage({
                     ) : null}
                   </div>
                   <div className="mt-3 text-sm font-medium text-ui-ink">
-                    {stringValue(row.tracking_number) ?? shipmentId}
+                    {rowLabel}
                   </div>
                   <div className="mt-2 text-sm text-ui-muted">
                     {renderDateText(
@@ -167,12 +171,12 @@ export async function PickupFailuresPage({
                       </div>
                     ) : null}
                     {failureActionData ? (
-                      <pre className="overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted">
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.failureAction"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}>
                         {JSON.stringify(failureActionData, null, 2)}
                       </pre>
                     ) : null}
                     {pickupRequest ? (
-                      <pre className="overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted">
+                      <pre {...scrollRegionProps(createUiTranslator("ui.pickupOperations")("regions.pickupRequest"), "overflow-x-auto rounded-xl border border-ui-border bg-ui-surface/70 p-3 text-xs text-ui-muted", rowLabel)}>
                         {JSON.stringify(pickupRequest, null, 2)}
                       </pre>
                     ) : null}

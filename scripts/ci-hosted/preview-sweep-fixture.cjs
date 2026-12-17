@@ -11,6 +11,10 @@ const origin = port => 'http://' + loopback + ':' + port;
 const appOrigins = ['console', 'console-v2', 'portal'].map(app => origin(ports[app]));
 const readCapability = 'shipments.read';
 const senderAccounts = ['sender_user', 'sender_user_other', 'sender_user_empty'];
+// This account exists only in the local screenshot fixture. It grants no access on DEV.
+const operatorRole = {
+  scope: 'tenant', required: [readCapability, 'shipments.write', 'console_metadata.read'], optional: [],
+};
 const registry = {
   resources: [{
     key: 'shipments', relation: 'shipments', capability_read: readCapability,
@@ -25,10 +29,48 @@ const senderRegistry = {
     columns: [{ key: 'tracking_number', label: 'Tracking number' }],
   }],
 };
+const operatorRegistry = {
+  resources: [{
+    ...registry.resources[0],
+    capability_write: 'shipments.write',
+    columns: [{ key: 'tracking_number', label: 'Tracking number', label_ar: 'رقم التتبع' }],
+  }],
+};
 const emptyList = { items: [], total: 0, total_strategy: 'exact', total_is_estimate: false };
 const shipmentsNavigation = {
   id: 'operate', label: 'Operate', label_ar: 'التشغيل',
   items: [{ id: 'shipments', label: 'Shipments', label_ar: 'الشحنات', href: '/resources/shipments' }],
+};
+// Core screens beyond Shipments and the home dashboard. Each sweep role reaches one state per screen, and
+// `region` names the visible element that shows it (`phone` where the phone layout differs). `pickups.read`
+// belongs to no sweep role, so Console V2 Pickups shows the permission-denied state.
+const coreScreens = {
+  console: [
+    { screen: 'dispatch', path: '/operations/routes', role: 'dispatcher', region: '[data-testid="console-route-operations-ready"]' },
+  ],
+  'console-v2': [
+    { screen: 'home', path: '/', role: 'dispatcher', region: '.state--empty' },
+    { screen: 'dispatch', path: '/operate/dispatch', role: 'dispatcher', region: '.state--empty',
+      phone: '[data-testid="dispatch-phone-panel-runs"]' },
+    { screen: 'pickups', path: '/operate/pickups', role: 'dispatcher', region: '.state--denied' },
+    { screen: 'exceptions', path: '/operate/exceptions', role: 'dispatcher', region: '.state--empty' },
+    { screen: 'tracking', path: '/operate/tracking-map', role: 'dispatcher', region: '.tracking-map-layout' },
+    { screen: 'cod', path: '/finance/cod', role: 'finance_viewer', region: '.state--empty' },
+  ],
+  portal: [
+    { screen: 'create', path: '/resources/shipments/new', role: 'sender_user', region: '[data-testid="portal-shipment-manual-create-ready"]' },
+  ],
+};
+const screenStates = new Set(Object.values(coreScreens).flat().map(({ screen }) => screen));
+// Settings the core screens resolve before they render. The map policy names no tile provider,
+// so the tracking map requests no external tiles.
+const screenSettings = {
+  map_policy: {
+    clustering: { enabled: true, grid_px: 32, min_count: 5, show_legend: true },
+    default_viewport: { minLat: 24.62, maxLat: 24.81, minLng: 46.55, maxLng: 46.8 },
+    zoom_padding: { lat: 0.01, lng: 0.01 },
+  },
+  cod_policy: { handover_sla_hours: 48, variance_tolerance_sar: 0, handover: { window_hours: 48, variance_threshold_sar: 0 } },
 };
 const journeyNavigation = [
   { id: 'operations', label: 'Operations', items: [
@@ -39,11 +81,14 @@ const journeyNavigation = [
   ] },
 ];
 
-async function startFixture(credentials = {}) {
+function createFixture(credentials = {}) {
   const sessions = new Map();
   const signingKey = randomBytes(32);
   const tenantId = randomUUID();
   const senderId = randomUUID();
+  const serviceOffering = {
+    id: randomUUID(), display_name: 'Synthetic Standard Delivery', service_level_key: 'standard',
+  };
 
   async function handle(request, response) {
     const reply = (status, data) => {
@@ -72,15 +117,17 @@ async function startFixture(credentials = {}) {
     if (request.url === '/auth/v1/user' && request.method === 'GET') return reply(200, entry.session.user);
     const rpc = /^\/rest\/v1\/rpc\/([a-z0-9_]+)$/.exec(request.url)?.[1];
     if (request.method !== 'POST' || !rpc) return reply(404, { message: 'Unknown fixture route' });
-    const { identity, state, pending } = entry;
+    const { identity, state, pending, shipment } = entry;
     const senderJourney = state === 'journey' && identity.user.user_type === 'sender_user';
+    const operatorJourney = state === 'journey' && identity.user.user_type === 'ops_admin';
     switch (rpc) {
       case 'ui_me_v1': return reply(200, identity);
-      case 'ui_navigation_v1': return reply(200, { sections: state === 'journey' && !senderJourney
+      case 'ui_navigation_v1': return reply(200, { sections: state === 'journey' && !senderJourney && !operatorJourney
         ? journeyNavigation : [shipmentsNavigation] });
       case 'ui_read_registry_v1':
         if (state === 'error') return reply(400, { code: 'P0001', message: 'Synthetic read failure' });
         if (senderJourney) return reply(200, senderRegistry);
+        if (operatorJourney) return reply(200, operatorRegistry);
         return reply(200, state === 'journey' ? { resources: [{
           key: 'route_plans', relation: 'route_plans', label: 'Route plans',
           capability_read: 'route_plans.read', id_column: 'id', columns: [],
@@ -92,21 +139,64 @@ async function startFixture(credentials = {}) {
       case 'ui_settings_preview_v1':
       case 'ui_table_views_v1': return reply(200, {});
       case 'list_lookup_values_v1': return reply(200, []);
+      case 'resolve_console_settings_v1': {
+        const { p_category: category } = await readBody(request);
+        if (!screenStates.has(state) || !Object.hasOwn(screenSettings, category)) break;
+        return reply(200, [{ value: screenSettings[category], scope_type: 'global', scope_id: null,
+          scope_path: [{ scope_type: 'global', scope_id: null }], version: 1, settings_resolution_id: randomUUID() }]);
+      }
+      case 'compute_cod_payment_collection_summary_v1':
+        if (!screenStates.has(state)) break;
+        return reply(200, { expected_amount: 0, collected_amount: 0, remitted_amount: 0, variance_amount: 0 });
       case 'ui_dashboard_config_v1':
-        if (state === 'journey') return reply(200, {});
+        if (state === 'journey' || state === 'dashboard') return reply(200, {});
         break;
       case 'ui_dashboard_metrics_v1':
         if (state === 'journey') return reply(200, { metrics: [{ resource: 'route_plans', total: 0 }] });
+        // The signed-in preview sweep captures the loaded dashboard with zero shipment counts.
+        if (state === 'dashboard') return reply(200, { metrics: [{ resource: 'shipments', total: 0 }] });
         break;
       case 'pickup_requests_list_v1':
       case 'pickup_waves_list_v1':
         if (state === 'journey' && identity.user.user_type === 'dispatcher') return reply(200, []);
         break;
+      case 'ui_tracking_registry_v1':
+        if (operatorJourney) return reply(200, {
+          resource_key: 'shipments',
+          operator_handoff: { route_targets: { console: { path: '/operate/shipments' } } },
+        });
+        break;
+      case 'ui_get_resource_v1': {
+        const { p_resource: resource, p_id: id } = await readBody(request);
+        if (operatorJourney && resource === 'shipments' && id === shipment.id) return reply(200, shipment);
+        break;
+      }
+      case 'ui_get_shipment_timeline_v1':
+      case 'ui_list_shipment_pod_assets_v1':
+      case 'shipment_amend_cancel_options_v1': {
+        const { p_shipment_id: id } = await readBody(request);
+        if (!operatorJourney || id !== shipment.id) break;
+        if (rpc === 'ui_get_shipment_timeline_v1') return reply(200, { timeline_events: [] });
+        if (rpc === 'ui_list_shipment_pod_assets_v1') return reply(200, []);
+        return reply(200, {
+          current_values: shipment,
+          policy: { modify_allowed_fields: ['special_instructions'] },
+          operations: { modify: { allowed: true }, cancel: { allowed: true } },
+        });
+      }
       case 'ui_list_resource_v1': {
         const { p_resource: resource, p_filters: filters } = await readBody(request);
+        if (operatorJourney && resource === 'service_offering_directory') {
+          return reply(200, { ...emptyList, items: [serviceOffering], total: 1 });
+        }
         if (resource !== 'shipments') return reply(200, emptyList);
         if (!identity.capabilities.includes(readCapability)) {
           return reply(403, { code: '42501', message: 'Missing required capability: shipments.read' });
+        }
+        if (operatorJourney) {
+          const focus = filters?.tracking_number;
+          return reply(200, !focus || focus === shipment.tracking_number
+            ? { ...emptyList, items: [shipment], total: 1 } : emptyList);
         }
         if (senderJourney) {
           const { scope_type: scopeType, scope_id: scopeId } = identity.access_scope;
@@ -128,17 +218,9 @@ async function startFixture(credentials = {}) {
     return reply(404, { code: 'PGRST202', message: 'Synthetic RPC unavailable' });
   }
 
-  const server = createServer((request, response) => {
-    handle(request, response).catch(() => {
-      if (!response.headersSent) response.writeHead(500);
-      response.end();
-    });
-  });
-  await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
-
   // A generated example email unless the caller passes one, or null for an account with no email.
   function session(role, state, email = `${randomUUID()}@example.invalid`, accountScopeId = senderId, scopeLabel) {
-    const { required, optional, scope } = roles[role];
+    const { required, optional, scope } = role === 'ops_admin' ? operatorRole : roles[role];
     const user = { id: randomUUID(), aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {},
       ...(email && { email }) };
     const expiresAt = Math.floor(Date.now() / 1000) + 1800;
@@ -164,12 +246,28 @@ async function startFixture(credentials = {}) {
     };
     const pending = Promise.withResolvers();
     const authorization = 'Bearer ' + session.access_token;
-    sessions.set(authorization, { session, identity, state, pending });
+    const shipment = role === 'ops_admin'
+      ? Object.values(credentials).find(account => account.email === email)?.shipment
+      : undefined;
+    sessions.set(authorization, { session, identity, state, pending, shipment });
     return { session, release: pending.resolve, dispose: () => {
       pending.resolve();
       sessions.delete(authorization);
     } };
   }
+
+  return { handle, session };
+}
+
+async function startFixture(credentials) {
+  const { handle, session } = createFixture(credentials);
+  const server = createServer((request, response) => {
+    handle(request, response).catch(() => {
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    });
+  });
+  await new Promise((ready, reject) => server.once('error', reject).listen(ports.fixture, loopback, ready));
 
   return {
     session,
@@ -187,7 +285,9 @@ async function readBody(request) {
 }
 
 if (require.main === module) {
-  const credentials = Object.fromEntries([...new Set([...Object.keys(roles), ...senderAccounts])].map(account => [account, {
+  const accounts = new Set([...Object.keys(roles), ...senderAccounts]);
+  if (process.env.SWEEP_CONSOLE_ROTATION === '1') accounts.add('ops_admin');
+  const credentials = Object.fromEntries([...accounts].map(account => [account, {
     email: `${randomUUID()}@example.invalid`, password: randomBytes(24).toString('hex'),
   }]));
   for (const key of senderAccounts) {
@@ -198,9 +298,18 @@ if (require.main === module) {
       account.shipment = { id: randomUUID(), tracking_number: prefix + randomBytes(4).toString('hex').toUpperCase() };
     }
   }
+  if (credentials.ops_admin) {
+    credentials.ops_admin.shipment = {
+      id: randomUUID(),
+      tracking_number: 'SWP-OPS-' + randomBytes(4).toString('hex').toUpperCase(),
+      status: 'pending',
+      service_type: 'delivery',
+      service_level: 'standard',
+    };
+  }
   writeFile(process.env.E2E_SWEEP_CREDENTIALS_FILE, JSON.stringify(credentials), { mode: 0o600, flag: 'wx' })
     .then(() => startFixture(credentials))
     .catch(() => { console.error('Signed-in journey fixture setup failed'); process.exitCode = 1; });
 }
 
-module.exports = { loopback, ports, origin, appOrigins, startFixture };
+module.exports = { loopback, ports, origin, appOrigins, coreScreens, createFixture, startFixture };

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Button } from "../button";
 import { createUiTranslator } from "../i18n";
+import { scrollRegionProps } from "../scroll-region";
 import type { BlockType, TemplateBlock } from "./canvas/canvas-types";
 
 type BlockCatalogSidebarProps = {
@@ -181,7 +182,7 @@ export function BlockCatalogSidebar({
           className="w-full rounded border border-ui-border/50 bg-ui-paper/50 px-2 py-1 text-xs text-ui-ink placeholder:text-ui-muted focus:outline-none focus:ring-1 focus:ring-ui-accent"
           data-testid={`${prefix}-search`}
         />
-        <div className="max-h-48 space-y-0.5 overflow-y-auto">
+        <div {...scrollRegionProps(t("fieldListLabel"), "max-h-48 space-y-0.5 overflow-y-auto")}>
           {filteredFields.map((field) => {
             const fieldBlock: TemplateBlock = {
               type: "text",
@@ -225,7 +226,7 @@ export function BlockCatalogSidebar({
           <p className="text-xs font-semibold tracking-wide text-ui-muted">
             {t("blockCatalog.assets", { count: formatNumber(assets.length) })}
           </p>
-          <div className="max-h-32 space-y-0.5 overflow-y-auto">
+          <div {...scrollRegionProps(t("assetListLabel"), "max-h-32 space-y-0.5 overflow-y-auto")}>
             {assets.map((asset) => {
               const assetBlock: TemplateBlock = {
                 type: "image",

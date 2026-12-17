@@ -415,10 +415,13 @@ describe("ResourceImportPage", () => {
     renderPage({ initialResourceKey: "shipments" });
 
     await screen.findByText("Universal import");
+    // #2319: the notice names the permission and never shows the key.
     expect(
-      screen.getByText(/Import is enabled for this table, but your current role is missing the required capability:/),
+      screen.getByText(
+        "Import is enabled for this table, but your current role cannot import into it. You do not have the shipment update permission. Ask your organization admin for access.",
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText("shipments.write")).toBeInTheDocument();
+    expect(screen.queryByText("shipments.write")).not.toBeInTheDocument();
   });
 
   test("shows explicit queued status guidance and progress while the import is still running", async () => {

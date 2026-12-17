@@ -53,7 +53,7 @@ const messages = {
       loadingReadinessScopeRegistry: 'Loading readiness scope registry',
       readinessScopeRegistryFailed: 'Readiness scope registry failed',
       readinessScopeRegistryEmpty: 'Readiness scope registry empty',
-      configureEnabledScopeType: 'Configure enabled scope_type_registry rows before running onboarding readiness.',
+      configureEnabledScopeType: 'Configure the enabled scope types before running onboarding readiness.',
       loadingTenantScopeReference: 'Loading tenant scope reference',
       tenantScopeReferenceFailed: 'Tenant scope reference failed',
       selectAScope: 'Select a scope',

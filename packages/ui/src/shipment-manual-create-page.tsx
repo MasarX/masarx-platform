@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
+import { requireCapabilityRead, settleCapabilityRead } from "./capabilities";
 import { createUiTranslator } from "./i18n";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
@@ -36,7 +37,8 @@ export async function ShipmentManualCreatePage({
       { key: "display_name", direction: "asc" }
     ),
   ]);
-  const me = meResult.status === "fulfilled" ? meResult.value : null;
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const { me } = requireCapabilityRead(settleCapabilityRead(meResult));
   const registry = registryResult.status === "fulfilled" ? registryResult.value : null;
   const shipmentsResource = findRegistryResource(registry, "shipments");
   const resolvedTestIdPrefix = testIdPrefix?.trim() || "shipment-manual-create";

@@ -19,6 +19,7 @@ import { ScopePill } from '@/components/ScopePill';
 import { LadderViz } from '@/components/LadderViz';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
+import { mapLayout, useMapSize } from '@/components/map-layout';
 import { MapLibreBackdrop } from '@/components/MapLibreBackdrop';
 import { OpenStreetMapAttribution } from '@/components/OpenStreetMapTileLayer';
 import { buildDecisionTrailDrawerSpec } from '@/components/decisionTrail';
@@ -26,7 +27,8 @@ import { useResolveSettings, useResourceList, useProposeSettingsChange } from '@
 import { useDrawer } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useI18n, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { CAP } from '@/lib/capabilities';
 import { useLiveConnection } from '@/lib/live-connection';
 import { LiveChip, StaleBanner, StaleLabel } from '@/components/LiveStatus';
@@ -97,6 +99,8 @@ interface CanonicalDistrictRow extends Record<string, unknown> {
   id: string;
   city_code: string;
   name_canonical?: string | null;
+  name_arabic?: string | null;
+  name_ar?: string | null;
   name?: string | null;
   centroid_lat?: number | null;
   centroid_lng?: number | null;
@@ -109,11 +113,11 @@ interface Viewport {
   maxLng: number;
 }
 
-function policyDetailRows(value: unknown, t: Translate = englishT): Array<{ key: string; value: string }> {
+function policyDetailRows(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): Array<{ key: string; value: string }> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
   return Object.entries(value as Record<string, unknown>)
     .slice(0, 8)
-    .map(([key, raw]) => ({ key, value: policyDetailValue(raw, t) }));
+    .map(([key, raw]) => ({ key, value: policyDetailValue(raw, t, tCount) }));
 }
 
 function operatorLabel(value: unknown, fallback: string, t: Translate = englishT): string {
@@ -127,21 +131,15 @@ function operatorLabel(value: unknown, fallback: string, t: Translate = englishT
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
-function policyDetailValue(value: unknown, t: Translate = englishT): string {
+function policyDetailValue(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (value == null || value === '') return t('trackingMap.notSet');
   if (typeof value === 'boolean') return value ? t('trackingMap.enabled') : t('trackingMap.disabled');
   if (typeof value === 'number') return String(value);
   if (typeof value === 'string') return operatorLabel(value, t('trackingMap.notSet'), t);
-  if (Array.isArray(value)) return fill(t(value.length === 1 ? 'trackingMap.itemOne' : 'trackingMap.itemOther'), { n: value.length });
-  if (typeof value === 'object') {
-    const count = Object.keys(value as Record<string, unknown>).length;
-    return fill(t(count === 1 ? 'trackingMap.settingOne' : 'trackingMap.settingOther'), { n: count });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
-const W = 1000;
-const H = 600;
 // W54-C closure — INITIAL_VIEWPORT inlined Riyadh-canonical bbox literal
 // removed. The default viewport is now resolved strictly from canonical
 // `map_policy.default_viewport`. Missing canonical row surfaces a loud
@@ -216,7 +214,8 @@ export function resolveTrackingGeocodeCoordinates(row: Record<string, unknown>):
 }
 
 export function TrackingMapModule() {
-  const t = useT();
+  const { t, tCount, fmtNumber, locale } = useI18n();
+  const { width: W, height: H, setSvg } = useMapSize(600);
   const drawer = useDrawer();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
@@ -308,7 +307,7 @@ export function TrackingMapModule() {
       x: ((lng - v.minLng) / (v.maxLng - v.minLng)) * W,
       y: ((v.maxLat - lat) / (v.maxLat - v.minLat)) * H,
     });
-  }, [viewport]);
+  }, [viewport, W, H]);
 
   const clusters = useMemo(() => {
     const m = new Map<string, Cluster>();
@@ -330,7 +329,7 @@ export function TrackingMapModule() {
       c.members.push(g);
     });
     return m;
-  }, [geocodes, gridPx, gridPxResolved, proj, clusteringEnabled]);
+  }, [geocodes, gridPx, gridPxResolved, proj, clusteringEnabled, W, H]);
 
   // CLAIM-OPERATIONS-WIRING (Phase C1) — propose a tenant-scoped override
   // toggling map_policy.clustering.enabled. The RPC writes a new
@@ -408,7 +407,7 @@ export function TrackingMapModule() {
           <LadderViz resolution={policy} />
           <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('trackingMap.policy.resolved')}</h4>
           <div className="card" style={{ display: 'grid', gap: 6 }}>
-            {policyDetailRows(policy?.value ?? {}, t).map((row) => (
+            {policyDetailRows(policy?.value ?? {}, t, tCount).map((row) => (
               <div
                 key={row.key}
                 style={{
@@ -530,6 +529,52 @@ export function TrackingMapModule() {
     (h): h is Extract<HubMarker, { located: false }> => !h.located,
   );
 
+  const legend = fill(tCount('trackingMap.legend', minCount), { grid: fmtNumber(gridPx) });
+  const wrapLegend = locale === 'ar' || W < legend.length * 9 + 24;
+  const layout = mapLayout(W, H);
+  const inView = ({ x, y }: { x: number; y: number }) => x >= 0 && y >= 0 && x <= W && y <= H;
+
+  // Reserve the actual rendered footprints before placing names. Zoom and
+  // resize both change which points are clustered and which labels fit.
+  const groups = Array.from(clusters.values());
+  const dots = (clusteringEnabled ? groups.filter((c) => c.count < minCount).flatMap((c) => c.members) : geocodes)
+    .flatMap((row) => {
+      const coords = resolveTrackingGeocodeCoordinates(row);
+      if (!coords) return [];
+      const point = proj(coords.lat, coords.lng);
+      if (!inView(point)) return [];
+      layout.reserve(point, 8, 8);
+      return [{ ...point, id: row.id }];
+    });
+  const visibleHubs = locatedHubMarkers.flatMap((hub) => {
+    const point = proj(hub.lat, hub.lng);
+    if (!inView(point)) return [];
+    layout.reserve(point, 22, 22);
+    return [{ ...hub, ...point }];
+  });
+  const counts = groups.filter((c) => c.count >= minCount).map((cluster) => {
+    const count = fmtNumber(cluster.count);
+    const radius = Math.max(11, count.length * 4 + 3);
+    const size = 2 * radius + 2;
+    const point = layout.place(cluster, size, size);
+    if (!point) layout.reserve(cluster, 8, 8);
+    return { cluster, count, radius, point };
+  });
+  function placeName(point: { x: number; y: number }, name: string) {
+    return layout.place(point, name.length * 9 + 10, 22);
+  }
+  const namedHubs = visibleHubs.map((hub) => ({ ...hub, namePosition: placeName(hub, hub.label) }));
+  const districts = (districtsData?.rows ?? []).flatMap((district) => {
+    if (typeof district.centroid_lat !== 'number' || typeof district.centroid_lng !== 'number') return [];
+    const centroid = proj(district.centroid_lat, district.centroid_lng);
+    if (!inView(centroid)) return [];
+    const localName = locale === 'ar' ? district.name_arabic ?? district.name_ar : null;
+    const name = localName ?? district.name_canonical ?? district.name;
+    if (!name) return [];
+    const point = placeName(centroid, name);
+    return point ? [{ ...point, id: district.id, name }] : [];
+  });
+
   return (
     <div className="page">
       <PageHeader
@@ -551,172 +596,141 @@ export function TrackingMapModule() {
       <StaleBanner live={live} />
 
       <div className="tracking-map-layout">
-        <div className="map-canvas" style={{ position: 'relative' }}>
-          <MapLibreBackdrop
-            bounds={viewport}
-            width={W}
-            height={H}
-            tileUrlTemplate={mapTileProvider?.url_template}
-            allowedTileHosts={mapTileProvider?.allowed_hosts}
-            usageTier={mapTileProvider?.usage_tier}
-            cacheRequired={mapTileProvider?.cache_required}
-            sameOriginProxyAllowed={mapTileProvider?.same_origin_proxy_allowed}
-            attributionLabel={mapTileProvider?.attribution_label}
-            attributionUrl={mapTileProvider?.attribution_url}
-            fallbackWashClassName="tracking-map__tile-wash"
-            fallbackGridClassName="tracking-map__fallback-grid"
-          />
-          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
-            {/* Grid lines */}
-            <g>
-              {Array.from({ length: Math.floor(W / (gridPx * 4)) + 1 }, (_, i) => i * gridPx * 4).map((x) => (
-                <line key={`gx-${x}`} x1={x} x2={x} y1={0} y2={H} stroke="var(--line)" strokeWidth={0.5} />
-              ))}
-              {Array.from({ length: Math.floor(H / (gridPx * 4)) + 1 }, (_, i) => i * gridPx * 4).map((y) => (
-                <line key={`gy-${y}`} x1={0} x2={W} y1={y} y2={y} stroke="var(--line)" strokeWidth={0.5} />
-              ))}
-            </g>
-            {/* Subtle gradient backdrop */}
-            <defs>
-              <radialGradient id="mapGrad" cx="50%" cy="50%" r="70%">
-                <stop offset="0%" stopColor="oklch(from var(--accent) l c h / 0.04)" />
-                <stop offset="100%" stopColor="transparent" />
-              </radialGradient>
-            </defs>
-            <rect x={0} y={0} width={W} height={H} fill="url(#mapGrad)" />
+        <div className="map-canvas">
+          <div className="tracking-map__plot">
+            <MapLibreBackdrop
+              bounds={viewport}
+              width={W}
+              height={H}
+              tileUrlTemplate={mapTileProvider?.url_template}
+              allowedTileHosts={mapTileProvider?.allowed_hosts}
+              usageTier={mapTileProvider?.usage_tier}
+              cacheRequired={mapTileProvider?.cache_required}
+              sameOriginProxyAllowed={mapTileProvider?.same_origin_proxy_allowed}
+              attributionLabel={mapTileProvider?.attribution_label}
+              attributionUrl={mapTileProvider?.attribution_url}
+              fallbackWashClassName="tracking-map__tile-wash"
+              fallbackGridClassName="tracking-map__fallback-grid"
+            />
+            <svg ref={setSvg} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
+              {/* Grid lines */}
+              <g>
+                {Array.from({ length: Math.floor(W / (gridPx * 4)) + 1 }, (_, i) => i * gridPx * 4).map((x) => (
+                  <line key={`gx-${x}`} x1={x} x2={x} y1={0} y2={H} stroke="var(--line)" strokeWidth={0.5} />
+                ))}
+                {Array.from({ length: Math.floor(H / (gridPx * 4)) + 1 }, (_, i) => i * gridPx * 4).map((y) => (
+                  <line key={`gy-${y}`} x1={0} x2={W} y1={y} y2={y} stroke="var(--line)" strokeWidth={0.5} />
+                ))}
+              </g>
+              {/* Subtle gradient backdrop */}
+              <defs>
+                <radialGradient id="mapGrad" cx="50%" cy="50%" r="70%">
+                  <stop offset="0%" stopColor="oklch(from var(--accent) l c h / 0.04)" />
+                  <stop offset="100%" stopColor="transparent" />
+                </radialGradient>
+              </defs>
+              <rect x={0} y={0} width={W} height={H} fill="url(#mapGrad)" />
 
-            {/* District labels (light, ambient) — sourced from the district list. Districts
-                without centroid_lat/centroid_lng are silently skipped (no
-                synthetic coordinates). */}
-            {(districtsData?.rows ?? [])
-              .filter((d) =>
-                typeof d.centroid_lat === 'number' &&
-                typeof d.centroid_lng === 'number',
-              )
-              .map((d) => {
-                const lat = d.centroid_lat as number;
-                const lng = d.centroid_lng as number;
-                const { x, y } = proj(lat, lng);
-                if (x < 0 || y < 0 || x > W || y > H) return null;
-                const labelText = d.name_canonical ?? d.name ?? d.id;
-                return (
-                  <text
-                    key={d.id}
-                    x={x}
-                    y={y}
-                    textAnchor="middle"
-                    fill="var(--ink-3)"
-                    fontFamily="var(--font-mono)"
-                    fontSize={10}
-                    opacity={0.55}
-                    fontWeight={500}
-                    style={{ textTransform: 'uppercase', letterSpacing: '0.08em' }}
-                  >
-                    {labelText}
-                  </text>
-                );
-              })}
-
-            {/* Hub markers — driven by useResourceList('hubs'); strict
-                verified lat/lng. Hubs without coordinates render the
-                missing-location indicator below (outside the SVG). */}
-            {locatedHubMarkers.map((h) => {
-              const { x, y } = proj(h.lat, h.lng);
-              if (x < 0 || y < 0 || x > W || y > H) return null;
-              return (
-                <g key={h.id}>
-                  <rect x={x - 9} y={y - 9} width={18} height={18} rx={3} fill="var(--paper)" stroke="var(--ink)" strokeWidth={1.5} />
-                  <rect x={x - 4} y={y - 4} width={8} height={8} fill="var(--ink)" />
-                  <text
-                    x={x}
-                    y={y + 28}
-                    textAnchor="middle"
-                    fill="var(--ink)"
-                    fontFamily="var(--font-mono)"
-                    fontSize={11}
-                    fontWeight={600}
-                  >
-                    {h.label}
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* Clusters */}
-            {Array.from(clusters.values()).map((c, i) =>
-              c.count >= minCount ? (
-                <g key={`cluster-${i}`}>
-                  <circle
-                    cx={c.x}
-                    cy={c.y}
-                    r={6 + Math.min(c.count, 12)}
-                    fill="var(--accent)"
-                    fillOpacity={0.18}
+              {counts.map(({ cluster, point, radius }) =>
+                point && Math.hypot(point.x - cluster.x, point.y - cluster.y) > radius ? (
+                  <line
+                    key={`${cluster.x}-${cluster.y}`}
+                    x1={cluster.x}
+                    y1={cluster.y}
+                    x2={point.x}
+                    y2={point.y}
                     stroke="var(--accent)"
-                    strokeWidth={1.4}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => zoomTo(c)}
                   />
-                  <text
-                    x={c.x}
-                    y={c.y + 4}
-                    textAnchor="middle"
-                    fill="var(--accent-ink)"
-                    fontFamily="Geist Mono"
-                    fontSize={11}
-                    fontWeight={600}
-                    style={{ pointerEvents: 'none' }}
-                  >
-                    {c.count}
-                  </text>
+                ) : null,
+              )}
+              {districts.map(({ id, x, y, name }) => (
+                <text
+                  key={id}
+                  className="tracking-map__district"
+                  x={x}
+                  y={y + 4}
+                  textAnchor="middle"
+                  fill="var(--ink-2)"
+                  fontSize="var(--text-xs)"
+                  fontWeight={500}
+                >
+                  {name}
+                </text>
+              ))}
+              {namedHubs.map(({ id, x, y, label, namePosition }) => (
+                <g key={id}>
+                  <rect
+                    x={x - 9}
+                    y={y - 9}
+                    width={18}
+                    height={18}
+                    rx={3}
+                    fill="var(--paper)"
+                    stroke="var(--ink)"
+                    strokeWidth={1.5}
+                  />
+                  <rect x={x - 4} y={y - 4} width={8} height={8} fill="var(--ink)" />
+                  {namePosition ? (
+                    <text
+                      x={namePosition.x}
+                      y={namePosition.y + 4}
+                      textAnchor="middle"
+                      fill="var(--ink)"
+                      fontSize="var(--text-xs)"
+                      fontWeight={600}
+                    >
+                      {label}
+                    </text>
+                  ) : (
+                    <title>{label}</title>
+                  )}
                 </g>
-              ) : (
-                c.members.map((m) => {
-                  const coordinates = resolveTrackingGeocodeCoordinates(m);
-                  if (!coordinates) return null;
-                  const { x, y } = proj(coordinates.lat, coordinates.lng);
-                  return <circle key={`pt-${m.id}`} cx={x} cy={y} r={3} fill="var(--accent)" />;
-                })
-              ),
-            )}
-
-            {/* When clustering is disabled, render every geocode as a dot. */}
-            {!clusteringEnabled
-              ? geocodes.map((g) => {
-                  const coordinates = resolveTrackingGeocodeCoordinates(g);
-                  if (!coordinates) return null;
-                  const { x, y } = proj(coordinates.lat, coordinates.lng);
-                  if (x < 0 || y < 0 || x > W || y > H) return null;
-                  return <circle key={`pt-${g.id}`} cx={x} cy={y} r={3} fill="var(--accent)" />;
-                })
-              : null}
-
-            {showLegend ? (
-              <text
-                x={W / 2}
-                y={H - 12}
-                textAnchor="middle"
-                fill="var(--ink-3)"
-                fontFamily="Geist Mono"
-                fontSize={11}
-              >
-                {fill(t(minCount === 1 ? 'trackingMap.legendOne' : 'trackingMap.legendOther'), { grid: gridPx, n: minCount })}
-              </text>
-            ) : null}
-          </svg>
-          <button
-            type="button"
-            className="btn btn--sm"
-            style={{
-              position: 'absolute',
-              top: '12px',
-              right: '12px',
-              zIndex: 2,
-              boxShadow: 'var(--shadow-soft)',
-              background: 'var(--paper)',
-            }}
-            onClick={resetZoom}
-          >
+              ))}
+              {dots.map(({ id, x, y }) => (
+                <circle key={id} cx={x} cy={y} r={3} fill="var(--accent)" />
+              ))}
+              {counts.map(({ cluster, count, radius, point }) => (
+                <g
+                  key={`${cluster.x}-${cluster.y}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={count}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => zoomTo(cluster)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
+                    zoomTo(cluster);
+                  }}
+                >
+                  <circle
+                    cx={point?.x ?? cluster.x}
+                    cy={point?.y ?? cluster.y}
+                    r={point ? radius : 3}
+                    fill="var(--paper)"
+                    stroke="var(--accent)"
+                    strokeWidth={2}
+                  />
+                  {point ? (
+                    <text
+                      x={point.x}
+                      y={point.y + 4}
+                      textAnchor="middle"
+                      fill="var(--ink)"
+                      fontFamily="var(--font-mono)"
+                      fontSize="var(--text-xs)"
+                      fontWeight={600}
+                    >
+                      {count}
+                    </text>
+                  ) : (
+                    <title>{count}</title>
+                  )}
+                </g>
+              ))}
+            </svg>
+          </div>
+          <button type="button" className="btn btn--sm" style={{ zIndex: 2 }} onClick={resetZoom}>
             {t('trackingMap.resetZoom')}
           </button>
           <OpenStreetMapAttribution
@@ -724,24 +738,29 @@ export function TrackingMapModule() {
             label={mapTileProvider?.attribution_label}
             url={mapTileProvider?.attribution_url}
           />
+          {wrapLegend ? (
+            showLegend ? (
+              <div className="tracking-map__legend">{legend}</div>
+            ) : null
+          ) : (
+            <svg className="tracking-map__legend">
+              {showLegend ? (
+                <text
+                  x={W / 2}
+                  y="50%"
+                  dominantBaseline="middle"
+                  textAnchor="middle"
+                  fill="var(--ink-2)"
+                  fontFamily="var(--font-mono)"
+                  fontSize="var(--text-xs)"
+                >
+                  {legend}
+                </text>
+              ) : null}
+            </svg>
+          )}
           {missingHubMarkers.length > 0 ? (
-            <div
-              data-testid="hub-missing-location"
-              style={{
-                position: 'absolute',
-                bottom: '12px',
-                left: '12px',
-                maxWidth: 'calc(100% - 24px)',
-                background: 'var(--paper)',
-                border: '1px solid var(--line)',
-                borderRadius: '4px',
-                padding: '6px 10px',
-                fontSize: '10.5px',
-                fontFamily: 'var(--font-mono)',
-                color: 'var(--warn-ink, var(--ink))',
-                boxShadow: 'var(--shadow-soft)',
-              }}
-            >
+            <div data-testid="hub-missing-location" className="tracking-map__missing">
               <span className="eyebrow" style={{ marginRight: '6px' }}>
                 {t('trackingMap.missingLocation')}
               </span>
@@ -765,7 +784,10 @@ export function TrackingMapModule() {
             // W38 closure - prefer canonical v_shipment_directory join,
             // fall back to base row destination_city for legacy seed
             // rows that have not yet emitted the directory projection.
-            const detail = `${shipmentDirectoryById.get(s.id)?.destination_city ?? s.destination_city ?? '-'} - ${operatorLabel(s.service_type, t('trackingMap.serviceNotSet'), t)}`;
+            const city =
+              shipmentDirectoryById.get(s.id)?.destination_city ?? s.destination_city ?? '-';
+            const service = operatorLabel(s.service_type, t('trackingMap.serviceNotSet'), t);
+            const detail = `${city} - ${service}`;
             return (
             <button
               key={s.id}
@@ -787,8 +809,12 @@ export function TrackingMapModule() {
               <div className="mono" style={{ fontWeight: 600 }}><bdi>{s.tracking_number}</bdi></div>
               {/* The space keeps the two lines separate words in the visible text axe compares. */}
               {' '}
-              <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
-                <bdi>{detail}</bdi>
+              {/* Arabic service words keep the UI font and RTL flow; only the city is isolated. */}
+              <div
+                className="tracking-map-sidebar__detail"
+                style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}
+              >
+                <bdi>{city}</bdi> - {service}
               </div>
             </button>
             );

@@ -8,7 +8,7 @@ import {
   formatFieldOpsTemplate,
   getStrings,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
 } from "./i18n";
 import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 
@@ -70,6 +70,81 @@ export function shortFieldOpsId(value: string): string {
   return value.length <= 8 ? value : value.slice(0, 8);
 }
 
+const FIELDOPS_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Format an app-bar header identifier so a raw 36-character UUID never leaks
+ * into a single-line subtitle or truncates trailing status/counts (#2576).
+ *
+ * - Non-UUID human codes (e.g. "RT-2026-0502-A", "RT-4f8c9a12", "PCK-7741",
+ *   "TRIP-9913") pass through trimmed and unchanged.
+ * - Canonical UUIDs format as `<uuidPrefix>-<first 6 hex uppercase>` when a
+ *   prefix is given (matching `v_route_run_directory`'s `RUN-XXXXXX` shape),
+ *   or return `""` so callers omit raw internal IDs when no short code exists.
+ */
+export function formatMobileV2HeaderCode(
+  value: string | null | undefined,
+  uuidPrefix?: string,
+): string {
+  const trimmed = (value ?? "").trim();
+  if (trimmed === "") return "";
+  if (!FIELDOPS_UUID_RE.test(trimmed)) return trimmed;
+  if (!uuidPrefix) return "";
+  return `${uuidPrefix}-${trimmed.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+}
+
+export interface MobileV2PreShiftSubtitleInput {
+  /** Resolved human-readable route/shift label when available (e.g. "RT-2026-0502-A" or "RT-4f8c9a12"). */
+  readonly routeDisplayCode?: string | null;
+  /** Active route run identifier (canonical UUID in live mode, or human run code). */
+  readonly routeRunId?: string | null;
+  /** Active driver shift ops session identifier (canonical UUID in live mode). */
+  readonly opsSessionId?: string | null;
+  /** Total stops assigned to the active route. */
+  readonly stopCount: number;
+  /** Full display locale ("en", "ar-SA", "ar-AE") for catalog selection, numerals, and bidi isolation. */
+  readonly locale?: string;
+}
+
+/**
+ * Format the FieldOps V2 pre-shift readiness app-bar subtitle (#2576).
+ *
+ * Prefers a short human-readable route display code, formats a raw route-run
+ * UUID into `RUN-XXXXXX` when no display code is supplied, and falls back to
+ * localized `shiftActive` / `shiftNotStarted` labels instead of exposing a raw
+ * ops-session UUID so the localized stop count always remains visible.
+ */
+export function formatMobileV2PreShiftSubtitle(
+  input: MobileV2PreShiftSubtitleInput,
+): string {
+  const displayLocale = input.locale ?? "en";
+  const headerStrings = getStrings(resolveLocaleCode(displayLocale)).header;
+  const safeStopCount = Number.isFinite(input.stopCount)
+    ? Math.max(0, Math.round(input.stopCount))
+    : 0;
+  const shiftLabel =
+    formatMobileV2HeaderCode(input.routeDisplayCode, "RUN") ||
+    formatMobileV2HeaderCode(input.routeRunId, "RUN") ||
+    formatMobileV2HeaderCode(input.opsSessionId) ||
+    ((input.opsSessionId ?? "").trim() !== ""
+      ? headerStrings.shiftActive
+      : headerStrings.shiftNotStarted);
+  const template = selectFieldOpsPluralForm(
+    headerStrings,
+    "preShift",
+    displayLocale,
+    safeStopCount,
+  );
+  return formatFieldOpsTemplate(
+    template,
+    {
+      shift: shiftLabel,
+      count: formatMobileV2Number(safeStopCount, displayLocale),
+    },
+    displayLocale,
+  );
+}
+
 /**
  * State label and decision line of a saved cash drop. The cash drop and COD
  * ledger screens show the same record, so both resolve it here. Each screen
@@ -121,6 +196,31 @@ export function formatMobileV2UnrecordedCod(amount: number, locale = "en"): stri
  */
 export function formatMobileV2Number(value: number, locale?: string, options?: Intl.NumberFormatOptions): string {
   return formatNumber(STATIC_NUMERAL_SYSTEM, value, locale ?? "en", { useGrouping: false, ...options });
+}
+
+/**
+ * Localized cleaning cadence label for pre-shift readiness:
+ * `hours <= 0` renders the catalog's every-shift phrase; positive hours use the
+ * CLDR plural family with locale-appropriate numerals via `formatMobileV2Number`.
+ */
+export function formatFieldOpsCleaningCadence(hours: number, displayLocale = "en"): string {
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).preShiftGateScreen;
+  const safeHours = Number.isFinite(hours) ? Math.max(0, Math.round(hours)) : 0;
+  if (safeHours <= 0) {
+    return copy.cleaningCadenceEveryShift;
+  }
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "cleaningCadenceHours",
+    displayLocale,
+    safeHours,
+  );
+  return formatFieldOpsTemplate(
+    template,
+    { hours: formatMobileV2Number(safeHours, displayLocale) },
+    displayLocale,
+  );
 }
 
 export type MobileV2CurrencyDisplay = "symbol" | "code" | "intl-code";
@@ -186,19 +286,12 @@ export function formatMobileV2CodLedgerSubtitle(
 ): string {
   const displayLocale = locale ?? "en";
   const copy = getStrings(resolveLocaleCode(displayLocale)).cashDrop;
-  const category = selectFieldOpsPluralCategory(displayLocale, stopCount);
-  const template =
-    category === "zero"
-      ? copy.ledgerSubtitleZero
-      : category === "one"
-        ? copy.ledgerSubtitleOne
-        : category === "two"
-          ? copy.ledgerSubtitleTwo
-          : category === "few"
-            ? copy.ledgerSubtitle
-            : category === "many"
-              ? copy.ledgerSubtitleMany
-              : copy.ledgerSubtitleOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "ledgerSubtitle",
+    displayLocale,
+    stopCount,
+  );
   return template
     .replace("{count}", () => formatMobileV2Number(stopCount, displayLocale))
     .replace("{amount}", () => expectedAmountLabel);
@@ -330,19 +423,12 @@ export function formatMobileV2Eta(
 export function formatMobileV2ParcelCount(count: number, locale?: string): string {
   const displayLocale = locale ?? "en";
   const copy = getStrings(resolveLocaleCode(displayLocale)).returnsScreen;
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.parcelCountZero
-      : category === "one"
-        ? copy.parcelCountOne
-        : category === "two"
-          ? copy.parcelCountTwo
-          : category === "few"
-            ? copy.parcelCountFew
-            : category === "many"
-              ? copy.parcelCountMany
-              : copy.parcelCountOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "parcelCount",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },

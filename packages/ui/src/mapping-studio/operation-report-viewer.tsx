@@ -8,6 +8,7 @@ import { Badge } from "../badge";
 import { Button } from "../button";
 import { copyTextToClipboard } from "../clipboard";
 import { createUiTranslator, formatUiList } from "../i18n";
+import { scrollRegionProps } from "../scroll-region";
 import { sanitizeUiError } from "../utils";
 import { formatJsonForUi } from "../workflow-run-logs-model";
 import { buildDownloadBlob, buildReportFilename } from "./utils";
@@ -127,12 +128,12 @@ export function OperationReportViewer({
       <details className="rounded-xl border border-ui-border/40 bg-ui-paper/70 p-4">
         <summary className="cursor-pointer text-sm font-medium text-ui-ink">{t("reportDetails")}</summary>
         <Button type="button" size="sm" variant="ghost" onClick={() => onCopy(reportJson)}>{t("copyJson")}</Button>
-        <pre className="mt-3 max-h-96 overflow-auto text-xs text-ui-ink">{reportJson}</pre>
+        <pre {...scrollRegionProps(t("reportDetails"), "mt-3 max-h-96 overflow-auto text-xs text-ui-ink")}>{reportJson}</pre>
       </details>
       {result ? (
         <details className="rounded-xl border border-ui-border/40 bg-ui-paper/70 p-4">
           <summary className="cursor-pointer text-sm font-medium text-ui-ink">{t("resultDetails")}</summary>
-          <pre className="mt-3 max-h-96 overflow-auto text-xs text-ui-ink">{formatJsonForUi(result)}</pre>
+          <pre {...scrollRegionProps(t("resultDetails"), "mt-3 max-h-96 overflow-auto text-xs text-ui-ink")}>{formatJsonForUi(result)}</pre>
         </details>
       ) : null}
     </div>

@@ -40,11 +40,11 @@ describe('LadderViz (W14-6 dual-shape)', () => {
     // Winning scope = tenant (matches resolved_from + has_value); receives is-match.
     const matchSteps = container.querySelectorAll('.ladder__step.is-match');
     expect(matchSteps.length).toBe(1);
-    expect(matchSteps[0]?.textContent).toContain('tenant');
+    expect(matchSteps[0]?.textContent).toContain('Tenant rule');
     // Empty scope receives is-dim.
     const dimSteps = container.querySelectorAll('.ladder__step.is-dim');
     expect(dimSteps.length).toBe(1);
-    expect(dimSteps[0]?.textContent).toContain('client');
+    expect(dimSteps[0]?.textContent).toContain('Client rule');
   });
 
   it('renders canonical ResolutionLogRow shape (settings_resolution_log row)', () => {
@@ -70,11 +70,11 @@ describe('LadderViz (W14-6 dual-shape)', () => {
     // Winning scope = client (winning_scope_type + has_value); receives is-match.
     const matchSteps = container.querySelectorAll('.ladder__step.is-match');
     expect(matchSteps.length).toBe(1);
-    expect(matchSteps[0]?.textContent).toContain('client');
+    expect(matchSteps[0]?.textContent).toContain('Client rule');
     // Tenant has no value -> is-dim.
     const dimSteps = container.querySelectorAll('.ladder__step.is-dim');
     expect(dimSteps.length).toBe(1);
-    expect(dimSteps[0]?.textContent).toContain('tenant');
+    expect(dimSteps[0]?.textContent).toContain('Tenant rule');
   });
 
   it('renders the canonical step rank (no SCOPE_RANK literal substitution)', () => {
@@ -119,8 +119,8 @@ describe('LadderViz (W14-6 dual-shape)', () => {
 
     const { container } = render(<LadderViz resolution={resolution} />);
     const value = container.querySelector('.ladder__value');
-    expect(value?.textContent).toContain('version: 1');
-    expect(value?.textContent).toContain('enabled: true');
+    expect(value?.textContent).toContain('Version: 1');
+    expect(value?.textContent).toContain('Enabled: Yes');
     expect(value?.textContent).not.toContain('{"version"');
   });
 });

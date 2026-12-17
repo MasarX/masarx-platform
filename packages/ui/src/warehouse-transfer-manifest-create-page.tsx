@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createUiServerClient } from "@masarx/api/server";
+import { requireCapabilityRead, settleCapabilityRead } from "./capabilities";
 import { PageHeader } from "./page-header";
 import { Section } from "./section";
 import { WarehouseTransferManifestCreateForm } from "./warehouse-transfer-manifest-create-form";
@@ -20,7 +21,8 @@ export async function WarehouseTransferManifestCreatePage({
 }: WarehouseTransferManifestCreatePageProps) {
   const ui = createUiServerClient();
   const [meResult, registryResult] = await Promise.allSettled([ui.me(), ui.readRegistry()]);
-  const me = meResult.status === "fulfilled" ? meResult.value : null;
+  // A failed ui_me read throws to the route error boundary (Try again re-reads it); only a loaded read can deny (#2158).
+  const { me } = requireCapabilityRead(settleCapabilityRead(meResult));
   const registry = registryResult.status === "fulfilled" ? registryResult.value : null;
   const transfersResource = findRegistryResource(registry, "warehouse_transfers");
   const resolvedTestIdPrefix = testIdPrefix?.trim() || "warehouse-transfer-manifest-create";

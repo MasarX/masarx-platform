@@ -35,7 +35,7 @@ import {
 import { Select } from "./select";
 import { Textarea } from "./textarea";
 import { moveItem } from "./table/list-utils";
-import { cn, formatUiError, isolateForLocale, normalizeLower, stableStringify } from "./utils";
+import { cn, formatCapabilityDenied, formatUiError, normalizeLower, stableStringify } from "./utils";
 import { useToast } from "./use-toast";
 import { formatIdValue } from "./resource-utils";
 import { labelFromKey } from "./resource-query";
@@ -69,10 +69,13 @@ import { WorkflowCanvas } from "./workflow-canvas/workflow-canvas";
 import { OperationPalette } from "./workflow-canvas/palette/operation-palette";
 import { CopyFieldButton } from "./detail/copy-field-button";
 import { focusRingClasses } from "./form-classes";
+import { scrollRegionProps } from "./scroll-region";
 
 type WorkflowTemplateStepsBuilderProps = {
   workflowTemplateId: string;
   templateStatus?: string | null;
+  /** False when the server refuses step writes for this template (see studio page). */
+  templateWritable?: boolean;
   resourceKey: string;
   steps: Record<string, unknown>[];
   runs?: Record<string, unknown>[] | null;
@@ -625,6 +628,7 @@ function groupOperationMatches(matches: OperationMatch[]) {
 export function WorkflowTemplateStepsBuilder({
   workflowTemplateId,
   templateStatus,
+  templateWritable = true,
   resourceKey,
   steps,
   runs,
@@ -662,6 +666,7 @@ export function WorkflowTemplateStepsBuilder({
   const resetTestId = resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-reset` : undefined;
   const undoTestId = resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-undo` : undefined;
   const redoTestId = resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-redo` : undefined;
+  const readOnlyTestId = resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-read-only` : undefined;
   const addStepTestId = resolvedTestIdPrefix ? `${resolvedTestIdPrefix}-add` : undefined;
   const addStepModalTestId = resolvedTestIdPrefix
     ? `${resolvedTestIdPrefix}-add-modal`
@@ -840,8 +845,8 @@ export function WorkflowTemplateStepsBuilder({
     [capabilities]
   );
   const reorderCapability = reorder?.capability?.trim() || capabilityWrite?.trim() || null;
-  const reorderAllowed = hasCapability(capabilitySet, reorderCapability);
-  const writeAllowed = hasCapability(capabilitySet, capabilityWrite?.trim() || null);
+  const reorderAllowed = templateWritable && hasCapability(capabilitySet, reorderCapability);
+  const writeAllowed = templateWritable && hasCapability(capabilitySet, capabilityWrite?.trim() || null);
 
   const handleClearNextConfirmOpenChange = React.useCallback(
     (nextOpen: boolean) => {
@@ -2900,7 +2905,14 @@ export function WorkflowTemplateStepsBuilder({
 
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="text-xs text-ui-muted">{t("steps.builder.instructions")}</div>
+      <div className="space-y-1 text-xs text-ui-muted">
+        <div>{t("steps.builder.instructions")}</div>
+        {templateWritable ? null : (
+          <div role="status" data-testid={readOnlyTestId}>
+            {t("steps.builder.readOnly")}
+          </div>
+        )}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
@@ -3081,7 +3093,7 @@ export function WorkflowTemplateStepsBuilder({
                             <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
                               {t("steps.flow.runPreview.lastError")}
                             </summary>
-                            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink">
+                            <pre {...scrollRegionProps(t("steps.flow.runPreview.lastError"), "mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink")}>
                               {stepEditorRunLastError}
                             </pre>
                           </details>
@@ -3092,7 +3104,7 @@ export function WorkflowTemplateStepsBuilder({
                             <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
                               {t("steps.flow.runPreview.operationResult")}
                             </summary>
-                            <pre className="mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink">
+                            <pre {...scrollRegionProps(t("steps.flow.runPreview.operationResult"), "mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink")}>
                               {formatPrettyJson(stepEditorRunOperationResult)}
                             </pre>
                           </details>
@@ -3101,7 +3113,7 @@ export function WorkflowTemplateStepsBuilder({
                           <summary className="cursor-pointer select-none text-xs font-medium text-ui-ink">
                             {t("steps.flow.runPreview.raw")}
                           </summary>
-                          <pre className="mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink">
+                          <pre {...scrollRegionProps(t("steps.flow.runPreview.raw"), "mt-2 max-h-72 overflow-auto whitespace-pre rounded-md bg-ui-paper p-2 text-xs leading-5 text-ui-ink")}>
                             {stepEditorRunRawJson}
                           </pre>
                         </details>
@@ -3696,7 +3708,7 @@ export function WorkflowTemplateStepsBuilder({
                     {t("steps.builder.palette.loading")}
                   </div>
                 ) : operationMatches.matches.length > 0 ? (
-                  <div className="max-h-48 overflow-y-auto">
+                  <div {...scrollRegionProps(operationName.trim() ? t("steps.builder.add.matches") : t("steps.builder.add.suggestions"), "max-h-48 overflow-y-auto")}>
                     <div className="px-2 py-1 text-xs font-medium tracking-wide text-ui-muted">
                       {operationName.trim()
                         ? t("steps.builder.add.matches")
@@ -3965,7 +3977,8 @@ export function WorkflowTemplateStepsBuilder({
 
             {webhookTriggersDeniedReason ? (
               <p className="mt-4 text-sm text-ui-muted">
-                {t("triggers.webhooks.denied", { capability: isolateForLocale(webhookTriggersDeniedReason) })}
+                {t("triggers.webhooks.denied")}{" "}
+                {formatCapabilityDenied(webhookTriggersDeniedReason, t("triggers.unavailable"))}
               </p>
             ) : webhookTriggersError ? (
               <div className="mt-4 space-y-2 rounded-xl border border-ui-border bg-ui-paper/60 p-3 text-sm text-ui-muted">

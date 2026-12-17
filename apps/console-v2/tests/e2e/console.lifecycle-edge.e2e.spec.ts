@@ -60,6 +60,20 @@ test('Lifecycle edge - Basket UI rejects invalid local inputs before RPC submiss
   await expect(page.locator('.toast', { hasText: /request_settings_change_v1/i })).toHaveCount(0);
 });
 
+test('Lifecycle edge - Provider credentials opens rotation history for the selected config', async ({ page }) => {
+  await gotoSurfaceBySidebar(page, /Provider credentials/i, '/integrations/credentials');
+  const main = page.getByRole('main');
+  const configCell = main.locator('.dt__table tbody tr td.mono').first();
+  await expect(configCell).toBeVisible();
+  const configId = (await configCell.innerText()).trim();
+  expect(configId).toBeTruthy();
+  await main.locator('.dt-tb-search input').fill(configId);
+  await main.getByRole('cell', { name: configId, exact: true }).click();
+  const history = page.getByRole('dialog', { name: /rotation history/i });
+  await expect(history).toBeVisible();
+  await expect(history.getByText(configId, { exact: true })).toBeVisible();
+});
+
 test('Lifecycle edge - Provider credential editor rejects invalid JSON before live upsert', async ({
   page,
 }) => {
@@ -75,6 +89,22 @@ test('Lifecycle edge - Provider credential editor rejects invalid JSON before li
   await expect(page.locator('.toast', { hasText: /ui_upsert_provider_auth_config_v1 - created/i })).toHaveCount(0);
 });
 
+// Only expose API endpoint names in public evidence. Other paths can contain record IDs or tokens.
+function responsePath(url: string): string {
+  const { pathname } = new URL(url);
+  return /^\/(?:rest\/v1\/(?:rpc\/)?[a-z][a-z0-9_]*|functions\/v1\/[a-z][a-z0-9_-]*|auth\/v1\/(?:token|user|logout))$/.test(pathname)
+    ? pathname
+    : '[redacted]';
+}
+
+test('Lifecycle edge - response diagnostics omit origins, query strings and private path segments', () => {
+  expect(responsePath('https://example.test/rest/v1/rpc/ui_dashboard_metrics_v1?filter=private#fragment')).toBe(
+    '/rest/v1/rpc/ui_dashboard_metrics_v1',
+  );
+  expect(responsePath('https://example.test/auth/v1/token?grant_type=password')).toBe('/auth/v1/token');
+  expect(responsePath('https://example.test/storage/v1/object/private/document')).toBe('[redacted]');
+});
+
 test('Lifecycle edge @live-readiness - Release proof and onboarding readiness expose zero-gap governance paths', async ({
   page,
 }) => {
@@ -83,8 +113,6 @@ test('Lifecycle edge @live-readiness - Release proof and onboarding readiness ex
     route.fulfill({ contentType: 'text/css', body: '' }),
   );
   const errors: string[] = [];
-  const settingsRpc = 'resolve_console_settings_v1';
-  const settingsFailures = new Set<number>();
   page.on('pageerror', (error) => errors.push(`pageerror: ${readinessReport.safeDiagnosticLine(error.toString())}`));
   page.on('console', (message) => {
     if (message.type() === 'error' && !/\[vite\]|\[HMR\]/i.test(message.text())) {
@@ -92,31 +120,30 @@ test('Lifecycle edge @live-readiness - Release proof and onboarding readiness ex
     }
   });
   page.on('response', (response) => {
-    if (response.status() >= 400 && new URL(response.url()).pathname === `/rest/v1/rpc/${settingsRpc}`) {
-      settingsFailures.add(response.status());
+    if (response.status() >= 400) {
+      errors.push(`HTTP ${response.status()} ${responsePath(response.url())}`);
     }
   });
 
-  const readinessRpc = waitForLiveRpc(page, 'ui_get_onboarding_readiness_v1');
-  await gotoSurfaceBySidebar(page, /Onboarding readiness/i, '/platform/onboarding-readiness');
-  await readinessRpc;
-  await expect(page.locator('[data-testid="onboarding-readiness-status"]')).toBeVisible();
-  await expect(page.getByText('Settings defaults', { exact: true }).last()).toBeVisible();
-  await expect(page.getByText('Workflow bindings', { exact: true }).last()).toBeVisible();
-  await expect(page.getByText('Integration plugins', { exact: true }).last()).toBeVisible();
-
-  const releaseProofRead = waitForLiveResourceList(page, 'release_deploy_proof_governance');
-  await gotoSurfaceBySidebar(page, /Release proof/i, '/platform/release-proof');
-  await releaseProofRead;
-  await expect(page.locator('[data-testid="release-proof-kpis"]')).toBeVisible();
-  await expect(page.locator('main')).toContainText(/Evidence gaps/i);
-
   try {
+    const readinessRpc = waitForLiveRpc(page, 'ui_get_onboarding_readiness_v1');
+    await gotoSurfaceBySidebar(page, /Onboarding readiness/i, '/platform/onboarding-readiness');
+    await readinessRpc;
+    await expect(page.locator('[data-testid="onboarding-readiness-status"]')).toBeVisible();
+    await expect(page.getByText('Settings defaults', { exact: true }).last()).toBeVisible();
+    await expect(page.getByText('Workflow bindings', { exact: true }).last()).toBeVisible();
+    await expect(page.getByText('Integration plugins', { exact: true }).last()).toBeVisible();
+
+    const releaseProofRead = waitForLiveResourceList(page, 'release_deploy_proof_governance');
+    await gotoSurfaceBySidebar(page, /Release proof/i, '/platform/release-proof');
+    await releaseProofRead;
+    await expect(page.locator('[data-testid="release-proof-kpis"]')).toBeVisible();
+    await expect(page.locator('main')).toContainText(/Evidence gaps/i);
+
     expect(errors, `Unexpected lifecycle edge browser errors:\n${errors.join('\n')}`).toHaveLength(0);
   } catch (error) {
-    const rpcFailures = [...settingsFailures].map((status) => `RPC ${settingsRpc}: HTTP ${status}`);
     await test.info().attach('lifecycle-browser-errors', {
-      body: [...errors, ...rpcFailures].join('\n'), contentType: 'text/plain',
+      body: errors.join('\n'), contentType: 'text/plain',
     });
     throw error;
   }

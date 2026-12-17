@@ -162,7 +162,7 @@ async function expectReturnActionReadback({
     expect(text).toMatch(/Workflow\s*Pending/);
     expect(text).toMatch(/Policy check\s*Pending/);
   }
-  expect(text).toContain('shipments; selected shipment updated');
+  expect(text).toContain('shipment; selected shipment updated');
   expect(RETURN_LIST_SPY.mock.calls.length).toBeGreaterThan(1);
 }
 
