@@ -757,7 +757,8 @@ function sameMoveTarget(prev, next) {
   if (prev.kind !== next.kind || prevId.metric !== nextId.metric || prev.scope !== next.scope) return false;
   if (prevId.metric === 'timeout') return prevId.setting === nextId.setting;
   if (prev.kind === 'pgtap') return prevId.file !== nextId.file;
-  return prevId.file !== nextId.file && prevId.caseName === nextId.caseName;
+  return (prevId.file !== nextId.file && prevId.caseName === nextId.caseName) ||
+    (prevId.file === nextId.file && prevId.caseName !== nextId.caseName);
 }
 
 function hasExactCaseOnTree(entry, repoRoot, cache) {
