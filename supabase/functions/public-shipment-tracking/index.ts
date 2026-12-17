@@ -54,6 +54,7 @@ const mapRpcErrorToStatus = (code: string): number => {
     case "changes_closed":
     case "not_delivered":
     case "already_submitted":
+    case "no_active_courier":
       return 409;
     case "disabled":
       return 503;
@@ -181,7 +182,7 @@ const createServiceClient = () => {
 
 const pathAction = (
   pathname: string,
-): "lookup" | "verify" | "session" | "request" | "options" | "feedback" | "" => {
+): "lookup" | "verify" | "session" | "request" | "options" | "feedback" | "contact" | "" => {
   const normalized = pathname.replace(/\/+$/g, "");
   if (normalized.endsWith("/lookup")) return "lookup";
   if (normalized.endsWith("/verify")) return "verify";
@@ -189,6 +190,7 @@ const pathAction = (
   if (normalized.endsWith("/request")) return "request";
   if (normalized.endsWith("/options")) return "options";
   if (normalized.endsWith("/feedback")) return "feedback";
+  if (normalized.endsWith("/contact")) return "contact";
   return "";
 };
 
@@ -200,12 +202,18 @@ const TRACKING_RPC_BY_ACTION: Record<string, string> = {
   request: "public_tracking_submit_request_v2",
   options: "public_tracking_delivery_options_v1",
   feedback: "public_tracking_submit_feedback_v1",
+  contact: "public_tracking_submit_contact_v1",
 };
-// Feedback forwards only its own fields; the RPC resolves the shipment and driver from the session.
-const rpcInputFields = (action: string, payload: JsonRecord): JsonRecord =>
-  action === "feedback"
-    ? { session_token: payload.session_token, rating: payload.rating, comment: payload.comment }
-    : payload;
+// Feedback and contact forward only their own fields; the RPC resolves the shipment, case and courier from the session.
+const rpcInputFields = (action: string, payload: JsonRecord): JsonRecord => {
+  if (action === "feedback") {
+    return { session_token: payload.session_token, rating: payload.rating, comment: payload.comment };
+  }
+  if (action === "contact") {
+    return { session_token: payload.session_token, target: payload.target, subject: payload.subject, message: payload.message };
+  }
+  return payload;
+};
 
 Deno.serve(async (req: Request): Promise<Response> => {
   const cors = buildCorsHeaders(req);

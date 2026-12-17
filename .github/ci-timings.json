@@ -336,6 +336,13 @@
         }
       }
     },
+    "console-v2-visual": {
+      "measured_at": "2026-12-17",
+      "runs": 3,
+      "p95_minutes": 2.483333,
+      "max_minutes": 2.483333,
+      "basis": "Three local runs of the 56-screenshot Console V2 visual suite in the pinned Playwright image (one regeneration, two comparisons, 135-149 seconds each). They exclude checkout, dependency installation and the image pull on a hosted runner."
+    },
     "visual-baselines": {
       "runs": 0,
       "status": "unsampled",
@@ -1167,6 +1174,13 @@
         "reason": "The retired provenance placeholder has no normal execution cohort.",
         "jobs": [
           ".github/workflows/provenance-on-tag.yml/retired"
+        ]
+      },
+      {
+        "status": "shortcut",
+        "reason": "The local sample omits hosted setup and the image pull. Measure 25 hosted runs and set the job limit from them.",
+        "jobs": [
+          ".github/workflows/public-ci.yml/console-v2-visual"
         ]
       },
       {
