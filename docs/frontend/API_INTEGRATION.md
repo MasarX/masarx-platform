@@ -45,6 +45,33 @@ capability, caller scope and row-level policies. Open the corresponding list wit
 `p_resource: "cod_entries"` and `p_filters: { "needs_reconciliation": true }`
 through `api.ui_list_resource_v1`.
 
+## Dashboard work queues
+
+Console, Portal and Console V2 use [one queue reader](../../packages/ui/src/dashboard-work.ts).
+The first four allowed queues replace general list totals. Each requires a
+visible destination and a readable registry entry for the current scope.
+A denied, unavailable or malformed read leaves other counts usable. Only a
+successful empty result shows zero.
+
+Links carry the queue name and page offset. The time-sensitive queues also
+carry the same UTC cutoff on each page. Each visit checks access again and
+resolves the organization’s time zone from the signed-in context. Links
+cannot specify a tenant, time zone or database filter. Rows can change
+between requests. Only the delivery day and pickup day filters require a
+zone before reading. Other lists resolve it when a row has a timestamp.
+If the zone is missing or invalid, the list keeps its references and
+shows a notice in place of times. Counts independent of the day still work.
+
+- Unassigned shipments use delivery candidates for the organization’s day.
+  Open exceptions use the dispatch review list’s base filter.
+- Pickups due today and late routes require tenant scope and the
+  [dispatch queue RPC](#dispatcher-work-queues) from #2653. Pickup requests
+  require shipment access and the pickup destination, including pickup read
+  access in Console V2. Route runs retain the caller’s manifest visibility.
+  Each list uses the page’s exact total, reference and due time directly.
+- Settlements awaiting review are locked batches. COD uses the reconciliation
+  subset above. A platform tenant lens requires an organization filter.
+
 ## Console V2 settings
 
 Console V2 reads effective settings through `api.resolve_console_settings_v1`.

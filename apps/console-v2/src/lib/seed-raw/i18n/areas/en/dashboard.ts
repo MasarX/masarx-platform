@@ -58,6 +58,18 @@ const messages = {
     },
     // Home work counts (#2322), worded like the Console and Portal home.
     work: {
+      pickups: 'Pickups due today',
+      late: 'Late routes',
+      unassigned: 'Unassigned shipments',
+      exceptions: 'Open exceptions',
+      settlements: 'Settlements awaiting review',
+      cod: 'COD to reconcile',
+      timeUnavailable: 'Times are unavailable because the organization’s time zone could not be loaded.',
+      unavailable: 'Some counts could not be loaded. Refresh to try again.',
+      empty: 'No items need attention.',
+      back: 'Back to dashboard',
+      previous: 'Previous',
+      next: 'Next',
       title: 'Your work',
       noCounts: 'There are no counts to show for your role yet.',
       open: 'Open {page}',

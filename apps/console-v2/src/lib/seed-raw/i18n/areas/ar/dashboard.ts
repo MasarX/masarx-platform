@@ -59,6 +59,18 @@ const messages: CatalogShape<typeof English> = {
     },
     // Home work counts (#2322), worded like the Console and Portal home.
     work: {
+      pickups: 'طلبات الاستلام المستحقة اليوم',
+      late: 'مسارات متأخرة',
+      unassigned: 'شحنات غير مسندة',
+      exceptions: 'استثناءات مفتوحة',
+      settlements: 'تسويات بانتظار المراجعة',
+      cod: 'مبالغ الدفع عند الاستلام بانتظار المطابقة',
+      timeUnavailable: 'تعذّر عرض الأوقات لعدم توفّر المنطقة الزمنية للمؤسسة.',
+      unavailable: 'تعذّر تحميل بعض الأعداد. حدّث الصفحة للمحاولة مجددًا.',
+      empty: 'لا توجد عناصر تتطلب إجراءً.',
+      back: 'العودة إلى لوحة المعلومات',
+      previous: 'السابق',
+      next: 'التالي',
       title: 'عملك',
       noCounts: 'لا توجد أعداد لعرضها لدورك بعد.',
       open: 'فتح {page}',
