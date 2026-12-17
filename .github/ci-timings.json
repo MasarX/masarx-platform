@@ -940,6 +940,12 @@
         "runs": 10,
         "p95_minutes": 0.783333,
         "max_minutes": 0.783333
+      },
+      "targeted-pgtap": {
+        "measured_at": "2026-12-14",
+        "runs": 25,
+        "p95_minutes": 6.571733,
+        "basis": "Initial pre-rollout bound composed from the recorded 25-run database-pgtap slowest-shard setup p95 (374.528s across runs 47695979796..47723482785) plus the 10 global invariant pgTAP files in scripts/ci-hosted/pgtap-timings.json (19.776s). Resample directly from main-fast-guard.yml targeted-pgtap DB-push runs after merge (#2562)."
       }
     }
   },
