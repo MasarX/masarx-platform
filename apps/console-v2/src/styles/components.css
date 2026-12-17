@@ -276,6 +276,7 @@
   transition: background var(--dur-fast), border-color var(--dur-fast), filter var(--dur-fast);
 }
 .btn:hover { background: var(--paper-3); }
+a.btn:hover { text-decoration: none; }
 .btn:disabled, .btn[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 1;
