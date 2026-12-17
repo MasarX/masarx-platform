@@ -36,6 +36,22 @@ await ui.createWorkflowTemplate({ name, steps });
 await ui.rpc("ui_delete_resource_v1", { p_resource: "tasks", p_id: id });
 ```
 
+## Dashboard work queues
+
+The Console, Portal and Console V2 dashboards use
+[the same queue definitions and reads](../../packages/ui/src/dashboard-work.ts).
+A visible destination and its registry read must both be allowed. The first
+four applicable queues take precedence over generic list totals. Failed reads
+leave the other queues available and never appear as zero.
+
+Each dashboard link carries the queue name and a page offset. Only the
+delivery queue also carries a timestamp to keep its planned day stable.
+Each visit checks access again and maps the name to the same fixed filters.
+The delivery candidates use the organization’s calendar day. Open exceptions
+use the review queue’s base filter. Settlements awaiting review are locked.
+A platform tenant lens requires a matching organization filter. No link
+sets a tenant or supplies a database predicate.
+
 ## COD reconciliation count
 
 Call `api.ui_cod_to_reconcile_count_v1()` with the signed-in session. It returns

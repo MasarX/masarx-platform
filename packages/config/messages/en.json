@@ -1441,6 +1441,17 @@
       "commandCenter": {
         "viewOnly": "Your role can view records here but cannot start actions.",
         "viewOnlyOpen": "Open {page}",
+        "work": {
+          "unassigned": "Unassigned shipments",
+          "exceptions": "Open exceptions",
+          "settlements": "Settlements awaiting review",
+          "cod": "COD to reconcile",
+          "unavailable": "Some counts could not be loaded. Refresh to try again.",
+          "empty": "No items need attention.",
+          "back": "Back to dashboard",
+          "previous": "Previous",
+          "next": "Next"
+        },
         "noWorkCounts": "There are no counts to show for your role yet.",
         "myDay": {
           "title": "My Day",

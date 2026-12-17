@@ -1,7 +1,7 @@
 import "server-only";
 import type { ReactNode } from "react";
 import { createUiServerClient } from "@masarx/api/server";
-import { getVerifiedUser } from "@masarx/auth";
+import { createServerClient, getVerifiedUser } from "@masarx/auth";
 import {
   normalizeNavigation,
   normalizeUiScopeType,
@@ -39,17 +39,19 @@ import { normalizeAppHref } from "./navigation-paths";
 import { PageHeader } from "./page-header";
 import { PageContainer } from "./page-container";
 import { Section } from "./section";
-import { formatReferenceValue } from "./resource-utils";
+import { formatAppDateTime, formatReferenceValue } from "./resource-utils";
 import { fetchResourceMetrics } from "./metrics-fetch";
 import {
   loadDashboardMetricsPolicy,
   resolveDeliveryRateTone,
 } from "./dashboard-metrics-builder";
 import { DashboardMetricsPanel } from "./dashboard-metrics-panel";
+import { visibleWorkQueues, loadDashboardWork } from "./dashboard-work";
+import { DashboardWorkList } from "./dashboard-work-list";
 import { selectWorkCountTiles } from "./work-count-tiles";
 import { ROLE_LOOKUP_CATEGORY, resolveUiRoleLabel } from "./role-label";
 import { formatUiError, cn } from "./utils";
-import { hasCapability, resolveCapabilitySet } from "./capabilities";
+import { hasCapability, isResourceReadScopeAllowed, resolveCapabilitySet } from "./capabilities";
 import { resolveSafeAppBasePath, resolveSafeHref } from "./url-guard";
 import { focusRingClasses } from "./form-classes";
 import {
@@ -69,6 +71,7 @@ type DashboardPageProps = {
   maxItemsPerSection?: number;
   locale?: string;
   messages?: AbstractIntlMessages;
+  searchParams?: Record<string, unknown>;
   /** Getting started steps; the page offers only those the role can act on (#2259). */
   onboarding?: {
     steps: OnboardingStepDefinition[];
@@ -315,21 +318,6 @@ function normalizeDashboardResourceKey(resourceKey?: string | null) {
   return normalized || null;
 }
 
-function filterReadableMetricResourceKeys(
-  resourceKeys: string[],
-  readRegistry: UiReadRegistry | null,
-  capabilities: Set<string>,
-) {
-  return resourceKeys.filter(
-    (resourceKey) =>
-      resolveDashboardResourceReadState(
-        resourceKey,
-        readRegistry,
-        capabilities,
-      ).readAllowed,
-  );
-}
-
 /**
  * Dashboard landing page with workflow-first summary blocks.
  */
@@ -342,6 +330,7 @@ export async function DashboardPage({
   maxSections,
   locale,
   messages,
+  searchParams = {},
   onboarding,
 }: DashboardPageProps) {
   const t = createUiTranslator("ui.dashboard", { locale, messages });
@@ -424,14 +413,29 @@ export async function DashboardPage({
     maxItemsPerSection: Number.POSITIVE_INFINITY,
     maxSections: Number.POSITIVE_INFINITY,
   });
-  const dashboardSections = selectDashboardSections(dashboardCandidates, {
+  const scopeType = me.access_scope?.scope_type;
+  const scopeId = me.access_scope?.scope_id;
+  const workScope = { type: scopeType ?? "", id: scopeId, timeZone: me.timezone };
+  const readable = (key: string) => {
+    const { readAllowed, resource } = resolveDashboardResourceReadState(key, readRegistry, capabilities);
+    return readAllowed && isResourceReadScopeAllowed(resource, scopeType, scopeId, me.org?.id)
+      ? resource : null;
+  };
+  const visibleSections = dashboardCandidates.map(section => ({
+    ...section,
+    items: section.items.filter(item => !item.resourceKey || readable(item.resourceKey)),
+  }));
+  const queues = visibleWorkQueues(
+    visibleSections.flatMap(({ items }) => items.flatMap(item => {
+      const path = resolveDashboardNavigationHref(appBasePath, item.href);
+      return path ? [{ path, resourceKey: item.resourceKey }] : [];
+    })),
+    readable,
+    workScope,
+  );
+  const dashboardSections = selectDashboardSections(visibleSections, {
     includeItem: (item) =>
-      Boolean(resolveDashboardNavigationHref(appBasePath, item.href)) &&
-      resolveDashboardResourceReadState(
-        item.resourceKey,
-        readRegistry,
-        capabilities,
-      ).readAllowed,
+      Boolean(resolveDashboardNavigationHref(appBasePath, item.href)),
     maxItemsPerSection: resolvedMaxItems,
     maxSections: resolvedMaxSections,
   });
@@ -455,11 +459,8 @@ export async function DashboardPage({
     t,
   );
   const commandsHref = resolveSafeHref(appBasePath, "/commands");
-  const metricResourceKeys = filterReadableMetricResourceKeys(
-    collectResourceKeys(dashboardCandidates),
-    readRegistry,
-    capabilities,
-  ).slice(0, dashboardConfig.maxMetrics);
+  const metricResourceKeys = collectResourceKeys(visibleSections)
+    .slice(0, dashboardConfig.maxMetrics);
   const userId = me.user?.id;
   const onboardingAccess = {
     capabilities,
@@ -482,6 +483,7 @@ export async function DashboardPage({
     assignedReviewCount,
     onboardingCounts,
     roleLookupRows,
+    work,
   ] = await Promise.all([
     fetchResourceMetrics(ui, metricResourceKeys),
     resolveShipmentReporting(dashboardConfig.shipmentReporting, appKey, readRegistry, capabilities, ui.resourceMetrics),
@@ -503,12 +505,15 @@ export async function DashboardPage({
       syntheticMetrics: onboardingQueries,
     }),
     roleLookups,
+    queues.length
+      ? loadDashboardWork(createServerClient({ allowCookieSet: false }), queues, workScope, searchParams)
+      : null,
   ]);
   if (readAssignedReviews) {
     resourceCounts.set("manual_review_tasks.assigned", assignedReviewCount);
   }
   const commandCenterLanes = buildDashboardCommandCenterLanes({
-    sections: dashboardCandidates,
+    sections: visibleSections,
     readRegistry,
     commands: canonicalCommands,
     capabilities,
@@ -573,10 +578,11 @@ export async function DashboardPage({
     SETUP_ISSUE_KEYS.has(issue.key),
   ).length;
   const loadIssueCount = commandCenterIssues.length - setupIssueCount;
-  // The summary tiles are the role's work counts: its readable lanes in navigation order, each opening its
-  // list, with the counts ui_dashboard_metrics_v1 returned (#2322). Console V2 picks its tiles the same way.
+  const workLabel = (key: string) => t(`commandCenter.work.${key}`);
+  // Keep the generic summary for pages without a work queue, never as a
+  // substitute for a failed filtered read.
   const workTiles = selectWorkCountTiles(
-    commandCenterLanes.map((lane) => ({
+    work ? work.counts.map(row => ({ ...row, label: workLabel(row.key) })) : commandCenterLanes.map((lane) => ({
       key: lane.resourceKey,
       label: lane.resourceLabel,
       href:
@@ -609,7 +615,7 @@ export async function DashboardPage({
     commandCenterLanes.some(
       (lane) => lane.readAllowed && lane.allowedCommandCount > 0,
     );
-  const showViewLine = !hasAllowedAction || workTiles.length === 0;
+  const showViewLine = !work && (!hasAllowedAction || workTiles.length === 0);
   const firstViewablePage = !showViewLine
     ? null
     : (dashboardSections
@@ -643,6 +649,10 @@ export async function DashboardPage({
         collapsible
         collapseKey="dashboard.command-center"
       >
+        {work ? (
+          <DashboardWorkList work={work} label={workLabel} home="?"
+            formatTime={iso => formatAppDateTime(iso, locale, me.timezone) ?? ""} />
+        ) : null}
         {showViewLine ? (
           <p
             className="mb-4 text-sm text-ui-ink"
@@ -681,7 +691,7 @@ export async function DashboardPage({
                 {tile.label}
               </div>
               <div className="mt-2 text-lg font-semibold text-ui-ink">
-                {formatCount(tile.count, locale)}
+                <bdi>{formatCount(tile.count, locale)}</bdi>
               </div>
               {tile.detail ? (
                 <div className="mt-1 text-xs text-ui-muted">{tile.detail}</div>

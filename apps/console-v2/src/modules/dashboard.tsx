@@ -8,6 +8,11 @@
 // status_grid · counter_board · scope_card · commands · planning_os.
 
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useScopedSearch } from '@/hooks/useScopedSearch';
+import { getSupabaseClient } from '@/lib/supabase';
+import { visibleWorkQueues, loadDashboardWork } from '@masarx/ui/dashboard-work';
+import { DashboardWorkList } from '@masarx/ui/dashboard-work-list';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
@@ -436,48 +441,82 @@ export function DashboardModule() {
 
 // ---------- Home work counts (#2322) ----------
 
-// The first screen leads with the role's work: up to four of its readable lists, in navigation order, with
-// the counts `ui_dashboard_metrics_v1` returns. The Console and Portal home pick their tiles with the same
-// helper and read, so both show the same numbers. With no count, one line links the first page the role
-// can open.
+// Both dashboards resolve the same queues before considering generic list totals.
 export function WorkCountsStrip() {
-  const { t, fmtNumber } = useI18n();
+  const { t, fmtNumber, fmtDateTime } = useI18n();
+  const search = useScopedSearch();
   const go = useConsoleNavigator();
   const identity = useIdentity();
   const pages = useMemo(
     () =>
       loadNavigation()
         .groups.flatMap((group) => group.items)
-        .filter((item) => canAccessNavItem(item, identity)),
+        .filter((item) => {
+          if (!canAccessNavItem(item, identity)) return false;
+          // Legacy links can name a different capability from the V2 destination.
+          const path = item.routePath.split(/[?#]/, 1)[0];
+          if (path === '/operate/exceptions') return identity.hasCapability(CAP.SHIPMENTS_READ);
+          return true;
+        }),
     [identity],
   );
-  const resources = useMemo(() => {
-    // Navigation also names workbenches without a list. One unknown key rejects the whole metrics batch.
-    const registry = objectRecord(api.getReadRegistry());
-    const keys = new Set<string>();
-    for (const { resourceKey } of pages) {
-      if (!resourceKey) continue;
-      const resource = objectRecord(registry[resourceKey]);
-      const capability = asNonEmptyString(resource.capability_read);
-      if (!capability || !identity.hasCapability(capability)) continue;
-      const scopes = resource.read_scope_types;
-      if (scopes !== undefined && (!Array.isArray(scopes) || !scopes.includes(identity.currentScopeType()))) {
-        continue;
+  const client = getSupabaseClient();
+  const scope = { type: identity.currentScopeType(), id: identity.currentScopeId(), tenant: identity.scope.tenant?.id };
+  const registry = objectRecord(api.getReadRegistry());
+  const readable = (key: string) => {
+    const resource = objectRecord(registry[key]);
+    const capability = asNonEmptyString(resource.capability_read);
+    if (!capability || !identity.hasCapability(capability)) return null;
+    const scopes = resource.read_scope_types;
+    if (scopes !== undefined && (!Array.isArray(scopes) || !scopes.includes(scope.type))) return null;
+    return { filters: resource.filters };
+  };
+  const queues = client ? visibleWorkQueues(
+    pages.map(page => ({ path: page.routePath, resourceKey: page.resourceKey })), readable, scope,
+  ) : [];
+  const filtered = useQuery({
+    queryKey: ['dashboard_work', identity.user.id, scope, queues, search],
+    enabled: Boolean(client && queues.length),
+    queryFn: async () => {
+      if (!client) return null;
+      // ui_me carries the organization's timezone. The browser timezone
+      // can fall on another day. A platform lens uses its own policy.
+      let timeZone: string | undefined;
+      if (queues.some(queue => queue.key === 'unassigned')) {
+        if (scope.type === 'platform') {
+          const { data } = await client.rpc('resolve_console_settings_v1', {
+            p_category: 'tenant_default_timezone', p_context: { organization_id: scope.tenant },
+          });
+          timeZone = data?.[0]?.value?.iana;
+        } else {
+          const { data } = await client.rpc('ui_me_v1');
+          timeZone = data?.timezone;
+        }
       }
-      keys.add(resourceKey);
+      return loadDashboardWork(client, queues, { ...scope, timeZone }, search);
+    },
+  });
+  const keys = new Set<string>();
+  if (!queues.length) {
+    for (const { resourceKey } of pages) {
+      if (resourceKey && readable(resourceKey)) keys.add(resourceKey);
       if (keys.size === MAX_WORK_COUNT_TILES) break;
     }
-    return [...keys];
-  }, [pages, identity]);
-  const { data, isLoading } = useDashboardWorkCounts(resources);
-  if (resources.length > 0 && isLoading) return null;
+  }
+  const { data, isLoading } = useDashboardWorkCounts([...keys]);
+  if (filtered.isLoading || (keys.size > 0 && isLoading)) return null;
+  const work = filtered.data;
+  const workLabel = (key: string) => t(`dashboard.work.${key}`);
+  const list = work
+    ? <DashboardWorkList work={work} label={workLabel} home="/" formatTime={fmtDateTime} />
+    : filtered.isError ? <p role="status">{workLabel('unavailable')}</p> : null;
   const pageLabel = (page: { routePath: string; label: string }) => {
     const pathname = page.routePath.split(/[?#]/, 1)[0] || '/';
     return t(`routes.titles.${pathname}`, page.label);
   };
   const totals = new Map((data ?? []).map((metric) => [normalizeWorkResourceKey(metric.resource), metric.total]));
   const tiles = selectWorkCountTiles(
-    pages.map((page) => ({
+    work ? work.counts.map(row => ({ ...row, href: '/' + row.href, label: workLabel(row.key) })) : pages.map((page) => ({
       key: page.resourceKey ?? '',
       label: pageLabel(page),
       href: page.routePath,
@@ -489,6 +528,7 @@ export function WorkCountsStrip() {
     event.preventDefault();
     go(href);
   };
+  if (tiles.length === 0 && list) return <div data-testid="dashboard-work-view-only">{list}</div>;
   if (tiles.length === 0) {
     const first = pages.find((page) => page.routePath && page.routePath !== '/');
     return (
@@ -506,20 +546,23 @@ export function WorkCountsStrip() {
     );
   }
   return (
-    <section aria-label={t('dashboard.work.title')} className="counter-board" data-testid="dashboard-work-counts">
-      {tiles.map((tile) => (
-        <a
-          key={tile.key}
-          href={tile.href}
-          className="counter"
-          style={{ color: 'inherit', textDecoration: 'none' }}
-          onClick={(event) => open(event, tile.href)}
-        >
-          <div className="counter__value">{fmtNumber(tile.count)}</div>
-          <div className="counter__label">{tile.label}</div>
-        </a>
-      ))}
-    </section>
+    <>
+      {list}
+      <section aria-label={t('dashboard.work.title')} className="counter-board dashboard-work" data-testid="dashboard-work-counts">
+        {tiles.map((tile) => (
+          <a
+            key={tile.key}
+            href={tile.href}
+            className="counter"
+            style={{ color: 'inherit', textDecoration: 'none' }}
+            onClick={(event) => open(event, tile.href)}
+          >
+            <div className="counter__value"><bdi>{fmtNumber(tile.count)}</bdi></div>
+            <div className="counter__label">{tile.label}</div>
+          </a>
+        ))}
+      </section>
+    </>
   );
 }
 
