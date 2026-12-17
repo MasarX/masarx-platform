@@ -927,11 +927,12 @@ async function main() {
   assert.equal(checkInstallPolicy(new Map([['scripts/ci-hosted/tasks.cjs', installer]])).length, 0);
   assert.equal(checkInstallPolicy(new Map([['scripts/ci-hosted/tasks.cjs', installer.replaceAll("'--ignore-scripts', ", '')]])).length > 0, true);
   let attempts = 0; const delays = [];
-  assert.equal(await retry('synthetic reset', async () => { if (++attempts < 3) throw new Error('ECONNRESET'); return 'ok'; }, async ms => delays.push(ms)), 'ok');
+  assert.equal(await retry('synthetic reset', async () => { if (++attempts < 3) throw new Error('ECONNRESET'); return 'ok'; }, async ms => delays.push(ms),
+    { attempts: 3, retryable: error => error.message === 'ECONNRESET' }), 'ok');
   assert.equal(attempts, 3); assert.deepEqual(delays, [5000, 15000]);
   attempts = 0;
   await assert.rejects(retry('synthetic registry', async () => { attempts++; throw new Error('429 toomanyrequests'); }, async () => {}), /429 toomanyrequests/);
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 1);
   const received = []; const reader = lines(line => received.push(line));
   reader.push('first\r\npass'); reader.push('word=synthetic\nlast'); reader.end();
   assert.deepEqual(received, ['first', 'password=synthetic', 'last']);

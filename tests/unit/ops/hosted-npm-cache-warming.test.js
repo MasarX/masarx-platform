@@ -34,6 +34,9 @@ test('warms the shared workspace and npm caches from main on push, schedule, and
         '**/package.json',
         '**/.npmrc',
         '.nvmrc',
+        'tooling/apps/deploy/package-lock.json',
+        'scripts/ops/ci/supabase-cli-asset.js',
+        '.github/actions/pinned-supabase/action.yml',
         'scripts/ci-hosted/tasks.cjs',
         '.github/actions/ci-workspace-dependencies/action.yml',
         '.github/actions/ci-chromium/action.yml',
@@ -146,7 +149,7 @@ test('keeps pinned npm on cache hits and uses the locked install on misses', asy
   const checked = jest.fn().mockResolvedValue(undefined);
   const manager = JSON.parse(read('package.json')).packageManager;
   const pinnedVersion = manager.slice('npm@'.length);
-  const npmArgs = ['--ignore-scripts', '--no-audit', '--no-fund'];
+  const npmArgs = ['--ignore-scripts', '--no-audit', '--no-fund', '--fetch-retries=0'];
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-tasks-install-'));
   try {
     fs.writeFileSync(path.join(temp, 'package.json'), JSON.stringify({ packageManager: manager }));
@@ -554,5 +557,91 @@ with ZipFile(filename, 'w') as archive:
   } finally {
     jest.dontMock(config);
     try { go(['clean', '-modcache']); } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  }
+});
+
+const pinnedNpm = () => JSON.parse(read('package.json')).packageManager.slice(4);
+const npmFailure = output => Object.assign(new Error('npm exited'), { failure: { output } });
+
+test.each(['npm error code EUSAGE\nlockfile mismatch', 'npm error code EINTEGRITY',
+  'npm error code E401', 'unknown failure mentioning ECONNRESET', 'npm error code ECONNRESET\nnpm error code EUSAGE'])(
+  'npm ci stops on the first deterministic or ambiguous failure: %s', async output => {
+    const checked = jest.fn().mockRejectedValue(npmFailure(output));
+    const wait = jest.fn();
+    await expect(install(checked, false, { currentNpmVersion: pinnedNpm, wait })).rejects.toThrow('npm exited');
+    expect(checked).toHaveBeenCalledTimes(1);
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+test.each(['EIDLETIMEOUT', 'ECONNRESET', 'E503'])('npm ci logs and bounds a retry for %s', async code => {
+  const checked = jest.fn().mockRejectedValue(npmFailure(`npm error code ${code}\n`));
+  const wait = jest.fn();
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    await expect(install(checked, false, { currentNpmVersion: pinnedNpm, wait })).rejects.toThrow('npm exited');
+    expect(checked).toHaveBeenCalledTimes(2);
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(`npm ci: retrying (${code})`));
+  } finally { log.mockRestore(); }
+});
+
+test('deploy and CI share verified cache readers and only the main warmer requests saves', () => {
+  const jobs = name => yaml.parse(read(`.github/workflows/${name}.yml`)).jobs;
+  const warm = jobs('warm-ci-npm-cache').warm.steps;
+  const publicCi = jobs('public-ci');
+  const deploy = jobs('deploy');
+  const cli = './.github/actions/pinned-supabase';
+  const deps = './.github/actions/ci-workspace-dependencies';
+  expect(warm).toContainEqual(expect.objectContaining({ uses: cli, with: { save: 'true' } }));
+  expect(warm).toContainEqual(expect.objectContaining({ uses: deps, with: { 'deploy-tools': 'only', save: 'true' } }));
+  for (const job of [publicCi['database-build'], publicCi['database-pgtap'], deploy.database, deploy['database-dry-run']]) {
+    expect(job.steps.find(step => step.uses === cli)).toBeDefined();
+    expect(job.steps.find(step => step.uses === cli).with?.save).toBeUndefined();
+  }
+  const action = yaml.parse(read(`${cli}/action.yml`)).runs.steps;
+  expect(action[0].run).toContain('hostedCliAsset().sha256');
+  expect(action[1]).toMatchObject({ uses: './.github/actions/ci-verified-cache',
+    with: { key: '${{ steps.pin.outputs.key }}', run: 'node scripts/ci-hosted/backend.cjs cli-archive' } });
+  expect(action[2].run).toContain('tar -xzf "$SUPABASE_CLI_ARCHIVE"');
+  for (const workflow of ['deploy', 'verify-console-v2-worker', 'verify-prebuilt']) {
+    const steps = Object.values(jobs(workflow)).flatMap(job => job.steps || []);
+    expect(steps.some(step => step.uses === deps && step.with?.['deploy-tools'] === 'include')).toBe(true);
+    expect(read(`.github/workflows/${workflow}.yml`)).not.toMatch(/for attempt in|npm ci\b|supabase\/cli\/releases/);
+  }
+});
+
+test('a corrupted CLI cache fails before extraction and is never replaced by a download', async () => {
+  const { installHostedCli, verifiedCliArchive } = require('../../../scripts/ci-hosted/backend.cjs');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-archive-'));
+  const archive = path.join(temp, 'archive');
+  const checked = jest.fn();
+  try {
+    fs.writeFileSync(archive, 'fixture');
+    const sha256 = require('node:crypto').createHash('sha256').update('fixture').digest('hex');
+    await expect(verifiedCliArchive(archive, undefined, { sha256 })).resolves.toBe(sha256);
+    await expect(installHostedCli(checked, { SUPABASE_CLI_ARCHIVE: archive }, temp, temp)).rejects.toThrow('checksum mismatch');
+    expect(checked).not.toHaveBeenCalled();
+    expect(fs.readFileSync(archive, 'utf8')).toBe('fixture');
+  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+});
+
+test.each([[503, 2], [404, 1]])('the archive installer classifies HTTP %i without logging response content', async (status, attempts) => {
+  const { prepareCliArchive } = require('../../../scripts/ci-hosted/backend.cjs');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-download-'));
+  const archive = path.join(temp, 'archive');
+  const fetch = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('private response', { status }));
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const wait = jest.fn();
+  try {
+    await expect(prepareCliArchive(archive, wait)).rejects.toThrow(`HTTP ${status}`);
+    expect(fetch).toHaveBeenCalledTimes(attempts);
+    expect(wait).toHaveBeenCalledTimes(attempts - 1);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(`HTTP ${status}`));
+    expect(log.mock.calls.flat().join(' ')).not.toContain('private response');
+    expect(fs.existsSync(archive)).toBe(false);
+  } finally {
+    fetch.mockRestore();
+    log.mockRestore();
+    fs.rmSync(temp, { recursive: true, force: true });
   }
 });

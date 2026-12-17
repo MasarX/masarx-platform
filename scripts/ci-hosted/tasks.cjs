@@ -61,7 +61,7 @@ function visualDockerArgs(script, args, { cwd = root, env = process.env, uid = p
     visualImage, 'npm', '--prefix', visualWorkspace, 'run', script, '--', ...args];
 }
 async function visualRun(script, args) {
-  await retry('Playwright image pull', () => checked('docker', ['pull', '--quiet', visualImage], { timeout: 300_000 }));
+  await checked('docker', ['pull', '--quiet', visualImage], { timeout: 300_000 });
   // The config's own seed server and egress guard run inside the container. Keep its default network so
   // Chromium reports online; with only loopback the screens would render their offline state.
   run('docker', visualDockerArgs(script, args));
@@ -87,18 +87,31 @@ function installedNpmVersion() {
   const result = spawnSync('npm', ['--version'], { encoding: 'utf8', env: process.env, windowsHide: true });
   return result.error || result.status !== 0 ? null : result.stdout.trim();
 }
-async function install(checked, cachedWorkspace = false, { currentNpmVersion = installedNpmVersion, cwd = root } = {}) {
+function npmNetworkFailure(error) {
+  if (error.failure?.timeout || error.failure?.signal) return false;
+  const codes = [...(error.failure?.output || '').matchAll(/^npm (?:error|ERR!) code (\S+)\s*$/gm)];
+  if (codes.length !== 1) return false;
+  const code = codes[0][1];
+  return /^(?:ECONNRESET|ETIMEDOUT|EIDLETIMEOUT|EAI_AGAIN|E5\d\d)$/.test(code) && code;
+}
+async function install(checked, cachedWorkspace = false, {
+  currentNpmVersion = installedNpmVersion, cwd = root, wait, deployTools = false,
+} = {}) {
+  const policy = { retryable: npmNetworkFailure };
   const manager = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')).packageManager;
   if (!/^npm@\d+\.\d+\.\d+$/.test(manager || '')) throw new Error('Exact npm packageManager required');
   if (`npm@${currentNpmVersion() || ''}` !== manager) {
-    await retry('npm version installation', () => checked('npm', ['install', '--global', manager, '--ignore-scripts', '--no-audit', '--no-fund']));
+    await retry('npm version installation', () => checked('npm', ['install', '--global', manager, '--ignore-scripts', '--no-audit', '--no-fund', '--fetch-retries=0']), wait, policy);
+  }
+  if (deployTools) {
+    return retry('deploy tools', () => checked('npm', ['ci', '--prefix', 'tooling/apps/deploy', '--ignore-scripts', '--no-audit', '--no-fund', '--fetch-retries=0']), wait, policy);
   }
   if (cachedWorkspace) {
     if (!fs.existsSync(path.join(cwd, 'node_modules/.package-lock.json'))) throw new Error('Restored npm workspace is incomplete');
     return;
   }
-  // Bump the ci-workspace-dependencies-v1 prefix in .github/actions/ci-workspace-dependencies/action.yml if npm ci flags change.
-  return retry('npm ci', () => checked('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']));
+  // Bump the ci-workspace-dependencies-v2 prefix in .github/actions/ci-workspace-dependencies/action.yml if npm ci flags change.
+  return retry('npm ci', () => checked('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--fetch-retries=0']), wait, policy);
 }
 
 // The installer snapshots these relative paths for use across linked worktrees.
@@ -169,7 +182,7 @@ async function main() {
   const [command, subject] = process.argv.slice(2);
   if (command === 'source') return source(process.argv.slice(3));
   if (command === 'detect') return detect(subject);
-  if (command === 'install') return install(checked, subject === 'cached-workspace');
+  if (command === 'install') return install(checked, subject === 'cached-workspace', { deployTools: subject === 'deploy-tools' });
   if (command === 'lint') {
     for (const name of ['lint:docs:ssot', 'lint:frontend', 'lint:commands', 'lint:structure', 'lint:ingress-worker', 'lint:ci:action-pins']) {
       npmScript(name);

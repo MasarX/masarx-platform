@@ -640,24 +640,22 @@ jobs:
         run: node scripts/deploy/apply-guard.cjs
       - name: Install locked edge dependencies
         if: &prepare-dev-edge steps.guard.outputs.configured == 'true' && steps.apply_guard.outputs.superseded == 'false'
-        working-directory: ${{ github.workspace }}
-        run: |
-          for attempt in 1 2 3; do npm ci --ignore-scripts --no-audit --no-fund && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
       - name: Install pinned Deno
         if: *prepare-dev-edge
         uses: &install-deno ./.github/actions/pinned-deno
+      - name: Install pinned Supabase CLI
+        if: *prepare-dev-edge
+        uses: ./.github/actions/pinned-supabase
+        with:
+          deploy: 'true'
       - name: Prepare edge packages and pinned CLI
         if: *prepare-dev-edge
         run: |
           npm run edge:sync-shared
           npm run edge:prepare-resource-import-exceljs
-          mkdir -p "$RUNNER_TEMP/deploy-tools"
-          archive="$RUNNER_TEMP/supabase.tar.gz"
-          for attempt in 1 2 3; do curl --fail --silent --show-error --location https://github.com/supabase/cli/releases/download/v2.116.0/supabase_2.116.0_linux_amd64.tar.gz --output "$archive" && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
-          printf '5b3031cb297d51b25be4c284e4c852254460ec722ec221d3b81b07d55acfd158  %s\n' "$archive" | sha256sum --check
-          tar -xzf "$archive" -C "$RUNNER_TEMP/deploy-tools" supabase
           node <<'NODE'
           const assert = require('node:assert/strict');
           const { statSync, writeFileSync } = require('node:fs');
@@ -921,7 +919,9 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - name: Install locked dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
       - name: Verify the deployed label renderer
         env:
           DEV_FIXTURE_TIMEOUT_MINUTES: *dev-label-probe-timeout-minutes
@@ -984,9 +984,12 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/edge-node/bin" >> "$GITHUB_PATH"
       - name: Install pinned Deno
         uses: *install-deno
+      - name: Install locked edge dependencies
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
       - name: Prepare edge packages
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
           npm run edge:sync-shared
           npm run edge:prepare-resource-import-exceljs
       - name: Verify Edge frozen lock
@@ -996,13 +999,9 @@ jobs:
       - name: Self-check Edge frozen lock drift
         run: env -u EDGE_FROZEN_WORKDIR node node_modules/jest/bin/jest.js --config config/tooling/jest.config.unit.js --runInBand --runTestsByPath tests/unit/ops/edge-frozen-lock.test.js --reporters=default
       - name: Install pinned Supabase CLI
-        run: |
-          mkdir -p "$RUNNER_TEMP/deploy-tools"
-          archive="$RUNNER_TEMP/supabase.tar.gz"
-          for attempt in 1 2 3; do curl --fail --silent --show-error --location https://github.com/supabase/cli/releases/download/v2.116.0/supabase_2.116.0_linux_amd64.tar.gz --output "$archive" && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
-          printf '5b3031cb297d51b25be4c284e4c852254460ec722ec221d3b81b07d55acfd158  %s\n' "$archive" | sha256sum --check
-          tar -xzf "$archive" -C "$RUNNER_TEMP/deploy-tools" supabase
+        uses: ./.github/actions/pinned-supabase
+        with:
+          deploy: 'true'
       - name: Link, measure and summarize dry run
         id: measure
         env: *dev-database-env
@@ -1121,11 +1120,10 @@ jobs:
           package-manager-cache: false
       - name: Install locked workspace and CLIs
         if: steps.guard.outputs.configured == 'true'
-        run: |
-          for attempt in 1 2 3; do npm ci --ignore-scripts --no-audit --no-fund && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
-          for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
+          deploy-tools: include
       - name: Pull project configuration
         if: steps.guard.outputs.configured == 'true'
         env:
@@ -1229,11 +1227,10 @@ jobs:
           package-manager-cache: false
       - &console-v2-install
         name: Install lockfile dependencies
-        run: |
-          for attempt in 1 2 3; do npm ci --ignore-scripts --no-audit --no-fund && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
-          for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
+          deploy-tools: include
       - name: Clean up stale DEV dispatcher fixtures
         env:
           DEV_FIXTURE_TIMEOUT_MINUTES: *dev-console-v2-timeout-minutes
@@ -1363,11 +1360,10 @@ jobs:
           package-manager-cache: false
       - name: Install locked workspace and CLIs
         if: steps.guard.outputs.configured == 'true'
-        run: |
-          for attempt in 1 2 3; do npm ci --ignore-scripts --no-audit --no-fund && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
-          for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
+          deploy-tools: include
       - name: Pull project configuration
         if: steps.guard.outputs.configured == 'true'
         env:
@@ -1460,7 +1456,9 @@ jobs:
             exit 1
           fi
       - name: Install locked dependencies
-        run: node scripts/ci-hosted/tasks.cjs install
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
       - name: Install lockfile-selected Chromium
         uses: ./.github/actions/ci-chromium-dependencies
       - name: Verify and open the two DEV preview sessions
@@ -1582,8 +1580,11 @@ jobs:
             exit 1
           fi
           LANDING_SITE_URL="https://$DEPLOY_ENV.$CLOUDFLARE_PAGES_PROJECT_LANDING.pages.dev" npm run build:landing
-          for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+      - name: Install locked deployment tools
+        if: steps.guard.outputs.configured == 'true'
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          deploy-tools: only
       - name: Package the exact Landing files for staging
         if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
         run: |
@@ -1743,8 +1744,11 @@ jobs:
                   raise SystemExit('::error::NEXT_PUBLIC_SUPABASE_URL must match the staging SUPABASE_PROJECT_REF origin.')
           (root / 'deploy.json').write_text(json.dumps(config))
           PY
-          for attempt in 1 2 3; do npm ci --prefix tooling/apps/deploy --ignore-scripts --no-audit --no-fund && break
-            [[ "$attempt" == 3 ]] && exit 1; sleep "$((attempt * 2))"; done
+      - name: Install locked deployment tools
+        if: steps.guard.outputs.configured == 'true'
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          deploy-tools: only
       - name: Deploy ingress worker
         id: deploy
         if: steps.guard.outputs.configured == 'true'
@@ -1848,7 +1852,9 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - name: Install locked dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
       - name: Verify the deployed API caller
         env:
           API_CALLER_PUBLICATION: ${{ needs.database.outputs.api_caller_publication }}
@@ -1890,7 +1896,9 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - name: Install locked dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
       - name: Install lockfile-selected Chromium
         uses: ./.github/actions/ci-chromium-dependencies
       - name: Run signed-in Console and Portal specs
@@ -1928,7 +1936,9 @@ jobs:
       - *console-v2-checkout
       - *console-v2-node
       - name: Install locked dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
       - *console-v2-chromium
       - name: Verify signed-in staging journeys and the published tracking result
         id: verify-journeys
