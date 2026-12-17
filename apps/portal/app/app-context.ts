@@ -14,11 +14,15 @@ import { loadMessages } from "../i18n";
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const appBasePath = resolveAppBasePath(appDir);
 
+/** The Portal dashboard's own route, so a role whose configured landing is elsewhere keeps it one click away. */
+export const PORTAL_DASHBOARD_PATH = "/overview";
+
 export async function getPortalAppContext() {
   return createAppViewContext({
     appKey: "portal",
     appBasePath,
     loadMessages,
+    dashboardPath: PORTAL_DASHBOARD_PATH,
   });
 }
 

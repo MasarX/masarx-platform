@@ -17,6 +17,7 @@ import {
 } from "../../shared/app-layout";
 import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n/index";
+import { PORTAL_DASHBOARD_PATH } from "./app-context";
 import "./globals.css";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -36,6 +37,7 @@ const RootLayout = createRootLayout({
   loadMessages,
   testIdPrefix: "portal",
   authMode: "optional",
+  dashboardPath: PORTAL_DASHBOARD_PATH,
 });
 
 export default RootLayout;

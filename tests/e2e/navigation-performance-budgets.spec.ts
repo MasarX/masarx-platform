@@ -18,6 +18,8 @@ type AppConfig = {
   authTestId: string;
   scopeTypes: string[];
   resourceTestIdPrefix: string;
+  /** The dashboard's own route; a Portal sender lands on its shipment list at `/` (#2264). */
+  dashboardPath: string;
 };
 
 const appConfigs: AppConfig[] = [
@@ -28,6 +30,7 @@ const appConfigs: AppConfig[] = [
     authTestId: "console-auth-required",
     scopeTypes: ["platform", "tenant"],
     resourceTestIdPrefix: "console-resource",
+    dashboardPath: "",
   },
   {
     label: "portal",
@@ -36,6 +39,7 @@ const appConfigs: AppConfig[] = [
     authTestId: "portal-auth-required",
     scopeTypes: ["client", "sender"],
     resourceTestIdPrefix: "portal-resource",
+    dashboardPath: "/overview",
   },
 ];
 
@@ -95,7 +99,7 @@ for (const config of appConfigs) {
       const targets = [
         {
           label: "dashboard",
-          href: baseUrl,
+          href: `${baseUrl}${config.dashboardPath}`,
           selector: [
             `[data-testid="${config.label}-dashboard-ready"]`,
             `[data-testid="${config.label}-dashboard-error"]`,

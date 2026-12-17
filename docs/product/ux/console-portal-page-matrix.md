@@ -138,7 +138,8 @@ Sources:
 
 | Page | Route | State model | Notes |
 | --- | --- | --- | --- |
-| Home | `/` | loading, empty, error, denied | Portal landing dashboard. |
+| Home | `/` | loading, empty, error, denied | Portal dashboard. A signed-in role with a configured landing (`ui_dashboard_config.landing`; by default `sender_user` goes to `/resources/shipments`) starts there instead. |
+| Overview | `/overview` | loading, empty, error, denied | The Portal dashboard for every signed-in role. The Overview navigation item opens it for a role whose landing is elsewhere. |
 | Sign-in | `/signin` | loading, error, denied | Explicit sign-in route alias for auth entry. |
 | Tracking | `/tracking` | loading, empty, error, denied | Tracking query entry + result filtering. Authenticated shipment results reuse the shipment detail footer, including canonical timeline events and signed proof-of-delivery asset downloads when policy-visible artifacts exist. |
 | Customer delivery signing | `/delivery-signing` | loading, ready, submitted, expired, error | Customer opens the task signing link and submits a signature to the private proof intake. The page supports Arabic, right-to-left layout, and keyboard controls. |
