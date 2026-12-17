@@ -811,14 +811,14 @@ const jsBannedChecks = [
   [/(?<![\w$.])(?:test|it|describe|suite|expect|assert|vi|jest)\s+(?:as|satisfies)\b/, 'type cast on runner/assertion'],
   [/(?<![\w$.])(?:test|it|describe|suite|expect|vi|jest)\s*\?\./, 'optional chain on runner'],
   [/(?<![\w$.])(?:test|it|describe|suite|expect|assert|vi|jest)(?:\s*\.\s*[\w$]+){0,4}\s*\.\s*(?:call|apply|bind)\s*\(/, 'reflective runner invocation'],
-  [/(?<![\w$.])expect\s*(?:\.|\?\.)\s*(?:extend|addSnapshotSerializer|addEqualityTesters|setState)\b/, 'expect mutation/config API'],
+  [/(?<![\w$.])expect\s*(?:\.|\?\.)\s*(?:extend|addSnapshotSerializer|addEqualityTesters|setState|soft)\b/, 'expect mutation/config/soft API'],
   [/(?<![\w$.])(?:vi|jest|mock|sinon)\s*(?:\.|\?\.)\s*(?:setConfig|retryTimes|setTimeout|mock|doMock|unmock|spyOn|stubGlobal|stubEnv|resetModules|useFakeTimers|useRealTimers|clearAllMocks|resetAllMocks|restoreAllMocks|mockObject|disableAutomock|enableAutomock|dontMock|setMock|hoisted|unstable_mockModule|setSystemTime|module|stub|replace)\b/, 'runner config/mock/spy API'],
   [/(?<![\w$.])(?:test|it|describe|suite)(?:\s*\.\s*[\w$]+){0,3}\s*(?:\.|\?\.)\s*(?:setTimeout|use|configure|slow|extend)\b/, 'runner timeout/config API'],
   [/(?<![\w$.])(?:globalThis|global|window|self)\b/, 'global object access'],
   [/(?<![\w$.])process\s*(?:\.|\?\.)\s*(?:env|exit|abort|kill|chdir)\b/, 'process env/exit access'],
   [/(?<![\w$.])(?:test|it|describe|suite|expect|assert|vi|jest)\s*=(?!=)/, 'runner/assertion reassignment'],
   [/\b(?:const|let|var|function|class)\s+(?:test|it|describe|suite|expect|assert|vi|jest)\b/, 'runner/assertion shadowing'],
-  [/(?<![=<>!])=\s*(?:test|it|describe|suite|expect|assert|vi|jest|process)\b/, 'runner/process aliasing'],
+  [/(?<![=<>!])=\s*(?:test|it|describe|suite|expect|assert|process|(?:vi|jest)(?!\s*\.\s*fn\s*(?:<|\()))\b/, 'runner/process aliasing'],
   [/\}\s*\)\s*\(/, 'immediately invoked function expression'],
   [/(?<![\w$.])(?:beforeAll|beforeEach|afterAll|afterEach)\s*\(/, 'lifecycle hook addition'],
   [/\b(?:Object\s*\.\s*(?:defineProperty|defineProperties|assign|setPrototypeOf)|Reflect\b|Proxy\b|eval\b|Function\b|require\b|delete\b)/, 'dynamic/metaprogramming construct'],
@@ -833,7 +833,7 @@ const jsNewFileBannedChecks = [
   [/(?<![\w$.])(?:x(?:it|test|describe)|f(?:it|test|describe))\s*(?:\(|\?\.)/, 'x/f runner alias'],
   [/(?<![\w$.])(?:test|it|describe|suite|expect|assert|vi|jest|globalThis|global|window|self)\s*(?:\?\.)?\s*\[/, 'computed runner/global access'],
   [/(?<![\w$.])(?:test|it|describe|suite)\s*\?\./, 'optional chain on runner'],
-  [/(?<![\w$.])expect\s*(?:\.|\?\.)\s*(?:extend|addSnapshotSerializer|addEqualityTesters|setState)\b/, 'expect mutation/config API'],
+  [/(?<![\w$.])expect\s*(?:\.|\?\.)\s*(?:extend|addSnapshotSerializer|addEqualityTesters|setState|soft)\b/, 'expect mutation/config/soft API'],
   [/(?<![\w$.])(?:vi|jest)\s*(?:\.|\?\.)\s*(?:setConfig|retryTimes)\b/, 'runner config API'],
   [/(?<![\w$.])(?:globalThis|global|window|self)\s*(?:\.|\?\.)\s*(?:test|it|describe|suite|expect|assert|vi|jest)\b/, 'global runner mutation'],
   [/(?<![\w$.])(?:test|it|describe|suite|expect|assert)\s*=(?!=)/, 'runner/assertion reassignment'],
@@ -849,8 +849,47 @@ const jsProtectedNames = new Set([
   'fetch', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'undefined', 'NaN', 'Infinity',
 ]);
 const jsExpectAllowedProps = new Set([
-  'soft', 'poll', 'assertions', 'hasAssertions', 'any', 'anything',
+  'assertions', 'hasAssertions', 'any', 'anything',
   'arrayContaining', 'objectContaining', 'stringContaining', 'stringMatching', 'closeTo', 'not',
+]);
+const jsAssertAllowedMethods = new Set([
+  'equal', 'notEqual', 'strictEqual', 'notStrictEqual',
+  'deepEqual', 'notDeepEqual', 'deepStrictEqual', 'notDeepStrictEqual',
+  'ok', 'fail', 'ifError', 'throws', 'doesNotThrow', 'rejects', 'doesNotReject',
+  'match', 'doesNotMatch', 'partialDeepStrictEqual',
+]);
+const jsSafeBuiltinStaticMethods = new Map([
+  ['Promise', new Set(['resolve', 'reject', 'all', 'allSettled', 'race', 'any'])],
+  ['JSON', new Set(['stringify', 'parse'])],
+  ['Math', new Set([
+    'abs', 'acos', 'acosh', 'asin', 'asinh', 'atan', 'atan2', 'atanh', 'cbrt', 'ceil', 'clz32',
+    'cos', 'cosh', 'exp', 'expm1', 'floor', 'fround', 'hypot', 'imul', 'log', 'log10', 'log1p',
+    'log2', 'max', 'min', 'pow', 'random', 'round', 'sign', 'sin', 'sinh', 'sqrt', 'tan', 'tanh', 'trunc',
+  ])],
+  ['Number', new Set(['isFinite', 'isNaN', 'isInteger', 'isSafeInteger', 'parseInt', 'parseFloat'])],
+  ['Array', new Set(['isArray', 'from', 'of'])],
+  ['Object', new Set(['keys', 'values', 'entries', 'fromEntries', 'hasOwn', 'is'])],
+  ['Date', new Set(['now', 'parse', 'UTC'])],
+  ['String', new Set(['fromCharCode', 'fromCodePoint', 'raw'])],
+]);
+const jsSafeConstructors = new Set([
+  'Array', 'Boolean', 'Date', 'Error', 'TypeError', 'RangeError', 'SyntaxError', 'URIError',
+  'Map', 'Number', 'RegExp', 'Set', 'String', 'URL', 'URLSearchParams',
+  'Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array',
+  'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array',
+  'ArrayBuffer', 'DataView', 'WeakMap', 'WeakSet',
+]);
+const jsLiteralOrKeywordIds = new Set([
+  'STR', 'TPL', 'REG', 'true', 'false', 'null', 'undefined', 'NaN', 'Infinity',
+  'new', 'typeof', 'void', 'await', 'async', 'as', 'satisfies', 'in', 'instanceof', 'of',
+  'return', 'throw', 'yield', 'case', 'else', 'do', 'if', 'while', 'for', 'switch', 'catch',
+  'try', 'finally', 'break', 'continue', 'const', 'let', 'var', 'function', 'export', 'default',
+  'import', 'from', 'type', 'interface', 'enum', 'declare', 'keyof', 'readonly',
+]);
+const jsNonCallPrevIds = new Set([
+  'if', 'while', 'for', 'switch', 'catch', 'with', 'return', 'throw', 'yield', 'await',
+  'typeof', 'void', 'delete', 'in', 'instanceof', 'of', 'case', 'else', 'do', 'new',
+  'function', 'async', 'export', 'default', 'import', 'as', 'satisfies',
 ]);
 const jsRunnerAllowedProps = new Set([
   'concurrent', 'sequential', 'serial', 'parallel', 'each', 'describe', 'step',
@@ -988,6 +1027,7 @@ function tokenizeJsCodeOnly(codeOnly) {
   let assignCount = 0;
   let hasUpdate = false;
   let hasDelim = false;
+  let hasCallOrMember = false;
   const len = codeOnly.length;
 
   for (let i = 0; i < len;) {
@@ -1006,6 +1046,8 @@ function tokenizeJsCodeOnly(codeOnly) {
       }
       const word = codeOnly.slice(i, j);
       if (!hasSensitive && jsSensitiveTokens.has(word)) hasSensitive = true;
+      if (!hasCallOrMember && (word === 'TPL' || word === 'new' || word === 'delete' ||
+        word === 'with' || word === 'for' || word === 'function')) hasCallOrMember = true;
       tokens.push({ type: 'id', value: word });
       i = j;
       continue;
@@ -1023,6 +1065,7 @@ function tokenizeJsCodeOnly(codeOnly) {
     }
     if (ch === '(' || ch === '[' || ch === '{' || ch === ')' || ch === ']' || ch === '}') {
       hasDelim = true;
+      if (!hasCallOrMember && (ch === '(' || ch === '[' || ch === '{')) hasCallOrMember = true;
       tokens.push({ type: 'punc', value: ch });
       i++;
       continue;
@@ -1075,6 +1118,7 @@ function tokenizeJsCodeOnly(codeOnly) {
     } else if (ch === '.') {
       if (next === '.' && next2 === '.') op = '...';
     }
+    if (op === '.' || op === '?.' || op === '=>') hasCallOrMember = true;
     if (op === '++' || op === '--') hasUpdate = true;
     else if (op === '=' || (op.length >= 2 && op[op.length - 1] === '=' && op !== '==' && op !== '===' && op !== '!=' && op !== '!==' && op !== '<=' && op !== '>=')) {
       assignCount++;
@@ -1088,7 +1132,7 @@ function tokenizeJsCodeOnly(codeOnly) {
     match = buildDelimMap(tokens);
     if (!match) return null;
   }
-  return { tokens, match, hasSensitive, assignCount, hasUpdate };
+  return { tokens, match, hasSensitive, assignCount, hasUpdate, hasCallOrMember };
 }
 
 // Single-pass O(T) matching map for balanced `()`, `[]`, `{}` in a token stream.
@@ -1219,9 +1263,10 @@ function checkJsTokensSecurity(tokens, match) {
     if (tok.value === 'assert') {
       if (next === '(') continue;
       if (next === '.' && i + 3 < tokens.length && tokens[i + 2].type === 'id' &&
-        !jsBannedCallMethods.has(tokens[i + 2].value) && tokens[i + 2].value !== 'prototype' &&
-        tokens[i + 2].value !== '__proto__' && tokens[i + 2].value !== 'constructor' &&
-        tokens[i + 3].value === '(') continue;
+        jsAssertAllowedMethods.has(tokens[i + 2].value) && tokens[i + 3].value === '(') continue;
+      if (next === '.' && i + 5 < tokens.length && tokens[i + 2].value === 'strict' &&
+        tokens[i + 3].value === '.' && tokens[i + 4].type === 'id' &&
+        jsAssertAllowedMethods.has(tokens[i + 4].value) && tokens[i + 5].value === '(') continue;
       return { ok: false, reason: 'disallowed assert API or aliasing' };
     }
 
@@ -1394,32 +1439,55 @@ function collectParamNames(tokens, openParen, match, safeAssignIndices, paramNam
   }
 }
 
-// Single-pass O(T) check ensuring no statement or new function mutates outer/existing bindings.
-function checkJsNoOuterMutation(tokInfo) {
-  const { tokens, match, assignCount, hasUpdate } = tokInfo;
-  if (!assignCount && !hasUpdate) return OK;
-  if (assignCount === 1 && !hasUpdate && tokens.length >= 3 &&
+// Single-pass O(T) deny-by-default structural checker ensuring no added JS/TS code
+// mutates shared state via member calls, assignments, updates, deletions, tagged templates,
+// member constructors, for-in/of targets, or tainted local aliases/extracted methods.
+function checkJsSharedStateAndMutations(tokInfo, topFresh, topTainted) {
+  const { tokens, match, assignCount, hasUpdate, hasCallOrMember } = tokInfo;
+  if (!tokens.length) return OK;
+
+  // Fast O(T) zero-allocation path for simple literal/alias declarations (e.g. `const v_0 = 0 + 1;`).
+  if (!hasCallOrMember && !hasUpdate && assignCount === 1 && tokens.length >= 3 &&
     (tokens[0].value === 'const' || tokens[0].value === 'let' || tokens[0].value === 'var') &&
     tokens[1].type === 'id' && tokens[2].value === '=') {
+    const end = tokens[tokens.length - 1].value === ';' ? tokens.length - 1 : tokens.length;
+    let tainted = false;
+    for (let k = 3; k < end; k++) {
+      if (tokens[k].type === 'id' && !jsLiteralOrKeywordIds.has(tokens[k].value) && !topFresh.has(tokens[k].value)) {
+        tainted = true;
+        break;
+      }
+    }
+    if (tainted) topTainted.add(tokens[1].value);
+    else topFresh.add(tokens[1].value);
     return OK;
   }
+
   const safeAssignIndices = new Set();
+  const nonCallParenIndices = new Set();
   const scopePushAtBrace = new Map();
-  const scopeDecls = [new Set()];
-  const braceScopePop = new Set();
+  const arrowExprParams = new Map();
+  const genericOpenForClose = new Map();
   const failLimit = { value: -1 };
 
-  // Pre-pass 1: locate function/arrow scopes and declaration initializers.
+  // Pre-pass 1: locate function/arrow/catch/method scopes, parameter parens, default `=`, and generic `<...>`.
   for (let i = 0; i < tokens.length; i++) {
     const v = tokens[i].value;
     const prev = i > 0 ? tokens[i - 1].value : '';
+    if (v === '<' && i > 0 && (tokens[i - 1].type === 'id' || prev === ')' || prev === ']')) {
+      const closeAngle = matchGenericAngle(tokens, i, failLimit);
+      if (closeAngle >= 0) genericOpenForClose.set(closeAngle, i);
+      continue;
+    }
     if (prev === '.' || prev === '?.') continue;
+    if ((v === 'with' || v === 'delete') && !isObjectKeyPosition(tokens, i)) {
+      return { ok: false, reason: 'disallowed ' + v + ' statement/operator' };
+    }
     if (v === 'function') {
       let cur = i + 1;
       if (cur < tokens.length && tokens[cur].value === '*') cur++;
       const params = [];
       if (cur < tokens.length && tokens[cur].type === 'id') {
-        params.push(tokens[cur].value);
         cur++;
       }
       if (cur < tokens.length && tokens[cur].value === '<') {
@@ -1427,13 +1495,14 @@ function checkJsNoOuterMutation(tokInfo) {
         if (closeAngle >= 0) cur = closeAngle + 1;
       }
       if (cur < tokens.length && tokens[cur].value === '(' && match && match[cur] >= 0) {
+        nonCallParenIndices.add(cur);
         collectParamNames(tokens, cur, match, safeAssignIndices, params);
         cur = match[cur] + 1;
         if (cur < tokens.length && tokens[cur].value === ':') {
           cur = skipTsType(tokens, cur + 1, match, tsStopBraceSemi, false);
         }
         if (cur >= 0 && cur < tokens.length && tokens[cur].value === '{') {
-          scopePushAtBrace.set(cur, params);
+          scopePushAtBrace.set(cur, { params, isFn: true });
         }
       }
     } else if (v === '=>') {
@@ -1441,55 +1510,447 @@ function checkJsNoOuterMutation(tokInfo) {
       if (i > 0 && tokens[i - 1].type === 'id') {
         params.push(tokens[i - 1].value);
       } else {
-        // Walk back past optional `: RetType` to the parameter `)`.
         let p = i - 1;
-        while (p >= 0 && tokens[p].value !== ')' && tokens[p].value !== ';' && tokens[p].value !== '{') p--;
+        while (p >= 0 && tokens[p].value !== ')' && tokens[p].value !== ';' && tokens[p].value !== '{' && tokens[p].value !== '=>') p--;
         if (p >= 0 && tokens[p].value === ')' && match && match[p] >= 0) {
+          nonCallParenIndices.add(match[p]);
           collectParamNames(tokens, match[p], match, safeAssignIndices, params);
         }
       }
       if (i + 1 < tokens.length && tokens[i + 1].value === '{') {
-        scopePushAtBrace.set(i + 1, params);
+        scopePushAtBrace.set(i + 1, { params, isFn: true });
+      } else {
+        arrowExprParams.set(i, params);
+      }
+    } else if (v === 'catch' && i + 1 < tokens.length && tokens[i + 1].value === '(' && match && match[i + 1] >= 0) {
+      const catchParams = [];
+      nonCallParenIndices.add(i + 1);
+      collectParamNames(tokens, i + 1, match, safeAssignIndices, catchParams);
+      const afterParen = match[i + 1] + 1;
+      if (afterParen < tokens.length && tokens[afterParen].value === '{') {
+        scopePushAtBrace.set(afterParen, { params: catchParams, isFn: false });
+      }
+    } else if (tokens[i].type === 'id' && i + 1 < tokens.length && tokens[i + 1].value === '(' &&
+      match && match[i + 1] >= 0 && (prev === '{' || prev === ',' || prev === 'async' || prev === '*' || prev === 'get' || prev === 'set') &&
+      !jsNonCallPrevIds.has(v)) {
+      let after = match[i + 1] + 1;
+      if (after < tokens.length && tokens[after].value === ':') {
+        after = skipTsType(tokens, after + 1, match, tsStopBraceSemi, false);
+      }
+      if (after >= 0 && after < tokens.length && tokens[after].value === '{') {
+        const methodParams = [];
+        nonCallParenIndices.add(i + 1);
+        collectParamNames(tokens, i + 1, match, safeAssignIndices, methodParams);
+        scopePushAtBrace.set(after, { params: methodParams, isFn: true });
       }
     }
   }
 
-  // Pass 2: walk tokens tracking active function scopes and checking all assignments/updates.
-  const isLocal = name => {
-    for (let s = scopeDecls.length - 1; s >= 1; s--) {
-      if (scopeDecls[s].has(name)) return true;
+  const scopeStack = [{ fresh: topFresh, tainted: topTainted, inFn: false, isBrace: false, exprAtDepth: -1 }];
+  const recvMemo = new Map();
+  let delimDepth = 0;
+
+  const lookupScope = name => {
+    for (let s = scopeStack.length - 1; s >= 0; s--) {
+      if (scopeStack[s].tainted.has(name)) return 'tainted';
+      if (scopeStack[s].fresh.has(name)) return 'fresh';
+    }
+    return null;
+  };
+
+  const isFreshLocalInFnScope = name => {
+    for (let s = scopeStack.length - 1; s >= 0; s--) {
+      if (scopeStack[s].tainted.has(name)) return false;
+      if (scopeStack[s].fresh.has(name)) return scopeStack[s].inFn;
     }
     return false;
   };
 
+  const taintBinding = name => {
+    for (let s = scopeStack.length - 1; s >= 0; s--) {
+      if (scopeStack[s].fresh.has(name)) {
+        scopeStack[s].fresh.delete(name);
+        scopeStack[s].tainted.add(name);
+        return;
+      }
+      if (scopeStack[s].tainted.has(name)) return;
+    }
+  };
+
+  const isSpanPureFunctionOrMock = (start, end) => {
+    if (start >= end) return false;
+    let cur = start;
+    if (tokens[cur].value === 'async') cur++;
+    if (cur < end && tokens[cur].value === 'function') return true;
+    // Arrow function spanning `[start, end)`.
+    if (cur < end && tokens[cur].value === '<') {
+      const ca = matchGenericAngle(tokens, cur, failLimit);
+      if (ca >= 0 && ca + 1 < end) cur = ca + 1;
+    }
+    if (cur < end && tokens[cur].type === 'id' && cur + 1 < end && tokens[cur + 1].value === '=>') return true;
+    if (cur < end && tokens[cur].value === '(' && match && match[cur] >= 0 && match[cur] < end) {
+      let after = match[cur] + 1;
+      if (after < end && tokens[after].value === ':') {
+        after = skipTsType(tokens, after + 1, match, tsStopArrow, true);
+      }
+      if (after >= 0 && after < end && tokens[after].value === '=>') return true;
+    }
+    // Fresh local mock `vi.fn(...)` or `jest.fn(...)`.
+    if ((tokens[start].value === 'vi' || tokens[start].value === 'jest') &&
+      start + 2 < end && tokens[start + 1].value === '.' && tokens[start + 2].value === 'fn') {
+      let p = start + 3;
+      if (p < end && tokens[p].value === '<') {
+        const ca = matchGenericAngle(tokens, p, failLimit);
+        if (ca >= 0) p = ca + 1;
+      }
+      if (p < end && tokens[p].value === '(' && match && match[p] === end - 1) return true;
+    }
+    return false;
+  };
+
+  // Determine whether an expression span `[start, end)` may alias or derive from shared/tainted state.
+  // Skips inner function/arrow bodies in O(1) so total work across the statement stays strictly O(T).
+  const exprSpanIsTainted = (start, end) => {
+    if (start >= end) return false;
+    if (isSpanPureFunctionOrMock(start, end)) return false;
+    for (let k = start; k < end; k++) {
+      const tok = tokens[k];
+      const v = tok.value;
+      if (v === '{' && scopePushAtBrace.has(k) && match && match[k] >= 0) {
+        k = match[k];
+        continue;
+      }
+      if (v === 'as' || v === 'satisfies') {
+        const next = skipTsType(tokens, k + 1, match, tsStopSuffix, false);
+        if (next > k) {
+          k = Math.min(next, end) - 1;
+          continue;
+        }
+      }
+      if (tok.type === 'id') {
+        const prev = k > start ? tokens[k - 1].value : '';
+        if (prev === '.' || prev === '?.') continue;
+        if (isObjectKeyPosition(tokens, k)) continue;
+        if (jsLiteralOrKeywordIds.has(v)) continue;
+        if (prev === 'new' && jsSafeConstructors.has(v)) {
+          if (k + 1 < end && tokens[k + 1].value === '<') {
+            const ca = matchGenericAngle(tokens, k + 1, failLimit);
+            if (ca >= 0 && ca < end) k = ca;
+          }
+          continue;
+        }
+        if (jsSafeBuiltinStaticMethods.has(v) && k + 2 < end && tokens[k + 1].value === '.' &&
+          tokens[k + 2].type === 'id' && jsSafeBuiltinStaticMethods.get(v).has(tokens[k + 2].value)) {
+          continue;
+        }
+        if ((v === 'vi' || v === 'jest') && k + 2 < end && tokens[k + 1].value === '.' && tokens[k + 2].value === 'fn') {
+          continue;
+        }
+        // Any call to an arbitrary local/external function can return a reference to shared state.
+        let afterId = k + 1;
+        if (afterId < end && tokens[afterId].value === '<') {
+          const ca = matchGenericAngle(tokens, afterId, failLimit);
+          if (ca >= 0 && ca < end) afterId = ca + 1;
+        }
+        if (afterId < end && tokens[afterId].value === '(') return true;
+        if (lookupScope(v) === 'fresh') continue;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Strictly O(1) amortized (memoized per token index) deny-by-default receiver classifier.
+  const classifyReceiver = idx => {
+    if (idx < 0 || idx >= tokens.length) return { kind: 'expr' };
+    if (recvMemo.has(idx)) return recvMemo.get(idx);
+    let res = { kind: 'expr' };
+    const tok = tokens[idx];
+    if (tok.value === ')') {
+      const open = match ? match[idx] : -1;
+      if (open > 0) {
+        let before = open - 1;
+        if (tokens[before].value === '>' && genericOpenForClose.has(before)) {
+          before = genericOpenForClose.get(before) - 1;
+        }
+        if (before >= 0 && tokens[before].type === 'id') {
+          const name = tokens[before].value;
+          const prevBefore = before > 0 ? tokens[before - 1].value : '';
+          if (prevBefore !== '.' && prevBefore !== '?.') {
+            res = name === 'expect' ? { kind: 'expect_chain' } : { kind: 'call_result' };
+          } else if (prevBefore === '.') {
+            const parent = classifyReceiver(before - 2);
+            if (parent.kind === 'expect_chain') res = { kind: 'expect_chain' };
+            else if (parent.kind === 'expect' && jsExpectAllowedProps.has(name)) res = { kind: 'expect_chain' };
+            else if (parent.kind === 'runner' && name === 'each') res = { kind: 'runner_each' };
+            else if (parent.kind === 'runner' && jsRunnerAllowedProps.has(name)) res = { kind: 'runner' };
+            else res = { kind: 'call_result' };
+          }
+        }
+      }
+    } else if (tok.value === ']') {
+      res = { kind: 'subscript' };
+    } else if (tok.type === 'id') {
+      const name = tok.value;
+      const prev = idx > 0 ? tokens[idx - 1].value : '';
+      if (prev !== '.' && prev !== '?.') {
+        const localKind = lookupScope(name);
+        if (localKind === 'fresh') res = { kind: 'fresh_local', name };
+        else if (localKind === 'tainted') res = { kind: 'before_or_tainted', name };
+        else if (name === 'expect') res = { kind: 'expect' };
+        else if (name === 'assert') res = { kind: 'assert' };
+        else if (name === 'test' || name === 'it' || name === 'describe' || name === 'suite') res = { kind: 'runner' };
+        else if (name === 'vi' || name === 'jest') res = { kind: 'vi_jest' };
+        else if (jsSafeBuiltinStaticMethods.has(name)) res = { kind: 'builtin_static', name };
+        else res = { kind: 'before_or_tainted', name };
+      } else if (prev === '.') {
+        const parent = classifyReceiver(idx - 2);
+        if (parent.kind === 'expect' && name === 'not') res = { kind: 'expect' };
+        else if (parent.kind === 'expect_chain' && !jsBannedCallMethods.has(name) &&
+          name !== '__proto__' && name !== 'prototype' && name !== 'constructor') res = { kind: 'expect_chain' };
+        else if (parent.kind === 'assert' && name === 'strict') res = { kind: 'assert' };
+        else if (parent.kind === 'runner' && jsRunnerAllowedProps.has(name)) res = { kind: 'runner' };
+        else if (parent.kind === 'fresh_local' && name !== '__proto__' && name !== 'prototype' && name !== 'constructor') {
+          res = { kind: 'fresh_local', name: parent.name };
+        } else {
+          res = { kind: 'before_or_tainted' };
+        }
+      } else {
+        res = { kind: 'before_or_tainted' };
+      }
+    }
+    recvMemo.set(idx, res);
+    return res;
+  };
+
+  const popExprScopes = (minDepth, exactOnly) => {
+    while (scopeStack.length > 1) {
+      const top = scopeStack[scopeStack.length - 1];
+      if (top.exprAtDepth < 0) break;
+      if (exactOnly ? top.exprAtDepth === minDepth : top.exprAtDepth >= minDepth) scopeStack.pop();
+      else break;
+    }
+  };
+
+  // Pass 2: walk every token tracking scopes/taint and validating all calls, mutations, updates, new, for-in/of, and tagged templates.
   for (let i = 0; i < tokens.length; i++) {
-    const v = tokens[i].value;
+    const tok = tokens[i];
+    const v = tok.value;
     const prev = i > 0 ? tokens[i - 1].value : '';
-    if (v === '{' && scopePushAtBrace.has(i)) {
-      scopeDecls.push(new Set(scopePushAtBrace.get(i)));
-      if (match && match[i] >= 0) braceScopePop.add(match[i]);
+    const afterDot = prev === '.' || prev === '?.';
+
+    if (v === ',' || v === ';') {
+      popExprScopes(delimDepth, true);
       continue;
     }
-    if (v === '}' && braceScopePop.has(i)) {
-      scopeDecls.pop();
+
+    if (v === '{') {
+      delimDepth++;
+      const pushInfo = scopePushAtBrace.get(i);
+      const curInFn = scopeStack[scopeStack.length - 1].inFn || Boolean(pushInfo?.isFn);
+      scopeStack.push({
+        fresh: new Set(),
+        tainted: new Set(pushInfo ? pushInfo.params : []),
+        inFn: curInFn,
+        isBrace: true,
+        exprAtDepth: -1,
+      });
       continue;
     }
-    if (prev !== '.' && prev !== '?.' && (v === 'const' || v === 'let' || v === 'var')) {
+
+    if (v === '}') {
+      delimDepth--;
+      popExprScopes(delimDepth + 1, false);
+      if (scopeStack.length > 1 && scopeStack[scopeStack.length - 1].isBrace) {
+        scopeStack.pop();
+      }
+      continue;
+    }
+
+    if (v === '(' || v === '[') {
+      if (v === '(' && !nonCallParenIndices.has(i)) {
+        // Determine whether `(` is a call expression.
+        let prevIdx = i - 1;
+        if (prevIdx >= 0 && tokens[prevIdx].value === '>' && genericOpenForClose.has(prevIdx)) {
+          prevIdx = genericOpenForClose.get(prevIdx) - 1;
+        }
+        if (prevIdx >= 0) {
+          const pt = tokens[prevIdx];
+          const pv = pt.value;
+          const isNewCtorCall = pt.type === 'id' && prevIdx > 0 && tokens[prevIdx - 1].value === 'new';
+          const isCall = !isNewCtorCall && (
+            pv === '?.' || pv === ']' || pv === ')' ||
+            (pt.type === 'id' && !jsNonCallPrevIds.has(pv))
+          );
+          if (isCall) {
+            if (pv === '?.') return { ok: false, reason: 'optional call not allowed' };
+            if (pv === ']') return { ok: false, reason: 'computed property call not allowed' };
+            if (pv === ')') {
+              const recv = classifyReceiver(prevIdx);
+              if (recv.kind !== 'runner_each') {
+                return { ok: false, reason: 'disallowed chained or parenthesized call' };
+              }
+            } else {
+              const beforeId = prevIdx > 0 ? tokens[prevIdx - 1].value : '';
+              if (beforeId === '?.') {
+                return { ok: false, reason: 'optional member call not allowed: ' + pv };
+              }
+              if (beforeId === '.') {
+                if (jsBannedCallMethods.has(pv) || pv === '__proto__' || pv === 'prototype' || pv === 'constructor') {
+                  return { ok: false, reason: 'disallowed method call: ' + pv };
+                }
+                const recv = classifyReceiver(prevIdx - 2);
+                const allowedMemberCall =
+                  (recv.kind === 'expect' && jsExpectAllowedProps.has(pv)) ||
+                  recv.kind === 'expect_chain' ||
+                  (recv.kind === 'assert' && jsAssertAllowedMethods.has(pv)) ||
+                  (recv.kind === 'runner' && jsRunnerAllowedProps.has(pv)) ||
+                  (recv.kind === 'vi_jest' && pv === 'fn') ||
+                  (recv.kind === 'builtin_static' && Boolean(jsSafeBuiltinStaticMethods.get(recv.name)?.has(pv))) ||
+                  recv.kind === 'fresh_local';
+                if (!allowedMemberCall) {
+                  return { ok: false, reason: 'disallowed member call on shared or non-local receiver: .' + pv };
+                }
+                if (recv.kind === 'fresh_local' && match && match[i] >= 0 && exprSpanIsTainted(i + 1, match[i])) {
+                  taintBinding(recv.name);
+                }
+              } else {
+                if (pv !== 'expect' && pv !== 'assert' && pv !== 'test' && pv !== 'it' && pv !== 'describe' && pv !== 'suite') {
+                  if (jsBannedCallRoots.has(pv)) {
+                    return { ok: false, reason: 'disallowed call root: ' + pv };
+                  }
+                  if (lookupScope(pv) === 'tainted') {
+                    return { ok: false, reason: 'call on tainted or extracted binding: ' + pv };
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      delimDepth++;
+      continue;
+    }
+
+    if (v === ')' || v === ']') {
+      delimDepth--;
+      popExprScopes(delimDepth + 1, false);
+      continue;
+    }
+
+    if (v === '=>' && arrowExprParams.has(i)) {
+      const curInFn = true;
+      scopeStack.push({
+        fresh: new Set(),
+        tainted: new Set(arrowExprParams.get(i)),
+        inFn: curInFn,
+        isBrace: false,
+        exprAtDepth: delimDepth,
+      });
+      continue;
+    }
+
+    // Tagged template invocation (`x.y\`...\``, `fn\`...\``), excluding template continuations `TPL ( expr ) TPL`.
+    if (tok.type === 'id' && v === 'TPL' && i > 0) {
+      const pt = tokens[i - 1];
+      const pv = pt.value;
+      const isTplContinuation = pv === ')' && match && match[i - 1] > 0 && tokens[match[i - 1] - 1].value === 'TPL';
+      if (!isTplContinuation) {
+        const isTagged = pv === ']' || pv === ')' || (pt.type === 'id' && pv !== 'TPL' && !jsNonCallPrevIds.has(pv));
+        if (isTagged) {
+          const isStringRaw = pt.type === 'id' && pv === 'raw' && i >= 3 &&
+            tokens[i - 2].value === '.' && tokens[i - 3].value === 'String' &&
+            (i === 3 || (tokens[i - 4].value !== '.' && tokens[i - 4].value !== '?.'));
+          if (!isStringRaw) {
+            return { ok: false, reason: 'disallowed tagged template invocation' };
+          }
+        }
+      }
+      continue;
+    }
+
+    // `new` constructor validation: reject `new x.y(...)`, `new (x)(...)`, `new x[k](...)`, tainted/banned roots.
+    if (!afterDot && v === 'new' && !isObjectKeyPosition(tokens, i)) {
+      if (i + 1 >= tokens.length || tokens[i + 1].type !== 'id') {
+        return { ok: false, reason: 'dynamic constructor expression not allowed' };
+      }
+      const ctorName = tokens[i + 1].value;
+      if (jsBannedCallRoots.has(ctorName) || lookupScope(ctorName) === 'tainted') {
+        return { ok: false, reason: 'disallowed or tainted constructor: ' + ctorName };
+      }
+      const afterCtor = i + 2 < tokens.length ? tokens[i + 2].value : '';
+      if (afterCtor === '.' || afterCtor === '?.' || afterCtor === '[') {
+        return { ok: false, reason: 'member constructor invocation not allowed: new ' + ctorName + afterCtor };
+      }
+      continue;
+    }
+
+    // `for (... in/of ...)` header validation & taint propagation.
+    if (!afterDot && v === 'for' && i + 1 < tokens.length && tokens[i + 1].value === '(' && match && match[i + 1] >= 0) {
+      const open = i + 1;
+      const close = match[open];
+      let d = 0;
+      let inOfIdx = -1;
+      for (let k = open + 1; k < close; k++) {
+        const kv = tokens[k].value;
+        if (kv === '(' || kv === '[' || kv === '{') d++;
+        else if (kv === ')' || kv === ']' || kv === '}') d--;
+        else if (d === 0 && (kv === ';' || kv === 'in' || kv === 'of')) {
+          if (kv === 'in' || kv === 'of') inOfIdx = k;
+          break;
+        }
+      }
+      if (inOfIdx > open) {
+        const firstTok = tokens[open + 1].value;
+        const iterTainted = exprSpanIsTainted(inOfIdx + 1, close);
+        if (firstTok === 'const' || firstTok === 'let' || firstTok === 'var') {
+          const names = [];
+          const pat = extractBindingPattern(tokens, open + 2, match, 0, safeAssignIndices, names);
+          if (!pat.ok) return { ok: false, reason: 'unsupported for-in/of binding pattern' };
+          const curScope = scopeStack[scopeStack.length - 1];
+          for (const n of names) {
+            if (iterTainted) {
+              curScope.fresh.delete(n);
+              curScope.tainted.add(n);
+            } else {
+              curScope.tainted.delete(n);
+              curScope.fresh.add(n);
+            }
+          }
+          // Skip `const/let/var` inside `for (` so the normal declaration handler doesn't re-mark them fresh.
+          const declIdx = open + 1;
+          safeAssignIndices.add(-declIdx - 1);
+        } else {
+          // Bare assignment target like `for (rows.length of [0])` or `for (x of [1])`.
+          if (inOfIdx !== open + 2 || tokens[open + 1].type !== 'id' || !isFreshLocalInFnScope(tokens[open + 1].value)) {
+            return { ok: false, reason: 'disallowed for-in/of target mutating shared or outer state' };
+          }
+          if (iterTainted) taintBinding(tokens[open + 1].value);
+        }
+      }
+      continue;
+    }
+
+    // `const` / `let` / `var` declarations: record fresh vs tainted bindings in current scope.
+    if (!afterDot && (v === 'const' || v === 'let' || v === 'var')) {
+      const skipDecl = safeAssignIndices.has(-i - 1);
       let cur = i + 1;
-      const curScope = scopeDecls[scopeDecls.length - 1];
+      const curScope = scopeStack[scopeStack.length - 1];
       while (cur < tokens.length) {
         const names = [];
         const pat = extractBindingPattern(tokens, cur, match, 0, safeAssignIndices, names);
         if (!pat.ok) break;
-        for (const n of names) curScope.add(n);
         cur = pat.next;
         if (cur < tokens.length && tokens[cur].value === '!') cur++;
         if (cur < tokens.length && tokens[cur].value === ':') {
           cur = skipTsType(tokens, cur + 1, match, tsStopEqCommaSemi, false);
           if (cur < 0) break;
         }
+        let initStart = -1;
+        let initEnd = -1;
         if (cur < tokens.length && tokens[cur].value === '=') {
           safeAssignIndices.add(cur);
+          initStart = cur + 1;
           cur++;
           let d = 0;
           while (cur < tokens.length) {
@@ -1507,6 +1968,19 @@ function checkJsNoOuterMutation(tokInfo) {
             } else if (d === 0 && (tv === ',' || tv === ';')) break;
             cur++;
           }
+          initEnd = cur;
+        }
+        if (!skipDecl) {
+          const isTainted = initStart >= 0 && exprSpanIsTainted(initStart, initEnd);
+          for (const n of names) {
+            if (isTainted) {
+              curScope.fresh.delete(n);
+              curScope.tainted.add(n);
+            } else {
+              curScope.tainted.delete(n);
+              curScope.fresh.add(n);
+            }
+          }
         }
         if (cur < tokens.length && tokens[cur].value === ',') {
           cur++;
@@ -1516,30 +1990,40 @@ function checkJsNoOuterMutation(tokInfo) {
       }
       continue;
     }
-    if (prev !== '.' && prev !== '?.' && v === 'function' && i + 1 < tokens.length && tokens[i + 1].type === 'id') {
-      scopeDecls[scopeDecls.length - 1].add(tokens[i + 1].value);
-      continue;
-    }
-    if (prev !== '.' && prev !== '?.' && v === 'catch' && i + 1 < tokens.length && tokens[i + 1].value === '(' &&
-      match && match[i + 1] >= 0) {
-      const catchParams = [];
-      collectParamNames(tokens, i + 1, match, safeAssignIndices, catchParams);
-      const afterParen = match[i + 1] + 1;
-      if (afterParen < tokens.length && tokens[afterParen].value === '{') {
-        scopePushAtBrace.set(afterParen, catchParams);
+
+    // Local function declarations: register name in current scope as fresh (its body is walked in full).
+    if (!afterDot && v === 'function') {
+      let nameIdx = i + 1;
+      if (nameIdx < tokens.length && tokens[nameIdx].value === '*') nameIdx++;
+      if (nameIdx < tokens.length && tokens[nameIdx].type === 'id') {
+        const fnName = tokens[nameIdx].value;
+        const curScope = scopeStack[scopeStack.length - 1];
+        curScope.tainted.delete(fnName);
+        curScope.fresh.add(fnName);
       }
       continue;
     }
 
+    // Assignments (excluding declaration initializers and default parameter `=`).
     if (jsAssignOps.has(v)) {
       if (safeAssignIndices.has(i)) continue;
-      // Walk backward to locate root LHS identifier of `root`, `root.a`, `root[i]`.
       let lhs = i - 1;
       if (lhs < 0) return { ok: false, reason: 'unexpected assignment operator' };
-      if (tokens[lhs].value === '}') return { ok: false, reason: 'destructuring assignment not allowed' };
+      if (tokens[lhs].value === '}' || tokens[lhs].value === ')') {
+        return { ok: false, reason: 'destructuring or parenthesized assignment not allowed' };
+      }
       while (lhs >= 0) {
         if (tokens[lhs].value === ']' && match && match[lhs] >= 0) {
-          lhs = match[lhs] - 1;
+          const openBracket = match[lhs];
+          if (openBracket === 0) return { ok: false, reason: 'array destructuring assignment not allowed' };
+          const beforeBracket = tokens[openBracket - 1];
+          if (beforeBracket.type !== 'id' && beforeBracket.value !== ']' && beforeBracket.value !== ')') {
+            return { ok: false, reason: 'array destructuring assignment not allowed' };
+          }
+          if (beforeBracket.type === 'id' && jsNonCallPrevIds.has(beforeBracket.value)) {
+            return { ok: false, reason: 'array destructuring assignment not allowed' };
+          }
+          lhs = openBracket - 1;
           continue;
         }
         if (tokens[lhs].type === 'id' && lhs > 0 && (tokens[lhs - 1].value === '.' || tokens[lhs - 1].value === '?.')) {
@@ -1551,36 +2035,63 @@ function checkJsNoOuterMutation(tokInfo) {
       if (lhs < 0 || tokens[lhs].type !== 'id') {
         return { ok: false, reason: 'unsupported assignment target' };
       }
-      const rootName = tokens[lhs].value;
-      if (!isLocal(rootName)) {
-        return { ok: false, reason: 'mutation of outer or existing binding: ' + rootName };
+      if (lhs > 0 && (tokens[lhs - 1].value === ')' || tokens[lhs - 1].value === ']' ||
+        tokens[lhs - 1].value === '.' || tokens[lhs - 1].value === '?.')) {
+        return { ok: false, reason: 'unsupported chained assignment target' };
       }
+      const rootName = tokens[lhs].value;
+      if (!isFreshLocalInFnScope(rootName)) {
+        return { ok: false, reason: 'mutation of shared, tainted, or outer binding: ' + rootName };
+      }
+      // Propagate taint from RHS of assignment into the local root.
+      let rhsEnd = i + 1;
+      let d = 0;
+      while (rhsEnd < tokens.length) {
+        const tv = tokens[rhsEnd].value;
+        if (tv === '(' || tv === '[' || tv === '{') d++;
+        else if (tv === ')' || tv === ']' || tv === '}') {
+          if (d === 0) break;
+          d--;
+        } else if (d === 0 && (tv === ',' || tv === ';')) break;
+        rhsEnd++;
+      }
+      if (exprSpanIsTainted(i + 1, rhsEnd)) taintBinding(rootName);
       continue;
     }
 
+    // Update operators (`++` / `--`).
     if (v === '++' || v === '--') {
-      let target = -1;
-      if (i > 0 && (tokens[i - 1].type === 'id' || tokens[i - 1].value === ']')) target = i - 1;
-      else if (i + 1 < tokens.length && tokens[i + 1].type === 'id') target = i + 1;
-      if (target < 0) return { ok: false, reason: 'unsupported update operator' };
-      let lhs = target;
-      while (lhs >= 0) {
-        if (tokens[lhs].value === ']' && match && match[lhs] >= 0) {
-          lhs = match[lhs] - 1;
-          continue;
+      const isPostfix = i > 0 && (tokens[i - 1].type === 'id' || tokens[i - 1].value === ']' || tokens[i - 1].value === ')');
+      if (isPostfix) {
+        if (tokens[i - 1].value === ')') {
+          return { ok: false, reason: 'mutation via parenthesized update operator' };
         }
-        if (tokens[lhs].type === 'id' && lhs > 0 && (tokens[lhs - 1].value === '.' || tokens[lhs - 1].value === '?.')) {
-          lhs -= 2;
-          continue;
+        let lhs = i - 1;
+        while (lhs >= 0) {
+          if (tokens[lhs].value === ']' && match && match[lhs] >= 0) {
+            const openBracket = match[lhs];
+            if (openBracket === 0) return { ok: false, reason: 'unsupported update target' };
+            lhs = openBracket - 1;
+            continue;
+          }
+          if (tokens[lhs].type === 'id' && lhs > 0 && (tokens[lhs - 1].value === '.' || tokens[lhs - 1].value === '?.')) {
+            lhs -= 2;
+            continue;
+          }
+          break;
         }
-        break;
-      }
-      if (lhs < 0 || tokens[lhs].type !== 'id' || !isLocal(tokens[lhs].value)) {
-        return { ok: false, reason: 'mutation of outer or existing binding via update operator' };
+        if (lhs < 0 || tokens[lhs].type !== 'id' || !isFreshLocalInFnScope(tokens[lhs].value)) {
+          return { ok: false, reason: 'mutation of shared, tainted, or outer binding via update operator' };
+        }
+      } else {
+        if (i + 1 >= tokens.length || tokens[i + 1].type !== 'id' || !isFreshLocalInFnScope(tokens[i + 1].value)) {
+          return { ok: false, reason: 'mutation of shared, tainted, or outer binding via update operator' };
+        }
       }
     }
   }
-  return { ok: true };
+
+  return OK;
 }
 
 // Module-scope helpers for strict linear O(T) initializer allowlist validation (zero per-statement closure allocation).
@@ -2271,7 +2782,7 @@ function splitTopLevelStatements(codeOnly) {
 }
 
 const allowTestCallHead = /^(?:test|it|describe|suite)(?:\s*\.\s*(?:concurrent|sequential|serial|parallel|describe|step|each(?:\s*<[^>\n]{0,80}>)?\s*\([^)]*\)))*\s*\(/;
-const allowAssertionHead = /^(?:await\s+)?(?:expect(?:\s*\.\s*(?:soft|poll|assertions|hasAssertions))?|assert(?:\s*\.\s*[A-Za-z_$][\w$]*)?)\s*\(/;
+const allowAssertionHead = /^(?:await\s+)?(?:expect(?:\s*\.\s*(?:assertions|hasAssertions))?|assert(?:\s*\.\s*(?:strict\s*\.\s*)?[A-Za-z_$][\w$]*)?)\s*\(/;
 const allowLocalDeclHead = /^(?:(?:const|let|var)\s+(?:[A-Za-z_$][\w$]*\b|[{[])|(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*[<(]|(?:export\s+)?(?:type|interface|enum)\s+[A-Za-z_$][\w$]*\b|declare\s+(?:const|let|var|type|interface|function|enum)\s+[A-Za-z_$][\w$]*\b)/;
 const allowArrayRow = /^(?:\[[\s\S]*\]|\{[\s\S]*\}|STR|TPL|REG|-?\d+(?:\.\d+)?|true|false|null)\s*,?$/;
 const runnerImportName = /\b(?:test|it|describe|suite|expect|assert|vi|jest)\b/;
@@ -2327,7 +2838,7 @@ function validateJsImportStatement(rawHunk, stmt, existingImports, beforeIdentif
   return { ok: true };
 }
 
-function validateJsHunk(hunk, existingImports, beforeIdentifiers, addedBindings) {
+function validateJsHunk(hunk, existingImports, beforeIdentifiers, addedBindings, topFresh = new Set(), topTainted = new Set()) {
   const raw = hunk.lines.join('\n');
   const scanned = scanJsBlock(raw, true);
   if (!scanned.ok) return scanned;
@@ -2370,7 +2881,7 @@ function validateJsHunk(hunk, existingImports, beforeIdentifiers, addedBindings)
     }
     const isTsTypeOrEnumDecl = /^(?:(?:export\s+)?(?:type|interface|enum)\b|declare\s+(?:const|let|var|type|interface|function|enum)\b)/.test(clean);
     if (!isTsTypeOrEnumDecl) {
-      const mutCheck = checkJsNoOuterMutation(tokInfo);
+      const mutCheck = checkJsSharedStateAndMutations(tokInfo, topFresh, topTainted);
       if (!mutCheck.ok) return mutCheck;
     }
 
@@ -2480,6 +2991,30 @@ function validateSqlLines(lines, isNewFile) {
 
 const pyBanned = /\b(?:skip|skipIf|skipUnless|skipTest|xfail|SkipTest|mock|MagicMock|AsyncMock|PropertyMock|create_autospec|mock_open|patch|monkeypatch|pytest\.mark|pytest\.fixture|pytest\.skip|pytest\.xfail|pytest\.fail|unittest\.skip|unittest\.mock|sys\.exit|sys\.modules|os\._exit|os\.environ|setattr|delattr|exec|eval|compile|globals|locals|__import__|importlib|__builtins__|builtins|breakpoint)\b|#\s*(?:noqa|type:\s*ignore)/i;
 const pyControlLine = /^\s*(?:return\b|if\b|elif\b|else\s*:|raise\b|pass\b|break\b|continue\b|try\s*:|except\b|global\b|nonlocal\b|del\b)/;
+const pySafePytestAttrs = new Set(['raises', 'approx', 'warns', 'deprecated_call']);
+const pySafeConstructors = new Set([
+  'list', 'dict', 'set', 'tuple', 'frozenset', 'bytearray', 'bytes',
+  'str', 'int', 'float', 'bool', 'range', 'complex',
+]);
+const pyNonCallPrevIds = new Set([
+  'if', 'elif', 'else', 'while', 'for', 'in', 'not', 'and', 'or', 'is',
+  'return', 'yield', 'assert', 'raise', 'del', 'with', 'as', 'lambda',
+  'except', 'from', 'import', 'await', 'def', 'class', 'async', 'global', 'nonlocal',
+]);
+const pyLiteralOrKeywordIds = new Set([
+  'STR', 'True', 'False', 'None',
+  'if', 'elif', 'else', 'while', 'for', 'in', 'not', 'and', 'or', 'is',
+  'return', 'yield', 'assert', 'raise', 'del', 'with', 'as', 'lambda',
+  'except', 'try', 'finally', 'from', 'import', 'await', 'def', 'class',
+  'async', 'pass', 'break', 'continue', 'global', 'nonlocal',
+]);
+const pyAssignOps = new Set([
+  '=', '+=', '-=', '*=', '/=', '//=', '%=', '**=', '@=', '&=', '|=', '^=', '<<=', '>>=',
+]);
+const pyBannedCallNames = new Set([
+  'setattr', 'delattr', 'exec', 'eval', 'compile', 'globals', 'locals',
+  '__import__', 'breakpoint', 'vars',
+]);
 
 // Single-pass O(n) collector of all Python identifier tokens in `beforeText` outside comments/strings.
 function collectPyIdentifiers(text) {
@@ -2531,40 +3066,411 @@ function collectPyIdentifiers(text) {
   return ids;
 }
 
-function stripPyCommentsAndStrings(line) {
-  const out = [];
-  for (let i = 0; i < line.length;) {
-    const ch = line[i];
-    if (ch === '#') break;
-    if (ch === "'" || ch === '"') {
-      i++;
-      while (i < line.length) {
-        if (line[i] === '\\') i += 2;
-        else if (line[i] === ch) {
-          i++;
-          break;
-        } else i++;
+// Single-pass O(n) Python line masker: preserves f-string `{expr}` interpolations as `( expr )`,
+// masks ordinary strings as ` STR `, strips comments, enforces balanced delimiters, and joins
+// multiline parenthesized/bracketed/braced expressions into logical lines.
+function scanPyLogicalLines(lines) {
+  const logical = [];
+  let curParts = [];
+  let curIndent = 0;
+  let delimDepth = 0;
+
+  for (const line of lines) {
+    const out = [];
+    let hasCode = false;
+    for (let i = 0; i < line.length;) {
+      const ch = line[i];
+      if (ch === '#') break;
+      if (ch === '\\') {
+        return { ok: false, reason: 'backslash line continuation in Python addition' };
       }
-      out.push(' STR ');
-      continue;
+      // Detect string prefixes (`f`, `rf`, `fr`, `r`, `b`, `u`, etc.) before quote.
+      const code = line.charCodeAt(i);
+      if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
+        let p = i;
+        while (p < line.length && p - i < 2 && /[fFrRbBuU]/.test(line[p])) p++;
+        if (p < line.length && (line[p] === "'" || line[p] === '"')) {
+          const prefix = line.slice(i, p).toLowerCase();
+          const quote = line[p];
+          const isF = prefix.includes('f');
+          const isRaw = prefix.includes('r');
+          hasCode = true;
+          i = p + 1;
+          let closed = false;
+          if (!isF) {
+            while (i < line.length) {
+              if (!isRaw && line[i] === '\\') i += 2;
+              else if (isRaw && line[i] === '\\' && line[i + 1] === quote) i += 2;
+              else if (line[i] === quote) {
+                closed = true;
+                i++;
+                break;
+              } else i++;
+            }
+            if (!closed) return { ok: false, reason: 'unclosed Python string' };
+            out.push(' STR ');
+            continue;
+          }
+          // F-string: emit `( <expr> )` for each `{...}` interpolation so embedded calls/mutations are scanned.
+          out.push(' STR ');
+          while (i < line.length) {
+            if (!isRaw && line[i] === '\\') {
+              i += 2;
+              continue;
+            }
+            if (line[i] === quote) {
+              closed = true;
+              i++;
+              break;
+            }
+            if (line[i] === '{' && line[i + 1] === '{') {
+              i += 2;
+              continue;
+            }
+            if (line[i] === '}' && line[i + 1] === '}') {
+              i += 2;
+              continue;
+            }
+            if (line[i] === '{') {
+              i++;
+              let bd = 1;
+              let exprOut = [];
+              let inFormat = false;
+              while (i < line.length && bd > 0) {
+                const fc = line[i];
+                if (fc === "'" || fc === '"') {
+                  const fq = fc;
+                  i++;
+                  while (i < line.length) {
+                    if (line[i] === '\\') i += 2;
+                    else if (line[i] === fq) {
+                      i++;
+                      break;
+                    } else i++;
+                  }
+                  if (!inFormat) exprOut.push(' STR ');
+                  continue;
+                }
+                if (fc === '{' || fc === '(' || fc === '[') {
+                  bd++;
+                  if (!inFormat) exprOut.push(fc);
+                  i++;
+                  continue;
+                }
+                if (fc === '}' || fc === ')' || fc === ']') {
+                  bd--;
+                  if (bd === 0 && fc === '}') {
+                    i++;
+                    break;
+                  }
+                  if (!inFormat) exprOut.push(fc);
+                  i++;
+                  continue;
+                }
+                if (bd === 1 && fc === ':' && line[i + 1] !== '=') {
+                  inFormat = true;
+                  i++;
+                  continue;
+                }
+                if (!inFormat) exprOut.push(fc);
+                i++;
+              }
+              if (bd !== 0) return { ok: false, reason: 'unclosed Python f-string expression' };
+              const exprStr = exprOut.join('').trim();
+              if (exprStr) out.push(' ( ', exprStr, ' ) ');
+              continue;
+            }
+            i++;
+          }
+          if (!closed) return { ok: false, reason: 'unclosed Python f-string' };
+          continue;
+        }
+      }
+      if (ch === "'" || ch === '"') {
+        const quote = ch;
+        hasCode = true;
+        i++;
+        let closed = false;
+        while (i < line.length) {
+          if (line[i] === '\\') i += 2;
+          else if (line[i] === quote) {
+            closed = true;
+            i++;
+            break;
+          } else i++;
+        }
+        if (!closed) return { ok: false, reason: 'unclosed Python string' };
+        out.push(' STR ');
+        continue;
+      }
+      if (ch === '(' || ch === '[' || ch === '{') {
+        delimDepth++;
+        hasCode = true;
+      } else if (ch === ')' || ch === ']' || ch === '}') {
+        if (--delimDepth < 0) return { ok: false, reason: 'unbalanced Python delimiter' };
+        hasCode = true;
+      } else if (ch !== ' ' && ch !== '\t' && ch !== '\r') {
+        hasCode = true;
+      }
+      out.push(ch);
+      i++;
     }
-    out.push(ch);
-    i++;
+    if (!hasCode) continue;
+    const piece = out.join('');
+    if (!curParts.length) {
+      curIndent = line.length - line.trimStart().length;
+    }
+    curParts.push(piece.trim());
+    if (delimDepth === 0) {
+      logical.push({ indent: curIndent, code: curParts.join(' '), rawHead: curParts[0] });
+      curParts = [];
+    }
   }
-  return out.join('');
+  if (delimDepth !== 0 || curParts.length) {
+    return { ok: false, reason: 'unbalanced Python delimiter' };
+  }
+  return { ok: true, logical };
 }
 
-function checkPyStatementBindings(stmt, beforeIdentifiers, addedPyDefs, isTopLevel) {
-  const trimmed = stmt.trim();
-  if (!trimmed) return { ok: true };
-  if (/^(?:global|nonlocal|del)\b/.test(trimmed)) {
+// Single-pass O(T) tokenizer for masked Python logical statements.
+function tokenizePyCode(code) {
+  const tokens = [];
+  let hasDelim = false;
+  const len = code.length;
+  for (let i = 0; i < len;) {
+    const ch = code[i];
+    const c = code.charCodeAt(i);
+    if (c === 32 || c === 9 || c === 13 || c === 10) {
+      i++;
+      continue;
+    }
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95) {
+      let j = i + 1;
+      while (j < len) {
+        const cc = code.charCodeAt(j);
+        if ((cc >= 65 && cc <= 90) || (cc >= 97 && cc <= 122) || (cc >= 48 && cc <= 57) || cc === 95) j++;
+        else break;
+      }
+      tokens.push({ type: 'id', value: code.slice(i, j) });
+      i = j;
+      continue;
+    }
+    if (c >= 48 && c <= 57) {
+      let j = i + 1;
+      while (j < len) {
+        const cc = code.charCodeAt(j);
+        if ((cc >= 65 && cc <= 90) || (cc >= 97 && cc <= 122) || (cc >= 48 && cc <= 57) || cc === 95 || cc === 46) j++;
+        else break;
+      }
+      tokens.push({ type: 'num', value: code.slice(i, j) });
+      i = j;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{' || ch === ')' || ch === ']' || ch === '}') {
+      hasDelim = true;
+      tokens.push({ type: 'punc', value: ch });
+      i++;
+      continue;
+    }
+    const next = i + 1 < len ? code[i + 1] : '';
+    const next2 = i + 2 < len ? code[i + 2] : '';
+    let op = ch;
+    if ((ch === '*' || ch === '/' || ch === '<' || ch === '>') && next === ch && next2 === '=') {
+      op = ch + ch + '=';
+    } else if ((ch === '*' || ch === '/' || ch === '<' || ch === '>') && next === ch) {
+      op = ch + ch;
+    } else if (ch === '-' && next === '>') {
+      op = '->';
+    } else if ((ch === '=' || ch === '!' || ch === '<' || ch === '>' || ch === ':' ||
+      ch === '+' || ch === '-' || ch === '*' || ch === '/' || ch === '%' ||
+      ch === '@' || ch === '&' || ch === '|' || ch === '^') && next === '=') {
+      op = ch + '=';
+    }
+    tokens.push({ type: op.length > 1 ? 'op' : 'punc', value: op });
+    i += op.length;
+  }
+  let match = null;
+  if (hasDelim) {
+    match = buildDelimMap(tokens);
+    if (!match) return null;
+  }
+  return { tokens, match };
+}
+
+function pyLookupScope(scopeStack, name) {
+  for (let s = scopeStack.length - 1; s >= 0; s--) {
+    if (scopeStack[s].tainted.has(name)) return 'tainted';
+    if (scopeStack[s].fresh.has(name)) return 'fresh';
+  }
+  return null;
+}
+
+function pyIsFreshInDefScope(scopeStack, name) {
+  for (let s = scopeStack.length - 1; s >= 1; s--) {
+    if (scopeStack[s].tainted.has(name)) return false;
+    if (scopeStack[s].fresh.has(name)) return true;
+  }
+  return false;
+}
+
+function pyTaintBinding(scopeStack, name) {
+  for (let s = scopeStack.length - 1; s >= 0; s--) {
+    if (scopeStack[s].fresh.has(name)) {
+      scopeStack[s].fresh.delete(name);
+      scopeStack[s].tainted.add(name);
+      return;
+    }
+    if (scopeStack[s].tainted.has(name)) return;
+  }
+}
+
+function pySpanIsTainted(tokens, start, end, scopeStack) {
+  if (start >= end) return false;
+  if (tokens[start].value === 'lambda') return false;
+  for (let k = start; k < end; k++) {
+    const tok = tokens[k];
+    if (tok.type !== 'id') continue;
+    const v = tok.value;
+    const prev = k > start ? tokens[k - 1].value : '';
+    if (prev === '.') continue;
+    if (pyLiteralOrKeywordIds.has(v)) continue;
+    if (pySafeConstructors.has(v) && k + 1 < end && tokens[k + 1].value === '(') continue;
+    if (k + 1 < end && tokens[k + 1].value === '(') return true;
+    if (pyLookupScope(scopeStack, v) === 'fresh') continue;
+    return true;
+  }
+  return false;
+}
+
+// Validate every expression in `[start, end)` of a tokenized Python statement:
+// forbids `del`/`global`/`nonlocal`, attribute/subscript/chained/parenthesized calls on non-fresh
+// receivers, calls on tainted bindings, and walrus shadowing.
+function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeStack) {
+  const lambdaTainted = new Set();
+  for (let i = start; i < end; i++) {
+    const tok = tokens[i];
+    const v = tok.value;
+    const prev = i > start ? tokens[i - 1].value : '';
+    if (prev !== '.' && (v === 'del' || v === 'global' || v === 'nonlocal')) {
+      return { ok: false, reason: 'disallowed Python ' + v + ' statement' };
+    }
+    if (prev !== '.' && v === 'lambda') {
+      let cur = i + 1;
+      while (cur < end && tokens[cur].value !== ':') {
+        if (tokens[cur].type === 'id' && (cur === i + 1 || tokens[cur - 1].value === ',' || tokens[cur - 1].value === '*' || tokens[cur - 1].value === '**')) {
+          lambdaTainted.add(tokens[cur].value);
+        }
+        cur++;
+      }
+      continue;
+    }
+    // Comprehension target `for <id> in ...` inside brackets/parens/braces: mark target tainted.
+    if (prev !== '.' && v === 'for' && i > start) {
+      let cur = i + 1;
+      while (cur < end && tokens[cur].value !== 'in') {
+        if (tokens[cur].type === 'id') lambdaTainted.add(tokens[cur].value);
+        cur++;
+      }
+      continue;
+    }
+    // Walrus operator `name := expr`.
+    if (v === ':=') {
+      if (i <= start || tokens[i - 1].type !== 'id') {
+        return { ok: false, reason: 'unsupported Python walrus target' };
+      }
+      const target = tokens[i - 1].value;
+      if (beforeIdentifiers.has(target)) {
+        return { ok: false, reason: 'Python walrus assignment shadows existing identifier: ' + target };
+      }
+      const curScope = scopeStack[scopeStack.length - 1];
+      curScope.fresh.delete(target);
+      curScope.tainted.add(target);
+      continue;
+    }
+    // Call expression `(...)`.
+    if (v === '(' && i > start) {
+      const pt = tokens[i - 1];
+      const pv = pt.value;
+      const isDefOrClassHeader = i - 2 >= start && (tokens[i - 2].value === 'def' || tokens[i - 2].value === 'class');
+      const isCall = !isDefOrClassHeader && (
+        pv === ']' || pv === ')' || (pt.type === 'id' && !pyNonCallPrevIds.has(pv))
+      );
+      if (isCall) {
+        if (pv === ']') {
+          return { ok: false, reason: 'disallowed Python subscript call' };
+        }
+        if (pv === ')') {
+          return { ok: false, reason: 'disallowed Python chained or parenthesized call' };
+        }
+        const beforeId = i - 2 >= start ? tokens[i - 2].value : '';
+        if (beforeId === '.') {
+          if (pv.startsWith('__') && pv.endsWith('__')) {
+            return { ok: false, reason: 'disallowed Python dunder method call: .' + pv };
+          }
+          // Walk left across bare dot chain to check receiver root (rejecting any `)` or `]` in receiver).
+          let r = i - 3;
+          let chainOk = r >= start && tokens[r].type === 'id';
+          while (chainOk && r - 2 >= start && tokens[r - 1].value === '.') {
+            r -= 2;
+            chainOk = tokens[r].type === 'id';
+          }
+          if (!chainOk || (r > start && (tokens[r - 1].value === ')' || tokens[r - 1].value === ']' || tokens[r - 1].value === '.'))) {
+            return { ok: false, reason: 'disallowed Python attribute call on complex receiver: .' + pv };
+          }
+          const rootName = tokens[r].value;
+          const isSinglePytest = r === i - 3 && rootName === 'pytest' && pySafePytestAttrs.has(pv);
+          const isFreshRoot = !lambdaTainted.has(rootName) && pyLookupScope(scopeStack, rootName) === 'fresh';
+          if (!isSinglePytest && !isFreshRoot) {
+            return { ok: false, reason: 'disallowed Python attribute call on shared or tainted object: ' + rootName + '.' + pv };
+          }
+          if (isFreshRoot && match && match[i] >= 0 && pySpanIsTainted(tokens, i + 1, match[i], scopeStack)) {
+            pyTaintBinding(scopeStack, rootName);
+          }
+        } else {
+          if (pyBannedCallNames.has(pv)) {
+            return { ok: false, reason: 'disallowed Python call: ' + pv };
+          }
+          if (lambdaTainted.has(pv) || pyLookupScope(scopeStack, pv) === 'tainted') {
+            return { ok: false, reason: 'disallowed Python call on tainted or extracted binding: ' + pv };
+          }
+        }
+      }
+    }
+  }
+  return OK;
+}
+
+// Validate a single Python simple or compound statement (tokens `[start, end)`).
+function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel) {
+  while (start < end && tokens[start].value === ';') start++;
+  while (end > start && tokens[end - 1].value === ';') end--;
+  if (start >= end) return { ok: true, defParams: null };
+
+  // Split depth-0 `;` statements.
+  let d = 0;
+  for (let i = start; i < end; i++) {
+    const v = tokens[i].value;
+    if (v === '(' || v === '[' || v === '{') d++;
+    else if (v === ')' || v === ']' || v === '}') d--;
+    else if (d === 0 && v === ';') {
+      const left = checkPyStatementTokens(tokens, match, start, i, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel);
+      if (!left.ok) return left;
+      return checkPyStatementTokens(tokens, match, i + 1, end, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel);
+    }
+  }
+
+  const first = tokens[start].value;
+  if (first === 'global' || first === 'nonlocal' || first === 'del') {
     return { ok: false, reason: 'disallowed Python scope/deletion statement' };
   }
 
-  // `def <name>` / `async def <name>`
-  const defMatch = /^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/.exec(trimmed);
-  if (defMatch) {
-    const name = defMatch[1];
+  // `def <name>(...)` / `async def <name>(...)`
+  if (first === 'def' || (first === 'async' && start + 1 < end && tokens[start + 1].value === 'def')) {
+    const nameIdx = first === 'async' ? start + 2 : start + 1;
+    if (nameIdx >= end || tokens[nameIdx].type !== 'id') {
+      return { ok: false, reason: 'invalid Python def header' };
+    }
+    const name = tokens[nameIdx].value;
     if (beforeIdentifiers.has(name)) {
       return { ok: false, reason: 'shadows existing Python identifier: ' + name };
     }
@@ -2572,193 +3478,375 @@ function checkPyStatementBindings(stmt, beforeIdentifiers, addedPyDefs, isTopLev
       return { ok: false, reason: 'duplicate Python definition: ' + name };
     }
     addedPyDefs.add(name);
-    // Inspect any inline body after the def header's closing `):`.
-    let depth = 0;
+    const openParen = nameIdx + 1;
+    const params = [];
     let colonIdx = -1;
-    for (let i = defMatch[0].length - 1; i < trimmed.length; i++) {
-      const ch = trimmed[i];
-      if (ch === '(' || ch === '[' || ch === '{') depth++;
-      else if (ch === ')' || ch === ']' || ch === '}') depth--;
-      else if (depth === 0 && ch === ':') {
-        colonIdx = i;
-        break;
-      }
-    }
-    if (colonIdx >= 0) {
-      const inlineBody = trimmed.slice(colonIdx + 1).trim();
-      if (inlineBody) {
-        for (const sub of inlineBody.split(';')) {
-          const subRes = checkPyStatementBindings(sub, beforeIdentifiers, addedPyDefs, false);
-          if (!subRes.ok) return subRes;
+    if (openParen < end && tokens[openParen].value === '(' && match && match[openParen] >= 0) {
+      const closeParen = match[openParen];
+      // Extract parameter names and validate any default argument expressions!
+      let p = openParen + 1;
+      while (p < closeParen) {
+        if (tokens[p].value === ',' || tokens[p].value === '/' || tokens[p].value === '*' || tokens[p].value === '**') {
+          p++;
+          continue;
+        }
+        if (tokens[p].type === 'id') {
+          params.push(tokens[p].value);
+          p++;
+        }
+        // Skip optional annotation `: Type` up to `=` or `,` at depth 0.
+        let pd = 0;
+        while (p < closeParen) {
+          const pv = tokens[p].value;
+          if (pv === '(' || pv === '[' || pv === '{') pd++;
+          else if (pv === ')' || pv === ']' || pv === '}') pd--;
+          else if (pd === 0 && (pv === '=' || pv === ',')) break;
+          p++;
+        }
+        if (p < closeParen && tokens[p].value === '=') {
+          const defStart = p + 1;
+          p++;
+          pd = 0;
+          while (p < closeParen) {
+            const pv = tokens[p].value;
+            if (pv === '(' || pv === '[' || pv === '{') pd++;
+            else if (pv === ')' || pv === ']' || pv === '}') pd--;
+            else if (pd === 0 && pv === ',') break;
+            p++;
+          }
+          const defCheck = checkPyExprRange(tokens, match, defStart, p, beforeIdentifiers, scopeStack);
+          if (!defCheck.ok) return defCheck;
         }
       }
+      let c = closeParen + 1;
+      let cd = 0;
+      while (c < end) {
+        const cv = tokens[c].value;
+        if (cv === '(' || cv === '[' || cv === '{') cd++;
+        else if (cv === ')' || cv === ']' || cv === '}') cd--;
+        else if (cd === 0 && cv === ':') {
+          colonIdx = c;
+          break;
+        }
+        c++;
+      }
     }
-    return { ok: true };
+    if (colonIdx >= 0 && colonIdx + 1 < end) {
+      const innerStack = [...scopeStack, { fresh: new Set(), tainted: new Set(params) }];
+      const inlineRes = checkPyStatementTokens(tokens, match, colonIdx + 1, end, beforeIdentifiers, addedPyDefs, innerStack, false);
+      if (!inlineRes.ok) return inlineRes;
+    }
+    return { ok: true, defParams: params };
   }
 
   // `class <name>`
-  const classMatch = /^class\s+([A-Za-z_]\w*)\b/.exec(trimmed);
-  if (classMatch) {
-    const name = classMatch[1];
+  if (first === 'class' && start + 1 < end && tokens[start + 1].type === 'id') {
+    const name = tokens[start + 1].value;
     if (beforeIdentifiers.has(name) || addedPyDefs.has(name)) {
       return { ok: false, reason: 'shadows or duplicates Python class: ' + name };
     }
     addedPyDefs.add(name);
-    return { ok: true };
+    const exprCheck = checkPyExprRange(tokens, match, start + 2, end, beforeIdentifiers, scopeStack);
+    if (!exprCheck.ok) return exprCheck;
+    return { ok: true, defParams: null };
   }
 
-  // `import ...` / `from ... import ...`
-  const fromImport = /^from\s+[\w.]+\s+import\s+(.+)$/.exec(trimmed);
-  if (fromImport) {
-    const spec = fromImport[1].replace(/[()]/g, '');
-    if (spec.includes('*')) return { ok: false, reason: 'wildcard Python import not allowed' };
-    for (const part of spec.split(',')) {
-      const p = part.trim();
-      if (!p) continue;
-      const asMatch = /^[A-Za-z_]\w*\s+as\s+([A-Za-z_]\w*)$/.exec(p);
-      const bound = asMatch ? asMatch[1] : (/^([A-Za-z_]\w*)$/.exec(p)?.[1] ?? null);
-      if (!bound) return { ok: false, reason: 'unrecognized Python import clause' };
-      if (beforeIdentifiers.has(bound) || addedPyDefs.has(bound)) {
-        return { ok: false, reason: 'Python import shadows or duplicates identifier: ' + bound };
-      }
-      addedPyDefs.add(bound);
-    }
-    return { ok: true };
-  }
-  const plainImport = /^import\s+(.+)$/.exec(trimmed);
-  if (plainImport) {
-    for (const part of plainImport[1].split(',')) {
-      const p = part.trim();
-      if (!p) continue;
-      const asMatch = /^[\w.]+\s+as\s+([A-Za-z_]\w*)$/.exec(p);
-      const bound = asMatch ? asMatch[1] : (/^([A-Za-z_]\w*)(?:\.|$)/.exec(p)?.[1] ?? null);
-      if (!bound) return { ok: false, reason: 'unrecognized Python import clause' };
-      if (beforeIdentifiers.has(bound) || addedPyDefs.has(bound)) {
-        return { ok: false, reason: 'Python import shadows or duplicates identifier: ' + bound };
-      }
-      addedPyDefs.add(bound);
-    }
-    return { ok: true };
-  }
-
-  // Check walrus operator `name :=` anywhere in statement.
-  for (const m of trimmed.matchAll(/\b([A-Za-z_]\w*)\s*:=/g)) {
-    const target = m[1];
-    if (beforeIdentifiers.has(target)) {
-      return { ok: false, reason: 'Python walrus assignment shadows existing identifier: ' + target };
-    }
-  }
-
-  // Assignment (`lhs = ...`, `lhs: T = ...`, `lhs += ...`) outside `==`, `!=`, `<=`, `>=`, `:=`.
-  let depth = 0;
-  let assignIdx = -1;
-  for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i];
-    if (ch === '(' || ch === '[' || ch === '{') depth++;
-    else if (ch === ')' || ch === ']' || ch === '}') depth--;
-    else if (depth === 0 && ch === '=') {
-      const prev = trimmed[i - 1] ?? '';
-      const next = trimmed[i + 1] ?? '';
-      if (next === '=' || prev === '!' || prev === '<' || prev === '>' || prev === ':') {
-        if (next === '=') i++;
-        continue;
-      }
-      assignIdx = i;
-      break;
-    }
-  }
-  if (assignIdx > 0) {
-    let lhs = trimmed.slice(0, assignIdx).replace(/[+\-*/%@&|^~<>]+$/, '').trim();
-    const colon = lhs.indexOf(':');
-    if (colon > 0) lhs = lhs.slice(0, colon).trim();
-    // Attribute or subscript assignment (`obj.attr = ...`, `obj[k] = ...`).
-    if (/[.[]/.test(lhs)) {
-      const root = /^([A-Za-z_]\w*)/.exec(lhs)?.[1];
-      if (!root || beforeIdentifiers.has(root)) {
-        return { ok: false, reason: 'Python mutation of existing object: ' + (root || lhs) };
-      }
-      return { ok: true };
-    }
-    for (const part of lhs.replace(/[()[\]]/g, '').split(',')) {
-      const name = part.replace(/^\*/, '').trim();
-      if (!name) continue;
-      if (beforeIdentifiers.has(name)) {
-        return { ok: false, reason: 'Python assignment shadows existing identifier: ' + name };
-      }
-      if (isTopLevel) {
-        if (addedPyDefs.has(name)) {
-          return { ok: false, reason: 'duplicate Python top-level binding: ' + name };
+  // `from ... import ...` / `import ...`
+  if (first === 'from' || first === 'import') {
+    const bound = [];
+    if (first === 'from') {
+      let impIdx = -1;
+      for (let k = start + 1; k < end; k++) {
+        if (tokens[k].value === 'import') {
+          impIdx = k;
+          break;
         }
-        addedPyDefs.add(name);
+      }
+      if (impIdx < 0) return { ok: false, reason: 'unrecognized Python import clause' };
+      for (let k = impIdx + 1; k < end; k++) {
+        const kv = tokens[k].value;
+        if (kv === '*') return { ok: false, reason: 'wildcard Python import not allowed' };
+        if (kv === '(' || kv === ')' || kv === ',') continue;
+        if (kv === 'as' && k + 1 < end && tokens[k + 1].type === 'id') {
+          if (bound.length) bound[bound.length - 1] = tokens[k + 1].value;
+          else bound.push(tokens[k + 1].value);
+          k++;
+          continue;
+        }
+        if (tokens[k].type === 'id') bound.push(kv);
+      }
+    } else {
+      let k = start + 1;
+      while (k < end) {
+        if (tokens[k].value === ',') {
+          k++;
+          continue;
+        }
+        if (tokens[k].type !== 'id') return { ok: false, reason: 'unrecognized Python import clause' };
+        let name = tokens[k].value;
+        k++;
+        while (k + 1 < end && tokens[k].value === '.' && tokens[k + 1].type === 'id') k += 2;
+        if (k + 1 < end && tokens[k].value === 'as' && tokens[k + 1].type === 'id') {
+          name = tokens[k + 1].value;
+          k += 2;
+        }
+        bound.push(name);
       }
     }
+    const curScope = scopeStack[scopeStack.length - 1];
+    for (const name of bound) {
+      if (beforeIdentifiers.has(name) || addedPyDefs.has(name)) {
+        return { ok: false, reason: 'Python import shadows or duplicates identifier: ' + name };
+      }
+      addedPyDefs.add(name);
+      curScope.fresh.delete(name);
+      if (name !== 'pytest') curScope.tainted.add(name);
+    }
+    return { ok: true, defParams: null };
   }
-  return { ok: true };
+
+  // Compound control headers (`if`/`elif`/`else`/`for`/`while`/`with`/`try`/`except`/`finally`/`async for`/`async with`).
+  const isCompound = first === 'if' || first === 'elif' || first === 'else' ||
+    first === 'for' || first === 'while' || first === 'with' ||
+    first === 'try' || first === 'except' || first === 'finally' ||
+    (first === 'async' && start + 1 < end && (tokens[start + 1].value === 'for' || tokens[start + 1].value === 'with'));
+  if (isCompound) {
+    let colonIdx = -1;
+    let cd = 0;
+    for (let k = start; k < end; k++) {
+      const kv = tokens[k].value;
+      if (kv === '(' || kv === '[' || kv === '{') cd++;
+      else if (kv === ')' || kv === ']' || kv === '}') cd--;
+      else if (cd === 0 && kv === ':') {
+        colonIdx = k;
+        break;
+      }
+    }
+    const headerEnd = colonIdx >= 0 ? colonIdx : end;
+    const headKeyword = first === 'async' ? tokens[start + 1].value : first;
+    const headStart = first === 'async' ? start + 2 : start + 1;
+    if (headKeyword === 'for') {
+      let inIdx = -1;
+      let fd = 0;
+      for (let k = headStart; k < headerEnd; k++) {
+        const kv = tokens[k].value;
+        if (kv === '(' || kv === '[' || kv === '{') fd++;
+        else if (kv === ')' || kv === ']' || kv === '}') fd--;
+        else if (fd === 0 && kv === 'in') {
+          inIdx = k;
+          break;
+        }
+      }
+      if (inIdx < 0) return { ok: false, reason: 'invalid Python for header' };
+      const iterTainted = pySpanIsTainted(tokens, inIdx + 1, headerEnd, scopeStack);
+      const curScope = scopeStack[scopeStack.length - 1];
+      for (let k = headStart; k < inIdx; k++) {
+        const kv = tokens[k].value;
+        if (kv === '.' || kv === '[') {
+          return { ok: false, reason: 'disallowed Python for-loop mutation target' };
+        }
+        if (tokens[k].type === 'id') {
+          if (beforeIdentifiers.has(kv)) {
+            return { ok: false, reason: 'Python for target shadows existing identifier: ' + kv };
+          }
+          if (iterTainted) {
+            curScope.fresh.delete(kv);
+            curScope.tainted.add(kv);
+          } else {
+            curScope.tainted.delete(kv);
+            curScope.fresh.add(kv);
+          }
+        }
+      }
+      const iterCheck = checkPyExprRange(tokens, match, inIdx + 1, headerEnd, beforeIdentifiers, scopeStack);
+      if (!iterCheck.ok) return iterCheck;
+    } else if (headKeyword === 'with') {
+      const curScope = scopeStack[scopeStack.length - 1];
+      let wd = 0;
+      for (let k = headStart; k < headerEnd; k++) {
+        const kv = tokens[k].value;
+        if (kv === '(' || kv === '[' || kv === '{') wd++;
+        else if (kv === ')' || kv === ']' || kv === '}') wd--;
+        else if (wd === 0 && kv === 'as') {
+          let t = k + 1;
+          while (t < headerEnd && tokens[t].value !== ',') {
+            if (tokens[t].value === '.' || tokens[t].value === '[') {
+              return { ok: false, reason: 'disallowed Python with-as mutation target' };
+            }
+            if (tokens[t].type === 'id') {
+              if (beforeIdentifiers.has(tokens[t].value)) {
+                return { ok: false, reason: 'Python with target shadows existing identifier: ' + tokens[t].value };
+              }
+              curScope.fresh.delete(tokens[t].value);
+              curScope.tainted.add(tokens[t].value);
+            }
+            t++;
+          }
+        }
+      }
+      const exprCheck = checkPyExprRange(tokens, match, headStart, headerEnd, beforeIdentifiers, scopeStack);
+      if (!exprCheck.ok) return exprCheck;
+    } else {
+      const exprCheck = checkPyExprRange(tokens, match, headStart, headerEnd, beforeIdentifiers, scopeStack);
+      if (!exprCheck.ok) return exprCheck;
+    }
+    if (colonIdx >= 0 && colonIdx + 1 < end) {
+      const inlineRes = checkPyStatementTokens(tokens, match, colonIdx + 1, end, beforeIdentifiers, addedPyDefs, scopeStack, false);
+      if (!inlineRes.ok) return inlineRes;
+    }
+    return { ok: true, defParams: null };
+  }
+
+  // Locate depth-0 assignment operators (`=`, `+=`, `-=`, etc.).
+  const assignPositions = [];
+  d = 0;
+  for (let i = start; i < end; i++) {
+    const v = tokens[i].value;
+    if (v === '(' || v === '[' || v === '{') d++;
+    else if (v === ')' || v === ']' || v === '}') d--;
+    else if (d === 0 && pyAssignOps.has(v)) {
+      assignPositions.push(i);
+    }
+  }
+
+  if (assignPositions.length) {
+    const lastAssign = assignPositions[assignPositions.length - 1];
+    const rhsStart = lastAssign + 1;
+    const rhsCheck = checkPyExprRange(tokens, match, rhsStart, end, beforeIdentifiers, scopeStack);
+    if (!rhsCheck.ok) return rhsCheck;
+    const rhsTainted = pySpanIsTainted(tokens, rhsStart, end, scopeStack);
+
+    // Validate each LHS segment.
+    let segStart = start;
+    for (const opIdx of assignPositions) {
+      const op = tokens[opIdx].value;
+      // Strip optional `: Type` annotation from simple `name: Type = rhs`.
+      let lhsEnd = opIdx;
+      let ld = 0;
+      for (let k = segStart; k < opIdx; k++) {
+        const kv = tokens[k].value;
+        if (kv === '(' || kv === '[' || kv === '{') ld++;
+        else if (kv === ')' || kv === ']' || kv === '}') ld--;
+        else if (ld === 0 && kv === ':') {
+          lhsEnd = k;
+          break;
+        }
+      }
+      // Check expressions inside subscript indices on LHS too (e.g. `fresh[CASES.clear()] = 1`).
+      const lhsExprCheck = checkPyExprRange(tokens, match, segStart, lhsEnd, beforeIdentifiers, scopeStack);
+      if (!lhsExprCheck.ok) return lhsExprCheck;
+
+      let hasAttrOrSubscript = false;
+      for (let k = segStart; k < lhsEnd; k++) {
+        if (tokens[k].value === '.' || tokens[k].value === '[') {
+          hasAttrOrSubscript = true;
+          break;
+        }
+      }
+
+      if (op !== '=' || hasAttrOrSubscript) {
+        // Attribute/subscript/augmented assignment: only allowed on a bare fresh local in a def scope.
+        let rootIdx = lhsEnd - 1;
+        while (rootIdx >= segStart) {
+          if (tokens[rootIdx].value === ']' && match && match[rootIdx] >= segStart) {
+            rootIdx = match[rootIdx] - 1;
+            continue;
+          }
+          if (tokens[rootIdx].type === 'id' && rootIdx > segStart && tokens[rootIdx - 1].value === '.') {
+            rootIdx -= 2;
+            continue;
+          }
+          break;
+        }
+        if (rootIdx !== segStart || tokens[rootIdx].type !== 'id') {
+          return { ok: false, reason: 'Python mutation of non-local or complex target' };
+        }
+        const rootName = tokens[rootIdx].value;
+        if (beforeIdentifiers.has(rootName) || !pyIsFreshInDefScope(scopeStack, rootName)) {
+          return { ok: false, reason: 'Python mutation of shared, tainted, or existing object: ' + rootName };
+        }
+        if (rhsTainted) pyTaintBinding(scopeStack, rootName);
+      } else {
+        // Plain binding assignment (`x = rhs` or tuple/list unpacking `a, b = rhs`).
+        const curScope = scopeStack[scopeStack.length - 1];
+        for (let k = segStart; k < lhsEnd; k++) {
+          const kv = tokens[k].value;
+          if (kv === ',' || kv === '(' || kv === ')' || kv === '[' || kv === ']' || kv === '*') continue;
+          if (tokens[k].type !== 'id') {
+            return { ok: false, reason: 'unsupported Python assignment target' };
+          }
+          if (beforeIdentifiers.has(kv)) {
+            return { ok: false, reason: 'Python assignment shadows existing identifier: ' + kv };
+          }
+          if (isTopLevel) {
+            if (addedPyDefs.has(kv)) {
+              return { ok: false, reason: 'duplicate Python top-level binding: ' + kv };
+            }
+            addedPyDefs.add(kv);
+          }
+          if (rhsTainted) {
+            curScope.fresh.delete(kv);
+            curScope.tainted.add(kv);
+          } else {
+            curScope.tainted.delete(kv);
+            curScope.fresh.add(kv);
+          }
+        }
+      }
+      segStart = opIdx + 1;
+    }
+    return { ok: true, defParams: null };
+  }
+
+  // Non-assignment statement (`assert ...`, expression call, `return ...`, etc.): validate every expression!
+  const exprCheck = checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeStack);
+  if (!exprCheck.ok) return exprCheck;
+  return { ok: true, defParams: null };
 }
 
-function validatePythonLines(lines, isNewFile, beforeIdentifiers = new Set(), addedPyDefs = new Set()) {
+function validatePythonLines(lines, isNewFile, beforeIdentifiers = new Set(), addedPyDefs = new Set(), pyTopTainted = new Set()) {
   const raw = lines.join('\n');
   if (pyBanned.test(raw)) return { ok: false, reason: 'disallowed Python test skip/mock/directive' };
   if (raw.includes('"""') || raw.includes("'''")) return { ok: false, reason: 'multiline Python string in addition' };
-  let parens = 0;
-  let brackets = 0;
-  let braces = 0;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (ch === '#') {
-      while (i < raw.length && raw[i] !== '\n') i++;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      const q = ch;
-      i++;
-      let closed = false;
-      while (i < raw.length && raw[i] !== '\n') {
-        if (raw[i] === '\\') i += 2;
-        else if (raw[i] === q) {
-          closed = true;
-          break;
-        } else i++;
-      }
-      if (!closed) return { ok: false, reason: 'unclosed Python string' };
-      continue;
-    }
-    if (ch === '(') parens++;
-    else if (ch === ')') { if (--parens < 0) return { ok: false, reason: 'unbalanced Python delimiter' }; }
-    else if (ch === '[') brackets++;
-    else if (ch === ']') { if (--brackets < 0) return { ok: false, reason: 'unbalanced Python delimiter' }; }
-    else if (ch === '{') braces++;
-    else if (ch === '}') { if (--braces < 0) return { ok: false, reason: 'unbalanced Python delimiter' }; }
-  }
-  if (parens || brackets || braces) return { ok: false, reason: 'unbalanced Python delimiter' };
+  const scanned = scanPyLogicalLines(lines);
+  if (!scanned.ok) return scanned;
   if (!isNewFile) {
+    const scopeStack = [{ indent: -1, fresh: new Set(), tainted: pyTopTainted }];
     let inNewDef = false;
     let defIndent = 0;
-    for (const line of lines) {
-      if (!line.trim() || /^\s*#/.test(line)) continue;
-      const indent = line.length - line.trimStart().length;
-      const stripped = stripPyCommentsAndStrings(line);
-      if (/^\s*(?:async\s+)?def\s+test_\w+\s*\(/.test(line)) {
-        const defCheck = checkPyStatementBindings(stripped, beforeIdentifiers, addedPyDefs, true);
+    for (const stmt of scanned.logical) {
+      const { indent, code, rawHead } = stmt;
+      while (scopeStack.length > 1 && indent <= scopeStack[scopeStack.length - 1].indent) {
+        scopeStack.pop();
+      }
+      const tokInfo = tokenizePyCode(code);
+      if (!tokInfo) return { ok: false, reason: 'unbalanced Python delimiter' };
+      const { tokens, match } = tokInfo;
+      if (!tokens.length) continue;
+
+      if (/^(?:async\s+)?def\s+test_\w+\s*\(/.test(rawHead)) {
+        const defCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, true);
         if (!defCheck.ok) return defCheck;
+        scopeStack.push({ indent, fresh: new Set(), tainted: new Set(defCheck.defParams || []) });
         inNewDef = true;
         defIndent = indent;
         continue;
       }
       if (inNewDef && indent > defIndent) {
-        for (const sub of stripped.split(';')) {
-          const bindCheck = checkPyStatementBindings(sub, beforeIdentifiers, addedPyDefs, false);
-          if (!bindCheck.ok) return bindCheck;
+        const stmtCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, false);
+        if (!stmtCheck.ok) return stmtCheck;
+        if (stmtCheck.defParams !== null) {
+          scopeStack.push({ indent, fresh: new Set(), tainted: new Set(stmtCheck.defParams) });
         }
         continue;
       }
       inNewDef = false;
-      if (pyControlLine.test(line) || /^\s*@/.test(line)) {
+      if (pyControlLine.test(rawHead) || rawHead.startsWith('@')) {
         return { ok: false, reason: 'disallowed Python decorator or control flow' };
       }
-      const topCheck = checkPyStatementBindings(stripped, beforeIdentifiers, addedPyDefs, true);
+      const topCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, true);
       if (!topCheck.ok) return topCheck;
-      if (!/^\s*assert\b/.test(line)) {
+      if (!/^assert\b/.test(rawHead)) {
         return { ok: false, reason: 'Python addition outside allowlist' };
       }
     }
@@ -2901,8 +3989,9 @@ function checkTestFileChange(filename, status, beforeText, afterText, beforeScan
     if (!diff.hunks.length) return null;
     const beforeIdentifiers = collectPyIdentifiers(beforeText);
     const addedPyDefs = new Set();
+    const pyTopTainted = new Set();
     for (const hunk of diff.hunks) {
-      const check = validatePythonLines(hunk.lines, false, beforeIdentifiers, addedPyDefs);
+      const check = validatePythonLines(hunk.lines, false, beforeIdentifiers, addedPyDefs, pyTopTainted);
       if (!check.ok) return 'disallowed addition in Python test (' + check.reason + ')';
     }
     return null;
@@ -2937,8 +4026,10 @@ function checkTestFileChange(filename, status, beforeText, afterText, beforeScan
     const beforeIdentifiers = collectJsIdentifiers(beforeText);
     const checkAllHunks = hunks => {
       const addedBindings = new Set();
+      const topFresh = new Set();
+      const topTainted = new Set();
       for (const hunk of hunks) {
-        const check = validateJsHunk(hunk, existingImports, beforeIdentifiers, addedBindings);
+        const check = validateJsHunk(hunk, existingImports, beforeIdentifiers, addedBindings, topFresh, topTainted);
         if (!check.ok) return check;
       }
       return { ok: true };
