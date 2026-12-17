@@ -1,4 +1,4 @@
-const fs = jest.requireActual('node:fs');
+const fs = require('node:fs');
 const path = jest.requireActual('node:path');
 const read = (name) => fs.readFileSync(path.join(__dirname, '../../../supabase/migrations', name), 'utf8');
 const original = read('202610201115_driver_route_load_manifest_v1.sql');

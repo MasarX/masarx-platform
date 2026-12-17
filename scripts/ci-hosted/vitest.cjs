@@ -5,7 +5,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { checkAssignments } = require('./test-selection-guard.cjs');
-const { discover, nativeCases } = require('./vitest-discovery.cjs');
+const { terminalPartition, takeProofOutput } = require('./shard-completeness.cjs');
+const { discover, nativeCases, partitionCases } = require('./vitest-discovery.cjs');
 
 // Vitest's built-in JSON report flattens names and omits the end reason and
 // unhandled errors. Keep the same native identities as discovery instead.
@@ -40,6 +41,8 @@ async function main() {
   assert(!extra.length && /^[1-9]\d*\/[1-9]\d*$/.test(shard), 'Expected Vitest shard index/count');
   const [index, count] = shard.split('/').map(Number);
   assert(Number.isSafeInteger(count) && index <= count, 'Invalid Vitest shard');
+  const provenance = process.env.PR_PARTITION_PROOF === 'true' ? JSON.parse(process.env.GATE_PROVENANCE) : null;
+  const proofOutput = provenance && takeProofOutput();
   const root = process.cwd();
   process.chdir('apps/console-v2');
   const workspace = JSON.parse(fs.readFileSync('package.json', 'utf8'));
@@ -57,6 +60,11 @@ async function main() {
     assert(fs.existsSync(output), 'Missing Vitest terminal report');
     const report = JSON.parse(fs.readFileSync(output, 'utf8'));
     const proof = reconcile(planned, report, shard, result.status);
+    if (provenance) {
+      const { files, ids } = partitionCases(report.cases);
+      const row = terminalPartition(provenance, 'vitest', shard, files, ids);
+      fs.appendFileSync(proofOutput, 'reports=' + JSON.stringify([row]) + '\n');
+    }
     console.log('Vitest shard ' + shard + ' executed all ' + proof.total + ' planned IDs exactly once');
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
