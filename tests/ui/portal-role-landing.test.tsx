@@ -152,6 +152,29 @@ const portalNavigation: UiNavigation = {
   ],
 };
 
+// Landings that would loop (sign-in sends a signed-in user home), leave the app's pages (auth flows, API routes) or
+// reopen the home or dashboard; each keeps the dashboard instead.
+const reservedLandings = [
+  "/signin",
+  "/signin/",
+  "/SIGNIN",
+  "/SignIn/",
+  "/auth",
+  "/auth/callback",
+  "/auth/sign-out",
+  "/Auth/Callback/",
+  "/api",
+  "/api/health",
+  "/API/ui-event",
+  "/",
+  "/overview",
+  "/overview/",
+  "/Overview",
+  "/portal",
+  "/portal/signin",
+  "/portal/overview/",
+];
+
 const dashboardConfig = jest.fn();
 const uiContext = jest.fn();
 
@@ -255,6 +278,32 @@ describe.each(["en", "ar"])("Portal role landing (%s)", (locale) => {
     expect(redirect).not.toHaveBeenCalled();
   });
 
+  test.each(reservedLandings)(
+    "a configured landing of %j keeps the sender on the dashboard without redirecting",
+    async (path) => {
+      dashboardConfig.mockResolvedValue({
+        landing: { portal: [{ user_types: ["sender_user"], path }] },
+      });
+      signIn("sender_user");
+      const markup = await renderPage(PortalHomePage);
+      expect(markup).toContain('data-testid="portal-dashboard-ready"');
+      expect(markup).toContain(`data-locale="${locale}"`);
+      expect(redirect).not.toHaveBeenCalled();
+    },
+  );
+
+  test("a reserved landing under the base path keeps the dashboard too", async () => {
+    mockPortal.appBasePath = "/portal";
+    dashboardConfig.mockResolvedValue({
+      landing: { portal: [{ user_types: ["sender_user"], path: "/signin/" }] },
+    });
+    signIn("sender_user");
+    expect(await renderPage(PortalHomePage)).toContain(
+      'data-testid="portal-dashboard-ready"',
+    );
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
   test("the dashboard stays one click away at /overview for a sender", async () => {
     signIn("sender_user");
     const markup = await renderPage(PortalOverviewPage);
@@ -343,6 +392,49 @@ describe("resolveAppLandingHref", () => {
     ],
   ])("keeps the dashboard with %s", (_label, config, userType) => {
     expect(resolve(config, userType)).toBeNull();
+  });
+
+  test.each(reservedLandings)(
+    "rejects the self, sign-in, auth or API landing %j",
+    (path) => {
+      const config = { landing: { portal: [{ user_types: ["sender_user"], path }] } };
+      for (const appBasePath of ["", "/portal"]) {
+        expect(
+          resolveAppLandingHref(config as never, {
+            appKey: "portal",
+            appBasePath,
+            userType: "sender_user",
+            dashboardPath: "/overview",
+          }),
+        ).toBeNull();
+      }
+    },
+  );
+
+  test.each(["/resources/shipments", "/resources/shipments/", "/tracking", "/signing", "/apis", "/overviews"])(
+    "keeps the ordinary page landing %j",
+    (path) => {
+      expect(
+        resolveAppLandingHref(
+          { landing: { portal: [{ user_types: ["sender_user"], path }] } } as never,
+          {
+            appKey: "portal",
+            appBasePath: "",
+            userType: "sender_user",
+            dashboardPath: "/overview",
+          },
+        ),
+      ).toBe(path);
+    },
+  );
+
+  test.each(["/a/./b", "/a/."])("rejects the dot segment path %j", (path) => {
+    expect(
+      resolve(
+        { landing: { portal: [{ user_types: ["sender_user"], path }] } },
+        "sender_user",
+      ),
+    ).toBeNull();
   });
 
   test.each([

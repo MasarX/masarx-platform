@@ -7,7 +7,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(19);
+SELECT plan(20);
 
 CREATE OR REPLACE FUNCTION pg_temp.test_portal_role_landing_own_shipments_v1()
 RETURNS SETOF TEXT
@@ -65,10 +65,37 @@ BEGIN
        WHERE category = 'ui_dashboard_config'
          AND scope_type = public.get_root_scope_type_key_v1()
          AND scope_id IS NULL
-         AND system_actor = 'migration:20261217071532_portal_role_landing_v1.sql'
+         AND system_actor = 'migration:20261217094503_portal_role_landing_v1.sql'
          AND value #> '{landing,portal}' = '[{"user_types":["sender_user"],"path":"/resources/shipments"}]'::jsonb
     ),
     'the landing default is a versioned setting attributed to its migration'
+  );
+  RETURN NEXT is(
+    (SELECT migrated.value - 'landing'
+       FROM public.settings_versions migrated
+      WHERE migrated.category = 'ui_dashboard_config'
+        AND migrated.scope_type = public.get_root_scope_type_key_v1()
+        AND migrated.scope_id IS NULL
+        AND migrated.system_actor = 'migration:20261217094503_portal_role_landing_v1.sql'),
+    (SELECT prior.value
+       FROM public.settings_versions migrated
+       JOIN public.settings_versions prior
+         ON prior.category = migrated.category
+        AND prior.scope_type = migrated.scope_type
+        AND prior.scope_id IS NOT DISTINCT FROM migrated.scope_id
+        AND prior.scope_hash = migrated.scope_hash
+        AND prior.version = (
+          SELECT max(earlier.version) FROM public.settings_versions earlier
+           WHERE earlier.category = migrated.category
+             AND earlier.scope_type = migrated.scope_type
+             AND earlier.scope_id IS NOT DISTINCT FROM migrated.scope_id
+             AND earlier.scope_hash = migrated.scope_hash
+             AND earlier.version < migrated.version)
+      WHERE migrated.category = 'ui_dashboard_config'
+        AND migrated.scope_type = public.get_root_scope_type_key_v1()
+        AND migrated.scope_id IS NULL
+        AND migrated.system_actor = 'migration:20261217094503_portal_role_landing_v1.sql'),
+    'the landing write keeps every other key of the root value it replaced, such as shipment_reporting'
   );
   RETURN NEXT ok(
     EXISTS (

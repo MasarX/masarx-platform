@@ -320,6 +320,7 @@ export async function createAppViewContext({
         appKey,
         appBasePath,
         userType: me.user.user_type,
+        dashboardPath,
       });
       // A role that lands elsewhere reaches the dashboard through its own route, not a home that sends it back.
       if (landingHref) {
