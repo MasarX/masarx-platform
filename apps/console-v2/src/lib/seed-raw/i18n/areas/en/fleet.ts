@@ -66,7 +66,6 @@ const messages = {
       newDriver: 'New driver',
       usersLoading: 'Loading tenant users before driver creation.',
       reviewApplicationsLabel: 'Review driver applications',
-      reviewApplications: 'Review applications',
       suspendDriver: 'Suspend driver',
       reinstateDriver: 'Reinstate driver',
       suspend: 'Suspend',
