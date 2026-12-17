@@ -308,6 +308,25 @@
   const trackOptionConsentText = document.querySelector('[data-track-option-consent-text]');
   const trackOptionSubmit = document.querySelector('[data-track-option-submit]');
   const trackOptionStatus = document.querySelector('[data-track-option-status]');
+  const trackFeedback = document.querySelector('[data-track-feedback]');
+  const trackFeedbackTitle = document.querySelector('[data-track-feedback-title]');
+  const trackFeedbackForm = document.querySelector('[data-track-feedback-form]');
+  const trackFeedbackStars = document.querySelector('[data-track-feedback-stars]');
+  const trackFeedbackChoice = document.querySelector('[data-track-feedback-choice]');
+  const trackFeedbackComment = document.querySelector('[data-track-feedback-comment]');
+  const trackFeedbackCounter = document.querySelector('[data-track-feedback-counter]');
+  const trackFeedbackSubmit = document.querySelector('[data-track-feedback-submit]');
+  const trackFeedbackDone = document.querySelector('[data-track-feedback-done]');
+  const trackFeedbackDoneGlyphs = document.querySelector('[data-track-feedback-done-glyphs]');
+  const trackFeedbackDoneRating = document.querySelector('[data-track-feedback-done-rating]');
+  const trackFeedbackDoneCommentRow = document.querySelector('[data-track-feedback-done-comment-row]');
+  const trackFeedbackDoneComment = document.querySelector('[data-track-feedback-done-comment]');
+  const trackFeedbackDoneTimeRow = document.querySelector('[data-track-feedback-done-time-row]');
+  const trackFeedbackDoneTime = document.querySelector('[data-track-feedback-done-time]');
+  const trackFeedbackNotice = document.querySelector('[data-track-feedback-notice]');
+  const trackFeedbackNoticeTitle = document.querySelector('[data-track-feedback-notice-title]');
+  const trackFeedbackNoticeText = document.querySelector('[data-track-feedback-notice-text]');
+  const trackFeedbackStatus = document.querySelector('[data-track-feedback-status]');
   const trackMapPicker = document.querySelector('[data-track-map-picker]');
   const trackMapDialogPicker = document.querySelector('[data-track-map-picker-expanded]');
   const trackMapValue = document.querySelector('[data-track-map-value]');
@@ -371,6 +390,7 @@
       reschedule_date: false,
       location_change: false,
       delivery_option: false,
+      feedback: false,
     },
     trackingRequestSequence: 0,
     trackingRequestSlots: {
@@ -383,6 +403,7 @@
       proof: null,
       options: null,
       delivery_option: null,
+      feedback: null,
     },
     mapPin: null,
     mapPinConfirmed: false,
@@ -393,6 +414,7 @@
     liveDelivery: { view: 'none', data: null, timer: null, lastFetchAt: 0, map: null, rect: null },
     proof: { view: 'none', data: null, items: [], dialogIndex: -1 },
     options: { view: 'none', data: null },
+    feedback: { view: 'none', submitted: null },
   };
 
   function getIntakeConfig(formKey) {
@@ -1594,6 +1616,7 @@
     stopLiveDelivery();
     resetProof();
     resetOptions();
+    resetFeedback();
     saveTrackingSession('');
     state.trackingReference = '';
     state.trackingPayload = null;
@@ -2830,6 +2853,245 @@
     }
   }
 
+  // --- Post-delivery feedback card (#408): one 1-5 star rating with an optional comment ---
+
+  const FEEDBACK_MAX_RATING = 5;
+  const FEEDBACK_COMMENT_MAX = 1000;
+
+  function readFeedbackSubmitted(value) {
+    if (!value || typeof value !== 'object') return null;
+    const rating = Number(value.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > FEEDBACK_MAX_RATING) return null;
+    const comment = typeof value.comment === 'string' && value.comment.trim() ? value.comment.trim() : null;
+    return { rating, comment, submitted_at: value.submitted_at || null };
+  }
+
+  // The server decides eligibility: `can_submit` is true only for a delivered shipment without a rating.
+  function applyFeedback(payload) {
+    const feedback = (payload?.tracking || payload)?.feedback;
+    const submitted = readFeedbackSubmitted(feedback?.submitted);
+    invalidateTrackingRequests(['feedback']);
+    if (trackFeedbackForm) trackFeedbackForm.reset();
+    setFormStatus(trackFeedbackStatus, '');
+    state.feedback.submitted = submitted;
+    if (submitted) setFeedbackView('done');
+    else setFeedbackView(feedback?.can_submit === true && state.trackingSessionToken ? 'ready' : 'none');
+  }
+
+  function setFeedbackView(view) {
+    state.feedback.view = view;
+    renderFeedbackCard();
+  }
+
+  function formatFeedbackNumber(value) {
+    try {
+      return new Intl.NumberFormat(root.lang || 'en').format(value);
+    } catch {
+      return String(value);
+    }
+  }
+
+  function formatFeedbackTime(value) {
+    const at = new Date(value);
+    if (!value || Number.isNaN(at.getTime())) return '';
+    try {
+      return new Intl.DateTimeFormat(root.lang || 'en', {
+        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+      }).format(at);
+    } catch {
+      return '';
+    }
+  }
+
+  function feedbackStarLabel(rating) {
+    return (getText(`track_feedback_star_${rating}`, root.lang || 'en') || '').replace('{count}', formatFeedbackNumber(rating));
+  }
+
+  function checkedFeedbackRating() {
+    const checked = trackFeedbackForm ? trackFeedbackForm.querySelector('input[name="rating"]:checked') : null;
+    return checked ? Number(checked.value) : 0;
+  }
+
+  function renderFeedbackStars() {
+    if (!trackFeedbackStars) return;
+    if (!trackFeedbackStars.querySelector('input[name="rating"]')) {
+      for (let rating = 1; rating <= FEEDBACK_MAX_RATING; rating += 1) {
+        const label = document.createElement('label');
+        label.className = 'track-feedback-star';
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'rating';
+        input.value = String(rating);
+        const glyph = document.createElement('span');
+        glyph.setAttribute('aria-hidden', 'true');
+        label.append(input, glyph);
+        trackFeedbackStars.appendChild(label);
+      }
+    }
+    // Filled and outlined glyphs differ in shape as well as colour, so the choice never relies on colour alone.
+    const selected = checkedFeedbackRating();
+    trackFeedbackStars.querySelectorAll('input[name="rating"]').forEach((input) => {
+      const rating = Number(input.value);
+      const filled = rating <= selected;
+      input.setAttribute('aria-label', feedbackStarLabel(rating));
+      input.parentElement.classList.toggle('is-filled', filled);
+      input.nextElementSibling.textContent = filled ? '★' : '☆';
+    });
+    if (trackFeedbackChoice) {
+      trackFeedbackChoice.hidden = !selected;
+      trackFeedbackChoice.textContent = selected ? feedbackStarLabel(selected) : '';
+    }
+  }
+
+  function renderFeedbackCounter() {
+    if (!trackFeedbackCounter) return;
+    const count = trackFeedbackComment ? trackFeedbackComment.value.length : 0;
+    trackFeedbackCounter.textContent = (getText('track_feedback_counter', root.lang || 'en') || '')
+      .replace('{count}', formatFeedbackNumber(count))
+      .replace('{max}', formatFeedbackNumber(FEEDBACK_COMMENT_MAX));
+  }
+
+  function renderFeedbackDone() {
+    const submitted = state.feedback.submitted;
+    if (!submitted) return;
+    const lang = root.lang || 'en';
+    if (trackFeedbackDoneGlyphs) {
+      trackFeedbackDoneGlyphs.textContent = '★'.repeat(submitted.rating) + '☆'.repeat(FEEDBACK_MAX_RATING - submitted.rating);
+    }
+    if (trackFeedbackDoneRating) {
+      trackFeedbackDoneRating.textContent = (getText('track_feedback_done_value', lang) || '')
+        .replace('{rating}', formatFeedbackNumber(submitted.rating))
+        .replace('{max}', formatFeedbackNumber(FEEDBACK_MAX_RATING));
+    }
+    if (trackFeedbackDoneCommentRow) trackFeedbackDoneCommentRow.hidden = !submitted.comment;
+    if (trackFeedbackDoneComment) {
+      const bdi = document.createElement('bdi');
+      bdi.textContent = submitted.comment || '';
+      trackFeedbackDoneComment.replaceChildren(bdi);
+    }
+    const time = formatFeedbackTime(submitted.submitted_at);
+    if (trackFeedbackDoneTimeRow) trackFeedbackDoneTimeRow.hidden = !time;
+    if (trackFeedbackDoneTime) setBdiText(trackFeedbackDoneTime, time);
+  }
+
+  function renderFeedbackCard() {
+    if (!trackFeedback) return;
+    const lang = root.lang || 'en';
+    const { view } = state.feedback;
+    trackFeedback.hidden = view === 'none';
+    if (trackFeedbackForm) trackFeedbackForm.hidden = view !== 'ready';
+    if (trackFeedbackDone) trackFeedbackDone.hidden = view !== 'done';
+    const titleKey = view === 'done' ? 'track_feedback_done_title' : 'track_feedback_title';
+    if (trackFeedbackTitle) {
+      trackFeedbackTitle.dataset.i18n = titleKey;
+      trackFeedbackTitle.textContent = getText(titleKey, lang) || '';
+    }
+    const noticeKey = { already: 'track_feedback_already', closed: 'track_feedback_closed' }[view] || '';
+    if (trackFeedbackNotice) trackFeedbackNotice.hidden = !noticeKey;
+    if (trackFeedbackNoticeTitle) trackFeedbackNoticeTitle.textContent = noticeKey ? getText(`${noticeKey}_title`, lang) || '' : '';
+    if (trackFeedbackNoticeText) trackFeedbackNoticeText.textContent = noticeKey ? getText(`${noticeKey}_text`, lang) || '' : '';
+    if (view === 'ready') {
+      renderFeedbackStars();
+      renderFeedbackCounter();
+    }
+    if (view === 'done') renderFeedbackDone();
+  }
+
+  function resetFeedback() {
+    invalidateTrackingRequests(['feedback']);
+    if (trackFeedbackForm) trackFeedbackForm.reset();
+    setFormStatus(trackFeedbackStatus, '');
+    state.feedback.submitted = null;
+    setFeedbackView('none');
+  }
+
+  function resolveFeedbackErrorKey(code) {
+    if (code === 'invalid_request') return 'track_feedback_status_invalid';
+    return resolveTrackingErrorKey(code);
+  }
+
+  async function submitFeedback() {
+    if (!trackFeedbackForm || state.feedback.view !== 'ready' || state.trackingRequestInFlight.feedback) return;
+    const rating = checkedFeedbackRating();
+    const comment = String(trackFeedbackComment?.value || '').trim();
+    if (!rating) {
+      setFormStatus(trackFeedbackStatus, 'track_feedback_rating_required', 'error');
+      trackFeedbackStars?.querySelector('input[name="rating"]')?.focus();
+      return;
+    }
+    if (comment.length > FEEDBACK_COMMENT_MAX) {
+      setFormStatus(trackFeedbackStatus, 'track_feedback_comment_too_long', 'error');
+      trackFeedbackComment?.focus();
+      return;
+    }
+    if (!state.trackingSessionToken) {
+      setFormStatus(trackFeedbackStatus, 'track_status_invalid_session', 'error');
+      return;
+    }
+
+    const wasSubmitDisabled = Boolean(trackFeedbackSubmit?.disabled);
+    const wasLangToggleDisabled = Boolean(langToggle?.disabled);
+    const releaseControls = lockMutableControls([trackFeedbackForm]);
+    const request = beginTrackingRequest('feedback', {
+      release: () => {
+        state.trackingRequestInFlight.feedback = false;
+        releaseControls();
+        if (trackFeedbackSubmit) trackFeedbackSubmit.disabled = wasSubmitDisabled;
+        if (langToggle) langToggle.disabled = wasLangToggleDisabled;
+      },
+      statusEl: trackFeedbackStatus,
+    });
+    state.trackingRequestInFlight.feedback = true;
+    if (trackFeedbackSubmit) trackFeedbackSubmit.disabled = true;
+    if (langToggle) langToggle.disabled = true;
+    claimTrackingRequestLoadingStatus(request);
+    try {
+      const { response, data } = await postTracking('feedback', {
+        session_token: state.trackingSessionToken,
+        rating,
+        comment: comment || null,
+      }, request.controller);
+      if (!isCurrentTrackingRequest(request)) return;
+      if (!response.ok || !data || data.ok === false) {
+        const code = data?.error?.code;
+        if (code === 'invalid_session') {
+          finishTrackingRequest(request);
+          saveTrackingSession('');
+          resetTrackingFlow({ clearReference: false });
+          setFormStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
+          return;
+        }
+        if (code === 'already_submitted' || code === 'not_delivered') {
+          // The notice sits inside the card's one status region, so revealing it is the announcement.
+          setOwnedTrackingRequestStatus(request, '');
+          setFeedbackView(code === 'already_submitted' ? 'already' : 'closed');
+          trackFeedbackTitle?.focus();
+          return;
+        }
+        setOwnedTrackingRequestStatus(request, resolveFeedbackErrorKey(code), 'error');
+        return;
+      }
+      const submitted = readFeedbackSubmitted({ rating: data.rating ?? rating, comment, submitted_at: data.created_at });
+      state.feedback.submitted = submitted;
+      const tracking = state.trackingPayload?.tracking || state.trackingPayload;
+      if (tracking && typeof tracking === 'object') tracking.feedback = { can_submit: false, submitted };
+      setFeedbackView(submitted ? 'done' : 'already');
+      setOwnedTrackingRequestStatus(request, 'track_feedback_status_sent', 'success');
+      trackFeedbackTitle?.focus();
+    } catch (error) {
+      if (!isCurrentTrackingRequest(request)) return;
+      setOwnedTrackingRequestStatus(
+        request,
+        error instanceof Error && error.message === 'missing_tracking_endpoint'
+          ? 'track_status_missing_endpoint'
+          : 'track_status_error',
+        'error'
+      );
+    } finally {
+      finishTrackingRequest(request);
+    }
+  }
+
   async function postTracking(action, body, controller = new AbortController()) {
     const url = resolveTrackingUrl(action);
     if (!url) throw new Error('missing_tracking_endpoint');
@@ -3303,6 +3565,7 @@
     renderLiveDeliveryCard();
     renderProofCard();
     renderOptionCard();
+    renderFeedbackCard();
     syncMapPinUi();
     Object.values(mapControllers).forEach((controller) => {
       syncTrackingMapLocale(controller);
@@ -3353,6 +3616,7 @@
       applyLiveDelivery(data);
       loadProof(data);
       loadOptions(data);
+      applyFeedback(data);
     } catch {
       if (!isCurrentTrackingRequest(request)) return;
       saveTrackingSession('');
@@ -3468,6 +3732,7 @@
       startLiveDelivery(data);
       loadProof(data);
       loadOptions(data);
+      applyFeedback(data);
     } catch (error) {
       if (!isCurrentTrackingRequest(request)) return;
       setOwnedTrackingRequestStatus(
@@ -4010,6 +4275,18 @@
         syncOptionSections();
         if (e.target === trackOptionBranchSelect) renderOptionBranches();
       });
+    }
+
+    if (trackFeedbackForm) {
+      trackFeedbackForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        submitFeedback();
+      });
+      trackFeedbackForm.addEventListener('input', (e) => {
+        if (!state.trackingRequestInFlight.feedback) setFormStatus(trackFeedbackStatus, '');
+        if (e.target === trackFeedbackComment) renderFeedbackCounter();
+      });
+      trackFeedbackForm.addEventListener('change', () => renderFeedbackStars());
     }
 
     bindMapPicker(trackMapPicker);

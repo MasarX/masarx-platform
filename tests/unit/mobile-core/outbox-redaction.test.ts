@@ -1265,3 +1265,52 @@ test("retains historical coverage alongside escaped JSON across 1,000 seeded inp
   expect(checkedSecrets).toBeGreaterThan(2000);
   expect({ leaks, firstLeak }).toEqual({ leaks: 0, firstLeak: undefined });
 }, 10000);
+
+test.each([
+  ["adjacent eyJ word", "eyJfoo " + ["eyJhdr", "pay", "sig"].join("."), "eyJfoo [JWT_REDACTED]"],
+  ["dotted eyJ prefix", ["eyJfoo", "eyJhdr", "pay", "tail"].join("."), "[JWT_REDACTED].tail"],
+  ["bare eyJ double-dot prefix", ["eyJ", "", "eyJhdr", "pay", "sig"].join("."), "eyJ..[JWT_REDACTED]"],
+  ["single-dot eyJ before space", ["eyJfoo", "bar"].join(".") + " " + ["eyJhdr", "pay", "sig"].join("."), "eyJfoo.bar [JWT_REDACTED]"],
+  ["word eyJ double-dot prefix", ["eyJfoo", "", "eyJhdr", "pay", "sig"].join("."), "eyJfoo..[JWT_REDACTED]"],
+  ["repeated eyJ first segment", ["eyJeyJ", "a", "b"].join("."), "[JWT_REDACTED]"],
+  ["empty first segment after eyJ", ["eyJ", "a", "b"].join("."), ["eyJ", "a", "b"].join(".")],
+  ["eyJ in second segment", ["eyJaaa", "eyJbbb", "ccc"].join("."), "[JWT_REDACTED]"],
+  ["eyJ in second segment with trailing dot segment", ["eyJaaa", "eyJbbb", "ccc", "ddd"].join("."), "[JWT_REDACTED].ddd"],
+])("preserves exact JWT boundaries for %s", (_label, input, expected) => {
+  expect(redactOutboxErrorText(input)).toBe(expected);
+});
+
+test.each([
+  ["8 KiB non-dotted eyJ run", "eyJ".repeat(2730), "eyJ".repeat(2730)],
+  ["8 KiB single-dot eyJ run", "eyJ".repeat(2730) + ".b", "eyJ".repeat(2730) + ".b"],
+  ["truncated single-dot eyJ run", "eyJ".repeat(2730) + ".b" + "x".repeat(1024), "[JWT_REDACTED]\u2026[truncated]"],
+  ["truncated eyJ run with trailing non-JWT word", "eyJ".repeat(2730) + " x" + "y".repeat(64), "eyJ".repeat(2730) + " x\u2026[truncated]"],
+  ["truncated eyJ run with three-dot tail", "eyJ".repeat(2728) + ["", "aa", "bb", "c"].join(".") + "z".repeat(64), "[JWT_REDACTED].c\u2026[truncated]"],
+  ["truncated eyJ run with five consecutive dots", "eyJ".repeat(2729) + "....." + "z".repeat(64), "eyJ".repeat(2729) + ".....\u2026[truncated]"],
+])("handles pathological JWT scan shape (%s) in under 200 ms", (_label, input, expected) => {
+  const start = performance.now();
+  const output = redactOutboxErrorText(input);
+  expect(performance.now() - start).toBeLessThan(200);
+  expect(output).toBe(expected);
+});
+
+test.each([
+  [
+    "partial JWT after three leading dots",
+    ["a", "b", "c", "eyJhdr", "pay"].join("."),
+    "a.b.c.[JWT_REDACTED]\u2026[truncated]",
+  ],
+  [
+    "eyJ followed by two dots at cap",
+    "eyJ..",
+    "[JWT_REDACTED]\u2026[truncated]",
+  ],
+  [
+    "eyJ followed by three dots at cap",
+    "eyJ...",
+    "eyJ...\u2026[truncated]",
+  ],
+])("handles truncated JWT tail boundary (%s)", (_label, tail, expectedTail) => {
+  const prefix = " ".repeat(8192 - tail.length);
+  expect(redactOutboxErrorText(prefix + tail + "!")).toBe(prefix + expectedTail);
+});

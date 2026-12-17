@@ -532,7 +532,7 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 22;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
@@ -555,7 +555,7 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   const { measuredDefault, shardSkew, evidence } = require('./shard-completeness.cjs');
   const { testMatch } = require('../../config/tooling/jest.config.unit.js');
   const files = fs.globSync(testMatch, { cwd: root }).map(file => file.split(path.sep).join('/'));
-  const shards = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard;
+  const shards = matrixAxisValues(readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard, 'schedule');
   const head = targetBase({});
   const { seconds } = require('../../config/ci/jest-unit-timings.json');
   assert.ok(Object.values(seconds).every(value => Number.isFinite(value) && value > 0));
@@ -571,15 +571,16 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 const { prLayout } = require('./shard-completeness.cjs');
 const publicJobs = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs;
 for (const { job, output, legs } of Object.values(prLayout)) {
+  const prShards = matrixAxisValues(publicJobs[job].strategy.matrix.shard, 'pull_request').map(String);
   for (const leg of new Set(legs)) {
-    assert.ok(publicJobs[job].strategy.matrix.shard.map(String).includes(leg), 'Missing physical ' + job + ' leg ' + leg);
+    assert.ok(prShards.includes(leg), 'Missing physical ' + job + ' leg ' + leg);
     assert.ok(publicJobs[job].outputs[output + '_' + leg], 'Missing partition output for ' + output + ' leg ' + leg);
   }
 }
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-// unit and ui start at t=0 in parallel with append-only (+1 concurrent PR wave vs sequential waterfall),
+// unit (1 consolidated PR leg) and ui (2 shards) start at t=0 in parallel with append-only,
 // and pr-hygiene.yml runs 1 PR report job (+1).
-assert.equal(prAdmission.planned, 10);
+assert.equal(prAdmission.planned, 9);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
@@ -620,7 +621,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 21, schedule: 21 })) {
+for (const [event, expected] of Object.entries({ pull_request: 5, workflow_call: 21, schedule: 21 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
 
