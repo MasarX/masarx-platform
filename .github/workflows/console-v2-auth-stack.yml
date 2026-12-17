@@ -40,6 +40,7 @@ name: Console V2 Auth stack proof
       - 'scripts/ci-hosted/pgtap-exceptions.cjs'
       - 'scripts/ci-hosted/pgtap-timings.json'
       - 'scripts/ci-hosted/pgtap.cjs'
+      - 'scripts/ci-hosted/playwright-terminal.cjs'
       - 'scripts/ci-hosted/process.cjs'
       - 'scripts/ci-hosted/rollback.cjs'
       - 'scripts/ci-hosted/shard-completeness.cjs'
