@@ -693,6 +693,7 @@ jobs:
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.unit_subject.outputs.present == 'true' }}
         env:
           JEST_DIAGNOSTIC_PROPOSAL: '1'
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
         run: |
           if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/jest-discovery.cjs scripts/ci-hosted/test-selection-guard.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
             node scripts/ci-hosted/jest.cjs unit
@@ -955,6 +956,7 @@ jobs:
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.jest.outputs.present == 'true' }}
         env:
           JEST_DIAGNOSTIC_PROPOSAL: '1'
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-ui
         run: |
           if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/jest-discovery.cjs scripts/ci-hosted/test-selection-guard.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
             node scripts/ci-hosted/jest.cjs ui
