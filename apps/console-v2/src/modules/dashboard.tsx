@@ -894,6 +894,7 @@ function DecisionLogFeed({ limit }: { limit: number }) {
 }
 
 function AuditLogFeed({ limit }: { limit: number }) {
+  const { user } = useIdentity();
   const { t } = useI18n();
   const { data, isLoading, error } = useAuditLog({ limit });
   if (isLoading) return <div className="state__hint" style={{ padding: '12px' }}>{t('common.loading')}</div>;
@@ -903,29 +904,29 @@ function AuditLogFeed({ limit }: { limit: number }) {
       {((data ?? []) as Array<Record<string, unknown>>).map((a, i) => (
         <div key={`${a.id ?? i}`} className="activity-row">
           <FeedTime at={a.occurred_at} />
-          <Chip size="xs" label={String(a.op ?? 'updated').replace(/_/g, ' ')} />
-          <span className="mono" style={{ fontSize: '11px', flex: 1 }}>
-            {`${formatAuditSubject(a.table)} · ${formatAuditReference(a.pk, t)}`}
+          <Chip size="xs" label={catalogLabel(t, 'dashboard.audit.operation', String(a.op).toUpperCase()) ?? t('dashboard.audit.operation.other')} />
+          <span style={{ fontSize: '11px', flex: 1 }}>
+            {formatAuditSubject(a.table, t)} · <bdi>{formatAuditReference(a.pk, t)}</bdi>
           </span>
-          <span className="mono" style={{ fontSize: '10px', color: 'var(--ink-3)' }}>{String(a.actor)}</span>
+          <span style={{ fontSize: '10px', color: 'var(--ink-3)' }}>
+            <bdi>{a.actor === user.id && user.name ? user.name : t('dashboard.audit.operator')}</bdi>
+          </span>
         </div>
       ))}
     </div>
   );
 }
 
-function formatAuditSubject(value: unknown): string {
-  const label = String(value ?? 'record')
-    .replace(/^public\./, '')
-    .replace(/_/g, ' ')
-    .trim();
-  return label ? label.replace(/\b[a-z]/g, (match) => match.toUpperCase()) : 'Record';
+function formatAuditSubject(value: unknown, t: Translate): string {
+  const table = String(value ?? '').trim().replace(/^public\./, '');
+  if (table === 'settings_versions') return t('dashboard.audit.settingsVersion');
+  return decisionResourceLabel(table, t) ?? decisionResourceLabel(table.replace(/s$/, ''), t) ?? t('decisionLabel.resource.other');
 }
 
 function formatAuditReference(value: unknown, t: Translate): string {
-  const raw = String(value ?? '').trim();
+  const raw = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
   if (!raw) return t('dashboard.audit.record');
-  const token = raw.split(/[,:|/#\s-]+/).filter(Boolean).pop() ?? raw;
+  const token = raw.split(/[,:|/#_\s-]+/).filter(Boolean).pop() ?? raw;
   return fill(t('dashboard.audit.recordRef'), { id: token.slice(-6).toUpperCase() });
 }
 
@@ -936,13 +937,22 @@ function WebhookInboxFeed({ limit }: { limit: number }) {
   const rows = (data?.rows ?? []).slice(0, limit);
   return (
     <div className="activity-feed">
-      {rows.map((wb, i) => (
-        <div key={`${wb.id ?? i}`} className="activity-row">
-          <FeedTime at={wb.received_at} />
-          <Chip size="xs" kind={wb.status === 'processed' ? 'good' : wb.status === 'dead_letter' ? 'danger' : 'neutral'} label={humanizeKey(wb.status)} />
-          <span className="mono" style={{ fontSize: '11px', flex: 1 }}>{String(wb.event_type)}</span>
-        </div>
-      ))}
+      {rows.map((wb, i) => {
+        const status = wb.processing_status ?? wb.status;
+        return (
+          <div key={`${wb.id ?? i}`} className="activity-row">
+            <FeedTime at={wb.created_at ?? wb.received_at} />
+            <Chip
+              size="xs"
+              kind={status === 'processed' ? 'good' : status === 'dead_letter' ? 'danger' : 'neutral'}
+              label={catalogLabel(t, 'dashboard.webhook.status', status) ?? t('common.notAvailable')}
+            />
+            <span style={{ fontSize: '11px', flex: 1 }}>
+              {catalogLabel(t, 'dashboard.webhook.event', wb.event_type) ?? t('dashboard.webhook.event.other')}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }

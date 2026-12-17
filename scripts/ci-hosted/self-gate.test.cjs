@@ -108,7 +108,41 @@ test('self-gate computes targeted affected_unit_tests only when --with-tia is en
     assert.equal(withTia.affected_unit_tests, 'tests/unit/calc.test.js');
     assert.equal(withTia.console_v2_vitest, 'false');
     assert.equal(withTia.affected_console_v2_tests, '');
+
+    const { evidence } = require('./shard-completeness.cjs');
+    const provenance = { base_sha: withTia.base, producer_job: 'append-only', leg: '' };
+    const output = path.join(tmp, 'output');
+    execFileSync(process.execPath, [require.resolve('./self-gate.cjs'), '--with-tia', '--partition-plan'], {
+      cwd: tmp, timeout: 5000, env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request',
+        GATE_PROVENANCE: JSON.stringify(provenance), GITHUB_OUTPUT: output, RUNNER_TEMP: tmp },
+    });
+    assert.equal(fs.readFileSync(output, 'utf8'), 'partition_selection=' + JSON.stringify({
+      provenance, unitFiles: [evidence(['tests/unit/calc.test.js']), evidence([])], vitest: false,
+    }) + '\n');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('UI inventory uses the pinned weights even when native shards differ', t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-weights-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const git = setupRepo(tmp);
+  fs.mkdirSync(path.join(tmp, 'config/ci'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'config/ci/jest-ui-timings.json'), JSON.stringify({ seconds: { a: 1, b: 2, c: 8 } }));
+  git(['add', 'config/ci']);
+  git(['commit', '-q', '-m', 'UI timings']);
+  const original = process.cwd();
+  try {
+    process.chdir(tmp);
+    const { jestInventory } = require('./suite-coverage.cjs');
+    const { weightedJestShard } = require('./jest.cjs');
+    const { evidence } = require('./shard-completeness.cjs');
+    const base = git(['rev-parse', 'HEAD']).trim();
+    const files = ['a', 'b', 'c'];
+    const expected = [1, 2].map(i => evidence(weightedJestShard(files, i + '/2', 'ui', base)));
+    assert.deepEqual(jestInventory('ui', files, [1, 2], () => assert.fail('Unexpected native shard'), base), expected);
+  } finally {
+    process.chdir(original);
   }
 });

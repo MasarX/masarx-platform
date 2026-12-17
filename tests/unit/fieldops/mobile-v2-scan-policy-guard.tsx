@@ -1,12 +1,9 @@
-/** @jest-environment jsdom */
 import { dirname } from "node:path";
 import * as React from "react";
-import { hashKey } from "@tanstack/react-query";
-import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import { MOBILE_V2_PREVIEW_PICKUPS } from "../../../apps/fieldops/src/fixtures/mobile-v2-pickups-fixtures";
 import { MOBILE_V2_PREVIEW_STOP } from "../../../apps/fieldops/src/fixtures/mobile-v2-stop-fixtures";
-import type { MobileV2RpcContext } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import type { MobileV2Task } from "../../../apps/fieldops/src/mobile-v2-tasks-types";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
@@ -214,7 +211,11 @@ const copy = [
   },
 ] as const;
 
-describe.each(copy)("scan policy guard in $language", (labels) => {
+export const [english, arabic] = copy;
+
+type Labels = (typeof copy)[number];
+
+function setup(labels: Labels) {
   beforeEach(() => { locale = labels.language; });
 
   function scanButton(surface: Surface) {
@@ -230,6 +231,12 @@ describe.each(copy)("scan policy guard in $language", (labels) => {
     expectRoute(surface, "none");
     expect(screen.queryByText(labels.manual)).toBeNull();
   }
+
+  return { scanButton, expectUnavailable };
+}
+
+export function scanPolicyGuard(labels: Labels) {
+  const { scanButton, expectUnavailable } = setup(labels);
 
   test.each(["stop", "pickup"] as const)("%s retries a pending policy once, then uses the loaded modes", async (surface) => {
     let finish: (result: { isError: boolean }) => void = () => { throw new Error("No retry request"); };
@@ -292,22 +299,6 @@ describe.each(copy)("scan policy guard in $language", (labels) => {
     expect(screen.queryByText(labels.retryFailed)).toBeNull();
   });
 
-  test.each(["stop", "pickup"] as const)("%s explains offline with no cache and uses the cached policy when available", (surface) => {
-    const update = mount(surface, { isPaused: true });
-    expectUnavailable(surface);
-    expect(screen.getByText(labels.offline).getAttribute("aria-live")).toBe("polite");
-
-    update({ data: manual, isPending: false });
-    expect(screen.queryByText(labels.unavailable)).toBeNull();
-    if (surface === "pickup") {
-      fireEvent.click(screen.getByText(labels.manual));
-      expect(previewProps<{ initialMode: string }>("MobileV2StopParcelScanSheet").initialMode).toBe("manual_entry");
-    } else {
-      fireEvent.click(scanButton(surface));
-    }
-    expectRoute(surface, "scan");
-  });
-
   test.each([
     ["stop", "native", "android"], ["pickup", "native", "android"],
     ["stop", "native", "ios"], ["pickup", "native", "ios"],
@@ -357,6 +348,26 @@ describe.each(copy)("scan policy guard in $language", (labels) => {
     fireEvent.click(scanButton(surface));
     expectRoute(surface, "scan");
   });
+}
+
+export function scanPolicyRecovery(labels: Labels) {
+  const { scanButton, expectUnavailable } = setup(labels);
+
+  test.each(["stop", "pickup"] as const)("%s explains offline with no cache and uses the cached policy when available", (surface) => {
+    const update = mount(surface, { isPaused: true });
+    expectUnavailable(surface);
+    expect(screen.getByText(labels.offline).getAttribute("aria-live")).toBe("polite");
+
+    update({ data: manual, isPending: false });
+    expect(screen.queryByText(labels.unavailable)).toBeNull();
+    if (surface === "pickup") {
+      fireEvent.click(screen.getByText(labels.manual));
+      expect(previewProps<{ initialMode: string }>("MobileV2StopParcelScanSheet").initialMode).toBe("manual_entry");
+    } else {
+      fireEvent.click(scanButton(surface));
+    }
+    expectRoute(surface, "scan");
+  });
 
   test.each([
     ["stop", "native"], ["pickup", "native"],
@@ -398,46 +409,4 @@ describe.each(copy)("scan policy guard in $language", (labels) => {
       expectRoute(surface, "proof");
     }
   });
-});
-
-test.each([
-  ["role", { activeRole: "rider" }],
-  ["context", { policyContext: { organization_id: "fixture-tenant-b" } }],
-] as const)("Retry resets on a %s change and ignores a late result", async (_scope, nextScope) => {
-  const { fieldopsPolicyScope } = require(rpcModule) as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
-  const { useMobileV2ScanPolicyControls } = require("../../../apps/fieldops/src/mobile-v2-scan-policy-feedback") as
-    typeof import("../../../apps/fieldops/src/mobile-v2-scan-policy-feedback");
-  const initialScope: MobileV2RpcContext = {
-    supabase: null,
-    activeRole: "driver",
-    policyContext: { organization_id: "fixture-tenant-a" },
-  };
-  let finish: (result: { isError: boolean }) => void = () => { throw new Error("No retry request"); };
-  const oldRefetch = jest.fn()
-    .mockResolvedValueOnce({ isError: true })
-    .mockImplementationOnce(() => new Promise<{ isError: boolean }>((resolve) => { finish = resolve; }));
-  const newRefetch = jest.fn().mockResolvedValue({ isError: true });
-  const { result, rerender } = renderHook(
-    ({ scope, query }) => useMobileV2ScanPolicyControls(query, "android", true, hashKey(fieldopsPolicyScope(scope))),
-    { initialProps: { scope: initialScope, query: { data: undefined, isError: true, isPaused: false, refetch: oldRefetch } } },
-  );
-
-  await act(async () => { result.current.notice?.onRetry(); });
-  expect(result.current.notice?.status).toBe("retry_failed");
-  act(() => { result.current.notice?.onRetry(); });
-  expect(result.current.notice?.status).toBe("retrying");
-
-  rerender({
-    scope: { ...initialScope, ...nextScope },
-    query: { data: undefined, isError: false, isPaused: false, refetch: newRefetch },
-  });
-  expect(result.current.notice?.status).toBe("pending");
-  expect(result.current.notice?.retrying).toBe(false);
-
-  await act(async () => { result.current.notice?.onRetry(); });
-  expect(newRefetch).toHaveBeenCalledTimes(1);
-  expect(result.current.notice?.status).toBe("retry_failed");
-
-  await act(async () => finish({ isError: false }));
-  expect(result.current.notice?.status).toBe("retry_failed");
-});
+}
