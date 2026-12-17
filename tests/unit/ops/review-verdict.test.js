@@ -1956,3 +1956,202 @@ describe('Deny-by-default structural closure (A1-A7, CAT-rename-2, E1-E4, S1-S4,
     }
   });
 });
+
+describe('Shadowed allowlist root closure (JS/TS builtins, framework roots, Python pytest, controls)', () => {
+  const pwHeader = "import { test, expect } from '@playwright/test';\n";
+  const vitestHeader = "import { describe, it, test, expect } from 'vitest';\n";
+  const assertHeader = "import assert from 'node:assert/strict';\n";
+  const storeImport = "import { sharedRows, store } from './x';\n";
+  const jsBase = vitestHeader + assertHeader + storeImport +
+    "test('base', () => {\n  expect(sharedRows.length).toBeGreaterThan(0);\n});\n";
+  const pyBase = 'import pytest\n\ndef test_base():\n    assert 1 == 1\n';
+
+  // 1. Shadowing inside test body via const/let/var (tested in BOTH added file and pure addition to modified file).
+  test.each([
+    ['const Object = sharedRows; Object.keys()', 'const Object = sharedRows; Object.keys();'],
+    ['const JSON = store; JSON.parse()', 'const JSON = store; JSON.parse();'],
+    ['const Array = store; Array.isArray()', 'const Array = store; Array.isArray();'],
+    ['const Number = store; Number.isFinite()', 'const Number = store; Number.isFinite();'],
+    ['const String = store; String.raw()', 'const String = store; String.raw();'],
+    ['const String = store; String.raw tagged template', 'const String = store; String.raw`a`;'],
+    ['const String = store; String(1) free call', 'const String = store; String(1);'],
+    ['const Promise = store; Promise.resolve()', 'const Promise = store; Promise.resolve();'],
+    ['const expect = store; expect(1).toBe(1)', 'const expect = store; expect(1).toBe(1);'],
+    ['const assert = store; assert.strictEqual(1, 1)', 'const assert = store; assert.strictEqual(1, 1);'],
+    ['let Math = store; Math.max()', 'let Math = store; Math.max();'],
+    ['var Object = store; Object.keys()', 'var Object = store; Object.keys();'],
+    ['for (const Math of [store]) Math.max()', 'for (const Math of [store]) { Math.max(); }'],
+    ['for (let Object in store) Object.keys()', 'for (let Object in store) { Object.keys(); }'],
+    ['semicolon-free TS as string before const Object', 'const s = store as string\n  const Object = sharedRows\n  Object.keys();'],
+  ])('blocks in-body shadowed allowlist root in added and modified files: %s', async (_, body) => {
+    const fn = 'tests/unit/shadow-body.test.ts';
+    const testSnippet = `test('shadowed', () => {\n  ${body}\n});\n`;
+
+    // Newly added file
+    const addedFiles = [{ filename: fn, status: 'added' }];
+    const addedBlobs = { before: {}, after: { [fn]: vitestHeader + assertHeader + storeImport + testSnippet } };
+    await expect(verdictFor(addedFiles, addedBlobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(addedFiles, policy, addedBlobs).critical).toEqual([fn]);
+
+    // Pure addition to modified file
+    const modFiles = [{ filename: fn, status: 'modified' }];
+    const modBlobs = { before: { [fn]: jsBase }, after: { [fn]: jsBase + testSnippet } };
+    await expect(verdictFor(modFiles, modBlobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(modFiles, policy, modBlobs).critical).toEqual([fn]);
+  });
+
+  // 2. Shadowing via arrow/function/method/setter parameters, destructuring, catch, function, class, enum, import, require.
+  test.each([
+    ['destructured param ({ page: Math }) => Math.max()', 'added', 'tests/e2e/shadow-p1.spec.ts', undefined,
+      pwHeader + "test('t', ({ page: Math }) => { Math.max(); });\n"],
+    ['destructured param ({ page: Math }) in modified file', 'modified', 'tests/e2e/shadow-p1m.spec.ts', jsBase,
+      jsBase + "test('t', ({ page: Math }) => { Math.max(); });\n"],
+    ['shorthand destructured param ({ Math }) => Math.max()', 'added', 'tests/e2e/shadow-p2.spec.ts', undefined,
+      pwHeader + "test('t', ({ Math }) => { Math.max(); });\n"],
+    ['simple arrow param (JSON) => JSON.parse()', 'added', 'tests/e2e/shadow-p3.spec.ts', undefined,
+      pwHeader + "test('t', (JSON) => { JSON.parse(); });\n"],
+    ['array destructured param ([Object]) => Object.keys()', 'added', 'tests/e2e/shadow-p4.spec.ts', undefined,
+      pwHeader + "test('t', ([Object]) => { Object.keys(); });\n"],
+    ['destructured expect param ({ page: expect })', 'added', 'tests/e2e/shadow-p5.spec.ts', undefined,
+      pwHeader + "test('t', ({ page: expect }) => { expect(1).toBe(1); });\n"],
+    ['destructured assert param ({ a: assert })', 'added', 'tests/e2e/shadow-p6.spec.ts', undefined,
+      pwHeader + "test('t', ({ a: assert }) => { assert.ok(1); });\n"],
+    ['TS-typed arrow param (Math: any) => Math.max()', 'added', 'tests/e2e/shadow-p7.spec.ts', undefined,
+      pwHeader + "test('t', (Math: any) => Math.max());\n"],
+    ['TS-typed destructured param + return type ({ page: Math }: { page: any }): Promise<void>', 'added', 'tests/e2e/shadow-p8.spec.ts', undefined,
+      pwHeader + "test('t', ({ page: Math }: { page: any }): Promise<void> => { Math.max(); });\n"],
+    ['single unparenthesized arrow param Math => Math.max()', 'added', 'tests/e2e/shadow-p9.spec.ts', undefined,
+      pwHeader + "test('t', Math => Math.max());\n"],
+    ['default param (Object = store) => Object.keys()', 'added', 'tests/e2e/shadow-p10.spec.ts', undefined,
+      vitestHeader + storeImport + "test('t', (Object = store) => { Object.keys(); });\n"],
+    ['nested destructured param ({ nested: { b: Object } })', 'added', 'tests/e2e/shadow-p11.spec.ts', undefined,
+      pwHeader + "test('t', ({ nested: { b: Object } }) => { Object.keys(); });\n"],
+    ['array rest param ([Number, ...String])', 'added', 'tests/e2e/shadow-p12.spec.ts', undefined,
+      pwHeader + "test('t', ([Number, ...String]) => { Number.isFinite(); });\n"],
+    ['function expression param function ({ page: Math })', 'added', 'tests/e2e/shadow-p13.spec.ts', undefined,
+      pwHeader + "test('t', function ({ page: Math }) { Math.max(); });\n"],
+    ['shadowed runner root param (it) => it(...)', 'added', 'tests/e2e/shadow-p14.spec.ts', undefined,
+      vitestHeader + "test('t', (it) => { it('nested', () => {}); });\n"],
+    ['object method param m(Math: any)', 'added', 'tests/unit/shadow-method.test.ts', undefined,
+      vitestHeader + "test('t', () => { const h = { m(Math: any) { Math.max(); } }; expect(h).toBeDefined(); });\n"],
+    ['object setter param set x(Object: any)', 'added', 'tests/unit/shadow-setter.test.ts', undefined,
+      vitestHeader + "test('t', () => { const h = { set x(Object: any) { Object.keys(); } }; expect(h).toBeDefined(); });\n"],
+    ['catch (JSON) { JSON.parse(); }', 'added', 'tests/unit/shadow-catch1.test.ts', undefined,
+      vitestHeader + "test('t', () => { try { expect(1).toBe(1); } catch (JSON) { JSON.parse(); } });\n"],
+    ['catch ({ message: Object }) { Object.keys(); }', 'modified', 'tests/unit/shadow-catch2.test.ts', jsBase,
+      jsBase + "test('t', () => { try { expect(1).toBe(1); } catch ({ message: Object }) { Object.keys(); } });\n"],
+    ['function Math() {} inside test body', 'added', 'tests/unit/shadow-fn1.test.ts', undefined,
+      vitestHeader + "test('t', () => { function Math() {} Math.max(); });\n"],
+    ['named function expression const f = function Object() {}', 'added', 'tests/unit/shadow-fn2.test.ts', undefined,
+      vitestHeader + "test('t', () => { const f = function Object() { Object.keys(); }; expect(f).toBeDefined(); });\n"],
+    ['class Object {} in new file', 'added', 'tests/unit/shadow-cls1.test.ts', undefined,
+      vitestHeader + "class Object {}\ntest('t', () => { Object.keys(); });\n"],
+    ['class Object {} already in beforeText + added Object.keys()', 'modified', 'tests/unit/shadow-cls2.test.ts',
+      vitestHeader + "class Object {}\ntest('one', () => { expect(1).toBe(1); });\n",
+      vitestHeader + "class Object {}\ntest('one', () => { expect(1).toBe(1); });\ntest('two', () => { Object.keys(); });\n"],
+    ['const Object = sharedRows already in beforeText + added Object.keys()', 'modified', 'tests/unit/shadow-before1.test.ts',
+      vitestHeader + storeImport + "const Object = sharedRows;\ntest('one', () => { expect(1).toBe(1); });\n",
+      vitestHeader + storeImport + "const Object = sharedRows;\ntest('one', () => { expect(1).toBe(1); });\ntest('two', () => { Object.keys(); });\n"],
+    ['enum Number {} + Number.isFinite()', 'added', 'tests/unit/shadow-enum.test.ts', undefined,
+      vitestHeader + "enum Number { A = 1 }\ntest('t', () => { Number.isFinite(1); });\n"],
+    ['import { store as JSON } from ./x (added)', 'added', 'tests/unit/shadow-imp1.test.ts', undefined,
+      vitestHeader + "import { store as JSON } from './x';\ntest('t', () => { JSON.parse(); });\n"],
+    ['import { store as JSON } from ./x already in beforeText + added JSON.parse()', 'modified', 'tests/unit/shadow-imp2.test.ts',
+      vitestHeader + "import { store as JSON } from './x';\ntest('one', () => { expect(1).toBe(1); });\n",
+      vitestHeader + "import { store as JSON } from './x';\ntest('one', () => { expect(1).toBe(1); });\ntest('two', () => { JSON.parse(); });\n"],
+    ['import Math from ./x', 'added', 'tests/unit/shadow-imp3.test.ts', undefined,
+      vitestHeader + "import Math from './x';\ntest('t', () => { Math.max(); });\n"],
+    ['import * as Object from ./x', 'added', 'tests/unit/shadow-imp4.test.ts', undefined,
+      vitestHeader + "import * as Object from './x';\ntest('t', () => { Object.keys(); });\n"],
+    ['import { expect } from ./local-helper', 'added', 'tests/unit/shadow-imp5.test.ts', undefined,
+      "import { test } from 'vitest';\nimport { expect } from './local-helper';\ntest('t', () => { expect(1).toBe(1); });\n"],
+    ['import { foo as expect } from vitest (non-canonical alias)', 'added', 'tests/unit/shadow-imp6.test.ts', undefined,
+      "import { test, describe as expect } from 'vitest';\ntest('t', () => { expect(1).toBe(1); });\n"],
+    ['const { store: JSON } = require(./x)', 'added', 'tests/unit/shadow-req1.test.js', undefined,
+      "const { store: JSON } = require('./x');\ntest('t', () => { JSON.parse(); });\n"],
+    ['const assert = require(./x)', 'added', 'tests/unit/shadow-req2.test.js', undefined,
+      "const assert = require('./x');\ntest('t', () => { assert.strictEqual(1, 1); });\n"],
+    ['const { foo: expect } = require(vitest) (non-canonical alias)', 'added', 'tests/unit/shadow-req3.test.js', undefined,
+      "const { describe: expect } = require('vitest');\ntest('t', () => { expect(1).toBe(1); });\n"],
+    // Python pytest shadowing:
+    ['Python def test_x(pytest): pytest.raises(...) (added)', 'added', 'tests/unit/test_shadow_py1.py', undefined,
+      'def test_x(pytest):\n    pytest.raises(ValueError)\n'],
+    ['Python def test_x(pytest): pytest.raises(...) (modified)', 'modified', 'tests/unit/test_shadow_py2.py', pyBase,
+      pyBase + '\ndef test_x(pytest):\n    pytest.raises(ValueError)\n'],
+    ['Python pytest = evil top-level (added)', 'added', 'tests/unit/test_shadow_py3.py', undefined,
+      'from helper import evil\npytest = evil\ndef test_x():\n    pytest.raises(ValueError)\n'],
+    ['Python pytest = evil inside test body (modified)', 'modified', 'tests/unit/test_shadow_py4.py', pyBase,
+      pyBase + '\ndef test_x():\n    pytest = 1\n    pytest.approx(1)\n'],
+    ['Python from helper import evil as pytest (added)', 'added', 'tests/unit/test_shadow_py5.py', undefined,
+      'from helper import evil as pytest\ndef test_x():\n    pytest.raises(ValueError)\n'],
+    ['Python import helper as pytest (added)', 'added', 'tests/unit/test_shadow_py6.py', undefined,
+      'import helper as pytest\ndef test_x():\n    pytest.warns(UserWarning)\n'],
+  ])('blocks shadowed allowlist root in CI and dispatch: %s', async (_, status, filename, beforeText, afterText) => {
+    const files = [{ filename, status }];
+    const blobs = {
+      before: beforeText === undefined ? {} : { [filename]: beforeText },
+      after: { [filename]: afterText },
+    };
+    await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+  });
+
+  // 3. Controls that MUST stay non-critical (real builtins, real framework imports, object/destructuring keys, TS types).
+  test.each([
+    ['all real builtins without shadowing (added)', 'added', 'tests/unit/shadow-ctrl-builtins.test.ts', undefined,
+      vitestHeader +
+      "test('real builtins', async () => {\n" +
+      '  const x = { a: 1 };\n' +
+      '  expect(Object.keys(x)).toEqual(["a"]);\n' +
+      '  expect(Array.isArray([1])).toBe(true);\n' +
+      '  expect(JSON.parse(JSON.stringify(x))).toEqual({ a: 1 });\n' +
+      '  expect(Math.max(1, 2)).toBe(2);\n' +
+      '  expect(Number.isFinite(1)).toBe(true);\n' +
+      '  expect(String(1)).toBe("1");\n' +
+      '  expect(String.raw`ok`).toBe("ok");\n' +
+      '  await Promise.resolve(1);\n' +
+      '});\n'],
+    ['real vitest + node:assert/strict imports (added)', 'added', 'tests/unit/shadow-ctrl-framework.test.ts', undefined,
+      "import { test, expect } from 'vitest';\n" +
+      "import assert from 'node:assert/strict';\n" +
+      "test('real frameworks', () => {\n" +
+      '  expect(1).toBe(1);\n' +
+      '  assert.strictEqual(1, 1);\n' +
+      '});\n'],
+    ['real CJS destructured require of vitest (added)', 'added', 'tests/unit/shadow-ctrl-cjs.test.js', undefined,
+      "'use strict';\n" +
+      "const { test, expect } = require('vitest');\n" +
+      "test('real cjs frameworks', () => {\n" +
+      '  expect(1).toBe(1);\n' +
+      '});\n'],
+    ['object literal keys & destructuring keys { Math: page } (added)', 'added', 'tests/unit/shadow-ctrl-keys.test.ts', undefined,
+      vitestHeader +
+      'interface Config { Math: number; Object: string; JSON: (Array: number) => void; }\n' +
+      'type Pair = { Number: number; String: (Promise: string) => void };\n' +
+      'const identity = (x: number): Number => x;\n' +
+      "test('non-shadowing keys and TS types', ({ Math: page }: { Math: number }) => {\n" +
+      '  const obj = { Math: 1, Object: 2 };\n' +
+      '  expect(Math.max(1, 2)).toBe(2);\n' +
+      '  expect(Object.keys(obj)).toHaveLength(2);\n' +
+      '  expect(identity(page)).toBe(page);\n' +
+      '});\n'],
+    ['object literal keys & destructuring keys { Math: page } (modified pure addition)', 'modified', 'tests/unit/shadow-ctrl-keys-mod.test.ts', jsBase,
+      jsBase +
+      "test('non-shadowing keys mod', ({ Math: page }) => {\n" +
+      '  const obj = { Math: 1, Object: 2 };\n' +
+      '  expect(Math.max(1, 2)).toBe(2);\n' +
+      '  expect(Object.keys(obj)).toHaveLength(2);\n' +
+      '  expect(page).toBeDefined();\n' +
+      '});\n'],
+    ['Python legitimate import pytest with pytest.raises and pytest.approx (added)', 'added', 'tests/unit/test_shadow_ctrl_py.py', undefined,
+      'import pytest\n\ndef test_legit():\n    with pytest.raises(ValueError):\n        int("x")\n    assert 1 == pytest.approx(1)\n'],
+  ])('keeps unshadowed control non-critical in CI and dispatch: %s', async (_, status, filename, beforeText, afterText) => {
+    const files = [{ filename, status }];
+    const blobs = {
+      before: beforeText === undefined ? {} : { [filename]: beforeText },
+      after: { [filename]: afterText },
+    };
+    await expect(verdictFor(files, blobs)).resolves.toBe('No critical files changed');
+    expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
+  });
+});

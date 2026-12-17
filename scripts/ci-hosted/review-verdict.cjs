@@ -877,6 +877,36 @@ const jsSafeBuiltinStaticMethods = new Map([
   ['Object', new Set(['keys', 'values', 'entries'])],
   ['String', new Set(['fromCharCode', 'fromCodePoint', 'raw'])],
 ]);
+const jsAllowlistBuiltinRoots = new Set(jsSafeBuiltinStaticMethods.keys());
+const jsAllowlistFrameworkRoots = new Set([
+  'expect', 'assert', 'describe', 'it', 'test', 'suite', 'context',
+]);
+const jsAllowlistAllRoots = new Set([
+  ...jsAllowlistBuiltinRoots,
+  ...jsAllowlistFrameworkRoots,
+]);
+const jsAssertPkg = /^(?:node:assert|assert)(?:\/|$)/;
+const jsControlHeaderKeywords = new Set([
+  'if', 'while', 'for', 'switch', 'catch', 'with', 'return', 'throw', 'else', 'do',
+  'try', 'finally', 'case', 'default', 'new', 'typeof', 'void', 'delete', 'in',
+  'instanceof', 'of', 'await', 'yield', 'function', 'class', 'import', 'export',
+]);
+const jsParamModifiers = new Set(['public', 'private', 'protected', 'readonly', 'override']);
+const jsShadowInitContPrev = new Set([
+  '=', '+', '-', '*', '/', '%', '**', '&&', '||', '??', '&', '|', '^', '<<', '>>', '>>>',
+  '==', '!=', '===', '!==', '<', '<=', '>', '>=', '?', ':', '=>', '.', '?.', '!', '~',
+  'typeof', 'void', 'await', 'new', 'in', 'instanceof', 'as', 'satisfies',
+]);
+const jsShadowInitContNext = new Set([
+  '.', '?.', '+', '-', '*', '/', '%', '**', '&&', '||', '??', '?', ':', 'as', 'satisfies', ',',
+]);
+const jsShadowTypeContPrev = new Set(['=', '|', '&', '?', ':', '=>', 'extends', 'keyof', 'typeof', 'readonly', 'infer']);
+const jsShadowTypeContNext = new Set(['|', '&', '?', ':', 'extends']);
+const jsArrowReturnStop = new Set([
+  ';', '{', '}', '=>', '=', ',', '&&', '||', '??', '+', '-', '*', '/', '%', '**',
+  '==', '!=', '===', '!==', 'return', 'throw', 'await', 'yield',
+]);
+const emptySet = new Set();
 const jsNonCallPrevIds = new Set([
   'if', 'while', 'for', 'switch', 'catch', 'with', 'return', 'throw', 'yield', 'await',
   'typeof', 'void', 'delete', 'in', 'instanceof', 'of', 'case', 'else', 'do', 'new',
@@ -1140,6 +1170,989 @@ function buildDelimMap(tokens) {
     }
   }
   return stack.length ? null : match;
+}
+
+function buildDelimMapLenient(tokens) {
+  const match = new Int32Array(tokens.length).fill(-1);
+  const stack = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const v = tokens[i].value;
+    if (v === '(' || v === '[' || v === '{') {
+      stack.push({ idx: i, close: v === '(' ? ')' : (v === '[' ? ']' : '}') });
+    } else if (v === ')' || v === ']' || v === '}') {
+      if (stack.length && stack[stack.length - 1].close === v) {
+        const open = stack.pop().idx;
+        match[open] = i;
+        match[i] = open;
+      }
+    }
+  }
+  return match;
+}
+
+// Single-pass O(n) lenient JS/TS tokenizer for full-file binding/shadowing scans.
+// Handles comments, strings, templates (with nested `${...}`), regexes, and JSX text apostrophes.
+function tokenizeJsForShadowScan(text) {
+  const tokens = [];
+  const len = text.length;
+  let line = 0;
+  let regexAllowed = true;
+  let afterDot = false;
+  let prevTok = '';
+  let prevPrevTok = '';
+  const tplBraces = [];
+
+  const pushTok = (type, value, str) => {
+    tokens.push({ type, value, line, str });
+    prevPrevTok = prevTok;
+    prevTok = value;
+  };
+
+  const consumeTemplate = start => {
+    let j = start;
+    while (j < len) {
+      const c = text[j];
+      if (c === '\\') {
+        if (j + 1 < len && text[j + 1] === '\n') line++;
+        j += 2;
+      } else if (c === '\n' || c === '\u2028' || c === '\u2029') {
+        line++;
+        j++;
+      } else if (c === '`') {
+        return { nextIndex: j + 1, enteredExpr: false };
+      } else if (c === '$' && text[j + 1] === '{') {
+        tplBraces.push(0);
+        return { nextIndex: j + 2, enteredExpr: true };
+      } else {
+        j++;
+      }
+    }
+    return { nextIndex: len, enteredExpr: false };
+  };
+
+  for (let i = 0; i < len;) {
+    const ch = text[i];
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 13) {
+      i++;
+      continue;
+    }
+    if (code === 10 || code === 0x2028 || code === 0x2029) {
+      line++;
+      i++;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '/') {
+      i += 2;
+      while (i < len && text[i] !== '\n' && text[i] !== '\r' && text[i] !== '\u2028' && text[i] !== '\u2029') i++;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i < len) {
+        if (text[i] === '*' && text[i + 1] === '/') {
+          i += 2;
+          break;
+        }
+        if (text[i] === '\n' || text[i] === '\u2028' || text[i] === '\u2029') line++;
+        i++;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      let j = i + 1;
+      let closed = false;
+      while (j < len) {
+        const c = text[j];
+        if (c === '\\') {
+          if (j + 1 < len && text[j + 1] === '\n') {
+            line++;
+            j += 2;
+            continue;
+          }
+          j += 2;
+          continue;
+        }
+        if (c === '\n' || c === '\r' || c === '\u2028' || c === '\u2029') break;
+        if (c === quote) {
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      if (closed) {
+        const keepStr = prevTok === 'from' || prevTok === 'import' ||
+          (prevTok === '(' && prevPrevTok === 'require');
+        pushTok('str', 'STR', keepStr ? text.slice(i + 1, j) : '');
+        i = j + 1;
+        regexAllowed = false;
+        afterDot = false;
+      } else {
+        i++;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      pushTok('tpl', 'TPL', '');
+      const res = consumeTemplate(i + 1);
+      i = res.nextIndex;
+      if (res.enteredExpr) {
+        regexAllowed = true;
+        afterDot = false;
+        prevPrevTok = prevTok;
+        prevTok = '${';
+      } else {
+        regexAllowed = false;
+        afterDot = false;
+      }
+      continue;
+    }
+    if (ch === '/' && regexAllowed) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < len) {
+        const c = text[j];
+        if (c === '\n' || c === '\r' || c === '\u2028' || c === '\u2029') break;
+        if (c === '\\') {
+          if (j + 1 >= len || text[j + 1] === '\n') break;
+          j += 2;
+          continue;
+        }
+        if (c === '[') inClass = true;
+        else if (c === ']') inClass = false;
+        else if (c === '/' && !inClass) {
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      if (closed) {
+        j++;
+        while (j < len && text[j] >= 'a' && text[j] <= 'z') j++;
+        pushTok('reg', 'REG', '');
+        i = j;
+        regexAllowed = false;
+        afterDot = false;
+        continue;
+      }
+    }
+    if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36) {
+      let j = i + 1;
+      while (j < len) {
+        const c = text.charCodeAt(j);
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95 || c === 36) j++;
+        else break;
+      }
+      const word = text.slice(i, j);
+      pushTok('id', word, '');
+      i = j;
+      regexAllowed = !afterDot && jsRegexAfterKeywords.has(word);
+      afterDot = false;
+      continue;
+    }
+    if (code >= 48 && code <= 57) {
+      let j = i + 1;
+      while (j < len) {
+        const c = text.charCodeAt(j);
+        if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95 || c === 46) j++;
+        else break;
+      }
+      pushTok('num', text.slice(i, j), '');
+      i = j;
+      regexAllowed = false;
+      afterDot = false;
+      continue;
+    }
+    if (ch === '{') {
+      if (tplBraces.length) tplBraces[tplBraces.length - 1]++;
+      pushTok('punc', '{', '');
+      i++;
+      regexAllowed = true;
+      afterDot = false;
+      continue;
+    }
+    if (ch === '}') {
+      if (tplBraces.length) {
+        if (tplBraces[tplBraces.length - 1] === 0) {
+          tplBraces.pop();
+          const res = consumeTemplate(i + 1);
+          i = res.nextIndex;
+          if (res.enteredExpr) {
+            regexAllowed = true;
+            afterDot = false;
+            prevPrevTok = prevTok;
+            prevTok = '${';
+          } else {
+            pushTok('tpl', 'TPL', '');
+            regexAllowed = false;
+            afterDot = false;
+          }
+          continue;
+        }
+        tplBraces[tplBraces.length - 1]--;
+      }
+      pushTok('punc', '}', '');
+      i++;
+      regexAllowed = true;
+      afterDot = false;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === ')' || ch === ']') {
+      pushTok('punc', ch, '');
+      i++;
+      regexAllowed = ch === '(' || ch === '[';
+      afterDot = false;
+      continue;
+    }
+    if (ch === ';' || ch === ',' || ch === ':' || ch === '~') {
+      pushTok('punc', ch, '');
+      i++;
+      regexAllowed = true;
+      afterDot = false;
+      continue;
+    }
+    const next = i + 1 < len ? text[i + 1] : '';
+    const next2 = i + 2 < len ? text[i + 2] : '';
+    let op = ch;
+    if (ch === '=') {
+      if (next === '=' && next2 === '=') op = '===';
+      else if (next === '=') op = '==';
+      else if (next === '>') op = '=>';
+    } else if (ch === '!') {
+      if (next === '=' && next2 === '=') op = '!==';
+      else if (next === '=') op = '!=';
+    } else if (ch === '+') {
+      if (next === '+') op = '++';
+      else if (next === '=') op = '+=';
+    } else if (ch === '-') {
+      if (next === '-') op = '--';
+      else if (next === '=') op = '-=';
+    } else if (ch === '*') {
+      if (next === '*' && next2 === '=') op = '**=';
+      else if (next === '*') op = '**';
+      else if (next === '=') op = '*=';
+    } else if (ch === '/' || ch === '%' || ch === '^') {
+      if (next === '=') op = ch + '=';
+    } else if (ch === '&' || ch === '|') {
+      if (next === ch && next2 === '=') op = ch + ch + '=';
+      else if (next === ch) op = ch + ch;
+      else if (next === '=') op = ch + '=';
+    } else if (ch === '?') {
+      if (next === '?' && next2 === '=') op = '??=';
+      else if (next === '?') op = '??';
+      else if (next === '.' && !(text.charCodeAt(i + 2) >= 48 && text.charCodeAt(i + 2) <= 57)) op = '?.';
+    } else if (ch === '<') {
+      if (next === '<' && next2 === '=') op = '<<=';
+      else if (next === '<') op = '<<';
+      else if (next === '=') op = '<=';
+    } else if (ch === '>') {
+      if (next === '>' && next2 === '>' && text[i + 3] === '=') op = '>>>=';
+      else if (next === '>' && next2 === '>') op = '>>>';
+      else if (next === '>' && next2 === '=') op = '>>=';
+      else if (next === '>') op = '>>';
+      else if (next === '=') op = '>=';
+    } else if (ch === '.') {
+      if (next === '.' && next2 === '.') op = '...';
+    }
+    pushTok(op.length > 1 ? 'op' : 'punc', op, '');
+    i += op.length;
+    afterDot = op === '.' || op === '?.';
+    regexAllowed = !afterDot && op !== '!' && op !== '++' && op !== '--';
+  }
+
+  return { tokens, match: buildDelimMapLenient(tokens) };
+}
+
+function extractShadowBindingPattern(tokens, start, match, names, depth = 0) {
+  if (depth > 32 || start >= tokens.length) return -1;
+  const tok = tokens[start];
+  if (tok.type === 'id') {
+    names.push(tok.value);
+    return start + 1;
+  }
+  if (tok.value === '{') {
+    const close = match[start];
+    if (close < 0) return -1;
+    let i = start + 1;
+    while (i < close) {
+      if (tokens[i].value === ',') {
+        i++;
+        continue;
+      }
+      if (tokens[i].value === '...') {
+        const sub = extractShadowBindingPattern(tokens, i + 1, match, names, depth + 1);
+        if (sub < 0) return close + 1;
+        i = sub;
+      } else {
+        if (tokens[i].value === '[') {
+          const closeKey = match[i];
+          if (closeKey < 0 || closeKey >= close) return close + 1;
+          i = closeKey + 1;
+          if (i < close && tokens[i].value === ':') {
+            const sub = extractShadowBindingPattern(tokens, i + 1, match, names, depth + 1);
+            if (sub < 0) return close + 1;
+            i = sub;
+          }
+        } else if (i + 1 < close && tokens[i + 1].value === ':') {
+          const sub = extractShadowBindingPattern(tokens, i + 2, match, names, depth + 1);
+          if (sub < 0) return close + 1;
+          i = sub;
+        } else {
+          if (tokens[i].type === 'id') names.push(tokens[i].value);
+          i++;
+        }
+        if (i < close && tokens[i].value === '=') {
+          i++;
+          while (i < close) {
+            const v = tokens[i].value;
+            if (v === '(' || v === '[' || v === '{') {
+              const c = match[i];
+              if (c < 0 || c >= close) return close + 1;
+              i = c + 1;
+              continue;
+            }
+            if (v === ',') break;
+            i++;
+          }
+        }
+      }
+      if (i < close && tokens[i].value === ',') i++;
+      else break;
+    }
+    return close + 1;
+  }
+  if (tok.value === '[') {
+    const close = match[start];
+    if (close < 0) return -1;
+    let i = start + 1;
+    while (i < close) {
+      if (tokens[i].value === ',') {
+        i++;
+        continue;
+      }
+      if (tokens[i].value === '...') i++;
+      const sub = extractShadowBindingPattern(tokens, i, match, names, depth + 1);
+      if (sub < 0) return close + 1;
+      i = sub;
+      if (i < close && tokens[i].value === '=') {
+        i++;
+        while (i < close) {
+          const v = tokens[i].value;
+          if (v === '(' || v === '[' || v === '{') {
+            const c = match[i];
+            if (c < 0 || c >= close) return close + 1;
+            i = c + 1;
+            continue;
+          }
+          if (v === ',') break;
+          i++;
+        }
+      }
+      if (i < close && tokens[i].value === ',') i++;
+      else break;
+    }
+    return close + 1;
+  }
+  return -1;
+}
+
+function skipShadowTsType(tokens, start, match, stopTokens, stopAtArrow) {
+  let i = start;
+  let angle = 0;
+  while (i < tokens.length) {
+    const v = tokens[i].value;
+    if (i > start && angle === 0 && tokens[i].line > tokens[i - 1].line &&
+      !jsShadowTypeContPrev.has(tokens[i - 1].value) && !jsShadowTypeContNext.has(v)) {
+      break;
+    }
+    if (angle === 0 && stopTokens.has(v)) break;
+    if (angle === 0 && stopAtArrow && v === '=>') break;
+    if (v === '(' || v === '[' || v === '{') {
+      const close = match[i];
+      if (close < 0) return -1;
+      i = close + 1;
+      continue;
+    }
+    if (v === ')' || v === ']' || v === '}') break;
+    if (v === '<') angle++;
+    else if (v === '>') {
+      if (angle === 0) break;
+      angle--;
+    } else if (v === '>>') {
+      if (angle < 2) break;
+      angle -= 2;
+    }
+    i++;
+  }
+  return i;
+}
+
+function collectShadowParamNames(tokens, openParen, match, recordShadowed, markTypeSpan) {
+  const close = match[openParen];
+  if (close < 0) return;
+  let i = openParen + 1;
+  while (i < close) {
+    if (tokens[i].value === ',') {
+      i++;
+      continue;
+    }
+    while (i + 1 < close && jsParamModifiers.has(tokens[i].value) &&
+      (tokens[i + 1].type === 'id' || tokens[i + 1].value === '{' || tokens[i + 1].value === '[')) {
+      i++;
+    }
+    if (tokens[i].value === '...') i++;
+    const names = [];
+    const nextIdx = extractShadowBindingPattern(tokens, i, match, names);
+    if (nextIdx < 0) {
+      while (i < close) {
+        const v = tokens[i].value;
+        if (v === '(' || v === '[' || v === '{') {
+          const c = match[i];
+          if (c < 0 || c >= close) return;
+          i = c + 1;
+          continue;
+        }
+        if (v === ',') break;
+        i++;
+      }
+      continue;
+    }
+    for (const n of names) recordShadowed(n, false);
+    i = nextIdx;
+    if (i < close && tokens[i].value === '?') i++;
+    if (i < close && tokens[i].value === ':') {
+      const typeStart = i + 1;
+      const typeEnd = skipShadowTsType(tokens, typeStart, match, tsStopCommaEq, false);
+      if (typeEnd < 0) return;
+      const boundedEnd = Math.min(typeEnd, close);
+      markTypeSpan(typeStart, boundedEnd);
+      i = boundedEnd;
+    }
+    if (i < close && tokens[i].value === '=') {
+      i++;
+      while (i < close) {
+        const v = tokens[i].value;
+        if (v === '(' || v === '[' || v === '{') {
+          const c = match[i];
+          if (c < 0 || c >= close) return;
+          i = c + 1;
+          continue;
+        }
+        if (v === ',') break;
+        i++;
+      }
+    }
+  }
+}
+
+// Single-pass O(n) collector of allowlist root identifiers bound/shadowed anywhere in `text`.
+// Pure static builtins (`Object`, `Array`, `JSON`, `Math`, `Number`, `String`, `Promise`) are
+// shadowed by ANY binding (including any import/require). Framework/assertion roots (`expect`,
+// `assert`, `describe`, `it`, `test`, `suite`, `context`) are shadowed by every binding EXCEPT
+// a top-level canonical import/require from an allowlisted framework/assert module.
+function collectJsShadowedAllowlistRoots(text) {
+  const shadowed = new Set();
+  if (typeof text !== 'string' || !text.length) return shadowed;
+  const { tokens, match } = tokenizeJsForShadowScan(text);
+  const len = tokens.length;
+  if (!len) return shadowed;
+
+  const inTypePos = new Uint8Array(len);
+  const markTypeSpan = (start, end) => {
+    const limit = Math.min(end, len);
+    for (let k = start; k < limit; k++) inTypePos[k] = 1;
+  };
+  const recordShadowed = (name, isAllowedFrameworkImport) => {
+    if (!jsAllowlistAllRoots.has(name)) return;
+    if (isAllowedFrameworkImport && jsAllowlistFrameworkRoots.has(name)) return;
+    shadowed.add(name);
+  };
+
+  const delimStack = [];
+  let delimDepth = 0;
+  let pendingClassDepth = -1;
+  const failLimit = { value: -1 };
+
+  const recordRequireDestructure = (openBrace, spec) => {
+    const close = match[openBrace];
+    if (close < 0) return;
+    const isFrameworkPkg = jsRunnerOrAssertionPkg.test(spec);
+    const isAssertPkg = jsAssertPkg.test(spec);
+    let k = openBrace + 1;
+    while (k < close) {
+      if (tokens[k].value === ',') {
+        k++;
+        continue;
+      }
+      if (tokens[k].value === '...') {
+        const restNames = [];
+        const sub = extractShadowBindingPattern(tokens, k + 1, match, restNames);
+        for (const n of restNames) recordShadowed(n, false);
+        k = sub < 0 ? close : sub;
+      } else if (tokens[k].value === '[') {
+        const ck = match[k];
+        if (ck < 0 || ck >= close) break;
+        k = ck + 1;
+        if (k < close && tokens[k].value === ':') {
+          const subNames = [];
+          const sub = extractShadowBindingPattern(tokens, k + 1, match, subNames);
+          for (const n of subNames) recordShadowed(n, false);
+          k = sub < 0 ? close : sub;
+        }
+      } else if (k + 1 < close && tokens[k + 1].value === ':') {
+        const keyTok = tokens[k];
+        const targetTok = tokens[k + 2];
+        const isSimpleTarget = k + 2 < close && targetTok.type === 'id';
+        const subNames = [];
+        const sub = extractShadowBindingPattern(tokens, k + 2, match, subNames);
+        if (sub < 0) break;
+        const hasDefault = sub < close && tokens[sub].value === '=';
+        if (isSimpleTarget && !hasDefault && isFrameworkPkg && keyTok.type === 'id') {
+          const key = keyTok.value;
+          const target = targetTok.value;
+          const isCanonical = (key === target && jsAllowlistFrameworkRoots.has(target)) ||
+            (isAssertPkg && key === 'strict' && target === 'assert');
+          recordShadowed(target, isCanonical);
+        } else {
+          for (const n of subNames) recordShadowed(n, false);
+        }
+        k = sub;
+      } else {
+        const tok = tokens[k];
+        const hasDefault = k + 1 < close && tokens[k + 1].value === '=';
+        if (tok.type === 'id') {
+          recordShadowed(tok.value, !hasDefault && isFrameworkPkg && jsAllowlistFrameworkRoots.has(tok.value));
+        }
+        k++;
+      }
+      if (k < close && tokens[k].value === '=') {
+        k++;
+        while (k < close) {
+          const tv = tokens[k].value;
+          if (tv === '(' || tv === '[' || tv === '{') {
+            const c = match[k];
+            if (c < 0 || c >= close) return;
+            k = c + 1;
+            continue;
+          }
+          if (tv === ',') break;
+          k++;
+        }
+      }
+      if (k < close && tokens[k].value === ',') k++;
+      else break;
+    }
+  };
+
+  for (let i = 0; i < len; i++) {
+    const tok = tokens[i];
+    const v = tok.value;
+    const prev = i > 0 ? tokens[i - 1].value : '';
+
+    if (v === '(' || v === '[') {
+      delimDepth++;
+      delimStack.push('other');
+      continue;
+    }
+    if (v === '{') {
+      let kind = 'block';
+      if (pendingClassDepth === delimDepth) {
+        kind = 'class';
+        pendingClassDepth = -1;
+      } else if (prev === '=' || prev === ':' || prev === '(' || prev === '[' || prev === ',' ||
+        prev === 'return' || prev === '?' || prev === '&&' || prev === '||' || prev === '??') {
+        kind = 'obj';
+      }
+      delimDepth++;
+      delimStack.push(kind);
+      continue;
+    }
+    if (v === ')' || v === ']' || v === '}') {
+      if (delimDepth > 0) delimDepth--;
+      if (delimStack.length) delimStack.pop();
+      continue;
+    }
+
+    if (inTypePos[i]) continue;
+    if (v === ';') {
+      if (pendingClassDepth === delimDepth) pendingClassDepth = -1;
+      continue;
+    }
+    const afterDot = prev === '.' || prev === '?.';
+    if (afterDot) continue;
+
+    // TypeScript `interface Name ... { ... }` — type-only, skip body so property names do not shadow.
+    if (v === 'interface' && !isObjectKeyPosition(tokens, i) && i + 1 < len && tokens[i + 1].type === 'id') {
+      let cur = i + 2;
+      while (cur < len) {
+        const cv = tokens[cur].value;
+        if (cv === '{' && match[cur] >= 0) {
+          markTypeSpan(i + 1, match[cur] + 1);
+          break;
+        }
+        if (cv === ';') break;
+        if (cv === '<') {
+          const ca = matchGenericAngle(tokens, cur, failLimit);
+          if (ca >= 0) {
+            cur = ca + 1;
+            continue;
+          }
+        }
+        if ((cv === '(' || cv === '[') && match[cur] >= 0) {
+          cur = match[cur] + 1;
+          continue;
+        }
+        cur++;
+      }
+      continue;
+    }
+
+    // TypeScript `type Name [<...>] = <Type>` — type-only, skip RHS so type properties/fn types do not shadow.
+    if (v === 'type' && !isObjectKeyPosition(tokens, i) && prev !== 'import' && prev !== '{' && prev !== ',' &&
+      i + 1 < len && tokens[i + 1].type === 'id') {
+      let cur = i + 2;
+      if (cur < len && tokens[cur].value === '<') {
+        const ca = matchGenericAngle(tokens, cur, failLimit);
+        if (ca >= 0) cur = ca + 1;
+      }
+      if (cur < len && tokens[cur].value === '=') {
+        const typeStart = cur + 1;
+        let t = typeStart;
+        let angle = 0;
+        while (t < len) {
+          const tv = tokens[t].value;
+          if (t > typeStart && angle === 0 && tokens[t].line > tokens[t - 1].line &&
+            !jsShadowTypeContPrev.has(tokens[t - 1].value) && !jsShadowTypeContNext.has(tv)) {
+            break;
+          }
+          if (angle === 0 && (tv === ';' || tv === ')' || tv === ']' || tv === '}')) break;
+          if ((tv === '(' || tv === '[' || tv === '{') && match[t] >= 0) {
+            t = match[t] + 1;
+            continue;
+          }
+          if (tv === '<') angle++;
+          else if (tv === '>') {
+            if (angle > 0) angle--;
+          } else if (tv === '>>') {
+            if (angle >= 2) angle -= 2;
+          }
+          t++;
+        }
+        markTypeSpan(typeStart, t);
+      }
+      continue;
+    }
+
+    // TypeScript `as <Type>` / `satisfies <Type>` (outside import/export clauses).
+    if ((v === 'as' || v === 'satisfies') && !isObjectKeyPosition(tokens, i) &&
+      prev !== '*' && prev !== 'import') {
+      const typeStart = i + 1;
+      const typeEnd = skipShadowTsType(tokens, typeStart, match, tsStopSuffix, false);
+      if (typeEnd > typeStart) markTypeSpan(typeStart, typeEnd);
+      continue;
+    }
+
+    // ESM `import` declarations.
+    if (v === 'import' && !isObjectKeyPosition(tokens, i) && i + 1 < len &&
+      tokens[i + 1].value !== '(' && tokens[i + 1].value !== '.') {
+      if (tokens[i + 1].type === 'str') continue;
+      if (tokens[i + 1].value === 'type' && i + 2 < len &&
+        tokens[i + 2].value !== 'from' && tokens[i + 2].value !== ',') {
+        let cur = i + 2;
+        while (cur < len && tokens[cur].value !== ';') {
+          if (tokens[cur].value === 'from' && cur + 1 < len && tokens[cur + 1].type === 'str') {
+            markTypeSpan(i + 1, cur + 2);
+            break;
+          }
+          if ((tokens[cur].value === '{' || tokens[cur].value === '(' || tokens[cur].value === '[') && match[cur] >= 0) {
+            cur = match[cur] + 1;
+            continue;
+          }
+          cur++;
+        }
+        continue;
+      }
+      let fromIdx = -1;
+      let cur = i + 1;
+      while (cur < len) {
+        const cv = tokens[cur].value;
+        if (cv === ';') break;
+        if (cv === 'from' && cur + 1 < len && tokens[cur + 1].type === 'str') {
+          fromIdx = cur;
+          break;
+        }
+        if (cv === '{' && match[cur] >= 0) {
+          cur = match[cur] + 1;
+          continue;
+        }
+        cur++;
+      }
+      if (fromIdx > i) {
+        const spec = tokens[fromIdx + 1].str || '';
+        const isTop = delimDepth === 0;
+        const isFrameworkPkg = isTop && jsRunnerOrAssertionPkg.test(spec);
+        const isAssertPkg = isTop && jsAssertPkg.test(spec);
+        const isNodeTestPkg = isTop && spec === 'node:test';
+        let k = i + 1;
+        while (k < fromIdx) {
+          const kv = tokens[k].value;
+          if (kv === ',') {
+            k++;
+            continue;
+          }
+          if (kv === '*' && k + 2 < fromIdx && tokens[k + 1].value === 'as' && tokens[k + 2].type === 'id') {
+            const local = tokens[k + 2].value;
+            recordShadowed(local, isAssertPkg && local === 'assert');
+            k += 3;
+            continue;
+          }
+          if (kv === '{' && match[k] >= 0 && match[k] < fromIdx) {
+            const closeBrace = match[k];
+            let m = k + 1;
+            while (m < closeBrace) {
+              if (tokens[m].value === ',') {
+                m++;
+                continue;
+              }
+              if (tokens[m].value === 'type' && m + 1 < closeBrace &&
+                (tokens[m + 1].type === 'id' || tokens[m + 1].type === 'str') &&
+                tokens[m + 1].value !== 'as') {
+                m += 2;
+                if (m + 1 < closeBrace && tokens[m].value === 'as') m += 2;
+                continue;
+              }
+              const importedTok = tokens[m];
+              m++;
+              if (m + 1 < closeBrace && tokens[m].value === 'as' && tokens[m + 1].type === 'id') {
+                const local = tokens[m + 1].value;
+                const imported = importedTok.type === 'id' ? importedTok.value : '';
+                const isCanonical = isFrameworkPkg && (
+                  (imported === local && jsAllowlistFrameworkRoots.has(local)) ||
+                  (isAssertPkg && imported === 'strict' && local === 'assert')
+                );
+                recordShadowed(local, isCanonical);
+                m += 2;
+              } else if (importedTok.type === 'id') {
+                recordShadowed(importedTok.value, isFrameworkPkg && jsAllowlistFrameworkRoots.has(importedTok.value));
+              }
+            }
+            k = closeBrace + 1;
+            continue;
+          }
+          if (tokens[k].type === 'id') {
+            const local = tokens[k].value;
+            recordShadowed(local, (isAssertPkg && local === 'assert') || (isNodeTestPkg && local === 'test'));
+          }
+          k++;
+        }
+        markTypeSpan(i + 1, fromIdx + 2);
+      }
+      continue;
+    }
+
+    // `const` / `let` / `var` declarations (excluding `as const` and `const enum`).
+    if ((v === 'const' || v === 'let' || v === 'var') && !isObjectKeyPosition(tokens, i) && prev !== 'as') {
+      if (v === 'const' && i + 1 < len && tokens[i + 1].value === 'enum') continue;
+      let cur = i + 1;
+      while (cur < len) {
+        const patStart = cur;
+        const names = [];
+        const patNext = extractShadowBindingPattern(tokens, cur, match, names);
+        if (patNext < 0) break;
+        cur = patNext;
+        if (cur < len && tokens[cur].value === '!') cur++;
+        if (cur < len && tokens[cur].value === ':') {
+          const typeStart = cur + 1;
+          const typeEnd = skipShadowTsType(tokens, typeStart, match, tsStopEqCommaSemi, false);
+          if (typeEnd < 0) break;
+          markTypeSpan(typeStart, typeEnd);
+          cur = typeEnd;
+        }
+        if (cur < len && tokens[cur].value === '=') {
+          const initStart = cur + 1;
+          cur = initStart;
+          while (cur < len) {
+            const tv = tokens[cur].value;
+            if (cur > initStart && tokens[cur].line > tokens[cur - 1].line &&
+              !jsShadowInitContPrev.has(tokens[cur - 1].value) && !jsShadowInitContNext.has(tv)) {
+              break;
+            }
+            if (tv === ';' || tv === ',' || tv === ')' || tv === ']' || tv === '}') break;
+            if ((tv === '(' || tv === '[' || tv === '{') && match[cur] >= 0) {
+              cur = match[cur] + 1;
+              continue;
+            }
+            if (tv === '<') {
+              const ca = matchGenericAngle(tokens, cur, failLimit);
+              if (ca >= 0) {
+                cur = ca + 1;
+                continue;
+              }
+            }
+            cur++;
+          }
+          const initEnd = cur;
+          const isTopRequire = delimDepth === 0 && initEnd >= initStart + 4 &&
+            tokens[initStart].value === 'require' &&
+            tokens[initStart + 1].value === '(' &&
+            tokens[initStart + 2].type === 'str' &&
+            tokens[initStart + 3].value === ')';
+          const isPlainRequire = isTopRequire && initEnd === initStart + 4;
+          const isStrictRequire = isTopRequire && initEnd === initStart + 6 &&
+            tokens[initStart + 4].value === '.' && tokens[initStart + 5].value === 'strict';
+          if (isPlainRequire || isStrictRequire) {
+            const spec = tokens[initStart + 2].str || '';
+            if (tokens[patStart].type === 'id') {
+              const local = tokens[patStart].value;
+              const isAllowed = isStrictRequire
+                ? (jsAssertPkg.test(spec) && local === 'assert')
+                : ((jsAssertPkg.test(spec) && local === 'assert') || (spec === 'node:test' && local === 'test'));
+              recordShadowed(local, isAllowed);
+            } else if (isPlainRequire && tokens[patStart].value === '{') {
+              recordRequireDestructure(patStart, spec);
+            } else {
+              for (const n of names) recordShadowed(n, false);
+            }
+          } else {
+            for (const n of names) recordShadowed(n, false);
+          }
+        } else {
+          for (const n of names) recordShadowed(n, false);
+        }
+        if (cur < len && tokens[cur].value === ',') {
+          cur++;
+          continue;
+        }
+        break;
+      }
+      continue;
+    }
+
+    // `function` declarations and expressions.
+    if (v === 'function' && !isObjectKeyPosition(tokens, i)) {
+      let cur = i + 1;
+      if (cur < len && tokens[cur].value === '*') cur++;
+      if (cur < len && tokens[cur].type === 'id') {
+        recordShadowed(tokens[cur].value, false);
+        cur++;
+      }
+      if (cur < len && tokens[cur].value === '<') {
+        const ca = matchGenericAngle(tokens, cur, failLimit);
+        if (ca >= 0) {
+          markTypeSpan(cur, ca + 1);
+          cur = ca + 1;
+        }
+      }
+      if (cur < len && tokens[cur].value === '(' && match[cur] >= 0) {
+        collectShadowParamNames(tokens, cur, match, recordShadowed, markTypeSpan);
+        cur = match[cur] + 1;
+        if (cur < len && tokens[cur].value === ':') {
+          const typeEnd = skipShadowTsType(tokens, cur + 1, match, tsStopBraceSemi, false);
+          if (typeEnd > cur + 1) markTypeSpan(cur + 1, typeEnd);
+        }
+      }
+      continue;
+    }
+
+    // `class` declarations and expressions.
+    if (v === 'class' && !isObjectKeyPosition(tokens, i)) {
+      pendingClassDepth = delimDepth;
+      if (i + 1 < len && tokens[i + 1].type === 'id' &&
+        tokens[i + 1].value !== 'extends' && tokens[i + 1].value !== 'implements') {
+        recordShadowed(tokens[i + 1].value, false);
+      }
+      continue;
+    }
+
+    // `enum` declarations.
+    if (v === 'enum' && !isObjectKeyPosition(tokens, i)) {
+      if (i + 1 < len && tokens[i + 1].type === 'id') {
+        recordShadowed(tokens[i + 1].value, false);
+      }
+      continue;
+    }
+
+    // `catch (binding)` bindings.
+    if (v === 'catch' && !isObjectKeyPosition(tokens, i) && i + 1 < len &&
+      tokens[i + 1].value === '(' && match[i + 1] >= 0) {
+      collectShadowParamNames(tokens, i + 1, match, recordShadowed, markTypeSpan);
+      continue;
+    }
+
+    // Arrow function parameters: `(...) =>`, `(...): ReturnType =>`, and `id =>`.
+    if (v === '=>') {
+      if (i > 0 && tokens[i - 1].value === ')' && match[i - 1] >= 0) {
+        collectShadowParamNames(tokens, match[i - 1], match, recordShadowed, markTypeSpan);
+        continue;
+      }
+      let p = i - 1;
+      let angle = 0;
+      let foundReturnParen = -1;
+      while (p >= 0) {
+        const pv = tokens[p].value;
+        if (angle === 0 && jsArrowReturnStop.has(pv)) break;
+        if ((pv === ')' || pv === ']' || pv === '}') && match[p] >= 0) {
+          p = match[p] - 1;
+          continue;
+        }
+        if (pv === '(' || pv === '[' || pv === '{') break;
+        if (pv === '>') angle++;
+        else if (pv === '>>') angle += 2;
+        else if (pv === '<') {
+          if (angle === 0) break;
+          angle--;
+        } else if (angle === 0 && pv === ':') {
+          if (p > 0 && tokens[p - 1].value === ')' && match[p - 1] >= 0) {
+            const openParen = match[p - 1];
+            const beforeOpen = openParen > 0 ? tokens[openParen - 1].value : '';
+            if (beforeOpen !== '?') foundReturnParen = openParen;
+          }
+          break;
+        }
+        p--;
+      }
+      if (foundReturnParen >= 0) {
+        collectShadowParamNames(tokens, foundReturnParen, match, recordShadowed, markTypeSpan);
+      } else if (i > 0 && tokens[i - 1].type === 'id') {
+        recordShadowed(tokens[i - 1].value, false);
+      }
+      continue;
+    }
+
+    // Class / object literal methods and setters (`m(x) {}`, `set x(v) {}`, `[sym](x) {}`).
+    const enclosing = delimStack.length ? delimStack[delimStack.length - 1] : 'top';
+    if ((enclosing === 'class' || enclosing === 'obj') && !isObjectKeyPosition(tokens, i) &&
+      ((tok.type === 'id' && !jsControlHeaderKeywords.has(v)) || v === ']')) {
+      const validPrev = prev === '{' || prev === '}' || prev === ',' || prev === ';' ||
+        prev === 'async' || prev === '*' || prev === 'get' || prev === 'set' ||
+        prev === 'static' || jsParamModifiers.has(prev) ||
+        (enclosing === 'class' && i > 0 && tok.line > tokens[i - 1].line);
+      if (validPrev || v === ']') {
+        let cur = i + 1;
+        if (cur < len && tokens[cur].value === '<') {
+          const ca = matchGenericAngle(tokens, cur, failLimit);
+          if (ca >= 0) cur = ca + 1;
+        }
+        if (cur < len && tokens[cur].value === '(' && match[cur] >= 0) {
+          let after = match[cur] + 1;
+          if (after < len && tokens[after].value === ':') {
+            const typeEnd = skipShadowTsType(tokens, after + 1, match, tsStopBraceSemi, false);
+            if (typeEnd > after + 1) {
+              markTypeSpan(after + 1, typeEnd);
+              after = typeEnd;
+            }
+          }
+          if (after >= 0 && after < len && tokens[after].value === '{') {
+            collectShadowParamNames(tokens, cur, match, recordShadowed, markTypeSpan);
+          }
+        }
+      }
+    }
+  }
+
+  return shadowed;
 }
 
 function isObjectKeyPosition(tokens, idx) {
@@ -1424,7 +2437,7 @@ function collectParamNames(tokens, openParen, match, safeAssignIndices, paramNam
 // Single-pass O(T) deny-by-default structural checker ensuring no added JS/TS code
 // mutates state via ANY member write/update/delete or calls ANY non-allowlisted member method,
 // tagged template, member constructor, for-in/of target, or extracted/non-function binding.
-function checkJsSharedStateAndMutations(tokInfo, topCallable, topNonCallable) {
+function checkJsSharedStateAndMutations(tokInfo, topCallable, topNonCallable, shadowedRoots = emptySet) {
   const { tokens, match, assignCount, hasUpdate, hasCallOrMember } = tokInfo;
   if (!tokens.length) return OK;
 
@@ -1666,7 +2679,7 @@ function checkJsSharedStateAndMutations(tokInfo, topCallable, topNonCallable) {
           const name = tokens[before].value;
           const prevBefore = before > 0 ? tokens[before - 1].value : '';
           if (prevBefore !== '.' && prevBefore !== '?.') {
-            res = name === 'expect' ? { kind: 'expect_chain' } : { kind: 'disallowed' };
+            res = (name === 'expect' && !shadowedRoots.has('expect')) ? { kind: 'expect_chain' } : { kind: 'disallowed' };
           } else if (prevBefore === '.') {
             const parent = classifyReceiver(before - 2);
             if (parent.kind === 'runner' && name === 'each') res = { kind: 'runner_each' };
@@ -1678,7 +2691,8 @@ function checkJsSharedStateAndMutations(tokInfo, topCallable, topNonCallable) {
       const name = tok.value;
       const prev = idx > 0 ? tokens[idx - 1].value : '';
       if (prev !== '.' && prev !== '?.') {
-        if (name === 'expect') res = { kind: 'expect' };
+        if (shadowedRoots.has(name)) res = { kind: 'disallowed' };
+        else if (name === 'expect') res = { kind: 'expect' };
         else if (name === 'assert') res = { kind: 'assert' };
         else if (name === 'test' || name === 'it' || name === 'describe' || name === 'suite' ||
           (name === 'context' && !isDeclaredInScope(name))) res = { kind: 'runner' };
@@ -1784,6 +2798,9 @@ function checkJsSharedStateAndMutations(tokInfo, topCallable, topNonCallable) {
                   return { ok: false, reason: 'disallowed member call: .' + pv };
                 }
               } else {
+                if (shadowedRoots.has(pv)) {
+                  return { ok: false, reason: 'call on shadowed allowlist root: ' + pv };
+                }
                 if (pv !== 'expect' && pv !== 'assert' && pv !== 'test' && pv !== 'it' &&
                   pv !== 'describe' && pv !== 'suite' && pv !== 'context') {
                   if (jsBannedCallRoots.has(pv)) {
@@ -1832,6 +2849,7 @@ function checkJsSharedStateAndMutations(tokInfo, topCallable, topNonCallable) {
         if (isTagged) {
           const isStringRaw = pt.type === 'id' && pv === 'raw' && i >= 3 &&
             tokens[i - 2].value === '.' && tokens[i - 3].value === 'String' &&
+            !shadowedRoots.has('String') &&
             (i === 3 || (tokens[i - 4].value !== '.' && tokens[i - 4].value !== '?.'));
           if (!isStringRaw) {
             return { ok: false, reason: 'disallowed tagged template invocation' };
@@ -1847,7 +2865,7 @@ function checkJsSharedStateAndMutations(tokInfo, topCallable, topNonCallable) {
         return { ok: false, reason: 'dynamic constructor expression not allowed' };
       }
       const ctorName = tokens[i + 1].value;
-      if (jsBannedCallRoots.has(ctorName) || isNonCallable(ctorName)) {
+      if (jsBannedCallRoots.has(ctorName) || isNonCallable(ctorName) || shadowedRoots.has(ctorName)) {
         return { ok: false, reason: 'disallowed or non-function constructor: ' + ctorName };
       }
       const afterCtor = i + 2 < tokens.length ? tokens[i + 2].value : '';
@@ -2966,6 +3984,7 @@ function validateJsHunk(
   options = {},
 ) {
   const isNewFile = Boolean(options.isNewFile);
+  const shadowedRoots = options.shadowedRoots || emptySet;
   const raw = typeof hunk.raw === 'string' ? hunk.raw : hunk.lines.join('\n');
   const scanned = scanJsBlock(raw, true);
   if (!scanned.ok) return scanned;
@@ -3047,7 +4066,7 @@ function validateJsHunk(
     }
     const isTsTypeOnlyDecl = /^(?:(?:export\s+)?(?:type|interface)\b|declare\s+(?:const(?!\s+enum\b)|let|var|type|interface|function)\b)/.test(clean);
     if (!isTsTypeOnlyDecl) {
-      const mutCheck = checkJsSharedStateAndMutations(tokInfo, topCallable, topNonCallable);
+      const mutCheck = checkJsSharedStateAndMutations(tokInfo, topCallable, topNonCallable, shadowedRoots);
       if (!mutCheck.ok) return mutCheck;
     }
 
@@ -3065,6 +4084,7 @@ function validateJsHunk(
 }
 
 function validateAddedJsTestFile(text) {
+  const shadowedRoots = collectJsShadowedAllowlistRoots(text ?? '');
   return validateJsHunk(
     { raw: text ?? '', lines: [], prevLine: '', nextLine: '', beforeIndex: 0 },
     new Set(),
@@ -3072,7 +4092,7 @@ function validateAddedJsTestFile(text) {
     new Set(),
     new Set(),
     new Set(),
-    { isNewFile: true },
+    { isNewFile: true, shadowedRoots },
   );
 }
 
@@ -3641,6 +4661,312 @@ function collectPyIdentifiers(text) {
   return ids;
 }
 
+// Single-pass O(n) check whether `pytest` is shadowed/bound by any non-canonical binding in a Python file.
+function isPytestShadowed(text) {
+  if (typeof text !== 'string' || !text.includes('pytest')) return false;
+  const tokens = [];
+  const len = text.length;
+  let delimDepth = 0;
+  for (let i = 0; i < len;) {
+    const ch = text[i];
+    if (ch === ' ' || ch === '\t' || ch === '\r') {
+      i++;
+      continue;
+    }
+    if (ch === '\\' && (text[i + 1] === '\n' || (text[i + 1] === '\r' && text[i + 2] === '\n'))) {
+      i += text[i + 1] === '\r' ? 3 : 2;
+      continue;
+    }
+    if (ch === '\n') {
+      if (delimDepth === 0) tokens.push({ type: 'nl', value: '\n' });
+      i++;
+      continue;
+    }
+    if (ch === '#') {
+      while (i < len && text[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      if (text[i + 1] === ch && text[i + 2] === ch) {
+        const delim = ch + ch + ch;
+        i += 3;
+        while (i < len) {
+          if (text[i] === '\\') i += 2;
+          else if (text.startsWith(delim, i)) {
+            i += 3;
+            break;
+          } else i++;
+        }
+      } else {
+        i++;
+        while (i < len && text[i] !== '\n') {
+          if (text[i] === '\\') i += 2;
+          else if (text[i] === ch) {
+            i++;
+            break;
+          } else i++;
+        }
+      }
+      tokens.push({ type: 'str', value: 'STR' });
+      continue;
+    }
+    const c = text.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95) {
+      let j = i + 1;
+      while (j < len) {
+        const cc = text.charCodeAt(j);
+        if ((cc >= 65 && cc <= 90) || (cc >= 97 && cc <= 122) || (cc >= 48 && cc <= 57) || cc === 95) j++;
+        else break;
+      }
+      const word = text.slice(i, j);
+      if ((word === 'f' || word === 'r' || word === 'b' || word === 'u' ||
+        word === 'F' || word === 'R' || word === 'B' || word === 'U' ||
+        word === 'rf' || word === 'fr' || word === 'rb' || word === 'br') &&
+        (text[j] === "'" || text[j] === '"')) {
+        i = j;
+        continue;
+      }
+      tokens.push({ type: 'id', value: word });
+      i = j;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      delimDepth++;
+      tokens.push({ type: 'punc', value: ch });
+      i++;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (delimDepth > 0) delimDepth--;
+      tokens.push({ type: 'punc', value: ch });
+      i++;
+      continue;
+    }
+    const next = i + 1 < len ? text[i + 1] : '';
+    if ((ch === ':' || ch === '=' || ch === '!' || ch === '<' || ch === '>' ||
+      ch === '+' || ch === '-' || ch === '*' || ch === '/' || ch === '%' ||
+      ch === '@' || ch === '&' || ch === '|' || ch === '^') && next === '=') {
+      tokens.push({ type: 'op', value: ch + '=' });
+      i += 2;
+      continue;
+    }
+    tokens.push({ type: 'punc', value: ch });
+    i++;
+  }
+  const match = buildDelimMapLenient(tokens);
+
+  const checkStmt = (start, end) => {
+    while (start < end && tokens[start].value === ';') start++;
+    while (end > start && tokens[end - 1].value === ';') end--;
+    if (start >= end) return false;
+
+    // Walrus `pytest := ...`, `lambda ... pytest ...:`, or `for ... pytest ... in ...` anywhere in statement.
+    for (let i = start; i < end; i++) {
+      const prev = i > start ? tokens[i - 1].value : '';
+      if (tokens[i].value === 'pytest' && prev !== '.' && i + 1 < end && tokens[i + 1].value === ':=') {
+        return true;
+      }
+      if (tokens[i].value === 'for' && prev !== '.') {
+        let k = i + 1;
+        let fd = 0;
+        while (k < end) {
+          const kv = tokens[k].value;
+          if (kv === '(' || kv === '[' || kv === '{') fd++;
+          else if (kv === ')' || kv === ']' || kv === '}') {
+            if (fd === 0) break;
+            fd--;
+          } else if (fd === 0 && kv === 'in') break;
+          else if (kv === 'pytest' && tokens[k - 1].value !== '.') return true;
+          k++;
+        }
+      }
+      if (tokens[i].value === 'lambda' && prev !== '.') {
+        let k = i + 1;
+        while (k < end && tokens[k].value !== ':') {
+          if (tokens[k].value === 'pytest' &&
+            (k === i + 1 || tokens[k - 1].value === ',' || tokens[k - 1].value === '*' || tokens[k - 1].value === '/')) {
+            return true;
+          }
+          if (tokens[k].value === '=') {
+            k++;
+            while (k < end && tokens[k].value !== ',' && tokens[k].value !== ':') {
+              if ((tokens[k].value === '(' || tokens[k].value === '[' || tokens[k].value === '{') && match[k] >= 0) {
+                k = match[k] + 1;
+                continue;
+              }
+              k++;
+            }
+            continue;
+          }
+          k++;
+        }
+      }
+    }
+
+    const first = tokens[start].value;
+    if (first === 'def' || (first === 'async' && start + 1 < end && tokens[start + 1].value === 'def')) {
+      const nameIdx = first === 'async' ? start + 2 : start + 1;
+      if (nameIdx < end && tokens[nameIdx].value === 'pytest') return true;
+      const openParen = nameIdx + 1;
+      if (openParen < end && tokens[openParen].value === '(' && match[openParen] >= 0) {
+        const closeParen = match[openParen];
+        let p = openParen + 1;
+        while (p < closeParen) {
+          if (tokens[p].value === ',' || tokens[p].value === '/' || tokens[p].value === '*') {
+            p++;
+            continue;
+          }
+          if (tokens[p].value === 'pytest') return true;
+          if (tokens[p].type === 'id') p++;
+          while (p < closeParen && tokens[p].value !== ',') {
+            if ((tokens[p].value === '(' || tokens[p].value === '[' || tokens[p].value === '{') && match[p] >= 0) {
+              p = match[p] + 1;
+              continue;
+            }
+            p++;
+          }
+        }
+      }
+      return false;
+    }
+    if (first === 'class' && start + 1 < end && tokens[start + 1].value === 'pytest') return true;
+    if (first === 'from') {
+      let impIdx = -1;
+      for (let k = start + 1; k < end; k++) {
+        if (tokens[k].value === 'import') {
+          impIdx = k;
+          break;
+        }
+      }
+      if (impIdx >= 0) {
+        const bound = [];
+        for (let k = impIdx + 1; k < end; k++) {
+          const kv = tokens[k].value;
+          if (kv === '(' || kv === ')' || kv === ',' || kv === '*') continue;
+          if (kv === 'as' && k + 1 < end && tokens[k + 1].type === 'id') {
+            if (bound.length) bound[bound.length - 1] = tokens[k + 1].value;
+            else bound.push(tokens[k + 1].value);
+            k++;
+            continue;
+          }
+          if (tokens[k].type === 'id') bound.push(kv);
+        }
+        if (bound.includes('pytest')) return true;
+      }
+      return false;
+    }
+    if (first === 'import') {
+      let k = start + 1;
+      while (k < end) {
+        if (tokens[k].value === ',') {
+          k++;
+          continue;
+        }
+        if (tokens[k].type !== 'id') break;
+        const modRoot = tokens[k].value;
+        let dotted = modRoot;
+        k++;
+        while (k + 1 < end && tokens[k].value === '.' && tokens[k + 1].type === 'id') {
+          dotted += '.' + tokens[k + 1].value;
+          k += 2;
+        }
+        if (k + 1 < end && tokens[k].value === 'as' && tokens[k + 1].type === 'id') {
+          const alias = tokens[k + 1].value;
+          if (alias === 'pytest' && dotted !== 'pytest') return true;
+          k += 2;
+        }
+      }
+      return false;
+    }
+    if (first === 'for' || (first === 'async' && start + 1 < end && tokens[start + 1].value === 'for')) {
+      let k = first === 'async' ? start + 2 : start + 1;
+      let d = 0;
+      while (k < end) {
+        const kv = tokens[k].value;
+        if (kv === '(' || kv === '[' || kv === '{') d++;
+        else if (kv === ')' || kv === ']' || kv === '}') d--;
+        else if (d === 0 && kv === 'in') break;
+        else if (kv === 'pytest' && (k === start + 1 || tokens[k - 1].value !== '.')) return true;
+        k++;
+      }
+      return false;
+    }
+    if (first === 'with' || first === 'except' ||
+      (first === 'async' && start + 1 < end && tokens[start + 1].value === 'with')) {
+      let d = 0;
+      for (let k = start + 1; k < end; k++) {
+        const kv = tokens[k].value;
+        if (kv === '(' || kv === '[' || kv === '{') d++;
+        else if (kv === ')' || kv === ']' || kv === '}') d--;
+        else if (d === 0 && kv === ':') break;
+        else if (d === 0 && kv === 'as') {
+          let t = k + 1;
+          while (t < end && tokens[t].value !== ',' && tokens[t].value !== ':') {
+            if (tokens[t].value === 'pytest' && tokens[t - 1].value !== '.') return true;
+            t++;
+          }
+        }
+      }
+      return false;
+    }
+
+    // Plain / annotated assignment `pytest = ...`, `a, pytest = ...`, `pytest: T = ...`.
+    let d = 0;
+    let segStart = start;
+    for (let i = start; i < end; i++) {
+      const v = tokens[i].value;
+      if (v === '(' || v === '[' || v === '{') d++;
+      else if (v === ')' || v === ']' || v === '}') d--;
+      else if (d === 0 && v === '=') {
+        let lhsEnd = i;
+        let ld = 0;
+        for (let k = segStart; k < i; k++) {
+          const kv = tokens[k].value;
+          if (kv === '(' || kv === '[' || kv === '{') ld++;
+          else if (kv === ')' || kv === ']' || kv === '}') ld--;
+          else if (ld === 0 && kv === ':') {
+            lhsEnd = k;
+            break;
+          }
+        }
+        let bd = 0;
+        for (let k = segStart; k < lhsEnd; k++) {
+          const kv = tokens[k].value;
+          if (kv === '[') {
+            bd++;
+            continue;
+          }
+          if (kv === ']') {
+            if (bd > 0) bd--;
+            continue;
+          }
+          if (bd === 0 && kv === 'pytest' && (k === segStart || tokens[k - 1].value !== '.') &&
+            (k + 1 >= lhsEnd || (tokens[k + 1].value !== '.' && tokens[k + 1].value !== '['))) {
+            return true;
+          }
+        }
+        segStart = i + 1;
+      }
+    }
+    return false;
+  };
+
+  let stmtStart = 0;
+  let d = 0;
+  for (let i = 0; i <= tokens.length; i++) {
+    const atEnd = i === tokens.length;
+    const tok = atEnd ? null : tokens[i];
+    if (!atEnd && (tok.value === '(' || tok.value === '[' || tok.value === '{')) d++;
+    else if (!atEnd && (tok.value === ')' || tok.value === ']' || tok.value === '}')) {
+      if (d > 0) d--;
+    } else if (atEnd || tok.type === 'nl' || (d === 0 && tok.value === ';')) {
+      if (checkStmt(stmtStart, i)) return true;
+      stmtStart = i + 1;
+    }
+  }
+  return false;
+}
+
 // Single-pass O(n) Python line masker: preserves f-string `{expr}` interpolations as `( expr )`,
 // masks ordinary strings as ` STR `, strips comments, enforces balanced delimiters, and joins
 // multiline parenthesized/bracketed/braced expressions into logical lines.
@@ -3901,7 +5227,7 @@ function pySpanIsTainted(tokens, start, end, scopeStack) {
 // Validate every expression in `[start, end)` of a tokenized Python statement:
 // forbids `del`/`global`/`nonlocal`, ANY non-allowlisted attribute/subscript/chained/parenthesized call
 // (no fresh-local exemption), calls on tainted bindings, and walrus shadowing.
-function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeStack) {
+function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeStack, pytestShadowed = false) {
   let lambdaTainted = null;
   for (let i = start; i < end; i++) {
     const tok = tokens[i];
@@ -3976,7 +5302,8 @@ function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeSta
             return { ok: false, reason: 'disallowed Python attribute call on complex receiver: .' + pv };
           }
           const rootName = tokens[r].value;
-          const isSinglePytest = r === i - 3 && rootName === 'pytest' && pySafePytestAttrs.has(pv);
+          const isSinglePytest = r === i - 3 && rootName === 'pytest' &&
+            !pytestShadowed && pyLookupScope(scopeStack, 'pytest') === null && pySafePytestAttrs.has(pv);
           if (!isSinglePytest) {
             return { ok: false, reason: 'disallowed Python attribute call: ' + rootName + '.' + pv };
           }
@@ -3995,7 +5322,18 @@ function checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeSta
 }
 
 // Validate a single Python simple or compound statement (tokens `[start, end)`).
-function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel, isNewFile = false) {
+function checkPyStatementTokens(
+  tokens,
+  match,
+  start,
+  end,
+  beforeIdentifiers,
+  addedPyDefs,
+  scopeStack,
+  isTopLevel,
+  isNewFile = false,
+  pytestShadowed = false,
+) {
   while (start < end && tokens[start].value === ';') start++;
   while (end > start && tokens[end - 1].value === ';') end--;
   if (start >= end) return { ok: true, defParams: null };
@@ -4007,9 +5345,9 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
     if (v === '(' || v === '[' || v === '{') d++;
     else if (v === ')' || v === ']' || v === '}') d--;
     else if (d === 0 && v === ';') {
-      const left = checkPyStatementTokens(tokens, match, start, i, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel, isNewFile);
+      const left = checkPyStatementTokens(tokens, match, start, i, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel, isNewFile, pytestShadowed);
       if (!left.ok) return left;
-      const right = checkPyStatementTokens(tokens, match, i + 1, end, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel, isNewFile);
+      const right = checkPyStatementTokens(tokens, match, i + 1, end, beforeIdentifiers, addedPyDefs, scopeStack, isTopLevel, isNewFile, pytestShadowed);
       if (!right.ok) return right;
       const leftAllowed = Boolean(left.isTopImport || left.isPlainAssign);
       const rightAllowed = Boolean(right.isTopImport || right.isPlainAssign);
@@ -4072,7 +5410,7 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
             else if (pd === 0 && pv === ',') break;
             p++;
           }
-          const defCheck = checkPyExprRange(tokens, match, defStart, p, beforeIdentifiers, scopeStack);
+          const defCheck = checkPyExprRange(tokens, match, defStart, p, beforeIdentifiers, scopeStack, pytestShadowed);
           if (!defCheck.ok) return defCheck;
         }
       }
@@ -4091,7 +5429,7 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
     }
     if (colonIdx >= 0 && colonIdx + 1 < end) {
       const innerStack = [...scopeStack, { fresh: new Set(), tainted: new Set(params) }];
-      const inlineRes = checkPyStatementTokens(tokens, match, colonIdx + 1, end, beforeIdentifiers, addedPyDefs, innerStack, false);
+      const inlineRes = checkPyStatementTokens(tokens, match, colonIdx + 1, end, beforeIdentifiers, addedPyDefs, innerStack, false, isNewFile, pytestShadowed);
       if (!inlineRes.ok) return inlineRes;
     }
     return { ok: true, defParams: params };
@@ -4104,7 +5442,7 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
       return { ok: false, reason: 'shadows or duplicates Python class: ' + name };
     }
     addedPyDefs.add(name);
-    const exprCheck = checkPyExprRange(tokens, match, start + 2, end, beforeIdentifiers, scopeStack);
+    const exprCheck = checkPyExprRange(tokens, match, start + 2, end, beforeIdentifiers, scopeStack, pytestShadowed);
     if (!exprCheck.ok) return exprCheck;
     return { ok: true, defParams: null };
   }
@@ -4112,6 +5450,7 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
   // `from ... import ...` / `import ...`
   if (first === 'from' || first === 'import') {
     const bound = [];
+    let isCanonicalPytestImport = false;
     if (first === 'from') {
       let impIdx = -1;
       for (let k = start + 1; k < end; k++) {
@@ -4142,12 +5481,17 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
         }
         if (tokens[k].type !== 'id') return { ok: false, reason: 'unrecognized Python import clause' };
         let name = tokens[k].value;
+        let dotted = name;
         k++;
-        while (k + 1 < end && tokens[k].value === '.' && tokens[k + 1].type === 'id') k += 2;
+        while (k + 1 < end && tokens[k].value === '.' && tokens[k + 1].type === 'id') {
+          dotted += '.' + tokens[k + 1].value;
+          k += 2;
+        }
         if (k + 1 < end && tokens[k].value === 'as' && tokens[k + 1].type === 'id') {
           name = tokens[k + 1].value;
           k += 2;
         }
+        if (name === 'pytest' && dotted === 'pytest') isCanonicalPytestImport = true;
         bound.push(name);
       }
     }
@@ -4158,9 +5502,10 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
       }
       addedPyDefs.add(name);
       curScope.fresh.delete(name);
+      const keepPytest = name === 'pytest' && isCanonicalPytestImport;
       if (isNewFile && isTopLevel) {
-        if (name !== 'pytest') beforeIdentifiers.add(name);
-      } else if (name !== 'pytest') {
+        if (!keepPytest) beforeIdentifiers.add(name);
+      } else if (!keepPytest) {
         curScope.tainted.add(name);
       }
     }
@@ -4220,7 +5565,7 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
           }
         }
       }
-      const iterCheck = checkPyExprRange(tokens, match, inIdx + 1, headerEnd, beforeIdentifiers, scopeStack);
+      const iterCheck = checkPyExprRange(tokens, match, inIdx + 1, headerEnd, beforeIdentifiers, scopeStack, pytestShadowed);
       if (!iterCheck.ok) return iterCheck;
     } else if (headKeyword === 'with') {
       const curScope = scopeStack[scopeStack.length - 1];
@@ -4246,14 +5591,14 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
           }
         }
       }
-      const exprCheck = checkPyExprRange(tokens, match, headStart, headerEnd, beforeIdentifiers, scopeStack);
+      const exprCheck = checkPyExprRange(tokens, match, headStart, headerEnd, beforeIdentifiers, scopeStack, pytestShadowed);
       if (!exprCheck.ok) return exprCheck;
     } else {
-      const exprCheck = checkPyExprRange(tokens, match, headStart, headerEnd, beforeIdentifiers, scopeStack);
+      const exprCheck = checkPyExprRange(tokens, match, headStart, headerEnd, beforeIdentifiers, scopeStack, pytestShadowed);
       if (!exprCheck.ok) return exprCheck;
     }
     if (colonIdx >= 0 && colonIdx + 1 < end) {
-      const inlineRes = checkPyStatementTokens(tokens, match, colonIdx + 1, end, beforeIdentifiers, addedPyDefs, scopeStack, false);
+      const inlineRes = checkPyStatementTokens(tokens, match, colonIdx + 1, end, beforeIdentifiers, addedPyDefs, scopeStack, false, isNewFile, pytestShadowed);
       if (!inlineRes.ok) return inlineRes;
     }
     return { ok: true, defParams: null };
@@ -4274,7 +5619,7 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
   if (assignPositions.length) {
     const lastAssign = assignPositions[assignPositions.length - 1];
     const rhsStart = lastAssign + 1;
-    const rhsCheck = checkPyExprRange(tokens, match, rhsStart, end, beforeIdentifiers, scopeStack);
+    const rhsCheck = checkPyExprRange(tokens, match, rhsStart, end, beforeIdentifiers, scopeStack, pytestShadowed);
     if (!rhsCheck.ok) return rhsCheck;
     const rhsTainted = pySpanIsTainted(tokens, rhsStart, end, scopeStack);
 
@@ -4295,7 +5640,7 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
         }
       }
       // Check expressions inside subscript indices on LHS too (e.g. `fresh[CASES.clear()] = 1`).
-      const lhsExprCheck = checkPyExprRange(tokens, match, segStart, lhsEnd, beforeIdentifiers, scopeStack);
+      const lhsExprCheck = checkPyExprRange(tokens, match, segStart, lhsEnd, beforeIdentifiers, scopeStack, pytestShadowed);
       if (!lhsExprCheck.ok) return lhsExprCheck;
 
       let hasAttrOrSubscript = false;
@@ -4341,12 +5686,19 @@ function checkPyStatementTokens(tokens, match, start, end, beforeIdentifiers, ad
   }
 
   // Non-assignment statement (`assert ...`, expression call, `return ...`, etc.): validate every expression!
-  const exprCheck = checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeStack);
+  const exprCheck = checkPyExprRange(tokens, match, start, end, beforeIdentifiers, scopeStack, pytestShadowed);
   if (!exprCheck.ok) return exprCheck;
   return { ok: true, defParams: null };
 }
 
-function validatePythonLines(lines, isNewFile, beforeIdentifiers = new Set(), addedPyDefs = new Set(), pyTopTainted = new Set()) {
+function validatePythonLines(
+  lines,
+  isNewFile,
+  beforeIdentifiers = new Set(),
+  addedPyDefs = new Set(),
+  pyTopTainted = new Set(),
+  pytestShadowed = false,
+) {
   const raw = lines.join('\n');
   if (pyBanned.test(raw)) return { ok: false, reason: 'disallowed Python test skip/mock/directive' };
   if (raw.includes('"""') || raw.includes("'''")) return { ok: false, reason: 'multiline Python string in addition' };
@@ -4367,7 +5719,7 @@ function validatePythonLines(lines, isNewFile, beforeIdentifiers = new Set(), ad
     if (!tokens.length) continue;
 
     if (topDefHead.test(rawHead) && (!inNewDef || indent <= defIndent)) {
-      const defCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, true, isNewFile);
+      const defCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, true, isNewFile, pytestShadowed);
       if (!defCheck.ok) return defCheck;
       scopeStack.push({ indent, fresh: new Set(), tainted: new Set(defCheck.defParams || []) });
       inNewDef = true;
@@ -4378,7 +5730,7 @@ function validatePythonLines(lines, isNewFile, beforeIdentifiers = new Set(), ad
       if (rawHead.startsWith('@')) {
         return { ok: false, reason: 'disallowed Python decorator' };
       }
-      const stmtCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, false, isNewFile);
+      const stmtCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, false, isNewFile, pytestShadowed);
       if (!stmtCheck.ok) return stmtCheck;
       if (stmtCheck.defParams !== null) {
         scopeStack.push({ indent, fresh: new Set(), tainted: new Set(stmtCheck.defParams) });
@@ -4389,7 +5741,7 @@ function validatePythonLines(lines, isNewFile, beforeIdentifiers = new Set(), ad
     if (pyControlLine.test(rawHead) || rawHead.startsWith('@')) {
       return { ok: false, reason: 'disallowed Python decorator or control flow' };
     }
-    const topCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, true, isNewFile);
+    const topCheck = checkPyStatementTokens(tokens, match, 0, tokens.length, beforeIdentifiers, addedPyDefs, scopeStack, true, isNewFile, pytestShadowed);
     if (!topCheck.ok) return topCheck;
     if (isNewFile && (topCheck.isTopImport || topCheck.isPlainAssign)) {
       continue;
@@ -5603,8 +6955,16 @@ function checkTestFileChange(filename, status, beforeText, afterText, beforeScan
   }
 
   if (pyFile.test(filename)) {
+    const pytestShadowed = isPytestShadowed(afterText);
     if (isAdd) {
-      const check = validatePythonLines(splitNormalizedLines(afterText, false), true);
+      const check = validatePythonLines(
+        splitNormalizedLines(afterText, false),
+        true,
+        new Set(),
+        new Set(),
+        new Set(),
+        pytestShadowed,
+      );
       return check.ok ? null : 'disallowed addition in Python test (' + check.reason + ')';
     }
     const diff = extractPureAdditions(beforeText, afterText, false);
@@ -5614,7 +6974,7 @@ function checkTestFileChange(filename, status, beforeText, afterText, beforeScan
     const addedPyDefs = new Set();
     const pyTopTainted = new Set();
     for (const hunk of diff.hunks) {
-      const check = validatePythonLines(hunk.lines, false, beforeIdentifiers, addedPyDefs, pyTopTainted);
+      const check = validatePythonLines(hunk.lines, false, beforeIdentifiers, addedPyDefs, pyTopTainted, pytestShadowed);
       if (!check.ok) return 'disallowed addition in Python test (' + check.reason + ')';
     }
     return null;
@@ -5656,12 +7016,21 @@ function checkTestFileChange(filename, status, beforeText, afterText, beforeScan
     if (!diff.hunks.length) return null;
     const existingImports = cachedScan(beforeScans, filename, beforeText).allSpecifiers;
     const beforeIdentifiers = collectJsIdentifiers(beforeText);
+    const shadowedRoots = collectJsShadowedAllowlistRoots(afterText);
     const checkAllHunks = hunks => {
       const addedBindings = new Set();
       const topCallable = new Set();
       const topNonCallable = new Set();
       for (const hunk of hunks) {
-        const check = validateJsHunk(hunk, existingImports, beforeIdentifiers, addedBindings, topCallable, topNonCallable);
+        const check = validateJsHunk(
+          hunk,
+          existingImports,
+          beforeIdentifiers,
+          addedBindings,
+          topCallable,
+          topNonCallable,
+          { shadowedRoots },
+        );
         if (!check.ok) return check;
       }
       return { ok: true };
@@ -6633,6 +8002,28 @@ function checkAddedTestFileGuards(policy) {
     assert.deepEqual(helperRes.critical, ['src/test-util.ts'],
       helperStatus + ' framework helper must be critical in full');
   }
+
+  // Shadowed allowlist roots (builtins, framework/assertion roots, and Python pytest) must be critical,
+  // while real unshadowed builtins and non-shadowing object/destructuring keys stay non-critical.
+  checkAdded('tests/unit/added-shadow-object.test.ts',
+    vitestHeader + sharedImport + "test('s', () => { const Object = sharedRows; Object.keys(); });\n", true,
+    'shadowed Object root via const must be critical');
+  checkAdded('tests/unit/added-shadow-math-param.test.ts',
+    pwHeader + "test('s', ({ page: Math }) => { Math.max(); });\n", true,
+    'shadowed Math root via destructured param must be critical');
+  checkAdded('tests/unit/added-shadow-json-catch.test.ts',
+    vitestHeader + "test('s', () => { try { expect(1).toBe(1); } catch (JSON) { JSON.parse(); } });\n", true,
+    'shadowed JSON root via catch param must be critical');
+  checkAdded('tests/unit/added-shadow-pytest.py',
+    'def test_shadow(pytest):\n    pytest.raises(ValueError)\n', true,
+    'shadowed pytest parameter must be critical');
+  checkAdded('tests/unit/added-unshadowed-controls.test.ts',
+    vitestHeader + "test('c', ({ Math: page }: { Math: number }) => {\n" +
+    '  const obj = { Math: 1, Object: 2 };\n' +
+    '  expect(Math.max(page, 2)).toBe(2);\n' +
+    '  expect(Object.keys(obj)).toHaveLength(2);\n' +
+    '});\n', false,
+    'unshadowed builtins with object/destructuring keys must stay non-critical');
 }
 
 async function selfCheck(root, policy) {
