@@ -39,8 +39,8 @@ describe('public CI workflow contract', () => {
     expect(jobs['append-only'].steps.indexOf(prBase)).toBeLessThan(jobs['append-only'].steps.indexOf(changes));
     expect(jobs.unit.env.LOCAL_GATE_BASE_SHA).toBeUndefined();
     expect(jobs.unit.steps.find(step => step.id === 'lint_base').env.SELF_GATE_BASE).toBe('${{ steps.self_gate.outputs.base }}');
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_vitest', 'partition_selection', 'pr_base', 'pr_pin_attempt', 'provenance', 'typecheck', 'ui', 'unit']);
-    for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest']) {
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_visual', 'console_v2_vitest', 'partition_selection', 'pr_base', 'pr_pin_attempt', 'provenance', 'typecheck', 'ui', 'unit']);
+    for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest', 'console_v2_visual']) {
       expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
     expect(jobs.ui.needs).toBeUndefined();
@@ -252,7 +252,7 @@ describe('public CI workflow contract', () => {
 
   test('shares the locked workspace setup and keeps visual prerequisites first', () => {
     const { jobs } = workflow;
-    for (const name of ['unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'visual-baselines']) {
+    for (const name of ['unit', 'ui', 'build-console', 'build-portal-landing', 'e2e', 'console-v2-visual', 'visual-baselines']) {
       const setup = jobs[name].steps.find(step => step.uses?.startsWith('actions/setup-node@'));
       const install = jobs[name].steps.find(step => step.id === 'install');
       expect(setup.uses).toMatch(/^actions\/setup-node@[a-f0-9]{40}$/);
@@ -276,7 +276,7 @@ describe('public CI workflow contract', () => {
     const { jobs } = workflow;
     const portal = jobs['build-portal-landing'];
     const signedIn = readYaml(jobs['signed-in-browser'].uses).jobs.fieldops;
-    for (const job of [jobs.ui, jobs['build-console'], portal, jobs.e2e, jobs['visual-baselines'], signedIn]) {
+    for (const job of [jobs.ui, jobs['build-console'], portal, jobs.e2e, signedIn]) {
       const browser = job.steps.find(step => step.uses === setup);
       expect(browser?.name).toMatch(/^Install (lockfile-selected Chromium|Chromium for signed-in checks)$/);
       expect(browser.with?.warm).toBeUndefined();
@@ -366,7 +366,6 @@ describe('public CI workflow contract', () => {
         'Run browser tests: Console V2 seed-mode axe suite': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
         'Run browser tests: Console V2 seed-mode E2E': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
       },
-      'visual-baselines': { 'Regenerate visual baselines': gate },
       fieldops: {
         'Run the FieldOps driver journey': `matrix.shard.name == 'fieldops' && ${gate}`,
         'Run the Portal sender journeys': `\${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
@@ -504,7 +503,9 @@ describe('public CI workflow contract', () => {
     expect(command).toContain('good = set(needs) == expected');
     expect(command).toContain("allowed = {'success'}");
     expect(command).toContain("if name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':");
-    expect(command).toContain('affected_jobs = {}');
+    expect(command).toContain("affected_jobs = {'console-v2-visual': ('console_v2_visual',)}");
+    expect(command).toContain("elif name == 'console-v2-visual' and os.environ['VISUAL_INPUT'] == 'true':");
+    expect(result.steps[0].env.VISUAL_INPUT).toBe('${{ inputs.regenerate_visual_baselines == true }}');
     expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
@@ -548,11 +549,12 @@ describe('public CI workflow contract', () => {
       }
       return [name, { result: 'success' }];
     }));
-    return function check({ draft = false, full = false, replay = false, overrides = {}, missing, summary = os.devNull }, expected) {
+    return function check({ draft = false, full = false, replay = false, regen = false, overrides = {}, missing, summary = os.devNull }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
       if (!full) for (const name of fullJobs) needs[name] = { result: 'skipped' };
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
+      if (regen) Object.assign(needs, { 'visual-baselines': { result: 'success' }, 'console-v2-visual': { result: 'skipped' } });
       Object.assign(needs, overrides);
       if (missing) delete needs[missing];
       const result = spawnSync('bash', ['-c', gate.steps[0].run], {
@@ -564,7 +566,8 @@ describe('public CI workflow contract', () => {
           DATABASE_REQUESTED: String(full),
           DATABASE_REPLAY_REQUESTED: String(replay),
           AFFECTED_REQUESTED: String(!full),
-          VISUAL_REQUESTED: 'false',
+          VISUAL_REQUESTED: String(regen),
+          VISUAL_INPUT: String(regen),
           GITHUB_STEP_SUMMARY: summary,
         },
       });
@@ -618,6 +621,22 @@ describe('public CI workflow contract', () => {
     } }, 1);
     check({ full: true }, 0);
     check({ full: true, overrides: { unexpected: { result: 'success' } } }, 1);
+    // The Console V2 visual comparison blocks the gate unless the trusted selector or a regeneration request skips it.
+    check({ overrides: { 'console-v2-visual': { result: 'failure' } } }, 1);
+    check({ overrides: { 'console-v2-visual': { result: 'skipped' } } }, 1);
+    check({ full: true, overrides: { 'console-v2-visual': { result: 'failure' } } }, 1);
+    check({ full: true, overrides: { 'console-v2-visual': { result: 'skipped' } } }, 1);
+    check({ overrides: {
+      'append-only': { result: 'success', outputs: { console_v2_visual: 'false' } },
+      'console-v2-visual': { result: 'skipped' },
+    } }, 0);
+    check({ overrides: {
+      'append-only': { result: 'success', outputs: { console_v2_visual: 'false' } },
+      'console-v2-visual': { result: 'failure' },
+    } }, 1);
+    check({ full: true, regen: true }, 0);
+    check({ full: true, regen: true, overrides: { 'console-v2-visual': { result: 'success' } } }, 1);
+    check({ full: true, regen: true, overrides: { 'visual-baselines': { result: 'failure' } } }, 1);
     for (const result of ['failure', 'skipped', 'cancelled']) {
       check({ full: true, overrides: { 'append-only': { result } } }, 1);
       check({ overrides: { 'append-only': { result } } }, 1);
@@ -739,7 +758,7 @@ describe('public CI workflow contract', () => {
       expect(run(steps.find(step => step.id === 'changes')).status).toBe(0);
       const decision = fs.readFileSync(output, 'utf8');
       const selected = Object.fromEntries(decision.trim().split('\n').map(line => line.split('=')));
-      expect(selected).toEqual({ unit: 'true', ui: 'true', typecheck: 'true', console_v2_vitest: 'true' });
+      expect(selected).toEqual({ unit: 'true', ui: 'true', typecheck: 'true', console_v2_vitest: 'true', console_v2_visual: 'true' });
       const replay = gate.find(step => step.name === 'Recompute required jobs from the protected selector');
       expect(run(replay, { ...pin, SELECTOR: JSON.stringify(selected) }).status).toBe(0);
       expect(run(replay, { ...pin, SELECTOR: JSON.stringify({ ...selected, ui: 'false' }) }).status).toBe(1);

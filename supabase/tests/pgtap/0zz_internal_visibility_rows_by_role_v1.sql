@@ -77,21 +77,21 @@ BEGIN
     (v_case, v_org, 'support_case.created', NULL, 'open', u_sender,
       jsonb_build_object('fixture', 'case1-created', 'priority', 'medium', 'channel', 'in_app'), 1),
     (v_case, v_org, 'support_case.message_sent', 'open', 'open', u_sender,
-      jsonb_build_object('fixture', 'case1-inbound', 'support_message_id', gen_random_uuid(), 'direction', 'inbound', 'channel', 'in_app', 'has_body', true), 1),
+      jsonb_build_object('fixture', 'case1-inbound', 'support_message_id', gen_random_uuid(), 'direction', 'inbound', 'channel', 'in_app', 'has_body', true), 2),
     (v_case, v_org, 'support_case.message_sent', 'open', 'open', u_operator,
-      jsonb_build_object('fixture', 'case1-outbound', 'support_message_id', gen_random_uuid(), 'direction', 'outbound', 'channel', 'email', 'has_body', true), 1),
+      jsonb_build_object('fixture', 'case1-outbound', 'support_message_id', gen_random_uuid(), 'direction', 'outbound', 'channel', 'email', 'has_body', true), 3),
     (v_case, v_org, 'support_case.message_sent', 'open', 'open', u_operator,
-      jsonb_build_object('fixture', 'case1-internal', 'support_message_id', gen_random_uuid(), 'direction', 'internal', 'channel', 'internal', 'has_body', true), 1),
+      jsonb_build_object('fixture', 'case1-internal', 'support_message_id', gen_random_uuid(), 'direction', 'internal', 'channel', 'internal', 'has_body', true), 4),
     (v_case, v_org, 'support_case.message_sent', 'open', 'open', u_operator,
-      jsonb_build_object('fixture', 'case1-internal-channel', 'support_message_id', gen_random_uuid(), 'direction', 'outbound', 'channel', 'internal', 'has_body', true), 1),
+      jsonb_build_object('fixture', 'case1-internal-channel', 'support_message_id', gen_random_uuid(), 'direction', 'outbound', 'channel', 'internal', 'has_body', true), 5),
     (v_case, v_org, 'support_case.message_sent', 'open', 'open', u_operator,
-      jsonb_build_object('fixture', 'case1-no-direction', 'support_message_id', gen_random_uuid(), 'has_body', true), 1),
+      jsonb_build_object('fixture', 'case1-no-direction', 'support_message_id', gen_random_uuid(), 'has_body', true), 6),
     (v_case, v_org, 'support_case.updated', 'open', 'pending', u_operator,
-      jsonb_build_object('fixture', 'case1-status'), 2),
+      jsonb_build_object('fixture', 'case1-status'), 7),
     (v_sibling_case, v_org, 'support_case.created', NULL, 'open', u_sibling_sender,
       jsonb_build_object('fixture', 'case2-created', 'priority', 'medium', 'channel', 'in_app'), 1),
     (v_sibling_case, v_org, 'support_case.message_sent', 'open', 'open', u_operator,
-      jsonb_build_object('fixture', 'case2-internal', 'support_message_id', gen_random_uuid(), 'direction', 'internal', 'channel', 'internal', 'has_body', true), 1);
+      jsonb_build_object('fixture', 'case2-internal', 'support_message_id', gen_random_uuid(), 'direction', 'internal', 'channel', 'internal', 'has_body', true), 2);
 
   INSERT INTO public.domain_events (organization_id, event_type, resource_type, resource_id, payload) VALUES
     (v_org, 'support_case.message_sent', 'support_case', v_case,
