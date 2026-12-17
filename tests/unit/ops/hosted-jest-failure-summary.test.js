@@ -360,3 +360,56 @@ test.each([false, true])('a controlled Jest failure retains its verdict and comp
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
+
+test('consolidated JEST_SHARD=1/1 summary reports per-file results and unexpected failures across both logical Unit partitions', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hosted-jest-consolidated-summary-'));
+  try {
+    const sha = 'b'.repeat(40);
+    const reportsDir = path.join(temp, 'ci-reports');
+    fs.mkdirSync(reportsDir, { recursive: true });
+    fs.mkdirSync(path.join(temp, 'config/ci'), { recursive: true });
+    fs.writeFileSync(path.join(temp, 'config/ci/known-failures.txt'), '');
+    const file1 = 'tests/unit/one.test.js';
+    const file2 = 'tests/unit/two.test.js';
+    fs.writeFileSync(path.join(reportsDir, 'jest-results.unit.1-of-2.json'), JSON.stringify({
+      lane: 'unit', shard: '1/2', proposedDiagnostics: false, sha, ok: true, expected: 0, unexpected: 0,
+      suites: [{ file: file1, status: 'passed', tests: [{ id: identity(file1, 'passes'), fullName: 'passes', status: 'passed' }] }],
+    }));
+    fs.writeFileSync(path.join(reportsDir, 'jest-results.unit.2-of-2.json'), JSON.stringify({
+      lane: 'unit', shard: '2/2', proposedDiagnostics: false, sha, ok: false, expected: 0, unexpected: 1,
+      suites: [{ file: file2, status: 'failed', tests: [{ id: identity(file2, 'breaks'), fullName: 'breaks', status: 'failed' }] }],
+    }));
+    const stub = path.join(temp, 'stub.cjs');
+    fs.writeFileSync(stub, [
+      'require("node:child_process").spawnSync = (command, args) => {',
+      '  if (command === "git" && args.includes("show")) return { status: 0, stdout: "test(\\"breaks\\", () => {});" };',
+      '  return { status: 0, stdout: "" };',
+      '};',
+    ].join('\n'));
+    const summaryPath = path.join(temp, 'summary.md');
+    const url = 'https://github.com/MasarX/masarx-platform/actions/runs/12/artifacts/99';
+    const env = {
+      ...process.env, GITHUB_SHA: sha, JEST_SHARD: '1/1', GITHUB_STEP_SUMMARY: summaryPath,
+      JEST_ARTIFACT_URL: url, JEST_ARTIFACT_NAME: 'unit-summary-1-12-1', JEST_FAILURE_ROWS_REPORTED: '',
+    };
+    const failures = spawnSync(process.execPath, ['--require', stub, path.join(scripts, 'jest-failure-summary.cjs'), 'unit'], {
+      cwd: temp, encoding: 'utf8', timeout: 5000, env,
+    });
+    expect(failures.status).toBe(0);
+    const perFile = spawnSync(process.execPath, [path.join(scripts, 'jest-failure-summary.cjs'), 'unit', '--per-file'], {
+      cwd: temp, encoding: 'utf8', timeout: 5000, env,
+    });
+    expect(perFile.status).toBe(0);
+    expect(perFile.stdout.trim().split('\n')).toEqual([
+      `PASS ${file1} (1 passed, 0 failed, 0 not run)`,
+      `FAIL ${file2} (0 passed, 1 failed, 0 not run)`,
+    ]);
+    const summary = fs.readFileSync(summaryPath, 'utf8');
+    expect(summary).toContain('### Unexpected Jest assertion failures (1)');
+    expect(summary).toContain(`${file2} - breaks`);
+    expect(summary.match(/\[Complete Jest result artifact\]/g)).toHaveLength(1);
+    expect(summary).toContain('### Unit Jest per-file results');
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
