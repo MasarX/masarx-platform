@@ -1,4 +1,4 @@
-import type { loadDashboardWork } from "./dashboard-work";
+import { workTimestamp, type loadDashboardWork } from "./dashboard-work";
 import { focusRingClasses } from "./form-classes";
 import { formatAppDateTime, formatReferenceValue } from "./resource-utils";
 
@@ -31,6 +31,7 @@ export function DashboardWorkList({
         >
           <h3 className="font-semibold">{label(list.key)}</h3>
           {list.items?.length === 0 ? <p>{label("empty")}</p> : null}
+          {list.timeUnavailable ? <p role="status">{label("timeUnavailable")}</p> : null}
           <ul data-evidence-mask="record-id">
             {list.items?.map((item, index) => {
               const tracking = item.tracking_number ?? item.metadata?.tracking;
@@ -38,20 +39,15 @@ export function DashboardWorkList({
                 typeof tracking === "string" && tracking.trim() && !embeddedUuid.test(tracking)
                   ? tracking
                   : formatReferenceValue(String(item.id ?? item.shipment_id ?? ""));
-              const date =
-                item.due_at ??
-                item.promised_window_start_at ??
-                item.sla_due_at ??
-                item.collected_at ??
-                item.created_at;
-              const time = formatAppDateTime(date, locale, list.timeZone);
+              const date = workTimestamp(item);
+              const time = list.timeZone ? formatAppDateTime(date, locale, list.timeZone) : null;
               return (
                 <li
                   key={index}
                   className="flex flex-wrap items-center justify-between gap-2 border-b border-ui-border py-2"
                 >
                   <bdi className="break-all">{reference}</bdi>
-                  {typeof date === "string" && time ? (
+                  {date && time ? (
                     <bdi>
                       <time dateTime={date}>{time}</time>
                     </bdi>

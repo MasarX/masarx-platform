@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'r
 import { useQuery } from '@tanstack/react-query';
 import { useScopedSearch } from '@/hooks/useScopedSearch';
 import { getSupabaseClient } from '@/lib/supabase';
-import { visibleWorkQueues, loadDashboardWork, usesWorkCutoff } from '@masarx/ui/dashboard-work';
+import { visibleWorkQueues, loadDashboardWork } from '@masarx/ui/dashboard-work';
 import { DashboardWorkList } from '@masarx/ui/dashboard-work-list';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
@@ -480,21 +480,17 @@ export function WorkCountsStrip() {
     enabled: Boolean(client && queues.length),
     queryFn: async () => {
       if (!client) return null;
-      // ui_me carries the organization's timezone. The browser timezone
-      // can fall on another day. A platform lens uses its own policy.
-      let timeZone: string | undefined;
-      if (queues.some(usesWorkCutoff)) {
+      const readTimeZone = async () => {
         if (scope.type === 'platform') {
-          const { data } = await client.rpc('resolve_console_settings_v1', {
+          const { data, error } = await client.rpc('resolve_console_settings_v1', {
             p_category: 'tenant_default_timezone', p_context: { organization_id: scope.tenant },
           });
-          timeZone = data?.[0]?.value?.iana;
-        } else {
-          const { data, error } = await client.rpc('ui_me_v1');
-          if (!error) timeZone = data?.timezone;
+          return error ? null : data?.[0]?.value?.iana;
         }
-      }
-      return loadDashboardWork(client, queues, { ...scope, timeZone }, search);
+        const { data, error } = await client.rpc('ui_me_v1');
+        return error ? null : data?.timezone;
+      };
+      return loadDashboardWork(client, queues, { ...scope, readTimeZone }, search);
     },
   });
   const keys = new Set<string>();

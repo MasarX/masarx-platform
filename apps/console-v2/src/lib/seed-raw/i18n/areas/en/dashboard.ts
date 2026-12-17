@@ -64,6 +64,7 @@ const messages = {
       exceptions: 'Open exceptions',
       settlements: 'Settlements awaiting review',
       cod: 'COD to reconcile',
+      timeUnavailable: 'Times are unavailable because the organization’s time zone could not be loaded.',
       unavailable: 'Some counts could not be loaded. Refresh to try again.',
       empty: 'No items need attention.',
       back: 'Back to dashboard',

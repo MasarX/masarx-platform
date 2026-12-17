@@ -88,7 +88,7 @@ async function home(
                 })),
                 total: 52,
               }
-            : { items: [{ metadata: { tracking: "SAMPLE-42" } }], total: 1 },
+            : { items: [{ metadata: { tracking: "SAMPLE-42" }, collected_at: due }], total: 1 },
         error: null,
       };
     if (name === "ui_cod_to_reconcile_count_v1") return { data: 1, error: null };
@@ -262,6 +262,19 @@ describe.each(["en", "ar"] as const)("filtered work in %s", (locale) => {
     ).toBeInTheDocument();
   });
 
+  it("keeps late counts when an invalid zone prevents both day filters", async () => {
+    const rpc = await home("console", locale, { work: "late", at }, true, { zone: "Invalid/Zone" });
+    const copy = { en, ar }[locale].ui.dashboard.commandCenter.work;
+    const list = screen.getByRole("region", { name: copy.late });
+    expect(list).toHaveTextContent("REF-12349ABC");
+    expect(list.querySelector("time")).toBeNull();
+    expect(within(list).getByRole("status")).toHaveTextContent(copy.timeUnavailable);
+    expect(screen.getAllByTestId("home-work-count")).toHaveLength(2);
+    expect(rpc.mock.calls.filter(([name]) => name === "ui_dispatch_queue_v1")).toEqual([
+      ["ui_dispatch_queue_v1", { p_queue: "late_routes", p_as_of: at, p_limit: 25, p_offset: 0 }],
+    ]);
+  });
+
   it("requires pickup navigation in addition to shipment access", async () => {
     const rpc = await home("console", locale, { work: "pickups" }, true, { noPickupPage: true });
     expect(rpc.mock.calls.some(([, args]) => args?.p_queue === "pickups_due_today")).toBe(false);
@@ -309,6 +322,26 @@ describe.each(["en", "ar"] as const)("filtered work in %s", (locale) => {
     const copy = { en, ar }[locale].ui.dashboard.commandCenter.work;
     expect(screen.getByText(copy.previous)).toHaveAttribute("href", "?work=exceptions&offset=0");
     expect(screen.getByText(copy.next)).toHaveAttribute("href", "?work=exceptions&offset=50");
+  });
+
+  it.each([" ", "Invalid/Zone"])("keeps readable rows without a usable zone (%s)", async (zone) => {
+    const rpc = await home("console", locale, { work: "cod", timeZone: "UTC" }, false, { zone });
+    const copy = { en, ar }[locale].ui.dashboard.commandCenter.work;
+    const list = screen.getByRole("region", { name: copy.cod });
+    expect(list).toHaveTextContent("SAMPLE-42");
+    expect(list.querySelector("time")).toBeNull();
+    expect(within(list).getByRole("status")).toHaveTextContent(copy.timeUnavailable);
+    expect(screen.getAllByTestId("home-work-count")).toHaveLength(2);
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not use the home organization or URL as a platform tenant lens", async () => {
+    const rpc = await home("console", locale, { work: "unassigned", tenant: "other", at }, true, {
+      scope: "platform",
+    });
+    expect(rpc).not.toHaveBeenCalled();
+    const copy = { en, ar }[locale].ui.dashboard.commandCenter.work;
+    expect(screen.queryByRole("region", { name: copy.unassigned })).toBeNull();
   });
 
   it("opens the same reconciliation subset, with no second count read", async () => {

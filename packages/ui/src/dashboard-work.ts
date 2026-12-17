@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getUiDefaults } from "@masarx/config";
+import { resolveAppDateTimeFormatter } from "./resource-utils";
 import { MAX_WORK_COUNT_TILES } from "./work-count-tiles";
 
 // A navigation row can name a workbench without naming the list it reads.
@@ -64,8 +65,18 @@ type WorkScope = {
 type WorkPage = { path: string; resourceKey?: string | null };
 type RegistryEntry = { filters?: unknown; capability_read?: string | null };
 
+export function workTimestamp(item: Row) {
+  const value =
+    item.due_at ?? item.promised_window_start_at ?? item.sla_due_at ?? item.collected_at ?? item.created_at;
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function usesWorkDay(queue: Queue) {
+  return queue.key === "unassigned" || queue.key === "pickups";
+}
+
 export function usesWorkCutoff(queue: Queue) {
-  return queue.key === "unassigned" || "dispatch" in queue;
+  return usesWorkDay(queue) || queue.key === "late";
 }
 
 export function visibleWorkQueues(
@@ -199,7 +210,7 @@ async function readQueue(client: Client, queue: Queue, scope: WorkScope, at: str
 export async function loadDashboardWork(
   client: Client,
   selected: Queue[],
-  scope: WorkScope,
+  scope: WorkScope & { readTimeZone?: () => Promise<unknown> },
   search: Record<string, unknown>,
   now = new Date(),
 ) {
@@ -217,8 +228,22 @@ export async function loadDashboardWork(
   const start = Number.isSafeInteger(offset) && offset > 0 && offset <= 2147483647 ? offset : 0;
   const href = (queue: Queue, position = 0) =>
     `?work=${queue.key}${usesWorkCutoff(queue) ? "&at=" + encodeURIComponent(at) : ""}&offset=${position}`;
+  // Day filters need the zone before reading. Other queues only need it
+  // when the authorized page actually contains timestamps.
+  const resolveZone = async () => {
+    try {
+      const value = scope.readTimeZone ? await scope.readTimeZone() : scope.timeZone;
+      const zone = typeof value === "string" ? value.trim() : "";
+      return zone && resolveAppDateTimeFormatter(null, {}, zone) ? zone : null;
+    } catch {
+      // A failed lookup must not discard unrelated counts or use device time.
+      return null;
+    }
+  };
+  const needsDay = selected.some(usesWorkDay);
+  const readScope = { ...scope, timeZone: needsDay ? await resolveZone() : null };
   const reads = await Promise.allSettled(
-    selected.map((queue) => readQueue(client, queue, scope, at, queue === active ? start : undefined)),
+    selected.map((queue) => readQueue(client, queue, readScope, at, queue === active ? start : undefined)),
   );
   const counts = selected.map((queue, index) => {
     const result = reads[index];
@@ -230,12 +255,15 @@ export async function loadDashboardWork(
   });
   const result = active && reads[selected.indexOf(active)];
   const page = result?.status === "fulfilled" ? result.value : null;
+  const timed = page?.items.some(workTimestamp) ?? false;
+  const displayZone = timed && !needsDay ? await resolveZone() : readScope.timeZone;
   return {
     counts,
     list: active
       ? {
           key: active.key,
-          timeZone: scope.timeZone,
+          timeZone: displayZone,
+          timeUnavailable: timed && !displayZone,
           items: page?.items ?? null,
           previous: start > 0 ? href(active, Math.max(0, start - limit)) : null,
           next:

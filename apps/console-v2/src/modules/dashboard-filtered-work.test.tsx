@@ -24,9 +24,14 @@ const registry = {
 const dispatch = ['pickups.read', 'route_plans.read', 'shipments.read', 'routes.read', 'tasks.read'];
 const finance = roles.finance_viewer.required;
 
-function setup(work?: string, denied?: string, offset = 0) {
+function setup(
+  work?: string,
+  denied?: string,
+  offset = 0,
+  options: { zone?: string | null; items?: Record<string, unknown>[] } = {},
+) {
   vi.setSystemTime(new Date(at));
-  vi.spyOn(router, 'useScopedSearch').mockReturnValue({ work, at, offset });
+  vi.spyOn(router, 'useScopedSearch').mockReturnValue({ work, at, offset, tenant: 'other', timeZone: 'UTC' });
   const routes = [
     '/finance/settlements',
     '/finance/cod',
@@ -74,7 +79,8 @@ function setup(work?: string, denied?: string, offset = 0) {
             }),
             { status: 403, headers: { 'Content-Type': 'application/json' } },
           );
-        if (name === 'ui_me_v1') return reply({ timezone: 'Asia/Riyadh' });
+        if (name === 'ui_me_v1')
+          return reply({ timezone: options.zone === undefined ? 'Asia/Riyadh' : options.zone });
         if (name === 'ui_dispatch_queue_v1') {
           const args = JSON.parse(String(init?.body));
           const pickup = args.p_queue === 'pickups_due_today';
@@ -89,7 +95,10 @@ function setup(work?: string, denied?: string, offset = 0) {
         }
         if (name === 'ui_resource_metrics_v1') return reply({ total: 7 });
         if (name === 'ui_cod_to_reconcile_count_v1') return reply(0);
-        if (name === 'ui_list_resource_v1') return reply({ total: 7, items: [{ id: 'SAMPLE-31' }] });
+        if (name === 'ui_list_resource_v1') {
+          const items = options.items ?? [{ id: 'SAMPLE-31' }];
+          return reply({ total: options.items ? offset + items.length : 7, items });
+        }
         if (name !== 'ui_route_plan_delivery_wave_candidates_v1')
           throw new Error('Unexpected dashboard read');
         const count = 13;
@@ -219,6 +228,66 @@ describe.each(['en', 'ar'] as const)('dashboard queues in %s', (locale) => {
     ).toEqual([{ p_queue: 'late_routes', p_as_of: at }]);
   });
 
+  it.each([
+    ['cod', 'collected_at', finance],
+    ['settlements', 'created_at', finance],
+    ['exceptions', 'sla_due_at', ['shipments.read', 'tasks.read']],
+  ] as const)(
+    'shows the organization day for %s without cutoff queues',
+    async (work, field, capabilities) => {
+      const calls = setup(work, undefined, 50, { items: [{ id: 'ROW-50', [field]: due }] });
+      renderWithProviders(<WorkCountsStrip />, {
+        locale,
+        identity: { user: { access_scope_type: 'tenant' }, capabilities: [...capabilities] },
+      });
+      const list = await screen.findByRole('region', { name: copy[work] });
+      const time = list.querySelector('time');
+      expect(time).toHaveAttribute('datetime', due);
+      expect(time).toHaveTextContent(
+        new Intl.DateTimeFormat(locale, {
+          timeZone: 'Asia/Riyadh',
+          calendar: 'gregory',
+          hour12: true,
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        }).format(new Date(due)),
+      );
+      expect(within(list).getByText(copy.previous)).toHaveAttribute('href', '?work=' + work + '&offset=25');
+      const link = within(screen.getByTestId('dashboard-work-counts')).getByText(copy[work]).closest('a');
+      expect(link).toHaveTextContent(new Intl.NumberFormat(locale).format(51));
+      expect(calls.filter(({ url }) => url.pathname.endsWith('/ui_me_v1'))).toHaveLength(1);
+    },
+  );
+
+  it.each([null, '  ', 'Invalid/Zone'])('keeps counts and omits device time for zone %s', async (zone) => {
+    const calls = setup('cod', undefined, 0, { zone, items: [{ id: 'COD-50', collected_at: due }] });
+    renderWithProviders(<WorkCountsStrip />, {
+      locale,
+      identity: { user: { access_scope_type: 'tenant' }, capabilities: finance },
+    });
+    const list = await screen.findByRole('region', { name: copy.cod });
+    expect(list).toHaveTextContent('COD-50');
+    expect(list.querySelector('time')).toBeNull();
+    expect(within(list).getByRole('status')).toHaveTextContent(copy.timeUnavailable);
+    const tiles = within(screen.getByTestId('dashboard-work-counts')).getAllByRole('link');
+    expect(tiles[0]).toHaveTextContent(new Intl.NumberFormat(locale).format(7));
+    expect(tiles[1]).toHaveTextContent(new Intl.NumberFormat(locale).format(1));
+    expect(calls).toHaveLength(3);
+  });
+
+  it.each([undefined, 'pickups', 'cod'])('skips a zone read without displayed times for %s', async (work) => {
+    const calls = setup(work, undefined, 0, { items: [] });
+    renderWithProviders(<WorkCountsStrip />, {
+      locale,
+      identity: { user: { access_scope_type: 'tenant' }, capabilities: finance },
+    });
+    expect(await screen.findByTestId('dashboard-work-counts')).toBeInTheDocument();
+    expect(calls).toHaveLength(2);
+    expect(calls.some(({ url }) => url.pathname.endsWith('/ui_me_v1'))).toBe(false);
+    if (work === 'cod') expect(screen.getByText(copy.empty)).toBeInTheDocument();
+    else expect(screen.queryByRole('region', { name: copy.pickups })).toBeNull();
+  });
+
   it('uses the locked list and a readable reconciliation zero for finance', async () => {
     const calls = setup('settlements');
     renderWithProviders(<WorkCountsStrip />, {
@@ -342,4 +411,43 @@ it('keeps the route count when the organization time zone is unavailable', async
   expect(screen.getByRole('status')).toHaveTextContent(en.dashboard.work.unavailable);
   expect(calls).toHaveLength(2);
   expect(calls[1]?.body).toEqual({ p_queue: 'late_routes', p_as_of: at });
+});
+
+it('ignores the cutoff of a forbidden pickup link and needs no zone for late totals', async () => {
+  const calls = setup('pickups');
+  const now = '2026-03-03T00:00:00.000Z';
+  vi.setSystemTime(new Date(now));
+  renderWithProviders(<WorkCountsStrip />, {
+    identity: { user: { access_scope_type: 'tenant' }, capabilities: ['routes.read'] },
+  });
+  const link = within(await screen.findByTestId('dashboard-work-counts')).getByRole('link');
+  expect(link).toHaveAttribute('href', '/?work=late&at=' + encodeURIComponent(now) + '&offset=0');
+  expect(calls.map(({ body }) => body)).toEqual([{ p_queue: 'late_routes', p_as_of: now }]);
+});
+
+it('never substitutes a home or URL zone when a platform lens cannot read settings', async () => {
+  const calls = setup('cod', 'resolve_console_settings_v1', 0, {
+    items: [{ id: 'COD-50', collected_at: due }],
+  });
+  vi.spyOn(api, 'getReadRegistry').mockReturnValue({
+    cod_entries: {
+      ...registry.cod_entries,
+      filters: [...registry.cod_entries.filters, { key: 'organization_id', op: 'eq' }],
+    },
+  });
+  renderWithProviders(<WorkCountsStrip />, {
+    identity: {
+      user: { access_scope_type: 'platform', organization_id: 'home' },
+      scope: { tenant: { id: 'selected', label: 'Selected', rank: 2 } },
+      capabilities: ['cod.read'],
+    },
+  });
+  const list = await screen.findByRole('region', { name: en.dashboard.work.cod });
+  expect(list).toHaveTextContent('COD-50');
+  expect(list.querySelector('time')).toBeNull();
+  expect(within(list).getByRole('status')).toHaveTextContent(en.dashboard.work.timeUnavailable);
+  expect(calls.map(({ body }) => body)).toEqual([
+    expect.objectContaining({ p_filters: { needs_reconciliation: true, organization_id: 'selected' } }),
+    { p_category: 'tenant_default_timezone', p_context: { organization_id: 'selected' } },
+  ]);
 });

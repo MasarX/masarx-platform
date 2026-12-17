@@ -57,7 +57,10 @@ Links carry the queue name and page offset. The time-sensitive queues also
 carry the same UTC cutoff on each page. Each visit checks access again and
 resolves the organization’s time zone from the signed-in context. Links
 cannot specify a tenant, time zone or database filter. Rows can change
-between requests.
+between requests. Only the delivery day and pickup day filters require a
+zone before reading. Other lists resolve it when a row has a timestamp.
+If the zone is missing or invalid, the list keeps its references and
+shows a notice in place of times. Counts independent of the day still work.
 
 - Unassigned shipments use delivery candidates for the organization’s day.
   Open exceptions use the dispatch review list’s base filter.
