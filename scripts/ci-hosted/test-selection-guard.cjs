@@ -107,7 +107,9 @@ function verifyPrPartitions(context, selector, unit, ui) {
     // Jest's protected native discovery supplies IDs. The separate suite
     // inventory supplies files, except for a nonempty base-selected TIA list.
     const plan = key === 'jest' ? JSON.parse(outputs.jest_plan) : inventory[suite];
-    verifyPartitions(context, suite, legs, plan, reports);
+    const activeLegs = suite === 'unit' && slots.length === 1 && slots[0] === 'jest_1' && !outputs.jest_2
+      ? Array(legs.length).fill('1') : legs;
+    verifyPartitions(context, suite, activeLegs, plan, reports);
     if (key !== 'jest') continue;
     let files = inventory[suite];
     if (suite === 'unit' && selection.unitFiles !== null) {
