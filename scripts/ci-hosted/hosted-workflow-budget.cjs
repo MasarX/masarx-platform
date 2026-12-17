@@ -23,7 +23,7 @@ function matrixAxisWidth(matrix, id, event) {
 const conditionText = condition => String(condition ?? '').trim().replace(/^\$\{\{|\}\}$/g, '').trim();
 const conjunctionTail = String.raw`(?: && (?:[^|()]|\([^()]*\))+)?$`;
 const leadingEvent = new RegExp(String.raw`^github\.event_name (==|!=) '([a-z_]+)'` + conjunctionTail);
-const leadingBooleanInput = new RegExp(String.raw`^github\.event_name [!=]= '[a-z_]+' && (!?)inputs\.([a-z_]+)` + conjunctionTail);
+const leadingBooleanInput = new RegExp(String.raw`^(?:github\.event_name [!=]= '[a-z_]+' && )?(!?)inputs\.([a-z_]+)` + conjunctionTail);
 const booleanInput = condition => leadingBooleanInput.exec(conditionText(condition));
 
 function maxDispatchCases(jobs, event, callInputs, measure) {
@@ -312,5 +312,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 };

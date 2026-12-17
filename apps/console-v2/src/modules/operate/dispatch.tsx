@@ -25,8 +25,10 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type FormEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
+import { useRouter } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -1338,9 +1340,29 @@ export function DispatchModule() {
   const { scope, user } = useIdentity();
   const fmtList = useFmtList();
   const queryClient = useQueryClient();
+  const router = useRouter({ warn: false });
   const canRead = useCapability(CAP.ROUTES_READ);
+  const canReadRoutePlans = useCapability(CAP.ROUTE_PLANS_READ);
   const canWriteRoutes = useCapability(CAP.ROUTES_WRITE);
   const canCompleteTasks = useCapability(CAP.TASKS_COMPLETE);
+  const handleOpenRoutePlans = useCallback(
+    (event: ReactMouseEvent<HTMLAnchorElement>) => {
+      if (
+        !router ||
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        event.button !== 0
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void router.navigate({ to: '/operate/route-plans' as never });
+    },
+    [router],
+  );
   const drawer = useDrawer();
   const modal = useModal();
   const readQueryOptions = useMemo(() => ({ enabled: canRead }), [canRead]);
@@ -3783,6 +3805,25 @@ export function DispatchModule() {
       {t('dispatch.enrichmentWarning')}
     </div>
   ) : null;
+  const runsEmptyState = (
+    <StateView
+      kind="empty"
+      title={t('dispatch.runs.empty')}
+      hint={t(canReadRoutePlans ? 'dispatch.runs.emptyHint' : 'dispatch.runs.emptyNoAccessHint')}
+      action={
+        canReadRoutePlans ? (
+          <a
+            className="btn btn--primary"
+            href="/operate/route-plans"
+            onClick={handleOpenRoutePlans}
+          >
+            <Icon name="workflow" size={12} />
+            <span>{t('dispatch.runs.openRoutePlans')}</span>
+          </a>
+        ) : undefined
+      }
+    />
+  );
 
   return (
     <div className="page page--dispatch">
@@ -3873,6 +3914,7 @@ export function DispatchModule() {
               kpiCards={kpiCards}
               gateHintBanner={gateHintBanner}
               enrichmentWarningBanner={enrichmentWarningBanner}
+              runsEmptyState={runsEmptyState}
               scannerPanel={renderOpsScannerPanel()}
               insightRailContent={renderInsightRailContent()}
               routeRunLabel={routeRunLabel}
@@ -3940,7 +3982,7 @@ export function DispatchModule() {
             <StaleLabel live={live} />
             <NewRowsStrip count={heldRuns.newCount} path="live.newRuns" onShow={heldRuns.show} />
             <div className="pane__body" role="region" aria-labelledby="dispatch-pane-runs-title" tabIndex={0}>
-              {heldRuns.visible.map((r) => {
+              {heldRuns.visible.length === 0 ? runsEmptyState : heldRuns.visible.map((r) => {
                 const tone = statusTone('route_run_status', r.status) as
                   | 'good' | 'warn' | 'danger' | 'info' | 'neutral';
                 // W24 — Resolve through `v_route_run_directory` projection
@@ -4186,7 +4228,9 @@ export function DispatchModule() {
                   </button>
                 </div>
               ) : null}
-              {!activeStops.length ? (
+              {!activeRun ? (
+                <StateView kind="empty" hint={t('dispatch.stops.selectRun')} />
+              ) : !activeStops.length ? (
                 <div className="state__hint" style={{ padding: '20px', textAlign: 'center' }}>
                   {activeStopsRestricted
                     ? tCount('dispatch.stops.restricted', activeRunVisibleStopCount)

@@ -7,7 +7,7 @@ name: ci
   workflow_dispatch:
     inputs:
       regenerate_visual_baselines:
-        description: Regenerate restored visual specs using the audited local visual config
+        description: Regenerate Console V2 visual baseline candidates for Design review
         type: boolean
         required: false
         default: false
@@ -79,7 +79,7 @@ jobs:
           const { GITHUB_REPOSITORY: repo, GITHUB_SHA: tested_sha, GITHUB_WORKFLOW_REF: workflow,
             GITHUB_WORKFLOW_SHA: workflow_sha, GITHUB_RUN_ID: run_id, GITHUB_RUN_ATTEMPT: attempt,
             GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD } = process.env;
-          const leg = (process.env.JEST_SHARD || process.env.PGTAP_SHARD || '').split('/')[0];
+          const leg = process.env.RUNNER_LEG || (process.env.PGTAP_SHARD || '').split('/')[0];
           const sha = /^[a-f0-9]{40}$/;
           const id = /^[1-9]\d*$/;
           const pr = event === 'pull_request';
@@ -336,12 +336,14 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     outputs:
       provenance: ${{ steps.evidence.outputs.provenance }}
+      partition_selection: ${{ steps.partition_selector.outputs.partition_selection }}
       pr_base: ${{ steps.pr-base.outputs.base }}
       pr_pin_attempt: ${{ steps.pr-base.outputs.attempt }}
       typecheck: ${{ steps.changes.outputs.typecheck }}
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
       console_v2_vitest: ${{ steps.changes.outputs.console_v2_vitest }}
+      console_v2_visual: ${{ steps.changes.outputs.console_v2_visual }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -370,7 +372,9 @@ jobs:
           fi
           dir="$RUNNER_TEMP/guards"
           mkdir -p "$dir/scripts/ci-hosted" "$dir/config/ci"
-          for file in scripts/ci-hosted/{base-guard,target-policy,self-gate,pr-metadata-check,identity-guard}.cjs config/ci/commit-identities.json; do
+          for file in scripts/ci-hosted/{base-guard,target-policy,self-gate,pr-metadata-check,identity-guard}.cjs \
+            scripts/ci-hosted/{jest,jest-discovery,jest-file-wall,diagnostics,file-cost,shard-completeness,test-selection-guard,vitest,vitest-discovery}.cjs \
+            config/ci/commit-identities.json; do
             [[ "$(git ls-tree "$base" -- "$file")" == '100644 blob '* ]] || { echo "::error::Missing plain guard $file"; exit 1; }
             git show "$base:$file" > "$dir/$file"
             [[ -s "$dir/$file" ]] || exit 1
@@ -419,10 +423,16 @@ jobs:
             [[ -s "$selector_dir/$file" ]] || exit 1
           done
           gates=$(node "$selector_dir/changes.cjs" "$base")
-          for gate in unit ui typecheck console_v2_vitest; do
+          # A base selector without the visual gate (before #683) runs the visual check.
+          grep -q '^console_v2_visual=' <<< "$gates" || gates+=$'\nconsole_v2_visual=true'
+          for gate in unit ui typecheck console_v2_vitest console_v2_visual; do
             [[ "$(grep -c "^$gate=" <<< "$gates")" == 1 ]]
             grep -Ex "$gate=(true|false)" <<< "$gates" >> "$GITHUB_OUTPUT"
           done
+      - name: Plan selected partitions with the pinned workspace graph
+        id: partition_selector
+        if: github.event_name == 'pull_request'
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia --partition-plan
       - name: Migrations are append-only
         timeout-minutes: 1
         run: |
@@ -453,7 +463,7 @@ jobs:
         run: |
           if ! git diff --quiet "$BASE" HEAD -- scripts/ci-hosted/{changes,workspace-tia}.cjs; then
             proposal=$(node scripts/ci-hosted/changes.cjs "$BASE")
-            for key in unit ui typecheck console_v2_vitest; do
+            for key in unit ui typecheck console_v2_vitest console_v2_visual; do
               [[ "$(grep -c "^$key=" <<< "$proposal")" == 1 ]]
               value=$(grep -Ex "$key=(true|false)" <<< "$proposal")
               if [[ "$value" == "$key=false" && "$(jq -r --arg key "$key" '.[$key]' <<< "$PROTECTED")" != false ]]; then
@@ -497,6 +507,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/ci-hosted-test-cache
           key: ${{ steps.helper_task_cache.outputs.cache-primary-key }}
+      - name: Check test budgets
+        timeout-minutes: 1
+        run: |
+          node --test scripts/ci-hosted/test-budgets.test.cjs
+          node scripts/ci-hosted/test-budgets.cjs
       - name: Check deploy branch references
         timeout-minutes: 1
         run: node scripts/ci-hosted/deploy-branch-refs.cjs
@@ -539,13 +554,14 @@ jobs:
   unit:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
     outputs:
+      jest_plan: ${{ matrix.shard == 1 && steps.jest_gate.outputs.plan || '' }}
+      jest_1: ${{ matrix.shard == 1 && steps.jest_gate.outputs.reports || '' }}
+      partition_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.partition_inventory || '' }}
       ui_inventory: ${{ matrix.shard == 1 && steps.suite_coverage.outputs.ui_inventory || '' }}
       self_gate_unit_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.unit || '' }}
-      self_gate_unit_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.unit || '' }}
       provenance_1: ${{ matrix.shard == 1 && steps.evidence.outputs.provenance || '' }}
       provenance_2: ${{ matrix.shard == 2 && steps.evidence.outputs.provenance || '' }}
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
-      self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -654,13 +670,14 @@ jobs:
       - *timing_work
       - name: Run subject
         id: jest_gate
-        timeout-minutes: 5
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 7 || 5 }}
         if: >-
           ${{ !cancelled() && steps.install.outcome == 'success' && steps.unit_subject.outputs.present == 'true'
           && (steps.deno.outcome == 'success' || steps.deno.outcome == 'skipped')
           && (steps.edge_lock_fixture.outcome == 'success' || steps.edge_lock_fixture.outcome == 'skipped') }}
         env:
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
+          PR_PARTITION_PROOF: &pr_proof ${{ github.event_name == 'pull_request' }}
           TIA_MODE: ${{ steps.self_gate.outputs.tia_mode }}
           TIA_TEST_FILES: ${{ steps.self_gate.outputs.affected_unit_tests }}
         run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit
@@ -690,10 +707,12 @@ jobs:
             | .tests[] | select(.fullName | contains("checks the frozen Edge lock with a "))
             | "\(.status) \(.fullName)"' ci-reports/jest-results.unit.*-of-*.json
       - name: Check proposed test-result capture
+        timeout-minutes: 3
         if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.unit_subject.outputs.present == 'true' }}
         env:
           JEST_DIAGNOSTIC_PROPOSAL: '1'
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
+          JEST_SHARD: '8/8'
         run: |
           if ! git diff --quiet HEAD^1 HEAD -- scripts/ci-hosted/jest.cjs scripts/ci-hosted/jest-discovery.cjs scripts/ci-hosted/test-selection-guard.cjs scripts/ci-hosted/diagnostics.cjs scripts/ci-hosted/jest-file-wall.cjs scripts/ci-hosted/file-cost.cjs; then
             node scripts/ci-hosted/jest.cjs unit
@@ -733,6 +752,7 @@ jobs:
         id: suite_coverage
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}
         env:
+          PR_PARTITION_PROOF: *pr_proof
           UI_REQUESTED: ${{ steps.self_gate.outputs.ui != 'false' }}
         run: node scripts/ci-hosted/suite-coverage.cjs
       - name: Upload Ui Jest suite inventory
@@ -828,15 +848,22 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1]' || '[1, 2]') }}
     env:
       HOSTED_JEST_LANE: unit
       JEST_ARTIFACT_NAME: unit-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+      RUNNER_LEG: ${{ matrix.shard }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   ui:
     name: Ui Jest (${{ matrix.shard }}/${{ strategy.job-total }})
     outputs:
+      jest_plan: ${{ matrix.shard == 1 && steps.jest_gate.outputs.plan || '' }}
+      jest_1: ${{ matrix.shard == 1 && steps.jest_gate.outputs.reports || '' }}
+      jest_2: ${{ matrix.shard == 2 && steps.jest_gate.outputs.reports || '' }}
+      vitest_1: ${{ matrix.shard == 1 && steps.vitest.outputs.reports || '' }}
+      vitest_2: ${{ matrix.shard == 2 && steps.vitest.outputs.reports || '' }}
+      fieldops_1: ${{ matrix.shard == 1 && steps.fieldops.outputs.reports || '' }}
       shard_count: ${{ strategy.job-total }}
       # Each matrix leg owns a distinct output key.
       ui_shard_1: ${{ matrix.shard == 1 && steps.ui_coverage.outputs.report || '' }}
@@ -923,6 +950,7 @@ jobs:
         if: steps.jest.outputs.present == 'true'
         id: jest_gate
         env:
+          PR_PARTITION_PROOF: *pr_proof
           UI_JEST_PROGRESS: '1'
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-ui
         run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui
@@ -981,10 +1009,16 @@ jobs:
         if: >-
           ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success'
           && (env.FULL_CI == 'true' || steps.self_gate.outputs.console_v2_vitest != 'false') }}
-        run: node scripts/ci-hosted/vitest.cjs ${{ matrix.shard }}/${{ strategy.job-total }}
+        id: vitest
+        env:
+          PR_PARTITION_PROOF: *pr_proof
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/vitest.cjs" ${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Run FieldOps UI tests
         if: ${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}
-        run: node scripts/ci-hosted/jest.cjs ui:fieldops
+        id: fieldops
+        env:
+          PR_PARTITION_PROOF: *pr_proof
+        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/jest.cjs" ui:fieldops
       - name: Install lockfile-selected Chromium
         id: chromium
         if: ${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}
@@ -1006,9 +1040,9 @@ jobs:
             echo "Preview sweep locale: $locale"
             SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
               sed -u -nE \
-                -e '/^SWEEP (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (session|loading|empty|error|denied|complete)$/p' \
-                -e '/^SWEEP-GEOM (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied) [0-9]+ [0-9]+ (-?[0-9]+\.[0-9]{3} ){2}([0-9]+\.[0-9]{3} ){2}(0\.[0-9]{9}|1\.000000000)$/p' \
-                -e '/^SWEEP-FAIL (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied) (new-session|new-context|route-guard|session-cookie|init-session|new-page|open-shell|shell-theme|open-mobile-menu|follow-route-link|close-mobile-menu|open-route|signed-in|marker|marker-in-view|language|direction|theme|mask-covered|screenshot|close-context)$/p' \
+                -e '/^SWEEP (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (session|loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create|complete)$/p' \
+                -e '/^SWEEP-GEOM (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create) [0-9]+ [0-9]+ (-?[0-9]+\.[0-9]{3} ){2}([0-9]+\.[0-9]{3} ){2}(0\.[0-9]{9}|1\.000000000)$/p' \
+                -e '/^SWEEP-FAIL (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create) (new-session|new-context|route-guard|session-cookie|init-session|new-page|open-shell|shell-theme|open-mobile-menu|follow-route-link|close-mobile-menu|open-route|signed-in|marker|marker-in-view|language|direction|theme|mask-covered|screenshot|close-context)$/p' \
                 -e 's/^SWEEP-ERROR (Error: )?strict mode violation: .* resolved to ([0-9]+) elements:$/SWEEP-ERROR strict mode violation: resolved to \2 elements/p' \
                 -e 's/^SWEEP-ERROR *(Error: |- )?(expect\(locator\)\.toBeVisible\(\) failed|Timeout: +[0-9]+ms|Target page, context or browser has been closed|Page crashed|Frame was detached|Execution context was destroyed, most likely because of a navigation)\.?$/SWEEP-ERROR \2/p'
           done
@@ -1057,6 +1091,7 @@ jobs:
       HOSTED_JEST_LANE: ui
       JEST_ARTIFACT_NAME: ui-summary-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
       FULL_CI: *full_ci
+      RUNNER_LEG: ${{ matrix.shard }}
       JEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   build-console:
@@ -1284,8 +1319,45 @@ jobs:
       run_smoke: true
       run_writes: true
 
+  console-v2-visual:
+    name: Console V2 visual baselines
+    # After e2e so the two browser jobs never share a full-run runner wave (hosted job budget).
+    needs: [append-only, e2e]
+    if: ${{ !inputs.regenerate_visual_baselines && !cancelled() && needs.append-only.result == 'success' && (github.event_name != 'pull_request' || needs.append-only.outputs.console_v2_visual != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - *timing_begin
+      - name: Detect Console V2 visual subject
+        id: subject
+        run: node scripts/ci-hosted/tasks.cjs visual-preflight && printf '%s\n' 'present=true' >> "$GITHUB_OUTPUT"
+      - *timing_node
+      - *setup_npm
+      - *timing_install
+      - *install_locked
+      - *timing_work
+      # The digest-pinned Playwright image supplies the lockfile Chromium build and the fonts the baselines use.
+      - name: Compare Console V2 visual baselines
+        id: compare
+        timeout-minutes: 12
+        run: node scripts/ci-hosted/tasks.cjs visual-compare
+      - *timing_report
+      - name: Upload Console V2 visual differences
+        if: ${{ failure() && steps.compare.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: console-v2-visual-diff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/console-v2/test-results/visual/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+          include-hidden-files: false
+
   visual-baselines:
-    name: Visual baselines (manual, prerequisites required)
+    name: Console V2 visual baseline candidates (manual)
     if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -1304,13 +1376,8 @@ jobs:
       - name: Check visual prerequisites before installation
         run: node scripts/ci-hosted/tasks.cjs visual-preflight
       - *install_locked
-      - name: Install lockfile-selected Chromium
-        id: chromium
-        uses: ./.github/actions/ci-chromium
-      - *chromium_install_failure
       - *timing_work
       - name: Regenerate visual baselines
-        if: steps.chromium.outcome == 'success'
         run: node scripts/ci-hosted/tasks.cjs visual
       - *timing_report
       - name: Upload visual-baselines
@@ -1318,15 +1385,14 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: visual-baselines-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            tests/e2e/**/*-snapshots/*.png
+          path: apps/console-v2/tests/visual/**/*-snapshots/*.png
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
 
   ci-gate:
     name: ci-gate
-    needs: [database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, visual-baselines]
+    needs: [database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, console-v2-visual, visual-baselines]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1345,6 +1411,8 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           AFFECTED_REQUESTED: ${{ github.event_name == 'pull_request' }}
           VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
+          # Any regeneration request skips the compare job, including one refused on another branch.
+          VISUAL_INPUT: ${{ inputs.regenerate_visual_baselines == true }}
         run: |
           python3 -I - <<'PY'
           import json, os, sys, time
@@ -1352,18 +1420,18 @@ jobs:
           needs = json.loads(os.environ['NEEDS_JSON'])
           full_jobs = {'database-build', 'database-replay-build', 'database-pgtap', 'build-console', 'build-portal-landing',
                        'e2e', 'signed-in-browser', 'fieldops-android-detox'}
-          expected = full_jobs | {'append-only', 'unit', 'ui', 'visual-baselines'}
+          expected = full_jobs | {'append-only', 'unit', 'ui', 'console-v2-visual', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
           if draft:
-              print('Draft pull request. Checks run when the pull request is marked ready for review.')
-          good = set(needs) == expected
+              print('::error::Mark this pull request ready for review to run Tier 1 checks and any required critical-change verdict.')
+          good = set(needs) == expected and not draft
           selector = needs.get('append-only', {})
           gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}
           # unit and ui start at t=0 and self-gate internally (typecheck and lint stay always-on),
           # so neither job may be skipped on a ready PR.
-          affected_jobs = {}
+          affected_jobs = {'console-v2-visual': ('console_v2_visual',)}
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
@@ -1372,6 +1440,8 @@ jobs:
               elif name == inactive_build:
                   allowed = {'skipped'}
               elif name == 'visual-baselines' and os.environ['VISUAL_REQUESTED'] != 'true':
+                  allowed = {'skipped'}
+              elif name == 'console-v2-visual' and os.environ['VISUAL_INPUT'] == 'true':
                   allowed = {'skipped'}
               elif (os.environ['AFFECTED_REQUESTED'] == 'true' and name in affected_jobs
                       and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):
@@ -1386,13 +1456,15 @@ jobs:
               ui_out = needs.get('ui', {}).get('outputs', {})
               for key, expected_val in (
                   ('self_gate_unit_1', expected_unit),
-                  ('self_gate_unit_2', expected_unit),
                   ('self_gate_ui_1', expected_ui),
-                  ('self_gate_ui_2', expected_ui),
               ):
                   actual = unit_out.get(key, '')
                   if actual != expected_val:
                       print(f'unit.{key}: {actual!r} != append-only {expected_val!r}; FAIL')
+                      good = False
+              for key in ('self_gate_unit_2', 'self_gate_ui_2'):
+                  if unit_out.get(key, ''):
+                      print(f'unit.{key}: unexpected leg-2 output on PR; FAIL')
                       good = False
               for key in ('self_gate_ui_1', 'self_gate_ui_2'):
                   actual = ui_out.get(key, '')
@@ -1441,8 +1513,12 @@ jobs:
                ['unit', 'ui', 'typecheck', 'console_v2_vitest'].some(key => !['true', 'false'].includes(selector[key])))) {
             throw new Error('Invalid selection or PR pin');
           }
-          for (const [job, outputs] of [['unit', unit], ['ui', reports]]) {
-            for (const leg of ['1', '2']) {
+          const unitLegs = process.env.GITHUB_EVENT_NAME === 'pull_request' ? ['1'] : ['1', '2'];
+          if (process.env.GITHUB_EVENT_NAME === 'pull_request' && unit.provenance_2) {
+            throw new Error('Unexpected unit provenance');
+          }
+          for (const [job, outputs, legs] of [['unit', unit, unitLegs], ['ui', reports, ['1', '2']]]) {
+            for (const leg of legs) {
               if (!matches(JSON.parse(outputs['provenance_' + leg]), job, leg)) throw new Error('Invalid ' + job + ' provenance');
             }
           }
@@ -1533,10 +1609,18 @@ jobs:
           SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
         run: |
           result=$(cd "$RUNNER_TEMP/parents.git" && node "$GITHUB_WORKSPACE/scripts/ci-hosted/changes.cjs" "$VERDICT_BASE")
-          for key in unit ui typecheck console_v2_vitest; do
+          grep -q '^console_v2_visual=' <<< "$result" || result+=$'\nconsole_v2_visual=true'
+          for key in unit ui typecheck console_v2_vitest console_v2_visual; do
             expected=$(grep -Ex "$key=(true|false)" <<< "$result")
             [[ "$expected" == "$key=$(jq -r --arg key "$key" '.[$key]' <<< "$SELECTOR")" ]] || { echo "::error::Incorrect $key selection"; exit 1; }
           done
+      - name: Verify logical partitions using the pinned base
+        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
+        env:
+          SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
+          UNIT_SHARDS: ${{ toJSON(needs.unit.outputs) }}
+          UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
+        run: node scripts/ci-hosted/test-selection-guard.cjs --verify-pr
       - name: Check pull request title and body format
         id: pr-metadata
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.verdict-checkout.outcome == 'success' }}

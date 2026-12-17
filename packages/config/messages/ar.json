@@ -687,7 +687,17 @@
     },
     "breadcrumbs": {
       "home": "الرئيسية",
-      "ariaLabel": "مسار التنقل"
+      "ariaLabel": "مسار التنقل",
+      "segments": {
+        "new": "جديد",
+        "edit": "تعديل",
+        "invite": "دعوة",
+        "request": "طلب",
+        "manage": "إدارة",
+        "install": "تثبيت",
+        "publish": "نشر",
+        "decide": "قرار"
+      }
     },
     "theme": {
       "label": "المظهر",
@@ -4686,6 +4696,7 @@
       "clientIdPlaceholder": "معرّف UUID للعميل",
       "senderIdLabel": "معرّف المرسل",
       "senderIdPlaceholder": "معرّف UUID للمرسل (اختياري)",
+      "serviceTypePlaceholder": "توصيل",
       "serviceOffering": "عرض الخدمة",
       "selectActiveOffering": "اختر عرضًا نشطًا",
       "noActiveOfferings": "لا توجد عروض نشطة متاحة",

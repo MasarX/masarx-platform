@@ -100,6 +100,9 @@ const criticalInputs = [
   'tests/unit/ops/hosted-pgtap-shard-balance.test.js',
   'tests/unit/ops/hosted-workflow-budget.test.js',
   'tests/unit/ops/main-fast-guard-workflow.test.js',
+  'tests/unit/ops/nightly-full-hosted-dispatch.test.js',
+  'tests/unit/ops/nightly-full-hosted-shards.test.js',
+  'tests/unit/ops/nightly-full.fixture.js',
   'tests/unit/ops/nightly-full.test.js',
   'tests/unit/ops/review-verdict.test.js',
   'tests/unit/ops/review-verdict-paths.json',
@@ -107,6 +110,9 @@ const criticalInputs = [
   'tests/unit/ops/ui-flake-quarantine.test.js',
   'tests/unit/ops/workspace-tia.test.js',
   'tests/unit/ops/nightly-workflow.test.js',
+  'tests/unit/ops/public-ci-workflow-evidence.test.js',
+  'tests/unit/ops/public-ci-workflow-gates.test.js',
+  'tests/unit/ops/public-ci-workflow.fixture.js',
   'tests/unit/ops/public-ci-workflow.test.js',
   'tests/unit/ops/unit-layer-purity.test.js',
   'tests/unit/ops/workflow-timeout-limits.test.js',
@@ -177,7 +183,7 @@ test.each([
   'config/tooling/jest.worker-url-transformer.js',
   // DEV/local/QA/internal tooling scripts (outside public ingress & CI-executed scripts)
   ...examples.ordinary,
-  'tooling/delivery/ci_slot.py',
+  'tooling/delivery/pr_hour.py',
 ])('changing %s leaves the path outside the verdict requirement', async filename => {
   expect(matchesCriticalPath(policy, filename)).toBe(false);
   await expect(verdictWithoutReview(filename)).resolves.toBe('No critical files changed');

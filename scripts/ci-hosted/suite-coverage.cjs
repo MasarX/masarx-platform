@@ -7,12 +7,13 @@ const os = require('node:os');
 const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, integrationShardFiles, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
-const { verifyShardPartition } = require('./shard-completeness.cjs');
+const { verifyShardPartition, prLayout, evidence, partitionPlan, takeProofOutput } = require('./shard-completeness.cjs');
 const { checkCollection, checkAssignments, checkCommand } = require('./test-selection-guard.cjs');
-const { discoverJest, collectedIds } = require('./jest.cjs');
+const { discoverJest, collectedIds, weightedJestShard } = require('./jest.cjs');
 const { checkDeadlines, bounded, runnerDeadline } = require('./test-deadlines.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
 const { assertRunContext, fileEvidence } = require('./ui-jest-coverage.cjs');
+const { matrixAxisValues } = require('./hosted-workflow-budget.cjs');
 
 const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -277,7 +278,7 @@ function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
     requireBrowser(portal, 'env ' + mode + 'FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" npm run test:e2e:fieldops --');
   }
   assert.match(runner, /^  first=\$\(find apps\/console-v2\/tests\/visual -type f .* -iname '\*\.spec\.\*' -o -iname '\*\.test\.\*' .* -print -quit\) \|\| exit 1$/m);
-  assert.equal(requireBrowser(portal, 'console_v2 true test:visual --'), 'if has_console_v2_visual_specs; then');
+  assert.equal(requireBrowser(portal, 'node scripts/ci-hosted/tasks.cjs visual-compare'), 'if has_console_v2_visual_specs; then');
   assert(lines.includes('npm run "$script" --workspace @masarx/console-v2 "$@"'));
   const consoleScript = 'playwright test --config=playwright.e2e.config.ts';
   assert.equal(visual['test:e2e:console:seed'], consoleScript + ' --grep-invert @live-readiness');
@@ -286,7 +287,7 @@ function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
   checkCommand(visual['test:a11y']);
   checkCommand(visual.test);
   assert.equal(visual['test:visual'], 'playwright test --config=' + path.basename(visualConfig));
-  // Snapshot maintenance uses the identical config. public-ci's visual-baselines targets legacy apps.
+  // Snapshot maintenance uses the identical config: public-ci's visual-baselines job runs this update script.
   assert.equal(visual['test:visual:update'], visual['test:visual'] + ' --update-snapshots');
   assert(require('../ci/nightly-result.cjs').configuredExclusions().some(row => row.suites?.includes('test:visual:update')));
 }
@@ -334,12 +335,32 @@ function nightlyCoverage(files, covered) {
     'apps/console-v2/package.json#test:visual', 'apps/console-v2/package.json#test:visual:update']) covered.add(entry);
 }
 
+function jestInventory(lane, files, shards, listJest, base) {
+  const assignments = shards.map(index => {
+    const shard = index + '/' + shards.length;
+    return weightedJestShard(files, shard, lane, base) ?? listJest('--shard=' + shard)
+      .map(file => path.relative(process.cwd(), file).split(path.sep).join('/'));
+  });
+  if (lane === 'ui') return checkUiShards(files, assignments).map(fileEvidence);
+  verifyShardPartition(files, assignments, { label: 'Unit Jest', minShards: 2 });
+  return assignments.map(evidence);
+}
+
 function ciCoverage(files, quarantine) {
   const ci = workflow('public-ci');
   const deploy = workflow('deploy');
   const covered = new Set();
   let uiFiles;
   let uiShards;
+  const partitions = {};
+  const logicalShards = suite => {
+    const { job, legs } = prLayout[suite];
+    const prMatrix = matrixAxisValues(ci.jobs[job].strategy.matrix.shard, 'pull_request');
+    const fullMatrix = matrixAxisValues(ci.jobs[job].strategy.matrix.shard, 'schedule');
+    assert.deepEqual(prMatrix.map(String), [...new Set(legs)], 'Wrong runner matrix for ' + suite);
+    assert.deepEqual(fullMatrix.map(String), legs.map((_, index) => String(index + 1)), 'Wrong full-suite runner matrix for ' + suite);
+    return legs.map((_, index) => index + 1);
+  };
   const browserFiles = new Set();
   const step = (job, command) => ciStep(ci, job, command, 'ci-gate');
   const addScripts = (manifest, scripts) => scripts.forEach(name => covered.add(manifest + '#' + name));
@@ -347,7 +368,7 @@ function ciCoverage(files, quarantine) {
   for (const [job, kind, config, command] of [
     ['unit', 'unit', 'jest.config.unit.js', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit'],
     ['ui', 'ui', 'jest.config.ui.js', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui'],
-    ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'node scripts/ci-hosted/jest.cjs ui:fieldops'],
+    ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/jest.cjs" ui:fieldops'],
   ]) {
     step(job, command);
     checkCommand(readJson('package.json').scripts['test:' + kind]);
@@ -355,16 +376,14 @@ function ciCoverage(files, quarantine) {
     const inventory = listJest();
     const coveredFiles = addFiles(covered, inventory);
     if (kind === 'ui:fieldops') {
-      collectedIds(discoverJest('test:' + kind, kind, process.env), coveredFiles, process.cwd());
-    } else if (kind === 'unit') {
-      const shards = ci.jobs[job].strategy.matrix.shard;
-      verifyShardPartition(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)),
-        { label: 'Unit Jest', minShards: 2 });
-    } else if (kind === 'ui') {
-      const shards = ci.jobs[job].strategy.matrix.shard;
-      uiShards = checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)))
-        .map(files => fileEvidence(files.map(file => path.relative(process.cwd(), file).split(path.sep).join('/'))));
-      uiFiles = coveredFiles.sort();
+      const ids = collectedIds(discoverJest('test:' + kind, kind, process.env), coveredFiles, process.cwd());
+      partitions[kind] = [{ files: evidence(coveredFiles), ids: evidence(ids) }];
+    } else {
+      partitions[kind] = jestInventory(kind, coveredFiles, logicalShards(kind), listJest);
+      if (kind === 'ui') {
+        uiShards = partitions.ui;
+        uiFiles = coveredFiles.sort();
+      }
     }
     covered.add('config/tooling/' + config);
     addScripts('package.json', ['test:' + kind]);
@@ -381,12 +400,14 @@ function ciCoverage(files, quarantine) {
   addScripts('package.json', loadScripts);
 
   const workspace = 'apps/console-v2';
-  const vitest = step('ui', 'node scripts/ci-hosted/vitest.cjs ${{ matrix.shard }}/${{ strategy.job-total }}');
+  const vitest = step('ui', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/vitest.cjs" ${{ matrix.shard }}/${{ strategy.job-total }}');
   checkCommand(readJson(workspace + '/package.json').scripts.test);
-  const consoleV2Files = addFiles(covered, listJson(process.execPath,
-    [path.resolve(__dirname, 'vitest-discovery.cjs'), ...ci.jobs.ui.strategy.matrix.shard.map(String)], {
+  const discovery = listJson(process.execPath,
+    [path.resolve(__dirname, 'vitest-discovery.cjs'), ...logicalShards('vitest').map(String)], {
       cwd: workspace, env: { ...process.env, ...vitest.env }, timeout: 480000,
-    }));
+    });
+  const consoleV2Files = addFiles(covered, discovery.files);
+  partitions.vitest = discovery.assignments;
   covered.add(workspace + '/vitest.config.ts');
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
@@ -484,6 +505,9 @@ function ciCoverage(files, quarantine) {
 
   step('visual-baselines', 'node scripts/ci-hosted/tasks.cjs visual-preflight');
   step('visual-baselines', 'node scripts/ci-hosted/tasks.cjs visual');
+  // Ready PRs touching Console V2 inputs and every full run compare the committed baselines.
+  step('console-v2-visual', 'node scripts/ci-hosted/tasks.cjs visual-compare');
+  addFiles(browserFiles, playwrightFiles(visualConfig, process.env));
   assert.equal(ci.jobs['signed-in-browser'].uses, './.github/workflows/signed-in-browser.yml');
   assert(ci.jobs['ci-gate'].needs.includes('signed-in-browser'));
   nightlyCoverage(files, browserFiles);
@@ -559,13 +583,15 @@ function ciCoverage(files, quarantine) {
       for (const file of testFiles) covered.add(file);
     }
   }
-  return { covered, consoleV2Files, uiFiles, uiShards };
+  return { covered, consoleV2Files, uiFiles, uiShards, partitions };
 }
 
 function main() {
   const publishUiInventory = process.env.UI_REQUESTED === 'true';
-  const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, GITHUB_OUTPUT: output } = process.env;
-  if (publishUiInventory) assertRunContext(run, sha);
+  const { GITHUB_RUN_ID: run, GITHUB_SHA: sha } = process.env;
+  const publishPartitions = process.env.PR_PARTITION_PROOF === 'true';
+  if (publishUiInventory || publishPartitions) assertRunContext(run, sha);
+  const output = publishPartitions ? takeProofOutput() : process.env.GITHUB_OUTPUT;
   selfCheck();
   if (process.argv[2] === '--self-check') return;
   const flakes = require('../ops/ci/ui-flake-quarantine.js').loadUiFlakeQuarantine();
@@ -578,12 +604,21 @@ function main() {
   const discovered = inventory(files);
   checkDeadlines(files, discoveredTest);
   const quarantine = readJson(policyPath);
-  const { covered, consoleV2Files, uiFiles, uiShards } = ciCoverage(files, quarantine);
+  const { covered, consoleV2Files, uiFiles, uiShards, partitions } = ciCoverage(files, quarantine);
   const errors = coverageErrors(discovered, covered, quarantine, new Date().toISOString().slice(0, 10));
   if (errors.length) throw new Error(errors.join('\n'));
-  if (publishUiInventory) {
+  if (publishUiInventory || publishPartitions) {
     const checkout = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     if (checkout !== sha) throw new Error('Invalid Ui Jest inventory checkout');
+  }
+  if (publishPartitions) {
+    const provenance = JSON.parse(process.env.GATE_PROVENANCE);
+    for (const suite of ['ui:fieldops', 'vitest']) {
+      partitions[suite] = partitionPlan(provenance, suite, partitions[suite]);
+    }
+    fs.appendFileSync(output, 'partition_inventory=' + JSON.stringify({ provenance, ...partitions }) + '\n');
+  }
+  if (publishUiInventory) {
     fs.mkdirSync('ci-reports', { recursive: true });
     fs.writeFileSync('ci-reports/ui-inventory.json', JSON.stringify({ sha, files: uiFiles }));
     if (output) fs.appendFileSync(output, `ui_inventory=${JSON.stringify({ provenance: JSON.parse(process.env.GATE_PROVENANCE), run, sha, shards: uiShards })}\n`);
@@ -602,4 +637,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { checkPreviewLegs, playwrightCases, inventory, hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };
+module.exports = { jestInventory, checkPreviewLegs, playwrightCases, inventory, hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };

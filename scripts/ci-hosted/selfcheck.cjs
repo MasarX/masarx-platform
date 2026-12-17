@@ -532,7 +532,7 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 22;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
@@ -552,24 +552,35 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 
 // Exercise the proposed map at HEAD even when the PR runner uses the target's policy.
 {
-  const { measuredDefault, shardSkew } = require('./shard-completeness.cjs');
+  const { measuredDefault, shardSkew, evidence } = require('./shard-completeness.cjs');
   const { testMatch } = require('../../config/tooling/jest.config.unit.js');
   const files = fs.globSync(testMatch, { cwd: root }).map(file => file.split(path.sep).join('/'));
-  const shards = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard;
+  const shards = matrixAxisValues(readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard, 'schedule');
   const head = targetBase({});
   const { seconds } = require('../../config/ci/jest-unit-timings.json');
   assert.ok(Object.values(seconds).every(value => Number.isFinite(value) && value > 0));
   const plan = shards.map(index => weightedJestShard(files, index + '/' + shards.length, 'unit', head));
   assert.deepEqual(plan.flat().sort(), files.sort());
+  const { jestInventory } = require('./suite-coverage.cjs');
+  assert.deepEqual(jestInventory('unit', files, shards, () => assert.fail('Expected weighted Unit inventory'), head), plan.map(evidence));
   const fallback = measuredDefault(seconds);
   const loads = plan.map(group => group.reduce((sum, file) => sum + (seconds[file] ?? fallback), 0));
   assert.ok(shardSkew(loads).ok, 'Unbalanced Unit Jest shard estimates in seconds: ' + loads.join(', '));
 }
 
+const { prLayout } = require('./shard-completeness.cjs');
+const publicJobs = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs;
+for (const { job, output, legs } of Object.values(prLayout)) {
+  const prShards = matrixAxisValues(publicJobs[job].strategy.matrix.shard, 'pull_request').map(String);
+  for (const leg of new Set(legs)) {
+    assert.ok(prShards.includes(leg), 'Missing physical ' + job + ' leg ' + leg);
+    assert.ok(publicJobs[job].outputs[output + '_' + leg], 'Missing partition output for ' + output + ' leg ' + leg);
+  }
+}
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-// unit and ui start at t=0 in parallel with append-only (+1 concurrent PR wave vs sequential waterfall),
+// unit (1 consolidated PR leg) and ui (2 shards) start at t=0 in parallel with append-only,
 // and pr-hygiene.yml runs 1 PR report job (+1).
-assert.equal(prAdmission.planned, 10);
+assert.equal(prAdmission.planned, 9);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
@@ -584,7 +595,7 @@ assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bu
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
-  './.github/workflows/main-fast-guard.yml': 4,
+  './.github/workflows/main-fast-guard.yml': 5,
   './.github/workflows/privacy-on-push.yml': 1,
   './.github/workflows/pr-hygiene.yml': 1,
 });
@@ -610,9 +621,16 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 21, schedule: 21 })) {
+for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 22, schedule: 22 })) {
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
 }
+// A leading negated input guard skips its job only in the dispatch case that sets the input.
+const inputToggle = {
+  regenerate: { if: "github.event_name == 'workflow_dispatch' && inputs.flag" },
+  compare: { if: "${{ !inputs.flag && !cancelled() }}" },
+};
+assert.equal(countHostedJobs(inputToggle, 'pull_request'), 1);
+assert.equal(countHostedJobs(inputToggle, 'workflow_dispatch'), 1);
 
 const syntheticMatrix = { index: [1, 2], exclude: [{ index: 1 }], include: [{ index: 3 }] };
 assert.equal(matrixAxisWidth(syntheticMatrix, 'shard'), 2);

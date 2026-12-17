@@ -1,6 +1,14 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { checkCollection, checkAssignments } = require('./test-selection-guard.cjs');
+const path = require('node:path');
+const { evidence } = require('./shard-completeness.cjs');
+const { checkCollection, checkAssignments, caseKey } = require('./test-selection-guard.cjs');
+
+// Runner workspaces can have different absolute roots.
+function partitionCases(cases) {
+  const rows = cases.map(row => ({ ...row, file: path.relative(process.cwd(), row.file).split(path.sep).join('/') }));
+  return { files: [...new Set(rows.map(row => row.file))], ids: rows.map(caseKey) };
+}
 
 function nativeCases(testModules, collecting) {
   const cases = [];
@@ -44,11 +52,14 @@ async function discover({ shards, shard }) {
       assignments.push(selected.flatMap(spec => byFile.get(spec.moduleId)));
     }
     checkAssignments(cases, assignments);
-    return files;
+    return { files, assignments: assignments.map(rows => {
+      const partition = partitionCases(rows);
+      return { files: evidence(partition.files), ids: evidence(partition.ids) };
+    }) };
   } finally {
     await ctx.close();
   }
 }
 
 if (require.main === module) discover({ shards: process.argv.slice(2).map(Number) }).then(files => console.log(JSON.stringify(files)));
-module.exports = { discover, nativeCases };
+module.exports = { discover, nativeCases, partitionCases };

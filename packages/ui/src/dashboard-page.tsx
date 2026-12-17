@@ -1039,167 +1039,168 @@ export async function DashboardPage({
           )}
         </div>
       </Section>
-      <Section
-        title={t("details.title")}
-        variant="plain"
-        collapsible
-        defaultOpen={false}
-        collapseKey="dashboard.details"
-        testId={`${testIdPrefix}-account-details`}
-      >
-        <h3 className="text-xs font-semibold text-ui-muted">
-          {t("sections.overviewTitle")}
-        </h3>
-        <div className="mt-2 grid gap-4 lg:grid-cols-3">
-          <div
-            className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-ui-accent bg-ui-accent-soft/20 p-5"
-          >
-            <div className="text-xs font-medium text-ui-muted">
-              {t("identityTitle")}
-            </div>
-            <div className="mt-2 flex min-w-0 items-center gap-1">
-              <div
-                data-evidence-mask="dashboard-identity"
-                className="min-w-0 break-all text-sm font-semibold text-ui-ink"
-              >
-                <bdi>{formatValue(me.user?.email, t)}</bdi>
+      {/* The closed details still give their hidden children a box below the page. Mask the
+          section itself so the mask follows the visible summary or open details. */}
+      <div data-evidence-mask="dashboard-identity">
+        <Section
+          title={t("details.title")}
+          variant="plain"
+          collapsible
+          defaultOpen={false}
+          collapseKey="dashboard.details"
+          testId={`${testIdPrefix}-account-details`}
+        >
+          <h3 className="text-xs font-semibold text-ui-muted">
+            {t("sections.overviewTitle")}
+          </h3>
+          <div className="mt-2 grid gap-4 lg:grid-cols-3">
+            <div
+              className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-ui-accent bg-ui-accent-soft/20 p-5"
+            >
+              <div className="text-xs font-medium text-ui-muted">
+                {t("identityTitle")}
               </div>
-              {copyIds.user ? (
-                <CopyFieldButton
-                  value={copyIds.user}
-                  label={t("details.userIdLabel")}
-                  locale={locale}
-                  className="opacity-100"
-                />
-              ) : null}
-            </div>
-            <div className="mt-2 text-xs text-ui-muted">
-              {t("identityRole", {
-                role: resolveUiRoleLabel(me.user?.user_type, { locale, messages, lookupRows: roleLookupRows }),
-              })}
-            </div>
-          </div>
-          <div
-            className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-success))] bg-[rgb(var(--ui-success)/0.08)] p-5"
-          >
-            <div className="text-xs font-medium text-ui-muted">
-              {t("scopeTitle")}
-            </div>
-            <div className="mt-2 flex min-w-0 items-center gap-1">
-              <div
-                data-evidence-mask="dashboard-identity"
-                className="min-w-0 break-words text-sm font-semibold text-ui-ink"
-              >
-                {resolveScopeLabel(me, t)}
-              </div>
-              {copyIds.scope ? (
-                <CopyFieldButton
-                  value={copyIds.scope}
-                  label={t("details.scopeIdLabel")}
-                  locale={locale}
-                  className="opacity-100"
-                />
-              ) : null}
-            </div>
-            {orgName || copyIds.org ? (
               <div className="mt-2 flex min-w-0 items-center gap-1">
-                {orgName ? (
-                  <div
-                    data-evidence-mask="dashboard-identity"
-                    className="min-w-0 break-words text-xs text-ui-muted"
-                  >
-                    {t("scopeOrg", { org: orgName })}
-                  </div>
-                ) : null}
-                {copyIds.org ? (
+                <div
+                  className="min-w-0 break-all text-sm font-semibold text-ui-ink"
+                >
+                  <bdi>{formatValue(me.user?.email, t)}</bdi>
+                </div>
+                {copyIds.user ? (
                   <CopyFieldButton
-                    value={copyIds.org}
-                    label={t("details.orgIdLabel")}
+                    value={copyIds.user}
+                    label={t("details.userIdLabel")}
                     locale={locale}
                     className="opacity-100"
                   />
                 ) : null}
               </div>
-            ) : null}
-          </div>
-          <div className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-info))] bg-[rgb(var(--ui-info)/0.08)] p-5">
-            <div className="text-xs font-medium text-ui-muted">
-              {t("capabilitiesTitle")}
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Badge tone="accent">
-                {t("capabilitiesActive", { count: String(capabilities.size) })}
-              </Badge>
-              <Badge>
-                {t("capabilitiesResources", { count: registryCount })}
-              </Badge>
-            </div>
-            <div className="mt-3 flex min-w-0 items-center gap-1">
-              <div
-                data-testid={`${testIdPrefix}-settings-resolution`}
-                className="text-xs text-ui-muted"
-              >
-                {copyIds.settings ? t("settingsWorkspace") : t("settingsDefault")}
+              <div className="mt-2 text-xs text-ui-muted">
+                {t("identityRole", {
+                  role: resolveUiRoleLabel(me.user?.user_type, { locale, messages, lookupRows: roleLookupRows }),
+                })}
               </div>
-              {copyIds.settings ? (
-                <CopyFieldButton
-                  value={copyIds.settings}
-                  label={t("details.settingsIdLabel")}
-                  locale={locale}
-                  className="opacity-100"
-                />
+            </div>
+            <div
+              className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-success))] bg-[rgb(var(--ui-success)/0.08)] p-5"
+            >
+              <div className="text-xs font-medium text-ui-muted">
+                {t("scopeTitle")}
+              </div>
+              <div className="mt-2 flex min-w-0 items-center gap-1">
+                <div
+                  className="min-w-0 break-words text-sm font-semibold text-ui-ink"
+                >
+                  {resolveScopeLabel(me, t)}
+                </div>
+                {copyIds.scope ? (
+                  <CopyFieldButton
+                    value={copyIds.scope}
+                    label={t("details.scopeIdLabel")}
+                    locale={locale}
+                    className="opacity-100"
+                  />
+                ) : null}
+              </div>
+              {orgName || copyIds.org ? (
+                <div className="mt-2 flex min-w-0 items-center gap-1">
+                  {orgName ? (
+                    <div
+                      className="min-w-0 break-words text-xs text-ui-muted"
+                    >
+                      {t("scopeOrg", { org: orgName })}
+                    </div>
+                  ) : null}
+                  {copyIds.org ? (
+                    <CopyFieldButton
+                      value={copyIds.org}
+                      label={t("details.orgIdLabel")}
+                      locale={locale}
+                      className="opacity-100"
+                    />
+                  ) : null}
+                </div>
               ) : null}
             </div>
-          </div>
-        </div>
-        <h3 className="mt-6 text-xs font-semibold text-ui-muted">
-          {t("contextHealthTitle")}
-        </h3>
-        <div
-          className="mt-2 grid gap-3 sm:grid-cols-2"
-          data-testid={`${testIdPrefix}-health`}
-        >
-          {healthChecks.map((check) => (
-            <div
-              key={check.id}
-              className={cn(
-                "rounded-lg border border-ui-border/60 p-4",
-                check.status === "ok"
-                  ? "bg-[rgb(var(--ui-success)/0.10)]"
-                  : check.status === "warn"
-                    ? "bg-[rgb(var(--ui-warning)/0.10)]"
-                    : check.status === "error"
-                      ? "bg-[rgb(var(--ui-danger)/0.10)]"
-                      : "bg-ui-highlight/40",
-              )}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="text-sm font-semibold text-ui-ink">
-                  {check.label}
-                </div>
-                <Badge
-                  tone={
-                    check.status === "ok"
-                      ? "success"
-                      : check.status === "warn"
-                        ? "warning"
-                        : check.status === "error"
-                          ? "danger"
-                          : "neutral"
-                  }
-                >
-                  {check.status === "ok"
-                    ? t("health.ok")
-                    : check.status === "error"
-                      ? t("health.blocked")
-                      : t("health.review")}
+            <div className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-info))] bg-[rgb(var(--ui-info)/0.08)] p-5">
+              <div className="text-xs font-medium text-ui-muted">
+                {t("capabilitiesTitle")}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Badge tone="accent">
+                  {t("capabilitiesActive", { count: String(capabilities.size) })}
+                </Badge>
+                <Badge>
+                  {t("capabilitiesResources", { count: registryCount })}
                 </Badge>
               </div>
-              <div className="mt-2 text-xs text-ui-muted">{check.detail}</div>
+              <div className="mt-3 flex min-w-0 items-center gap-1">
+                <div
+                  data-testid={`${testIdPrefix}-settings-resolution`}
+                  className="text-xs text-ui-muted"
+                >
+                  {copyIds.settings ? t("settingsWorkspace") : t("settingsDefault")}
+                </div>
+                {copyIds.settings ? (
+                  <CopyFieldButton
+                    value={copyIds.settings}
+                    label={t("details.settingsIdLabel")}
+                    locale={locale}
+                    className="opacity-100"
+                  />
+                ) : null}
+              </div>
             </div>
-          ))}
-        </div>
-      </Section>
+          </div>
+          <h3 className="mt-6 text-xs font-semibold text-ui-muted">
+            {t("contextHealthTitle")}
+          </h3>
+          <div
+            className="mt-2 grid gap-3 sm:grid-cols-2"
+            data-testid={`${testIdPrefix}-health`}
+          >
+            {healthChecks.map((check) => (
+              <div
+                key={check.id}
+                className={cn(
+                  "rounded-lg border border-ui-border/60 p-4",
+                  check.status === "ok"
+                    ? "bg-[rgb(var(--ui-success)/0.10)]"
+                    : check.status === "warn"
+                      ? "bg-[rgb(var(--ui-warning)/0.10)]"
+                      : check.status === "error"
+                        ? "bg-[rgb(var(--ui-danger)/0.10)]"
+                        : "bg-ui-highlight/40",
+                )}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="text-sm font-semibold text-ui-ink">
+                    {check.label}
+                  </div>
+                  <Badge
+                    tone={
+                      check.status === "ok"
+                        ? "success"
+                        : check.status === "warn"
+                          ? "warning"
+                          : check.status === "error"
+                            ? "danger"
+                            : "neutral"
+                    }
+                  >
+                    {check.status === "ok"
+                      ? t("health.ok")
+                      : check.status === "error"
+                        ? t("health.blocked")
+                        : t("health.review")}
+                  </Badge>
+                </div>
+                <div className="mt-2 text-xs text-ui-muted">{check.detail}</div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      </div>
     </PageContainer>
   );
 }

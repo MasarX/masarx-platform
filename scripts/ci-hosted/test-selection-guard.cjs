@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { verifyShardPartition } = require('./shard-completeness.cjs');
+const { prLayout, verifyShardPartition, verifyPartitions } = require('./shard-completeness.cjs');
 
 function checkCommand(command) {
   // Include npm-forwarded, shell-quoted, kebab-case and attached short options.
@@ -99,4 +99,45 @@ function checkAssignments(expected, shards) {
   });
 }
 
-module.exports = { checkCommand, checkSource, checkResults, checkCollection, checkAssignments };
+function verifyPrPartitions(context, selector, unit, ui) {
+  assert(['true', 'false'].includes(selector.unit) && ['true', 'false'].includes(selector.ui), 'Missing PR selection');
+  const selection = JSON.parse(selector.partition_selection);
+  assert.deepEqual(selection.provenance, { ...context, producer_job: 'append-only', leg: '' }, 'Invalid partition selector');
+  assert.equal(context.run_attempt, '1', 'Expected first-attempt PR evidence');
+  assert.equal(typeof selection.vitest, 'boolean', 'Missing Vitest selection');
+  const inventory = JSON.parse(unit.partition_inventory);
+  assert.deepEqual(inventory.provenance, { ...context, producer_job: 'unit', leg: '1' }, 'Invalid partition inventory');
+  const selected = { unit: selector.unit === 'true', ui: selector.ui === 'true',
+    'ui:fieldops': selector.ui === 'true', vitest: selector.ui === 'true' && selection.vitest };
+  for (const [suite, { job, output: key, legs }] of Object.entries(prLayout)) {
+    const outputs = job === 'unit' ? unit : ui;
+    const slots = Object.keys(outputs).filter(name => name.startsWith(key + '_') && name !== key + '_plan' && outputs[name]);
+    if (!selected[suite]) {
+      assert(!slots.length && !outputs[key + '_plan'], 'Unexpected logical partition for ' + suite);
+      continue;
+    }
+    const reports = {};
+    for (const slot of slots) reports[job + '/' + slot.slice(key.length + 1)] = JSON.parse(outputs[slot]);
+    // Jest's protected native discovery supplies IDs. The separate suite
+    // inventory supplies files, except for a nonempty base-selected TIA list.
+    const plan = key === 'jest' ? JSON.parse(outputs.jest_plan) : inventory[suite];
+    verifyPartitions(context, suite, legs, plan, reports);
+    if (key !== 'jest') continue;
+    let files = inventory[suite];
+    if (suite === 'unit' && selection.unitFiles !== null) {
+      files = selection.unitFiles;
+      assert(Array.isArray(files) && files.some(row => row.count > 0), 'Missing Unit TIA selection');
+    } else {
+      assert(plan.every(row => row.files.count), 'Unexpected empty full-suite partition');
+    }
+    assert.deepEqual(plan.map(row => row.files), files, 'Incorrect selected files for ' + suite);
+  }
+}
+
+module.exports = { checkCommand, checkSource, checkResults, checkCollection, checkAssignments, caseKey, verifyPrPartitions };
+
+if (require.main === module) {
+  assert.deepEqual(process.argv.slice(2), ['--verify-pr']);
+  verifyPrPartitions(...['GATE_PROVENANCE', 'SELECTOR', 'UNIT_SHARDS', 'UI_SHARDS'].map(key => JSON.parse(process.env[key])));
+  console.log('Verified all selected PR partitions and terminal test IDs');
+}

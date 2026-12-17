@@ -1,4 +1,4 @@
-const fs = jest.requireActual('node:fs');
+const fs = require('node:fs');
 const path = jest.requireActual('node:path');
 const vm = jest.requireActual('node:vm');
 const ts = jest.requireActual('typescript');

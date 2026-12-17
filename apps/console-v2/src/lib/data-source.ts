@@ -5172,6 +5172,8 @@ const buildSeedResourceMap = (): ResourceMap => ({
   scan_events: seed.scan_events,
   shipment_boxes: seed.shipment_boxes,
   comms_attempts: seed.comms_attempts,
+  // #408 — post-delivery ratings (public.feedback_events; read-only registry resource).
+  feedback_events: seed.feedback_events,
   wave_catalog: seed.wave_catalog,
   settlement_batches: seed.settlement_batches,
   // W11-1 / W8-4 — paired projection view `public.v_settlement_batch_summary`

@@ -1,5 +1,5 @@
 // shipments.tsx — TS/React port of demo-v2/assets/js/modules/op-shipments.js
-// Shipments registry-driven browser + slide-over with 14 related tabs.
+// Shipments registry-driven browser + slide-over with 15 related tabs.
 //
 // Backed by:
 //   • shipments (HASH partitioned by client_id), ui_read_registry.shipments
@@ -8,7 +8,7 @@
 //     ui_execute_shipment_batch_operation_v1 / request_label_reprint /
 //     reserve_delivery_slot_v1
 //
-// Drawer "related rail" tabs: timeline · evidence · boxes · baskets ·
+// Drawer "related rail" tabs: timeline · evidence · feedback · boxes · baskets ·
 // recipient · address · cod · route · tasks · comms · labels · scans ·
 // decisions · audit.
 //
@@ -347,6 +347,9 @@ export function resolveShipmentFocus(search: string, hash: string): string | nul
 }
 
 export function isPermissionDeniedError(error: unknown): boolean {
+  // Postgres 42501 and the seed adapter's fail-closed registry gate also arrive as a bare code.
+  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+  if (code === '42501' || code === 'capability_denied') return true;
   const message = error instanceof Error ? error.message : String(error ?? '');
   return /42501|permission denied|requires .*permission|requires .*capability/i.test(message);
 }
@@ -3704,6 +3707,14 @@ export function ShipmentContextPanel({
       render: async () => {
         const { EvidenceTab } = await import('./shipment-tabs');
         return <EvidenceTab shipment={shipment} />;
+      },
+    },
+    {
+      id: 'feedback',
+      label: t('shipments.drawer.feedback'),
+      render: async () => {
+        const { FeedbackTab } = await import('./shipment-feedback-tab');
+        return <FeedbackTab shipment={shipment} />;
       },
     },
     {

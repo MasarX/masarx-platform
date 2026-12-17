@@ -103,10 +103,16 @@ test("a target with no box fails as not visible", () => {
   expect(check(target(900, 0))).toBe("MASK_NOT_VISIBLE");
 });
 
-test("a full-page capture treats every target as in view", () => {
-  expect(check(target(843), true)).toBeNull();
-  expect(check(target(2000), true)).toBeNull();
+test("a full-page check hit-tests every probe point and fails a target off screen", () => {
+  const hitMock = (page.document as { elementFromPoint: jest.Mock }).elementFromPoint;
+  expect(check(target(843), true)).toBe("MASK_NOT_IN_VIEW");
+  hitMock.mockClear();
+  expect(check(target(2000), true)).toBe("MASK_NOT_IN_VIEW");
+  expect(hitMock).not.toHaveBeenCalled();
   expect(check(target(50), true)).toBe("MASK_COVERED");
+  hitMock.mockClear();
+  expect(check(target(100), true)).toBeNull();
+  expect(hitMock).toHaveBeenCalledTimes(5);
 });
 
 test("a rounded target insets corner hit-tests past its border radius", () => {

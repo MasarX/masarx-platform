@@ -14,14 +14,19 @@ describe('main fast guard', () => {
     expect(workflow.permissions).toEqual({ contents: 'read' });
   });
 
-  test('runs only the three independent guard checks', () => {
-    expect(Object.keys(workflow.jobs)).toEqual(['build', 'typecheck', 'fast-integration']);
-    for (const job of Object.values(workflow.jobs)) {
+  test('runs only the four independent guard checks', () => {
+    expect(Object.keys(workflow.jobs)).toEqual(['build', 'typecheck', 'fast-integration', 'targeted-pgtap']);
+    for (const [jobId, job] of Object.entries(workflow.jobs)) {
       expect(job.needs).toBeUndefined();
-      expect(job.steps.find(step => step.id === 'install')).toMatchObject({
+      const install = job.steps.find(step => step.id === 'install');
+      expect(install).toMatchObject({
         uses: './.github/actions/ci-workspace-dependencies',
       });
-      expect(job.steps.find(step => step.id === 'install').with).toBeUndefined();
+      if (jobId === 'targeted-pgtap') {
+        expect(install.with).toEqual({ 'restore-only': 'true' });
+      } else {
+        expect(install.with).toBeUndefined();
+      }
     }
   });
 
@@ -54,7 +59,7 @@ const integrationFiles = [
 function assertGuard(candidate) {
   expect(candidate.permissions).toEqual({ contents: 'read' });
   expect(candidate.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
-  const { build, 'fast-integration': integration } = candidate.jobs;
+  const { build, 'fast-integration': integration, 'targeted-pgtap': targetedPgtap } = candidate.jobs;
   expect(build.strategy).toEqual({ 'fail-fast': false, matrix: { surface: ['console', 'portal-landing'] } });
   for (const [surface, commands] of [
     ['console', ['build apps/console', 'build --workspace @masarx/console-v2']],
@@ -64,15 +69,48 @@ function assertGuard(candidate) {
     const runs = build.steps.filter(step => step.if === condition).map(step => step.run.trim());
     for (const command of commands) expect(runs.some(run => run.endsWith(command))).toBe(true);
   }
-  for (const job of Object.values(candidate.jobs)) {
-    expect(job.permissions).toBeUndefined();
+  for (const [jobId, job] of Object.entries(candidate.jobs)) {
+    if (jobId === 'targeted-pgtap') {
+      expect(job.permissions).toEqual({ contents: 'read', actions: 'read' });
+    } else {
+      expect(job.permissions).toBeUndefined();
+    }
     expect(job.if).toBeUndefined();
-    expect(job['timeout-minutes']).toBeLessThanOrEqual(job === build ? 4 : 3);
+    expect(job['timeout-minutes']).toBeLessThanOrEqual(job === build ? 4 : job === targetedPgtap ? 10 : 3);
     for (const item of [job, ...job.steps]) {
       expect(item['continue-on-error'] ?? false).toBe(false);
       expect(item.env?.NPM_CONFIG_IGNORE_SCRIPTS ?? 'true').toBe('true');
     }
   }
+  const selectIndex = targetedPgtap.steps.findIndex(step => step.id === 'select');
+  const setupNodeIndex = targetedPgtap.steps.findIndex(step => step.uses?.startsWith('actions/setup-node@'));
+  const installIndex = targetedPgtap.steps.findIndex(step => step.id === 'install');
+  const imagesIndex = targetedPgtap.steps.findIndex(step => step.uses === './.github/actions/ci-pgtap-images');
+  const runIndex = targetedPgtap.steps.findIndex(step => step.id === 'pgtap');
+  expect(selectIndex).toBeGreaterThan(-1);
+  expect(selectIndex).toBeLessThan(setupNodeIndex);
+  expect(setupNodeIndex).toBeLessThan(installIndex);
+  expect(installIndex).toBeLessThan(imagesIndex);
+  expect(imagesIndex).toBeLessThan(runIndex);
+  expect(targetedPgtap.steps[selectIndex]).toMatchObject({
+    env: { BEFORE: '${{ github.event.before }}', GITHUB_TOKEN: '${{ github.token }}' },
+    run: 'node scripts/ci-hosted/tier2-pgtap.cjs select "$BEFORE"',
+  });
+  expect(targetedPgtap.steps[selectIndex].if).toBeUndefined();
+  expect(targetedPgtap.steps[imagesIndex]).toMatchObject({
+    if: "${{ !cancelled() && steps.select.outputs.run == 'true' }}",
+    with: { integration: 'false' },
+  });
+  expect(targetedPgtap.steps[runIndex]).toMatchObject({
+    if: "${{ !cancelled() && steps.select.outputs.run == 'true' }}",
+    env: {
+      PGTAP_ONLY_FILES: '${{ steps.select.outputs.files }}',
+      NPM_CONFIG_CACHE: '${{ runner.temp }}/npm-cache',
+      WORKSPACE_CACHE_HIT: '${{ steps.install.outputs.workspace-cache-hit }}',
+      TIER2_PGTAP_JOB_TIMEOUT_MINUTES: '10',
+    },
+    run: 'node scripts/ci-hosted/tier2-pgtap.cjs run',
+  });
   expect(integration.env.JEST_RETRY_TIMES).toBe('0');
   const [checkout, migrations] = integration.steps;
   expect(checkout.uses).toMatch(/^actions\/checkout@[a-f0-9]{40}$/);
@@ -106,8 +144,11 @@ describe('main fast guard enforcement', () => {
     ['optional build', jobs => { jobs.build['continue-on-error'] = true; }],
     ['optional integration run', jobs => { jobs['fast-integration'].steps.at(-2)['continue-on-error'] = true; }],
     ['write permission', jobs => { jobs.typecheck.permissions = { contents: 'write' }; }],
+    ['targeted pgTAP write permission', jobs => { jobs['targeted-pgtap'].permissions = { contents: 'write', actions: 'read' }; }],
+    ['optional targeted pgTAP run', jobs => { jobs['targeted-pgtap'].steps.find(step => step.id === 'pgtap')['continue-on-error'] = true; }],
     ['enabled npm scripts', jobs => { jobs.build.env.NPM_CONFIG_IGNORE_SCRIPTS = 'false'; }],
     ['inflated job deadline', jobs => { jobs['fast-integration']['timeout-minutes'] = 5; }],
+    ['inflated targeted pgTAP deadline', jobs => { jobs['targeted-pgtap']['timeout-minutes'] = 11; }],
   ])('rejects a workflow with %s', (_label, mutate) => {
     const candidate = structuredClone(workflow);
     mutate(candidate.jobs);
