@@ -33,7 +33,8 @@ module.exports = defineConfig({
   retries: 0,
   workers: 1,
   timeout: 60000,
-  reporter: 'list',
+  // The hosted runner sets PLAYWRIGHT_JSON_OUTPUT_NAME to reconcile terminal test IDs.
+  reporter: [['list'], ...(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['json']] : [])],
   outputDir: path.join(root, 'test-results', app + '-speed'),
   use: {
     baseURL: local(port),

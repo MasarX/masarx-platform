@@ -738,6 +738,49 @@
     el.classList.toggle('is-error', tone === 'error');
   }
 
+  // Every landing form sets novalidate: a native bubble speaks the browser's language, not the page's
+  // (#2575). Mark each broken field, tie it to the form's status line, focus the first, and explain it
+  // there in English or Arabic. Editing a marked field clears its mark (see the input listener below).
+  const fieldErrorStatusIds = new WeakMap();
+
+  function validityErrorKey(field) {
+    if (field.validity.valueMissing) return 'form_status_required';
+    if (field.validity.typeMismatch && field.type === 'email') return 'form_status_invalid_email';
+    if (field.validity.typeMismatch && field.type === 'url') return 'form_status_invalid_url';
+    return 'form_status_invalid_format';
+  }
+
+  function describedByIds(field) {
+    return (field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+  }
+
+  function clearFieldError(field) {
+    if (!fieldErrorStatusIds.has(field)) return;
+    const statusId = fieldErrorStatusIds.get(field);
+    fieldErrorStatusIds.delete(field);
+    field.removeAttribute('aria-invalid');
+    const ids = describedByIds(field).filter((id) => id !== statusId);
+    if (ids.length) field.setAttribute('aria-describedby', ids.join(' '));
+    else field.removeAttribute('aria-describedby');
+  }
+
+  function validateFormFields(form, statusEl, reportStatus = (key) => setFormStatus(statusEl, key, 'error')) {
+    const fields = [...form.elements].filter((field) => field.willValidate);
+    fields.forEach(clearFieldError);
+    const invalid = fields.filter((field) => !field.validity.valid);
+    if (!invalid.length) return true;
+    const statusId = statusEl?.id || '';
+    invalid.forEach((field) => {
+      field.setAttribute('aria-invalid', 'true');
+      fieldErrorStatusIds.set(field, statusId);
+      const ids = describedByIds(field);
+      if (statusId && !ids.includes(statusId)) field.setAttribute('aria-describedby', [...ids, statusId].join(' '));
+    });
+    reportStatus(validityErrorKey(invalid[0]));
+    invalid[0].focus();
+    return false;
+  }
+
   function setIntakeStatus(formKey, key, tone) {
     setFormStatus(getIntakeConfig(formKey)?.status, key, tone);
   }
@@ -918,7 +961,7 @@
     if (mode === 'abandon' && !driverDocumentsPending) return;
     const endpoint = typeof runtime.driverApplicationDocumentsEndpoint === 'string' ? runtime.driverApplicationDocumentsEndpoint.trim() : '';
     if (!endpoint) { setDriverDocumentsStatus('driver_status_missing_endpoint'); return; }
-    if (!driverDocumentsPending && !driverDocumentsPayload && !driverDocumentsForm.reportValidity()) return;
+    if (!driverDocumentsPending && !driverDocumentsPayload && !validateFormFields(driverDocumentsForm, driverDocumentsStatus, setDriverDocumentsStatus)) return;
     const submittedToken = driverDocumentsToken;
     const submittedEpoch = driverDocumentsEpoch;
     const stillCurrent = () => submittedToken === driverDocumentsToken && submittedEpoch === driverDocumentsEpoch;
@@ -1249,10 +1292,7 @@
       return;
     }
 
-    if (typeof config.form.checkValidity === 'function' && !config.form.checkValidity()) {
-      if (typeof config.form.reportValidity === 'function') config.form.reportValidity();
-      return;
-    }
+    if (!validateFormFields(config.form, config.status)) return;
 
     const turnstileToken = getTurnstileToken('contact');
     if (hasTurnstile('contact') && !turnstileToken) {
@@ -1360,10 +1400,7 @@
       return;
     }
 
-    if (typeof config.form.checkValidity === 'function' && !config.form.checkValidity()) {
-      if (typeof config.form.reportValidity === 'function') config.form.reportValidity();
-      return;
-    }
+    if (!validateFormFields(config.form, config.status)) return;
 
     const turnstileToken = getTurnstileToken('driver');
     if (hasTurnstile('driver') && !turnstileToken) {
@@ -1473,10 +1510,7 @@
       return;
     }
 
-    if (typeof driverStatusForm.checkValidity === 'function' && !driverStatusForm.checkValidity()) {
-      if (typeof driverStatusForm.reportValidity === 'function') driverStatusForm.reportValidity();
-      return;
-    }
+    if (!validateFormFields(driverStatusForm, driverStatusLookup)) return;
 
     const fd = new FormData(driverStatusForm);
     const token = String(fd.get('status_token') || '').trim();
@@ -3629,10 +3663,7 @@
   async function submitTrackingLookup() {
     if (!trackLookupForm) return;
     if (state.trackingLookupInFlight) return;
-    if (typeof trackLookupForm.checkValidity === 'function' && !trackLookupForm.checkValidity()) {
-      if (typeof trackLookupForm.reportValidity === 'function') trackLookupForm.reportValidity();
-      return;
-    }
+    if (!validateFormFields(trackLookupForm, trackLookupStatus)) return;
     const turnstileToken = getTurnstileToken();
     if (hasTurnstile() && !turnstileToken) {
       setFormStatus(trackLookupStatus, 'track_status_turnstile_required', 'error');
@@ -3688,10 +3719,7 @@
   async function submitTrackingVerify() {
     if (!trackVerifyForm) return;
     if (state.trackingVerifyInFlight) return;
-    if (typeof trackVerifyForm.checkValidity === 'function' && !trackVerifyForm.checkValidity()) {
-      if (typeof trackVerifyForm.reportValidity === 'function') trackVerifyForm.reportValidity();
-      return;
-    }
+    if (!validateFormFields(trackVerifyForm, trackVerifyStatus)) return;
     const turnstileToken = getTurnstileToken();
     if (hasTurnstile() && !turnstileToken) {
       setFormStatus(trackVerifyStatus, 'track_status_turnstile_required', 'error');
@@ -3753,10 +3781,7 @@
     const statusEl = { reschedule_date: trackRescheduleStatus, location_change: trackLocationStatus, delivery_option: trackOptionStatus }[kind];
     if (!form) return;
     if (hasTrackingMutationInFlight()) return;
-    if (typeof form.checkValidity === 'function' && !form.checkValidity()) {
-      if (typeof form.reportValidity === 'function') form.reportValidity();
-      return;
-    }
+    if (!validateFormFields(form, statusEl)) return;
     if (!state.trackingSessionToken) {
       setFormStatus(statusEl, 'track_status_invalid_session', 'error');
       return;
@@ -4143,6 +4168,8 @@
   });
 
   ensureTurnstile();
+
+  ['input', 'change'].forEach((type) => document.addEventListener(type, (event) => clearFieldError(event.target)));
 
   if (contactForm) {
     contactForm.addEventListener('submit', (e) => {

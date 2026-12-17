@@ -1,6 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const dns = require('dns');
 const { configEnvFile, resolveDotenvModule } = require('./env-file');
 
 const LOAD_ENV_EXPLICIT_LOG_CACHE = Symbol.for('masarx.load-env.explicit-log-cache');
@@ -40,18 +39,6 @@ function loadConfiguredEnvFile(filePath, { override = false } = {}) {
   configEnvFile(filePath, { override });
 }
 
-function preferIpv4First() {
-  // GitHub-hosted runners sometimes have unreliable IPv6 egress to cloud DB hosts.
-  // Prefer IPv4 in CI to reduce transient ENETUNREACH failures (Supabase direct host can resolve to IPv6 first).
-  if (!isTruthy(process.env.CI) && !isTruthy(process.env.DNS_IPV4FIRST)) return;
-  if (typeof dns.setDefaultResultOrder !== 'function') return;
-  try {
-    dns.setDefaultResultOrder('ipv4first');
-  } catch {
-    // best-effort; keep env loading resilient
-  }
-}
-
 /**
  * Load environment variables for tests and QA scripts.
  * Order of precedence:
@@ -64,7 +51,6 @@ function preferIpv4First() {
  *   7. A cloud example file as a test-only fallback
  */
 function loadEnv() {
-  preferIpv4First();
   const repoRoot = process.cwd();
   const envDir = path.join(repoRoot, 'config', 'env');
   const cloudFile = path.join(envDir, '.env.cloud');

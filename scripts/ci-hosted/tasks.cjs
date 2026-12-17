@@ -1,9 +1,10 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const { run: checked, retry } = require('./process.cjs');
+const { listPlaywrightReport, runPlaywright } = require('./playwright-terminal.cjs');
 
 const root = process.cwd();
 const appSpeedConfig = 'scripts/ci-hosted/playwright.app-speed.config.cjs';
@@ -22,16 +23,9 @@ function run(command, args) {
   const result = spawnSync(command, args, { stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw new Error(`${command} failed`);
 }
-function listPlaywrightReport(config, { filters = [], cwd = root, env } = {}) {
-  const cli = require.resolve('@playwright/test/cli');
-  return JSON.parse(execFileSync(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json', ...filters], {
-    cwd, env, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
-  }));
-}
 async function runLandingE2e() {
   // Leave time to report a Playwright deadline and stop its process group before Actions cancels the step.
-  await checked(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c',
-    browserSuites['landing-e2e']], { timeout: 165_000 });
+  await runPlaywright(browserSuites['landing-e2e'], { timeout: 165_000 });
 }
 function npmScript(name, prefix) {
   const manifest = prefix ? read(`${prefix}/package.json`) : read('package.json');
@@ -74,8 +68,7 @@ async function visualRun(script, args) {
 }
 function appSpeed(app) {
   process.env.SPEED_APP = app;
-  run(process.execPath, [require.resolve('@playwright/test/cli'), 'test',
-    '-c', appSpeedConfig]);
+  return runPlaywright(appSpeedConfig);
 }
 function detect(subject) {
   let present;
@@ -224,7 +217,7 @@ async function main() {
     }
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = crypto.randomBytes(32).toString('hex');
     npmScript('build', subject);
-    if (measurePortal) appSpeed('portal');
+    if (measurePortal) await appSpeed('portal');
     return;
   }
   if (command === 'console-v2-speed') {
@@ -233,10 +226,9 @@ async function main() {
     return appSpeed('console-v2');
   }
   if (command === 'landing-e2e') return runLandingE2e();
-  if (command === 'browser-install' || browserSuites[command]) {
-    const args = command === 'browser-install' ? ['install', '--with-deps', 'chromium']
-      : ['test', '-c', browserSuites[command]];
-    return run(process.execPath, [require.resolve('@playwright/test/cli'), ...args]);
+  if (browserSuites[command]) return runPlaywright(browserSuites[command]);
+  if (command === 'browser-install') {
+    return run(process.execPath, [require.resolve('@playwright/test/cli'), 'install', '--with-deps', 'chromium']);
   }
   if (command === 'visual' || command === 'visual-compare' || command === 'visual-preflight') {
     visualPreflight();
