@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
@@ -1048,6 +1049,7 @@ unzip() { printf 'unpacked\n'; }
 
   test('keeps landing specs on the hosted test timeout and logs the active case', () => {
     const configFile = path.resolve(__dirname, '../../../scripts/ci-hosted/playwright.landing.config.cjs');
+    const requireFromConfig = createRequire(configFile);
     const configModule = { exports: {} };
     const env = { PLAYWRIGHT_JSON_OUTPUT_NAME: 'landing.json' };
     runInNewContext(fs.readFileSync(configFile, 'utf8'), {
@@ -1056,8 +1058,8 @@ unzip() { printf 'unpacked\n'; }
       process: { env },
       require: name => {
         if (name === '@playwright/test') return { defineConfig: config => config };
-        expect(name).toBe('node:path');
-        return path;
+        expect(['node:path', './browser-servers.cjs']).toContain(name);
+        return requireFromConfig(name);
       },
     });
     const config = configModule.exports;
