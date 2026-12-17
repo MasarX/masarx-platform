@@ -123,6 +123,33 @@ test('the signed-in workflow runs tenant invitations using the shared backend, b
   }, () => require('../../../playwright.tenant-invite.config.ts'));
 });
 
+test('Portal tracking opens on a fresh sender page and waits for the seeded card', () => {
+  const spec = read('tests/e2e/portal-tracking-flow.spec.ts');
+  const steps = [
+    'await strictPortalSenderSignIn(context, "rows")',
+    'new URL(route, signInPage.url())',
+    'await signInPage.close()',
+    'const page = await context.newPage()',
+    'page.goto(target.href,',
+    'input.fill(reference)',
+    'submit.click()',
+    'expect(card.getByText(reference, { exact: true })).toBeVisible()',
+    'expect(cardStatus).toHaveText(PENDING_AR)',
+  ];
+  let cursor = 0;
+  for (const step of steps) {
+    const index = spec.indexOf(step, cursor);
+    expect({ step, found: index >= cursor }).toEqual({ step, found: true });
+    cursor = index + step.length;
+  }
+});
+
+test('Portal shipment list assertions reach Playwright without a blanket catch', () => {
+  const spec = read('tests/e2e/portal-signed-in-coverage.spec.ts');
+  expect(spec).toContain('await expect(content).toBeVisible()');
+  expect(spec).not.toMatch(/\bcatch\s*[({]|ROUTE_ASSERTION_FAILED/);
+});
+
 test('uploads masked Portal evidence and the checkpoint trace after a browser failure', () => {
   const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
   const upload = workflow.jobs.fieldops.steps.find((step) => step.name === 'Upload Portal sender journey evidence');

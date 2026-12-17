@@ -34,25 +34,21 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
       ? references.getByText(reference, { exact: true })
       : ready.getByRole("status").getByText("No records returned for this resource.", { exact: true });
 
-    try {
-      await assertSenderScope();
-      const target = new URL(route, page.url()).href;
-      await page.goto(target, { waitUntil: "domcontentloaded" });
-      await expect(page).toHaveURL(target);
-      await assertSenderScope();
-      await expect(ready).toBeVisible();
-      await expect(content).toBeVisible();
-      await expect(references).toHaveCount(reference ? 1 : 0);
-      if (excludedReference) {
-        await expect(references.getByText(excludedReference, { exact: true })).toHaveCount(0);
-      }
-      const blocker = page.getByTestId(/^(portal-(auth-required|context-unavailable|resource-(blocked|error))|route-(loading|error)-page)$/);
-      await expect(blocker.filter({ visible: true })).toHaveCount(0);
-      await expect(page.getByTestId("portal-resource-create-action")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true })).toHaveCount(0);
-    } catch {
-      throw new Error("ROUTE_ASSERTION_FAILED/portal-shipments-" + state);
+    await assertSenderScope();
+    const target = new URL(route, page.url()).href;
+    await page.goto(target, { waitUntil: "domcontentloaded" });
+    await expect(page).toHaveURL(target);
+    await assertSenderScope();
+    await expect(ready).toBeVisible();
+    await expect(content).toBeVisible();
+    await expect(references).toHaveCount(reference ? 1 : 0);
+    if (excludedReference) {
+      await expect(references.getByText(excludedReference, { exact: true })).toHaveCount(0);
     }
+    const blocker = page.getByTestId(/^(portal-(auth-required|context-unavailable|resource-(blocked|error))|route-(loading|error)-page)$/);
+    await expect(blocker.filter({ visible: true })).toHaveCount(0);
+    await expect(page.getByTestId("portal-resource-create-action")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true })).toHaveCount(0);
 
     if (state !== "other-rows") {
       await captureRouteEvidence(page, content, { role: "sender_user", route, ledgerState: state, servedSha });
