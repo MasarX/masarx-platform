@@ -333,6 +333,10 @@ const messages: CatalogShape<typeof English> = {
     partnerVehicle: 'شريك',
     runs: {
       title: 'الرحلات · {n} · داخلية + شريك',
+      empty: 'لا توجد رحلات لهذه الوردية بعد',
+      emptyHint: 'طبّق خطة مسار لإنشاء رحلات جاهزة للإيفاد.',
+      emptyNoAccessHint: 'ستظهر الرحلات هنا بمجرد تطبيق خطة مسار.',
+      openRoutePlans: 'فتح خطط المسارات',
       moveHere: 'النقل إلى هذا المالك',
       assignDriver: 'إسناد سائق…',
       capacityAssigned: 'تم إسناد السعة',
@@ -376,6 +380,7 @@ const messages: CatalogShape<typeof English> = {
         other: '{count} محطة مدرجة لهذه الرحلة؛ تفاصيل المحطات مقيدة في سياق هذا المسار.',
       },
       empty: 'لا توجد محطات في هذه الرحلة.',
+      selectRun: 'اختر رحلة لعرض محطاتها.',
       tip: 'نصيحة: اسحب صف محطة إلى سائق في جزء الرحلات، أو حدّد عدة محطات واستخدم إعادة الإسناد للنقل الجماعي.',
       colSelect: 'تحديد',
       colShipment: 'الشحنة',
