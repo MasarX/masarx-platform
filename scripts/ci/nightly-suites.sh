@@ -57,6 +57,9 @@ finish() {
   if [[ -n $browser_accounts ]] && ! rm -f -- "$browser_accounts"; then
     code=1
   fi
+  if [[ -n ${console_auth_manifest:-} ]] && ! rm -f -- "$console_auth_manifest" "$console_auth_manifest.event-id"; then
+    code=1
+  fi
   if [[ $interrupted -ne 0 && -f $step_output ]]; then
     report_step_failure 'Nightly interrupted' "$code"
     flush_step_output || printf '[nightly] could not preserve interrupted suite output\n' >&2
@@ -386,8 +389,12 @@ if [[ $chromium_ready -eq 1 ]]; then
       console_auth_manifest="$NIGHTLY_JOB/console-v2-readiness-auth.json"
       if run_suite 'Seed Console V2 live-readiness fixture' error '' \
         node scripts/ci/nightly-local.cjs console-readiness "$console_auth_manifest"; then
-        run_browser 'Console V2 backend E2E' console-v2-backend env E2E_CONSOLE_LIVE=1 VITE_USE_SEED=false \
-          E2E_CONSOLE_AUTH_MANIFEST="$console_auth_manifest" npm run test:e2e:console:live --workspace @masarx/console-v2 -- || :
+        if run_browser 'Console V2 backend E2E' console-v2-backend env -u DATABASE_URL -u DATABASE_URL_DIRECT \
+          -u SUPABASE_SERVICE_ROLE_KEY -u WEBHOOK_DB_JWT E2E_CONSOLE_LIVE=1 VITE_USE_SEED=false \
+          E2E_CONSOLE_AUTH_MANIFEST="$console_auth_manifest" npm run test:e2e:console:live --workspace @masarx/console-v2 --; then
+          run_suite 'Verify Console V2 exception event' red '' \
+            node scripts/ci/nightly-local.cjs verify-exception "$console_auth_manifest" || :
+        fi
       fi
     fi
   fi
