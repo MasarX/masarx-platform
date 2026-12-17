@@ -295,6 +295,11 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
     ['version-pinned npx alias', 'npx playwright@1.65.1 test -c scripts/ci-hosted/preview-sweep.config.cjs'],
     ['version-pinned scoped package', 'npx @playwright/test@1.65.1 test -c scripts/ci-hosted/preview-sweep.config.cjs'],
     ['backtick-quoted CLI path', 'node `node_modules/playwright/cli.js` test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm exec separator', 'npm exec playwright -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm exec version-pinned separator', 'npm exec playwright@1.65.1 -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm exec scoped package separator', 'npm exec @playwright/test -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm x alias separator', 'npm x playwright -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['pnpm run script', 'pnpm run test:e2e'],
   ])('rejects a public-ci browser leg that bypasses reconciliation: %s', (_label, run) => {
     const mutated = structuredClone(ci);
     mutated.jobs.ui.steps.push({ run });

@@ -140,7 +140,7 @@ function listJson(command, args, options) {
 
 // Every browser run in public-ci goes through the terminal-ID runner, directly
 // or through a tasks.cjs browser command that calls runPlaywright.
-const rawPlaywright = /(?:@playwright\/test|\bplaywright)(?:@[^\s/]+)?(?:\/cli(?:\.js)?)?\s+test\b|\bnpm\b.*\b(?:run(?:-script)?|test)\b.*\btest:(?:e2e|a11y|visual)\b/;
+const rawPlaywright = /(?:@playwright\/test|\bplaywright)(?:@[^\s/]+)?(?:\/cli(?:\.js)?)?(?:\s+--)?\s+test\b|\btest:(?:e2e|a11y|visual)\b/;
 const allowedTaskBrowserInstall = /return run\(process\.execPath,\s*\[require\.resolve\(['"`]@playwright\/test\/cli['"`]\),\s*['"`]install['"`],\s*['"`]--with-deps['"`],\s*['"`]chromium['"`]\]\);/;
 // runPlaywright and listPlaywrightReport are the only sanctioned entry points, so any other
 // playwright token (bin path, version pin, npx or shell string) is a raw run. Only the
