@@ -89,7 +89,7 @@ test("a FieldOps role switch stops showing the prior role's hold, lookup and sor
   let activeRole: MobileV2Role = "loader";
   const wrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(QueryClientProvider, { client: queryClient },
-      React.createElement(MobileV2RpcProvider, { value: { supabase, activeRole }, children }));
+      React.createElement(MobileV2RpcProvider, { value: { supabase, activeRole } }, children));
   const { result, rerender } = renderHook(() => ({
     hold: useFieldopsHoldRpc(holdOptions),
     lookup: useFieldopsLookupRpc(lookupOptions),
