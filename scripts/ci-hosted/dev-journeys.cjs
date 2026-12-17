@@ -11,10 +11,12 @@ const surfaces = ['console', 'portal'];
 
 class ServedBuildError extends Error {}
 
+// Vercel apps serve the marker under _next/static; the Console V2 Worker serves it under __deploy.
+const SERVED_MARKER = /^(?:_next\/static|__deploy)\/dev-build-(\d+)-[1-9]\d*\.txt$/;
+
 async function readServedSha(origin, marker, runId, expectedSha, request = fetch) {
   if (!/^\d+$/.test(runId || '') || !/^[a-f0-9]{40}$/.test(expectedSha || '') ||
-      !/^_next\/static\/dev-build-\d+-[1-9]\d*\.txt$/.test(marker || '') ||
-      !marker.startsWith('_next/static/dev-build-' + runId + '-')) {
+      SERVED_MARKER.exec(marker || '')?.[1] !== runId) {
     throw new ServedBuildError('Invalid DEV build binding');
   }
 
