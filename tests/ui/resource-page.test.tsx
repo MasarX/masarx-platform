@@ -403,15 +403,31 @@ describe("Providers inventory health composition", () => {
     return listResource;
   }
 
+  // Compute accessible names once per stable render. Only use the elements
+  // returned by the role query, which excludes inaccessible candidates.
+  function namedElements(role: "row" | "button") {
+    const names = new Map<Element, string>();
+    const elements = screen.getAllByRole(role, {
+      name: (name, element) => {
+        names.set(element, name);
+        return true;
+      },
+    });
+    return (pattern: RegExp) =>
+      elements.filter((element) => pattern.test(names.get(element)!));
+  }
+
   it("keeps inventory rows and their raw health states with the full authorized total", async () => {
     const listResource = await renderProviders();
     expect(listResource).toHaveBeenCalledWith("providers", {}, 25, 0, null);
     expect(screen.getAllByText("Showing 1-25 of 125").length).toBeGreaterThan(0);
+    const rowsNamed = namedElements("row");
     for (const [name, status] of [
       ["Unobserved provider", "unknown"],
       ["Intervention provider", "intervention_required"],
     ]) {
-      const rows = screen.getAllByRole("row", { name: new RegExp(name) });
+      const rows = rowsNamed(new RegExp(name));
+      expect(rows.length).toBeGreaterThan(0);
       for (const row of rows) {
         expect(within(row).getAllByText(name).length).toBeGreaterThan(0);
         expect(within(row).getByText(status)).toBeInTheDocument();
@@ -434,10 +450,9 @@ describe("Providers inventory health composition", () => {
     const selector = screen.getByTestId("provider-inventory-table-group-add");
     expect(within(selector).getByRole("option", { name: /health/i })).toHaveValue("health_status");
     fireEvent.change(selector, { target: { value: "health_status" } });
+    const buttonsNamed = namedElements("button");
     for (const [status, count, share] of counts) {
-      const toggles = screen.getAllByRole("button", {
-        name: new RegExp(`^Collapse group: .* = ${status}$`),
-      });
+      const toggles = buttonsNamed(new RegExp(`^Collapse group: .* = ${status}$`));
       expect(toggles.length).toBeGreaterThan(0);
       for (const toggle of toggles) {
         const row = toggle.closest("tr");
