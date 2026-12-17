@@ -193,6 +193,7 @@
   background: var(--accent);
 }
 .kpi__check {
+  display: inline-block;
   margin-inline-end: 4px;
   vertical-align: -1px;
   color: var(--accent);
