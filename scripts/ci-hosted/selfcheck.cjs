@@ -5,6 +5,7 @@ const assert = new Proxy(rawAssert, { get(target, key) { const value = target[ke
 const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
+const { isDeepStrictEqual } = require('node:util');
 const { evaluate, identity, parseList, resultDetails, relativeFile, weightedJestShard } = require('./jest.cjs');
 const { reconcile } = require('./vitest.cjs');
 const { checkCommand, checkResults, checkCollection, checkAssignments } = require('./test-selection-guard.cjs');
@@ -536,8 +537,33 @@ const {
 } = require('./hosted-workflow-budget.cjs');
 
 // Full CI resolves the default-branch policy once, before the producers that record it (#2659).
-// Only this exact job in this workflow sits outside the limit, and only while it is one job that adds no runner wave.
-const policyPin = { file: './.github/workflows/public-ci.yml', job: 'policy-base', name: 'Pin the default-branch policy' };
+// Master ruling (#2659, conditional): only this exact job in public CI sits outside the limit. It must match the reviewed
+// pin field for field: no pull_request run, one Ubuntu 24.04 job with a three-minute timeout, no job-level permissions,
+// one step with only these fields, the default-branch variable as its only step environment, the commit as its only
+// output and the reviewed script by SHA-256. It also inherits the workflow's read-only token, plain bash and no variable
+// that changes how bash or Git start. Any other value removes the allowance, so the job counts against the limit.
+const policyPin = {
+  file: './.github/workflows/public-ci.yml', id: 'policy-base',
+  job: { name: 'Pin the default-branch policy', if: "${{ github.event_name != 'pull_request' && !cancelled() }}",
+    'runs-on': 'ubuntu-24.04', 'timeout-minutes': 3, outputs: { base: '${{ steps.pin.outputs.base }}' } },
+  step: { name: 'Resolve the policy commit for this run', id: 'pin',
+    env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' } },
+  // Changing the pin script means reviewing it again and updating this digest in the same critical change.
+  runSha256: 'bda2f720eb5b4fb5e99603f70e6762a1d842dd89a4e670600193fb56bc872d52',
+  workflow: { permissions: { contents: 'read' }, defaults: { run: { shell: 'bash' } } },
+  inheritedEnv: /^(?:BASH_ENV|ENV|BASHOPTS|SHELLOPTS|BASH_FUNC_.*|GIT_.*|LD_.*|PATH|HOME|XDG_CONFIG_HOME|DEFAULT_BRANCH)$/,
+};
+
+function isPolicyPin(pin, workflow) {
+  const { steps, ...job } = pin ?? {};
+  const [first, ...extraSteps] = Array.isArray(steps) ? steps : [];
+  const { run, ...step } = first ?? {};
+  return isDeepStrictEqual(job, policyPin.job) && !extraSteps.length && isDeepStrictEqual(step, policyPin.step) &&
+    typeof run === 'string' && crypto.createHash('sha256').update(run).digest('hex') === policyPin.runSha256 &&
+    isDeepStrictEqual(workflow?.permissions, policyPin.workflow.permissions) &&
+    isDeepStrictEqual(workflow?.defaults, policyPin.workflow.defaults) &&
+    !Object.keys(workflow?.env ?? {}).some(name => policyPin.inheritedEnv.test(name));
+}
 
 function withoutJob(jobs, removed) {
   return Object.fromEntries(Object.entries(jobs).filter(([id]) => id !== removed).map(([id, job]) => [id,
@@ -545,16 +571,11 @@ function withoutJob(jobs, removed) {
 }
 
 function policyPinAllowance(jobs, event, readWorkflow, file) {
-  const pin = jobs[policyPin.job];
-  if (file !== policyPin.file || !pin) return 0;
-  const [step, ...extraSteps] = pin.steps ?? [];
-  // One shell step whose only job output is the pinned commit: no matrix, needs, call, services or extra access.
-  const keys = new Set(['name', 'if', 'runs-on', 'timeout-minutes', 'outputs', 'steps']);
-  if (pin.name !== policyPin.name || Object.keys(pin).some(key => !keys.has(key)) || pin['runs-on'] !== 'ubuntu-24.04' ||
-      !(pin['timeout-minutes'] <= 3) || JSON.stringify(pin.outputs) !== JSON.stringify({ base: '${{ steps.pin.outputs.base }}' }) ||
-      extraSteps.length || step?.id !== 'pin' || step.uses || typeof step.run !== 'string') return 0;
-  const unpinned = withoutJob(jobs, policyPin.job);
+  if (file !== policyPin.file || !isPolicyPin(jobs[policyPin.id], readWorkflow(file))) return 0;
+  const unpinned = withoutJob(jobs, policyPin.id);
   if (countHostedJobs(jobs, event, readWorkflow) !== countHostedJobs(unpinned, event, readWorkflow) + 1) return 0;
+  // The pin must not raise the graph's peak concurrent jobs. Equal peak still means one more runner per run and one
+  // short serial step before the jobs that need the pin, and the pin can share a runner wave with independent jobs.
   return peakHostedJobs(jobs, event, readWorkflow) === peakHostedJobs(unpinned, event, readWorkflow) ? 1 : 0;
 }
 
@@ -691,35 +712,83 @@ assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_di
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
   /schedule can select 23 hosted CI jobs \(limit 22\)/);
 
-// The policy pin allowance covers one exact job in public CI only. Any other extra job, workflow or wider pin is refused.
+// The policy pin allowance covers one exact job in public CI only. Any other extra job, workflow or changed pin is refused.
 {
-  const pin = ciJobs[policyPin.job];
-  const counted = Object.fromEntries(Array.from({ length: hostedJobLimit }, (_, index) => ['job' + index, { needs: [policyPin.job] }]));
-  const pinned = { [policyPin.job]: pin, ...counted };
-  const check = (jobs, file = policyPin.file, event = 'workflow_dispatch') => () => checkHostedJobLimit(jobs, event, readHostedWorkflow, file);
+  const pin = ciJobs[policyPin.id];
+  const [step] = pin.steps;
+  const counted = Object.fromEntries(Array.from({ length: hostedJobLimit }, (_, index) => ['job' + index, { needs: [policyPin.id] }]));
+  const pinned = { [policyPin.id]: pin, ...counted };
+  const publicCi = readHostedWorkflow(policyPin.file);
+  const check = (jobs, file = policyPin.file, event = 'workflow_dispatch', workflow = publicCi) => () =>
+    checkHostedJobLimit(jobs, event, name => (name === policyPin.file ? workflow : readHostedWorkflow(name)), file);
   // No allowance applies when the file follows the limit directly.
   const refused = count => new RegExp(`workflow_dispatch can select ${count} hosted CI jobs \\(limit 22\\) in `);
   assert.doesNotThrow(check(pinned));
   assert.doesNotThrow(check(pinned, policyPin.file, 'schedule'));
-  assert.throws(check({ ...pinned, extra: { needs: [policyPin.job] } }), /can select 23 hosted CI jobs \(limit 22\) besides the policy pin/);
+  assert.throws(check({ ...pinned, extra: { needs: [policyPin.id] } }), /can select 23 hosted CI jobs \(limit 22\) besides the policy pin/);
   assert.throws(check(pinned, './.github/workflows/other.yml'), refused(23));
+  // Each script change must alter the text it names, so a stale substring cannot pass vacuously.
+  const script = (from, to) => {
+    assert.ok(step.run.includes(from), from);
+    return { ...pin, steps: [{ ...step, run: step.run.replace(from, to) }] };
+  };
+  const withStep = changes => ({ ...pin, steps: [{ ...step, ...changes }] });
   const variants = {
     renamed: { ...pin, name: 'Another pin' },
+    pull_request: { ...pin, if: '${{ !cancelled() }}' },
+    always: { ...pin, if: "${{ github.event_name != 'pull_request' && always() }}" },
     matrix: { ...pin, strategy: { matrix: { shard: [1, 2] } } },
     dependent: { ...pin, needs: ['job0'] },
     permissions: { ...pin, permissions: { contents: 'write' } },
-    called: { ...pin, steps: [{ ...pin.steps[0], uses: 'actions/checkout@v4' }] },
-    second_step: { ...pin, steps: [...pin.steps, { run: 'true' }] },
+    job_env: { ...pin, env: { DEFAULT_BRANCH: 'main' } },
+    job_continue_on_error: { ...pin, 'continue-on-error': true },
+    job_shell: { ...pin, defaults: { run: { shell: 'sh' } } },
+    larger_runner: { ...pin, 'runs-on': 'ubuntu-24.04-arm' },
     second_output: { ...pin, outputs: { ...pin.outputs, other: 'value' } },
+    no_timeout: Object.fromEntries(Object.entries(pin).filter(([key]) => key !== 'timeout-minutes')),
+    zero_timeout: { ...pin, 'timeout-minutes': 0 },
+    negative_timeout: { ...pin, 'timeout-minutes': -1 },
+    fractional_timeout: { ...pin, 'timeout-minutes': 2.5 },
+    text_timeout: { ...pin, 'timeout-minutes': '3' },
+    expression_timeout: { ...pin, 'timeout-minutes': '${{ 3 }}' },
+    shorter: { ...pin, 'timeout-minutes': 2 },
     slower: { ...pin, 'timeout-minutes': 4 },
+    second_step: { ...pin, steps: [step, { run: 'true' }] },
+    called: withStep({ uses: 'actions/checkout@v4' }),
+    renamed_step: withStep({ name: 'Resolve a commit' }),
+    other_step_id: withStep({ id: 'resolve' }),
+    step_continue_on_error: withStep({ 'continue-on-error': true }),
+    step_condition: withStep({ if: 'always()' }),
+    step_shell: withStep({ shell: 'sh' }),
+    step_directory: withStep({ 'working-directory': '/tmp' }),
+    step_timeout: withStep({ 'timeout-minutes': 1 }),
+    extra_env: withStep({ env: { ...step.env, BASH_ENV: '/tmp/startup' } }),
+    literal_branch: withStep({ env: { DEFAULT_BRANCH: 'main' } }),
+    substituted_command: script('git ls-remote --exit-code --refs', 'curl -fsS'),
+    suppressed_error: script("fail 'Could not resolve the default branch.'", 'true'),
+    ignored_failure: script('printf \'base=%s\\n\' "$base" >> "$GITHUB_OUTPUT"', 'printf \'base=%s\\n\' "$base" >> "$GITHUB_OUTPUT" || true'),
+    extra_shell_work: script('fail() {', 'npm ci\nfail() {'),
   };
   for (const [variant, job] of Object.entries(variants)) {
-    const jobs = { ...pinned, [policyPin.job]: job };
+    const jobs = { ...pinned, [policyPin.id]: job };
     if (variant === 'dependent') jobs.job0 = {};
+    assert.equal(policyPinAllowance(jobs, 'workflow_dispatch', readHostedWorkflow, policyPin.file), 0, variant);
     assert.throws(check(jobs), refused(variant === 'matrix' ? 24 : 23), variant);
   }
-  // A pin that shares a runner wave with the counted jobs would raise peak concurrency.
-  const parallel = { [policyPin.job]: pin, ...Object.fromEntries(Object.keys(counted).map(id => [id, {}])) };
+  // The pin also inherits the workflow's token permissions, default shell and environment.
+  for (const [variant, workflow] of Object.entries({
+    workflow_shell: { ...publicCi, defaults: { run: { shell: 'bash -c "npm ci; bash {0}"' } } },
+    workflow_startup: { ...publicCi, env: { ...publicCi.env, BASH_ENV: '/tmp/startup' } },
+    workflow_options: { ...publicCi, env: { ...publicCi.env, SHELLOPTS: 'xtrace' } },
+    workflow_git_config: { ...publicCi, env: { ...publicCi.env, GIT_CONFIG_GLOBAL: '/tmp/gitconfig' } },
+    workflow_path: { ...publicCi, env: { ...publicCi.env, PATH: '/tmp/bin' } },
+    workflow_write_access: { ...publicCi, permissions: { contents: 'write' } },
+    workflow_default_access: Object.fromEntries(Object.entries(publicCi).filter(([key]) => key !== 'permissions')),
+  })) {
+    assert.throws(check(pinned, policyPin.file, 'workflow_dispatch', workflow), refused(23), variant);
+  }
+  // A pin that shares the peak runner wave with the counted jobs would raise peak concurrency.
+  const parallel = { [policyPin.id]: pin, ...Object.fromEntries(Object.keys(counted).map(id => [id, {}])) };
   assert.throws(check(parallel), refused(23));
   assert.equal(policyPinAllowance(pinned, 'workflow_dispatch', readHostedWorkflow, policyPin.file), 1);
 }

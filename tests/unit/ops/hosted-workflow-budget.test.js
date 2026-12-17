@@ -47,6 +47,10 @@ test('loads workflow triggers, aliases and event-selected matrices from disk and
     [`./${file}`]: {
       name: 'synthetic',
       on: { pull_request: null, merge_group: { types: ['checks_requested'] } },
+      // Jobs inherit these workflow-level fields.
+      permissions: { contents: 'read' },
+      defaults: { run: { shell: 'bash' } },
+      env: { CI: 'true' },
       jobs: {
         fan: { 'runs-on': 'ubuntu-latest', strategy: { matrix: { shard: axis } }, env: settings },
         next: { 'runs-on': 'ubuntu-latest', needs: 'fan', env: settings },
@@ -60,6 +64,13 @@ on:
   pull_request:
   merge_group:
     types: [checks_requested]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CI: 'true'
 jobs:
   fan:
     runs-on: ubuntu-latest

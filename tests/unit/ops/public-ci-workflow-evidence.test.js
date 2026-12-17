@@ -366,6 +366,17 @@ describe('public CI workflow contract', () => {
 
       expect(run(pinStep, dispatch).status).toBe(0);
       expect(outputs()).toEqual({ base: pinned });
+      // The pin fails closed and writes no output: no fallback commit, retry or ignored error.
+      for (const [extra, error] of [
+        [{ DEFAULT_BRANCH: 'bad..name' }, 'Invalid default branch.'],
+        [{ DEFAULT_BRANCH: 'absent' }, 'Could not resolve the default branch.'],
+        [{ GITHUB_REPOSITORY: 'example/absent' }, 'Could not resolve the default branch.'],
+        [{ GITHUB_REF: 'refs/heads/main', GITHUB_SHA: 'main' }, 'Invalid policy commit.'],
+      ]) {
+        const failed = run(pinStep, { ...dispatch, ...extra });
+        expect(failed).toMatchObject({ status: 1, stderr: expect.stringContaining('::error::' + error) });
+        expect(fs.readFileSync(output, 'utf8')).toBe('');
+      }
       const produce = (job, leg = {}) => {
         const result = run(evidence, { ...dispatch, POLICY_BASE: pinned, GITHUB_JOB: job, ...leg });
         expect(result.stderr).toBe('');
