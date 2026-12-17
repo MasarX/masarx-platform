@@ -14,13 +14,14 @@ const SENDER_COUNT = 3;
 const WORKFLOW_COUNT = 4;
 const TEST_RUN_PREFIX = `matrix-${randomUUID()}`;
 
-const MATRIX_E2E_TIMEOUT_MS = 60_000;
-const requestedTimeout = Number(process.env.MATRIX_E2E_TIMEOUT_MS || MATRIX_E2E_TIMEOUT_MS);
-if (!Number.isSafeInteger(requestedTimeout) || requestedTimeout <= 0) {
-  throw new Error('MATRIX_E2E_TIMEOUT_MS must be a positive integer');
+// The integration bootstrap has already applied JEST_TIMEOUT. Keep a shorter
+// caller deadline for both provisioning hooks and the isolation case.
+const runnerTimeout = Number(process.env.JEST_TIMEOUT);
+const hasShorterDeadline = Number.isSafeInteger(runnerTimeout)
+  && runnerTimeout > 0 && runnerTimeout < 60_000;
+if (!hasShorterDeadline) {
+  jest.setTimeout(60_000);
 }
-
-jest.setTimeout(Math.min(requestedTimeout, MATRIX_E2E_TIMEOUT_MS));
 
 async function provisionMatrix(client) {
   const matrix = [];
