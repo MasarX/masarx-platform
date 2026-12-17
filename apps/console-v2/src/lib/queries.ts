@@ -20,6 +20,7 @@ export const qk = {
   shipmentOperationOptions: (id: string) => ['shipment_operation_options', id] as const,
   dashboardKpis: () => ['dashboard_kpis'] as const,
   dashboardWorkCounts: (resources: string[]) => ['dashboard_work_counts', resources] as const,
+  executionCards: () => ['execution_cards'] as const,
   // Phase F1 / CLAIM-INSIGHTS-REPORTING — KPI rollup resolver. Keyed by
   // (definition_key, window_days, scope_organization_id) so cards on
   // /insights/reporting cache independently per tenant + KPI.
@@ -278,6 +279,17 @@ export function useShipmentOperationOptions(shipmentId: string | undefined) {
   });
 }
 
+export interface ExecutionCard {
+  issue_number: number;
+  title: string;
+  status: string;
+}
+export function useExecutionCards() {
+  return useQuery({
+    queryKey: qk.executionCards(),
+    queryFn: async () => ((await api.listExecutionCards()) ?? []) as ExecutionCard[],
+  });
+}
 export function useDecisionLog(
   filters?: { category?: string; limit?: number },
   options?: { enabled?: boolean },
