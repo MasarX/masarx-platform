@@ -100,7 +100,7 @@
                   <p class="lead" data-i18n="track_lookup_subtitle">Enter your tracking number or business reference to continue.</p>
                 </div>
               </div>
-              <form class="track-form" data-track-lookup-form>
+              <form class="track-form" data-track-lookup-form novalidate>
                 <label class="field">
                   <span data-i18n="track_lookup_label">Tracking or order reference</span>
                   <input
@@ -114,7 +114,7 @@
                 </label>
                 <div class="track-turnstile" data-turnstile></div>
                 <button class="btn btn-primary" type="submit" data-i18n="track_lookup_submit">Continue</button>
-                <p class="form-status" data-track-lookup-status aria-live="polite"></p>
+                <p class="form-status" id="track-lookup-status" data-track-lookup-status aria-live="polite"></p>
               </form>
             </article>
 
@@ -126,7 +126,7 @@
                   <p class="lead" data-i18n="track_verify_subtitle">Use the last 3 digits of the receiver mobile number to open the shipment view.</p>
                 </div>
               </div>
-              <form class="track-form" data-track-verify-form>
+              <form class="track-form" data-track-verify-form novalidate>
                 <label class="field">
                   <span data-i18n="track_verify_label">Last 3 mobile digits</span>
                   <input
@@ -145,7 +145,7 @@
                   <button class="btn btn-secondary" type="button" data-track-back data-i18n="track_verify_back">Back</button>
                   <button class="btn btn-primary" type="submit" data-i18n="track_verify_submit">Open tracking</button>
                 </div>
-                <p class="form-status" data-track-verify-status aria-live="polite"></p>
+                <p class="form-status" id="track-verify-status" data-track-verify-status aria-live="polite"></p>
               </form>
             </article>
 
@@ -354,7 +354,7 @@
                       <h3 data-i18n="track_reschedule_title">Request a new delivery date</h3>
                       <span class="track-lock" data-i18n="track_reschedule_pill">Available dates only</span>
                     </div>
-                    <form class="track-form" data-track-reschedule-form>
+                    <form class="track-form" data-track-reschedule-form novalidate>
                       <label class="field">
                         <span data-i18n="track_reschedule_label">Available dates</span>
                         <select name="requested_date" data-track-date-select required>
@@ -366,7 +366,7 @@
                         <textarea name="notes" rows="4" data-i18n-placeholder="track_reschedule_notes_placeholder" placeholder="Need delivery on a different day."></textarea>
                       </label>
                       <button class="btn btn-primary" type="submit" data-i18n="track_reschedule_submit">Send reschedule request</button>
-                      <p class="form-status" data-track-reschedule-status aria-live="polite"></p>
+                      <p class="form-status" id="track-reschedule-status" data-track-reschedule-status aria-live="polite"></p>
                     </form>
                   </article>
 
@@ -375,7 +375,7 @@
                       <h3 data-i18n="track_location_title">Request a location change</h3>
                       <span class="track-lock" data-i18n="track_location_pill">Pin + short address required</span>
                     </div>
-                    <form class="track-form" data-track-location-form>
+                    <form class="track-form" data-track-location-form novalidate>
                       <label class="field">
                         <span data-i18n="track_location_address_label">Updated address details</span>
                         <textarea name="address_text" rows="4" data-i18n-placeholder="track_location_address_placeholder" placeholder="Building, street, district, city" required></textarea>
@@ -424,7 +424,7 @@
                         <textarea name="notes" rows="4" data-i18n-placeholder="track_location_notes_placeholder" placeholder="Landmark, gate, or arrival instructions"></textarea>
                       </label>
                       <button class="btn btn-primary" type="submit" data-i18n="track_location_submit">Send location request</button>
-                      <p class="form-status" data-track-location-status aria-live="polite"></p>
+                      <p class="form-status" id="track-location-status" data-track-location-status aria-live="polite"></p>
                     </form>
                   </article>
 
@@ -442,7 +442,7 @@
                       <strong data-track-option-notice-title></strong>
                       <p data-track-option-notice-text></p>
                     </div>
-                    <form class="track-form" data-track-option-form hidden>
+                    <form class="track-form" data-track-option-form novalidate hidden>
                       <fieldset class="choices options" role="radiogroup" aria-labelledby="track-option-legend" data-track-option-choices>
                         <legend id="track-option-legend" data-i18n="track_option_legend">How should we deliver?</legend>
                       </fieldset>
