@@ -26,7 +26,7 @@
     "https://github.com/MasarX/masarx-platform/actions/runs/47723115285/attempts/1",
     "https://github.com/MasarX/masarx-platform/actions/runs/47723482785/attempts/1"
   ],
-  "basis": "See the recorded sample for the cohort, timing method and slow workloads.",
+  "basis": "See the recorded sample for the cohort, timing method and slow workloads. The geocoding scorer was added later. Its file-wall p95 was 178 ms across all ten passing shard 2 reports from first-attempt main Nightly runs 49882692561 through 50078051442. The same one-second minimum applies.",
   "fallbackSeconds": 5,
   "jobs": [
     {
@@ -101,6 +101,7 @@
     "tests/integration/geocoding.webhook-intake.test.js": 1,
     "tests/integration/geocoding.webhook-receiver-edge.test.js": 6.085,
     "tests/integration/geocoding.workflow.test.js": 3.437,
+    "tests/integration/geocoding/geocoding-scorer.test.js": 1,
     "tests/integration/geocoding/providers-here.test.js": 1,
     "tests/integration/idempotency.test.js": 1,
     "tests/integration/identity-contract-repairs.test.js": 14.39,
@@ -346,9 +347,9 @@
       "minimum_headroom_percent": 15,
       "workload_deadline_seconds": 1080,
       "formula": "headroom = 1 - 1.11 * (overheadSeconds + sum(fileSeconds)) / (1080 - baseSeconds - 167)",
-      "required_file_seconds": 1557.038,
+      "required_file_seconds": 1558.148,
       "available_file_seconds": 1234.391,
-      "minimum_mean_setup_savings_seconds": 63.264
+      "minimum_mean_setup_savings_seconds": 63.482
     },
     "replay_projection": {
       "formula": "replay wall = database build completion - workflow creation + max(shard job elapsed - migrations stage elapsed)",
@@ -384,7 +385,7 @@
         15.19,
         15.48,
         15.27,
-        15.42
+        15.12
       ],
       "source": "https://github.com/MasarX/masarx-platform/issues/1044#issuecomment-7468995636",
       "replay_benchmark": {
