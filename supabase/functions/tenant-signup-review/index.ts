@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { extractToken, parseRequestBody, readEnv, resolveCorrelationId } from "./_shared/mod.mjs";
 import {
   approveTenantSignupRequest,
   asString,
@@ -181,6 +181,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       serviceClient,
       requestId,
       reviewerUserId,
+      correlationId: resolveCorrelationId(req),
       decisionReason: reason || null,
       decisionMetadata: {
         ...metadata,

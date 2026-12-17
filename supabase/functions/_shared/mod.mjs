@@ -20,9 +20,12 @@ const sanitizeEnvValue = (key, value) => {
 };
 
 export const readEnv = (primary, fallbacks = []) => {
+  const getter = typeof globalThis.Deno?.env?.get === "function"
+    ? (key) => globalThis.Deno.env.get(key)
+    : () => "";
   const keys = [primary, ...fallbacks];
   for (const key of keys) {
-    const value = sanitizeEnvValue(key, Deno.env.get(key));
+    const value = sanitizeEnvValue(key, getter(key));
     if (value && value.length > 0) {
       return value;
     }
@@ -345,12 +348,13 @@ const normalizeErrorCode = (value, fallback = "edge.request.failed") => {
 };
 
 const LOGGABLE_DATABASE_ERROR_CODES = new Set([
-  "23505", "42501", "57014", "P0001",
-  "PGRST116", "PGRST202", "PGRST301", "PGRST302",
+  "08006", "22P02", "23502", "23503", "23505", "23514",
+  "40001", "40P01", "42501", "42883", "42P01", "53300", "57014", "P0001",
+  "PGRST116", "PGRST202", "PGRST204", "PGRST205", "PGRST301", "PGRST302", "PGRST303",
 ]);
 
 export const databaseErrorCodeForLog = (code) =>
-  LOGGABLE_DATABASE_ERROR_CODES.has(code) ? code : null;
+  typeof code === "string" && LOGGABLE_DATABASE_ERROR_CODES.has(code) ? code : null;
 
 export const buildErrorEnvelope = ({
   status,
@@ -504,6 +508,70 @@ export const logStructured = (level, event, context = {}) => {
     console.log(line);
   }
   return record;
+};
+
+const FAILURE_DIAGNOSTIC_LOG_LEVELS = new Set(["warn", "error"]);
+
+const extractDatabaseErrorCode = (error) => {
+  if (!error || typeof error !== "object") return "unclassified";
+  const rawCode = "code" in error ? error.code : null;
+  return databaseErrorCodeForLog(rawCode) ?? "unclassified";
+};
+
+export const recordFailureDiagnostic = async ({
+  write,
+  recordKind,
+  correlationId = null,
+  service = "",
+  level = "warn",
+  logger = logStructured,
+} = {}) => {
+  const emit = typeof logger === "function" ? logger : logStructured;
+  const logLevel = FAILURE_DIAGNOSTIC_LOG_LEVELS.has(level) ? level : "warn";
+  const safeRecordKind = normalizeErrorCode(recordKind, "failure_diagnostic");
+  const normalizedCorrelation = normalizeUuid(correlationId);
+  const resolvedCorrelationId = normalizedCorrelation ||
+    (emit !== logStructured ? trimToNull(correlationId) : null) ||
+    resolveCorrelationId(undefined);
+
+  const emitFailure = (dbErrorCode) => {
+    const context = {
+      correlation_id: resolvedCorrelationId,
+      record_kind: safeRecordKind,
+      db_error_code: dbErrorCode,
+    };
+    const trimmedService = trimToNull(service);
+    if (trimmedService) {
+      context.service = trimmedService;
+    }
+    emit(logLevel, "edge.failure_diagnostic.write_failed", context);
+    return {
+      persisted: false,
+      data: null,
+      db_error_code: dbErrorCode,
+    };
+  };
+
+  if (typeof write !== "function") {
+    return emitFailure("unclassified");
+  }
+
+  try {
+    const outcome = await write();
+    if (outcome && typeof outcome === "object" && "error" in outcome && outcome.error) {
+      return emitFailure(extractDatabaseErrorCode(outcome.error));
+    }
+    const data = outcome && typeof outcome === "object" && "data" in outcome
+      ? (outcome.data ?? null)
+      : (outcome ?? null);
+    return {
+      persisted: true,
+      data,
+      db_error_code: null,
+    };
+  } catch (caught) {
+    return emitFailure(extractDatabaseErrorCode(caught));
+  }
 };
 
 export const normaliseHeaders = (headers) => {

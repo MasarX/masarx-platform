@@ -4,7 +4,7 @@ export declare function databaseErrorCodeForLog(code: unknown): string | null;
 export declare function normaliseHeaders(headers: Headers): Record<string, string>;
 export declare function toResponseBody(response: Response): Promise<unknown>;
 export declare function redactLogValue(value: unknown, maxDepth?: number): unknown;
-export declare function resolveCorrelationId(req: Request, fallback?: string): string;
+export declare function resolveCorrelationId(req?: Request, fallback?: string): string;
 export declare function classifyError(error: unknown): string;
 export declare function buildStructuredLogRecord(
   level: "debug" | "info" | "warn" | "error",
@@ -16,6 +16,17 @@ export declare function logStructured(
   event: string,
   context?: Record<string, unknown>
 ): Record<string, unknown>;
+export type FailureDiagnosticResult<T = unknown> =
+  | { persisted: true; data: T | null; db_error_code: null }
+  | { persisted: false; data: null; db_error_code: string };
+export declare function recordFailureDiagnostic<T = unknown>(params: {
+  write: () => PromiseLike<{ data?: T | null; error?: { code?: unknown } | null } | T>;
+  recordKind: string;
+  correlationId?: string | null;
+  service?: string;
+  level?: "warn" | "error";
+  logger?: typeof logStructured;
+}): Promise<FailureDiagnosticResult<T>>;
 export declare function normalizeHeaderKey(key: string): string;
 export declare function extractToken(
   req: Request,

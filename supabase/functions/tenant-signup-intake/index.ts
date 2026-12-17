@@ -1,7 +1,7 @@
 import { turnstileHostnameFailure, verifyMarketingTurnstile } from "./_shared/turnstile-local-test.mjs";
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { logStructured, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { logStructured, parseRequestBody, readEnv, resolveCorrelationId } from "./_shared/mod.mjs";
 import {
   approveTenantSignupRequest,
   asString,
@@ -295,6 +295,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       serviceClient,
       requestId,
       reviewerUserId: null,
+      correlationId: resolveCorrelationId(req),
       decisionReason: "auto_approved_by_policy",
       decisionMetadata: {
         source: "tenant-signup-intake:auto-approve",

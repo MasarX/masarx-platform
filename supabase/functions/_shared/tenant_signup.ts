@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
 import { isLoopbackHostname } from "./cors.mjs";
+import { recordFailureDiagnostic, resolveCorrelationId } from "./mod.mjs";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -361,6 +362,7 @@ type ApprovalParams = {
   reviewClient?: EdgeRpcClient;
   requestId: string;
   reviewerUserId: string | null;
+  correlationId?: string | null;
   decisionReason?: string | null;
   decisionMetadata?: JsonRecord;
   inviteRedirectOverride?: string | null;
@@ -434,8 +436,14 @@ export const approveTenantSignupRequest = async (
   });
 
   if (error) {
-    try {
-      await params.serviceClient.rpc("tenant_signup_request_record_error_v1", {
+    const correlationId = params.correlationId
+      ? resolveCorrelationId(undefined, params.correlationId)
+      : resolveCorrelationId(undefined, request.id);
+    await recordFailureDiagnostic({
+      service: "tenant-signup",
+      correlationId,
+      recordKind: "tenant_signup_review_failure",
+      write: () => params.serviceClient.rpc("tenant_signup_request_record_error_v1", {
         p_request_id: request.id,
         p_error_code: "review_apply_failed",
         p_error_message: error.message || "review_apply_failed",
@@ -444,10 +452,8 @@ export const approveTenantSignupRequest = async (
           invite_email_requested: sendInviteEmail,
           invite_email_sent: inviteResult.inviteEmailSent,
         },
-      });
-    } catch {
-      // Diagnostic recording is best-effort; preserve the original review error.
-    }
+      }),
+    });
 
     return {
       ok: false,
