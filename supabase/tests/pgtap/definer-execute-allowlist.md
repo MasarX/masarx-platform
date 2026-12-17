@@ -36,6 +36,26 @@ The import prepare helper `public.tabular_import_prepare_base_v1(jsonb)`
 retains `service_role` EXECUTE. Authenticated imports reach it through the
 SECURITY DEFINER prepare wrapper, which applies the import permission checks.
 
+## Caller evidence
+
+Trace a client request from the call site through the exact overload in
+`api`. Check generated wrappers as well as literal declarations. An invoker
+uses the caller's privileges. A definer uses its owner's privileges for nested
+calls, so a successful request through a definer only establishes the caller's
+need for the outer RPC. Check each role separately.
+
+| Caller | Contract and rollback-only tests |
+| --- | --- |
+| [Console V2 Dispatch](../../../apps/console-v2/src/lib/data-source/dispatch.ts) | The adapter named v1 sends `p_args` to the [v2 JSON RPC](../../migrations/202605020200_w44_rpc_v2_normalizations.sql). The [policy test](0zz_policy_caller_check_871.sql) checks the action, typed v1 compatibility, anonymous denial and tenant boundaries. |
+| [Workflow step editor](../../../packages/ui/src/workflow-template-steps-builder.tsx) | [The UI client](../../../packages/api/src/ui-client.ts) calls the [generated invoker](../../migrations/202602021319_api_ui_rpc_contract_layer.sql). The [reorder test](0zh_ui_reorder_resource.sql) checks the stored order, then revokes implementation access within the transaction and repeats the call. |
+| [Import route](../../../apps/shared/resource-import-route.ts) | [Cancellation](../../migrations/202610190900_tabular_import_cancellation_lineage_v1.sql) requires a reason. The [operator test](0zz_portal_shipment_import_permission.sql) verifies the one-argument compatibility error and proves that revoking only that implementation leaves the two-argument call usable. |
+
+The [renderer](0zz_label_renderer_scope.sql) and [marketplace](0zz_marketplace_caller_check_872.sql)
+tests exercise the generated API entry points under their caller roles.
+The [operations fixture](0zz_console_v2_operations_execution_gaps_v1.sql) checks
+the scoped COD and route summaries through their definer wrappers.
+Results for an API entry point apply to that schema and signature only.
+
 ## Permission-check ratchet
 
 `045e_definer_permission_ratchet.sql` uses the authenticated subset of
@@ -73,9 +93,11 @@ Hosted pgTAP checks the real catalog first. In the same transaction it
 creates a throwaway definer with EXECUTE for `authenticated`, then verifies
 that the unlisted-grant check returns that grant and the stale-role check
 returns `anon` when both roles are listed. With only `authenticated` listed,
-both checks must return no rows for that signature. The planted assertions
-query only the fixture signature. The transaction rolls back the function,
-its grants and the temporary allow-list.
+both checks must return no rows for that signature. A second fixture calls a
+function through an inherited grant and repeats the call after revocation,
+expecting SQLSTATE `42501`. The planted assertions query only the fixture
+signatures. The transaction rolls back the functions, their grants and the
+temporary allow-list.
 
 On a disposable database, insert a synthetic SECURITY DEFINER function in
 `public` or `api` inside the test transaction just before the assertion. Revoke

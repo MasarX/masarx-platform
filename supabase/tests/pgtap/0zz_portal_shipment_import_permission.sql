@@ -2,7 +2,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(16);
+SELECT plan(20);
 
 SELECT ok(
   NOT has_function_privilege('anon', 'public.tabular_import_prepare_base_v1(jsonb)', 'EXECUTE'),
@@ -96,6 +96,21 @@ BEGIN
     'ops_admin can pass shipment import preflight');
   RETURN NEXT lives_ok(v_prepare, 'ops_admin can prepare a shipment import');
   RETURN NEXT is(api.ui_start_tabular_import_run_v1(v_run, NULL)->>'status', 'queued', 'ops_admin can start a prepared shipment import');
+  RETURN NEXT throws_ok(format('SELECT api.ui_cancel_tabular_import_run_v1(%L::uuid)', v_run),
+    '22023', 'ui_cancel_tabular_import_run_v1 requires non-empty cancel reason',
+    'The signed-in compatibility call rejects a missing reason');
+  RESET ROLE;
+  RETURN NEXT is((SELECT status::text FROM public.tabular_import_runs WHERE id = v_run), 'queued',
+    'The rejected cancellation leaves the queued import intact');
+
+  -- The API wrappers run as the caller. Only the compatibility overload loses EXECUTE here.
+  REVOKE EXECUTE ON FUNCTION public.ui_cancel_tabular_import_run_v1(uuid) FROM authenticated;
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT throws_ok(format('SELECT api.ui_cancel_tabular_import_run_v1(%L::uuid)', v_run),
+    '42501', 'permission denied for function ui_cancel_tabular_import_run_v1',
+    'The compatibility error requires access to the one-argument implementation');
+  RETURN NEXT is(api.ui_cancel_tabular_import_run_v1(v_run, 'Operator canceled the import')->>'status',
+    'canceled', 'The operator can still cancel with a reason through the two-argument API');
   RESET ROLE;
 END;
 $test$;
