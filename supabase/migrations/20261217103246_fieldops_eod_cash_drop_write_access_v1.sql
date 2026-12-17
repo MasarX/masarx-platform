@@ -83,14 +83,6 @@ BEGIN
     RAISE EXCEPTION 'cash_drop_route_unavailable' USING ERRCODE = '42501';
   END IF;
 
-  IF p_route_run_id IS NULL AND EXISTS (
-    SELECT 1 FROM public.route_runs rr
-    WHERE rr.organization_id = v_org AND rr.driver_user_id = v_user_id
-      AND rr.status IN ('in_progress', 'active', 'planned')
-  ) THEN
-    RAISE EXCEPTION 'cash_drop_route_required' USING ERRCODE = '22023';
-  END IF;
-
   v_variance := p_actual_amount - p_expected_amount;
   PERFORM pg_advisory_xact_lock(hashtextextended(v_org::text || ':fieldops_cash_drop:' || p_idempotency_key::text, 0));
   v_decision_id := public.fieldops_v2_existing_decision_v1(v_org, 'fieldops_cash_drop', p_idempotency_key);
@@ -117,6 +109,15 @@ BEGIN
       'decision_log_id', v_decision_id, 'ok', TRUE, 'state', 'replayed',
       'currency', v_currency, 'variance_amount', v_variance
     );
+  END IF;
+
+  -- A later assignment cannot invalidate a committed handover without a route.
+  IF p_route_run_id IS NULL AND EXISTS (
+    SELECT 1 FROM public.route_runs rr
+    WHERE rr.organization_id = v_org AND rr.driver_user_id = v_user_id
+      AND rr.status IN ('in_progress', 'active', 'planned')
+  ) THEN
+    RAISE EXCEPTION 'cash_drop_route_required' USING ERRCODE = '22023';
   END IF;
 
   IF v_currency IS NULL OR v_currency !~ '^[A-Z]{3}$' OR NOT EXISTS (
@@ -208,7 +209,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.sign_fieldops_cash_drop_v2(INT, INT, TEXT, UUID, TEXT, UUID, UUID) IS
-  'Records a currency-bound cash handover for an authorized tenant driver (cash_drop.write) on an assigned route with caller-owned photo evidence and actor-bound idempotency.';
+  'Records a currency-bound cash handover with cash_drop.write, caller-owned evidence and actor-bound replay. A new handover requires a caller-owned route if the driver has a planned, active or in-progress assignment.';
 REVOKE ALL ON FUNCTION public.sign_fieldops_cash_drop_v2(INT, INT, TEXT, UUID, TEXT, UUID, UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.sign_fieldops_cash_drop_v2(INT, INT, TEXT, UUID, TEXT, UUID, UUID) TO authenticated, service_role;
 

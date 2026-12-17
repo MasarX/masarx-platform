@@ -9,7 +9,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(48);
+SELECT plan(55);
 
 -- ===========================================================================
 -- A) Function execute privileges and anon refusal
@@ -128,6 +128,8 @@ DECLARE
   v_photo_org_b UUID := gen_random_uuid();
 
   v_cash_key UUID := gen_random_uuid();
+  v_routeless_key UUID := gen_random_uuid();
+  v_tenant_currency TEXT;
   v_eod_v1_key UUID := gen_random_uuid();
   v_eod_v2_key UUID := gen_random_uuid();
 
@@ -209,10 +211,53 @@ BEGIN
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key)
   VALUES (v_branch_a, v_loader_a, 'warehouse_operator');
 
+  -- The outbox retries the original arguments even if dispatch has since assigned a route.
+  SELECT upper(btrim(policy.value->>'iso_code')) INTO STRICT v_tenant_currency
+  FROM public.resolve_settings_row_from_policy_context_v1(
+    'tenant_currency', jsonb_build_object('organization_id', v_org_a)
+  ) AS policy;
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  PERFORM set_config('request.jwt.claim.sub', v_money_driver_a::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_money_driver_a, 'role', 'authenticated', 'organization_id', v_org_a)::text, true);
+  v_resp := api.sign_fieldops_cash_drop_v2(100, 100, v_tenant_currency, NULL, NULL, NULL, v_routeless_key);
+  RETURN NEXT ok(
+    v_resp @> jsonb_build_object('ok', true, 'state', 'balanced', 'currency', v_tenant_currency, 'variance_amount', 0)
+      AND v_resp->>'decision_log_id' IS NOT NULL,
+    'a driver without an assignment can sign a balanced handover in the tenant currency'
+  );
+
+  RESET ROLE;
+  INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date, planned_start_at, started_at)
+  VALUES (v_other_own_route_a, v_org_a, v_branch_a, v_money_driver_a, 'planned', CURRENT_DATE, now(), now());
+  SET LOCAL ROLE authenticated;
+  v_replay := api.sign_fieldops_cash_drop_v2(100, 100, v_tenant_currency, NULL, NULL, NULL, v_routeless_key);
+  RETURN NEXT is(
+    v_replay, v_resp || '{"state":"replayed"}'::jsonb,
+    'a later planned assignment preserves the original route-less receipt on retry'
+  );
+  RETURN NEXT throws_ok(
+    format('SELECT api.sign_fieldops_cash_drop_v2(100, 100, %L, NULL, NULL, NULL, gen_random_uuid())', v_tenant_currency),
+    '22023', 'cash_drop_route_required', 'a planned assignment blocks a new route-less handover'
+  );
+  RETURN NEXT throws_ok(
+    format('SELECT api.sign_fieldops_cash_drop_v2(100, 99, %L, NULL, NULL, NULL, %L::uuid)', v_tenant_currency, v_routeless_key),
+    '22023', 'cash_drop_idempotency_conflict', 'a route-less retry cannot change the amount'
+  );
+  RESET ROLE;
+  RETURN NEXT is(
+    (SELECT array_agg(id) FROM public.decision_log
+      WHERE organization_id = v_org_a AND decision_category = 'fieldops_cash_drop'),
+    ARRAY[(v_resp->>'decision_log_id')::uuid],
+    'only the original handover was recorded'
+  );
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claims', '{}', true);
+
   INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date, planned_start_at, started_at)
   VALUES
     (v_route_a,           v_org_a, v_branch_a, v_money_driver_a,  'in_progress', CURRENT_DATE, now() - interval '1 hour', now() - interval '1 hour'),
-    (v_other_own_route_a, v_org_a, v_branch_a, v_money_driver_a,  'planned',     CURRENT_DATE, now(), now()),
     (v_route_a2,          v_org_a, v_branch_a, v_money_driver_a2, 'in_progress', CURRENT_DATE, now() - interval '1 hour', now() - interval '1 hour'),
     (v_route_plain_a,     v_org_a, v_branch_a, v_plain_driver_a,  'in_progress', CURRENT_DATE, now() - interval '1 hour', now() - interval '1 hour'),
     (v_route_finance_a,   v_org_a, v_branch_a, v_finance_a,       'in_progress', CURRENT_DATE, now() - interval '1 hour', now() - interval '1 hour'),
@@ -331,6 +376,10 @@ BEGIN
     '42501', 'cash_drop_idempotency_actor_mismatch',
     'sign_fieldops_cash_drop_v2 rejects another authorized driver reusing an idempotency key'
   );
+  RETURN NEXT throws_ok(
+    format('SELECT api.sign_fieldops_cash_drop_v2(100, 100, %L, NULL, NULL, NULL, %L::uuid)', v_tenant_currency, v_routeless_key),
+    '42501', 'cash_drop_idempotency_actor_mismatch', 'another money driver cannot replay the route-less receipt'
+  );
 
   PERFORM set_config('request.jwt.claim.sub', v_money_driver_a::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_money_driver_a, 'role', 'authenticated', 'organization_id', v_org_a)::text, true);
@@ -432,6 +481,11 @@ BEGIN
            'SAR', v_route_a),
     '42501', 'sign_fieldops_cash_drop_v2 requires cash_drop.write permission',
     'sign_fieldops_cash_drop_v2 denies caller after cash_drop.write role revocation'
+  );
+  RETURN NEXT throws_ok(
+    format('SELECT api.sign_fieldops_cash_drop_v2(100, 100, %L, NULL, NULL, NULL, %L::uuid)', v_tenant_currency, v_routeless_key),
+    '42501', 'sign_fieldops_cash_drop_v2 requires cash_drop.write permission',
+    'revoking cash_drop.write also denies an exact route-less retry'
   );
 
   RESET ROLE;
