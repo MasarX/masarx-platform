@@ -5,7 +5,7 @@ BEGIN;
 SET search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(43);
+SELECT plan(50);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID, p_org UUID)
 RETURNS VOID
@@ -64,19 +64,27 @@ SELECT ok(
     SELECT NOT p.prosecdef
     FROM pg_proc p
     WHERE p.oid = 'public.fieldops_proof_artifact_owned_v1(uuid,uuid,uuid,uuid)'::regprocedure
+  )
+  AND (
+    SELECT NOT p.prosecdef
+    FROM pg_proc p
+    WHERE p.oid = 'public.fieldops_proof_contactless_signature_v1(uuid,uuid,uuid,uuid)'::regprocedure
   ),
-  'fieldops_proof_artifact_owned_v1 helper is SECURITY INVOKER'
+  'fieldops proof artifact helpers are SECURITY INVOKER'
 );
 
 SELECT ok(
   NOT has_function_privilege('anon', 'public.fieldops_proof_artifact_owned_v1(uuid,uuid,uuid,uuid)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.fieldops_proof_artifact_owned_v1(uuid,uuid,uuid,uuid)', 'EXECUTE')
-  AND NOT has_function_privilege('service_role', 'public.fieldops_proof_artifact_owned_v1(uuid,uuid,uuid,uuid)', 'EXECUTE'),
-  'fieldops_proof_artifact_owned_v1 is revoked from anon, authenticated, and service_role'
+  AND NOT has_function_privilege('service_role', 'public.fieldops_proof_artifact_owned_v1(uuid,uuid,uuid,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.fieldops_proof_contactless_signature_v1(uuid,uuid,uuid,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.fieldops_proof_contactless_signature_v1(uuid,uuid,uuid,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'public.fieldops_proof_contactless_signature_v1(uuid,uuid,uuid,uuid)', 'EXECUTE'),
+  'fieldops proof artifact helpers are revoked from anon, authenticated, and service_role'
 );
 
 -- ===========================================================================
--- 2) Behavioral access, scope, ownership, and idempotency checks (39 assertions)
+-- 2) Behavioral access, scope, ownership, and idempotency checks (46 assertions)
 -- ===========================================================================
 CREATE FUNCTION pg_temp.test_fieldops_delivery_handoff_write_access_v1()
 RETURNS SETOF TEXT
@@ -95,6 +103,7 @@ DECLARE
   driver_a1 UUID := gen_random_uuid();
   driver_a2 UUID := gen_random_uuid();
   driver_a_inactive UUID := gen_random_uuid();
+  driver_a_inactive_profile UUID := gen_random_uuid();
   no_perm_driver_a UUID := gen_random_uuid();
   loader_a_assigned UUID := gen_random_uuid();
   loader_a_unassigned UUID := gen_random_uuid();
@@ -102,6 +111,7 @@ DECLARE
   driver_b UUID := gen_random_uuid();
 
   run_a1 UUID := gen_random_uuid();
+  run_a1_refused UUID := gen_random_uuid();
   run_a2 UUID := gen_random_uuid();
   run_no_perm UUID := gen_random_uuid();
   run_b UUID := gen_random_uuid();
@@ -109,6 +119,7 @@ DECLARE
   ship_a1 UUID := gen_random_uuid();
   ship_a1_second UUID := gen_random_uuid();
   ship_a1_contactless UUID := gen_random_uuid();
+  ship_a1_refused UUID := gen_random_uuid();
   ship_a2 UUID := gen_random_uuid();
   ship_no_perm UUID := gen_random_uuid();
   ship_b UUID := gen_random_uuid();
@@ -116,6 +127,7 @@ DECLARE
   stop_a1 UUID := gen_random_uuid();
   stop_a1_second UUID := gen_random_uuid();
   stop_a1_contactless UUID := gen_random_uuid();
+  stop_a1_refused UUID := gen_random_uuid();
   stop_a2 UUID := gen_random_uuid();
   stop_no_perm UUID := gen_random_uuid();
   stop_b UUID := gen_random_uuid();
@@ -124,6 +136,7 @@ DECLARE
   task_a1 UUID := gen_random_uuid();
   task_a1_second UUID := gen_random_uuid();
   task_a1_contactless UUID := gen_random_uuid();
+  task_a1_refused UUID := gen_random_uuid();
   task_a2 UUID := gen_random_uuid();
   task_no_perm UUID := gen_random_uuid();
 
@@ -132,12 +145,14 @@ DECLARE
   art_a1_other_stop_photo UUID := gen_random_uuid();
   art_a2_for_stop_a1_photo UUID := gen_random_uuid();
   art_a2_for_stop_a1_sig UUID := gen_random_uuid();
+  art_a1_spoofed_contactless_photo UUID := gen_random_uuid();
   art_contactless_a1 UUID := gen_random_uuid();
   art_contactless_a2 UUID := gen_random_uuid();
 
   v_idem_proof UUID := gen_random_uuid();
   v_idem_contactless UUID := gen_random_uuid();
   v_idem_reassign UUID := gen_random_uuid();
+  v_idem_reassign_refused UUID := gen_random_uuid();
   v_queue_a UUID := gen_random_uuid();
   v_resp JSONB;
   v_resp2 JSONB;
@@ -153,11 +168,20 @@ BEGIN
     (driver_a1, org_a, driver_a1 || '@example.test', 'Driver A1', 'fieldops_money_driver', 'active', 'tenant'),
     (driver_a2, org_a, driver_a2 || '@example.test', 'Driver A2', 'driver', 'active', 'tenant'),
     (driver_a_inactive, org_a, driver_a_inactive || '@example.test', 'Driver Inactive', 'driver', 'inactive', 'tenant'),
+    (driver_a_inactive_profile, org_a, driver_a_inactive_profile || '@example.test', 'Driver Inactive Profile', 'driver', 'active', 'tenant'),
     (no_perm_driver_a, org_a, no_perm_driver_a || '@example.test', 'No Perm Driver', 'driver', 'active', 'tenant'),
     (loader_a_assigned, org_a, loader_a_assigned || '@example.test', 'Loader Assigned', 'driver', 'active', 'tenant'),
     (loader_a_unassigned, org_a, loader_a_unassigned || '@example.test', 'Loader Unassigned', 'driver', 'active', 'tenant'),
     (dispatcher_a, org_a, dispatcher_a || '@example.test', 'Dispatcher A', 'ops_admin', 'active', 'tenant'),
     (driver_b, org_b, driver_b || '@example.test', 'Driver B', 'driver', 'active', 'tenant');
+
+  INSERT INTO public.driver_profiles (organization_id, user_id, status) VALUES
+    (org_a, driver_a1, 'active'),
+    (org_a, driver_a2, 'active'),
+    (org_a, driver_a_inactive, 'active'),
+    (org_a, driver_a_inactive_profile, 'inactive'),
+    (org_a, no_perm_driver_a, 'active'),
+    (org_b, driver_b, 'active');
 
   INSERT INTO public.clients (id, organization_id, name, slug, status) VALUES
     (client_a, org_a, 'Client A', 'pgt-fo-ca-' || left(client_a::text, 8), 'active'),
@@ -208,16 +232,22 @@ BEGIN
 
   INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date, planned_start_at) VALUES
     (run_a1, org_a, branch_a, driver_a1, 'in_progress', CURRENT_DATE, now()),
+    (run_a1_refused, org_a, branch_a, driver_a1, 'in_progress', CURRENT_DATE, now()),
     (run_a2, org_a, branch_a, driver_a2, 'in_progress', CURRENT_DATE, now()),
     (run_no_perm, org_a, branch_a, no_perm_driver_a, 'in_progress', CURRENT_DATE, now()),
     (run_b, org_b, branch_b, driver_b, 'in_progress', CURRENT_DATE, now());
 
-  -- Give driver_a2 only a refused assignment on run_a1 so non-active states are denied.
+  -- Seed active assignments for assigned runs and a valid refused assignment
+  -- for run_a1_refused where driver_a1 remains named on route_runs.
   INSERT INTO public.route_run_assignments (
-    organization_id, route_run_id, driver_user_id, assignment_mode, assignment_status, assigned_at
-  ) VALUES (
-    org_a, run_a1, driver_a2, 'internal_driver', 'refused', now()
-  );
+    organization_id, route_run_id, driver_user_id, assignment_mode, assignment_status,
+    assigned_at, responded_by_user_id, refused_at, refusal_reason
+  ) VALUES
+    (org_a, run_a1, driver_a1, 'internal_driver', 'assigned', now(), NULL, NULL, NULL),
+    (org_a, run_a1_refused, driver_a1, 'internal_driver', 'refused', now(), driver_a1, now(), 'Vehicle unavailable'),
+    (org_a, run_a2, driver_a2, 'internal_driver', 'assigned', now(), NULL, NULL, NULL),
+    (org_a, run_no_perm, no_perm_driver_a, 'internal_driver', 'assigned', now(), NULL, NULL, NULL),
+    (org_b, run_b, driver_b, 'internal_driver', 'assigned', now(), NULL, NULL, NULL);
 
   INSERT INTO public.shipments (
     id, organization_id, client_id, sender_id, service_type, tracking_number,
@@ -226,6 +256,7 @@ BEGIN
     (ship_a1, org_a, client_a, sender_a, 'delivery', 'FOA1-' || left(ship_a1::text, 8), 1, 50, 'pending', now()),
     (ship_a1_second, org_a, client_a, sender_a, 'delivery', 'FOA1S-' || left(ship_a1_second::text, 8), 1, 50, 'pending', now()),
     (ship_a1_contactless, org_a, client_a, sender_a, 'delivery', 'FOA1C-' || left(ship_a1_contactless::text, 8), 1, 50, 'pending', now()),
+    (ship_a1_refused, org_a, client_a, sender_a, 'delivery', 'FOA1R-' || left(ship_a1_refused::text, 8), 1, 50, 'pending', now()),
     (ship_a2, org_a, client_a, sender_a, 'delivery', 'FOA2-' || left(ship_a2::text, 8), 1, 50, 'pending', now()),
     (ship_no_perm, org_a, client_a, sender_a, 'delivery', 'FONP-' || left(ship_no_perm::text, 8), 1, 50, 'pending', now()),
     (ship_b, org_b, client_b, sender_b, 'delivery', 'FOB1-' || left(ship_b::text, 8), 1, 50, 'pending', now());
@@ -237,6 +268,7 @@ BEGIN
     (stop_a1, org_a, run_a1, client_a, ship_a1, 'delivery', 1, now(), '{"status":"open"}'::jsonb),
     (stop_a1_second, org_a, run_a1, client_a, ship_a1_second, 'delivery', 2, now(), '{"status":"open"}'::jsonb),
     (stop_a1_contactless, org_a, run_a1, client_a, ship_a1_contactless, 'delivery', 3, now(), '{"status":"open"}'::jsonb),
+    (stop_a1_refused, org_a, run_a1_refused, client_a, ship_a1_refused, 'delivery', 1, now(), '{"status":"open"}'::jsonb),
     (stop_a2, org_a, run_a2, client_a, ship_a2, 'delivery', 1, now(), '{"status":"open"}'::jsonb),
     (stop_no_perm, org_a, run_no_perm, client_a, ship_no_perm, 'delivery', 1, now(), '{"status":"open"}'::jsonb),
     (stop_b, org_b, run_b, client_b, ship_b, 'delivery', 1, now(), '{"status":"open"}'::jsonb);
@@ -256,6 +288,8 @@ BEGIN
      'open', 50, 'default', driver_a1, now(), 'pgt-dh-a1s-' || stop_a1_second, jsonb_build_object('route_run_id', run_a1)),
     (task_a1_contactless, org_a, client_a, sender_a, task_type_a, 'route_stop', stop_a1_contactless,
      'open', 50, 'default', driver_a1, now(), 'pgt-dh-a1c-' || stop_a1_contactless, jsonb_build_object('route_run_id', run_a1)),
+    (task_a1_refused, org_a, client_a, sender_a, task_type_a, 'route_stop', stop_a1_refused,
+     'open', 50, 'default', driver_a1, now(), 'pgt-dh-a1r-' || stop_a1_refused, jsonb_build_object('route_run_id', run_a1_refused)),
     (task_a2, org_a, client_a, sender_a, task_type_a, 'route_stop', stop_a2,
      'open', 50, 'default', driver_a2, now(), 'pgt-dh-a2-' || stop_a2, jsonb_build_object('route_run_id', run_a2)),
     (task_no_perm, org_a, client_a, sender_a, task_type_a, 'route_stop', stop_no_perm,
@@ -275,6 +309,8 @@ BEGIN
      driver_a2, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'photo', 'route_stop_id', stop_a1)),
     (art_a2_for_stop_a1_sig, org_a, 'fieldops-evidence', org_a || '/pod/' || art_a2_for_stop_a1_sig || '.png', 'image/png', 128,
      driver_a2, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'signature', 'route_stop_id', stop_a1)),
+    (art_a1_spoofed_contactless_photo, org_a, 'fieldops-evidence', org_a || '/pod/' || art_a1_spoofed_contactless_photo || '.jpg', 'image/jpeg', 128,
+     driver_a1, 'contactless_pod', jsonb_build_object('artifact_kind', 'photo', 'route_stop_id', stop_a1_contactless)),
     (art_contactless_a1, org_a, 'fieldops-evidence', org_a || '/' || task_a1_contactless || '/customer-signature-1.png', 'image/png', 128,
      NULL, 'contactless_pod', jsonb_build_object('file_name', 'customer-signature.png')),
     (art_contactless_a2, org_a, 'fieldops-evidence', org_a || '/' || task_a2 || '/customer-signature-2.png', 'image/png', 128,
@@ -438,7 +474,7 @@ BEGIN
   );
 
   -- =========================================================================
-  -- C) submit_fieldops_proof_v1 (14 assertions)
+  -- C) submit_fieldops_proof_v1 (16 assertions)
   -- =========================================================================
   PERFORM pg_temp.clear_auth();
   RETURN NEXT throws_ok(
@@ -577,7 +613,8 @@ BEGIN
   );
 
   -- Contactless signature issued by assigned driver for stop_a1_contactless succeeds;
-  -- contactless signature issued by driver_a2 for another stop is rejected.
+  -- contactless signature issued by driver_a2 for another stop and mislabeled
+  -- non-signature uploads carrying source_system='contactless_pod' are rejected.
   PERFORM pg_temp.act_as(driver_a1, org_a);
   RETURN NEXT throws_ok(
     format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
@@ -591,6 +628,34 @@ BEGIN
            gen_random_uuid()),
     '23514', 'Capture the delivery signature again',
     'submit_fieldops_proof_v1 rejects contactless signature issued by another driver'
+  );
+
+  RETURN NEXT throws_ok(
+    format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
+           stop_a1_contactless, 'delivered',
+           jsonb_build_object(
+             'handover_mode', 'mailroom',
+             'pod_methods', 'scan+sig',
+             'scan_codes', jsonb_build_array('FOA1C-' || left(ship_a1_contactless::text, 8) || ':1'),
+             'signature_artifact_id', art_a1_spoofed_contactless_photo
+           )::text,
+           gen_random_uuid()),
+    '23514', 'Capture the delivery signature again',
+    'submit_fieldops_proof_v1 rejects mislabeled non-signature upload as signature_artifact_id'
+  );
+
+  RETURN NEXT throws_ok(
+    format('SELECT public.submit_fieldops_proof_v1(%L::uuid, %L, %L::jsonb, %L::uuid)',
+           stop_a1_contactless, 'delivered',
+           jsonb_build_object(
+             'handover_mode', 'mailroom',
+             'pod_methods', 'scan+sig',
+             'scan_codes', jsonb_build_array('FOA1C-' || left(ship_a1_contactless::text, 8) || ':1'),
+             'artifact_ids', jsonb_build_array(art_a1_spoofed_contactless_photo)
+           )::text,
+           gen_random_uuid()),
+    '23514', 'submit_fieldops_proof_v1: sig POD proof requires a matching current-stop artifact',
+    'submit_fieldops_proof_v1 rejects mislabeled non-signature upload for sig POD method'
   );
 
   v_resp := public.submit_fieldops_proof_v1(
@@ -610,7 +675,7 @@ BEGIN
   );
 
   -- =========================================================================
-  -- D) submit_fieldops_reassign_v1 (10 assertions)
+  -- D) submit_fieldops_reassign_v1 (15 assertions)
   -- =========================================================================
   PERFORM pg_temp.clear_auth();
   RETURN NEXT throws_ok(
@@ -633,7 +698,37 @@ BEGIN
     format('SELECT public.submit_fieldops_reassign_v1(%L::uuid, %L::uuid, %L, %L::uuid)',
            stop_a1_second, driver_a1, 'Traffic delay', gen_random_uuid()),
     '42501', format('submit_fieldops_reassign_v1 caller is not assigned to stop %s', stop_a1_second),
-    'submit_fieldops_reassign_v1 denies driver with only refused route assignment'
+    'submit_fieldops_reassign_v1 denies unassigned driver in same organization'
+  );
+
+  PERFORM pg_temp.act_as(driver_a1, org_a);
+  RETURN NEXT throws_ok(
+    format('SELECT public.submit_fieldops_reassign_v1(%L::uuid, %L::uuid, %L, %L::uuid)',
+           stop_a1_refused, driver_a2, 'Traffic delay', v_idem_reassign_refused),
+    '42501', format('submit_fieldops_reassign_v1 caller is not assigned to stop %s', stop_a1_refused),
+    'submit_fieldops_reassign_v1 denies named route driver whose current assignment is refused'
+  );
+
+  RETURN NEXT is(
+    (SELECT count(*) FROM public.decision_log
+      WHERE organization_id = org_a
+        AND decision_category = 'fieldops_reassign'
+        AND resource_id = stop_a1_refused),
+    0::bigint,
+    'refused named route driver writes no fieldops_reassign decision_log rows'
+  );
+
+  RETURN NEXT is(
+    (SELECT count(*)
+       FROM public.tasks t
+       JOIN public.task_types tt
+         ON tt.id = t.task_type_id
+        AND tt.key = 'dispatch_exception_review'
+      WHERE t.organization_id = org_a
+        AND t.resource_type = 'route_stop'
+        AND t.resource_id = stop_a1_refused),
+    0::bigint,
+    'refused named route driver creates no Dispatch review task'
   );
 
   PERFORM pg_temp.act_as(driver_b, org_b);
@@ -664,7 +759,21 @@ BEGIN
     format('SELECT public.submit_fieldops_reassign_v1(%L::uuid, %L::uuid, %L, %L::uuid)',
            stop_a1_second, driver_a_inactive, 'Traffic delay', gen_random_uuid()),
     '23503', format('submit_fieldops_reassign_v1 target driver %s is not in current organization', driver_a_inactive),
-    'submit_fieldops_reassign_v1 denies inactive target driver'
+    'submit_fieldops_reassign_v1 denies inactive target user'
+  );
+
+  RETURN NEXT throws_ok(
+    format('SELECT public.submit_fieldops_reassign_v1(%L::uuid, %L::uuid, %L, %L::uuid)',
+           stop_a1_second, dispatcher_a, 'Traffic delay', gen_random_uuid()),
+    '23503', format('submit_fieldops_reassign_v1 target driver %s is not in current organization', dispatcher_a),
+    'submit_fieldops_reassign_v1 denies active non-driver target user'
+  );
+
+  RETURN NEXT throws_ok(
+    format('SELECT public.submit_fieldops_reassign_v1(%L::uuid, %L::uuid, %L, %L::uuid)',
+           stop_a1_second, driver_a_inactive_profile, 'Traffic delay', gen_random_uuid()),
+    '23503', format('submit_fieldops_reassign_v1 target driver %s is not in current organization', driver_a_inactive_profile),
+    'submit_fieldops_reassign_v1 denies active user with inactive driver profile'
   );
 
   v_resp := public.submit_fieldops_reassign_v1(
@@ -678,7 +787,7 @@ BEGIN
     AND v_resp2->>'state' = 'replayed'
     AND v_resp2->>'decision_log_id' = v_resp->>'decision_log_id'
     AND v_resp2->>'dispatch_task_id' = v_resp->>'dispatch_task_id',
-    'submit_fieldops_reassign_v1 allows assigned driver and replays identical request'
+    'submit_fieldops_reassign_v1 allows assigned driver targeting valid active driver and replays identically'
   );
 
   RETURN NEXT throws_ok(

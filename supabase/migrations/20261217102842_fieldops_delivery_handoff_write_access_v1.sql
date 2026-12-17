@@ -11,6 +11,40 @@ BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
+-- Private helper verifying that an artifact is the submitted signature for a
+-- contactless signing link issued by the caller for a task on the target stop.
+CREATE OR REPLACE FUNCTION public.fieldops_proof_contactless_signature_v1(
+  p_organization_id UUID,
+  p_actor_user_id UUID,
+  p_stop_id UUID,
+  p_artifact_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path TO public, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.contactless_pod_submissions cps
+    JOIN public.tasks ct
+      ON ct.id = cps.task_id
+     AND ct.organization_id = cps.organization_id
+    WHERE cps.organization_id = p_organization_id
+      AND cps.signature_artifact_id = p_artifact_id
+      AND cps.issued_by = p_actor_user_id
+      AND cps.submitted_at IS NOT NULL
+      AND ct.resource_type = 'route_stop'
+      AND ct.resource_id = p_stop_id
+  );
+$function$;
+
+REVOKE ALL ON FUNCTION public.fieldops_proof_contactless_signature_v1(UUID, UUID, UUID, UUID)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.fieldops_proof_contactless_signature_v1(UUID, UUID, UUID, UUID)
+  TO postgres;
+
 -- Private helper verifying that a POD artifact belongs to the caller and stop
 -- (either uploaded by the caller for that stop with no conflicting storage
 -- owner, or submitted through a contactless signing link issued by the caller
@@ -44,17 +78,8 @@ AS $function$
               AND o.owner IS DISTINCT FROM p_actor_user_id
           )
         )
-        OR EXISTS (
-          SELECT 1
-          FROM public.contactless_pod_submissions cps
-          JOIN public.tasks ct
-            ON ct.id = cps.task_id
-           AND ct.organization_id = cps.organization_id
-          WHERE cps.organization_id = p_organization_id
-            AND cps.signature_artifact_id = a.id
-            AND cps.issued_by = p_actor_user_id
-            AND ct.resource_type = 'route_stop'
-            AND ct.resource_id = p_stop_id
+        OR public.fieldops_proof_contactless_signature_v1(
+          p_organization_id, p_actor_user_id, p_stop_id, a.id
         )
       )
   );
@@ -729,10 +754,12 @@ BEGIN
           FROM public.artifacts a
           WHERE a.id = v_signature_artifact_id
             AND a.organization_id = v_org
-            AND public.fieldops_proof_artifact_owned_v1(v_org, v_user_id, v_stop.id, a.id)
             AND (
-              lower(COALESCE(a.metadata->>'artifact_kind', '')) = 'signature'
-              OR a.source_system = 'contactless_pod'
+              (
+                public.fieldops_proof_artifact_owned_v1(v_org, v_user_id, v_stop.id, a.id)
+                AND lower(COALESCE(a.metadata->>'artifact_kind', '')) = 'signature'
+              )
+              OR public.fieldops_proof_contactless_signature_v1(v_org, v_user_id, v_stop.id, a.id)
             )
         ) THEN
           RAISE EXCEPTION 'Capture the delivery signature again' USING ERRCODE = '23514';
@@ -799,11 +826,14 @@ BEGIN
           JOIN public.artifacts a
             ON a.id = artifact_id.value::uuid
            AND a.organization_id = v_org
-         WHERE public.fieldops_proof_artifact_owned_v1(v_org, v_user_id, v_stop.id, a.id)
-           AND (
-             lower(COALESCE(a.metadata->>'artifact_kind', '')) = v_required_artifact_kind
-             OR (v_required_artifact_kind = 'signature' AND a.source_system = 'contactless_pod')
-           )
+         WHERE (
+           public.fieldops_proof_artifact_owned_v1(v_org, v_user_id, v_stop.id, a.id)
+           AND lower(COALESCE(a.metadata->>'artifact_kind', '')) = v_required_artifact_kind
+         )
+         OR (
+           v_required_artifact_kind = 'signature'
+           AND public.fieldops_proof_contactless_signature_v1(v_org, v_user_id, v_stop.id, a.id)
+         )
          LIMIT 1
       ) THEN
         RAISE EXCEPTION 'submit_fieldops_proof_v1: % POD proof requires a matching current-stop artifact', v_method
@@ -1383,6 +1413,7 @@ BEGIN
     rs.route_run_id,
     rr.branch_id,
     rr.driver_user_id AS route_driver_user_id,
+    rr.status AS route_run_status,
     s.sender_id,
     s.tracking_number
     INTO v_stop
@@ -1403,14 +1434,20 @@ BEGIN
       USING ERRCODE = '23503';
   END IF;
 
-  IF COALESCE(v_stop.route_driver_user_id, '00000000-0000-0000-0000-000000000000'::uuid) <> v_user_id
-     AND NOT EXISTS (
+  IF v_stop.route_driver_user_id IS DISTINCT FROM v_user_id
+     OR lower(COALESCE(v_stop.route_run_status, '')) IN ('cancelled', 'canceled', 'completed')
+     OR NOT EXISTS (
        SELECT 1
-         FROM public.route_run_assignments rra
-        WHERE rra.organization_id = v_org
-          AND rra.route_run_id = v_stop.route_run_id
-          AND rra.driver_user_id = v_user_id
-          AND lower(COALESCE(rra.assignment_status, '')) IN ('assigned', 'acknowledged', 'accepted')
+         FROM (
+           SELECT rra.driver_user_id, rra.assignment_status
+             FROM public.route_run_assignments rra
+            WHERE rra.organization_id = v_org
+              AND rra.route_run_id = v_stop.route_run_id
+            ORDER BY rra.created_at DESC, rra.id DESC
+            LIMIT 1
+         ) current_rra
+        WHERE current_rra.driver_user_id = v_user_id
+          AND lower(COALESCE(current_rra.assignment_status, '')) IN ('assigned', 'acknowledged', 'accepted')
      ) THEN
     RAISE EXCEPTION 'submit_fieldops_reassign_v1 caller is not assigned to stop %', p_stop_id
       USING ERRCODE = '42501';
@@ -1418,10 +1455,14 @@ BEGIN
 
   SELECT EXISTS (
     SELECT 1
-      FROM public.users u
+      FROM public.driver_profiles dp
+      JOIN public.users u
+        ON u.id = dp.user_id
+       AND u.organization_id = dp.organization_id
      WHERE u.id = p_target_driver_id
        AND u.organization_id = v_org
        AND lower(COALESCE(u.status, '')) = 'active'
+       AND lower(COALESCE(dp.status, '')) = 'active'
   ) INTO v_target_driver_exists;
 
   IF NOT COALESCE(v_target_driver_exists, FALSE) THEN

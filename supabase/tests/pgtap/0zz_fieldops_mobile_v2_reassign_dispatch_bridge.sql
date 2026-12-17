@@ -34,6 +34,12 @@ BEGIN
     (v_target_driver, v_org, 'pgt-mv2-target-' || substr(v_target_driver::text, 1, 8) || '@e.test', 'Target Driver', 'active')
   ON CONFLICT DO NOTHING;
 
+  INSERT INTO public.driver_profiles (organization_id, user_id, status)
+  VALUES
+    (v_org, v_driver, 'active'),
+    (v_org, v_target_driver, 'active')
+  ON CONFLICT (organization_id, user_id) DO NOTHING;
+
   PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], v_driver);
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
   SELECT v_org, v_driver, r.id, v_driver
@@ -54,6 +60,14 @@ BEGIN
   VALUES
     (v_source_run, v_org, v_branch, v_driver, 'in_progress', CURRENT_DATE, now()),
     (v_target_run, v_org, v_branch, v_target_driver, 'in_progress', CURRENT_DATE, now())
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.route_run_assignments (
+    organization_id, route_run_id, driver_user_id, assignment_mode, assignment_status, assigned_at
+  )
+  VALUES
+    (v_org, v_source_run, v_driver, 'internal_driver', 'assigned', now()),
+    (v_org, v_target_run, v_target_driver, 'internal_driver', 'assigned', now())
   ON CONFLICT DO NOTHING;
 
   INSERT INTO public.shipments (
