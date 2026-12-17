@@ -761,6 +761,8 @@ describe('public CI workflow contract', () => {
     });
     expect(upload).toEqual({
       name: 'Upload Playwright failure output',
+      id: 'upload_playwright_failures',
+      'continue-on-error': true,
       if: "${{ failure() && steps.playwright_failure_screen.outcome == 'success' }}",
       uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
       with: {

@@ -9,6 +9,42 @@ const {
 } = require('./public-ci-workflow.fixture');
 
 describe('public CI workflow contract', () => {
+  test('hosted policy lint rejects noncompliant uploads before running other checks', () => {
+    const lint = workflow.jobs.unit.steps.find(step => step.id === 'lint_run');
+    expect(lint.run).toBe('node scripts/ci-hosted/tasks.cjs lint');
+    expect(lint['continue-on-error']).toBeUndefined();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'artifact-governance-'));
+    try {
+      const script = 'scripts/ops/ci/actions-artifact-governance-lint.js';
+      const policy = 'config/ci/actions-artifact-retention-policy.json';
+      for (const file of [script, policy]) {
+        fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+        fs.copyFileSync(file, path.join(cwd, file));
+      }
+      const alias = 'lint:ci:artifact-governance';
+      const command = require('../../../package.json').scripts[alias];
+      fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ scripts: { [alias]: command } }));
+      fs.mkdirSync(path.join(cwd, '.github/workflows'), { recursive: true });
+      fs.writeFileSync(path.join(cwd, '.github/workflows/sample.yml'), [
+        'jobs:', '  evidence:', '    runs-on: ubuntu-latest', '    steps:',
+        '      - name: Upload evidence', '        uses: actions/upload-artifact@v7',
+        '        with:', '          path: report.json', '          retention-days: 8',
+        '          include-hidden-files: true',
+        '  next:', '    continue-on-error: true', '    runs-on: ubuntu-latest',
+        '    steps:', '      - run: echo next',
+      ].join('\n'));
+      const result = spawnSync(process.execPath, [path.resolve('scripts/ci-hosted/tasks.cjs'), 'lint'], {
+        cwd, encoding: 'utf8',
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('retention-days exceeds policy maximum (7 days)');
+      expect(result.stderr).toContain('include-hidden-files must be false');
+      expect(result.stderr).toContain('missing explicit continue-on-error: true');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('selects light jobs only with the required pull request base helpers', () => {
     const { jobs } = workflow;
     const changes = jobs['append-only'].steps.find(step => step.id === 'changes');
@@ -526,16 +562,22 @@ describe('public CI workflow contract', () => {
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
     expect(command).toContain('sys.exit(0 if good else 1)');
-    const optionalTransfers = {
-      'database-pgtap/Upload pgTAP summary': 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
-    };
+    const uploadArtifact = 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
     for (const [name, job] of Object.entries(workflow.jobs)) {
       expect(job['continue-on-error']).not.toBe(true);
       if (job.uses) continue;
-      for (const step of job.steps) {
+      for (const [index, step] of job.steps.entries()) {
         if (step['continue-on-error'] === true) {
-          expect(step.uses).toBe(optionalTransfers[`${name}/${step.name}`]);
+          expect(step.uses).toBe(uploadArtifact);
           expect(step.run).toBeUndefined();
+          if (name !== 'database-pgtap' || step.name !== 'Upload pgTAP summary') {
+            expect(step.id).toBeTruthy();
+            expect(job.steps[index + 1]).toEqual({
+              name: 'Require successful upload',
+              if: `always() && steps.${step.id}.outcome == 'failure'`,
+              run: 'exit 1',
+            });
+          }
         }
       }
     }

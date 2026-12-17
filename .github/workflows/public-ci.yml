@@ -213,6 +213,7 @@ jobs:
       - name: Upload replayed database
         id: replay-upload
         if: env.DATABASE_REPLAY_REQUESTED == 'true' && steps.subject.outputs.present == 'true' && steps.image_preflight.outputs.pinned == 'true'
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: database-replay-${{ github.run_id }}-${{ github.run_attempt }}
@@ -220,14 +221,24 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.replay-upload.outcome == 'failure'
+        run: exit 1
       - name: Upload k6 performance evidence
         if: ${{ !cancelled() && env.LOAD_PERFORMANCE_REQUESTED == 'true' }}
+        id: upload_load_performance
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: load-performance-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-reports/load-performance.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_load_performance.outcome == 'failure'
+        run: exit 1
       - &timing_report
         name: Mark reporting timing boundary
         if: always() && steps.timing_prepare.outcome == 'success'
@@ -236,15 +247,22 @@ jobs:
           phase: reporting
       - name: Upload Postgres server log
         if: ${{ !cancelled() && steps.qualification.outputs.postgres_log == 'true' }}
+        id: upload_backend_postgres_log
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: backend-postgres-log-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-reports/postgres-server.log
           if-no-files-found: ignore
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_backend_postgres_log.outcome == 'failure'
+        run: exit 1
       - name: Upload backend-summary
         id: backend-summary
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: backend-summary-${{ github.run_id }}-${{ github.run_attempt }}
@@ -256,6 +274,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.backend-summary.outcome == 'failure'
+        run: exit 1
 
   database-replay-build:
     name: From-zero database build (replay benchmark)
@@ -354,12 +375,18 @@ jobs:
       - *timing_report
       - name: Upload Postgres server log
         if: ${{ !cancelled() && steps.qualification.outputs.postgres_log == 'true' }}
+        id: upload_pgtap_postgres_log
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: pgtap-postgres-log-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-reports/postgres-server.log
           if-no-files-found: ignore
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_pgtap_postgres_log.outcome == 'failure'
+        run: exit 1
       - name: Upload pgTAP summary
         id: pgtap-summary-upload
         if: always()
@@ -375,6 +402,7 @@ jobs:
             ci-reports/pgtap.log
           if-no-files-found: warn
           retention-days: 1
+          include-hidden-files: false
       - name: Report pgTAP summary upload failure
         if: ${{ !cancelled() && steps.pgtap-summary-upload.outcome == 'failure' }}
         run: |
@@ -773,6 +801,7 @@ jobs:
       - name: Upload unit-summary
         id: jest_report
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: ${{ env.JEST_ARTIFACT_NAME }}
@@ -783,6 +812,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.jest_report.outcome == 'failure'
+        run: exit 1
       - &jest_failure_summary
         name: Report unexpected Jest assertions
         if: ${{ always() && !cancelled() }}
@@ -810,6 +842,8 @@ jobs:
         run: node scripts/ci-hosted/suite-coverage.cjs
       - name: Upload Ui Jest suite inventory
         if: ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.suite_coverage.outcome == 'success' }}
+        id: upload_ui_summary_inventory
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: ui-summary-inventory-${{ github.run_id }}-${{ github.run_attempt }}
@@ -817,6 +851,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_ui_summary_inventory.outcome == 'failure'
+        run: exit 1
       - name: Reject new raw runtime logs
         id: log_boundary
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && github.event_name != 'schedule' }}
@@ -1046,6 +1083,7 @@ jobs:
       - name: Upload ui-summary
         id: jest_report
         if: ${{ always() && steps.self_gate.outputs.ui != 'false' }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: ${{ env.JEST_ARTIFACT_NAME }}
@@ -1057,6 +1095,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.jest_report.outcome == 'failure'
+        run: exit 1
       - *jest_failure_summary
       - name: Run Console v2 Vitest
         timeout-minutes: 8
@@ -1103,6 +1144,8 @@ jobs:
           done
       - name: Upload signed-in preview screenshots
         if: ${{ !cancelled() && steps.preview-sweep.outcome == 'success' }}
+        id: upload_signed_in_previews
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: signed-in-previews-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1110,6 +1153,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_signed_in_previews.outcome == 'failure'
+        run: exit 1
       - name: Run Next.js Console and Portal signed-in journeys
         timeout-minutes: 3
         id: console-journeys
@@ -1128,6 +1174,8 @@ jobs:
               -e '/^PLAYWRIGHT-TERMINAL planned=[0-9]+ executed=[0-9]+ (ok|failed( [A-Z_]+)+)$/p'
       - name: Upload Next.js Console and Portal journey evidence
         if: ${{ !cancelled() && (steps.console-journeys.outcome == 'success' || steps.console-journeys.outcome == 'failure') }}
+        id: upload_console_journeys
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: console-journeys-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1137,6 +1185,9 @@ jobs:
           if-no-files-found: ${{ steps.console-journeys.outcome == 'success' && 'error' || 'ignore' }}
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_journeys.outcome == 'failure'
+        run: exit 1
       - *timing_report
     strategy:
       fail-fast: false
@@ -1200,6 +1251,8 @@ jobs:
         run: npm run check:bundle-size --workspace @masarx/console-v2
       - name: Retain Console V2 bundle analysis on failure
         if: ${{ failure() && (steps.console-v2-build.outcome == 'failure' || steps.console-v2-bundle.outcome == 'failure') && hashFiles('apps/console-v2/dist/bundle-stats.html') != '' }}
+        id: upload_console_v2_bundle_analysis
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: console-v2-bundle-analysis
@@ -1207,6 +1260,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_bundle_analysis.outcome == 'failure'
+        run: exit 1
 
   build-portal-landing:
     name: Build (portal and landing)
@@ -1326,13 +1382,18 @@ jobs:
       - *timing_report
       - name: Upload Console V2 axe evidence
         if: ${{ !cancelled() && steps.console_a11y.outcome != 'skipped' }}
+        id: upload_console_a11y
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: console-a11y-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/console-a11y/evidence
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_a11y.outcome == 'failure'
+        run: exit 1
       - name: Screen Playwright failure output
         id: playwright_failure_screen
         if: ${{ failure() && (steps.landing_e2e.outcome == 'failure' || steps.console_seed_e2e.outcome == 'failure') }}
@@ -1342,6 +1403,8 @@ jobs:
           'test-results/console-seed/**/error-context.md'
       - name: Upload Playwright failure output
         if: ${{ failure() && steps.playwright_failure_screen.outcome == 'success' }}
+        id: upload_playwright_failures
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: playwright-failures-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1349,6 +1412,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_playwright_failures.outcome == 'failure'
+        run: exit 1
       - name: Explain full-app browser exclusion
         run: |
           printf '%s\n' 'SKIPPED_BY_DESIGN: full Console/Portal/FieldOps E2E has no proven secret-free local fixture/auth contract.'
@@ -1406,6 +1472,8 @@ jobs:
       - *timing_report
       - name: Upload Console V2 visual differences
         if: ${{ failure() && steps.compare.outcome == 'failure' }}
+        id: upload_console_v2_visual_diff
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: console-v2-visual-diff-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1413,6 +1481,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_visual_diff.outcome == 'failure'
+        run: exit 1
 
   visual-baselines:
     name: Console V2 visual baseline candidates (manual)
@@ -1440,6 +1511,8 @@ jobs:
       - *timing_report
       - name: Upload visual-baselines
         if: success()
+        id: upload_visual_baselines
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: visual-baselines-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1447,6 +1520,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_visual_baselines.outcome == 'failure'
+        run: exit 1
 
   ci-gate:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' && 'pgTAP dispatch gate' || 'ci-gate' }}
