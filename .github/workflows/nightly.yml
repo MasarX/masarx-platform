@@ -87,3 +87,69 @@ jobs:
       attestations: write
     uses: ./.github/workflows/dev-container-images.yml
     secrets: inherit
+
+  # Design rotation screenshots (#2266): signed-in Console routes in English and Arabic against the
+  # loopback synthetic fixture. A sibling of tier3, never inside it, so a capture failure turns the run
+  # red by name but cannot fail tier3 and skip promote-dev or publish-dev-images. It starts after
+  # tier3 finishes, whatever its result, so the run stays within the hosted job limit.
+  console-route-screenshots:
+    name: Console route screenshots
+    needs: [classify-ref, tier3]
+    if: ${{ !cancelled() && (needs.classify-ref.outputs.mode == 'main' || needs.classify-ref.outputs.mode == 'branch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-workspace-dependencies
+      - uses: ./.github/actions/ci-chromium
+      - name: Capture Console route screenshots
+        timeout-minutes: 14
+        shell: bash
+        env:
+          SWEEP_CONSOLE_JOURNEYS: '1'
+          SWEEP_CONSOLE_ROTATION: '1'
+          FORCE_COLOR: '0'
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          result=0
+          for locale in en ar; do
+            echo "Console route screenshot locale: $locale"
+            fixture_dir=$(mktemp -d "$RUNNER_TEMP/console-rotation-$locale.XXXXXX")
+            RUNNER_TEMP="$fixture_dir" SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test \
+              -c scripts/ci-hosted/preview-sweep.config.cjs --project=desktop-light \
+              --output="$RUNNER_TEMP/console-rotation-results/$locale" \
+              console-signed-in-coverage.spec.ts console-pickup-batch2.spec.ts 2>&1 |
+              sed -u -nE \
+                -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
+                -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
+                -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/[a-z0-9-]+|EVIDENCE_FAILED\/[A-Z_]+)$/p' ||
+              result=1
+          done
+          exit "$result"
+      - name: Admit the exact Console route screenshot set
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node scripts/ci-hosted/console-rotation-captures.cjs \
+            "$RUNNER_TEMP/console-rotation-results" "$RUNNER_TEMP/console-rotation-upload"
+      - name: Upload Console route screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: console-route-screenshots-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/console-rotation-upload/*.png
+            ${{ runner.temp }}/console-rotation-upload/*.json
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
