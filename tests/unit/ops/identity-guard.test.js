@@ -85,6 +85,17 @@ test('the identity guard checks both commit roles and the PR opener without prin
     expect(excludedBase.status).toBeGreaterThan(0);
     check(mergeGroup(allowed), 1, '', 'identity-guard: error (merge group head mismatch)\n');
 
+    const push = (before, after, sha = after) => ({
+      GITHUB_EVENT_NAME: 'push', PRIVACY_BEFORE: before, PRIVACY_AFTER: after, GITHUB_SHA: sha,
+    });
+    // Push mode screens before..after even when HEAD has advanced past PRIVACY_AFTER.
+    check(push(base, allowed), 0, 'identity-guard: pass\n', '');
+    check(push(base, head), 1, '', rejected);
+    check(push(base, allowed, head), 1, '', 'identity-guard: error (push head mismatch)\n');
+    check(push(allowed, allowed), 1, '', 'identity-guard: error (invalid push range)\n');
+    check(push('0'.repeat(40), allowed), 1, '',
+      `identity-guard: fail (2 commits) ${git(['rev-list', '--max-parents=0', 'HEAD']).slice(0, 12)} ${base.slice(0, 12)}\n`);
+
     const eventPath = path.join(cwd, 'event.json');
     const pullRequest = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: eventPath };
     check(pullRequest, 1, '', 'identity-guard: error (unreadable pull request event)\n');

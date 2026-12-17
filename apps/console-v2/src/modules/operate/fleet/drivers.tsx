@@ -69,7 +69,7 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { humanizeToken } from '@/lib/display-text';
-import { englishT, englishTCount, fill, useT, useTCount, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtNumber, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
@@ -2722,6 +2722,7 @@ export function PerformanceTab({
   // wobble data. Production swap: kpi_rollups_daily filtered by driver
   // scope returns the canonical per-day series.
   const t = useT();
+  const fmtNumber = useFmtNumber();
   const sparkSeed = useMemo(() => Array.from({ length: 7 }, () => 0), []);
   const onTimeSpark = useMemo(() => Array.from({ length: 7 }, () => 0), []);
   const notAvailable = t('common.notAvailable');
@@ -2771,7 +2772,7 @@ export function PerformanceTab({
         />
         <KPICard
           label={t('fleetDrivers.performance.rating')}
-          value={customerRating == null ? '—' : customerRating.toFixed(1)}
+          value={customerRating == null ? '—' : fmtNumber(customerRating, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
           tone={
             customerRating == null
               ? 'neutral'

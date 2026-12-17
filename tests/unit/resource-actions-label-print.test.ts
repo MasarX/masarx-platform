@@ -67,8 +67,9 @@ describe("resource actions for shipment label printing", () => {
 
     expect(actions).toHaveLength(1);
     expect(actions[0].key).toBe("shipments.print_labels");
+    // #2319: the shared notice from the catalog, not the caller's translator.
     expect(actions[0].disabledReason).toBe(
-      "disabled.requiresCapability"
+      "You do not have the labels download permission. Ask your organization admin for access."
     );
   });
 });

@@ -160,6 +160,44 @@ describe("DashboardPage", () => {
     expect(mockedCreateUiServerClient).not.toHaveBeenCalled();
   });
 
+  it("starts dashboard configuration and registries while the Portal context is pending", async () => {
+    createAuthenticatedSession();
+    let finishContext!: () => void;
+    const pendingContext = new Promise<void>((resolve) => {
+      finishContext = resolve;
+    });
+    const listLookupValues = jest.fn().mockResolvedValue([]);
+    const uiClient = createUiClientMock({ listLookupValues });
+    const readContext = uiClient.context.getMockImplementation()!;
+    uiClient.context.mockImplementationOnce(async () => {
+      await pendingContext;
+      return readContext();
+    });
+    mockedCreateUiServerClient.mockReturnValue(uiClient);
+
+    const page = DashboardPage({
+      appLabel: "Portal",
+      appKey: "portal",
+      appBasePath: "/portal",
+      testIdPrefix: "portal-dashboard",
+      messages,
+    });
+    try {
+      await waitFor(() => {
+        expect(uiClient.dashboardConfig).toHaveBeenCalledTimes(1);
+        expect(uiClient.commandRegistry).toHaveBeenCalledTimes(1);
+        expect(uiClient.readRegistry).toHaveBeenCalledTimes(1);
+        expect(listLookupValues).toHaveBeenCalledWith("user_type");
+      });
+    } finally {
+      finishContext();
+      await page;
+    }
+
+    render((await page) as ReactElement);
+    expect(screen.getByTestId("portal-dashboard-ready")).toBeVisible();
+  });
+
   it("renders registry-backed command-center lanes with metrics and workflow commands", async () => {
     createAuthenticatedSession();
     const uiClient = createUiClientMock();
@@ -180,7 +218,7 @@ describe("DashboardPage", () => {
       screen.getByTestId("console-dashboard-command-center"),
     ).toBeInTheDocument();
     expect(screen.getByText("Command center")).toBeInTheDocument();
-    expect(screen.getByText("Shipment queue")).toBeInTheDocument();
+    expect(screen.getAllByText("Shipment queue").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Manual review queue").length).toBeGreaterThan(
       0,
     );
@@ -240,7 +278,7 @@ describe("DashboardPage", () => {
       })) as ReactElement);
 
       expect(screen.getByText(title)).toBeInTheDocument();
-      expect(screen.getByText(assignedLabel)).toBeInTheDocument();
+      expect(screen.getAllByText(assignedLabel)).toHaveLength(2);
       expect(screen.getAllByText(locale === "en" ? "7 records" : /7 سجل/).length)
         .toBeGreaterThan(0);
       expect(uiClient.listResource).toHaveBeenCalledTimes(1);
@@ -276,7 +314,7 @@ describe("DashboardPage", () => {
       finishMetrics();
     }
     render((await page) as ReactElement);
-    expect(screen.getByText("2 assigned to you")).toBeInTheDocument();
+    expect(screen.getAllByText("2 assigned to you")).toHaveLength(2);
   });
 
   it.each([
@@ -295,7 +333,7 @@ describe("DashboardPage", () => {
       testIdPrefix: "console-dashboard",
       messages,
     })) as ReactElement);
-    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getAllByText(label)).toHaveLength(2);
   });
 
   it("keeps a failed My Day readback unavailable instead of borrowing the all-task count", async () => {
@@ -690,11 +728,8 @@ describe("DashboardPage", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText("Unavailable").length).toBeGreaterThanOrEqual(2);
     expect(
-      screen.getByText("Workflow actions could not be loaded."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Your permitted actions could not be loaded."),
-    ).toBeInTheDocument();
+      screen.getByTestId("console-dashboard-command-center-status"),
+    ).toHaveTextContent("Some data didn't load (1 item). Try again.");
     expect(screen.queryByText("0/0")).not.toBeInTheDocument();
     expect(screen.queryByText("0/0 commands")).not.toBeInTheDocument();
     expect(

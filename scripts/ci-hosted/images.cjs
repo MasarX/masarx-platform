@@ -133,6 +133,8 @@ async function prepareImages(pins, { env, checked, timed, summary, wait, dockerR
     if (!quiet) console.log(`Reviewed image ${pin.image}@${pin.digest} served by ${served}; verified ${id}`);
     return { image: pin.image, digest: pin.digest, id, served };
   };
+  // Concurrent imports into the same daemon can exhaust every copy's process budget.
+  let lastCopy = Promise.resolve();
   const results = await Promise.allSettled(pins.map(async pin => {
     checkDisk();
     const cacheKey = cacheRoot && imageCacheKey(pin);
@@ -142,9 +144,12 @@ async function prepareImages(pins, { env, checked, timed, summary, wait, dockerR
       try {
         verifyImageArchive(archive, pin);
         const tag = `${cacheKey}:local`;
-        await checked('skopeo', ['copy', `dir:${archive}`, `docker-daemon:${tag}`], env, PULL_IDLE_MS, {
+        const copy = () => checked('skopeo', ['copy', `dir:${archive}`, `docker-daemon:${tag}`], env, PULL_IDLE_MS, {
           logPrefix: `[image-cache:${pin.role}] `,
         });
+        // Advance on either outcome. Each pin still handles its own copy failure.
+        lastCopy = lastCopy.then(copy, copy);
+        await lastCopy;
         id = await inspect(tag, pin);
       } catch (error) {
         if (!quiet) console.warn(`Image cache rejected for ${pin.role}; pulling the reviewed digest: ${sanitize(error.message, environmentSecrets(env))}`);

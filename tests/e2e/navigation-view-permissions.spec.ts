@@ -193,10 +193,13 @@ for (const config of appConfigs) {
       );
       if ((await panel.count()) === 0) return;
       await expect(panel).toBeVisible();
-      const locale = process.env.STUDIO_BROWSER_EXPECTED_LOCALE;
+      // The app declares its active locale on <html lang>; an explicit expectation must match it.
+      const locale = await page.locator("html").getAttribute("lang");
       if (locale !== "en" && locale !== "ar") {
-        throw new Error("Explicit owned app locale proof selection required");
+        throw new Error(`Unsupported app locale for ${config.label}: ${locale}`);
       }
+      const expectedLocale = process.env.STUDIO_BROWSER_EXPECTED_LOCALE;
+      if (expectedLocale) expect(locale).toBe(expectedLocale);
       const messages = locale === "ar" ? arMessages : enMessages;
       await expect(panel).toContainText(messages.ui.resourceTable.views.disabled);
       const saveToggle = page.locator(

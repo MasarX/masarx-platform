@@ -57,15 +57,9 @@ test.describe("portal workflow bindings", () => {
     await expect(
       page.locator('[data-testid="portal-workflow-bindings-scope-reference"]').first(),
     ).toContainText(/^REF-/);
-    if (!(await page.locator('[data-testid="portal-workflow-bindings-bindings-table"]').count())) {
-      await page.getByText("Bindings", { exact: true }).last().click();
-    }
     await expect(
       page.locator('[data-testid="portal-workflow-bindings-bindings-table"]').first(),
     ).toBeVisible();
-    if (!(await page.locator('[data-testid="portal-workflow-bindings-inventory"]').count())) {
-      await page.getByText("Business action inventory", { exact: true }).click();
-    }
     await expect(
       page.locator('[data-testid="portal-workflow-bindings-inventory"]').first(),
     ).toBeVisible();

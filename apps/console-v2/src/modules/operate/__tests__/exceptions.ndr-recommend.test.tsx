@@ -15,6 +15,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
+import { getConsoleCatalog, translateCatalog } from '@/lib/i18n-catalog';
 import { ExceptionsModule } from '@/modules/operate/exceptions';
 import * as ds from '@/lib/data-source';
 import {
@@ -54,18 +55,23 @@ describe('ExceptionsModule · NDR recommendation + task_events wiring', () => {
   });
 
   it('renders a Recommended chip for at least one row', async () => {
-    renderWithProviders(<ExceptionsModule />, { identity: exceptionReturnOperatorIdentity });
+    renderWithProviders(<ExceptionsModule />, {
+      locale: 'en',
+      identity: exceptionReturnOperatorIdentity,
+    });
     await waitFor(() => {
       const rows = Array.from(document.querySelectorAll('.dt__table tbody tr'));
       expect(rows.some((row) => /TSK-NDR-FIXTURE/.test(row.textContent ?? ''))).toBe(true);
     });
-    // Wait for an NDR recommendation chip to render — value is one of
-    // { reschedule | customer_pickup | cancel | retry | hold }.
+    // The mocked RPC returns `reschedule`; the chip shows its localized
+    // operator label, never the raw canonical action value.
+    const rescheduleLabel = translateCatalog(getConsoleCatalog('en'), 'common.reschedule');
+    expect(rescheduleLabel).not.toBe('common.reschedule');
     await waitFor(() => {
       const chips = Array.from(document.querySelectorAll('.dt__table tbody .chip'))
         .map((c) => (c.textContent ?? '').trim());
-      const hasRec = chips.some((t) => /reschedule|customer_pickup|cancel|retry|hold/.test(t));
-      expect(hasRec).toBe(true);
+      expect(chips).toContain(rescheduleLabel);
+      expect(chips.some((t) => /reschedule|customer_pickup|cancel|retry|hold/.test(t))).toBe(false);
     });
   });
 

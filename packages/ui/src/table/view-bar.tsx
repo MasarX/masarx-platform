@@ -335,6 +335,7 @@ export function TableViewBar({
                     key={view.id}
                     value={view.id}
                     disabled={!hasBaseHref}
+                    aria-controls={undefined}
                     data-testid={
                       resolvedTestIdPrefix
                         ? `${resolvedTestIdPrefix}-view-tab-${view.id}`
@@ -447,6 +448,7 @@ export function TableViewBar({
           ) : null}
           {viewDirty ? (
             <span
+              role="img"
               className="inline-block h-2 w-2 rounded-full bg-ui-accent"
               title={t("viewBar.unsaved")}
               aria-label={t("viewBar.unsaved")}
@@ -477,7 +479,6 @@ export function TableViewBar({
                       aria-expanded={panelOpen}
                       aria-controls={resolvePanelId(control.key, panelOpen)}
                       aria-pressed={panelOpen}
-                      aria-label={control.label}
                       data-testid={
                         resolvedTestIdPrefix
                           ? `${resolvedTestIdPrefix}-view-control-${control.key}`
@@ -492,16 +493,18 @@ export function TableViewBar({
                     >
                       <span className="inline-flex items-center gap-2">
                         <ControlIcon name={control.key} />
-                        <span className="hidden sm:inline" aria-hidden="true">
-                          {control.label}
-                        </span>
-                        <span className="sr-only sm:hidden">
+                        {/* No aria-label: the name comes from this content, so it
+                            always contains the visible text (WCAG 2.5.3). */}
+                        <span className="sr-only sm:not-sr-only">
                           {control.label}
                         </span>
                         {control.countLabel ? (
-                          <Badge tone={control.isActive ? "accent" : "neutral"}>
-                            {control.countLabel}
-                          </Badge>
+                          <>
+                            {" "}
+                            <Badge tone={control.isActive ? "accent" : "neutral"}>
+                              {control.countLabel}
+                            </Badge>
+                          </>
                         ) : null}
                       </span>
                     </Button>

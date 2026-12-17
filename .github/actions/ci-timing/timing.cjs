@@ -6,7 +6,17 @@ const path = require('node:path');
 const env = process.env;
 const state = path.join(env.RUNNER_TEMP, 'ci-job-timing.json');
 const now = Date.now();
-const seconds = ms => Math.max(0, ms) / 1000;
+function seconds(ms) {
+  if (!Number.isFinite(ms) || ms < 0) throw new Error('Invalid CI phase duration');
+  return ms / 1000;
+}
+
+function finish(timing) {
+  if (!timing.phase || Object.hasOwn(timing.phases, timing.phase) || !Number.isFinite(timing.started)) {
+    throw new Error('Missing or duplicate timing boundary');
+  }
+  timing.phases[timing.phase] = seconds(now - timing.started);
+}
 
 function publish(timing) {
   const build = ['database-build', 'database-replay-build'].includes(env.GITHUB_JOB);
@@ -15,12 +25,8 @@ function publish(timing) {
   const file = path.join(env.GITHUB_WORKSPACE, 'ci-reports', report);
   let stages = [];
   if (backend && fs.existsSync(file)) {
-    try {
-      const report = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (Array.isArray(report.stages)) stages = report.stages;
-    } catch {
-      console.log('CI database phase timings unavailable');
-    }
+    stages = JSON.parse(fs.readFileSync(file, 'utf8')).stages;
+    if (!Array.isArray(stages)) throw new Error('Invalid database timing stages');
   }
   const duration = name => {
     const stage = stages.find(row => name.test(row.name));
@@ -32,9 +38,9 @@ function publish(timing) {
     npm_cache: timing.cache,
     image_pull_seconds: duration(/^image-pulls$/),
     replay_seconds: duration(/^migrations$/),
-    test_seconds: backend ? duration(/^pgtap:/)
-      : ['unit', 'ui', 'e2e', 'visual-baselines'].includes(env.GITHUB_JOB) ? timing.phases.workload ?? null : null,
-    workload_seconds: timing.phases.workload ?? null,
+    // A workload may also include typechecking, builds or artifact handling.
+    test_seconds: backend ? duration(/^pgtap:/) : null,
+    workload_seconds: timing.phases.workload,
   };
   for (const stage of stages) {
     if (['npm-install', 'stack-start', 'autovacuum-off', 'database-settings', 'database-replay-export',
@@ -47,19 +53,24 @@ function publish(timing) {
   console.log(`CI timing: ${payload}`);
 }
 
-try {
-  if (env.STATE_timing === 'publish') {
-    const timing = JSON.parse(fs.readFileSync(state, 'utf8'));
-    timing.phases[timing.phase] = seconds(now - timing.started);
-    publish(timing);
-  } else if (!env.STATE_timing) {
-    const phase = env.INPUT_PHASE;
-    const timing = phase === 'prepare' ? { phases: {}, cache: 'NOT_RUN' } : JSON.parse(fs.readFileSync(state, 'utf8'));
-    if (timing.phase) timing.phases[timing.phase] = seconds(now - timing.started);
-    if (['hit', 'miss'].includes(env['INPUT_NPM-CACHE'])) timing.cache = env['INPUT_NPM-CACHE'];
-    fs.writeFileSync(state, JSON.stringify({ ...timing, phase, started: now }));
-    fs.appendFileSync(env.GITHUB_STATE, `timing=${phase === 'prepare' ? 'publish' : 'ignore'}\n`);
+if (env.STATE_timing === 'publish') {
+  const timing = JSON.parse(fs.readFileSync(state, 'utf8'));
+  finish(timing);
+  if (!['prepare', 'workload'].every(phase => Object.hasOwn(timing.phases, phase))
+    || Object.values(timing.phases).some(value => !Number.isFinite(value) || value < 0)) {
+    throw new Error('Missing CI timing boundary');
   }
-} catch {
-  console.log('CI timing summary unavailable');
+  publish(timing);
+} else if (!env.STATE_timing) {
+  const phase = env.INPUT_PHASE;
+  const prepare = phase === 'prepare';
+  const timing = prepare ? { phases: {}, cache: 'NOT_RUN' } : JSON.parse(fs.readFileSync(state, 'utf8'));
+  if (!prepare) finish(timing);
+  if (!phase || Object.hasOwn(timing.phases, phase)
+    || (phase === 'reporting') !== Object.hasOwn(timing.phases, 'workload')) {
+    throw new Error('Duplicate or out-of-order CI timing phase');
+  }
+  if (['hit', 'miss'].includes(env['INPUT_NPM-CACHE'])) timing.cache = env['INPUT_NPM-CACHE'];
+  fs.writeFileSync(state, JSON.stringify({ ...timing, phase, started: now }), { flag: prepare ? 'wx' : 'w' });
+  fs.appendFileSync(env.GITHUB_STATE, `timing=${prepare ? 'publish' : 'ignore'}\n`);
 }

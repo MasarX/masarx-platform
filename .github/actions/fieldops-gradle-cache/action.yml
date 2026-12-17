@@ -7,18 +7,22 @@ inputs:
   save-key:
     description: Save the completed build's cache under the key returned by restore
     default: ''
+  keys-only:
+    description: Resolve the Gradle cache key without restoring it
+    default: 'false'
 outputs:
   cache-hit:
     description: Whether the exact archive was verified, or found in lookup-only mode
     value: ${{ steps.verify.outputs.cache-hit }}
   cache-key:
-    description: Exact cache key computed during restore
-    value: ${{ steps.archive.outputs.cache-primary-key }}
+    description: Exact cache key for a restore
+    value: ${{ steps.key.outputs.value }}
 runs:
   using: composite
   steps:
     - name: Select the Gradle home and cache paths
       id: scope
+      if: inputs.keys-only != 'true'
       shell: bash
       run: |
         gradle_home="$RUNNER_TEMP/fieldops-gradle"
@@ -28,16 +32,12 @@ runs:
           printf '%s\n' "$gradle_home"/{caches/modules-2,wrapper/dists,cache.sha256}
           printf 'CACHE_PATHS\n'
         } >> "$GITHUB_OUTPUT"
-    - name: Restore exact Gradle dependencies and wrapper distributions
-      id: archive
+    - name: Resolve the Gradle cache key
+      id: key
       if: inputs.save-key == ''
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      shell: bash
       env:
-        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
-      with:
-        lookup-only: ${{ inputs.lookup-only }}
-        path: ${{ steps.scope.outputs.paths }}
-        key: >-
+        GRADLE_CACHE_KEY: >-
           fieldops-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{
           hashFiles('package-lock.json', '.nvmrc', 'apps/fieldops/app.config.ts',
           'apps/fieldops/plugins/**', 'config/ci/fieldops-android.json', '**/*.gradle',
@@ -48,9 +48,20 @@ runs:
           'tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh',
           '.github/workflows/fieldops-android-ci.yml', '.github/workflows/fieldops-android-detox.yml',
           '.github/workflows/warm-ci-npm-cache.yml', '.github/actions/fieldops-gradle-cache/action.yml') }}
+      run: printf 'value=%s\n' "$GRADLE_CACHE_KEY" >> "$GITHUB_OUTPUT"
+    - name: Restore exact Gradle dependencies and wrapper distributions
+      id: archive
+      if: inputs.keys-only != 'true' && inputs.save-key == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+      with:
+        lookup-only: ${{ inputs.lookup-only }}
+        path: ${{ steps.scope.outputs.paths }}
+        key: ${{ steps.key.outputs.value }}
     - name: Verify restored files
       id: verify
-      if: inputs.save-key == ''
+      if: inputs.keys-only != 'true' && inputs.save-key == ''
       shell: bash
       env:
         GRADLE_CACHE_HIT: ${{ steps.archive.outputs.cache-hit }}
@@ -79,7 +90,7 @@ runs:
         printf 'cache-hit=%s\n' "$cache_hit" >> "$GITHUB_OUTPUT"
     - name: Record checksums of the successful build's cached files
       id: checksum
-      if: inputs.save-key != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      if: inputs.keys-only != 'true' && inputs.save-key != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
       shell: bash
       run: |
         cd "$GRADLE_USER_HOME"

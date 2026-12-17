@@ -1,4 +1,4 @@
-const fs = jest.requireActual('fs');
+const fs = require('fs');
 const path = jest.requireActual('path');
 
 const readMigration = (name) => fs.readFileSync(path.resolve(

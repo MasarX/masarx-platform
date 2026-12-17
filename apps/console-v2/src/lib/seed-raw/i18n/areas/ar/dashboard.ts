@@ -57,6 +57,12 @@ const messages: CatalogShape<typeof English> = {
       size: 'الحجم: {size}',
       sizeSection: 'الحجم',
     },
+    // Home work counts (#2322), worded like the Console and Portal home.
+    work: {
+      title: 'عملك',
+      noCounts: 'لا توجد أعداد لعرضها لدورك بعد.',
+      open: 'فتح {page}',
+    },
     toolbar: {
       openPalette: 'فتح لوحة الأوامر · ⌘K',
       switchView: 'تبديل العرض',
@@ -139,6 +145,10 @@ const messages: CatalogShape<typeof English> = {
       global: 'الافتراضي العام',
       tenant: 'قاعدة المستأجر',
       client: 'قاعدة العميل',
+      sender: 'قاعدة المرسل',
+      source: 'قاعدة المصدر',
+      resource: 'قاعدة المورد',
+      other: 'قاعدة أخرى',
     },
     col: {
       task: 'المهمة',
@@ -161,8 +171,33 @@ const messages: CatalogShape<typeof English> = {
       remitted: 'المحوّل',
       variance: 'الفرق',
     },
+    webhook: {
+      status: {
+        pending: 'قيد الانتظار',
+        processing: 'قيد المعالجة',
+        processed: 'تمت المعالجة',
+        succeeded: 'نجحت العملية',
+        failed: 'فشلت المعالجة',
+        dead_letter: 'تعذّرت المعالجة نهائيًا',
+      },
+      event: {
+        shipment_created: 'إنشاء شحنة',
+        shipment_updated: 'تحديث شحنة',
+        shipment_cancelled: 'إلغاء شحنة',
+        other: 'حدث ويب هوك آخر',
+      },
+    },
     audit: {
       record: 'السجل',
+      operation: {
+        INSERT: 'إضافة',
+        UPDATE: 'تحديث',
+        DELETE: 'حذف',
+        TRUNCATE: 'مسح محتوى الجدول',
+        other: 'تغيير',
+      },
+      settingsVersion: 'إصدار الإعدادات',
+      operator: 'المشغّل',
       recordRef: 'السجل #{id}',
     },
     command: {
