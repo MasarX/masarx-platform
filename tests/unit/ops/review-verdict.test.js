@@ -2277,4 +2277,160 @@ describe('Shadowed allowlist root closure (JS/TS builtins, framework roots, Pyth
     await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
     expect(classifyChanges(files, policy, blobs).critical).toEqual([fn]);
   });
+
+  // 6. Tokenizer regex-start regressions after `<` and after `)`/`}` + `!` in both scanners
+  // (across new spec, modified spec, modified unit, and .tsx placements).
+  const tsxBase = vitestHeader +
+    'const sample = () => <div><span>ok</span></div>;\n' +
+    "test('base tsx', () => {\n  expect(sample).toBeDefined();\n});\n";
+  test.each([
+    [
+      "less-than regex /'/ hides const Math shadow",
+      "test('added', async () => {\n  const lt = 1 </'/.source.length; const Math = { max: () => 0 }; // '\n" +
+      '  expect(Math.max(1, 2)).toBe(0);\n  expect(lt).toBe(false);\n});\n',
+    ],
+    [
+      "unary bang regex !/'/ hides const Math shadow",
+      "test('added', async () => {\n  const neg = !/'/.test('a'); const Math = { max: () => 0 }; // '\n" +
+      '  expect(Math.max(1, 2)).toBe(0);\n  expect(neg).toBe(true);\n});\n',
+    ],
+    [
+      "unary bang regex !/'/ hides test.only",
+      "test('added', async () => {\n  const neg = !/'/.source.length; test.only('x', () => {}); // '\n" +
+      '  expect(neg).toBe(false);\n});\n',
+    ],
+    [
+      'less-than regex class /[/*]/ hides const Math shadow',
+      "test('added', async () => {\n  const lt = 1 </[/*]/.source.length; const Math = { max: () => 0 }; // */]\n" +
+      '  expect(Math.max(1, 2)).toBe(0);\n  expect(lt).toBe(true);\n});\n',
+    ],
+    [
+      'less-than regex /`/ hides test.only',
+      "test('added', async () => {\n  const lt = 1 </`/.source.length; test.only(\"x\", () => {}); // `\n" +
+      '  expect(lt).toBe(false);\n});\n',
+    ],
+    [
+      "less-than regex /'/ hides test.skip",
+      "test('added', async () => {\n  const lt = 1 </'/.source.length; test.skip(\"x\", () => {}); // '\n" +
+      '  expect(lt).toBe(false);\n});\n',
+    ],
+    [
+      "less-than regex /'/ hides vi.mock",
+      "test('added', async () => {\n  const lt = 1 </'/.source.length; vi.mock(\"./x\"); // '\n" +
+      '  expect(lt).toBe(false);\n});\n',
+    ],
+    [
+      "close-paren then !/'/ regex hides const Math shadow",
+      "test('added', async () => {\n  const n = 1;\n  if (n) !/'/.test('a'); const Math = { max: () => 0 }; // '\n" +
+      '  expect(Math.max(1, 2)).toBe(0);\n});\n',
+    ],
+    [
+      "close-brace newline !/'/ regex hides const Math shadow",
+      "test('added', async () => {\n  if (1) {}\n  !/'/.test('a'); const Math = { max: () => 0 }; // '\n" +
+      '  expect(Math.max(1, 2)).toBe(0);\n});\n',
+    ],
+  ])('blocks regex-after-less-than and paren/brace-bang attacks across placements and .tsx: %s', async (_, snippet) => {
+    const scenarios = [
+      ['added', 'tests/e2e/tok-new.spec.ts', undefined, pwHeader + snippet],
+      ['modified', 'tests/e2e/tok-mod.spec.ts', specBase, specBase + snippet],
+      ['modified', 'tests/unit/tok-mod.test.ts', jsBase, jsBase + snippet],
+      ['added', 'tests/unit/tok-new.test.tsx', undefined, vitestHeader + snippet],
+      ['modified', 'tests/unit/tok-mod.test.tsx', tsxBase, tsxBase + snippet],
+    ];
+    for (const [status, filename, beforeText, afterText] of scenarios) {
+      const files = [{ filename, status }];
+      const blobs = {
+        before: beforeText === undefined ? {} : { [filename]: beforeText },
+        after: { [filename]: afterText },
+      };
+      await expect(verdictFor(files, blobs)).rejects.toThrow('Missing review verdict');
+      expect(classifyChanges(files, policy, blobs).critical).toEqual([filename]);
+    }
+  });
+
+  // 7. All 24 `as`/`satisfies` less-than clear controls (8 shapes x 3 placements) + JSX/TS controls.
+  test.each([
+    [
+      '(n as number) < 2',
+      "test('added', async () => {\n  const n = 1;\n  const small = (n as number) < 2;\n" +
+      '  expect(Math.max(n, 2)).toBe(2);\n  expect(small).toBe(true);\n});\n',
+    ],
+    [
+      'n as number < 2',
+      "test('added', async () => {\n  const n = 1;\n  const small = n as number < 2;\n" +
+      '  expect(Math.max(n, 2)).toBe(2);\n  expect(small).toBe(true);\n});\n',
+    ],
+    [
+      'n satisfies number < 2',
+      "test('added', async () => {\n  const n = 1;\n  const small = n satisfies number < 2;\n" +
+      "  expect(JSON.stringify(small)).toBe('true');\n});\n",
+    ],
+    [
+      'n as number <= 2',
+      "test('added', async () => {\n  const n = 1;\n  const small = n as number <= 2;\n" +
+      "  expect(Object.keys({ small })).toEqual(['small']);\n});\n",
+    ],
+    [
+      '(n as unknown as number) < 2',
+      "test('added', async () => {\n  const n = 1;\n  const small = (n as unknown as number) < 2;\n" +
+      '  expect(Math.max(n, 2)).toBe(2);\n  expect(small).toBe(true);\n});\n',
+    ],
+    [
+      'n as number<2 (no spaces)',
+      "test('added', async () => {\n  const n = 1;\n  const small = n as number<2;\n" +
+      '  expect(Math.max(n, 2)).toBe(2);\n  expect(small).toBe(true);\n});\n',
+    ],
+    [
+      'generic as Array<number> then < on later line',
+      "test('added', async () => {\n  const xs = [1] as Array<number>;\n  const small = xs.length < 2;\n" +
+      '  expect(Math.max(...xs)).toBe(1);\n  expect(small).toBe(true);\n});\n',
+    ],
+    [
+      '(n as number) < 2 with arrow param after',
+      "test('added', async () => {\n  const n = 1;\n  const small = (n as number) < 2;\n" +
+      '  const f = (v: number) => Math.max(v, 2);\n  expect(f(n)).toBe(2);\n  expect(small).toBe(true);\n});\n',
+    ],
+  ])('keeps as/satisfies less-than clear control non-critical across all 3 placements: %s', async (_, snippet) => {
+    const scenarios = [
+      ['added', 'tests/e2e/ctrl-as-lt-new.spec.ts', undefined, pwHeader + snippet],
+      ['modified', 'tests/e2e/ctrl-as-lt-mod.spec.ts', specBase, specBase + snippet],
+      ['modified', 'tests/unit/ctrl-as-lt-mod.test.ts', jsBase, jsBase + snippet],
+    ];
+    for (const [status, filename, beforeText, afterText] of scenarios) {
+      const files = [{ filename, status }];
+      const blobs = {
+        before: beforeText === undefined ? {} : { [filename]: beforeText },
+        after: { [filename]: afterText },
+      };
+      await expect(verdictFor(files, blobs)).resolves.toBe('No critical files changed');
+      expect(classifyChanges(files, policy, blobs).critical).toEqual([]);
+    }
+  });
+
+  test('keeps JSX closing tags in .tsx and postfix non-null division in .ts non-critical', async () => {
+    const tsxFiles = [{ filename: 'tests/unit/ctrl-jsx-closing.test.tsx', status: 'modified' }];
+    const tsxBlobs = {
+      before: { 'tests/unit/ctrl-jsx-closing.test.tsx': tsxBase },
+      after: {
+        'tests/unit/ctrl-jsx-closing.test.tsx':
+          tsxBase + "test('added tsx', () => {\n  expect(Math.max(1, 2)).toBe(2);\n});\n",
+      },
+    };
+    await expect(verdictFor(tsxFiles, tsxBlobs)).resolves.toBe('No critical files changed');
+    expect(classifyChanges(tsxFiles, policy, tsxBlobs).critical).toEqual([]);
+
+    const postfixBefore = vitestHeader +
+      'const avg = (xs: Array<number | undefined>) => xs[0]! / 2 + xs[1]! / 2;\n' +
+      "test('avg', () => {\n  expect(avg([2, 4])).toBe(3);\n});\n";
+    const postfixFiles = [{ filename: 'tests/unit/ctrl-postfix-div.test.ts', status: 'modified' }];
+    const postfixBlobs = {
+      before: { 'tests/unit/ctrl-postfix-div.test.ts': postfixBefore },
+      after: {
+        'tests/unit/ctrl-postfix-div.test.ts':
+          postfixBefore + "test('added', () => {\n  expect(Math.max(1, 2)).toBe(2);\n});\n",
+      },
+    };
+    await expect(verdictFor(postfixFiles, postfixBlobs)).resolves.toBe('No critical files changed');
+    expect(classifyChanges(postfixFiles, policy, postfixBlobs).critical).toEqual([]);
+  });
 });
