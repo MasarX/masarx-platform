@@ -36,6 +36,34 @@ await ui.createWorkflowTemplate({ name, steps });
 await ui.rpc("ui_delete_resource_v1", { p_resource: "tasks", p_id: id });
 ```
 
+## Dispatcher work queues
+
+Call `api.ui_dispatch_queue_v1` as an authenticated tenant user. Capture one
+ISO timestamp with an offset for `p_as_of` and reuse it and the same queue
+arguments across the count and pages. Rows reflect current data on each call.
+
+- `pickups_due_today` requires `shipments.read` and the organization's IANA
+  `p_time_zone`. The requested start must fall from local midnight inclusive
+  to the next local midnight exclusive. Eligible statuses are `pending`,
+  `pickup_requested`, `scheduled`, `pickup_scheduled` and `assigned`.
+- `late_routes` requires `routes.read` and uses route manifest visibility.
+  An unfinished route is late if planned and unstarted past its planned start,
+  or in progress past its planned end. Equality at the cutoff is on time.
+
+```ts
+const args = { p_queue: "pickups_due_today", p_as_of: asOf, p_time_zone: tenantZone };
+const count = await ui.rpc("ui_dispatch_queue_v1", args);
+const page = await ui.rpc("ui_dispatch_queue_v1", { ...args, p_limit: 25, p_offset: 25 });
+const routes = await ui.rpc("ui_dispatch_queue_v1", { p_queue: "late_routes", p_as_of: asOf });
+```
+
+The result is `{ total, items }`. The exact total precedes pagination. The
+default limit of zero returns an empty array. Request 1–100 rows with a
+zero-based offset (default zero). Items have `id` (shipment or route run),
+`tracking_number` (null for routes), `status` and `due_at` (requested start,
+planned start or planned end), ordered by `due_at` then `id` ascending.
+Treat denial or invalid input as an error, never a zero count.
+
 ## COD reconciliation count
 
 Call `api.ui_cod_to_reconcile_count_v1()` with the signed-in session. It returns
