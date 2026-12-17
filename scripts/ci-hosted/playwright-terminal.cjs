@@ -5,18 +5,27 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { promisify } = require('node:util');
+const { execFile, execFileSync, spawnSync } = require('node:child_process');
+const { bounded, run } = require('./process.cjs');
 const { caseKey, checkCollection, checkCommand } = require('./test-selection-guard.cjs');
 
 const cli = () => require.resolve('@playwright/test/cli');
 
-function listPlaywrightReport(config, { filters = [], cwd = process.cwd(), env = process.env } = {}) {
+function listing(config, { filters = [], cwd = process.cwd(), env = process.env }) {
   // An inherited JSON destination would divert the listing away from stdout.
   const listEnv = { ...env };
   for (const name of ['PLAYWRIGHT_JSON_OUTPUT_NAME', 'PLAYWRIGHT_JSON_OUTPUT_FILE', 'PLAYWRIGHT_JSON_OUTPUT_DIR']) delete listEnv[name];
-  return JSON.parse(execFileSync(process.execPath, [cli(), 'test', '-c', config, '--list', '--reporter=json', ...filters], {
-    cwd, env: listEnv, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
-  }));
+  return {
+    args: [cli(), 'test', '-c', config, '--list', '--reporter=json', ...filters],
+    options: { cwd, env: listEnv, timeout: 120000, maxBuffer: 8 * 1024 * 1024 },
+  };
+}
+
+// Inventory readers are synchronous and own no servers.
+function listPlaywrightReport(config, options = {}) {
+  const list = listing(config, options);
+  return JSON.parse(execFileSync(process.execPath, list.args, { ...list.options, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
 }
 
 // spec.file may point to a shared registration helper. The top-level suite
@@ -92,10 +101,25 @@ const summary = proof => ['PLAYWRIGHT-TERMINAL', 'planned=' + proof.planned, 'ex
   proof.reasons.length ? 'failed' : 'ok', ...proof.reasons].join(' ');
 
 // `timeout` or `signal` uses the process-group runner; otherwise output streams unchanged.
-async function runPlaywright(config, { args = [], env = process.env, leg = config, timeout, signal } = {}) {
+async function runPlaywright(config, { args = [], env = process.env, leg = config, timeout, signal, startedAt = performance.now() } = {}) {
   signal?.throwIfAborted();
   checkCommand(args.join(' '));
-  const planned = playwrightCases(listPlaywrightReport(config, { env, filters: ['--forbid-only', ...args] }), config, leg);
+  const deadline = timeout === undefined ? Infinity : startedAt + bounded(timeout, 2 ** 31 - 1, 'process timeout');
+  function remaining() {
+    signal?.throwIfAborted();
+    const ms = Math.floor(deadline - performance.now());
+    if (ms < 1) throw new Error('Playwright step deadline exhausted');
+    return ms;
+  }
+  const list = listing(config, { env, filters: ['--forbid-only', ...args] });
+  // Standalone commands stay in the caller's process group. The server owner stops its own groups.
+  const managed = timeout !== undefined || signal;
+  const stdout = managed ? await run(process.execPath, list.args, {
+    ...list.options, signal, quiet: true, printQuietFailure: false, verifyGroupExit: Boolean(signal),
+    timeout: Math.min(list.options.timeout, remaining()),
+  }) : (await promisify(execFile)(process.execPath, list.args, list.options)).stdout;
+  signal?.throwIfAborted();
+  const planned = playwrightCases(JSON.parse(stdout), config, leg);
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'playwright-terminal-'));
   const output = path.join(temp, 'results.json');
   // Each hosted config appends ['json'] when this is set; Playwright writes the report here.
@@ -106,9 +130,8 @@ async function runPlaywright(config, { args = [], env = process.env, leg = confi
   let failure;
   try {
     try {
-      if (timeout !== undefined || signal) {
-        const runOptions = { env: childEnv, ...(timeout !== undefined && { timeout }), ...(signal && { signal }) };
-        await require('./process.cjs').run(process.execPath, command, runOptions);
+      if (managed) {
+        await run(process.execPath, command, { env: childEnv, signal, timeout: timeout === undefined ? undefined : remaining() });
       } else {
         const result = spawnSync(process.execPath, command, { env: childEnv, stdio: 'inherit' });
         if (result.error || result.status !== 0) throw result.error || new Error('Playwright failed (exit ' + result.status + ')');

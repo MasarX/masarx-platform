@@ -68,7 +68,7 @@ function lines(consume) {
 
 function run(command, args, { env = process.env, timeout = 600000, quiet = false, printQuietFailure = true, logFile, logPrefix = '', includeStderr = false,
   active = () => ({}), onLine = () => false, idleMs = 0, idleMessage = () => 'No progress before deadline', subscribeProgress, cwd, signal,
-  verifyGroupExit = false } = {}) {
+  verifyGroupExit = false, maxBuffer = Infinity } = {}) {
   return new Promise((resolve, reject) => {
     bounded(timeout, 2 ** 31 - 1, 'process timeout');
     signal?.throwIfAborted();
@@ -120,8 +120,19 @@ function run(command, args, { env = process.env, timeout = 600000, quiet = false
     };
     const out = lines(consume); const err = lines(consume);
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
-    child.stdout.on('data', text => { stdout += text; if (includeStderr) combined += text; out.push(text); });
-    child.stderr.on('data', text => { stderr += text; if (includeStderr) combined += text; err.push(text); });
+    const capture = (stream, append) => {
+      let bytes = 0;
+      child[stream].on('data', text => {
+        if (maxBuffer !== Infinity && (bytes += Buffer.byteLength(text)) > maxBuffer) {
+          stop(`${stream} exceeded ${maxBuffer} bytes`);
+          return;
+        }
+        if (includeStderr) combined += text;
+        append(text);
+      });
+    };
+    capture('stdout', text => { stdout += text; out.push(text); });
+    capture('stderr', text => { stderr += text; err.push(text); });
     const timer = setTimeout(() => deadline(`Process exceeded ${timeout}ms`), timeout);
     touch();
     const unsubscribe = idleMs ? subscribeProgress?.(touch) : undefined;

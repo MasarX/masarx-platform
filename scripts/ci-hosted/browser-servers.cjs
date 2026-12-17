@@ -1,4 +1,5 @@
 'use strict';
+const { readFileSync } = require('node:fs');
 const { createServer } = require('node:net');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -6,7 +7,7 @@ const { run } = require('./process.cjs');
 const { runPlaywright } = require('./playwright-terminal.cjs');
 
 const managed = 'HOSTED_BROWSER_SERVERS_OWNED';
-const landingBrowserTimeout = 165_000;
+const cleanupReserveMs = 15_000;
 const browserSuites = {
   'landing-e2e': 'scripts/ci-hosted/playwright.landing.config.cjs',
   'console-a11y': 'scripts/ci-hosted/playwright.console-a11y.config.cjs',
@@ -124,25 +125,26 @@ async function withBrowserServers(servers, execute, startServer = startBrowserSe
   }
 }
 
-function runBrowserTest(suite, options) {
-  return runPlaywright(browserSuites[suite], options);
-}
-
-function runLandingE2e(options) {
-  // Leave time to report a Playwright deadline and stop its process group before Actions cancels the step.
-  return runBrowserTest('landing-e2e', { timeout: landingBrowserTimeout, ...options });
+function browserTest(suite) {
+  if (!Object.hasOwn(browserSuites, suite)) throw new Error('Unknown hosted browser suite');
+  const startedAt = performance.now();
+  // Charge startup, discovery and execution to the same step, leaving time to stop both groups.
+  const { parse } = require('yaml');
+  const workflow = parse(readFileSync(path.join(root, '.github/workflows/public-ci.yml'), 'utf8'));
+  const steps = workflow.jobs.e2e.steps.filter(step => step.run === 'exec node scripts/ci-hosted/browser-servers.cjs ' + suite);
+  const minutes = steps[0]?.['timeout-minutes'];
+  if (steps.length !== 1 || !Number.isSafeInteger(minutes) || minutes <= 0) throw new Error('Invalid browser step deadline: ' + suite);
+  const timeout = minutes * 60_000 - cleanupReserveMs;
+  return options => runPlaywright(browserSuites[suite], { ...options, startedAt, timeout });
 }
 
 async function main(suite) {
-  if (!Object.hasOwn(browserSuites, suite)) throw new Error('Unknown hosted browser suite');
+  const execute = browserTest(suite);
   const { webServer } = require(path.resolve(browserSuites[suite]));
-  const startedAt = performance.now();
-  return withBrowserServers(webServer, options => suite === 'landing-e2e'
-    ? runLandingE2e({ ...options, timeout: Math.max(1, Math.floor(landingBrowserTimeout - (performance.now() - startedAt))) })
-    : runBrowserTest(suite, options));
+  return withBrowserServers(webServer, execute);
 }
 
-module.exports = { browserSuites, main, playwrightWebServers, runLandingE2e, serverCommands, withBrowserServers };
+module.exports = { browserSuites, browserTest, main, playwrightWebServers, serverCommands, withBrowserServers };
 
 if (require.main === module) main(process.argv[2]).catch(error => {
   console.error(error.message);
