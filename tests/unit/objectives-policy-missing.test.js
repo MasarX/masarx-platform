@@ -1,10 +1,12 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-const repoRoot = path.resolve(__dirname, '..', '..');
-const lintScript = path.join(repoRoot, 'scripts', 'ops', 'objectives-lint.js');
-const tmpRoot = path.join(repoRoot, 'scripts', 'tmp', 'tests', 'objectives-policy-missing');
+const sourceRoot = path.resolve(__dirname, '..', '..');
+const lintScript = path.join(sourceRoot, 'scripts', 'ops', 'objectives-lint.js');
+let repoRoot;
+let tmpRoot;
 
 function escapeForRegex(input) {
   return String(input || '').replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -46,27 +48,31 @@ function writeTmpSql(name, sql) {
   };
 }
 
-function runLintUntil(predicate, includePath, extraEnv = {}, attempts = 3) {
-  let lastResult = null;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    lastResult = runLint(includePath, extraEnv);
-    if (predicate(lastResult)) {
-      return lastResult;
-    }
-  }
-  return lastResult;
-}
-
 describe('objectives-lint POLICY_MISSING', () => {
+  beforeAll(() => {
+    // Other suites discover live repository writers; keep all transient fixtures outside that tree.
+    repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'objectives-policy-missing-'));
+    tmpRoot = path.join(repoRoot, 'scripts', 'tmp', 'tests', 'objectives-policy-missing');
+    for (const file of [
+      'config/ci/objectives-lint-baseline.json',
+      'supabase/migrations/202609060200_fieldops_reassignment_request_workflow_v1.sql',
+      'supabase/migrations/20260909151000_private_table_contract_completion_v1.sql',
+    ]) {
+      const destination = path.join(repoRoot, file);
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      fs.copyFileSync(path.join(sourceRoot, file), destination);
+    }
+  });
+
   afterAll(() => {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    if (repoRoot) fs.rmSync(repoRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   test('POLICY_MISSING fails on net-new findings by default', () => {
     const sql = `CREATE TABLE public.demo_p (id int);\nALTER TABLE public.demo_p ENABLE ROW LEVEL SECURITY;\n`;
     const tmp = writeTmpSql('policy-missing-default', sql);
     try {
-      const res = runLintUntil((result) => result.status !== 0, tmp.includePath);
+      const res = runLint(tmp.includePath);
       expect(res.status).not.toBe(0);
       expect((res.stderr || res.stdout || '')).toMatch(/Policy Missing summary: baseline=0 net_new=1/);
     } finally {
@@ -78,12 +84,7 @@ describe('objectives-lint POLICY_MISSING', () => {
     const sql = `CREATE TABLE public.demo_p_warn (id int);\nALTER TABLE public.demo_p_warn ENABLE ROW LEVEL SECURITY;\n`;
     const tmp = writeTmpSql('policy-missing-warn', sql);
     try {
-      const res = runLintUntil(
-        (result) => result.status === 0
-          && /Policy Missing summary: baseline=0 net_new=1/.test(result.stderr || result.stdout || ''),
-        tmp.includePath,
-        { OBJECTIVES_LINT_NET_NEW_MODE: 'warn' }
-      );
+      const res = runLint(tmp.includePath, { OBJECTIVES_LINT_NET_NEW_MODE: 'warn' });
       expect(res.status).toBe(0);
       expect((res.stderr || res.stdout || '')).toMatch(/Policy Missing summary: baseline=0 net_new=1/);
     } finally {
@@ -95,11 +96,7 @@ describe('objectives-lint POLICY_MISSING', () => {
     const sql = `CREATE TABLE public.demo_p2 (id int);\nALTER TABLE public.demo_p2 ENABLE ROW LEVEL SECURITY;\n`;
     const tmp = writeTmpSql('policy-missing-enforced', sql);
     try {
-      const res = runLintUntil(
-        (result) => result.status !== 0,
-        tmp.includePath,
-        { OBJECTIVES_ENFORCE_POLICY_MISSING: '1' }
-      );
+      const res = runLint(tmp.includePath, { OBJECTIVES_ENFORCE_POLICY_MISSING: '1' });
       expect(res.status).not.toBe(0);
       expect((res.stderr || res.stdout || '')).toMatch(/Policy Missing \(enforced\)/);
     } finally {

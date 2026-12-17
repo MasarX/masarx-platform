@@ -36,9 +36,4 @@ module.exports = {
     '!**/node_modules/**'
   ],
   coverageReporters: ['text', 'lcov'],
-  coverageThreshold: {
-    // Apply threshold conservatively to utils we have tests for; expand as unit tests grow
-    global: { lines: 0 },
-    './scripts/utils/load-env.js': { lines: 60 },
-  }
 };

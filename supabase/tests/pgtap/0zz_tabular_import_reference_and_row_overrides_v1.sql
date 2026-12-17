@@ -2,7 +2,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(8);
+SELECT plan(9);
 
 SELECT has_function(
   'public',
@@ -37,6 +37,19 @@ SELECT has_function(
   'ui_tabular_import_profiles_v1',
   ARRAY['text', 'jsonb'],
   'public.ui_tabular_import_profiles_v1(text, jsonb) exists for scope-aware profile lookup'
+);
+
+SELECT ok(
+  EXISTS (
+    SELECT 1
+      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS resource(value)
+      CROSS JOIN LATERAL jsonb_array_elements(resource.value->'columns') AS col(value)
+     WHERE resource.value->>'key' = 'shipments'
+       AND col.value->>'key' = resource.value#>>'{scope_columns,tenant}'
+       AND col.value#>>'{import,reference,resource}' = 'organizations'
+       AND col.value#>>'{import,enabled}' = 'false'
+  ),
+  'shipments expose a tenant picker without allowing organization mapping from a file'
 );
 
 SELECT ok(

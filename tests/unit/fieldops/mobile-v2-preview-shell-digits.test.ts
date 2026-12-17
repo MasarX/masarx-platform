@@ -108,9 +108,9 @@ function latestShell(): ShellProps {
 }
 
 const ROWS = [
-  ["en", EN_STRINGS.cashDrop.ledgerSubtitle, "7", "4,300 SAR"],
-  ["ar-AE", AR_STRINGS.cashDrop.ledgerSubtitle, "7", "4,300 SAR"],
-  ["ar", AR_STRINGS.cashDrop.ledgerSubtitle, "٧", "٤٬٣٠٠ SAR"],
+  ["en", EN_STRINGS.cashDrop.ledgerSubtitleFew, "7", "4,300 SAR"],
+  ["ar-AE", AR_STRINGS.cashDrop.ledgerSubtitleFew, "7", "4,300 SAR"],
+  ["ar", AR_STRINGS.cashDrop.ledgerSubtitleFew, "٧", "٤٬٣٠٠ SAR"],
 ] as const;
 
 test.each(ROWS)("the COD ledger subtitle shows %s digits", (locale, subtitle, count, amount) => {

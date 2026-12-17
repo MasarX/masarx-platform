@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { mapLayout, useMapSize } from './map-layout';
 import { MapLibreBackdrop } from './MapLibreBackdrop';
 import { useT } from '@/lib/i18n';
 import { OpenStreetMapAttribution, type MapBounds } from './OpenStreetMapTileLayer';
@@ -10,6 +11,7 @@ export interface GeoPoint {
   lat: number;
   lng: number;
   label: string;
+  badge?: string;
   detail?: string;
   tone?: GeoPointTone;
 }
@@ -31,8 +33,6 @@ interface GeoPointMapProps {
   tileAttributionUrl?: string | null;
 }
 
-const VIEW_W = 1000;
-const VIEW_H = 420;
 const MIN_LAT_SPAN = 0.002;
 const MIN_LNG_SPAN = 0.002;
 const MAX_LAT_SPAN = 170.1022;
@@ -122,12 +122,12 @@ function panBounds(bounds: MapBounds, deltaX: number, deltaY: number, width: num
   });
 }
 
-function project(point: GeoPoint, bounds: MapBounds): { x: number; y: number } {
+function project(point: GeoPoint, bounds: MapBounds, width: number, height: number): { x: number; y: number } {
   const lngSpan = bounds.maxLng - bounds.minLng || 1;
   const latSpan = bounds.maxLat - bounds.minLat || 1;
   return {
-    x: ((point.lng - bounds.minLng) / lngSpan) * VIEW_W,
-    y: VIEW_H - ((point.lat - bounds.minLat) / latSpan) * VIEW_H,
+    x: ((point.lng - bounds.minLng) / lngSpan) * width,
+    y: height - ((point.lat - bounds.minLat) / latSpan) * height,
   };
 }
 
@@ -158,8 +158,7 @@ export function GeoPointMap({
   tileAttributionUrl,
 }: GeoPointMapProps) {
   const t = useT();
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
+  const { svg, setSvg, width, height: plotHeight } = useMapSize(height);
   const dragRef = useRef<{ x: number; y: number; bounds: MapBounds } | null>(null);
   const [viewBounds, setViewBounds] = useState<MapBounds | null>(null);
   const [grabbing, setGrabbing] = useState(false);
@@ -192,7 +191,6 @@ export function GeoPointMap({
   );
 
   useEffect(() => {
-    const svg = svgRef.current;
     if (!svg) return undefined;
     const handleWheel = (event: globalThis.WheelEvent) => {
       event.preventDefault();
@@ -202,7 +200,7 @@ export function GeoPointMap({
     return () => {
       svg.removeEventListener('wheel', handleWheel);
     };
-  }, [handleWheelDelta]);
+  }, [handleWheelDelta, svg]);
 
   const handleMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (!activeBounds) return;
@@ -215,15 +213,14 @@ export function GeoPointMap({
   };
 
   const handleMouseMove = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (!dragRef.current || !viewportRef.current) return;
-    const rect = viewportRef.current.getBoundingClientRect();
+    if (!dragRef.current) return;
     setViewBounds(
       panBounds(
         dragRef.current.bounds,
         event.clientX - dragRef.current.x,
         event.clientY - dragRef.current.y,
-        rect.width,
-        rect.height,
+        width,
+        plotHeight,
       ),
     );
   };
@@ -233,10 +230,20 @@ export function GeoPointMap({
     setGrabbing(false);
   };
 
+  const layout = mapLayout(width, plotHeight);
+  const markers = activeBounds ? plottedPoints.map((point) => {
+    const position = project(point, activeBounds, width, plotHeight);
+    const { x, y } = position;
+    const badgeWidth = point.badge ? Math.max(32, point.badge.length * 8 + 12) : 0;
+    const badge = point.badge && x >= 0 && x <= width && y >= 0 && y <= plotHeight
+      ? layout.place(position, badgeWidth + 4, 28)
+      : null;
+    return { point, x, y, badge, badgeWidth };
+  }) : [];
+
   return (
     <div className="geo-point-map" data-testid="geo-point-map" style={{ minHeight: height }}>
       <div
-        ref={viewportRef}
         className={'geo-point-map__viewport' + (grabbing ? ' is-grabbing' : '')}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
@@ -244,95 +251,134 @@ export function GeoPointMap({
         onMouseLeave={handleMouseUp}
       >
         {activeBounds ? (
-        <>
-          <MapLibreBackdrop
-            bounds={activeBounds}
-            width={VIEW_W}
-            height={VIEW_H}
-            tileUrlTemplate={tileUrlTemplate}
-            allowedTileHosts={allowedTileHosts}
-            usageTier={tileUsageTier}
-            cacheRequired={tileCacheRequired}
-            sameOriginProxyAllowed={sameOriginProxyAllowed}
-            attributionLabel={tileAttributionLabel}
-            attributionUrl={tileAttributionUrl}
-            fallbackWashClassName="geo-point-map__tile-wash"
-            fallbackGridClassName="geo-point-map__fallback-grid"
-          />
-          <svg
-            ref={svgRef}
-            className="geo-point-map__svg"
-            viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-            preserveAspectRatio="xMidYMid meet"
-            role="application"
-            aria-label={title}
-          >
-            {plottedPoints.map((point) => {
-              const { x, y } = project(point, activeBounds);
-              const selected = selectedId === point.id;
-              // Labels open toward the centre so a marker near either edge keeps its label on the canvas.
-              const labelBefore = x > VIEW_W / 2;
-              return (
-                <g
-                  key={point.id}
-                  className={markerClass(point.tone, selected)}
-                  transform={`translate(${x} ${y})`}
-                  role={onSelect ? 'button' : 'img'}
-                  tabIndex={onSelect ? 0 : undefined}
-                  aria-label={`${point.label}${point.detail ? `, ${point.detail}` : ''}`}
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onClick={() => onSelect?.(point.id)}
-                  onKeyDown={(event) => {
-                    if (!onSelect) return;
-                    if (event.key !== 'Enter' && event.key !== ' ') return;
-                    event.preventDefault();
-                    onSelect(point.id);
-                  }}
-                >
-                  <circle r={selected ? 13 : 10} />
-                  <circle r={selected ? 4.5 : 3.5} className="geo-point-map__marker-core" />
-                  {onSelect ? <circle r={34} className="geo-point-map__marker-hit" /> : null}
-                  <text x={labelBefore ? -15 : 15} y={4} textAnchor={labelBefore ? 'end' : 'start'} direction="ltr">
-                    {point.label}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-          <div className="geo-point-map__controls" aria-label={t('shell.map.controls')}>
-            <button
-              type="button"
-              className="geo-point-map__btn"
-              aria-label={t('shell.map.zoomIn')}
-              onClick={() => handleZoom(0.85)}
-            >
-              +
-            </button>
-            <button
-              type="button"
-              className="geo-point-map__btn"
-              aria-label={t('shell.map.zoomOut')}
-              onClick={() => handleZoom(1.15)}
-            >
-              -
-            </button>
-            <button
-              type="button"
-              className="geo-point-map__btn geo-point-map__btn--reset"
-              aria-label={t('shell.map.resetView')}
-              onClick={handleReset}
-            >
-              {t('shell.map.reset')}
-            </button>
-          </div>
-        </>
+          <>
+            <div className="geo-point-map__plot">
+              <MapLibreBackdrop
+                bounds={activeBounds}
+                width={width}
+                height={plotHeight}
+                tileUrlTemplate={tileUrlTemplate}
+                allowedTileHosts={allowedTileHosts}
+                usageTier={tileUsageTier}
+                cacheRequired={tileCacheRequired}
+                sameOriginProxyAllowed={sameOriginProxyAllowed}
+                attributionLabel={tileAttributionLabel}
+                attributionUrl={tileAttributionUrl}
+                fallbackWashClassName="geo-point-map__tile-wash"
+                fallbackGridClassName="geo-point-map__fallback-grid"
+              />
+              <svg
+                ref={setSvg}
+                className="geo-point-map__svg"
+                viewBox={`0 0 ${width} ${plotHeight}`}
+                preserveAspectRatio="xMidYMid meet"
+                role="application"
+                aria-label={title}
+              >
+                {markers.map(({ point, x, y, badge }) =>
+                  badge && (x !== badge.x || y !== badge.y) ? (
+                    <line key={point.id} x1={x} y1={y} x2={badge.x} y2={badge.y} stroke="var(--ink-2)" />
+                  ) : null,
+                )}
+                {markers.map(({ point, x, y, badge, badgeWidth }) => {
+                  const description = `${point.label}${point.detail ? `, ${point.detail}` : ''}`;
+                  const selected = selectedId === point.id;
+                  // Labels open toward the centre so a marker near either edge keeps its label on the canvas.
+                  const labelBefore = x > width / 2;
+                  return (
+                    <g
+                      key={point.id}
+                      className={markerClass(point.tone, selected)}
+                      transform={`translate(${badge?.x ?? x} ${badge?.y ?? y})`}
+                      role={onSelect ? 'button' : 'img'}
+                      tabIndex={onSelect ? 0 : undefined}
+                      aria-label={description}
+                      onMouseDown={(event) => event.stopPropagation()}
+                      onClick={() => onSelect?.(point.id)}
+                      onKeyDown={(event) => {
+                        if (!onSelect) return;
+                        if (event.key !== 'Enter' && event.key !== ' ') return;
+                        event.preventDefault();
+                        onSelect(point.id);
+                      }}
+                    >
+                      {point.badge ? (
+                        <>
+                          <title>{point.label}</title>
+                          {badge ? (
+                            <>
+                              <rect
+                                x={-badgeWidth / 2}
+                                y={-12}
+                                width={badgeWidth}
+                                height={24}
+                                rx={12}
+                                fill={selected ? 'var(--ink)' : 'var(--paper)'}
+                                stroke="currentColor"
+                                strokeWidth={2}
+                              />
+                              <text textAnchor="middle" y={4}>
+                                {point.badge}
+                              </text>
+                            </>
+                          ) : (
+                            <circle r={4} fill="currentColor" />
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <circle r={selected ? 13 : 10} />
+                          <circle r={selected ? 4.5 : 3.5} className="geo-point-map__marker-core" />
+                          {onSelect ? <circle r={34} className="geo-point-map__marker-hit" /> : null}
+                          <text
+                            x={labelBefore ? -15 : 15}
+                            y={4}
+                            textAnchor={labelBefore ? 'end' : 'start'}
+                            direction="ltr"
+                          >
+                            {point.label}
+                          </text>
+                        </>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+            <div className="geo-point-map__controls" aria-label={t('shell.map.controls')}>
+              <button
+                type="button"
+                className="geo-point-map__btn"
+                aria-label={t('shell.map.zoomIn')}
+                onClick={() => handleZoom(0.85)}
+              >
+                +
+              </button>
+              <button
+                type="button"
+                className="geo-point-map__btn"
+                aria-label={t('shell.map.zoomOut')}
+                onClick={() => handleZoom(1.15)}
+              >
+                -
+              </button>
+              <button
+                type="button"
+                className="geo-point-map__btn geo-point-map__btn--reset"
+                aria-label={t('shell.map.resetView')}
+                onClick={handleReset}
+              >
+                {t('shell.map.reset')}
+              </button>
+            </div>
+          </>
         ) : (
-        <div className="maplibre-backdrop" data-engine="maplibre" data-policy-status="blocked">
-          <div className="maplibre-backdrop__policy-error" role="status">
-            <span className="mono">{t('shell.map.setupNeeded')}</span>
-            <small>{t('shell.map.setupHint')}</small>
+          <div className="maplibre-backdrop" data-engine="maplibre" data-policy-status="blocked">
+            <div className="maplibre-backdrop__policy-error" role="status">
+              <span className="mono">{t('shell.map.setupNeeded')}</span>
+              <small>{t('shell.map.setupHint')}</small>
+            </div>
           </div>
-        </div>
         )}
         {plottedPoints.length === 0 ? (
           <div className="geo-point-map__empty" role="status">{emptyLabel}</div>

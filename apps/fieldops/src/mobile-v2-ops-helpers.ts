@@ -8,7 +8,7 @@ import {
   formatFieldOpsTemplate,
   getStrings,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
 } from "./i18n";
 import { STATIC_NUMERAL_SYSTEM, formatNumber } from "./numeral-system-policy";
 
@@ -123,6 +123,31 @@ export function formatMobileV2Number(value: number, locale?: string, options?: I
   return formatNumber(STATIC_NUMERAL_SYSTEM, value, locale ?? "en", { useGrouping: false, ...options });
 }
 
+/**
+ * Localized cleaning cadence label for pre-shift readiness:
+ * `hours <= 0` renders the catalog's every-shift phrase; positive hours use the
+ * CLDR plural family with locale-appropriate numerals via `formatMobileV2Number`.
+ */
+export function formatFieldOpsCleaningCadence(hours: number, displayLocale = "en"): string {
+  const locale = resolveLocaleCode(displayLocale);
+  const copy = getStrings(locale).preShiftGateScreen;
+  const safeHours = Number.isFinite(hours) ? Math.max(0, Math.round(hours)) : 0;
+  if (safeHours <= 0) {
+    return copy.cleaningCadenceEveryShift;
+  }
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "cleaningCadenceHours",
+    displayLocale,
+    safeHours,
+  );
+  return formatFieldOpsTemplate(
+    template,
+    { hours: formatMobileV2Number(safeHours, displayLocale) },
+    displayLocale,
+  );
+}
+
 export type MobileV2CurrencyDisplay = "symbol" | "code" | "intl-code";
 
 export interface MobileV2CurrencyCompactOptions {
@@ -186,19 +211,12 @@ export function formatMobileV2CodLedgerSubtitle(
 ): string {
   const displayLocale = locale ?? "en";
   const copy = getStrings(resolveLocaleCode(displayLocale)).cashDrop;
-  const category = selectFieldOpsPluralCategory(displayLocale, stopCount);
-  const template =
-    category === "zero"
-      ? copy.ledgerSubtitleZero
-      : category === "one"
-        ? copy.ledgerSubtitleOne
-        : category === "two"
-          ? copy.ledgerSubtitleTwo
-          : category === "few"
-            ? copy.ledgerSubtitle
-            : category === "many"
-              ? copy.ledgerSubtitleMany
-              : copy.ledgerSubtitleOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "ledgerSubtitle",
+    displayLocale,
+    stopCount,
+  );
   return template
     .replace("{count}", () => formatMobileV2Number(stopCount, displayLocale))
     .replace("{amount}", () => expectedAmountLabel);
@@ -330,19 +348,12 @@ export function formatMobileV2Eta(
 export function formatMobileV2ParcelCount(count: number, locale?: string): string {
   const displayLocale = locale ?? "en";
   const copy = getStrings(resolveLocaleCode(displayLocale)).returnsScreen;
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.parcelCountZero
-      : category === "one"
-        ? copy.parcelCountOne
-        : category === "two"
-          ? copy.parcelCountTwo
-          : category === "few"
-            ? copy.parcelCountFew
-            : category === "many"
-              ? copy.parcelCountMany
-              : copy.parcelCountOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "parcelCount",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },

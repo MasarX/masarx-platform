@@ -30,6 +30,7 @@ import { useIdentity, useCapability } from '@/lib/identity';
 import { fill, useI18n, useT } from '@/lib/i18n';
 import { useDrawer } from '@/hooks/useOverlay';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { pushToast } from '@/components/toastStore';
 // W54-E closure: typed accessor for `zone_performance_metrics` (mirrors
 // W34c `resolve_driver_hours_of_service_v1` pattern). Routes through the
@@ -400,7 +401,7 @@ function CanonicalChip({
 // ────────── Module ──────────
 export function ZonesModule() {
   const { scope, currentTenantId } = useIdentity();
-  const { t, fmtNumber, fmtDateTime } = useI18n();
+  const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
   const drawer = useDrawer();
   const openDrawer = drawer.open;
   const isDrawerOpen = drawer.isOpen;
@@ -700,6 +701,8 @@ export function ZonesModule() {
   // ────── Selection (keeps map polygon + side list row in sync) ──────
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [bulkPending, setBulkPending] = useState<string | null>(null);
+  // #2306 — the bulk notice dismiss and drawer re-open timers clear on unmount.
+  const scheduleTimeout = useUnmountTimeouts();
   const openedFocusRef = useRef<string | null>(null);
 
   // ────── New-zone modal (lazy-loaded) ──────
@@ -734,11 +737,11 @@ export function ZonesModule() {
       // Strict no-fallback: when policy value is missing, the notice
       // stays visible until the next bulk action (operator-visible gap).
       if (typeof toastAutoHideMs === 'number') {
-        setTimeout(() => setBulkPending(null), toastAutoHideMs);
+        scheduleTimeout(() => setBulkPending(null), toastAutoHideMs);
       }
       return;
     }
-    setBulkPending(fill(t('zones.bulk.suspending'), { n: targets.length }));
+    setBulkPending(tCount('zones.bulk.suspending', targets.length));
     Promise.all(
       targets.map((z) =>
         // E2 closure (P1 #6) — `reason: 'bulk_suspend'` is RPC-canonical;
@@ -752,10 +755,8 @@ export function ZonesModule() {
         const typedResults = results as Array<{ already_processed?: boolean } | null | undefined>;
         const newly = typedResults.filter((r) => !r?.already_processed).length;
         const already = typedResults.length - newly;
-        const suspendedKey = already > 0
-          ? (newly === 1 ? 'zones.bulk.suspendedAlreadyOne' : 'zones.bulk.suspendedAlreadyOther')
-          : (newly === 1 ? 'zones.bulk.suspendedOne' : 'zones.bulk.suspendedOther');
-        pushToast(fill(t(suspendedKey), { n: newly, already }), 'good');
+        const suspendedKey = already > 0 ? 'zones.bulk.suspendedAlready' : 'zones.bulk.suspended';
+        pushToast(fill(tCount(suspendedKey, newly), { already: fmtNumber(already) }), 'good');
         setBulkPending(null);
       })
       .catch(() => {
@@ -775,11 +776,11 @@ export function ZonesModule() {
     if (targets.length === 0) {
       setBulkPending(t('zones.bulk.noSuspended'));
       if (typeof toastAutoHideMs === 'number') {
-        setTimeout(() => setBulkPending(null), toastAutoHideMs);
+        scheduleTimeout(() => setBulkPending(null), toastAutoHideMs);
       }
       return;
     }
-    setBulkPending(fill(t('zones.bulk.restoring'), { n: targets.length }));
+    setBulkPending(tCount('zones.bulk.restoring', targets.length));
     Promise.all(
       targets.map((z) =>
         restoreZoneMut.mutateAsync({ zone_id: z.id, reason: 'bulk_restore' }),
@@ -789,10 +790,8 @@ export function ZonesModule() {
         const typedResults = results as Array<{ already_processed?: boolean } | null | undefined>;
         const newly = typedResults.filter((r) => !r?.already_processed).length;
         const already = typedResults.length - newly;
-        const restoredKey = already > 0
-          ? (newly === 1 ? 'zones.bulk.restoredAlreadyOne' : 'zones.bulk.restoredAlreadyOther')
-          : (newly === 1 ? 'zones.bulk.restoredOne' : 'zones.bulk.restoredOther');
-        pushToast(fill(t(restoredKey), { n: newly, already }), 'good');
+        const restoredKey = already > 0 ? 'zones.bulk.restoredAlready' : 'zones.bulk.restored';
+        pushToast(fill(tCount(restoredKey, newly), { already: fmtNumber(already) }), 'good');
         setBulkPending(null);
       })
       .catch(() => {
@@ -836,7 +835,7 @@ export function ZonesModule() {
               {...(tenantId ? { tenantId } : {})}
               onTimelineMutate={() => {
                 // Re-open with a fresh body to pick up the in-place mutation.
-                setTimeout(() => openZone(zoneId), 0);
+                scheduleTimeout(() => openZone(zoneId), 0);
               }}
               fmtNumber={fmtNumber}
               fmtDateTime={fmtDateTime}
@@ -856,6 +855,7 @@ export function ZonesModule() {
       districtIndex,
       tenantId,
       openDrawer,
+      scheduleTimeout,
       t,
       fmtNumber,
       fmtDateTime,
@@ -938,14 +938,14 @@ export function ZonesModule() {
                     kind="neutral"
                     size="xs"
                     className="mono"
-                    title={fill(t(linkedD === 1 ? 'zones.side.districtOne' : 'zones.side.districtOther'), { n: linkedD })}
+                    title={tCount('zones.side.districtCount', linkedD)}
                   />
                   <Chip
                     label={`${linkedB}B`}
                     kind="info"
                     size="xs"
                     className="mono"
-                    title={fill(t(linkedB === 1 ? 'zones.side.branchOne' : 'zones.side.branchOther'), { n: linkedB })}
+                    title={tCount('zones.side.branchCount', linkedB)}
                   />
                   {pending > 0 ? (
                     <Chip
@@ -953,7 +953,7 @@ export function ZonesModule() {
                       kind="danger"
                       size="xs"
                       className="mono"
-                      title={fill(t(pending === 1 ? 'zones.side.pendingOne' : 'zones.side.pendingOther'), { n: pending })}
+                      title={tCount('zones.side.pendingCount', pending)}
                     />
                   ) : null}
                   <CanonicalChip
@@ -1144,7 +1144,7 @@ export function ZonesModule() {
             </div>
             <div className="zones-split__list" data-testid="zones-side-list">
               <div className="section-eyebrow" style={{ marginTop: 0 }}>
-                {fill(t('zones.count'), { n: fmtNumber(visibleZones.length) })}
+                {tCount('zones.count', visibleZones.length)}
               </div>
               {renderSideList()}
             </div>

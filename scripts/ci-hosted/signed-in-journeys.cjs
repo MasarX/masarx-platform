@@ -14,12 +14,12 @@ const caseIds = new Map([
   ])],
 ]);
 const specs = [...caseIds.keys()];
-// Specs that need a hosted signed-in fixture (served build SHA and generated credentials), keyed by
-// the preview-sweep mode that runs them. playwright.config.ts excludes each one from the default run,
-// so this map is the only list of them (tests/unit/ops/hosted-signed-in-ownership.test.js).
+// Specs that run only with a hosted signed-in fixture, keyed by the mode that runs them.
+// playwright.config.ts excludes each one from the default run.
 const hostedSpecs = {
   SWEEP_CONSOLE_JOURNEYS: specs,
   SWEEP_PORTAL_JOURNEYS: ['portal-tracking-flow.spec.ts'],
+  SHIPMENT_HOSTED_JOURNEY: ['console-signed-in-a11y.spec.ts'],
 };
 const specGlobs = names => names.map(spec => '**/' + spec);
 const defaultConfigIgnore = specGlobs(Object.values(hostedSpecs).flat());

@@ -56,10 +56,10 @@ test('waits for actual backend readback and suppresses duplicate submits', async
   fireEvent.submit(form);
   expect(save).toHaveBeenCalledTimes(1);
   expect(screen.getByLabelText('Organization name')).toBeDisabled();
-  expect(screen.queryByText('Saved and confirmed by backend readback.')).toBeNull();
+  expect(screen.queryByText('Saved and confirmed.')).toBeNull();
   await act(async () => { finish({ ...initial, profile: { ...profile, name: 'Server value' } }); });
   expect(await screen.findByLabelText('Organization name')).toHaveValue('Server value');
-  expect(screen.getByText('Saved and confirmed by backend readback.')).toBeVisible();
+  expect(screen.getByText('Saved and confirmed.')).toBeVisible();
 });
 
 test('preserves the displayed previous logo and draft after a failed update', async () => {
@@ -70,7 +70,7 @@ test('preserves the displayed previous logo and draft after a failed update', as
   expect(await screen.findByText('Could not confirm the update. Reload before trying again.')).toBeVisible();
   expect(screen.getByText('old.png')).toBeVisible();
   expect(screen.getByLabelText('Organization name')).toHaveValue('Draft value');
-  expect(screen.queryByText('Saved and confirmed by backend readback.')).toBeNull();
+  expect(screen.queryByText('Saved and confirmed.')).toBeNull();
 });
 
 test('sends only explicit profile and branding fields, not unrelated defaults', async () => {

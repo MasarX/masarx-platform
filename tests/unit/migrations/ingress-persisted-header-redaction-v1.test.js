@@ -253,8 +253,9 @@ describe('ingress persisted header and query redaction migration', () => {
     const nestedMutation = `${sql}\nSELECT jsonb_set(context, '{api_gateway,replay_query}'::TEXT[], '"secret"');`;
     const newTableMutation = `${sql}\nINSERT INTO public.api_gateway_replay_log (query_string) VALUES ('secret');`;
     const schemaMutation = `${sql}\nCREATE TABLE public.api_gateway_replay_log (\n  replay_query TEXT\n);`;
-    const discoverWithExpandedSensitiveNames = (candidate) => {
-      const registry = parseRegistry(candidate);
+    const discoverWithExpandedSensitiveNames = (candidate, options = {}) => {
+      const { preParsedRegistry = null } = options;
+      const registry = preParsedRegistry || parseRegistry(candidate);
       const physical = new Set(registry.map((item) => `${item.table}.${item.column}`));
       const unregistered = [];
       const canonicalTable = (value) => value.replaceAll('"', '').toLowerCase();
@@ -273,6 +274,7 @@ describe('ingress persisted header and query redaction migration', () => {
         if (!physical.has(`${table}.${column}`)) unregistered.push(`${table}.${column}`);
       };
       const tablePattern = '(?:"?public"?\\.)?"?([a-z0-9_]+)"?';
+      const nested = new Set(registry.map((item) => `${item.table}.${item.column}.${item.nested_path.join('.')}`));
       for (const match of candidate.matchAll(new RegExp(`INSERT\\s+INTO\\s+${tablePattern}\\s*\\(([^)]*)\\)`, 'gi'))) {
         for (const column of match[2].split(',')) record(match[1], column);
       }
@@ -281,26 +283,6 @@ describe('ingress persisted header and query redaction migration', () => {
       }
       for (const match of candidate.matchAll(new RegExp(`MERGE\\s+INTO\\s+${tablePattern}[\\s\\S]*?UPDATE\\s+SET\\s+([\\s\\S]*?)(?=WHEN\\s+|;)`, 'gi'))) {
         for (const assignment of match[2].matchAll(/(?:^|,)\s*("?[a-z0-9_]+"?)\s*=/gim)) record(match[1], assignment[1]);
-      }
-      for (const match of candidate.matchAll(/\.from\(\s*['"]([a-z0-9_]+)['"]\s*\)\s*\.(?:insert|upsert|update)\(\s*\{([\s\S]*?)\}\s*\)/gi)) {
-        for (const property of match[2].matchAll(/(?:^|,)\s*['"]?([a-z0-9_]+)['"]?\s*:/gim)) record(match[1], property[1]);
-      }
-      const resolveObject = (name) => {
-        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const assignment = candidate.match(new RegExp(`(?:const|let|var)\\s+${escaped}\\s*=\\s*\\{([\\s\\S]*?)\\n?\\s*\\};`, 'i'));
-        return assignment?.[1] || '';
-      };
-      const recordPayload = (table, payload) => {
-        for (const property of payload.matchAll(/(?:^|,)\s*['"]?([a-z0-9_]+)['"]?\s*:/gim)) record(table, property[1]);
-      };
-      for (const match of candidate.matchAll(/\.from\(\s*['"]([a-z0-9_]+)['"]\s*\)\s*\.(?:insert|upsert|update)\(\s*([a-z_$][a-z0-9_$]*)\s*\)/gi)) {
-        recordPayload(match[1], resolveObject(match[2]));
-      }
-      for (const match of candidate.matchAll(/\/(?:rest\/v1|api)\/([a-z0-9_]+)([\s\S]{0,1000})/gi)) {
-        for (const property of match[2].matchAll(/['"]([a-z0-9_]*(?:header|query|url|path)[a-z0-9_]*)['"]\s*:/gi)) record(match[1], property[1]);
-        for (const variable of match[2].matchAll(/JSON\.stringify\(\s*([a-z_$][a-z0-9_$]*)\s*\)/gi)) {
-          recordPayload(match[1], resolveObject(variable[1]));
-        }
       }
       const sqlLiteral = String.raw`\b[Ee]'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'`;
       const quotedSql = `${sqlLiteral}|"(?:""|[^"])*"`;
@@ -311,7 +293,6 @@ describe('ingress persisted header and query redaction migration', () => {
       for (const match of candidate.matchAll(new RegExp(`ALTER\\s+TABLE\\s+${tablePattern}\\s+ADD\\s+COLUMN(?:\\s+IF\\s+NOT\\s+EXISTS)?\\s+("?[a-z0-9_]+"?)\\b`, 'gi'))) {
         record(match[1], match[2]);
       }
-      const nested = new Set(registry.map((item) => `${item.table}.${item.column}.${item.nested_path.join('.')}`));
       for (const segments of discoverNestedPersistencePaths(candidate)) {
         const key = `workflow_runs.context.${segments.join('.')}`;
         if (!nested.has(key)) unregistered.push(key);
@@ -339,6 +320,33 @@ describe('ingress persisted header and query redaction migration', () => {
           }
         }
       }
+      for (const match of candidate.matchAll(/\.from\(\s*['"]([a-z0-9_]+)['"]\s*\)\s*\.(?:insert|upsert|update)\(\s*\{([\s\S]*?)\}\s*\)/gi)) {
+        for (const property of match[2].matchAll(/(?:^|,)\s*['"]?([a-z0-9_]+)['"]?\s*:/gim)) record(match[1], property[1]);
+      }
+      const resolveObject = (name) => {
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const assignment = candidate.match(new RegExp(`(?:const|let|var)\\s+${escaped}\\s*=\\s*\\{([\\s\\S]*?)\\n?\\s*\\};`, 'i'));
+        return assignment?.[1] || '';
+      };
+      const recordPayload = (table, payload) => {
+        for (const property of payload.matchAll(/(?:^|,)\s*['"]?([a-z0-9_]+)['"]?\s*:/gim)) record(table, property[1]);
+      };
+      for (const match of candidate.matchAll(/\.from\(\s*['"]([a-z0-9_]+)['"]\s*\)\s*\.(?:insert|upsert|update)\(\s*([a-z_$][a-z0-9_$]*)\s*\)/gi)) {
+        recordPayload(match[1], resolveObject(match[2]));
+      }
+      for (const match of candidate.matchAll(/\/(?:rest\/v1|api)\/([a-z0-9_]+)([\s\S]{0,1000})/gi)) {
+        for (const property of match[2].matchAll(/['"]([a-z0-9_]*(?:header|query|url|path)[a-z0-9_]*)['"]\s*:/gi)) record(match[1], property[1]);
+        for (const variable of match[2].matchAll(/JSON\.stringify\(\s*([a-z_$][a-z0-9_$]*)\s*\)/gi)) {
+          recordPayload(match[1], resolveObject(variable[1]));
+        }
+      }
+      const assertRegistered = () => {
+        if (unregistered.length) throw new Error(`unregistered ingress persistence: ${[...new Set(unregistered)].join(', ')}`);
+      };
+      // The AST pass only visits fetch calls and .from chains. Avoid parsing
+      // the entire SQL history as TSX, but keep comments, type arguments,
+      // optional calls and escaped identifiers eligible for inspection.
+      if (!/\\u|\bfetch\s*[(<?/]|\.\s*(?:from\b|\/[*/])/.test(candidate)) return assertRegistered();
       const sourceFile = ts.createSourceFile(
         'ingress-writer.tsx',
         candidate,
@@ -487,7 +495,7 @@ describe('ingress persisted header and query redaction migration', () => {
         return ts.forEachChild(node, inspectCall);
       };
       inspectCall(sourceFile);
-      if (unregistered.length) throw new Error(`unregistered ingress persistence: ${[...new Set(unregistered)].join(', ')}`);
+      assertRegistered();
     };
     const migrationDirectory = path.dirname(migrationPath);
     const laterMigrationSource = fs.readdirSync(migrationDirectory)
@@ -514,10 +522,21 @@ describe('ingress persisted header and query redaction migration', () => {
       .split(/\r?\n/)
       .filter((name) => name && /\.(?:js|cjs|mjs|ts|tsx|sql|yml|yaml)$/i.test(name));
     const repositoryWriters = [...new Set([...trackedWriters, ...untrackedWriters])];
+    const sqlRegistry = parseRegistry(sql);
     for (const writerPath of repositoryWriters) {
       const writerSource = fs.readFileSync(path.join(process.cwd(), writerPath), 'utf8');
-      expect(() => discoverWithExpandedSensitiveNames(`${sql}\n${writerSource}`)).not.toThrow();
+      expect(() => discoverWithExpandedSensitiveNames(writerSource, {
+        preParsedRegistry: sqlRegistry,
+      })).not.toThrow();
     }
+    const jsRawSqlWriter = "async function recordReplay(db, url) {\n  return db.query(`INSERT INTO public.webhook_replay_events (request_url) VALUES ($1);`, [url]);\n}\n";
+    expect(() => discoverWithExpandedSensitiveNames(jsRawSqlWriter, {
+      preParsedRegistry: sqlRegistry,
+    })).toThrow('webhook_replay_events.request_url');
+    const yamlInlineJsWriter = "steps:\n  - uses: actions/github-script@v7\n    with:\n      script: |\n        client.from('api_gateway_replay_log').insert({ replay_query: value });\n";
+    expect(() => discoverWithExpandedSensitiveNames(yamlInlineJsWriter, {
+      preParsedRegistry: sqlRegistry,
+    })).toThrow('api_gateway_replay_log.replay_query');
     expect(() => discoverWithExpandedSensitiveNames(physicalMutation)).toThrow('replay_query');
     expect(() => discoverWithExpandedSensitiveNames(nestedMutation)).toThrow('replay_query');
     expect(() => discoverWithExpandedSensitiveNames(newTableMutation)).toThrow('api_gateway_replay_log.query_string');
@@ -536,6 +555,15 @@ describe('ingress persisted header and query redaction migration', () => {
     expect(() => discoverWithExpandedSensitiveNames(`${sql}\nconst context = { api_gateway: { replay_query: value } };\nconst payload = { context };\nclient.from('workflow_runs').insert(payload);`)).toThrow('workflow_runs.context.api_gateway.replay_query');
     expect(() => discoverWithExpandedSensitiveNames(`${sql}\nconst payload = { context: { api_gateway: { replay_url: value } } };\nfetch('/rest/v1/workflow_runs', { body: JSON.stringify(payload) });`)).toThrow('workflow_runs.context.api_gateway.replay_url');
     expect(() => discoverWithExpandedSensitiveNames(`${sql}\nfunction unsafeWriter() { const payload = { context: { api_gateway: { replay_query: secret } } }; client.from('workflow_runs').insert(payload); }\nfunction safeWriter() { const payload = { context: { api_gateway: { query_string: safe } } }; client.from('workflow_runs').insert(payload); }`)).toThrow('workflow_runs.context.api_gateway.replay_query');
+    for (const call of [
+      "client. /* source */ from('workflow_runs').insert(payload)",
+      "fetch /* request */ ('/api/workflow_runs', { body: JSON.stringify(payload) })",
+      "f\\u0065tch('/api/workflow_runs', { body: JSON.stringify(payload) })",
+    ]) {
+      const writer = `const payload = { context: { api_gateway: { replay_url: value } } }; ${call};`;
+      expect(() => discoverWithExpandedSensitiveNames(writer, { preParsedRegistry: sqlRegistry }))
+        .toThrow('workflow_runs.context.api_gateway.replay_url');
+    }
     expect(() => discoverWithExpandedSensitiveNames(`${sql}\nUPDATE public.outbound_calls SET url = safe_projection;`)).not.toThrow();
   });
 

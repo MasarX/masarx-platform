@@ -1,4 +1,4 @@
-const fs = jest.requireActual('fs');
+const fs = require('fs');
 const path = jest.requireActual('path');
 
 const read = (file) => fs.readFileSync(path.join(__dirname, '../../..', file), 'utf8');

@@ -54,7 +54,7 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { workflowRunTraceSearch } from './_runs/trace-search';
-import { fill, useT } from '@/lib/i18n';
+import { fill, useT, useTCount } from '@/lib/i18n';
 
 // Cycle E (Workflows P2 #6) — canonical replay-playback animation budget
 // shape. Resolved through `useResolveSettings('ui_presentation_policy')
@@ -523,6 +523,34 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
   const [playbackIdx, setPlaybackIdx] = useState<number>(-1);
   const selectedStep = trace[selectedIdx];
 
+  // #2304 — the replay cursor pauses and the cursor release timer belong to
+  // this drawer body. Unmount clears every pending one and settles its pause,
+  // so the replay loop exits instead of updating an unmounted drawer.
+  const replayTimers = useRef(new Map<number, () => void>());
+  const replayUnmounted = useRef(false);
+  useEffect(() => {
+    const timers = replayTimers.current;
+    replayUnmounted.current = false;
+    return () => {
+      replayUnmounted.current = true;
+      timers.forEach((settle, timer) => {
+        window.clearTimeout(timer);
+        settle();
+      });
+      timers.clear();
+    };
+  }, []);
+
+  function waitReplayTimer(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        replayTimers.current.delete(timer);
+        resolve();
+      }, ms);
+      replayTimers.current.set(timer, resolve);
+    });
+  }
+
   // Cycle E (Workflows P2 #6) — strict no-fallback. `totalDuration`
   // sums only canonical durations (`s.duration_ms`); steps with missing
   // durations contribute zero (they render at zero width below). The
@@ -565,7 +593,7 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
           'warn',
         );
       }
-      for (let i = startIdx; i < trace.length; i++) {
+      for (let i = startIdx; i < trace.length && !replayUnmounted.current; i++) {
         setPlaybackIdx(i);
         const stepDur =
           typeof trace[i]?.duration_ms === 'number' && trace[i]!.duration_ms! > 0
@@ -578,19 +606,23 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
             )
           : 0;
         if (pauseMs > 0) {
-          await new Promise((r) => setTimeout(r, pauseMs));
+          await waitReplayTimer(pauseMs);
         }
       }
-      setPlaybackIdx(trace.length);
+      // The backend replay has started either way, so the toast still shows
+      // after the drawer closes; only this drawer's own state stops.
+      if (!replayUnmounted.current) setPlaybackIdx(trace.length);
       pushToast(fill(t('runDrawerBody.replayStarted'), { value: String(workflowRunDisplayId(replay.workflow_run_id)) }), 'good');
-      void stepsQuery.refetch();
+      if (!replayUnmounted.current) void stepsQuery.refetch();
     } catch (err) {
       pushToast(t('runDrawerBody.replayCouldNotBe'), 'danger');
     } finally {
       const releaseMs = replayAnimation?.cursor_release_ms ?? 0;
-      if (releaseMs > 0) {
-        setTimeout(() => setPlaybackIdx(-1), releaseMs);
-      } else {
+      if (!replayUnmounted.current && releaseMs > 0) {
+        void waitReplayTimer(releaseMs).then(() => {
+          if (!replayUnmounted.current) setPlaybackIdx(-1);
+        });
+      } else if (!replayUnmounted.current) {
         setPlaybackIdx(-1);
       }
     }
@@ -1628,6 +1660,7 @@ function WorkflowScheduleComposer({
 
 export function RunsModule() {
   const t = useWorkflowRunsT();
+  const tCount = useTCount();
   const navigate = useNavigate();
   const go = useConsoleNavigator();
   const drawer = useDrawer();
@@ -1805,37 +1838,34 @@ export function RunsModule() {
     return (schedulesQuery.data?.rows ?? []).find((row) => row.id === scheduleTaskRepairReadback.scheduleId) ?? null;
   }, [scheduleTaskRepairReadback, schedulesQuery.data]);
 
-  async function refetchScheduleRunNowReadback(workflowRunId?: string | null) {
-    try {
-      await Promise.all([schedulesQuery.refetch(), runsQuery.refetch()]);
-    } catch {
-      // The timed exact-run readback below keeps retrying so a started run is
-      // not reported as a failed action because a projection refresh was late.
-    }
-    if (!workflowRunId) return;
-    try {
-      const row = await api.ui_get_resource_v1<WorkflowRunDirectoryRow>('workflow_run_directory', workflowRunId);
-      setScheduleRunNowRunReadback(row);
-    } catch {
-      // Leave the panel in Awaiting readback; queued timers will retry the same
-      // exact run id without forcing an operator reload.
-    }
-  }
-
-  function queueScheduleRunNowReadbackRefetches(workflowRunId: string) {
-    scheduleRunNowTimers.current.forEach((timer) => window.clearTimeout(timer));
-    scheduleRunNowTimers.current = [];
-    [1500, 5000, 15000, 30000, 45000, 60000, 90000].forEach((delayMs) => {
-      const timer = window.setTimeout(() => {
-        void refetchScheduleRunNowReadback(workflowRunId);
-      }, delayMs);
-      scheduleRunNowTimers.current.push(timer);
-    });
-  }
-
   async function runScheduleNow(row: WorkflowScheduleTrigger) {
+    // Replacing the batch also invalidates pending reads on rerun or unmount.
+    scheduleRunNowTimers.current.forEach((timer) => window.clearTimeout(timer));
+    const timers: number[] = [];
+    scheduleRunNowTimers.current = timers;
+    const isCurrent = () => scheduleRunNowTimers.current === timers;
+
+    async function refetchScheduleRunNowReadback(workflowRunId?: string | null) {
+      if (!isCurrent()) return;
+      try {
+        await Promise.all([schedulesQuery.refetch(), runsQuery.refetch()]);
+      } catch {
+        // The timed exact-run readback below keeps retrying so a started run is
+        // not reported as a failed action because a projection refresh was late.
+      }
+      if (!isCurrent() || !workflowRunId) return;
+      try {
+        const row = await api.ui_get_resource_v1<WorkflowRunDirectoryRow>('workflow_run_directory', workflowRunId);
+        if (isCurrent()) setScheduleRunNowRunReadback(row);
+      } catch {
+        // Leave the panel in Awaiting readback; queued timers will retry the same
+        // exact run id without forcing an operator reload.
+      }
+    }
+
     try {
       const result = await api.ui_run_workflow_schedule_trigger_v1(row.id);
+      if (!isCurrent()) return;
       setScheduleRunNowReadback({
         scheduleId: row.id,
         workflowTemplateId: result.workflow_template_id ?? row.workflow_template_id ?? null,
@@ -1851,7 +1881,17 @@ export function RunsModule() {
       });
       setScheduleRunNowRunReadback(null);
       await refetchScheduleRunNowReadback(result.workflow_run_id ?? null);
-      if (result.workflow_run_id) queueScheduleRunNowReadbackRefetches(result.workflow_run_id);
+      if (!isCurrent()) return;
+      const workflowRunId = result.workflow_run_id;
+      if (workflowRunId) {
+        [1500, 5000, 15000, 30000, 45000, 60000, 90000].forEach((delayMs) => {
+          // eslint-disable-next-line console-v2/no-untracked-component-timeout -- The unmount cleanup clears every timer in scheduleRunNowTimers.
+          const timer = window.setTimeout(() => {
+            void refetchScheduleRunNowReadback(workflowRunId);
+          }, delayMs);
+          timers.push(timer);
+        });
+      }
       if (result.status === 'preflight_failed') {
         pushToast(
           t('runsModule.runNowSetupCheck'),
@@ -1864,7 +1904,7 @@ export function RunsModule() {
         );
       }
     } catch (err) {
-      pushToast(t('runsModule.runNowCouldNot'), 'danger');
+      if (isCurrent()) pushToast(t('runsModule.runNowCouldNot'), 'danger');
     }
   }
 
@@ -2388,7 +2428,7 @@ export function RunsModule() {
         }),
       );
       setInspectionReadback({ inspectedAt, count: rows.length, rows });
-      pushToast(fill(t('runsModule.markedRunsInspected'), { length: String(rows.length) }), 'good');
+      pushToast(tCount('workflowRuns.runsModule.markedRunsInspected', rows.length), 'good');
     } catch (err) {
       setInspectionReadback(null);
       pushToast(t('runsModule.inspectionConfirmationCouldNot'), 'danger');
@@ -2405,7 +2445,7 @@ export function RunsModule() {
       kind: 'primary',
       capability: CAP.WORKFLOWS_WRITE,
       onClick: (rs) => {
-        pushToast(fill(t('runsModule.queuedReplayRuns'), { length: String(rs.length) }), 'info');
+        pushToast(tCount('workflowRuns.runsModule.queuedReplayRuns', rs.length), 'info');
         void Promise.allSettled(
           rs.map((r) =>
             replayRun.mutateAsync({ run_id: r.id, template_id: r.template_id, payload: { replay_of: r.id } }),
@@ -2850,7 +2890,7 @@ export function RunsModule() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
                 <div>
                   <div style={{ fontSize: '12px', color: 'var(--ink-3)' }}>{t('runsModule.inspectionResult')}</div>
-                  <strong>{fill(inspectionReadback.count === 1 ? t('runsModule.workflowRunInspectedOne') : t('runsModule.workflowRunInspectedOther'), { count: String(inspectionReadback.count) })}</strong>
+                  <strong>{tCount('workflowRuns.runsModule.workflowRunInspected', inspectionReadback.count)}</strong>
                 </div>
                 <Chip label={t('runsModule.confirmedFromSavedData')} kind="good" size="xs" />
               </div>

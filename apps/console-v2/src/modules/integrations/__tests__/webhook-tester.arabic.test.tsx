@@ -30,7 +30,7 @@ describe('WebhookTesterModule in Arabic', () => {
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
     expect(englishT('integrationsWebhookTester.webhookTesterModule.receiverRequest')).toBe('Receiver request');
-    expect(englishT('integrationsWebhookTester.webhookTesterModule.stepOther')).toBe('({length} steps)');
+    expect(englishT('integrationsWebhookTester.webhookTesterModule.stepCount.other')).toBe('({count} steps)');
     expect(lookup(ar, 'integrationsWebhookTester.webhookTesterModule.receiverRequest')).toBe('طلب المستقبِل');
   });
 });

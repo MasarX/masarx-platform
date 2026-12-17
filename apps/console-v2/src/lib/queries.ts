@@ -19,6 +19,7 @@ export const qk = {
   shipmentTimeline: (id: string) => ['shipment_timeline', id] as const,
   shipmentOperationOptions: (id: string) => ['shipment_operation_options', id] as const,
   dashboardKpis: () => ['dashboard_kpis'] as const,
+  dashboardWorkCounts: (resources: string[]) => ['dashboard_work_counts', resources] as const,
   // Phase F1 / CLAIM-INSIGHTS-REPORTING — KPI rollup resolver. Keyed by
   // (definition_key, window_days, scope_organization_id) so cards on
   // /insights/reporting cache independently per tenant + KPI.
@@ -213,6 +214,15 @@ export function useDashboardKpis(
     queryKey: qk.dashboardKpis(),
     queryFn: api.dashboardKpis,
     ...queryOpts,
+  });
+}
+
+/** Home work counts for the given read resources, from `ui_dashboard_metrics_v1` (#2322). */
+export function useDashboardWorkCounts(resources: string[]) {
+  return useQuery({
+    queryKey: qk.dashboardWorkCounts(resources),
+    queryFn: () => api.dashboardWorkCounts(resources),
+    enabled: resources.length > 0,
   });
 }
 

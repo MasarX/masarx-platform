@@ -20,17 +20,21 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import {
+  formatFieldOpsReadbackState,
   formatFieldOpsTemplate,
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
-import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import {
+  formatFieldOpsCleaningCadence,
+  formatMobileV2Number,
+} from "./mobile-v2-ops-helpers";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
@@ -58,9 +62,13 @@ export interface MobileV2PreShiftCadenceSummary {
   /** Days between vehicle photo refreshes (e.g. 7d). */
   readonly photoCadenceDays: number;
   /**
-   * Cleaning cadence label fragment: when 0, render "every shift";
-   * else render `every ${hours}h`. Pre-formatted upstream so the
-   * screen doesn't make policy decisions about cadence vocabulary.
+   * Optional raw cleaning cadence in hours (0 means every shift). When supplied,
+   * formatted in the active display locale via `formatFieldOpsCleaningCadence`.
+   */
+  readonly cleaningCadenceHours?: number;
+  /**
+   * Cleaning cadence label fragment: pre-formatted upstream when
+   * `cleaningCadenceHours` is not supplied.
    */
   readonly cleaningCadenceLabel: string;
   /** When true, render the fit-to-drive attestation block. */
@@ -116,24 +124,21 @@ function formatCadenceSummary(
   displayLocale: string,
   copy: FieldOpsStrings["preShiftGateScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, cadence.photoCadenceDays);
-  const template =
-    category === "zero"
-      ? copy.cadenceSummaryZero
-      : category === "one"
-        ? copy.cadenceSummaryOne
-        : category === "two"
-          ? copy.cadenceSummaryTwo
-          : category === "few"
-            ? copy.cadenceSummaryFew
-            : category === "many"
-              ? copy.cadenceSummaryMany
-              : copy.cadenceSummaryOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "cadenceSummary",
+    displayLocale,
+    cadence.photoCadenceDays,
+  );
+  const cleaning =
+    cadence.cleaningCadenceHours !== undefined
+      ? formatFieldOpsCleaningCadence(cadence.cleaningCadenceHours, displayLocale)
+      : cadence.cleaningCadenceLabel;
   return formatFieldOpsTemplate(
     template,
     {
       days: formatMobileV2Number(cadence.photoCadenceDays, displayLocale),
-      cleaning: cadence.cleaningCadenceLabel,
+      cleaning,
     },
     displayLocale,
   );
@@ -144,19 +149,12 @@ function formatRemainingSteps(
   displayLocale: string,
   copy: FieldOpsStrings["preShiftGateScreen"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.remainingStepsZero
-      : category === "one"
-        ? copy.remainingStepsOne
-        : category === "two"
-          ? copy.remainingStepsTwo
-          : category === "few"
-            ? copy.remainingStepsFew
-            : category === "many"
-              ? copy.remainingStepsMany
-              : copy.remainingStepsOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "remainingSteps",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },
@@ -171,7 +169,8 @@ export function MobileV2PreShiftGateScreen(
   const themeCtx = useOptionalMobileV2Theme();
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
   const locale = resolveLocaleCode(displayLocale);
-  const copy = getStrings(locale).preShiftGateScreen;
+  const strings = getStrings(locale);
+  const copy = strings.preShiftGateScreen;
   const writingDirection = resolveDirectionForLocale(locale);
   const textAlign = writingDirection === "rtl" ? "right" : "left";
 
@@ -528,7 +527,7 @@ export function MobileV2PreShiftGateScreen(
                   >
                     {formatFieldOpsTemplate(
                       copy.shiftSavedState,
-                      { state: props.latestReadback.state },
+                      { state: formatFieldOpsReadbackState(props.latestReadback.state, strings) },
                       displayLocale,
                     )}
                   </Text>
