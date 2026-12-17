@@ -323,7 +323,7 @@ function validateRegistryShape(registry) {
     : {};
   const defaultApprovalModeByStage = {
     [STAGE_STG]: String(approvalDefaults[STAGE_STG] || '').trim() || 'none',
-    [STAGE_PROD]: String(approvalDefaults[STAGE_PROD] || '').trim() || 'surface',
+    [STAGE_PROD]: String(approvalDefaults[STAGE_PROD] || '').trim() || 'commit',
   };
   for (const [stage, mode] of Object.entries(defaultApprovalModeByStage)) {
     if (!APPROVAL_MODES.includes(mode)) {
@@ -452,6 +452,26 @@ function validateRegistryShape(registry) {
 
     normalizeKeyPatternList(surface.allowed_secret_keys);
     normalizeKeyPatternList(surface.allowed_var_keys);
+    for (const fieldName of ["allowed_secret_keys_by_stage", "allowed_var_keys_by_stage"]) {
+      const byStage = surface[fieldName];
+      if (byStage == null) continue;
+      if (!byStage || typeof byStage !== "object" || Array.isArray(byStage)) {
+        die(`Surface "${id}" ${fieldName} must be an object`);
+      }
+      for (const [stageName, rawPatterns] of Object.entries(byStage)) {
+        const stage = String(stageName || "").trim();
+        if (!STAGES_ALL.includes(stage)) {
+          die(`Surface "${id}" ${fieldName} has unknown stage "${stage || "<missing>"}"`);
+        }
+        if (!stages.includes(stage)) {
+          die(`Surface "${id}" ${fieldName} declares unsupported stage "${stage}"`);
+        }
+        if (!Array.isArray(rawPatterns)) {
+          die(`Surface "${id}" ${fieldName}.${stage} must be an array`);
+        }
+        compileKeyPatterns(rawPatterns, { context: `surface:${id}.${fieldName}.${stage}` });
+      }
+    }
     const surfaceCi = surface.ci && typeof surface.ci === 'object' && !Array.isArray(surface.ci)
       ? surface.ci
       : null;
@@ -527,6 +547,41 @@ function validateRegistryShape(registry) {
     }
   }
 
+  if (r.utility_environments != null) {
+    if (!Array.isArray(r.utility_environments)) {
+      die("Registry utility_environments must be an array");
+    }
+    const seenUtilityEnvs = new Set();
+    for (const [index, entry] of r.utility_environments.entries()) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        die(`Registry utility_environments[${index}] must be an object`);
+      }
+      const envName = String(entry.env_name || "").trim();
+      if (!envName) die(`Registry utility_environments[${index}] missing env_name`);
+      if (seenUtilityEnvs.has(envName)) die(`Registry utility_environments duplicate env_name "${envName}"`);
+      seenUtilityEnvs.add(envName);
+
+      if (!Array.isArray(entry.workflow_consumers)) {
+        die(`Utility environment "${envName}" missing workflow_consumers array`);
+      }
+      const consumers = normalizeStringArray(entry.workflow_consumers);
+      if (!consumers.length || consumers.length !== entry.workflow_consumers.length) {
+        die(`Utility environment "${envName}" workflow_consumers must be a non-empty array of strings`);
+      }
+      if (entry.require_reviewers != null && typeof entry.require_reviewers !== "boolean") {
+        die(`Utility environment "${envName}" require_reviewers must be boolean`);
+      }
+      if (entry.allowed_secret_keys != null && !Array.isArray(entry.allowed_secret_keys)) {
+        die(`Utility environment "${envName}" allowed_secret_keys must be an array`);
+      }
+      if (entry.allowed_var_keys != null && !Array.isArray(entry.allowed_var_keys)) {
+        die(`Utility environment "${envName}" allowed_var_keys must be an array`);
+      }
+      compileKeyPatterns(entry.allowed_secret_keys, { context: `utility_environment:${envName}.allowed_secret_keys` });
+      compileKeyPatterns(entry.allowed_var_keys, { context: `utility_environment:${envName}.allowed_var_keys` });
+    }
+  }
+
   return true;
 }
 
@@ -557,6 +612,20 @@ function compileRegistry(registry) {
       },
       allowedSecrets: compileKeyPatterns(s.allowed_secret_keys, { context: `surface:${id}.allowed_secret_keys` }),
       allowedVars: compileKeyPatterns(s.allowed_var_keys, { context: `surface:${id}.allowed_var_keys` }),
+      allowedSecretsByStage: Object.fromEntries(
+        Object.entries(s.allowed_secret_keys_by_stage && typeof s.allowed_secret_keys_by_stage === "object" ? s.allowed_secret_keys_by_stage : {})
+          .map(([stageName, patterns]) => [
+            String(stageName || "").trim().toLowerCase(),
+            compileKeyPatterns(patterns, { context: `surface:${id}.allowed_secret_keys_by_stage.${stageName}` }),
+          ]),
+      ),
+      allowedVarsByStage: Object.fromEntries(
+        Object.entries(s.allowed_var_keys_by_stage && typeof s.allowed_var_keys_by_stage === "object" ? s.allowed_var_keys_by_stage : {})
+          .map(([stageName, patterns]) => [
+            String(stageName || "").trim().toLowerCase(),
+            compileKeyPatterns(patterns, { context: `surface:${id}.allowed_var_keys_by_stage.${stageName}` }),
+          ]),
+      ),
       preview: {
         topologies_supported: normalizeStringArray(s.preview?.topologies_supported),
         provider: String(s.preview?.provider || '').trim(),
@@ -595,15 +664,32 @@ function compileRegistry(registry) {
     propagatesToSurfaceIds: normalizeStringArray(entry?.propagates_to_surface_ids),
   }));
 
+  const utilityEnvironments = (Array.isArray(r.utility_environments) ? r.utility_environments : []).map((entry) => {
+    const envName = String(entry?.env_name || "").trim();
+    return {
+      env_name: envName,
+      display_name: String(entry?.display_name || "").trim(),
+      workflowConsumers: normalizeStringArray(entry?.workflow_consumers),
+      requireReviewers: Boolean(entry?.require_reviewers),
+      allowedSecrets: compileKeyPatterns(entry?.allowed_secret_keys, {
+        context: `utility_environment:${envName}.allowed_secret_keys`,
+      }),
+      allowedVars: compileKeyPatterns(entry?.allowed_var_keys, {
+        context: `utility_environment:${envName}.allowed_var_keys`,
+      }),
+    };
+  });
+
   return {
     version: 1,
     ignoredIncludeRe: compileRegexList(r.ignored_paths_include_re, { context: 'ignored_paths_include_re' }),
     defaults: {
       approval_mode_by_stage: {
         [STAGE_STG]: String(approvalDefaults[STAGE_STG] || '').trim() || 'none',
-        [STAGE_PROD]: String(approvalDefaults[STAGE_PROD] || '').trim() || 'surface',
+        [STAGE_PROD]: String(approvalDefaults[STAGE_PROD] || '').trim() || 'commit',
       },
     },
+    utilityEnvironments,
     ci: {
       fullRelevantSuites: compileCiSuites(ci.full_relevant_suites),
       nonSurfaceImpacts,
@@ -619,6 +705,28 @@ function listSurfaceIds(compiled) {
 function getSurfaceById(compiled, surfaceId) {
   const id = String(surfaceId || '').trim();
   return (compiled?.surfaces || []).find((s) => s.surface_id === id) || null;
+}
+
+function getSurfaceAllowedKeysForStage(surface, stage) {
+  const stageNorm = String(stage || "").trim().toLowerCase();
+  const hasStageSecrets = Boolean(
+    stageNorm
+    && surface?.allowedSecretsByStage
+    && Object.prototype.hasOwnProperty.call(surface.allowedSecretsByStage, stageNorm),
+  );
+  const hasStageVars = Boolean(
+    stageNorm
+    && surface?.allowedVarsByStage
+    && Object.prototype.hasOwnProperty.call(surface.allowedVarsByStage, stageNorm),
+  );
+  return {
+    allowedSecrets: hasStageSecrets
+      ? surface.allowedSecretsByStage[stageNorm]
+      : (surface?.allowedSecrets || { exact: new Set(), regex: [], raw: [] }),
+    allowedVars: hasStageVars
+      ? surface.allowedVarsByStage[stageNorm]
+      : (surface?.allowedVars || { exact: new Set(), regex: [], raw: [] }),
+  };
 }
 
 function hasStage(surface, stage) {
@@ -1222,6 +1330,7 @@ module.exports = {
   compileRegistry,
   listSurfaceIds,
   getSurfaceById,
+  getSurfaceAllowedKeysForStage,
   hasStage,
   getStageWorkflowFile,
   getStageWorkflowDispatchInputs,

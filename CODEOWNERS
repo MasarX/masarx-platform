@@ -1,4 +1,9 @@
-# Changes to these paths need a code-owner approval. Everything else needs none.
+# Matching patterns assign code ownership and review routing only.
+# The `main` branch ruleset does not require GitHub code-owner approvals
+# (`require_code_owner_review: false`, `required_approving_review_count: 0`).
+# Review requirements are governed by the critical-change review rule in
+# AGENTS.md#critical-changes-the-only-changes-that-get-a-review and enforced
+# via the `ci-gate` review verdict in DELIVERY.md#branching-and-merging.
 /CODEOWNERS                           @MasarX/platform-ops
 /.github/                             @MasarX/platform-ops
 /scripts/ci-hosted/                   @MasarX/platform-ops
