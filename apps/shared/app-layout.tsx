@@ -38,6 +38,10 @@ import { UiTelemetryReporter } from "./ui-telemetry";
 import { loadUiContextCached } from "./ui-context-cache";
 import { appFontClassName } from "./fonts";
 import { resolveSafeAppBasePath } from "../../packages/ui/src/url-guard";
+import {
+  pointAppHomeNavigationAt,
+  resolveAppLandingHref,
+} from "../../packages/ui/src/app-landing";
 import { resolveAppBasePath } from "./app-base-path";
 
 export type AppKey = "console" | "portal";
@@ -88,6 +92,8 @@ export type AppContextWithConfig = AppContext & {
 export type AppViewContextWithConfig = AppContextWithConfig & {
   me: UiMe | null;
   navigation: UiNavigation;
+  /** Where the signed-in role starts instead of the app's home, from `ui_dashboard_config.landing`; null keeps home. */
+  landingHref: string | null;
   contextError: unknown | null;
   hasSession: boolean;
   accessToken: string | null;
@@ -244,10 +250,13 @@ export async function createAppViewContext({
   appKey,
   appBasePath,
   loadMessages,
+  dashboardPath,
 }: {
   appKey: AppKey;
   appBasePath: string;
   loadMessages: LoadMessages;
+  /** The app's own dashboard route; set only by an app whose home can send a role to a configured landing. */
+  dashboardPath?: string;
 }): Promise<AppContext | AppViewContextWithConfig> {
   const baseContext = await createAppContext({
     appKey,
@@ -287,7 +296,12 @@ export async function createAppViewContext({
     contextError = error;
   }
 
+  let landingHref: string | null = null;
   if (hasSession) {
+    // Read alongside the context; an unreadable configuration keeps the dashboard as home.
+    const dashboardConfig = dashboardPath
+      ? ui.dashboardConfig().catch(() => null)
+      : null;
     try {
       const context = accessToken
         ? await loadUiContextCached({
@@ -300,6 +314,21 @@ export async function createAppViewContext({
       navigation = localizeNavigation(normalizeNavigation(context.navigation), baseContext.locale);
     } catch (error) {
       contextError = error;
+    }
+    if (dashboardConfig && dashboardPath && me?.user?.user_type) {
+      landingHref = resolveAppLandingHref(await dashboardConfig, {
+        appKey,
+        appBasePath,
+        userType: me.user.user_type,
+        dashboardPath,
+      });
+      // A role that lands elsewhere reaches the dashboard through its own route, not a home that sends it back.
+      if (landingHref) {
+        navigation = pointAppHomeNavigationAt(navigation, {
+          appBasePath,
+          dashboardPath,
+        });
+      }
     }
   }
 
@@ -321,6 +350,7 @@ export async function createAppViewContext({
     config: baseContext.config,
     me,
     navigation,
+    landingHref,
     contextError,
     hasSession,
     accessToken,
@@ -340,6 +370,8 @@ type RootLayoutParams = {
   loadMessages: LoadMessages;
   testIdPrefix?: string;
   authMode?: AppAuthMode;
+  /** The app's own dashboard route, for roles whose configured landing is elsewhere. */
+  dashboardPath?: string;
 };
 
 export function createRootLayout({
@@ -348,6 +380,7 @@ export function createRootLayout({
   loadMessages,
   testIdPrefix = appKey,
   authMode = "required",
+  dashboardPath,
 }: RootLayoutParams) {
   return async function RootLayout({
     children,
@@ -358,6 +391,7 @@ export function createRootLayout({
       appKey,
       appBasePath,
       loadMessages,
+      dashboardPath,
     });
 
     if (!context.config) {

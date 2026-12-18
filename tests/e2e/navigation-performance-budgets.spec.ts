@@ -95,7 +95,7 @@ for (const config of appConfigs) {
       const targets = [
         {
           label: "dashboard",
-          href: baseUrl,
+          href: config.label === "portal" ? `${baseUrl}/overview` : baseUrl,
           selector: [
             `[data-testid="${config.label}-dashboard-ready"]`,
             `[data-testid="${config.label}-dashboard-error"]`,

@@ -489,7 +489,15 @@ export type UiShipmentReportingConfig = { enabled: false } | {
   exception_status_key: string;
 };
 
+/** One configured landing rule: signed-in users whose role (`user_type`) is listed start on `path` in that app. */
+export type UiAppLandingRule = {
+  user_types: string[];
+  path: string;
+};
+
 export type UiDashboardConfig = {
+  /** Landing rules per app key; roles without a rule keep the app's dashboard. */
+  landing?: Record<string, UiAppLandingRule[] | null> | null;
   shipment_reporting?: UiShipmentReportingConfig | null;
   max_sections?: number | null;
   max_items_per_section?: number | null;
