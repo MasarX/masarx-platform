@@ -73,8 +73,39 @@ SELECT ok(
 );
 
 -- ===========================================================================
--- B) Verifier — format precondition
+-- B) Verifier — format precondition (authenticated FieldOps driver context)
 -- ===========================================================================
+
+DO $seed_auth_fixture$
+DECLARE
+  v_org UUID := gen_random_uuid();
+  v_driver UUID := gen_random_uuid();
+BEGIN
+  INSERT INTO public.organizations (id, name, slug)
+  VALUES (v_org, 'pgTAP OTP Verifier Org', 'pgt-otp-ver-' || substr(v_org::text, 1, 8))
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status)
+  VALUES (v_driver, v_org, 'pgt-otp-ver-' || substr(v_driver::text, 1, 8) || '@e.test', 'OTP Driver', 'driver', 'active')
+  ON CONFLICT DO NOTHING;
+
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], v_driver);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+  SELECT v_org, v_driver, r.id, v_driver
+    FROM public.rbac_roles r
+   WHERE r.organization_id = v_org
+     AND r.key = 'driver'
+  ON CONFLICT DO NOTHING;
+
+  PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  PERFORM set_config(
+    'request.jwt.claims',
+    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated', 'organization_id', v_org::text)::text,
+    true
+  );
+END;
+$seed_auth_fixture$;
 
 SELECT is(
   public.verify_fieldops_otp_v1('DRV-2041', 'abc'),
@@ -183,6 +214,14 @@ SELECT is(
   FALSE,
   'verify rejects otp not matching global policy.test_otp'
 );
+
+DO $clear_auth_fixture$
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claims', '', true);
+END;
+$clear_auth_fixture$;
 
 -- ===========================================================================
 -- E) submit_fieldops_auth_otp_v1 wrapping the verifier

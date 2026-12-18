@@ -332,6 +332,12 @@ BEGIN
     (v_other_driver, v_org,   'pgt-fow2-' || substr(v_other_driver::text, 1, 8) || '@e.test', 'Driver A2', 'active')
   ON CONFLICT DO NOTHING;
 
+  INSERT INTO public.driver_profiles (organization_id, user_id, status)
+  VALUES
+    (v_org, v_driver, 'active'),
+    (v_org, v_other_driver, 'active')
+  ON CONFLICT (organization_id, user_id) DO NOTHING;
+
   PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver']);
 
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
@@ -369,6 +375,13 @@ BEGIN
   VALUES
     (v_run,   v_org,   v_branch,   v_driver,       'in_progress', CURRENT_DATE, now(), jsonb_build_object('kind', 'delivery')),
     (v_run_b, v_org_b, v_branch_b, NULL,           'in_progress', CURRENT_DATE, now(), jsonb_build_object('kind', 'delivery'))
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.route_run_assignments (
+    organization_id, route_run_id, driver_user_id, assignment_mode, assignment_status, assigned_at
+  )
+  VALUES
+    (v_org, v_run, v_driver, 'internal_driver', 'assigned', now())
   ON CONFLICT DO NOTHING;
 
   INSERT INTO public.shipments (id, organization_id, client_id, service_type, tracking_number,

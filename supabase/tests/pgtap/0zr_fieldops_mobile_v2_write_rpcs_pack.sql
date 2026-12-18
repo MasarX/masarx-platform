@@ -480,6 +480,10 @@ BEGIN
   VALUES (v_branch, v_org, 'Branch', 'pgt-fow-b-' || substr(v_branch::text, 1, 8), 'primary', 'Asia/Riyadh', TRUE)
   ON CONFLICT DO NOTHING;
 
+  INSERT INTO public.branch_memberships (branch_id, user_id, role_key, is_active, effective_from)
+  VALUES (v_branch, v_driver, 'warehouse_operator', TRUE, now())
+  ON CONFLICT DO NOTHING;
+
   INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date, planned_start_at, metadata)
   VALUES
     (v_run, v_org, v_branch, v_driver, 'in_progress', CURRENT_DATE, now(),
