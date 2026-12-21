@@ -502,7 +502,11 @@ export function AmendCancelModule() {
         return;
       }
       pushToast(
-        fill(t('amendCancel.toast.policyReady'), { source: resolvedFrom, lock: lockAfter, hours: cancelWindowHours }),
+        fill(t('amendCancel.toast.policyReady'), {
+          source: resolvedFrom,
+          lock: lockAfter === 'route_freeze' ? t('amendCancel.toast.routeFreeze') : lockAfter,
+          hours: cancelWindowHours,
+        }),
         'info',
       );
     } catch {

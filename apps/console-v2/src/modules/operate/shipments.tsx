@@ -175,6 +175,8 @@ function policyBlockedReasonText(
   t: Translate,
   fmtList: FmtList,
 ): string {
+  if (guard?.reason === 'shipment_route_frozen') return t('shipments.policy.routeFrozen');
+  if (guard?.reason === 'shipment_route_snapshot_unavailable') return t('shipments.policy.shipmentPolicyUnavailable');
   const reason = typeof guard?.reason === 'string' && guard.reason.trim()
     ? humanizeToken(guard.reason)
     : t('shipments.policy.policyCheckDidNotApprove');

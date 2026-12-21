@@ -10,27 +10,27 @@ import * as ds from '@/lib/data-source';
 const SHIPMENT_ID = 'shp_policy_reason_locale';
 const OPTIONS_SPY = vi.spyOn(ds, 'shipment_amend_cancel_options_v1');
 
-function blocked(operation: string) {
+function blocked(operation: string, reason = 'shipment_status_not_allowed') {
   return {
     operation,
     allowed: false,
-    reason: 'shipment_status_not_allowed',
+    reason,
     allowed_statuses: ['created', 'pending'],
     lock_source: 'shipment_operation_policy',
     status: 'planned',
   };
 }
 
-function renderFooter(locale: 'en' | 'ar') {
+function renderFooter(locale: 'en' | 'ar', reason?: string) {
   OPTIONS_SPY.mockResolvedValue({
     shipment_id: SHIPMENT_ID,
     status: 'planned',
     lock_source: 'shipment_operation_policy',
     operations: {
-      modify: blocked('modify'),
-      address: blocked('address'),
-      reschedule: blocked('reschedule'),
-      cancel: blocked('cancel'),
+      modify: blocked('modify', reason),
+      address: blocked('address', reason),
+      reschedule: blocked('reschedule', reason),
+      cancel: blocked('cancel', reason),
     },
   } as Awaited<ReturnType<typeof ds.shipment_amend_cancel_options_v1>>);
   const noop = () => undefined;
@@ -55,6 +55,14 @@ afterEach(() => {
 });
 
 describe('ShipmentDrawerFooter policy reasons', () => {
+  it.each([
+    ['en', 'The delivery route is final. You can no longer change or cancel this shipment.'],
+    ['ar', 'اعتُمد مسار التوصيل. لم يعد بإمكانك تعديل هذه الشحنة أو إلغاؤها.'],
+  ] as const)('explains the route freeze in %s', async (locale, expected) => {
+    renderFooter(locale, 'shipment_route_frozen');
+    await waitFor(() => expect(buttonTitles().filter((title) => title === expected)).toHaveLength(3));
+  });
+
   // Expected values are hand-written literals (QA ruling on #1446), never built with the helper.
   it('lists the allowed statuses with the Arabic conjunction in the amend, reschedule and cancel reasons', async () => {
     renderFooter('ar');

@@ -5,6 +5,7 @@
 const messages = {
   shipments: {
     policy: {
+      routeFrozen: 'The delivery route is final. You can no longer change or cancel this shipment.',
       allowedStatuses: ' Allowed statuses: {statuses}.',
       blocksAction: 'Shipment policy blocks {action}: {reason}.{allowed}',
       actionReschedule: 'reschedule',
