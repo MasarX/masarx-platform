@@ -59,6 +59,42 @@ test('stages only the frozen Edge entry point and its verified digest', () => {
   );
 });
 
+test.each([
+  [
+    'inlined Postgres.js globals in another function',
+    'const send = () => clearImmediate(setImmediate(() => Buffer.from(process.env.PGUSER))); Buffer.alloc(1);',
+    'import { Buffer } from "node:buffer";\n' +
+      'import process from "node:process";\n' +
+      'import { clearImmediate, setImmediate } from "node:timers";\n',
+  ],
+  [
+    'only the missing timer',
+    'import { clearImmediate } from "node:timers"; clearImmediate(setImmediate(() => {}));',
+    'import { setImmediate } from "node:timers";\n',
+  ],
+  [
+    'no free Node references',
+    'import { Buffer } from "node:buffer"; const run = process => process.setImmediate(Buffer.from("clearImmediate"));',
+    '',
+  ],
+])('stages, measures and hashes the final bundle with %s', (_case, source, imports) => {
+  const entry = 'supabase/functions/fixture-edge/index.ts';
+  const output = path.join(workdir, entry);
+  const summary = path.join(temp, 'summary.md');
+  const expected = imports + source;
+  spawnSync.mockImplementation((_command, args) => {
+    if (args[0] === 'bundle') fs.writeFileSync(output, source);
+    else expect(fs.readFileSync(output, 'utf8')).toBe(expected);
+    return { status: 0 };
+  });
+
+  expect(verify(workdir, summary)).toBe(0);
+  expect(fs.readFileSync(output, 'utf8')).toBe(expected);
+  expect(fs.readFileSync(summary, 'utf8')).toContain(`"sizeBytes": ${Buffer.byteLength(expected)},`);
+  const digest = createHash('sha256').update(expected).digest('hex');
+  expect(fs.readFileSync(path.join(workdir, 'SHA256SUMS'), 'utf8')).toContain(`${digest}  ${entry}\n`);
+});
+
 test('a rejected frozen build leaves no deployable Edge checksum manifest', () => {
   spawnSync.mockReturnValue({ status: 1, stderr: 'error: fixture integrity mismatch' });
 

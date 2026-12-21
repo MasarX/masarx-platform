@@ -1,5 +1,28 @@
 const { createHash, randomUUID } = require('node:crypto');
+const { resolvePreviewRuntimeImage } = require('../../../scripts/edge/runtime-image-contract.cjs');
 const { formatDockerFailure, runtimePlatformDigest } = require('../../../scripts/edge/verify-label-renderer-preview.cjs');
+
+test('preview follows the reviewed Supabase bootstrap version and checks runtime support', () => {
+  const runtime = { registry: 'public.ecr.aws', cli_versions: ['98.0.0', '99.0.0'] };
+  const versions = { '99.0.0': {} };
+  const contract = {
+    tools: [
+      { tool_id: 'other' },
+      { tool_id: 'supabase', local_edge_runtime: runtime, local_intake_bootstrap_by_version: versions },
+    ],
+  };
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const pins = [{ role: 'edge-runtime', image: 'supabase/edge-runtime', tag: 'v1.0.0', digest }];
+  const input = {
+    readFileSync: file => JSON.stringify(file.endsWith('deploy-cli-contract.json') ? contract : pins),
+  };
+
+  expect(resolvePreviewRuntimeImage('.', input)).toBe(`public.ecr.aws/supabase/edge-runtime:v1.0.0@${digest}`);
+  runtime.cli_versions.pop();
+  expect(() => resolvePreviewRuntimeImage('.', input)).toThrow('no exact image contract for Supabase CLI 99.0.0');
+  versions['98.0.0'] = {};
+  expect(() => resolvePreviewRuntimeImage('.', input)).toThrow('Expected one reviewed Supabase CLI bootstrap version');
+});
 
 test('reports the Docker exit status and classifies stderr without emitting input values', () => {
   const token = randomUUID();
