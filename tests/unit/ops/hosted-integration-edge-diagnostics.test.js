@@ -154,6 +154,7 @@ test('redacts email forms as a whole in captured function logs', async () => {
   const domain = ['example', 'invalid'].join('.');
   const mailbox = ['synthetic', 'operator'].join('.');
   const addresses = [
+    encodeURIComponent(encodeURIComponent(`${mailbox}@${domain}`)),
     `+${mailbox}@${domain}٢`,
     `${mailbox}@${domain}é2`,
     `${mailbox}@${['l·l', 'invalid'].join('.')}`,

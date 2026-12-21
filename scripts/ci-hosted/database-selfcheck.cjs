@@ -232,6 +232,10 @@ async function checkDatabaseLog(temp) {
     [`ALTER USER "example user" VALID UNTIL 'infinity' PASSWORD E'${sample('escape')}\\'more';`, `ALTER USER "example user" VALID UNTIL 'infinity' PASSWORD ${redacted};`],
     [`SELECT vault.create_secret(${quote(sample('vault'))}, 'example');`, `SELECT vault.create_secret(${redacted}, ${redacted});`],
     [`SELECT vault.update_secret(gen_random_uuid(), new_secret => ${quote(sample('update'))});`, 'SELECT vault.update_secret(gen_random_uuid(), new_secret => [REDACTED]);'],
+    [`SELECT example(password => ${quote(sample("a'b", "c'd"))}, mode => 2);`, 'SELECT example(password => [REDACTED], mode => 2);'],
+    ["SELECT 'text', '';", "SELECT 'text', '';"],
+    [`EXECUTE ${quote(`SELECT crypt(${quote(sample("a'b"))})`)};`, `EXECUTE ${redacted};`],
+    [`SELECT ${quote("ordinary 'quoted' text")};`, "SELECT 'ordinary ''quoted'' text';"],
     [`SELECT crypt(${quote(sample('crypt', 'x, y (z)'))}, gen_salt('bf'));`, `SELECT crypt(${redacted}, gen_salt(${redacted}));`],
     [`SELECT pgp_sym_encrypt(convert_from(data, 'UTF8'), $$${sample('cipher')}$$);`, `SELECT pgp_sym_encrypt(convert_from(data, ${redacted}), ${redacted});`],
     ...['request.jwt.claims', 'app.claims', 'app.jwt', 'app.token', 'app.secret', 'app.password'].map(setting => [
