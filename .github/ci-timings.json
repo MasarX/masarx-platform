@@ -581,7 +581,6 @@
         "step_p95_seconds": {
           "Migrations are append-only": 6,
           "Check proposed helper behavior": 7,
-          "Check candidate commits and added content": 5,
           "Review dependency changes": 3
         }
       },

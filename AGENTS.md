@@ -42,6 +42,13 @@ MasarX is a multi-tenant last-mile delivery platform where operators, 3PLs, and 
 4. **Focused changes:** read affected code and callers first, prefer reuse and deletion over speculative abstraction, fix root causes, and update docs and tests with behavior changes ([conventions](docs/product/standards/global/conventions.md#configuration-contracts-and-runtime), [UI rules](DESIGN.md#9-rules)).
 5. **Owner approval required for:** production deploys, paid services/spend, destructive real-data operations, owner-only access changes, and making private material public.
 
+## Anti-Over-Engineering
+
+- Never add custom agent hooks, git/gh publication wrappers, standing multi-lead schedules, or process-policing CI checks without an explicit owner request.
+- No Prevention Decision Ladder: fix product bugs with product tests; never turn one-off LLM slips into permanent governance scripts or prompt bloat.
+- Rely on native GitHub controls (branch rulesets, Secret Scanning, Push Protection, Environments) and OS/IAM environment isolation rather than custom Python/Node guards.
+- Use plain `git` and `gh` directly.
+
 ## Data safety and privacy
 
 - Keep chats, logs, commits, and fixtures free of real credentials, `.env` files, and customer data; generate credential-shaped test fixtures synthetically at runtime.

@@ -252,7 +252,7 @@ function hostedInputs(root, tracked, commands, gatePatterns) {
 
   // Include the hosted dispatchers whose targets depend on workflow inputs at runtime.
   for (const file of tracked) {
-    if (matchesCriticalPath({ patterns: gatePatterns }, file) &&
+    if (gatePatterns.includes(file) &&
       (sourceFile.test(file) || /\.(?:sh|py)$/.test(file) || isControlFile(file))) {
       files.add(file);
       pendingFiles.add(file);
@@ -1032,10 +1032,6 @@ unzip() { printf 'unpacked\n'; }
       // The tests use the trusted harness to prevent the candidate from changing how its checks run.
       'public-ci.yml/unit/jest_gate': ['node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit'],
       'public-ci.yml/ui/jest_gate': ['node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui'],
-      // The target base owns the scanner. Its dependency list stays in the extraction loop.
-      'public-ci.yml/append-only/Check candidate commits and added content': [
-        'git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"',
-      ],
     };
     const checkouts = {};
     const reads = {};

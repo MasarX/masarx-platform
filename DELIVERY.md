@@ -7,11 +7,16 @@
 - **Staging (`stg`)**: configured and paused until release candidates (`v*-rc.*`) are tagged for [`.github/workflows/deploy-stg.yml`](.github/workflows/deploy-stg.yml).
 - **Production (`prod`)**: configured and paused; production deploys require explicit owner approval and pass [`.github/workflows/production-preflight.yml`](.github/workflows/production-preflight.yml).
 
+### Signed-in DEV sweep
+
+- Synthetic DEV sweep roles live in [`config/dev/sweep-roles.json`](config/dev/sweep-roles.json) and are provisioned via [`.github/workflows/dev-sweep-users.yml`](.github/workflows/dev-sweep-users.yml).
+- [`.github/workflows/dev-sweep-capture.yml`](.github/workflows/dev-sweep-capture.yml) captures signed-in DEV screenshots into bounded workflow artifacts without logging credentials.
+
 ## Checks
 
-- **Pull requests**: [`.github/workflows/public-ci.yml`](.github/workflows/public-ci.yml) runs `append-only` (append-only migration checks, install policy, helper self-checks, dependency review), `unit` (Unit Jest, ESLint, frontend lint, `lint:docs:ssot`, TypeScript typecheck), `ui` (Ui Jest, Console V2 Vitest), and `console-v2-visual` (when Console V2 visual surfaces change). `ci-gate` is the required status check on `main`.
-- **Path-filtered PR workflows**: [`.github/workflows/console-v2-auth-stack.yml`](.github/workflows/console-v2-auth-stack.yml), [`.github/workflows/verify-console-v2-worker.yml`](.github/workflows/verify-console-v2-worker.yml), and [`.github/workflows/renderer-upgrade-rehearsal.yml`](.github/workflows/renderer-upgrade-rehearsal.yml) run when their tracked files change.
-- **Full suite and nightly**: [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) calls [`.github/workflows/nightly-suite.yml`](.github/workflows/nightly-suite.yml) (full `public-ci.yml` with from-zero database build, pgTAP shards, integration tests, app builds, Playwright E2E, signed-in journeys, FieldOps Android Detox, plus extended browser/Edge tests and [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)).
+- **Pull requests**: [`.github/workflows/public-ci.yml`](.github/workflows/public-ci.yml) runs `append-only` (append-only migrations, install policy, helper self-checks, dependency review), `unit` (Unit Jest, ESLint, frontend lint, `lint:docs:ssot`, TypeScript typecheck), `ui` (Ui Jest, Console V2 Vitest), and `console-v2-visual` (when visual surfaces change). `ci-gate` is the required status check on `main`.
+- **Path-filtered PR workflows**: [`.github/workflows/console-v2-auth-stack.yml`](.github/workflows/console-v2-auth-stack.yml), [`.github/workflows/verify-console-v2-worker.yml`](.github/workflows/verify-console-v2-worker.yml), and [`.github/workflows/renderer-upgrade-rehearsal.yml`](.github/workflows/renderer-upgrade-rehearsal.yml).
+- **Full suite and nightly**: [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) calls [`.github/workflows/nightly-suite.yml`](.github/workflows/nightly-suite.yml) (full `public-ci.yml` with from-zero DB build, pgTAP shards, integration tests, app builds, Playwright E2E, signed-in journeys, FieldOps Android Detox, plus extended browser/Edge tests and [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)).
 - **Mobile CI**: [`.github/workflows/fieldops-android-ci.yml`](.github/workflows/fieldops-android-ci.yml), [`.github/workflows/fieldops-android-detox.yml`](.github/workflows/fieldops-android-detox.yml), [`.github/workflows/fieldops-ios-a11y.yml`](.github/workflows/fieldops-ios-a11y.yml), and [`.github/workflows/fieldops-play-internal.yml`](.github/workflows/fieldops-play-internal.yml).
 
 ## Test policy
@@ -19,24 +24,34 @@
 - Add or update tests alongside behavior changes; never weaken assertions or hide failures behind retries.
 - Keep migrations strictly append-only and backwards-compatible with the prior release's code during rollout.
 - Database tests (pgTAP and integration) run against an ephemeral from-zero database in hosted CI; see [docs/guides/TESTING_GUIDE.md](docs/guides/TESTING_GUIDE.md).
-- Performance and provider checks run on schedule or manual dispatch via [`.github/workflows/load-performance.yml`](.github/workflows/load-performance.yml) and [`.github/workflows/provider-certification.yml`](.github/workflows/provider-certification.yml).
+- Performance and provider checks run via [`.github/workflows/load-performance.yml`](.github/workflows/load-performance.yml) and [`.github/workflows/provider-certification.yml`](.github/workflows/provider-certification.yml).
 
 ## Branching and merging
 
 - Branch from `main`, open a pull request, and squash-merge once `ci-gate` is green.
 - Keep PRs focused and update docs when changing commands, contracts, or runtime behavior.
-- If a PR merge ref falls behind `main`, update the branch or reopen/push to trigger a fresh CI run.
 
 ## Deploys
 
-- **DEV**: promoted automatically from `main` by `nightly.yml` (`promote-dev` -> `deploy.yml` and `publish-dev-images` -> `dev-container-images.yml`), or manually via `workflow_dispatch`.
-- **Staging**: triggered by pushing an immutable `v*-rc.*` tag (`deploy-stg.yml`), which runs `deploy.yml`, qualifies the landing bundle with build provenance attestation, and rehearses backup/restore via [`.github/workflows/stg-backup.yml`](.github/workflows/stg-backup.yml).
-- **Releases**: pushing a `v*` version tag runs [`.github/workflows/release-on-tag.yml`](.github/workflows/release-on-tag.yml), which verifies the tag and CI gate via [`.github/workflows/verify-release-tag.yml`](.github/workflows/verify-release-tag.yml), checks the staging artifact checksum and provenance attestation, and publishes the GitHub release.
+- **DEV**: promoted from `main` by `nightly.yml` (`promote-dev` -> `deploy.yml`, `publish-dev-images` -> `dev-container-images.yml`), or manually via `workflow_dispatch`.
+- **Staging**: triggered by an immutable `v*-rc.*` tag (`deploy-stg.yml`), which runs `deploy.yml`, qualifies the landing archive with provenance attestation, and rehearses backup/restore via [`.github/workflows/stg-backup.yml`](.github/workflows/stg-backup.yml).
+- **Releases**: pushing a `v*` tag runs [`.github/workflows/release-on-tag.yml`](.github/workflows/release-on-tag.yml), which verifies the tag and CI gate via [`.github/workflows/verify-release-tag.yml`](.github/workflows/verify-release-tag.yml), verifies the staging artifact and provenance, and publishes the GitHub release.
 
-## Signed-in DEV sweep
+### Landing archive retention and rollback
 
-- Synthetic DEV sweep roles are defined in [`config/dev/sweep-roles.json`](config/dev/sweep-roles.json) and provisioned via [`.github/workflows/dev-sweep-users.yml`](.github/workflows/dev-sweep-users.yml).
-- [`.github/workflows/dev-sweep-capture.yml`](.github/workflows/dev-sweep-capture.yml) captures signed-in DEV screenshots into bounded workflow artifacts without logging credentials.
+Download `landing.tar.gz` and `SHA256SUMS` from the last good release (or qualified staging attempt) into a fresh directory and verify before restoring:
+
+```bash
+set -euo pipefail
+printf '%s  landing.tar.gz\n' "$LANDING_DIGEST" | cmp SHA256SUMS -
+sha256sum --check --strict SHA256SUMS
+gh attestation verify landing.tar.gz --repo "$REPO" \
+  --signer-workflow "$REPO/.github/workflows/deploy-stg.yml" \
+  --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
+  --source-ref "refs/tags/$CANDIDATE_TAG" --format json \
+  | jq -e --arg runner "${ATTESTED_RUNNER_ENVIRONMENT:?Set the expected attestation runner environment}" \
+    'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
+```
 
 ## Gaps
 
@@ -47,4 +62,4 @@
 
 - Report vulnerabilities per [SECURITY.md](SECURITY.md). Never commit secrets, real customer data, or `.env` files.
 - Keep `NPM_CONFIG_IGNORE_SCRIPTS=true` in workflows and pin GitHub Actions to commit SHAs.
-- See [docs/guides/DATA_SAFETY.md](docs/guides/DATA_SAFETY.md) and [docs/security/role-access-matrix.md](docs/security/role-access-matrix.md) for data retention and access boundaries.
+- See [docs/guides/DATA_SAFETY.md](docs/guides/DATA_SAFETY.md) and [docs/security/role-access-matrix.md](docs/security/role-access-matrix.md).
