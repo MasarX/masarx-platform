@@ -1,6 +1,11 @@
 const path = require('path');
 const { WORKTREE_JEST_ROOTS, WORKTREE_TEMP_IGNORE_PATTERNS, JEST_CACHE_DIRECTORY } = require('./jest.shared');
 
+// Reject direct opt-ins before Jest can initialize the database-backed QA reporter.
+if (process.env.PRINT_STAGE || process.env.RUN_SHIPMENTS_PRINT_BENCHMARK_TEST === 'true') {
+  require('../../scripts/ci-hosted/shipment-print.cjs').checkedEnvironment(process.env, process.argv.slice(2), 'jest');
+}
+
 module.exports = {
   rootDir: path.join(__dirname, '..', '..'),
   ...(JEST_CACHE_DIRECTORY ? { cacheDirectory: JEST_CACHE_DIRECTORY } : {}),

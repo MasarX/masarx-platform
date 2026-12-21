@@ -10,6 +10,7 @@ const { pgtapDeadline } = require('./pgtap.cjs');
 const { environmentSecrets } = require('./diagnostics.cjs');
 const { RESET_CRON_LAUNCHES } = require('./cron-pause.cjs');
 const { weightedShards } = require('./shard-completeness.cjs');
+const { integrationArgs } = require('./shipment-print.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
 const exceptionFile = 'config/ci/hosted-integration-exceptions.json';
@@ -232,8 +233,8 @@ async function runHostedQa(env, withDatabase, checked, remaining, log = console.
   }
 }
 
-async function runIntegration(selected, env, checked, remaining, raw) {
-  const testEnv = {
+async function runIntegration(selected, env, checked, remaining, raw, printEnv) {
+  const testEnv = printEnv ? { ...printEnv, PRINT_STAGE: 'runner' } : {
     ...env,
     NEXT_PUBLIC_SUPABASE_URL: env.SUPABASE_URL,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY,
@@ -270,9 +271,7 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     else if (activeSuite === match[2]) activeSuite = null;
   };
   try {
-    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw,
-      '--reporters=' + require.resolve('./jest-file-wall.cjs'), '--reporters=default',
-      '--reporters=<rootDir>/config/tooling/jest.qa.reporter.js', '--runTestsByPath', ...selected],
+    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', ...integrationArgs(selected, raw)],
       testEnv, remaining(), { onLine, active: () => ({ file: activeSuite, phase }) });
   } catch (error) {
     if (error.failure?.timeout || error.failure?.signal) {

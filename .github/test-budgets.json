@@ -591,7 +591,7 @@
   {"test": "tests/integration/label/label-renderer-targets-request.test.js:12 :: jest.setTimeout", "kind": "integration", "metric": "timeout", "configured_s": 180, "cap_s": 60, "expires": "2027-01-07", "issue": 2357},
   {"test": "tests/integration/label/label-target-artifact-contract.test.js:8 :: jest.setTimeout", "kind": "integration", "metric": "timeout", "configured_s": 120, "cap_s": 60, "expires": "2027-01-07", "issue": 2357},
   {"test": "tests/integration/label/sectioned-visual-regression.test.js:68 :: test timeout", "kind": "integration", "metric": "timeout", "configured_s": 120, "cap_s": 60, "expires": "2027-01-07", "issue": 2357},
-  {"test": "tests/integration/label/shipments-print-cloud-benchmark.test.js:286 :: jest.setTimeout", "kind": "integration", "metric": "timeout", "configured_s": 7200, "cap_s": 60, "expires": "2027-01-07", "issue": 2357},
+  {"test": "tests/integration/label/shipments-print-cloud-benchmark.test.js:82 :: jest.setTimeout", "kind": "integration", "metric": "timeout", "configured_s": 7200, "cap_s": 60, "expires": "2027-01-07", "issue": 2357},
   {"test": "tests/integration/multitenant/matrix-e2e.test.js:23 :: jest.setTimeout", "kind": "integration", "metric": "timeout", "expression": "MATRIX_E2E_TIMEOUT_MS", "cap_s": 60, "expires": "2027-01-07", "issue": 2357},
   {"test": "tests/integration/pitch/pitch-demo-live.test.js:257 :: jest.setTimeout", "kind": "integration", "metric": "timeout", "configured_s": 720, "cap_s": 60, "expires": "2027-01-07", "issue": 2357},
   {"test": "tests/integration/settings-seed-history.integration.test.js:186 :: test timeout", "kind": "integration", "metric": "timeout", "configured_s": 120, "cap_s": 60, "expires": "2027-01-07", "issue": 2357},
