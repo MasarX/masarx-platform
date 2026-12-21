@@ -7498,6 +7498,55 @@ describe('data-source live backend substrate', () => {
     );
   });
 
+  it('previews without sending and accepts the fresh channel from the inserted queue row', async () => {
+    const shipmentId = 'shp_preview';
+    const queueId = 'call_preview';
+    mocks.rpc
+      .mockResolvedValueOnce({ data: { ok: true, status: 'preview', shipment_id: shipmentId, channel: 'whatsapp' } })
+      .mockResolvedValueOnce({
+        data: {
+          ok: true, status: 'queued', shipment_id: shipmentId, channel: 'sms',
+          comms_attempt_id: queueId, outbound_call_id: queueId,
+          queue_entry: { id: queueId, shipment_id: shipmentId, channel: 'sms' },
+        },
+      })
+      .mockResolvedValueOnce({ data: { id: shipmentId } });
+    const ds = await import('../data-source');
+    expect(await ds.previewCommsChannel(shipmentId)).toEqual({ channel: 'whatsapp', reason: null });
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    expect(mocks.rpc).toHaveBeenCalledWith('enqueue_comms_attempt_v1', {
+      p_args: { shipment_id: shipmentId, dry_run: true },
+    });
+    const result = await ds.enqueue_comms_attempt_v1({ shipment_id: shipmentId });
+    expect(result.channel).toBe('sms');
+    expect(mocks.rpc).toHaveBeenNthCalledWith(2, 'enqueue_comms_attempt_v1', { p_args: { shipment_id: shipmentId } });
+    expect(mocks.rpc).toHaveBeenNthCalledWith(3, 'ui_get_resource_v1', { p_resource: 'shipments', p_id: shipmentId });
+  });
+
+  it('surfaces a refused preview and rejects a send without attempting a readback', async () => {
+    const reason = 'comms_no_eligible_channel';
+    mocks.rpc.mockResolvedValue({ data: { ok: false, error: { code: reason } } });
+    const ds = await import('../data-source');
+    expect(await ds.previewCommsChannel('shp_refused')).toEqual({ channel: null, reason });
+    await expect(ds.enqueue_comms_attempt_v1({ shipment_id: 'shp_refused' })).rejects.toThrow(reason);
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a preview or queue entry for a different shipment', async () => {
+    mocks.rpc
+      .mockResolvedValueOnce({ data: { ok: true, status: 'preview', shipment_id: 'other', channel: 'sms' } })
+      .mockResolvedValueOnce({
+        data: {
+          ok: true, status: 'queued', shipment_id: 'current', channel: 'sms',
+          comms_attempt_id: 'call', outbound_call_id: 'call',
+          queue_entry: { id: 'call', shipment_id: 'other', channel: 'sms' },
+        },
+      });
+    const ds = await import('../data-source');
+    await expect(ds.previewCommsChannel('current')).rejects.toThrow('Invalid communication preview');
+    await expect(ds.enqueue_comms_attempt_v1({ shipment_id: 'current' })).rejects.toThrow('Invalid communication queue readback');
+  });
+
   it('requires comms attempt and shipment readback after live operator comms enqueue', async () => {
     const shipmentId = '00000000-0000-4000-8000-000000000345';
     const attemptId = '00000000-0000-4000-8000-000000000346';

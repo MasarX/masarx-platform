@@ -11,7 +11,7 @@ import {
   useResourceListsByFilters,
   useResourceRowsByIds,
   useShipmentAmendCancel,
-  useResolveSettings,
+  useCommsChannel,
   useTransitionTask,
   useEnqueueCommsAttempt,
   useRecipientUpdate,
@@ -774,54 +774,62 @@ export function TasksTab({ shipment }: { shipment: Shipment }) {
 
 export function CommsTab({ shipment }: { shipment: Shipment }) {
   const t = useT();
-  // CLAIM-OPERATIONS-WIRING (Phase C1) — replaces the 2-row inline literal
-  // ('c1' / 'c2') with the canonical comms_attempts read seam. Production
-  // swap: `ui_list_resource_v1('comms_attempts', { filter: { shipment_id }})`
-  // against public.comms_attempts (Phase G migration).
-  //
-  // W13-5 — closes OPERATIONS D3 §3 (CommsTab "Send now" orphan-toast).
-  // Wires the button through the canonical
-  // `enqueue_comms_attempt_v1(shipment_id, channel)` seam (migration
-  // 202604301600).
-  //
-  // W54-C closure — `channel` resolved strictly from canonical
-  // `communication_policy.allowed_channels[0]` (NO inline `'sms'`
-  // literal). Until a shipment-scoped recipient preference projection lands,
-  // we use the first allowed channel from policy as the FE default.
   const { data, isLoading } = useResourceList<Record<string, unknown>>('comms_attempts', {
     filter: { shipment_id: shipment.id },
     sort: { key: 'occurred_at', dir: 'asc' },
   });
   const enqueue = useEnqueueCommsAttempt();
-  const commsPolicy = useResolveSettings('communication_policy', undefined);
-  const allowedChannels = (commsPolicy.data?.value as { allowed_channels?: string[] } | undefined)?.allowed_channels;
-  const defaultChannel = allowedChannels?.[0] ?? null;
+  const canSend = useCapability(CAP.COMMS_WRITE);
+  const preview = useCommsChannel(shipment.id, canSend);
+  const checking = preview.isFetching || preview.isPending;
+  const channel = canSend && !checking && !preview.isError ? preview.data?.channel : null;
+  const channelLabel = (value: string) =>
+    t(`shipments.comms.channels.${value === 'call' ? 'voice' : value}`, lookupDisplayValue('communication_channel', value));
+  const reason = (code?: string | null) => {
+    switch (code) {
+      case 'comms_operator_initiated_disabled':
+        return t('shipments.comms.disabled');
+      case 'comms_recipient_unavailable':
+        return t('shipments.comms.recipientUnavailable');
+      case 'comms_no_eligible_channel':
+        return t('shipments.comms.noEligibleChannel');
+      case 'comms_provider_missing':
+      case 'comms_operation_template_missing':
+      case 'comms_template_missing':
+        return t('shipments.comms.setupIncomplete');
+      default:
+        return null;
+    }
+  };
   if (isLoading) return <StateView kind="loading" />;
   const rows = data?.rows ?? [];
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '6px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--s-2)', marginBottom: 'var(--s-2)' }}>
+        <span role="status" style={{ flex: 1 }}>
+          {!canSend ? t('shipments.comms.permissionRequired')
+            : checking ? t('shipments.comms.checking')
+            : channel ? <>{t('shipments.common.channel')} <bdi>{channelLabel(channel)}</bdi></>
+            : reason(preview.isError ? null : preview.data?.reason) ?? t('shipments.comms.checkFailed')}
+        </span>
+        {canSend && !checking && !channel && (
+          <Button label={t('shipments.comms.checkAgain')} kind="ghost" onClick={() => void preview.refetch()} />
+        )}
         <Button
           label={t('shipments.comms.sendNow')}
           iconName="bell"
           kind="primary"
           capability={CAP.COMMS_WRITE}
+          disabled={!channel || enqueue.isPending}
           onClick={async () => {
-            // W54-C — channel resolved from canonical
-            // `communication_policy.allowed_channels[0]`. Missing canonical
-            // row → loud error toast (NO silent fallback to inline 'sms').
-            if (!defaultChannel) {
-              pushToast(t('shipments.comms.noApprovedCommunicationChannelIs'), 'danger');
-              return;
-            }
             try {
-              await enqueue.mutateAsync({
-                shipment_id: shipment.id,
-                channel: defaultChannel,
-              });
-              pushToast(t('shipments.comms.messageQueuedForDelivery'), 'good');
-            } catch {
-              pushToast(t('shipments.comms.messageCouldNotBeQueued'), 'danger');
+              const queued = await enqueue.mutateAsync({ shipment_id: shipment.id });
+              pushToast(fill(t('shipments.comms.messageQueuedForDelivery'), {
+                channel: channelLabel(queued.channel),
+              }), 'good');
+            } catch (error) {
+              const message = error instanceof Error ? reason(error.message) : null;
+              pushToast(message ?? t('shipments.comms.messageCouldNotBeQueued'), 'danger');
             }
           }}
         />

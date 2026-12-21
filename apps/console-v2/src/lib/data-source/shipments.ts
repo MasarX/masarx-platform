@@ -1096,17 +1096,41 @@ export async function ui_get_shipment_timeline_v1(shipmentId: string): Promise<S
   return normalizeShipmentTimelineRows(seed.shipmentTimeline(shipmentId));
 }
 
-// W13-5 — operator-initiated comms attempt enqueue. Closes OPERATIONS D3 §3
-// (CommsTab "Send now" orphan-toast). Routes to canonical
-// `public.enqueue_comms_attempt_v1(p_args jsonb)` migration when supabase
-// client is configured; otherwise returns the canonical envelope shape so the
-// FE swap is a single env-flip away. Policy gate is
-// `communication_policy.allow_operator_initiated_send` (see migration
-// 202604280200_enqueue_comms_attempt_v1.sql for canonical RPC contract).
+function seedCommsChannel(shipmentId: string) {
+  const shipment = ((seed.shipments ?? []) as Array<Record<string, unknown>>).find(row => row.id === shipmentId);
+  const recipient = ((seed.recipients ?? []) as Array<Record<string, unknown>>).find(row => row.id === shipment?.recipient_id);
+  return asNonEmptyString(recipient?.preferred_comm_channel);
+}
+
+export async function previewCommsChannel(shipmentId: string): Promise<{
+  channel: string | null;
+  reason: string | null;
+}> {
+  // Never pass a channel on preview. Older servers require one to enqueue.
+  const live = await liveRpc('enqueue_comms_attempt_v1', {
+    p_args: { shipment_id: shipmentId, dry_run: true },
+  });
+  if (!live) {
+    const channel = seedCommsChannel(shipmentId);
+    return { channel, reason: channel ? null : 'comms_recipient_unavailable' };
+  }
+  const result = requireLiveRpcRecord(live.data, 'Missing communication preview');
+  if (result.ok === false) {
+    return { channel: null, reason: asNonEmptyString(objectRecord(result.error).code) };
+  }
+  if (result.ok !== true || result.status !== 'preview' || result.shipment_id !== shipmentId) {
+    throw new Error('Invalid communication preview');
+  }
+  return {
+    channel: requireLiveStringField(result, ['channel'], 'Missing preview channel'),
+    reason: null,
+  };
+}
+
 export async function enqueue_comms_attempt_v1(
   args: {
     shipment_id: string;
-    channel: string;
+    channel?: string;
     template_id?: string;
     recipient_override?: Record<string, unknown>;
   },
@@ -1129,21 +1153,31 @@ export async function enqueue_comms_attempt_v1(
     if (!attemptId) {
       throw new Error('enqueue_comms_attempt_v1 did not return comms_attempt_id');
     }
-    await requireLiveResourceReadback('comms_attempts', attemptId, 'enqueue_comms_attempt_v1');
+    // The worker creates delivery attempts later. Check the inserted queue row
+    // when supplied, retaining the attempt readback for legacy responses.
+    if ('queue_entry' in result) {
+      const entry = objectRecord(result.queue_entry);
+      if (result.ok !== true || result.status !== 'queued' || entry.id !== attemptId || entry.id !== result.outbound_call_id ||
+          entry.shipment_id !== args.shipment_id || result.shipment_id !== args.shipment_id ||
+          !asNonEmptyString(entry.channel) || entry.channel !== result.channel) {
+        throw new Error('Invalid communication queue readback');
+      }
+    } else {
+      await requireLiveResourceReadback('comms_attempts', attemptId, 'enqueue_comms_attempt_v1');
+    }
     await requireLiveResourceReadback('shipments', args.shipment_id, 'enqueue_comms_attempt_v1');
-  }
-  if ((result as { ok?: boolean }).ok === undefined) {
-    // phaseC6Rpc seed envelope path — supplement seam-shape fields the FE
-    // surfaces in toasts (`shipment_id`, `channel`, `status`).
+  } else {
+    const channel = args.channel ?? seedCommsChannel(args.shipment_id);
+    if (!channel) throw new Error('comms_no_eligible_channel');
     return {
       ok: true,
-      comms_attempt_id: (result as { comms_attempt_id?: string }).comms_attempt_id ?? 'cma_' + Math.floor(Math.random() * 90000),
+      comms_attempt_id: String(result.comms_attempt_id),
       shipment_id: args.shipment_id,
-      channel: args.channel,
+      channel,
       template_id: args.template_id ?? null,
       status: 'queued',
-      correlation_id: (result as { correlation_id?: string }).correlation_id ?? '0x' + Math.random().toString(16).slice(2, 10),
-      settings_resolution_id: (result as { settings_resolution_id?: string }).settings_resolution_id ?? 'srlv_' + Math.floor(Math.random() * 9000),
+      correlation_id: String(result.correlation_id),
+      settings_resolution_id: String(result.settings_resolution_id),
     };
   }
   return result as {

@@ -42,10 +42,18 @@ flowchart TB
     CRON[cron_config]
   end
 
-  %% ============ Preferences (Optional) ============
-  subgraph Preferences["Preferences (Optional)"]
+  %% ============ Recipient preferences ============
+  subgraph Preferences["Recipient preferences"]
+    R[recipients]
     RP[recipient_preferences]
   end
+
+  %% Send now uses enqueue_comms_attempt_v1 with dry_run=true for preview.
+  %% Send omits channel and rechecks the same rules. Explicit choices must also qualify.
+  ST -. shipment communication policy .-> SEND[Operator message]
+  R -. preferred channel and contact details .-> SEND
+  RP -. primary channel and opt-outs .-> SEND
+  SEND -->|eligible send only| OC
 
   %% ============ Inbound → Engine ============
   WS -->|authorized by token| WI
