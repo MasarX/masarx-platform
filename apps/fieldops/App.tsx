@@ -4188,7 +4188,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           quality: 0.55,
           imageType: "jpg",
           base64: true,
-          skipProcessing: true,
+          // Public tracking strips EXIF, so proof photos need upright pixels at capture.
+          skipProcessing: !composerSupportsPod,
         })
       );
       if (captureEpoch !== composerCaptureEpoch.current) return;
@@ -4217,6 +4218,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     selectedLocaleMode,
     strings,
     composerSupportsEvidence,
+    composerSupportsPod,
     isCapturingComposerArtifact,
     registerComposerArtifact,
     requestComposerCameraPermission,

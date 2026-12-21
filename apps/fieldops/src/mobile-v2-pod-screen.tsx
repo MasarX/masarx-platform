@@ -418,7 +418,8 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       const photo = await camera.takePictureAsync({
         quality: 0.55,
         base64: true,
-        skipProcessing: true,
+        // Apply the camera orientation before public tracking strips EXIF.
+        skipProcessing: cameraCapture.kind !== "photo",
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
