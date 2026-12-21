@@ -358,7 +358,21 @@ describe('ingress persisted header and query redaction migration', () => {
         && candidate.includes('JSON')
         && candidate.includes('stringify')
         && (candidate.includes('\\') || endpointPattern.test(candidate));
-      if (!mayWriteTable && !mayPostPayload && !candidate.includes('\\u')) return assertRegistered();
+      if (!mayWriteTable && !mayPostPayload) {
+        if (!candidate.includes('\\u')) return assertRegistered();
+        // Only the required call names matter here. Decode a search copy,
+        // keeping incomplete or ambiguous escapes eligible for the real parser.
+        const names = candidate.replace(/\\u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]+)\})/g,
+          (escape, fixed, braced) => {
+            const code = Number.parseInt(fixed ?? braced, 16);
+            if (code > 0x10ffff) return escape;
+            return String.fromCodePoint(code);
+          });
+        const tableCall = names.includes('from')
+          && ['insert', 'upsert', 'update'].some((name) => names.includes(name));
+        const fetchCall = names.includes('fetch') && names.includes('JSON') && names.includes('stringify');
+        if (!tableCall && !fetchCall && !names.includes('\\u')) return assertRegistered();
+      }
       const sourceFile = ts.createSourceFile(
         'ingress-writer.tsx',
         candidate,
@@ -576,6 +590,20 @@ describe('ingress persisted header and query redaction migration', () => {
       expect(() => discoverWriter(writer))
         .toThrow('workflow_runs.context.api_gateway.replay_url');
     }
+    const aliasedPayload = 'const original = { context: { api_gateway: { replay_url: value } } }; const alias = original;';
+    for (const call of [
+      "client.fr\\u{6f}m('workflow_runs').ins\\u0065rt(alias)",
+      "client.\\u0066rom('workflow_runs').up\\u{000073}ert?.(alias)",
+      "const options = { body: JSON.str\\u0069ngify(alias) }; f\\u{65}tch('/api/workflow_runs', options)",
+    ]) {
+      expect(() => discoverWriter(aliasedPayload + ' ' + call))
+        .toThrow(/^unregistered ingress persistence: workflow_runs\.context\.api_gateway\.replay_url$/);
+    }
+    expect(() => discoverWriter(aliasedPayload + " f\\u0065tchLater('/api/workflow_runs', { body: JSON.stringify(alias) });"))
+      .not.toThrow();
+    expect(() => discoverWriter(aliasedPayload + " { const alias = {}; client.fr\\u006fm('workflow_runs').insert(alias); }"))
+      .not.toThrow();
+    expect(() => discoverWriter("const label = '\\u0627'; const unrelated = '\\u{1F4E6}';")).not.toThrow();
     expect(() => discoverWithExpandedSensitiveNames(`${sql}\nUPDATE public.outbound_calls SET url = safe_projection;`)).not.toThrow();
   });
 
