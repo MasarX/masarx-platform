@@ -292,7 +292,7 @@ The Next.js apps use repository-owned Tailwind components with Radix primitives 
   3. Check `summary.errors` and `gaps` before claiming coverage. Compare each finding in `captures` with its screenshot in `screens/` and check both directions, themes and widths. File or update an issue for each distinct problem with the run link, capture ID, expected behavior and observed result. Keep account and session data out of issues.
 - For a failed marker check, look for `SWEEP-FAIL` in the UI job log and read the `SWEEP-ERROR` lines beneath it for the Playwright assertion and any reported match count, timeout or browser error.
 - Sweep signed-in screens on dev only with the [synthetic sweep accounts](DELIVERY.md#signed-in-dev-sweep) and keep credentials out of logs, captures and issues.
-- For design changes, follow the [critical-change review rule](AGENTS.md#critical-changes-the-only-changes-that-get-a-review).
+- For design changes, keep PRs focused and follow [AGENTS.md](AGENTS.md#coding-rules).
 
 ### Changing this file
 
