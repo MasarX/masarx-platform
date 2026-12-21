@@ -8,6 +8,7 @@ const {
   isRetryableMgmtApiError,
   isTransientPropagationFailure,
   postgrestConfigMatches,
+  probeGraphqlDisabled,
   probeInvalidSchema,
   redactPostgrestConfig,
   safeBaseUrl,
@@ -261,6 +262,83 @@ describe('workspace/harden-data-api', () => {
     );
     const uniquePairs = new Set(candidates.map((row) => `${row.apiKey}|${row.bearerToken}`));
     expect(uniquePairs.size).toBe(candidates.length);
+  });
+
+  describe('probeGraphqlDisabled', () => {
+    const options = { baseUrl: 'https://example.invalid', apiKey: 'synthetic', intervalMs: 500 };
+    const denied = { code: 'PGRST106', message: 'Invalid schema: graphql_public' };
+    const refusal = { status: 406, json: async () => denied };
+    let warn;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+      jest.useRealTimers();
+    });
+
+    test('accepts the graphql_public schema refusal on the original route', async () => {
+      global.fetch.mockResolvedValueOnce(refusal);
+      await expect(probeGraphqlDisabled(options)).resolves.toBeUndefined();
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(global.fetch).toHaveBeenCalledWith(`${options.baseUrl}/graphql/v1`, expect.objectContaining({
+        method: 'POST',
+        redirect: 'manual',
+        signal: expect.any(AbortSignal),
+      }));
+    });
+
+    test.each([
+      [200, denied],
+      [302, denied],
+      [401, { code: 'PGRST301' }],
+      [403, denied],
+      [404, { message: 'Not found' }],
+      [404, { code: 'PGRST202', message: 'Could not find the function api.other in the schema cache' }],
+      [406, { ...denied, message: 'Invalid schema: public' }],
+      [406, { ...denied, code: 'PGRST301' }],
+      [406, null],
+      [500, denied],
+      [503, { code: 'PGRST002' }],
+    ])('rejects status %i with %j without retrying', async (status, body) => {
+      global.fetch.mockResolvedValueOnce({ status, json: async () => body });
+      await expect(probeGraphqlDisabled(options)).rejects.toThrow(`status=${status}`);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('rejects malformed refusal JSON', async () => {
+      global.fetch.mockResolvedValueOnce({ status: 406, json: async () => JSON.parse('<html>') });
+      await expect(probeGraphqlDisabled(options)).rejects.toThrow('invalid JSON');
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    test('logs one delayed retry and requires refusal on recovery', async () => {
+      global.fetch.mockRejectedValueOnce(new TypeError('fetch failed')).mockResolvedValueOnce(refusal);
+      const check = probeGraphqlDisabled(options);
+      await jest.advanceTimersByTimeAsync(options.intervalMs - 1);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('GraphQL network failure'));
+      await jest.advanceTimersByTimeAsync(1);
+      await expect(check).resolves.toBeUndefined();
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([new TypeError('fetch failed'), Object.assign(new Error('aborted'), { name: 'TimeoutError' })])(
+      'fails after one retry on %s',
+      async (error) => {
+        global.fetch.mockRejectedValue(error);
+        const check = expect(probeGraphqlDisabled(options)).rejects.toThrow('GraphQL check failed: request or response read failed (attempt=2)');
+        await jest.advanceTimersByTimeAsync(options.intervalMs);
+        await check;
+        expect(global.fetch).toHaveBeenCalledTimes(2);
+        expect(warn).toHaveBeenCalledTimes(1);
+      },
+    );
   });
 
   test('probeInvalidSchema omits authorization header when bearer token is empty', async () => {
