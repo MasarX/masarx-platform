@@ -212,6 +212,44 @@ function expectWorkflowTemplateReadback(result, fixture, templateName) {
   expect(result?.workflow_template).toBe(templateName);
 }
 
+async function expectReplayAfterPolicyChange(client, fixture, input, schema, first) {
+  const policy = buildShipmentOperationPolicy();
+  const { operation } = input;
+  const replacement = policy.reschedule.workflow_template_name;
+  expect(replacement).not.toBe(first.workflow_template_name);
+  policy[operation === 'cancel' ? 'delete' : operation].workflow_template_name = replacement;
+  const { rows: clock } = await client.query('SELECT transaction_timestamp()::text AS started_at');
+  await applySetting(client, {
+    category: 'shipment_operation_policy',
+    scopeType: 'tenant',
+    scopeId: fixture.organizationId,
+    value: policy,
+    version: 2,
+    approvedAt: clock[0].started_at,
+  });
+
+  // Prove a fresh resolution would choose a different template for this shipment.
+  const { rows } = await withFixtureAdminContext(client, (db) => db.query(
+    `SELECT public.resolve_shipment_operation_template_name_v1(
+       public.resolve_shipment_operation_policy_v1($1::jsonb), $2::text
+     ) AS template_name`,
+    [{
+      organization_id: fixture.organizationId,
+      client_id: fixture.clientId,
+      sender_id: fixture.senderId,
+      shipment_id: fixture.shipmentId,
+    }, operation],
+  ));
+  expect(rows[0].template_name).toBe(replacement);
+
+  const replay = await callShipmentAmendCancel(client, input, { schema });
+  expect(replay?.ok).toBe(true);
+  expect(replay?.already_processed).toBe(true);
+  expect(replay?.shipment_action_id).toBe(first.shipment_action_id);
+  expectWorkflowTemplateReadback(replay, fixture, first.workflow_template_name);
+  expect(replay?.workflow_run_id).toBe(first.workflow_run_id);
+}
+
 async function readWorkflowOutcome(client, workflowRunId) {
   const { rows } = await client.query(
     `
@@ -314,11 +352,11 @@ describe('shipment amend/cancel workflow engine contract', () => {
     });
   });
 
-  test.each(['public', 'api'])('modify starts and completes through a real workflow run (%s)', async (schema) => {
+  test.each(['public', 'api'])('modify completes and replays the original workflow after policy changes (%s)', async (schema) => {
     await withTransaction(async (client) => {
       const fixture = await seedTenantFixture(client);
 
-      const result = await callShipmentAmendCancel(client, {
+      const input = {
         shipment_id: fixture.shipmentId,
         operation: 'modify',
         surface: 'console',
@@ -326,14 +364,15 @@ describe('shipment amend/cancel workflow engine contract', () => {
           service_level: 'express',
           special_instructions: 'Workflow-engine modify test',
         },
-      }, { schema });
-
-      await client.query('RESET ROLE');
+      };
+      const result = await callShipmentAmendCancel(client, input, { schema });
 
       expect(result?.ok).toBe(true);
       expect(result?.workflow_run_id).toBeTruthy();
       expect(result?.shipment_action_id).toBeTruthy();
       expectWorkflowTemplateReadback(result, fixture, 'shipment_modify_v1');
+
+      await expectReplayAfterPolicyChange(client, fixture, input, schema, result);
     });
   });
 
@@ -454,28 +493,27 @@ describe('shipment amend/cancel workflow engine contract', () => {
   test.each(['public', 'api'])('duplicate soft-cancel retries return already_processed with the same action id (%s)', async (schema) => {
     await withTransaction(async (client) => {
       const fixture = await seedTenantFixture(client);
-      const idempotencyKey = `uc030-idem-${Date.now()}`;
-
-      const first = await callShipmentAmendCancel(client, {
+      const input = {
         shipment_id: fixture.shipmentId,
         operation: 'cancel',
         surface: 'console',
         reason: 'Duplicate retry test',
-        idempotency_key: idempotencyKey,
-      }, { schema });
-      const second = await callShipmentAmendCancel(client, {
-        shipment_id: fixture.shipmentId,
-        operation: 'cancel',
-        surface: 'console',
-        reason: 'Duplicate retry test',
-        idempotency_key: idempotencyKey,
-      }, { schema });
+        idempotency_key: `uc030-idem-${randomUUID()}`,
+      };
+      const first = await callShipmentAmendCancel(client, input, { schema });
+      const second = await callShipmentAmendCancel(client, input, { schema });
 
       expect(first?.ok).toBe(true);
       expect(first?.shipment_action_id).toBeTruthy();
+      expect(first?.workflow_run_id).toBeTruthy();
+      expectWorkflowTemplateReadback(first, fixture, 'shipment_delete_v1');
       expect(second?.ok).toBe(true);
       expect(second?.already_processed).toBe(true);
       expect(second?.shipment_action_id).toBe(first?.shipment_action_id);
+      expect(second?.workflow_run_id).toBe(first.workflow_run_id);
+      expectWorkflowTemplateReadback(second, fixture, 'shipment_delete_v1');
+
+      await expectReplayAfterPolicyChange(client, fixture, input, schema, first);
     });
   });
 
