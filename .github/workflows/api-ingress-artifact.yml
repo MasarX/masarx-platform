@@ -18,7 +18,7 @@ jobs:
     if: &trusted >-
       github.repository == 'MasarX/masarx-platform' && github.event.repository.fork == false &&
       github.ref == 'refs/heads/main' && github.ref_protected && !github.event.deleted &&
-      github.event.after == github.sha && github.workflow_sha == github.sha && github.run_attempt == 1
+      github.event.after == github.sha && github.workflow_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -28,6 +28,13 @@ jobs:
       ids: ${{ steps.seal.outputs.ids }}
       checksums: ${{ steps.seal.outputs.checksums }}
     steps:
+      # A rerun of the whole run or of one job keeps the job condition, so each job fails here first.
+      - &first_attempt
+        name: Refuse any attempt after the first
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        shell: bash
+        run: test "$ATTEMPT" = 1
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,6 +98,7 @@ jobs:
       attestations: write
       id-token: write
     steps:
+      - *first_attempt
       - name: Accept only the two ID-qualified SHA-256 subjects
         env:
           SUBJECTS: ${{ needs.produce.outputs.checksums }}
@@ -119,6 +127,7 @@ jobs:
       actions: read
       attestations: read
     steps:
+      - *first_attempt
       - *checkout
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

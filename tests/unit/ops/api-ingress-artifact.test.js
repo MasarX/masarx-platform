@@ -16,6 +16,8 @@ const url = origin + '/' + repository;
 const source = Buffer.from('export default { fetch() {} };\r\n');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const load = () => require('../../../scripts/deploy/api-ingress-artifact.cjs');
+// Bare bash on Windows can start WSL, so use Git Bash there.
+const bash = process.platform === 'win32' ? resolve(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'bash';
 
 test('only the isolated signing job on the first protected main push attempt can attest', () => {
   const body = readFileSync(resolve(__dirname, '../../..', workflow), 'utf8');
@@ -38,16 +40,16 @@ test('only the isolated signing job on the first protected main push attempt can
   assert.equal(jobs.produce.if.split(/\s*&&\s*/).join(' && '), [
     "github.repository == 'MasarX/masarx-platform'", 'github.event.repository.fork == false',
     "github.ref == 'refs/heads/main'", 'github.ref_protected', '!github.event.deleted',
-    'github.event.after == github.sha', 'github.workflow_sha == github.sha', 'github.run_attempt == 1',
+    'github.event.after == github.sha', 'github.workflow_sha == github.sha',
   ].join(' && '));
   assert.deepEqual(jobs.produce.permissions, { contents: 'read', actions: 'read' });
   assert.deepEqual(jobs.sign.permissions, { 'id-token': 'write', attestations: 'write' });
   assert.deepEqual(jobs.verify.permissions, { contents: 'read', actions: 'read', attestations: 'read' });
   assert.equal(jobs.sign.needs, 'produce');
   assert.deepEqual(jobs.verify.needs, ['produce', 'sign']);
-  assert.equal(jobs.sign.steps.length, 2);
-  assert.match(jobs.sign.steps[1].uses, /^actions\/attest-build-provenance@/);
-  assert.deepEqual(jobs.sign.steps[1].with, { 'subject-checksums': 'SHA256SUMS' });
+  assert.equal(jobs.sign.steps.length, 3);
+  assert.match(jobs.sign.steps[2].uses, /^actions\/attest-build-provenance@/);
+  assert.deepEqual(jobs.sign.steps[2].with, { 'subject-checksums': 'SHA256SUMS' });
   const uploads = jobs.produce.steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'));
   assert.deepEqual(uploads.map(step => step.id), ['worker', 'manifest']);
   for (const step of uploads) {
@@ -63,6 +65,40 @@ test('only the isolated signing job on the first protected main push attempt can
   assert.equal(download.with['skip-decompress'], true);
   assert.equal(download.with['digest-mismatch'], 'error');
   assert.match(jobs.verify.steps.at(-1).run, /api-ingress-artifact\.cjs verify/);
+});
+
+test('every job refuses a later attempt in its first step, including a rerun of that job alone', () => {
+  const { spawnSync } = require('node:child_process');
+  const { isDeepStrictEqual } = require('node:util');
+  const { jobs } = parse(readFileSync(resolve(__dirname, '../../..', workflow), 'utf8'));
+  const guard = {
+    name: 'Refuse any attempt after the first',
+    env: { ATTEMPT: '${{ github.run_attempt }}' },
+    shell: 'bash',
+    run: 'test "$ATTEMPT" = 1',
+  };
+  // Run a parsed guard as GitHub runs a bash step.
+  const passes = (script, attempt) => {
+    const result = spawnSync(bash, ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+      env: { ATTEMPT: attempt }, timeout: 3000,
+    });
+    assert.ifError(result.error);
+    return result.status === 0;
+  };
+  assert.deepEqual(Object.keys(jobs), ['produce', 'sign', 'verify']);
+  for (const [name, job] of Object.entries(jobs)) {
+    // A job condition on the attempt would skip a rerun of this job and report it as passing.
+    assert.doesNotMatch(String(job.if), /run_attempt/, name);
+    // The guard precedes checkout, uploads, token use, signing, downloads and verification.
+    const [first] = job.steps;
+    assert.deepEqual(first, guard, name);
+    assert.equal(job.steps.filter(step => isDeepStrictEqual(step, guard)).length, 1, name);
+    // A full or single-job rerun of this job reaches this step with a later attempt.
+    assert.equal(passes(first.run, '1'), true, name);
+    for (const later of ['2', '3', '10', '', '01', '1 ', ' 1']) {
+      assert.equal(passes(first.run, later), false, name + ' attempt ' + JSON.stringify(later));
+    }
+  }
 });
 
 test('a changed module with a matching replacement manifest and checksums is not the Git blob', () => {
@@ -233,12 +269,12 @@ test('the signing shell accepts only the two exact, ID-qualified digest lines', 
   const { tmpdir } = require('node:os');
   const { spawnSync } = require('node:child_process');
   const { jobs } = parse(readFileSync(resolve(__dirname, '../../..', workflow), 'utf8'));
-  const script = jobs.sign.steps[0].run;
+  const script = jobs.sign.steps.find(step => step.name === 'Accept only the two ID-qualified SHA-256 subjects').run;
   const valid = proof()[0].verificationResult.statement.subject.map(s => s.digest.sha256 + '  ' + s.name).join('\n');
   function sign(subjects, ids = '83,84') {
     const cwd = mkdtempSync(resolve(tmpdir(), 'ingress-sign-'));
     try {
-      const result = spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
+      const result = spawnSync(bash, ['-eo', 'pipefail', '-c', script], {
         cwd, env: { SUBJECTS: subjects, IDS: ids }, timeout: 3000,
       });
       assert.ifError(result.error);
