@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(39);
+SELECT plan(47);
 
 SELECT ok(NOT has_function_privilege(role_name, signature, 'EXECUTE'),
   format('%s cannot execute %s', role_name, signature))
@@ -40,6 +40,9 @@ DECLARE
   v_result jsonb;
   v_case_id uuid;
   v_policy jsonb;
+  v_closed_policy jsonb;
+  v_context jsonb := jsonb_build_object('organization_id', v_org, 'client_id', v_client);
+  v_status text;
   v_sample public.shipments%ROWTYPE;
   v_now timestamptz := workflow_now();
 BEGIN
@@ -73,16 +76,39 @@ BEGIN
 
   RETURN NEXT is(api.public_tracking_delivery_options_v1(v_input) #>> '{delivery_options,changes_open}', 'false',
     'alternatives are disabled until the tenant offers them');
-  v_policy := public.public_tracking_policy_v1(jsonb_build_object('organization_id', v_org, 'client_id', v_client));
+  v_policy := public.public_tracking_policy_v1(v_context);
+  RETURN NEXT is(v_policy #> '{actions,delivery_option,allowed_statuses}',
+    '["created","pending","pending_dispatch","in_transit"]'::jsonb,
+    'the tenant can read the default delivery option change window');
   v_policy := public.deep_merge_jsonb(v_policy,
     '{"actions":{"delivery_option":{"branch_pickup_enabled":true,"safe_place_enabled":true}}}');
+  SELECT * INTO v_sample FROM public.shipments WHERE id = v_shipment;
+  RETURN NEXT is(public.public_tracking_delivery_option_choices_v1(v_sample,
+    v_policy #- '{actions,delivery_option,allowed_statuses}')->>'changes_open',
+    'false', 'a missing list cannot reopen changes through a built-in default');
+
+  PERFORM public.upsert_settings_value_v1('public_tracking_policy', 'tenant', v_org,
+    jsonb_set(v_policy, '{actions,delivery_option,allowed_statuses}', '[]'), 1, 'pgtap close delivery changes');
+  v_closed_policy := public.public_tracking_policy_v1(v_context);
+  RETURN NEXT is(v_closed_policy #> '{actions,delivery_option,allowed_statuses}', '[]'::jsonb,
+    'the tenant can explicitly clear the list');
+  RETURN NEXT is(public.public_tracking_delivery_option_choices_v1(v_sample, v_closed_policy)->>'changes_open',
+    'false', 'an empty tenant list closes changes even with alternatives enabled');
+
   PERFORM public.upsert_settings_value_v1('public_tracking_policy', 'client', v_client,
     v_policy, 1, 'pgtap enable delivery options');
+  v_policy := public.public_tracking_policy_v1(v_context);
 
-  SELECT * INTO v_sample FROM public.shipments WHERE id = v_shipment;
   RETURN NEXT is(public.public_tracking_delivery_option_choices_v1(v_sample,
     jsonb_set(v_policy, '{actions,delivery_option,allowed_statuses}', '["pending_dispatch"]'))->>'changes_open',
     'false', 'a tenant policy can exclude a default eligible status');
+  FOR v_status IN
+    SELECT jsonb_array_elements_text(v_policy #> '{actions,delivery_option,allowed_statuses}')
+  LOOP
+    v_sample.status := v_status;
+    RETURN NEXT is(public.public_tracking_delivery_option_choices_v1(v_sample, v_policy)->>'changes_open',
+      'true', format('the resolved policy permits changes for %s', v_sample.status));
+  END LOOP;
   v_sample.status := 'delivered';
   RETURN NEXT is(public.public_tracking_delivery_option_choices_v1(v_sample, v_policy)->>'changes_open',
     'false', 'a delivered shipment is outside the default change window');
