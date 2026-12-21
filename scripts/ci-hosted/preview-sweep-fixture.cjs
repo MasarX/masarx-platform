@@ -51,6 +51,10 @@ const coreScreens = {
     { screen: 'dispatch', path: '/operations/routes', role: 'dispatcher', region: '[data-testid="console-route-operations-ready"]' },
     { screen: 'queue', path: '/workflows/queue', role: 'dispatcher', region: '[data-testid="console-manual-review-queue-blocked"]' },
     { screen: 'tasks', path: '/workflows/tasks', role: 'dispatcher', region: '[data-testid="console-manual-review-tasks-blocked"]' },
+    { screen: 'pickup-failures-empty', path: '/operations/pickups/failures', role: 'dispatcher',
+      region: '[data-testid="console-pickup-failures-ready"]', marker: '[role="status"][data-state="empty"]' },
+    { screen: 'inbox-empty', path: '/operations/exceptions', role: 'finance_viewer',
+      region: '[data-testid="console-exception-inbox-ready"]', marker: '[data-testid="console-exception-inbox-empty"] > p:first-child' },
   ],
   'console-v2': [
     { screen: 'home', path: '/', role: 'dispatcher', region: '.state--empty' },
@@ -62,6 +66,12 @@ const coreScreens = {
     { screen: 'amend', path: '/operate/amend-cancel', role: 'dispatcher', region: '.state--empty' },
     { screen: 'plans', path: '/operate/route-plans', role: 'dispatcher', region: '.state--empty' },
     { screen: 'access', path: '/platform/access', role: 'dispatcher', region: '.state--denied' },
+    { screen: 'review-queue-denied', path: '/workflows/review-queue', role: 'dispatcher',
+      scope: '.page.wf-rq', region: '.state--denied' },
+    { screen: 'runs-denied', path: '/workflows/runs', role: 'dispatcher',
+      scope: '.page:has(> .state--denied)', region: '.state--denied' },
+    { screen: 'templates-denied', path: '/workflows/templates', role: 'dispatcher',
+      scope: '.page.wf-studio', region: '.state--denied' },
     { screen: 'cod', path: '/finance/cod', role: 'finance_viewer', region: '.state--empty' },
     { screen: 'amend-denied', path: '/operate/amend-cancel', role: 'finance_viewer', region: '.state--denied' },
     { screen: 'plans-denied', path: '/operate/route-plans', role: 'finance_viewer', region: '.state--denied' },
@@ -148,8 +158,11 @@ function createFixture(credentials = {}) {
       : state === 'journey' ? journeyRegistry : screenStates.has(state) ? screenRegistry : registry;
     switch (rpc) {
       case 'ui_me_v1': return reply(200, identity);
-      case 'ui_navigation_v1': return reply(200, { sections: state === 'journey' && !senderJourney && !operatorJourney
-        ? journeyNavigation : [shipmentsNavigation] });
+      case 'ui_navigation_v1':
+        // The only preview lane is Shipments. A viewer without that read has no configured inbox lanes.
+        if (state === 'inbox-empty' && !identity.capabilities.includes(readCapability)) return reply(200, { sections: [] });
+        return reply(200, { sections: state === 'journey' && !senderJourney && !operatorJourney
+          ? journeyNavigation : [shipmentsNavigation] });
       case 'ui_read_registry_v1':
         if (state === 'error') return reply(400, { code: 'P0001', message: 'Synthetic read failure' });
         return reply(200, activeRegistry);
@@ -176,6 +189,10 @@ function createFixture(credentials = {}) {
         if (state === 'journey') return reply(200, { metrics: [{ resource: 'route_plans', total: 0 }] });
         // The signed-in preview sweep captures the loaded dashboard with zero shipment counts.
         if (state === 'dashboard') return reply(200, { metrics: [{ resource: 'shipments', total: 0 }] });
+        break;
+      case 'pickup_failures_list_v1':
+        // The scoped failures RPC returns an array. Only populated results need relationship labels.
+        if (screenStates.has(state) && identity.user.user_type === 'dispatcher') return reply(200, []);
         break;
       case 'pickup_requests_list_v1':
       case 'pickup_waves_list_v1':

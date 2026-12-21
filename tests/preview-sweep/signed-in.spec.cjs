@@ -232,9 +232,9 @@ for (const app of ['console', 'console-v2', 'portal']) {
           const screens = coreScreens[app].filter(entry => entry.role === role);
           await withPage(role, screens[0].screen, async (page, release) => {
             release();
-            const main = page.getByRole('main');
-            const heading = main.getByRole('heading', { level: 1 });
-            for (const [index, { screen, path: route, region, phone }] of screens.entries()) {
+            const pageMain = page.getByRole('main');
+            const heading = pageMain.getByRole('heading', { level: 1 });
+            for (const [index, { screen, path: route, region, phone, scope, marker }] of screens.entries()) {
               if (index && v2) {
                 // Console V2 is a single-page app: follow its history like an in-app link, then wait for the new title.
                 const previous = await heading.textContent();
@@ -249,20 +249,27 @@ for (const app of ['console', 'console-v2', 'portal']) {
                 await check(screen, 'open-route', () => page.goto(route, { waitUntil: 'domcontentloaded' }));
               }
               await check(screen, 'shell-theme', () => expect(page.locator('html')).toHaveAttribute('data-theme', theme));
+              await check(screen, 'open-route', () => expect(page).toHaveURL(url => url.pathname === route));
               if (v2) {
                 // Console V2 widgets load in parallel, so a lower region can settle first. Wait for every widget, and
                 // on Home the work-count strip that renders nothing while loading, so the first region stays first.
                 await check(screen, 'marker', async () => {
-                  await expect(main.locator('.state--loading')).toHaveCount(0);
+                  await expect(pageMain.locator('.state--loading')).toHaveCount(0);
                   if (screen === 'home') {
-                    await expect(main.locator('[data-testid="dashboard-work-counts"], [data-testid="dashboard-work-view-only"]'))
+                    await expect(pageMain.locator('[data-testid="dashboard-work-counts"], [data-testid="dashboard-work-view-only"]'))
                       .toBeVisible();
                   }
                 });
               }
               const selector = (size === 'phone' && phone) || region;
+              const main = scope ? pageMain.locator(scope) : pageMain;
               // Some layouts keep a hidden copy of a region; capture the first visible one.
               const container = main.locator(selector).filter({ visible: true }).first();
+              if (marker) {
+                // A ready wrapper can contain an error or fallback. Bring the actual empty result into view.
+                await screenshot(page, screen, container, container.locator(marker));
+                continue;
+              }
               await screenshot(page, screen, container, selector.startsWith('.state--') ? undefined : heading);
             }
           }, screens[0].path);

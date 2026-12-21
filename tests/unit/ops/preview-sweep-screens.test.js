@@ -47,6 +47,8 @@ test('captures the core screens beyond Shipments for every app', () => {
       'dispatch /operations/routes dispatcher',
       'queue /workflows/queue dispatcher',
       'tasks /workflows/tasks dispatcher',
+      'pickup-failures-empty /operations/pickups/failures dispatcher',
+      'inbox-empty /operations/exceptions finance_viewer',
     ],
     'console-v2': [
       'home / dispatcher',
@@ -57,6 +59,9 @@ test('captures the core screens beyond Shipments for every app', () => {
       'amend /operate/amend-cancel dispatcher',
       'plans /operate/route-plans dispatcher',
       'access /platform/access dispatcher',
+      'review-queue-denied /workflows/review-queue dispatcher',
+      'runs-denied /workflows/runs dispatcher',
+      'templates-denied /workflows/templates dispatcher',
       'cod /finance/cod finance_viewer',
       'amend-denied /operate/amend-cancel finance_viewer',
       'plans-denied /operate/route-plans finance_viewer',
@@ -82,6 +87,9 @@ test('waits for hydration, the new screen and a visible region before each core 
   // A Console V2 history step must render the new screen before its region is checked.
   expect(block.slice(0, hydrated)).toMatch(/history\.pushState\(null, '', path\)[\s\S]*?await expect\(heading\)\.not\.toHaveText\(previous\)/);
   expect(block.slice(hydrated)).toContain("const container = main.locator(selector).filter({ visible: true }).first();");
+  expect(block.slice(hydrated)).toContain('expect(page).toHaveURL(url => url.pathname === route)');
+  expect(block.slice(hydrated)).toContain('const main = scope ? pageMain.locator(scope) : pageMain;');
+  expect(block.slice(hydrated)).toContain('await screenshot(page, screen, container, container.locator(marker))');
   expect(block.slice(hydrated)).toMatch(/screenshot\(page, screen, container, selector\.startsWith\('\.state--'\) \? undefined : heading\)/);
   // Every non-Console V2 capture still requires the masked signed-in identity.
   expect(spec).toContain("if (!v2) await expect(page.locator('[data-evidence-mask=\"context-identity\"]')).not.toHaveCount(0);");
@@ -203,6 +211,45 @@ describe('core screen fixture reads', () => {
       status: 403, body: { code: '42501', message: 'Missing required capability: manual_review.read' },
     });
     expect(region).toBe(`[data-testid="console-manual-review-${screen}-blocked"]`);
+  });
+
+  test.each([
+    ['review-queue-denied', 'tasks.read', '.page.wf-rq'],
+    ['runs-denied', 'workflows.read', '.page:has(> .state--denied)'],
+    ['templates-denied', 'workflows.read', '.page.wf-studio'],
+  ])('captures the dispatcher denial in the V2 page for %s', async (screen, capability, scope) => {
+    const screens = coreScreens['console-v2'];
+    const entry = screens.find(item => item.screen === screen);
+    expect(entry).toMatchObject({ role: 'dispatcher', scope, region: '.state--denied' });
+    const state = screens.find(item => item.role === entry.role).screen;
+    const me = await rpc(state, 'ui_me_v1', {}, entry.role);
+    expect(me.status).toBe(200);
+    expect(me.body.capabilities).not.toContain(capability);
+  });
+
+  test('requires an empty pickup ledger inside the ready wrapper in the shared dispatcher session', async () => {
+    const entry = coreScreens.console.find(item => item.screen === 'pickup-failures-empty');
+    expect(entry).toMatchObject({
+      region: '[data-testid="console-pickup-failures-ready"]', marker: '[role="status"][data-state="empty"]',
+    });
+    const state = coreScreens.console.find(item => item.role === entry.role).screen;
+    await expect(rpc(state, 'pickup_failures_list_v1', {}, entry.role)).resolves.toEqual({ status: 200, body: [] });
+    await expect(rpc('journey', 'pickup_failures_list_v1', {}, entry.role)).resolves.toMatchObject({ status: 404 });
+  });
+
+  test('requires the explicit empty inbox and excludes the Shipments selector fallback', async () => {
+    const entry = coreScreens.console.find(item => item.screen === 'inbox-empty');
+    expect(entry).toMatchObject({
+      region: '[data-testid="console-exception-inbox-ready"]',
+      marker: '[data-testid="console-exception-inbox-empty"] > p:first-child',
+    });
+    const state = coreScreens.console.find(item => item.role === entry.role).screen;
+    const me = await rpc(state, 'ui_me_v1', {}, entry.role);
+    expect(me.body.capabilities).toContain('console_metadata.read');
+    expect(me.body.capabilities).not.toContain('shipments.read');
+    await expect(rpc(state, 'ui_navigation_v1', {}, entry.role)).resolves.toEqual({ status: 200, body: { sections: [] } });
+    const dispatch = await rpc('dispatch', 'ui_navigation_v1', {}, 'dispatcher');
+    expect(dispatch.body.sections[0].items[0].resource).toBe('shipments');
   });
 
   test('registers manual review tasks only for the core screens', async () => {
