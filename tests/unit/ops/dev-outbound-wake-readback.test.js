@@ -15,7 +15,14 @@ test('runs the DEV-only diagnostic in a bounded read-only transaction and valida
   const mode = workflow.on.workflow_dispatch.inputs.mode;
   expect(mode.options).toContain('outbound-wake-readback');
   expect(mode.default).toBe('executor-plan');
-  expect(job.if).toBe("github.ref == 'refs/heads/main'");
+  expect(job.needs).toBe('recovery-scope');
+  expect(job.if).toBe([
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() &&",
+    "((inputs.mode != 'recovery-report' && needs.recovery-scope.result == 'skipped') ||",
+    "(inputs.mode == 'recovery-report' && github.run_attempt == '1' &&",
+    "needs.recovery-scope.result == 'success' &&",
+    "needs.recovery-scope.outputs.proof == format('absent:{0}:{1}:{2}', github.run_id, github.run_attempt, github.sha)))",
+  ].join(' '));
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
   expect(workflow.concurrency.group).toBe('dev-release');
   expect(step.run).toContain([
