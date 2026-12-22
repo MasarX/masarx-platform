@@ -351,7 +351,6 @@ Package | Version | Declared terms
 @inquirer/figures | 2.0.10 | MIT
 @inquirer/type | 4.2.1 | MIT
 @internationalized/number | 3.6.9 | Apache-2.0
-@isaacs/nonrecursive-glob-match | 1.1.0 | BlueOak-1.0.0
 @isaacs/nonrecursive-glob-match | 1.1.9 | BlueOak-1.0.0
 @isaacs/ttlcache | 1.4.1 | ISC
 @istanbuljs/load-nyc-config | 1.1.0 | ISC
@@ -1486,7 +1485,7 @@ get-tsconfig | 4.14.0 | MIT
 get-tsconfig | 4.14.7 | MIT
 getenv | 2.0.0 | MIT
 gl-matrix | 3.4.4 | MIT
-glob | 13.0.6 | BlueOak-1.0.0
+glob | 13.0.7 | BlueOak-1.0.0
 glob | 14.0.6 | BlueOak-1.0.0
 glob | 6.0.4 | ISC
 glob | 7.2.3 | ISC
@@ -1815,7 +1814,6 @@ minimalistic-assert | 1.0.1 | ISC
 minimalistic-crypto-utils | 1.0.1 | MIT
 minimatch | 10.2.6 | BlueOak-1.0.0
 minimatch | 11.0.21 | BlueOak-1.0.0
-minimatch | 11.0.9 | BlueOak-1.0.0
 minimatch | 3.1.5 | ISC
 minimatch | 5.1.9 | ISC
 minimist | 1.2.8 | MIT
@@ -2182,9 +2180,9 @@ stop-iteration-iterator | 1.1.0 | MIT
 storybook | 10.6.9 | MIT
 stream-browserify | 3.0.0 | MIT
 stream-buffers | 2.2.0 | Unlicense
-stream-chain | 2.2.5 | BSD-3-Clause
+stream-chain | 4.4.3 | BSD-3-Clause
 stream-http | 3.2.0 | MIT
-stream-json | 1.9.1 | BSD-3-Clause
+stream-json | 3.9.1 | BSD-3-Clause
 streamx | 2.28.1 | MIT
 strict-event-emitter | 0.5.1 | MIT
 string-length | 4.0.2 | MIT
