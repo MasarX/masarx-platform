@@ -2368,9 +2368,14 @@ export function TemplatesModule() {
   useEffect(() => {
     if (!scopedTemplates.length || initRef.current) return;
     initRef.current = true;
-    const first = scopedTemplates[0]!;
+    // A run links here with its template and step.
+    const query = new URLSearchParams(window.location.search);
+    const linked = scopedTemplates.find((template) => template.id === query.get('template'));
+    const first = linked ?? scopedTemplates[0]!;
+    const linkedStep = linked?.steps?.find((step) => step.id === query.get('step'));
     setActiveTemplateId(first.id);
-    setActiveStepId(first.steps?.[0]?.id || null);
+    setActiveStepId(linkedStep?.id ?? first.steps?.[0]?.id ?? null);
+    if (linked) setPane('flow');
     setActiveVersion(first.version);
   }, [scopedTemplates]);
 

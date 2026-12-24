@@ -37,7 +37,9 @@ describe('RunsModule (Workflow Run History)', () => {
     try {
       renderWithProviders(<RunsModule />, { capabilities: [] });
 
-      expect(await screen.findByText(/You do not have permission to view workflow runs/i)).toBeInTheDocument();
+      expect(
+        await screen.findByText(/You do not have permission to view workflow runs/i),
+      ).toBeInTheDocument();
       await waitFor(() => {
         const resources = listSpy.mock.calls.map(([resource]) => resource);
         expect(resources).not.toContain('workflow_run_directory');
@@ -53,58 +55,60 @@ describe('RunsModule (Workflow Run History)', () => {
 
   it('renders workflow binding run templates with operator labels', async () => {
     const originalListResource = apiMod.ui_list_resource_v1;
-    const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-      async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-        if (resource === 'workflow_run_directory') {
-          return {
-            rows: [
-              {
-                id: 'wfr_binding_tenant_signup',
-                run_id: 'WFR-BINDING',
-                template_id: 'tpl_binding_tenant_signup',
-                workflow_template_id: 'tpl_binding_tenant_signup',
-                template_name: 'workflow_binding.tenant_signup.review_requested.global.v1',
-                started_at: '2026-05-07T01:27:00.000Z',
-                duration_ms: 1200,
-                status: 'completed',
-                workflow_status: 'completed',
-                correlation_id: 'cor_binding_tenant_signup',
-                triggered_by: 'api',
-              },
-            ],
-            total: 1,
-            page: 0,
-            page_size: 50,
-          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-        }
-        if (resource === 'workflow_templates') {
-          return {
-            rows: [
-              {
-                id: 'tpl_binding_tenant_signup',
-                template_id: 'workflow_binding.tenant_signup.review_requested.global.v1',
-                name: 'workflow_binding.tenant_signup.review_requested.global.v1',
-                version: '1',
-                steps: [],
-              },
-            ],
-            total: 1,
-            page: 0,
-            page_size: 50,
-          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-        }
-        if (
-          resource === 'workflow_run_triggers' ||
-          resource === 'workflow_schedule_triggers' ||
-          resource === 'workflow_run_steps'
-        ) {
-          return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-            ReturnType<typeof apiMod.ui_list_resource_v1>
-          >;
-        }
-        return originalListResource(resource, opts);
-      },
-    );
+    const listSpy = vi
+      .spyOn(apiMod, 'ui_list_resource_v1')
+      .mockImplementation(
+        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+          if (resource === 'workflow_run_directory') {
+            return {
+              rows: [
+                {
+                  id: 'wfr_binding_tenant_signup',
+                  run_id: 'WFR-BINDING',
+                  template_id: 'tpl_binding_tenant_signup',
+                  workflow_template_id: 'tpl_binding_tenant_signup',
+                  template_name: 'workflow_binding.tenant_signup.review_requested.global.v1',
+                  started_at: '2026-05-07T01:27:00.000Z',
+                  duration_ms: 1200,
+                  status: 'completed',
+                  workflow_status: 'completed',
+                  correlation_id: 'cor_binding_tenant_signup',
+                  triggered_by: 'api',
+                },
+              ],
+              total: 1,
+              page: 0,
+              page_size: 50,
+            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+          }
+          if (resource === 'workflow_templates') {
+            return {
+              rows: [
+                {
+                  id: 'tpl_binding_tenant_signup',
+                  template_id: 'workflow_binding.tenant_signup.review_requested.global.v1',
+                  name: 'workflow_binding.tenant_signup.review_requested.global.v1',
+                  version: '1',
+                  steps: [],
+                },
+              ],
+              total: 1,
+              page: 0,
+              page_size: 50,
+            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+          }
+          if (
+            resource === 'workflow_run_triggers' ||
+            resource === 'workflow_schedule_triggers' ||
+            resource === 'workflow_run_steps'
+          ) {
+            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+              ReturnType<typeof apiMod.ui_list_resource_v1>
+            >;
+          }
+          return originalListResource(resource, opts);
+        },
+      );
 
     try {
       renderWithProviders(<RunsModule />, { capabilities: ['all'] });
@@ -140,10 +144,9 @@ describe('RunsModule (Workflow Run History)', () => {
       capabilities: ['shipments.read', 'workflows.read'], // explicitly no workflows.write
     });
     // Wait for loading to clear and the real refresh action to render.
-    await waitFor(
-      () => expect(screen.getByRole('button', { name: /Refresh runs/ })).toBeInTheDocument(),
-      { timeout: 4000 },
-    );
+    await waitFor(() => expect(screen.getByRole('button', { name: /Refresh runs/ })).toBeInTheDocument(), {
+      timeout: 4000,
+    });
     expect(screen.queryByRole('button', { name: /Replay batch/ })).not.toBeInTheDocument();
   });
 
@@ -164,7 +167,7 @@ describe('RunsModule (Workflow Run History)', () => {
       await waitFor(() => expect(screen.getByText('WFR-3221')).toBeInTheDocument());
       const rowSelectors = await screen.findAllByRole('checkbox', { name: /Select row/ });
       await user.click(rowSelectors[0]!);
-      await user.click(await screen.findByRole('button', { name: /Mark inspected/ }));
+      await user.click(await screen.findByRole('button', { name: /Mark as checked/ }));
 
       await waitFor(() => expect(logSpy).toHaveBeenCalled());
       expect(logSpy).toHaveBeenCalledWith(
@@ -229,59 +232,61 @@ describe('RunsModule (Workflow Run History)', () => {
     it('Cancel run row action refreshes same-table directory readback without reload', async () => {
       const originalListResource = apiMod.ui_list_resource_v1;
       let runStatus = 'in_progress';
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_run_directory') {
-            return {
-              rows: [
-                {
-                  id: 'wfr_cancel_refresh',
-                  run_id: 'WFR-CANCEL',
-                  template_id: 'tpl_cancel_refresh',
-                  workflow_template_id: 'tpl_cancel_refresh',
-                  template_name: 'cancel_refresh_v1',
-                  started_at: '2026-05-22T14:30:00.000Z',
-                  completed_at: runStatus === 'cancelled' ? '2026-05-22T14:31:00.000Z' : null,
-                  duration_ms: runStatus === 'cancelled' ? 60_000 : null,
-                  status: runStatus,
-                  workflow_status: runStatus,
-                  triggered_by: 'manual',
-                  correlation_id: 'cor-cancel-refresh',
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_cancel_refresh',
-                  template_id: 'cancel_refresh_v1',
-                  name: 'cancel_refresh_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (
-            resource === 'workflow_run_triggers' ||
-            resource === 'workflow_schedule_triggers' ||
-            resource === 'workflow_run_steps'
-          ) {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_run_directory') {
+              return {
+                rows: [
+                  {
+                    id: 'wfr_cancel_refresh',
+                    run_id: 'WFR-CANCEL',
+                    template_id: 'tpl_cancel_refresh',
+                    workflow_template_id: 'tpl_cancel_refresh',
+                    template_name: 'cancel_refresh_v1',
+                    started_at: '2026-05-22T14:30:00.000Z',
+                    completed_at: runStatus === 'cancelled' ? '2026-05-22T14:31:00.000Z' : null,
+                    duration_ms: runStatus === 'cancelled' ? 60_000 : null,
+                    status: runStatus,
+                    workflow_status: runStatus,
+                    triggered_by: 'manual',
+                    correlation_id: 'cor-cancel-refresh',
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_cancel_refresh',
+                    template_id: 'cancel_refresh_v1',
+                    name: 'cancel_refresh_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (
+              resource === 'workflow_run_triggers' ||
+              resource === 'workflow_schedule_triggers' ||
+              resource === 'workflow_run_steps'
+            ) {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
       closeSpy.mockImplementation(async () => {
         runStatus = 'cancelled';
       });
@@ -291,7 +296,9 @@ describe('RunsModule (Workflow Run History)', () => {
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
         await waitFor(() => expect(screen.getByText('WFR-CANCEL')).toBeInTheDocument());
         expect(screen.getByText('In Progress')).toBeInTheDocument();
-        const directoryReadsBeforeCancel = listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length;
+        const directoryReadsBeforeCancel = listSpy.mock.calls.filter(
+          (call) => call[0] === 'workflow_run_directory',
+        ).length;
 
         const rowActions = await screen.findAllByRole('button', { name: /Row actions/ });
         await user.click(rowActions[0]!);
@@ -299,9 +306,9 @@ describe('RunsModule (Workflow Run History)', () => {
 
         await waitFor(() => expect(closeSpy).toHaveBeenCalledWith('wfr_cancel_refresh', 'cancelled'));
         await waitFor(() => expect(screen.getByText('Cancelled')).toBeInTheDocument());
-        expect(listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length).toBeGreaterThan(
-          directoryReadsBeforeCancel,
-        );
+        expect(
+          listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length,
+        ).toBeGreaterThan(directoryReadsBeforeCancel);
       } finally {
         listSpy.mockRestore();
       }
@@ -309,59 +316,61 @@ describe('RunsModule (Workflow Run History)', () => {
 
     it('Cancel run row action is disabled for terminal failed runs', async () => {
       const originalListResource = apiMod.ui_list_resource_v1;
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_run_directory') {
-            return {
-              rows: [
-                {
-                  id: 'wfr_failed_terminal',
-                  run_id: 'WFR-FAILED',
-                  template_id: 'tpl_failed_terminal',
-                  workflow_template_id: 'tpl_failed_terminal',
-                  template_name: 'failed_terminal_v1',
-                  started_at: '2026-05-22T14:30:00.000Z',
-                  completed_at: '2026-05-22T14:31:00.000Z',
-                  duration_ms: 60_000,
-                  status: 'failed',
-                  workflow_status: 'failed',
-                  triggered_by: 'manual',
-                  correlation_id: 'cor-failed-terminal',
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_failed_terminal',
-                  template_id: 'failed_terminal_v1',
-                  name: 'failed_terminal_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (
-            resource === 'workflow_run_triggers' ||
-            resource === 'workflow_schedule_triggers' ||
-            resource === 'workflow_run_steps'
-          ) {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_run_directory') {
+              return {
+                rows: [
+                  {
+                    id: 'wfr_failed_terminal',
+                    run_id: 'WFR-FAILED',
+                    template_id: 'tpl_failed_terminal',
+                    workflow_template_id: 'tpl_failed_terminal',
+                    template_name: 'failed_terminal_v1',
+                    started_at: '2026-05-22T14:30:00.000Z',
+                    completed_at: '2026-05-22T14:31:00.000Z',
+                    duration_ms: 60_000,
+                    status: 'failed',
+                    workflow_status: 'failed',
+                    triggered_by: 'manual',
+                    correlation_id: 'cor-failed-terminal',
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_failed_terminal',
+                    template_id: 'failed_terminal_v1',
+                    name: 'failed_terminal_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (
+              resource === 'workflow_run_triggers' ||
+              resource === 'workflow_schedule_triggers' ||
+              resource === 'workflow_run_steps'
+            ) {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
 
       try {
         const user = userEvent.setup();
@@ -417,89 +426,98 @@ describe('RunsModule (Workflow Run History)', () => {
     it('creates a workflow run trigger without platform scope payload and shows same-tab backend readback without reload', async () => {
       const originalListResource = apiMod.ui_list_resource_v1;
       let createdTrigger: Record<string, unknown> | null = null;
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_run_triggers') {
-            const rows = createdTrigger ? [createdTrigger] : [];
-            return {
-              rows,
-              total: rows.length,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_trigger_source',
-                  template_id: 'trigger_source_v1',
-                  name: 'trigger_source_v1',
-                  version: '1',
-                  steps: [],
-                },
-                {
-                  id: 'tpl_trigger_target',
-                  template_id: 'trigger_target_v1',
-                  name: 'trigger_target_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 2,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_directory' || resource === 'workflow_schedule_triggers' || resource === 'workflow_run_steps') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
-      const createSpy = vi.spyOn(apiMod, 'ui_create_workflow_run_trigger_v1').mockImplementation(async (args) => {
-        createdTrigger = {
-          id: 'trigger_author_readback',
-          source_workflow_template_id: args.source_workflow_template_id,
-          source_template_name: 'trigger_source_v1',
-          target_workflow_template_id: args.target_workflow_template_id,
-          target_template_name: 'trigger_target_v1',
-          source_statuses: args.source_statuses ?? ['succeeded'],
-          context_patch: args.context_patch ?? {},
-          scope_type: 'tenant',
-          scope_id: 'org_trigger_author',
-          enabled: args.enabled !== false,
-          last_scanned_completed_at: null,
-          created_at: '2026-05-26T10:00:00.000Z',
-          updated_at: '2026-05-26T10:00:00.000Z',
-          notes: args.notes ?? null,
-        };
-        return {
-          ok: true,
-          status: 'created',
-          workflow_run_trigger_id: 'trigger_author_readback',
-          source_workflow_template_id: args.source_workflow_template_id,
-          target_workflow_template_id: args.target_workflow_template_id,
-          source_statuses: args.source_statuses ?? ['succeeded'],
-          context_patch: args.context_patch ?? {},
-          scope_type: 'tenant',
-          scope_id: 'org_trigger_author',
-          enabled: args.enabled !== false,
-          notes: args.notes ?? null,
-        };
-      });
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_run_triggers') {
+              const rows = createdTrigger ? [createdTrigger] : [];
+              return {
+                rows,
+                total: rows.length,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_trigger_source',
+                    template_id: 'trigger_source_v1',
+                    name: 'trigger_source_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                  {
+                    id: 'tpl_trigger_target',
+                    template_id: 'trigger_target_v1',
+                    name: 'trigger_target_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 2,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (
+              resource === 'workflow_run_directory' ||
+              resource === 'workflow_schedule_triggers' ||
+              resource === 'workflow_run_steps'
+            ) {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
+      const createSpy = vi
+        .spyOn(apiMod, 'ui_create_workflow_run_trigger_v1')
+        .mockImplementation(async (args) => {
+          createdTrigger = {
+            id: 'trigger_author_readback',
+            source_workflow_template_id: args.source_workflow_template_id,
+            source_template_name: 'trigger_source_v1',
+            target_workflow_template_id: args.target_workflow_template_id,
+            target_template_name: 'trigger_target_v1',
+            source_statuses: args.source_statuses ?? ['succeeded'],
+            context_patch: args.context_patch ?? {},
+            scope_type: 'tenant',
+            scope_id: 'org_trigger_author',
+            enabled: args.enabled !== false,
+            last_scanned_completed_at: null,
+            created_at: '2026-05-26T10:00:00.000Z',
+            updated_at: '2026-05-26T10:00:00.000Z',
+            notes: args.notes ?? null,
+          };
+          return {
+            ok: true,
+            status: 'created',
+            workflow_run_trigger_id: 'trigger_author_readback',
+            source_workflow_template_id: args.source_workflow_template_id,
+            target_workflow_template_id: args.target_workflow_template_id,
+            source_statuses: args.source_statuses ?? ['succeeded'],
+            context_patch: args.context_patch ?? {},
+            scope_type: 'tenant',
+            scope_id: 'org_trigger_author',
+            enabled: args.enabled !== false,
+            notes: args.notes ?? null,
+          };
+        });
 
       try {
         const user = userEvent.setup();
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-triggers')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-triggers')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-triggers'));
-        const triggerReadsBefore = listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_triggers').length;
+        const triggerReadsBefore = listSpy.mock.calls.filter(
+          (call) => call[0] === 'workflow_run_triggers',
+        ).length;
         await user.click(await screen.findByRole('button', { name: /^New trigger/ }));
         fireEvent.change(await screen.findByLabelText('Trigger context patch JSON'), {
           target: { value: '{"handoff":"ops"}' },
@@ -507,16 +525,20 @@ describe('RunsModule (Workflow Run History)', () => {
         await user.type(await screen.findByLabelText('Trigger notes'), 'operator trigger proof');
         await user.click(await screen.findByRole('button', { name: /^Create trigger/ }));
 
-        await waitFor(() => expect(createSpy).toHaveBeenCalledWith({
-          source_workflow_template_id: 'tpl_trigger_source',
-          target_workflow_template_id: 'tpl_trigger_target',
-          source_statuses: ['succeeded'],
-          context_patch: { handoff: 'ops' },
-          enabled: true,
-          notes: 'operator trigger proof',
-          scope_id: expect.any(String),
-        }));
-        expect(Object.prototype.hasOwnProperty.call(createSpy.mock.calls[0]?.[0] ?? {}, 'scope_type')).toBe(false);
+        await waitFor(() =>
+          expect(createSpy).toHaveBeenCalledWith({
+            source_workflow_template_id: 'tpl_trigger_source',
+            target_workflow_template_id: 'tpl_trigger_target',
+            source_statuses: ['succeeded'],
+            context_patch: { handoff: 'ops' },
+            enabled: true,
+            notes: 'operator trigger proof',
+            scope_id: expect.any(String),
+          }),
+        );
+        expect(Object.prototype.hasOwnProperty.call(createSpy.mock.calls[0]?.[0] ?? {}, 'scope_type')).toBe(
+          false,
+        );
         const readback = await screen.findByTestId('workflow-run-trigger-create-readback');
         expect(within(readback).getByText('Created')).toBeInTheDocument();
         expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument();
@@ -524,9 +546,9 @@ describe('RunsModule (Workflow Run History)', () => {
         const triggersTable = screen.getByRole('table');
         expect(within(triggersTable).getByText('trigger_source_v1')).toBeInTheDocument();
         expect(within(triggersTable).getByText('trigger_target_v1')).toBeInTheDocument();
-        expect(listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_triggers').length).toBeGreaterThan(
-          triggerReadsBefore,
-        );
+        expect(
+          listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_triggers').length,
+        ).toBeGreaterThan(triggerReadsBefore);
       } finally {
         createSpy.mockRestore();
         listSpy.mockRestore();
@@ -537,64 +559,84 @@ describe('RunsModule (Workflow Run History)', () => {
       const originalListResource = apiMod.ui_list_resource_v1;
       let createdTrigger: Record<string, unknown> | null = null;
       const activeTenantId = 'org_workflow_active_tenant';
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_run_triggers') {
-            const rows = createdTrigger ? [createdTrigger] : [];
-            return { rows, total: rows.length, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                { id: 'tpl_trigger_source', template_id: 'trigger_source_v1', name: 'trigger_source_v1', version: '1', steps: [] },
-                { id: 'tpl_trigger_target', template_id: 'trigger_target_v1', name: 'trigger_target_v1', version: '1', steps: [] },
-              ],
-              total: 2,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_directory' || resource === 'workflow_schedule_triggers' || resource === 'workflow_run_steps') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
-      const createSpy = vi.spyOn(apiMod, 'ui_create_workflow_run_trigger_v1').mockImplementation(async (args) => {
-        createdTrigger = {
-          id: 'trigger_active_tenant_readback',
-          source_workflow_template_id: args.source_workflow_template_id,
-          source_template_name: 'trigger_source_v1',
-          target_workflow_template_id: args.target_workflow_template_id,
-          target_template_name: 'trigger_target_v1',
-          source_statuses: args.source_statuses ?? ['succeeded'],
-          context_patch: args.context_patch ?? {},
-          scope_type: 'tenant',
-          scope_id: args.scope_id,
-          enabled: args.enabled !== false,
-          last_scanned_completed_at: null,
-          created_at: '2026-06-01T10:00:00.000Z',
-          updated_at: '2026-06-01T10:00:00.000Z',
-          notes: args.notes ?? null,
-        };
-        return {
-          ok: true,
-          status: 'created',
-          workflow_run_trigger_id: 'trigger_active_tenant_readback',
-          source_workflow_template_id: args.source_workflow_template_id,
-          target_workflow_template_id: args.target_workflow_template_id,
-          source_statuses: args.source_statuses ?? ['succeeded'],
-          context_patch: args.context_patch ?? {},
-          scope_type: 'tenant',
-          scope_id: args.scope_id ?? null,
-          enabled: args.enabled !== false,
-          notes: args.notes ?? null,
-        };
-      });
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_run_triggers') {
+              const rows = createdTrigger ? [createdTrigger] : [];
+              return { rows, total: rows.length, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_trigger_source',
+                    template_id: 'trigger_source_v1',
+                    name: 'trigger_source_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                  {
+                    id: 'tpl_trigger_target',
+                    template_id: 'trigger_target_v1',
+                    name: 'trigger_target_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 2,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (
+              resource === 'workflow_run_directory' ||
+              resource === 'workflow_schedule_triggers' ||
+              resource === 'workflow_run_steps'
+            ) {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
+      const createSpy = vi
+        .spyOn(apiMod, 'ui_create_workflow_run_trigger_v1')
+        .mockImplementation(async (args) => {
+          createdTrigger = {
+            id: 'trigger_active_tenant_readback',
+            source_workflow_template_id: args.source_workflow_template_id,
+            source_template_name: 'trigger_source_v1',
+            target_workflow_template_id: args.target_workflow_template_id,
+            target_template_name: 'trigger_target_v1',
+            source_statuses: args.source_statuses ?? ['succeeded'],
+            context_patch: args.context_patch ?? {},
+            scope_type: 'tenant',
+            scope_id: args.scope_id,
+            enabled: args.enabled !== false,
+            last_scanned_completed_at: null,
+            created_at: '2026-06-01T10:00:00.000Z',
+            updated_at: '2026-06-01T10:00:00.000Z',
+            notes: args.notes ?? null,
+          };
+          return {
+            ok: true,
+            status: 'created',
+            workflow_run_trigger_id: 'trigger_active_tenant_readback',
+            source_workflow_template_id: args.source_workflow_template_id,
+            target_workflow_template_id: args.target_workflow_template_id,
+            source_statuses: args.source_statuses ?? ['succeeded'],
+            context_patch: args.context_patch ?? {},
+            scope_type: 'tenant',
+            scope_id: args.scope_id ?? null,
+            enabled: args.enabled !== false,
+            notes: args.notes ?? null,
+          };
+        });
 
       try {
         const user = userEvent.setup();
@@ -610,19 +652,22 @@ describe('RunsModule (Workflow Run History)', () => {
             scope: { tenant: { id: activeTenantId, label: 'Workflow Active Tenant', rank: 2 } },
           },
         });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-triggers')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-triggers')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-triggers'));
         await user.click(await screen.findByRole('button', { name: /^New trigger/ }));
         await user.type(await screen.findByLabelText('Trigger notes'), 'active tenant trigger proof');
         await user.click(await screen.findByRole('button', { name: /^Create trigger/ }));
 
-        await waitFor(() => expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
-          scope_id: activeTenantId,
-          notes: 'active tenant trigger proof',
-        })));
+        await waitFor(() =>
+          expect(createSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+              scope_id: activeTenantId,
+              notes: 'active tenant trigger proof',
+            }),
+          ),
+        );
         const readback = await screen.findByTestId('workflow-run-trigger-create-readback');
         expect(within(readback).getByText('Configured')).toBeInTheDocument();
       } finally {
@@ -652,108 +697,146 @@ describe('RunsModule (Workflow Run History)', () => {
           notes: 'existing trigger',
         },
       ];
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_run_triggers') {
-            return {
-              rows: triggerRows,
-              total: triggerRows.length,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                { id: 'tpl_trigger_source', template_id: 'trigger_source_v1', name: 'trigger_source_v1', version: '1', steps: [] },
-                { id: 'tpl_trigger_target', template_id: 'trigger_target_v1', name: 'trigger_target_v1', version: '1', steps: [] },
-                { id: 'tpl_trigger_target_two', template_id: 'trigger_target_two_v1', name: 'trigger_target_two_v1', version: '1', steps: [] },
-              ],
-              total: 3,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_directory' || resource === 'workflow_schedule_triggers' || resource === 'workflow_run_steps') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
-      const updateSpy = vi.spyOn(apiMod, 'ui_update_workflow_run_trigger_v1').mockImplementation(async (args) => {
-        triggerRows = triggerRows.map((row) => row.id === args.workflow_run_trigger_id
-          ? {
-              ...row,
-              source_workflow_template_id: args.source_workflow_template_id ?? row.source_workflow_template_id,
-              target_workflow_template_id: args.target_workflow_template_id ?? row.target_workflow_template_id,
-              target_template_name: args.target_workflow_template_id === 'tpl_trigger_target_two'
-                ? 'trigger_target_two_v1'
-                : row.target_template_name,
-              source_statuses: args.source_statuses ?? row.source_statuses,
-              context_patch: args.context_patch ?? row.context_patch,
-              enabled: args.enabled ?? row.enabled,
-              notes: args.notes ?? row.notes,
-              updated_at: '2026-06-01T10:05:00.000Z',
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_run_triggers') {
+              return {
+                rows: triggerRows,
+                total: triggerRows.length,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
             }
-          : row);
-        const updated = triggerRows[0]!;
-        return {
-          ok: true,
-          status: 'updated',
-          workflow_run_trigger_id: String(updated.id),
-          source_workflow_template_id: String(updated.source_workflow_template_id),
-          target_workflow_template_id: String(updated.target_workflow_template_id),
-          source_statuses: updated.source_statuses as string[],
-          context_patch: updated.context_patch as Record<string, unknown>,
-          scope_type: String(updated.scope_type),
-          scope_id: String(updated.scope_id),
-          enabled: Boolean(updated.enabled),
-          notes: updated.notes ? String(updated.notes) : null,
-          updated_at: String(updated.updated_at),
-        };
-      });
-      const deleteSpy = vi.spyOn(apiMod, 'ui_delete_workflow_run_trigger_v1').mockImplementation(async (id) => {
-        triggerRows = triggerRows.map((row) => row.id === id
-          ? {
-              ...row,
-              enabled: false,
-              deleted_at: '2026-06-01T10:10:00.000Z',
-              updated_at: '2026-06-01T10:10:00.000Z',
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_trigger_source',
+                    template_id: 'trigger_source_v1',
+                    name: 'trigger_source_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                  {
+                    id: 'tpl_trigger_target',
+                    template_id: 'trigger_target_v1',
+                    name: 'trigger_target_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                  {
+                    id: 'tpl_trigger_target_two',
+                    template_id: 'trigger_target_two_v1',
+                    name: 'trigger_target_two_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 3,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
             }
-          : row);
-        return {
-          ok: true,
-          status: 'deleted',
-          workflow_run_trigger_id: id,
-          source_workflow_template_id: 'tpl_trigger_source',
-          target_workflow_template_id: 'tpl_trigger_target_two',
-          scope_type: 'tenant',
-          scope_id: 'org_trigger_lifecycle',
-          enabled: false,
-          deleted_at: '2026-06-01T10:10:00.000Z',
-          workflow_trigger_fires_count: 2,
-        };
-      });
+            if (
+              resource === 'workflow_run_directory' ||
+              resource === 'workflow_schedule_triggers' ||
+              resource === 'workflow_run_steps'
+            ) {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
+      const updateSpy = vi
+        .spyOn(apiMod, 'ui_update_workflow_run_trigger_v1')
+        .mockImplementation(async (args) => {
+          triggerRows = triggerRows.map((row) =>
+            row.id === args.workflow_run_trigger_id
+              ? {
+                  ...row,
+                  source_workflow_template_id:
+                    args.source_workflow_template_id ?? row.source_workflow_template_id,
+                  target_workflow_template_id:
+                    args.target_workflow_template_id ?? row.target_workflow_template_id,
+                  target_template_name:
+                    args.target_workflow_template_id === 'tpl_trigger_target_two'
+                      ? 'trigger_target_two_v1'
+                      : row.target_template_name,
+                  source_statuses: args.source_statuses ?? row.source_statuses,
+                  context_patch: args.context_patch ?? row.context_patch,
+                  enabled: args.enabled ?? row.enabled,
+                  notes: args.notes ?? row.notes,
+                  updated_at: '2026-06-01T10:05:00.000Z',
+                }
+              : row,
+          );
+          const updated = triggerRows[0]!;
+          return {
+            ok: true,
+            status: 'updated',
+            workflow_run_trigger_id: String(updated.id),
+            source_workflow_template_id: String(updated.source_workflow_template_id),
+            target_workflow_template_id: String(updated.target_workflow_template_id),
+            source_statuses: updated.source_statuses as string[],
+            context_patch: updated.context_patch as Record<string, unknown>,
+            scope_type: String(updated.scope_type),
+            scope_id: String(updated.scope_id),
+            enabled: Boolean(updated.enabled),
+            notes: updated.notes ? String(updated.notes) : null,
+            updated_at: String(updated.updated_at),
+          };
+        });
+      const deleteSpy = vi
+        .spyOn(apiMod, 'ui_delete_workflow_run_trigger_v1')
+        .mockImplementation(async (id) => {
+          triggerRows = triggerRows.map((row) =>
+            row.id === id
+              ? {
+                  ...row,
+                  enabled: false,
+                  deleted_at: '2026-06-01T10:10:00.000Z',
+                  updated_at: '2026-06-01T10:10:00.000Z',
+                }
+              : row,
+          );
+          return {
+            ok: true,
+            status: 'deleted',
+            workflow_run_trigger_id: id,
+            source_workflow_template_id: 'tpl_trigger_source',
+            target_workflow_template_id: 'tpl_trigger_target_two',
+            scope_type: 'tenant',
+            scope_id: 'org_trigger_lifecycle',
+            enabled: false,
+            deleted_at: '2026-06-01T10:10:00.000Z',
+            workflow_trigger_fires_count: 2,
+          };
+        });
 
       try {
         const user = userEvent.setup();
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-triggers')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-triggers')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-triggers'));
         await waitFor(() => expect(screen.getByText('trigger_source_v1')).toBeInTheDocument());
 
         await user.click(screen.getAllByRole('button', { name: 'Row actions' })[0]!);
         await user.click((await screen.findAllByText('Disable trigger'))[0]!);
-        await waitFor(() => expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
-          workflow_run_trigger_id: 'trigger_lifecycle_readback',
-          enabled: false,
-          scope_id: expect.any(String),
-        })));
+        await waitFor(() =>
+          expect(updateSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+              workflow_run_trigger_id: 'trigger_lifecycle_readback',
+              enabled: false,
+              scope_id: expect.any(String),
+            }),
+          ),
+        );
         let readback = await screen.findByTestId('workflow-run-trigger-lifecycle-readback');
         expect(within(readback).getByText('disabled')).toBeInTheDocument();
         expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument();
@@ -767,12 +850,16 @@ describe('RunsModule (Workflow Run History)', () => {
           target: { value: 'updated lifecycle proof' },
         });
         await user.click(await screen.findByRole('button', { name: /^Save trigger/ }));
-        await waitFor(() => expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
-          workflow_run_trigger_id: 'trigger_lifecycle_readback',
-          target_workflow_template_id: 'tpl_trigger_target_two',
-          notes: 'updated lifecycle proof',
-          scope_id: expect.any(String),
-        })));
+        await waitFor(() =>
+          expect(updateSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+              workflow_run_trigger_id: 'trigger_lifecycle_readback',
+              target_workflow_template_id: 'tpl_trigger_target_two',
+              notes: 'updated lifecycle proof',
+              scope_id: expect.any(String),
+            }),
+          ),
+        );
         readback = await screen.findByTestId('workflow-run-trigger-lifecycle-readback');
         expect(within(readback).getByText('updated')).toBeInTheDocument();
         expect(readback).toHaveTextContent('trigger_target_two_v1');
@@ -781,10 +868,9 @@ describe('RunsModule (Workflow Run History)', () => {
         await user.click(screen.getAllByRole('button', { name: 'Row actions' })[0]!);
         await user.click((await screen.findAllByText('Delete trigger'))[0]!);
         await user.click(await screen.findByRole('button', { name: /^Delete trigger/ }));
-        await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith(
-          'trigger_lifecycle_readback',
-          expect.any(String),
-        ));
+        await waitFor(() =>
+          expect(deleteSpy).toHaveBeenCalledWith('trigger_lifecycle_readback', expect.any(String)),
+        );
         readback = await screen.findByTestId('workflow-run-trigger-lifecycle-readback');
         expect(within(readback).getByText('deleted')).toBeInTheDocument();
         expect(within(readback).getByText('Deleted from trigger list')).toBeInTheDocument();
@@ -799,73 +885,78 @@ describe('RunsModule (Workflow Run History)', () => {
 
     it('blocks duplicate workflow run trigger bindings before calling the backend', async () => {
       const originalListResource = apiMod.ui_list_resource_v1;
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_run_triggers') {
-            return {
-              rows: [
-                {
-                  id: 'trigger_duplicate_guard',
-                  source_workflow_template_id: 'tpl_trigger_source',
-                  source_template_name: 'trigger_source_v1',
-                  target_workflow_template_id: 'tpl_trigger_target',
-                  target_template_name: 'trigger_target_v1',
-                  source_statuses: ['completed'],
-                  context_patch: {},
-                  scope_type: 'tenant',
-                  scope_id: 'org_trigger_author',
-                  enabled: true,
-                  last_scanned_completed_at: null,
-                  created_at: '2026-05-26T10:00:00.000Z',
-                  updated_at: '2026-05-26T10:00:00.000Z',
-                  notes: 'existing trigger',
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_trigger_source',
-                  template_id: 'trigger_source_v1',
-                  name: 'trigger_source_v1',
-                  version: '1',
-                  steps: [],
-                },
-                {
-                  id: 'tpl_trigger_target',
-                  template_id: 'trigger_target_v1',
-                  name: 'trigger_target_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 2,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_directory' || resource === 'workflow_schedule_triggers' || resource === 'workflow_run_steps') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_run_triggers') {
+              return {
+                rows: [
+                  {
+                    id: 'trigger_duplicate_guard',
+                    source_workflow_template_id: 'tpl_trigger_source',
+                    source_template_name: 'trigger_source_v1',
+                    target_workflow_template_id: 'tpl_trigger_target',
+                    target_template_name: 'trigger_target_v1',
+                    source_statuses: ['completed'],
+                    context_patch: {},
+                    scope_type: 'tenant',
+                    scope_id: 'org_trigger_author',
+                    enabled: true,
+                    last_scanned_completed_at: null,
+                    created_at: '2026-05-26T10:00:00.000Z',
+                    updated_at: '2026-05-26T10:00:00.000Z',
+                    notes: 'existing trigger',
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_trigger_source',
+                    template_id: 'trigger_source_v1',
+                    name: 'trigger_source_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                  {
+                    id: 'tpl_trigger_target',
+                    template_id: 'trigger_target_v1',
+                    name: 'trigger_target_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 2,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (
+              resource === 'workflow_run_directory' ||
+              resource === 'workflow_schedule_triggers' ||
+              resource === 'workflow_run_steps'
+            ) {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
       const createSpy = vi.spyOn(apiMod, 'ui_create_workflow_run_trigger_v1');
 
       try {
         const user = userEvent.setup();
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-triggers')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-triggers')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-triggers'));
         await user.click(await screen.findByRole('button', { name: /^New trigger/ }));
         await user.click(await screen.findByRole('button', { name: /^Create trigger/ }));
@@ -886,16 +977,18 @@ describe('RunsModule (Workflow Run History)', () => {
 
       try {
         renderWithProviders(<RunsModule />, { capabilities: ['workflows.read'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-triggers')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-triggers')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-triggers'));
 
         const newTrigger = await screen.findByRole('button', { name: /^New trigger/ });
         expect(newTrigger).toBeDisabled();
         expect(newTrigger).toHaveTextContent('Workflow Update permission required');
-        expect(newTrigger.querySelector('.cap-lock')).toHaveAttribute('title', 'Requires workflow update permission');
+        expect(newTrigger.querySelector('.cap-lock')).toHaveAttribute(
+          'title',
+          'Requires workflow update permission',
+        );
         await user.click(newTrigger);
 
         expect(createSpy).not.toHaveBeenCalled();
@@ -908,101 +1001,105 @@ describe('RunsModule (Workflow Run History)', () => {
     it('switches to the Schedules tab and lists workflow_schedule_triggers rows', async () => {
       const user = userEvent.setup();
       renderWithProviders(<RunsModule />, { capabilities: ['all'] });
-      await waitFor(
-        () => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(),
-        { timeout: 4000 },
-      );
+      await waitFor(() => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(), {
+        timeout: 4000,
+      });
       const schedulesTab = screen.getByTestId('wf-runs-tab-schedules');
       await user.click(schedulesTab);
       // Schedule summary cell renders for at least one seeded schedule.
-      await waitFor(() =>
-        expect(screen.getAllByText(/Daily 04:00/).length).toBeGreaterThan(0),
-      );
+      await waitFor(() => expect(screen.getAllByText(/Daily 04:00/).length).toBeGreaterThan(0));
       expect(window.location.search).toContain('tab=schedules');
     });
 
     it('creates a workflow schedule and shows same-tab backend readback without reload', async () => {
       const originalListResource = apiMod.ui_list_resource_v1;
       let createdSchedule: Record<string, unknown> | null = null;
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_schedule_triggers') {
-            const rows = createdSchedule
-              ? [createdSchedule]
-              : [];
-            return {
-              rows,
-              total: rows.length,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_schedule_author',
-                  template_id: 'schedule_author_v1',
-                  name: 'schedule_author_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_directory' || resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
-      const createSpy = vi.spyOn(apiMod, 'ui_create_workflow_schedule_trigger_v1').mockImplementation(async (args) => {
-        createdSchedule = {
-          id: 'sched_author_readback',
-          workflow_template_id: args.workflow_template_id,
-          template_name: 'schedule_author_v1',
-          schedule: args.schedule,
-          schedule_summary: 'Every 15m',
-          context_patch: args.context_patch ?? {},
-          scope_type: 'tenant',
-          scope_id: 'org_schedule_author',
-          enabled: args.enabled !== false,
-          next_run_at: '2026-05-24T02:15:00.000Z',
-          last_run_at: null,
-          last_run_id: null,
-          last_error: null,
-          last_error_at: null,
-          notes: args.notes ?? null,
-        };
-        return {
-          ok: true,
-          status: 'created',
-          workflow_schedule_trigger_id: 'sched_author_readback',
-          workflow_template_id: args.workflow_template_id,
-          schedule: args.schedule,
-          context_patch: args.context_patch ?? {},
-          scope_type: 'tenant',
-          scope_id: 'org_schedule_author',
-          enabled: args.enabled !== false,
-          next_run_at: '2026-05-24T02:15:00.000Z',
-          notes: args.notes ?? null,
-        };
-      });
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_schedule_triggers') {
+              const rows = createdSchedule ? [createdSchedule] : [];
+              return {
+                rows,
+                total: rows.length,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_schedule_author',
+                    template_id: 'schedule_author_v1',
+                    name: 'schedule_author_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (
+              resource === 'workflow_run_directory' ||
+              resource === 'workflow_run_triggers' ||
+              resource === 'workflow_run_steps'
+            ) {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
+      const createSpy = vi
+        .spyOn(apiMod, 'ui_create_workflow_schedule_trigger_v1')
+        .mockImplementation(async (args) => {
+          createdSchedule = {
+            id: 'sched_author_readback',
+            workflow_template_id: args.workflow_template_id,
+            template_name: 'schedule_author_v1',
+            schedule: args.schedule,
+            schedule_summary: 'Every 15m',
+            context_patch: args.context_patch ?? {},
+            scope_type: 'tenant',
+            scope_id: 'org_schedule_author',
+            enabled: args.enabled !== false,
+            next_run_at: '2026-05-24T02:15:00.000Z',
+            last_run_at: null,
+            last_run_id: null,
+            last_error: null,
+            last_error_at: null,
+            notes: args.notes ?? null,
+          };
+          return {
+            ok: true,
+            status: 'created',
+            workflow_schedule_trigger_id: 'sched_author_readback',
+            workflow_template_id: args.workflow_template_id,
+            schedule: args.schedule,
+            context_patch: args.context_patch ?? {},
+            scope_type: 'tenant',
+            scope_id: 'org_schedule_author',
+            enabled: args.enabled !== false,
+            next_run_at: '2026-05-24T02:15:00.000Z',
+            notes: args.notes ?? null,
+          };
+        });
 
       try {
         const user = userEvent.setup();
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-schedules'));
-        const scheduleReadsBefore = listSpy.mock.calls.filter((call) => call[0] === 'workflow_schedule_triggers').length;
+        const scheduleReadsBefore = listSpy.mock.calls.filter(
+          (call) => call[0] === 'workflow_schedule_triggers',
+        ).length;
         await user.click(await screen.findByRole('button', { name: /^New schedule/ }));
         await user.clear(await screen.findByLabelText('Interval seconds'));
         await user.type(await screen.findByLabelText('Interval seconds'), '900');
@@ -1012,13 +1109,15 @@ describe('RunsModule (Workflow Run History)', () => {
         await user.type(await screen.findByLabelText('Schedule notes'), 'operator schedule proof');
         await user.click(await screen.findByRole('button', { name: /^Create schedule/ }));
 
-        await waitFor(() => expect(createSpy).toHaveBeenCalledWith({
-          workflow_template_id: 'tpl_schedule_author',
-          schedule: { type: 'interval', interval_seconds: 900 },
-          context_patch: { branch: 'rh_jed' },
-          enabled: true,
-          notes: 'operator schedule proof',
-        }));
+        await waitFor(() =>
+          expect(createSpy).toHaveBeenCalledWith({
+            workflow_template_id: 'tpl_schedule_author',
+            schedule: { type: 'interval', interval_seconds: 900 },
+            context_patch: { branch: 'rh_jed' },
+            enabled: true,
+            notes: 'operator schedule proof',
+          }),
+        );
         const readback = await screen.findByTestId('workflow-schedule-create-readback');
         expect(within(readback).getByText('Created')).toBeInTheDocument();
         expect(within(readback).getByText('Every 15m')).toBeInTheDocument();
@@ -1027,9 +1126,9 @@ describe('RunsModule (Workflow Run History)', () => {
         const schedulesTable = screen.getByRole('table');
         expect(within(schedulesTable).getByText('schedule_author_v1')).toBeInTheDocument();
         expect(within(schedulesTable).getByText('Every 15m')).toBeInTheDocument();
-        expect(listSpy.mock.calls.filter((call) => call[0] === 'workflow_schedule_triggers').length).toBeGreaterThan(
-          scheduleReadsBefore,
-        );
+        expect(
+          listSpy.mock.calls.filter((call) => call[0] === 'workflow_schedule_triggers').length,
+        ).toBeGreaterThan(scheduleReadsBefore);
       } finally {
         createSpy.mockRestore();
         listSpy.mockRestore();
@@ -1042,16 +1141,18 @@ describe('RunsModule (Workflow Run History)', () => {
 
       try {
         renderWithProviders(<RunsModule />, { capabilities: ['workflows.read'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-schedules'));
 
         const newSchedule = await screen.findByRole('button', { name: /^New schedule/ });
         expect(newSchedule).toBeDisabled();
         expect(newSchedule).toHaveTextContent('Workflow Update permission required');
-        expect(newSchedule.querySelector('.cap-lock')).toHaveAttribute('title', 'Requires workflow update permission');
+        expect(newSchedule.querySelector('.cap-lock')).toHaveAttribute(
+          'title',
+          'Requires workflow update permission',
+        );
         await user.click(newSchedule);
 
         expect(createSpy).not.toHaveBeenCalled();
@@ -1066,10 +1167,9 @@ describe('RunsModule (Workflow Run History)', () => {
       const runNowSpy = vi.spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1');
       renderWithProviders(<RunsModule />, { capabilities: ['shipments.read', 'workflows.read'] });
       // Wait for the table to mount, then switch to schedules tab.
-      await waitFor(
-        () => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(),
-        { timeout: 4000 },
-      );
+      await waitFor(() => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(), {
+        timeout: 4000,
+      });
       await user.click(screen.getByTestId('wf-runs-tab-schedules'));
       // Find the row kebab and open it.
       const kebabs = await screen.findAllByRole('button', { name: /Row actions/ });
@@ -1131,111 +1231,118 @@ describe('RunsModule (Workflow Run History)', () => {
       let lastRunId: string | null = null;
       let lastRunStatus = 'pending';
       let lastRunError: string | null = null;
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_schedule_triggers') {
-            return {
-              rows: [
-                {
-                  id: 'sched_run_now_readback',
-                  workflow_template_id: 'tpl_sched_run_now',
-                  template_name: 'scheduled_run_now_template_v1',
-                  schedule: { type: 'interval', interval_seconds: 3600 },
-                  schedule_summary: 'Every 60 minutes',
-                  context_patch: {},
-                  scope_type: 'tenant',
-                  scope_id: 'org_sched',
-                  enabled: true,
-                  next_run_at: '2026-05-24T01:50:00.000Z',
-                  last_run_at: lastRunAt,
-                  last_run_id: lastRunId,
-                  last_error: null,
-                  last_error_at: null,
-                  notes: 'Run-now readback fixture',
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_directory') {
-            return {
-              rows: lastRunId
-                ? [
-                    {
-                      id: lastRunId,
-                      run_id: 'WFR-SCHED',
-                      template_id: 'tpl_sched_run_now',
-                      workflow_template_id: 'tpl_sched_run_now',
-                      template_name: 'scheduled_run_now_template_v1',
-                      started_at: lastRunAt,
-                      completed_at: null,
-                      duration_ms: null,
-                      status: 'pending',
-                      workflow_status: lastRunStatus,
-                      failure_reason: lastRunError,
-                      error: lastRunError,
-                      triggered_by: 'schedule',
-                      correlation_id: 'cor_sched_run_now',
-                    },
-                  ]
-                : [],
-              total: lastRunId ? 1 : 0,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_sched_run_now',
-                  template_id: 'scheduled_run_now_template_v1',
-                  name: 'scheduled_run_now_template_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
-      const runNowSpy = vi.spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1').mockImplementation(async () => {
-        lastRunAt = '2026-05-23T01:50:00.000Z';
-        lastRunId = 'wfr_sched_run_now';
-        lastRunStatus = 'failed';
-        lastRunError = 'task_enqueue_dynamic: missing object at $.context.binding_payload.task';
-        return {
-          ok: true,
-          status: 'workflow_started',
-          workflow_schedule_trigger_id: 'sched_run_now_readback',
-          workflow_template_id: 'tpl_sched_run_now',
-          workflow_run_id: lastRunId,
-          last_run_at: lastRunAt,
-        };
-      });
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_schedule_triggers') {
+              return {
+                rows: [
+                  {
+                    id: 'sched_run_now_readback',
+                    workflow_template_id: 'tpl_sched_run_now',
+                    template_name: 'scheduled_run_now_template_v1',
+                    schedule: { type: 'interval', interval_seconds: 3600 },
+                    schedule_summary: 'Every 60 minutes',
+                    context_patch: {},
+                    scope_type: 'tenant',
+                    scope_id: 'org_sched',
+                    enabled: true,
+                    next_run_at: '2026-05-24T01:50:00.000Z',
+                    last_run_at: lastRunAt,
+                    last_run_id: lastRunId,
+                    last_error: null,
+                    last_error_at: null,
+                    notes: 'Run-now readback fixture',
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_run_directory') {
+              return {
+                rows: lastRunId
+                  ? [
+                      {
+                        id: lastRunId,
+                        run_id: 'WFR-SCHED',
+                        template_id: 'tpl_sched_run_now',
+                        workflow_template_id: 'tpl_sched_run_now',
+                        template_name: 'scheduled_run_now_template_v1',
+                        started_at: lastRunAt,
+                        completed_at: null,
+                        duration_ms: null,
+                        status: 'pending',
+                        workflow_status: lastRunStatus,
+                        failure_reason: lastRunError,
+                        error: lastRunError,
+                        triggered_by: 'schedule',
+                        correlation_id: 'cor_sched_run_now',
+                      },
+                    ]
+                  : [],
+                total: lastRunId ? 1 : 0,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_sched_run_now',
+                    template_id: 'scheduled_run_now_template_v1',
+                    name: 'scheduled_run_now_template_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
+      const runNowSpy = vi
+        .spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1')
+        .mockImplementation(async () => {
+          lastRunAt = '2026-05-23T01:50:00.000Z';
+          lastRunId = 'wfr_sched_run_now';
+          lastRunStatus = 'failed';
+          lastRunError = 'task_enqueue_dynamic: missing object at $.context.binding_payload.task';
+          return {
+            ok: true,
+            status: 'workflow_started',
+            workflow_schedule_trigger_id: 'sched_run_now_readback',
+            workflow_template_id: 'tpl_sched_run_now',
+            workflow_run_id: lastRunId,
+            last_run_at: lastRunAt,
+          };
+        });
 
       try {
         const user = userEvent.setup();
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-schedules'));
         await waitFor(() => expect(screen.getByText('Every 60 minutes')).toBeInTheDocument());
-        const scheduleReadsBefore = listSpy.mock.calls.filter((call) => call[0] === 'workflow_schedule_triggers').length;
-        const runReadsBefore = listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length;
+        const scheduleReadsBefore = listSpy.mock.calls.filter(
+          (call) => call[0] === 'workflow_schedule_triggers',
+        ).length;
+        const runReadsBefore = listSpy.mock.calls.filter(
+          (call) => call[0] === 'workflow_run_directory',
+        ).length;
 
         const kebabs = await screen.findAllByRole('button', { name: /Row actions/ });
         await user.click(kebabs[0]!);
@@ -1246,13 +1353,15 @@ describe('RunsModule (Workflow Run History)', () => {
         await waitFor(() => expect(within(readback).getByText(/May 23, 2026/)).toBeInTheDocument());
         expect(within(readback).getByText(/Started/i)).toBeInTheDocument();
         expect(within(readback).getByText(/Failed/i)).toBeInTheDocument();
-        expect(within(readback).getByText(/The run needs attention before it can finish/i)).toBeInTheDocument();
-        expect(listSpy.mock.calls.filter((call) => call[0] === 'workflow_schedule_triggers').length).toBeGreaterThan(
-          scheduleReadsBefore,
-        );
-        expect(listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length).toBeGreaterThan(
-          runReadsBefore,
-        );
+        expect(
+          within(readback).getByText(/The run needs attention before it can finish/i),
+        ).toBeInTheDocument();
+        expect(
+          listSpy.mock.calls.filter((call) => call[0] === 'workflow_schedule_triggers').length,
+        ).toBeGreaterThan(scheduleReadsBefore);
+        expect(
+          listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length,
+        ).toBeGreaterThan(runReadsBefore);
       } finally {
         runNowSpy.mockRestore();
         listSpy.mockRestore();
@@ -1264,65 +1373,68 @@ describe('RunsModule (Workflow Run History)', () => {
       const originalGetResource = apiMod.ui_get_resource_v1;
       let lastRunAt: string | null = null;
       let lastRunId: string | null = null;
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_schedule_triggers') {
-            return {
-              rows: [
-                {
-                  id: 'sched_run_now_exact_readback',
-                  workflow_template_id: 'tpl_sched_run_now_exact',
-                  template_name: 'scheduled_run_now_template_v1',
-                  schedule: { type: 'interval', interval_seconds: 3600 },
-                  schedule_summary: 'Every 60 minutes',
-                  context_patch: {},
-                  scope_type: 'tenant',
-                  scope_id: 'org_sched',
-                  enabled: true,
-                  next_run_at: '2026-05-24T01:50:00.000Z',
-                  last_run_at: lastRunAt,
-                  last_run_id: lastRunId,
-                  last_error: null,
-                  last_error_at: null,
-                  notes: 'Exact run readback fixture',
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_directory') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_sched_run_now_exact',
-                  template_id: 'scheduled_run_now_template_v1',
-                  name: 'scheduled_run_now_template_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
-      const getSpy = vi.spyOn(apiMod, 'ui_get_resource_v1').mockImplementation(
-        async (resource: string, id: string) => {
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_schedule_triggers') {
+              return {
+                rows: [
+                  {
+                    id: 'sched_run_now_exact_readback',
+                    workflow_template_id: 'tpl_sched_run_now_exact',
+                    template_name: 'scheduled_run_now_template_v1',
+                    schedule: { type: 'interval', interval_seconds: 3600 },
+                    schedule_summary: 'Every 60 minutes',
+                    context_patch: {},
+                    scope_type: 'tenant',
+                    scope_id: 'org_sched',
+                    enabled: true,
+                    next_run_at: '2026-05-24T01:50:00.000Z',
+                    last_run_at: lastRunAt,
+                    last_run_id: lastRunId,
+                    last_error: null,
+                    last_error_at: null,
+                    notes: 'Exact run readback fixture',
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_run_directory') {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_sched_run_now_exact',
+                    template_id: 'scheduled_run_now_template_v1',
+                    name: 'scheduled_run_now_template_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
+      const getSpy = vi
+        .spyOn(apiMod, 'ui_get_resource_v1')
+        .mockImplementation(async (resource: string, id: string) => {
           if (resource === 'workflow_run_directory' && id === 'wfr_sched_run_now_exact') {
             return {
               id,
@@ -1342,28 +1454,28 @@ describe('RunsModule (Workflow Run History)', () => {
             } as Awaited<ReturnType<typeof apiMod.ui_get_resource_v1>>;
           }
           return originalGetResource(resource, id);
-        },
-      );
-      const runNowSpy = vi.spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1').mockImplementation(async () => {
-        lastRunAt = '2026-05-23T01:50:00.000Z';
-        lastRunId = 'wfr_sched_run_now_exact';
-        return {
-          ok: true,
-          status: 'workflow_started',
-          workflow_schedule_trigger_id: 'sched_run_now_exact_readback',
-          workflow_template_id: 'tpl_sched_run_now_exact',
-          workflow_run_id: lastRunId,
-          last_run_at: lastRunAt,
-        };
-      });
+        });
+      const runNowSpy = vi
+        .spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1')
+        .mockImplementation(async () => {
+          lastRunAt = '2026-05-23T01:50:00.000Z';
+          lastRunId = 'wfr_sched_run_now_exact';
+          return {
+            ok: true,
+            status: 'workflow_started',
+            workflow_schedule_trigger_id: 'sched_run_now_exact_readback',
+            workflow_template_id: 'tpl_sched_run_now_exact',
+            workflow_run_id: lastRunId,
+            last_run_at: lastRunAt,
+          };
+        });
 
       try {
         const user = userEvent.setup();
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-schedules'));
         await waitFor(() => expect(screen.getByText('Every 60 minutes')).toBeInTheDocument());
 
@@ -1392,91 +1504,94 @@ describe('RunsModule (Workflow Run History)', () => {
       let lastRunAt: string | null = null;
       let lastRunId: string | null = null;
       toastStore.clearToasts();
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_schedule_triggers') {
-            return {
-              rows: [
-                {
-                  id: 'sched_run_now_exact_retry',
-                  workflow_template_id: 'tpl_sched_run_now_exact_retry',
-                  template_name: 'scheduled_run_now_template_v1',
-                  schedule: { type: 'interval', interval_seconds: 3600 },
-                  schedule_summary: 'Every 60 minutes',
-                  context_patch: {},
-                  scope_type: 'tenant',
-                  scope_id: 'org_sched',
-                  enabled: true,
-                  next_run_at: '2026-05-24T01:50:00.000Z',
-                  last_run_at: lastRunAt,
-                  last_run_id: lastRunId,
-                  last_error: null,
-                  last_error_at: null,
-                  notes: 'Exact run retry fixture',
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_directory') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_sched_run_now_exact_retry',
-                  template_id: 'scheduled_run_now_template_v1',
-                  name: 'scheduled_run_now_template_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
-      const getSpy = vi.spyOn(apiMod, 'ui_get_resource_v1').mockImplementation(
-        async (resource: string, id: string) => {
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_schedule_triggers') {
+              return {
+                rows: [
+                  {
+                    id: 'sched_run_now_exact_retry',
+                    workflow_template_id: 'tpl_sched_run_now_exact_retry',
+                    template_name: 'scheduled_run_now_template_v1',
+                    schedule: { type: 'interval', interval_seconds: 3600 },
+                    schedule_summary: 'Every 60 minutes',
+                    context_patch: {},
+                    scope_type: 'tenant',
+                    scope_id: 'org_sched',
+                    enabled: true,
+                    next_run_at: '2026-05-24T01:50:00.000Z',
+                    last_run_at: lastRunAt,
+                    last_run_id: lastRunId,
+                    last_error: null,
+                    last_error_at: null,
+                    notes: 'Exact run retry fixture',
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_run_directory') {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_sched_run_now_exact_retry',
+                    template_id: 'scheduled_run_now_template_v1',
+                    name: 'scheduled_run_now_template_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
+      const getSpy = vi
+        .spyOn(apiMod, 'ui_get_resource_v1')
+        .mockImplementation(async (resource: string, id: string) => {
           if (resource === 'workflow_run_directory' && id === 'wfr_sched_run_now_exact_retry') {
             throw new Error('temporary workflow_run_directory readback miss');
           }
           return originalGetResource(resource, id);
-        },
-      );
-      const runNowSpy = vi.spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1').mockImplementation(async () => {
-        lastRunAt = '2026-05-23T01:50:00.000Z';
-        lastRunId = 'wfr_sched_run_now_exact_retry';
-        return {
-          ok: true,
-          status: 'workflow_started',
-          workflow_schedule_trigger_id: 'sched_run_now_exact_retry',
-          workflow_template_id: 'tpl_sched_run_now_exact_retry',
-          workflow_run_id: lastRunId,
-          last_run_at: lastRunAt,
-        };
-      });
+        });
+      const runNowSpy = vi
+        .spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1')
+        .mockImplementation(async () => {
+          lastRunAt = '2026-05-23T01:50:00.000Z';
+          lastRunId = 'wfr_sched_run_now_exact_retry';
+          return {
+            ok: true,
+            status: 'workflow_started',
+            workflow_schedule_trigger_id: 'sched_run_now_exact_retry',
+            workflow_template_id: 'tpl_sched_run_now_exact_retry',
+            workflow_run_id: lastRunId,
+            last_run_at: lastRunAt,
+          };
+        });
 
       try {
         const user = userEvent.setup();
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-schedules'));
         await waitFor(() => expect(screen.getByText('Every 60 minutes')).toBeInTheDocument());
 
@@ -1505,91 +1620,97 @@ describe('RunsModule (Workflow Run History)', () => {
 
     it('Schedule Run-now preflight failure refreshes schedule readback without creating a workflow run', async () => {
       const originalListResource = apiMod.ui_list_resource_v1;
-      const preflightError = 'workflow_schedule_trigger_preflight: missing object at $.context.binding_payload.task';
+      const preflightError =
+        'workflow_schedule_trigger_preflight: missing object at $.context.binding_payload.task';
       let lastError: string | null = null;
       let lastErrorAt: string | null = null;
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_schedule_triggers') {
-            return {
-              rows: [
-                {
-                  id: 'sched_run_now_preflight',
-                  workflow_template_id: 'tpl_sched_run_now_preflight',
-                  template_name: 'workflow_binding_review_task_v1',
-                  schedule: { type: 'interval', interval_seconds: 3600 },
-                  schedule_summary: 'Every 60 minutes',
-                  context_patch: {},
-                  scope_type: 'tenant',
-                  scope_id: 'org_sched',
-                  enabled: true,
-                  next_run_at: '2026-05-24T01:50:00.000Z',
-                  last_run_at: null,
-                  last_run_id: null,
-                  last_error: lastError,
-                  last_error_at: lastErrorAt,
-                  notes: 'Run-now preflight fixture',
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_directory') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_sched_run_now_preflight',
-                  template_id: 'workflow_binding_review_task_v1',
-                  name: 'workflow_binding_review_task_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
-      const runNowSpy = vi.spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1').mockImplementation(async () => {
-        lastError = preflightError;
-        lastErrorAt = '2026-05-24T01:50:00.000Z';
-        return {
-          ok: true,
-          status: 'preflight_failed',
-          workflow_schedule_trigger_id: 'sched_run_now_preflight',
-          workflow_template_id: 'tpl_sched_run_now_preflight',
-          workflow_run_id: null,
-          last_run_at: null,
-          last_error: preflightError,
-          last_error_at: lastErrorAt,
-        };
-      });
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_schedule_triggers') {
+              return {
+                rows: [
+                  {
+                    id: 'sched_run_now_preflight',
+                    workflow_template_id: 'tpl_sched_run_now_preflight',
+                    template_name: 'workflow_binding_review_task_v1',
+                    schedule: { type: 'interval', interval_seconds: 3600 },
+                    schedule_summary: 'Every 60 minutes',
+                    context_patch: {},
+                    scope_type: 'tenant',
+                    scope_id: 'org_sched',
+                    enabled: true,
+                    next_run_at: '2026-05-24T01:50:00.000Z',
+                    last_run_at: null,
+                    last_run_id: null,
+                    last_error: lastError,
+                    last_error_at: lastErrorAt,
+                    notes: 'Run-now preflight fixture',
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_run_directory') {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_sched_run_now_preflight',
+                    template_id: 'workflow_binding_review_task_v1',
+                    name: 'workflow_binding_review_task_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
+      const runNowSpy = vi
+        .spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1')
+        .mockImplementation(async () => {
+          lastError = preflightError;
+          lastErrorAt = '2026-05-24T01:50:00.000Z';
+          return {
+            ok: true,
+            status: 'preflight_failed',
+            workflow_schedule_trigger_id: 'sched_run_now_preflight',
+            workflow_template_id: 'tpl_sched_run_now_preflight',
+            workflow_run_id: null,
+            last_run_at: null,
+            last_error: preflightError,
+            last_error_at: lastErrorAt,
+          };
+        });
 
       try {
         const user = userEvent.setup();
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-schedules'));
         await waitFor(() => expect(screen.getByText('Every 60 minutes')).toBeInTheDocument());
-        const runReadsBefore = listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length;
+        const runReadsBefore = listSpy.mock.calls.filter(
+          (call) => call[0] === 'workflow_run_directory',
+        ).length;
 
         const kebabs = await screen.findAllByRole('button', { name: /Row actions/ });
         await user.click(kebabs[0]!);
@@ -1598,12 +1719,16 @@ describe('RunsModule (Workflow Run History)', () => {
         await waitFor(() => expect(runNowSpy).toHaveBeenCalledWith('sched_run_now_preflight'));
         const readback = await screen.findByTestId('workflow-schedule-run-now-readback');
         expect(within(readback).getByText(/Setup check failed/i)).toBeInTheDocument();
-        expect(within(readback).getByText(/The run needs attention before it can finish/i)).toBeInTheDocument();
-        expect(within(readback).getByText(/Workflow run/i).nextElementSibling).toHaveTextContent(/Waiting for saved data/i);
-        expect(within(readback).getByText(/Last run/i).nextElementSibling).toHaveTextContent('—');
-        expect(listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length).toBeLessThanOrEqual(
-          runReadsBefore + 1,
+        expect(
+          within(readback).getByText(/The run needs attention before it can finish/i),
+        ).toBeInTheDocument();
+        expect(within(readback).getByText(/Workflow run/i).nextElementSibling).toHaveTextContent(
+          /Waiting for saved data/i,
         );
+        expect(within(readback).getByText(/Last run/i).nextElementSibling).toHaveTextContent('—');
+        expect(
+          listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length,
+        ).toBeLessThanOrEqual(runReadsBefore + 1);
       } finally {
         runNowSpy.mockRestore();
         listSpy.mockRestore();
@@ -1613,141 +1738,147 @@ describe('RunsModule (Workflow Run History)', () => {
     it('Schedule payload repair clears preflight readback and can run the repaired schedule without reload', async () => {
       const originalListResource = apiMod.ui_list_resource_v1;
       let contextPatch: Record<string, unknown> = {};
-      let lastError: string | null = 'workflow_schedule_trigger_preflight: missing object at $.context.binding_payload.task';
+      let lastError: string | null =
+        'workflow_schedule_trigger_preflight: missing object at $.context.binding_payload.task';
       let lastErrorAt: string | null = '2026-05-24T01:50:00.000Z';
       let updatedAt = '2026-05-24T01:40:00.000Z';
       let lastRunAt: string | null = null;
       let lastRunId: string | null = null;
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_schedule_triggers') {
-            return {
-              rows: [
-                {
-                  id: 'sched_payload_repair',
-                  workflow_template_id: 'tpl_payload_repair',
-                  template_name: 'workflow_binding.marketing_lead.review_requested.global.v1',
-                  schedule: { type: 'interval', interval_seconds: 3600 },
-                  schedule_summary: 'Every 60 minutes',
-                  context_patch: contextPatch,
-                  scope_type: 'tenant',
-                  scope_id: 'org_sched',
-                  enabled: true,
-                  next_run_at: '2026-05-24T01:50:00.000Z',
-                  last_run_at: lastRunAt,
-                  last_run_id: lastRunId,
-                  last_error: lastError,
-                  last_error_at: lastErrorAt,
-                  updated_at: updatedAt,
-                  notes: 'Payload repair fixture',
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_directory') {
-            return {
-              rows: lastRunId
-                ? [
-                    {
-                      id: lastRunId,
-                      run_id: 'WFR-REPAIRED',
-                      template_id: 'tpl_payload_repair',
-                      workflow_template_id: 'tpl_payload_repair',
-                      template_name: 'workflow_binding.marketing_lead.review_requested.global.v1',
-                      started_at: lastRunAt,
-                      completed_at: null,
-                      duration_ms: null,
-                      status: 'pending',
-                      workflow_status: 'pending',
-                      failure_reason: null,
-                      error: null,
-                      triggered_by: 'schedule',
-                      correlation_id: 'cor_payload_repair',
-                    },
-                  ]
-                : [],
-              total: lastRunId ? 1 : 0,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_payload_repair',
-                  template_id: 'workflow_binding.marketing_lead.review_requested.global.v1',
-                  name: 'workflow_binding.marketing_lead.review_requested.global.v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
-      const repairSpy = vi.spyOn(apiMod, 'ui_repair_workflow_schedule_task_payload_v1').mockImplementation(async () => {
-        contextPatch = {
-          binding_payload: {
-            task: {
-              task_type_key: 'marketing_lead_followup',
-              organization_id: 'org_sched',
-              queue_key: 'default',
-            },
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_schedule_triggers') {
+              return {
+                rows: [
+                  {
+                    id: 'sched_payload_repair',
+                    workflow_template_id: 'tpl_payload_repair',
+                    template_name: 'workflow_binding.marketing_lead.review_requested.global.v1',
+                    schedule: { type: 'interval', interval_seconds: 3600 },
+                    schedule_summary: 'Every 60 minutes',
+                    context_patch: contextPatch,
+                    scope_type: 'tenant',
+                    scope_id: 'org_sched',
+                    enabled: true,
+                    next_run_at: '2026-05-24T01:50:00.000Z',
+                    last_run_at: lastRunAt,
+                    last_run_id: lastRunId,
+                    last_error: lastError,
+                    last_error_at: lastErrorAt,
+                    updated_at: updatedAt,
+                    notes: 'Payload repair fixture',
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_run_directory') {
+              return {
+                rows: lastRunId
+                  ? [
+                      {
+                        id: lastRunId,
+                        run_id: 'WFR-REPAIRED',
+                        template_id: 'tpl_payload_repair',
+                        workflow_template_id: 'tpl_payload_repair',
+                        template_name: 'workflow_binding.marketing_lead.review_requested.global.v1',
+                        started_at: lastRunAt,
+                        completed_at: null,
+                        duration_ms: null,
+                        status: 'pending',
+                        workflow_status: 'pending',
+                        failure_reason: null,
+                        error: null,
+                        triggered_by: 'schedule',
+                        correlation_id: 'cor_payload_repair',
+                      },
+                    ]
+                  : [],
+                total: lastRunId ? 1 : 0,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_payload_repair',
+                    template_id: 'workflow_binding.marketing_lead.review_requested.global.v1',
+                    name: 'workflow_binding.marketing_lead.review_requested.global.v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_run_triggers' || resource === 'workflow_run_steps') {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
           },
-        };
-        lastError = null;
-        lastErrorAt = null;
-        updatedAt = '2026-05-24T02:00:00.000Z';
-        return {
-          ok: true,
-          status: 'payload_repaired',
-          workflow_schedule_trigger_id: 'sched_payload_repair',
-          workflow_template_id: 'tpl_payload_repair',
-          workflow_template_step_id: 'step_payload_repair',
-          operation_name: 'binding_marketing_lead_review_task',
-          task_type_key: 'marketing_lead_followup',
-          queue_key: 'default',
-          priority: 50,
-          sla_minutes: null,
-          resource_type: 'marketing_lead_request',
-          resource_id: null,
-          updated_at: updatedAt,
-          context_patch: contextPatch,
-        };
-      });
-      const runNowSpy = vi.spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1').mockImplementation(async () => {
-        lastRunAt = '2026-05-24T02:01:00.000Z';
-        lastRunId = 'wfr_payload_repair';
-        return {
-          ok: true,
-          status: 'workflow_started',
-          workflow_schedule_trigger_id: 'sched_payload_repair',
-          workflow_template_id: 'tpl_payload_repair',
-          workflow_run_id: lastRunId,
-          last_run_at: lastRunAt,
-        };
-      });
+        );
+      const repairSpy = vi
+        .spyOn(apiMod, 'ui_repair_workflow_schedule_task_payload_v1')
+        .mockImplementation(async () => {
+          contextPatch = {
+            binding_payload: {
+              task: {
+                task_type_key: 'marketing_lead_followup',
+                organization_id: 'org_sched',
+                queue_key: 'default',
+              },
+            },
+          };
+          lastError = null;
+          lastErrorAt = null;
+          updatedAt = '2026-05-24T02:00:00.000Z';
+          return {
+            ok: true,
+            status: 'payload_repaired',
+            workflow_schedule_trigger_id: 'sched_payload_repair',
+            workflow_template_id: 'tpl_payload_repair',
+            workflow_template_step_id: 'step_payload_repair',
+            operation_name: 'binding_marketing_lead_review_task',
+            task_type_key: 'marketing_lead_followup',
+            queue_key: 'default',
+            priority: 50,
+            sla_minutes: null,
+            resource_type: 'marketing_lead_request',
+            resource_id: null,
+            updated_at: updatedAt,
+            context_patch: contextPatch,
+          };
+        });
+      const runNowSpy = vi
+        .spyOn(apiMod, 'ui_run_workflow_schedule_trigger_v1')
+        .mockImplementation(async () => {
+          lastRunAt = '2026-05-24T02:01:00.000Z';
+          lastRunId = 'wfr_payload_repair';
+          return {
+            ok: true,
+            status: 'workflow_started',
+            workflow_schedule_trigger_id: 'sched_payload_repair',
+            workflow_template_id: 'tpl_payload_repair',
+            workflow_run_id: lastRunId,
+            last_run_at: lastRunAt,
+          };
+        });
 
       try {
         const user = userEvent.setup();
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
-        await waitFor(
-          () => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(),
-          { timeout: 4000 },
-        );
+        await waitFor(() => expect(screen.getByTestId('wf-runs-tab-schedules')).toBeInTheDocument(), {
+          timeout: 4000,
+        });
         await user.click(screen.getByTestId('wf-runs-tab-schedules'));
         await waitFor(() => expect(screen.getByText('Every 60 minutes')).toBeInTheDocument());
 
@@ -1760,9 +1891,7 @@ describe('RunsModule (Workflow Run History)', () => {
         expect(within(repairReadback).getByText(/Task details repaired/i)).toBeInTheDocument();
         expect(within(repairReadback).getByText('marketing_lead_followup')).toBeInTheDocument();
         expect(within(repairReadback).getByText('binding_marketing_lead_review_task')).toBeInTheDocument();
-        expect(
-          within(repairReadback).getByText(/Saved task details are present/i),
-        ).toBeInTheDocument();
+        expect(within(repairReadback).getByText(/Saved task details are present/i)).toBeInTheDocument();
 
         await user.click(within(repairReadback).getByRole('button', { name: /Run repaired schedule/i }));
 
@@ -1797,9 +1926,7 @@ describe('RunsModule (Workflow Run History)', () => {
       // template name (sourced via the directory projection FK join).
       await waitFor(() => expect(screen.getByText('WFR-3220')).toBeInTheDocument());
       await user.click(screen.getByText('WFR-3220'));
-      await waitFor(() =>
-        expect(screen.getAllByText(/Shipment amend & cancel/).length).toBeGreaterThan(0),
-      );
+      await waitFor(() => expect(screen.getAllByText(/Shipment amend & cancel/).length).toBeGreaterThan(0));
     });
   });
 
@@ -1897,49 +2024,51 @@ describe('RunsModule (Workflow Run History)', () => {
 
     it('updates the open drawer step timeline after replay without a browser reload', async () => {
       const originalListResource = apiMod.ui_list_resource_v1;
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_run_directory') {
-            return {
-              rows: [
-                {
-                  id: 'wfr_3220',
-                  run_id: 'WFR-3220',
-                  template_id: 'tpl_live_replay_refresh',
-                  workflow_template_id: 'tpl_live_replay_refresh',
-                  template_name: 'api_gateway_live_replay_refresh_v1',
-                  started_at: '2026-05-12T20:00:00.000Z',
-                  duration_ms: null,
-                  status: 'in_progress',
-                  workflow_status: 'in_progress',
-                  triggered_by: 'api',
-                  correlation_id: 'corr-live-replay-refresh',
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_live_replay_refresh',
-                  template_id: 'api_gateway_live_replay_refresh_v1',
-                  name: 'api_gateway_live_replay_refresh_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_run_directory') {
+              return {
+                rows: [
+                  {
+                    id: 'wfr_3220',
+                    run_id: 'WFR-3220',
+                    template_id: 'tpl_live_replay_refresh',
+                    workflow_template_id: 'tpl_live_replay_refresh',
+                    template_name: 'api_gateway_live_replay_refresh_v1',
+                    started_at: '2026-05-12T20:00:00.000Z',
+                    duration_ms: null,
+                    status: 'in_progress',
+                    workflow_status: 'in_progress',
+                    triggered_by: 'api',
+                    correlation_id: 'corr-live-replay-refresh',
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_live_replay_refresh',
+                    template_id: 'api_gateway_live_replay_refresh_v1',
+                    name: 'api_gateway_live_replay_refresh_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
       const completedStepReadback = {
         workflow_run_id: 'wfr_3220',
         total: 1,
@@ -1986,13 +2115,19 @@ describe('RunsModule (Workflow Run History)', () => {
         await user.click(screen.getByText('WFR-3220'));
         const drawer = await screen.findByRole('dialog');
         await waitFor(() =>
-          expect(within(drawer).getAllByText(/workflow_step_status\/pending|Pending/).length).toBeGreaterThan(0),
+          expect(within(drawer).getAllByText(/workflow_step_status\/pending|Pending/).length).toBeGreaterThan(
+            0,
+          ),
         );
 
-        const directoryReadsBeforeReplay = listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length;
+        const directoryReadsBeforeReplay = listSpy.mock.calls.filter(
+          (call) => call[0] === 'workflow_run_directory',
+        ).length;
         await user.click(within(drawer).getByRole('button', { name: /^Replay run$/ }));
         await waitFor(() =>
-          expect(within(drawer).getAllByText(/workflow_step_status\/completed|Completed/).length).toBeGreaterThan(0),
+          expect(
+            within(drawer).getAllByText(/workflow_step_status\/completed|Completed/).length,
+          ).toBeGreaterThan(0),
         );
         expect(startSpy).toHaveBeenCalledWith(
           'tpl_live_replay_refresh',
@@ -2003,9 +2138,9 @@ describe('RunsModule (Workflow Run History)', () => {
           }),
         );
         await waitFor(() =>
-          expect(listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length).toBeGreaterThan(
-            directoryReadsBeforeReplay,
-          ),
+          expect(
+            listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_directory').length,
+          ).toBeGreaterThan(directoryReadsBeforeReplay),
         );
       } finally {
         stepsSpy.mockRestore();
@@ -2016,59 +2151,61 @@ describe('RunsModule (Workflow Run History)', () => {
 
     it('renders missing run start time as empty instead of an epoch date in the drawer', async () => {
       const originalListResource = apiMod.ui_list_resource_v1;
-      const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(
-        async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-          if (resource === 'workflow_run_directory') {
-            return {
-              rows: [
-                {
-                  id: 'wfr_missing_started_at',
-                  run_id: 'WFR-NOSTART',
-                  template_id: 'tpl_missing_started_at',
-                  workflow_template_id: 'tpl_missing_started_at',
-                  template_name: 'missing_started_at_v1',
-                  started_at: null,
-                  completed_at: null,
-                  duration_ms: null,
-                  status: 'cancelled',
-                  workflow_status: 'cancelled',
-                  triggered_by: 'manual',
-                  correlation_id: null,
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (resource === 'workflow_templates') {
-            return {
-              rows: [
-                {
-                  id: 'tpl_missing_started_at',
-                  template_id: 'missing_started_at_v1',
-                  name: 'missing_started_at_v1',
-                  version: '1',
-                  steps: [],
-                },
-              ],
-              total: 1,
-              page: 0,
-              page_size: 50,
-            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
-          }
-          if (
-            resource === 'workflow_run_triggers' ||
-            resource === 'workflow_schedule_triggers' ||
-            resource === 'workflow_run_steps'
-          ) {
-            return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
-              ReturnType<typeof apiMod.ui_list_resource_v1>
-            >;
-          }
-          return originalListResource(resource, opts);
-        },
-      );
+      const listSpy = vi
+        .spyOn(apiMod, 'ui_list_resource_v1')
+        .mockImplementation(
+          async (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+            if (resource === 'workflow_run_directory') {
+              return {
+                rows: [
+                  {
+                    id: 'wfr_missing_started_at',
+                    run_id: 'WFR-NOSTART',
+                    template_id: 'tpl_missing_started_at',
+                    workflow_template_id: 'tpl_missing_started_at',
+                    template_name: 'missing_started_at_v1',
+                    started_at: null,
+                    completed_at: null,
+                    duration_ms: null,
+                    status: 'cancelled',
+                    workflow_status: 'cancelled',
+                    triggered_by: 'manual',
+                    correlation_id: null,
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (resource === 'workflow_templates') {
+              return {
+                rows: [
+                  {
+                    id: 'tpl_missing_started_at',
+                    template_id: 'missing_started_at_v1',
+                    name: 'missing_started_at_v1',
+                    version: '1',
+                    steps: [],
+                  },
+                ],
+                total: 1,
+                page: 0,
+                page_size: 50,
+              } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>;
+            }
+            if (
+              resource === 'workflow_run_triggers' ||
+              resource === 'workflow_schedule_triggers' ||
+              resource === 'workflow_run_steps'
+            ) {
+              return { rows: [], total: 0, page: 0, page_size: 50 } as Awaited<
+                ReturnType<typeof apiMod.ui_list_resource_v1>
+              >;
+            }
+            return originalListResource(resource, opts);
+          },
+        );
 
       try {
         const user = userEvent.setup();
@@ -2091,7 +2228,9 @@ describe('RunsModule (Workflow Run History)', () => {
       const filter = await screen.findByRole('option', { name: /Filter by template/ });
       await user.click(filter);
       await waitFor(() => expect(screen.getByText('Filtered by template')).toBeInTheDocument());
-      expect(screen.getByRole('tab', { name: /Workflow runs/ })).toHaveTextContent(/Runs\s+·\s+\d+\s+\/\s+\d+/);
+      expect(screen.getByRole('tab', { name: /Workflow runs/ })).toHaveTextContent(
+        /Runs\s+·\s+\d+\s+\/\s+\d+/,
+      );
       expect(window.location.search).toContain('template=');
     });
   });
@@ -2143,8 +2282,18 @@ describe('RunsModule (Workflow Run History)', () => {
         workflow_run_id: 'wfr_3220',
         total: 2,
         rows: [
-          { id: 'wfs_replay_timer_1', step_id: 'st_1', step_status: 'completed' as const, duration_ms: 120_000 },
-          { id: 'wfs_replay_timer_2', step_id: 'st_2', step_status: 'completed' as const, duration_ms: 120_000 },
+          {
+            id: 'wfs_replay_timer_1',
+            step_id: 'st_1',
+            step_status: 'completed' as const,
+            duration_ms: 120_000,
+          },
+          {
+            id: 'wfs_replay_timer_2',
+            step_id: 'st_2',
+            step_status: 'completed' as const,
+            duration_ms: 120_000,
+          },
         ],
       });
       const startSpy = vi.spyOn(apiMod, 'start_workflow_run').mockResolvedValue({
