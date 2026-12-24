@@ -338,7 +338,7 @@ describe('public CI workflow contract', () => {
     const consoleIndex = steps.findIndex(step => step.id === 'console_readiness');
     const labelIndex = steps.findIndex(step => step.id === 'console-label-print');
     expect(shellLines(steps[backendIndex].run)).toContain(
-      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer api-caller',
+      'node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer api-caller public-shipment-tracking',
     );
     expect(consoleIndex).toBeGreaterThan(backendIndex);
     expect(labelIndex).toBeGreaterThan(steps.findIndex(step => step.id === 'shipment_build'));
