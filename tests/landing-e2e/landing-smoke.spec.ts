@@ -6,7 +6,7 @@ import {
   mockTurnstile,
   patchRuntimeConfig,
   routePayload,
-  routePayloadWithDelay,
+  holdRoutePayload,
 } from "./helpers";
 
 test.describe("landing smoke", () => {
@@ -258,6 +258,7 @@ test.describe("landing smoke", () => {
 
   test("releases the contact guard after a failed request and allows retry", async ({ page }) => {
     let contactCalls = 0;
+    const pending = holdRoutePayload({ ok: false }, 500);
     await patchRuntimeConfig(page, {
       contactEndpoint: LANDING_CONTACT_ENDPOINT_MOCK,
       turnstileSiteKey: "",
@@ -265,7 +266,7 @@ test.describe("landing smoke", () => {
     await mockContactEndpoint(page, async (route) => {
       contactCalls += 1;
       if (contactCalls === 1) {
-        await routePayloadWithDelay({ ok: false }, 500, 200)(route);
+        await pending.respond(route);
         return;
       }
       await routePayload({ ok: true }, 200)(route);
@@ -282,7 +283,9 @@ test.describe("landing smoke", () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
 
+    await expect.poll(() => contactCalls).toBe(1);
     await expect(contactForm.locator('button[type="submit"]')).toBeDisabled();
+    pending.release();
     await expect(page.locator("[data-contact-status]")).toContainText("Something went wrong");
     await expect(contactForm.locator('button[type="submit"]')).toBeEnabled();
     expect(contactCalls).toBe(1);

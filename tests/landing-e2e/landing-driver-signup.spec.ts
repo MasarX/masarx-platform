@@ -8,7 +8,6 @@ import {
   patchRuntimeConfig,
   readSelectOptions,
   routePayload,
-  routePayloadWithDelay,
 } from "./helpers";
 import { captureEvidenceIfRequested } from "../shared/evidence";
 
@@ -315,7 +314,14 @@ async function openDocumentReturn(page: import("@playwright/test").Page, locale:
 for (const locale of ["en", "ar"]) {
   test.describe("requested-document return " + locale, () => {
     test("opens the document form when the status mock is delayed", async ({ page }) => {
-      await openDocumentReturn(page, locale, routePayloadWithDelay(documentStatus, 200, 1_500));
+      let statusCalls = 0;
+      await openDocumentReturn(page, locale, async (route) => {
+        statusCalls += 1;
+        await expect(page.locator('[data-driver-status-form] button[type="submit"]')).toBeDisabled();
+        await expect(page.locator("[data-driver-documents-form]")).toBeHidden();
+        await routePayload(documentStatus, 200)(route);
+      });
+      expect(statusCalls).toBe(1);
     });
 
     test("same-request complete return uses POST and renders localized submitted-not-approved state", async ({ page }) => {

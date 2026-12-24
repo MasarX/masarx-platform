@@ -5,7 +5,7 @@ import {
   mockTurnstile,
   patchRuntimeConfig,
   routePayload,
-  routePayloadWithDelay,
+  holdRoutePayload,
 } from "./helpers";
 
 const trackingPayload = {
@@ -138,6 +138,7 @@ test.describe("landing tracking", () => {
 
   test("guards lookup submission while the tracking request is in flight", async ({ page }) => {
     let lookupCalls = 0;
+    const pending = holdRoutePayload({ ok: true, step: "verify", verification: { phone_digits: 3 } });
     await patchRuntimeConfig(page, {
       trackingEndpoint: LANDING_TRACKING_ENDPOINT_MOCK,
       turnstileSiteKey: "",
@@ -146,7 +147,7 @@ test.describe("landing tracking", () => {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith("/lookup")) {
         lookupCalls += 1;
-        await routePayloadWithDelay({ ok: true, step: "verify", verification: { phone_digits: 3 } }, 200, 200)(route);
+        await pending.respond(route);
         return;
       }
       await routePayload({ ok: false, error: { code: "not_found" } }, 404)(route);
@@ -159,7 +160,9 @@ test.describe("landing tracking", () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
 
+    await expect.poll(() => lookupCalls).toBe(1);
     await expect(page.locator('[data-track-lookup-form] button[type="submit"]')).toBeDisabled();
+    pending.release();
     await expect(page.locator('[data-track-stage="verify"]')).toBeVisible();
     await expect(page.locator('[data-track-lookup-form] button[type="submit"]')).toBeEnabled();
     expect(lookupCalls).toBe(1);
@@ -167,6 +170,7 @@ test.describe("landing tracking", () => {
 
   test("guards verification submission while the tracking request is in flight", async ({ page }) => {
     let verifyCalls = 0;
+    const pending = holdRoutePayload({ ...trackingPayload, session_token: "sess-demo-verify-guard" });
     await patchRuntimeConfig(page, {
       trackingEndpoint: LANDING_TRACKING_ENDPOINT_MOCK,
       turnstileSiteKey: "",
@@ -179,7 +183,7 @@ test.describe("landing tracking", () => {
       }
       if (url.pathname.endsWith("/verify")) {
         verifyCalls += 1;
-        await routePayloadWithDelay({ ...trackingPayload, session_token: "sess-demo-verify-guard" }, 200, 200)(route);
+        await pending.respond(route);
         return;
       }
       await routePayload({ ok: false, error: { code: "not_found" } }, 404)(route);
@@ -195,7 +199,9 @@ test.describe("landing tracking", () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
 
+    await expect.poll(() => verifyCalls).toBe(1);
     await expect(page.locator('[data-track-verify-form] button[type="submit"]')).toBeDisabled();
+    pending.release();
     await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
     await expect(page.locator('[data-track-verify-form] button[type="submit"]')).toBeEnabled();
     expect(verifyCalls).toBe(1);
@@ -359,6 +365,13 @@ test.describe("landing tracking", () => {
 
   test("guards verified-session request submission while the mutation is in flight", async ({ page }) => {
     let mutationCalls = 0;
+    const pending = holdRoutePayload({
+      ok: true,
+      submitted: true,
+      outcome: "applied",
+      support_case_id: "11111111-1111-1111-1111-111111111111",
+      tracking: trackingPayload.tracking,
+    });
     await patchRuntimeConfig(page, {
       trackingEndpoint: LANDING_TRACKING_ENDPOINT_MOCK,
       turnstileSiteKey: "",
@@ -379,17 +392,7 @@ test.describe("landing tracking", () => {
         mutationCalls += 1;
         expect(body.session_token).toBe("sess-demo-mutation-guard");
         expect(body.request_type).toBe("reschedule_date");
-        await routePayloadWithDelay(
-          {
-            ok: true,
-            submitted: true,
-            outcome: "applied",
-            support_case_id: "11111111-1111-1111-1111-111111111111",
-            tracking: trackingPayload.tracking,
-          },
-          200,
-          200,
-        )(route);
+        await pending.respond(route);
         return;
       }
       await routePayload({ ok: false, error: { code: "not_found" } }, 404)(route);
@@ -409,7 +412,9 @@ test.describe("landing tracking", () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
 
+    await expect.poll(() => mutationCalls).toBe(1);
     await expect(page.locator('[data-track-reschedule-form] button[type="submit"]')).toBeDisabled();
+    pending.release();
     await expect(page.locator("[data-track-reschedule-status]")).toContainText("Change applied");
     await expect(page.locator('[data-track-reschedule-form] button[type="submit"]')).toBeEnabled();
     expect(mutationCalls).toBe(1);
@@ -417,6 +422,12 @@ test.describe("landing tracking", () => {
 
   test("guards location-change submission while the mutation is in flight", async ({ page }) => {
     let mutationCalls = 0;
+    const pending = holdRoutePayload({
+      ok: true,
+      submitted: true,
+      outcome: "pending_review",
+      support_case_id: "11111111-1111-1111-1111-111111111111",
+    });
     await patchRuntimeConfig(page, {
       trackingEndpoint: LANDING_TRACKING_ENDPOINT_MOCK,
       turnstileSiteKey: "",
@@ -439,16 +450,7 @@ test.describe("landing tracking", () => {
         expect(body.request_type).toBe("location_change");
         expect(body.payload?.map_pin?.lat).toEqual(expect.any(Number));
         expect(body.payload?.map_pin?.lng).toEqual(expect.any(Number));
-        await routePayloadWithDelay(
-          {
-            ok: true,
-            submitted: true,
-            outcome: "pending_review",
-            support_case_id: "11111111-1111-1111-1111-111111111111",
-          },
-          200,
-          200,
-        )(route);
+        await pending.respond(route);
         return;
       }
       await routePayload({ ok: false, error: { code: "not_found" } }, 404)(route);
@@ -475,7 +477,9 @@ test.describe("landing tracking", () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
 
+    await expect.poll(() => mutationCalls).toBe(1);
     await expect(page.locator('[data-track-location-form] button[type="submit"]')).toBeDisabled();
+    pending.release();
     await expect(page.locator('[data-track-location-status]')).toContainText("sent for review");
     await expect(page.locator('[data-track-location-form] button[type="submit"]')).toBeEnabled();
     expect(mutationCalls).toBe(1);
@@ -964,6 +968,7 @@ test.describe("landing tracking", () => {
   });
 
   test("keeps reschedule disabled when the mutation readback removes availability", async ({ page }) => {
+    let mutationCalls = 0;
     await patchRuntimeConfig(page, {
       trackingEndpoint: LANDING_TRACKING_ENDPOINT_MOCK,
       turnstileSiteKey: "",
@@ -981,8 +986,9 @@ test.describe("landing tracking", () => {
         return;
       }
       if (url.pathname.endsWith("/request")) {
+        mutationCalls += 1;
         expect(body.request_type).toBe("reschedule_date");
-        await routePayloadWithDelay(
+        await routePayload(
           {
             ok: true,
             submitted: true,
@@ -999,7 +1005,6 @@ test.describe("landing tracking", () => {
               },
             },
           },
-          200,
           200,
         )(route);
         return;
@@ -1023,6 +1028,7 @@ test.describe("landing tracking", () => {
     await expect(rescheduleForm.locator('select[name="requested_date"]')).toBeDisabled();
     await expect(rescheduleForm.locator('textarea[name="notes"]')).toBeDisabled();
     await expect(rescheduleForm.locator('button[type="submit"]')).toBeDisabled();
+    expect(mutationCalls).toBe(1);
   });
 
   test("uses hidden turnstile response input as a token fallback", async ({ page }) => {
