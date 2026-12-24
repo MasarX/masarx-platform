@@ -40,9 +40,9 @@ test('sweep provisioning has one canonical DEV main dispatch job and only upload
   expect(job.steps[0].with['persist-credentials']).toBe(false);
   expect(job.steps[1].uses).toBe(database.steps.find(step => step.uses?.startsWith('actions/setup-node')).uses);
   expect(job.steps.filter(step => step.uses).every(step => /@[0-9a-f]{40}$/.test(step.uses))).toBe(true);
-  expect(job.steps.at(-1).with).toEqual({
+  expect(job.steps.at(-2).with).toEqual({
     name: 'dev-sweep-credentials', path: '${{ runner.temp }}/dev-sweep-credentials.cms',
-    'if-no-files-found': 'error', 'retention-days': 1,
+    'if-no-files-found': 'error', 'retention-days': 1, 'include-hidden-files': false,
   });
   for (const path of readdirSync(join(root, '.github/workflows')).filter(path => path !== 'dev-sweep-users.yml')) {
     expect(read(`.github/workflows/${path}`)).not.toMatch(/dev-sweep-users\.(?:yml|mjs)|dev-sweep-credentials/);
