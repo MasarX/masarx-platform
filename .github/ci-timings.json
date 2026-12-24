@@ -1288,6 +1288,8 @@
           ".github/workflows/deploy.yml/database-dry-run",
           ".github/workflows/dev-edge-startup.yml/startup",
           ".github/workflows/dev-executor-plan-diagnostic.yml/executor-plan",
+          ".github/workflows/dev-executor-plan-diagnostic.yml/recovery-result",
+          ".github/workflows/dev-executor-plan-diagnostic.yml/recovery-scope",
           ".github/workflows/dev-outbound-probe.yml/probe",
           ".github/workflows/dev-sweep-users.yml/provision",
           ".github/workflows/dev-sweep-capture.yml/capture",

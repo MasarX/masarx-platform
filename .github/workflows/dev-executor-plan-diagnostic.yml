@@ -8,7 +8,7 @@ name: DEV executor plan diagnostic
         type: choice
         required: true
         default: executor-plan
-        options: [executor-plan, find-extent-acl, extension-public-acl, outbound-wake-readback]
+        options: [executor-plan, find-extent-acl, extension-public-acl, outbound-wake-readback, recovery-report]
       probe_run_id:
         description: DEV outbound probe run ID for outbound-wake-readback
         type: number
@@ -29,8 +29,35 @@ env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
+  recovery-scope:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      inputs.mode == 'recovery-report' && github.run_attempt == '1'
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      proof: ${{ steps.scope.outputs.proof }}
+    steps:
+      - id: scope
+        shell: bash
+        env:
+          FALLBACK_PRESENT: ${{ toJSON(secrets.DEV_RECOVERY_BINDING != '') }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main &&
+             "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ &&
+             "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$FALLBACK_PRESENT" == false ]] || exit 1
+          printf 'proof=absent:%s:%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
   executor-plan:
-    if: github.ref == 'refs/heads/main'
+    needs: recovery-scope
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !cancelled() &&
+      ((inputs.mode != 'recovery-report' && needs.recovery-scope.result == 'skipped') ||
+      (inputs.mode == 'recovery-report' && github.run_attempt == '1' &&
+      needs.recovery-scope.result == 'success' &&
+      needs.recovery-scope.outputs.proof == format('absent:{0}:{1}:{2}', github.run_id, github.run_attempt, github.sha)))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment:
@@ -47,13 +74,16 @@ jobs:
           DIAGNOSTIC_MODE: ${{ inputs.mode }}
           PROBE_RUN_ID: ${{ inputs.probe_run_id }}
           PROBE_RUN_ATTEMPT: ${{ inputs.probe_run_attempt }}
+          RECOVERY_PREFLIGHT_RESULT: ${{ needs.recovery-scope.result }}
+          RECOVERY_SCOPE_PROOF: ${{ needs.recovery-scope.outputs.proof }}
+          DEV_RECOVERY_BINDING: ${{ inputs.mode == 'recovery-report' && secrets.DEV_RECOVERY_BINDING || '' }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: |
           set -euo pipefail
           case "$DIAGNOSTIC_MODE" in
-            executor-plan|find-extent-acl|extension-public-acl|outbound-wake-readback) ;;
+            executor-plan|find-extent-acl|extension-public-acl|outbound-wake-readback|recovery-report) ;;
             *) exit 1 ;;
           esac
           unreadable() {
@@ -65,6 +95,13 @@ jobs:
             unreadable probe-run
           fi
           [[ "$SUPABASE_PROJECT_REF" =~ ^[a-z]{20}$ && -n "$SUPABASE_ACCESS_TOKEN" && -n "$PGPASSWORD" ]] || unreadable configuration
+          if [[ "$DIAGNOSTIC_MODE" == recovery-report ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+               -z "$PROBE_RUN_ID" && "$PROBE_RUN_ATTEMPT" == 1 ]] || unreadable inputs
+            recovery=scripts/deploy/dev-recovery-report.cjs
+            node "$recovery" custody 2>/dev/null || unreadable custody
+            RECOVERY_EXPECTED="$(node "$recovery" prepare 2>/dev/null)" || unreadable baseline
+          fi
           printf '::add-mask::%s\n' "$SUPABASE_PROJECT_REF"
           pooler="$(
             printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" |
@@ -80,6 +117,23 @@ jobs:
               PGSSLMODE=verify-full PGSSLROOTCERT="$ca_file" PGGSSENCMODE=disable PGCONNECT_TIMEOUT=8 \
               timeout 20s psql -X -w -A -q -t -v ON_ERROR_STOP=1 "$@" 2>/dev/null
           }
+          if [[ "$DIAGNOSTIC_MODE" == recovery-report ]]; then
+            RECOVERY_POOLER="$pooler" node "$recovery" primary 2>/dev/null || unreadable binding
+            unset DEV_RECOVERY_BINDING
+            report="$(RECOVERY_EXPECTED="$RECOVERY_EXPECTED" read_catalog \
+              -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL statement_timeout = '8s'; SET LOCAL search_path = pg_catalog; SET LOCAL log_parameter_max_length_on_error = 0;" \
+              -f scripts/deploy/dev-recovery-report.sql \
+              -c 'ROLLBACK;' -c '\echo :recovery_report' |
+              RECOVERY_EXPECTED="$RECOVERY_EXPECTED" node "$recovery" validate 2>/dev/null |
+              jq -sce 'select(length == 1) | .[0] | select(type == "object" and length == 13
+                and (.version_count | type == "number") and (.latest_version | test("\\A[0-9]{14}\\z"))
+                and all(.history_matches, .signatures_match, .definitions_match, .grants_match, .catalog_matches,
+                  .extension_membership_matches, .pg_net_version_available, .pg_cron_version_available,
+                  .pg_net_version_verified, .pg_cron_version_verified, .wake_matches; type == "boolean"))' 2>/dev/null)" || unreadable evidence
+            printf '%s\n' "$report" | tee -a "$GITHUB_STEP_SUMMARY"
+            jq -e 'del(.version_count, .latest_version) | all(.[]; . == true)' <<< "$report" >/dev/null
+            exit 0
+          fi
           if [[ "$DIAGNOSTIC_MODE" == outbound-wake-readback ]]; then
             readout="$(read_catalog -v "probe_run=$PROBE_RUN_ID-$PROBE_RUN_ATTEMPT" \
               -c "BEGIN READ ONLY; SET LOCAL statement_timeout = '8s'; SET LOCAL search_path = pg_catalog; SET LOCAL TIME ZONE 'UTC';" \
@@ -121,3 +175,29 @@ jobs:
           [[ "$status" == t || "$status" == f ]] || unreadable evidence-format
           printf '%s\n' "${readout%$'\n'*}" | tee -a "$GITHUB_STEP_SUMMARY"
           [[ "$status" == t ]]
+
+  # A denied DEV job is skipped. A recovery run must fail visibly even when
+  # only the diagnostic (and therefore its dependents) is rerun.
+  recovery-result:
+    needs: [recovery-scope, executor-plan]
+    if: ${{ !cancelled() && inputs.mode == 'recovery-report' }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require first-attempt scope proof and a successful DEV report
+        shell: bash
+        env:
+          RECOVERY_PREFLIGHT_RESULT: ${{ needs.recovery-scope.result }}
+          RECOVERY_SCOPE_PROOF: ${{ needs.recovery-scope.outputs.proof }}
+          DIAGNOSTIC_RESULT: ${{ needs.executor-plan.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+                "$GITHUB_RUN_ATTEMPT" != 1 || ! "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ||
+                ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ || "$RECOVERY_PREFLIGHT_RESULT" != success ||
+                "$RECOVERY_SCOPE_PROOF" != "absent:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA" ||
+                "$DIAGNOSTIC_RESULT" != success ]]; then
+            echo '::error::Recovery requires a fresh main dispatch, matching scope proof and a successful report.'
+            exit 1
+          fi

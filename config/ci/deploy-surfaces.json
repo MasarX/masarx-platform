@@ -1626,6 +1626,14 @@
         "MARKETING_TURNSTILE_SECRET_KEY"
       ],
       "allowed_secret_keys_by_stage": {
+        "dev": [
+          "SUPABASE_ACCESS_TOKEN",
+          "SUPABASE_DB_PASSWORD",
+          "SUPABASE_JWT_SECRET",
+          "MARKETING_IP_HASH_SALT",
+          "MARKETING_TURNSTILE_SECRET_KEY",
+          "DEV_RECOVERY_BINDING"
+        ],
         "stg": [
           "SUPABASE_ACCESS_TOKEN",
           "SUPABASE_DB_PASSWORD",

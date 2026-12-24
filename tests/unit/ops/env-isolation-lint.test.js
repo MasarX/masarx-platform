@@ -51,6 +51,7 @@ describe('env-isolation-lint', () => {
       'CLOUDFLARE_CONSOLE_V2_API_TOKEN',
       'DEV_CONSOLE_HEALTH_BYPASS',
       'DEV_PORTAL_HEALTH_BYPASS',
+      'DEV_RECOVERY_BINDING',
       'DEV_SWEEP_DECRYPT_KEY',
       'DEV_SWEEP_JOURNEY_PASSWORDS',
       'MARKETING_IP_HASH_SALT',
@@ -159,6 +160,23 @@ describe('env-isolation-lint', () => {
     expect(providerCert.workflowConsumers).toEqual(['.github/workflows/provider-certification.yml']);
     expect(providerCert.allowedSecretsRaw).toEqual([]);
     expect(providerCert.allowedVarsRaw).toEqual([]);
+  });
+
+  test('only the DEV database stage adds the recovery binding and it is never a variable', () => {
+    const compiled = compileRegistry(loadDeploySurfaceRegistry().registry);
+    const key = 'DEV_RECOVERY_BINDING';
+    const db = compiled.surfaces.find(surface => surface.surface_id === 'db');
+    expect(db.allowedSecretsByStage.dev.raw).toEqual([...db.allowedSecrets.raw, key]);
+    for (const surface of compiled.surfaces) {
+      expect(lintKeySet([key], surface.allowedSecrets)).toEqual([key]);
+      for (const [stage, secrets] of Object.entries(surface.allowedSecretsByStage)) {
+        expect(lintKeySet([key], secrets)).toEqual(surface === db && stage === 'dev' ? [] : [key]);
+      }
+    }
+    for (const [name, policy] of buildEnvPolicyMap(compiled)) {
+      expect(lintKeySet([key], policy.allowedSecretsCompiled)).toEqual(name === 'dev' ? [] : [key]);
+      expect(lintKeySet([key], policy.allowedVarsCompiled)).toEqual([key]);
+    }
   });
 
   test('current repo environment-drift-policy.json has zero temporary allowances and validates cleanly', () => {
