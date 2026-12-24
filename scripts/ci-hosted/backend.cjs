@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
 const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
 const { PAUSE_CRON_LAUNCHES, waitForCronPause } = require('./cron-pause.cjs');
-const { run, stage, writeReport } = require('./process.cjs');
+const { run, retry, stage, writeReport } = require('./process.cjs');
 const { captureDatabaseLog, captureIntegrationEdge, captureWindowLogs, captureFailedSuiteLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline } = require('./pgtap.cjs');
@@ -59,27 +59,52 @@ async function hostedStackPorts(probe = canBindPort, withMail = false, signal) {
     'port exhaustion',
   );
 }
-async function installHostedCli(checked, env, temp, bin, signal = AbortSignal.timeout(120000)) {
+function hostedCliAsset() {
   const asset = buildSupabaseCliAsset({ version: '2.116.0', platform: 'linux', arch: 'amd64' });
   if (!/^[a-f0-9]{64}$/.test(asset.sha256 || '')) throw new Error('PIN_NEEDED: Supabase CLI archive checksum');
+  return asset;
+}
+
+async function verifiedCliArchive(archivePath, signal = AbortSignal.timeout(120000), asset = hostedCliAsset()) {
+  const cached = fs.existsSync(archivePath);
   let archive;
-  try {
-    const response = await fetch(asset.download_url, { signal });
-    if (!response.ok) {
-      throw new ClassifiedFailure('Supabase CLI public asset download failed', `HTTP ${response.status}`);
+  if (cached) {
+    archive = fs.readFileSync(archivePath);
+  } else {
+    try {
+      const response = await fetch(asset.download_url, { signal });
+      if (!response.ok) {
+        throw new ClassifiedFailure(`Supabase CLI download failed: HTTP ${response.status}`, `HTTP ${response.status}`);
+      }
+      archive = Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      signal.throwIfAborted();
+      throw error;
     }
-    archive = Buffer.from(await response.arrayBuffer());
-  } catch (error) {
-    if (signal.aborted) throw signal.reason;
-    throw error;
   }
   if (crypto.createHash('sha256').update(archive).digest('hex') !== asset.sha256) {
     throw new ClassifiedFailure('Supabase CLI checksum mismatch', 'checksum mismatch');
   }
-  const archivePath = path.join(temp, 'cli.tar.gz');
-  fs.writeFileSync(archivePath, archive, { mode: 0o600 });
-  await checked('tar', ['-xzf', archivePath, '-C', bin, 'supabase'], env);
+  if (!cached) fs.writeFileSync(archivePath, archive, { mode: 0o600, flag: 'wx' });
   return asset.sha256;
+}
+
+function prepareCliArchive(archivePath, wait) {
+  return retry('Supabase CLI archive', () => verifiedCliArchive(archivePath), wait, {
+    retryable: error => {
+      if (error.name === 'TimeoutError') return 'timeout';
+      if (/^HTTP 5\d\d$/.test(error.classification)) return error.classification;
+      const code = error.cause?.code;
+      return ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(code) && code;
+    },
+  });
+}
+
+async function installHostedCli(checked, env, temp, bin, signal) {
+  const archivePath = env.SUPABASE_CLI_ARCHIVE || path.join(temp, 'cli.tar.gz');
+  const digest = await verifiedCliArchive(archivePath, signal);
+  await checked('tar', ['-xzf', archivePath, '-C', bin, 'supabase'], env);
+  return digest;
 }
 function writeHostedStackConfig(workdir, project, { shadowPort, apiPort, dbPort }, major, auth, seed = false) {
   const sb = path.join(workdir, 'supabase');
@@ -1124,6 +1149,7 @@ function saveFailure(diagnostic, error, secrets) {
 }
 async function main() {
   const [command, role] = process.argv.slice(2);
+  if (command === 'cli-archive') return prepareCliArchive(process.env.SUPABASE_CLI_ARCHIVE);
   if (command === 'image-cache-key' || command === 'image-cache-warm') {
     const pins = hostedServicePins();
     if (!completePins(pins)) throw new Error('PIN_NEEDED: hosted service image digest set incomplete');
@@ -1141,4 +1167,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { shouldTestRollbacks, hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, isDisposableHostedCi, prepareHostedTmpfsVolume, cleanupHostedTmpfsDir, configureHostedEphemeralTuning, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotHostedDatabase, snapshotIntegrationDatabase, pgtapDeadline };
+module.exports = { hostedCliAsset, verifiedCliArchive, prepareCliArchive, shouldTestRollbacks, hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, isDisposableHostedCi, prepareHostedTmpfsVolume, cleanupHostedTmpfsDir, configureHostedEphemeralTuning, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotHostedDatabase, snapshotIntegrationDatabase, pgtapDeadline };
