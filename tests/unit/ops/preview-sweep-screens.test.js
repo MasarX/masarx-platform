@@ -43,14 +43,28 @@ test('waits for dashboard hydration before opening details and checking the iden
 test('captures the core screens beyond Shipments for every app', () => {
   expect(Object.fromEntries(Object.entries(coreScreens).map(([app, list]) =>
     [app, list.map(({ screen, path, role }) => [screen, path, role].join(' '))]))).toEqual({
-    console: ['dispatch /operations/routes dispatcher'],
+    console: [
+      'dispatch /operations/routes dispatcher',
+      'queue /workflows/queue dispatcher',
+      'tasks /workflows/tasks dispatcher',
+      'pickup-failures-empty /operations/pickups/failures dispatcher',
+      'inbox-empty /operations/exceptions finance_viewer',
+    ],
     'console-v2': [
       'home / dispatcher',
       'dispatch /operate/dispatch dispatcher',
       'pickups /operate/pickups dispatcher',
       'exceptions /operate/exceptions dispatcher',
       'tracking /operate/tracking-map dispatcher',
+      'amend /operate/amend-cancel dispatcher',
+      'plans /operate/route-plans dispatcher',
+      'access /platform/access dispatcher',
+      'review-queue-denied /workflows/review-queue dispatcher',
+      'runs-denied /workflows/runs dispatcher',
+      'templates-denied /workflows/templates dispatcher',
       'cod /finance/cod finance_viewer',
+      'amend-denied /operate/amend-cancel finance_viewer',
+      'plans-denied /operate/route-plans finance_viewer',
     ],
     portal: ['create /resources/shipments/new sender_user'],
   });
@@ -73,9 +87,30 @@ test('waits for hydration, the new screen and a visible region before each core 
   // A Console V2 history step must render the new screen before its region is checked.
   expect(block.slice(0, hydrated)).toMatch(/history\.pushState\(null, '', path\)[\s\S]*?await expect\(heading\)\.not\.toHaveText\(previous\)/);
   expect(block.slice(hydrated)).toContain("const container = main.locator(selector).filter({ visible: true }).first();");
+  expect(block.slice(hydrated)).toContain('expect(page).toHaveURL(url => url.pathname === route)');
+  expect(block.slice(hydrated)).toContain('const main = scope ? pageMain.locator(scope) : pageMain;');
+  expect(block.slice(hydrated)).toContain('await screenshot(page, screen, container, container.locator(marker))');
   expect(block.slice(hydrated)).toMatch(/screenshot\(page, screen, container, selector\.startsWith\('\.state--'\) \? undefined : heading\)/);
   // Every non-Console V2 capture still requires the masked signed-in identity.
   expect(spec).toContain("if (!v2) await expect(page.locator('[data-evidence-mask=\"context-identity\"]')).not.toHaveCount(0);");
+});
+
+test('writes a commit-bound record beside every capture and uploads both', () => {
+  expect(spec).toContain("if (!/^[0-9a-f]{40}$/.test(commit ?? '')) throw new Error(");
+  const shot = spec.indexOf("await check(state, 'screenshot'");
+  const record = spec.indexOf("await check(state, 'record'");
+  expect(shot).toBeGreaterThan(0);
+  expect(record).toBeGreaterThan(shot);
+  expect(spec.slice(record)).toMatch(
+    /image: name \+ '\.png', app, route: new URL\(page\.url\(\)\)\.pathname, state, role: activeRole,\s+locale, theme, viewport, commit,/,
+  );
+  const { jobs } = parse(readFileSync(resolve(root, '.github/workflows/public-ci.yml'), 'utf8'));
+  expect(previewSweepRun().split('\n')[0]).toBe('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+  const upload = jobs.ui.steps.find(step => step.name === 'Upload signed-in preview screenshots');
+  expect(upload.with.path.trim().split('\n')).toEqual([
+    '${{ runner.temp }}/signed-in-previews/*.png',
+    '${{ runner.temp }}/signed-in-previews/*.json',
+  ]);
 });
 
 test('admits every captured state and failure stage in the preview workflow log', () => {
@@ -128,9 +163,9 @@ describe('dashboard fixture state', () => {
 });
 
 describe('core screen fixture reads', () => {
-  async function rpc(state, name, body = {}) {
+  async function rpc(state, name, body = {}, role = 'finance_viewer') {
     const fixture = createFixture();
-    const account = fixture.session('finance_viewer', state);
+    const account = fixture.session(role, state);
     const result = {};
     const payload = Buffer.from(JSON.stringify(body));
     await fixture.handle({
@@ -160,6 +195,68 @@ describe('core screen fixture reads', () => {
     await expect(rpc(state, 'compute_cod_payment_collection_summary_v1')).resolves.toEqual({
       status: 200, body: { expected_amount: 0, collected_amount: 0, remitted_amount: 0, variance_amount: 0 },
     });
+  });
+
+  test('resolves the route plan thresholds for the core screens', async () => {
+    const thresholds = await rpc('plans', 'resolve_console_settings_v1', { p_category: 'route_plan_thresholds' });
+    expect(thresholds.status).toBe(200);
+    expect(thresholds.body[0].value).toEqual({ fail_count_warn: 2 });
+  });
+
+  test.each(['queue', 'tasks'])('blocks dispatcher manual review reads on %s', async screen => {
+    const { role, region } = coreScreens.console.find(entry => entry.screen === screen);
+    // The first screen opens the session shared by all dispatcher routes.
+    const state = coreScreens.console.find(entry => entry.role === role).screen;
+    await expect(rpc(state, 'ui_list_resource_v1', { p_resource: 'manual_review_tasks' }, role)).resolves.toEqual({
+      status: 403, body: { code: '42501', message: 'Missing required capability: manual_review.read' },
+    });
+    expect(region).toBe(`[data-testid="console-manual-review-${screen}-blocked"]`);
+  });
+
+  test.each([
+    ['review-queue-denied', 'tasks.read', '.page.wf-rq'],
+    ['runs-denied', 'workflows.read', '.page:has(> .state--denied)'],
+    ['templates-denied', 'workflows.read', '.page.wf-studio'],
+  ])('captures the dispatcher denial in the V2 page for %s', async (screen, capability, scope) => {
+    const screens = coreScreens['console-v2'];
+    const entry = screens.find(item => item.screen === screen);
+    expect(entry).toMatchObject({ role: 'dispatcher', scope, region: '.state--denied' });
+    const state = screens.find(item => item.role === entry.role).screen;
+    const me = await rpc(state, 'ui_me_v1', {}, entry.role);
+    expect(me.status).toBe(200);
+    expect(me.body.capabilities).not.toContain(capability);
+  });
+
+  test('requires an empty pickup ledger inside the ready wrapper in the shared dispatcher session', async () => {
+    const entry = coreScreens.console.find(item => item.screen === 'pickup-failures-empty');
+    expect(entry).toMatchObject({
+      region: '[data-testid="console-pickup-failures-ready"]', marker: '[role="status"][data-state="empty"]',
+    });
+    const state = coreScreens.console.find(item => item.role === entry.role).screen;
+    await expect(rpc(state, 'pickup_failures_list_v1', {}, entry.role)).resolves.toEqual({ status: 200, body: [] });
+    await expect(rpc('journey', 'pickup_failures_list_v1', {}, entry.role)).resolves.toMatchObject({ status: 404 });
+  });
+
+  test('requires the explicit empty inbox and excludes the Shipments selector fallback', async () => {
+    const entry = coreScreens.console.find(item => item.screen === 'inbox-empty');
+    expect(entry).toMatchObject({
+      region: '[data-testid="console-exception-inbox-ready"]',
+      marker: '[data-testid="console-exception-inbox-empty"] > p:first-child',
+    });
+    const state = coreScreens.console.find(item => item.role === entry.role).screen;
+    const me = await rpc(state, 'ui_me_v1', {}, entry.role);
+    expect(me.body.capabilities).toContain('console_metadata.read');
+    expect(me.body.capabilities).not.toContain('shipments.read');
+    await expect(rpc(state, 'ui_navigation_v1', {}, entry.role)).resolves.toEqual({ status: 200, body: { sections: [] } });
+    const dispatch = await rpc('dispatch', 'ui_navigation_v1', {}, 'dispatcher');
+    expect(dispatch.body.sections[0].items[0].resource).toBe('shipments');
+  });
+
+  test('registers manual review tasks only for the core screens', async () => {
+    const keys = async state => (await rpc(state, 'ui_read_registry_v1')).body.resources.map(({ key }) => key);
+    await expect(keys('queue')).resolves.toEqual(['shipments', 'manual_review_tasks']);
+    await expect(keys('dispatch')).resolves.toEqual(['shipments', 'manual_review_tasks']);
+    for (const state of ['empty', 'denied', 'dashboard']) await expect(keys(state)).resolves.toEqual(['shipments']);
   });
 
   test('keeps settings and COD reads out of the shipment states and unknown categories', async () => {
