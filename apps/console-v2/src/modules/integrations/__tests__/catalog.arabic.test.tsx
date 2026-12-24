@@ -25,6 +25,21 @@ describe('CatalogModule in Arabic', () => {
     expect(findUntranslated(button)).toEqual([]);
   });
 
+  it('shows the list, its views and the title in Arabic', async () => {
+    renderWithProviders(<CatalogModule />, { locale: 'ar', capabilities: ['all'] });
+
+    const list = ar.integrationsCatalog.list;
+    for (const name of [list.list, list.cards]) {
+      expect(findUntranslated(await screen.findByRole('button', { name }))).toEqual([]);
+    }
+    expect(findUntranslated(screen.getByRole('group', { name: list.show }))).toEqual([]);
+    expect(findUntranslated(screen.getByRole('heading', { level: 1 }))).toEqual([]);
+    // The table adds its row marker to each header, so match the start of the name.
+    for (const label of [list.integration, list.usedFor, list.working]) {
+      expect(screen.getAllByText(new RegExp(`^${label}`)).length).toBeGreaterThan(0);
+    }
+  });
+
   it('shows the denied state in Arabic', async () => {
     renderWithProviders(<CatalogModule />, { locale: 'ar', capabilities: [] });
     expect(await screen.findByText(ar.integrationsCatalog.catalogModule.youDoNotHave)).toBeInTheDocument();

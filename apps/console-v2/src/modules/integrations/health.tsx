@@ -13,6 +13,7 @@ import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
 import { fill, fillNodes, useI18n } from '@/lib/i18n';
+import { CountTabs } from './CountTabs';
 import {
   joinProviderRows,
   type CircuitBreakerRow,
@@ -272,11 +273,6 @@ export function HealthModule() {
     }
   };
 
-  const views: Array<{ id: HealthView; label: string; rows: ProviderRow[] }> = [
-    { id: 'all', label: t('integrationsHealth.views.all'), rows: providers },
-    { id: 'problems', label: t('integrationsHealth.views.problems'), rows: problems },
-  ];
-
   return page(
     <>
       <div className="kpi-strip">
@@ -314,19 +310,15 @@ export function HealthModule() {
           tone={personCount ? 'danger' : 'good'}
         />
       </div>
-      <div className="tabs" role="group" aria-label={t('integrationsHealth.views.label')}>
-        {views.map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            className={`tabs__tab ${view === entry.id ? 'is-active' : ''}`}
-            aria-pressed={view === entry.id}
-            onClick={() => setView(entry.id)}
-          >
-            {entry.label} <bdi className="mono">{fmtNumber(entry.rows.length)}</bdi>
-          </button>
-        ))}
-      </div>
+      <CountTabs
+        label={t('integrationsHealth.views.label')}
+        value={view}
+        onChange={setView}
+        tabs={[
+          { id: 'all', label: t('integrationsHealth.views.all'), count: providers.length },
+          { id: 'problems', label: t('integrationsHealth.views.problems'), count: problems.length },
+        ]}
+      />
       <DataTable<ProviderRow>
         columns={columns}
         rows={view === 'problems' ? problems : providers}
