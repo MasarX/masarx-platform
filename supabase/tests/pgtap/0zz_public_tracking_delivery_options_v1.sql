@@ -87,13 +87,14 @@ BEGIN
     v_policy #- '{actions,delivery_option,allowed_statuses}')->>'changes_open',
     'false', 'a missing list cannot reopen changes through a built-in default');
 
-  PERFORM public.upsert_settings_value_v1('public_tracking_policy', 'tenant', v_org,
+  -- Onboarding copies the root policy to the client, so close it on the row that wins.
+  PERFORM public.upsert_settings_value_v1('public_tracking_policy', 'client', v_client,
     jsonb_set(v_policy, '{actions,delivery_option,allowed_statuses}', '[]'), 1, 'pgtap close delivery changes');
   v_closed_policy := public.public_tracking_policy_v1(v_context);
   RETURN NEXT is(v_closed_policy #> '{actions,delivery_option,allowed_statuses}', '[]'::jsonb,
-    'the tenant can explicitly clear the list');
+    'a saved policy can explicitly clear the list');
   RETURN NEXT is(public.public_tracking_delivery_option_choices_v1(v_sample, v_closed_policy)->>'changes_open',
-    'false', 'an empty tenant list closes changes even with alternatives enabled');
+    'false', 'an empty saved list closes changes even with alternatives enabled');
 
   PERFORM public.upsert_settings_value_v1('public_tracking_policy', 'client', v_client,
     v_policy, 1, 'pgtap enable delivery options');
