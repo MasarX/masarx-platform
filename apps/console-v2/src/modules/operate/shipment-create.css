@@ -82,6 +82,7 @@
 }
 .shipment-create__control:focus-visible {
   border-color: var(--accent);
+  box-shadow: none;
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }

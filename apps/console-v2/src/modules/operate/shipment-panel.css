@@ -134,6 +134,7 @@
 }
 .shipment-panel .rail-tab:focus-visible,
 .shipment-panel__more-button:focus-visible {
+  box-shadow: none;
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -177,6 +178,8 @@
   border-radius: var(--r-2);
 }
 .shipment-panel .rail-body {
+  /* Sticky table headers inside a section stay under the More list. */
+  isolation: isolate;
   padding-inline: 0;
 }
 .shipment-panel .timeline__row {
