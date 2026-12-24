@@ -278,7 +278,8 @@ export function AppGuard({ children, portalHref = PORTAL_HREF }: AppGuardProps) 
                   </>
                 )
               : metadataStatus === 'error'
-              ? metadataError ?? t('guard.metadataErrorHint')
+              // Server error text is English and internal; the hint is catalog copy in every locale (#2599).
+              ? t('guard.metadataErrorHint')
               : t('guard.metadataLoadingHint')
           }
           action={
