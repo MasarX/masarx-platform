@@ -23,7 +23,7 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
   ('user_has_resource_capability_v1',
    'Evaluates the caller capability mapped to a resource and action (202601022113_access_control_policy_core.sql:745).'),
   ('organization_profile_assert_writer_v1',
-   'Requires organization write permission and scope (20261020130001_organization_profile_branding_v1.sql:15).',
+   'Requires organization write permission and scope (20261020130001_organization_profile_branding_v1.sql:15).'),
   ('shipment_change_request_target_v1',
    'Requires sender scope, shipments.read and customer_shipment_changes.request (#2133).');
 
