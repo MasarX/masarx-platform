@@ -21,7 +21,7 @@ SELECT is(
   (SELECT count(*)::INT FROM pg_proc p
     WHERE p.pronamespace = 'public'::regnamespace
       AND p.proname IN ('shipment_import_create_only_v1', 'assert_shipment_import_parties_active_v1',
-        'assert_tabular_import_capability_v1', 'assert_own_shipment_import_run_v1', 'shipment_import_own_row_input_v1',
+        'tabular_import_permission_v1', 'assert_own_shipment_import_run_v1', 'shipment_import_own_row_input_v1',
         'shipment_import_check_own_rows_v1', 'shipment_import_execute_own_row_v1')
       AND (has_function_privilege('anon', p.oid, 'EXECUTE') OR has_function_privilege('authenticated', p.oid, 'EXECUTE')
         OR has_function_privilege('service_role', p.oid, 'EXECUTE'))),

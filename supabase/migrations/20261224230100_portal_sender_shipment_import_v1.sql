@@ -63,22 +63,18 @@ BEGIN
 END;
 $function$;
 
--- The registry's import capability. shipments.create stands in for shipments.write only;
--- a tenant that configured a different import permission still requires it.
-CREATE FUNCTION public.assert_tabular_import_capability_v1(p_resource_key TEXT, p_capability TEXT, p_organization_id UUID)
-RETURNS VOID
-LANGUAGE plpgsql
+-- The permission an import step asserts. shipments.create stands in for shipments.write only;
+-- a scope configured with a different import permission still requires it.
+CREATE FUNCTION public.tabular_import_permission_v1(p_resource_key TEXT, p_capability TEXT, p_organization_id UUID)
+RETURNS TABLE (capability TEXT, scope_type TEXT, scope_id UUID)
+LANGUAGE sql
+STABLE
 SET search_path TO public, extensions, pg_temp
 AS $function$
-BEGIN
-  IF public.shipment_import_create_only_v1(p_resource_key) THEN
-    IF p_capability <> 'shipments.write' THEN
-      PERFORM public.assert_capability_v1(p_capability, public.current_user_scope_type(), public.current_user_scope_id());
-    END IF;
-    RETURN;
-  END IF;
-  PERFORM public.assert_capability_v1(p_capability, 'tenant', p_organization_id);
-END;
+  SELECT CASE WHEN own.create_only AND p_capability = 'shipments.write' THEN 'shipments.create' ELSE p_capability END,
+         CASE WHEN own.create_only THEN public.current_user_scope_type() ELSE 'tenant' END,
+         CASE WHEN own.create_only THEN public.current_user_scope_id() ELSE p_organization_id END
+    FROM (SELECT public.shipment_import_create_only_v1(p_resource_key) AS create_only) AS own;
 $function$;
 
 -- A create-only caller reaches the runs it prepared in its current scope. Anything else looks missing.
@@ -266,7 +262,7 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.shipment_import_create_only_v1(TEXT) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.assert_shipment_import_parties_active_v1(UUID, UUID) FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.assert_tabular_import_capability_v1(TEXT, TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.tabular_import_permission_v1(TEXT, TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.assert_own_shipment_import_run_v1(public.tabular_import_runs) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.shipment_import_own_row_input_v1(JSONB, JSONB, UUID) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.shipment_import_check_own_rows_v1(UUID) FROM PUBLIC, anon, authenticated, service_role;
@@ -294,7 +290,8 @@ $function$;
 -- Saved mappings are tenant-wide and can name other clients, so create-only callers get none.
 SELECT pg_temp.replace_in_function(signature,
   $before$PERFORM public.assert_capability_v1(v_capability, 'tenant', v_org_id);$before$,
-  $after$PERFORM public.assert_tabular_import_capability_v1(v_resource_key, v_capability, v_org_id);$after$)
+  $after$PERFORM public.assert_capability_v1(permission.capability, permission.scope_type, permission.scope_id)
+     FROM public.tabular_import_permission_v1(v_resource_key, v_capability, v_org_id) AS permission;$after$)
 FROM unnest(ARRAY[
   'public.ui_tabular_import_profiles_v1(text)',
   'public.ui_tabular_import_profiles_v1(text,jsonb)',
@@ -393,7 +390,8 @@ SELECT pg_temp.replace_in_function('public.tabular_import_prepare_v1(jsonb)',
 -- Start, read and cancel: own runs only.
 SELECT pg_temp.replace_in_function('public.ui_start_tabular_import_run_v1(uuid,jsonb)',
   $before$  PERFORM public.assert_capability_v1(v_capability, 'tenant', v_run.organization_id);$before$,
-  $after$  PERFORM public.assert_tabular_import_capability_v1(v_run.resource_key, v_capability, v_run.organization_id);
+  $after$  PERFORM public.assert_capability_v1(permission.capability, permission.scope_type, permission.scope_id)
+     FROM public.tabular_import_permission_v1(v_run.resource_key, v_capability, v_run.organization_id) AS permission;
   PERFORM public.assert_own_shipment_import_run_v1(v_run);
   IF public.shipment_import_create_only_v1(v_run.resource_key) THEN
     PERFORM public.assert_shipment_import_parties_active_v1(v_run.client_id, v_run.sender_id);
@@ -406,7 +404,8 @@ SELECT pg_temp.replace_in_function('public.ui_start_tabular_import_run_v1(uuid,j
     AND NOT public.shipment_import_create_only_v1(v_run.resource_key) THEN$after$);
 SELECT pg_temp.replace_in_function(signature,
   $before$  PERFORM public.assert_capability_v1(v_capability, 'tenant', v_run.organization_id);$before$,
-  $after$  PERFORM public.assert_tabular_import_capability_v1(v_run.resource_key, v_capability, v_run.organization_id);
+  $after$  PERFORM public.assert_capability_v1(permission.capability, permission.scope_type, permission.scope_id)
+     FROM public.tabular_import_permission_v1(v_run.resource_key, v_capability, v_run.organization_id) AS permission;
   PERFORM public.assert_own_shipment_import_run_v1(v_run);$after$)
 FROM unnest(ARRAY[
   'public.ui_get_tabular_import_run_v1(uuid)',
