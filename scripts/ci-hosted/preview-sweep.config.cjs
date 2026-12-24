@@ -85,17 +85,19 @@ if (consoleJourneys) {
 }
 
 module.exports = defineConfig({
+  globalTimeout: require('./test-deadlines.cjs').runnerDeadline('ui'),
   testDir: join(root, consoleJourneys || disposableBackend ? 'tests/e2e' : 'tests/preview-sweep'),
   ...(portalJourneys && { testMatch: specGlobs(hostedSpecs.SWEEP_PORTAL_JOURNEYS), projects }),
   ...(consoleJourneys && { testMatch, projects }),
-  ...(consoleLabelPrint && { testMatch: /(^|[\\\/])operator-label-print\.spec\.ts$/, projects }),
+  ...(consoleLabelPrint && { testMatch: /(^|[\\\/])operator-(label-print|shipments-one-search)\.spec\.ts$/, projects }),
   ...(portalDetail && { testMatch: /(^|[\\\/])sender-shipment-detail\.spec\.ts$/, projects }),
   forbidOnly: true,
   retries: 0,
   workers: 1,
   timeout: 90_000,
   expect: { timeout: 15_000 },
-  reporter: 'dot',
+  // The hosted runner sets PLAYWRIGHT_JSON_OUTPUT_NAME to reconcile terminal test IDs.
+  reporter: [['dot'], ...(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['json']] : [])],
   outputDir: join(RUNNER_TEMP, portalJourneys ? 'portal-journey-results' : consoleJourneys ? 'console-journey-results' : 'preview-sweep-results'),
   use: {
     browserName: 'chromium', serviceWorkers: 'block',

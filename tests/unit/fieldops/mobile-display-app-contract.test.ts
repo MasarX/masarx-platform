@@ -24,19 +24,23 @@ describe("actual FieldOps task card identity rendering", () => {
   taskBranch(functions.get("ResourceListView"));
   if (branches.length !== 1) throw new Error("Expected exactly one actual task card render branch");
   const helpers = ["asRecord", "pickFirstTextValue", "pickResourceId", "formatOperationalTitle",
-    "coerceValueText", "normalizeTaskStateToken", "formatKeyLabel", "formatOperationalStatusChip"];
+    "coerceValueText", "normalizeTaskStateToken", "formatKeyLabel"];
+  const surfaceHelpers = require("../../../apps/fieldops/src/mobile-shell-surface-helpers");
   const code = helpers.map(name => {
     const declaration = functions.get(name);
     if (!declaration) throw new Error("Missing actual App helper " + name);
     return declaration.getText(source);
-  }).join("\n") + "\nmodule.exports = (item, list, openItem) => { const surfaceKind = 'tasks'; "
+  }).join("\n") + "\nmodule.exports = (item, list, openItem) => { const surfaceKind = 'tasks'; const locale = 'en'; "
     + branches[0].getText(source) + " };";
   const compiled = ts.transpileModule(code, { compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React,
   } }).outputText;
   const exported = { exports: undefined as any };
   vm.runInNewContext(compiled, { React, ...native, styles: {},
-    extractTaskCardSnapshot: require("../../../apps/fieldops/src/mobile-shell-surface-helpers").extractTaskCardSnapshot,
+    extractTaskCardSnapshot: surfaceHelpers.extractTaskCardSnapshot,
+    formatOperationalStatusChip: surfaceHelpers.formatOperationalStatusChip,
+    formatCodAmountLabel: surfaceHelpers.formatCodAmountLabel,
+    formatMobileV2ParcelCount: require("../../../apps/fieldops/src/mobile-v2-ops-helpers").formatMobileV2ParcelCount,
     module: exported });
   const card = exported.exports;
   const financialMaps: any[] = [];
@@ -289,9 +293,9 @@ describe("FieldOps display integration contract", () => {
     expect(source).not.toContain("styles.connectivityBanner");
     expect(v2Shell).toContain("const shellStrings = getStrings(resolveLocaleCode(ctx.locale)).shell;");
     expect(v2Shell).toContain("<StatusAnnouncer message={state.label} />");
-    expect(v2ShellHelpers).toContain("strings.pendingOffline.replace");
+    expect(v2ShellHelpers).toContain('selectFieldOpsPluralForm(strings, "pendingOffline", locale ?? "en", count).replace');
     expect(v2ShellHelpers).toContain("strings.syncingCount.replace");
-    expect(v2ShellHelpers).toContain("strings.pendingSync.replace");
+    expect(v2ShellHelpers).toContain('selectFieldOpsPluralForm(strings, "pendingSync", locale ?? "en", count).replace');
     expect(source).toContain("Alert.alert(strings.alerts.drivingLockedTitle, strings.alerts.drivingLockedMessage)");
     expect(source).toContain("[drivingSafetyState, navBlockedWhileDriving, navigationItems, selectedId, strings.alerts.drivingLockedTitle]");
     expect(source).toContain("{strings.detail[channel]}");
@@ -361,7 +365,7 @@ describe("current connectivity banner accessibility", () => {
     ] as const) {
       const offline = resolveSyncBannerState({ online: false, syncing: false, queueCount: 3 }, shell, locale);
       expect(offline.visible).toBe(true);
-      expect(offline.label).toBe(shell.pendingOffline.replace("{count}", expectedCount));
+      expect(offline.label).toBe(shell.pendingOfflineFew.replace("{count}", expectedCount));
 
       const syncing = resolveSyncBannerState({ online: true, syncing: true, queueCount: 3 }, shell, locale);
       expect(syncing.visible).toBe(true);
@@ -369,7 +373,7 @@ describe("current connectivity banner accessibility", () => {
 
       const pending = resolveSyncBannerState({ online: true, syncing: false, queueCount: 3 }, shell, locale);
       expect(pending.visible).toBe(true);
-      expect(pending.label).toBe(shell.pendingSync.replace("{count}", expectedCount));
+      expect(pending.label).toBe(shell.pendingSyncFew.replace("{count}", expectedCount));
     }
   });
 });

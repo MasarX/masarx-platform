@@ -69,7 +69,7 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { humanizeToken } from '@/lib/display-text';
-import { englishT, englishTCount, fill, useT, useTCount, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtNumber, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
@@ -404,6 +404,7 @@ type DriverKpiThresholds = {
 // ─── Page-level module ────────────────────────────────────────────────────
 export function DriversModule() {
   const t = useT();
+  const tCount = useTCount();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.FLEET_READ);
   const canCreateDriver = useCapability(CAP.FLEET_WRITE);
@@ -935,7 +936,7 @@ export function DriversModule() {
 
   function openSuspendModal(rows: DriverProfileRow[]) {
     modal.open({
-      title: fill(rows.length === 1 ? t('fleetDrivers.modal.suspendOne') : t('fleetDrivers.modal.suspendOther'), { n: rows.length }),
+      title: tCount('fleetDrivers.modal.suspend', rows.length),
       body: (
         <BulkSuspendBody
           drivers={rows}
@@ -1135,9 +1136,8 @@ export function DriversModule() {
             key="driver-applications"
             className="btn btn--ghost"
             href="/operate/fleet/driver-applications"
-            aria-label={t('fleetDrivers.actions.reviewApplicationsLabel')}
           >
-            {t('fleetDrivers.actions.reviewApplications')}
+            {t('fleetDrivers.actions.reviewApplicationsLabel')}
           </a>,
         ]}
       />
@@ -1146,8 +1146,6 @@ export function DriversModule() {
       <div
         className="kpi-strip"
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(8, minmax(0, 1fr))',
           gap: '12px',
           padding: '8px 0 12px',
         }}
@@ -2721,6 +2719,7 @@ export function PerformanceTab({
   // wobble data. Production swap: kpi_rollups_daily filtered by driver
   // scope returns the canonical per-day series.
   const t = useT();
+  const fmtNumber = useFmtNumber();
   const sparkSeed = useMemo(() => Array.from({ length: 7 }, () => 0), []);
   const onTimeSpark = useMemo(() => Array.from({ length: 7 }, () => 0), []);
   const notAvailable = t('common.notAvailable');
@@ -2770,7 +2769,7 @@ export function PerformanceTab({
         />
         <KPICard
           label={t('fleetDrivers.performance.rating')}
-          value={customerRating == null ? '—' : customerRating.toFixed(1)}
+          value={customerRating == null ? '—' : fmtNumber(customerRating, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
           tone={
             customerRating == null
               ? 'neutral'

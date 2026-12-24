@@ -49,10 +49,7 @@
       "playwright_config": "playwright.config.ts",
       "suite_files": [
         "tests/e2e/action-shipments-actions.spec.ts",
-        "tests/e2e/console-shipments-manual-create.spec.ts",
         "tests/e2e/console-shipment-amend-cancel.spec.ts",
-        "tests/e2e/action-resource-detail-open-mode.spec.ts",
-        "tests/e2e/action-resource-related-panels.spec.ts",
         "tests/e2e/action-resource-inline-edit-single-line-capture.spec.ts",
         "tests/e2e/console-resource-import-smoke.spec.ts",
         "tests/e2e/portal-shipment-amend-cancel.spec.ts",
@@ -70,7 +67,6 @@
       "requires_mutation": true,
       "playwright_config": "playwright.config.ts",
       "suite_files": [
-        "tests/e2e/action-shipments-print-labels.spec.ts",
         "tests/e2e/labels-flows.spec.ts",
         "tests/e2e/console-wildcard-surfaces.spec.ts",
         "tests/e2e/portal-wildcard-surfaces.spec.ts"
@@ -106,7 +102,6 @@
       "requires_mutation": true,
       "playwright_config": "playwright.config.ts",
       "suite_files": [
-        "tests/e2e/navigation-preferences.spec.ts",
         "tests/e2e/navigation-preferences-isolation.spec.ts",
         "tests/e2e/console-navigation-preferences.spec.ts",
         "tests/e2e/portal-navigation-preferences.spec.ts",

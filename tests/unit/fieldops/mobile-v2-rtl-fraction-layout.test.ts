@@ -324,9 +324,9 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
         `/${twentyOne}`,
       ]);
 
-      // Localized mismatch unit ("/12 mismatch" / "/١٢ غير مطابق") must NOT
+      // Localized mismatch unit ("/12 mismatches" / "/١٢ غير مطابقة") must NOT
       // force dir="ltr" onto its row so Arabic text keeps RTL reading order.
-      const mismatchText = strings.eor.mismatchUnit.replace("{count}", twelve);
+      const mismatchText = strings.eor.mismatchUnitMany.replace("{count}", twelve);
       const mismatchEl = Array.from(view.container.querySelectorAll<HTMLElement>("*")).find(
         (el) => el.childElementCount === 0 && el.textContent === mismatchText,
       );

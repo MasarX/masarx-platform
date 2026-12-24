@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { focusRingClasses } from "./form-classes";
-import { createUiTranslator } from "./i18n";
+import { createUiTranslator, resolveUiLocale } from "./i18n";
 import {
   isActivePath,
   type NavigationItem,
@@ -41,14 +41,27 @@ export type BreadcrumbsProps = {
   "data-testid"?: string;
 };
 
+const BREADCRUMB_SEGMENT_KEYS = new Set([
+  "new",
+  "edit",
+  "invite",
+  "request",
+  "manage",
+  "install",
+  "publish",
+  "decide",
+]);
+
 function buildBreadcrumbTrail({
   sections,
   pathname,
   basePath,
+  resolveTailLabel,
 }: {
   sections: NavigationSection[];
   pathname: string;
   basePath?: string;
+  resolveTailLabel: (label: string) => string;
 }): BreadcrumbMatch {
   const safeBasePath = resolveSafeAppBasePath(basePath ?? "");
   const matches: Array<{
@@ -105,7 +118,7 @@ function buildBreadcrumbTrail({
       /* Keep malformed route text escaped. */
     }
     return {
-      label: formatReferenceValue(label),
+      label: resolveTailLabel(label),
       href:
         index === parts.length - 1
           ? null
@@ -166,7 +179,8 @@ export function Breadcrumbs({
   testIdPrefix,
   "data-testid": dataTestId,
 }: BreadcrumbsProps = {}) {
-  const t = createUiTranslator("ui.breadcrumbs");
+  const locale = resolveUiLocale();
+  const t = React.useMemo(() => createUiTranslator("ui.breadcrumbs", { locale }), [locale]);
   const navigation = useUiNavigation();
   const pathname = usePathname();
 
@@ -175,9 +189,19 @@ export function Breadcrumbs({
 
   const segments = React.useMemo<BreadcrumbSegment[]>(() => {
     if (!pathname || sections.length === 0) return [];
-    const match = buildBreadcrumbTrail({ sections, pathname, basePath });
+    const resolveTailLabel = (rawLabel: string) => {
+      const normalizedKey = rawLabel.trim().toLowerCase();
+      if (BREADCRUMB_SEGMENT_KEYS.has(normalizedKey)) {
+        const key = `segments.${normalizedKey}`;
+        if (typeof t.has !== "function" || t.has(key)) {
+          return t(key);
+        }
+      }
+      return formatReferenceValue(rawLabel);
+    };
+    const match = buildBreadcrumbTrail({ sections, pathname, basePath, resolveTailLabel });
     return match ? buildSegments(match) : [];
-  }, [basePath, pathname, sections]);
+  }, [basePath, pathname, sections, t]);
 
   if (segments.length === 0) return null;
 

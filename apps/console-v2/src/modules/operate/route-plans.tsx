@@ -51,7 +51,7 @@ import type { RoutePlanConstraintCheck, RoutePlanRebalanceInput } from '@/lib/ap
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useI18n, type Translate } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
 import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
 // W54-C — strict canonical lookup resolver (NO inline status→stage map).
@@ -318,6 +318,7 @@ async function runBulkRoutePlanAction<T>(
   labels: BulkRoutePlanActionLabel,
   run: (plan: RoutePlanRow) => Promise<T>,
   t: Translate = englishT,
+  tCount: ReturnType<typeof useI18n>['tCount'] = englishTCount,
 ): Promise<void> {
   if (plans.length === 0) return;
   const results = await Promise.allSettled(plans.map((plan) => run(plan)));
@@ -332,10 +333,7 @@ async function runBulkRoutePlanAction<T>(
   const overflow = failures.length > 2 ? fill(t('routePlans.bulk.overflow'), { n: failures.length - 2 }) : '';
   if (failures.length === 0) {
     pushToast(
-      fill(t(successCount === 1 ? 'routePlans.bulk.completeOne' : 'routePlans.bulk.completeOther'), {
-        label: labels.complete,
-        n: successCount,
-      }),
+      fill(tCount('routePlans.bulk.complete', successCount), { label: labels.complete }),
       'good',
     );
     return;
@@ -870,7 +868,7 @@ function RoutePlanDrawerFooter({
   fallbackPlan: RoutePlanRow;
   onRebalance: (plan: RoutePlanRow) => void;
 }) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const snapshot = useRoutePlanDrawerSnapshot(planId, fallbackPlan);
   const solveMutation = useSolveRoutePlan();
   const freezeMutation = useFreezeRoutePlan();
@@ -933,7 +931,7 @@ function RoutePlanDrawerFooter({
           try {
             const res = await freezeMutation.mutateAsync(planId);
             pushToast(
-              fill(t('routePlans.toast.frozenDash'), { plan: snapshot.planDisplay, n: res.constraint_validation.fail_count }),
+              fill(tCount('routePlans.toast.frozenDash', res.constraint_validation.fail_count), { plan: snapshot.planDisplay }),
               res.constraint_validation.fail_count > 0 ? 'warn' : 'good',
             );
           } catch {
@@ -991,7 +989,7 @@ function RoutePlanDrawerFooter({
           }
           try {
             const res = await applyMutation.mutateAsync(planId);
-            pushToast(fill(t('routePlans.toast.appliedDash'), { n: res.runs_materialized }), 'good');
+            pushToast(tCount('routePlans.toast.appliedDash', res.runs_materialized), 'good');
           } catch {
             pushToast(t('routePlans.toast.applyFailed'), 'danger');
           }
@@ -1003,7 +1001,7 @@ function RoutePlanDrawerFooter({
 
 export function RoutePlansModule() {
   const fieldId = useId();
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.ROUTE_PLANS_READ);
   const canWrite = useCapability(CAP.ROUTE_PLANS_WRITE);
@@ -1807,7 +1805,7 @@ export function RoutePlansModule() {
           const status = dir?.status ?? r.status;
           const stops = dir?.stop_count ?? r.stops;
           const runs = dir?.run_count ?? r.runs;
-          return fill(t('routePlans.rebalance.planSub'), { status, stops: stops ?? 0, runs: runs ?? 0 });
+          return fill(tCount('routePlans.rebalance.planSub', runs ?? 0), { status, stops: tCount('dispatch.runs.stopCount', stops ?? 0) });
         },
         section: t('routePlans.rebalance.plansSection'),
       };
@@ -1935,10 +1933,7 @@ export function RoutePlansModule() {
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
             <Button label={t('common.cancel', 'Cancel')} kind="ghost" onClick={() => modal.close()} />
             <Button
-              label={fill(
-                t(selectedShipmentIds.length === 1 ? 'routePlans.rebalance.submitOne' : 'routePlans.rebalance.submitOther'),
-                { n: selectedShipmentIds.length },
-              )}
+              label={tCount('routePlans.rebalance.submit', selectedShipmentIds.length)}
               kind="primary"
               capability={CAP.ROUTE_PLANS_WRITE}
               disabled={!canSubmit}
@@ -1951,7 +1946,7 @@ export function RoutePlansModule() {
                 try {
                   const res = await rebalanceMutation.mutateAsync(rebalanceInput);
                   modal.close();
-                  pushToast(fill(t('routePlans.toast.rebalanced'), { n: res.moves_applied }), 'good');
+                  pushToast(tCount('routePlans.toast.rebalanced', res.moves_applied), 'good');
                 } catch {
                   pushToast(t('routePlans.toast.rebalanceFailed'), 'danger');
                 }
@@ -2025,7 +2020,7 @@ export function RoutePlansModule() {
     // (route_plans scope via current_user_org_id()). `scopeId` is identity-derived.
     // See shipments.tsx top-of-file ScopePill SSOT note.
     <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-    <Chip key="count" size="xs" label={<span className="mono">{fill(t('routePlans.plansCount'), { n: rows.length })}</span>} />,
+    <Chip key="count" size="xs" label={<span className="mono">{tCount('routePlans.plansCount', rows.length)}</span>} />,
   ];
 
   if (!canRead) {
@@ -2125,7 +2120,7 @@ export function RoutePlansModule() {
                     complete: t('routePlans.bulk.solved'),
                     partial: t('routePlans.bulk.solvedPartial'),
                     failed: t('routePlans.bulk.solveFailed'),
-                  }, (r) => solveMutation.mutateAsync(r.id), t);
+                  }, (r) => solveMutation.mutateAsync(r.id), t, tCount);
                 });
               },
             },
@@ -2141,7 +2136,7 @@ export function RoutePlansModule() {
                     complete: t('routePlans.bulk.frozen'),
                     partial: t('routePlans.bulk.frozenPartial'),
                     failed: t('routePlans.bulk.freezeFailed'),
-                  }, (r) => freezeMutation.mutateAsync(r.id), t);
+                  }, (r) => freezeMutation.mutateAsync(r.id), t, tCount);
                 });
               },
             },
@@ -2157,7 +2152,7 @@ export function RoutePlansModule() {
                     complete: t('routePlans.bulk.published'),
                     partial: t('routePlans.bulk.publishedPartial'),
                     failed: t('routePlans.bulk.publishFailed'),
-                  }, (r) => publishMutation.mutateAsync(r.id), t);
+                  }, (r) => publishMutation.mutateAsync(r.id), t, tCount);
                 });
               },
             },
@@ -2173,7 +2168,7 @@ export function RoutePlansModule() {
                     complete: t('routePlans.bulk.applied'),
                     partial: t('routePlans.bulk.appliedPartial'),
                     failed: t('routePlans.bulk.applyFailed'),
-                  }, (r) => applyMutation.mutateAsync(r.id), t);
+                  }, (r) => applyMutation.mutateAsync(r.id), t, tCount);
                 });
               },
             },
@@ -2208,7 +2203,7 @@ export function RoutePlansModule() {
                   try {
                     const res = await freezeMutation.mutateAsync(r.id);
                     pushToast(
-                      fill(t('routePlans.toast.frozenDot'), { plan: r.plan_id, n: res.constraint_validation.fail_count }),
+                      fill(tCount('routePlans.toast.frozenDot', res.constraint_validation.fail_count), { plan: r.plan_id }),
                       res.constraint_validation.fail_count > 0 ? 'warn' : 'good',
                     );
                   } catch {
@@ -2245,7 +2240,7 @@ export function RoutePlansModule() {
                 await runIfRoutePlanLifecycleAllowed(r, async () => {
                   try {
                     const res = await applyMutation.mutateAsync(r.id);
-                    pushToast(fill(t('routePlans.toast.appliedDot'), { n: res.runs_materialized }), 'good');
+                    pushToast(tCount('routePlans.toast.appliedDot', res.runs_materialized), 'good');
                   } catch {
                     pushToast(t('routePlans.toast.applyFailed'), 'danger');
                   }
@@ -2340,7 +2335,7 @@ interface PlanValidatePanelProps {
   run: (planId: string) => Promise<{ items: RoutePlanConstraintCheck[]; fail_count: number }>;
 }
 function PlanValidatePanel({ planId, run }: PlanValidatePanelProps) {
-  const { t } = useI18n();
+  const { t, tCount } = useI18n();
   const [state, setState] = useState<
     | { kind: 'idle' }
     | { kind: 'loading' }
@@ -2410,7 +2405,7 @@ function PlanValidatePanel({ planId, run }: PlanValidatePanelProps) {
       {state.fail_count > 0 ? (
         <div className="card" style={{ background: 'var(--warn-soft)', marginTop: '10px' }}>
           <div className="mono" style={{ fontSize: '10.5px', color: 'var(--warn-ink)' }}>
-            {fill(t(state.fail_count === 1 ? 'routePlans.validate.warningOne' : 'routePlans.validate.warningOther'), { n: state.fail_count })}
+            {tCount('routePlans.validate.warningCount', state.fail_count)}
           </div>
           <div style={{ fontSize: '12px', marginTop: '4px' }}>
             <bdi>{state.items.filter((i) => i.detail).map((i) => i.detail).join(' · ')}</bdi>
@@ -2430,7 +2425,7 @@ interface ValidateAllPanelProps {
   failCountWarn: number;
 }
 function ValidateAllPanel({ plans, run, failCountWarn }: ValidateAllPanelProps) {
-  const { t } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const [state, setState] = useState<
     | { kind: 'idle' }
     | { kind: 'running'; current: number }
@@ -2462,7 +2457,7 @@ function ValidateAllPanel({ plans, run, failCountWarn }: ValidateAllPanelProps) 
           {t('routePlans.validate.allIdle')}
         </p>
         <Button
-          label={fill(t('routePlans.validate.runAll'), { n: plans.length })}
+          label={tCount('routePlans.validate.runAll', plans.length)}
           iconName="check"
           kind="primary"
           onClick={handleRun}
@@ -2485,7 +2480,7 @@ function ValidateAllPanel({ plans, run, failCountWarn }: ValidateAllPanelProps) 
   return (
     <div className="card" style={{ marginTop: '8px' }}>
       <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', marginBottom: '6px' }}>
-        {fill(t('routePlans.validate.total'), { n: state.results.length, total: totalFails })}
+        {fill(tCount('routePlans.validate.total', state.results.length), { total: fmtNumber(totalFails) })}
       </div>
       {state.results.map((r) => (
         <div
@@ -2494,7 +2489,7 @@ function ValidateAllPanel({ plans, run, failCountWarn }: ValidateAllPanelProps) 
         >
           <Dot kind={r.fail_count === 0 ? 'good' : r.fail_count <= failCountWarn ? 'warn' : 'danger'} />
           <span className="mono" style={{ flex: 1, fontSize: '11px' }}>{r.plan_id}</span>
-          <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>{fill(t('routePlans.validate.fails'), { n: r.fail_count })}</span>
+          <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>{tCount('routePlans.validate.fails', r.fail_count)}</span>
         </div>
       ))}
     </div>

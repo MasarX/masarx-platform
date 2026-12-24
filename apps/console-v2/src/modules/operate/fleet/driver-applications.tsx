@@ -54,7 +54,7 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { englishT, fill, useFmtList, useT, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtList, useT, useTCount, type Translate } from '@/lib/i18n';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
 // every chip tone derives from `lookup_values.metadata.tone` via this resolver.
 // Missing canonical row → caller renders a `danger` chip with `(missing)`
@@ -765,8 +765,6 @@ export function DriverApplicationsModule() {
       <div
         className="kpi-strip"
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
           gap: '12px',
           padding: '8px 0 12px',
         }}
@@ -1639,6 +1637,7 @@ function RequestDocsModalBody({
 }) {
   const fieldId = useId();
   const t = useT();
+  const tCount = useTCount();
   const { isPlatformUser } = useIdentity();
   const hasReviewCapability = useCapability(CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW);
   const canReview = hasReviewCapability && isPlatformUser();
@@ -1740,7 +1739,7 @@ function RequestDocsModalBody({
               await onReviewReadback(result, application.id);
               await onDone();
               pushToast(
-                fill(t('fleetApplications.toast.docsRequested'), { name: applicationDisplayName(application, t), n: docs.length }),
+                fill(tCount('fleetApplications.toast.docsRequested', docs.length), { name: applicationDisplayName(application, t) }),
                 'good',
               );
             } catch {

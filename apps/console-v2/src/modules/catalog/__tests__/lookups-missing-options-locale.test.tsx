@@ -23,9 +23,9 @@ describe('LookupsModule missing catalog options', () => {
     [
       'en',
       'New definition',
-      'Seed the owner_role, approval_policy options before creating a new lookup definition.',
+      'Seed the Owner role, Approval policy options before creating a new lookup definition.',
     ],
-    ['ar', 'تعريف جديد', 'أضف خيارات owner_role وapproval_policy قبل إنشاء تعريف بحث جديد.'],
+    ['ar', 'تعريف جديد', 'أضف خيارات دور المالك وسياسة الموافقة قبل إنشاء تعريف بحث جديد.'],
   ] as const)('%s lists the missing categories in the locale', async (locale, button, expected) => {
     const user = userEvent.setup();
     renderWithProviders(<LookupsModule />, { locale, capabilities: ['lookups.read', 'lookups.write'] });
