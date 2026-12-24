@@ -54,7 +54,9 @@ SELECT ok(
   'scope helper is owner-only'
 );
 SELECT ok(
-  NOT has_function_privilege('authenticated', 'public.public_tracking_apply_support_case_v1(jsonb)', 'EXECUTE'),
+  NOT has_function_privilege('authenticated', 'public.public_tracking_apply_support_case_v1(jsonb)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.public_tracking_apply_support_case_v1(jsonb)', 'EXECUTE')
+  AND has_function_privilege('service_role', 'public.public_tracking_apply_support_case_v1(jsonb)', 'EXECUTE'),
   'a signed-in user cannot call the apply path directly'
 );
 

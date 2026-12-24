@@ -1,5 +1,6 @@
 -- Portal senders request shipment changes through the existing customer change review (#2133, PR 1).
--- Additive only: one capability key, one private scope helper and two sender RPCs.
+-- Adds one capability key, one private scope helper and two sender RPCs, and removes
+-- direct browser-role EXECUTE on the unchecked apply step.
 -- The requests are ordinary public-tracking review cases (request_source = 'public_tracking')
 -- with requester_channel = 'portal_sender', so the operator queue, review and apply paths are unchanged.
 BEGIN;
@@ -20,6 +21,15 @@ SELECT ld.id,
   FROM public.lookup_definitions ld
  WHERE ld.category = 'rbac_permission'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
+
+-- The super_admin template holds every active permission. The sender scope check still applies.
+INSERT INTO public.rbac_role_template_permissions (role_template_id, permission_id)
+SELECT t.id, p.id
+  FROM public.rbac_role_templates t
+  JOIN public.lookup_definitions ld ON ld.category = 'rbac_permission'
+  JOIN public.lookup_values p ON p.lookup_definition_id = ld.id AND p.value = 'customer_shipment_changes.request'
+ WHERE t.key = 'super_admin'
+ON CONFLICT (role_template_id, permission_id) DO NOTHING;
 
 DO $grant_sender_request$
 DECLARE
@@ -718,6 +728,10 @@ SET search_path TO public, extensions, pg_temp
 AS $function$
   SELECT public.shipment_change_request_status_v1(p_shipment_id);
 $function$;
+
+-- Senders learn their case ID, and the apply step checks no caller. Only the
+-- SECURITY DEFINER submit and review functions and service_role may run it.
+REVOKE ALL ON FUNCTION public.public_tracking_apply_support_case_v1(JSONB) FROM PUBLIC, anon, authenticated;
 
 REVOKE ALL ON FUNCTION api.shipment_change_request_submit_v1(JSONB) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION api.shipment_change_request_submit_v1(JSONB) TO authenticated;

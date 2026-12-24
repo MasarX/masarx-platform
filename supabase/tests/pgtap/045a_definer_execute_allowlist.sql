@@ -656,7 +656,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.process_workflow_run_comm_reply()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.progress_workflow_run_step_result_v1(uuid,uuid,jsonb,integer,integer)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.project_webhook_shipment_created_domain_event_v1(uuid,uuid)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
-  ('public.public_tracking_apply_support_case_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.public_tracking_assert_reviewer_v1()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.public_tracking_config_v1()', '{authenticated}', 'audit-static: read-only whitelisted config', 'postgres'),
   ('public.public_tracking_create_reviewer_task_v1(uuid,uuid,jsonb,jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
