@@ -42,8 +42,11 @@ describe('FeatureFlagsModule in Arabic', () => {
 
     const [title] = await screen.findAllByText(ar.platformFeatureFlags.featureFlagsModule.titleAccent);
     expect(findUntranslated(title)).toEqual([]);
-    const [copy] = await screen.findAllByText(ar.platformFeatureFlags.featureFlagsModule.featureFlagAccessFeature);
-    expect(findUntranslated(copy)).toEqual([]);
+    expect((await screen.findAllByText(ar.platformFeatureFlags.reach.nobody)).length).toBeGreaterThan(0);
+    expect(findUntranslated(screen.getByTestId('ff-kpi-strip'))).toEqual([]);
+    expect(findUntranslated(screen.getByRole('tablist'))).toEqual([]);
+    const pill = screen.getByTestId('ff-status-pill-ff_mobile_offline_writes');
+    expect(pill).toHaveTextContent(ar.platformFeatureFlags.statusPill.killed);
   });
 
   it('shows the denied state in Arabic', async () => {
@@ -53,7 +56,7 @@ describe('FeatureFlagsModule in Arabic', () => {
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
     expect(englishT('platformFeatureFlags.featureFlagsModule.titlePlain')).toBe('— rollout & kill switches');
-    expect(englishT('platformFeatureFlags.featureFlagsModule.totalFlags')).toBe('Total flags');
+    expect(englishT('platformFeatureFlags.featureFlagsModule.bulkToggle')).toBe('Switch many');
     expect(lookup(ar, 'platformFeatureFlags.featureFlagsModule.titleAccent')).toMatch(/[\u0600-\u06FF]/);
   });
 });

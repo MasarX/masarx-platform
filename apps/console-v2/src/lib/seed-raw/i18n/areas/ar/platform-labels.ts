@@ -181,7 +181,16 @@ const messages: CatalogShape<typeof English> = {
       certificationEvidenceIsIncomplete: 'دليل الاعتماد غير مكتمل',
       recordingPrinterCertificationRequires: 'يتطلب تسجيل اعتماد الطابعة صلاحية الكتابة على تصميم الملصقات.',
     },
+    tabs: {
+      designer: 'المصمم',
+      templates: 'القوالب',
+      queue: 'قائمة الطباعة',
+      targets: 'ملصقات الرحلات والحاويات',
+      side: 'نطاق الاستخدام والطابعة',
+    },
     labelsModule: {
+      targetRequestNotDone: 'تعذّر إكمال طلب الملصق. تحقق من الصلاحية أو الإعداد ثم حاول مجددًا.',
+      downloadNotReady: 'تعذّر تجهيز التنزيل. تحقق من الصلاحية أو حاول مجددًا.',
       spec: 'المواصفة',
       dimensions: 'الأبعاد',
       barcode: 'الباركود',

@@ -72,11 +72,17 @@ function opsAlertRow(overrides: Record<string, unknown>) {
   };
 }
 
+async function openRulesTab() {
+  fireEvent.click(await screen.findByRole('tab', { name: /^Rules/ }));
+}
+
+/** Mounts the screen on its Rules tab; open alerts are the first tab. */
 async function mountAndWait(opts?: { capabilities?: string[] }) {
   const utils = renderWithProviders(<AlertsModule />, opts);
   await waitFor(() => {
     expect(screen.queryByText(/^Loading…$/)).not.toBeInTheDocument();
   });
+  await openRulesTab();
   return utils;
 }
 
@@ -91,17 +97,15 @@ describe('AlertsModule', () => {
 
   it('mounts the page header, KPI strip, and DataTable', async () => {
     await mountAndWait({ capabilities: ['alerts.read', 'alerts.write'] });
-    // Page header + parity pill.
     expect(screen.getAllByText(/Alerts/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/parity · DD\/PD\/Sentry/i)).toBeInTheDocument();
     // KPI strip is visible — scope the lookup so the row toggle button labelled
     // "Enabled" doesn't conflict with the KPI label.
     const kpi = screen.getByTestId('alerts-kpi-strip');
     expect(kpi).toBeInTheDocument();
-    expect(within(kpi).getByText(/^Alert rules$/i)).toBeInTheDocument();
-    expect(within(kpi).getByText(/^Enabled$/i)).toBeInTheDocument();
-    expect(within(kpi).getByText(/^Triggered today$/i)).toBeInTheDocument();
-    expect(within(kpi).getByText(/^Open ops alerts$/i)).toBeInTheDocument();
+    expect(within(kpi).getByText(/^Critical$/i)).toBeInTheDocument();
+    expect(within(kpi).getByText(/^Rules on$/i)).toBeInTheDocument();
+    expect(within(kpi).getByText(/^Sent today$/i)).toBeInTheDocument();
+    expect(within(kpi).getByText(/^Open$/i)).toBeInTheDocument();
     // At least one rule row should be visible.
     expect(screen.getByText(/High error rate · API ingress/i)).toBeInTheDocument();
   });
@@ -134,7 +138,7 @@ describe('AlertsModule', () => {
     const firstRow = screen.getByText(/High error rate · API ingress/i).closest('tr')!;
     await user.click(firstRow);
     // The drawer surfaces the "Edit condition (visual builder)" button.
-    const editBtn = await screen.findByRole('button', { name: /Edit condition \(visual builder\)/i });
+    const editBtn = await screen.findByRole('button', { name: /^Edit condition$/i });
     await user.click(editBtn);
     // Visual builder rendered — assert nested AND/OR/NOT control + JSONLogic
     // preview both come from the SHARED condition-model primitive.
@@ -190,9 +194,9 @@ describe('AlertsModule', () => {
     expect(within(triggers).getByText('altrg_003')).toBeInTheDocument();
     // Status chips ("fired" / "acknowledged" / "resolved") all surface in the
     // history (matching the seed lifecycle distribution).
-    expect(within(triggers).getByText(/^fired$/)).toBeInTheDocument();
-    expect(within(triggers).getByText(/^acknowledged$/)).toBeInTheDocument();
-    expect(within(triggers).getByText(/^resolved$/)).toBeInTheDocument();
+    expect(within(triggers).getByText(/^Sent$/)).toBeInTheDocument();
+    expect(within(triggers).getByText(/^Acknowledged$/)).toBeInTheDocument();
+    expect(within(triggers).getByText(/^Solved$/)).toBeInTheDocument();
   });
 
   it('renders the active ops_alerts cross-link (open + resolved) in the drawer', async () => {
@@ -280,11 +284,12 @@ describe('AlertsModule', () => {
       capabilities: ['alerts.read', 'alerts.write'],
     });
 
+    await openRulesTab();
     expect(await screen.findByText('Existing backend refresh rule')).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: /^New rule/i }));
     await user.clear(await screen.findByLabelText(/Rule name/i));
     await user.type(screen.getByLabelText(/Rule name/i), 'First tenant alert refresh');
-    await user.selectOptions(screen.getByLabelText(/^Severity$/i), 'critical');
+    await user.selectOptions(screen.getByLabelText(/^Level$/i), 'critical');
     await user.selectOptions(screen.getByLabelText(/^Channel$/i), 'email');
     await user.click(screen.getByRole('button', { name: /^Create$/i }));
 
@@ -298,8 +303,8 @@ describe('AlertsModule', () => {
       );
       const tableText = document.querySelector('.dt__table tbody')?.textContent ?? '';
       expect(tableText).toContain('First tenant alert refresh');
-      expect(tableText).toContain('critical');
-      expect(tableText).toContain('email');
+      expect(tableText).toContain('Critical');
+      expect(tableText).toContain('Email');
     });
     expect(
       listSpy.mock.calls.filter(([resource]) => resource === 'alert_rules').length,
@@ -369,8 +374,9 @@ describe('AlertsModule', () => {
       capabilities: ['alerts.read', 'alerts.write'],
     });
 
+    await openRulesTab();
     const row = (await screen.findByText('Pause backend refresh rule')).closest('tr')!;
-    expect(within(row).getByRole('button', { name: /^Pause rule$/i })).toHaveTextContent('Enabled');
+    expect(within(row).getByRole('button', { name: /^Pause rule$/i })).toHaveTextContent('On');
     await user.click(within(row).getByRole('button', { name: /^Pause rule$/i }));
 
     await waitFor(() => {
@@ -427,6 +433,7 @@ describe('AlertsModule', () => {
       capabilities: ['alerts.read', 'alerts.write'],
     });
 
+    await openRulesTab();
     const row = (await screen.findByText('Resume backend refresh rule')).closest('tr')!;
     expect(within(row).getByRole('button', { name: /^Resume rule$/i })).toHaveTextContent('Paused');
     await user.click(within(row).getByRole('button', { name: /^Resume rule$/i }));
@@ -436,7 +443,7 @@ describe('AlertsModule', () => {
         expect.objectContaining({ alert_rule_id: 'alr_resume_refresh' }),
       );
       const refreshedRow = screen.getByText('Resume backend refresh rule').closest('tr')!;
-      expect(within(refreshedRow).getByRole('button', { name: /^Pause rule$/i })).toHaveTextContent('Enabled');
+      expect(within(refreshedRow).getByRole('button', { name: /^Pause rule$/i })).toHaveTextContent('On');
     });
     expect(
       listSpy.mock.calls.filter(([resource]) => resource === 'alert_rules').length,
@@ -494,6 +501,7 @@ describe('AlertsModule', () => {
       capabilities: ['alerts.read', 'alerts.write'],
     });
 
+    await openRulesTab();
     const row = (await screen.findByText('Channel backend refresh rule')).closest('tr')!;
     expect(within(row).getByText(/^slack$/i)).toBeInTheDocument();
     await user.click(row);
@@ -509,7 +517,7 @@ describe('AlertsModule', () => {
       );
       const refreshedRow = screen.getByText('Channel backend refresh rule').closest('tr')!;
       expect(within(refreshedRow).getByText(/^email$/i)).toBeInTheDocument();
-      expect(screen.getByTestId('alerts-rule-drawer-channel-value')).toHaveTextContent('email');
+      expect(screen.getByTestId('alerts-rule-drawer-channel-value')).toHaveTextContent('Email');
     });
     expect(
       listSpy.mock.calls.filter(([resource]) => resource === 'alert_rules').length,
@@ -584,6 +592,7 @@ describe('AlertsModule', () => {
       capabilities: ['alerts.read', 'alerts.write'],
     });
 
+    await openRulesTab();
     const firstRow = (await screen.findByText('Delete backend refresh rule')).closest('tr')!;
     await user.click(firstRow);
     await screen.findByTestId('alerts-rule-drawer');
@@ -663,22 +672,26 @@ describe('AlertsModule', () => {
 
     const panel = await screen.findByTestId('alerts-global-ops-alerts');
     expect(within(panel).getByText('Global ops alert backend refresh')).toBeInTheDocument();
-    await user.click(within(panel).getByRole('button', { name: /^Ack$/i }));
+    await user.click(within(panel).getByRole('button', { name: /^Acknowledge$/i }));
 
     await waitFor(() => {
       expect(ackSpy).toHaveBeenCalledWith({ ops_alert_id: 'ops_alert_global_refresh' });
       expect(within(panel).getByText(/^acknowledged$/i)).toBeInTheDocument();
-      expect(within(panel).queryByRole('button', { name: /^Ack$/i })).not.toBeInTheDocument();
-      expect(within(panel).getByRole('button', { name: /^Resolve$/i })).toBeInTheDocument();
+      expect(within(panel).queryByRole('button', { name: /^Acknowledge$/i })).not.toBeInTheDocument();
+      expect(within(panel).getByRole('button', { name: /^Solve$/i })).toBeInTheDocument();
     });
 
-    await user.click(within(panel).getByRole('button', { name: /^Resolve$/i }));
+    await user.click(within(panel).getByRole('button', { name: /^Solve$/i }));
 
     await waitFor(() => {
       expect(resolveSpy).toHaveBeenCalledWith({ ops_alert_id: 'ops_alert_global_refresh' });
-      expect(within(panel).getByText(/^resolved$/i)).toBeInTheDocument();
-      expect(within(panel).queryByRole('button', { name: /^Resolve$/i })).not.toBeInTheDocument();
+      expect(within(panel).queryByText('Global ops alert backend refresh')).not.toBeInTheDocument();
+      expect(within(panel).getByText('No open alerts.')).toBeInTheDocument();
     });
+    // A solved alert moves to the history tab.
+    await user.click(screen.getByRole('tab', { name: 'History 1' }));
+    const solvedRow = screen.getByText('Global ops alert backend refresh').closest('tr')!;
+    expect(within(solvedRow).getByText(/^Solved$/i)).toBeInTheDocument();
     expect(
       listSpy.mock.calls.filter(([resource]) => resource === 'ops_alerts').length,
     ).toBeGreaterThanOrEqual(3);
@@ -716,10 +729,10 @@ describe('AlertsModule', () => {
     const panel = await screen.findByTestId('alerts-global-ops-alerts');
     expect(within(panel).getByText('Readonly ops alert gate')).toBeInTheDocument();
     const ack = within(panel).getByRole('button', {
-      name: /Ack.*Alert update permission required/i,
+      name: /Acknowledge.*Alert update permission required/i,
     });
     const resolve = within(panel).getByRole('button', {
-      name: /Resolve.*Alert update permission required/i,
+      name: /Solve.*Alert update permission required/i,
     });
     expect(ack).toBeDisabled();
     expect(resolve).toBeDisabled();
@@ -833,28 +846,29 @@ describe('AlertsModule', () => {
       capabilities: ['alerts.read', 'alerts.write'],
     });
 
+    await openRulesTab();
     const row = (await screen.findByText('Drawer ops alert backend refresh rule')).closest('tr')!;
     await user.click(row);
     await screen.findByTestId('alerts-rule-drawer');
     expect(within(screen.getByTestId('alerts-active-ops-alerts')).getByText(/^open$/i)).toBeInTheDocument();
 
-    await user.click(within(screen.getByTestId('alerts-active-ops-alerts')).getByRole('button', { name: /^Ack$/i }));
+    await user.click(within(screen.getByTestId('alerts-active-ops-alerts')).getByRole('button', { name: /^Acknowledge$/i }));
 
     await waitFor(() => {
       const opsList = within(screen.getByTestId('alerts-active-ops-alerts'));
       expect(ackSpy).toHaveBeenCalledWith({ ops_alert_id: 'ops_alert_drawer_refresh' });
       expect(opsList.getByText(/^acknowledged$/i)).toBeInTheDocument();
-      expect(opsList.queryByRole('button', { name: /^Ack$/i })).not.toBeInTheDocument();
-      expect(opsList.getByRole('button', { name: /^Resolve$/i })).toBeInTheDocument();
+      expect(opsList.queryByRole('button', { name: /^Acknowledge$/i })).not.toBeInTheDocument();
+      expect(opsList.getByRole('button', { name: /^Solve$/i })).toBeInTheDocument();
     });
 
-    await user.click(within(screen.getByTestId('alerts-active-ops-alerts')).getByRole('button', { name: /^Resolve$/i }));
+    await user.click(within(screen.getByTestId('alerts-active-ops-alerts')).getByRole('button', { name: /^Solve$/i }));
 
     await waitFor(() => {
       const opsList = within(screen.getByTestId('alerts-active-ops-alerts'));
       expect(resolveSpy).toHaveBeenCalledWith({ ops_alert_id: 'ops_alert_drawer_refresh' });
-      expect(opsList.getByText(/^resolved$/i)).toBeInTheDocument();
-      expect(opsList.queryByRole('button', { name: /^Resolve$/i })).not.toBeInTheDocument();
+      expect(opsList.getByText(/^Solved$/i)).toBeInTheDocument();
+      expect(opsList.queryByRole('button', { name: /^Solve$/i })).not.toBeInTheDocument();
     });
     expect(
       listSpy.mock.calls.filter(([resource]) => resource === 'ops_alerts').length,
@@ -879,21 +893,27 @@ describe('AlertsModule', () => {
     expect(screen.getByRole('button', { name: /^Test rule$/i })).not.toBeDisabled();
   });
 
-  // W28 — paired projection view consumption tests. Verifies the page-level
-  // "Rule analytics" pill renders and that the DataTable surfaces
-  // the directory-derived "Fires 24h" column header.
-  it('W28: renders the rule analytics page-header pill', async () => {
-    await mountAndWait({ capabilities: ['alerts.read', 'alerts.write'] });
-    expect(screen.getByText(/^Rule analytics$/)).toBeInTheDocument();
-    expect(screen.queryByText(/alert_rules|alert_triggers|ops_alerts|v_alert_rule_directory/)).not.toBeInTheDocument();
+  it('opens on the open alerts and shows one alert with its rule', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AlertsModule />, { capabilities: ['alerts.read', 'alerts.write'] });
+
+    const panel = await screen.findByTestId('alerts-global-ops-alerts');
+    expect(screen.getByRole('tab', { name: /^Open alerts/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(panel).queryByText(/ops_alr_|rule:|alert_rules/)).not.toBeInTheDocument();
+    await user.click(within(panel).getByText(/API ingress error rate exceeded/i));
+
+    const detail = await screen.findByTestId('alerts-alert-drawer');
+    expect(within(detail).getByText('Critical')).toBeInTheDocument();
+    await user.click(within(detail).getByRole('button', { name: 'Open the rule' }));
+    expect(await screen.findByTestId('alerts-rule-drawer')).toBeInTheDocument();
   });
 
-  it('W28: DataTable surfaces the "Fires 24h" column from the directory projection', async () => {
+  it('W28: DataTable surfaces the "Sent in 24 hours" column from the directory projection', async () => {
     await mountAndWait({ capabilities: ['alerts.read', 'alerts.write'] });
     // The DataTable renders the column header explicitly. The actual
     // numeric value depends on real "now" vs seed timestamps, so we only
     // assert the header is wired (not the per-row value).
-    const headers = screen.getAllByText(/^Fires 24h$/i);
+    const headers = screen.getAllByText(/^Sent in 24 hours$/i);
     expect(headers.length).toBeGreaterThan(0);
   });
 });

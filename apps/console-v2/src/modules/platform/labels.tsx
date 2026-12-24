@@ -48,6 +48,7 @@ import {
   labelDesignTemplateSummary,
   describeDraftError,
 } from './label-design-template';
+import { ToolTabPanel, ToolTabs } from './tool-tabs';
 
 const loadLabelDesignComposer = () => import('./label-design-composer');
 
@@ -1278,6 +1279,8 @@ function LabelRendererReadinessCard({
   );
 }
 
+type LabelTab = 'designer' | 'templates' | 'queue' | 'targets';
+
 export function LabelsModule() {
   const fieldId = useId();
   const { t, tCount, fmtDateTime, fmtNumber } = useI18n();
@@ -1560,6 +1563,8 @@ export function LabelsModule() {
     labelTypesQuery.isLoading,
   ]);
 
+  // A link to one print job or label opens the queue; so does a reader who cannot see designs.
+  const [tab, setTab] = useState<LabelTab>(legacyFocus || !canReadDesign ? 'queue' : 'designer');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   // W50 — Print-queue chips derive from canonical `label_render_job_status`
   // lookup. `'all'` sentinel prepends the canonical values; if the lookup is
@@ -1843,6 +1848,7 @@ export function LabelsModule() {
       return;
     }
     setDesignerComposer({ spec });
+    setTab('designer');
   };
 
   const openDraftComposer = (draft: LabelDesignDraft) => {
@@ -1851,6 +1857,7 @@ export function LabelsModule() {
       return;
     }
     setDesignerComposer({ draft });
+    setTab('designer');
   };
 
   const requestRouteRunLabel = async () => {
@@ -1879,7 +1886,7 @@ export function LabelsModule() {
       pushToast(fill(t('platformLabels.labelsModule.labelQueuedAndConfirmed'), { value: String(labelTargetTypeName(t, targetLabelType)) }), 'good');
     } catch (err) {
       void err;
-      const message = 'Target label request could not be completed. Check access or setup and try again.';
+      const message = t('platformLabels.labelsModule.targetRequestNotDone');
       setTargetLabelError(message);
       pushToast(message, 'danger', { durationMs: 15000 });
     }
@@ -1921,7 +1928,7 @@ export function LabelsModule() {
       pushToast(t('platformLabels.labelsModule.secureDownloadReadyBrowser'), 'warn', { durationMs: 15000 });
     } catch (err) {
       void err;
-      const message = 'Secure download could not be prepared. Check access or try again.';
+      const message = t('platformLabels.labelsModule.downloadNotReady');
       setDownloadHandoff({
         resource: args.resource,
         id: args.id,
@@ -1947,7 +1954,6 @@ export function LabelsModule() {
 
   const renderDownloadHandoffReadback = (resource: LabelDownloadHandoff['resource']) => {
     if (!downloadHandoff || downloadHandoff.resource !== resource) return null;
-    const resourceLabel = resource === 'label_jobs' ? 'Print queue' : 'Saved artifact';
     return (
       <div
         className="card"
@@ -1996,16 +2002,6 @@ export function LabelsModule() {
           eyebrow={t('platformLabels.labelsModule.platform')}
           titleAccent={t('platformLabels.labelsModule.titleAccent')}
           titlePlain={t('platformLabels.labelsModule.titlePlain')}
-          pills={[
-            <span key="reg" className="chip chip--xs mono">{t('platformLabels.labelsModule.targetNeutralPrintQueue')}</span>,
-            <span
-              key="dir"
-              className="chip chip--xs mono"
-              title={t('platformLabels.labelsModule.showsTemplateUsageLatest')}
-            >
-              {t('platformLabels.labelsModule.templateDirectory')}
-            </span>,
-          ] as ReactNode[]}
         />
         <StateView
           kind="denied"
@@ -2023,16 +2019,6 @@ export function LabelsModule() {
         eyebrow={t('platformLabels.labelsModule.platform')}
         titleAccent={t('platformLabels.labelsModule.titleAccent')}
         titlePlain={t('platformLabels.labelsModule.titlePlain')}
-        pills={[
-          <span key="reg" className="chip chip--xs mono">{t('platformLabels.labelsModule.targetNeutralPrintQueue')}</span>,
-          <span
-            key="dir"
-            className="chip chip--xs mono"
-            title={t('platformLabels.labelsModule.showsTemplateUsageLatest')}
-          >
-            {t('platformLabels.labelsModule.templateDirectory')}
-          </span>,
-        ] as ReactNode[]}
         // W38/W50 closure: header-level "Reprint (synthetic)" CTA stays
         // removed. Reprint runs only from selected print-queue rows and
         // resolves those jobs to canonical labels.id before calling
@@ -2050,8 +2036,25 @@ export function LabelsModule() {
         ]}
       />
 
-      <div className="section-eyebrow">{t('platformLabels.labelsModule.labelDesigner')}</div>
-      <div className="card" data-testid="label-designer-workbench" style={{ padding: '12px', marginBottom: '10px' }}>
+      <ToolTabs
+        name="labels"
+        ariaLabel={t('platformLabels.labelsModule.titleAccent')}
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'designer', label: t('platformLabels.tabs.designer') },
+          { id: 'templates', label: t('platformLabels.tabs.templates'), count: directoryQuery.data ? specs.length : undefined },
+          { id: 'queue', label: t('platformLabels.tabs.queue'), count: jobsQuery.data ? jobs.length : undefined },
+          { id: 'targets', label: t('platformLabels.tabs.targets'), count: artifactsQuery.data ? recentTargetArtifacts.length : undefined },
+        ]}
+      />
+
+      <ToolTabPanel name="labels" active={tab}>
+      {/* Kept in the page while another tab is open, so an unsaved label is not lost. */}
+      <div hidden={tab !== 'designer'}>
+      <div data-testid="label-designer-workbench" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '10px', marginTop: '10px' }}>
+      <div style={{ flex: '999 1 min(100%, 560px)', minWidth: 0 }}>
+      <div className="card" style={{ padding: '12px', marginBottom: '10px' }}>
         <div className="dt-toolbar">
           <span className="eyebrow">{t('platformLabels.labelsModule.visualLabelDesigner')}</span>
           <Chip label={activeTenantId ? t('platformLabels.labelsModule.tenantScoped') : t('platformLabels.labelsModule.scopeRequired')} size="xs" kind={activeTenantId ? 'good' : 'warn'} />
@@ -2071,7 +2074,60 @@ export function LabelsModule() {
             />
           )}
         </div>
-        <div className="form-grid form-grid--3" style={{ marginTop: '10px' }}>
+        {canReadDesign && designerComposer && designScopeId ? (
+          <div
+            className="label-designer-studio"
+            data-testid="label-designer-inline-studio"
+          >
+            <div className="dt-toolbar">
+              <span className="eyebrow">
+                {designerComposer.draft
+                  ? fill(t('platformLabels.labelsModule.designerStudio'), { value: String(designerComposer.draft.draft_name ?? designerComposer.draft.label_type) })
+                  : designerComposer.spec
+                  ? fill(t('platformLabels.labelsModule.designerStudio'), { value: String(specDisplayName(designerComposer.spec)) })
+                  : t('platformLabels.labelsModule.designerStudioActiveDesign')}
+              </span>
+              <Chip label={designScopeLabel} size="xs" kind="good" />
+              <span className="dt-tb-spacer" />
+              <Button
+                label={t('platformLabels.labelsModule.closeDesigner')}
+                iconName="x"
+                kind="ghost"
+                onClick={() => setDesignerComposer(null)}
+              />
+            </div>
+            <DeferredView load={loadLabelDesignComposer}>
+              {({ LabelDesignComposer }) => (
+                <LabelDesignComposer
+                  key={`${designScopeType}:${designScopeId}:${designerComposer.draft?.id ?? designerComposer.spec?.id ?? 'active'}`}
+                  baseSpec={designerComposer.spec}
+                  initialDraft={designerComposer.draft}
+                  scopeType={designScopeType}
+                  scopeId={designScopeId}
+                  scopeLabel={designScopeLabel}
+                  labelTypes={labelTypes}
+                  canWrite={canWriteDesign}
+                  onClose={() => setDesignerComposer(null)}
+                />
+              )}
+            </DeferredView>
+          </div>
+        ) : null}
+      </div>
+      <LabelDesignDraftsPanel
+        scopeType={designScopeType}
+        scopeId={designScopeId}
+        canWrite={canWriteDesign}
+        onEditDraft={openDraftComposer}
+      />
+      </div>
+      <aside
+        className="card"
+        data-testid="label-designer-side"
+        aria-label={t('platformLabels.tabs.side')}
+        style={{ flex: '1 1 min(100%, 280px)', minWidth: 0, padding: '12px' }}
+      >
+        <div className="form-grid">
           <div className="field">
             <label htmlFor={`${fieldId}-publish-scope`} className="field__label">{t('platformLabels.labelsModule.publishScope')}</label>
             <select
@@ -2169,54 +2225,12 @@ export function LabelsModule() {
             }}
           />
         ) : null}
-        {canReadDesign && designerComposer && designScopeId ? (
-          <div
-            className="label-designer-studio"
-            data-testid="label-designer-inline-studio"
-          >
-            <div className="dt-toolbar">
-              <span className="eyebrow">
-                {designerComposer.draft
-                  ? fill(t('platformLabels.labelsModule.designerStudio'), { value: String(designerComposer.draft.draft_name ?? designerComposer.draft.label_type) })
-                  : designerComposer.spec
-                  ? fill(t('platformLabels.labelsModule.designerStudio'), { value: String(specDisplayName(designerComposer.spec)) })
-                  : t('platformLabels.labelsModule.designerStudioActiveDesign')}
-              </span>
-              <Chip label={designScopeLabel} size="xs" kind="good" />
-              <span className="dt-tb-spacer" />
-              <Button
-                label={t('platformLabels.labelsModule.closeDesigner')}
-                iconName="x"
-                kind="ghost"
-                onClick={() => setDesignerComposer(null)}
-              />
-            </div>
-            <DeferredView load={loadLabelDesignComposer}>
-              {({ LabelDesignComposer }) => (
-                <LabelDesignComposer
-                  key={`${designScopeType}:${designScopeId}:${designerComposer.draft?.id ?? designerComposer.spec?.id ?? 'active'}`}
-                  baseSpec={designerComposer.spec}
-                  initialDraft={designerComposer.draft}
-                  scopeType={designScopeType}
-                  scopeId={designScopeId}
-                  scopeLabel={designScopeLabel}
-                  labelTypes={labelTypes}
-                  canWrite={canWriteDesign}
-                  onClose={() => setDesignerComposer(null)}
-                />
-              )}
-            </DeferredView>
-          </div>
-        ) : null}
+      </aside>
       </div>
-      <LabelDesignDraftsPanel
-        scopeType={designScopeType}
-        scopeId={designScopeId}
-        canWrite={canWriteDesign}
-        onEditDraft={openDraftComposer}
-      />
+      </div>
 
-      <div className="section-eyebrow">{t('platformLabels.labelsModule.targetLabels')}</div>
+      {tab === 'targets' ? (
+      <>
       <div className="card" data-testid="route-run-label-workbench" style={{ padding: '12px', marginBottom: '10px' }}>
         <div className="dt-toolbar">
           <span className="eyebrow">{t('platformLabels.labelsModule.targetLabelRequest')}</span>
@@ -2412,8 +2426,11 @@ export function LabelsModule() {
           ))}
         </div>
       )}
+      </>
+      ) : null}
 
-      <div className="section-eyebrow">{t('platformLabels.labelsModule.templateDirectory')}</div>
+      {tab === 'templates' ? (
+      <>
       {directoryQuery.isLoading ? (
         <StateView kind="loading" />
       ) : directoryQuery.isError ? (
@@ -2441,8 +2458,11 @@ export function LabelsModule() {
           ]}
         />
       )}
+      </>
+      ) : null}
 
-      <div className="section-eyebrow">{t('platformLabels.labelsModule.printQueueTargetNeutral')}</div>
+      {tab === 'queue' ? (
+      <>
       {renderDownloadHandoffReadback('label_jobs')}
       {statusFilters.length <= 1 ? (
         <StateView
@@ -2602,6 +2622,9 @@ export function LabelsModule() {
         />
         </>
       )}
+      </>
+      ) : null}
+      </ToolTabPanel>
 
       {drawer.node}
       {modal.node}

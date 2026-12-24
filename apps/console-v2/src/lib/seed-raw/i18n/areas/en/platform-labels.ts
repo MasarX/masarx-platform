@@ -180,7 +180,16 @@ const messages = {
       certificationEvidenceIsIncomplete: 'Certification evidence is incomplete',
       recordingPrinterCertificationRequires: 'Recording printer certification requires label design write access.',
     },
+    tabs: {
+      designer: 'Designer',
+      templates: 'Templates',
+      queue: 'Print queue',
+      targets: 'Target labels',
+      side: 'Where it is used, and the printer',
+    },
     labelsModule: {
+      targetRequestNotDone: 'Target label request could not be completed. Check access or setup and try again.',
+      downloadNotReady: 'Secure download could not be prepared. Check access or try again.',
       spec: 'Spec',
       dimensions: 'Dimensions',
       barcode: 'Barcode',

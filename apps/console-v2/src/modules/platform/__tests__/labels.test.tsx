@@ -203,6 +203,7 @@ describe('LabelsModule', () => {
     ));
     const user = userEvent.setup();
     renderWithProviders(<LabelsModule />, { capabilities: ['labels.read', 'labels.reprint', 'all'] });
+    await userEvent.setup().click(await screen.findByTestId('labels-tab-queue'));
 
     const jobCell = await screen.findByText('lj_8821');
     const jobRow = jobCell.closest('tr');

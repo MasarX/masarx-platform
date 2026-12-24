@@ -1,12 +1,13 @@
 // warehouse.tsx — TS/React port of demo-v2/assets/js/modules/platform-warehouse.js
-// Transfer kanban (planned → in transit → received → reconciled) +
-// item manifest vs receive count + checkpoint scan sequence + exception holds.
+// Transfers as a list or a board, with the count check (expected, received, missing)
+// first in the side panel, then holds, items, checkpoint scans and approvals.
 
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
-import { Chip, type ChipKind } from '@/components/Chip';
+import { Chip } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
+import { KPICard } from '@/components/KPICard';
 import { StateView } from '@/components/StateView';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import {
@@ -31,6 +32,9 @@ import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { ToolFacts, ToolTabPanel, ToolTabs } from './tool-tabs';
+import { isCounted, transferCodeLabel, transferTab, type TransferTab } from './warehouse-codes';
+import { TransferBoard, TransferCount, TransferCountCheck, TransferStatusChip } from './warehouse-view';
 
 // W11-3 schema-drift remediation (PLATFORM §10) — TransferRow is now backed
 // by the paired projection view `public.v_warehouse_transfer_summary`
@@ -223,15 +227,21 @@ interface CommandRegistryRow extends Record<string, unknown> {
   label?: string;
 }
 
-function commandLabel(key: string, fallback: string): string {
+type TransferCommand = 'dispatch' | 'scan_departure' | 'scan_arrival' | 'reconcile_destination';
+
+/** The catalog name for a transfer command; the registry label when the catalog has none. */
+function commandLabel(command: TransferCommand, t: Translate): string {
   const rows = getCommandRegistry() as CommandRegistryRow[];
-  return rows.find((row) => row.key === key)?.label ?? fallback;
+  return (
+    t(`platformWarehouse.commands.${command}`, '') ||
+    (rows.find((row) => row.key === `warehouse_transfers.${command}`)?.label ?? command)
+  );
 }
 
-function parseNonNegativeInt(value: string, field: string): number {
+function parseNonNegativeInt(value: string, field: string, t: Translate): number {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 0) {
-    throw new Error(`${field} must be a non-negative integer`);
+    throw new Error(fill(t('platformWarehouse.view.wholeNumber'), { field }));
   }
   return n;
 }
@@ -442,14 +452,29 @@ function ScanCorrectionForm({
   );
 }
 
-function transferColumns(t: Translate): DataTableColumn<TransferRow>[] {
+function transferColumns(t: Translate, fmtNumber: (value: number) => string): DataTableColumn<TransferRow>[] {
   return [
     { key: 'transfer_code', label: t('platformWarehouse.warehouseModule.colTransfer'), mono: true, sortable: true, filterable: true },
     { key: 'from_branch_id', label: t('platformWarehouse.warehouseModule.colOrigin'), sortable: true, filterable: true },
     { key: 'to_branch_id', label: t('platformWarehouse.warehouseModule.colDestination'), sortable: true, filterable: true },
-    { key: 'item_count', label: t('platformWarehouse.warehouseModule.colItems'), align: 'right', sortable: true, type: 'number' },
-    { key: 'received_count', label: t('platformWarehouse.warehouseModule.colReceived'), align: 'right', sortable: true, type: 'number' },
-    { key: 'variance_count', label: t('platformWarehouse.warehouseModule.colVariance'), align: 'right', sortable: true, type: 'number' },
+    {
+      key: 'received_count',
+      label: t('platformWarehouse.view.receivedOfExpected'),
+      align: 'right',
+      sortable: true,
+      type: 'number',
+      render: (_value, row) => <TransferCount transfer={row} />,
+    },
+    {
+      key: 'variance_count',
+      label: t('platformWarehouse.view.missing'),
+      align: 'right',
+      sortable: true,
+      type: 'number',
+      // Before arrival nothing has been counted, so nothing is missing yet.
+      render: (_value, row) =>
+        isCounted(row) && row.variance_count ? <bdi className="mono">{fmtNumber(row.variance_count)}</bdi> : '—',
+    },
     {
       key: 'status',
       label: t('platformWarehouse.warehouseModule.colStatus'),
@@ -457,8 +482,10 @@ function transferColumns(t: Translate): DataTableColumn<TransferRow>[] {
       sortable: true,
       filterable: true,
       editable: false,
+      render: (_value, row) => <TransferStatusChip status={row.status} />,
     },
-    { key: 'posted_at', label: t('platformWarehouse.warehouseModule.colPosted'), format: 'datetime', sortable: true },
+    { key: 'item_count', label: t('platformWarehouse.warehouseModule.colItems'), align: 'right', sortable: true, type: 'number', hidden: true },
+    { key: 'posted_at', label: t('platformWarehouse.warehouseModule.colPosted'), format: 'datetime', sortable: true, hidden: true },
     { key: 'updated_at', label: t('platformWarehouse.warehouseModule.colUpdated'), format: 'datetime', sortable: true },
   ];
 }
@@ -468,39 +495,35 @@ function itemColumns(t: Translate): DataTableColumn<TransferItem & Record<string
     { key: 'shipment_id', label: t('platformWarehouse.warehouseModule.itemColShipment'), mono: true },
     { key: 'expected', label: t('platformWarehouse.warehouseModule.itemColExpected'), align: 'right' },
     { key: 'received', label: t('platformWarehouse.warehouseModule.itemColReceived'), align: 'right' },
-    { key: 'status', label: t('platformWarehouse.warehouseModule.itemColStatus') },
+    {
+      key: 'status',
+      label: t('platformWarehouse.warehouseModule.itemColStatus'),
+      render: (_value, row) => transferCodeLabel('itemStatus', row.status, t),
+    },
   ];
 }
 
 function scanColumns(t: Translate): DataTableColumn<CheckpointScan & Record<string, unknown>>[] {
   return [
-    { key: 'scan_type', label: t('platformWarehouse.warehouseModule.scanColType') },
     { key: 'sequence', label: '#', align: 'right' },
-    { key: 'checkpoint', label: t('platformWarehouse.warehouseModule.scanColCheckpoint') },
+    {
+      key: 'checkpoint',
+      label: t('platformWarehouse.warehouseModule.scanColCheckpoint'),
+      render: (_value, row) => transferCodeLabel('checkpoint', row.checkpoint, t),
+    },
     { key: 'barcode', label: t('platformWarehouse.warehouseModule.scanColBarcode'), mono: true },
     { key: 'shipment_id', label: t('platformWarehouse.warehouseModule.scanColShipment'), mono: true },
     { key: 'correction_reason', label: t('platformWarehouse.warehouseModule.scanColCorrectionReason') },
     { key: 'occurred_at', label: t('platformWarehouse.warehouseModule.scanColWhen'), format: 'datetime' },
+    {
+      key: 'scan_type',
+      label: t('platformWarehouse.warehouseModule.scanColType'),
+      hidden: true,
+      render: (_value, row) => transferCodeLabel('scanType', row.scan_type, t),
+    },
   ];
 }
 
-function Kv({ k, v }: { k: string; v: ReactNode }) {
-  return (
-    <div
-      style={{
-        display: 'flex',
-        padding: '4px 0',
-        borderBottom: '1px solid var(--line)',
-        fontSize: '11.5px',
-      }}
-    >
-      <span className="mono" style={{ color: 'var(--ink-3)', minWidth: '140px' }}>
-        {k}
-      </span>
-      <span>{v}</span>
-    </div>
-  );
-}
 
 function readbackString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -537,10 +560,8 @@ function warehouseTaskWorkflowRunId(task: WarehouseTask): string | null {
   );
 }
 
-function warehouseTaskLabel(task: WarehouseTask): string {
-  const type = warehouseTaskType(task);
-  const row = type ? lookupRow('task_type', type) : null;
-  return row?.label ?? (type ? type.replace(/_/g, ' ') : 'Warehouse task');
+function warehouseTaskLabel(task: WarehouseTask, t: Translate): string {
+  return transferCodeLabel('taskType', warehouseTaskType(task) || 'warehouse_task', t);
 }
 
 function isActiveWarehouseTask(task: WarehouseTask): boolean {
@@ -617,25 +638,30 @@ function warehouseActionReadbackFrom(
 }
 
 function WarehouseActionReadbackPanel({ readback }: { readback: WarehouseActionReadback | null }) {
-  const { t } = useI18n();
+  const { t, fmtNumber } = useI18n();
   if (!readback) return null;
+  const pending = t('platformWarehouse.warehouseActionReadbackPanel.pending');
+  const action = transferCodeLabel('action', readback.action, t);
+  const result = readback.status ? transferCodeLabel('result', readback.status, t) : null;
+  const id = (value: string) => <bdi className="mono">{value}</bdi>;
+  const rows: Array<[string, ReactNode]> = [
+    [t('platformWarehouse.warehouseModule.transfer'), id(readback.transfer_code ?? readback.warehouse_transfer_id ?? pending)],
+    [t('platformWarehouse.warehouseModule.colStatus'), readback.transfer_status ? transferCodeLabel('status', readback.transfer_status, t) : pending],
+    [t('platformWarehouse.view.workflow'), readback.workflow_run_id ? id(readback.workflow_run_id) : t('platformWarehouse.warehouseActionReadbackPanel.notStarted')],
+  ];
+  if (readback.workflow_status) rows.push([t('platformWarehouse.view.workflowStatus'), transferCodeLabel('result', readback.workflow_status, t)]);
+  if (readback.item_count != null) rows.push([t('platformWarehouse.warehouseModule.colItems'), fmtNumber(readback.item_count)]);
+  if (readback.scan_event_id) rows.push([t('platformWarehouse.view.scanId'), id(readback.scan_event_id)]);
+  if (readback.correction_scan_event_id) rows.push([t('platformWarehouse.view.correctionScan'), id(readback.correction_scan_event_id)]);
+  if (readback.correction_approval_task_id) rows.push([t('platformWarehouse.view.correctionTask'), id(readback.correction_approval_task_id)]);
   return (
-    <div className="card" data-testid="warehouse-action-readback" style={{ marginBottom: '10px' }}>
+    <div className="card" data-testid="warehouse-action-readback" role="status" style={{ marginBottom: '10px' }}>
       <div className="dt-toolbar">
         <span className="eyebrow">{t('platformWarehouse.warehouseActionReadbackPanel.actionConfirmation')}</span>
-        <Chip label={readback.action} size="xs" kind="good" />
-        {readback.status ? <Chip label={readback.status} size="xs" /> : null}
+        <Chip label={action} size="xs" kind="good" />
+        {result && result !== action ? <Chip label={result} size="xs" /> : null}
       </div>
-      <div className="form-grid form-grid--3" style={{ marginTop: '8px' }}>
-        <Kv k="Transfer" v={<span className="mono">{readback.transfer_code ?? readback.warehouse_transfer_id ?? t('platformWarehouse.warehouseActionReadbackPanel.pending')}</span>} />
-        <Kv k="Transfer status" v={<span className="mono">{readback.transfer_status ?? t('platformWarehouse.warehouseActionReadbackPanel.pending')}</span>} />
-        <Kv k="Workflow" v={<span className="mono">{readback.workflow_run_id ?? t('platformWarehouse.warehouseActionReadbackPanel.notStarted')}</span>} />
-        {readback.workflow_status ? <Kv k="Workflow status" v={<span className="mono">{readback.workflow_status}</span>} /> : null}
-        {readback.item_count != null ? <Kv k="Items" v={<span className="mono">{readback.item_count}</span>} /> : null}
-        {readback.scan_event_id ? <Kv k="Scan event" v={<span className="mono">{readback.scan_event_id}</span>} /> : null}
-        {readback.correction_scan_event_id ? <Kv k="Correction scan" v={<span className="mono">{readback.correction_scan_event_id}</span>} /> : null}
-        {readback.correction_approval_task_id ? <Kv k="Correction task" v={<span className="mono">{readback.correction_approval_task_id}</span>} /> : null}
-      </div>
+      <ToolFacts rows={rows} />
     </div>
   );
 }
@@ -643,7 +669,7 @@ function WarehouseActionReadbackPanel({ readback }: { readback: WarehouseActionR
 export function WarehouseModule() {
   const fieldId = useId();
   const { t, tCount, fmtNumber } = useI18n();
-  const transferTableColumns = useMemo(() => transferColumns(t), [t]);
+  const transferTableColumns = useMemo(() => transferColumns(t, fmtNumber), [t, fmtNumber]);
   const itemTableColumns = useMemo(() => itemColumns(t), [t]);
   const scanTableColumns = useMemo(() => scanColumns(t), [t]);
   const canRead = useCapability(CAP.WAREHOUSE_READ);
@@ -767,15 +793,20 @@ export function WarehouseModule() {
     return snapshot;
   }
 
-  const kanbanColumns = useMemo(() => getKanbanColumns(), []);
-  const grouped = useMemo<Record<string, TransferRow[]>>(() => {
-    const m: Record<string, TransferRow[]> = {};
-    kanbanColumns.forEach((s) => (m[s] = []));
-    for (const entry of transfers) {
-      (m[entry.status] = m[entry.status] || []).push(entry);
-    }
-    return m;
-  }, [transfers, kanbanColumns]);
+  // Stages come from the lookup; a stored status outside it (such as a draft) still gets a column.
+  const boardColumns = useMemo(() => {
+    const known = getKanbanColumns();
+    const extra = new Set(transfers.map((row) => row.status).filter((status) => !known.includes(status)));
+    return [...extra, ...known];
+  }, [transfers]);
+  const [view, setView] = useState<'list' | 'board'>('list');
+  const [tab, setTab] = useState<TransferTab>('all');
+  const tabRows = useMemo(
+    () => (tab === 'all' ? transfers : transfers.filter((row) => transferTab(row) === tab)),
+    [tab, transfers],
+  );
+  const tabCount = (id: TransferTab) =>
+    id === 'all' ? transfers.length : transfers.filter((row) => transferTab(row) === id).length;
 
   // W35e-4 — canonical jsonb envelope per
   // supabase/migrations/202601261740_warehouse_transfer_reconcile_finalize_v1.sql.
@@ -855,7 +886,7 @@ export function WarehouseModule() {
         workflow_status: readbackString(progressResult.status) ?? readbackString(progressResult.workflow_status),
         status: 'task_completed',
       }));
-      pushToast(`${warehouseTaskLabel(task)} completed`, 'good');
+      pushToast(fill(t('platformWarehouse.view.taskDone'), { task: warehouseTaskLabel(task, t) }), 'good');
     } catch (err) {
       pushToast(fill(t('platformWarehouse.warehouseModule.taskCompletionFailed'), { value: String(errorMessage(err, t)) }), 'danger');
     }
@@ -1116,8 +1147,8 @@ export function WarehouseModule() {
 
   const openCheckpointModal = (entry: TransferRow, actionKey: WarehouseTransferCheckpointActionKey) => {
     const label = commandLabel(
-      actionKey,
-      actionKey === 'warehouse_transfers.scan_departure' ? 'Scan departure' : 'Scan arrival',
+      actionKey === 'warehouse_transfers.scan_departure' ? 'scan_departure' : 'scan_arrival',
+      t,
     );
     modal.open({
       title: `${label} - ${entry.transfer_code ?? entry.id}`,
@@ -1209,7 +1240,7 @@ export function WarehouseModule() {
           onSubmit={async (payload) => {
             const nextStatus = taskActionNextStatus('approve');
             if (!nextStatus) {
-              throw new Error('Approval status is not configured for scan correction');
+              throw new Error(t('platformWarehouse.warehouseModule.approvalStatusIsNot'));
             }
             const transitionResult = await transitionTask.mutateAsync({
               taskId: task.id,
@@ -1271,7 +1302,7 @@ export function WarehouseModule() {
     let missing = String(entry.variance_count ?? 0);
     let unmanifested = '0';
     let notes = '';
-    const label = commandLabel('warehouse_transfers.reconcile_destination', 'Reconcile transfer');
+    const label = commandLabel('reconcile_destination', t);
     modal.open({
       title: `${label} - ${entry.transfer_code ?? entry.id}`,
       body: (
@@ -1356,10 +1387,10 @@ export function WarehouseModule() {
               try {
                 const result = await reconcileDestinationMutation.mutateAsync({
                   warehouse_transfer_id: entry.id,
-                  received_shipment_count: parseNonNegativeInt(received, 'Received shipment count'),
-                  damaged_shipment_count: parseNonNegativeInt(damaged, 'Damaged shipment count'),
-                  missing_shipment_count: parseNonNegativeInt(missing, 'Missing shipment count'),
-                  unmanifested_shipment_count: parseNonNegativeInt(unmanifested, 'Unmanifested shipment count'),
+                  received_shipment_count: parseNonNegativeInt(received, t('platformWarehouse.warehouseModule.receivedShipmentCount'), t),
+                  damaged_shipment_count: parseNonNegativeInt(damaged, t('platformWarehouse.warehouseModule.damagedShipmentCount'), t),
+                  missing_shipment_count: parseNonNegativeInt(missing, t('platformWarehouse.warehouseModule.missingShipmentCount'), t),
+                  unmanifested_shipment_count: parseNonNegativeInt(unmanifested, t('platformWarehouse.warehouseModule.unmanifestedShipmentCount'), t),
                   reconcile_notes: notes.trim() || null,
                 });
                 const refreshed = await refetchWarehouseListsUntil((snapshot) => {
@@ -1401,9 +1432,9 @@ export function WarehouseModule() {
     }
 
     let notes = '';
-    const label = commandLabel('warehouse_transfers.reconcile_destination', 'Reconcile transfers');
+    const label = commandLabel('reconcile_destination', t);
     modal.open({
-      title: `${label} - ${rows.length} selected`,
+      title: `${label} - ${tCount('platformWarehouse.view.transfers', rows.length)}`,
       body: (
         <div data-testid="warehouse-bulk-reconcile-modal">
           <div className="state__hint" style={{ margin: '0 0 10px' }}>
@@ -1457,12 +1488,12 @@ export function WarehouseModule() {
                     warehouse_transfer_id: row.id,
                     received_shipment_count: parseNonNegativeInt(
                       String(row.received_count ?? 0),
-                      'Received shipment count',
+                      t('platformWarehouse.warehouseModule.receivedShipmentCount'), t,
                     ),
                     damaged_shipment_count: 0,
                     missing_shipment_count: parseNonNegativeInt(
                       String(row.variance_count ?? 0),
-                      'Missing shipment count',
+                      t('platformWarehouse.warehouseModule.missingShipmentCount'), t,
                     ),
                     unmanifested_shipment_count: 0,
                     reconcile_notes: notes.trim() || null,
@@ -1593,6 +1624,11 @@ export function WarehouseModule() {
       (snapshot?.checkpointScans ?? seed?.warehouse_checkpoint_scans ?? []).filter((s) => s.transfer_id === entry.id);
     const holds =
       (snapshot?.exceptionHolds ?? seed?.warehouse_exception_hold ?? []).filter((h) => h.transfer_id === entry.id);
+    // Missing items first, and scans in the order they must happen.
+    const sortedItems = [...items].sort((a, b) => Number(a.received >= a.expected) - Number(b.received >= b.expected));
+    const scansInOrder = [...scans].sort(
+      (a, b) => (a.sequence ?? 0) - (b.sequence ?? 0) || String(a.occurred_at).localeCompare(String(b.occurred_at)),
+    );
     const scanIds = new Set(scans.map((scan) => scan.id));
     const scanCorrectionTasks = (snapshot?.warehouseTasks ?? warehouseTasks)
       .filter(
@@ -1634,49 +1670,7 @@ export function WarehouseModule() {
       onClose: () => setOpenTransferId(null),
       body: (
         <div>
-          {/*
-            W27-cycle-D §5 — drawer header status chip resolves through the
-            canonical `warehouse_transfer_status` lookup catalog so the tone
-            tracks the lifecycle (planned → in_transit → received → reconciled
-            with on_hold / cancelled side states). The "(missing)" suffix
-            surfaces an unrecognized status loudly instead of silently
-            rendering `kind="info"`.
-          */}
-          <div className="card">
-            {(() => {
-              const statusRow = lookupRow('warehouse_transfer_status', entry.status);
-              const statusTone: ChipKind =
-                (statusRow?.tone as ChipKind | undefined) ?? 'neutral';
-              const statusLabel = statusRow
-                ? statusRow.label ?? entry.status
-                : `${entry.status} (missing)`;
-              return (
-                <Kv
-                  k="Status"
-                  v={<Chip label={statusLabel} kind={statusTone} size="xs" />}
-                />
-              );
-            })()}
-            <Kv k="Items" v={`${entry.received_count} received / ${entry.item_count} expected`} />
-            {entry.variance_flag ? (
-              <Kv
-                k="Variance"
-                v={
-                  <span style={{ color: 'var(--danger-ink, var(--ink))' }}>
-                    {(() => {
-                      // W11-3: variance_pct dropped from canonical view shape.
-                      // Derive client-side from variance_count / item_count.
-                      const pct =
-                        entry.item_count > 0
-                          ? Math.round(((entry.variance_count ?? 0) / entry.item_count) * 1000) / 10
-                          : 0;
-                      return `${pct}% · ${entry.hold_reason ?? '—'}`;
-                    })()}
-                  </span>
-                }
-              />
-            ) : null}
-          </div>
+          <TransferCountCheck transfer={entry} />
 
           <div className="card" data-testid="warehouse-active-task-panel" style={{ marginTop: '10px' }}>
             <div className="dt-toolbar">
@@ -1702,10 +1696,11 @@ export function WarehouseModule() {
                   >
                     <div>
                       <div className="mono" style={{ fontSize: '11.5px' }}>
-                        {warehouseTaskLabel(task)}
+                        {warehouseTaskLabel(task, t)}
                       </div>
                       <div style={{ color: 'var(--ink-3)', fontSize: '11px' }}>
-                        {`${task.reference ?? task.task_id ?? task.id} · ${task.status}`}
+                        <bdi>{task.reference ?? task.task_id ?? task.id}</bdi>
+                        {` · ${transferCodeLabel('taskStatus', task.status, t)}`}
                       </div>
                     </div>
                     <Button
@@ -1738,8 +1733,9 @@ export function WarehouseModule() {
               </h3>
               {holds.map((h) => (
                 <div key={h.id} className="card" style={{ marginTop: '6px' }}>
-                  <div className="mono" style={{ fontSize: '11px' }}>
-                    {`${h.kind} · ${h.notes ?? ''}`}
+                  <div style={{ fontSize: '11.5px' }}>
+                    <strong>{transferCodeLabel('hold', h.kind, t)}</strong>
+                    {h.notes ? <> · <bdi>{h.notes}</bdi></> : null}
                   </div>
                   {h.supervisor_approval_task_id ? (
                     <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
@@ -1754,22 +1750,23 @@ export function WarehouseModule() {
           <h3 className="eyebrow" style={{ marginTop: '14px' }}>
             {t('platformWarehouse.warehouseModule.itemsManifestVsReceived')}
           </h3>
-          <div style={{ maxHeight: '200px', overflow: 'auto' }}>
+          <div>
             <DataTable<TransferItem & Record<string, unknown>>
               columns={itemTableColumns}
-              rows={items as (TransferItem & Record<string, unknown>)[]}
+              rows={sortedItems as (TransferItem & Record<string, unknown>)[]}
               allowSelection={false}
               virtualize={false}
+              getRowClass={(item) => (item.received < item.expected ? 'is-risk' : undefined)}
             />
           </div>
 
           <h3 className="eyebrow" style={{ marginTop: '14px' }}>
             {t('platformWarehouse.warehouseModule.checkpointScansSequenceEnforced')}
           </h3>
-          <div style={{ maxHeight: '200px', overflow: 'auto' }}>
+          <div>
             <DataTable<CheckpointScan & Record<string, unknown>>
               columns={scanTableColumns}
-              rows={scans as (CheckpointScan & Record<string, unknown>)[]}
+              rows={scansInOrder as (CheckpointScan & Record<string, unknown>)[]}
               allowSelection={false}
               virtualize={false}
               emptyText={t('platformWarehouse.warehouseModule.noScansRecordedYet')}
@@ -1780,7 +1777,7 @@ export function WarehouseModule() {
                   capability: CAP.WAREHOUSE_WRITE,
                   hidden: (scan) => Boolean(scan.correction_of_scan_event_id),
                   disabled: (scan) => Boolean(scanCorrectionTaskForScan(scan.id)),
-                  disabledReason: () => 'A scan correction approval task is already open for this scan.',
+                  disabledReason: () => t('platformWarehouse.view.correctionOpen'),
                   onClick: (scan) => openScanCorrectionRequestModal(entry, scan),
                 },
                 {
@@ -1789,7 +1786,7 @@ export function WarehouseModule() {
                   capability: CAP.TASKS_COMPLETE,
                   hidden: (scan) => !scanCorrectionTaskForScan(scan.id),
                   disabled: () => transitionTask.isPending || scanEventMutation.isPending,
-                  disabledReason: () => 'Scan correction approval is already being recorded.',
+                  disabledReason: () => t('platformWarehouse.view.correctionSaving'),
                   onClick: (scan) => {
                     const task = scanCorrectionTaskForScan(scan.id);
                     if (!task) return;
@@ -1812,10 +1809,10 @@ export function WarehouseModule() {
                   return (
                     <div key={task.id}>
                       <div className="mono" style={{ fontSize: '11.5px' }}>
-                        {warehouseTaskLabel(task)}
+                        {warehouseTaskLabel(task, t)}
                       </div>
                       <div style={{ color: 'var(--ink-3)', fontSize: '11px' }}>
-                        {fill(t('platformWarehouse.warehouseModule.scan'), { value: String(task.reference ?? task.task_id ?? task.id), status: String(task.status), value2: String(scanCorrectionTaskOriginalScanId(task) ?? 'pending') })}
+                        {fill(t('platformWarehouse.warehouseModule.scan'), { value: String(task.reference ?? task.task_id ?? task.id), status: transferCodeLabel('taskStatus', task.status, t), value2: String(scanCorrectionTaskOriginalScanId(task) ?? t('platformWarehouse.warehouseActionReadbackPanel.pending')) })}
                       </div>
                       {readbackString(correction.correction_reason) ? (
                         <div style={{ color: 'var(--ink-3)', fontSize: '11px' }}>
@@ -1831,52 +1828,38 @@ export function WarehouseModule() {
         </div>
       ),
       footer: (
-        <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%' }}>
           <Button
-            label={commandLabel('warehouse_transfers.dispatch', 'Dispatch transfer')}
+            label={commandLabel('dispatch', t)}
             iconName="play"
-            kind="ghost"
+            kind={canDispatch ? 'primary' : 'ghost'}
             capability={CAP.WAREHOUSE_WRITE}
             disabled={dispatchTransferMutation.isPending || !canDispatch}
             title={canDispatch ? undefined : t('platformWarehouse.warehouseModule.dispatchIsAvailableOnly')}
             onClick={() => void dispatchTransfer(entry)}
           />
           <Button
-            label={commandLabel('warehouse_transfers.scan_departure', 'Scan departure')}
+            label={commandLabel('scan_departure', t)}
             iconName="scan"
-            kind="ghost"
+            kind={canScanDeparture ? 'primary' : 'ghost'}
             capability={CAP.WAREHOUSE_WRITE}
             disabled={checkpointMutation.isPending || !canScanDeparture}
             title={canScanDeparture ? undefined : t('platformWarehouse.warehouseModule.completeTheActivePack')}
             onClick={() => openCheckpointModal(entry, 'warehouse_transfers.scan_departure')}
           />
           <Button
-            label={commandLabel('warehouse_transfers.scan_arrival', 'Scan arrival')}
+            label={commandLabel('scan_arrival', t)}
             iconName="scan"
-            kind="ghost"
+            kind={canScanArrival ? 'primary' : 'ghost'}
             capability={CAP.WAREHOUSE_WRITE}
             disabled={checkpointMutation.isPending || !canScanArrival}
             title={canScanArrival ? undefined : t('platformWarehouse.warehouseModule.departureMustCreateAn')}
             onClick={() => openCheckpointModal(entry, 'warehouse_transfers.scan_arrival')}
           />
           <Button
-            label={t('platformWarehouse.warehouseModule.receive')}
+            label={commandLabel('reconcile_destination', t)}
             iconName="check"
-            kind="primary"
-            capability={CAP.WAREHOUSE_WRITE}
-            // W37 — canonical past-tense `to_status` value per the
-            // `warehouse_transfer_status` lookup catalog
-            // (supabase/migrations/202604301500_v_warehouse_transfer_summary.sql:
-            // status IN ('received', 'reconciled', 'on_hold')). Closes REAUDIT4
-            // PLATFORM P1 (W35e-4 partial closure).
-            disabled
-            title={t('platformWarehouse.warehouseModule.receiveIsCompletedBy')}
-            onClick={() => undefined}
-          />
-          <Button
-            label={commandLabel('warehouse_transfers.reconcile_destination', 'Reconcile transfer')}
-            iconName="check"
-            kind="ghost"
+            kind={canReconcile ? 'primary' : 'ghost'}
             capability={CAP.WAREHOUSE_WRITE}
             // W37 — canonical past-tense `to_status` value (same rationale).
             disabled={reconcileDestinationMutation.isPending || !canReconcile}
@@ -1953,6 +1936,9 @@ export function WarehouseModule() {
     [transfers],
   );
 
+  const countOf = (status: string) => transfers.filter((row) => row.status === status).length;
+  const missingTotal = transfers.reduce((sum, row) => sum + (row.variance_flag ? (row.variance_count ?? 0) : 0), 0);
+
   if (!canRead) {
     return (
       <div className="page">
@@ -2008,75 +1994,56 @@ export function WarehouseModule() {
 
       <WarehouseActionReadbackPanel readback={lastActionReadback} />
 
-      <div className="section-eyebrow">{t('platformWarehouse.warehouseModule.transferBoard')}</div>
-      {transfersQuery.isLoading ? (
-        <StateView kind="loading" />
-      ) : (
-        <div className="kanban">
-          {kanbanColumns.map((stage) => {
-            const items = grouped[stage] ?? [];
-            return (
-              <div key={stage} className="kanban__col">
-                <div className="kanban__col-head">
-                  <span className="kanban__col-title">{stage.replace(/_/g, ' ')}</span>
-                  <span className="kanban__col-count">{`· ${items.length}`}</span>
-                </div>
-                <div className="kanban__col-body">
-                  {items.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className={`kanban__card ${entry.variance_flag ? 'is-risk' : ''}`}
-                      onClick={() => openTransferDrawer(entry)}
-                      role="button"
-                      tabIndex={0}
-                    >
-                      <div className="kanban__card-head">
-                        <span className="kanban__card-id mono">
-                          {entry.transfer_code ?? entry.id}
-                        </span>
-                        {entry.variance_flag ? (
-                          <Chip
-                            label={(() => {
-                              const pct =
-                                entry.item_count > 0
-                                  ? Math.round(
-                                      ((entry.variance_count ?? 0) / entry.item_count) * 1000,
-                                    ) / 10
-                                  : 0;
-                              return `Δ ${pct}%`;
-                            })()}
-                            kind="warn"
-                            size="xs"
-                          />
-                        ) : null}
-                      </div>
-                      <div style={{ fontWeight: 500, fontSize: '11.5px' }}>
-                        {`${entry.from_branch_id ?? '—'} → ${entry.to_branch_id ?? '—'}`}
-                      </div>
-                      <div className="kanban__card-meta mono">
-                        {fill(tCount('platformWarehouse.warehouseModule.items', entry.item_count), { received_count: fmtNumber(entry.received_count) })}
-                      </div>
-                      {entry.hold_reason ? (
-                        <div className="kanban__card-meta mono" style={{ color: 'var(--warn-ink, var(--ink-2))' }}>
-                          {entry.hold_reason}
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <div className="kpi-strip" data-testid="warehouse-kpi-strip">
+        <KPICard label={t('platformWarehouse.view.onTheWay')} value={fmtNumber(countOf('in_transit'))} />
+        <KPICard label={t('platformWarehouse.view.toReconcile')} value={fmtNumber(countOf('received'))} />
+        <KPICard label={t('platformWarehouse.codes.status.on_hold')} value={fmtNumber(countOf('on_hold'))} tone={countOf('on_hold') > 0 ? 'warn' : undefined} />
+        <KPICard label={t('platformWarehouse.view.missing')} value={fmtNumber(missingTotal)} tone={missingTotal > 0 ? 'danger' : undefined} />
+      </div>
 
-      <div className="section-eyebrow">{t('platformWarehouse.warehouseModule.allTransfers')}</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <ToolTabs
+          name="warehouse"
+          ariaLabel={t('platformWarehouse.warehouseModule.titleAccent')}
+          active={tab}
+          onChange={setTab}
+          tabs={(['all', 'open', 'hold', 'done'] as const).map((id) => ({
+            id,
+            label: t(`platformWarehouse.view.tab_${id}`),
+            count: tabCount(id),
+          }))}
+        />
+        <div role="group" aria-label={t('platformWarehouse.view.showAs')} style={{ display: 'flex', gap: 4, paddingInline: 8 }}>
+          {(['list', 'board'] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              className={`btn btn--sm ${view === id ? 'btn--primary' : 'btn--ghost'}`}
+              aria-pressed={view === id}
+              onClick={() => setView(id)}
+              data-testid={`warehouse-view-${id}`}
+            >
+              {t(`platformWarehouse.view.${id}`)}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <ToolTabPanel name="warehouse" active={tab}>
       {transfersQuery.isLoading ? (
         <StateView kind="loading" />
+      ) : transfersQuery.isError ? (
+        <StateView kind="error" onRetry={() => void transfersQuery.refetch()} />
+      ) : view === 'board' ? (
+        <TransferBoard
+          columns={boardColumns.filter((stage) => tab === 'all' || tabRows.some((row) => row.status === stage))}
+          transfers={tabRows}
+          onOpen={(row) => openTransferDrawer(row as TransferRow)}
+        />
       ) : (
         <DataTable<TransferRow>
           columns={transferTableColumns}
-          rows={transfers}
+          rows={tabRows}
           viewKey="warehouse_transfers"
           legacyColumnKeyMap={WAREHOUSE_TRANSFER_LEGACY_COLUMN_KEYS}
           entityKind="warehouse_transfers"
@@ -2086,7 +2053,7 @@ export function WarehouseModule() {
             if (key === 'status') {
               // W35e-4 — canonical jsonb envelope; the cell value IS the
               // canonical `to_status` (lookup chip already constrains values).
-              return { ok: false, error: 'Warehouse status changes must use the workflow actions.' };
+              return { ok: false, error: t('platformWarehouse.view.statusByAction') };
             }
             return { ok: true };
           }}
@@ -2097,41 +2064,31 @@ export function WarehouseModule() {
               onClick: openTransferDrawer,
             },
             {
-              label: commandLabel('warehouse_transfers.dispatch', 'Dispatch transfer'),
+              label: commandLabel('dispatch', t),
               icon: 'play',
               capability: CAP.WAREHOUSE_WRITE,
               disabled: (r) => r.status !== 'draft' || tasksForTransfer(r.id).some(isActiveWarehouseTask),
-              disabledReason: () => 'Dispatch is available only for a draft transfer with no active workflow task.',
+              disabledReason: () => t('platformWarehouse.warehouseModule.dispatchIsAvailableOnly'),
               onClick: (r) => void dispatchTransfer(r),
             },
             {
-              label: commandLabel('warehouse_transfers.scan_departure', 'Scan departure'),
+              label: commandLabel('scan_departure', t),
               icon: 'scan',
               capability: CAP.WAREHOUSE_WRITE,
               disabled: (r) => r.status !== 'draft' || !activeTaskForType(r.id, 'warehouse_transfer_dispatch'),
-              disabledReason: () => 'Complete the active pack task before scanning departure.',
+              disabledReason: () => t('platformWarehouse.warehouseModule.completeTheActivePack'),
               onClick: (r) => openCheckpointModal(r, 'warehouse_transfers.scan_departure'),
             },
             {
-              label: commandLabel('warehouse_transfers.scan_arrival', 'Scan arrival'),
+              label: commandLabel('scan_arrival', t),
               icon: 'scan',
               capability: CAP.WAREHOUSE_WRITE,
               disabled: (r) => r.status !== 'in_transit' || !activeTaskForType(r.id, 'warehouse_transfer_receive'),
-              disabledReason: () => 'Departure must create an active receive task before arrival scan.',
+              disabledReason: () => t('platformWarehouse.warehouseModule.departureMustCreateAn'),
               onClick: (r) => openCheckpointModal(r, 'warehouse_transfers.scan_arrival'),
             },
             {
-              label: t('platformWarehouse.warehouseModule.receive'),
-              icon: 'check',
-              capability: CAP.WAREHOUSE_WRITE,
-              hidden: true,
-              // W37 — canonical past-tense `to_status` per the
-              // warehouse_transfer_status lookup catalog. Closes REAUDIT4
-              // PLATFORM P1.
-              onClick: () => undefined,
-            },
-            {
-              label: commandLabel('warehouse_transfers.reconcile_destination', 'Reconcile transfer'),
+              label: commandLabel('reconcile_destination', t),
               icon: 'check',
               capability: CAP.WAREHOUSE_WRITE,
               // W37 — canonical past-tense `to_status` (same rationale).
@@ -2149,7 +2106,7 @@ export function WarehouseModule() {
               capability: CAP.TASKS_COMPLETE,
               hidden: (r) => !supervisorApprovalTaskForTransfer(r.id),
               disabled: (r) => !supervisorApprovalTaskForTransfer(r.id),
-              disabledReason: () => 'Variance approval requires an active supervisor approval task.',
+              disabledReason: () => t('platformWarehouse.warehouseModule.noActiveSupervisorApproval'),
               // W61 Cycle F-R Platform+Insights closure (P1-1) — row-level
               // Approve variance previously fired an unconditional "good"-tone
               // toast, which masked the projection gap when no canonical
@@ -2177,7 +2134,7 @@ export function WarehouseModule() {
               kind: 'primary',
               capability: CAP.WAREHOUSE_WRITE,
               disabled: true,
-              disabledReason: 'Receive is completed by the arrival scan workflow.',
+              disabledReason: t('platformWarehouse.warehouseModule.receiveIsCompletedBy'),
               onClick: (rs) => {
                 // W35e-4 — canonical jsonb envelope; bulk path now sends
                 // `{ warehouse_transfer_id, to_status }` per row.
@@ -2196,6 +2153,7 @@ export function WarehouseModule() {
           ]}
         />
       )}
+      </ToolTabPanel>
 
       {drawer.node}
       {modal.node}

@@ -69,6 +69,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function openTab(user: ReturnType<typeof userEvent.setup>, id: string) {
+  await user.click(await screen.findByTestId(`labels-tab-${id}`));
+}
+
 type ReadCase = {
   read: string;
   arrange: () => void;
@@ -90,25 +94,29 @@ const READ_CASES: ReadCase[] = [
   { read: 'label types', arrange: () => failResourceUntilRetry('lookup_values') },
   { read: 'client scopes', arrange: () => failResourceUntilRetry('clients'), open: (user) => chooseScope(user, 'client') },
   { read: 'sender scopes', arrange: () => failResourceUntilRetry('sender_summary'), open: (user) => chooseScope(user, 'sender') },
-  { read: 'route run targets', arrange: () => failResourceUntilRetry('route_run_directory') },
+  { read: 'route run targets', arrange: () => failResourceUntilRetry('route_run_directory'), open: (user) => openTab(user, 'targets') },
   {
     read: 'saved target labels',
     arrange: () => failResourceUntilRetry('label_artifacts'),
+    open: (user) => openTab(user, 'targets'),
     title: () => englishT('platformLabels.labelsModule.targetLabelFilesDid'),
   },
   {
     read: 'template directory',
     arrange: () => failResourceUntilRetry('label_template_directory'),
+    open: (user) => openTab(user, 'templates'),
     title: () => englishT('platformLabels.labelsModule.labelTemplateDirectoryDid'),
   },
   {
     read: 'print queue',
     arrange: () => failResourceUntilRetry('label_jobs'),
+    open: (user) => openTab(user, 'queue'),
     title: () => englishT('platformLabels.labelsModule.printQueueDidNot'),
   },
   {
     read: 'shipment labels',
     arrange: () => failResourceUntilRetry('labels'),
+    open: (user) => openTab(user, 'queue'),
     title: () => englishT('platformLabels.labelsModule.shipmentLabelsDidNot'),
   },
 ];
