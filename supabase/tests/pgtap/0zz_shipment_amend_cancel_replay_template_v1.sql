@@ -44,10 +44,11 @@ BEGIN
     'role', 'authenticated', 'sub', v_ops, 'organization_id', v_org, 'access_scope_type', 'tenant'
   )::text, TRUE);
 
+  -- Onboarding copies the root policy to the sender, so policy changes must be written there.
   FOREACH v_operation IN ARRAY ARRAY['modify', 'cancel'] LOOP
     v_shipment := gen_random_uuid();
     PERFORM public.upsert_settings_value_v1(
-      'shipment_operation_policy', 'tenant', v_org, v_policy, 1, 'Replay fixture');
+      'shipment_operation_policy', 'sender', v_sender, v_policy, 1, 'Replay fixture');
     INSERT INTO public.shipments (id, organization_id, client_id, sender_id, tracking_number,
                                   service_type, service_level, status, created_at)
     VALUES (v_shipment, v_org, v_client, v_sender, 'REPLAY-' || left(v_shipment::text, 12),
@@ -65,7 +66,7 @@ BEGIN
       v_operation || ' reports its workflow template on the first call');
 
     -- The retry must report the run that happened, not the template a new call would pick.
-    PERFORM public.upsert_settings_value_v1('shipment_operation_policy', 'tenant', v_org,
+    PERFORM public.upsert_settings_value_v1('shipment_operation_policy', 'sender', v_sender,
       jsonb_set(v_policy, ARRAY[CASE v_operation WHEN 'modify' THEN 'modify' ELSE 'delete' END,
         'workflow_template_name'], '"shipment_reschedule_v1"'), 1, 'Replay changed template');
     EXECUTE 'SET LOCAL ROLE authenticated';

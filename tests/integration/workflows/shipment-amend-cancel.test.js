@@ -219,10 +219,11 @@ async function expectReplayAfterPolicyChange(client, fixture, input, schema, fir
   expect(replacement).not.toBe(first.workflow_template_name);
   policy[operation === 'cancel' ? 'delete' : operation].workflow_template_name = replacement;
   const { rows: clock } = await client.query('SELECT transaction_timestamp()::text AS started_at');
+  // Onboarding copies the root policy to the sender, so a tenant row would not win.
   await applySetting(client, {
     category: 'shipment_operation_policy',
-    scopeType: 'tenant',
-    scopeId: fixture.organizationId,
+    scopeType: 'sender',
+    scopeId: fixture.senderId,
     value: policy,
     version: 2,
     approvedAt: clock[0].started_at,
