@@ -1325,7 +1325,10 @@
           ".github/workflows/main.yml/production-preflight",
           ".github/workflows/main.yml/visual-baselines",
           ".github/workflows/scheduled-security-health.yml/admit",
-          ".github/workflows/main.yml/self-hosted-dev"
+          ".github/workflows/main.yml/self-hosted-dev",
+          ".github/workflows/dev-executor-plan-diagnostic.yml/executor-plan",
+          ".github/workflows/dev-executor-plan-diagnostic.yml/recovery-result",
+          ".github/workflows/dev-executor-plan-diagnostic.yml/recovery-scope"
         ]
       },
       {
