@@ -23,6 +23,7 @@ import { getLookups } from '@/lib/data-source';
 const realListResource = api.ui_list_resource_v1;
 const realListResourceComplete = api.ui_list_resource_complete;
 const realResolveSettings = api.resolveSettings;
+const WHOLE_LISTS = new Set(['finance_events_bank_statement', 'bank_recon_matches', 'settlement_batch_summary']);
 
 const bankAccountRows = [
   {
@@ -263,6 +264,8 @@ beforeEach(async () => {
     return realListResource(resource, opts);
   });
   vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
+    // The page reads whole lists; each test overrides the rows once, on the paged read.
+    if (WHOLE_LISTS.has(resource)) return api.ui_list_resource_v1(resource, opts);
     if (resource === 'billing_invoice_directory') {
       return listFromRows(billingInvoiceRows, opts);
     }
