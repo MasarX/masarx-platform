@@ -159,12 +159,11 @@ describe("FieldOps status messages render through it", () => {
   });
 
   test("the sign-in error is assertive and its wait text is polite", () => {
-    // App.tsx needs the whole native runtime to render, so this reads its sign-in markup.
     const fs = require("fs");
     const path = require("path");
     const ts = require("typescript");
-    const file = path.resolve(__dirname, "../../apps/fieldops/App.tsx");
-    const source = ts.createSourceFile("App.tsx", fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const file = path.resolve(__dirname, "../../apps/fieldops/src/mobile-v2-sign-in-screen.tsx");
+    const source = ts.createSourceFile("mobile-v2-sign-in-screen.tsx", fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const found: Record<string, string> = {};
     const visit = (node: any) => {
       if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "StatusText") {

@@ -14,6 +14,7 @@
 // envelope honestly — a resolver-NULL business field degrades to a
 // neutral empty/zero/null value, never to fixture business data.
 
+import type { MobileV2PolicyItem } from "./mobile-v2-start-of-day";
 import * as React from "react";
 import {
   useMutation,
@@ -294,11 +295,9 @@ export interface MobileV2OnboardingPolicy {
   readonly healthAttestation: boolean;
   readonly requiredDocuments: ReadonlyArray<string>;
   readonly vehiclePhotoAngles: ReadonlyArray<string>;
-  readonly cleaningItems: ReadonlyArray<{
-    readonly id: string;
-    readonly label: string;
-    readonly sub: string;
-  }>;
+  readonly cleaningItems: ReadonlyArray<MobileV2PolicyItem>;
+  /** Vehicle and safety checks to tick before the pre-shift gate clears. */
+  readonly checklistItems: ReadonlyArray<MobileV2PolicyItem>;
 }
 
 export interface MobileV2OnboardingRequirements {
@@ -4022,6 +4021,7 @@ const EMPTY_ONBOARDING_POLICY: MobileV2OnboardingPolicy = Object.freeze({
   requiredDocuments: Object.freeze([]),
   vehiclePhotoAngles: Object.freeze([]),
   cleaningItems: Object.freeze([]),
+  checklistItems: Object.freeze([]),
 });
 
 const EMPTY_ONBOARDING_REQUIREMENTS: MobileV2OnboardingRequirements = Object.freeze({
@@ -4184,31 +4184,37 @@ function parseOnboardingPreShift(row: unknown): MobileV2OnboardingPreShiftReadba
   });
 }
 
+function parseOnboardingPolicyItems(raw: unknown): ReadonlyArray<MobileV2PolicyItem> {
+  if (!Array.isArray(raw)) return Object.freeze([]);
+  const items: MobileV2PolicyItem[] = [];
+  for (const item of raw) {
+    const row = asRecord(item);
+    const id = asNonEmpty(row?.id);
+    const label = asNonEmpty(row?.label);
+    if (row === null || id === null || label === null) continue;
+    const labelAr = asNonEmpty(row.label_ar);
+    const subAr = asNonEmpty(row.sub_ar);
+    items.push(Object.freeze({
+      id,
+      label,
+      sub: asNonEmpty(row.sub) ?? "",
+      ...(labelAr !== null ? { labelAr } : {}),
+      ...(subAr !== null ? { subAr } : {}),
+    }));
+  }
+  return Object.freeze(items);
+}
+
 function parseOnboardingPolicy(raw: unknown): MobileV2OnboardingPolicy {
   const p = asRecord(raw) ?? {};
-  const cleaningItems = Array.isArray(p.cleaning_items)
-    ? p.cleaning_items
-        .map((item) => {
-          const row = asRecord(item);
-          if (row === null) return null;
-          const id = asNonEmpty(row.id);
-          const label = asNonEmpty(row.label);
-          if (id === null || label === null) return null;
-          return Object.freeze({
-            id,
-            label,
-            sub: asNonEmpty(row.sub) ?? "",
-          });
-        })
-        .filter((item): item is { readonly id: string; readonly label: string; readonly sub: string } => item !== null)
-    : [];
   return Object.freeze({
     photoCadenceHours: Math.max(1, Math.round(asFiniteNumber(p.photo_cadence_hours) ?? 24)),
     cleaningCadenceHours: Math.max(1, Math.round(asFiniteNumber(p.cleaning_cadence_hours) ?? 24)),
     healthAttestation: p.health_attestation !== false,
     requiredDocuments: asStringArray(p.required_documents),
     vehiclePhotoAngles: asStringArray(p.vehicle_photo_angles),
-    cleaningItems: Object.freeze(cleaningItems),
+    cleaningItems: parseOnboardingPolicyItems(p.cleaning_items),
+    checklistItems: parseOnboardingPolicyItems(p.checklist_items),
   });
 }
 
@@ -4347,9 +4353,14 @@ export function mobileV2PreShiftMatchesWrite(
   write: MobileV2WriteEnvelope,
   shiftId: string,
   healthOk: boolean,
+  checkedItemIds: ReadonlyArray<string> = [],
 ): boolean {
   if (latestPreShift === null || latestPreShift === undefined) return false;
   const writeState = typeof write.state === "string" ? write.state : null;
+  const recorded = asStringArray(write.checked_item_ids);
+  if (recorded.length !== checkedItemIds.length || !checkedItemIds.every((id) => recorded.includes(id))) {
+    return false;
+  }
   return (
     healthOk === true &&
     latestPreShift.healthOk === true &&
@@ -5252,10 +5263,12 @@ export function useFieldopsRecordCleaningCheckMutation(
   });
 }
 
-// 14) pass_fieldops_pre_shift_gate_v1 — confirm shift readiness gate.
+// 14) pass_fieldops_pre_shift_gate_v2 — confirm shift readiness gate with the ticked checks.
 export interface PassFieldopsPreShiftGateInput {
   readonly p_shift_id: string;
-  readonly p_health_ok: boolean;
+  /** Null when the policy does not ask for the fit-to-drive attestation. */
+  readonly p_health_ok: boolean | null;
+  readonly p_checked_item_ids: ReadonlyArray<string>;
 }
 
 export function useFieldopsPassPreShiftGateMutation(
@@ -5267,15 +5280,16 @@ export function useFieldopsPassPreShiftGateMutation(
     mutationFn: async (input) => {
       const key = newIdempotencyKey();
       if (isPreviewMode(ctx.supabase)) {
-        return previewEnvelope(input.p_health_ok ? "cleared" : "blocked", {
+        return previewEnvelope(input.p_health_ok === false ? "blocked" : "cleared", {
           shift_id: input.p_shift_id,
+          checked_item_ids: input.p_checked_item_ids,
         });
       }
-      const raw = await callRpcOrEnqueue(ctx, "pass_fieldops_pre_shift_gate_v1", {
+      const raw = await callRpcOrEnqueue(ctx, "pass_fieldops_pre_shift_gate_v2", {
         ...input,
         p_idempotency_key: key,
       });
-      return parseWriteEnvelope(raw, input.p_health_ok ? "cleared" : "blocked");
+      return parseWriteEnvelope(raw, input.p_health_ok === false ? "blocked" : "cleared");
     },
   });
 }

@@ -101,6 +101,8 @@ export interface MobileV2PreShiftGateScreenProps {
   readonly latestReadback?: MobileV2PreShiftReadbackCard | null;
   readonly readbackError?: string | null;
   readonly submitting?: boolean;
+  /** Where to go once this shift is cleared; replaces the start button. */
+  readonly nextStep?: { readonly label: string; readonly onPress: () => void };
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -184,12 +186,17 @@ export function MobileV2PreShiftGateScreen(
   const remainingCount =
     externalBlockers.length + (cadence.healthAttestation && !healthOk && hasHealthBlocker ? 1 : 0);
   const remainingStepsLabel = formatRemainingSteps(remainingCount, displayLocale, copy);
-  const ctaLabel = props.submitting
+  const nextStep = ready ? props.nextStep : undefined;
+  const ctaLabel = nextStep !== undefined
+    ? nextStep.label
+    : props.submitting
     ? copy.startingRouteCta
     : ready
       ? copy.startRouteCta
       : remainingStepsLabel;
-  const ctaA11yLabel = props.submitting
+  const ctaA11yLabel = nextStep !== undefined
+    ? nextStep.label
+    : props.submitting
     ? copy.startingRouteA11y
     : ready
       ? copy.startRouteCta
@@ -533,7 +540,7 @@ export function MobileV2PreShiftGateScreen(
                   </Text>
                   <Text
                     style={{
-                      fontSize: 10.5,
+                      fontSize: 11,
                       color: theme.success,
                       opacity: 0.8,
                       fontFamily: MOBILE_V2_FONT_SANS,
@@ -568,7 +575,7 @@ export function MobileV2PreShiftGateScreen(
           icon={canStart ? "flag" : "alert"}
           iconRight={canStart ? "arrow-right" : undefined}
           disabled={!canStart}
-          onPress={() => canStart && props.onStart()}
+          onPress={() => canStart && (nextStep?.onPress ?? props.onStart)()}
           accessibilityLabel={ctaA11yLabel}
         >
           {ctaLabel}

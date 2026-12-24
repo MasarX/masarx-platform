@@ -87,6 +87,8 @@ export interface MobileV2KycVehiclePhotosScreenProps {
   readonly submitting?: boolean;
   readonly readbackError?: string | null;
   readonly latestReadback?: MobileV2VehiclePhotosReadbackCard | null;
+  /** Photos taken since the last save, or a rejected set: save again before moving on. */
+  readonly unsavedPhotos?: boolean;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -200,7 +202,9 @@ export function MobileV2KycVehiclePhotosScreen(
   const formattedCaptureCount = formatMobileV2Number(captureCount, displayLocale);
   const formattedTotalCount = formatMobileV2Number(totalCount, displayLocale);
   const progressLabel = `${formattedCaptureCount}/${formattedTotalCount}`;
-  const hasBackendReadback = props.latestReadback !== null && props.latestReadback !== undefined;
+  const hasBackendReadback = props.latestReadback !== null && props.latestReadback !== undefined
+    && props.unsavedPhotos !== true;
+  const rejected = props.latestReadback?.state === "rejected";
   const submitCtaLabel = hasBackendReadback ? copy.continueCleaningCta : copy.submitPhotosCta;
   const submitAccessibilityLabel = hasBackendReadback
     ? copy.continueCleaningA11y
@@ -477,22 +481,24 @@ export function MobileV2KycVehiclePhotosScreen(
             <FxCard
               theme={theme}
               padding={12}
-              style={{ backgroundColor: theme.successSoft, borderColor: theme.success }}
+              style={rejected
+                ? { backgroundColor: theme.dangerSoft, borderColor: theme.danger }
+                : { backgroundColor: theme.successSoft, borderColor: theme.success }}
             >
               <FxRow gap={10} align="flex-start">
-                <FxIcon name="check" size={16} color={theme.success} />
+                <FxIcon name={rejected ? "alert" : "check"} size={16} color={rejected ? theme.danger : theme.success} />
                 <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
                   <Text
                     style={{
                       fontSize: 12,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.success,
+                      color: rejected ? theme.danger : theme.success,
                       fontFamily: MOBILE_V2_FONT_SANS,
                       writingDirection,
                       textAlign,
                     }}
                   >
-                    {copy.updateConfirmedTitle}
+                    {rejected ? copy.retakeTitle : copy.updateConfirmedTitle}
                   </Text>
                   <Text
                     style={{

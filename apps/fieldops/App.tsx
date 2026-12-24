@@ -116,7 +116,8 @@ import {
   resolveComposerPodRequirements,
   resolveComposerSignatureRequired,
 } from "./src/mobile-composer-pod";
-import { openDriverSignup } from "./src/mobile-driver-signup";
+import { SignInScreen } from "./src/mobile-v2-sign-in-screen";
+import { useFieldOpsBootLocale } from "./src/mobile-boot-locale";
 import { getPublicConfigFromExpo, readExtraString, resolveExpoExtra, type ExpoExtra } from "./src/mobile-public-config";
 import { createFieldOpsStorage } from "./src/mobile-storage";
 import { STORAGE_KEYS, clearStoredDeviceState, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
@@ -131,13 +132,6 @@ import {
   shouldSyncMobilePushToken,
   useMobilePushTokenLifecycle,
 } from "./src/mobile-push-registration";
-import {
-  type AuthMethod,
-  normalizeAuthEmail,
-  normalizeAuthMethods,
-  resolvePreferredAuthMethod,
-} from "./src/mobile-auth-methods";
-import { formatAuthErrorMessage } from "./src/mobile-auth-errors";
 import {
   formatUnknownError,
   readRawErrorText,
@@ -302,10 +296,7 @@ import {
   parseRouteLoadManifest,
   type RouteLoadActionInput,
 } from "./src/mobile-route-load-manifest";
-import {
-  FIELDOPS_NATIVE_E2E_TEST_IDS,
-  fieldOpsSignInMethodTestId,
-} from "./src/mobile-native-e2e-test-ids";
+import { FIELDOPS_NATIVE_E2E_TEST_IDS } from "./src/mobile-native-e2e-test-ids";
 
 const KV_KEYS = {
   diagnosticsEnabled: "diagnostics_enabled_v1",
@@ -1453,291 +1444,6 @@ function pickCardChips(params: {
   return chips;
 }
 
-function SignInScreen({
-  appName,
-  client,
-  methods,
-  driverSignupUrl,
-  locale,
-}: {
-  appName: string;
-  client: ReturnType<typeof createMobileClient>;
-  methods: string[];
-  driverSignupUrl: string | null;
-  locale: string;
-}) {
-  const styles = useFieldOpsStyles();
-  const strings = getFieldOpsStrings(resolveLocaleMode(locale));
-  const availableMethods = React.useMemo(() => normalizeAuthMethods(methods), [methods]);
-  const [method, setMethod] = React.useState<AuthMethod>(
-    resolvePreferredAuthMethod(availableMethods)
-  );
-  const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
-  const [otpCode, setOtpCode] = React.useState("");
-  const [otpSent, setOtpSent] = React.useState(false);
-  const [status, setStatus] = React.useState<"idle" | "loading">("idle");
-  const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
-  const isSubmittingRef = React.useRef(false);
-
-  React.useEffect(() => {
-    const next = resolvePreferredAuthMethod(availableMethods);
-    if (!availableMethods.includes(method)) {
-      setMethod(next);
-    }
-  }, [availableMethods, method]);
-
-  const normalizedEmail = React.useMemo(() => normalizeAuthEmail(email), [email]);
-  const hasEmail = normalizedEmail.length > 0;
-  const hasPassword = password.trim().length > 0;
-  const hasOtpCode = otpCode.trim().length > 0;
-  const canSubmit =
-    status !== "loading" &&
-    !isSubmittingRef.current &&
-    hasEmail &&
-    (method !== "password" || hasPassword) &&
-    (method !== "magic_link" || !otpSent || hasOtpCode);
-
-  const reportSubmissionFailure = React.useCallback(
-    (error: unknown) => {
-      const nextMessage = formatAuthErrorMessage(error, strings);
-      setErrorMessage(nextMessage);
-      logDebugFailure("failed to authenticate", error);
-      Alert.alert(strings.auth.signInFailed, nextMessage);
-    },
-    [strings]
-  );
-
-  const handleSendOtp = async () => {
-    setErrorMessage(null);
-    setStatus("loading");
-    try {
-      const { error } = await client.auth.signInWithOtp({
-        email: normalizedEmail,
-      });
-      if (error) {
-        const nextMessage = formatAuthErrorMessage(error, strings);
-        setErrorMessage(nextMessage);
-        Alert.alert(strings.auth.signInFailed, nextMessage);
-        return;
-      }
-      setOtpSent(true);
-    } finally {
-      setStatus("idle");
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    setErrorMessage(null);
-    setStatus("loading");
-    try {
-      const { error } = await client.auth.verifyOtp({
-        email: normalizedEmail,
-        token: otpCode.trim(),
-        type: "email",
-      });
-      if (error) {
-        const nextMessage = formatAuthErrorMessage(error, strings);
-        setErrorMessage(nextMessage);
-        Alert.alert(strings.auth.signInFailed, nextMessage);
-        return;
-      }
-      setOtpSent(false);
-      setOtpCode("");
-    } finally {
-      setStatus("idle");
-    }
-  };
-
-  const handlePasswordSignIn = async () => {
-    setErrorMessage(null);
-    setStatus("loading");
-    try {
-      const { error } = await client.auth.signInWithPassword({
-        email: normalizedEmail,
-        password,
-      });
-      if (error) {
-        const nextMessage = formatAuthErrorMessage(error, strings);
-        setErrorMessage(nextMessage);
-        Alert.alert(strings.auth.signInFailed, nextMessage);
-        return;
-      }
-    } finally {
-      setStatus("idle");
-    }
-  };
-
-  const submitAction = React.useCallback(() => {
-    if (isSubmittingRef.current || status === "loading") return;
-    if (!canSubmit) return;
-
-    setErrorMessage(null);
-    isSubmittingRef.current = true;
-    const done = () => {
-      isSubmittingRef.current = false;
-    };
-    const fail = (error: unknown) => {
-      reportSubmissionFailure(error);
-      done();
-    };
-
-    if (method === "password") {
-      handlePasswordSignIn().then(done).catch(fail);
-      return;
-    }
-    if (!otpSent) {
-      handleSendOtp().then(done).catch(fail);
-      return;
-    }
-    handleVerifyOtp().then(done).catch(fail);
-  }, [canSubmit, handlePasswordSignIn, handleSendOtp, reportSubmissionFailure, handleVerifyOtp, method, otpSent, status]);
-
-  const AuthFormContainer: React.ElementType = Platform.OS === "web" ? "form" : View;
-
-  return (
-    <View style={styles.container} testID={FIELDOPS_NATIVE_E2E_TEST_IDS.signInScreen}>
-      <Text style={styles.title}>{appName}</Text>
-      <Text style={styles.subtitle}>{strings.auth.subtitle}</Text>
-
-      {availableMethods.length > 1 ? (
-        <View style={styles.methodRow}>
-          {availableMethods.map((candidate) => (
-            <Pressable
-              key={candidate}
-              accessibilityRole="button"
-              accessibilityLabel={candidate === "password" ? strings.signIn.usePassword : strings.signIn.useEmailCode}
-              accessibilityState={{ selected: candidate === method }}
-              testID={fieldOpsSignInMethodTestId(candidate)}
-              onPress={() => {
-                setMethod(candidate);
-                setOtpSent(false);
-                setOtpCode("");
-                setErrorMessage(null);
-              }}
-              style={({ pressed }) => [
-                styles.methodChip,
-                candidate === method && styles.methodChipActive,
-                pressed && styles.navItemPressed,
-              ]}
-            >
-              <Text style={styles.methodChipText}>
-                {candidate === "password" ? strings.auth.passwordMethod : strings.auth.emailCodeMethod}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-
-      <AuthFormContainer
-        style={styles.form}
-        {...(Platform.OS === "web"
-          ? {
-              onSubmit: (event: unknown) => {
-                const formEvent = event as { preventDefault?: () => void };
-                formEvent.preventDefault?.();
-                submitAction();
-              },
-            }
-          : {})}
-      >
-        <TextInput
-          accessibilityLabel="Email"
-          testID={FIELDOPS_NATIVE_E2E_TEST_IDS.signInEmail}
-          style={styles.input}
-          value={email}
-          autoComplete={method === "password" ? "username" : "email"}
-          autoCapitalize="none"
-          autoCorrect={false}
-          spellCheck={false}
-          keyboardType="email-address"
-          placeholder={strings.auth.emailPlaceholder}
-          onChangeText={(nextEmail) => {
-            setEmail(normalizeAuthEmail(nextEmail));
-            setErrorMessage(null);
-          }}
-        />
-
-        {method === "password" ? (
-          <TextInput
-            accessibilityLabel="Password"
-            testID={FIELDOPS_NATIVE_E2E_TEST_IDS.signInPassword}
-            style={styles.input}
-            value={password}
-            secureTextEntry
-            autoComplete="current-password"
-            autoCapitalize="none"
-            autoCorrect={false}
-            spellCheck={false}
-            placeholder={strings.auth.passwordPlaceholder}
-            onChangeText={(nextPassword) => {
-              setPassword(nextPassword);
-              setErrorMessage(null);
-            }}
-          />
-        ) : null}
-
-        {method === "magic_link" && otpSent ? (
-          <TextInput
-            accessibilityLabel="Verification code"
-            testID={FIELDOPS_NATIVE_E2E_TEST_IDS.signInOtp}
-            style={styles.input}
-            value={otpCode}
-            placeholder={strings.auth.codePlaceholder}
-            keyboardType="number-pad"
-            autoComplete="one-time-code"
-            onChangeText={(nextCode) => {
-              setOtpCode(nextCode);
-              setErrorMessage(null);
-            }}
-          />
-        ) : null}
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !canSubmit }}
-          testID={FIELDOPS_NATIVE_E2E_TEST_IDS.signInSubmit}
-          disabled={!canSubmit}
-          onPress={submitAction}
-          style={({ pressed }) => [
-            styles.primaryButton,
-            !canSubmit && styles.primaryButtonDisabled,
-            pressed && canSubmit && styles.primaryButtonPressed,
-          ]}
-        >
-          <Text style={styles.primaryButtonText}>
-            {status === "loading"
-              ? strings.auth.working
-              : method === "password"
-                ? strings.auth.signIn
-                : otpSent
-                  ? strings.auth.verifyCode
-                  : strings.auth.sendCode}
-          </Text>
-        </Pressable>
-        <Pressable accessibilityRole="link" testID="fieldops-driver-signup"
-          disabled={!driverSignupUrl || status === "loading"}
-          accessibilityState={{ disabled: !driverSignupUrl || status === "loading" }}
-          onPress={async () => {
-            try { await openDriverSignup(driverSignupUrl, Linking); }
-            catch { setErrorMessage(strings.auth.signupUnavailable); }
-          }}>
-          <Text style={styles.subtitle}>{strings.auth.signupBrowser}</Text>
-        </Pressable>
-        <Text style={styles.subtitle}>{driverSignupUrl ? strings.auth.signupPending : strings.auth.signupUnavailable}</Text>
-        {errorMessage ? <StatusText politeness="assertive" style={styles.authError}>{errorMessage}</StatusText> : null}
-
-        {status === "loading" ? (
-          <View style={styles.loadingRow}>
-            <ActivityIndicator />
-            <StatusText politeness="polite" style={styles.subtitle}>{strings.auth.pleaseWait}</StatusText>
-          </View>
-        ) : null}
-      </AuthFormContainer>
-    </View>
-  );
-}
-
 function Bootstrap() {
   const styles = useFieldOpsStyles();
   const i18nStrings = getFieldOpsStrings(resolveLocaleMode(Constants.expoConfig?.extra?.locale));
@@ -1789,9 +1495,6 @@ type BootstrapConfiguredProps = {
 
 function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps) {
   const styles = useFieldOpsStyles();
-  const strings = React.useMemo(
-    () => getFieldOpsStrings(resolveLocaleMode(publicConfig.locale)), [publicConfig.locale]
-  );
   const queryClient = useQueryClient();
   const safeAreaInsets = useSafeAreaInsets();
 
@@ -1842,6 +1545,10 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     },
   ), [client, uiClient]);
   const auth = useAuthSession(client);
+  const [bootLocale, setBootLocale] = useFieldOpsBootLocale(storage, publicConfig.locale, Boolean(auth.session));
+  const strings = React.useMemo(
+    () => getFieldOpsStrings(resolveLocaleMode(bootLocale ?? publicConfig.locale)), [bootLocale, publicConfig.locale]
+  );
   const network = useNetworkState();
 
   const ctxQuery = useQuery({
@@ -2080,7 +1787,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   return (
     <MobileThemeBoot cacheStore={cacheStore} cacheReady={authorizedThemeScope && cacheInitQuery.isSuccess} displayPolicy={displayPolicy}>
       {({ selectedThemeMode, themeTokens, appliedTheme }) => {
-      if (!auth.ready) {
+      if (!auth.ready || bootLocale === null) {
         return (
           <View style={styles.container}>
             <Text style={styles.title}>{publicConfig.appName}</Text>
@@ -2096,7 +1803,9 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
             client={client}
             methods={publicConfig.authMethods}
             driverSignupUrl={publicConfig.driverSignupUrl}
-            locale={publicConfig.locale}
+            storage={storage}
+            displayPolicy={displayPolicy}
+            onLocaleChange={setBootLocale}
           />
         );
       }
@@ -2115,6 +1824,9 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           <View style={styles.container}>
             <Text style={styles.title}>{publicConfig.appName}</Text>
             <Text style={styles.error}>{strings.session.contextFailed}</Text>
+            <Pressable onPress={() => { void ctxQuery.refetch(); }} disabled={ctxQuery.isFetching} accessibilityRole="button" style={styles.primaryButton}>
+              <Text style={styles.primaryButtonText}>{strings.liveReads.retry}</Text>
+            </Pressable>
           </View>
         );
       }
@@ -2142,7 +1854,9 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
           <View style={styles.container}>
             <Text style={styles.title}>{publicConfig.appName}</Text>
             <Text style={styles.error}>{strings.session.contextFailed}</Text>
-            <Text style={styles.mono}>{strings.session.contextEmpty}</Text>
+            <Pressable onPress={() => { void ctxQuery.refetch(); }} disabled={ctxQuery.isFetching} accessibilityRole="button" style={styles.primaryButton}>
+              <Text style={styles.primaryButtonText}>{strings.liveReads.retry}</Text>
+            </Pressable>
           </View>
         );
       }
@@ -11415,21 +11129,10 @@ function createFieldOpsStyles(FIELDOPS_TOKENS: FieldOpsThemeTokens) {
     textAlign: "center",
     color: FIELDOPS_TOKENS.color.textMuted,
   },
-  methodRow: { flexDirection: "row", gap: 10, marginTop: 18 },
-  methodChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: FIELDOPS_TOKENS.color.border,
-    backgroundColor: FIELDOPS_TOKENS.color.cardBg,
-  },
   methodChipActive: {
     borderColor: FIELDOPS_TOKENS.color.accent,
     backgroundColor: FIELDOPS_TOKENS.color.accentSoft,
   },
-  methodChipText: { fontSize: 12, fontWeight: "700", color: FIELDOPS_TOKENS.color.text },
-  form: { width: "100%", maxWidth: 420, marginTop: 18, gap: 12 },
   input: {
     borderWidth: 1,
     borderColor: FIELDOPS_TOKENS.color.border,
@@ -11467,7 +11170,6 @@ function createFieldOpsStyles(FIELDOPS_TOKENS: FieldOpsThemeTokens) {
     textAlign: "center",
     fontFamily: FIELDOPS_TOKENS.font.sans,
   },
-  authError: { marginTop: 10, color: FIELDOPS_TOKENS.color.danger, fontSize: 12, textAlign: "center" },
   secondaryButton: {
     paddingHorizontal: 14,
     paddingVertical: 12,

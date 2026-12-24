@@ -233,7 +233,6 @@ describe("MobileV2KycDocsScreen localization (#302)", () => {
       expect(nodes).toContain(copy.tipsHeading);
       expect(nodes).toContain(copy.tipFlatSurface);
       expect(nodes).toContain(copy.tipNaturalLight);
-      expect(nodes).toContain(copy.tipOcrAutoFill);
       expect(nodes).toContain(copy.uploadRequiredCta);
       expect(nodes).toContain(copy.uploadRequiredA11y);
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
@@ -323,7 +322,7 @@ describe("MobileV2KycVehicleScreen localization (#302)", () => {
       expect(nodes).toContain(copy.makeModelA11y);
       expect(nodes).toContain(copy.vinLabel);
       expect(nodes).toContain(copy.vinA11y);
-      expect(nodes).toContain(copy.motRegistryNotice);
+      expect(nodes).toContain(copy.fieldsNotice);
       expect(nodes).toContain(copy.submitCta);
       expect(nodes).toContain(copy.submitA11y);
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
@@ -368,7 +367,7 @@ describe("MobileV2KycVehicleScreen localization (#302)", () => {
 
     const nodes = collectVisibleAndAccessibleNodes();
     expect(nodes).toContain(AR_STRINGS.kycVehicleScreen.statusApproved);
-    expect(nodes).toContain(AR_STRINGS.kycVehicleScreen.capturedOcrHint);
+    expect(nodes).toContain(AR_STRINGS.kycVehicleScreen.capturedHint);
     expect(nodes).toContain(AR_STRINGS.kycVehicleScreen.updateConfirmedTitle);
     expect(nodes).toContain("RYD-4421");
     expect(nodes).toContain(
@@ -517,4 +516,79 @@ describe("MobileV2KycVehiclePhotosScreen localization (#302)", () => {
       }
     },
   );
+});
+
+describe("Rejected and changed evidence can be sent again", () => {
+  const angles: ReadonlyArray<MobileV2VehicleAngle> = [{ id: "front", label: "Front", hint: "Plate visible" }];
+  const button = (name: string) =>
+    document.querySelector<HTMLElement>(`[aria-label="${name}"]`);
+
+  test("vehicle photos save again when new photos exist, and only then move on", () => {
+    const copy = EN_STRINGS.kycVehiclePhotosScreen;
+    const onSubmit = jest.fn();
+    const onContinue = jest.fn();
+    const props = {
+      theme,
+      locale: "en-SA",
+      angles,
+      capturedAngleIds: ["front"] as const,
+      latestReadback: { photoSetId: "p", decisionLogId: "d", state: "submitted", photoCount: 1 },
+      onSnap: jest.fn(),
+      onSubmit,
+      onContinue,
+    };
+    const view = renderIn("en-SA", React.createElement(MobileV2KycVehiclePhotosScreen, { ...props, unsavedPhotos: true }));
+    button(copy.submitPhotosA11y)!.click();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onContinue).not.toHaveBeenCalled();
+    view.unmount();
+
+    renderIn("en-SA", React.createElement(MobileV2KycVehiclePhotosScreen, props));
+    button(copy.continueCleaningA11y)!.click();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
+  test("rejected photos say so", () => {
+    renderIn("ar-SA", React.createElement(MobileV2KycVehiclePhotosScreen, {
+      theme,
+      locale: "ar-SA",
+      angles: [],
+      capturedAngleIds: [],
+      unsavedPhotos: true,
+      latestReadback: { photoSetId: "p", decisionLogId: "d", state: "rejected", photoCount: 1 },
+      onSnap: jest.fn(),
+      onSubmit: jest.fn(),
+    }));
+    const nodes = collectVisibleAndAccessibleNodes();
+    expect(nodes).toContain(AR_STRINGS.kycVehiclePhotosScreen.retakeTitle);
+    expect(nodes).not.toContain(AR_STRINGS.kycVehiclePhotosScreen.updateConfirmedTitle);
+  });
+
+  test.each([
+    ["rejected", "2024", "Hiace", false],
+    ["uploaded", "20", "Hiace", false],
+    ["uploaded", "2024", " ", false],
+    ["uploaded", "2024", "Hiace", true],
+  ] as const)("vehicle details with a %s card, year %s and model %j can be sent: %s", (istimaraStatus, year, model, sendable) => {
+    const onSubmit = jest.fn();
+    renderIn("en-SA", React.createElement(MobileV2KycVehicleScreen, {
+      theme,
+      locale: "en-SA",
+      istimaraStatus,
+      plate: "RYD-4421",
+      vin: "VF100000042018",
+      year,
+      model,
+      onScanIstimara: jest.fn(),
+      onPlateChange: jest.fn(),
+      onVinChange: jest.fn(),
+      onYearChange: jest.fn(),
+      onModelChange: jest.fn(),
+      onSubmit,
+    }));
+    button(EN_STRINGS.kycVehicleScreen.submitA11y)!.click();
+    expect(onSubmit).toHaveBeenCalledTimes(sendable ? 1 : 0);
+    // No file picker backs the live screen, so it offers none.
+    expect(button(EN_STRINGS.kycVehicleScreen.uploadDocA11y)).toBeNull();
+  });
 });

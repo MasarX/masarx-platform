@@ -191,6 +191,20 @@ describe("Mobile V2 driver-shift backend readback", () => {
 });
 
 describe("Mobile V2 driver-shift readiness gate", () => {
+  test("a driver with no route starts the shift first, because the gate needs one to clear against", () => {
+    const ready = {
+      docsComplete: true,
+      vehicleSubmitted: true,
+      vehiclePhotosSubmitted: true,
+      cleaningAttested: true,
+      cleaningRequired: true,
+      preShiftCleared: false,
+    };
+    expect(mobileV2DriverShiftReadinessAllowsStart(ready, true)).toBe(false);
+    expect(mobileV2DriverShiftReadinessAllowsStart(ready, false)).toBe(true);
+    expect(mobileV2DriverShiftReadinessAllowsStart({ ...ready, cleaningAttested: false }, false)).toBe(false);
+  });
+
   test("fails closed until documents, vehicle, photos, cleaning, and pre-shift are ready", () => {
     expect(mobileV2DriverShiftReadinessAllowsStart(undefined)).toBe(false);
     expect(

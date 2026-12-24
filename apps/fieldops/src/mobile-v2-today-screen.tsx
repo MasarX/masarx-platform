@@ -224,7 +224,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
           {/* #1300: the stats wrap to a second line when they do not fit (WCAG 1.4.10 at 320 dp). */}
           <FxRow gap={MOBILE_V2_SPACING["4xl"]} align="flex-start" wrap>
             <FxCol gap={2}>
-              <Text style={{ fontSize: 10, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
+              <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.etaFinish}
               </Text>
               <Text style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}>
@@ -232,7 +232,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
               </Text>
             </FxCol>
             <FxCol gap={2}>
-              <Text style={{ fontSize: 10, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
+              <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
                 {strings.stop.distance}
               </Text>
               <Text style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}>
@@ -241,7 +241,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
             </FxCol>
             {/* Shrinks to the line width so its amounts wrap instead of running past the edge. */}
             <FxCol gap={2} style={{ flexShrink: 1 }}>
-              <Text style={{ fontSize: 10, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
+              <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.codDue}
               </Text>
               {/* One item per currency total, so a line breaks between amounts, never inside one.
@@ -307,7 +307,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
               <FxRow justify="space-between">
                 <Text
                   style={{
-                    fontSize: 10,
+                    fontSize: 11,
                     color: theme.accent,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     letterSpacing: 0.6,

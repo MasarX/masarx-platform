@@ -30,7 +30,7 @@ import {
   resolveDirectionForLocale,
   resolveLocaleCode,
 } from "./i18n";
-import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Number, normalizeFieldOpsDigits } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
@@ -70,7 +70,8 @@ export interface MobileV2KycVehicleScreenProps {
   readonly year: string;
   readonly model: string;
   readonly onScanIstimara: (capture?: MobileV2IstimaraCapture) => void | Promise<void>;
-  readonly onUploadIstimara: () => void;
+  /** Omit when no file picker backs it; the button is then left out. */
+  readonly onUploadIstimara?: () => void;
   readonly onPlateChange: (next: string) => void;
   readonly onVinChange: (next: string) => void;
   readonly onYearChange: (next: string) => void;
@@ -87,7 +88,7 @@ export interface MobileV2KycVehicleScreenProps {
 }
 
 const FIELD_LABEL = {
-  fontSize: 10,
+  fontSize: 11,
   letterSpacing: 0.6,
   textTransform: "uppercase" as const,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -125,7 +126,9 @@ export function MobileV2KycVehicleScreen(
   const cameraRef = React.useRef<{ takePictureAsync?: (options?: Record<string, unknown>) => Promise<unknown> } | null>(null);
   const busy = props.submitting === true || props.captureBusy === true;
   const valid =
-    plate.trim().length >= 5 && vin.length >= 8 && istimaraStatus !== "pending" && !busy;
+    plate.trim().length >= 5 && vin.trim().length >= 8 && /^\d{4}$/.test(year) && model.trim() !== ""
+    // A rejected card needs a new photo.
+    && (istimaraStatus === "uploaded" || istimaraStatus === "approved") && !busy;
   const captureError = props.captureError ?? cameraError;
   const handleScanPress = React.useCallback(async (): Promise<void> => {
     if (busy) return;
@@ -237,7 +240,7 @@ export function MobileV2KycVehicleScreen(
                 justifyContent: "center",
               }}
             >
-              {istimaraStatus === "pending" ? (
+              {istimaraStatus === "pending" || istimaraStatus === "rejected" ? (
                 <FxCol gap={4} style={{ alignItems: "center" }}>
                   <FxIcon name="scan" size={28} color={theme.muted} />
                   <Text
@@ -263,7 +266,7 @@ export function MobileV2KycVehicleScreen(
                       writingDirection,
                     }}
                   >
-                    {copy.capturedOcrHint}
+                    {copy.capturedHint}
                   </Text>
                 </FxCol>
               )}
@@ -272,7 +275,7 @@ export function MobileV2KycVehicleScreen(
               <FxButton
                 theme={theme}
                 variant="primary"
-                size="sm"
+                size="md"
                 icon="scan"
                 disabled={busy}
                 onPress={() => { void handleScanPress(); }}
@@ -281,17 +284,17 @@ export function MobileV2KycVehicleScreen(
               >
                 {copy.scanCardCta}
               </FxButton>
-              <FxButton
+              {props.onUploadIstimara === undefined ? null : <FxButton
                 theme={theme}
                 variant="ghost"
-                size="sm"
+                size="md"
                 icon="doc"
                 disabled={busy}
                 onPress={props.onUploadIstimara}
                 accessibilityLabel={copy.uploadDocA11y}
               >
                 {sharedCopy.uploadCta}
-              </FxButton>
+              </FxButton>}
             </FxRow>
           </FxCard>
 
@@ -331,7 +334,6 @@ export function MobileV2KycVehicleScreen(
             </FxCard>
           ) : null}
 
-          {/* OCR-filled fields */}
           <FxCol gap={MOBILE_V2_SPACING.xl}>
             <View>
               <Text
@@ -381,7 +383,7 @@ export function MobileV2KycVehicleScreen(
                 </Text>
                 <TextInput
                   value={year}
-                  onChangeText={(t) => props.onYearChange(t.replace(/\D/g, "").slice(0, 4))}
+                  onChangeText={(t) => props.onYearChange(normalizeFieldOpsDigits(t).replace(/\D/g, "").slice(0, 4))}
                   keyboardType="number-pad"
                   accessibilityLabel={copy.yearA11y}
                   style={resolveFieldOpsInputStyle(
@@ -478,7 +480,7 @@ export function MobileV2KycVehicleScreen(
                   textAlign,
                 }}
               >
-                {copy.motRegistryNotice}
+                {copy.fieldsNotice}
               </Text>
             </FxRow>
           </FxCard>
@@ -531,7 +533,7 @@ export function MobileV2KycVehicleScreen(
                 </Text>
               </FxRow>
             </FxCard>
-          ) : props.latestReadback !== null && props.latestReadback !== undefined ? (
+          ) : props.latestReadback !== null && props.latestReadback !== undefined && istimaraStatus !== "rejected" ? (
             <FxCard
               theme={theme}
               padding={12}
