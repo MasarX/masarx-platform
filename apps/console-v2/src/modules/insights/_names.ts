@@ -3,7 +3,11 @@
 // Known codes come from the `insightsNames` catalog. An unknown code reads as
 // words in English and as a generic Arabic label in Arabic; callers show the
 // stored code next to the label, so nothing is hidden.
-import { catalogLabel, decisionResourceLabel } from '@/lib/decision-labels';
+import {
+  catalogLabel,
+  decisionCategoryLabel,
+  decisionResourceLabel,
+} from '@/lib/decision-labels';
 import { humanizeToken } from '@/lib/display-text';
 import { fill, type Translate } from '@/lib/i18n';
 
@@ -51,6 +55,11 @@ export function eventName(value: unknown, t: Translate, locale: string): string 
     if (resource && action) return fill(t(`${ROOT}.eventPattern`), { resource, action });
   }
   return unknownLabel(raw, other, locale);
+}
+
+/** A step in an activity: an event name, or the decision category it came from. */
+export function stepName(value: unknown, t: Translate, locale: string): string {
+  return known(t, 'event', value) ?? decisionCategoryLabel(value, t) ?? eventName(value, t, locale);
 }
 
 export function uiEventName(value: unknown, t: Translate, locale: string): string {

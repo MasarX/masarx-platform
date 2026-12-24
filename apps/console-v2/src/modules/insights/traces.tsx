@@ -12,262 +12,61 @@
 // derivation any more. The timeline view treats each `observability_events`
 // row as a timeline marker (op = `event_type`, dur = `metadata.duration_ms`,
 // start = relative offset from the first event_time). `domain_events` and
-// `workflow_runs` are surfaced as sibling sections beneath the timeline so
-// the operator sees the full canonical join in a single pane.
+// `workflow_runs` are tabs beside the timeline (`_trace-view.tsx`).
+//
+// With no reference in the URL the page lists recent activity, problems first,
+// from the domain events and the decision log (`_recent-activity.ts`).
 //
 // J pass behavior preserved:
 //   • URL deep-link: `?cor=<correlation_id>` is read on mount and on URL
 //     change. Typing a new id + Enter pushes the param so the trace is
 //     bookmarkable / shareable.
-//   • "Copy correlation_id" + "Open in new tab" toolbar buttons.
-//   • Row click opens a Drawer with full attributes + a "Copy as curl"
-//     snippet that replays the canonical RPC `ui_get_trace_v1`.
+//   • Copy reference, Copy link and Open in new tab toolbar buttons.
+//   • Row click opens a Drawer with the recorded details.
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { PageHeader } from '@/components/PageHeader';
-import { Chip, type ChipKind } from '@/components/Chip';
+import { Chip } from '@/components/Chip';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { StateView } from '@/components/StateView';
 import { useTrace } from '@/lib/queries';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { fill, useI18n, type Translate } from '@/lib/i18n';
-
-type TCount = ReturnType<typeof useI18n>['tCount'];
-import { useDrawer } from '@/hooks/useOverlay';
+import { fill, useI18n } from '@/lib/i18n';
 import { pushToast } from '@/components/toastStore';
-import { lookupRow } from '@/lib/api';
-import type {
-  UiTraceObservabilityEvent,
-  UiTraceDomainEvent,
-  UiTraceWorkflowRun,
-} from '@/types/domain';
 import { useInsightsSearch, useUpdateSearch } from './_hooks';
+import { useRecentActivity } from './_recent-activity';
+import { RecentActivityList } from './_recent-activity-list';
+import { buildTimeline } from './_trace-timeline';
+import { TraceView } from './_trace-view';
 
-const ROW_STYLE: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '180px 110px 1fr 80px',
-  gap: '10px',
-  alignItems: 'center',
-  cursor: 'pointer',
-  padding: '4px 6px',
-  borderRadius: '3px',
-  fontSize: '12px',
+// The list and the activity sit side by side, and stack when there is no room.
+const PANES_STYLE: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'flex-start',
+  gap: '16px',
+  flex: 1,
+  minHeight: 0,
+  overflow: 'auto',
+  padding: '16px',
 };
-const BAR_TRACK_STYLE: CSSProperties = {
-  position: 'relative',
-  height: '14px',
-  background: 'var(--paper-3)',
-  borderRadius: '3px',
-};
-
-/**
- * Compute the relative timeline offsets for each observability event.
- * Returns rows annotated with `start` (ms from first event), `dur` (from
- * `metadata.duration_ms` when present, else 0). Total span is the largest
- * `start + dur` value.
- */
-interface TimelineRow {
-  ev: UiTraceObservabilityEvent;
-  startMs: number;
-  durMs: number;
-}
-
-function buildTimeline(events: UiTraceObservabilityEvent[]): {
-  rows: TimelineRow[];
-  totalMs: number;
-} {
-  if (!events.length) return { rows: [], totalMs: 0 };
-  const sorted = [...events].sort(
-    (a, b) => new Date(a.event_time).getTime() - new Date(b.event_time).getTime(),
-  );
-  const baseMs = new Date(sorted[0]!.event_time).getTime();
-  const rows: TimelineRow[] = sorted.map((ev) => {
-    const startMs = new Date(ev.event_time).getTime() - baseMs;
-    const dur = ev.metadata && typeof (ev.metadata as Record<string, unknown>).duration_ms === 'number'
-      ? Number((ev.metadata as Record<string, unknown>).duration_ms)
-      : 0;
-    return { ev, startMs, durMs: dur };
-  });
-  const totalMs = rows.reduce((m, r) => Math.max(m, r.startMs + r.durMs), 0);
-  return { rows, totalMs };
-}
-
-interface ObservabilityRowProps {
-  row: TimelineRow;
-  totalMs: number;
-  fmtNumber: (n: number) => string;
-  onSelect: (row: TimelineRow) => void;
-}
-
-function ObservabilityRow({ row, totalMs, fmtNumber, onSelect }: ObservabilityRowProps) {
-  const { t } = useI18n();
-  const startPct = totalMs > 0 ? (row.startMs / totalMs) * 100 : 0;
-  // Render at minimum 2px-equivalent so zero-duration markers stay visible.
-  const durPct = totalMs > 0 ? Math.max((row.durMs / totalMs) * 100, 1) : 0;
-  // W-Cycle-E (P2 #9) — timeline-bar fill resolves through the canonical
-  // `trace_event_status` lookup metadata (`bar_var`). Replaces the prior
-  // inline `row.ev.status === 'failed' ? var(--danger) : var(--accent)`
-  // ternary so adding a new status (warning/timeout/...) is a row mutation,
-  // not a source change. Falls back to `var(--accent)` when canonical row
-  // is missing — same neutral visual the prior fallback path produced.
-  const barVar =
-    (lookupRow('trace_event_status', row.ev.status)?.metadata as { bar_var?: string } | undefined)
-      ?.bar_var ?? 'var(--accent)';
-  const barFillStyle: CSSProperties = {
-    position: 'absolute',
-    left: `${startPct}%`,
-    width: `${durPct}%`,
-    top: 0,
-    bottom: 0,
-    background: barVar,
-    borderRadius: '3px',
-  };
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      style={ROW_STYLE}
-      data-event-id={row.ev.event_id}
-      data-event-source={row.ev.event_source}
-      onClick={() => onSelect(row)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onSelect(row);
-        }
-      }}
-      aria-label={fill(t('insightsTraces.observabilityRow.eventEventTypeDurms'), { event_type: String(row.ev.event_type), durMs: String(row.durMs) })}
-    >
-      <Chip
-        label={row.ev.event_source}
-        kind={(lookupRow('trace_event_source', row.ev.event_source)?.tone as ChipKind | undefined) ?? 'neutral'}
-        size="xs"
-        className="mono"
-      />
-      <span className="mono" title={row.ev.event_type}>
-        {row.ev.event_type}
-      </span>
-      <div style={BAR_TRACK_STYLE}>
-        <div style={barFillStyle} />
-      </div>
-      <span
-        className="mono"
-        style={{ fontSize: '10.5px', color: 'var(--ink-3)', textAlign: 'right' }}
-      >
-        {row.durMs > 0 ? fill(t('insightsTraces.observabilityRow.durationMs'), { ms: fmtNumber(row.durMs) }) : '—'}
-      </span>
-    </div>
-  );
-}
-
-function eventDrawerBody(row: TimelineRow, t: Translate, tCount: TCount): ReactNode {
-  const meta = row.ev.metadata ?? {};
-  const metaKeys = Object.keys(meta);
-  return (
-    <div data-testid="traces-event-drawer">
-      <h4 className="eyebrow">{t('insightsTraces.eventDrawerBody.activityEvent')}</h4>
-      <div style={{ display: 'grid', gap: '6px', fontSize: '12px' }}>
-        <div>{fill(t('insightsTraces.eventDrawerBody.event'), { value: String(row.ev.event_type) })}</div>
-        <div>{fill(t('insightsTraces.eventDrawerBody.source'), { value: String(row.ev.event_source) })}</div>
-        <div>{fill(t('insightsTraces.eventDrawerBody.resource'), { value: String(row.ev.resource_type) })}</div>
-        <div>{fill(t('insightsTraces.eventDrawerBody.status'), { value: String(row.ev.status) })}</div>
-        <div>{fill(t('insightsTraces.eventDrawerBody.eventTime'), { value: String(row.ev.event_time) })}</div>
-        <div>{fill(t('insightsTraces.eventDrawerBody.duration'), { value: row.durMs > 0 ? fill(t('insightsTraces.eventDrawerBody.durationMs'), { ms: String(row.durMs) }) : t('insightsTraces.eventDrawerBody.notAvailable') })}</div>
-      </div>
-      {metaKeys.length > 0 && (
-        <>
-          <h4 className="eyebrow" style={{ marginTop: '12px' }}>{t('insightsTraces.eventDrawerBody.additionalDetails')}</h4>
-          <p className="state__hint">
-            {tCount('insightsTraces.eventDrawerBody.additionalDetailsCount', metaKeys.length)}
-          </p>
-        </>
-      )}
-      <h4 className="eyebrow" style={{ marginTop: '12px' }}>{t('insightsTraces.eventDrawerBody.activityHistory')}</h4>
-      <p className="state__hint">
-        {t('insightsTraces.eventDrawerBody.thisLookupReturnsTimeline')}
-      </p>
-    </div>
-  );
-}
-
-function DomainEventCard({ ev }: { ev: UiTraceDomainEvent }) {
-  const { t } = useI18n();
-  return (
-    <div
-      className="card"
-      data-testid="traces-domain-event-card"
-      style={{
-        padding: '8px 10px',
-        display: 'grid',
-        gridTemplateColumns: '160px 1fr 140px',
-        gap: '10px',
-        alignItems: 'center',
-        fontSize: '12px',
-      }}
-    >
-      <Chip label={ev.event_type} kind="info" size="xs" className="mono" />
-      <span className="mono" style={{ fontSize: '11px' }}>
-        {`${ev.resource_type}: ${ev.resource_id ? t('insightsTraces.domainEventCard.recorded') : t('insightsTraces.domainEventCard.notAvailable')}`}
-      </span>
-      <span
-        className="mono"
-        style={{ fontSize: '10.5px', color: 'var(--ink-3)', textAlign: 'right' }}
-      >
-        {ev.created_at}
-      </span>
-    </div>
-  );
-}
-
-function WorkflowRunCard({ wr }: { wr: UiTraceWorkflowRun }) {
-  const { t } = useI18n();
-  return (
-    <div
-      className="card"
-      data-testid="traces-workflow-run-card"
-      style={{
-        padding: '8px 10px',
-        display: 'grid',
-        gridTemplateColumns: '160px 1fr 140px',
-        gap: '10px',
-        alignItems: 'center',
-        fontSize: '12px',
-      }}
-    >
-      {/*
-        W27-cycle-D §1 — `wr.status` is the canonical `workflow_runs.status`
-        projection (pending|running|succeeded|failed|timeout|cancelled). The
-        chip tone resolves through the `workflow_run_status` lookup catalog
-        rather than hardcoded equality branches, so any future status added
-        upstream lights up automatically and the legacy `'completed'` alias
-        is retired (FE projections normalize to canonical 'succeeded').
-      */}
-      <Chip
-        label={wr.status}
-        kind={(lookupRow('workflow_run_status', wr.status)?.tone as ChipKind | undefined) ?? 'neutral'}
-        size="xs"
-        className="mono"
-      />
-      <span className="mono" style={{ fontSize: '11px' }}>
-        {fill(t('insightsTraces.workflowRunCard.workflowTemplate'), { value: wr.workflow_template_id ? t('insightsTraces.workflowRunCard.recorded') : t('insightsTraces.workflowRunCard.notAvailable') })}
-      </span>
-      <span
-        className="mono"
-        style={{ fontSize: '10.5px', color: 'var(--ink-3)', textAlign: 'right' }}
-      >
-        {wr.completed_at ?? wr.created_at}
-      </span>
-    </div>
-  );
-}
+const LIST_PANE_STYLE: CSSProperties = { flex: '1 1 260px', minWidth: 0 };
+const MAIN_PANE_STYLE: CSSProperties = { flex: '3 1 460px', minWidth: 0 };
 
 export function TracesModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
   const { t, tCount, fmtNumber } = useI18n();
-  const drawer = useDrawer();
   const search = useInsightsSearch();
   const updateSearch = useUpdateSearch();
 
@@ -279,33 +78,38 @@ export function TracesModule() {
   const [draftId, setDraftId] = useState<string>(initialId);
   const [activeId, setActiveId] = useState<string>(initialId);
 
-  // Sync URL → state if the user pastes a different ?cor= or uses back/forward.
+  // Follow the URL: another ?cor=, or back to the page without one.
   useEffect(() => {
-    if (search.cor) {
-      setActiveId(search.cor);
-      setDraftId(search.cor);
-    }
+    setActiveId(search.cor ?? '');
+    setDraftId(search.cor ?? '');
   }, [search.cor]);
 
-  const { data: trace, isLoading, isError } = useTrace(activeId);
+  const recent = useRecentActivity(canRead);
+  const {
+    data: trace,
+    isLoading,
+    isError,
+    refetch,
+  } = useTrace(canRead ? activeId : undefined);
+  const mainRef = useRef<HTMLElement>(null);
 
-  const observabilityEvents = useMemo<UiTraceObservabilityEvent[]>(
-    () => trace?.observability_events ?? [],
-    [trace],
-  );
-  const domainEvents = useMemo<UiTraceDomainEvent[]>(
-    () => trace?.domain_events ?? [],
-    [trace],
-  );
-  const workflowRuns = useMemo<UiTraceWorkflowRun[]>(
-    () => trace?.workflow_runs ?? [],
-    [trace],
-  );
+  const eventCount = trace?.observability_events.length ?? 0;
+  const domainCount = trace?.domain_events.length ?? 0;
+  const workflowCount = trace?.workflow_runs.length ?? 0;
+  const totalMs = useMemo(() => buildTimeline(trace?.observability_events ?? []).totalMs, [trace]);
 
-  const { rows: timelineRows, totalMs } = useMemo(
-    () => buildTimeline(observabilityEvents),
-    [observabilityEvents],
-  );
+  const onSelectRecent = (reference: string) => {
+    setActiveId(reference);
+    setDraftId(reference);
+    updateSearch({ cor: reference });
+  };
+
+  // On a phone the activity opens under the list, so take the reader to it.
+  const previousId = useRef(activeId);
+  useEffect(() => {
+    if (activeId && activeId !== previousId.current) mainRef.current?.focus();
+    previousId.current = activeId;
+  }, [activeId]);
 
   const onFetch = () => {
     const next = draftId.trim();
@@ -314,30 +118,23 @@ export function TracesModule() {
     updateSearch({ cor: next });
   };
 
-  const onCopyCorrelation = useCallback(() => {
-    try {
-      navigator.clipboard?.writeText(activeId);
-      pushToast(fill(t('insightsTraces.tracesModule.copiedActiveid'), { activeId: String(activeId) }), 'good');
-    } catch {
-      pushToast(t('insightsTraces.tracesModule.clipboardBlocked'), 'warn');
-    }
-  }, [activeId, t]);
-
-  const onOpenNewTab = useCallback(() => {
-    const url = `${window.location.pathname}?cor=${encodeURIComponent(activeId)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
-  }, [activeId]);
-
-  const onSelectRow = useCallback(
-    (row: TimelineRow) => {
-      drawer.open({
-        title: fill(t('insightsTraces.tracesModule.eventEventType'), { event_type: String(row.ev.event_type) }),
-        size: 'md',
-        body: eventDrawerBody(row, t, tCount),
-      });
+  const copy = useCallback(
+    async (text: string, done: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        pushToast(done, 'good');
+      } catch {
+        pushToast(t('insightsTraces.tracesModule.clipboardBlocked'), 'warn');
+      }
     },
-    [drawer, activeId, t, tCount],
+    [t],
   );
+  const sharePath = () => `${window.location.pathname}?cor=${encodeURIComponent(activeId)}`;
+  const onCopyReference = () =>
+    void copy(activeId, fill(t('insightsTraces.tracesModule.copiedActiveid'), { activeId }));
+  const onCopyLink = () =>
+    void copy(`${window.location.origin}${sharePath()}`, t('insightsTraces.view.linkCopied'));
+  const onOpenNewTab = () => window.open(sharePath(), '_blank', 'noopener,noreferrer');
 
   const headerPills = useMemo<ReactNode[]>(() => {
     const list: ReactNode[] = [
@@ -360,13 +157,13 @@ export function TracesModule() {
         />,
       );
     }
-    if (observabilityEvents.length > 0) {
+    if (eventCount > 0) {
       list.push(
         <Chip
           key="evcount"
-          label={fill(tCount('insightsTraces.tracesModule.eventCounts', observabilityEvents.length), {
-            domain: tCount('insightsTraces.tracesModule.domainEventCount', domainEvents.length),
-            workflows: tCount('insightsTraces.tracesModule.workflowCount', workflowRuns.length),
+          label={fill(tCount('insightsTraces.tracesModule.eventCounts', eventCount), {
+            domain: tCount('insightsTraces.tracesModule.domainEventCount', domainCount),
+            workflows: tCount('insightsTraces.tracesModule.workflowCount', workflowCount),
           })}
           kind="neutral"
           size="xs"
@@ -375,12 +172,9 @@ export function TracesModule() {
       );
     }
     return list;
-  }, [totalMs, fmtNumber, observabilityEvents.length, domainEvents.length, workflowRuns.length, t, tCount]);
+  }, [totalMs, fmtNumber, eventCount, domainCount, workflowCount, t, tCount]);
 
-  const noResults =
-    observabilityEvents.length === 0 &&
-    domainEvents.length === 0 &&
-    workflowRuns.length === 0;
+  const noResults = eventCount === 0 && domainCount === 0 && workflowCount === 0;
 
   if (!canRead) {
     return (
@@ -431,125 +225,70 @@ export function TracesModule() {
         </div>
         <div className="view-bar__spacer" />
         <div className="view-bar__group">
-          <button
-            type="button"
-            className="btn btn--sm btn--ghost"
-            onClick={onCopyCorrelation}
-            title={t('insightsTraces.tracesModule.copyActivityReference')}
-          >
-            {t('insightsTraces.tracesModule.copyReference')}
-          </button>
-          <button
-            type="button"
-            className="btn btn--sm btn--ghost"
-            onClick={onOpenNewTab}
-            title={t('insightsTraces.tracesModule.openThisActivityIn')}
-          >
-            {t('insightsTraces.tracesModule.openInNewTab')}
-          </button>
+          {activeId ? (
+            <>
+              <button
+                type="button"
+                className="btn btn--sm btn--ghost"
+                onClick={onCopyReference}
+                title={t('insightsTraces.tracesModule.copyActivityReference')}
+              >
+                {t('insightsTraces.tracesModule.copyReference')}
+              </button>
+              <button type="button" className="btn btn--sm btn--ghost" onClick={onCopyLink}>
+                {t('insightsTraces.view.copyLink')}
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm btn--ghost"
+                onClick={onOpenNewTab}
+                title={t('insightsTraces.tracesModule.openThisActivityIn')}
+              >
+                {t('insightsTraces.tracesModule.openInNewTab')}
+              </button>
+            </>
+          ) : null}
           <Button label={t('insightsTraces.tracesModule.findActivity')} iconName="play" kind="primary" onClick={onFetch} />
         </div>
       </div>
 
-      <div style={{ flex: 1, padding: '16px', overflow: 'auto' }}>
-        {!activeId ? (
-          // W54-D — initial empty state when no correlation_id is selected.
-          // Replaces the previous hardcoded `cor_9821` default that
-          // pretended a sample trace was the user's selection.
-          <StateView
-            kind="empty"
-            title={t('insightsTraces.tracesModule.noActivityReferenceSelected')}
-            hint={t('insightsTraces.tracesModule.pasteAnActivityReference')}
-          />
-        ) : isError ? (
-          <StateView
-            kind="error"
-            title={t('insightsTraces.tracesModule.activityHistoryUnavailable')}
-            hint={fill(t('insightsTraces.tracesModule.couldNotLoadActivity'), { activeId: String(activeId) })}
-          />
-        ) : isLoading ? (
-          <StateView kind="loading" hint={fill(t('insightsTraces.tracesModule.fetchingActivityForActiveid'), { activeId: String(activeId) })} />
-        ) : noResults ? (
-          <StateView
-            kind="empty"
-            title={t('insightsTraces.tracesModule.noEventsFound')}
-            hint={fill(t('insightsTraces.tracesModule.noActivityFoundFor'), { activeId: String(activeId) })}
-          />
-        ) : (
-          <>
-            <div className="eyebrow">
-              {fill(t('insightsTraces.tracesModule.activityReferenceValue'), { value: trace?.correlation_id || activeId ? t('insightsTraces.tracesModule.recorded') : t('insightsTraces.tracesModule.notAvailable') })}
-              {totalMs > 0 ? fill(t('insightsTraces.tracesModule.totalValueMs'), { value: String(fmtNumber(totalMs)) }) : ''}
-            </div>
-
-            {/* Section 1: observability_events timeline */}
-            {observabilityEvents.length > 0 && (
-              <section data-testid="traces-observability-section" style={{ marginTop: '16px' }}>
-                <h4 className="eyebrow">{t('insightsTraces.tracesModule.timelineEvents')}</h4>
-                <div
-                  className="trace-timeline"
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px',
-                    marginTop: '6px',
-                  }}
-                >
-                  {timelineRows.map((row) => (
-                    <ObservabilityRow
-                      key={row.ev.event_id}
-                      row={row}
-                      totalMs={totalMs}
-                      fmtNumber={fmtNumber}
-                      onSelect={onSelectRow}
-                    />
-                  ))}
-                </div>
-              </section>
+      <div style={PANES_STYLE}>
+        <section style={LIST_PANE_STYLE} aria-label={t('insightsTraces.recent.title')}>
+          <RecentActivityList recent={recent} activeId={activeId} onSelect={onSelectRecent} />
+        </section>
+        {activeId ? (
+          <section
+            ref={mainRef}
+            tabIndex={-1}
+            style={MAIN_PANE_STYLE}
+            aria-label={t('insightsTraces.view.selected')}
+          >
+            {isError ? (
+              <StateView
+                kind="error"
+                title={t('insightsTraces.tracesModule.activityHistoryUnavailable')}
+                hint={fill(t('insightsTraces.tracesModule.couldNotLoadActivity'), { activeId })}
+                onRetry={() => void refetch()}
+              />
+            ) : isLoading || !trace ? (
+              <StateView
+                kind="loading"
+                hint={fill(t('insightsTraces.tracesModule.fetchingActivityForActiveid'), {
+                  activeId,
+                })}
+              />
+            ) : noResults ? (
+              <StateView
+                kind="empty"
+                title={t('insightsTraces.tracesModule.noEventsFound')}
+                hint={fill(t('insightsTraces.tracesModule.noActivityFoundFor'), { activeId })}
+              />
+            ) : (
+              <TraceView key={activeId} trace={trace} />
             )}
-
-            {/* Section 2: domain_events */}
-            {domainEvents.length > 0 && (
-              <section data-testid="traces-domain-events-section" style={{ marginTop: '16px' }}>
-                <h4 className="eyebrow">{t('insightsTraces.tracesModule.relatedEvents')}</h4>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px',
-                    marginTop: '6px',
-                  }}
-                >
-                  {domainEvents.map((ev) => (
-                    <DomainEventCard key={ev.id} ev={ev} />
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Section 3: workflow_runs */}
-            {workflowRuns.length > 0 && (
-              <section data-testid="traces-workflow-runs-section" style={{ marginTop: '16px' }}>
-                <h4 className="eyebrow">{t('insightsTraces.tracesModule.relatedWorkflows')}</h4>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px',
-                    marginTop: '6px',
-                  }}
-                >
-                  {workflowRuns.map((wr) => (
-                    <WorkflowRunCard key={wr.id} wr={wr} />
-                  ))}
-                </div>
-              </section>
-            )}
-          </>
-        )}
+          </section>
+        ) : null}
       </div>
-
-      {drawer.node}
     </div>
   );
 }

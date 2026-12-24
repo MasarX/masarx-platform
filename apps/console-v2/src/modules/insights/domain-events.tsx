@@ -237,7 +237,7 @@ export function DomainEventsModule() {
           const id = row.workflow_run_id;
           void navigate({
             to: '/workflows/runs',
-            search: id ? { id } : undefined,
+            search: id ? ({ focus: id } as never) : undefined,
           });
         },
       },
