@@ -17,6 +17,28 @@
   color-scheme: dark;
 }
 
+/* The dark bar and menu around an app. Shared components inside it read the same token names, so they need no dark variant. */
+.ui-chrome-surface {
+  --ui-paper: var(--ui-chrome);
+  --ui-surface: var(--ui-chrome);
+  --ui-highlight: var(--ui-chrome-field);
+  --ui-ink: var(--ui-chrome-ink);
+  --ui-muted: var(--ui-chrome-muted);
+  --ui-subtle: var(--ui-chrome-muted);
+  --ui-border: var(--ui-chrome-line);
+  --ui-border-strong: var(--ui-chrome-line);
+  --ui-border-field: var(--ui-chrome-muted);
+  --ui-accent: var(--ui-chrome-success);
+  --ui-accent-hover: var(--ui-chrome-ink);
+  --ui-accent-ink: var(--ui-chrome);
+  --ui-accent-soft: var(--ui-chrome-field);
+  --ui-accent-soft-ink: var(--ui-chrome-ink);
+  --ui-warning: var(--ui-chrome-warning);
+  --ui-danger: var(--ui-chrome-danger);
+  background-color: rgb(var(--ui-chrome));
+  color: rgb(var(--ui-chrome-ink));
+}
+
 [dir="rtl"] {
   letter-spacing: 0;
   direction: rtl;
