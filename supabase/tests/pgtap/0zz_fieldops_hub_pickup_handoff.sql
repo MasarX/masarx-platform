@@ -1,7 +1,7 @@
 BEGIN;
 SET search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(175);
+SELECT plan(177);
 
 CREATE FUNCTION pg_temp.hub_actor(p_actor uuid)
 RETURNS void LANGUAGE plpgsql AS $$
@@ -134,6 +134,7 @@ BEGIN
 
   RETURN NEXT ok(NOT has_table_privilege('authenticated','public.fieldops_hub_pickups','SELECT'), 'Counter staff cannot read private verifier rows');
   RETURN NEXT ok(NOT has_function_privilege('authenticated','public.fieldops_hub_pickup_dispatch_body_v1(uuid,jsonb)','EXECUTE'), 'Counter staff cannot read dispatch codes');
+  RETURN NEXT ok(NOT has_function_privilege('authenticated','public.fieldops_hub_pickup_key_v1()','EXECUTE'), 'Counter staff cannot read the signing key');
   RETURN NEXT ok(NOT has_function_privilege('anon','api.retry_fieldops_hub_pickup_code_v1(uuid)','EXECUTE'),
     'Anonymous callers cannot retry code delivery');
   RETURN NEXT ok(NOT has_function_privilege('anon','api.reissue_fieldops_hub_pickup_code_v1(uuid,uuid)','EXECUTE'),
@@ -183,6 +184,7 @@ BEGIN
   SELECT array_agg(h.id ORDER BY t.ordinality) INTO v_ids FROM unnest(v_shipments) WITH ORDINALITY t(id,ordinality)
   JOIN public.fieldops_hub_pickups h ON h.shipment_id = t.id AND h.client_id = v_client;
   RETURN NEXT is(cardinality(v_ids), 4, 'Trusted intake issued one handoff per shipment');
+  RETURN NEXT is((SELECT count(*)::int FROM vault.secrets WHERE name = 'fieldops_hub_pickup_v1'), 1, 'Handoffs share one database signing key');
   FOR i IN 1..cardinality(v_shipments) LOOP
     SELECT oc.* INTO v_call FROM public.outbound_calls oc
     JOIN public.fieldops_hub_pickups h ON h.outbound_call_id = oc.id WHERE h.id = v_ids[i];

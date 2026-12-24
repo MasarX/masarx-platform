@@ -51,8 +51,7 @@ BEGIN
     v_reason := 'intake_actor_not_authorized';
   ELSE
     v_phone := public.normalize_phone_number(v_recipient.phone_number);
-    SELECT decode(decrypted_secret, 'hex') INTO STRICT v_key
-    FROM vault.decrypted_secrets WHERE name = 'fieldops_hub_pickup_v1';
+    v_key := public.fieldops_hub_pickup_key_v1();
     v_phone_binding := extensions.hmac(convert_to(v_phone, 'UTF8'), v_key, 'sha256');
 
     IF v_phone IS NULL THEN v_reason := 'recipient_phone_invalid'; END IF;

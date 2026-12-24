@@ -56,7 +56,27 @@ SELECT public.upsert_settings_value_v1('hub_pickup_verification_policy', 'global
     'message_ar', 'شحنتك جاهزة للاستلام. اعرض هذا الرمز عند مكتب الاستلام: {{code}}'),
   'migration:20261208140104_fieldops_hub_pickup_handoff_v1.sql', 1, 'Seed hub pickup verification and message policy');
 
-SELECT vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'fieldops_hub_pickup_v1');
+-- Each database creates its own signing key with the first code it issues, so a migrated
+-- database without pickups holds no secret.
+CREATE FUNCTION public.fieldops_hub_pickup_key_v1()
+RETURNS bytea LANGUAGE plpgsql SET search_path TO pg_catalog, pg_temp
+AS $function$
+DECLARE
+  v_key text;
+BEGIN
+  SELECT decrypted_secret INTO v_key FROM vault.decrypted_secrets WHERE name = 'fieldops_hub_pickup_v1';
+  IF v_key IS NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('fieldops_hub_pickup_key_v1', 0));
+    IF NOT EXISTS (SELECT 1 FROM vault.secrets WHERE name = 'fieldops_hub_pickup_v1') THEN
+      PERFORM vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'fieldops_hub_pickup_v1');
+    END IF;
+    SELECT decrypted_secret INTO STRICT v_key FROM vault.decrypted_secrets WHERE name = 'fieldops_hub_pickup_v1';
+  END IF;
+  RETURN decode(v_key, 'hex');
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.fieldops_hub_pickup_key_v1() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.fieldops_hub_pickup_key_v1() TO postgres;
 
 CREATE TABLE public.fieldops_hub_pickups (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -196,8 +216,7 @@ BEGIN
   WHERE (r.organization_id, r.client_id, r.id) =
     (p_shipment.organization_id, p_shipment.client_id, p_shipment.recipient_id);
   v_phone := public.normalize_phone_number(v_recipient.phone_number);
-  SELECT decode(decrypted_secret, 'hex') INTO STRICT v_key
-  FROM vault.decrypted_secrets WHERE name = 'fieldops_hub_pickup_v1';
+  v_key := public.fieldops_hub_pickup_key_v1();
   v_phone_binding := extensions.hmac(convert_to(v_phone, 'UTF8'), v_key, 'sha256');
 
   IF v_previous.branch_id = p_branch AND v_previous.recipient_id = v_recipient.id

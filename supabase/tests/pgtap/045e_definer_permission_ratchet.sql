@@ -17,7 +17,7 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
   ('assert_capability_v1',
    'Evaluates the caller capability and raises on denial (202604161915_onboarding_readiness_plugin_baseline_v1.sql:602).'),
   ('fieldops_hub_pickup_branches_v1',
-   'Returns only branches where one active role gives the user both the hub pickup permission and a membership (20261208140104_fieldops_hub_pickup_handoff_v1.sql:108).'),
+   'Returns only branches where one active role gives the user both the hub pickup permission and a membership (20261208140104_fieldops_hub_pickup_handoff_v1.sql:128).'),
   ('fieldops_hub_pickup_manual_send_v1',
    'Raises unless the caller holds the hub pickup release or recovery permission at the branch (20261208140106_fieldops_hub_pickup_lock_recovery_v1.sql:108).'),
   ('fieldops_hub_pickup_retry_v1',
