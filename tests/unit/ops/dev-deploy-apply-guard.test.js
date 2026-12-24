@@ -543,23 +543,32 @@ test.each([
   }
 });
 
-test('counts completed migrations across a retry and redacts the project ref', () => {
+test('counts completed migrations and redacts the project ref', () => {
   const ref = 'abcdefghijklmnopqrst';
   const report = summarize([
     'Applying migration 20260101000000_first.sql...',
-    'Applying migration 20260102000000_second.sql...',
-    'ERROR: synthetic database error',
-    '::warning::Supabase db push failed with SQLSTATE 40P01 while applying 20260102000000_second.sql.',
     'Applying migration 20260102000000_second.sql...',
     'Applying migration 20260103000000_' + ref + '.sql...',
   ].join('\n'), '0', '12', { GITHUB_SHA: tip, SUPABASE_PROJECT_REF: ref });
   expect(report).toContain('Migrations applied: 3');
   expect(report).toContain('First migration: `20260101000000_first.sql`');
   expect(report).toContain('Last migration: Redacted');
-  expect(report).toContain('40P01 retries: 1');
+  expect(report).not.toContain('retries');
   expect(report).toContain('12s');
   expect(report).toContain(tip);
   expect(report).not.toContain(ref);
+});
+
+test('a lock failure ends migration progress even if later output resembles another push', () => {
+  const report = summarize([
+    'Applying migration 20260101000000_first.sql...',
+    'Applying migration 20260102000000_second.sql...',
+    'ERROR: synthetic lock failure (SQLSTATE 55P03)',
+    'Applying migration 20260103000000_third.sql...',
+  ].join('\n'), '1', '3', { GITHUB_SHA: tip });
+  expect(report).toContain('Migrations applied: 1');
+  expect(report).toContain('Last migration: `20260101000000_first.sql`');
+  expect(report).not.toContain('retries');
 });
 
 test('holds every database push behind the guard and skips app deploys when superseded', () => {
@@ -575,6 +584,7 @@ test('holds every database push behind the guard and skips app deploys when supe
   }
   const pushes = steps.filter(step => step.run?.includes('"$cli" db push'));
   expect(pushes.length).toBeGreaterThan(0);
+  expect(pushes[0].run).toContain('node scripts/deploy/dev-apply-fence.cjs');
   for (const step of pushes) {
     expect(steps.indexOf(step)).toBeGreaterThan(guard);
     expect(step.if).toContain("steps.apply_guard.outcome == 'success'");

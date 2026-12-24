@@ -34,6 +34,7 @@
 ## Deploys
 
 - **DEV**: promoted from `main` by `nightly.yml` (`promote-dev` -> `deploy.yml`, `publish-dev-images` -> `dev-container-images.yml`), or manually via `workflow_dispatch`.
+- **DEV database applies**: [dev-apply-fence.cjs](scripts/deploy/dev-apply-fence.cjs) pauses the deploy role's scheduled jobs and outbound wake, pushes once, then restores them. If a run reports `Fence cleanup unverified`, check for a `resume_apply_*` cron job and the state of the paused jobs before deploying again.
 - **Staging**: triggered by an immutable `v*-rc.*` tag (`deploy-stg.yml`), which runs `deploy.yml`, qualifies the landing archive with provenance attestation, and rehearses backup/restore via [`.github/workflows/stg-backup.yml`](.github/workflows/stg-backup.yml).
 - **Releases**: pushing a `v*` tag runs [`.github/workflows/release-on-tag.yml`](.github/workflows/release-on-tag.yml), which verifies the tag and CI gate via [`.github/workflows/verify-release-tag.yml`](.github/workflows/verify-release-tag.yml), verifies the staging artifact and provenance, and publishes the GitHub release.
 
