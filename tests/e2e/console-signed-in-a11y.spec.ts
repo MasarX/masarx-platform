@@ -3,7 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { getConsoleBasePath } from "./utils/base-paths";
 import { seedBrowserAuthSession } from "./utils/browser-auth";
 import { expectConsoleRouteState } from "./utils/console-route-state";
-import { assertLoopbackFixtureTarget, provisionGeneratedIdentity } from "./utils/generated-identity";
+import { provisionGeneratedIdentity } from "./utils/generated-identity";
+import { requireLoopbackTestUrl } from "./utils/loopback";
 
 // Signed-in accessibility baseline for the legacy Console pages still in use: Console V2 does not yet
 // replace the access overview and access-policy pages (#1727 rows 44-46, tracked in #1742). The other
@@ -19,7 +20,7 @@ const pages = [
 ] as const;
 
 async function signInGeneratedOperator(page: Page, appOrigin: string) {
-  assertLoopbackFixtureTarget(appOrigin, ["http:"], `${FIXTURE} tests require a loopback application origin.`);
+  requireLoopbackTestUrl(appOrigin, FIXTURE, ["http:"]);
   const { email, password } = await provisionGeneratedIdentity("ops_admin", {
     label: "console-signed-in-a11y",
     emailPrefix: "console-a11y-ci",

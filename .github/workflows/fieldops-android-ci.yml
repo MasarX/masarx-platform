@@ -3,7 +3,7 @@ name: FieldOps Android CI
 'on':
   workflow_dispatch:
   schedule:
-    - cron: '41 3 * * 4'
+    - cron: '41 3 * * 1,4'
 
 permissions: {}
 
@@ -164,12 +164,17 @@ jobs:
           printf 'detox_version=%s\n' "$DETOX_VERSION" >> "$GITHUB_OUTPUT"
       - name: Stage APKs for CI signing
         id: stage
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fieldops-android-build-inputs-${{ github.run_attempt }}
           path: ${{ runner.temp }}/build-apks/
           retention-days: 1
           if-no-files-found: error
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.stage.outcome == 'failure'
+        run: exit 1
 
   sign:
     needs: build
@@ -242,9 +247,15 @@ jobs:
             '{commit: $commit, tree: $tree, signer_cert_sha256: $signer, apk_sha256: $app, test_apk_sha256: $test, detox_version: $detox}' \
             > receipt.json
       - name: Publish the verified FieldOps test build
+        id: upload_fieldops_android_ci
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fieldops-android-ci-${{ github.run_attempt }}
           path: ${{ runner.temp }}/signed-apks/
-          retention-days: 14
+          retention-days: 7
           if-no-files-found: error
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_fieldops_android_ci.outcome == 'failure'
+        run: exit 1
