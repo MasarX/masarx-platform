@@ -7,12 +7,13 @@ import { useI18n } from '@/lib/i18n';
 import './queue-ui.css';
 
 /** First-column content at phone width; queue-ui.css hides the other cells of the row. */
-export function PhoneRow({ title, sub, side }: { title: ReactNode; sub?: ReactNode; side?: ReactNode }) {
+export function PhoneRow({ title, sub, side, note }: { title: ReactNode; sub?: ReactNode; side?: ReactNode; note?: ReactNode }) {
   return (
     <span className="phone-row">
       <span className="phone-row__title">{title}</span>
       {sub ? <span className="phone-row__sub">{sub}</span> : null}
-      {side ? <span className="phone-row__side">{side}</span> : null}
+      {side ? <span className={`phone-row__side${note ? ' phone-row__side--top' : ''}`}>{side}</span> : null}
+      {note ? <span className="phone-row__note">{note}</span> : null}
     </span>
   );
 }

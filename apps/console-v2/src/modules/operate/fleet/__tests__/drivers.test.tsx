@@ -87,6 +87,32 @@ describe('DriversModule (CLAIM-FLEET-DRIVERS)', () => {
     expect(screen.getByText('Khalid Al-Otaibi')).toBeInTheDocument();
   });
 
+  it('filters the list to exactly the drivers a figure counts, and back again', async () => {
+    const user = userEvent.setup();
+    await mountAll();
+    const rowCount = () => document.querySelectorAll('.dt__table tbody tr').length;
+    const all = rowCount();
+    const suspended = screen.getByRole('button', { name: /^Suspended/ });
+    const expected = Number(suspended.querySelector('.kpi__value')?.textContent);
+    expect(expected).toBeGreaterThan(0);
+
+    await user.click(suspended);
+    expect(suspended).toHaveAttribute('aria-pressed', 'true');
+    expect(rowCount()).toBe(expected);
+
+    await user.click(screen.getByRole('button', { name: /^Total drivers/ }));
+    expect(rowCount()).toBe(all);
+  });
+
+  it('shows driving time against the daily limit on one line, with on-duty time in words', async () => {
+    await mountAll();
+    const row = screen.getByText('Khalid Al-Otaibi').closest('tr') as HTMLElement;
+    await waitFor(() => expect(row.querySelector('.load-bar')).toBeTruthy());
+    expect(row.querySelector('.load-bar__text')?.textContent).toMatch(/^\d+:\d{2}\/11$/);
+    expect(row.textContent).toMatch(/Duty totals . driving \d+:\d{2} of 11:00, on-duty \d+:\d{2} of 14:00/);
+    expect(row.querySelector('.primitive-hos')).toBeNull();
+  });
+
   it('renders driver names without a dead detail link', async () => {
     await mountAll();
     const khalid = screen.getByText('Khalid Al-Otaibi');

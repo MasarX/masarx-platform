@@ -46,10 +46,6 @@ const messages = {
     },
   },
   fleetDrivers: {
-    header: {
-      plain: '— roster, compliance, hours of service',
-      plainShort: '— roster',
-    },
     denied: 'You do not have permission to view fleet drivers.',
     loading: 'Loading drivers…',
     loadError: 'Could not load drivers.',
@@ -58,20 +54,16 @@ const messages = {
       title: 'Driver KPI thresholds are not configured',
       hint: 'Document, score, on-time, rating, and compliance-band thresholds are missing. Finish driver policy setup before using this surface.',
     },
-    pills: {
-      directory: 'Driver directory',
-      policy: 'Compliance policy configured',
-    },
     actions: {
       newDriver: 'New driver',
       usersLoading: 'Loading tenant users before driver creation.',
       reviewApplicationsLabel: 'Review driver applications',
-      reviewApplications: 'Review applications',
       suspendDriver: 'Suspend driver',
       reinstateDriver: 'Reinstate driver',
       suspend: 'Suspend',
     },
     kpi: {
+      label: 'Driver figures',
       total: 'Total drivers',
       onBreak: 'On break',
       inactive: 'Inactive',
@@ -85,7 +77,7 @@ const messages = {
       licenseNumber: 'License #',
       licenseExpiry: 'License expiry',
       vehicle: 'Vehicle',
-      hos: 'HOS',
+      hos: 'Driving today',
       compliance: 'Compliance',
       docExpiry: 'Doc expiry',
     },
@@ -480,7 +472,6 @@ const messages = {
   fleetApplications: {
     header: {
       accent: 'Driver applications',
-      plain: '— freelance driver intake review queue',
     },
     denied: 'You do not have permission to view driver applications.',
     loading: 'Loading applications…',
@@ -489,30 +480,27 @@ const messages = {
       title: 'Driver application thresholds are not configured',
       hint: 'Pending-count and pending-age thresholds are missing. Finish driver application policy setup before using this surface.',
     },
-    pills: {
-      queue: 'Driver application queue',
-      workflow: 'Review decision workflow',
-    },
     kpi: {
+      label: 'Driver application figures',
       total: 'Total applications',
       pending: 'Pending review',
       rejected: 'Rejected',
-      slaBreach: 'SLA breach (>{days}d pending)',
-      awaitingReviewer: 'awaiting reviewer',
+      slaBreach: 'Waiting over {days} days',
     },
     columns: {
+      waiting: 'Waiting',
       applicant: 'Applicant',
       email: 'Email',
       submitted: 'Submitted',
       decided: 'Decided',
-      turnstile: 'Turnstile',
+      turnstile: 'Real person',
       document: 'Document',
       reference: 'Reference',
     },
     // Turnstile, handoff, status and action codes; English shows the stored code.
     turnstile: {
-      verified: 'verified',
-      unverified: 'unverified',
+      verified: 'Checked',
+      unverified: 'Not checked',
     },
     handoff: {
       ready: 'ready',
@@ -552,7 +540,7 @@ const messages = {
     },
     tabs: {
       aria: 'Driver application drawer tabs',
-      attestations: 'Attestations',
+      attestations: 'Checks',
       decisions: 'Decisions',
     },
     profile: {
@@ -568,9 +556,10 @@ const messages = {
       complianceEvents: 'Compliance handoff events',
     },
     attestations: {
-      intro: 'Attestations capture the integrity signals captured at submission time (Turnstile, IP-derived metadata, intake source attribution). The IP hash itself is salted server-side and never exposed to the operator surface.',
-      turnstile: 'Turnstile (Cloudflare)',
-      capabilities: 'Capabilities requested',
+      webDetails: 'Website details',
+      intro: 'Where the application came from on the website. The network address itself is never shown.',
+      turnstile: 'Real person check',
+      capabilities: 'Can carry',
       landingPage: 'Landing page',
       referrer: 'Referrer',
       origin: 'Origin',
@@ -580,7 +569,11 @@ const messages = {
       ipCountry: 'IP country',
       dedupeHint: 'Dedupe hint',
     },
+    waitingToday: 'Today',
     documents: {
+      none: 'None sent',
+      missing: '{n} missing',
+      missingNote: 'Missing: {docs}',
       empty: 'No verification documents submitted.',
     },
     decisions: {

@@ -1,7 +1,10 @@
 /* queue-ui.css: figure filters, tabs with counts, load bars and two-line phone rows for the pickups, plans, baskets and fleet lists. */
 
 .kpi.figure-filter {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
   width: 100%;
   border-block: none;
   border-inline-start: none;
@@ -93,6 +96,7 @@
   .figure-strip .kpi {
     display: flex;
     flex: none;
+    flex-direction: row;
     align-items: center;
     gap: var(--s-2);
     width: auto;
@@ -182,6 +186,9 @@
   gap: var(--s-1);
   font-size: var(--text-xs);
 }
+/* A wide note sits under the text, so it never squeezes the name. */
+.phone-row__side--top { grid-row: 1; }
+.phone-row__note { grid-column: 1 / -1; }
 
 .drawer-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .drawer-title small { flex-basis: 100%; color: var(--ink-2); font-size: var(--text-xs); font-weight: 400; }

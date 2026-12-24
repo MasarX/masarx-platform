@@ -50,7 +50,7 @@ test('Lifecycle edge - Basket UI rejects invalid local inputs before RPC submiss
   await page.keyboard.press('Escape');
   await expect(createModal).toBeHidden();
 
-  await page.locator('button', { hasText: /^Basket policy$/ }).click();
+  await page.locator('button', { hasText: /^Sorting rules$/ }).click();
   const policyModal = page.locator('[data-testid="basket-policy-modal"]');
   await expect(policyModal).toBeVisible();
   await policyModal.getByLabel('Priority bands').fill('urgent | not-a-score |');

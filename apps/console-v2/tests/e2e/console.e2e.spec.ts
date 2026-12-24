@@ -359,6 +359,8 @@ test('Story 04B - Route plans - sidebar navigation exposes lifecycle actions', a
   await clickFirstDataTableRow(page);
   const footer = page.locator('.drawer__footer');
   await expect(footer, 'Expected route-plan drawer lifecycle footer').toBeVisible();
+  // The footer offers the next step; the rest sit under "Other steps".
+  await footer.locator('summary', { hasText: /^Other steps$/ }).click();
   await expect(footer.locator('button', { hasText: /^Solve$/ })).toBeVisible();
   await expect(footer.locator('button', { hasText: /^Freeze$/ })).toBeVisible();
   await expect(footer.locator('button', { hasText: /^Publish$/ })).toBeVisible();
