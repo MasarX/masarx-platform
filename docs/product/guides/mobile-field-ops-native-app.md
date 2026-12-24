@@ -91,7 +91,6 @@ Native tool routes (mobile `href`)
 - Delivery POD capture must also persist canonical proof anchors: `pod.captured_at` plus a normalized proof geostamp (`latitude`, `longitude`, optional `accuracy_m`) so shipment actions, tracking, and support views all resolve from the same backend truth.
 - Assigned drivers can share a short-lived customer signing link or show its QR code from the delivery task when the tenant opts in through `customer_device_sign_policy`. The Portal submits the signature to the configured intake, which stores the evidence privately. FieldOps shows receipt when the server confirms it.
 - With `mid_route_injection_policy` enabled, FieldOps checks for pending offers on the driver's active route. The driving safety policy controls when FieldOps can announce an offer.
-
 - Assigned drivers with `tasks.complete` can advance a trip or reschedule an eligible stop. Scoped route managers can also advance trips. Warehouse members with manifest load permission can record loading or sealing at their assigned branch.
 - FieldOps incident reports require `tasks.complete`. General reports can omit the stop. A stop-specific report requires an assigned stop or route-management access. Damage holds require an assigned parcel or matching warehouse membership. The server checks that the caller owns the registered photo.
 
