@@ -81,7 +81,7 @@ Restore into isolation with application access and outbound jobs disabled. Apply
 [vehicle documents]: ../../../../supabase/migrations/202605041630_console_v2_vehicle_live_paths_v1.sql
 [vehicle photos]: ../../../../supabase/migrations/202605281100_fieldops_mobile_v2_onboarding_readback_v1.sql
 [driver directory projection]: ../../../../supabase/migrations/20261127092110_project_driver_delivery_kpis.sql
-[feedback columns]: ../../../../supabase/migrations/20261218154733_fleet_feedback_column_reads_v1.sql
+[feedback columns]: ../../../../supabase/tests/pgtap/0zz_console_v2_fleet_read_projection_privacy_v1.sql
 [medical document kinds]: ../../../../supabase/migrations/202606071840_driver_application_document_type_handoff_v1.sql
 [incident review]: ../../../../supabase/migrations/20260913102000_fieldops_return_actions_route_stop_incident_v1.sql
 [pending evidence]: ../../../../apps/fieldops/src/mobile-pending-evidence.ts

@@ -508,6 +508,39 @@ CREATE OR REPLACE VIEW public.v_driver_directory WITH (security_invoker = true) 
 COMMENT ON COLUMN public.v_driver_directory.customer_rating IS
   'Mean submitted rating for shipments attributed to this driver in the same organization, rounded to one decimal. Null without evidence.';
 
+-- Verify the effective privileges before recording them.
+DO $privileges$
+BEGIN
+  IF EXISTS (SELECT FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor']) AS r(role_name)
+             WHERE has_schema_privilege(r.role_name,'feedback_private','USAGE,CREATE'))
+     OR EXISTS (
+       SELECT FROM pg_proc p
+       WHERE p.oid IN ('api.ui_list_resource_v1(text,jsonb,integer,integer,jsonb)'::regprocedure,
+         'feedback_private.shipment_list_plan_v1(jsonb,jsonb)'::regprocedure,
+         'feedback_private.shipment_list_page_v1(jsonb,integer,integer)'::regprocedure)
+         AND (NOT has_function_privilege('authenticated',p.oid,'EXECUTE')
+           OR NOT has_function_privilege('service_role',p.oid,'EXECUTE')
+           OR has_function_privilege('anon',p.oid,'EXECUTE')
+           OR has_function_privilege('ui_rpc_executor',p.oid,'EXECUTE')
+           OR EXISTS (SELECT FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+             WHERE a.grantee<>p.proowner AND (a.is_grantable OR
+               a.grantee NOT IN ('authenticated'::regrole,'service_role'::regrole))))
+     )
+     OR has_table_privilege('ui_rpc_executor','public.feedback_events',
+       'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+     OR has_any_column_privilege('ui_rpc_executor','public.feedback_events',
+       'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')
+     OR EXISTS (
+       SELECT FROM pg_attribute a
+       WHERE a.attrelid='public.feedback_events'::regclass AND a.attnum>0 AND NOT a.attisdropped
+         AND has_column_privilege('ui_rpc_executor',a.attrelid,a.attnum,'SELECT') IS DISTINCT FROM
+           (a.attname=ANY(ARRAY['organization_id','client_id','sender_id','shipment_id','rating','submitted_at']))
+     ) THEN
+    RAISE EXCEPTION 'Unexpected effective feedback privileges' USING ERRCODE='42501';
+  END IF;
+END;
+$privileges$;
+
 -- Replace exactly the former ledger SELECT in both snapshots. Keep the
 -- predecessor intact for audit and reject unrelated dependency changes.
 DO $receipt$
@@ -548,34 +581,6 @@ BEGIN
     UNION ALL SELECT 'function','feedback_private.shipment_feedback_rows_v1()'::regprocedure::oid,'EXECUTE',NULL
     UNION ALL SELECT 'function','feedback_private.rated_shipment_drivers_v1()'::regprocedure::oid,'EXECUTE',NULL
   ) p;
-  IF EXISTS (SELECT FROM unnest(ARRAY['anon','authenticated','service_role','ui_rpc_executor']) AS r(role_name)
-             WHERE has_schema_privilege(r.role_name,'feedback_private','USAGE,CREATE'))
-     OR EXISTS (
-       SELECT FROM pg_proc p
-       WHERE p.oid IN ('api.ui_list_resource_v1(text,jsonb,integer,integer,jsonb)'::regprocedure,
-         'feedback_private.shipment_list_plan_v1(jsonb,jsonb)'::regprocedure,
-         'feedback_private.shipment_list_page_v1(jsonb,integer,integer)'::regprocedure)
-         AND (NOT has_function_privilege('authenticated',p.oid,'EXECUTE')
-           OR NOT has_function_privilege('service_role',p.oid,'EXECUTE')
-           OR has_function_privilege('anon',p.oid,'EXECUTE')
-           OR has_function_privilege('ui_rpc_executor',p.oid,'EXECUTE')
-           OR EXISTS (SELECT FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
-             WHERE a.grantee<>p.proowner AND (a.is_grantable OR
-               a.grantee NOT IN ('authenticated'::regrole,'service_role'::regrole))))
-     )
-     OR has_table_privilege('ui_rpc_executor','public.feedback_events',
-       'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
-     OR has_any_column_privilege('ui_rpc_executor','public.feedback_events',
-       'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')
-     OR EXISTS (
-       SELECT FROM pg_attribute a
-       WHERE a.attrelid='public.feedback_events'::regclass AND a.attnum>0 AND NOT a.attisdropped
-         AND has_column_privilege('ui_rpc_executor',a.attrelid,a.attnum,'SELECT') IS DISTINCT FROM
-           (added @> jsonb_build_array(removed || jsonb_build_object('column_name',a.attname)))
-     ) THEN
-    RAISE EXCEPTION 'Unexpected effective feedback privileges' USING ERRCODE='42501';
-  END IF;
-
   INSERT INTO public.marketplace_review_readback_state_v1(key,value)
   VALUES ('fleet_feedback_column_reads_v1',jsonb_build_object('predecessor_seal',prior_seal,
     'plan_before',prior_before,'plan_after',prior_after,'removed',removed,'added',added));
