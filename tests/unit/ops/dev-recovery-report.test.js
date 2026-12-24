@@ -4,7 +4,7 @@ const { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } = require('
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
-const { binding: checkBinding, definitions, inventory, sourceContract, validate } = require('../../../scripts/deploy/dev-recovery-report.cjs');
+const { binding: checkBinding, definitions, frozenContract, inventory, sourceContract, validate } = require('../../../scripts/deploy/dev-recovery-report.cjs');
 
 const root = resolve(__dirname, '../../..');
 const read = file => readFileSync(join(root, file), 'utf8').replace(/\r\n/g, '\n');
@@ -160,6 +160,17 @@ test('only the frozen ordered inventory qualifies, including the short historic 
   expect(() => inventory(gap.concat(names[999]))).toThrow();
   expect(() => inventory(gap.concat('202510110000_changed.sql'))).toThrow();
   expect(() => inventory(names.concat('20261218000000_drift.sql'))).toThrow();
+});
+
+test('ignores migrations after the frozen boundary and refuses any change before it', () => {
+  const readFile = name => read('supabase/migrations/' + name);
+  const contract = sourceContract(names, readFile);
+  expect(frozenContract(names, readFile)).toEqual(contract);
+  expect(frozenContract(names.concat('20261218000000_later.sql', ''), readFile)).toEqual(contract);
+  expect(() => frozenContract(names.slice(0, -1), readFile)).toThrow();
+  expect(() => frozenContract(names.concat('20261217000000_backdated.sql'), readFile)).toThrow();
+  expect(() => frozenContract(names, name => readFile(name).replace('PERFORM net.http_post(', 'PERFORM changed('))).toThrow();
+  expect(() => frozenContract(names, name => readFile(name).replace(/(\nBEGIN\n)/, '$1-- edited\n'))).toThrow('Recovery evidence unavailable');
 });
 
 test('derives the patched sweep and inline dispatch bodies from the predecessor', () => {

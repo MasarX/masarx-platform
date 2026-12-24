@@ -34,6 +34,7 @@
 ## Deploys
 
 - **DEV**: promoted from `main` by `nightly.yml` (`promote-dev` -> `deploy.yml`, `publish-dev-images` -> `dev-container-images.yml`), or manually via `workflow_dispatch`.
+- **DEV diagnostics**: [`dev-executor-plan-diagnostic.yml`](.github/workflows/dev-executor-plan-diagnostic.yml) runs manually from `main` in read-only transactions. Its `recovery-report` mode compares DEV with the state before the first migration after `20261204054842`. It needs the `dev` environment secret `DEV_RECOVERY_BINDING` (`<sha256 of project ref>:<sha256 of primary pooler host>:<pg_net version>:<pg_cron version>`, with `unavailable` for an unknown version), and a match authorizes nothing. Remove the mode once DEV is past that migration.
 - **Staging**: triggered by an immutable `v*-rc.*` tag (`deploy-stg.yml`), which runs `deploy.yml`, qualifies the landing archive with provenance attestation, and rehearses backup/restore via [`.github/workflows/stg-backup.yml`](.github/workflows/stg-backup.yml).
 - **Releases**: pushing a `v*` tag runs [`.github/workflows/release-on-tag.yml`](.github/workflows/release-on-tag.yml), which verifies the tag and CI gate via [`.github/workflows/verify-release-tag.yml`](.github/workflows/verify-release-tag.yml), verifies the staging artifact and provenance, and publishes the GitHub release.
 

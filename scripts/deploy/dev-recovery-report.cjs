@@ -4,9 +4,10 @@ const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 
-// d532239331ab and 86cc07597bf have identical migration trees. The dispatch
-// checkout is shallow. Only read objects under the frozen a27723bf91d7 tree.
-const tree = '46b55d092f0b007e86f0ca0c9c7fc99c31c818f5';
+// The reviewed boundary is the a27723bf91d7 migration tree. Migrations are
+// append-only, so later files are ignored and the digest pins the older ones.
+const boundary = '20261217102914';
+const contractDigest = '80ab0c0d88adc51c4f97ecd193b8daa30dd74d942e3cd6fbaffc0fa8fe418d10';
 const versionDigest = 'c7ebd1aedd2e5c10e50ff69f6d73476dad2db90032bd8d595dd4f55ccc4d79f9';
 const latest = '20261204054842';
 const baselineCount = 3389;
@@ -108,13 +109,21 @@ function custody(env) {
 
 function prepare(env) {
   const { net, cron } = binding(env);
-  requireMatch(git('rev-parse', 'HEAD').trim() === env.GITHUB_SHA &&
-    git('rev-parse', 'HEAD:supabase/migrations').trim() === tree);
-  const names = git('ls-tree', '-z', '--name-only', tree).split('\0').filter(name => name.endsWith('.sql'));
+  requireMatch(git('rev-parse', 'HEAD').trim() === env.GITHUB_SHA);
+  const names = git('ls-tree', '-z', '--name-only', 'HEAD:supabase/migrations').split('\0');
   return {
-    ...sourceContract(names, name => git('show', tree + ':' + name)),
+    ...frozenContract(names, name => git('show', 'HEAD:supabase/migrations/' + name)),
     net, cron, endpoint: sha256('https://' + env.SUPABASE_PROJECT_REF + '.supabase.co/functions/v1/api-caller'),
   };
+}
+
+// Later migrations must not stop the comparison. Any change at or before the
+// boundary, including a body or file name, still does.
+function frozenContract(names, readFile) {
+  const contract = sourceContract(
+    names.filter(name => name.endsWith('.sql') && name.split('_')[0] <= boundary), readFile);
+  requireMatch(sha256(JSON.stringify(contract)) === contractDigest);
+  return contract;
 }
 
 function sourceContract(names, readFile) {
@@ -181,4 +190,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { binding, definitions, inventory, sourceContract, validate };
+module.exports = { binding, definitions, frozenContract, inventory, sourceContract, validate };
