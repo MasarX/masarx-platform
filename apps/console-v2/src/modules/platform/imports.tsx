@@ -20,12 +20,11 @@
 //   • Read gate — `imports.read` denies the page entirely when missing.
 //
 // Operator UX:
+//   • One list of import jobs and file runs, with where each came from, and tabs
+//     for running, with errors and finished. A failed read of one never hides the other.
 //   • KPI strip: total / queued / running / completed today / failed today.
-//   • Page-header actions: New import (imports.write) opens a Submit modal.
-//   • DataTable: kind / source / status / row counts / submitted timestamp /
-//     submitted-by account label, plus per-row Cancel action (gated to
-//     queued|running rows + imports.write).
-//   • Drawer (row click): full kvgrid + error_summary jsonb pretty-print.
+//   • Page-header actions: Upload file (mappings.write) and New import (imports.write).
+//   • Side panel: the errors first, with a file to fix and upload again, then the detail.
 //
 // SSOT comment: the FE row interface here mirrors the canonical column
 // shape one-to-one (no FE-fictional columns). Production cutover is a
@@ -66,7 +65,20 @@ import {
   type WorkflowRunContextRecord,
   type WorkflowRunDomainEvent,
 } from '@/modules/workflows/workflow-run-context';
+import { Chip, type ChipKind } from '@/components/Chip';
 import { ImportCancelReasonForm } from './imports-cancel';
+import { ImportErrors } from './imports-errors';
+import {
+  importCodeLabel,
+  inImportTab,
+  jobErrorRows,
+  jobListRow,
+  runErrorRows,
+  runListRow,
+  type ImportListRow,
+  type ImportTab,
+} from './imports-list';
+import { ToolTabPanel, ToolTabs } from './tool-tabs';
 import { englishT, fill, useFmtList, useI18n, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
@@ -91,10 +103,6 @@ interface ImportJobRow extends Record<string, unknown> {
   cancelled_reason?: string | null;
   created_at?: string;
   updated_at?: string;
-}
-
-interface ImportJobTableRow extends ImportJobRow {
-  submitted_by_display?: string;
 }
 
 // W28 — `ImportJobDirectoryRow` mirrors the SQL view
@@ -513,17 +521,17 @@ async function inferFileRules(resourceKey: string, file: File): Promise<ImportFi
 // §4 (SSOT). The result is a plain readonly array (no `as const`); the
 // downstream form state types are unaffected since DataTable + the modal
 // use `string` for value.
-function kindOptions(): Array<{ value: string; label: string }> {
+function kindOptions(t: Translate): Array<{ value: string; label: string }> {
   return getLookups('import_job_kind')
     .slice()
     .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
-    .map((r) => ({ value: r.value, label: r.label }));
+    .map((r) => ({ value: r.value, label: importCodeLabel('kind', r.value, t) }));
 }
-function sourceOptions(): Array<{ value: string; label: string }> {
+function sourceOptions(t: Translate): Array<{ value: string; label: string }> {
   return getLookups('import_job_source')
     .slice()
     .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
-    .map((r) => ({ value: r.value, label: r.label }));
+    .map((r) => ({ value: r.value, label: importCodeLabel('source', r.value, t) }));
 }
 
 function sourceRequiresPreparedFile(value: string): boolean {
@@ -536,8 +544,8 @@ function isPermissionDeniedError(error: unknown): boolean {
   return /42501|permission denied|requires .*permission|requires .*capability/i.test(message);
 }
 
-function directSubmitSourceOptions(): Array<{ value: string; label: string }> {
-  return sourceOptions().filter((option) => !sourceRequiresPreparedFile(option.value));
+function directSubmitSourceOptions(t: Translate): Array<{ value: string; label: string }> {
+  return sourceOptions(t).filter((option) => !sourceRequiresPreparedFile(option.value));
 }
 
 function defaultImportSource(): string {
@@ -547,34 +555,55 @@ function defaultImportSource(): string {
   return rows.find((row) => row.is_default)?.value ?? rows[0]?.value ?? '';
 }
 
-function importJobColumns(t: Translate): DataTableColumn<ImportJobTableRow>[] {
+function importColumns(t: Translate, fmtNumber: FormatNumber): DataTableColumn<ImportListRow>[] {
   return [
-    { key: 'kind',         label: t('platformImports.importsModule.kind'),       sortable: true, filterable: true, lookup: 'import_job_kind' },
-    { key: 'source',       label: t('platformImports.importsModule.source'),     sortable: true, filterable: true, lookup: 'import_job_source' },
-    { key: 'status',       label: t('platformImports.importsModule.status'),     sortable: true, filterable: true, lookup: 'import_job_status' },
-    { key: 'row_count',    label: t('platformImports.importsModule.rows'),       mono: true, align: 'right', sortable: true, type: 'number' },
-    { key: 'error_count',  label: t('platformImports.importsModule.errors'),     mono: true, align: 'right', sortable: true, type: 'number' },
-    { key: 'submitted_at', label: t('platformImports.importsModule.submitted'),  format: 'datetime', sortable: true },
-    { key: 'completed_at', label: t('platformImports.importsModule.completed'),  format: 'datetime', sortable: true },
-    { key: 'submitted_by_display', label: t('platformImports.importsModule.submittedBy'), sortable: true, filterable: true },
-  ];
-}
-
-function fileRunColumns(t: Translate): DataTableColumn<TabularImportRunRow>[] {
-  return [
-    { key: 'resource_key', label: t('platformImports.importsModule.resource'), sortable: true, filterable: true },
-    { key: 'source_file_name', label: t('platformImports.importsModule.file'), sortable: true, filterable: true },
-    { key: 'write_mode', label: t('platformImports.importsModule.mode'), sortable: true, filterable: true, lookup: 'tabular_import_write_mode' },
-    { key: 'status', label: t('platformImports.importsModule.status'), sortable: true, filterable: true, lookup: 'tabular_import_run_status' },
-    { key: 'total_rows', label: t('platformImports.importsModule.rows'), mono: true, align: 'right', sortable: true, type: 'number' },
-    { key: 'will_create', label: t('platformImports.importsModule.willCreate'), mono: true, align: 'right', sortable: true, type: 'number' },
-    { key: 'will_update', label: t('platformImports.importsModule.willUpdate'), mono: true, align: 'right', sortable: true, type: 'number' },
-    { key: 'created_count', label: t('platformImports.importsModule.created'), mono: true, align: 'right', sortable: true, type: 'number' },
-    { key: 'skipped_count', label: t('platformImports.importsModule.skipped'), mono: true, align: 'right', sortable: true, type: 'number' },
-    { key: 'failed_count', label: t('platformImports.importsModule.failed'), mono: true, align: 'right', sortable: true, type: 'number' },
-    { key: 'blocked_count', label: t('platformImports.importsModule.blocked'), mono: true, align: 'right', sortable: true, type: 'number' },
-    { key: 'created_at', label: t('platformImports.importsModule.prepared'), format: 'datetime', sortable: true },
-    { key: 'updated_at', label: t('platformImports.importsModule.updated'), format: 'datetime', sortable: true },
+    {
+      key: 'kind_label',
+      label: t('platformImports.list.what'),
+      sortable: true,
+      filterable: true,
+      searchText: (row) => `${row.kind_label} ${row.file_name ?? ''}`,
+      render: (_value, row) => (
+        <span style={{ display: 'grid', minWidth: 0 }}>
+          <span>{row.kind_label}</span>
+          {row.file_name ? <bdi className="muted" style={{ overflowWrap: 'anywhere' }}>{row.file_name}</bdi> : null}
+        </span>
+      ),
+    },
+    { key: 'source_label', label: t('platformImports.list.cameFrom'), sortable: true, filterable: true },
+    {
+      key: 'rows_total',
+      label: t('platformImports.importsModule.rows'),
+      align: 'right',
+      sortable: true,
+      type: 'number',
+      render: (_value, row) => {
+        const total = row.rows_total == null ? '—' : fmtNumber(row.rows_total);
+        return (
+          <bdi className="mono" dir="ltr">
+            {row.rows_done == null ? total : `${fmtNumber(row.rows_done)} / ${total}`}
+          </bdi>
+        );
+      },
+    },
+    {
+      key: 'errors',
+      label: t('platformImports.importsModule.errors'),
+      align: 'right',
+      sortable: true,
+      type: 'number',
+      render: (_value, row) => (row.errors == null ? '—' : <bdi className="mono">{fmtNumber(row.errors)}</bdi>),
+    },
+    { key: 'started_by', label: t('platformImports.list.startedBy'), sortable: true, filterable: true },
+    {
+      key: 'status_label',
+      label: t('platformImports.importsModule.status'),
+      sortable: true,
+      filterable: true,
+      render: (_value, row) => <Chip label={row.status_label} kind={row.status_tone as ChipKind} size="xs" />,
+    },
+    { key: 'added_at', label: t('platformImports.list.added'), format: 'datetime', sortable: true },
+    { key: 'finished_at', label: t('platformImports.list.finished'), format: 'datetime', sortable: true, hidden: true },
   ];
 }
 
@@ -708,12 +737,6 @@ function firstNumeric(...values: unknown[]): number | null {
 function countValue(value: unknown, fmtNumber: FormatNumber): string {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? fmtNumber(parsed) : '-';
-}
-
-function lookupLabel(category: string, value: unknown): string {
-  const token = String(value ?? '').trim();
-  if (!token) return '-';
-  return lookupRow(category, token)?.label ?? importSummaryLabel(token);
 }
 
 function mergeRunDetail(
@@ -1322,7 +1345,7 @@ function ImportSubmitPanel({
             resetPreparedRun();
           }}
         >
-          {kindOptions().map((o) => (
+          {kindOptions(t).map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
@@ -1339,7 +1362,7 @@ function ImportSubmitPanel({
             resetPreparedRun();
           }}
         >
-          {sourceOptions().map((o) => (
+          {sourceOptions(t).map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
@@ -1516,7 +1539,7 @@ function ImportSubmitPanel({
           ) : resolvedRules.length === 0 ? (
             t('platformImports.importSubmitPanel.noMappingRulesWere')
           ) : (
-            <table className="dt-table" style={{ margin: 0 }}>
+            <table className="dt__table" style={{ margin: 0 }}>
               <thead>
                 <tr>
                   <th>{t('platformImports.importSubmitPanel.sourceColumn')}</th>
@@ -1725,14 +1748,15 @@ function ImportFileRunDrawerBody({
   const failedCount = firstNumeric(run.failed_count) ?? 0;
   const blockedCount = firstNumeric(run.blocked_count) ?? 0;
   const mixedOutcome = (createdCount + updatedCount + skippedCount) > 0 && (failedCount + blockedCount) > 0;
-  const runStatusLabel = lookupLabel('tabular_import_run_status', run.status);
+  const runStatusLabel = importCodeLabel('runStatus', run.status, t);
+  const errorRows = runErrorRows(rows);
 
   const kvRows: KvRow[] = [
     { key: 'id', label: t('platformImports.importFileRunDrawerBody.runReference'), value: run.id ? t('platformImports.importFileRunDrawerBody.recorded') : '-', editable: false },
-    { key: 'resource_key', label: t('platformImports.importFileRunDrawerBody.resource'), value: run.resource_key ?? '-', editable: false },
+    { key: 'resource_key', label: t('platformImports.importFileRunDrawerBody.resource'), value: importCodeLabel('kind', run.resource_key, t), editable: false },
     { key: 'relation_name', label: t('platformImports.importFileRunDrawerBody.destination'), value: run.relation_name ? t('platformImports.importFileRunDrawerBody.configured') : '-', editable: false },
-    { key: 'write_mode', label: t('platformImports.importFileRunDrawerBody.writeMode'), value: run.write_mode ?? '-', lookup: 'tabular_import_write_mode', editable: false },
-    { key: 'status', label: t('platformImports.importFileRunDrawerBody.status'), value: run.status ?? '-', lookup: 'tabular_import_run_status', editable: false },
+    { key: 'write_mode', label: t('platformImports.importFileRunDrawerBody.writeMode'), value: importCodeLabel('writeMode', run.write_mode, t), editable: false },
+    { key: 'status', label: t('platformImports.importFileRunDrawerBody.status'), value: runStatusLabel, editable: false },
     { key: 'source_file_name', label: t('platformImports.importFileRunDrawerBody.sourceFile'), value: run.source_file_name ?? '-', editable: false },
     { key: 'source_format', label: t('platformImports.importFileRunDrawerBody.sourceFormat'), value: run.source_format ?? '-', editable: false },
     { key: 'sheet_name', label: t('platformImports.importFileRunDrawerBody.sheet'), value: run.sheet_name ?? '-', editable: false },
@@ -1763,7 +1787,7 @@ function ImportFileRunDrawerBody({
       body: (
         <ImportCancelReasonForm
           jobId={run.id}
-          jobStatus={run.status}
+          jobStatus={runStatusLabel}
           entityLabel={t('platformImports.importFileRunDrawerBody.run')}
           bodyText={t('platformImports.importFileRunDrawerBody.cancellingStopsTheActive')}
           onClose={() => modal.close()}
@@ -1792,7 +1816,6 @@ function ImportFileRunDrawerBody({
   return (
     <div data-testid="imports-file-run-drawer">
       {modal.node}
-      <div className="section-eyebrow">{t('platformImports.importFileRunDrawerBody.fileImportRun')}</div>
       {detailQuery.isLoading ? (
         <div className="state__hint" style={{ padding: '0 14px 8px' }}>
           {t('platformImports.importFileRunDrawerBody.loadingRunDetails')}
@@ -1805,11 +1828,24 @@ function ImportFileRunDrawerBody({
           hint={(detailQuery.error as Error).message}
         />
       ) : (
-        <div className="state__hint" data-testid="imports-file-run-readback" style={{ padding: '0 14px 8px' }}>
+        <div className="sr-only" role="status" data-testid="imports-file-run-readback">
           {t('platformImports.importFileRunDrawerBody.runDetailsLoaded')}
         </div>
       )}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 14px 10px' }}>
+      <div
+                data-testid="imports-file-run-outcome"
+        style={{ padding: '10px 14px' }}
+      >
+        <strong>{mixedOutcome ? t('platformImports.importFileRunDrawerBody.partialImportSummary') : fill(t('platformImports.importFileRunDrawerBody.importSummary'), { runStatusLabel: String(runStatusLabel) })}</strong>
+        {' - '}
+        {fill(t('platformImports.importFileRunDrawerBody.outcomeCounts'), { createdCount: fmtNumber(createdCount), updatedCount: fmtNumber(updatedCount), skippedCount: fmtNumber(skippedCount), failedCount: fmtNumber(failedCount), blockedCount: fmtNumber(blockedCount) })}
+      </div>
+      <ImportErrors
+        errors={errorRows}
+        total={failedCount + blockedCount}
+        fileName={`${(run.source_file_name ?? 'import').replace(/\.[^.]+$/, '')}-errors.csv`}
+      />
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '0 14px 10px' }}>
         {canCancelRun ? (
           <Button
             size="sm"
@@ -1820,12 +1856,12 @@ function ImportFileRunDrawerBody({
             disabled={cancelMutation.isPending}
             onClick={openCancelFileRunModal}
           />
-        ) : (
+        ) : isFileRunTerminal(run) ? null : (
           <span className="state__hint">{t('platformImports.importFileRunDrawerBody.thisFileRunIs')}</span>
         )}
         {cancelResult ? (
           <span className="state__hint" data-testid="imports-file-run-cancel-readback">
-            {fill(t('platformImports.importFileRunDrawerBody.cancelConfirmedWithStatus'), { value: String(String(run.status ?? 'canceled')) })}
+            {fill(t('platformImports.importFileRunDrawerBody.cancelConfirmedWithStatus'), { value: runStatusLabel })}
           </span>
         ) : null}
       </div>
@@ -1843,17 +1879,6 @@ function ImportFileRunDrawerBody({
           {t('platformImports.importFileRunDrawerBody.watchingImportProgressThis')}
         </div>
       ) : null}
-      <div
-        className="state__hint"
-        data-testid="imports-file-run-outcome"
-        style={{ padding: '0 14px 8px' }}
-      >
-        <strong>{mixedOutcome ? t('platformImports.importFileRunDrawerBody.partialImportSummary') : fill(t('platformImports.importFileRunDrawerBody.importSummary'), { runStatusLabel: String(runStatusLabel) })}</strong>
-        {' - '}
-        {fill(t('platformImports.importFileRunDrawerBody.outcomeCounts'), { createdCount: fmtNumber(createdCount), updatedCount: fmtNumber(updatedCount), skippedCount: fmtNumber(skippedCount), failedCount: fmtNumber(failedCount), blockedCount: fmtNumber(blockedCount) })}
-        {' '}
-        {t('platformImports.importFileRunDrawerBody.successfulShipmentHandoffRows')}
-      </div>
       {cancelMutation.error ? (
         <StateView
           kind="error"
@@ -1861,14 +1886,12 @@ function ImportFileRunDrawerBody({
           hint={(cancelMutation.error as Error).message}
         />
       ) : null}
-      <KvGrid rows={kvRows} />
-
       <div className="section-eyebrow" style={{ marginTop: 12 }}>
         {t('platformImports.importFileRunDrawerBody.shipmentRecipientAddressHandoff')}
       </div>
       {handoffRows.length > 0 ? (
         <div style={{ margin: '4px 14px', overflow: 'auto' }}>
-          <table className="dt-table" data-testid="imports-file-run-handoff">
+          <table className="dt__table" data-testid="imports-file-run-handoff">
             <thead>
               <tr>
                 <th>{t('platformImports.importFileRunDrawerBody.record')}</th>
@@ -1887,12 +1910,12 @@ function ImportFileRunDrawerBody({
                 return (
                   <tr key={handoff.key}>
                     <td>{handoff.label}</td>
-                    <td className="mono">{handoff.resource}</td>
-                    <td className="mono">{handoff.id}</td>
+                    <td>{importCodeLabel('kind', handoff.resource, t)}</td>
+                    <td><bdi className="mono">{handoff.id}</bdi></td>
                     <td className="mono">{displayNumber(handoff.rowNumber, fmtNumber)}</td>
-                    <td>{handoff.status}</td>
-                    <td className="mono">{handoff.workflowRunId || '-'}</td>
-                    <td className="mono">{handoff.workflowStatus || '-'}</td>
+                    <td>{importCodeLabel('rowStatus', handoff.status, t)}</td>
+                    <td><bdi className="mono">{handoff.workflowRunId || '—'}</bdi></td>
+                    <td>{importCodeLabel('rowStatus', handoff.workflowStatus, t)}</td>
                     <td>
                       {canOpenShipment ? (
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -1960,6 +1983,12 @@ function ImportFileRunDrawerBody({
         </div>
       )}
 
+      <details style={{ marginTop: 12 }}>
+        <summary className="section-eyebrow" style={{ cursor: 'pointer' }}>
+          {t('platformImports.list.allDetails')}
+        </summary>
+        <KvGrid rows={kvRows} />
+
       <div className="section-eyebrow" style={{ marginTop: 12 }}>
         {t('platformImports.importFileRunDrawerBody.mappingAndValidationSummary')}
       </div>
@@ -1985,6 +2014,7 @@ function ImportFileRunDrawerBody({
           {t('platformImports.importFileRunDrawerBody.noMappingOperationReport')}
         </div>
       )}
+      </details>
     </div>
   );
 }
@@ -1994,8 +2024,8 @@ function ImportFileRunDrawerBody({
 export function ImportsModule() {
   const fieldId = useId();
   const { t, fmtNumber, fmtDateTime, tCount } = useI18n();
-  const jobColumns = useMemo(() => importJobColumns(t), [t]);
-  const runColumns = useMemo(() => fileRunColumns(t), [t]);
+  const listColumns = useMemo(() => importColumns(t, fmtNumber), [t, fmtNumber]);
+  const [tab, setTab] = useState<ImportTab>('all');
   const drawer = useDrawer();
   const modal = useModal();
   const { scope } = useIdentity();
@@ -2055,44 +2085,33 @@ export function ImportsModule() {
     for (const r of directory) m.set(r.id, r);
     return m;
   }, [directory]);
-  const tableRows = useMemo<ImportJobTableRow[]>(
-    () => rows.map((row) => {
-      const dir = directoryById.get(row.id);
-      return {
-        ...row,
-        submitted_by_display: dir?.submitted_by_label ?? (row.submitted_by_user_id ? t('platformImports.importsModule.recordedAccount') : '—'),
-      };
-    }),
-    [directoryById, rows, t],
+  const listRows = useMemo<ImportListRow[]>(
+    () =>
+      [
+        ...rows.map((job) =>
+          jobListRow(
+            job,
+            directoryById.get(job.id)?.submitted_by_label ??
+              (job.submitted_by_user_id ? t('platformImports.importsModule.recordedAccount') : '—'),
+            t,
+          ),
+        ),
+        ...fileRuns.map((run) => runListRow(run, t)),
+      ].sort((a, b) => String(b.added_at ?? '').localeCompare(String(a.added_at ?? ''))),
+    [directoryById, fileRuns, rows, t],
   );
+  const tabRows = useMemo(() => listRows.filter((row) => inImportTab(row, tab)), [listRows, tab]);
 
   const kpis = useMemo(() => {
-    // W71-Platform (Cycle F-R-11) closure — KPI status filters resolve
-    // through canonical `import_job_status.metadata.is_queued|is_running|
-    // is_completed|is_failed` instead of inline literal compares. AGENTS.md
-    // §2 (ZERO HARDCODING) + §6 (row-driven by configuration).
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const t0 = today.getTime();
-    const total = rows.length;
-    const queued = rows.filter(
-      (r) => lookupRow('import_job_status', r.status ?? '')?.metadata?.is_queued === true,
-    ).length;
-    const running = rows.filter(
-      (r) => lookupRow('import_job_status', r.status ?? '')?.metadata?.is_running === true,
-    ).length;
-    const completedToday = rows.filter(
-      (r) =>
-        lookupRow('import_job_status', r.status ?? '')?.metadata?.is_completed === true &&
-        r.completed_at &&
-        Date.parse(r.completed_at) >= t0,
-    ).length;
-    const failedToday = rows.filter(
-      (r) =>
-        lookupRow('import_job_status', r.status ?? '')?.metadata?.is_failed === true &&
-        r.completed_at &&
-        Date.parse(r.completed_at) >= t0,
-    ).length;
+    const finishedToday = (row: ImportListRow) =>
+      Boolean(row.finished_at) && Date.parse(row.finished_at ?? '') >= today.getTime();
+    const total = listRows.length;
+    const queued = listRows.filter((row) => row.phase === 'waiting').length;
+    const running = listRows.filter((row) => row.phase === 'running').length;
+    const completedToday = listRows.filter((row) => row.phase === 'done' && finishedToday(row)).length;
+    const failedToday = listRows.filter((row) => row.phase === 'failed' && finishedToday(row)).length;
     return [
       { key: 'total',     label: t('platformImports.importsModule.totalImports'),  value: total,          tone: 'neutral' as const },
       { key: 'queued',    label: t('platformImports.importsModule.queued'),         value: queued,         tone: 'info'    as const },
@@ -2100,7 +2119,7 @@ export function ImportsModule() {
       { key: 'done',      label: t('platformImports.importsModule.completedToday'),value: completedToday, tone: 'good'    as const },
       { key: 'failed',    label: t('platformImports.importsModule.failedToday'),   value: failedToday,    tone: failedToday > 0 ? 'danger' as const : 'neutral' as const },
     ];
-  }, [rows, t]);
+  }, [listRows, t]);
 
   async function refetchImportJobViews() {
     await Promise.all([
@@ -2145,7 +2164,7 @@ export function ImportsModule() {
   function openCancelJobModal(job: ImportJobRow, opts?: { refreshDrawerOnSuccess?: boolean }) {
     if (!isCancellable(job)) {
       pushToast(
-        fill(t('platformImports.importsModule.importJobCannotBe'), { id: String(job.id), status: String(job.status) }),
+        fill(t('platformImports.importsModule.importJobCannotBe'), { id: String(job.id), status: importCodeLabel('jobStatus', job.status, t) }),
         'warn',
       );
       return;
@@ -2156,7 +2175,7 @@ export function ImportsModule() {
       body: (
         <ImportCancelReasonForm
           jobId={job.id}
-          jobStatus={job.status}
+          jobStatus={importCodeLabel('jobStatus', job.status, t)}
           onClose={() => modal.close()}
           onSubmit={async (reason) => {
             const result = await cancelMutation.mutateAsync({ import_job_id: job.id, reason });
@@ -2186,9 +2205,9 @@ export function ImportsModule() {
     };
     const kvRows: KvRow[] = [
       { key: 'id',                   label: t('platformImports.importsModule.jobReference'),   value: job.id ? t('platformImports.importsModule.recorded') : '—', editable: false },
-      { key: 'kind',                 label: t('platformImports.importsModule.kind'),            value: job.kind, lookup: 'import_job_kind', editable: false },
-      { key: 'source',               label: t('platformImports.importsModule.source'),          value: job.source, lookup: 'import_job_source', editable: false },
-      { key: 'status',               label: t('platformImports.importsModule.status'),          value: job.status, lookup: 'import_job_status', editable: false },
+      { key: 'kind',                 label: t('platformImports.importsModule.kind'),            value: importCodeLabel('kind', job.kind, t), editable: false },
+      { key: 'source',               label: t('platformImports.importsModule.source'),          value: importCodeLabel('source', job.source, t), editable: false },
+      { key: 'status',               label: t('platformImports.importsModule.status'),          value: importCodeLabel('jobStatus', job.status, t), editable: false },
       { key: 'row_count',            label: t('platformImports.importsModule.rows'),            value: job.row_count == null ? '—' : fmtNumber(job.row_count), mono: true, editable: false },
       { key: 'error_count',          label: t('platformImports.importsModule.errors'),          value: job.error_count == null ? '—' : fmtNumber(job.error_count), mono: true, editable: false },
       { key: 'submitted_at',         label: t('platformImports.importsModule.submitted'),       value: job.submitted_at ? fmtDateTime(job.submitted_at) : '—', mono: true, editable: false },
@@ -2214,6 +2233,11 @@ export function ImportsModule() {
       size: 'lg',
       body: (
         <div data-testid="imports-job-drawer">
+          <ImportErrors
+            errors={jobErrorRows(errSummary)}
+            total={job.error_count ?? 0}
+            fileName={`${job.kind}-errors.csv`}
+          />
           <div className="section-eyebrow">{t('platformImports.importsModule.importJobDetail')}</div>
           <KvGrid rows={kvRows} />
           <div className="section-eyebrow" style={{ marginTop: 12 }}>
@@ -2279,7 +2303,7 @@ export function ImportsModule() {
 
   function openSubmitModal() {
     let kind: string = 'shipments';
-    const directSources = directSubmitSourceOptions();
+    const directSources = directSubmitSourceOptions(t);
     let source: string = directSources[0]?.value ?? '';
     let rowCountRaw: string = '';
 
@@ -2309,7 +2333,7 @@ export function ImportsModule() {
                 kind = e.target.value;
               }}
             >
-              {kindOptions().map((o) => (
+              {kindOptions(t).map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>
@@ -2371,7 +2395,7 @@ export function ImportsModule() {
                 await refetchImportJobViews();
                 modal.close();
                 openJobDrawer(job, directory);
-                pushToast(fill(t('platformImports.importsModule.importJobSubmitted'), { kind: String(kind), source: String(source), id: String(job.id) }), 'good');
+                pushToast(fill(t('platformImports.importsModule.importJobSubmitted'), { kind: importCodeLabel('kind', kind, t), source: importCodeLabel('source', source, t), id: String(job.id) }), 'good');
               } catch (err) {
                 const message = err instanceof Error ? err.message : t('platformImports.importsModule.unknownSubmitError');
                 pushToast(fill(t('platformImports.importsModule.importJobSubmitFailed'), { message: String(message) }), 'danger');
@@ -2430,7 +2454,7 @@ export function ImportsModule() {
     }
 
     drawer.open({
-      title: fill(t('platformImports.importsModule.fileImport'), { id: String(run.id) }),
+      title: fill(t('platformImports.importsModule.fileImport'), { id: run.source_file_name ?? run.id }),
       size: 'lg',
       body: (
         <ImportFileRunDrawerBody
@@ -2468,20 +2492,36 @@ export function ImportsModule() {
   }
 
   // ---- Per-row actions ----
-  //
-  // The Cancel action is always present in the menu; the onClick handler
-  // short-circuits with a toast when the row is not in a cancellable state.
-  // (DataTableAction does not currently support per-row `visible`/`disabled`
-  // predicates — see DataTable.tsx:107.)
-  const rowActions: DataTableAction<ImportJobTableRow>[] = [
+  const jobById = (id: string) => rows.find((job) => job.id === id);
+  const rowActions: DataTableAction<ImportListRow>[] = [
     {
       label: t('platformImports.importsModule.cancelJob'),
       icon: 'close',
       kind: 'danger',
       capability: CAP.IMPORTS_WRITE,
-      onClick: (row) => openCancelJobModal(row),
+      // A file run is cancelled in its side panel, under its own permission.
+      hidden: (row) => row.from !== 'job',
+      disabled: (row) => {
+        const job = jobById(row.id);
+        return !job || !isCancellable(job);
+      },
+      disabledReason: () => t('platformImports.list.cannotCancel'),
+      onClick: (row) => {
+        const job = jobById(row.id);
+        if (job) openCancelJobModal(job);
+      },
     },
   ];
+
+  function openListRow(row: ImportListRow) {
+    if (row.from === 'job') {
+      const job = jobById(row.id);
+      if (job) openJobDrawer(job);
+      return;
+    }
+    const run = fileRuns.find((entry) => entry.id === row.id);
+    if (run) openFileRunDrawer(run);
+  }
 
   // ---- Page render ----
 
@@ -2518,23 +2558,13 @@ export function ImportsModule() {
         titlePlain={t('platformImports.importsModule.titlePlain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-          <span key="ssot" className="chip chip--xs mono">{t('platformImports.importsModule.importJobs')}</span>,
-          <span key="rls" className="chip chip--xs mono">{t('platformImports.importsModule.importsReadImportsWrite')}</span>,
-          <span key="mapping-cap" className="chip chip--xs mono">{t('platformImports.importsModule.mappingsReadMappingsWrite')}</span>,
-          <span
-            key="dir"
-            className="chip chip--xs mono"
-            title={t('platformImports.importsModule.showsTenantSubmitterRow')}
-          >
-            {t('platformImports.importsModule.importJobDirectory')}
-          </span>,
         ] as ReactNode[]}
         actions={[
           <Button
             key="new"
             label={t('platformImports.importsModule.newImport')}
-            iconName="upload"
-            kind="primary"
+            iconName="plus"
+            kind="ghost"
             capability={CAP.IMPORTS_WRITE}
             disabled={!canWrite}
             onClick={openSubmitModal}
@@ -2543,7 +2573,7 @@ export function ImportsModule() {
             key="upload-file"
             label={t('platformImports.importsModule.uploadFile')}
             iconName="upload"
-            kind="ghost"
+            kind="primary"
             capabilities={[CAP.MAPPINGS_READ, CAP.MAPPINGS_WRITE]}
             disabled={!canReadMappings || !canWriteMappings}
             onClick={openFileUploadModal}
@@ -2557,67 +2587,64 @@ export function ImportsModule() {
         ))}
       </div>
 
-      {jobsQuery.isLoading ? (
-        <StateView kind="loading" />
-      ) : jobsError ? (
-        <StateView
-          kind={isPermissionDeniedError(jobsError) ? 'denied' : 'error'}
-          title={t('platformImports.importsModule.importJobsUnavailable')}
-          capability={isPermissionDeniedError(jobsError) ? CAP.IMPORTS_READ : undefined}
-          hint={(jobsError as Error).message}
-        />
-      ) : rows.length === 0 ? (
-        <StateView
-          kind="empty"
-          hint={t('platformImports.importsModule.noImportJobsYet')}
-        />
-      ) : (
-        <div data-testid="imports-table-wrap">
-          <DataTable<ImportJobTableRow>
-            columns={jobColumns}
-            rows={tableRows}
-            viewKey="import_jobs"
-            entityKind="import_jobs"
-            onRowClick={openJobDrawer}
-            rowActions={rowActions}
-          />
-        </div>
-      )}
+      <ToolTabs
+        name="imports"
+        ariaLabel={t('platformImports.importsModule.titleAccent')}
+        active={tab}
+        onChange={setTab}
+        tabs={(['all', 'running', 'errors', 'finished'] as const).map((id) => ({
+          id,
+          label: t(`platformImports.list.tab_${id}`),
+          count: listRows.filter((row) => inImportTab(row, id)).length,
+        }))}
+      />
 
-      <div className="section-eyebrow" style={{ marginTop: 20 }}>
-        {t('platformImports.importsModule.fileImportRuns')}
-      </div>
-      {!canReadMappings ? (
-        <StateView
-          kind="denied"
-          capability={CAP.MAPPINGS_READ}
-          hint={t('platformImports.importsModule.fileImportRunHistory')}
-        />
-      ) : fileRunsQuery.isLoading ? (
-        <StateView kind="loading" />
-      ) : fileRunsQuery.error ? (
-        <StateView
-          kind={isPermissionDeniedError(fileRunsQuery.error) ? 'denied' : 'error'}
-          title={t('platformImports.importsModule.fileImportRunsUnavailable')}
-          capability={isPermissionDeniedError(fileRunsQuery.error) ? CAP.MAPPINGS_READ : undefined}
-          hint={(fileRunsQuery.error as Error).message}
-        />
-      ) : fileRuns.length === 0 ? (
-        <StateView
-          kind="empty"
-          hint={t('platformImports.importsModule.noCsvXlsOr')}
-        />
-      ) : (
-        <div data-testid="imports-file-runs-table-wrap">
-          <DataTable<TabularImportRunRow>
-            columns={runColumns}
-            rows={fileRuns}
-            viewKey="tabular_import_runs"
-            entityKind="tabular_import_runs"
-            onRowClick={openFileRunDrawer}
+      <ToolTabPanel name="imports" active={tab}>
+        {canReadMappings ? null : (
+          <p role="note" className="state__hint" style={{ padding: '8px 14px', margin: 0 }}>
+            {t('platformImports.importsModule.fileImportRunHistory')}
+          </p>
+        )}
+        {jobsError ? (
+          <StateView
+            kind={isPermissionDeniedError(jobsError) ? 'denied' : 'error'}
+            title={t('platformImports.importsModule.importJobsUnavailable')}
+            capability={isPermissionDeniedError(jobsError) ? CAP.IMPORTS_READ : undefined}
+            hint={(jobsError as Error).message}
+            onRetry={() => void jobsQuery.refetch()}
           />
-        </div>
-      )}
+        ) : null}
+        {canReadMappings && fileRunsQuery.error ? (
+          <StateView
+            kind={isPermissionDeniedError(fileRunsQuery.error) ? 'denied' : 'error'}
+            title={t('platformImports.importsModule.fileImportRunsUnavailable')}
+            capability={isPermissionDeniedError(fileRunsQuery.error) ? CAP.MAPPINGS_READ : undefined}
+            hint={(fileRunsQuery.error as Error).message}
+            onRetry={() => void fileRunsQuery.refetch()}
+          />
+        ) : null}
+        {jobsQuery.isLoading || (canReadMappings && fileRunsQuery.isLoading) ? (
+          <StateView kind="loading" />
+        ) : listRows.length > 0 ? (
+          <div
+            data-testid="imports-table-wrap"
+            style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}
+          >
+            <DataTable<ImportListRow>
+              columns={listColumns}
+              rows={tabRows}
+              viewKey="platform.imports.v1"
+              entityKind="import_jobs"
+              onRowClick={openListRow}
+              rowActions={rowActions}
+              getRowClass={(row) => (inImportTab(row, 'errors') ? 'is-risk' : undefined)}
+              emptyText={t('platformImports.list.emptyTab')}
+            />
+          </div>
+        ) : jobsError || fileRunsQuery.error ? null : (
+          <StateView kind="empty" hint={t('platformImports.list.empty')} />
+        )}
+      </ToolTabPanel>
 
       {drawer.node}
       {modal.node}

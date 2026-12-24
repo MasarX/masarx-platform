@@ -511,12 +511,12 @@ describe('ImportsModule (W16-5)', () => {
       },
     });
 
-    const tableWrap = await screen.findByTestId('imports-file-runs-table-wrap');
+    const tableWrap = await screen.findByTestId('imports-table-wrap');
     expect(within(tableWrap).getByText('shipments-import.csv')).toBeInTheDocument();
 
     fireEvent.click(within(tableWrap).getByText('shipments-import.csv').closest('tr')!);
     const drawer = await screen.findByTestId('imports-file-run-drawer');
-    expect(within(drawer).getByText(/^File import run$/)).toBeInTheDocument();
+    expect(within(drawer).getByText('All details')).toBeInTheDocument();
     expect(within(drawer).getByText(/^Mapping profile$/)).toBeInTheDocument();
     expect(within(drawer).getByText('Daily shipments')).toBeInTheDocument();
     expect(await screen.findByTestId('imports-file-run-readback')).toHaveTextContent(/Run details loaded/i);
@@ -526,7 +526,7 @@ describe('ImportsModule (W16-5)', () => {
     expect(within(handoff).getByText('rcp_import_1')).toBeInTheDocument();
     expect(within(handoff).getByText('addr_import_1')).toBeInTheDocument();
     expect(within(handoff).getByText('wfr_import_901')).toBeInTheDocument();
-    expect(within(handoff).getByText('completed')).toBeInTheDocument();
+    expect(within(handoff).getByText('Completed')).toBeInTheDocument();
     expect(within(drawer).getByTestId('imports-file-run-diagnostics').textContent).toMatch(/Geocoding will run after import/);
     expect(within(drawer).getByTestId('imports-file-run-summary').textContent).toMatch(/Resolved Rules/);
     expect(within(drawer).getByTestId('imports-file-run-report').textContent).toMatch(/Result Payload/);
@@ -716,7 +716,7 @@ describe('ImportsModule (W16-5)', () => {
       },
     });
 
-    const tableWrap = await screen.findByTestId('imports-file-runs-table-wrap');
+    const tableWrap = await screen.findByTestId('imports-table-wrap');
     await user.click(within(tableWrap).getByText('async-shipments.csv').closest('tr')!);
     const drawer = await screen.findByTestId('imports-file-run-drawer');
     expect(await screen.findByTestId('imports-file-run-live-watch')).toHaveTextContent(/refresh automatically/i);
@@ -879,7 +879,7 @@ describe('ImportsModule (W16-5)', () => {
       },
     });
 
-    const tableWrap = await screen.findByTestId('imports-file-runs-table-wrap');
+    const tableWrap = await screen.findByTestId('imports-table-wrap');
     await user.click(within(tableWrap).getByText('summary-handoff.csv').closest('tr')!);
     const drawer = await screen.findByTestId('imports-file-run-drawer');
     expect(
@@ -1045,16 +1045,16 @@ describe('ImportsModule (W16-5)', () => {
       },
     });
 
-    const tableWrap = await screen.findByTestId('imports-file-runs-table-wrap');
+    const tableWrap = await screen.findByTestId('imports-table-wrap');
     await user.click(within(tableWrap).getByText('partial-shipments.csv').closest('tr')!);
     const drawer = await screen.findByTestId('imports-file-run-drawer');
 
     const outcome = await within(drawer).findByTestId('imports-file-run-outcome');
     expect(outcome).toHaveTextContent('Partial import summary');
     expect(outcome).toHaveTextContent('Created 1, updated 0, skipped 0, failed 1, blocked 0');
-    expect(outcome).toHaveTextContent(
-      'Successful shipment handoff rows and failed row diagnostics are shown separately in this import summary.',
-    );
+    const errors = await within(drawer).findByTestId('imports-errors');
+    expect(errors).toHaveTextContent('1 error');
+    expect(within(errors).getByRole('button', { name: 'Download errors' })).toBeEnabled();
 
     const handoff = await within(drawer).findByTestId('imports-file-run-handoff');
     expect(within(handoff).getByText('shp_partial_success_1')).toBeInTheDocument();
@@ -1164,7 +1164,7 @@ describe('ImportsModule (W16-5)', () => {
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
     const refetchSpy = vi.spyOn(queryClient, 'refetchQueries');
 
-    const tableWrap = await screen.findByTestId('imports-file-runs-table-wrap');
+    const tableWrap = await screen.findByTestId('imports-table-wrap');
     await user.click(within(tableWrap).getByText('cancel-me.csv').closest('tr')!);
 
     const drawer = await screen.findByTestId('imports-file-run-drawer');
@@ -1276,7 +1276,7 @@ describe('ImportsModule (W16-5)', () => {
     });
 
     expect(await screen.findByText(/Import jobs unavailable/i)).toBeInTheDocument();
-    expect(screen.getByText(/This section could not load\. Please try again or contact an administrator\./i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Retry$/i })).toBeInTheDocument();
     expect(screen.queryByText(/backend unavailable/i)).not.toBeInTheDocument();
   });
 
@@ -1674,11 +1674,47 @@ describe('ImportsModule (W16-5)', () => {
   });
 
   // 7. W28 paired projection view consumption tests
-  it('W28: renders the import job directory page-header pill', async () => {
-    renderWithProviders(<ImportsModule />, {
-      capabilities: FULL_IMPORT_CAPS,
+  it('lists import jobs and file runs together and filters them by tab', async () => {
+    const user = userEvent.setup();
+    const realList = api.ui_list_resource_v1;
+    vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (resource: string, opts?: api.ListOpts) => {
+      if (resource === 'import_jobs') return { rows: [queuedImportJob, failedImportJob], total: 2 };
+      if (resource === 'import_job_directory') {
+        return { rows: [{ id: queuedImportJob.id, submitted_by_label: 'Import Operator' }], total: 1 };
+      }
+      if (resource === 'tabular_import_runs') {
+        return {
+          rows: [
+            {
+              id: 'run_done',
+              resource_key: 'recipients',
+              status: 'completed_with_errors',
+              source_file_name: 'recipients.csv',
+              total_rows: 6,
+              created_count: 4,
+              failed_count: 2,
+              created_at: '2026-04-30T10:00:00.000Z',
+            },
+          ],
+          total: 1,
+        };
+      }
+      return realList(resource, opts);
     });
-    expect(await screen.findByText(/^Import job directory$/)).toBeInTheDocument();
+    renderWithProviders(<ImportsModule />, { capabilities: FULL_IMPORT_CAPS });
+
+    const table = await screen.findByTestId('imports-table-wrap');
+    expect(within(table).getByText('recipients.csv').closest('tr')).toHaveTextContent(/File.*6 \/ 6.*2/);
+    expect(within(table).getByText('Senders').closest('tr')).toHaveTextContent('Import Operator');
+    expect(document.querySelectorAll('.dt__table')).toHaveLength(1);
+
+    await user.click(screen.getByTestId('imports-tab-running'));
+    expect(within(table).queryByText('recipients.csv')).toBeNull();
+    expect(within(table).getByText('Senders')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('imports-tab-errors'));
+    expect(within(table).getByText('recipients.csv')).toBeInTheDocument();
+    expect(within(table).queryByText('Senders')).toBeNull();
   });
 
   it('W28: drawer KvGrid surfaces directory-derived rows (Tenant, Duration, Queue wait, Error entries)', async () => {
