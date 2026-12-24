@@ -46,6 +46,7 @@ import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { lookupRow } from '@/lib/api';
 import { getSupabaseClient } from '@/lib/supabase';
 import { ledgerBalance } from './_matcher';
+import { financeLabel, ledgerAccountName } from './_labels';
 import {
   type FinanceScopeLabelRow,
   financeUrlScopeLabel,
@@ -160,7 +161,7 @@ export function LedgerModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.FINANCE_READ);
   const { scope, currentTenantId } = useIdentity();
-  const { t, tCount, fmtCurrency } = useI18n();
+  const { t, tCount, fmtCurrency, fmtNumber } = useI18n();
   const modal = useModal();
   const [recentReversal, setRecentReversal] = useState<ReversalReadback | null>(null);
   const urlScope = readFinanceUrlScope();
@@ -213,6 +214,7 @@ export function LedgerModule() {
     () => (urlScope ? scopedRowsQuery.data?.rows ?? [] : baseRowsQuery.data?.rows ?? []),
     [baseRowsQuery.data?.rows, scopedRowsQuery.data?.rows, urlScope],
   );
+  const loadedOf = urlScope ? rows.length : (baseRowsQuery.data?.total ?? rows.length);
   const reversalIndexRows = reversalIndexQuery.data?.rows ?? [];
   const isLoading = urlScope
     ? scopedSettlementsQuery.isLoading || scopedRowsQuery.isLoading || reversalIndexQuery.isLoading
@@ -396,8 +398,32 @@ export function LedgerModule() {
 
   const columns: Array<DataTableColumn<FinanceEventRow>> = [
     { key: 'occurred_at', label: t('ledger.columns.when'), format: 'datetime', sortable: true },
-    { key: 'event_type', label: t('ledger.columns.event'), sortable: true, filterable: true },
-    { key: 'account_id', label: t('ledger.columns.account'), mono: true, sortable: true, filterable: true },
+    {
+      key: 'event_type',
+      label: t('ledger.columns.event'),
+      sortable: true,
+      filterable: true,
+      render: (_raw, row) => financeLabel(t, 'eventType', row.event_type),
+      searchText: (row) => financeLabel(t, 'eventType', row.event_type),
+    },
+    {
+      key: 'account_id',
+      label: t('ledger.columns.account'),
+      sortable: true,
+      filterable: true,
+      searchText: (row) => ledgerAccountName(t, row.account_id) ?? row.account_id,
+      render: (_raw, row) => {
+        const name = ledgerAccountName(t, row.account_id);
+        return (
+          <>
+            {name ? <div>{name}</div> : null}
+            <bdi className="mono" style={name ? { color: 'var(--ink-3)', fontSize: '10.5px' } : undefined}>
+              {row.account_id}
+            </bdi>
+          </>
+        );
+      },
+    },
     {
       key: 'direction',
       label: t('ledger.columns.direction'),
@@ -410,9 +436,9 @@ export function LedgerModule() {
         const dirRow = lookupRow('finance_direction', directionKey) as
           | { label?: string; description?: string; tone?: ChipKind; metadata?: { title?: string; tone?: ChipKind } }
           | null;
-        const chipLabel = dirRow?.label ?? directionKey;
+        const chipLabel = financeLabel(t, 'direction', directionKey);
         const chipTone = financeDirectionTone(row.direction);
-        const chipTitle = dirRow?.metadata?.title ?? dirRow?.description ?? directionKey;
+        const chipTitle = dirRow?.metadata?.title ?? dirRow?.description;
         return (
           <Chip
             label={chipLabel}
@@ -430,14 +456,14 @@ export function LedgerModule() {
       label: t('ledger.columns.debit'),
       align: 'right',
       sortable: true,
-      render: (_raw, row) => fmtCurrency(debitOf(row)),
+      render: (_raw, row) => (debitOf(row) ? <bdi>{fmtCurrency(debitOf(row))}</bdi> : null),
     },
     {
       key: 'credit',
       label: t('ledger.columns.credit'),
       align: 'right',
       sortable: true,
-      render: (_raw, row) => fmtCurrency(creditOf(row)),
+      render: (_raw, row) => (creditOf(row) ? <bdi>{fmtCurrency(creditOf(row))}</bdi> : null),
     },
     {
       key: 'settlement_batch_id',
@@ -447,7 +473,7 @@ export function LedgerModule() {
       filterable: true,
       render: (_raw, row) => {
         const bid = batchIdOf(row);
-        return bid ? <span className="mono">{bid}</span> : <span>—</span>;
+        return bid ? <bdi className="mono">{bid}</bdi> : <span>—</span>;
       },
     },
   ];
@@ -513,6 +539,18 @@ export function LedgerModule() {
       <PageHeader
         moduleKey="ledger"
         pills={pills}
+        actions={
+          rows.length > 0
+            ? [
+                <Button
+                  key="export"
+                  label={t('financeUi.ledger.exportShown')}
+                  iconName="download"
+                  onClick={() => exportLedgerCsv(rows)}
+                />,
+              ]
+            : undefined
+        }
       />
 
       {recentReversal ? (
@@ -570,15 +608,21 @@ export function LedgerModule() {
               marginTop: '12px',
               padding: '10px 14px',
               display: 'flex',
-              gap: '16px',
+              flexWrap: 'wrap',
+              gap: '8px 16px',
               fontSize: '11.5px',
               alignItems: 'center',
             }}
           >
             <span style={{ color: 'var(--ink-3)' }}>{t('ledger.balance.sumDebit')}</span>
-            <span style={{ fontWeight: 600 }}>{fmtCurrency(balance.total_debit)}</span>
+            <bdi style={{ fontWeight: 600 }}>{fmtCurrency(balance.total_debit)}</bdi>
             <span style={{ color: 'var(--ink-3)' }}>{t('ledger.balance.sumCredit')}</span>
-            <span style={{ fontWeight: 600 }}>{fmtCurrency(balance.total_credit)}</span>
+            <bdi style={{ fontWeight: 600 }}>{fmtCurrency(balance.total_credit)}</bdi>
+            {loadedOf > rows.length ? (
+              <span style={{ color: 'var(--ink-3)' }}>
+                {fill(t('financeUi.ledger.partial'), { n: fmtNumber(rows.length), total: fmtNumber(loadedOf) })}
+              </span>
+            ) : null}
             <span style={{ flex: 1 }} />
             <Chip
               label={balance.balanced ? t('ledger.balance.balancedMark') : fill(t('ledger.balance.drift'), { amount: fmtCurrency(balance.drift) })}

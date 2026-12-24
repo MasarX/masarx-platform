@@ -183,8 +183,8 @@ const messages: CatalogShape<typeof English> = {
       tabs: { label: 'النزاعات حسب الحالة', all: 'الكل', open: 'المفتوحة', late: 'المتأخرة', solved: 'المغلقة' },
     },
     ledger: {
-      total: 'الإجمالي',
-      exportShown: 'تصدير',
+      exportShown: 'تصدير هذه القيود',
+      partial: 'تشمل الإجماليات {n} من أصل {total} من القيود.',
     },
     billing: {
       tabs: { label: 'الفواتير حسب الحالة', all: 'الكل', late: 'المتأخرة', sent: 'المرسلة', drafts: 'المسودات', paid: 'المدفوعة' },

@@ -182,8 +182,8 @@ const messages = {
       tabs: { label: 'Disputes by state', all: 'All', open: 'Open', late: 'Late', solved: 'Closed' },
     },
     ledger: {
-      total: 'Total',
-      exportShown: 'Export',
+      exportShown: 'Export these entries',
+      partial: 'Totals cover {n} of {total} entries.',
     },
     billing: {
       tabs: { label: 'Invoices by state', all: 'All', late: 'Late', sent: 'Sent', drafts: 'Drafts', paid: 'Paid' },
