@@ -33,7 +33,9 @@ describe('TemplatesModule (Workflow Studio)', () => {
     try {
       renderWithProviders(<TemplatesModule />, { capabilities: [] });
 
-      expect(await screen.findByText(/You do not have permission to view workflow templates/i)).toBeInTheDocument();
+      expect(
+        await screen.findByText(/You do not have permission to view workflow templates/i),
+      ).toBeInTheDocument();
       await waitFor(() => {
         const resources = listSpy.mock.calls.map(([resource]) => resource);
         expect(resources).not.toContain('workflow_templates');
@@ -116,41 +118,54 @@ describe('TemplatesModule (Workflow Studio)', () => {
     const startSpy = typedSpy(apiMod, 'start_workflow_run');
     const progressSpy = typedSpy(apiMod, 'progress_workflow_run');
 
-    listSpy.mockImplementation((resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-      if (resource === 'workflow_templates') {
-        expect(opts?.filter).toEqual({ scope_id: tenantId });
-        return Promise.resolve({ rows: [templateRow], total: 1, page: 0, page_size: 200 } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-      }
-      if (resource === 'workflow_template_directory') {
-        return Promise.resolve({
-          rows: [{
-            id: templateId,
-            workflow_template_id: templateId,
-            template_id: 'TPL-TEST-RUN-READBACK',
-            name: 'Template test readback workflow',
-            status: 'active',
-            step_count: 1,
-            active_run_count: 0,
-            total_run_count: workflowRuns.length,
-            last_run_at: workflowRuns[0]?.started_at ?? null,
-            last_run_status: workflowRuns[0]?.status ?? null,
-            binding_count: 0,
-            is_published: true,
-          }],
-          total: 1,
-          page: 0,
-          page_size: 200,
-        } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-      }
-      if (resource === 'workflow_runs') {
-        if (progressReadbackCompleted) workflowRunReadsAfterProgress += 1;
-        return Promise.resolve({ rows: workflowRuns, total: workflowRuns.length, page: 0, page_size: 200 } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-      }
-      if (resource === 'recent_workflow_events') {
-        return Promise.resolve({ rows: [], total: 0, page: 0, page_size: 200 } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-      }
-      return originalListResource(resource, opts);
-    });
+    listSpy.mockImplementation(
+      (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+        if (resource === 'workflow_templates') {
+          expect(opts?.filter).toEqual({ scope_id: tenantId });
+          return Promise.resolve({ rows: [templateRow], total: 1, page: 0, page_size: 200 } as Awaited<
+            ReturnType<typeof apiMod.ui_list_resource_v1>
+          >);
+        }
+        if (resource === 'workflow_template_directory') {
+          return Promise.resolve({
+            rows: [
+              {
+                id: templateId,
+                workflow_template_id: templateId,
+                template_id: 'TPL-TEST-RUN-READBACK',
+                name: 'Template test readback workflow',
+                status: 'active',
+                step_count: 1,
+                active_run_count: 0,
+                total_run_count: workflowRuns.length,
+                last_run_at: workflowRuns[0]?.started_at ?? null,
+                last_run_status: workflowRuns[0]?.status ?? null,
+                binding_count: 0,
+                is_published: true,
+              },
+            ],
+            total: 1,
+            page: 0,
+            page_size: 200,
+          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
+        }
+        if (resource === 'workflow_runs') {
+          if (progressReadbackCompleted) workflowRunReadsAfterProgress += 1;
+          return Promise.resolve({
+            rows: workflowRuns,
+            total: workflowRuns.length,
+            page: 0,
+            page_size: 200,
+          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
+        }
+        if (resource === 'recent_workflow_events') {
+          return Promise.resolve({ rows: [], total: 0, page: 0, page_size: 200 } as Awaited<
+            ReturnType<typeof apiMod.ui_list_resource_v1>
+          >);
+        }
+        return originalListResource(resource, opts);
+      },
+    );
     startSpy.mockImplementation(async (id, context) => {
       expect(id).toBe(templateId);
       expect(context).toBeDefined();
@@ -158,13 +173,15 @@ describe('TemplatesModule (Workflow Studio)', () => {
         dry_run: true,
         sample_payload: { example: true },
       });
-      workflowRuns = [{
-        id: workflowRunId,
-        workflow_template_id: templateId,
-        workflow_status: 'completed',
-        started_at: '2026-05-25T10:00:00.000Z',
-        duration_ms: 42,
-      }];
+      workflowRuns = [
+        {
+          id: workflowRunId,
+          workflow_template_id: templateId,
+          workflow_status: 'completed',
+          started_at: '2026-05-25T10:00:00.000Z',
+          duration_ms: 42,
+        },
+      ];
       return {
         ok: true,
         workflow_run_id: workflowRunId,
@@ -184,14 +201,16 @@ describe('TemplatesModule (Workflow Studio)', () => {
         workflow_run_id: workflowRunId,
         workflow_status: 'completed',
         duration_ms: 42,
-        steps: [{
-          id: 'wfrs-test-01',
-          step_id: stepId,
-          label: 'Receive webhook',
-          kind: 'trigger',
-          status: 'completed',
-          duration_ms: 42,
-        }],
+        steps: [
+          {
+            id: 'wfrs-test-01',
+            step_id: stepId,
+            label: 'Receive webhook',
+            kind: 'trigger',
+            status: 'completed',
+            duration_ms: 42,
+          },
+        ],
       };
     });
 
@@ -275,71 +294,77 @@ describe('TemplatesModule (Workflow Studio)', () => {
     const otherTenantId = '89078ce2-729a-4b5b-8b40-c749e1605055';
     const originalListResource = apiMod.ui_list_resource_v1;
     const listSpy = typedSpy(apiMod, 'ui_list_resource_v1');
-    listSpy.mockImplementation((resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-      if (resource === 'workflow_templates') {
-        expect(opts?.filter).toEqual({ scope_id: tenantId });
-        return Promise.resolve({
-          rows: [
-            {
-              id: 'tpl_active_tenant_signup',
-              name: `workflow_binding.tenant_signup.review_requested.global.v1__tenant__${tenantId.replace(/-/g, '')}`,
-              template_id: `workflow_binding.tenant_signup.review_requested.global.v1__tenant__${tenantId.replace(/-/g, '')}`,
-              version: 3,
-              status: 'active',
-              trigger: 'tenant_signup',
-              scope_type: 'tenant',
-              scope_id: tenantId,
-              metadata: {
-                binding_key: 'tenant_signup',
-                stage_key: 'review_requested',
-                source_version: 2,
-                bootstrap_scope_type: 'tenant',
-                bootstrap_scope_id: tenantId,
-              },
-              steps: [
-                {
-                  id: 'step_active_review',
-                  workflow_template_id: 'tpl_active_tenant_signup',
-                  sequence_order: 1,
-                  operation_name: 'binding_tenant_signup_review_task',
-                  metadata: { kind: 'action', label: 'Create review task' },
+    listSpy.mockImplementation(
+      (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+        if (resource === 'workflow_templates') {
+          expect(opts?.filter).toEqual({ scope_id: tenantId });
+          return Promise.resolve({
+            rows: [
+              {
+                id: 'tpl_active_tenant_signup',
+                name: `workflow_binding.tenant_signup.review_requested.global.v1__tenant__${tenantId.replace(/-/g, '')}`,
+                template_id: `workflow_binding.tenant_signup.review_requested.global.v1__tenant__${tenantId.replace(/-/g, '')}`,
+                version: 3,
+                status: 'active',
+                trigger: 'tenant_signup',
+                scope_type: 'tenant',
+                scope_id: tenantId,
+                metadata: {
+                  binding_key: 'tenant_signup',
+                  stage_key: 'review_requested',
+                  source_version: 2,
+                  bootstrap_scope_type: 'tenant',
+                  bootstrap_scope_id: tenantId,
                 },
-              ],
-            },
-            {
-              id: 'tpl_other_tenant_signup',
-              name: `workflow_binding.tenant_signup.review_requested.global.v1__tenant__${otherTenantId.replace(/-/g, '')}`,
-              template_id: `workflow_binding.tenant_signup.review_requested.global.v1__tenant__${otherTenantId.replace(/-/g, '')}`,
-              version: 3,
-              status: 'active',
-              trigger: 'tenant_signup',
-              scope_type: 'tenant',
-              scope_id: otherTenantId,
-              metadata: {
-                binding_key: 'tenant_signup',
-                stage_key: 'review_requested',
-                source_version: 2,
-                bootstrap_scope_type: 'tenant',
-                bootstrap_scope_id: otherTenantId,
+                steps: [
+                  {
+                    id: 'step_active_review',
+                    workflow_template_id: 'tpl_active_tenant_signup',
+                    sequence_order: 1,
+                    operation_name: 'binding_tenant_signup_review_task',
+                    metadata: { kind: 'action', label: 'Create review task' },
+                  },
+                ],
               },
-              steps: [],
-            },
-          ],
-          total: 2,
-          page: 0,
-          page_size: 200,
-        } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-      }
-      if (resource === 'workflow_template_directory' || resource === 'workflow_runs' || resource === 'recent_workflow_events') {
-        return Promise.resolve({
-          rows: [],
-          total: 0,
-          page: 0,
-          page_size: 200,
-        } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-      }
-      return originalListResource(resource, opts);
-    });
+              {
+                id: 'tpl_other_tenant_signup',
+                name: `workflow_binding.tenant_signup.review_requested.global.v1__tenant__${otherTenantId.replace(/-/g, '')}`,
+                template_id: `workflow_binding.tenant_signup.review_requested.global.v1__tenant__${otherTenantId.replace(/-/g, '')}`,
+                version: 3,
+                status: 'active',
+                trigger: 'tenant_signup',
+                scope_type: 'tenant',
+                scope_id: otherTenantId,
+                metadata: {
+                  binding_key: 'tenant_signup',
+                  stage_key: 'review_requested',
+                  source_version: 2,
+                  bootstrap_scope_type: 'tenant',
+                  bootstrap_scope_id: otherTenantId,
+                },
+                steps: [],
+              },
+            ],
+            total: 2,
+            page: 0,
+            page_size: 200,
+          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
+        }
+        if (
+          resource === 'workflow_template_directory' ||
+          resource === 'workflow_runs' ||
+          resource === 'recent_workflow_events'
+        ) {
+          return Promise.resolve({
+            rows: [],
+            total: 0,
+            page: 0,
+            page_size: 200,
+          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
+        }
+        return originalListResource(resource, opts);
+      },
+    );
 
     try {
       renderWithProviders(<TemplatesModule />, {
@@ -451,26 +476,32 @@ describe('TemplatesModule (Workflow Studio)', () => {
       let workflowTemplates: Array<Record<string, unknown>> = [initialTemplate];
       const originalListResource = apiMod.ui_list_resource_v1;
       listResourceSpy = typedSpy(apiMod, 'ui_list_resource_v1');
-      listResourceSpy.mockImplementation((resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-        if (resource === 'workflow_templates') {
-          expect(opts?.filter).toEqual({ scope_id: tenantId });
-          return Promise.resolve({
-            rows: workflowTemplates,
-            total: workflowTemplates.length,
-            page: 0,
-            page_size: 200,
-          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-        }
-        if (resource === 'workflow_template_directory' || resource === 'workflow_runs' || resource === 'recent_workflow_events') {
-          return Promise.resolve({
-            rows: [],
-            total: 0,
-            page: 0,
-            page_size: 200,
-          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-        }
-        return originalListResource(resource, opts);
-      });
+      listResourceSpy.mockImplementation(
+        (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+          if (resource === 'workflow_templates') {
+            expect(opts?.filter).toEqual({ scope_id: tenantId });
+            return Promise.resolve({
+              rows: workflowTemplates,
+              total: workflowTemplates.length,
+              page: 0,
+              page_size: 200,
+            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
+          }
+          if (
+            resource === 'workflow_template_directory' ||
+            resource === 'workflow_runs' ||
+            resource === 'recent_workflow_events'
+          ) {
+            return Promise.resolve({
+              rows: [],
+              total: 0,
+              page: 0,
+              page_size: 200,
+            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
+          }
+          return originalListResource(resource, opts);
+        },
+      );
       createSpy.mockImplementation(async (args) => {
         expect(args).toMatchObject({
           name: createdName,
@@ -622,49 +653,51 @@ describe('TemplatesModule (Workflow Studio)', () => {
       ];
       const originalListResource = apiMod.ui_list_resource_v1;
       listResourceSpy = typedSpy(apiMod, 'ui_list_resource_v1');
-      listResourceSpy.mockImplementation((resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
-        if (resource === 'workflow_templates') {
-          expect(opts?.filter).toEqual({ scope_id: tenantId });
-          return Promise.resolve({
-            rows: workflowTemplates,
-            total: workflowTemplates.length,
-            page: 0,
-            page_size: 200,
-          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-        }
-        if (resource === 'workflow_template_directory') {
-          return Promise.resolve({
-            rows: workflowTemplates.map((template) => ({
-              id: template.id,
-              workflow_template_id: template.id,
-              template_id: template.template_id,
-              name: template.name,
-              version: template.version,
-              status: template.status,
-              scope_id: template.scope_id,
-              step_count: Array.isArray(template.steps) ? template.steps.length : 0,
-              active_run_count: 0,
-              total_run_count: 0,
-              last_run_at: null,
-              last_run_status: null,
-              binding_count: 0,
-              is_published: false,
-            })),
-            total: workflowTemplates.length,
-            page: 0,
-            page_size: 200,
-          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-        }
-        if (resource === 'workflow_runs' || resource === 'recent_workflow_events') {
-          return Promise.resolve({
-            rows: [],
-            total: 0,
-            page: 0,
-            page_size: 200,
-          } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
-        }
-        return originalListResource(resource, opts);
-      });
+      listResourceSpy.mockImplementation(
+        (resource: string, opts?: Parameters<typeof apiMod.ui_list_resource_v1>[1]) => {
+          if (resource === 'workflow_templates') {
+            expect(opts?.filter).toEqual({ scope_id: tenantId });
+            return Promise.resolve({
+              rows: workflowTemplates,
+              total: workflowTemplates.length,
+              page: 0,
+              page_size: 200,
+            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
+          }
+          if (resource === 'workflow_template_directory') {
+            return Promise.resolve({
+              rows: workflowTemplates.map((template) => ({
+                id: template.id,
+                workflow_template_id: template.id,
+                template_id: template.template_id,
+                name: template.name,
+                version: template.version,
+                status: template.status,
+                scope_id: template.scope_id,
+                step_count: Array.isArray(template.steps) ? template.steps.length : 0,
+                active_run_count: 0,
+                total_run_count: 0,
+                last_run_at: null,
+                last_run_status: null,
+                binding_count: 0,
+                is_published: false,
+              })),
+              total: workflowTemplates.length,
+              page: 0,
+              page_size: 200,
+            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
+          }
+          if (resource === 'workflow_runs' || resource === 'recent_workflow_events') {
+            return Promise.resolve({
+              rows: [],
+              total: 0,
+              page: 0,
+              page_size: 200,
+            } as Awaited<ReturnType<typeof apiMod.ui_list_resource_v1>>);
+          }
+          return originalListResource(resource, opts);
+        },
+      );
       diffSpy.mockResolvedValue({
         ok: true,
         workflow_template_id: currentTemplateId,
@@ -675,11 +708,23 @@ describe('TemplatesModule (Workflow Studio)', () => {
         source_step_count: 1,
         added_steps: [],
         removed_steps: [],
-        modified_steps: [{
-          sequence_order: 1,
-          source: { id: sourceStep.id, sequence_order: 1, operation_name: 'webhook.receive', label: 'Source trigger' },
-          current: { id: currentStep.id, sequence_order: 1, operation_name: 'mapping.apply', label: 'Current mapping' },
-        }],
+        modified_steps: [
+          {
+            sequence_order: 1,
+            source: {
+              id: sourceStep.id,
+              sequence_order: 1,
+              operation_name: 'webhook.receive',
+              label: 'Source trigger',
+            },
+            current: {
+              id: currentStep.id,
+              sequence_order: 1,
+              operation_name: 'mapping.apply',
+              label: 'Current mapping',
+            },
+          },
+        ],
         unchanged_steps: [],
       } as never);
       restoreSpy.mockImplementation(async () => {
@@ -694,11 +739,13 @@ describe('TemplatesModule (Workflow Studio)', () => {
               restored_from_template_id: sourceTemplateId,
               restored_from_version: '1',
             },
-            steps: [{
-              ...sourceStep,
-              id: 'step_restore_new_readback',
-              workflow_template_id: currentTemplateId,
-            }],
+            steps: [
+              {
+                ...sourceStep,
+                id: 'step_restore_new_readback',
+                workflow_template_id: currentTemplateId,
+              },
+            ],
           };
         });
         return {
@@ -726,19 +773,23 @@ describe('TemplatesModule (Workflow Studio)', () => {
       });
 
       await waitFor(() => expect(screen.getAllByText('Restore proof workflow').length).toBeGreaterThan(0));
-      await user.click(await screen.findByRole('button', { name: /^Diff$/ }));
-      await waitFor(() => expect(diffSpy).toHaveBeenCalledWith({
-        workflow_template_id: currentTemplateId,
-        source_workflow_template_id: sourceTemplateId,
-      }));
+      await user.click(await screen.findByRole('button', { name: /^Compare$/ }));
+      await waitFor(() =>
+        expect(diffSpy).toHaveBeenCalledWith({
+          workflow_template_id: currentTemplateId,
+          source_workflow_template_id: sourceTemplateId,
+        }),
+      );
       expect(await screen.findByText('Source trigger')).toBeInTheDocument();
       expect(screen.getAllByText('Current mapping').length).toBeGreaterThan(0);
       await user.click(await screen.findByRole('button', { name: /^Restore to 1$/ }));
-      await waitFor(() => expect(restoreSpy).toHaveBeenCalledWith({
-        workflow_template_id: currentTemplateId,
-        source_workflow_template_id: sourceTemplateId,
-        reason: 'Console Template Studio restore from 1',
-      }));
+      await waitFor(() =>
+        expect(restoreSpy).toHaveBeenCalledWith({
+          workflow_template_id: currentTemplateId,
+          source_workflow_template_id: sourceTemplateId,
+          reason: 'Console Template Studio restore from 1',
+        }),
+      );
       const restoreCard = await screen.findByTestId('workflow-template-restore-readback');
       await waitFor(() => {
         expect(within(restoreCard).getByText('Confirmed from saved data')).toBeInTheDocument();
@@ -782,30 +833,42 @@ describe('TemplatesModule (Workflow Studio)', () => {
         },
       ];
       const directoryRows = () =>
-        workflowTemplates.map((template) => ({
-          id: template.id,
-          workflow_template_id: template.id,
-          template_id: template.template_id,
-          name: template.name,
-          status: template.status,
-          step_count: Array.isArray(template.steps)
-            ? template.steps.length + (appendExtraCloneStep && template.id === cloneTemplateId ? 1 : 0)
-            : 0,
-          active_run_count: 0,
-          total_run_count: 0,
-          last_run_at: null,
-          last_run_status: null,
-          binding_count: 0,
-          is_published: template.id === cloneTemplateId ? clonePublished : template.status === 'active',
-        })).filter((template) => !(omitCloneDirectory && template.id === cloneTemplateId));
+        workflowTemplates
+          .map((template) => ({
+            id: template.id,
+            workflow_template_id: template.id,
+            template_id: template.template_id,
+            name: template.name,
+            status: template.status,
+            step_count: Array.isArray(template.steps)
+              ? template.steps.length + (appendExtraCloneStep && template.id === cloneTemplateId ? 1 : 0)
+              : 0,
+            active_run_count: 0,
+            total_run_count: 0,
+            last_run_at: null,
+            last_run_status: null,
+            binding_count: 0,
+            is_published: template.id === cloneTemplateId ? clonePublished : template.status === 'active',
+          }))
+          .filter((template) => !(omitCloneDirectory && template.id === cloneTemplateId));
       const originalListResource = apiMod.ui_list_resource_v1;
       listResourceSpy = typedSpy(apiMod, 'ui_list_resource_v1');
       listResourceSpy.mockImplementation((resource: string, opts?: apiMod.ListOpts) => {
         if (resource === 'workflow_templates') {
-          return Promise.resolve({ rows: [...workflowTemplates], total: workflowTemplates.length, page: 0, page_size: 200 });
+          return Promise.resolve({
+            rows: [...workflowTemplates],
+            total: workflowTemplates.length,
+            page: 0,
+            page_size: 200,
+          });
         }
         if (resource === 'workflow_template_directory') {
-          return Promise.resolve({ rows: directoryRows(), total: workflowTemplates.length, page: 0, page_size: 200 });
+          return Promise.resolve({
+            rows: directoryRows(),
+            total: workflowTemplates.length,
+            page: 0,
+            page_size: 200,
+          });
         }
         if (resource === 'workflow_runs' || resource === 'recent_workflow_events') {
           return Promise.resolve({ rows: [], total: 0, page: 0, page_size: 200 });
@@ -859,24 +922,31 @@ describe('TemplatesModule (Workflow Studio)', () => {
       await user.click(await screen.findByRole('button', { name: /^Publish/ }));
 
       const publishReadback = await screen.findByTestId('workflow-template-promotion-readback');
-      await waitFor(() => expect(within(publishReadback).getByText('Confirmed from saved data')).toBeInTheDocument());
+      await waitFor(() =>
+        expect(within(publishReadback).getByText('Confirmed from saved data')).toBeInTheDocument(),
+      );
       expect(within(publishReadback).getByText('Clone draft')).toBeInTheDocument();
       expect(within(publishReadback).getByText('Template recorded')).toBeInTheDocument();
       expect(within(publishReadback).getByText(/Source template recorded/i)).toBeInTheDocument();
       expect(within(publishReadback).getByText('1 / 0 (expected steps 1)')).toBeInTheDocument();
       expect(within(publishReadback).getByText(/reference recorded/i)).toBeInTheDocument();
 
-      const refreshTemplateReadback = () => act(async () => {
-        await queryClient.invalidateQueries();
-      });
+      const refreshTemplateReadback = () =>
+        act(async () => {
+          await queryClient.invalidateQueries();
+        });
 
       appendExtraCloneStep = true;
       await refreshTemplateReadback();
-      await waitFor(() => expect(within(publishReadback).getByText('Waiting for saved data')).toBeInTheDocument());
+      await waitFor(() =>
+        expect(within(publishReadback).getByText('Waiting for saved data')).toBeInTheDocument(),
+      );
 
       appendExtraCloneStep = false;
       await refreshTemplateReadback();
-      await waitFor(() => expect(within(publishReadback).getByText('Confirmed from saved data')).toBeInTheDocument());
+      await waitFor(() =>
+        expect(within(publishReadback).getByText('Confirmed from saved data')).toBeInTheDocument(),
+      );
 
       await user.click(await screen.findByRole('button', { name: /^Activate/ }));
       const statusReadback = await screen.findByTestId('workflow-template-promotion-readback');
@@ -886,12 +956,16 @@ describe('TemplatesModule (Workflow Studio)', () => {
 
       clonePublished = false;
       await refreshTemplateReadback();
-      await waitFor(() => expect(within(statusReadback).getByText('Waiting for saved data')).toBeInTheDocument());
+      await waitFor(() =>
+        expect(within(statusReadback).getByText('Waiting for saved data')).toBeInTheDocument(),
+      );
 
       clonePublished = true;
       omitCloneDirectory = true;
       await refreshTemplateReadback();
-      await waitFor(() => expect(within(statusReadback).getByText('Waiting for saved data')).toBeInTheDocument());
+      await waitFor(() =>
+        expect(within(statusReadback).getByText('Waiting for saved data')).toBeInTheDocument(),
+      );
     });
 
     it('operation bind persists selected step through ui_update_workflow_template_step_v1', async () => {
@@ -920,9 +994,7 @@ describe('TemplatesModule (Workflow Studio)', () => {
       await user.click(await screen.findByRole('button', { name: /Apply trigger/ }));
 
       await waitFor(() => expect(updateStepSpy).toHaveBeenCalled());
-      const args = updateStepSpy.mock.calls.at(-1)?.[0] as
-        | apiMod.UpdateWorkflowTemplateStepArgs
-        | undefined;
+      const args = updateStepSpy.mock.calls.at(-1)?.[0] as apiMod.UpdateWorkflowTemplateStepArgs | undefined;
       expect(args?.workflow_template_id).toBeTruthy();
       expect(args?.workflow_template_step_id).toBeTruthy();
       expect(args?.patch?.condition_jsonlogic).toBeTruthy();
@@ -940,9 +1012,7 @@ describe('TemplatesModule (Workflow Studio)', () => {
       await user.click(await screen.findByText('Pin sample data'));
 
       await waitFor(() => expect(updateStepSpy).toHaveBeenCalled());
-      const args = updateStepSpy.mock.calls.at(-1)?.[0] as
-        | apiMod.UpdateWorkflowTemplateStepArgs
-        | undefined;
+      const args = updateStepSpy.mock.calls.at(-1)?.[0] as apiMod.UpdateWorkflowTemplateStepArgs | undefined;
       expect(args?.workflow_template_id).toBeTruthy();
       expect(args?.workflow_template_step_id).toBeTruthy();
       expect(args?.patch?.metadata).toMatchObject({
@@ -1086,20 +1156,22 @@ describe('TemplatesModule (Workflow Studio)', () => {
         }
         if (resource === 'workflow_template_directory') {
           return Promise.resolve({
-            rows: [{
-              id: templateId,
-              workflow_template_id: templateId,
-              template_id: 'TPL-STEP-LIFECYCLE',
-              name: 'Backend step lifecycle workflow',
-              status: 'inactive',
-              step_count: steps.length,
-              active_run_count: 0,
-              total_run_count: 0,
-              last_run_at: null,
-              last_run_status: null,
-              binding_count: 0,
-              is_published: false,
-            }],
+            rows: [
+              {
+                id: templateId,
+                workflow_template_id: templateId,
+                template_id: 'TPL-STEP-LIFECYCLE',
+                name: 'Backend step lifecycle workflow',
+                status: 'inactive',
+                step_count: steps.length,
+                active_run_count: 0,
+                total_run_count: 0,
+                last_run_at: null,
+                last_run_status: null,
+                binding_count: 0,
+                is_published: false,
+              },
+            ],
             total: 1,
             page: 0,
             page_size: 200,
@@ -1113,16 +1185,18 @@ describe('TemplatesModule (Workflow Studio)', () => {
       listOperationsSpy = typedSpy(apiMod, 'ui_list_operation_templates_v1');
       listOperationsSpy.mockResolvedValue({ rows: [triggerOperation], total: 1 });
       createStepSpy.mockImplementation(async (args) => {
-        steps = [{
-          id: createdStepId,
-          workflow_template_id: templateId,
-          sequence_order: 1,
-          operation_name: String(args.step.operation_name),
-          kind: String(args.step.kind),
-          label: String(args.step.label),
-          op: String(args.step.operation_name),
-          metadata: { kind: String(args.step.kind), label: String(args.step.label) },
-        }];
+        steps = [
+          {
+            id: createdStepId,
+            workflow_template_id: templateId,
+            sequence_order: 1,
+            operation_name: String(args.step.operation_name),
+            kind: String(args.step.kind),
+            label: String(args.step.label),
+            op: String(args.step.operation_name),
+            metadata: { kind: String(args.step.kind), label: String(args.step.label) },
+          },
+        ];
         return {
           ok: true,
           workflow_template_id: templateId,
@@ -1192,7 +1266,9 @@ describe('TemplatesModule (Workflow Studio)', () => {
       await user.click(await screen.findByText('Duplicate step'));
       await waitFor(() => expect(duplicateStepSpy).toHaveBeenCalled());
       await waitFor(() => {
-        expect(document.querySelector(`.wf-node.is-active[data-step-id="${duplicatedStepId}"]`)).not.toBeNull();
+        expect(
+          document.querySelector(`.wf-node.is-active[data-step-id="${duplicatedStepId}"]`),
+        ).not.toBeNull();
       });
 
       await user.click(screen.getByTitle('Step actions'));
@@ -1212,7 +1288,8 @@ describe('TemplatesModule (Workflow Studio)', () => {
       await user.click(screen.getByTitle('Step actions'));
       await user.click(await screen.findByText('Duplicate step'));
       await waitFor(() => expect(duplicateStepSpy).toHaveBeenCalled());
-      const args = duplicateStepSpy.mock.calls[0]?.[0] as apiMod.DuplicateWorkflowTemplateStepArgs | undefined;
+      const args = duplicateStepSpy.mock.calls[0]?.[0] as
+        apiMod.DuplicateWorkflowTemplateStepArgs | undefined;
       expect(args?.workflow_template_id).toBeTruthy();
       expect(args?.workflow_template_step_id).toBeTruthy();
     });
@@ -1239,9 +1316,7 @@ describe('TemplatesModule (Workflow Studio)', () => {
   describe('W22 paired projection view (workflow_template_directory)', () => {
     it('renders palette template cards with run-count chips sourced from the directory projection', async () => {
       renderWithProviders(<TemplatesModule />, { capabilities: ['all'] });
-      await waitFor(() =>
-        expect(screen.getByText('Exampleparcel KSA inbound intake')).toBeInTheDocument(),
-      );
+      await waitFor(() => expect(screen.getByText('Exampleparcel KSA inbound intake')).toBeInTheDocument());
       // The seed has multiple workflow_runs anchored to tpl_intake_exampleparcel
       // (WFR-3221, WFR-3218, WFR-3217, WFR-3215), so the palette card for
       // Exampleparcel KSA inbound intake should display "<n> runs" chip from the
