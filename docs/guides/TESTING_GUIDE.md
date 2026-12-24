@@ -141,6 +141,8 @@ The [CI workflow](../../.github/workflows/public-ci.yml) calls
 [Android Detox](../../.github/workflows/fieldops-android-detox.yml) for both jobs in the
 [full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators.
 A successful scheduled or manual signed build on `main` also runs the smoke against that build's artifact.
+Stored signed builds last seven days. When all of them have expired, run `fieldops-android-ci.yml` on `main` by hand:
+it then accepts the merged pull request's `ci-gate`, because the full suite cannot pass without a stored build.
 Both jobs install the root workspace Detox and Jest dependencies through the
 [shared CI dependency action](../../.github/actions/ci-workspace-dependencies/action.yml).
 

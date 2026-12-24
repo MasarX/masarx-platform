@@ -42,6 +42,7 @@ import {
   listMissingMobileV2PodArtifactMethods,
   type MobileV2PodArtifactCaptureInput,
   type MobileV2PodArtifactKind,
+  type MobileV2PodArtifactLocation,
   type MobileV2PodCapturedArtifact,
   type MobileV2SignaturePoint,
 } from "./mobile-v2-pod-artifacts";
@@ -180,6 +181,8 @@ export interface MobileV2PodScreenProps {
   readonly customerName?: string;
   /** Recipient phone shown in the OTP step sub-line. */
   readonly customerPhone?: string;
+  /** Dials the customer from the OTP step. */
+  readonly onCallCustomer?: () => void;
   /** COD amount due, rendered in the COD step. */
   readonly codAmount?: number;
   readonly codCurrency?: string | null;
@@ -666,6 +669,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
             strings={strings}
             locale={props.locale ?? "en"}
             ctx={wizardCtx}
+            onCallCustomer={props.onCallCustomer}
             artifacts={artifacts}
             captureError={captureError}
             capturingKind={capturingKind}
@@ -1168,6 +1172,7 @@ function PodStepBody(props: {
   readonly onClearScans: () => void;
   readonly otpCode: string;
   readonly onOtpCodeChange: (code: string) => void;
+  readonly onCallCustomer?: () => void;
   readonly codTenderedAmount: number;
   readonly onCodTenderedAmountChange: (amount: number) => void;
   readonly onOpenCameraCapture: (method: MobileV2PodMethod, kind: MobileV2PodArtifactKind) => Promise<void>;
@@ -1202,6 +1207,7 @@ function PodStepBody(props: {
           theme={props.theme}
           strings={props.strings}
           taken={hasArtifact("photo", "photo")}
+          location={props.artifacts.find((artifact) => artifact.method === "photo" && artifact.kind === "photo")?.location ?? null}
           busy={props.capturingKind === "photo"}
           captureError={props.captureError}
           cameraOpen={props.cameraCapture?.method === "photo"}
@@ -1224,7 +1230,7 @@ function PodStepBody(props: {
         />
       );
     case "otp":
-      return <PodOtpBody theme={props.theme} strings={props.strings} code={props.otpCode} onChangeCode={props.onOtpCodeChange} />;
+      return <PodOtpBody theme={props.theme} strings={props.strings} code={props.otpCode} onChangeCode={props.onOtpCodeChange} onCallCustomer={props.onCallCustomer} />;
     case "id":
       return (
         <PodIdBody
@@ -1460,11 +1466,13 @@ function PodScanBody(props: {
   );
 }
 
-/** PodPhoto — tap-to-capture parcel photo tile + geo-tag chips. */
+/** PodPhoto — tap-to-capture parcel photo tile + status chips. */
 function PodPhotoBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
   readonly taken: boolean;
+  /** Where the registered photo was taken; null when the device gave no position. */
+  readonly location: MobileV2PodArtifactLocation | null;
   readonly busy: boolean;
   readonly captureError: string | null;
   readonly cameraOpen: boolean;
@@ -1495,12 +1503,11 @@ function PodPhotoBody(props: {
         />
       ) : null}
       <FxRow gap={MOBILE_V2_SPACING.lg} wrap>
-        <FxChip theme={t} tone="info" dense icon="pin">
-          {props.strings.pod.geoTagged}
-        </FxChip>
-        <FxChip theme={t} dense mono>
-          26.4 N / 50.1 E
-        </FxChip>
+        {props.location != null ? (
+          <FxChip theme={t} tone="info" dense icon="pin">
+            {props.strings.pod.geoTagged}
+          </FxChip>
+        ) : null}
         {props.taken ? (
           <FxChip theme={t} tone="success" dense icon="check">
             {props.strings.pod.registered}
@@ -1748,6 +1755,8 @@ function PodOtpBody(props: {
   readonly strings: FieldOpsStrings;
   readonly code: string;
   readonly onChangeCode: (code: string) => void;
+  /** Dials the customer, who holds the code. Absent when the stop has no phone. */
+  readonly onCallCustomer?: () => void;
 }): React.ReactElement {
   const t = props.theme;
   const [focused, setFocused] = React.useState(false);
@@ -1827,15 +1836,17 @@ function PodOtpBody(props: {
         <FxButton theme={t} variant="ghost" size="sm" onPress={() => setCode("")}>
           {props.strings.pod.clear}
         </FxButton>
-        <FxButton theme={t} variant="ghost" size="sm" icon="message">
-          {props.strings.pod.resendSms}
-        </FxButton>
+        {props.onCallCustomer !== undefined ? (
+          <FxButton theme={t} variant="ghost" size="sm" icon="phone" onPress={props.onCallCustomer}>
+            {props.strings.pod.callCustomer}
+          </FxButton>
+        ) : null}
       </FxRow>
     </FxCard>
   );
 }
 
-/** PodId — national-ID match card with scan / in-person confirm actions. */
+/** PodId — national-ID match card with the scan action. The server requires a registered ID photo. */
 function PodIdBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
@@ -1907,9 +1918,6 @@ function PodIdBody(props: {
           onPress={props.onOpenCamera}
         >
           {props.captured ? props.strings.pod.idRegistered : props.strings.pod.scanId}
-        </FxButton>
-        <FxButton theme={t} variant="ghost" full icon="user" size="md">
-          {props.strings.pod.confirmInPerson}
         </FxButton>
       </FxCol>
       {props.captureError !== null ? (
