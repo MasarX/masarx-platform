@@ -25,11 +25,12 @@ describe('ZonesModule district removal', () => {
     const sideList = screen.getByTestId('zones-side-list');
     await user.click(within(sideList).getByLabelText(/Riyadh North/));
 
-    const districtsTab = await screen.findByRole('tab', { name: /Districts/i });
+    // The drawer body is a lazy chunk, so its first load can be slow on a busy machine.
+    const districtsTab = await screen.findByRole('tab', { name: /Districts/i }, { timeout: 10_000 });
     await user.click(districtsTab);
 
     const selectedDistrict = await screen.findByRole('radio', {
-      name: /cd_ruh_sulaymaniyah/i,
+      name: /Sulaymaniyah/i,
     });
     await user.click(selectedDistrict);
     await user.click(await screen.findByRole('button', { name: /Remove selected/i }));

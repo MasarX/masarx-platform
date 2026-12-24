@@ -5,14 +5,7 @@ const messages = {
       notProvided: 'Not provided',
     },
     chip: {
-      missing: '{category}/{value} (missing)',
-      offer: 'offer: {status}',
-      award: 'award: {status}',
-      contract: 'contract: {status}',
-      request: 'request: {status}',
       score: 'score: {score}',
-      status: 'status: {status}',
-      capabilityMissing: '{capability} · {status} (missing)',
     },
     tabs: {
       offers: 'Offers',
@@ -48,8 +41,7 @@ const messages = {
       title: 'Award offer · {id}',
     },
     cancelAward: {
-      hintBefore: 'Provide a cancellation reason. The participant (',
-      hintAfter: ') will be notified and the linked contract (if any) drops to',
+      hint: 'Give a reason for the cancellation. {name} will be told, and any linked contract is ended.',
       reason: 'Cancellation reason',
       placeholder: 'Customer postponed rollout, capacity reallocated, …',
       title: 'Cancel award · {id}',
@@ -141,6 +133,8 @@ const messages = {
       },
     },
     field: {
+      timeLeft: 'Time left',
+      participantId: 'Participant ID',
       offerNo: 'Offer #',
       bidder: 'Bidder',
       lane: 'Lane',
@@ -215,16 +209,10 @@ const messages = {
     },
   },
   participantApplications: {
-    chip: {
-      missing: '{category}/{value} (missing)',
-      status: 'status: {status}',
-      listing: 'listing: {status}',
-      compliance: 'compliance: {status}',
-    },
     docs: {
       unavailableTitle: 'Document request options are not available',
       unavailableHint: 'Request-docs review actions require configured document options before they can be used.',
-      intro: 'Request additional documents from the applicant. The application stays pending while the requested document list is recorded on the canonical participant request.',
+      intro: 'Request additional documents from the applicant. The application stays pending while you wait for them.',
       documents: 'Documents to request',
       note: 'Note to applicant',
       notePlaceholder: 'Optional context for the applicant',
@@ -261,8 +249,7 @@ const messages = {
     },
     reject: {
       hintBefore: 'Provide a rejection reason. The applicant (',
-      hintMiddle: ') will be notified and the saved decision writes',
-      hintAfter: ' alongside the decision row.',
+      hintMiddle: ') will be notified, and the reason is saved with the decision.',
       reason: 'Rejection reason',
       placeholder: 'Incomplete commercial registration, …',
       title: 'Reject application · {name}',
@@ -271,7 +258,7 @@ const messages = {
     partner: {
       readback: 'Approved partner readback',
       profile: 'Approved partner profile',
-      approveFirst: 'Approve this application to materialize the partner profile.',
+      approveFirst: 'Approve this application to create the partner profile.',
       denied: 'Approved partner profile details require marketplace access.',
       loading: 'Loading approved partner profile...',
       error: 'Could not load the approved partner profile.',
@@ -292,6 +279,8 @@ const messages = {
       reviewActions: 'Review actions',
     },
     action: {
+      approveNamed: 'Approve {name}',
+      review: 'Review',
       requestDocs: 'Request docs',
       requestAdditionalDocs: 'Request additional documents',
     },
@@ -341,8 +330,8 @@ const messages = {
       typesInQueue: 'participant types in queue',
     },
     filter: {
-      aria: 'Participant applications status filter',
-      all: 'all',
+      aria: 'Applications by status',
+      all: 'All',
     },
   },
   geocoding: {
@@ -414,9 +403,6 @@ const messages = {
       canonical: 'Canonical refs',
       policy: 'Policy & attempts',
       aria: 'Geocoding tabs',
-    },
-    chip: {
-      missing: '{category}/{value} (missing)',
     },
     action: {
       linkedUnavailable: 'Linked shipment unavailable',
@@ -498,6 +484,9 @@ const messages = {
       recentAttempts: 'Recent geocoding attempts',
     },
     map: {
+      show: 'Show map',
+      hide: 'Hide map',
+      folded: 'Nothing to plot yet, so the map is hidden.',
       addressTitle: 'Address geocode map',
       addressEmpty: 'No coordinate is available for this address yet.',
       geocodeTitle: 'Geocode coordinate map',

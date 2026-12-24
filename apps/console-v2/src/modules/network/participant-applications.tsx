@@ -44,12 +44,14 @@ import {
   ui_list_resource_v1,
 } from '@/lib/api';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { fill, useI18n, useT } from '@/lib/i18n';
+import { fill, useI18n } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { lookupRow } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
+import { NetworkChip, ViewTabs, useNetworkLabel, useOpenFocusedRow } from './_network-labels';
 import { useQueryClient } from '@tanstack/react-query';
 
 const DEFAULT_EXCLUDED_TYPE_KEYS = ['freelancer_driver'] as const;
@@ -208,52 +210,11 @@ function requestDocsEvidenceMatches(
   );
 }
 
-// ────────── Canonical-tone chip helper ──────────
-//
-// Status tone palette is sourced strictly from the
-// `marketplace_participant_request_status` lookup category — no inline
-// `STATUS_TONE` Record. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT).
-// Missing canonical rows render a danger-toned "missing" chip so the gap
-// is visible to operators rather than silently masked by a neutral
-// fallback. `labelOverride` lets a callsite keep an FE-prefixed label
-// (e.g. `status: pending`) while still resolving the tone from canonical.
-function CanonicalChip({
-  category,
-  value,
-  className,
-  labelOverride,
-  rows,
-}: {
-  category: string;
-  value: string;
-  className?: string;
-  labelOverride?: string;
-  rows?: LookupValueRow[];
-}) {
-  const t = useT();
-  const row =
-    category === 'marketplace_participant_request_status' && rows
-      ? resolveStatusLookupRow(rows, value)
-      : lookupRow(category, value);
-  if (!row) {
-    return (
-      <Chip
-        label={fill(t('participantApplications.chip.missing'), { category, value })}
-        kind="danger"
-        size="xs"
-        className={className}
-      />
-    );
-  }
-  return (
-    <Chip
-      label={labelOverride ?? row.label}
-      kind={(row.tone as ChipKind | undefined) ?? 'neutral'}
-      size="xs"
-      className={className}
-    />
-  );
-}
+// Saved views keyed on the raw columns keep working on the named ones.
+const APPLICATION_COLUMN_KEYS = {
+  requested_participant_type_key: 'type_label',
+  status: 'status_label',
+};
 
 function RequestParticipantDocsModalBody({
   docKinds,
@@ -269,7 +230,8 @@ function RequestParticipantDocsModalBody({
   const [documents, setDocuments] = useState<string[]>(defaultDocKind ? [defaultDocKind] : []);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const t = useT();
+  const { t, locale } = useI18n();
+  const label = useNetworkLabel();
 
   useEffect(() => {
     if (documents.length === 0 && defaultDocKind) setDocuments([defaultDocKind]);
@@ -313,10 +275,10 @@ function RequestParticipantDocsModalBody({
                 style={{ padding: 0, border: 0, background: 'transparent', cursor: 'pointer' }}
               >
                 <Chip
-                  label={doc.label}
+                  label={locale === 'ar' ? label(PARTICIPANT_DOC_KIND_CATEGORY, doc.value) : doc.label}
                   kind={selected ? 'info' : 'neutral'}
                   size="xs"
-                  className={selected ? 'mono is-active' : 'mono'}
+                  className={selected ? 'is-active' : undefined}
                 />
               </button>
             );
@@ -383,7 +345,8 @@ type StatusFilter = string | typeof STATUS_FILTER_ALL;
 export function ParticipantApplicationsModule() {
   const identity = useIdentity();
   const { scope } = identity;
-  const { t, fmtNumber, fmtDateTime, fmtList } = useI18n();
+  const { t, locale, fmtNumber, fmtDateTime, fmtList } = useI18n();
+  const label = useNetworkLabel();
   const drawer = useDrawer();
   const modal = useModal();
   const queryClient = useQueryClient();
@@ -395,6 +358,7 @@ export function ParticipantApplicationsModule() {
   const canApplyReviewInScope = canReview && hasPlatformReviewScope;
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(STATUS_FILTER_ALL);
+  const [approvingIds, setApprovingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [activeDrawerRow, setActiveDrawerRow] = useState<ParticipantRequestRow | null>(null);
 
   // Canonical SSOT: status filter chip set derives from
@@ -416,10 +380,6 @@ export function ParticipantApplicationsModule() {
       ? normalizeLookupRows(liveRows)
       : getLookups('marketplace_participant_request_status') ?? [];
   }, [statusLookupQuery.data?.rows]);
-  const statusFilterValues = useMemo<string[]>(
-    () => [STATUS_FILTER_ALL, ...statusLookupRows.map((r) => String(r.value))],
-    [statusLookupRows]
-  );
   const participantDocKindQuery = useResourceList<LookupValueRow>(
     'lookup_values',
     {
@@ -485,10 +445,16 @@ export function ParticipantApplicationsModule() {
     return map;
   }, [approvedPartnersQuery.data?.rows]);
 
-  const filteredRows = useMemo(() => {
-    if (statusFilter === 'all') return rows;
-    return rows.filter((r) => String(r.status ?? '').toLowerCase() === statusFilter);
-  }, [rows, statusFilter]);
+  type ApplicationTableRow = ParticipantRequestRow & { type_label: string; status_label: string };
+  const filteredRows = useMemo<ApplicationTableRow[]>(() => {
+    const named = rows.map((r) => ({
+      ...r,
+      type_label: label('participant_type', r.requested_participant_type_key),
+      status_label: label('marketplace_participant_request_status', r.status),
+    }));
+    if (statusFilter === 'all') return named;
+    return named.filter((r) => String(r.status ?? '').toLowerCase() === statusFilter);
+  }, [rows, statusFilter, label]);
 
   // ── KPI metrics ──────────────────────────────────────────────────────
   // W27 Cycle D Network closure (P2 #10): canonical status iteration —
@@ -535,6 +501,12 @@ export function ParticipantApplicationsModule() {
   // parameter schema (`decision ∈ approve|reject`; `metadata.reason` is
   // free-form). The FE passes them through as-is. SSOT is the backend RPC
   // parameter contract, not a FE-side lookup.
+  const statusTone = useCallback(
+    (status: string | null | undefined) =>
+      (resolveStatusLookupRow(statusLookupRows, String(status ?? ''))?.tone as ChipKind | undefined) ?? undefined,
+    [statusLookupRows],
+  );
+
   const reviewActionsForRow = useCallback(
     (row: ParticipantRequestRow): string[] => {
       const statusRow = row.status
@@ -560,9 +532,9 @@ export function ParticipantApplicationsModule() {
           : t('participantApplications.reason.platformScope');
       }
       if (canApplyReviewAction(row, action)) return undefined;
-      return fill(t('participantApplications.reason.statusBlocks'), { status: row.status || t('participantApplications.value.unknown'), action });
+      return fill(t('participantApplications.reason.statusBlocks'), { status: row.status ? label('marketplace_participant_request_status', row.status) : t('participantApplications.value.unknown'), action: label('review_action', action) });
     },
-    [canApplyReviewAction, canApplyReviewInScope, canReview, t],
+    [canApplyReviewAction, canApplyReviewInScope, canReview, label, t],
   );
 
   const bulkReviewDisabledReason = useCallback(
@@ -576,12 +548,12 @@ export function ParticipantApplicationsModule() {
       return blocked
         ? fill(t('participantApplications.reason.bulkBlocked'), {
             id: blocked.id,
-            status: blocked.status || t('participantApplications.value.unknown'),
-            action,
+            status: blocked.status ? label('marketplace_participant_request_status', blocked.status) : t('participantApplications.value.unknown'),
+            action: label('review_action', action),
           })
         : undefined;
     },
-    [canApplyReviewAction, canApplyReviewInScope, canReview, t],
+    [canApplyReviewAction, canApplyReviewInScope, canReview, label, t],
   );
 
   const readRequestAfterReview = useCallback(
@@ -707,21 +679,28 @@ export function ParticipantApplicationsModule() {
   );
 
   const onApprove = useCallback(
-    (row: ParticipantRequestRow, reason?: string) => {
-      applyReviewDecision(row, 'approve', reason)
+    (row: ParticipantRequestRow, syncDrawer = true) => {
+      setApprovingIds((ids) => new Set(ids).add(row.id));
+      applyReviewDecision(row, 'approve', undefined, { syncDrawer })
         .then(() =>
           pushToast(
             fill(t('participantApplications.toast.approved'), { name: row.organization_name || row.full_name || t('participantApplications.value.application') }),
             'good'
           )
         )
-        .catch((err: Error) => {
+        .catch(() => {
           pushToast(
             t('participantApplications.toast.reviewFailed'),
             'danger'
           );
-          throw err;
-        });
+        })
+        .finally(() =>
+          setApprovingIds((ids) => {
+            const next = new Set(ids);
+            next.delete(row.id);
+            return next;
+          })
+        );
     },
     [applyReviewDecision, t]
   );
@@ -825,9 +804,7 @@ export function ParticipantApplicationsModule() {
             style={{ margin: 0, fontSize: 12, lineHeight: 1.4 }}
           >
             {t('participantApplications.reject.hintBefore')}<bdi>{row.email}</bdi>
-            {t('participantApplications.reject.hintMiddle')}{' '}
-            <code className="mono">decision_metadata.reason</code>{/* i18n-literal-ok: metadata field path */}
-            {t('participantApplications.reject.hintAfter')}
+            {t('participantApplications.reject.hintMiddle')}
           </p>
           <label
             style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11 }}
@@ -913,16 +890,20 @@ export function ParticipantApplicationsModule() {
     (row: ParticipantRequestRow) => {
       const decisionMetadata = objectValue(row.decision_metadata);
       const requestedDocuments = requestedDocumentsFromRow(row);
+      // A reason is a stored code or the reviewer's own words; only codes are renamed.
+      const reasonText = (value: string | null | undefined) =>
+        value && t(`networkLabels.marketplace_participant_review_reason.${value}`, '')
+          ? label('marketplace_participant_review_reason', value)
+          : value || '—';
       const requestedDocumentLabels = requestedDocuments.map((doc) =>
-        lookupLabel(participantDocKindRows, doc),
+        locale === 'ar' ? label(PARTICIPANT_DOC_KIND_CATEGORY, doc) : lookupLabel(participantDocKindRows, doc),
       );
       const kvRows: KvRow[] = [
         { key: 'id', label: t('participantApplications.field.requestNo'), value: row.id, mono: true },
         {
           key: 'requested_participant_type_key',
           label: t('participantApplications.field.type'),
-          value: row.requested_participant_type_key,
-          mono: true,
+          value: label('participant_type', row.requested_participant_type_key),
         },
         { key: 'organization_name', label: t('participantApplications.field.organization'), value: row.organization_name },
         {
@@ -933,7 +914,7 @@ export function ParticipantApplicationsModule() {
         },
         { key: 'full_name', label: t('participantApplications.field.applicant'), value: row.full_name },
         { key: 'email', label: t('participantApplications.field.email'), value: row.email, mono: true },
-        { key: 'status', label: t('participantApplications.field.status'), value: row.status ?? '—', mono: true },
+        { key: 'status', label: t('participantApplications.field.status'), value: label('marketplace_participant_request_status', row.status) },
         {
           key: 'created_at',
           label: t('participantApplications.field.submitted'),
@@ -947,7 +928,7 @@ export function ParticipantApplicationsModule() {
           mono: true,
         },
         { key: 'reviewed_by', label: t('participantApplications.field.reviewedBy'), value: row.reviewed_by ?? '—', mono: true },
-        { key: 'review_reason', label: t('participantApplications.field.reviewReason'), value: row.review_reason ?? '—' },
+        { key: 'review_reason', label: t('participantApplications.field.reviewReason'), value: reasonText(row.review_reason) },
         {
           key: 'invite_redirect_to',
           label: t('participantApplications.field.inviteRedirect'),
@@ -984,8 +965,7 @@ export function ParticipantApplicationsModule() {
             key: 'request_docs_note',
             label: t('participantApplications.field.requestNote'),
             value:
-              row.review_reason ??
-              String(decisionMetadata.note ?? decisionMetadata.reason ?? '—'),
+              reasonText(row.review_reason ?? String(decisionMetadata.note ?? decisionMetadata.reason ?? '')),
           },
           {
             key: 'request_docs_applied_at',
@@ -1047,20 +1027,17 @@ export function ParticipantApplicationsModule() {
             {
               key: 'approved_partner_type',
               label: t('participantApplications.field.type'),
-              value: approvedPartnerType(approvedPartner) || '—',
-              mono: true,
+              value: label('participant_type', approvedPartnerType(approvedPartner)),
             },
             {
               key: 'approved_partner_listing',
               label: t('participantApplications.field.listing'),
-              value: approvedPartner.listing_status ?? '—',
-              mono: true,
+              value: label('partner_listing_status', approvedPartner.listing_status),
             },
             {
               key: 'approved_partner_compliance',
               label: t('participantApplications.field.compliance'),
-              value: approvedPartnerCompliance(approvedPartner) || '—',
-              mono: true,
+              value: label('marketplace_participant_compliance_state', approvedPartnerCompliance(approvedPartner)),
             },
             {
               key: 'approved_partner_contact',
@@ -1083,20 +1060,12 @@ export function ParticipantApplicationsModule() {
             }}
           >
             <ScopePill scopeType="tenant" scopeId={scope.tenant?.id} />
-            {row.status ? (
-              <CanonicalChip
-                category="marketplace_participant_request_status"
-                value={row.status}
-                labelOverride={fill(t('participantApplications.chip.status'), { status: row.status })}
-                rows={statusLookupRows}
-              />
-            ) : null}
-            <Chip
-              label={String(row.requested_participant_type_key)}
-              kind="info"
-              size="xs"
-              className="mono"
+            <NetworkChip
+              category="marketplace_participant_request_status"
+              value={row.status}
+              tone={statusTone(row.status)}
             />
+            <Chip label={label('participant_type', row.requested_participant_type_key)} kind="info" size="xs" />
           </div>
           <KvGrid rows={kvRows} />
 
@@ -1135,17 +1104,17 @@ export function ParticipantApplicationsModule() {
                   size="xs"
                 />
                 {approvedPartner.listing_status ? (
-                  <CanonicalChip
+                  <NetworkChip
                     category="partner_listing_status"
                     value={approvedPartner.listing_status}
-                    labelOverride={fill(t('participantApplications.chip.listing'), { status: String(approvedPartner.listing_status) })}
+                    prefix={t('participantApplications.field.listing')}
                   />
                 ) : null}
                 {approvedPartnerCompliance(approvedPartner) ? (
-                  <CanonicalChip
-                    category="partner_compliance_status"
+                  <NetworkChip
+                    category="marketplace_participant_compliance_state"
                     value={approvedPartnerCompliance(approvedPartner)}
-                    labelOverride={fill(t('participantApplications.chip.compliance'), { status: approvedPartnerCompliance(approvedPartner) })}
+                    prefix={t('participantApplications.field.compliance')}
                   />
                 ) : null}
               </div>
@@ -1180,7 +1149,7 @@ export function ParticipantApplicationsModule() {
               iconName="check"
               kind="primary"
               capability={CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW}
-              disabled={!canApprove}
+              disabled={!canApprove || approvingIds.has(row.id)}
               title={reviewActionDisabledReason(row, 'approve')}
               onClick={() => onApprove(row)}
             />
@@ -1228,7 +1197,10 @@ export function ParticipantApplicationsModule() {
       openRequestDocsModal,
       canApplyReviewAction,
       participantDocKindRows,
-      statusLookupRows,
+      approvingIds,
+      statusTone,
+      label,
+      locale,
       t,
       fmtList,
     ]
@@ -1240,46 +1212,69 @@ export function ParticipantApplicationsModule() {
   }, [activeDrawerRow, openRequestDrawer]);
 
   // ── Columns ──────────────────────────────────────────────────────────
-  const columns = useMemo<Array<DataTableColumn<ParticipantRequestRow>>>(
+  const columns = useMemo<Array<DataTableColumn<ApplicationTableRow>>>(
     () => [
       { key: 'id', label: t('participantApplications.field.requestNo'), mono: true, sortable: true },
       {
-        key: 'requested_participant_type_key',
+        key: 'type_label',
         label: t('participantApplications.field.type'),
         sortable: true,
         filterable: true,
-        render: (raw) => {
-          const v = raw == null ? null : String(raw);
-          return v ? <Chip label={v} kind="info" size="xs" className="mono" /> : <span>—</span>;
-        },
+        searchText: (row) => row.requested_participant_type_key,
       },
       { key: 'organization_name', label: t('participantApplications.field.organization'), sortable: true, filterable: true },
       { key: 'full_name', label: t('participantApplications.field.applicant'), sortable: true, filterable: true },
       { key: 'email', label: t('participantApplications.field.email'), mono: true, sortable: true, filterable: true },
       {
-        key: 'status',
+        key: 'status_label',
         label: t('participantApplications.field.status'),
         sortable: true,
-        filterable: true,
-        render: (raw) => {
-          const v = raw == null ? null : String(raw);
-          return v ? (
-            <CanonicalChip
-              category="marketplace_participant_request_status"
-              value={v}
-              labelOverride={v}
-              rows={statusLookupRows}
-            />
-          ) : (
-            <span>—</span>
-          );
-        },
+        // The views above the table filter by status.
+        filterable: false,
+        render: (_raw, row) => (
+          <NetworkChip
+            category="marketplace_participant_request_status"
+            value={row.status}
+            tone={statusTone(row.status)}
+          />
+        ),
+        searchText: (row) => row.status,
       },
       { key: 'created_at', label: t('participantApplications.field.submitted'), format: 'datetime', sortable: true },
       { key: 'reviewed_at', label: t('participantApplications.field.reviewed'), format: 'datetime', sortable: true },
+      ...(canApplyReviewInScope
+        ? [
+            {
+              key: '_approve',
+              label: t('participantApplications.action.review'),
+              sortable: false,
+              filterable: false,
+              render: (_raw: unknown, row: ApplicationTableRow) =>
+                canApplyReviewAction(row, 'approve') ? (
+                  <Button
+                    label={t('common.approve')}
+                    iconName="check"
+                    kind="primary"
+                    size="sm"
+                    capability={CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW}
+                    disabled={approvingIds.has(row.id)}
+                    ariaLabel={fill(t('participantApplications.action.approveNamed'), {
+                      name: row.organization_name || row.full_name || row.id,
+                    })}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onApprove(row, false);
+                    }}
+                  />
+                ) : null,
+            },
+          ]
+        : []),
     ],
-    [statusLookupRows, t]
+    [approvingIds, canApplyReviewAction, canApplyReviewInScope, onApprove, statusTone, t]
   );
+
+  useOpenFocusedRow(rows, useLatestCallback(openRequestDrawer), canRead);
 
   if (!canRead) {
     return (
@@ -1311,13 +1306,6 @@ export function ParticipantApplicationsModule() {
         titlePlain={t('participantApplications.header.plain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-          <Chip
-            key="src"
-            label="marketplace_participant_requests" // i18n-literal-ok: resource key
-            kind="neutral"
-            size="xs"
-            className="mono"
-          />,
         ]}
       />
 
@@ -1361,37 +1349,27 @@ export function ParticipantApplicationsModule() {
               hint={t('participantApplications.state.noStatusHint')}
             />
           ) : (
-            <div
-              className="dt-toolbar"
-              style={{ borderBottom: '1px solid var(--line)' }}
-              role="tablist"
-              aria-label={t('participantApplications.filter.aria')}
-            >
-              <span className="eyebrow">{t('participantApplications.field.status')}</span>
-              {statusFilterValues.map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  role="tab"
-                  aria-selected={statusFilter === f}
-                  className={`dt-tb-view-tab ${statusFilter === f ? 'is-active' : ''}`}
-                  onClick={() => setStatusFilter(f)}
-                  data-testid={`participant-applications-status-${f}`}
-                >
-                  {f === STATUS_FILTER_ALL ? t('participantApplications.filter.all') : <bdi>{f}</bdi>}
-                </button>
-              ))}
-              <span className="dt-tb-spacer" />
-              <span className="dt-tb-count mono">
-                {`${filteredRows.length}/${rows.length}`}
-              </span>
-            </div>
+            <ViewTabs
+              tabs={[...statusLookupRows.map((row) => String(row.value)), STATUS_FILTER_ALL].map((status) => ({
+                key: status,
+                label:
+                  status === STATUS_FILTER_ALL
+                    ? t('participantApplications.filter.all')
+                    : label('marketplace_participant_request_status', status),
+                count: status === STATUS_FILTER_ALL ? rows.length : statusCountsByValue[status] ?? 0,
+                testId: `participant-applications-status-${status}`,
+              }))}
+              active={statusFilter}
+              onChange={setStatusFilter}
+              ariaLabel={t('participantApplications.filter.aria')}
+            />
           )}
 
-          <DataTable<ParticipantRequestRow>
+          <DataTable<ApplicationTableRow>
             columns={columns}
             rows={filteredRows}
             viewKey="marketplace_participant_requests"
+            legacyColumnKeyMap={APPLICATION_COLUMN_KEYS}
             entityKind="marketplace_participant_request"
             onRowClick={openRequestDrawer}
             rowDeepLink={(r) =>
