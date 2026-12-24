@@ -59,7 +59,7 @@ describe('ExceptionsModule in Arabic', () => {
   it('keeps the English copy and reads Arabic from the catalog', () => {
     expect(englishT('exceptions.denied')).toBe('You do not have permission to view the exceptions queue.');
     expect(englishT('exceptions.readback.done')).toBe('Action completed and the exception queue was refreshed');
-    expect(englishT('exceptions.resolution.evidenceHint')).toBe('Evidence required: add notes before apply.');
+    expect(englishT('exceptions.resolution.evidenceHint')).toBe('Add a note before you apply.');
     expect(englishT('exceptions.actions.bulkReturn')).toBe('Return to branch (preview)');
     expect(ar.exceptions.preview.ready).toBe('المعاينة جاهزة');
     expect(ar.exceptions.actions.applyReschedule).toBe('تطبيق (إعادة الجدولة)');

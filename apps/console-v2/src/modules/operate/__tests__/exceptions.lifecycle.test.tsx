@@ -15,7 +15,7 @@
 //      module does not crash.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { ExceptionsModule } from '@/modules/operate/exceptions';
@@ -245,7 +245,7 @@ describe('ExceptionsModule · NDR resolution lifecycle (OPERATIONS reaudit D2)',
     expect(opts?.dryRun).toBe(true);
     const preview = await screen.findByLabelText('Exception resolution preview');
     expect(preview).toHaveTextContent('Preview ready');
-    expect(preview).toHaveTextContent('reschedule');
+    expect(preview).toHaveTextContent('the decision will be: Reschedule');
     expect(preview).toHaveTextContent('public.ui_execute_dispatch_exception_resolution_v1');
     expect(preview).toHaveTextContent('ndr_policy');
     expect(preview).toHaveTextContent('Passed');
@@ -263,8 +263,29 @@ describe('ExceptionsModule · NDR resolution lifecycle (OPERATIONS reaudit D2)',
 
     const applyBtn = findDrawerButton(/^Apply reschedule$/i);
     expect(applyBtn).toBeDisabled();
-    expect(screen.getByText('Evidence required')).toBeInTheDocument();
-    expect(screen.getByText('Evidence required: add notes before apply.')).toBeInTheDocument();
+    expect(applyBtn).toHaveTextContent('Apply');
+    expect(screen.getByText('Add a note before you apply.')).toBeVisible();
+    expect(document.querySelector('.drawer textarea')).toBeRequired();
+    // Nothing has been typed yet, so nothing may look like a failure.
+    expect(document.querySelector('.drawer .state--error, .drawer [role="alert"]')).toBeNull();
+    expect(document.querySelector('.drawer [aria-invalid="true"]')).toBeNull();
+  });
+
+  it('puts the decision before the evidence and keeps all six tabs', async () => {
+    renderWithProviders(<ExceptionsModule />, { identity: exceptionReturnOperatorIdentity });
+    await openFirstTaskDrawer();
+    const drawer = document.querySelector('.drawer') as HTMLElement;
+    const tabs = within(drawer).getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent?.replace(/\d+$/, '').trim())).toEqual([
+      'Attempts',
+      'Shipment',
+      'Events',
+      'Related tasks',
+      'Decisions',
+      'Audit',
+    ]);
+    const apply = findDrawerButton(/^Apply reschedule$/i);
+    expect(apply.compareDocumentPosition(tabs[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('Apply fires ui_execute_dispatch_exception_resolution_v1 without dryRun and invalidates tasks', async () => {
@@ -463,7 +484,7 @@ describe('ExceptionsModule · NDR resolution lifecycle (OPERATIONS reaudit D2)',
 
     const readback = await screen.findByLabelText('Exception resolution status');
     expect(readback).toHaveTextContent('updated (completed)');
-    expect(readback).toHaveTextContent('reschedule');
+    expect(readback).toHaveTextContent('Reschedule');
   });
 
   it('Bulk confirm apply gates success on each refreshed backend readback', async () => {
@@ -483,7 +504,7 @@ describe('ExceptionsModule · NDR resolution lifecycle (OPERATIONS reaudit D2)',
 
     const readback = await screen.findByLabelText('Exception resolution status');
     expect(readback).toHaveTextContent('updated (completed)');
-    expect(readback).toHaveTextContent('reschedule');
+    expect(readback).toHaveTextContent('Reschedule');
   });
 
   it('Return to branch preview sends canonical hold_at_branch action', async () => {

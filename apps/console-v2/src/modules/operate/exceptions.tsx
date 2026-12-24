@@ -44,6 +44,7 @@ import { catalogLabel } from '@/lib/decision-labels';
 import { lookupRow } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import './exceptions.css';
 import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 
 // Wave 6 schema-drift remediation (OPERATIONS Section 4):
@@ -138,6 +139,26 @@ function formatSlaCountdown(
   return { label: fill(t('exceptions.sla.inDays'), { n: Math.floor(ms / 86_400_000) }), tone: 'good' };
 }
 
+type FmtNumber = (value: number, options?: Intl.NumberFormatOptions) => string;
+
+/** "20 min late", "5 hr late", "3 days late": the unit a person would say. Null while the task is on time. */
+export function lateLabel(iso: string, fmtNumber: FmtNumber, t: Translate = englishT, nowMs: number = Date.now()): string | null {
+  const minutes = Math.floor((nowMs - new Date(iso).getTime()) / 60_000);
+  if (!(nowMs > new Date(iso).getTime())) return null;
+  const [value, unit] =
+    minutes < 60 ? [Math.max(1, minutes), 'minute'] : minutes < 48 * 60 ? [Math.floor(minutes / 60), 'hour'] : [Math.floor(minutes / 1440), 'day'];
+  return fill(t('exceptions.sla.late'), {
+    time: fmtNumber(value as number, { style: 'unit', unit: unit as string, unitDisplay: 'short' }),
+  });
+}
+
+/** How long is left or how late it is, as a chip. Shared by the queue and the task panel. */
+function DueChip({ iso, warnMinutes }: { iso: string; warnMinutes: number }) {
+  const { t, fmtNumber } = useI18n();
+  const { label, tone } = formatSlaCountdown(iso, warnMinutes, t);
+  return <Chip size="xs" kind={tone} label={lateLabel(iso, fmtNumber, t) ?? label} />;
+}
+
 interface BulkSummaryRow extends Record<string, unknown> {
   task_id: string;
   shipment_id?: string;
@@ -193,7 +214,7 @@ const NDR_RETURN_TO_BRANCH_ACTION = 'hold_at_branch';
 function ndrActionLabel(action: string, t: Translate = englishT): string {
   if (action === NDR_RETURN_TO_BRANCH_ACTION) return t('exceptions.returnToBranch');
   const row = lookupRow('ndr_action', action) as { label?: string } | null;
-  return row?.label ?? action.replace(/_/g, ' ');
+  return row?.label ?? recommendationLabel(action, t, action.replace(/_/g, ' '));
 }
 
 // CLAIM-OPERATIONS-WIRING (Phase C1) — recommendation chip per task row.
@@ -239,7 +260,7 @@ function RecommendedChip({ task }: { task: TaskRow }) {
   return <Chip size="xs" kind={tone} label={recommendationLabel(data, t)} />;
 }
 
-function recommendationLabel(action: string, t: Translate) {
+function recommendationLabel(action: string, t: Translate, fallback = t('exceptions.recommendation.other')) {
   switch (action) {
     case 'retry':
     case 'reattempt':
@@ -257,7 +278,7 @@ function recommendationLabel(action: string, t: Translate) {
     case 'return_to_sender':
       return t('exceptions.recommendation.sender_return');
     default:
-      return catalogLabel(t, 'exceptions.recommendation', action) ?? t('exceptions.recommendation.other');
+      return catalogLabel(t, 'exceptions.recommendation', action) ?? fallback;
   }
 }
 
@@ -309,13 +330,12 @@ export function ExceptionsModule() {
           if (slaWarnMinutes == null) {
             return <span className="state__hint" title={t('exceptions.sla.unavailable')}>—</span>;
           }
-          const { label, tone } = formatSlaCountdown(iso, slaWarnMinutes, t);
           return (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
               <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
                 {fmtTime(iso, HOUR_MINUTE)}
               </span>
-              <Chip size="xs" kind={tone} label={label} />
+              <DueChip iso={iso} warnMinutes={slaWarnMinutes} />
             </span>
           );
         },
@@ -527,16 +547,19 @@ export function ExceptionsModule() {
     };
 
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+      <div className="exception-decide">
+        <div className="exception-decide__choices" role="group" aria-label={t('exceptions.resolution.options')}>
           {allowed.map((a) => (
             <button
               key={a}
               type="button"
-              className={`chip ${a === chosen ? 'chip--info' : ''}`}
-              style={{ cursor: 'pointer', padding: '6px 10px' }}
-              title={a}
-              onClick={() => setChosen(a)}
+              className="btn exception-decide__choice"
+              aria-pressed={a === chosen}
+              onClick={() => {
+                setChosen(a);
+                // A preview describes one decision; do not leave it standing under another.
+                setPreviewReadback(null);
+              }}
             >
               {ndrActionLabel(a, t)}
             </button>
@@ -545,11 +568,7 @@ export function ExceptionsModule() {
         <div className="field">
           <label htmlFor={`${fieldId}-notes`} className="field__label">
             {t('exceptions.resolution.notes')}
-            {task.evidence_required ? (
-              <span className="mono" style={{ color: 'var(--ink-3)', marginInlineStart: '6px' }}>
-                {t('exceptions.resolution.required')}
-              </span>
-            ) : null}
+            {task.evidence_required ? <> {t('exceptions.resolution.required')}</> : null}
           </label>
           <textarea
             id={`${fieldId}-notes`}
@@ -557,9 +576,14 @@ export function ExceptionsModule() {
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder={t('exceptions.resolution.notesPlaceholder')}
+            required={task.evidence_required}
+            aria-describedby={`${fieldId}-next`}
           />
+          <p id={`${fieldId}-next`} className="exception-decide__hint">
+            {t(evidenceMissing ? 'exceptions.resolution.evidenceHint' : 'exceptions.resolution.optionsHint')}
+          </p>
         </div>
-        <div style={{ display: 'flex', gap: '8px', width: '100%', flexWrap: 'wrap' }}>
+        <div className="exception-decide__actions">
           <ExceptionActionButton
             label={t('common.escalate')}
             iconName="warn"
@@ -606,34 +630,30 @@ export function ExceptionsModule() {
             onClick={() => void applyCurrentResolution()}
           />
         </div>
-        {evidenceMissing ? (
-          <StateView
-            kind="error"
-            title={t('exceptions.resolution.evidenceTitle')}
-            hint={t('exceptions.resolution.evidenceHint')}
-          />
-        ) : null}
         {previewReadback ? (
           <section
             className="panel"
             aria-label={t('exceptions.preview.label')}
             style={{ display: 'grid', gap: '8px', padding: '10px' }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <Chip size="sm" kind="info" label={t('exceptions.preview.ready')} />
-              <span className="state__hint">
+              <span>
                 {fill(t('exceptions.preview.willApply'), { action: ndrActionLabel(previewReadback.action, t) })}
               </span>
             </div>
-            <div className="card">
-              <Kv k={t('exceptions.kv.task')} v={<span className="mono">{previewReadback.taskLabel}</span>} />
-              <Kv k={t('exceptions.kv.action')} v={ndrActionLabel(previewReadback.action, t)} />
-              <Kv k={t('exceptions.kv.canonicalPath')} v={previewReadback.canonicalEntrypoint} />
-              <Kv k={t('exceptions.kv.policy')} v={previewReadback.policy} />
-              <Kv k={t('exceptions.kv.policyCheck')} v={previewReadback.settingsResolutionId !== '-' ? t('exceptions.values.passed') : t('exceptions.values.pending')} />
-              <Kv k={t('exceptions.kv.previewStatus')} v={previewReadback.applyStatus || 'preview' /* i18n-literal-ok: apply_status token */} />
-              <Kv k={t('exceptions.kv.rowsAffected')} v={String(previewReadback.resultCount)} />
-            </div>
+            <details className="exception-details">
+              <summary>{t('exceptions.preview.details')}</summary>
+              <div className="card">
+                <Kv k={t('exceptions.kv.task')} v={<span className="mono">{previewReadback.taskLabel}</span>} />
+                <Kv k={t('exceptions.kv.action')} v={ndrActionLabel(previewReadback.action, t)} />
+                <Kv k={t('exceptions.kv.canonicalPath')} v={previewReadback.canonicalEntrypoint} />
+                <Kv k={t('exceptions.kv.policy')} v={previewReadback.policy} />
+                <Kv k={t('exceptions.kv.policyCheck')} v={previewReadback.settingsResolutionId !== '-' ? t('exceptions.values.passed') : t('exceptions.values.pending')} />
+                <Kv k={t('exceptions.kv.previewStatus')} v={previewReadback.applyStatus || 'preview' /* i18n-literal-ok: apply_status token */} />
+                <Kv k={t('exceptions.kv.rowsAffected')} v={String(previewReadback.resultCount)} />
+              </div>
+            </details>
           </section>
         ) : null}
         {error ? <StateView kind="error" hint={error} /> : null}
@@ -660,42 +680,28 @@ export function ExceptionsModule() {
     ];
 
     const tabs: RelatedTab[] = [
-      // W56-B-2 closure (F6) — Shipment tab is now a React component
-      // (ShipmentSnapshotTab) that consumes the canonical
-      // `useResourceList<Record<string, unknown>>('shipments')` registry seam
-      // instead of `api.seed.shipments()`.
-      { id: 'shipment', label: t('exceptions.tabs.shipment'), count: 1, render: () => <ShipmentSnapshotTab task={task} /> },
       // CLAIM-OPERATIONS-WIRING (Phase C1) — Attempts + Events tabs now use
       // canonical resource registry (`useResourceList('task_events')`) instead
       // of `api.seed.taskEvents()`. Both surfaces are React components so the
       // hook can subscribe to the correct query key.
       { id: 'attempts', label: t('exceptions.tabs.attempts'), count: task.attempt_count ?? 0, render: () => <AttemptsTab task={task} /> },
+      // W56-B-2 closure (F6) — Shipment tab is now a React component
+      // (ShipmentSnapshotTab) that consumes the canonical
+      // `useResourceList<Record<string, unknown>>('shipments')` registry seam
+      // instead of `api.seed.shipments()`.
+      { id: 'shipment', label: t('exceptions.tabs.shipment'), render: () => <ShipmentSnapshotTab task={task} /> },
       { id: 'task_events', label: t('exceptions.tabs.events'), render: () => <TaskEventsTab task={task} /> },
       { id: 'related', label: t('exceptions.tabs.related'), render: () => renderRelatedTasksTab(task, t) },
       { id: 'decisions', label: t('exceptions.tabs.decisions'), render: () => renderDecisionsTab(task, t) },
       { id: 'audit', label: t('exceptions.tabs.audit'), render: () => renderAuditTab(task, t) },
     ];
 
+    // Decide first; the task's own record folds away below it.
     const summary: ReactNode = (
       <div className="rail-body" style={{ paddingBottom: 0 }}>
-        <h4 className="eyebrow">{t('exceptions.detail.task')}</h4>
-        <KvGrid
-          rows={summaryRows}
-          onEdit={async (key, value) => {
-            if (key === 'status') {
-              await transition.mutateAsync({ taskId: task.id, transition: { next_status: String(value) } });
-            }
-            pushToast(fill(t('exceptions.toast.saved'), { key }), 'good');
-          }}
-        />
-        <h4 className="eyebrow" style={{ marginTop: '14px' }}>
-          {t('exceptions.resolution.options')}
-        </h4>
-        <p className="state__hint" style={{ marginTop: '6px' }}>
-          {t('exceptions.resolution.optionsHint')}
-        </p>
-        <ExceptionResolutionControls task={task} />
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
+        <div className="exception-facts">
+          {task.sla_due_at && slaWarnMinutes != null ? <DueChip iso={task.sla_due_at} warnMinutes={slaWarnMinutes} /> : null}
+          <span>{fill(t('exceptions.detail.tries'), { count: fmtNumber(task.attempt_count ?? 0) })}</span>
           <Button
             label={t('exceptions.actions.openShipment')}
             iconName="package"
@@ -704,10 +710,27 @@ export function ExceptionsModule() {
             onClick={openLinkedShipment}
           />
         </div>
+        <h4 className="eyebrow">{t('exceptions.resolution.options')}</h4>
+        <p className="exception-suggested">
+          {t('exceptions.resolution.suggested')} <RecommendedChip task={task} />
+        </p>
+        <ExceptionResolutionControls task={task} />
+        <details className="exception-details">
+          <summary><h4 className="eyebrow">{t('exceptions.detail.task')}</h4></summary>
+          <KvGrid
+            rows={summaryRows}
+            onEdit={async (key, value) => {
+              if (key === 'status') {
+                await transition.mutateAsync({ taskId: task.id, transition: { next_status: String(value) } });
+              }
+              pushToast(fill(t('exceptions.toast.saved'), { key }), 'good');
+            }}
+          />
+        </details>
       </div>
     );
 
-    return <RelatedRail summary={summary} tabs={tabs} defaultTab="shipment" />;
+    return <RelatedRail summary={summary} tabs={tabs} defaultTab="attempts" />;
   }
 
   // Bulk dry-run summary modal — reuses existing Modal primitive.
@@ -1032,16 +1055,19 @@ function Kv({ k, v }: KvProps) {
 
 // W56-B-2 closure (F6) — converted from `async function renderShipmentTab(task)`
 // (which read `api.seed.shipments()` directly) to a canonical React component
-// that consumes `useResourceList<Record<string, unknown>>('shipments')`. The
-// shipment row is filtered client-side because the task surface holds a
-// shipment id OR a tracking number (legacy projection).
+// that consumes the canonical `shipments` resource.
 function ShipmentSnapshotTab({ task }: { task: TaskRow }): ReactNode {
   const t = useT();
-  const shipmentsQuery = useCompleteResourceList<Record<string, unknown>>('shipments');
+  // One shipment by id: reading the whole tenant to find it does not scale.
+  const shipmentsQuery = useCompleteResourceList<Record<string, unknown>>(
+    'shipments',
+    { filter: { id: task.shipment_id } },
+    { enabled: Boolean(task.shipment_id) },
+  );
   if (!task.shipment_id) return <div className="state__hint">{t('exceptions.snapshot.noShipment')}</div>;
   if (shipmentsQuery.isLoading) return <StateView kind="loading" />;
-  const ships = shipmentsQuery.data?.rows ?? [];
-  const s = ships.find((sh) => sh.id === task.shipment_id || sh.tracking_number === task.shipment_id);
+  if (shipmentsQuery.isError) return <StateView kind="error" onRetry={() => void shipmentsQuery.refetch()} />;
+  const s = shipmentsQuery.data?.rows[0];
   if (!s) return <div className="state__hint">{fill(t('exceptions.snapshot.notFound'), { id: task.shipment_id })}</div>;
   // W13-5 — closes OPERATIONS D3 §6 (Exceptions ShipmentSnapshotTab orphan-toast).
   // Per the deferred decision doc (`__audit__/DECISIONS/SHIPMENTS-DRAWER-CELL-EDITS.md`
@@ -1175,8 +1201,9 @@ async function renderDecisionsTab(task: TaskRow, t: Translate = englishT): Promi
         { key: 'resolved_from', label: t('exceptions.columns.scope') },
         { key: 'settings_resolution_id', label: t('exceptions.columns.resolution'), mono: true },
       ]}
-      rows={rows.length ? rows : all.slice(0, 4)}
+      rows={rows}
       allowSelection={false}
+      emptyText={t('exceptions.events.empty')}
     />
   );
 }
@@ -1194,8 +1221,9 @@ async function renderAuditTab(task: TaskRow, t: Translate = englishT): Promise<R
           { key: 'op', label: t('exceptions.columns.op') },
           { key: 'actor', label: t('exceptions.columns.actor'), mono: true },
         ]}
-        rows={rows.length ? rows : (all as Array<Record<string, unknown>>).slice(0, 4)}
+        rows={rows}
         allowSelection={false}
+        emptyText={t('exceptions.events.empty')}
       />
     );
   } catch {
