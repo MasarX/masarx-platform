@@ -143,26 +143,26 @@ async function expectReturnActionReadback({
   settingsResolutionId?: string;
 }) {
   const panel = await waitFor(() => {
-    const found = document.querySelector('[aria-label="Return action status"]');
+    const found = document.querySelector('[aria-label="What just happened"]');
     expect(found).not.toBeNull();
     return found as HTMLElement;
   });
   const text = panel.textContent ?? '';
   expect(text).toContain('RTB-FIXTURE-001');
   expect(text).toContain(action);
-  expect(text).toContain('Action completed and the returned-to-branch queue was refreshed');
-  expect(text).toContain('Workflow');
-  expect(text).toContain('Policy check');
+  expect(text).toContain('Done. The list is up to date.');
+  expect(text).toContain('Next steps');
+  expect(text).toContain('Rules check');
   expect(text).not.toContain(rpc);
   expect(text).not.toContain(source);
   if (settingsResolutionId) {
     expect(text).toContain('Passed');
     expect(text).not.toContain(settingsResolutionId);
   } else {
-    expect(text).toMatch(/Workflow\s*Pending/);
-    expect(text).toMatch(/Policy check\s*Pending/);
+    expect(text).toMatch(/Next steps\s*Pending/);
+    expect(text).toMatch(/Rules check\s*Pending/);
   }
-  expect(text).toContain('shipment; selected shipment updated');
+  expect(text).toContain('shipment; this one was updated');
   expect(RETURN_LIST_SPY.mock.calls.length).toBeGreaterThan(1);
 }
 
@@ -188,7 +188,7 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     // PageHeader renders title accent "Returned" + plain "to branch". Anchor
     // on the queue pill so the assertion is unambiguous regardless of how many
     // other surfaces also mention the word "Returned".
-    expect(screen.getByText(/Returned shipments queue/)).toBeInTheDocument();
+    expect(screen.getByText(/Waiting for a decision/)).toBeInTheDocument();
   });
 
   it('opens returned shipment context in place from the queue row', async () => {
@@ -232,7 +232,7 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     await waitFor(() => {
       expect(screen.queryByText(/loading/i)).not.toBeInTheDocument();
     }, { timeout: 3000 });
-    const btn = screen.getByRole('button', { name: /Intake scan/i });
+    const btn = screen.getByRole('button', { name: /Scan returns/i });
     expect(btn).toBeDisabled();
     await user.click(btn);
     expect(document.querySelector('.modal')).toBeNull();
@@ -247,7 +247,7 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     await waitForRowsLoaded();
 
     // Open the intake scan modal via the header button.
-    const intakeBtn = screen.getByRole('button', { name: /Intake scan/i });
+    const intakeBtn = screen.getByRole('button', { name: /Scan returns/i });
     await user.click(intakeBtn);
 
     // Type a tracking number (>=4 chars) so submit is enabled.
@@ -258,8 +258,8 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     await user.clear(input);
     await user.type(input, 'SHP-9381201');
 
-    // Click "Record scan".
-    const submitBtn = findModalButton(/^Record scan$/);
+    // Click "Save scan".
+    const submitBtn = findModalButton(/^Save scan$/);
     await user.click(submitBtn);
 
     await waitFor(() => {
@@ -297,11 +297,11 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     expect(rowActionsBtns.length).toBeGreaterThan(0);
     await user.click(rowActionsBtns[0] as HTMLElement);
 
-    // Pick "Re-attempt now" from the command palette.
-    await pickFromPalette(user, /Re-attempt now/i);
+    // Pick "Try again on the next date" from the command palette.
+    await pickFromPalette(user, /Try again on the next date/i);
 
-    // The drawer footer renders "Queue re-attempt"; click it.
-    const queueBtn = await waitFor(() => findDrawerButton(/Queue re-attempt/i));
+    // The drawer footer renders "Try again"; click it.
+    const queueBtn = await waitFor(() => findDrawerButton(/^Try again$/i));
     await user.click(queueBtn);
 
     await waitFor(() => {
@@ -319,7 +319,7 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     expect(payload.source).toBe('returned_to_branch_reattempt');
     expectCanonicalSlotDate(payload);
     await expectReturnActionReadback({
-      action: 'Re-attempt now',
+      action: 'Try again on the next date',
       rpc: 'shipment_amend_cancel_v1',
       source: 'returned_to_branch_reattempt',
       settingsResolutionId: 'srlv_return_fixture',
@@ -338,9 +338,9 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     if (!firstRowCheckbox) throw new Error('No row checkbox');
     await user.click(firstRowCheckbox);
 
-    // Click "Bulk reschedule (preview)".
+    // Click "Reschedule (check only)".
     const bulkPreview = await screen.findByRole('button', {
-      name: /Bulk reschedule \(preview\)/i,
+      name: /Reschedule \(check only\)/i,
     });
     await user.click(bulkPreview);
 
@@ -377,9 +377,9 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     if (!firstRowCheckbox) throw new Error('No row checkbox');
     await user.click(firstRowCheckbox);
 
-    // Click "Bulk re-attempt" (no preview suffix).
+    // Click "Try all again" (no preview suffix).
     const bulkReattempt = await screen.findByRole('button', {
-      name: /^Bulk re-attempt$/i,
+      name: /^Try all again$/i,
     });
     await user.click(bulkReattempt);
 
@@ -405,7 +405,7 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
       expect(invalidate).toHaveBeenCalled();
     });
     await expectReturnActionReadback({
-      action: 'Bulk re-attempt (1)',
+      action: 'Try all again (1)',
       rpc: 'ui_execute_shipment_batch_operation_v1',
       source: 'returned_to_branch_reattempt',
     });
@@ -417,7 +417,7 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     const user = userEvent.setup();
     await waitForRowsLoaded();
 
-    const intakeBtn = screen.getByRole('button', { name: /Intake scan/i });
+    const intakeBtn = screen.getByRole('button', { name: /Scan returns/i });
     await user.click(intakeBtn);
 
     await waitFor(() => {
@@ -427,7 +427,7 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     await user.clear(input);
     await user.type(input, 'SHP-FAIL-7142');
 
-    const submitBtn = findModalButton(/^Record scan$/);
+    const submitBtn = findModalButton(/^Save scan$/);
     await user.click(submitBtn);
 
     await waitFor(() => {
@@ -435,7 +435,7 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     });
     // Module remains in DOM even after rejection. Anchor on the queue pill text
     // because the title accent appears in multiple page chrome nodes.
-    expect(screen.getByText(/Returned shipments queue/)).toBeInTheDocument();
+    expect(screen.getByText(/Waiting for a decision/)).toBeInTheDocument();
     SCAN_SPY.mockReset();
   });
 
@@ -506,10 +506,10 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     await waitFor(() => {
       expect(AMEND_SPY).toHaveBeenCalled();
     });
-    expect(document.querySelector('.modal')).toHaveTextContent('Recovery action blocked');
+    expect(document.querySelector('.modal')).toHaveTextContent('Not rescheduled');
     expect(document.querySelector('.modal')).toHaveTextContent(
-      'Delivery slot policy could not map this returned shipment to an active branch',
+      'This parcel is not linked to an open branch. Nothing was changed.',
     );
-    expect(screen.queryByLabelText('Return action status')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('What just happened')).not.toBeInTheDocument();
   });
 });

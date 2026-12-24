@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { fill, useI18n } from '@/lib/i18n';
-import { operatorLabel } from './tracking-map-settings';
+import { serviceLabel } from './recovery-labels';
 import { STATUS_GROUP_CHIP, STATUS_GROUPS, StatusMark, statusLabel, type StatusGroup } from './tracking-map-status';
 import type { TrackedShipment } from './tracking-map-data';
 
@@ -18,7 +18,7 @@ function placeOf(item: TrackedShipment): string {
 }
 
 function serviceOf(item: TrackedShipment, t: T): string {
-  return operatorLabel(item.row.service_type, t('trackingMap.serviceNotSet'), t);
+  return serviceLabel(item.row.service_type, t('trackingMap.serviceNotSet'), t);
 }
 
 export function placeLabel(item: TrackedShipment, t: T): string {
