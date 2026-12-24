@@ -1,10 +1,8 @@
 // Mobile V2 Pre-shift Checklist screen — pixel-faithful port of design
-// source flow-auth.jsx ScrChecklist. 2-min vehicle + safety check the
-// driver works through before route start. Items are data-driven so
-// per-tenant cadences can extend the list without UI changes.
+// source flow-auth.jsx ScrChecklist. The checks come from the pre-shift
+// policy, and the gate records the ones ticked here.
 //
-// Stateless: parent owns the list, the checked-set, and the submit
-// action. The CTA flips success ↔ soft based on completeness.
+// Stateless: parent owns the list and the checked-set.
 
 import * as React from "react";
 import {
@@ -22,9 +20,10 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
+  selectFieldOpsPluralForm,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
-import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCol } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
@@ -48,7 +47,9 @@ export interface MobileV2PreShiftChecklistScreenProps {
   readonly checkedIds: ReadonlyArray<string>;
   readonly locale?: string;
   readonly onToggle: (id: string) => void;
+  /** Leaves the list once every check is ticked. */
   readonly onConfirm: () => void;
+  readonly onReportProblem?: () => void;
   readonly onBack?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -64,16 +65,19 @@ export function MobileV2PreShiftChecklistScreen(
   const writingDirection = resolveDirectionForLocale(locale);
   const checkedSet = React.useMemo(() => new Set(checkedIds), [checkedIds]);
   const allChecked = items.length > 0 && items.every((i) => checkedSet.has(i.id));
-  const whyBodyText = formatFieldOpsTemplate(
-    copy.whyBody,
-    { percent: formatMobileV2Number(80, displayLocale) },
-    displayLocale,
-  );
+  const left = items.filter((i) => !checkedSet.has(i.id)).length;
+  const ctaLabel = allChecked
+    ? copy.doneCta
+    : formatFieldOpsTemplate(
+        selectFieldOpsPluralForm(copy, "checksLeft", displayLocale, left),
+        { count: formatMobileV2Number(left, displayLocale) },
+        displayLocale,
+      );
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
       {/* App bar is rendered by the gallery / host ScreenShell via FxAppBar
-          (title "Pre-shift checklist", sub "2-min vehicle + safety check"). */}
+          (title "Vehicle and safety", sub "3 of 5 checked"). */}
       <ScrollView
         contentContainerStyle={{ paddingBottom: 140 }}
         keyboardShouldPersistTaps="handled"
@@ -89,7 +93,7 @@ export function MobileV2PreShiftChecklistScreen(
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: on }}
                 aria-checked={on}
-                accessibilityLabel={formatFieldOpsTemplate(
+                accessibilityLabel={i.sub === "" ? i.label : formatFieldOpsTemplate(
                   copy.itemA11y,
                   { label: i.label, sub: i.sub },
                   displayLocale,
@@ -129,6 +133,7 @@ export function MobileV2PreShiftChecklistScreen(
                   >
                     {i.label}
                   </Text>
+                  {i.sub === "" ? null : (
                   <Text
                     style={{
                       fontSize: 11.5,
@@ -139,43 +144,20 @@ export function MobileV2PreShiftChecklistScreen(
                   >
                     {i.sub}
                   </Text>
+                  )}
                 </FxCol>
               </Pressable>
             );
           })}
         </View>
 
-        <View style={{ padding: 16 }}>
-          <FxCard theme={theme} soft>
-            <FxRow gap={10} align="flex-start">
-              <FxIcon name="alert" size={18} color={theme.muted} />
-              <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                >
-                  {copy.whyTitle}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    lineHeight: 18,
-                    writingDirection,
-                  }}
-                >
-                  {whyBodyText}
-                </Text>
-              </FxCol>
-            </FxRow>
-          </FxCard>
-        </View>
+        {props.onReportProblem !== undefined ? (
+          <View style={{ padding: 16 }}>
+            <FxButton theme={theme} variant="ghost" full icon="alert" onPress={props.onReportProblem}>
+              {copy.reportProblem}
+            </FxButton>
+          </View>
+        ) : null}
       </ScrollView>
 
       <View
@@ -196,9 +178,9 @@ export function MobileV2PreShiftChecklistScreen(
           icon={allChecked ? "check" : "alert"}
           disabled={!allChecked}
           onPress={() => allChecked && props.onConfirm()}
-          accessibilityLabel={allChecked ? copy.confirmA11y : copy.incompleteA11y}
+          accessibilityLabel={ctaLabel}
         >
-          {allChecked ? copy.confirmCta : copy.incompleteCta}
+          {ctaLabel}
         </FxButton>
       </View>
     </View>

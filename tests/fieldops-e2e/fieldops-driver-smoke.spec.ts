@@ -78,7 +78,7 @@ const observedRpcs = new Set([
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
   'resolve_fieldops_returns_v1', returnReceivedRpc, syncPolicyRpc, uiEventLogRpc,
   'register_mobile_artifact_v1', proofRpc, incidentSubmitRpc, incidentReadbackRpc,
-  'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v1',
+  'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v2',
   'auth_get_active_role_v1', 'auth_set_active_role_v1', supervisorQueueRpc, supervisorDecisionRpc,
   cashDropReadRpc, cashDropWriteRpc, reconciliationReadRpc, reconciliationWriteRpc,
 ]);
@@ -1078,6 +1078,13 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
       await openReadiness('en');
+      // Tick the vehicle and safety checks the policy lists, then return to the gate.
+      await page.getByRole('button', { name: new RegExp(EN_STRINGS.checklistScreen.title) }).click();
+      const checks = page.getByRole('checkbox');
+      await expect(checks.first()).toBeVisible();
+      const checkCount = await checks.count();
+      for (let index = 0; index < checkCount; index += 1) await checks.nth(index).click();
+      await page.getByRole('button', { name: EN_STRINGS.checklistScreen.doneCta, exact: true }).click();
       const attestation = (locale: LocaleCode) => page.getByRole('checkbox', {
         name: (locale === 'ar' ? AR_STRINGS : EN_STRINGS).preShiftGateScreen.healthConfirmA11y,
         exact: true,
@@ -1086,7 +1093,7 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
       await expect(attestation('en')).not.toBeChecked();
       await attestation('en').click();
       const [saved] = await Promise.all([
-        page.waitForResponse(rpc('pass_fieldops_pre_shift_gate_v1')),
+        page.waitForResponse(rpc('pass_fieldops_pre_shift_gate_v2')),
         page.getByRole('button', { name: EN_STRINGS.preShiftGateScreen.startRouteCta, exact: true }).click(),
       ]);
       expect(saved.ok()).toBe(true);
@@ -1096,6 +1103,8 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
         pass_id: expect.stringMatching(opaqueId), decision_log_id: expect.stringMatching(opaqueId),
       });
       expect(result.pass_id).not.toBe(blockedPassId);
+      expect(checkCount).toBeGreaterThan(0);
+      expect(result.checked_item_ids).toHaveLength(checkCount);
       evidence.proof = result;
       // Finish the submit-triggered readback before listening for the reload's readback.
       await expect(page.getByText(

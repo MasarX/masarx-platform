@@ -486,7 +486,7 @@ function PreShiftGateDemo({
   const [health, setHealth] = React.useState(seed.healthOk);
   // Wire the canonical pre-shift gate mutation hook so the gallery
   // audit observes the gate-pass submit lifecycle. Production routes
-  // through callRpcOrEnqueue to pass_fieldops_pre_shift_gate_v1.
+  // through callRpcOrEnqueue to pass_fieldops_pre_shift_gate_v2.
   const submit = useFieldopsPassPreShiftGateMutation();
   return (
     <MobileV2PreShiftGateScreen
@@ -504,6 +504,7 @@ function PreShiftGateDemo({
         submit.mutate({
           p_shift_id: seed.shiftId,
           p_health_ok: health,
+          p_checked_item_ids: [],
         });
       }}
     />

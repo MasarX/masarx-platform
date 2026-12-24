@@ -261,7 +261,6 @@ import {
   MobileV2KycDocsScreen,
   type MobileV2KycDocumentCapture,
   type MobileV2KycDocSpec,
-  type MobileV2KycDocStatus,
 } from "./mobile-v2-kyc-docs-screen";
 import {
   MobileV2KycVehicleScreen,
@@ -279,6 +278,12 @@ import {
   type MobileV2PreShiftBlocker,
   type MobileV2PreShiftCadenceSummary,
 } from "./mobile-v2-pre-shift-gate-screen";
+import { MobileV2PreShiftChecklistScreen } from "./mobile-v2-pre-shift-checklist-screen";
+import {
+  buildMobileV2KycDocs,
+  localizeMobileV2PolicyItems,
+  useMobileV2PreShiftChecks,
+} from "./mobile-v2-start-of-day";
 import {
   MobileV2WalletScreen,
   type MobileV2WalletBalance,
@@ -1533,17 +1538,17 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [cleaningVerifiedReadback, setCleaningVerifiedReadback] =
     React.useState<MobileV2OnboardingCleaningReadback | null>(null);
   const [kycBusyKey, setKycBusyKey] = React.useState<string | null>(null);
-  const [kycVehiclePlate, setKycVehiclePlate] = React.useState(() =>
-    isShowcase ? MOBILE_V2_PREVIEW_KYC_VEHICLE.plate : "",
+  const [kycVehiclePlateDraft, setKycVehiclePlate] = React.useState<string | null>(() =>
+    isShowcase ? MOBILE_V2_PREVIEW_KYC_VEHICLE.plate : null,
   );
-  const [kycVehicleVin, setKycVehicleVin] = React.useState(() =>
-    isShowcase ? MOBILE_V2_PREVIEW_KYC_VEHICLE.vin : "",
+  const [kycVehicleVinDraft, setKycVehicleVin] = React.useState<string | null>(() =>
+    isShowcase ? MOBILE_V2_PREVIEW_KYC_VEHICLE.vin : null,
   );
-  const [kycVehicleYear, setKycVehicleYear] = React.useState(() =>
-    isShowcase ? MOBILE_V2_PREVIEW_KYC_VEHICLE.year : "",
+  const [kycVehicleYearDraft, setKycVehicleYear] = React.useState<string | null>(() =>
+    isShowcase ? MOBILE_V2_PREVIEW_KYC_VEHICLE.year : null,
   );
-  const [kycVehicleModel, setKycVehicleModel] = React.useState(() =>
-    isShowcase ? MOBILE_V2_PREVIEW_KYC_VEHICLE.model : "",
+  const [kycVehicleModelDraft, setKycVehicleModel] = React.useState<string | null>(() =>
+    isShowcase ? MOBILE_V2_PREVIEW_KYC_VEHICLE.model : null,
   );
   const [kycDocCaptureError, setKycDocCaptureError] = React.useState<string | null>(null);
   const [kycIstimaraArtifact, setKycIstimaraArtifact] =
@@ -1567,55 +1572,33 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [preShiftReadbackError, setPreShiftReadbackError] = React.useState<string | null>(null);
   const [preShiftVerifiedReadback, setPreShiftVerifiedReadback] =
     React.useState<MobileV2OnboardingPreShiftReadback | null>(null);
+  // A pass from an earlier shift says nothing about this one.
+  const latestPreShiftReadback = [preShiftVerifiedReadback, onboardingReadbackRpc.data?.latestPreShift]
+    .find((pass) => pass?.shiftId === preShiftShiftId) ?? null;
+  const preShiftCleared = mobileV2PreShiftReadbackConfirmsHealthOk(latestPreShiftReadback, preShiftShiftId);
   React.useEffect(() => {
     if (isShowcase) return;
-    if (
-      mobileV2PreShiftReadbackConfirmsHealthOk(
-        onboardingReadbackRpc.data?.latestPreShift ?? null,
-        preShiftShiftId,
-      )
-    ) {
-      setPreShiftHealthOk(true);
-    }
-  }, [
-    isShowcase,
-    onboardingReadbackRpc.data?.latestPreShift,
-    preShiftShiftId,
-  ]);
+    setPreShiftHealthOk(preShiftCleared);
+  }, [isShowcase, preShiftCleared, preShiftShiftId]);
+  const preShiftChecks = useMobileV2PreShiftChecks({
+    policyItems: onboardingReadbackRpc.data?.policy.checklistItems,
+    shiftId: preShiftShiftId,
+    shiftCleared: preShiftCleared,
+    locale: ctx.locale,
+  });
   const liveCleaningItems = React.useMemo<ReadonlyArray<MobileV2CleaningItem>>(() => {
     const policyItems = onboardingReadbackRpc.data?.policy.cleaningItems ?? [];
-    if (policyItems.length > 0) return policyItems;
+    if (policyItems.length > 0) return localizeMobileV2PolicyItems(policyItems, ctx.locale);
     return isShowcase ? MOBILE_V2_PREVIEW_CLEANING.items : [];
-  }, [isShowcase, onboardingReadbackRpc.data?.policy.cleaningItems]);
-  const liveKycDocs = React.useMemo<ReadonlyArray<MobileV2KycDocSpec>>(() => {
-    const docs = onboardingReadbackRpc.data?.documents ?? [];
-    const statusFor = (keys: ReadonlyArray<string>): MobileV2KycDocStatus => {
-      const found = docs.find((doc) => keys.includes(doc.docKey));
-      if (found === undefined) return "pending";
-      if (["approved", "verified", "cleared"].includes(found.state)) return "approved";
-      if (["uploaded", "submitted"].includes(found.state)) return "uploaded";
-      if (found.state === "rejected") return "rejected";
-      return "uploaded";
-    };
-    return Object.freeze([
-      {
-        key: "idDoc",
-        icon: "doc",
-        title: strings.kycDocsScreen.identityTitle,
-        sub: strings.kycDocsScreen.identityFront,
-        status: statusFor(["idDoc", "iqamaDoc", "national_id"]),
-        required: true,
-      },
-      {
-        key: "licenseDoc",
-        icon: "route",
-        title: strings.selfKyc.licensedoc,
-        sub: strings.kycDocsScreen.licenceRequired,
-        status: statusFor(["licenseDoc", "driving_licence"]),
-        required: true,
-      },
-    ] satisfies ReadonlyArray<MobileV2KycDocSpec>);
-  }, [onboardingReadbackRpc.data?.documents, strings]);
+  }, [ctx.locale, isShowcase, onboardingReadbackRpc.data?.policy.cleaningItems]);
+  const liveKycDocs = React.useMemo<ReadonlyArray<MobileV2KycDocSpec>>(
+    () => buildMobileV2KycDocs(
+      onboardingReadbackRpc.data?.documents ?? [],
+      onboardingReadbackRpc.data?.policy.requiredDocuments ?? [],
+      strings,
+    ),
+    [onboardingReadbackRpc.data?.documents, onboardingReadbackRpc.data?.policy.requiredDocuments, strings],
+  );
   const liveVehicleAngles = React.useMemo<ReadonlyArray<MobileV2VehicleAngle>>(() => {
     const policyAngles = onboardingReadbackRpc.data?.policy.vehiclePhotoAngles ?? [];
     const ids = policyAngles.filter(isMobileV2VehicleAngleId);
@@ -1635,14 +1618,31 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     return Object.freeze(effective.map((id) => Object.freeze({ id, label: labels[id], hint: hints[id] })));
   }, [onboardingReadbackRpc.data?.policy.vehiclePhotoAngles, strings.kycVehiclePhotosScreen]);
   const liveCapturedVehicleAngleIds = React.useMemo<ReadonlyArray<MobileV2VehicleAngleId>>(() => {
-    const readbackIds = onboardingReadbackRpc.data?.latestVehiclePhotos?.capturedAngleIds ?? [];
+    const latest = onboardingReadbackRpc.data?.latestVehiclePhotos ?? null;
+    // Rejected photos have to be taken again.
+    const readbackIds = latest === null || latest.state === "rejected" ? [] : latest.capturedAngleIds;
     const artifactIds = Object.keys(vehiclePhotoArtifacts);
     return Object.freeze(
       [...new Set([...readbackIds, ...artifactIds])]
         .filter(isMobileV2VehicleAngleId),
     );
-  }, [onboardingReadbackRpc.data?.latestVehiclePhotos?.capturedAngleIds, vehiclePhotoArtifacts]);
+  }, [onboardingReadbackRpc.data?.latestVehiclePhotos, vehiclePhotoArtifacts]);
   const latestVehicleReadback = onboardingReadbackRpc.data?.latestVehicle ?? null;
+  const kycVehiclePlate = kycVehiclePlateDraft ?? latestVehicleReadback?.plate ?? "";
+  const kycVehicleVin = kycVehicleVinDraft ?? latestVehicleReadback?.vin ?? "";
+  const kycVehicleYear = kycVehicleYearDraft ?? latestVehicleReadback?.year ?? "";
+  const kycVehicleModel = kycVehicleModelDraft ?? latestVehicleReadback?.model ?? "";
+  // Nothing typed or photographed since the saved registration.
+  const kycVehicleUnchanged = latestVehicleReadback !== null && kycIstimaraArtifact === null
+    && kycVehiclePlate === latestVehicleReadback.plate && kycVehicleVin === latestVehicleReadback.vin
+    && kycVehicleYear === latestVehicleReadback.year && kycVehicleModel === latestVehicleReadback.model;
+  const kycIstimaraStatus: MobileV2IstimaraStatus = kycIstimaraArtifact !== null
+    ? "uploaded"
+    : latestVehicleReadback === null
+      ? "pending"
+      : latestVehicleReadback.state === "rejected"
+        ? "rejected"
+        : ["approved", "verified", "cleared"].includes(latestVehicleReadback.state) ? "approved" : "uploaded";
   const latestVehiclePhotoReadback =
     vehiclePhotosVerifiedReadback ?? onboardingReadbackRpc.data?.latestVehiclePhotos ?? null;
   // #600: null until the onboarding policy read has data; the pre-shift
@@ -1726,6 +1726,22 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         route: "mobile-cleaning",
       });
     }
+    if (!preShiftChecks.done) {
+      const left = preShiftChecks.items.length - preShiftChecks.checkedIds.length;
+      blockers.push({
+        id: "checklist",
+        icon: "shield",
+        title: strings.checklistScreen.title,
+        sub: formatFieldOpsTemplate(
+          selectFieldOpsPluralForm(strings.checklistScreen, "checksLeft", ctx.locale, left),
+          { count: formatMobileV2Number(left, ctx.locale) },
+          ctx.locale,
+        ),
+        cta: strings.checklistScreen.openCta,
+        severity: "med",
+        route: "mobile-pre-shift-checklist",
+      });
+    }
     // An unknown policy still asks for the attestation (fail closed).
     if ((livePreShiftCadence?.healthAttestation ?? true) && !preShiftHealthOk) {
       blockers.push({
@@ -1740,9 +1756,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     }
     return Object.freeze(blockers);
   }, [
+    ctx.locale,
     isShowcase,
     strings,
     livePreShiftCadence?.healthAttestation,
+    preShiftChecks,
     onboardingReadbackRpc.data?.requirements,
     preShiftHealthOk,
     preShiftShiftId,
@@ -3892,6 +3910,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 submittedAt: new Date().toISOString(),
               },
             );
+            if (!isShowcase) setActiveTabId("mobile-pre-shift");
             setToast({
               id: `cleaning-${Date.now()}`,
               message: formatFieldOpsTemplate(selectFieldOpsPluralForm(strings.cleaningScreen, "itemsConfirmed", ctx.locale, checkedIds.length), { count: formatMobileV2Number(checkedIds.length, ctx.locale) }, ctx.locale),
@@ -4032,8 +4051,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const handleSubmitKycVehicle = React.useCallback((): void => {
     setKycVehicleError(null);
     if (
-      latestVehicleReadback !== null &&
-      kycIstimaraArtifact === null &&
+      kycVehicleUnchanged &&
       latestVehicleReadback.istimaraPath !== null &&
       latestVehicleReadback.istimaraPath.trim() !== ""
     ) {
@@ -4045,17 +4063,18 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       setKycVehicleError(strings.kycVehicleScreen.photoRequired);
       return;
     }
-    const submittedPlate = kycVehiclePlate;
-    const submittedVin = kycVehicleVin;
-    const submittedYear = kycVehicleYear;
-    const submittedModel = kycVehicleModel;
+    // The server stores trimmed values, and the confirmation compares them.
+    const submittedPlate = kycVehiclePlate.trim();
+    const submittedVin = kycVehicleVin.trim();
+    const submittedYear = kycVehicleYear.trim();
+    const submittedModel = kycVehicleModel.trim();
     setKycVehicleReadbackPending(true);
     submitKycVehicleMutation.mutate(
       {
-        p_plate: kycVehiclePlate,
-        p_vin: kycVehicleVin,
-        p_year: kycVehicleYear,
-        p_model: kycVehicleModel,
+        p_plate: submittedPlate,
+        p_vin: submittedVin,
+        p_year: submittedYear,
+        p_model: submittedModel,
         p_istimara_path: evidencePath ?? "preview/kyc/istimara.jpg",
       },
       {
@@ -4086,6 +4105,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               return;
             }
             setKycIstimaraArtifact(null);
+            if (!isShowcase) {
+              setKycVehiclePlate(null);
+              setKycVehicleVin(null);
+              setKycVehicleYear(null);
+              setKycVehicleModel(null);
+              setActiveTabId("mobile-kyc-vehicle-photos");
+            }
             setToast({
               id: `kyc-vehicle-${Date.now()}`,
               message: strings.kycVehicleScreen.registrationConfirmed,
@@ -4115,6 +4141,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     kycIstimaraArtifact,
     kycVehicleModel,
     kycVehiclePlate,
+    kycVehicleUnchanged,
     kycVehicleVin,
     kycVehicleYear,
     latestVehicleReadback,
@@ -4172,7 +4199,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     setVehiclePhotosReadbackError(null);
     setVehiclePhotosVerifiedReadback(null);
     const requiredAngles = liveVehicleAngles.map((angle) => angle.id);
-    const existingPaths = latestVehiclePhotoReadback?.anglePaths ?? {};
+    const existingPaths = latestVehiclePhotoReadback?.state === "rejected"
+      ? {}
+      : latestVehiclePhotoReadback?.anglePaths ?? {};
     const anglePaths = requiredAngles.reduce<Record<string, string>>((acc, angle) => {
       const capturedPath = vehiclePhotoArtifacts[angle]?.storageKey;
       const existingPath = existingPaths[angle];
@@ -4183,7 +4212,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       }
       return acc;
     }, {});
-    const missing = requiredAngles.filter((angle) => anglePaths[angle] === undefined);
+    const missing = liveVehicleAngles
+      .filter((angle) => anglePaths[angle.id] === undefined)
+      .map((angle) => angle.label);
     if (missing.length > 0) {
       setVehiclePhotosReadbackError(strings.vehiclePhotos.missingAngles.replace("{list}", () => formatFieldOpsList(missing, strings)));
       return;
@@ -4220,6 +4251,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 submittedAt: new Date().toISOString(),
               },
             );
+            if (!isShowcase) {
+              setVehiclePhotoArtifacts({});
+              setActiveTabId("mobile-cleaning");
+            }
             setToast({
               id: `vehicle-photos-${Date.now()}`,
               message: strings.kycVehiclePhotosScreen.photosConfirmed,
@@ -4246,6 +4281,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   }, [
     isShowcase,
     latestVehiclePhotoReadback?.anglePaths,
+    latestVehiclePhotoReadback?.state,
     liveVehicleAngles,
     onboardingReadbackRpc,
     strings,
@@ -4261,10 +4297,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       setPreShiftReadbackError(strings.preShiftGateScreen.shiftNeeded);
       return;
     }
+    const healthAsked = livePreShiftCadence?.healthAttestation ?? true;
+    const healthOk = !healthAsked || preShiftHealthOk;
+    const checkedItemIds = preShiftChecks.checkedIds;
     passPreShiftGateMutation.mutate(
       {
         p_shift_id: shiftId,
-        p_health_ok: preShiftHealthOk,
+        p_health_ok: healthAsked ? preShiftHealthOk : null,
+        p_checked_item_ids: checkedItemIds,
       },
       {
         onSuccess: async (write) => {
@@ -4274,7 +4314,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             const latest = readback.data?.latestPreShift ?? null;
             if (
               !isShowcase &&
-              !mobileV2PreShiftMatchesWrite(latest, write, shiftId, preShiftHealthOk)
+              !mobileV2PreShiftMatchesWrite(latest, write, shiftId, healthOk, checkedItemIds)
             ) {
               setPreShiftReadbackError(strings.preShiftGateScreen.readbackMismatch);
               setToast({
@@ -4288,7 +4328,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               latest ?? {
                 passId: String(write.pass_id ?? write.decision_log_id),
                 shiftId,
-                healthOk: preShiftHealthOk,
+                healthOk,
                 state: typeof write.state === "string" ? write.state : "cleared",
                 decisionLogId: write.decision_log_id,
                 correlationId: null,
@@ -4321,8 +4361,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   }, [
     isShowcase,
     onboardingReadbackRpc,
+    livePreShiftCadence?.healthAttestation,
     passPreShiftGateMutation,
     strings,
+    preShiftChecks.checkedIds,
     preShiftHealthOk,
     preShiftShiftId,
   ]);
@@ -4339,6 +4381,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       || target === "mobile-kyc-vehicle"
       || target === "mobile-kyc-vehicle-photos"
       || target === "mobile-pre-shift"
+      || target === "mobile-pre-shift-checklist"
     ) {
       setActiveTabId(target);
       return;
@@ -4352,6 +4395,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
 
   const driverShiftReadinessAllowsStart = mobileV2DriverShiftReadinessAllowsStart(
     onboardingReadbackRpc.data?.requirements,
+    activeRouteRunId !== null,
   );
   const moreDriverShift = React.useMemo<MobileV2DriverShiftPanel | undefined>(() => {
     if (props.driverShift === undefined) return undefined;
@@ -4745,6 +4789,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                       : strings.shell.screenTitles.greeting.replace("{name}", () => profile.name.split(" ")[0] ?? profile.name))
                                   : activeTabId === "mobile-pre-shift"
                                     ? strings.shell.screenTitles.preShift
+                                    : activeTabId === "mobile-pre-shift-checklist"
+                                    ? strings.checklistScreen.title
                                     : activeTabId === "mobile-cleaning"
                                       ? strings.shell.screenTitles.cleaning
                                       : activeTabId === "mobile-kyc-id"
@@ -4909,6 +4955,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                         stopCount: routeTotalStops,
                                         locale: ctx.locale,
                                       })
+                                    : activeTabId === "mobile-pre-shift-checklist"
+                                      ? formatFieldOpsTemplate(strings.checklistScreen.progress, {
+                                          done: headerNumber(preShiftChecks.checkedIds.length),
+                                          total: headerNumber(preShiftChecks.items.length),
+                                        }, ctx.locale)
                                     : activeTabId === "mobile-cleaning"
                                       ? headerStep(4, strings.header.cleaningStep)
                                       : activeTabId === "mobile-kyc-id"
@@ -4981,7 +5032,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                           () => setActiveTabId("mobile-route")
                         : activeTabId === "mobile-pre-shift"
                           ? () => setActiveTabId("mobile-today")
-                          : activeTabId === "mobile-cleaning"
+                          : activeTabId === "mobile-cleaning" || activeTabId === "mobile-pre-shift-checklist"
                             ? () => setActiveTabId("mobile-pre-shift")
                             : activeTabId === "mobile-kyc-id"
                               ? () => setActiveTabId("mobile-pre-shift")
@@ -6146,8 +6197,34 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               onStart={handleStartPreShift}
               submitting={passPreShiftGateMutation.isPending || preShiftReadbackPending}
               readbackError={preShiftReadbackError}
-              latestReadback={preShiftVerifiedReadback ?? onboardingReadbackRpc.data?.latestPreShift ?? null}
+              latestReadback={isShowcase
+                ? preShiftVerifiedReadback ?? onboardingReadbackRpc.data?.latestPreShift ?? null
+                : preShiftCleared ? latestPreShiftReadback : null}
+              nextStep={isShowcase || !preShiftCleared
+                ? undefined
+                : props.driverShift !== undefined && props.driverShift.activeOpsSessionId === null
+                  ? { label: strings.preShiftGateScreen.nextStartShift, onPress: () => setActiveTabId("mobile-more") }
+                  : { label: strings.preShiftGateScreen.nextToday, onPress: () => setActiveTabId("mobile-today") }}
             />}
+          </MobileV2ListStateView>
+        ) : activeTabId === "mobile-pre-shift-checklist" ? (
+          <MobileV2ListStateView
+            theme={ctx.theme}
+            locale={ctx.locale}
+            isLoading={isMobileV2ListLoading(onboardingReadbackRpc)}
+            isError={onboardingReadbackRpc.isError}
+            errorMessage={formatMobileV2UserError(onboardingReadbackRpc.error, strings.rpcErrors.preShift, strings.routeReadAccess.title)}
+            onRetry={() => { void onboardingReadbackRpc.refetch(); }}
+          >
+            <MobileV2PreShiftChecklistScreen
+              theme={ctx.theme}
+              locale={ctx.locale}
+              items={preShiftChecks.items}
+              checkedIds={preShiftChecks.checkedIds}
+              onToggle={preShiftChecks.toggle}
+              onConfirm={() => setActiveTabId("mobile-pre-shift")}
+              onReportProblem={() => openIncidentSheet(null)}
+            />
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-cleaning" ? (
           <MobileV2ListStateView
@@ -6196,7 +6273,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               docs={liveKycDocs}
               busyKey={kycBusyKey}
               onScan={handleSubmitKycDoc}
-              onUpload={handleSubmitKycDoc}
+              onUpload={isShowcase ? handleSubmitKycDoc : undefined}
               requireCameraCapture={!isShowcase}
               captureError={kycDocCaptureError}
               onContinue={() => setActiveTabId("mobile-kyc-vehicle")}
@@ -6213,17 +6290,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           >
             <MobileV2KycVehicleScreen
               theme={ctx.theme}
-              istimaraStatus={(
-                latestVehicleReadback !== null || kycIstimaraArtifact !== null ? "uploaded" : "pending"
-              ) as MobileV2IstimaraStatus}
-              plate={latestVehicleReadback?.plate ?? kycVehiclePlate}
-              vin={latestVehicleReadback?.vin ?? kycVehicleVin}
-              year={latestVehicleReadback?.year ?? kycVehicleYear}
-              model={latestVehicleReadback?.model ?? kycVehicleModel}
+              istimaraStatus={kycIstimaraStatus}
+              plate={kycVehiclePlate}
+              vin={kycVehicleVin}
+              year={kycVehicleYear}
+              model={kycVehicleModel}
               onScanIstimara={handleIstimaraCapture}
-              onUploadIstimara={() => {
-                setKycVehicleError(strings.kycVehicleScreen.captureRequired);
-              }}
+              onUploadIstimara={isShowcase
+                ? () => setKycVehicleError(strings.kycVehicleScreen.captureRequired)
+                : undefined}
               onPlateChange={setKycVehiclePlate}
               onVinChange={setKycVehicleVin}
               onYearChange={setKycVehicleYear}
@@ -6256,6 +6331,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               submitting={submitVehiclePhotosMutation.isPending || vehiclePhotosReadbackPending}
               readbackError={vehiclePhotosReadbackError}
               latestReadback={latestVehiclePhotoReadback}
+              unsavedPhotos={!isShowcase && (
+                Object.keys(vehiclePhotoArtifacts).length > 0 || latestVehiclePhotoReadback?.state === "rejected"
+              )}
               onSnap={handleVehiclePhotoCapture}
               onSubmit={handleSubmitVehiclePhotos}
               onContinue={() => setActiveTabId("mobile-cleaning")}
@@ -6294,18 +6372,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 kind: "info",
               });
             }}
-            onOptimizeRoute={() =>
-              // B1: route optimization needs a server-side optimizer RPC
-              // (none exists in the V2 RPC surface). No fabricated
-              // "saved N min" success is shown. STAGED: an
-              // `optimize_fieldops_route_v1`-class RPC is a follow-up;
-              // until then the driver keeps the planned sequence.
-              setToast({
-                id: `opt-${Date.now()}`,
-                message: strings.route.optimizationUnavailable,
-                kind: "info",
-              })
-            }
+            onOpenRoute={() => setActiveTabId("mobile-route")}
             onContinueStop={(id) => {
               // Live stop ids are task ids (`stop:<uuid>`); the stop tab keys on the uuid.
               setActiveStopId(id.startsWith("stop:") ? id.slice("stop:".length) : id);

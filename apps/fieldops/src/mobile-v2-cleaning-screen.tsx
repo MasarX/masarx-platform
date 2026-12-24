@@ -512,7 +512,7 @@ export function MobileV2CleaningScreen(
                   </Text>
                   <Text
                     style={{
-                      fontSize: 10.5,
+                      fontSize: 11,
                       color: theme.success,
                       opacity: 0.8,
                       fontFamily: MOBILE_V2_FONT_MONO,

@@ -69,7 +69,8 @@ export interface MobileV2KycDocsScreenProps {
   /** Key currently uploading (for optimistic UI). */
   readonly busyKey?: string | null;
   readonly onScan: (key: string, capture?: MobileV2KycDocumentCapture) => void | Promise<void>;
-  readonly onUpload: (key: string) => void;
+  /** Omit when no file picker backs it; the button is then left out. */
+  readonly onUpload?: (key: string) => void;
   readonly onContinue: () => void;
   readonly onBack?: () => void;
   readonly requireCameraCapture?: boolean;
@@ -113,7 +114,7 @@ interface DocCardProps {
   readonly copy: FieldOpsStrings["kycDocsScreen"];
   readonly sharedCopy: FieldOpsStrings["kycOnboarding"];
   readonly onScan: () => void;
-  readonly onUpload: () => void;
+  readonly onUpload?: () => void;
 }
 
 function DocCard(props: DocCardProps): React.ReactElement {
@@ -203,7 +204,7 @@ function DocCard(props: DocCardProps): React.ReactElement {
           >
             {copy.scanWithCameraCta}
           </FxButton>
-          <FxButton
+          {props.onUpload === undefined ? null : <FxButton
             theme={theme}
             variant="ghost"
             size="sm"
@@ -216,7 +217,7 @@ function DocCard(props: DocCardProps): React.ReactElement {
             )}
           >
             {sharedCopy.uploadCta}
-          </FxButton>
+          </FxButton>}
         </FxRow>
       ) : null}
       {effectiveStatus === "uploaded" ? (
@@ -359,7 +360,7 @@ export function MobileV2KycDocsScreen(
               copy={copy}
               sharedCopy={sharedCopy}
               onScan={() => { void handleScanPress(d.key); }}
-              onUpload={() => props.onUpload(d.key)}
+              onUpload={props.onUpload === undefined ? undefined : () => props.onUpload?.(d.key)}
             />
           ))}
 
@@ -434,7 +435,7 @@ export function MobileV2KycDocsScreen(
           <FxCol gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.md }}>
             <Text
               style={{
-                fontSize: 10,
+                fontSize: 11,
                 color: theme.muted,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 letterSpacing: 0.6,
@@ -470,18 +471,6 @@ export function MobileV2KycDocsScreen(
                 }}
               >
                 {copy.tipNaturalLight}
-              </Text>
-              <Text
-                style={{
-                  color: theme.muted,
-                  fontSize: 12,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  lineHeight: 19,
-                  writingDirection,
-                  textAlign,
-                }}
-              >
-                {copy.tipOcrAutoFill}
               </Text>
             </FxCol>
           </FxCol>

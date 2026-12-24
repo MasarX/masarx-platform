@@ -486,27 +486,24 @@ describe("MobileV2PreShiftChecklistScreen localization (#302)", () => {
   const enItems: ReadonlyArray<MobileV2ChecklistItem> = [
     { id: "brakes", label: "Brakes", sub: "Pedal firm" },
     { id: "lights", label: "Lights", sub: "Headlamps clear" },
+    { id: "a", label: "A", sub: "" },
+    { id: "b", label: "B", sub: "" },
   ];
   const arItems: ReadonlyArray<MobileV2ChecklistItem> = [
     { id: "brakes", label: "المكابح", sub: "استجابة ثابتة" },
     { id: "lights", label: "المصابيح", sub: "إضاءة واضحة" },
+    { id: "a", label: "أ", sub: "" },
+    { id: "b", label: "ب", sub: "" },
   ];
 
   test.each([
-    ["en-SA", EN_STRINGS.checklistScreen, "ltr", false, false, "80"],
-    ["ar-SA", AR_STRINGS.checklistScreen, "rtl", true, false, "٨٠"],
-    ["ar-AE", AR_STRINGS.checklistScreen, "rtl", true, true, "80"],
+    ["en-SA", EN_STRINGS.checklistScreen, "ltr", false, false],
+    ["ar-SA", AR_STRINGS.checklistScreen, "rtl", true, false],
+    ["ar-AE", AR_STRINGS.checklistScreen, "rtl", true, true],
   ] as const)(
-    "localizes checklist labels, percentage callout, and incomplete/ready CTA in %s",
-    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedPercent) => {
+    "localizes checklist labels, the count left, and the done CTA in %s",
+    (locale, copy, dir, assertNoLatin, assertLatinDigits) => {
       const items = assertNoLatin ? arItems : enItems;
-      const expectedWhyBody = formatFieldOpsTemplate(
-        copy.whyBody,
-        { percent: formatMobileV2Number(80, locale) },
-        locale,
-      );
-      expect(expectedWhyBody).toContain(expectedPercent);
-
       // Incomplete state (context fallback)
       const incompleteView = renderIn(
         locale,
@@ -516,13 +513,14 @@ describe("MobileV2PreShiftChecklistScreen localization (#302)", () => {
           checkedIds: ["brakes"],
           onToggle: jest.fn(),
           onConfirm: jest.fn(),
+          onReportProblem: jest.fn(),
         }),
       );
       const incompleteText = collectVisibleAndAccessibleText();
-      expect(incompleteText).toContain(copy.whyTitle);
-      expect(incompleteText).toContain(expectedWhyBody);
-      expect(incompleteText).toContain(copy.incompleteCta);
-      expect(incompleteText).toContain(copy.incompleteA11y);
+      expect(incompleteText).toContain(copy.reportProblem);
+      expect(incompleteText).toContain(
+        formatFieldOpsTemplate(copy.checksLeftFew, { count: formatMobileV2Number(3, locale) }, locale),
+      );
       expect(incompleteText).toContain(
         formatFieldOpsTemplate(copy.itemA11y, { label: items[0]!.label, sub: items[0]!.sub }, locale),
       );
@@ -544,14 +542,13 @@ describe("MobileV2PreShiftChecklistScreen localization (#302)", () => {
           theme,
           locale,
           items,
-          checkedIds: ["brakes", "lights"],
+          checkedIds: ["brakes", "lights", "a", "b"],
           onToggle: jest.fn(),
           onConfirm: jest.fn(),
         }),
       );
       const readyText = collectVisibleAndAccessibleText();
-      expect(readyText).toContain(copy.confirmCta);
-      expect(readyText).toContain(copy.confirmA11y);
+      expect(readyText).toContain(copy.doneCta);
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
       }
