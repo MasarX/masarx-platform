@@ -48,6 +48,8 @@ export type MobileV2InboundStage = "in-transit" | "arrived" | "gate-out";
 
 export interface MobileV2InboundTruck {
   readonly id: string;
+  /** The trip number shown to the loader; defaults to `id`. */
+  readonly code?: string;
   readonly leg: string;
   readonly vehicle: string;
   readonly driver: string;
@@ -56,7 +58,8 @@ export interface MobileV2InboundTruck {
   readonly stage: MobileV2InboundStage;
   /** The source's own stage text; shown only for a stage the catalog does not know (logged). */
   readonly stageLabel: string;
-  readonly etaMin: number;
+  /** Null when the trip has no arrival estimate. */
+  readonly etaMin: number | null;
   /** Planned arrival as a wall-clock "HH:MM"; shown with the locale's digits. */
   readonly plannedArrive: string;
 }
@@ -198,7 +201,7 @@ export function MobileV2InboundDockScreen(
                 accessibilityRole="button"
                 accessibilityLabel={formatFieldOpsTemplate(
                   copy.truckCardA11y,
-                  { id: tr.id, action: stageCta },
+                  { id: tr.code ?? tr.id, action: stageCta },
                   displayLocale,
                 )}
               >
@@ -225,14 +228,14 @@ export function MobileV2InboundDockScreen(
                         <FxRow gap={MOBILE_V2_SPACING.md} align="center">
                           <FxLtrText
                             style={{
-                              fontSize: 10.5,
+                              fontSize: 11,
                               color: theme.muted,
                               fontFamily: MOBILE_V2_FONT_MONO,
                               fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                             }}
                             numberOfLines={1}
                           >
-                            {tr.id}
+                            {tr.code ?? tr.id}
                           </FxLtrText>
                           <FxChip theme={theme} tone={stageTone} dense>
                             {stageLabel}
@@ -281,7 +284,7 @@ export function MobileV2InboundDockScreen(
                       <FxCol gap={2} style={{ alignItems: "flex-end" }}>
                         <Text
                           style={{
-                            fontSize: 10,
+                            fontSize: 11,
                             color: theme.muted,
                             fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                             letterSpacing: 0.6,
@@ -301,7 +304,7 @@ export function MobileV2InboundDockScreen(
                             writingDirection,
                           }}
                         >
-                          {formatMobileV2Eta(tr.etaMin, displayLocale, { showLate: true })}
+                          {tr.etaMin === null ? "—" : formatMobileV2Eta(tr.etaMin, displayLocale, { showLate: true })}
                         </Text>
                       </FxCol>
                     </FxRow>
@@ -334,7 +337,7 @@ export function MobileV2InboundDockScreen(
                       >
                         {formatFieldOpsTemplate(
                           copy.driverPlannedArrive,
-                          { driver: tr.driver, time: formatMobileV2WallClock(tr.plannedArrive, displayLocale) },
+                          { driver: tr.driver, time: tr.plannedArrive === "" ? "—" : formatMobileV2WallClock(tr.plannedArrive, displayLocale) },
                           displayLocale,
                         )}
                       </Text>

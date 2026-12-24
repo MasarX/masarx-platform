@@ -204,6 +204,7 @@ import {
 } from "./mobile-v2-loader-scan-screen";
 import {
   loaderActionLabel,
+  isLoaderActionEnabled,
   getLoaderActionSubmitRpc,
   MOBILE_V2_LOADER_DEFAULT_POLICY,
   parseMobileV2LoaderPolicy,
@@ -211,6 +212,7 @@ import {
   type MobileV2LoaderSessionContext,
   type MobileV2LoaderScanMode,
 } from "./mobile-v2-loader-policy";
+import { useMobileV2Hub } from "./mobile-v2-hub-screens";
 import {
   buildMobileV2LoaderReadbackScans,
   isMobileV2LoaderReadbackScanEntry,
@@ -4698,6 +4700,23 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const routeReadAccess = getStrings(resolveLocaleCode(ctx.locale)).routeReadAccess;
   // #1760: header numbers use the raw display locale, so ar-AE keeps Latin digits.
   const headerNumber = (value: number): string => formatMobileV2Number(value, ctx.locale);
+  const hubTrip = liveTrips.find((tr) => tr.id === activeTripId) ?? liveTrips[0] ?? null;
+  const hub = useMobileV2Hub({
+    theme: ctx.theme,
+    locale: ctx.locale,
+    strings,
+    activeTabId,
+    setActiveTabId,
+    sortation: sortationRpc,
+    trip: hubTrip,
+    refetchTrips: tripsRpc.refetch,
+    routeRunId: routeRpc.data?.routeRunId ?? null,
+    sortEnabled: isLoaderActionEnabled(loaderPolicy, "sort"),
+    hasUnsentScans: !isShowcase && loaderScans.some((scan) => !isMobileV2LoaderReadbackScanEntry(scan)),
+    clearScans: () => setLoaderScans([]),
+    setScanAction: setLoaderActionKey,
+    notify: (message, kind) => setToast({ id: `hub-${Date.now()}`, message, kind }),
+  });
   const outboxCount = pickupHandoffSheet || pickupFailureComposerSheet
     ? formatFieldOpsTemplate(strings.composer.outboxCount, { count: headerNumber(queueCount) }, ctx.locale)
     : null;
@@ -4711,7 +4730,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         // shell's bar on that tab so two headers do not stack.
         hideAppBar={activeTabId === "mobile-pod" && !routeReadDenied && stopDetailRpc.data !== undefined}
         title={
-          routeReadDenied ? routeReadAccess.title : activeTabId === "mobile-stop"
+          routeReadDenied ? routeReadAccess.title : hub.screen !== null ? hub.screen.title : activeTabId === "mobile-stop"
             ? // Design ScrStopDetail (flow-route.jsx:318) titles the app
               // bar `Stop <seq> of <total>` (e.g. "Stop 3 of 12"). The
               // sequence + route total are resolver-driven (liveStop.seq +
@@ -4813,7 +4832,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               : undefined
         }
         sub={
-          routeReadDenied ? undefined : activeTabId === "mobile-stop" && stopDetailRpc.data !== undefined
+          routeReadDenied ? undefined : hub.screen !== null ? hub.screen.sub : activeTabId === "mobile-stop" && stopDetailRpc.data !== undefined
             ? // Design ScrStopDetail subtitle (flow-route.jsx:318):
               // `SLA <window> · <eta>` where the eta segment reads
               // "arrives in <n>m" while en route, "arriving now" once the
@@ -4960,7 +4979,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           // Demo-parity fix: only true detail / sub-flow screens show
           // the back chevron. Tab-roots (lists, dashboards) show the
           // hamburger menu to open the drawer instead.
-          activeTabId === "mobile-stop"
+          hub.screen !== null ? hub.screen.onBack : activeTabId === "mobile-stop"
             ? () => setActiveTabId("mobile-tasks")
             : activeTabId === "mobile-pod"
               ? () => {
@@ -4968,7 +4987,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   setActiveTabId("mobile-stop");
                 }
               : activeTabId === "mobile-loader-scan" || activeTabId === "mobile-scan"
-                ? () => setActiveTabId("mobile-tasks")
+                ? () => setActiveTabId(hub.scanReturnTab ?? "mobile-tasks")
                 : activeTabId === "mobile-pickup-detail"
                   ? () => setActiveTabId("mobile-pickups")
                   : activeTabId === "mobile-trip-detail"
@@ -5253,7 +5272,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             lastSyncMs={props.lastSyncMs ?? (isShowcase ? MOBILE_V2_PREVIEW_SYNC_QUEUE.lastSyncMs : null)}
             onFlushNow={handleManualSync}
           />
-        ) : activeTabId === "mobile-loader-today" ? (
+        ) : hub.screen !== null ? hub.screen.body : activeTabId === "mobile-loader-today" ? (
           // F1 fix: the loader "Home" tab renders the REAL loader-today
           // screen (resolver-backed via useFieldopsLoaderTodayRpc).
           // Previously this tab fell through to a debug sandbox.
@@ -5276,14 +5295,21 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               totalParcels={liveLoaderToday.totalParcels}
               scannedParcels={liveLoaderToday.scannedParcels}
               driversWaiting={liveLoaderToday.driversWaiting}
-              quickActions={liveLoaderToday.quickActions}
+              quickActions={
+                // Added here, not by the server: the previous release treats an unknown tile as Sync.
+                liveLoaderToday.quickActions === null ? null : [
+                  ...liveLoaderToday.quickActions.filter((a) => a.id !== "day-count"),
+                  { id: "day-count", icon: "check-double", label: "", sub: "" },
+                ]
+              }
               drivers={liveLoaderToday.drivers}
               onSelectAction={(id) => {
-                // Loader quick actions route to real shell screens
-                // (scan / sortation / hold / sync). No fabricated toast.
-                if (id === "loader-scan") setActiveTabId("mobile-loader-scan");
-                else if (id === "loader-manifest" || id === "bay-board") setActiveTabId("mobile-sortation");
-                else if (id === "inbound") setActiveTabId("mobile-trips");
+                // Each quick action opens its own screen. No fabricated toast.
+                if (id === "loader-scan") hub.openScan({ bay: null, action: null, returnTab: "mobile-loader-today" });
+                else if (id === "loader-manifest") setActiveTabId("mobile-loader-manifest");
+                else if (id === "bay-board") setActiveTabId("mobile-bay-board");
+                else if (id === "inbound") setActiveTabId("mobile-inbound-dock");
+                else if (id === "day-count") hub.openDayCount();
                 else if (id === "hold") setActiveTabId("mobile-hold");
                 else handleManualSync();
               }}
@@ -6390,6 +6416,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               // induction. The `?v2=preview` showcase inducts a demo
               // parcel; the production native shell surfaces honest
               // guidance (real scanning is the device camera/handheld).
+              if (!isShowcase && activeRole === "loader") {
+                if (resolveFieldopsInductionBay(loaderTodayRpc) === "") hub.chooseBay();
+                else hub.openScan({ bay: null, action: "sort", returnTab: "mobile-sortation" });
+                return;
+              }
               if (!isShowcase) {
                 setToast({
                   id: `sort-scan-${Date.now()}`,
@@ -6424,7 +6455,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 },
               );
             }}
-            onOpenBay={(b) =>
+            onOpenBay={(b) => activeRole === "loader" ? hub.openBay(b.id, "mobile-sortation") :
               setToast({
                 id: `bay-${Date.now()}`,
                 message: formatFieldOpsTemplate(strings.sortationScreen.baySummary, { bay: formatMobileV2Bay(b.id, ctx.locale), label: b.label, count: headerNumber(b.count), capacity: headerNumber(b.capacity) }, ctx.locale),
@@ -6518,6 +6549,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     successMessage: strings.trips.manifestRecorded,
                   });
                 }}
+                onOpenManifest={hub.openTripManifest}
                 onLiveNav={() => setActiveTabId("mobile-trip-nav")}
                 onReportIncident={() => openIncidentSheet(null)}
                 onClose={() => setActiveTabId("mobile-trips")}
@@ -6715,7 +6747,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   ? liveLoaderToday.routeLabel
                   : undefined,
               bay:
-                liveLoaderToday.bay.length > 0 ? liveLoaderToday.bay : undefined,
+                hub.scanBay ?? (liveLoaderToday.bay.length > 0 ? liveLoaderToday.bay : undefined),
             }}
             recentScans={loaderScans}
             onSimulateScan={() => {
@@ -6941,7 +6973,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               // level `liveLoaderToday` fixture fallback — so an in-flight
               // or errored query yields "" and the bay.length === 0 guard
               // below honestly blocks the write.
-              const bay = resolveFieldopsInductionBay(loaderTodayRpc);
+              // A bay the loader opened the scanner from wins over that default.
+              const bay = hub.scanBay ?? resolveFieldopsInductionBay(loaderTodayRpc);
               if (bay.length === 0) {
                 setToast({
                   id: `loader-bay-${Date.now()}`,
@@ -8330,6 +8363,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           </View>
         </View>
       ) : null}
+      {hub.sheets}
       <MobileV2NoteSheet
         theme={ctx.theme}
         visible={pickupFailureNoteSheet !== null}

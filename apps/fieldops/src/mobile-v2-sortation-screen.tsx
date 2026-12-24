@@ -40,6 +40,11 @@ export interface MobileV2SortationBay {
   readonly exception: boolean;
   readonly count: number;
   readonly capacity: number;
+  /** False when the warehouse set no size for this bay: no share is shown. */
+  readonly capacityKnown?: boolean;
+  readonly driver?: string | null;
+  readonly status?: "free" | "waiting" | "loading" | "maint";
+  readonly loadedPct?: number;
 }
 
 export interface MobileV2SortationInduction {
@@ -82,14 +87,15 @@ function BayTile({
   readonly textAlign: "left" | "right";
   readonly onPress: () => void;
 }): React.ReactElement {
-  const pct = bay.capacity > 0 ? Math.round((bay.count / bay.capacity) * 100) : 0;
+  const known = bay.capacityKnown !== false;
+  const pct = known && bay.capacity > 0 ? Math.round((bay.count / bay.capacity) * 100) : 0;
   const tone: FxChipTone = bay.exception ? "danger" : pct >= 90 ? "warning" : "success";
   const tileBg = bay.exception ? theme.dangerSoft : bay.transfer ? theme.infoSoft : theme.accentSoft;
   const tileFg = bay.exception ? theme.danger : bay.transfer ? theme.info : theme.accent;
   const barColor = bay.exception ? theme.danger : bay.transfer ? theme.info : theme.accent;
   const bayIdLabel = formatMobileV2Bay(bay.id, displayLocale);
-  const pctLabel = `${formatMobileV2Number(pct, displayLocale)}%`;
-  const ratioLabel = `${formatMobileV2Number(bay.count, displayLocale)}/${formatMobileV2Number(bay.capacity, displayLocale)}`;
+  const pctLabel = known ? `${formatMobileV2Number(pct, displayLocale)}%` : "—";
+  const ratioLabel = !known ? formatMobileV2Number(bay.count, displayLocale) : `${formatMobileV2Number(bay.count, displayLocale)}/${formatMobileV2Number(bay.capacity, displayLocale)}`;
 
   return (
     <Pressable
@@ -211,10 +217,11 @@ export function MobileV2SortationScreen(props: MobileV2SortationScreenProps): Re
   const writingDirection = resolveDirectionForLocale(locale);
   const textAlign = writingDirection === "rtl" ? "right" : "left";
 
-  const totalIn = bays.reduce((n, b) => n + b.count, 0);
-  const totalCap = bays.reduce((n, b) => n + b.capacity, 0);
-  const capacityPct = totalCap > 0 ? Math.round((totalIn / totalCap) * 100) : 0;
-  const capacityRatio = `${formatMobileV2Number(totalIn, displayLocale)}/${formatMobileV2Number(totalCap, displayLocale)}`;
+  const sized = bays.filter((b) => b.capacityKnown !== false);
+  const sizedIn = sized.reduce((n, b) => n + b.count, 0);
+  const totalCap = sized.reduce((n, b) => n + b.capacity, 0);
+  const capacityPct = totalCap > 0 ? Math.round((sizedIn / totalCap) * 100) : 0;
+  const capacityRatio = `${formatMobileV2Number(sizedIn, displayLocale)}/${formatMobileV2Number(totalCap, displayLocale)}`;
 
   // Build 2-col rows
   const rows: Array<ReadonlyArray<MobileV2SortationBay>> = [];
@@ -282,7 +289,7 @@ export function MobileV2SortationScreen(props: MobileV2SortationScreenProps): Re
                 )}
               </Text>
             </FxCol>
-            <FxCol gap={2} style={{ alignItems: "flex-end" }}>
+            {bays.length > 0 && sized.length === 0 ? null : <FxCol gap={2} style={{ alignItems: "flex-end" }}>
               <Text
                 style={{
                   fontSize: 10,
@@ -323,7 +330,7 @@ export function MobileV2SortationScreen(props: MobileV2SortationScreenProps): Re
                   displayLocale,
                 )}
               </Text>
-            </FxCol>
+            </FxCol>}
           </FxRow>
           <View style={{ marginTop: MOBILE_V2_SPACING["3xl"] }}>
             <FxButton theme={theme} variant="primary" full size="lg" icon="scan" onPress={props.onScanInduct}>

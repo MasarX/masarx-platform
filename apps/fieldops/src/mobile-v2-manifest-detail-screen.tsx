@@ -36,25 +36,34 @@ export type MobileV2ManifestLineStatus = "scanned" | "pending" | "missing" | "ex
 
 export interface MobileV2ManifestLine {
   readonly id: string;
+  /** The parcel number shown to the driver; defaults to `id`. */
+  readonly code?: string;
   readonly status: MobileV2ManifestLineStatus;
 }
 
 export interface MobileV2ManifestDetailScreenProps {
   readonly theme: MobileV2Theme;
   readonly manifestId: string;
-  readonly originMerchant: string;
-  readonly originCity: string;
-  readonly waybillId: string;
+  /** Left out for a trip, which carries parcels of many merchants. */
+  readonly originMerchant?: string;
+  readonly originCity?: string;
+  readonly waybillId?: string;
+  /** Shown in place of the merchant: where the trip goes. */
+  readonly tripLeg?: string;
   readonly lines: ReadonlyArray<MobileV2ManifestLine>;
   readonly locale?: string;
   readonly onScanParcel?: () => void;
   readonly onMarkMissing?: (parcelId: string) => void;
+  readonly onUndoMissing?: (parcelId: string) => void;
+  /** The person may see this manifest but not change it: no actions are shown. */
+  readonly readOnly?: boolean;
+  readonly isBusy?: boolean;
   readonly onReportDiscrepancy?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
 const SECTION_HEAD_STYLE = {
-  fontSize: 10,
+  fontSize: 11,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
   letterSpacing: 0.8,
   textTransform: "uppercase" as const,
@@ -145,7 +154,7 @@ export function MobileV2ManifestDetailScreen(
           <FxRow justify="space-between" gap={MOBILE_V2_SPACING.lg}>
             <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
               <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, letterSpacing: 0.6, writingDirection }]}>
-                {copy.originMerchant}
+                {props.tripLeg === undefined ? copy.originMerchant : strings.trips.manifest}
               </Text>
               <Text
                 style={{
@@ -157,9 +166,9 @@ export function MobileV2ManifestDetailScreen(
                 }}
                 numberOfLines={1}
               >
-                {formatFieldOpsTemplate(
+                {props.tripLeg ?? formatFieldOpsTemplate(
                   strings.lookupScreen.metaPair,
-                  { primary: props.originMerchant, secondary: props.originCity },
+                  { primary: props.originMerchant ?? "", secondary: props.originCity ?? "" },
                   displayLocale,
                 )}
               </Text>
@@ -172,7 +181,7 @@ export function MobileV2ManifestDetailScreen(
                 }}
                 numberOfLines={1}
               >
-                {formatFieldOpsTemplate(
+                {props.waybillId === undefined ? props.manifestId : formatFieldOpsTemplate(
                   copy.waybillSealedAtHub,
                   { waybillId: props.waybillId },
                   displayLocale,
@@ -222,7 +231,9 @@ export function MobileV2ManifestDetailScreen(
             ) : (
               lines.map((line, i) => {
                 const meta = lineMeta(line.status, theme, strings);
-                const showMissingCta = line.status !== "scanned" && line.status !== "missing";
+                const showMissingCta = props.readOnly !== true && line.status !== "scanned" && line.status !== "missing"
+                  && !(props.tripLeg !== undefined && line.status === "extra");
+                const code = line.code ?? line.id;
                 return (
                   <View
                     key={line.id}
@@ -257,7 +268,7 @@ export function MobileV2ManifestDetailScreen(
                           }}
                           numberOfLines={1}
                         >
-                          {line.id}
+                          {code}
                         </FxLtrText>
                         <Text
                           style={{
@@ -281,16 +292,31 @@ export function MobileV2ManifestDetailScreen(
                         <FxButton
                           theme={theme}
                           variant="soft"
-                          size="sm"
                           icon="alert"
+                          disabled={props.isBusy}
                           onPress={() => props.onMarkMissing?.(line.id)}
                           accessibilityLabel={formatFieldOpsTemplate(
                             copy.markMissingA11y,
-                            { parcelId: line.id },
+                            { parcelId: code },
                             displayLocale,
                           )}
                         >
                           {strings.routeLoad.markMissing}
+                        </FxButton>
+                      ) : null}
+                      {props.readOnly !== true && props.onUndoMissing !== undefined && line.status === "missing" ? (
+                        <FxButton
+                          theme={theme}
+                          variant="soft"
+                          disabled={props.isBusy}
+                          onPress={() => props.onUndoMissing?.(line.id)}
+                          accessibilityLabel={formatFieldOpsTemplate(
+                            strings.loaderManifestScreen.undoMissingA11y,
+                            { parcelId: code },
+                            displayLocale,
+                          )}
+                        >
+                          {strings.loaderScan.undo}
                         </FxButton>
                       ) : null}
                     </FxRow>
@@ -302,8 +328,8 @@ export function MobileV2ManifestDetailScreen(
         </FxCol>
 
         {/* Stacked actions */}
-        <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <FxButton
+        {props.readOnly === true ? null : <FxCol gap={MOBILE_V2_SPACING.lg}>
+          {props.tripLeg !== undefined && props.onScanParcel === undefined ? null : <FxButton
             theme={theme}
             variant="primary"
             full
@@ -312,7 +338,7 @@ export function MobileV2ManifestDetailScreen(
             accessibilityLabel={strings.detail.scanParcel}
           >
             {strings.detail.scanParcel}
-          </FxButton>
+          </FxButton>}
           <FxButton
             theme={theme}
             variant="outline-danger"
@@ -323,7 +349,7 @@ export function MobileV2ManifestDetailScreen(
           >
             {copy.reportDiscrepancy}
           </FxButton>
-        </FxCol>
+        </FxCol>}
       </ScrollView>
     </View>
   );

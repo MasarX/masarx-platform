@@ -20,6 +20,7 @@ import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { StatusText } from "./mobile-status-announcement";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
@@ -69,6 +70,8 @@ export interface MobileV2TransferSheetProps {
   readonly onToggleParcel: (id: string) => void;
   readonly onSelectBay: (id: string) => void;
   readonly onConfirm: () => void;
+  readonly isBusy?: boolean;
+  readonly errorMessage?: string;
   /**
    * `inter-bay` (default, legacy contract): loader picks parcels from
    * the current bay plus a target bay chip.
@@ -154,7 +157,7 @@ export function MobileV2TransferSheet(
           full
           size="lg"
           icon="truck"
-          disabled={!ready}
+          disabled={!ready || props.isBusy === true}
           onPress={props.onConfirm}
           accessibilityLabel={
             isInterHub ? copy.openManifestA11y : copy.confirmTransferA11y
@@ -169,6 +172,11 @@ export function MobileV2TransferSheet(
       }
     >
       <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
+        {props.errorMessage !== undefined ? (
+          <StatusText politeness="assertive" style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.danger, fontFamily: MOBILE_V2_FONT_SANS, writingDirection }}>
+            {props.errorMessage}
+          </StatusText>
+        ) : null}
         {isInterHub ? (
           <FxCol gap={MOBILE_V2_SPACING.md}>
             {hubs.map((h) => {

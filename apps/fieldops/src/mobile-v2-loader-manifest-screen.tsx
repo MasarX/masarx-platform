@@ -16,10 +16,11 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
+  type FieldOpsStrings,
 } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Number, formatMobileV2ParcelCount } from "./mobile-v2-ops-helpers";
-import { FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
@@ -34,17 +35,27 @@ const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2LoaderManifestParcel {
   readonly id: string;
-  readonly sku: string;
+  /** The number shown to the loader; defaults to `id`. */
+  readonly code?: string;
+  readonly sku?: string;
   readonly destStopId: string;
-  readonly size: string;
-  readonly weightKg: number;
+  /** Group heading. Groups keep the server's order when it is set. */
+  readonly stopLabel?: string;
+  readonly size?: string;
+  /** Null when no weight is recorded. */
+  readonly weightKg: number | null;
   readonly cold: boolean;
   readonly scanned: boolean;
+  readonly missing?: boolean;
 }
 
 export interface MobileV2LoaderManifestScreenProps {
   readonly theme: MobileV2Theme;
   readonly parcels: ReadonlyArray<MobileV2LoaderManifestParcel>;
+  /** Marks a pending parcel missing, or takes the mark back. */
+  readonly onToggleMissing?: (parcel: MobileV2LoaderManifestParcel) => void;
+  readonly onScanNext?: () => void;
+  readonly isMarking?: boolean;
   readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -68,10 +79,11 @@ function groupByDest(
       arr.push(p);
     }
   }
-  const stops = Array.from(map.keys()).sort();
+  const stops = Array.from(map.keys());
+  if (parcels.every((p) => p.stopLabel === undefined)) stops.sort();
   return stops.map((stopId) => {
     const items = map.get(stopId) ?? [];
-    const weightKg = items.reduce((n, p) => n + p.weightKg, 0);
+    const weightKg = items.reduce((n, p) => n + (p.weightKg ?? 0), 0);
     const scannedCount = items.filter((p) => p.scanned).length;
     return { stopId, items, weightKg, scannedCount };
   });
@@ -82,6 +94,33 @@ function formatWeightKg(weightKg: number, displayLocale: string): string {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
+}
+
+function parcelLine(
+  p: MobileV2LoaderManifestParcel,
+  displayLocale: string,
+  strings: FieldOpsStrings,
+  unit: string,
+): string {
+  if (p.sku !== undefined && p.size !== undefined && p.weightKg !== null) {
+    return formatFieldOpsTemplate(
+      strings.loaderManifestScreen.parcelMeta,
+      { sku: p.sku, size: p.size, weight: formatMobileV2Number(p.weightKg, displayLocale), unit },
+      displayLocale,
+    );
+  }
+  const state = p.scanned
+    ? strings.manifestDetailScreen.statusNotes.scanned
+    : p.missing === true
+      ? strings.manifestDetailScreen.statusNotes.missing
+      : strings.routeLoad.pending;
+  return p.weightKg === null
+    ? state
+    : formatFieldOpsTemplate(
+        strings.lookupScreen.metaPair,
+        { primary: state, secondary: `${formatMobileV2Number(p.weightKg, displayLocale)} ${unit}` },
+        displayLocale,
+      );
 }
 
 export function MobileV2LoaderManifestScreen(
@@ -98,9 +137,10 @@ export function MobileV2LoaderManifestScreen(
   const writingDirection = resolveDirectionForLocale(locale);
   const groups = React.useMemo(() => groupByDest(parcels), [parcels]);
   const coldCount = parcels.filter((p) => p.cold).length;
-  const totalWeight = parcels.reduce((n, p) => n + p.weightKg, 0);
+  const totalWeight = parcels.reduce((n, p) => n + (p.weightKg ?? 0), 0);
   const scanned = parcels.filter((p) => p.scanned).length;
-  const pending = parcels.length - scanned;
+  const missing = parcels.filter((p) => p.missing === true).length;
+  const pending = parcels.length - scanned - missing;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -149,6 +189,15 @@ export function MobileV2LoaderManifestScreen(
               displayLocale,
             )}
           </FxChip>
+          {missing > 0 ? (
+            <FxChip theme={theme} tone="danger" dense icon="alert">
+              {formatFieldOpsTemplate(
+                copy.missingChip,
+                { count: formatMobileV2Number(missing, displayLocale) },
+                displayLocale,
+              )}
+            </FxChip>
+          ) : null}
         </FxRow>
 
         {/* Grouped cards */}
@@ -169,18 +218,33 @@ export function MobileV2LoaderManifestScreen(
               >
                 <FxRow justify="space-between" align="center">
                   <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <FxLtrText
-                      style={{
-                        fontSize: 13,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                        color: theme.ink,
-                        fontFamily: MOBILE_V2_FONT_MONO,
-                        alignSelf: "flex-start",
-                      }}
-                      numberOfLines={1}
-                    >
-                      {g.stopId}
-                    </FxLtrText>
+                    {g.items[0]?.stopLabel !== undefined ? (
+                      <Text
+                        style={{
+                          fontSize: 13,
+                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                          color: theme.ink,
+                          fontFamily: MOBILE_V2_FONT_SANS,
+                          writingDirection,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {g.items[0].stopLabel}
+                      </Text>
+                    ) : (
+                      <FxLtrText
+                        style={{
+                          fontSize: 13,
+                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                          color: theme.ink,
+                          fontFamily: MOBILE_V2_FONT_MONO,
+                          alignSelf: "flex-start",
+                        }}
+                        numberOfLines={1}
+                      >
+                        {g.stopId}
+                      </FxLtrText>
+                    )}
                     <Text
                       style={{
                         fontSize: 11,
@@ -233,15 +297,15 @@ export function MobileV2LoaderManifestScreen(
                           width: 28,
                           height: 28,
                           borderRadius: 8,
-                          backgroundColor: p.scanned ? theme.successSoft : theme.surfaceAlt,
+                          backgroundColor: p.scanned ? theme.successSoft : p.missing === true ? theme.dangerSoft : theme.surfaceAlt,
                           alignItems: "center",
                           justifyContent: "center",
                         }}
                       >
                         <FxIcon
-                          name={p.scanned ? "check" : "package"}
+                          name={p.scanned ? "check" : p.missing === true ? "alert" : "package"}
                           size={14}
-                          color={p.scanned ? theme.success : theme.muted}
+                          color={p.scanned ? theme.success : p.missing === true ? theme.danger : theme.muted}
                           stroke={2.2}
                         />
                       </View>
@@ -256,7 +320,7 @@ export function MobileV2LoaderManifestScreen(
                           }}
                           numberOfLines={1}
                         >
-                          {p.id}
+                          {p.code ?? p.id}
                         </FxLtrText>
                         <Text
                           style={{
@@ -267,22 +331,28 @@ export function MobileV2LoaderManifestScreen(
                           }}
                           numberOfLines={1}
                         >
-                          {formatFieldOpsTemplate(
-                            copy.parcelMeta,
-                            {
-                              sku: p.sku,
-                              size: p.size,
-                              weight: formatMobileV2Number(p.weightKg, displayLocale),
-                              unit,
-                            },
-                            displayLocale,
-                          )}
+                          {parcelLine(p, displayLocale, strings, unit)}
                         </Text>
                       </FxCol>
                       {p.cold ? (
                         <FxChip theme={theme} tone="info" dense icon="package">
                           {copy.coldChip}
                         </FxChip>
+                      ) : null}
+                      {props.onToggleMissing !== undefined && !p.scanned ? (
+                        <FxButton
+                          theme={theme}
+                          variant="soft"
+                          disabled={props.isMarking}
+                          onPress={() => props.onToggleMissing?.(p)}
+                          accessibilityLabel={formatFieldOpsTemplate(
+                            p.missing === true ? copy.undoMissingA11y : strings.manifestDetailScreen.markMissingA11y,
+                            { parcelId: p.code ?? p.id },
+                            displayLocale,
+                          )}
+                        >
+                          {p.missing === true ? strings.loaderScan.undo : strings.routeLoad.markMissing}
+                        </FxButton>
                       ) : null}
                     </FxRow>
                   </View>
@@ -313,6 +383,11 @@ export function MobileV2LoaderManifestScreen(
             parcels · M stops" footer was an audit placeholder that
             inflated the artboard footer area and dominated bottom-
             tile pixel-diff. */}
+        {props.onScanNext !== undefined && pending > 0 ? (
+          <FxButton theme={theme} variant="primary" full size="lg" icon="scan" onPress={props.onScanNext}>
+            {formatFieldOpsTemplate(copy.scanNext, { count: formatMobileV2Number(pending, displayLocale) }, displayLocale)}
+          </FxButton>
+        ) : null}
       </ScrollView>
     </View>
   );
