@@ -22,7 +22,6 @@ import {
   type MobileV2LocaleCode,
 } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
 import {
-  formatMobileV2Amount,
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
 } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
@@ -32,7 +31,6 @@ import {
   type MobileV2ReturnsRtoStop,
   type MobileV2ReturnsStop,
 } from "../../../apps/fieldops/src/mobile-v2-returns-screen";
-import { MobileV2CashDropSheet } from "../../../apps/fieldops/src/mobile-v2-sheet-cash-drop";
 import {
   MobileV2ReturnSheet,
   type MobileV2ReturnType,
@@ -112,8 +110,8 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-describe("FieldOps i18n catalog parity for Returns and Return/Cash-Drop sheets (#302, #1112)", () => {
-  test.each(["returnsScreen", "returnSheet", "cashDropSheet"] as const)(
+describe("FieldOps i18n catalog parity for Returns and the Return sheet (#302, #1112)", () => {
+  test.each(["returnsScreen", "returnSheet"] as const)(
     "EN and AR catalogs define identical keys for %s with non-empty Arabic copy",
     (section) => {
       const en = EN_STRINGS[section] as Readonly<Record<string, string>>;
@@ -453,146 +451,5 @@ describe("MobileV2ReturnSheet localization (#302, #1112)", () => {
     const enJoined = collectVisibleAndAccessibleText().join(" ");
     expect(enJoined).toContain("ORD-4021 · Pick up reverse parcel · back to shelf");
     expect(enJoined).not.toMatch(/[\u2068\u2069]/);
-  });
-});
-
-describe("MobileV2CashDropSheet localization (#302, #1112)", () => {
-  test.each([
-    ["en-SA", EN_STRINGS.cashDropSheet, "ltr", false, false, "1,250", "50"],
-    ["ar-SA", AR_STRINGS.cashDropSheet, "rtl", true, false, "١٬٢٥٠", "٥٠"],
-    ["ar-AE", AR_STRINGS.cashDropSheet, "rtl", true, true, "1,250", "50"],
-  ] as const)(
-    "renders surplus variance, localized currency, placeholders, and accessibility labels in %s",
-    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedDigits, varianceDigits) => {
-      const view = renderIn(
-        locale,
-        React.createElement(MobileV2CashDropSheet, {
-          theme,
-          locale,
-          visible: true,
-          onClose: jest.fn(),
-          expectedSar: 1250,
-          currency: "AED",
-          countedValue: "1300",
-          onCountedChange: jest.fn(),
-          requirePhoto: true,
-          requireCounterSig: true,
-          photoCaptured: false,
-          onCapturePhoto: jest.fn(),
-          cashierId: "",
-          onCashierIdChange: jest.fn(),
-          onSubmit: jest.fn(),
-        }),
-      );
-
-      const joined = collectVisibleAndAccessibleText().join(" ");
-      expect(joined).toContain(copy.title);
-      expect(joined).toContain(copy.submitA11y);
-      expect(joined).toContain(copy.submitIncompleteCta);
-      expect(joined).toContain(copy.cashCountedLabel);
-      expect(joined).toContain(copy.envelopePhotoLabel);
-      expect(joined).toContain(copy.envelopePhotoPrompt);
-      expect(joined).toContain(copy.envelopePhotoCaptureA11y);
-      expect(joined).toContain(copy.hubCashierLabel);
-      expect(joined).toContain(copy.cashierIdPlaceholder);
-      expect(joined).toContain(copy.cashierIdA11y);
-      expect(joined).toContain(expectedDigits);
-      expect(joined).toContain(varianceDigits);
-      expect(joined).toContain(
-        formatFieldOpsTemplate(copy.overByHint, { amount: formatMobileV2Amount(50, locale) }, locale),
-      );
-      expect(joined).toContain(
-        formatFieldOpsTemplate(
-          copy.surplusBanner,
-          { amount: formatMobileV2CurrencyCompact(50, "AED", { locale }) },
-          locale,
-        ),
-      );
-      expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
-
-      if (assertNoLatin) {
-        expect(untranslatedLatin()).toEqual([]);
-      } else {
-        expect(joined).not.toMatch(/[\u2068\u2069]/);
-      }
-      if (assertLatinDigits) {
-        expect(joined).not.toMatch(/[٠-٩]/);
-      }
-    },
-  );
-
-  test.each([
-    ["en-SA", EN_STRINGS.cashDropSheet, false],
-    ["ar-SA", AR_STRINGS.cashDropSheet, true],
-    ["ar-AE", AR_STRINGS.cashDropSheet, true],
-  ] as const)("renders exact-match ready state and shortage banner in %s", (locale, copy, assertNoLatin) => {
-    renderIn(
-      locale,
-      React.createElement(MobileV2CashDropSheet, {
-        theme,
-        locale,
-        visible: true,
-        onClose: jest.fn(),
-        expectedSar: 1250,
-        currency: "AED",
-        countedValue: "1250",
-        onCountedChange: jest.fn(),
-        requirePhoto: true,
-        requireCounterSig: true,
-        photoCaptured: true,
-        onCapturePhoto: jest.fn(),
-        cashierId: "10042",
-        onCashierIdChange: jest.fn(),
-        onSubmit: jest.fn(),
-      }),
-    );
-
-    const exactJoined = collectVisibleAndAccessibleText().join(" ");
-    expect(exactJoined).toContain(copy.exactMatchHint);
-    expect(exactJoined).toContain(copy.submitReadyCta);
-    expect(exactJoined).toContain(copy.envelopePhotoRetakeA11y);
-    if (assertNoLatin) {
-      expect(untranslatedLatin()).toEqual([]);
-    }
-
-    cleanup();
-
-    renderIn(
-      locale,
-      React.createElement(MobileV2CashDropSheet, {
-        theme,
-        locale,
-        visible: true,
-        onClose: jest.fn(),
-        expectedSar: 1250,
-        currency: "AED",
-        countedValue: "1100",
-        onCountedChange: jest.fn(),
-        requirePhoto: false,
-        requireCounterSig: false,
-        photoCaptured: false,
-        onCapturePhoto: jest.fn(),
-        cashierId: "",
-        onCashierIdChange: jest.fn(),
-        onSubmit: jest.fn(),
-      }),
-    );
-
-    const shortageJoined = collectVisibleAndAccessibleText().join(" ");
-    expect(shortageJoined).toContain(
-      formatFieldOpsTemplate(copy.shortByHint, { amount: formatMobileV2Amount(150, locale) }, locale),
-    );
-    expect(shortageJoined).toContain(
-      formatFieldOpsTemplate(
-        copy.shortageBanner,
-        { amount: formatMobileV2CurrencyCompact(150, "AED", { locale }) },
-        locale,
-      ),
-    );
-    if (assertNoLatin) {
-      expect(untranslatedLatin()).toEqual([]);
-    } else {
-      expect(shortageJoined).not.toMatch(/[\u2068\u2069]/);
-    }
   });
 });

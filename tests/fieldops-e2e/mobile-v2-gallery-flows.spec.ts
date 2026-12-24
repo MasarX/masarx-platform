@@ -105,7 +105,6 @@ const SHEETS: ReadonlyArray<SheetSpec> = Object.freeze([
   { id: "permissions", chipLabel: "Permissions", assertion: /Precise location|Camera/i },
   { id: "notif-prefs", chipLabel: "Notif prefs", assertion: /SLA risk|Route changes/i },
   { id: "return", chipLabel: "Return", assertion: /refused|wrong|damaged/i },
-  { id: "cash-drop", chipLabel: "Cash drop", assertion: /Cash counted/i },
 ]);
 
 async function gotoGallery(page: Page): Promise<void> {

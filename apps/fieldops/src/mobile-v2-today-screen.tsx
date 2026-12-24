@@ -65,6 +65,8 @@ export interface MobileV2TodayScreenProps {
   readonly codTotals?: ReadonlyArray<MobileV2CodTotal>;
   readonly blockers: ReadonlyArray<MobileV2TodayPreShiftBlocker>;
   readonly activeStop: MobileV2TodayActiveStop | null;
+  /** The break row while a shift is open. */
+  readonly breakEntry?: React.ReactNode;
   readonly onOpenPreShift?: () => void;
   readonly onOptimizeRoute?: () => void;
   readonly onContinueStop?: (stopId: string) => void;
@@ -266,6 +268,8 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
             </Text>
           ) : null}
         </View>
+
+        {props.breakEntry}
 
         {/* SLA risk banner */}
         {props.slaRisk > 0 ? (

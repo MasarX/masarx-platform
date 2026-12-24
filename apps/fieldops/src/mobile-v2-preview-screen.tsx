@@ -112,6 +112,7 @@ import {
 import { MobileV2TasksScreen, type MobileV2TasksDataState } from "./mobile-v2-tasks-screen";
 import { MobileV2LoginScreen, type MobileV2LoginStep } from "./mobile-v2-login-screen";
 import { isMobileV2RpcAccessDenied, useFieldopsTasksRpc } from "./mobile-v2-rpc-hooks";
+import { useMobileV2DriverComms } from "./mobile-v2-driver-comms-panel";
 import {
   filterMobileV2TasksByQuery,
   isMobileV2StopClosedState,
@@ -4688,6 +4689,24 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     "mobile-trip-detail": tripsRpc.error,
     "mobile-trip-nav": tripsRpc.error,
   };
+  const [inboxReturnTabId, setInboxReturnTabId] = React.useState("mobile-more");
+  const comms = useMobileV2DriverComms({
+    theme: ctx.theme,
+    locale: ctx.locale,
+    timeZone: props.timeZone,
+    online,
+    opsSessionId: props.driverShift?.activeOpsSessionId ?? null,
+    onOpenInbox: () => {
+      setInboxReturnTabId(activeTabId);
+      setActiveTabId("mobile-inbox");
+    },
+    onCallPhone: (phone) =>
+      runIntent(() => openMobileV2Call(phone), {
+        success: strings.supportSheet.calling,
+        missing: strings.supportSheet.callFailed,
+      }),
+    onToast: (message, kind) => setToast({ id: `comms-${Date.now()}`, message, kind }),
+  });
   const gatedTabAccess = resolveMobileV2GatedTabAccess(activeTabId, {
     navigationSettled: navigationRpc.data !== undefined,
     cashDropAccessEnabled,
@@ -4773,6 +4792,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                                               ? (liveTrips.find((tr) => tr.id === activeTripId)?.dest.name ?? strings.shell.screenTitles.liveNav)
                                                               : activeTabId === "mobile-outbox"
                                                                 ? strings.outbox.title
+                                                                : activeTabId === "mobile-inbox"
+                                                                  ? strings.inboxScreen.title
                                                                 : activeTabId === "mobile-more"
                                                                   ? strings.more.title
                                                                   // F1: loader / rider / supervisor home tabs.
@@ -4931,6 +4952,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                               ? selectFieldOpsPluralForm(strings.header, "outboxActive", ctx.locale, outboxEntries.length).replace("{count}", () => headerNumber(outboxEntries.length))
                                               : strings.header.outboxQueued.replace("{count}", () => headerNumber(queueCount)))
                                             .replace("{network}", () => (online ? strings.header.online : strings.header.offline))
+                                      : activeTabId === "mobile-inbox"
+                                      ? strings.inboxScreen.subtitle
                                       : activeTabId === "mobile-more"
                                       ? strings.header.moreSub
                                       // F1: loader / rider / supervisor home subtitles.
@@ -4989,6 +5012,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                 ? () => setActiveTabId("mobile-kyc-id")
                                 : activeTabId === "mobile-kyc-vehicle-photos"
                                   ? () => setActiveTabId("mobile-kyc-vehicle")
+                            : activeTabId === "mobile-inbox"
+                              ? () => setActiveTabId(inboxReturnTabId)
                             : undefined
         }
         onMenu={
@@ -5149,7 +5174,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             </FxChip>
             )
           ) : (
-            <FxRow gap={6}>
+            <FxRow gap={6} align="center">
+              {activeTabId === "mobile-today" || activeTabId === "mobile-more" ? comms.inboxBell : null}
               <FxStatusDot theme={ctx.theme} kind="current" size={8} />
             </FxRow>
           )
@@ -5197,6 +5223,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           >
             {null}
           </MobileV2ListStateView>
+        ) : activeTabId === "mobile-inbox" ? (
+          comms.inboxScreen
         ) : activeTabId === "mobile-more" ? (
           <MobileV2MoreScreen
             theme={ctx.theme}
@@ -5222,6 +5250,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             onSyncNow={handleManualSync}
             driverShift={moreDriverShift}
             loaderSession={loaderSessionPanel}
+            breakEntry={comms.breakEntry}
+            inbox={comms.inbox}
             onOpenIncident={() => openIncidentSheet(null)}
             onOpenDiagnostics={() => {
               // Route to the More-screen diagnostics surface. The
@@ -6278,6 +6308,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             theme={ctx.theme}
             locale={ctx.locale}
             {...selectMobileV2TodayTabProps(routeRpc.data, isShowcase, liveTodayBlockers)}
+            breakEntry={comms.breakEntry}
             onOpenPreShift={() => {
               // Route to the Mobile V2 pre-shift gate only when
               // ui_navigation exposes it for this role/capability set.
@@ -7652,6 +7683,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           handleSignOut();
         }}
       />
+
+      {comms.sheets}
 
       {/* B1 fix: the real incident report sheet, hosted at PreviewBody
           level so any screen's "Report incident" action opens it. The

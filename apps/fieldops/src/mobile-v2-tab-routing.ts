@@ -102,6 +102,7 @@ const DETAIL_TAB_ROOTS: Readonly<Record<string, ReadonlyArray<string>>> = Object
   "mobile-trip-detail": Object.freeze(["mobile-trips"]),
   "mobile-trip-nav": Object.freeze(["mobile-trips"]),
   "mobile-pre-shift": Object.freeze(["mobile-today", "mobile-tasks"]),
+  "mobile-inbox": Object.freeze(["mobile-more", "mobile-today"]),
   "mobile-cleaning": Object.freeze(["mobile-pre-shift", "mobile-today", "mobile-tasks"]),
   "mobile-kyc-id": Object.freeze(["mobile-pre-shift", "mobile-today", "mobile-tasks", "mobile-more"]),
   "mobile-kyc-vehicle": Object.freeze(["mobile-kyc-id", "mobile-pre-shift", "mobile-today", "mobile-tasks", "mobile-more"]),

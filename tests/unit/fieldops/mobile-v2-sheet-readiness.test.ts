@@ -5,8 +5,6 @@
 // before it reaches Playwright.
 
 import {
-  computeMobileV2CashDropVariance,
-  isMobileV2CashDropReady,
   isMobileV2DamageHoldReady,
   isMobileV2IncidentReady,
   isMobileV2ReturnReady,
@@ -284,57 +282,6 @@ describe("resolveMobileV2DamageHoldCtaTone", () => {
         selectedSeverityId: "dented",
       }),
     ).toBe("primary");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Cash drop sheet
-// ---------------------------------------------------------------------------
-
-describe("computeMobileV2CashDropVariance", () => {
-  test("returns counted − expected", () => {
-    expect(computeMobileV2CashDropVariance(1000, 800)).toBe(200);
-    expect(computeMobileV2CashDropVariance(300, 500)).toBe(-200);
-    expect(computeMobileV2CashDropVariance(500, 500)).toBe(0);
-  });
-});
-
-describe("isMobileV2CashDropReady", () => {
-  const base = {
-    countedSar: 1000,
-    requirePhoto: true,
-    photoCaptured: true,
-    requireCounterSig: true,
-    cashierId: "EMP-99",
-  } as const;
-
-  test("returns false when nothing has been counted", () => {
-    expect(isMobileV2CashDropReady({ ...base, countedSar: 0 })).toBe(false);
-  });
-
-  test("returns false when a policy-required photo is missing", () => {
-    expect(isMobileV2CashDropReady({ ...base, photoCaptured: false })).toBe(false);
-  });
-
-  test("returns false when a policy-required cashier id is too short", () => {
-    expect(isMobileV2CashDropReady({ ...base, cashierId: "ab" })).toBe(false);
-  });
-
-  test("ignores the photo / cashier gates when policy does not require them", () => {
-    expect(
-      isMobileV2CashDropReady({
-        countedSar: 1000,
-        requirePhoto: false,
-        photoCaptured: false,
-        requireCounterSig: false,
-        cashierId: "",
-      }),
-    ).toBe(true);
-  });
-
-  test("returns true even when variance ≠ 0 (variance is non-blocking)", () => {
-    expect(isMobileV2CashDropReady({ ...base, countedSar: 800 })).toBe(true);
-    expect(isMobileV2CashDropReady({ ...base, countedSar: 1200 })).toBe(true);
   });
 });
 

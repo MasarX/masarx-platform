@@ -96,7 +96,6 @@ import { MobileV2WalletScreen } from "./mobile-v2-wallet-screen";
 import { MOBILE_V2_PREVIEW_WALLET } from "./fixtures/mobile-v2-wallet-fixtures";
 import {
   MobileV2InboxScreen,
-  type MobileV2InboxTab,
 } from "./mobile-v2-inbox-screen";
 import { MobileV2PhoneFrame } from "./mobile-v2-phone-frame";
 import { FxAppBar, ScreenShell } from "./mobile-v2-shell";
@@ -105,6 +104,7 @@ import { MobileV2RiderTodayScreen } from "./mobile-v2-rider-today-screen";
 import { MobileV2SupervisorScreen } from "./mobile-v2-supervisor-screen";
 import { MobileV2ProfileScreen } from "./mobile-v2-profile-screen";
 
+import type { MobileV2BreakState } from "./mobile-v2-driver-comms";
 import { MobileV2BreakSheet } from "./mobile-v2-sheet-break";
 import { MobileV2IncidentSheet } from "./mobile-v2-sheet-incident";
 import {
@@ -130,7 +130,6 @@ import {
   MobileV2ReturnSheet,
   type MobileV2ReturnType,
 } from "./mobile-v2-sheet-return";
-import { MobileV2CashDropSheet } from "./mobile-v2-sheet-cash-drop";
 
 // PREVIEW/DEV FIXTURES — same import-line gate as PreviewBody.
 import {
@@ -150,8 +149,6 @@ import {
   MOBILE_V2_PREVIEW_TRANSFER_PARCELS,
   MOBILE_V2_PREVIEW_TRANSFER_BAYS,
   MOBILE_V2_PREVIEW_SUPPORT_TOPICS,
-  MOBILE_V2_PREVIEW_SUPPORT_CHAT_MESSAGES,
-  MOBILE_V2_PREVIEW_SUPPORT_QUICK_REPLIES,
   MOBILE_V2_PREVIEW_REASSIGN_CANDIDATES,
   MOBILE_V2_PREVIEW_REASSIGN_CUSTOMER_NAME,
   MOBILE_V2_PREVIEW_RESCHEDULE_WINDOWS,
@@ -920,23 +917,17 @@ function MapDemo({
 }
 
 function InboxDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = MOBILE_V2_PREVIEW_INBOX;
-  const [tab, setTab] = React.useState<MobileV2InboxTab>(seed.activeTab);
   return (
     <MobileV2InboxScreen
       theme={theme}
       locale={locale}
       timeZone={null}
-      activeTab={tab}
-      notifications={seed.notifications}
-      chat={seed.chat}
-      chatOnline={seed.chatOnline}
-      chatQuickReplies={seed.chatQuickReplies}
-      onSelectTab={setTab}
-      onSelectNotification={() => {
+      inbox={MOBILE_V2_PREVIEW_INBOX}
+      busy={false}
+      onMarkRead={() => {
         /* no-op */
       }}
-      onSelectQuickReply={() => {
+      onMessageDispatch={() => {
         /* no-op */
       }}
     />
@@ -1035,38 +1026,42 @@ function ProfileDemo({
 // the audit can compare each sheet's visual contract against the design
 // source without needing to navigate to a parent screen.
 
-function BreakSheetDemo({
-  theme,
-  visible,
-  onClose,
-}: {
-  readonly theme: MobileV2Theme;
-  readonly visible: boolean;
-  readonly onClose: () => void;
-}): React.ReactElement {
-  const [started, setStarted] = React.useState<number | undefined>(undefined);
+function BreakSheetDemo(p: SheetDemoChild & { readonly locale: string }): React.ReactElement {
+  const [running, setRunning] = React.useState<MobileV2BreakState["running"]>(null);
   const [now, setNow] = React.useState<number>(Date.now());
   React.useEffect(() => {
-    if (!visible || started === undefined) return undefined;
+    if (!p.visible || running === null) return undefined;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [visible, started]);
+  }, [p.visible, running]);
   return (
     <MobileV2BreakSheet
-      theme={theme}
-      visible={visible}
-      onClose={onClose}
-      durationMin={30}
-      // Aligned to design canvas s-sheet-break artboard subtitle copy:
-      // "30 min after 4h driving" (KSA labour policy snapshot).
-      mandatoryAfterMin={240}
-      ongoingStartedAt={started}
-      nowMs={now}
-      onStart={() => {
-        setStarted(Date.now());
-        setNow(Date.now());
+      theme={p.theme}
+      visible={p.visible}
+      onClose={p.onClose}
+      state={{
+        enabled: true,
+        durationOptionsMin: [15, 30, 45],
+        defaultDurationMin: 30,
+        mandatoryAfterMin: 300,
+        dueAtMs: 0,
+        clockOffsetMs: 0,
+        running,
       }}
-      onEnd={() => setStarted(undefined)}
+      nowMs={now}
+      locale={p.locale}
+      timeZone={null}
+      online
+      busy={false}
+      errorMessage={null}
+      onStart={(minutes) => {
+        setNow(Date.now());
+        setRunning({ startedAtMs: Date.now(), durationMin: minutes });
+      }}
+      onEnd={() => setRunning(null)}
+      onRetry={() => {
+        /* no-op */
+      }}
     />
   );
 }
@@ -1137,7 +1132,7 @@ function SwitchLangSheetDemo(p: SheetDemoChild): React.ReactElement {
   );
 }
 
-function SupportSheetDemo(p: SheetDemoChild): React.ReactElement {
+function SupportSheetDemo(p: SheetDemoChild & { readonly locale: string }): React.ReactElement {
   const [topic, setTopic] = React.useState<string | null>(null);
   const [message, setMessage] = React.useState("");
   return (
@@ -1145,24 +1140,23 @@ function SupportSheetDemo(p: SheetDemoChild): React.ReactElement {
       theme={p.theme}
       visible={p.visible}
       onClose={p.onClose}
-      // Design-parity: render the post-handoff dispatch chat state. The
-      // topic-picker contract remains wired so production cutover can
-      // toggle `mode` via `mobile_support_topics_policy.entry_state`.
-      mode="chat"
-      chatMessages={MOBILE_V2_PREVIEW_SUPPORT_CHAT_MESSAGES}
-      quickReplies={MOBILE_V2_PREVIEW_SUPPORT_QUICK_REPLIES}
       topics={MOBILE_V2_PREVIEW_SUPPORT_TOPICS}
+      topicsFailed={false}
+      onRetryTopics={() => {
+        /* no-op */
+      }}
       selectedTopicId={topic}
       message={message}
+      online
+      busy={false}
+      errorMessage={null}
+      locale={p.locale}
       onSelectTopic={setTopic}
       onMessageChange={setMessage}
       onSubmit={() => {
         setTopic(null);
         setMessage("");
         p.onClose();
-      }}
-      onCallSupport={() => {
-        /* no-op */
       }}
     />
   );
@@ -1486,33 +1480,6 @@ function ReturnSheetDemo(p: SheetDemoChild): React.ReactElement {
   );
 }
 
-function CashDropSheetDemo(p: SheetDemoChild): React.ReactElement {
-  // Seeded to the design-canvas SheetCashDrop artboard state
-  // (state.cod.collected = 0 → "Expected 0", numberpad at 0, not-ready)
-  // so the design-vs-impl pixel-diff compares the same lifecycle point.
-  const [counted, setCounted] = React.useState("0");
-  const [photo, setPhoto] = React.useState(false);
-  const [cashier, setCashier] = React.useState("");
-  return (
-    <MobileV2CashDropSheet
-      theme={p.theme}
-      visible={p.visible}
-      onClose={p.onClose}
-      expectedSar={0}
-      currency={MOBILE_V2_PREVIEW_COD_LEDGER.currency}
-      countedValue={counted}
-      onCountedChange={setCounted}
-      requirePhoto
-      requireCounterSig
-      photoCaptured={photo}
-      onCapturePhoto={() => setPhoto((b) => !b)}
-      cashierId={cashier}
-      onCashierIdChange={setCashier}
-      onSubmit={p.onClose}
-    />
-  );
-}
-
 interface SheetDemoChild {
   readonly theme: MobileV2Theme;
   readonly visible: boolean;
@@ -1651,7 +1618,6 @@ const SHEET_IDS = Object.freeze([
   "permissions",
   "notif-prefs",
   "return",
-  "cash-drop",
 ] as const);
 type SheetId = (typeof SHEET_IDS)[number];
 
@@ -1676,7 +1642,6 @@ const SHEET_META: ReadonlyArray<SheetMeta> = Object.freeze([
   { id: "permissions", label: "Permissions", icon: "shield", tone: "neutral" },
   { id: "notif-prefs", label: "Notif prefs", icon: "info", tone: "neutral" },
   { id: "return", label: "Return", icon: "package", tone: "warning" },
-  { id: "cash-drop", label: "Cash drop", icon: "cash", tone: "accent" },
 ]);
 
 function readQueryParam(name: string): string | null {
@@ -2015,7 +1980,7 @@ function GalleryBody(): React.ReactElement {
                 home-indicator nav pill — matching the design FxSheet, which
                 is inset:0 of the screen content, not the whole device. */}
             {sheetId === "break" ? (
-              <BreakSheetDemo theme={theme} visible={true} onClose={closeSheet} />
+              <BreakSheetDemo theme={theme} locale={ctx.locale} visible={true} onClose={closeSheet} />
             ) : null}
             {sheetId === "incident" ? (
               <IncidentSheetDemo theme={theme} locale={ctx.locale} visible={true} onClose={closeSheet} />
@@ -2024,7 +1989,7 @@ function GalleryBody(): React.ReactElement {
               <SwitchLangSheetDemo theme={theme} visible={true} onClose={closeSheet} />
             ) : null}
             {sheetId === "support" ? (
-              <SupportSheetDemo theme={theme} visible={true} onClose={closeSheet} />
+              <SupportSheetDemo theme={theme} locale={ctx.locale} visible={true} onClose={closeSheet} />
             ) : null}
             {sheetId === "reassign" ? (
               <ReassignSheetDemo theme={theme} visible={true} onClose={closeSheet} />
@@ -2052,9 +2017,6 @@ function GalleryBody(): React.ReactElement {
             ) : null}
             {sheetId === "return" ? (
               <ReturnSheetDemo theme={theme} visible={true} onClose={closeSheet} />
-            ) : null}
-            {sheetId === "cash-drop" ? (
-              <CashDropSheetDemo theme={theme} visible={true} onClose={closeSheet} />
             ) : null}
           </MobileV2PhoneFrame>
         </FxCard>
