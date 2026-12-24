@@ -596,7 +596,8 @@ BEGIN
   ON CONFLICT DO NOTHING;
 
   INSERT INTO public.branch_memberships (branch_id, user_id, role_key, effective_from)
-  VALUES (v_branch, v_driver, 'warehouse_operator', now());
+  VALUES (v_branch, v_driver, 'warehouse_operator', now())
+  ON CONFLICT DO NOTHING;
 
   INSERT INTO public.shipments (id, organization_id, client_id, sender_id, service_type, tracking_number, status)
   VALUES (v_hold_ship, v_org, v_client, v_sender, 'delivery', 'WB' || upper(left(v_hold_ship::text, 8)), 'pending');
