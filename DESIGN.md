@@ -21,6 +21,7 @@ FieldOps theme files define light and dark semantic colors, radii and platform f
 - `accent` is the MasarX green for links, selection and focus.
 - `action` is the yellow of the main button and the active menu item. A view has one main button.
 - `route` is the live route line and the current stop. Draw it over a wider `route-casing` line so it stands out on any ground. Customer and sender views never show it, because they show an area and not the courier position or route.
+- Operations maps are flat: `MapLibreBackdrop` turns the street tiles into light marks on `land`, and map surfaces take the `chrome` inks in every theme. `RouteStopMap` joins the stops in stop order with the route line. `apps/console-v2/src/styles/primitives.css`, `apps/console-v2/src/components/GeoPointMap.tsx`
 - Yellow is never text or an icon on a light surface, and never a status.
 - `chrome` is the dark bar and menu around the app. `chrome-success`, `chrome-warning` and `chrome-danger` are the status marks on it. `land` is the map ground.
 - High visibility (`data-theme="dark"` with `data-contrast="high"`) is black and yellow, a contrast layer that overrides the dark values in `packages/ui/src/tokens.css`. Its accent is yellow, as in the driver app.

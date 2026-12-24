@@ -171,6 +171,8 @@ const SURFACES = [
       ['--chrome-ink-soft', ['--chrome'], TEXT, 'top bar secondary text'],
       ['--rail-ink', ['--rail-bg'], TEXT, 'navigation rail'],
       ['--chrome-good', ['--chrome'], TEXT, 'decision name in the status bar'],
+      ['--chrome-ink-soft', ['--land'], TEXT, 'district names on the map'],
+      ...['--route', '--chrome-good', '--chrome-warn', '--chrome-danger'].map((mark) => [mark, ['--land'], BOUNDARY, 'map mark']),
       ['--accent', ['--paper'], BOUNDARY, 'focus ring'],
     ],
   },
