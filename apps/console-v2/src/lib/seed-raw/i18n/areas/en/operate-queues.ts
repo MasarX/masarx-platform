@@ -10,6 +10,15 @@ const messages = {
       inDays: 'in {n}d',
       unavailable: 'SLA timing settings are unavailable',
     },
+    slaFilter: {
+      groupLabel: 'Filter exceptions by SLA urgency',
+      overdue: 'Overdue',
+      dueSoon: 'Due soon',
+      all: 'All',
+      emptyTitle: 'No matching exceptions',
+      emptyHint: 'No exception tasks match the "{filter}" SLA filter.',
+      clearFilter: 'Clear filter',
+    },
     returnToBranch: 'Return to branch',
     recommendation: {
       hold: 'Hold shipment',

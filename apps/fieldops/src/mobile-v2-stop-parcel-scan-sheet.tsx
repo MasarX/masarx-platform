@@ -140,7 +140,8 @@ export function MobileV2StopParcelScanSheet(
 
   const submit = (raw: string, inputMode: MobileScanEntryMode, reason?: string): void => {
     const barcode = normalizeScanBarcode(raw);
-    if (!barcode || props.busy) return;
+    // The sheet stays mounted during its exit animation, after the target clears.
+    if (!props.visible || props.busy || inputMode !== mode || !barcode) return;
     props.onBarcode(barcode, inputMode, reason);
   };
   const onCameraScan = (result: { data?: string }): void => {
