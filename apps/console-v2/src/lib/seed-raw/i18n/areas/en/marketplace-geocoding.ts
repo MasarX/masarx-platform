@@ -410,9 +410,6 @@ const messages = {
       policy: 'Policy & attempts',
       aria: 'Geocoding tabs',
     },
-    chip: {
-      missing: '{category}/{value} (missing)',
-    },
     action: {
       linkedUnavailable: 'Linked shipment unavailable',
       shipment: 'Shipment {tracking}',
@@ -493,6 +490,9 @@ const messages = {
       recentAttempts: 'Recent geocoding attempts',
     },
     map: {
+      show: 'Show map',
+      hide: 'Hide map',
+      folded: 'Nothing to plot yet, so the map is hidden.',
       addressTitle: 'Address geocode map',
       addressEmpty: 'No coordinate is available for this address yet.',
       geocodeTitle: 'Geocode coordinate map',

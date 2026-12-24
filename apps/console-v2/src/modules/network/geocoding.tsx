@@ -23,7 +23,7 @@
 // `scopeId` value remains identity-derived (`tenantId` from
 // `scope.tenant?.id`).
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
@@ -53,8 +53,10 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import type { ScopeType, SettingsResolution } from '@/types/domain';
 import { getSettingsCategories, lookupRow, type ShipmentUpdateGeocodeResult } from '@/lib/api';
-import type { ChipKind } from '@/components/Chip';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
+import { geocodeLatLng } from './_geocode-point';
+import { NetworkChip, ViewTabs, countryName, useNetworkLabel, useOpenFocusedRow } from './_network-labels';
 
 type TabKey = 'addresses' | 'geocodes' | 'canonical' | 'policy';
 
@@ -519,47 +521,6 @@ const TABS: Array<{ key: TabKey; labelKey: string }> = [
   { key: 'policy', labelKey: 'geocoding.tabs.policy' },
 ];
 
-// ────────── Canonical-tone chip helper ──────────
-//
-// Validation / geocoding-attempt tone palettes are sourced strictly from
-// the canonical `lookups` SSOT (`address_validation_status` +
-// `geocoding_attempt_status`). AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT).
-// Missing canonical rows render a danger-toned "missing" chip so the gap
-// is visible to operators rather than silently masked by a neutral
-// fallback.
-function CanonicalChip({
-  category,
-  value,
-  className,
-  labelOverride,
-}: {
-  category: string;
-  value: string;
-  className?: string;
-  labelOverride?: string;
-}) {
-  const t = useT();
-  const row = lookupRow(category, value);
-  if (!row) {
-    return (
-      <Chip
-        label={fill(t('geocoding.chip.missing'), { category, value })}
-        kind="danger"
-        size="xs"
-        className={className}
-      />
-    );
-  }
-  return (
-    <Chip
-      label={labelOverride ?? row.label}
-      kind={(row.tone as ChipKind | undefined) ?? 'neutral'}
-      size="xs"
-      className={className}
-    />
-  );
-}
-
 function AddressGeocodeAction({
   address,
   organizationId,
@@ -732,7 +693,13 @@ function AddressGeocodeAction({
 export function GeocodingModule() {
   const { scope, currentTenantId } = useIdentity();
   const go = useConsoleNavigator();
-  const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
+  const { t, tCount, locale, fmtNumber, fmtDateTime } = useI18n();
+  const label = useNetworkLabel();
+  const fmtPct = useCallback(
+    (ratio: number, digits = 1) =>
+      fmtNumber(ratio, { style: 'percent', minimumFractionDigits: digits, maximumFractionDigits: digits }),
+    [fmtNumber],
+  );
   const drawer = useDrawer();
   const modal = useModal();
   const canRead = useCapability(CAP.NETWORK_READ);
@@ -810,7 +777,7 @@ export function GeocodingModule() {
     [addressesQuery.data]
   );
   const geocodes = useMemo<GeocodeRow[]>(
-    () => geocodesQuery.data?.rows ?? [],
+    () => (geocodesQuery.data?.rows ?? []).map((row) => ({ ...row, ...geocodeLatLng(row) })),
     [geocodesQuery.data]
   );
   const cities = useMemo<CanonicalCityRow[]>(
@@ -850,6 +817,12 @@ export function GeocodingModule() {
     [addressById, geocodes, geocodingThresholds, t],
   );
   const missingCoordinateCount = geocodes.length - geocodePoints.length;
+  // The map folds away once the read says there is nothing to plot; while it
+  // loads, the frame stays so the page does not jump.
+  const [mapHidden, setMapHidden] = useState(false);
+  const hasPoints = geocodePoints.length > 0;
+  const mapFolded = !hasPoints && geocodesQuery.data != null;
+  const mapShown = !mapFolded && !mapHidden;
 
   // KPIs
   // W27 closure (P1 #1): canonical `address_validation_status` values are
@@ -1089,7 +1062,14 @@ export function GeocodingModule() {
       },
       { key: 'district', label: t('geocoding.field.district'), sortable: true, filterable: true },
       { key: 'city', label: t('geocoding.field.city'), sortable: true, filterable: true },
-      { key: 'country', label: t('geocoding.field.country'), sortable: true, filterable: true },
+      {
+        key: 'country',
+        label: t('geocoding.field.country'),
+        sortable: true,
+        filterable: true,
+        render: (raw) => countryName(raw == null ? null : String(raw), locale),
+        searchText: (row) => countryName(row.country, locale),
+      },
       { key: 'postal_code', label: t('geocoding.field.postal'), mono: true, sortable: true },
       {
         key: 'validation_status',
@@ -1098,12 +1078,9 @@ export function GeocodingModule() {
         filterable: true,
         render: (raw) => {
           const v = raw == null ? null : String(raw);
-          return v ? (
-            <CanonicalChip category="address_validation_status" value={v} labelOverride={policyDisplayLabel(v, t)} />
-          ) : (
-            <span>—</span>
-          );
+          return <NetworkChip category="address_validation_status" value={v} />;
         },
+        searchText: (row) => label('address_validation_status', row.validation_status),
       },
       {
         key: '__geocodes__',
@@ -1117,7 +1094,7 @@ export function GeocodingModule() {
         },
       },
     ],
-    [geocodesByAddress, fmtNumber, t]
+    [geocodesByAddress, fmtNumber, label, locale, t]
   );
 
   const geocodeColumns = useMemo<Array<DataTableColumn<GeocodeRow>>>(
@@ -1152,7 +1129,7 @@ export function GeocodingModule() {
         type: 'number',
         render: (raw, row) => {
           const v = raw == null ? row.confidence : raw;
-          return v == null ? '—' : `${(Number(v) * 100).toFixed(1)}%`;
+          return v == null ? '—' : fmtPct(Number(v));
         },
       },
       {
@@ -1166,7 +1143,7 @@ export function GeocodingModule() {
         },
       },
     ],
-    [addressById, fmtDateTime, t]
+    [addressById, fmtDateTime, fmtPct, t]
   );
 
   const cityColumns = useMemo<Array<DataTableColumn<CanonicalCityRow>>>(
@@ -1193,10 +1170,11 @@ export function GeocodingModule() {
         label: t('geocoding.field.country'),
         sortable: true,
         filterable: true,
-        render: (raw, row) => String(raw ?? row.country ?? '—'),
+        render: (raw, row) => countryName(String(raw ?? row.country ?? ''), locale),
+        searchText: (row) => countryName(row.country_code ?? row.country, locale),
       },
     ],
-    [t]
+    [locale, t]
   );
 
   const districtColumns = useMemo<Array<DataTableColumn<CanonicalDistrictRow>>>(
@@ -1257,7 +1235,7 @@ export function GeocodingModule() {
         filterable: false,
         render: (_raw, row) => {
           const type = attemptTypeOf(row);
-          return type ? <span>{policyDisplayLabel(type, t)}</span> : <span>—</span>;
+          return <span>{label('geocoding_attempt_type', type)}</span>;
         },
       },
       {
@@ -1267,12 +1245,9 @@ export function GeocodingModule() {
         filterable: true,
         render: (raw) => {
           const v = raw == null ? null : String(raw);
-          return v ? (
-            <CanonicalChip category="geocoding_attempt_status" value={v} labelOverride={policyDisplayLabel(v, t)} />
-          ) : (
-            <span>—</span>
-          );
+          return <NetworkChip category="geocoding_attempt_status" value={v} />;
         },
+        searchText: (row) => label('geocoding_attempt_status', row.status),
       },
       {
         key: 'duration_ms',
@@ -1292,7 +1267,7 @@ export function GeocodingModule() {
         },
       },
     ],
-    [addressById, t]
+    [addressById, label, t]
   );
 
   function openAddress(addr: AddressRow) {
@@ -1306,7 +1281,7 @@ export function GeocodingModule() {
       { key: 'street', label: t('geocoding.field.street'), value: addressStreetOf(addr) ?? '—' },
       { key: 'district', label: t('geocoding.field.district'), value: addr.district ?? '—' },
       { key: 'city', label: t('geocoding.field.city'), value: addr.city ?? '—' },
-      { key: 'country', label: t('geocoding.field.country'), value: addr.country ?? '—' },
+      { key: 'country', label: t('geocoding.field.country'), value: countryName(addr.country, locale) },
       {
         key: 'postal_code',
         label: t('geocoding.field.postal'),
@@ -1316,7 +1291,7 @@ export function GeocodingModule() {
       {
         key: 'validation_status',
         label: t('geocoding.field.status'),
-        value: addr.validation_status ? policyDisplayLabel(addr.validation_status, t) : '—',
+        value: label('address_validation_status', addr.validation_status),
       },
       {
         key: 'geocodes_count',
@@ -1343,11 +1318,7 @@ export function GeocodingModule() {
           >
             <ScopePill scopeType="tenant" scopeId={tenantId} />
             {addr.validation_status ? (
-              <CanonicalChip
-                category="address_validation_status"
-                value={addr.validation_status}
-                labelOverride={policyDisplayLabel(addr.validation_status, t)}
-              />
+              <NetworkChip category="address_validation_status" value={addr.validation_status} />
             ) : null}
           </div>
           <KvGrid rows={rows} />
@@ -1437,7 +1408,7 @@ export function GeocodingModule() {
         label: t('geocoding.field.confidence'),
         value:
           confidence != null
-            ? `${(Number(confidence) * 100).toFixed(1)}%`
+            ? fmtPct(Number(confidence))
             : '—',
         mono: true,
       },
@@ -1503,12 +1474,12 @@ export function GeocodingModule() {
                 {
                   key: 'country',
                   label: t('geocoding.field.country'),
-                  value: parent.country ?? '—',
+                  value: countryName(parent.country, locale),
                 },
                 {
                   key: 'status',
                   label: t('geocoding.field.status'),
-                  value: parent.validation_status ? policyDisplayLabel(parent.validation_status, t) : '—',
+                  value: label('address_validation_status', parent.validation_status),
                 },
               ]}
             />
@@ -1541,8 +1512,8 @@ export function GeocodingModule() {
     const rows: KvRow[] = [
       { key: 'created_at', label: t('geocoding.field.when'), value: attempt.created_at ? fmtDateTime(attempt.created_at) : '—', mono: true },
       { key: 'provider_name', label: t('geocoding.field.provider'), value: policyDisplayLabel(attempt.provider_name, t) },
-      { key: 'status', label: t('geocoding.field.status'), value: policyDisplayLabel(attempt.status, t) },
-      { key: 'attempt_type', label: t('geocoding.field.type'), value: policyDisplayLabel(type, t) },
+      { key: 'status', label: t('geocoding.field.status'), value: label('geocoding_attempt_status', attempt.status) },
+      { key: 'attempt_type', label: t('geocoding.field.type'), value: label('geocoding_attempt_type', type) },
       { key: 'duration_ms', label: t('geocoding.field.duration'), value: attempt.duration_ms != null ? fill(t('geocoding.value.ms'), { n: attempt.duration_ms }) : '—', mono: true },
       { key: 'address_id', label: t('geocoding.field.address'), value: attempt.address_id ? t('geocoding.value.linkedAddress') : '—' },
       { key: 'workflow_run_id', label: t('geocoding.field.workflow'), value: workflowRunId ? t('geocoding.value.workflowRecorded') : '—' },
@@ -1567,18 +1538,10 @@ export function GeocodingModule() {
           >
             <ScopePill scopeType="tenant" scopeId={tenantId} />
             {attempt.status ? (
-              <CanonicalChip
-                category="geocoding_attempt_status"
-                value={attempt.status}
-                labelOverride={attempt.status}
-              />
+              <NetworkChip category="geocoding_attempt_status" value={attempt.status} />
             ) : null}
             {type ? (
-              <CanonicalChip
-                category="geocoding_attempt_type"
-                value={type}
-                labelOverride={type}
-              />
+              <NetworkChip category="geocoding_attempt_type" value={type} />
             ) : null}
           </div>
           <KvGrid rows={rows} />
@@ -1808,6 +1771,15 @@ export function GeocodingModule() {
     return Math.round((covered / cities.length) * 100);
   }, [cities, districts]);
 
+  const tabCounts: Record<TabKey, number | undefined> = {
+    addresses: addressesQuery.data ? addresses.length : undefined,
+    geocodes: geocodesQuery.data ? geocodes.length : undefined,
+    canonical: citiesQuery.data && districtsQuery.data ? cities.length + districts.length : undefined,
+    policy: attemptsQuery.data ? attempts.length : undefined,
+  };
+
+  useOpenFocusedRow(addresses, useLatestCallback(openAddress), canRead && geocodesQuery.data != null);
+
   if (!canRead) {
     return (
       <div className="page">
@@ -1829,13 +1801,6 @@ export function GeocodingModule() {
         moduleKey="geocoding"
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={tenantId} />,
-          <Chip
-            key="src"
-            label="addresses · geocodes · attempts" // i18n-literal-ok: resource keys
-            kind="neutral"
-            size="xs"
-            className="mono"
-          />,
         ]}
         actions={[]}
       />
@@ -1853,7 +1818,7 @@ export function GeocodingModule() {
         />
         <KPICard
           label={t('geocoding.kpi.validPct')}
-          value={`${validPct}%`}
+          value={fmtPct(validPct / 100, 0)}
           delta={t('geocoding.kpi.validationStatus')}
           tone={
             geocodingThresholds?.verified_pct_good_min != null &&
@@ -1877,7 +1842,7 @@ export function GeocodingModule() {
           value={
             avgConfidence == null
               ? '—'
-              : `${(avgConfidence * 100).toFixed(1)}%`
+              : fmtPct(avgConfidence)
           }
           delta={avgConfidence == null ? t('geocoding.kpi.noGeocodes') : t('geocoding.kpi.rollingMean')}
           tone={
@@ -1921,48 +1886,50 @@ export function GeocodingModule() {
           <div>
             <div className="section-eyebrow" style={{ padding: 0 }}>{t('geocoding.map.coverage')}</div>
             <div className="state__hint">
+              {mapFolded ? `${t('geocoding.map.folded')} ` : ''}
               {tCount('geocoding.map.plotted', geocodePoints.length)}
               {missingCoordinateCount > 0
                 ? tCount('geocoding.map.missing', missingCoordinateCount)
                 : ''}
             </div>
           </div>
-          <Chip
-            label={mapStackLabel}
-            kind="info"
-            size="xs"
-            className="mono"
-          />
+          {hasPoints ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <Chip label={mapStackLabel} kind="info" size="xs" className="mono" />
+              <Button
+                label={mapShown ? t('geocoding.map.hide') : t('geocoding.map.show')}
+                iconName="map"
+                kind="ghost"
+                size="sm"
+                ariaExpanded={mapShown}
+                onClick={() => setMapHidden((hidden) => !hidden)}
+              />
+            </div>
+          ) : null}
         </div>
-        <GeoPointMap
-          points={geocodePoints}
-          bounds={mapDefaultViewport}
-          height={300}
-          title={t('geocoding.map.coverage')}
-          tileUrlTemplate={mapTileProvider?.url_template}
-          allowedTileHosts={mapTileProvider?.allowed_hosts}
-          tileUsageTier={mapTileProvider?.usage_tier}
-          tileCacheRequired={mapTileProvider?.cache_required}
-          sameOriginProxyAllowed={mapTileProvider?.same_origin_proxy_allowed}
-          tileAttributionLabel={mapTileProvider?.attribution_label}
-          tileAttributionUrl={mapTileProvider?.attribution_url}
-        />
+        {mapShown ? (
+          <GeoPointMap
+            points={geocodePoints}
+            bounds={mapDefaultViewport}
+            height={300}
+            title={t('geocoding.map.coverage')}
+            tileUrlTemplate={mapTileProvider?.url_template}
+            allowedTileHosts={mapTileProvider?.allowed_hosts}
+            tileUsageTier={mapTileProvider?.usage_tier}
+            tileCacheRequired={mapTileProvider?.cache_required}
+            sameOriginProxyAllowed={mapTileProvider?.same_origin_proxy_allowed}
+            tileAttributionLabel={mapTileProvider?.attribution_label}
+            tileAttributionUrl={mapTileProvider?.attribution_url}
+          />
+        ) : null}
       </div>
 
-      <div className="tabs" role="tablist" aria-label={t('geocoding.tabs.aria')}>
-        {TABS.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            aria-selected={active === tab.key}
-            className={`tabs__tab ${active === tab.key ? 'is-active' : ''}`}
-            onClick={() => setActive(tab.key)}
-          >
-            {t(tab.labelKey)}
-          </button>
-        ))}
-      </div>
+      <ViewTabs
+        tabs={TABS.map((tab) => ({ key: tab.key, label: t(tab.labelKey), count: tabCounts[tab.key] }))}
+        active={active}
+        onChange={setActive}
+        ariaLabel={t('geocoding.tabs.aria')}
+      />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         {active === 'addresses' ? renderAddressesTab() : null}

@@ -413,9 +413,6 @@ const messages: CatalogShape<typeof English> = {
       policy: 'السياسات والمحاولات',
       aria: 'تبويبات الترميز الجغرافي',
     },
-    chip: {
-      missing: '{category}/{value} (مفقود)',
-    },
     action: {
       linkedUnavailable: 'الشحنة المرتبطة غير متاحة',
       shipment: 'الشحنة {tracking}',
@@ -496,6 +493,9 @@ const messages: CatalogShape<typeof English> = {
       recentAttempts: 'أحدث محاولات الترميز الجغرافي',
     },
     map: {
+      show: 'إظهار الخريطة',
+      hide: 'إخفاء الخريطة',
+      folded: 'لا يوجد ما يُعرض بعد، لذلك الخريطة مخفية.',
       addressTitle: 'خريطة الترميز الجغرافي للعنوان',
       addressEmpty: 'لا تتوفر إحداثية لهذا العنوان بعد.',
       geocodeTitle: 'خريطة إحداثية الترميز الجغرافي',
