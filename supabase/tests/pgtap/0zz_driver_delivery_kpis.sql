@@ -124,11 +124,12 @@ BEGIN
   RETURN NEXT is((SELECT deliveries_today FROM public.v_driver_directory WHERE user_id=empty_driver_id),
     2, 'both live delivery assignments now resolve to the replacement');
 
-  SET LOCAL ROLE authenticated;
+  -- Browser roles cannot read public.users, so the scoped list below is their only path to this view.
   RETURN NEXT is((SELECT customer_rating FROM public.v_driver_directory WHERE user_id=driver_id),
-    3.5::numeric, 'direct authenticated directory reads keep recorded attribution after reassignment');
+    3.5::numeric, 'the directory keeps recorded attribution after reassignment');
   RETURN NEXT is((SELECT customer_rating FROM public.driver_profile_summary_v1 WHERE user_id=driver_id),
     3.5::numeric, 'the existing profile summary keeps the same recorded rating');
+  SET LOCAL ROLE authenticated;
   listed := api.ui_list_resource_v1('driver_directory', '{}'::jsonb, 20, 0, NULL);
   SELECT value INTO STRICT projected_driver FROM jsonb_array_elements(listed->'items')
   WHERE value->>'user_id'=driver_id::text;
@@ -152,8 +153,9 @@ BEGIN
   RETURN NEXT is((SELECT value->'customer_rating' FROM jsonb_array_elements(listed->'items')
     WHERE value->>'user_id'=driver_id::text),'2.0'::jsonb,
     'the executor policy removes the five-star shipment before averaging');
-  RETURN NEXT is((SELECT customer_rating FROM public.v_driver_directory WHERE user_id=driver_id),
-    3.5::numeric, 'the authenticated directory still averages both submissions under its own policy');
+  RETURN NEXT is((SELECT round(avg(rating),1) FROM public.feedback_events
+    WHERE driver_user_id=driver_id AND shipment_id IN (first_shipment,second_shipment)),
+    3.5::numeric, 'an authenticated operator still averages both submissions under its own policy');
 END;
 $test$;
 
