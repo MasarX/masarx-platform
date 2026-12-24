@@ -1,8 +1,10 @@
 import { Button } from '@/components/Button';
-import { Chip } from '@/components/Chip';
+import { Chip, type ChipKind } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
+import { lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { useFmtDate } from './customer-dates';
 
 export interface CustomerRelatedShipmentRow extends Record<string, unknown> {
   id: string;
@@ -28,15 +30,6 @@ function readableShipmentError(error: unknown, t: Translate = englishT): string 
   return error instanceof Error ? error.message : String(error ?? t('customers.related.detailsUnavailable'));
 }
 
-function statusTone(status?: string | null): 'good' | 'warn' | 'danger' | 'info' | 'neutral' {
-  if (!status) return 'neutral';
-  const normalized = status.toLowerCase();
-  if (['delivered', 'completed', 'closed'].includes(normalized)) return 'good';
-  if (['cancelled', 'failed_attempt', 'exception', 'returned'].includes(normalized)) return 'danger';
-  if (['pending', 'created', 'planned'].includes(normalized)) return 'warn';
-  return 'info';
-}
-
 export function RelatedShipmentsPanel({
   canReadShipments,
   error,
@@ -46,6 +39,7 @@ export function RelatedShipmentsPanel({
   onOpenShipment,
 }: RelatedShipmentsPanelProps) {
   const t = useT();
+  const fmtDate = useFmtDate();
   if (!canReadShipments) {
     return (
       <StateView
@@ -85,7 +79,8 @@ export function RelatedShipmentsPanel({
     <div style={{ display: 'grid', gap: 8 }}>
       {rows.map((shipment) => {
         const tracking = shipment.tracking_number ?? shipment.id;
-        const status = shipment.status ?? 'unknown';
+        const status = shipment.status ? lookupRow('shipment_status', shipment.status) : null;
+        const service = shipment.service_type;
         return (
           <div
             key={shipment.id}
@@ -94,16 +89,29 @@ export function RelatedShipmentsPanel({
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <strong><bdi>{tracking}</bdi></strong>
-              <Chip label={<bdi>{status}</bdi>} kind={statusTone(status)} size="xs" />
+              {shipment.status ? (
+                <Chip
+                  label={<bdi>{status?.label ?? shipment.status}</bdi>}
+                  kind={(status?.tone as ChipKind | undefined) ?? 'neutral'}
+                  size="xs"
+                />
+              ) : null}
             </div>
-            <div className="mono" style={{ color: 'var(--ink-3)', fontSize: 11 }}>
+            <div style={{ color: 'var(--ink-3)', fontSize: 11 }}>
               {[
                 shipment.client_reference_number,
-                shipment.service_type,
+                service ? (lookupRow('service_type', service)?.label ?? service) : null,
                 shipment.recipient_label,
                 shipment.destination_city,
-                shipment.promised_delivery_date,
-              ].filter(Boolean).join(' - ') || t('customers.related.context')}
+                shipment.promised_delivery_date ? fmtDate(shipment.promised_delivery_date) : null,
+              ]
+                .filter(Boolean)
+                .map((part, index) => (
+                  <span key={index}>
+                    {index ? ' · ' : null}
+                    <bdi>{part}</bdi>
+                  </span>
+                ))}
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <Button
