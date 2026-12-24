@@ -610,7 +610,7 @@ export function MobileV2SignupScreen(
       >
         <FxButton
           theme={theme}
-          variant={valid ? "chrome" : "soft"}
+          variant={valid ? "primary" : "soft"}
           full
           size="lg"
           iconRight="arrow-right"

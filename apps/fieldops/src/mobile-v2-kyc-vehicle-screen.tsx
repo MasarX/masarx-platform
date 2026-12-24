@@ -271,7 +271,7 @@ export function MobileV2KycVehicleScreen(
             <FxRow gap={MOBILE_V2_SPACING.lg} style={{ marginTop: MOBILE_V2_SPACING.xl }}>
               <FxButton
                 theme={theme}
-                variant="chrome"
+                variant="primary"
                 size="sm"
                 icon="scan"
                 disabled={busy}
@@ -597,7 +597,7 @@ export function MobileV2KycVehicleScreen(
       >
         <FxButton
           theme={theme}
-          variant={valid ? "chrome" : "soft"}
+          variant={valid ? "primary" : "soft"}
           full
           size="lg"
           iconRight="arrow-right"

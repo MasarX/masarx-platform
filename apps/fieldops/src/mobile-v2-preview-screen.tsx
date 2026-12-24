@@ -150,6 +150,7 @@ import {
   buildMobileV2VehiclePhotoStorageKey,
   readMobileV2PolicyContextId,
   type MobileV2PodArtifactCaptureInput,
+  type MobileV2PodArtifactLocation,
   type MobileV2PodCapturedArtifact,
 } from "./mobile-v2-pod-artifacts";
 import {
@@ -722,6 +723,28 @@ function resolveMobileV2ArtifactId(raw: unknown): string | null {
   return rows
     .map((row) => (row !== null && typeof row === "object" ? (row as Record<string, unknown>).artifact_id : null))
     .find((value): value is string => typeof value === "string" && value.trim() !== "") ?? null;
+}
+
+/**
+ * Position for a proof photo. Uses a location permission the driver already
+ * granted and never prompts; a missing position must not block the proof.
+ */
+async function readGrantedPhotoLocation(): Promise<MobileV2PodArtifactLocation | null> {
+  try {
+    const permission = await Location.getForegroundPermissionsAsync();
+    if (permission.status !== "granted") return null;
+    const position = await resolveMobileV2RouteMapPosition({
+      getCurrentPosition: () => Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      getLastKnownPosition: () => Location.getLastKnownPositionAsync(MOBILE_V2_ROUTE_MAP_LAST_KNOWN_POSITION_OPTIONS),
+      currentTimeoutMs: 3_000,
+    });
+    const lat = normalizeMobileV2LocationNumber(position.coords.latitude);
+    const lng = normalizeMobileV2LocationNumber(position.coords.longitude);
+    if (lat === null || lng === null) return null;
+    return { lat, lng, accuracy_m: normalizeMobileV2LocationAccuracy(position.coords.accuracy) };
+  } catch {
+    return null;
+  }
 }
 
 function buildMobileV2CodLedgerStops(
@@ -2592,7 +2615,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   // — never a fabricated success.
   // #984: handover modes come from the lookup the tasks.complete command declares.
   const handoverModeRows = useFieldopsLookupValues(MOBILE_V2_HANDOVER_MODE_CATEGORY, {
-    enabled: activeTabId === "mobile-pod",
+    // Loaded with the shell, not on the proof screen: a driver who goes offline
+    // before the first delivery still has the stored list.
+    enabled: true,
   });
   const submitPodProof = (
     outcome: "delivered" | "failed" | "partial",
@@ -2930,6 +2955,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       throw new Error("Organization context is missing for POD artifact capture.");
     }
 
+    const location = input.kind === "photo" ? await readGrantedPhotoLocation() : null;
     const bytes = buildMobileV2PodArtifactBytes(input);
     const storageBucket = MOBILE_V2_FIELDOPS_EVIDENCE_BUCKET;
     const storageKey = buildMobileV2PodArtifactStorageKey({
@@ -2962,6 +2988,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           proof_type: input.method,
           artifact_kind: input.kind,
           captured_at: capturedAt,
+          ...(location === null ? {} : { location }),
           ...(input.metadata ?? {}),
         },
       },
@@ -2977,6 +3004,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       method: input.method,
       capturedAt,
       storageKey,
+      location,
     };
   }, [activeStopId, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase]);
 
@@ -6950,6 +6978,19 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             hasCod={(liveStop.cod?.amount ?? 0) > 0}
             customerName={liveStop.customerName}
             customerPhone={liveStop.customerPhone}
+            onCallCustomer={liveStop.customerPhone ? () => runIntent(() => openMobileV2Call(liveStop.customerPhone), {
+              success: strings.pod.callingCustomer,
+              missing: strings.pod.noCustomerPhone,
+            }, {
+              eventType: "mobile_route_contact",
+              metadata: {
+                channel: "call",
+                contact_target: "Recipient",
+                contact_role: "customer",
+                contact_source: "pod_otp",
+                phone: liveStop.customerPhone ?? null,
+              },
+            }) : undefined}
             codAmount={liveStop.cod?.amount}
             codCurrency={livePodCurrency}
             contextKey={activeStopId}

@@ -531,7 +531,7 @@ export function MobileV2KycVehiclePhotosScreen(
       >
         <FxButton
           theme={theme}
-          variant={allDone ? "chrome" : "soft"}
+          variant={allDone ? "primary" : "soft"}
           full
           size="lg"
           iconRight="arrow-right"
