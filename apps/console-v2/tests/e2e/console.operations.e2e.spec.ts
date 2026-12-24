@@ -58,7 +58,7 @@ test('@live-readiness · Resolve a delivery exception and reopen its completion 
   }, { timeout: 30_000 });
   expect(queue.status(), 'exception queue read').toBe(200);
   expect((await queue.json()).items).toContainEqual(expect.objectContaining({
-    id, status: 'open', metadata: expect.objectContaining({ subject }),
+    id, status: 'open', subject, allowed_actions: ['reattempt'], evidence_required: true,
   }));
   const row = page.getByRole('row').filter({ hasText: subject });
   await expect(row).toBeVisible();
