@@ -76,7 +76,7 @@ export const ar: CatalogShape<typeof en> = {
     pickups: {
       eyebrow: 'التشغيل',
       accent: 'الاستلام',
-      plain: '— الميل الأول',
+      plain: '',
       invalidWindowTime: 'أدخل وقت بداية ووقت نهاية صالحين بالتوقيت المحلي.',
     },
     trackingMap: { eyebrow: 'التشغيل', accent: 'خريطة', plain: 'التتبّع' },

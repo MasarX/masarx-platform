@@ -73,7 +73,7 @@ export const en = {
     pickups: {
       eyebrow: 'Operate',
       accent: 'Pickups',
-      plain: '— first-mile orchestration',
+      plain: '',
       invalidWindowTime: 'Enter a valid local start and end time.',
     },
     trackingMap: { eyebrow: 'Operate', accent: 'Tracking', plain: 'map' },

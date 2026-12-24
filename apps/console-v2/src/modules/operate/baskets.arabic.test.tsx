@@ -30,7 +30,7 @@ describe('BasketsModule in Arabic', () => {
     renderWithProviders(<BasketsModule />, { locale: 'ar', capabilities: ['all'] });
 
     const kpis = await screen.findByTestId('baskets-kpi-strip');
-    const basketCell = await screen.findByText(/Riyadh North - 3\/50/);
+    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North$/);
     expect(within(kpis).getByText('إجمالي السلال')).toBeInTheDocument();
 
     const page = screen.getByTestId('baskets-page');
@@ -40,7 +40,7 @@ describe('BasketsModule in Arabic', () => {
 
     await user.click(basketCell.closest('tr')!);
     const drawer = await screen.findByTestId('baskets-drawer');
-    expect(await within(drawer).findByText('عناصر السلة')).toBeInTheDocument();
+    expect(await within(drawer).findByText('الشحنات')).toBeInTheDocument();
     const drawerChrome = [...drawer.querySelectorAll('.section-eyebrow, thead')];
     expect(drawerChrome.length).toBeGreaterThan(0);
     expect(drawerChrome.flatMap((element) => findUntranslated(element))).toEqual([]);
@@ -51,7 +51,7 @@ describe('BasketsModule in Arabic', () => {
     expect(englishT('baskets.transition.moved')).toBe('Basket moved to {state}');
     expect(englishT('baskets.values.unzoned')).toBe('Unzoned');
     expect(lookup(ar, 'baskets.kpi.total')).toBe('إجمالي السلال');
-    expect(lookup(ar, 'baskets.drawer.items')).toBe('عناصر السلة');
+    expect(lookup(ar, 'baskets.drawer.items')).toBe('الشحنات');
     expect(lookup(ar, 'baskets.transition.moved')).toBe('نُقلت السلة إلى {state}');
   });
 });
