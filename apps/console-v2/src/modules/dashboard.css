@@ -14,9 +14,6 @@
 
 .dash-grid { grid-auto-rows: max-content; }
 .dash-grid > .dash-widget {
-  /* Each widget sets its own spans inline. */
-  --dash-span: 12;
-  --dash-span-narrow: 12;
   grid-column: span var(--dash-span);
   min-block-size: 0;
 }

@@ -7,7 +7,7 @@
 // Widget kinds (parity with demo): kpi_strip · queue · activity_feed ·
 // status_grid · counter_board · scope_card · commands · planning_os.
 
-import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
@@ -535,7 +535,10 @@ function WidgetCard({
   return (
     <div
       className={`dash-widget dash-widget--${widget.size || 'm'}`}
-      style={{ '--dash-span': span.wide, '--dash-span-narrow': span.narrow } as CSSProperties}
+      ref={(node) => {
+        node?.style.setProperty('--dash-span', String(span.wide));
+        node?.style.setProperty('--dash-span-narrow', String(span.narrow));
+      }}
       data-time={time}
     >
       <div className="dash-widget__head">
