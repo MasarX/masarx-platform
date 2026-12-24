@@ -915,6 +915,8 @@ function InboxDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly 
   );
 }
 
+const galleryNoop = (): void => undefined;
+
 function SettingsDemo({
   theme,
 }: { readonly theme: MobileV2Theme }): React.ReactElement {
@@ -926,6 +928,15 @@ function SettingsDemo({
       notifications={seed.notifications}
       shift={seed.shift}
       account={seed.account}
+      onOpenLanguage={galleryNoop}
+      onOpenPermissions={galleryNoop}
+      onOpenNotifications={galleryNoop}
+      onOpenBreak={galleryNoop}
+      onOpenCashDrop={galleryNoop}
+      onOpenIncident={galleryNoop}
+      onOpenSupport={galleryNoop}
+      onOpenHelp={galleryNoop}
+      onSignOut={galleryNoop}
     />
   );
 }
@@ -992,12 +1003,14 @@ function ProfileDemo({
       accountId={seed.accountId}
       appVersion={seed.appVersion}
       currency={seed.currency}
-      onEditProfile={() => {
-        /* no-op in gallery */
-      }}
-      onOpenAvatar={() => {
-        /* no-op in gallery */
-      }}
+      kycVerified
+      onEditProfile={galleryNoop}
+      onOpenAvatar={galleryNoop}
+      onOpenQr={galleryNoop}
+      onOpenShift={galleryNoop}
+      onOpenHelp={galleryNoop}
+      onOpenAbout={galleryNoop}
+      onSignOut={galleryNoop}
     />
   );
 }
@@ -1483,10 +1496,10 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   // Title mirrors design SSOT ScrRoleSelect (flow-auth.jsx:166) which
   // pluralises based on `roles.length>1`. With both driver+loader roles
   // available in design's app-store auth seed, the canvas renders
-  // "Pick your roles" — not the parenthetical "(s)" placeholder.
+  // "Pick your role" — not the parenthetical "(s)" placeholder.
   // `bare` — design ScrRoleSelect renders its own in-body 22px header +
   // subtitle, so the screen owns its chrome (no ScreenShell app bar).
-  { id: "role-select", section: "Auth", label: "Role select", title: "Pick your roles", sub: "Select one to start. Switch any time from the side menu.", bare: true, render: (t) => <RoleSelectDemo theme={t} /> },
+  { id: "role-select", section: "Auth", label: "Role select", title: "Pick your role", sub: "You can switch any time from the side menu.", bare: true, render: (t) => <RoleSelectDemo theme={t} /> },
   // Sub matches design canvas s-checklist artboard: "2-min vehicle + safety check".
   { id: "checklist", section: "Onboarding", label: "Pre-shift checklist", title: "Pre-shift checklist", sub: "2-min vehicle + safety check", back: true, render: (t) => <ChecklistDemo theme={t} /> },
   { id: "kyc-docs", section: "Onboarding", label: "KYC · docs", title: "Identity & documents", sub: "Step 1 of 4 · KYC", back: true, render: (t) => <KycDocsDemo theme={t} /> },

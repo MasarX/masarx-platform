@@ -3,7 +3,8 @@
 // with KYC/rating/streak chips, today stats strip (Delivered/Failed/COD/
 // On-time%), personal details rows, identity & document rows with
 // status + expiry chips, vehicle section (driver/rider only), account &
-// app rows, and a help/sign-out footer.
+// app rows, and a help/sign-out footer. A figure or row shows only when the
+// host passes its value, and a button only when it passes the callback.
 
 import * as React from "react";
 import {
@@ -14,11 +15,14 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { StatusText } from "./mobile-status-announcement";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import {
   formatFieldOpsTemplate,
   getStrings,
+  isolateFieldOpsValue,
   resolveDirectionForLocale,
   resolveLocaleCode,
   selectFieldOpsPluralForm,
@@ -44,23 +48,24 @@ export type MobileV2ProfileRole = "driver" | "loader" | "rider" | "supervisor";
 export type MobileV2ProfileDocStatus = "approved" | "uploaded" | "rejected" | "pending";
 
 export interface MobileV2ProfileStats {
-  readonly deliveredToday: number;
-  readonly failedToday: number;
-  readonly codToday: number;
-  readonly onTimeRate: number;
-  readonly rating: number;
-  readonly streakDays: number;
+  readonly deliveredToday?: number;
+  readonly failedToday?: number;
+  readonly codToday?: number;
+  readonly onTimeRate?: number;
+  readonly rating?: number;
+  readonly streakDays?: number;
 }
 
 export interface MobileV2ProfileIdentity {
   readonly employeeId: string;
   readonly name: string;
-  readonly username: string;
-  readonly phone: string;
-  readonly email: string;
-  readonly address: string;
-  readonly dob: string;
+  readonly username?: string;
+  readonly phone?: string;
+  readonly email?: string;
+  readonly address?: string;
+  readonly dob?: string;
   readonly vehicle?: string;
+  readonly vehicleModel?: string;
   readonly emergencyContactName?: string;
   readonly emergencyContactPhone?: string;
   readonly emergencyContactRelation?: string;
@@ -79,13 +84,13 @@ export interface MobileV2ProfileDocument {
 }
 
 export interface MobileV2ProfileAppStatus {
-  readonly languageLabel: string;
-  readonly languageSub: string;
-  readonly securityLabel: string;
-  readonly securitySub: string;
-  readonly notificationLabel: string;
-  readonly appearanceLabel: string;
-  readonly permissionsLabel: string;
+  readonly languageLabel?: string;
+  readonly languageSub?: string;
+  readonly securityLabel?: string;
+  readonly securitySub?: string;
+  readonly notificationLabel?: string;
+  readonly appearanceLabel?: string;
+  readonly permissionsLabel?: string;
 }
 
 export interface MobileV2ProfileScreenProps {
@@ -93,10 +98,18 @@ export interface MobileV2ProfileScreenProps {
   readonly role: MobileV2ProfileRole;
   readonly identity: MobileV2ProfileIdentity;
   readonly stats: MobileV2ProfileStats;
+  /** Heading of the figures, when they are not the whole day's. */
+  readonly statsHeading?: string;
+  readonly openShiftLabel?: string;
+  readonly openShiftA11y?: string;
+  /** Every required document is approved. */
+  readonly kycVerified?: boolean;
   readonly documents: ReadonlyArray<MobileV2ProfileDocument>;
+  /** The documents read failed; shown with a retry in place of the documents and vehicle. */
+  readonly documentsError?: { readonly message: string; readonly onRetry: () => void };
   readonly appStatus: MobileV2ProfileAppStatus;
-  readonly accountId: string;
-  readonly appVersion: string;
+  readonly accountId?: string;
+  readonly appVersion?: string;
   /** ISO currency code, defaults to "SAR". */
   readonly currency?: string;
   readonly locale?: string;
@@ -108,6 +121,8 @@ export interface MobileV2ProfileScreenProps {
   readonly onOpenBank?: () => void;
   readonly onReuploadDocs?: () => void;
   readonly onSelectDocument?: (id: string) => void;
+  readonly onOpenVehicle?: () => void;
+  readonly onOpenWallet?: () => void;
   readonly onOpenLanguage?: () => void;
   readonly onOpenSecurity?: () => void;
   readonly onOpenNotifications?: () => void;
@@ -241,7 +256,7 @@ function ProfStatCell(props: {
       </Text>
       <Text
         style={{
-          fontSize: 10,
+          fontSize: 11,
           color: t.muted,
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
           letterSpacing: 0.6,
@@ -261,14 +276,17 @@ function RowKV(props: {
   readonly theme: MobileV2Theme;
   readonly icon: MobileV2IconName;
   readonly label: string;
-  readonly value: string;
+  /** Nothing to show: the row is left out. */
+  readonly value: string | undefined;
   readonly sub?: string;
   readonly tone?: "default" | "danger" | "warning" | "success";
   readonly writingDirection: "ltr" | "rtl";
   readonly onPress?: () => void;
   readonly accessibilityLabel: string;
-}): React.ReactElement {
+}): React.ReactElement | null {
   const { theme: t } = props;
+  if (props.value === undefined) return null;
+  const Row: React.ElementType = props.onPress === undefined ? View : Pressable;
   const valueColor =
     props.tone === "danger"
       ? t.danger
@@ -278,10 +296,12 @@ function RowKV(props: {
           ? t.success
           : t.ink;
   return (
-    <Pressable
-      onPress={props.onPress}
-      accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel}
+    <Row
+      {...(props.onPress === undefined ? {} : {
+        onPress: props.onPress,
+        accessibilityRole: "button" as const,
+        accessibilityLabel: `${props.accessibilityLabel}: ${props.value}`,
+      })}
       style={{
         paddingHorizontal: 14,
         paddingVertical: 12,
@@ -344,8 +364,8 @@ function RowKV(props: {
           </Text>
         ) : null}
       </FxCol>
-      <FxIcon name="chevron-right" size={16} color={t.muted} />
-    </Pressable>
+      {props.onPress !== undefined ? <FxIcon name="chevron-right" size={16} color={t.muted} /> : null}
+    </Row>
   );
 }
 
@@ -381,6 +401,7 @@ function ProfSection(props: {
           <Pressable
             onPress={props.onAction}
             accessibilityRole="button"
+            style={{ minHeight: MIN_TOUCH_TARGET_PX, justifyContent: "center" }}
             accessibilityLabel={formatFieldOpsTemplate(
               props.sectionActionA11y,
               { action: props.actionLabel, section: props.label },
@@ -428,19 +449,46 @@ export function MobileV2ProfileScreen(
     .join("")
     .slice(0, 2);
   const showVehicle = role === "driver" || role === "rider";
-  const handleAndPhone = formatFieldOpsTemplate(
-    copy.pairedValue,
-    { first: `@${identity.username}`, second: identity.phone },
-    displayLocale,
-  );
-  const emergencyContactValue = formatFieldOpsTemplate(
-    copy.pairedValue,
-    {
-      first: identity.emergencyContactName ?? "—",
-      second: identity.emergencyContactPhone ?? "—",
-    },
-    displayLocale,
-  );
+  const handleAndPhone = identity.username !== undefined && identity.phone !== undefined
+    ? formatFieldOpsTemplate(
+        copy.pairedValue,
+        { first: `@${identity.username}`, second: identity.phone },
+        displayLocale,
+      )
+    : null;
+  const emergencyContactValue = identity.emergencyContactName === undefined && identity.emergencyContactPhone === undefined
+    ? undefined
+    : formatFieldOpsTemplate(
+        copy.pairedValue,
+        {
+          first: identity.emergencyContactName ?? "—",
+          second: identity.emergencyContactPhone ?? "—",
+        },
+        displayLocale,
+      );
+  const statCells: ReadonlyArray<Pick<Parameters<typeof ProfStatCell>[0], "value" | "label" | "tone">> = [
+    ...(stats.deliveredToday !== undefined
+      ? [{ value: formatMobileV2Number(stats.deliveredToday, displayLocale), label: copy.statDelivered, tone: "success" as const }]
+      : []),
+    ...(stats.failedToday !== undefined
+      ? [{ value: formatMobileV2Number(stats.failedToday, displayLocale), label: copy.statFailed, tone: "warning" as const }]
+      : []),
+    ...(stats.codToday !== undefined
+      ? [{
+          value: formatMobileV2Amount(stats.codToday, displayLocale),
+          label: formatFieldOpsTemplate(copy.statCod, { currency: currencySymbol }, displayLocale),
+          tone: "accent" as const,
+        }]
+      : []),
+    ...(stats.onTimeRate !== undefined
+      ? [{ value: `${formatMobileV2Number(stats.onTimeRate, displayLocale)}%`, label: copy.statOnTime, tone: "default" as const }]
+      : []),
+  ];
+  const showChips = props.kycVerified === true || stats.rating !== undefined || stats.streakDays !== undefined;
+  const showPersonal = [
+    identity.phone, identity.email, identity.address, identity.dob, emergencyContactValue, identity.bankIban,
+  ].some((value) => value !== undefined);
+  const onOpenVehicle = props.onOpenVehicle ?? props.onEditProfile;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -453,6 +501,9 @@ export function MobileV2ProfileScreen(
         <View style={{ paddingHorizontal: 16, paddingTop: 14 }}>
           <FxCard theme={theme} padding={16}>
             <FxRow gap={MOBILE_V2_SPACING["3xl"]} align="flex-start">
+              {props.onOpenAvatar === undefined ? (
+                <FxAvatar theme={theme} name={initials} size={64} />
+              ) : (
               <Pressable
                 onPress={props.onOpenAvatar}
                 accessibilityRole="button"
@@ -482,6 +533,7 @@ export function MobileV2ProfileScreen(
                   <FxIcon name="camera" size={12} color={theme.accentInk} />
                 </View>
               </Pressable>
+              )}
               <FxCol gap={MOBILE_V2_SPACING.sm} style={{ flex: 1, minWidth: 0 }}>
                 <Text
                   style={{
@@ -504,25 +556,34 @@ export function MobileV2ProfileScreen(
                   }}
                   numberOfLines={1}
                 >
-                  {handleAndPhone}
+                  {handleAndPhone ?? isolateFieldOpsValue(identity.employeeId, displayLocale)}
                 </Text>
+                {showChips ? (
                 <FxRow
                   gap={MOBILE_V2_SPACING.md}
                   wrap
                   style={{ marginTop: MOBILE_V2_SPACING.md, rowGap: MOBILE_V2_SPACING.md }}
                 >
+                  {props.kycVerified === true ? (
                   <FxChip theme={theme} tone="success" dense icon="check">
                     {copy.kycVerified}
                   </FxChip>
+                  ) : null}
+                  {stats.rating !== undefined ? (
                   <FxChip theme={theme} tone="info" dense icon="star">
                     {`${formatMobileV2Number(stats.rating, displayLocale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}★`}
                   </FxChip>
+                  ) : null}
+                  {stats.streakDays !== undefined ? (
                   <FxChip theme={theme} tone="accent" dense icon="flame">
                     {formatStreakDays(stats.streakDays, displayLocale, copy)}
                   </FxChip>
+                  ) : null}
                 </FxRow>
+                ) : null}
               </FxCol>
             </FxRow>
+            {props.onEditProfile !== undefined || props.onOpenQr !== undefined ? (
             <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING["3xl"] }}>
               {/* Design canvas ScrMe (flow-today.jsx:210-211) renders
                   "Edit profile" as a `soft` (neutral) button and "My ID"
@@ -530,6 +591,7 @@ export function MobileV2ProfileScreen(
                   through `chrome` because the impl `soft` variant was
                   yellow-tinted; with `soft` restored to the design's
                   neutral tokens this matches the canvas directly. */}
+              {props.onEditProfile !== undefined ? (
               <FxButton
                 theme={theme}
                 variant="soft"
@@ -542,6 +604,8 @@ export function MobileV2ProfileScreen(
               >
                 {copy.editProfile}
               </FxButton>
+              ) : null}
+              {props.onOpenQr !== undefined ? (
               <FxButton
                 theme={theme}
                 variant="ghost"
@@ -552,11 +616,14 @@ export function MobileV2ProfileScreen(
               >
                 {copy.myId}
               </FxButton>
+              ) : null}
             </FxRow>
+            ) : null}
           </FxCard>
         </View>
 
         {/* Today stats */}
+        {statCells.length > 0 ? (
         <View style={{ paddingHorizontal: 16, paddingTop: 14 }}>
           <FxRow justify="space-between" style={{ marginBottom: 8 }}>
             <Text
@@ -570,12 +637,14 @@ export function MobileV2ProfileScreen(
                 writingDirection,
               }}
             >
-              {copy.todayHeading}
+              {props.statsHeading ?? copy.todayHeading}
             </Text>
+            {props.onOpenShift !== undefined ? (
             <Pressable
               onPress={props.onOpenShift}
               accessibilityRole="button"
-              accessibilityLabel={copy.openShiftA11y}
+              accessibilityLabel={props.openShiftA11y ?? copy.openShiftA11y}
+              style={{ minHeight: MIN_TOUCH_TARGET_PX, justifyContent: "center" }}
             >
               <Text
                 style={{
@@ -586,46 +655,29 @@ export function MobileV2ProfileScreen(
                   writingDirection,
                 }}
               >
-                {copy.openShift}
+                {props.openShiftLabel ?? copy.openShift}
               </Text>
             </Pressable>
+            ) : null}
           </FxRow>
           <FxCard theme={theme} padding={0}>
             <FxRow align="stretch">
-              <ProfStatCell
-                theme={theme}
-                value={formatMobileV2Number(stats.deliveredToday, displayLocale)}
-                label={copy.statDelivered}
-                tone="success"
-                writingDirection={writingDirection}
-                first
-              />
-              <ProfStatCell
-                theme={theme}
-                value={formatMobileV2Number(stats.failedToday, displayLocale)}
-                label={copy.statFailed}
-                tone="warning"
-                writingDirection={writingDirection}
-              />
-              <ProfStatCell
-                theme={theme}
-                value={formatMobileV2Amount(stats.codToday, displayLocale)}
-                label={formatFieldOpsTemplate(copy.statCod, { currency: currencySymbol }, displayLocale)}
-                tone="accent"
-                writingDirection={writingDirection}
-              />
-              <ProfStatCell
-                theme={theme}
-                value={`${formatMobileV2Number(stats.onTimeRate, displayLocale)}%`}
-                label={copy.statOnTime}
-                tone="default"
-                writingDirection={writingDirection}
-              />
+              {statCells.map((cell, index) => (
+                <ProfStatCell
+                  key={cell.label}
+                  theme={theme}
+                  {...cell}
+                  writingDirection={writingDirection}
+                  first={index === 0}
+                />
+              ))}
             </FxRow>
           </FxCard>
         </View>
+        ) : null}
 
         {/* Personal details */}
+        {showPersonal ? (
         <ProfSection
           theme={theme}
           label={copy.personalDetailsHeading}
@@ -685,15 +737,32 @@ export function MobileV2ProfileScreen(
             theme={theme}
             icon="cash"
             label={copy.bankPayoutsLabel}
-            value={identity.bankIban ?? "—"}
+            value={identity.bankIban}
             sub={identity.bankName ?? undefined}
             writingDirection={writingDirection}
             onPress={props.onOpenBank}
             accessibilityLabel={copy.editBankPayoutsA11y}
           />
         </ProfSection>
+        ) : null}
+
+        {props.documentsError !== undefined ? (
+          <View style={{ paddingHorizontal: 16, paddingTop: 18 }}>
+            <FxCard theme={theme}>
+              <FxCol gap={MOBILE_V2_SPACING.md} style={{ alignItems: "flex-start" }}>
+                <StatusText politeness="assertive" style={{ fontSize: 13, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, writingDirection }}>
+                  {props.documentsError.message}
+                </StatusText>
+                <FxButton theme={theme} variant="soft" size="sm" onPress={props.documentsError.onRetry} accessibilityLabel={copy.documentsRetry}>
+                  {copy.documentsRetry}
+                </FxButton>
+              </FxCol>
+            </FxCard>
+          </View>
+        ) : null}
 
         {/* Identity & documents */}
+        {documents.length > 0 ? (
         <ProfSection
           theme={theme}
           label={copy.identityDocsHeading}
@@ -787,9 +856,10 @@ export function MobileV2ProfileScreen(
             );
           })}
         </ProfSection>
+        ) : null}
 
         {/* Vehicle */}
-        {showVehicle ? (
+        {showVehicle && identity.vehicle !== undefined ? (
           <ProfSection
             theme={theme}
             label={copy.vehicleHeading}
@@ -801,9 +871,10 @@ export function MobileV2ProfileScreen(
               theme={theme}
               icon="truck"
               label={copy.plateLabel}
-              value={identity.vehicle ?? "—"}
+              value={identity.vehicle}
+              sub={identity.vehicleModel}
               writingDirection={writingDirection}
-              onPress={props.onEditProfile}
+              onPress={onOpenVehicle}
               accessibilityLabel={copy.updateVehicleA11y}
             />
           </ProfSection>
@@ -817,6 +888,15 @@ export function MobileV2ProfileScreen(
           writingDirection={writingDirection}
           sectionActionA11y={copy.sectionActionA11y}
         >
+          <RowKV
+            theme={theme}
+            icon="cash"
+            label={copy.walletLabel}
+            value={props.onOpenWallet !== undefined ? copy.walletValue : undefined}
+            writingDirection={writingDirection}
+            onPress={props.onOpenWallet}
+            accessibilityLabel={copy.openWalletA11y}
+          />
           <RowKV
             theme={theme}
             icon="globe"
@@ -868,7 +948,9 @@ export function MobileV2ProfileScreen(
 
         {/* Help + sign-out */}
         <View style={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: 28 }}>
+          {props.onOpenHelp !== undefined || props.onOpenAbout !== undefined ? (
           <FxCard theme={theme} padding={0}>
+            {props.onOpenHelp !== undefined ? (
             <Pressable
               onPress={props.onOpenHelp}
               accessibilityRole="button"
@@ -919,6 +1001,8 @@ export function MobileV2ProfileScreen(
               </FxCol>
               <FxIcon name="chevron-right" size={16} color={theme.muted} />
             </Pressable>
+            ) : null}
+            {props.onOpenAbout !== undefined ? (
             <Pressable
               onPress={props.onOpenAbout}
               accessibilityRole="button"
@@ -968,15 +1052,18 @@ export function MobileV2ProfileScreen(
                 >
                   {formatFieldOpsTemplate(
                     copy.aboutMeta,
-                    { version: props.appVersion, accountId: props.accountId },
+                    { version: props.appVersion ?? "", accountId: props.accountId ?? "" },
                     displayLocale,
                   )}
                 </Text>
               </FxCol>
               <FxIcon name="chevron-right" size={16} color={theme.muted} />
             </Pressable>
+            ) : null}
           </FxCard>
+          ) : null}
 
+          {props.onSignOut !== undefined ? (
           <FxButton
             theme={theme}
             variant="ghost"
@@ -988,6 +1075,7 @@ export function MobileV2ProfileScreen(
           >
             {strings.more.signOut}
           </FxButton>
+          ) : null}
         </View>
       </ScrollView>
     </View>

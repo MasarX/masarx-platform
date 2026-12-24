@@ -16,6 +16,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { StatusText } from "./mobile-status-announcement";
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import {
@@ -50,14 +51,18 @@ export interface MobileV2RoleSelectScreenProps {
   readonly theme: MobileV2Theme;
   readonly availableRoles: ReadonlyArray<MobileV2RoleOption>;
   readonly selectedRoleId: string | null;
-  /** Display name for "Start shift as <X>" CTA — typically the picked option's title. */
+  /** Display name for the "Continue as <X>" CTA — typically the picked option's title. */
   readonly startCtaLabel?: string;
   /** Signed-in user summary rendered at the bottom: "<Employee ID> · <Name>". */
   readonly employeeId: string;
   readonly displayName: string;
   readonly locale?: string;
+  /** The choice is being saved. */
+  readonly busy?: boolean;
+  readonly errorMessage?: string | null;
   readonly onSelect: (id: string) => void;
   readonly onStart: () => void;
+  readonly onSignOut?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -70,7 +75,7 @@ export function MobileV2RoleSelectScreen(
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).roleSelectScreen;
   const writingDirection = resolveDirectionForLocale(locale);
-  const valid = selectedRoleId !== null && selectedRoleId.length > 0;
+  const valid = selectedRoleId !== null && selectedRoleId.length > 0 && props.busy !== true;
   const multiRole = availableRoles.length > 1;
   const headingText = multiRole ? copy.headingMulti : copy.headingSingle;
   const subtitleText = multiRole ? copy.subtitleMulti : copy.subtitleSingle;
@@ -197,6 +202,20 @@ export function MobileV2RoleSelectScreen(
         })}
       </ScrollView>
 
+      {props.errorMessage ? (
+        <StatusText
+          politeness="assertive"
+          style={{
+            fontSize: 13,
+            color: theme.danger,
+            fontFamily: MOBILE_V2_FONT_SANS,
+            marginBottom: MOBILE_V2_SPACING.xl,
+            writingDirection,
+          }}
+        >
+          {props.errorMessage}
+        </StatusText>
+      ) : null}
       <FxButton
         theme={theme}
         variant={valid ? "primary" : "soft"}
@@ -207,8 +226,22 @@ export function MobileV2RoleSelectScreen(
         onPress={() => valid && props.onStart()}
         accessibilityLabel={startCtaText}
       >
-        {startCtaText}
+        {props.busy === true ? copy.saving : startCtaText}
       </FxButton>
+      {props.onSignOut !== undefined ? (
+        <FxButton
+          theme={theme}
+          variant="ghost"
+          full
+          icon="logout"
+          onPress={props.onSignOut}
+          accessibilityLabel={getStrings(locale).more.signOut}
+          style={{ marginTop: MOBILE_V2_SPACING.md }}
+        >
+          {getStrings(locale).more.signOut}
+        </FxButton>
+      ) : null}
+      {props.displayName.length > 0 ? (
       <Text
         style={{
           fontSize: 11,
@@ -241,6 +274,7 @@ export function MobileV2RoleSelectScreen(
           {isolateFieldOpsValue(props.displayName, displayLocale)}
         </Text>
       </Text>
+      ) : null}
     </View>
   );
 }

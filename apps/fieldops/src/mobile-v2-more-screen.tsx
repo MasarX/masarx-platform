@@ -21,6 +21,8 @@ import {
 } from "./i18n";
 import { formatRelativeAge } from "./mobile-outbox-aging";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { renderMobileV2DisplayChoices } from "./mobile-v2-display-choices";
+import type { MobileV2DensityMode } from "./mobile-v2-display-prefs";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
 import {
@@ -83,6 +85,8 @@ export interface MobileV2MoreScreenProps {
   readonly activeThemeKey: MobileV2ThemeKey;
   readonly availableThemeKeys: ReadonlyArray<MobileV2ThemeKey>;
   readonly onSelectTheme: (key: MobileV2ThemeKey) => void;
+  readonly density?: MobileV2DensityMode;
+  readonly onSelectDensity?: (density: MobileV2DensityMode) => void;
   readonly activeRole: string;
   readonly availableRoles: ReadonlyArray<string>;
   readonly onSelectRole: (role: string) => void;
@@ -90,6 +94,8 @@ export interface MobileV2MoreScreenProps {
   readonly online: boolean;
   readonly outbox: ReadonlyArray<MobileV2MoreOutboxEntry>;
   readonly onSyncNow?: () => void;
+  readonly onOpenProfile?: () => void;
+  readonly onOpenSettings?: () => void;
   readonly onOpenIncident?: () => void;
   readonly onOpenDiagnostics?: () => void;
   readonly onSignOut?: () => void;
@@ -155,6 +161,9 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
     diagnostics: props.onOpenDiagnostics,
     "sign-out": props.onSignOut,
   };
+  // While the profile read loads or has failed, the card holds its own retry button instead.
+  const onOpenProfile = props.identityState === undefined ? props.onOpenProfile : undefined;
+  const IdentityCard: React.ElementType = onOpenProfile === undefined ? View : Pressable;
   const shiftOpenedAt = props.driverShift?.openedAt ?? null;
 
   return (
@@ -167,6 +176,14 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
         }}
       >
         {/* Identity */}
+        <IdentityCard
+          {...(onOpenProfile === undefined ? {} : {
+            onPress: onOpenProfile,
+            accessibilityRole: "button" as const,
+            accessibilityLabel: `${t.openProfile}: ${props.userName}`,
+            testID: "mobile-v2-more-open-profile",
+          })}
+        >
         <FxCard theme={theme} padding={14}>
           <FxRow gap={MOBILE_V2_SPACING.md} align="center">
             <View
@@ -235,8 +252,10 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
             </FxCol>
             )}
             <FxStatusDot theme={theme} kind={statusDot} size={10} />
+            {onOpenProfile !== undefined ? <FxIcon name="chevron-right" size={16} color={theme.muted} /> : null}
           </FxRow>
         </FxCard>
+        </IdentityCard>
 
         {/* Sync / outbox */}
         <FxCol gap={MOBILE_V2_SPACING.md}>
@@ -529,57 +548,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
         <FxCol gap={MOBILE_V2_SPACING.md}>
           <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.display}</Text>
           <FxCard theme={theme} padding={14}>
-            <FxCol gap={MOBILE_V2_SPACING.md}>
-              <FxCol gap={MOBILE_V2_SPACING.xs}>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.muted,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    letterSpacing: 0.4,
-                    textTransform: "uppercase",
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {t.theme}
-                </Text>
-                <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
-                  {props.availableThemeKeys.map((key) => {
-                    const on = props.activeThemeKey === key;
-                    return (
-                      <Pressable
-                        key={key}
-                        testID={`mobile-v2-theme-option-${key}`}
-                        onPress={() => props.onSelectTheme(key)}
-                        accessibilityRole="button"
-                        accessibilityLabel={t.themeA11y.replace("{theme}", () => t.themeNames[key])}
-                        accessibilityState={{ selected: on }}
-                        style={{
-                          backgroundColor: on ? theme.accentSoft : theme.surfaceAlt,
-                          borderColor: on ? theme.accent : theme.border,
-                          borderWidth: 1,
-                          borderRadius: 999,
-                          paddingHorizontal: 12,
-                          paddingVertical: 6,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            color: on ? theme.accent : theme.ink,
-                            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            textTransform: "capitalize",
-                          }}
-                        >
-                          {t.themeNames[key]}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </FxRow>
-              </FxCol>
-            </FxCol>
+            {renderMobileV2DisplayChoices(props)}
           </FxCard>
         </FxCol>
 
@@ -651,6 +620,19 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
         {/* Support actions */}
         <FxCol gap={MOBILE_V2_SPACING.md}>
           <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.support}</Text>
+          {props.onOpenSettings !== undefined ? (
+            <FxButton
+              theme={theme}
+              variant="ghost"
+              full
+              icon="settings"
+              onPress={props.onOpenSettings}
+              accessibilityLabel={t.settings}
+              testID="mobile-v2-more-open-settings"
+            >
+              {t.settings}
+            </FxButton>
+          ) : null}
           {resolveMobileV2MoreSupportActions(strings).map((action) => {
             const handler = supportActionHandlers[action.id];
             if (handler === undefined) {

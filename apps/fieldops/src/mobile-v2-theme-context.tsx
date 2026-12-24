@@ -120,10 +120,8 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
   // P1 audit fix: wire I18nManager.forceRTL from the user's direction
   // preference. Without this, Arabic / Urdu locales render the wrong-side
   // chevrons + mirrored row layouts even though the user explicitly
-  // selected an RTL locale via display prefs. Native side requires an
-  // app reload to fully flip the layout — we set the flags here and the
-  // user-facing reload happens via the OS auto-restart on dev or via
-  // the "Apply" CTA in the More screen on prod.
+  // selected an RTL locale via display prefs. These flags apply on the
+  // next app start; until then the root view below carries the direction.
   React.useEffect(() => {
     const wantRtl = state.prefs.direction === "rtl";
     if (I18nManager.isRTL !== wantRtl) {
@@ -218,13 +216,16 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
         {props.children}
       </View>
     ) : (
-      props.children
+      // forceRTL above applies on the next start only; this turns the layout now.
+      <View style={direction === "rtl" ? NATIVE_RTL_ROOT_STYLE : NATIVE_LTR_ROOT_STYLE}>{props.children}</View>
     );
 
   return <MobileV2ThemeContext.Provider value={value}>{children}</MobileV2ThemeContext.Provider>;
 }
 
 const WEB_DIRECTION_ROOT_STYLE = { flex: 1 } as const;
+const NATIVE_LTR_ROOT_STYLE = { flex: 1, direction: "ltr" } as const;
+const NATIVE_RTL_ROOT_STYLE = { flex: 1, direction: "rtl" } as const;
 
 /**
  * Read the current Mobile V2 theme context. Throws when called outside the
