@@ -89,6 +89,8 @@ import { sanitizeOperatorMessage } from '@/components/operatorMessages';
 import { reportError } from '@/lib/telemetry';
 import type { ListResult } from '@/types/domain';
 import { asRecord, compactReference, compactReferenceToken, firstText } from './shipment-display';
+import { isLowRating, LOW_RATINGS_VIEW, LowRatingsBar, RatingChip, useShipmentRatings } from './shipment-ratings';
+import { supportCaseFollowUpHref } from '@/lib/support-case-prefill';
 
 export { compactReferenceToken } from './shipment-display';
 
@@ -1409,6 +1411,8 @@ export function ShipmentsModule() {
   const go = useConsoleNavigator();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
   const canWrite = useCapability(CAP.SHIPMENTS_WRITE);
+  const canReadCases = useCapability(CAP.SUPPORT_READ);
+  const canOpenCase = useCapability(CAP.SUPPORT_WRITE) && canReadCases;
   const drawer = useDrawer();
   const modal = useModal();
   // #2306 — timers started from handlers clear when the module unmounts.
@@ -1464,6 +1468,21 @@ export function ShipmentsModule() {
       }),
     [rawShipments, shipmentDirectoryById],
   );
+  // #2582 — customer ratings and the URL-synced "Low ratings" view.
+  const lowRatingsView = readUrlParam('view', urlSource) === LOW_RATINGS_VIEW;
+  const ratings = useShipmentRatings(shipments, lowRatingsView, shipmentListOpts?.filter);
+  const showRatings = ratings.canRead && !ratings.listError;
+  const listShipments = useMemo<Shipment[]>(
+    () => (lowRatingsView ? (ratings.lowLoading ? [] : ratings.lowShipments) : shipments),
+    [lowRatingsView, ratings.lowLoading, ratings.lowShipments, shipments],
+  );
+  const setLowRatingsView = (next: boolean) => {
+    const params = new URLSearchParams(urlSource.search ?? '');
+    if (next) params.set('view', LOW_RATINGS_VIEW);
+    else params.delete('view');
+    const query = params.toString();
+    go(`/operate/shipments${query ? `?${query}` : ''}`);
+  };
   const shipmentLabelReadbackFilters = useMemo(
     () =>
       shipments
@@ -1517,12 +1536,12 @@ export function ShipmentsModule() {
     } as Shipment;
   }, [focusedShipmentQuery.data, shipmentDirectoryById]);
   const visibleShipments = useMemo<Shipment[]>(() => {
-    if (!focusedShipmentFromLookup) return shipments;
-    const exists = shipments.some((shipment) => shipment.id === focusedShipmentFromLookup.id);
-    return exists ? shipments : [focusedShipmentFromLookup, ...shipments];
-  }, [focusedShipmentFromLookup, shipments]);
+    if (!focusedShipmentFromLookup) return listShipments;
+    const exists = listShipments.some((shipment) => shipment.id === focusedShipmentFromLookup.id);
+    return exists ? listShipments : [focusedShipmentFromLookup, ...listShipments];
+  }, [focusedShipmentFromLookup, listShipments]);
   const heldShipments = useHeldRows(visibleShipments, (shipment) => shipment.id, {
-    resetKey: JSON.stringify(shipmentListOpts ?? null),
+    resetKey: JSON.stringify([shipmentListOpts ?? null, lowRatingsView]),
     pinnedId: (focusedShipmentFromList ?? focusedShipmentFromLookup)?.id ?? null,
   });
   const openedFocusRef = useRef<string | null>(null);
@@ -1535,13 +1554,25 @@ export function ShipmentsModule() {
   // editable / sortable / filterable — we replicate that here so view-stash
   // behavior matches.
   const reg = (api.getReadRegistry() as { shipments?: { columns?: Array<DataTableColumn<Shipment>> } }).shipments;
+  const ratingByShipment = ratings.ratingByShipment;
   const columns: Array<DataTableColumn<Shipment>> = useMemo(() => {
-    const resolved = resolveShipmentListColumns(reg?.columns, t);
-    if (canWrite) return resolved;
-    return resolved.map((column) =>
-      column.editable ? { ...column, editable: false } : column,
+    const resolved = resolveShipmentListColumns(reg?.columns, t).map((column) =>
+      column.editable && !canWrite ? { ...column, editable: false } : column,
     );
-  }, [canWrite, reg, t]);
+    if (!showRatings) return resolved;
+    // The rating comes from the feedback read, so it renders by row id instead of
+    // changing the shipment rows the live hold compares.
+    const status = resolved.findIndex((column) => column.key === 'status');
+    resolved.splice(status + 1, 0, {
+      key: 'customer_rating',
+      label: t('shipments.ratings.column'),
+      render: (_raw, row) => {
+        const rating = ratingByShipment.get(row.id);
+        return rating == null ? null : <RatingChip rating={rating} />;
+      },
+    });
+    return resolved;
+  }, [canWrite, reg, t, showRatings, ratingByShipment]);
 
   const openShipmentDrawerStable = useLatestCallback(openShipmentDrawer);
 
@@ -3355,9 +3386,26 @@ export function ShipmentsModule() {
         <>
         <StaleLabel live={live} />
         <NewRowsStrip count={heldShipments.newCount} path="live.newShipments" onShow={heldShipments.show} />
+        {showRatings || lowRatingsView ? (
+          <LowRatingsBar active={lowRatingsView} truncated={ratings.lowTruncated} onToggle={setLowRatingsView} />
+        ) : null}
+        {lowRatingsView && ratings.lowLoading ? (
+          <StateView kind="loading" title={t('shipments.ratings.lowLoading')} />
+        ) : lowRatingsView && (!ratings.canRead || ratings.lowError) ? (
+          !ratings.canRead || isPermissionDeniedError(ratings.lowError) ? (
+            <StateView
+              kind="denied"
+              title={t('shipments.feedback.unavailable')}
+              hint={t('shipments.feedback.requiresShipmentRead')}
+            />
+          ) : (
+            <StateView kind="error" title={t('shipments.feedback.unavailable')} onRetry={ratings.refetchLow} />
+          )
+        ) : (
         <DataTable<Shipment>
           columns={columns}
           rows={heldShipments.visible}
+          emptyText={lowRatingsView ? t('shipments.ratings.lowEmpty') : undefined}
           viewKey="shipments"
           entityKind="shipment"
           searchKeys={[
@@ -3553,6 +3601,21 @@ export function ShipmentsModule() {
               },
             },
             {
+              label: t('shipments.ratings.openCase'),
+              icon: 'message',
+              capabilities: [CAP.SUPPORT_READ, CAP.SUPPORT_WRITE],
+              // Offered only on a low rating the caller may follow up; the case RPC re-checks support.write.
+              hidden: (r) => !canOpenCase || !isLowRating(ratingByShipment.get(r.id)),
+              onClick: (r) =>
+                go(
+                  supportCaseFollowUpHref({
+                    shipmentId: r.id,
+                    tracking: r.tracking_number,
+                    rating: ratingByShipment.get(r.id) ?? null,
+                  }),
+                ),
+            },
+            {
               label: t('shipments.common.previewCancel'),
               icon: 'close',
               kind: 'danger',
@@ -3561,6 +3624,7 @@ export function ShipmentsModule() {
             },
           ]}
         />
+        )}
         </>
       )}
 
