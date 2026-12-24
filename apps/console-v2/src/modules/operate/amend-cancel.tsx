@@ -36,8 +36,12 @@ import * as api from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { englishT, englishTCount, fill, useT, useTCount, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, useI18n, useT, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
+import { catalogLabel, policyScopeLabel } from '@/lib/decision-labels';
+import { Icon } from '@/components/Icon';
+import { AmendCell, AmendChangeCards, amendChanges, useAmendFormat, useCurrentValues, type CurrentValues } from './amend-change';
+import './amend-cancel.css';
 
 interface AmendRequestMetadata {
   requested_op?: 'amend_address' | 'amend_cod' | 'cancel' | 'reschedule' | string;
@@ -95,6 +99,10 @@ function readRequestedBy(task: AmendTaskRow): string | null {
   return null;
 }
 
+function requestedByLabel(who: string, t: Translate): string {
+  return catalogLabel(t, 'amendCancel.who', who) ?? who.replace(/_/g, ' ');
+}
+
 function displayReferenceValue(raw: unknown): string {
   const value = String(raw ?? '').trim();
   if (!value) return '—';
@@ -121,7 +129,7 @@ function compactReferenceText(raw: unknown): string {
 function requestedOpLabel(op: string | null, t: Translate = englishT): string {
   if (!op) return t('amendCancel.missingDetails');
   const row = api.lookupRow('shipment_amend_op', op) as { label?: string } | null;
-  return row?.label ?? op.replace(/_/g, ' ');
+  return catalogLabel(t, 'amendCancel.ops', op) ?? row?.label ?? op.replace(/_/g, ' ');
 }
 
 export function requestedBackendOperation(op: string | null): string | null {
@@ -239,8 +247,7 @@ function taskActionNextStatus(kind: 'approve' | 'reject'): string {
 }
 
 export function AmendCancelModule() {
-  const t = useT();
-  const tCount = useTCount();
+  const { t, tCount, fmtNumber } = useI18n();
   const { scope } = useIdentity();
   const go = useConsoleNavigator();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
@@ -256,6 +263,11 @@ export function AmendCancelModule() {
   const { data: tasksData, isLoading } = useTasks({ task_type: 'shipment_amend_review' }, readQueryOptions);
   const queue = useMemo(() => (tasksData ?? []) as AmendTaskRow[], [tasksData]);
   const openedFocusRef = useRef<string | null>(null);
+  // The open panel puts its check here, so "Check again" refreshes what the panel shows.
+  const recheckRef = useRef<(() => Promise<void>) | null>(null);
+  const format = useAmendFormat();
+  const shipmentIds = useMemo(() => queue.map((row) => row.shipment_id?.trim() ?? ''), [queue]);
+  const currentValues = useCurrentValues(shipmentIds, canRead);
 
   const columns: Array<DataTableColumn<AmendTaskRow>> = useMemo(
     () => [
@@ -281,25 +293,40 @@ export function AmendCancelModule() {
         },
       },
       {
+        key: 'change_now',
+        label: t('amendCancel.columns.now'),
+        render: (_raw: unknown, row: AmendTaskRow) => (
+          <AmendCell side="now" changes={amendChanges(readRequestedOp(row), readRequestedPayload(row), currentValues.get(row.shipment_id?.trim() ?? '') ?? {}, format)} />
+        ),
+      },
+      {
+        key: 'change_new',
+        label: t('amendCancel.columns.next'),
+        render: (_raw: unknown, row: AmendTaskRow) => (
+          <AmendCell side="next" changes={amendChanges(readRequestedOp(row), readRequestedPayload(row), {}, format)} />
+        ),
+      },
+      {
         key: 'requested_by',
         label: t('amendCancel.columns.requestedBy'),
         sortable: true,
         filterable: true,
         render: (_raw: unknown, row: AmendTaskRow) => {
           const requestedBy = readRequestedBy(row);
-          return <span>{requestedBy ? <bdi>{requestedBy}</bdi> : t('amendCancel.metadataMissing')}</span>;
+          return <span>{requestedBy ? <bdi>{requestedByLabel(requestedBy, t)}</bdi> : t('amendCancel.values.notRecorded')}</span>;
         },
       },
+      { key: 'sla_due_at', label: t('amendCancel.columns.due'), format: 'datetime', sortable: true },
       { key: 'status', label: t('amendCancel.columns.status'), sortable: true, filterable: true, lookup: 'task_status', editable: canTransitionTask },
     ],
-    [canTransitionTask, t],
+    [canTransitionTask, currentValues, format, t],
   );
 
   function openAmendDrawer(row: AmendTaskRow) {
     drawer.open({
       title: `${compactReferenceText(row.reference ?? row.task_id ?? row.id)} · ${compactReferenceText(row.shipment_id)}`,
       size: 'lg',
-      body: <AmendDrawerBody task={row} />,
+      body: <AmendDrawerBody task={row} listed={currentValues.get(row.shipment_id?.trim() ?? '') ?? {}} />,
       footer: <AmendDrawerFooter task={row} />,
     });
   }
@@ -318,15 +345,18 @@ export function AmendCancelModule() {
 
   // Drawer body — runs the dry-run on mount and renders the live diff +
   // resolved policy values from the response. No hardcoded values.
-  function AmendDrawerBody({ task }: { task: AmendTaskRow }) {
-    const t = useT();
-    const tCount = useTCount();
+  function AmendDrawerBody({ task, listed }: { task: AmendTaskRow; listed: CurrentValues }) {
+    const { t, tCount, fmtDateTime } = useI18n();
+    const format = useAmendFormat();
     const op = readRequestedOp(task);
     const requestedBy = readRequestedBy(task);
     const [preview, setPreview] = useState<{
       workflow_template?: string;
       diff?: unknown;
       settings_resolution_id?: string;
+      // Sent by the server with a check, not by the sample data.
+      current_values?: CurrentValues;
+      lock_state?: { allowed?: boolean };
     } | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -338,28 +368,31 @@ export function AmendCancelModule() {
     });
     const formatPreviewError = useLatestCallback(() => t('amendCancel.drawer.previewError'));
 
-    // Fire dry-run once per mounted task via useEffect (with cancellation guard).
-    // W54-C — only fire dry-run when canonical metadata.requested_op is
-    // present. NO inference fallback.
+    // Checks the change without applying it, when the panel opens and again on
+    // "Check again". The newest check wins; a closed panel takes no result.
+    // W54-C — only when canonical metadata.requested_op is present. NO inference fallback.
+    const checkRef = useRef(0);
+    const check = useLatestCallback(async () => {
+      const mine = ++checkRef.current;
+      setError(null);
+      setPreview(null);
+      try {
+        const result = await runDryRun(task);
+        if (mine === checkRef.current && !result.skipped) setPreview(result.res);
+      } catch {
+        if (mine === checkRef.current) setError(formatPreviewError());
+      }
+    });
     useEffect(() => {
       if (!op) return undefined;
-      let cancelled = false;
-      void (async () => {
-        try {
-          const result = await runDryRun(task);
-          if (!cancelled && !result.skipped) {
-            setPreview(result.res);
-          }
-        } catch {
-          if (!cancelled) {
-            setError(formatPreviewError());
-          }
-        }
-      })();
+      const checks = checkRef;
+      recheckRef.current = check;
+      void check();
       return () => {
-        cancelled = true;
+        checks.current += 1;
+        recheckRef.current = null;
       };
-    }, [op, task, runDryRun, formatPreviewError]);
+    }, [op, task, check]);
 
     if (!op) {
       return (
@@ -371,37 +404,55 @@ export function AmendCancelModule() {
       );
     }
 
+    const changes = amendChanges(op, readRequestedPayload(task), { ...listed, ...preview?.current_values }, format);
+    const reason = readRequestedPayload(task).reason;
+    const extra = preview?.diff != null ? summarizeReviewEntries(preview.diff, t, tCount) : [];
+    const checks = [
+      { key: 'rules', label: t('amendCancel.drawer.rulesPassed'), done: Boolean(preview?.settings_resolution_id || preview?.lock_state?.allowed) },
+      { key: 'ready', label: t('amendCancel.drawer.readyToApply'), done: Boolean(preview?.workflow_template) },
+    ];
+
     return (
-      <div>
-        <p className="state__hint">
-          {t('amendCancel.drawer.hint')}
-        </p>
-        <div className="card" style={{ marginTop: '12px' }}>
-          <Kv k={t('amendCancel.columns.operation')} v={<bdi>{requestedOpLabel(op, t)}</bdi>} />
-          <Kv k={t('amendCancel.columns.requestedBy')} v={requestedBy ? <bdi>{requestedBy}</bdi> : t('amendCancel.values.notRecorded')} />
-          <Kv
-            k={t('amendCancel.drawer.workflow')}
-            v={preview?.workflow_template ? t('amendCancel.values.ready') : <span className="state__hint">{t('amendCancel.values.checking')}</span>}
-          />
-          <Kv
-            k={t('amendCancel.drawer.policyCheck')}
-            v={preview?.settings_resolution_id ? t('amendCancel.values.passed') : <span className="state__hint">{t('amendCancel.values.checking')}</span>}
-          />
-        </div>
-        <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('amendCancel.drawer.previewChanges')}</h4>
-        {error ? (
-          <div className="state state--denied">
-            <p className="state__hint">{error}</p>
-          </div>
-        ) : preview?.diff != null ? (
-          <div className="card" style={{ marginTop: '8px' }}>
-            {summarizeReviewEntries(preview.diff, t, tCount).map((entry) => (
+      <div className="amend-panel">
+        <section>
+          <h4 className="eyebrow">{requestedOpLabel(op, t)}</h4>
+          <AmendChangeCards changes={changes} />
+        </section>
+        <section aria-live="polite">
+          <h4 className="eyebrow">{t('amendCancel.drawer.checks')}</h4>
+          {error ? (
+            <div className="state state--denied">
+              <p className="state__hint">{error}</p>
+            </div>
+          ) : preview ? (
+            <ul className="amend-checks">
+              {checks.map((item) => (
+                <li key={item.key}>
+                  <span className={item.done ? 'is-done' : undefined}><Icon name={item.done ? 'check' : 'warn'} size={16} /></span>
+                  {item.label}{item.done ? null : <span className="state__hint">{t('amendCancel.drawer.notConfirmed')}</span>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="state__hint">{t('amendCancel.values.checking')}</p>
+          )}
+        </section>
+        <section>
+          <h4 className="eyebrow">{t('amendCancel.drawer.request')}</h4>
+          <Kv k={t('amendCancel.columns.requestedBy')} v={requestedBy ? <bdi>{requestedByLabel(requestedBy, t)}</bdi> : t('amendCancel.values.notRecorded')} />
+          {typeof reason === 'string' && reason.trim() ? (
+            <Kv k={t('amendCancel.drawer.reason')} v={<bdi>{reason.trim().replace(/_/g, ' ')}</bdi>} />
+          ) : null}
+          {task.sla_due_at ? <Kv k={t('amendCancel.columns.due')} v={fmtDateTime(task.sla_due_at)} /> : null}
+        </section>
+        {extra.length > 0 ? (
+          <details className="amend-details">
+            <summary>{t('amendCancel.drawer.sent')}</summary>
+            {extra.map((entry) => (
               <Kv key={entry.key} k={<bdi>{entry.key.replace(/[_-]+/g, ' ')}</bdi>} v={<bdi>{entry.value}</bdi>} />
             ))}
-          </div>
-        ) : (
-          <div className="state__hint">{t('amendCancel.drawer.preparing')}</div>
-        )}
+          </details>
+        ) : null}
       </div>
     );
   }
@@ -412,46 +463,47 @@ export function AmendCancelModule() {
     const mutationArgs = buildAmendMutationArgs(task);
     // W54-C — actions disabled when canonical requested_op is missing.
     const opMissing = !op || !mutationArgs;
+    // One decision at a time: a second click must not send the change twice.
+    const [busy, setBusy] = useState(false);
+    const once = (run: () => Promise<void>) => async () => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        await run();
+      } finally {
+        setBusy(false);
+      }
+    };
     return (
-      <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+      <div className="amend-footer">
         <Button
           label={t('common.reject')}
           iconName="close"
           kind="ghost"
           capability={CAP.TASKS_COMPLETE}
-          onClick={async () => {
+          disabled={busy}
+          onClick={once(async () => {
             await transition.mutateAsync({ taskId: task.id, transition: { next_status: taskActionNextStatus('reject') } });
             pushToast(t('amendCancel.toast.rejected'), 'info');
             drawer.close();
-          }}
+          })}
         />
-        <div style={{ flex: 1 }} />
         <Button
           label={t('amendCancel.actions.previewAgain')}
-          iconName="check"
+          iconName="refresh"
           kind="ghost"
-          disabled={opMissing}
-          onClick={async () => {
-            const args = buildAmendMutationArgs(task, true);
-            if (!args) return;
-            const res = await amend.mutateAsync(args);
-            // W54-C — strict no-fallback: surface a danger toast when
-            // canonical workflow_template id is missing.
-            const tpl = (res as { workflow_template?: string }).workflow_template;
-            if (!tpl) {
-              pushToast(t('amendCancel.toast.notConfigured'), 'danger');
-              return;
-            }
-            pushToast(t('amendCancel.toast.refreshed'), 'info');
-          }}
+          disabled={opMissing || busy}
+          onClick={once(async () => {
+            await recheckRef.current?.();
+          })}
         />
         <Button
           label={t('amendCancel.actions.applyChange')}
-          iconName="play"
+          iconName="check"
           kind="primary"
           capabilities={[CAP.SHIPMENTS_WRITE, CAP.TASKS_COMPLETE]}
-          disabled={opMissing}
-          onClick={async () => {
+          disabled={opMissing || busy}
+          onClick={once(async () => {
             const args = buildAmendMutationArgs(task);
             if (!args) return;
             const res = await amend.mutateAsync(args);
@@ -467,7 +519,7 @@ export function AmendCancelModule() {
             // queue reflects reality.
             await transition.mutateAsync({ taskId: task.id, transition: { next_status: taskActionNextStatus('approve') } });
             drawer.close();
-          }}
+          })}
         />
       </div>
     );
@@ -501,10 +553,16 @@ export function AmendCancelModule() {
         });
         return;
       }
-      pushToast(
-        fill(t('amendCancel.toast.policyReady'), { source: resolvedFrom, lock: lockAfter, hours: cancelWindowHours }),
-        'info',
-      );
+      drawer.open({
+        title: t('amendCancel.policy.title'),
+        body: (
+          <div>
+            <Kv k={t('amendCancel.policy.lockAfter')} v={<bdi>{catalogLabel(t, 'amendCancel.policy.lock', lockAfter) ?? lockAfter.replace(/_/g, ' ')}</bdi>} />
+            <Kv k={t('amendCancel.policy.cancelWindow')} v={fmtNumber(Number(cancelWindowHours), { style: 'unit', unit: 'hour', unitDisplay: 'long' })} />
+            <Kv k={t('amendCancel.policy.setBy')} v={policyScopeLabel(resolvedFrom, t)} />
+          </div>
+        ),
+      });
     } catch {
       pushToast(t('amendCancel.toast.policyFailed'), 'warn');
     }
@@ -521,7 +579,7 @@ export function AmendCancelModule() {
   if (!canRead) {
     return (
       <div className="page">
-        <PageHeader moduleKey="amendCancel" titlePlain={t('amendCancel.titlePlain')} />
+        <PageHeader moduleKey="amendCancel" />
         <StateView
           kind="denied"
           capability={CAP.SHIPMENTS_READ}
@@ -535,13 +593,12 @@ export function AmendCancelModule() {
     <div className="page">
       <PageHeader
         moduleKey="amendCancel"
-        titlePlain={t('amendCancel.titlePlain')}
         pills={pills}
         actions={[
           <Button
             key="preflight"
             label={t('amendCancel.preflight')}
-            iconName="check"
+            iconName="settings"
             kind="ghost"
             onClick={openPreflightPolicy}
           />,
@@ -702,7 +759,7 @@ interface KvProps { k: ReactNode; v: ReactNode }
 function Kv({ k, v }: KvProps) {
   return (
     <div style={{ display: 'flex', padding: '4px 0', borderBottom: '1px solid var(--line)', fontSize: '11.5px' }}>
-      <span className="mono" style={{ color: 'var(--ink-3)', minWidth: '160px' }}>{k}</span>
+      <span style={{ color: 'var(--ink-3)', minWidth: '160px' }}>{k}</span>
       <span>{v}</span>
     </div>
   );
