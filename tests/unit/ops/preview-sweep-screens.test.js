@@ -249,7 +249,7 @@ describe('core screen fixture reads', () => {
     expect(me.body.capabilities).not.toContain('shipments.read');
     await expect(rpc(state, 'ui_navigation_v1', {}, entry.role)).resolves.toEqual({ status: 200, body: { sections: [] } });
     const dispatch = await rpc('dispatch', 'ui_navigation_v1', {}, 'dispatcher');
-    expect(dispatch.body.sections[0].items[0].resource).toBe('shipments');
+    expect(dispatch.body.sections[0].items[0].id).toBe('shipments');
   });
 
   test('registers manual review tasks only for the core screens', async () => {
