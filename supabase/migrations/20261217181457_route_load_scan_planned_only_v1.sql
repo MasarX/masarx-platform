@@ -85,6 +85,9 @@ BEGIN
       ) END;
 
     IF NOT FOUND THEN
+      IF v_platform THEN
+        RAISE EXCEPTION 'record_scan_event_v1: route is not in the selected organization' USING ERRCODE = '23514';
+      END IF;
       RAISE EXCEPTION 'Route load scan requires an active warehouse assignment' USING ERRCODE = '42501';
     END IF;
     IF NOT v_dispatch AND NOT COALESCE(public.route_run_actor_can_read_v1(org_id, v_route.id, v_route.driver_user_id), FALSE) THEN
