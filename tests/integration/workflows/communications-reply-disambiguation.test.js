@@ -120,7 +120,7 @@ describe('Communications reply disambiguation (Dialog360)', () => {
           `
           INSERT INTO recipients (organization_id, client_id, name, phone_number, preferred_language)
           VALUES ($1::uuid, $2::uuid, $3::text, $4::text, 'en')
-          ON CONFLICT (client_id, phone_number_normalized) WHERE phone_number_normalized IS NOT NULL
+          ON CONFLICT (client_id, phone_number_normalized) WHERE phone_number_normalized IS NOT NULL AND owner_sender_id IS NULL
           DO UPDATE SET updated_at = now()
           RETURNING id
           `,
@@ -438,7 +438,7 @@ describe('Communications reply disambiguation (Dialog360)', () => {
           `
           INSERT INTO recipients (organization_id, client_id, name, phone_number, preferred_language)
           VALUES ($1::uuid, $2::uuid, $3::text, $4::text, 'en')
-          ON CONFLICT (client_id, phone_number_normalized) WHERE phone_number_normalized IS NOT NULL
+          ON CONFLICT (client_id, phone_number_normalized) WHERE phone_number_normalized IS NOT NULL AND owner_sender_id IS NULL
           DO UPDATE SET updated_at = now()
           RETURNING id
           `,

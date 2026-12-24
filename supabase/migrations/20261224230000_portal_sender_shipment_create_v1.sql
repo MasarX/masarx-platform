@@ -21,6 +21,15 @@ SELECT ld.id,
  WHERE ld.category = 'rbac_permission'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
+INSERT INTO public.rbac_role_template_permissions (role_template_id, permission_id, metadata)
+SELECT template.id, permission.id, jsonb_build_object('seed', TRUE, 'source', 'portal_sender_shipment_create_v1')
+  FROM public.rbac_role_templates template
+  JOIN public.lookup_definitions definition ON definition.category = 'rbac_permission'
+  JOIN public.lookup_values permission ON permission.lookup_definition_id = definition.id
+   AND permission.organization_id IS NULL AND permission.value = 'shipments.create'
+ WHERE template.key = 'super_admin'
+ON CONFLICT (role_template_id, permission_id) DO NOTHING;
+
 DO $grant_shipment_create$
 DECLARE
   v_actor CONSTANT TEXT := 'migration:20261224230000_portal_sender_shipment_create_v1.sql';
