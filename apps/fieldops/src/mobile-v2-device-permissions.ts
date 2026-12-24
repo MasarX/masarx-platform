@@ -98,7 +98,9 @@ export function useMobileV2DevicePermissions(options: UseMobileV2DevicePermissio
   const [statuses, setStatuses] = React.useState<MobileV2DevicePermissions>({});
   const mountedRef = React.useRef(true);
   const optionsRef = React.useRef(options);
-  optionsRef.current = options;
+  React.useEffect(() => {
+    optionsRef.current = options;
+  });
 
   const refresh = React.useCallback(async (): Promise<void> => {
     const ids = listMobileV2DevicePermissions(Platform.OS);

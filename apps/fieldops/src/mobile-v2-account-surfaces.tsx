@@ -83,9 +83,7 @@ export function useMobileV2AccountNav(activeTabId: string, setActiveTabId: (tabI
   readonly back: (() => void) | undefined;
 } {
   const [steps, setSteps] = React.useState(NO_STEPS);
-  React.useEffect(() => {
-    if (!ACCOUNT_FLOW_TABS.has(activeTabId)) setSteps((prev) => (prev.length === 0 ? prev : NO_STEPS));
-  }, [activeTabId]);
+  if (steps.length > 0 && !ACCOUNT_FLOW_TABS.has(activeTabId)) setSteps(NO_STEPS);
   const last = steps[steps.length - 1];
   const open = (tabId: string): void => {
     setSteps((prev) => [...prev, { from: activeTabId, to: tabId }]);

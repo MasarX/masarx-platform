@@ -27,9 +27,8 @@ test("a language change turns the native layout without a restart", () => {
     setLocale = useMobileV2Theme().setLocale;
     return null;
   }
-  render(React.createElement(MobileV2ThemeProvider, {
-    storage, initialPrefs: MOBILE_V2_DEFAULT_DISPLAY_PREFS, children: React.createElement(Probe),
-  }));
+  const providerProps = { storage, initialPrefs: MOBILE_V2_DEFAULT_DISPLAY_PREFS } as React.ComponentProps<typeof MobileV2ThemeProvider>;
+  render(React.createElement(MobileV2ThemeProvider, providerProps, React.createElement(Probe)));
   expect(mockRootStyles.at(-1)?.direction).toBe("ltr");
   act(() => setLocale?.("ar-SA"));
   expect(mockRootStyles.at(-1)?.direction).toBe("rtl");
