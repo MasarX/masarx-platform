@@ -121,7 +121,7 @@ for (const [locale, expectedNotice] of [
           for (const ancestor of ancestors) ancestor.removeAttribute("hidden");
         });
 
-        for (const form of await page.locator(`${scope} form`).all()) {
+        for (const form of await page.locator(`${scope} form:not([method="get"])`).all()) {
           const wrapper = form.locator("xpath=parent::div");
           await expect(wrapper).toHaveClass(/\bdev-form-wrap\b/);
           const notice = wrapper.locator(":scope > p.dev-form-notice");

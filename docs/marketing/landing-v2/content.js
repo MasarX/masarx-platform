@@ -23,6 +23,7 @@
       nav_menu_aria: { en: 'Menu', ar: 'القائمة' },
       nav_primary_aria: { en: 'Primary', ar: 'التنقل الرئيسي' },
 
+      drivers_meta_title: { en: 'MasarX - Drive with MasarX', ar: 'MasarX - قُد مع MasarX' },
       track_meta_title: { en: 'MasarX - Track your parcel', ar: 'MasarX - تتبع شحنتك' },
       track_meta_description: { en: 'See when your parcel arrives, change the day or address, and message the delivery team.', ar: 'اعرف موعد وصول شحنتك، وغيّر اليوم أو العنوان، وراسل فريق التوصيل.' },
       track_nav_home: { en: 'Home', ar: 'الرئيسية' },

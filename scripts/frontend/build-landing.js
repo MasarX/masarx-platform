@@ -288,7 +288,9 @@ function patchHtml(html, patch) {
 
   if (patch.isDev) {
     let formIndex = 0;
-    out = out.replace(/(<form\b[^>]*>)([\s\S]*?)<\/form>/g, (_, openingTag, contents) => {
+    out = out.replace(/(<form\b[^>]*>)([\s\S]*?)<\/form>/g, (form, openingTag, contents) => {
+      // A method="get" form only opens another page of this site, so it needs no notice or endpoint.
+      if (/\smethod="get"/.test(openingTag)) return form;
       const noticeId = `dev-form-notice-${++formIndex}`;
       const describedForm = setTagAttribute(openingTag, "aria-describedby", noticeId);
       let fields = contents.replace(/<(?:input|select|textarea|button)\b[^>]*>/, (control) => {
@@ -564,12 +566,6 @@ function buildRedirects() {
   ].join("\n");
 }
 
-function writeLandingAliases(outDir, html, segments = []) {
-  if (!Array.isArray(segments) || !segments.length) return;
-  // The driver pages share the home document and show only its driver section.
-  writeFile(path.join(outDir, ...segments, "index.html"), html.replace("<html ", '<html data-view="drivers" '));
-}
-
 function buildRobotsTxt(siteUrl) {
   const lines = ["User-agent: *", "Allow: /"];
   if (siteUrl) {
@@ -580,7 +576,7 @@ function buildRobotsTxt(siteUrl) {
 }
 
 function buildSitemapXml(siteUrl) {
-  const urls = [`${siteUrl}/`, `${siteUrl}/ar/`, `${siteUrl}/track/`, `${siteUrl}/ar/track/`];
+  const urls = ["", "track/", "drivers/"].flatMap((page) => [`${siteUrl}/${page}`, `${siteUrl}/ar/${page}`]);
   const lastmod = new Date().toISOString().split("T")[0];
   return [
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
@@ -595,7 +591,6 @@ function build404Page({ cssFile, assetBasePath, siteUrl, isDev }) {
   const homeUrl = siteUrl ? `${siteUrl}/` : "/";
   const cssHref = joinUrlPath(assetBasePath, cssFile);
   const faviconHref = joinUrlPath(assetBasePath, "brand/masarx-favicon.svg");
-  const markHref = joinUrlPath(assetBasePath, "brand/masarx-mark-a.svg");
 
   return [
     '<!doctype html>',
@@ -614,7 +609,7 @@ function build404Page({ cssFile, assetBasePath, siteUrl, isDev }) {
     '      <div class="container">',
     '        <div class="header-row">',
     `          <a class="brand" href="${escapeAttr(homeUrl)}" aria-label="MasarX">`,
-    `            <img class="brand-mark" src="${markHref}" alt="" />`,
+    '            <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11"/><path d="M10 29V13l10 10 10-10v16"/><circle cx="30" cy="29" r="4.6"/></svg>',
     '            <span class="brand-name">MasarX</span>',
     '          </a>',
     '        </div>',
@@ -799,100 +794,42 @@ function main() {
   const htmlSource = readText(path.join(srcDir, "index.html"));
   const trackHtmlSource = readText(path.join(srcDir, "track.html"));
   const devMarkup = { isDev, formsDisabled };
-  const enHtml = applyStaticI18n(
-    patchHtml(htmlSource, {
+  const siteHref = (lang, page) => (siteUrl ? `${siteUrl}/${lang === "ar" ? "ar/" : ""}${page}` : "");
+  const renderPage = (source, lang, page, assets = {}) => {
+    const html = patchHtml(source, {
       ...devMarkup,
       siteUrl,
-      canonicalUrl: siteUrl ? `${siteUrl}/` : "",
-      alternateEnUrl: siteUrl ? `${siteUrl}/` : "",
-      alternateArUrl: siteUrl ? `${siteUrl}/ar/` : "",
-      alternateDefaultUrl: siteUrl ? `${siteUrl}/` : "",
+      canonicalUrl: siteHref(lang, page),
+      alternateEnUrl: siteHref("en", page),
+      alternateArUrl: siteHref("ar", page),
+      alternateDefaultUrl: siteHref("en", page),
       cssFile,
       contentFile,
       appFile,
       runtimeFile,
       assetBasePath,
-    }),
-    landingI18n,
-    "en"
-  );
+      ...assets,
+    });
+    return applyStaticI18n(
+      lang === "ar" ? html.replace(/<html lang="en" dir="ltr"/, '<html lang="ar" dir="rtl"') : html,
+      landingI18n,
+      lang
+    );
+  };
+  // The driver pages share the home document and show only its driver section, so the hidden hero is not fetched.
+  const driversHtmlSource = htmlSource
+    .replace("<html ", '<html data-view="drivers" ')
+    .replace(/="meta_title"/g, '="drivers_meta_title"')
+    .replace(/="meta_description"/g, '="drivers_sub"')
+    .replace(' fetchpriority="high"', ' loading="lazy"');
 
-  const arHtml = applyStaticI18n(
-    patchHtml(htmlSource, {
-      ...devMarkup,
-      siteUrl,
-      canonicalUrl: siteUrl ? `${siteUrl}/ar/` : "",
-      alternateEnUrl: siteUrl ? `${siteUrl}/` : "",
-      alternateArUrl: siteUrl ? `${siteUrl}/ar/` : "",
-      alternateDefaultUrl: siteUrl ? `${siteUrl}/` : "",
-      cssFile,
-      contentFile,
-      appFile,
-      runtimeFile,
-      assetBasePath,
-    }).replace(
-      /<html lang="en" dir="ltr"/,
-      '<html lang="ar" dir="rtl"'
-    ),
-    landingI18n,
-    "ar"
-  );
-
-  const enTrackHtml = applyStaticI18n(
-    patchHtml(trackHtmlSource, {
-      ...devMarkup,
-      siteUrl,
-      canonicalUrl: siteUrl ? `${siteUrl}/track/` : "",
-      alternateEnUrl: siteUrl ? `${siteUrl}/track/` : "",
-      alternateArUrl: siteUrl ? `${siteUrl}/ar/track/` : "",
-      alternateDefaultUrl: siteUrl ? `${siteUrl}/track/` : "",
-      cssFile,
-      contentFile,
-      appFile,
-      runtimeFile,
-      leafletCssFile,
-      leafletFile,
-      assetBasePath,
-    }),
-    landingI18n,
-    "en"
-  );
-
-  const arTrackHtml = applyStaticI18n(
-    patchHtml(trackHtmlSource, {
-      ...devMarkup,
-      siteUrl,
-      canonicalUrl: siteUrl ? `${siteUrl}/ar/track/` : "",
-      alternateEnUrl: siteUrl ? `${siteUrl}/track/` : "",
-      alternateArUrl: siteUrl ? `${siteUrl}/ar/track/` : "",
-      alternateDefaultUrl: siteUrl ? `${siteUrl}/track/` : "",
-      cssFile,
-      contentFile,
-      appFile,
-      runtimeFile,
-      leafletCssFile,
-      leafletFile,
-      assetBasePath,
-    }).replace(
-      /<html lang="en" dir="ltr"/,
-      '<html lang="ar" dir="rtl"'
-    ),
-    landingI18n,
-    "ar"
-  );
-
-  writeFile(path.join(outDir, "index.html"), enHtml);
-  writeFile(path.join(outDir, "ar", "index.html"), arHtml);
-  writeFile(path.join(outDir, "track", "index.html"), enTrackHtml);
-  writeFile(path.join(outDir, "ar", "track", "index.html"), arTrackHtml);
-
-  const aliasSegments = [
-    ["drivers"],
-    ["drivers", "apply"],
-    ["drivers", "status"],
-  ];
-  aliasSegments.forEach((segments) => writeLandingAliases(outDir, enHtml, segments));
-  aliasSegments.forEach((segments) => writeLandingAliases(outDir, arHtml, ["ar", ...segments]));
+  for (const lang of ["en", "ar"]) {
+    const root = lang === "ar" ? path.join(outDir, "ar") : outDir;
+    writeFile(path.join(root, "index.html"), renderPage(htmlSource, lang, ""));
+    writeFile(path.join(root, "track", "index.html"), renderPage(trackHtmlSource, lang, "track/", { leafletCssFile, leafletFile }));
+    const driversHtml = renderPage(driversHtmlSource, lang, "drivers/");
+    for (const page of ["", "apply", "status"]) writeFile(path.join(root, "drivers", page, "index.html"), driversHtml);
+  }
 
   writeFile(
     path.join(outDir, "_headers"),

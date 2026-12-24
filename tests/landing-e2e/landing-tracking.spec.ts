@@ -121,10 +121,18 @@ test.describe("landing tracking", () => {
     await page.goto("/?motion=off");
 
     // On a phone the first screen has its own tracking field instead of a header link.
+    // The number travels in this tab's storage, never in a page address.
+    const addresses: string[] = [];
+    page.on("request", (request) => addresses.push(request.url()));
     await page.getByRole("searchbox", { name: "Waiting for a parcel?" }).fill("TRK-2026-0001");
     await page.locator("[data-track-quick]").getByRole("button", { name: "Track" }).click();
     await expect(page).toHaveURL(/\/track\/$/);
     await expect(page.locator('[data-track-lookup-form] input[name="reference"]')).toHaveValue("TRK-2026-0001");
+    expect(addresses.filter((address) => address.includes("TRK-2026-0001"))).toEqual([]);
+
+    await page.goto("/track/?motion=off&reference=TRK-2026-0002");
+    await expect(page.locator('[data-track-lookup-form] input[name="reference"]')).toHaveValue("TRK-2026-0002");
+    await expect(page).toHaveURL(/\/track\/\?motion=off$/);
   });
 
   test("the Arabic home page tracking field opens the Arabic tracking page", async ({ page }) => {

@@ -106,6 +106,18 @@
     return `${prefix || ''}/track/`.replace(/\/{2,}/g, '/');
   }
 
+  const QUICK_REFERENCE_KEY = 'masarx_track_reference';
+
+  function takeQuickReference() {
+    try {
+      const value = window.sessionStorage.getItem(QUICK_REFERENCE_KEY) || '';
+      window.sessionStorage.removeItem(QUICK_REFERENCE_KEY);
+      return value.trim();
+    } catch {
+      return '';
+    }
+  }
+
   function buildHomeHref(lang) {
     return buildLangPath(lang);
   }
@@ -188,6 +200,9 @@
   const motionToggle = document.querySelector('[data-motion-toggle]');
   const driversLinks = [...document.querySelectorAll('[data-drivers-href]')];
   const quickTrackForm = document.querySelector('[data-track-quick]');
+  const homeSectionLinks = [...document.querySelectorAll('a[href^="#"]')]
+    .map((link) => ({ link, id: link.getAttribute('href').slice(1) }))
+    .filter(({ id }) => id && document.getElementById(id)?.closest('[data-home-view]'));
   const navToggle = document.querySelector('.nav-toggle');
   const navEl = document.querySelector('#nav-primary');
   const navLinks = [...document.querySelectorAll('.nav a[href^="#"]')];
@@ -678,9 +693,20 @@
     });
   }
 
-  function applyDriversLinks() {
-    const href = `${buildHomeHref(root.lang || 'en')}drivers/`;
-    driversLinks.forEach((el) => el.setAttribute('href', href));
+  // The home document holds the home sections and the driver section; one view shows at a time.
+  // On a driver page, links to the hidden home sections carry the home address, so they also work in a new tab.
+  function applyView() {
+    const isDriverPage = driverRoute.mode !== 'default';
+    const isDrivers = isDriverPage || (window.location.hash === '#drivers' && document.getElementById('drivers') !== null);
+    if (isDrivers) root.dataset.view = 'drivers';
+    else delete root.dataset.view;
+    const homeHref = buildHomeHref(root.lang || 'en');
+    homeSectionLinks.forEach(({ link, id }) => link.setAttribute('href', `${isDriverPage ? homeHref : ''}#${id}`));
+    driversLinks.forEach((el) => {
+      el.setAttribute('href', `${homeHref}drivers/`);
+      if (isDrivers && el.closest('nav')) el.setAttribute('aria-current', 'page');
+      else el.removeAttribute('aria-current');
+    });
   }
 
   function applyHomeLinks() {
@@ -1132,7 +1158,7 @@
       ? getDriverStatusInput()
       : (driverForm ? driverForm.querySelector('input[name="full_name"]') : null);
 
-    driverSection.scrollIntoView({
+    (focusStatus && driverStatusForm ? driverStatusForm : driverSection).scrollIntoView({
       behavior: isMotionOn() ? 'smooth' : 'auto',
       block: 'start',
     });
@@ -4210,7 +4236,7 @@
     refreshFormStatusesForLang(next);
     applyTrackLinks();
     applyHomeLinks();
-    applyDriversLinks();
+    applyView();
     if (quickTrackForm) quickTrackForm.setAttribute('action', buildTrackHref(root.lang || 'en'));
     refreshTrackingUiForLang();
     refreshTrackingRequestsLinks();
@@ -4603,19 +4629,35 @@
       trackCourierReverify.addEventListener('click', () => resetTrackingFlow({ clearReference: false, scroll: true }));
     }
     window.addEventListener('pagehide', () => invalidateTrackingRequests());
-    // A number typed in the home page box arrives in the address; keep it out of the history and shared links.
-    const quickReference = String(query.get('reference') || '').trim();
-    if (quickReference && trackLookupForm) {
-      saveTrackingSession('');
-      trackLookupForm.elements.reference.value = quickReference;
+    // A number typed in the home page box arrives through this tab's storage, or in the address without storage.
+    const quickReference = takeQuickReference() || String(query.get('reference') || '').trim();
+    if (query.has('reference')) {
       const url = new URL(window.location.href);
       url.searchParams.delete('reference');
       window.history.replaceState(window.history.state, '', url);
+    }
+    if (quickReference && trackLookupForm) {
+      saveTrackingSession('');
+      trackLookupForm.elements.reference.value = quickReference;
     } else {
       hydrateTrackingSession();
     }
     syncMapPinUi();
   }
+  if (quickTrackForm) {
+    // Hand the number over in this tab's storage, so it stays out of addresses and server logs.
+    quickTrackForm.addEventListener('submit', (e) => {
+      const reference = String(new FormData(quickTrackForm).get('reference') || '').trim();
+      try {
+        if (reference) window.sessionStorage.setItem(QUICK_REFERENCE_KEY, reference);
+      } catch {
+        return;
+      }
+      e.preventDefault();
+      navigateTo(quickTrackForm.getAttribute('action'));
+    });
+  }
+
   // --- Smooth scroll with header offset ---
 
   const pageHeader = document.querySelector('.header');
@@ -4628,7 +4670,8 @@
     if ('ResizeObserver' in window) new ResizeObserver(updateScrollOffset).observe(pageHeader);
   }
   // Use the measured header offset without deferring the form's initial focus.
-  if (window.location.hash === '#drivers' && document.getElementById('drivers')) root.dataset.view = 'drivers';
+  window.addEventListener('hashchange', applyView);
+  window.addEventListener('popstate', applyView);
   void applyDriverRoute();
 
   document.addEventListener('click', (e) => {
@@ -4639,13 +4682,9 @@
     if (!id) return;
     const target = document.getElementById(id);
     if (!target) return;
-    // The driver pages hide the home sections, so their links open the home page.
-    if (root.dataset.view === 'drivers' && target.closest('[data-home-view]')) {
-      e.preventDefault();
-      navigateTo(`${buildHomeHref(root.lang || 'en')}#${id}`);
-      return;
-    }
     e.preventDefault();
+    // At /#drivers the home sections are hidden; show them before measuring the target.
+    if (target.closest('[data-home-view]')) delete root.dataset.view;
     const header = document.querySelector('.header');
     const offset = (header ? header.offsetHeight : 0) + 16;
     const top = target.getBoundingClientRect().top + window.scrollY - offset;

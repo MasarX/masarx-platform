@@ -185,6 +185,26 @@ test.describe("landing smoke", () => {
     }
   });
 
+  test("home links on the driver pages open the home sections", async ({ page }) => {
+    await page.goto("/drivers/?motion=off");
+    await expect(page).toHaveTitle("MasarX - Drive with MasarX");
+    const nav = page.locator("#nav-primary");
+    await expect(nav.getByRole("link", { name: "Drivers" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "How it works" })).toHaveAttribute("href", "/#how");
+    await nav.getByRole("link", { name: "How it works" }).click();
+    await expect(page.locator("#how")).toBeInViewport();
+  });
+
+  test("home sections and the driver form replace each other on hash changes", async ({ page }) => {
+    await page.goto("/?motion=off#drivers");
+    await expect(page.locator("[data-driver-form]")).toBeVisible();
+    await page.locator('#nav-primary a[href="#how"]').click();
+    await expect(page.locator("#how")).toBeInViewport();
+    await expect(page.locator("[data-driver-form]")).toBeHidden();
+    await page.goBack();
+    await expect(page.locator("[data-driver-form]")).toBeVisible();
+  });
+
   test("submits the contact form (mocked)", async ({ page }) => {
     await patchRuntimeConfig(page, {
       contactEndpoint: LANDING_CONTACT_ENDPOINT_MOCK,
