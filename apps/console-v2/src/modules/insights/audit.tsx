@@ -21,28 +21,34 @@
 //     schema_name, table_name, op, pk, row_old, row_new, changed_by,
 //     correlation_id, created_at) + a "Copy as curl" block (REST GET against
 //     `audit_table_changes`). No secrets emitted.
+//   • Table and drawer say what changed in plain words before the raw record.
 //   • Universal DataTable row actions remain wired through the action stack.
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
-import { Chip } from '@/components/Chip';
-import { DataTable, type DataTableColumn } from '@/components/DataTable';
+import { useNavigate } from '@tanstack/react-router';
+import { Chip, type ChipKind } from '@/components/Chip';
+import { DataTable, type DataTableAction, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { useResourceList } from '@/lib/queries';
 import { useDrawer } from '@/hooks/useOverlay';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
+import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { clampByRange, getRangeOptions, type RangeKey } from './_shared';
 import { RangeChips } from './_components';
 import { useInsightsSearch, useUpdateSearch } from './_hooks';
+import { useAuditChangeWords } from './_audit-change';
+import { AuditDetails } from './_audit-details';
+import { CodeValue } from './_cells';
+import { usePersonName } from './_people';
 
 // Canonical row shape from public.audit_table_changes
 // (supabase/migrations/202512011211_audit_table_changes.sql:10-24).
 // W6-6 schema-drift note: this interface is now in lockstep with the
 // canonical column names — the prior FE-only aliases (occurred_at, table,
 // actor, diff) are removed in favor of the SSOT names.
-interface AuditTableChangeRow extends Record<string, unknown> {
+export interface AuditTableChangeRow extends Record<string, unknown> {
   id?: string;                  // SSOT: audit_table_changes.id
   organization_id?: string | null; // SSOT: audit_table_changes.organization_id
   schema_name?: string;         // SSOT: audit_table_changes.schema_name
@@ -85,46 +91,27 @@ function auditOpLabel(op: AuditTableChangeRow['op'], t: Translate): ReactNode {
   return <bdi>{opStr}</bdi>;
 }
 
-function auditRowDrawer(
-  row: AuditTableChangeRow,
-  t: Translate,
-  fmtDateTime: (iso: string | number | Date) => string,
-): ReactNode {
-  const table = String(row.table_name ?? 'audit_table_changes');
-  const recorded = t('insightsAudit.drawer.recorded');
-  const notAvailable = t('common.notAvailable');
-  return (
-    <div>
-      <h4 className="eyebrow">{t('insightsAudit.drawer.heading')}</h4>
-      <div style={{ display: 'grid', gap: '6px', fontSize: '12px', textAlign: 'start' }}>
-        <div>{fillNodes(t('insightsAudit.drawer.recordType'), { table: <bdi>{table}</bdi> })}</div>
-        <div>{fillNodes(t('insightsAudit.drawer.change'), { op: auditOpLabel(row.op, t) })}</div>
-        <div>
-          {fill(t('insightsAudit.drawer.changedBy'), {
-            status: row.changed_by ? recorded : notAvailable,
-          })}
-        </div>
-        <div>
-          {fill(t('insightsAudit.drawer.activityReference'), {
-            status: row.correlation_id ? recorded : notAvailable,
-          })}
-        </div>
-        <div>
-          {fillNodes(t('insightsAudit.drawer.changedAt'), {
-            at: row.created_at ? <bdi>{fmtDateTime(row.created_at)}</bdi> : notAvailable,
-          })}
-        </div>
-      </div>
-    </div>
-  );
+const OP_KIND: Record<string, ChipKind> = {
+  INSERT: 'good',
+  UPDATE: 'info',
+  DELETE: 'danger',
+  TRUNCATE: 'danger',
+};
+
+function opChip(op: AuditTableChangeRow['op'], t: Translate): ReactNode {
+  return <Chip label={auditOpLabel(op, t)} kind={OP_KIND[String(op)] ?? 'neutral'} size="xs" />;
 }
+
+// The row plus the words the table shows, so search and the CSV export carry them.
+type AuditDisplayRow = AuditTableChangeRow & { what_changed: string; who: string | null };
 
 export function AuditModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed
   // gate. The audit_table_changes registry resource gates on audit_log.read
   // (seed-raw/registry.js); mirror that at module-mount so a capability-less
   // caller sees an explicit denial state rather than a silent empty list.
-  const { t, fmtDateTime } = useI18n();
+  const { t } = useI18n();
+  const navigate = useNavigate();
   const canRead = useCapability(CAP.AUDIT_LOG_READ);
   // Wave 6 W6-3 reconciliation: canonical SSOT read seam. Production swap
   // routes through `ui_list_resource_v1('audit_table_changes')` with
@@ -134,11 +121,14 @@ export function AuditModule() {
     isLoading,
     isError,
     error,
+    refetch,
   } = useResourceList<AuditTableChangeRow>(
     'audit_table_changes',
     { page_size: 100 },
     { enabled: canRead, retry: false },
   );
+  const personName = usePersonName(canRead);
+  const words = useAuditChangeWords(personName);
   const drawer = useDrawer();
 
   // URL-driven typed state: ?range=24h is the only J-owned param here.
@@ -147,49 +137,110 @@ export function AuditModule() {
   const [range, setRange] = useState<RangeKey>(search.range ?? '24h');
   // Keep local state in sync if URL changes (back/forward, paste).
   useEffect(() => {
-    if (search.range && search.range !== range) setRange(search.range);
-  }, [search.range, range]);
+    if (search.range) setRange(search.range);
+  }, [search.range]);
 
   const onRangeChange = (next: RangeKey) => {
     setRange(next);
     updateSearch({ range: next === '24h' ? undefined : next });
   };
 
-  const columns = useMemo<Array<DataTableColumn<AuditTableChangeRow>>>(
+  const columns = useMemo<Array<DataTableColumn<AuditDisplayRow>>>(
     () => [
       { key: 'created_at', label: t('insightsAudit.columns.when'), format: 'datetime', sortable: true },
-      { key: 'schema_name', label: t('insightsAudit.columns.schema'), mono: true, sortable: true, filterable: true },
-      { key: 'table_name', label: t('insightsAudit.columns.table'), mono: true, sortable: true, filterable: true },
-      { key: 'op', label: t('insightsAudit.columns.op'), sortable: true, filterable: true },
+      {
+        key: 'changed_by',
+        label: t('insightsAudit.columns.actor'),
+        sortable: true,
+        filterable: true,
+        searchText: (row) => row.who ?? '',
+        render: (raw, row) => <CodeValue value={row.who ?? raw} />,
+      },
+      {
+        key: 'what_changed',
+        label: t('insightsAudit.columns.whatChanged'),
+        sortable: true,
+        render: (raw) => <CodeValue value={raw} />,
+      },
       { key: 'pk', label: t('insightsAudit.columns.pk'), mono: true, sortable: true, filterable: true },
-      { key: 'changed_by', label: t('insightsAudit.columns.actor'), mono: true, sortable: true, filterable: true },
-      { key: 'correlation_id', label: t('insightsAudit.columns.activityReference'), mono: true, sortable: true, filterable: true },
+      {
+        key: 'op',
+        label: t('insightsAudit.columns.op'),
+        sortable: true,
+        filterable: true,
+        render: (raw) => opChip(raw as AuditTableChangeRow['op'], t),
+      },
+      {
+        key: 'table_name',
+        label: t('insightsAudit.columns.table'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        render: (raw) => <CodeValue value={raw} />,
+      },
+      {
+        key: 'schema_name',
+        label: t('insightsAudit.columns.schema'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        hidden: true,
+      },
+      {
+        key: 'correlation_id',
+        label: t('insightsAudit.columns.activityReference'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        render: (raw) => <CodeValue value={raw} />,
+      },
     ],
     [t],
   );
+
+  // Activity history has its own permission; the audit permission does not open it.
+  const rowActions: Array<DataTableAction<AuditDisplayRow>> = [
+    {
+      label: t('insightsAudit.actions.openActivityHistory'),
+      icon: 'trace_tree',
+      capability: CAP.OBSERVABILITY_READ,
+      hidden: (row) => !row.correlation_id,
+      onClick: (row) =>
+        void navigate({ to: '/insights/traces', search: { cor: row.correlation_id } }),
+    },
+  ];
 
   const rangeLabel = useMemo(
     () => getRangeOptions(t).find((opt) => opt.key === range)?.label ?? range,
     [t, range],
   );
 
-  const rows = useMemo<AuditTableChangeRow[]>(() => {
+  const rows = useMemo<AuditDisplayRow[]>(() => {
     const list = listResult?.rows ?? [];
-    // Render `pk` as a stable string for table display. Drawer keeps the
-    // raw jsonb shape via `JSON.stringify(row, null, 2)` so operators see
-    // the canonical structure.
-    const normalized = list.map((r) => ({
+    const named = list.map((r) => ({
       ...r,
       pk: pkLabel(r.pk),
+      what_changed: words.summary(r),
+      who: personName(r.changed_by),
     }));
-    return clampByRange(normalized, 'created_at', range);
-  }, [listResult, range]);
+    return clampByRange(named, 'created_at', range);
+  }, [listResult, range, words, personName]);
 
-  const openRow = (row: AuditTableChangeRow) => {
+  const openRow = (row: AuditDisplayRow) => {
+    // The raw record is the stored row, without the words added for the table.
+    const stored = listResult?.rows.find((r) => r.id === row.id) ?? row;
     drawer.open({
       title: t('insightsAudit.drawer.title'),
       size: 'lg',
-      body: auditRowDrawer(row, t, fmtDateTime),
+      body: (
+        <AuditDetails
+          row={stored}
+          item={String(row.pk ?? '')}
+          words={words}
+          op={opChip(row.op, t)}
+          who={row.who}
+        />
+      ),
     });
   };
 
@@ -236,7 +287,11 @@ export function AuditModule() {
           hint={t('insightsAudit.states.deniedNeedAccess')}
         />
       ) : isError ? (
-        <StateView kind="error" hint={t('insightsAudit.states.errorHint')} />
+        <StateView
+          kind="error"
+          hint={t('insightsAudit.states.errorHint')}
+          onRetry={() => void refetch()}
+        />
       ) : isLoading || !listResult ? (
         <StateView kind="loading" hint={t('insightsAudit.states.loadingHint')} />
       ) : (
@@ -245,12 +300,14 @@ export function AuditModule() {
             <RangeChips value={range} onChange={onRangeChange} />
             <div className="view-bar__spacer" />
           </div>
-          <DataTable<AuditTableChangeRow>
+          <DataTable<AuditDisplayRow>
             columns={columns}
             rows={rows}
             viewKey="audit_table_changes"
             entityKind="audit_entry"
             onRowClick={openRow}
+            rowActions={rowActions}
+            emptyText={t('insightsAudit.states.emptyHint')}
           />
         </>
       )}

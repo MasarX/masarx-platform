@@ -48,20 +48,23 @@
 // Phase F2 channel pattern (1:1).
 // ============================================================================
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { PageHeader } from '@/components/PageHeader';
 import { Chip } from '@/components/Chip';
 import { DataTable, type DataTableColumn, type DataTableAction } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
-import { useDecisionLog, useResolveSettings, useResourceList } from '@/lib/queries';
+import { LadderViz } from '@/components/LadderViz';
+import { useDecisionLog, useResolutionLog, useResolveSettings, useResourceList } from '@/lib/queries';
 import * as api from '@/lib/api';
 import { useDrawer } from '@/hooks/useOverlay';
 import { useCapability } from '@/lib/identity';
 import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
 import { getSupabaseClient } from '@/lib/supabase';
-import type { DecisionLogEntry } from '@/types/domain';
+import type { DecisionLogEntry, ResolutionLogRow } from '@/types/domain';
+import { decisionCategoryLabel } from '@/lib/decision-labels';
+import { redactJsonForOperator } from '@/lib/operator-redaction';
 import {
   clampByRange,
   clampByScope,
@@ -72,6 +75,9 @@ import {
 } from './_shared';
 import { RangeChips, ScopeChips } from './_components';
 import { useInsightsSearch, useUpdateSearch } from './_hooks';
+import { CodeValue, NamedCode, ScopeName } from './_cells';
+import { actionName, fieldName, resourceName } from './_names';
+import { useResolvedSettings, useSettingValueText } from './_setting-value';
 
 // W30 — `DecisionLogDirectoryRow` mirrors the SQL view
 // `public.v_decision_log_directory`
@@ -110,98 +116,112 @@ interface DecisionRow extends DecisionLogEntry {
   resolved_from?: string;                      // PROJECTED: settings_resolution_log.winning_scope_type
 }
 
-function buildCategoryOptions(): Array<{ value: string; label: string }> {
+/** The category in the active language, or the stored lookup label. */
+function categoryName(value: unknown, t: Translate): string {
+  const row = api.lookupRow('decision_category', String(value ?? ''));
+  return decisionCategoryLabel(value, t) ?? row?.label ?? String(value ?? '');
+}
+
+function buildCategoryOptions(t: Translate): Array<{ value: string; label: string }> {
   try {
     const list = (api.getLookups('decision_category') || []) as Array<{
       value: string;
       label?: string;
     }>;
-    return list.map((c) => ({ value: c.value, label: c.label ?? c.value }));
+    return list.map((c) => ({ value: c.value, label: categoryName(c.value, t) }));
   } catch {
     return [];
   }
 }
 
-function renderScopeLabel(scopeType: string | null | undefined, t: Translate): ReactNode {
-  if (!scopeType) return '—';
-  const key = `scopePill.type.${scopeType}`;
-  const translated = t(key);
-  return translated !== key ? translated : <bdi>{scopeType}</bdi>;
-}
+const DETAIL_STYLE = { display: 'grid', gap: '6px', fontSize: '12px' } as const;
 
-// W30 — extended drawer body that augments the canonical decision_log row
-// with directory-projected fields (age_seconds, scope_category,
-// winning_settings_id / winning_version) when the
-// `v_decision_log_directory` projection is available.
-function decisionDrawerBodyWithDirectory(
-  d: DecisionRow,
-  directoryRow: DecisionLogDirectoryRow | undefined,
-  fmtRelative: (at: number) => string,
-  t: Translate,
-): ReactNode {
+// Why the system chose this: the outcome, the settings behind it, and what it looked
+// at. The levels are read only when a decision is open.
+function DecisionDetails({
+  row: d,
+  directoryRow,
+}: {
+  row: DecisionRow;
+  directoryRow: DecisionLogDirectoryRow | undefined;
+}) {
+  const { t, locale, fmtNumber, fmtRelative } = useI18n();
+  const settingValueText = useSettingValueText();
+  const resolveSetting = useResolvedSettings(true);
+  const resolutions = useResolutionLog();
+  const resolution = d.settings_resolution_id
+    ? (resolutions.data as ResolutionLogRow[] | undefined)?.find(
+        (row) => row.id === d.settings_resolution_id,
+      )
+    : undefined;
+  const ladder = resolution ? resolveSetting(resolution).ladder : null;
+  const inputs = Object.entries(
+    redactJsonForOperator(d.decision_inputs ?? {}) as Record<string, unknown>,
+  );
   const ageSeconds = directoryRow?.age_seconds ?? null;
-  const ageLabel = ageSeconds == null ? '—' : fmtRelative(Date.now() - ageSeconds * 1000);
-  const recorded = t('insightsDecisions.drawer.recorded');
   const notAvailable = t('common.notAvailable');
-  const resolvedFrom = directoryRow?.resolved_from ?? d.resolved_from;
+  const line = (key: string, value: unknown) => (
+    <div>
+      {fillNodes(t(`insightsDecisions.drawer.${key}`), {
+        value: value == null || value === '' ? notAvailable : <bdi>{String(value)}</bdi>,
+      })}
+    </div>
+  );
 
   return (
     <div data-testid="decisions-drawer-body">
-      <h4 className="eyebrow">{t('insightsDecisions.drawer.decisionSummary')}</h4>
-      <div style={{ display: 'grid', gap: '6px', fontSize: '12px' }}>
+      <h3 className="eyebrow">{t('insightsDecisions.drawer.decisionSummary')}</h3>
+      <div style={DETAIL_STYLE}>
+        {line('decision', d.decision_point ?? categoryName(d.decision_category, t))}
+        {line('outcome', d.decision_outcome)}
+        {line('reason', d.decision_reason)}
         <div>
-          {fillNodes(t('insightsDecisions.drawer.decision'), {
-            value: d.decision_point ? <bdi>{String(d.decision_point)}</bdi> : recorded,
-          })}
-        </div>
-        <div>
-          {fillNodes(t('insightsDecisions.drawer.outcome'), {
-            value: d.decision_outcome ? <bdi>{String(d.decision_outcome)}</bdi> : recorded,
-          })}
-        </div>
-        <div>
-          {fillNodes(t('insightsDecisions.drawer.reason'), {
-            value: d.decision_reason ? <bdi>{String(d.decision_reason)}</bdi> : notAvailable,
+          {fillNodes(t('insightsDecisions.drawer.resolvedFrom'), {
+            value: <ScopeName value={directoryRow?.resolved_from ?? d.resolved_from} />,
           })}
         </div>
       </div>
-      <h4 className="eyebrow" style={{ marginTop: '12px' }}>
+      {ladder ? (
+        <>
+          <h3 className="eyebrow" style={{ marginTop: '12px' }}>
+            {t('insightsDecisions.drawer.levelsHeading')}
+          </h3>
+          <LadderViz resolution={ladder} />
+        </>
+      ) : null}
+      {inputs.length > 0 ? (
+        <>
+          <h3 className="eyebrow" style={{ marginTop: '12px' }}>
+            {t('insightsDecisions.drawer.dataHeading')}
+          </h3>
+          <div style={DETAIL_STYLE}>
+            {inputs.map(([key, value]) => (
+              <div key={key}>
+                <bdi>{fieldName(key, t, locale)}</bdi>: <bdi>{settingValueText(value)}</bdi>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : null}
+      <h3 className="eyebrow" style={{ marginTop: '12px' }}>
         {t('insightsDecisions.drawer.relatedActivity')}
-      </h4>
-      <div style={{ display: 'grid', gap: '6px', fontSize: '12px' }}>
-        <div>
-          {fill(t('insightsDecisions.drawer.policyDecision'), {
-            value: d.settings_resolution_id ? recorded : notAvailable,
-          })}
-        </div>
-        <div>
-          {fillNodes(t('insightsDecisions.drawer.resolvedFrom'), {
-            value: renderScopeLabel(resolvedFrom, t),
-          })}
-        </div>
-        <div>
-          {fill(t('insightsDecisions.drawer.activityReference'), {
-            value: d.correlation_id ? recorded : notAvailable,
-          })}
-        </div>
+      </h3>
+      <div style={DETAIL_STYLE}>
+        {line('policyDecision', d.settings_resolution_id)}
+        {line('activityReference', d.correlation_id)}
         {directoryRow ? (
           <>
+            {line('scopeCategory', directoryRow.scope_category)}
+            {line('policySource', directoryRow.winning_settings_id)}
+            {line(
+              'policyVersion',
+              directoryRow.winning_version == null ? null : fmtNumber(directoryRow.winning_version),
+            )}
             <div>
-              {fillNodes(t('insightsDecisions.drawer.scopeCategory'), {
-                value: directoryRow.scope_category ? <bdi>{directoryRow.scope_category}</bdi> : '—',
+              {fill(t('insightsDecisions.drawer.age'), {
+                value: ageSeconds == null ? '—' : fmtRelative(Date.now() - ageSeconds * 1000),
               })}
             </div>
-            <div>
-              {fill(t('insightsDecisions.drawer.policySource'), {
-                value: directoryRow.winning_settings_id ? recorded : notAvailable,
-              })}
-            </div>
-            <div>
-              {fill(t('insightsDecisions.drawer.policyVersion'), {
-                value: directoryRow.winning_version ? recorded : notAvailable,
-              })}
-            </div>
-            <div>{fill(t('insightsDecisions.drawer.age'), { value: ageLabel })}</div>
           </>
         ) : null}
       </div>
@@ -211,7 +231,7 @@ function decisionDrawerBodyWithDirectory(
 
 export function DecisionsModule() {
   const navigate = useNavigate();
-  const { t, fmtNumber, fmtRelative, tCount } = useI18n();
+  const { t, locale, fmtNumber, tCount } = useI18n();
   const drawer = useDrawer();
   const search = useInsightsSearch();
   const updateSearch = useUpdateSearch();
@@ -220,6 +240,7 @@ export function DecisionsModule() {
   // and `insights/reporting.tsx`. The decision_log read surface follows
   // the observability.read gate used by Insights navigation and registry rows.
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
+  const canOpenSettings = useCapability(CAP.SETTINGS_READ);
 
   // Local state mirrors URL — modules read URL on mount, write URL on change.
   const [category, setCategory] = useState<string>(search.category ?? '');
@@ -251,7 +272,7 @@ export function DecisionsModule() {
   }, [search.scope]);
 
   const filters = useMemo(() => (category ? { category } : undefined), [category]);
-  const { data, isLoading, isError } = useDecisionLog(filters, { enabled: canRead });
+  const { data, isLoading, isError, refetch } = useDecisionLog(filters, { enabled: canRead });
 
   // W30 — paired projection view `public.v_decision_log_directory`
   // (supabase/migrations/202604302810_v_decision_log_directory.sql) projects
@@ -284,7 +305,7 @@ export function DecisionsModule() {
     return { total: directory.length, withCorrelation, withResolution };
   }, [directory]);
 
-  const categoryOptions = useMemo(buildCategoryOptions, []);
+  const categoryOptions = useMemo(() => buildCategoryOptions(t), [t]);
 
   // Live tail — subscribe only when toggled ON. Maintains a small buffer of
   // new rows that get prepended into the rendered set; the pill counts them.
@@ -360,8 +381,14 @@ export function DecisionsModule() {
 
   const baseRows = useMemo<DecisionRow[]>(() => {
     const list = (data as DecisionRow[]) ?? [];
-    return [...liveRows, ...list];
-  }, [data, liveRows]);
+    // The deciding level can live only in the directory view, so fill it in before
+    // the level filter reads it.
+    return [...liveRows, ...list].map((row) =>
+      row.resolved_from
+        ? row
+        : { ...row, resolved_from: directoryById.get(String(row.id))?.resolved_from ?? undefined },
+    );
+  }, [data, liveRows, directoryById]);
 
   const filteredRows = useMemo<DecisionRow[]>(() => {
     let out = baseRows;
@@ -373,16 +400,47 @@ export function DecisionsModule() {
     return out;
   }, [baseRows, range, scope]);
 
+  const openSetting = useCallback(
+    (d: DecisionRow) => {
+      const setting = directoryById.get(String(d.id))?.scope_category;
+      void navigate({
+        to: '/platform/config',
+        search: (setting ? { category: setting } : undefined) as never,
+      });
+    },
+    [directoryById, navigate],
+  );
+  const openActivityHistory = useCallback(
+    (d: DecisionRow) => {
+      const cor = d.correlation_id;
+      void navigate({ to: '/insights/traces', search: cor ? { cor } : undefined });
+    },
+    [navigate],
+  );
+
   const openDrawer = useCallback(
     (d: DecisionRow) => {
-      const directoryRow = directoryById.get(String(d.id));
       drawer.open({
         title: fillNodes(t('insightsDecisions.drawer.title'), { id: <bdi>{d.id}</bdi> }),
         size: 'lg',
-        body: decisionDrawerBodyWithDirectory(d, directoryRow, fmtRelative, t),
+        body: <DecisionDetails row={d} directoryRow={directoryById.get(String(d.id))} />,
+        footer: (
+          <>
+            {canOpenSettings ? (
+              <button type="button" className="btn btn--sm" onClick={() => openSetting(d)}>
+                {t('insightsDecisions.actions.openScopeLadder')}
+              </button>
+            ) : null}
+            {d.correlation_id ? (
+              <button type="button" className="btn btn--sm" onClick={() => openActivityHistory(d)}>
+                {t('insightsDecisions.actions.openActivityHistory')}
+              </button>
+            ) : null}
+          </>
+        ),
       });
     },
-    [drawer, directoryById, fmtRelative, t],
+    [drawer, directoryById, canOpenSettings, openSetting, openActivityHistory, t],
   );
 
   const onCategoryChange = (next: string) => {
@@ -398,23 +456,29 @@ export function DecisionsModule() {
     updateSearch({ scope: next === 'all' ? undefined : next });
   };
 
+  // Not every read returns what was chosen; the column appears when one does.
+  const hasOutcomes = filteredRows.some((row) => Boolean(row.decision_outcome));
+
   const columns = useMemo<Array<DataTableColumn<DecisionRow>>>(
     () => [
       // canonical column on public.decision_log
       { key: 'timestamp', label: t('insightsDecisions.columns.when'), format: 'datetime', sortable: true },
+      // The category list above the table filters this column.
       {
         key: 'decision_category',
         label: t('insightsDecisions.columns.category'),
         lookup: 'decision_category',
         sortable: true,
-        filterable: true,
+        searchText: (row) => categoryName(row.decision_category, t),
+        render: (raw) => <span>{categoryName(raw, t)}</span>,
       },
       {
         key: 'resource_type',
         label: t('insightsDecisions.columns.resource'),
         sortable: true,
         filterable: true,
-        render: (raw) => (raw ? <bdi>{String(raw)}</bdi> : '—'),
+        searchText: (row) => resourceName(row.resource_type, t, locale),
+        render: (raw) => (raw ? resourceName(raw, t, locale) : '—'),
       },
       {
         key: 'resource_id',
@@ -422,24 +486,35 @@ export function DecisionsModule() {
         mono: true,
         sortable: true,
         filterable: true,
-        render: (raw) => (raw ? <bdi>{String(raw)}</bdi> : '—'),
+        render: (raw) => <CodeValue value={raw} />,
       },
+      ...(hasOutcomes
+        ? [
+            {
+              key: 'decision_outcome',
+              label: t('insightsDecisions.columns.outcome'),
+              sortable: true,
+              filterable: true,
+              render: (raw: unknown) =>
+                raw ? <NamedCode name={actionName(raw, t, locale)} code={String(raw)} /> : '—',
+            },
+          ]
+        : []),
       // projected from settings_resolution_log.winning_scope_type (see DecisionRow note)
       {
         key: 'resolved_from',
         label: t('insightsDecisions.columns.scope'),
         sortable: true,
-        filterable: true,
-        render: (raw) => renderScopeLabel(raw == null ? null : String(raw), t),
+        render: (raw) => <ScopeName value={raw} />,
       },
       {
         key: 'settings_resolution_id',
         label: t('insightsDecisions.columns.resolution'),
         mono: true,
-        render: (raw) => (raw ? <bdi>{String(raw)}</bdi> : '—'),
+        render: (raw) => <CodeValue value={raw} />,
       },
     ],
-    [t],
+    [t, locale, hasOutcomes],
   );
 
   const rowActions = useMemo<Array<DataTableAction<DecisionRow>>>(
@@ -448,21 +523,15 @@ export function DecisionsModule() {
       {
         label: t('insightsDecisions.actions.openActivityHistory'),
         icon: 'trace_tree',
-        onClick: (row) => {
-          const cor = row.correlation_id;
-          void navigate({
-            to: '/insights/traces',
-            search: cor ? { cor } : undefined,
-          });
-        },
+        onClick: openActivityHistory,
       },
       {
         label: t('insightsDecisions.actions.openScopeLadder'),
         icon: 'layers',
-        onClick: () => navigate({ to: '/platform/config' }),
+        onClick: openSetting,
       },
     ],
-    [navigate, openDrawer, t],
+    [openActivityHistory, openDrawer, openSetting, t],
   );
 
   // W33 — stream-mode reflection for the page-header pill (re-read on every
@@ -605,7 +674,11 @@ export function DecisionsModule() {
       </div>
 
       {isError ? (
-        <StateView kind="error" hint={t('insightsDecisions.states.errorHint')} />
+        <StateView
+          kind="error"
+          hint={t('insightsDecisions.states.errorHint')}
+          onRetry={() => void refetch()}
+        />
       ) : isLoading || !data ? (
         <StateView kind="loading" hint={t('insightsDecisions.states.loadingHint')} />
       ) : (
@@ -616,6 +689,7 @@ export function DecisionsModule() {
           entityKind="decision"
           onRowClick={openDrawer}
           rowActions={rowActions}
+          emptyText={t('insightsDecisions.states.emptyHint')}
         />
       )}
 
