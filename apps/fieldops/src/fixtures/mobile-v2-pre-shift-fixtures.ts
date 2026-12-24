@@ -52,6 +52,7 @@ export const MOBILE_V2_PREVIEW_PRE_SHIFT_BLOCKERS: ReadonlyArray<MobileV2PreShif
 export const MOBILE_V2_PREVIEW_PRE_SHIFT_CADENCE: MobileV2PreShiftCadenceSummary =
   Object.freeze({
     photoCadenceDays: 7,
+    cleaningCadenceHours: 0,
     cleaningCadenceLabel: "every shift",
     healthAttestation: true,
   });

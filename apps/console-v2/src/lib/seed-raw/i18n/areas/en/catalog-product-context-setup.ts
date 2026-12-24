@@ -9,7 +9,7 @@ const messages = {
       branchStatusIsRequired: 'Branch status is required',
       branchTimezoneIsRequired: 'Branch timezone is required',
       zoneNameIsRequired: 'Zone name is required',
-      zoneSetupRequiresZones: 'Zone setup requires zones.write',
+      zoneSetupRequiresZones: 'You do not have permission to set up zones.',
       offeringDisplayNameIs: 'Offering display name is required',
       serviceLevelKeyCould: 'Service level key could not be generated.',
       productContextReadyDisplayname: 'Product context ready - {displayName}',

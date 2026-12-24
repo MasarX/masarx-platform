@@ -32,7 +32,7 @@ import {
 } from "./dashboard-utils";
 import { resolveShipmentReporting } from "./dashboard-shipment-reporting";
 import { ContextNotice } from "./context-notice";
-import { createUiTranslator, localizeNavigation } from "./i18n";
+import { createUiTranslator, localizeNavigation, resolveUiLocale } from "./i18n";
 import type { AbstractIntlMessages } from "next-intl";
 import { buildTestId } from "./test-ids";
 import { normalizeAppHref } from "./navigation-paths";
@@ -46,6 +46,7 @@ import {
   resolveDeliveryRateTone,
 } from "./dashboard-metrics-builder";
 import { DashboardMetricsPanel } from "./dashboard-metrics-panel";
+import { selectWorkCountTiles } from "./work-count-tiles";
 import { ROLE_LOOKUP_CATEGORY, resolveUiRoleLabel } from "./role-label";
 import { formatUiError, cn } from "./utils";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
@@ -80,7 +81,6 @@ type ActionCard = {
   label: string;
   description: string | null;
   href: string;
-  capability: string | null;
   allowed: boolean;
 };
 
@@ -137,12 +137,14 @@ const stringValue = (value: unknown) => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
-const formatCount = (value: number | null | undefined) => {
+const formatCount = (value: number | null | undefined, locale?: string) => {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  return value.toLocaleString();
+  return new Intl.NumberFormat(resolveUiLocale(locale)).format(value);
 };
 
 const DASHBOARD_APP_ROOTS = ["/console", "/portal"];
+// Command-center issues an administrator fixes in the page setup; the others are failed loads.
+const SETUP_ISSUE_KEYS = new Set(["authority", "metrics"]);
 
 function hasUnsafeDashboardPathSegment(pathValue: string) {
   if (/[\u0000-\u001f\u007f]/.test(pathValue)) return true;
@@ -254,16 +256,14 @@ function buildActionCards(
     .map((command) => {
       const href = resolveDashboardCommandHref(command, appBasePath, appKey);
       if (!href) return null;
-      const capability = command.capability ?? null;
       const allowed =
-        hasCapability(capabilities, capability) &&
+        hasCapability(capabilities, command.capability ?? null) &&
         commandResourceReadAllowed(command, readRegistry, capabilities);
       return {
         key: command.key,
         label: command.label ?? command.key,
         description: command.description ?? null,
         href,
-        capability,
         allowed,
       };
     })
@@ -342,6 +342,10 @@ export async function DashboardPage({
   onboarding,
 }: DashboardPageProps) {
   const t = createUiTranslator("ui.dashboard", { locale, messages });
+  // The configured app name is English; the catalog names each app in the page's language (#2600).
+  const title = t("title", {
+    appLabel: t.has(`appLabels.${appKey}`) ? t(`appLabels.${appKey}`) : appLabel,
+  });
   let hasSession = false;
   try {
     const { user } = await getVerifiedUser({ allowCookieSet: false });
@@ -388,7 +392,7 @@ export async function DashboardPage({
     return (
       <PageContainer className="space-y-6">
         <PageHeader
-          title={t("title", { appLabel })}
+          title={title}
           description={t("subtitle")}
         />
         <ContextNotice
@@ -511,6 +515,7 @@ export async function DashboardPage({
     capabilities,
     resourceCounts,
     maxLanes: dashboardConfig.maxMetrics,
+    locale,
   });
   const commandCenterSummary = buildDashboardCommandCenterSummary({
     lanes: commandCenterLanes,
@@ -564,6 +569,33 @@ export async function DashboardPage({
   ].filter((issue): issue is { key: string; label: string; detail: string } =>
     Boolean(issue),
   );
+  // A failed load can succeed on retry; conflicting definitions and missing lane counts are page setup
+  // that only an administrator can fix, so the status says so without retry advice.
+  const setupIssueCount = commandCenterIssues.filter((issue) =>
+    SETUP_ISSUE_KEYS.has(issue.key),
+  ).length;
+  const loadIssueCount = commandCenterIssues.length - setupIssueCount;
+  // The summary tiles are the role's work counts: its readable lanes in navigation order, each opening its
+  // list, with the counts ui_dashboard_metrics_v1 returned (#2322). Console V2 picks its tiles the same way.
+  const workTiles = selectWorkCountTiles(
+    commandCenterLanes.map((lane) => ({
+      key: lane.resourceKey,
+      label: lane.resourceLabel,
+      href:
+        lane.readAllowed && !lane.disabledReason
+          ? resolveDashboardNavigationHref(appBasePath, lane.href)
+          : null,
+      count: lane.metricTotal,
+      detail:
+        typeof lane.assignedMetricTotal === "number"
+          ? t("commandCenter.myDay.assigned", {
+              count:
+                formatCount(lane.assignedMetricTotal, locale) ??
+                String(lane.assignedMetricTotal),
+            })
+          : null,
+    })),
+  );
   // The details section names the account; its ids stay off screen and are offered only through copy actions.
   const copyIds = {
     user: stringValue(me.user?.id),
@@ -572,14 +604,15 @@ export async function DashboardPage({
     settings: stringValue(me.settings_resolution_id),
   };
   const orgName = stringValue(me.org?.name);
-  // With no action the role may start, the command center says what the role can view, from the same
-  // capability-filtered pages the modules list shows.
+  // With no action the role may start, or no count to show, the command center says what the role can
+  // view, from the same capability-filtered pages the modules list shows.
   const hasAllowedAction =
     actions.some((action) => action.allowed) ||
     commandCenterLanes.some(
       (lane) => lane.readAllowed && lane.allowedCommandCount > 0,
     );
-  const firstViewablePage = hasAllowedAction
+  const showViewLine = !hasAllowedAction || workTiles.length === 0;
+  const firstViewablePage = !showViewLine
     ? null
     : (dashboardSections
         .flatMap((section) => section.items)
@@ -597,7 +630,7 @@ export async function DashboardPage({
       data-testid={buildTestId(testIdPrefix, "ready")}
     >
       <PageHeader
-        title={t("title", { appLabel })}
+        title={title}
         description={t("subtitle")}
       />
       {onboarding && onboardingSteps.length > 0
@@ -612,17 +645,19 @@ export async function DashboardPage({
         collapsible
         collapseKey="dashboard.command-center"
       >
-        {hasAllowedAction ? null : (
+        {showViewLine ? (
           <p
             className="mb-4 text-sm text-ui-ink"
             data-testid={`${testIdPrefix}-view-only`}
           >
-            {t("commandCenter.viewOnly")}
+            {hasAllowedAction
+              ? t("commandCenter.noWorkCounts")
+              : t("commandCenter.viewOnly")}
             {firstViewablePage?.href ? (
               <>
                 {" "}
                 <a
-                  className={`font-semibold text-ui-accent underline-offset-4 hover:underline ${focusRingClasses}`}
+                  className={`font-semibold text-ui-accent underline underline-offset-4 ${focusRingClasses}`}
                   href={firstViewablePage.href}
                 >
                   {t("commandCenter.viewOnlyOpen", {
@@ -632,68 +667,29 @@ export async function DashboardPage({
               </>
             ) : null}
           </p>
-        )}
+        ) : null}
         <div
           className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
           data-testid={`${testIdPrefix}-command-center`}
         >
-          <div className="rounded-lg border border-ui-border/60 bg-ui-highlight/40 p-4">
-            <div className="text-xs font-medium text-ui-muted">
-              {t("commandCenter.summary.metricReadback")}
-            </div>
-            <div className="mt-2 text-lg font-semibold text-ui-ink">
-              {t("commandCenter.summary.metricReadbackValue", {
-                ready: String(commandCenterSummary.metricReadyCount),
-                total: String(commandCenterSummary.metricLaneCount),
-              })}
-            </div>
-            <div className="mt-1 text-xs text-ui-muted">
-              {missingMetricCount > 0
-                ? t("commandCenter.summary.metricReadbackPartialDetail", {
-                    ready: String(commandCenterSummary.metricReadyCount),
-                    total: String(commandCenterSummary.metricLaneCount),
-                  })
-                : t("commandCenter.summary.metricReadbackDetail")}
-            </div>
-          </div>
-          <div className="rounded-lg border border-ui-border/60 bg-ui-surface p-4">
-            <div className="text-xs font-medium text-ui-muted">
-              {t("commandCenter.summary.workflowCommands")}
-            </div>
-            <div className="mt-2 text-lg font-semibold text-ui-ink">
-              {commandRegistryError
-                ? t("commandCenter.summary.unavailableValue")
-                : (formatCount(commandCenterSummary.workflowCommandCount) ??
-                  "0")}
-            </div>
-            <div className="mt-1 text-xs text-ui-muted">
-              {commandRegistryError
-                ? t("commandCenter.summary.workflowCommandsUnavailableDetail")
-                : t("commandCenter.summary.workflowCommandsDetail")}
-            </div>
-          </div>
-          <div className="rounded-lg border border-ui-border/60 bg-ui-surface p-4">
-            <div className="text-xs font-medium text-ui-muted">
-              {t("commandCenter.summary.allowedCommands")}
-            </div>
-            <div className="mt-2 text-lg font-semibold text-ui-ink">
-              {commandRegistryError
-                ? t("commandCenter.summary.unavailableValue")
-                : t("commandCenter.summary.allowedCommandsValue", {
-                    allowed: String(commandCenterSummary.allowedCommandCount),
-                    total: String(commandCenterSummary.commandCount),
-                  })}
-            </div>
-            <div className="mt-1 text-xs text-ui-muted">
-              {commandRegistryError
-                ? t("commandCenter.summary.allowedCommandsUnavailableDetail")
-                : t("commandCenter.summary.allowedCommandsDetail", {
-                    restricted: String(
-                      commandCenterSummary.restrictedCommandCount,
-                    ),
-                  })}
-            </div>
-          </div>
+          {workTiles.map((tile) => (
+            <a
+              key={tile.key}
+              href={tile.href}
+              className={`rounded-lg border border-ui-border/60 bg-ui-surface p-4 transition hover:bg-ui-highlight/60 ${focusRingClasses}`}
+              data-testid={`${testIdPrefix}-work-count`}
+            >
+              <div className="text-xs font-medium text-ui-muted">
+                {tile.label}
+              </div>
+              <div className="mt-2 text-lg font-semibold text-ui-ink">
+                {formatCount(tile.count, locale)}
+              </div>
+              {tile.detail ? (
+                <div className="mt-1 text-xs text-ui-muted">{tile.detail}</div>
+              ) : null}
+            </a>
+          ))}
           {/* Data status appears only when something needs attention (#2318). */}
           {commandCenterIssues.length > 0 ? (
             <div
@@ -706,11 +702,20 @@ export async function DashboardPage({
               <div className="mt-2 text-lg font-semibold text-ui-ink">
                 {t("commandCenter.summary.registryReadbackReview")}
               </div>
-              <div className="mt-1 text-xs text-ui-muted">
-                {t("commandCenter.summary.registryReadbackIssues", {
-                  count: commandCenterIssues.length,
-                })}
-              </div>
+              {loadIssueCount > 0 ? (
+                <div className="mt-1 text-xs text-ui-muted">
+                  {t("commandCenter.summary.registryReadbackIssues", {
+                    count: loadIssueCount,
+                  })}
+                </div>
+              ) : null}
+              {setupIssueCount > 0 ? (
+                <div className="mt-1 text-xs text-ui-muted">
+                  {t("commandCenter.summary.setupIssues", {
+                    count: setupIssueCount,
+                  })}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -793,17 +798,9 @@ export async function DashboardPage({
                       </span>{" "}
                       {t("commandCenter.myDay.assigned", {
                         count:
-                          formatCount(lane.assignedMetricTotal) ??
+                          formatCount(lane.assignedMetricTotal, locale) ??
                           t("commandCenter.lanes.metricUnavailable"),
                       })}
-                    </div>
-                  ) : null}
-                  {lane.capability ? (
-                    <div className="mt-3 text-xs text-ui-muted">
-                      {t("commandCenter.lanes.capability")}{" "}
-                      <span className="font-mono text-ui-ink">
-                        {lane.capability}
-                      </span>
                     </div>
                   ) : null}
                   <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -891,14 +888,6 @@ export async function DashboardPage({
                       : t("actionRestricted")}
                   </Badge>
                 </div>
-                {action.capability ? (
-                  <div className="mt-3 text-xs text-ui-muted">
-                    {t("actionCapabilityLabel")}{" "}
-                    <span className="font-mono text-ui-ink">
-                      {action.capability}
-                    </span>
-                  </div>
-                ) : null}
                 {action.allowed ? (
                   <div className="mt-4">
                     <Button asChild>
@@ -1036,167 +1025,168 @@ export async function DashboardPage({
           )}
         </div>
       </Section>
-      <Section
-        title={t("details.title")}
-        variant="plain"
-        collapsible
-        defaultOpen={false}
-        collapseKey="dashboard.details"
-        testId={`${testIdPrefix}-account-details`}
-      >
-        <h3 className="text-xs font-semibold text-ui-muted">
-          {t("sections.overviewTitle")}
-        </h3>
-        <div className="mt-2 grid gap-4 lg:grid-cols-3">
-          <div
-            className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-ui-accent bg-ui-accent-soft/20 p-5"
-          >
-            <div className="text-xs font-medium text-ui-muted">
-              {t("identityTitle")}
-            </div>
-            <div className="mt-2 flex min-w-0 items-center gap-1">
-              <div
-                data-evidence-mask="dashboard-identity"
-                className="min-w-0 break-all text-sm font-semibold text-ui-ink"
-              >
-                <bdi>{formatValue(me.user?.email, t)}</bdi>
+      {/* The closed details still give their hidden children a box below the page. Mask the
+          section itself so the mask follows the visible summary or open details. */}
+      <div data-evidence-mask="dashboard-identity">
+        <Section
+          title={t("details.title")}
+          variant="plain"
+          collapsible
+          defaultOpen={false}
+          collapseKey="dashboard.details"
+          testId={`${testIdPrefix}-account-details`}
+        >
+          <h3 className="text-xs font-semibold text-ui-muted">
+            {t("sections.overviewTitle")}
+          </h3>
+          <div className="mt-2 grid gap-4 lg:grid-cols-3">
+            <div
+              className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-ui-accent bg-ui-accent-soft/20 p-5"
+            >
+              <div className="text-xs font-medium text-ui-muted">
+                {t("identityTitle")}
               </div>
-              {copyIds.user ? (
-                <CopyFieldButton
-                  value={copyIds.user}
-                  label={t("details.userIdLabel")}
-                  locale={locale}
-                  className="opacity-100"
-                />
-              ) : null}
-            </div>
-            <div className="mt-2 text-xs text-ui-muted">
-              {t("identityRole", {
-                role: resolveUiRoleLabel(me.user?.user_type, { locale, messages, lookupRows: roleLookupRows }),
-              })}
-            </div>
-          </div>
-          <div
-            className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-success))] bg-[rgb(var(--ui-success)/0.08)] p-5"
-          >
-            <div className="text-xs font-medium text-ui-muted">
-              {t("scopeTitle")}
-            </div>
-            <div className="mt-2 flex min-w-0 items-center gap-1">
-              <div
-                data-evidence-mask="dashboard-identity"
-                className="min-w-0 break-words text-sm font-semibold text-ui-ink"
-              >
-                {resolveScopeLabel(me, t)}
-              </div>
-              {copyIds.scope ? (
-                <CopyFieldButton
-                  value={copyIds.scope}
-                  label={t("details.scopeIdLabel")}
-                  locale={locale}
-                  className="opacity-100"
-                />
-              ) : null}
-            </div>
-            {orgName || copyIds.org ? (
               <div className="mt-2 flex min-w-0 items-center gap-1">
-                {orgName ? (
-                  <div
-                    data-evidence-mask="dashboard-identity"
-                    className="min-w-0 break-words text-xs text-ui-muted"
-                  >
-                    {t("scopeOrg", { org: orgName })}
-                  </div>
-                ) : null}
-                {copyIds.org ? (
+                <div
+                  className="min-w-0 break-all text-sm font-semibold text-ui-ink"
+                >
+                  <bdi>{formatValue(me.user?.email, t)}</bdi>
+                </div>
+                {copyIds.user ? (
                   <CopyFieldButton
-                    value={copyIds.org}
-                    label={t("details.orgIdLabel")}
+                    value={copyIds.user}
+                    label={t("details.userIdLabel")}
                     locale={locale}
                     className="opacity-100"
                   />
                 ) : null}
               </div>
-            ) : null}
-          </div>
-          <div className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-info))] bg-[rgb(var(--ui-info)/0.08)] p-5">
-            <div className="text-xs font-medium text-ui-muted">
-              {t("capabilitiesTitle")}
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Badge tone="accent">
-                {t("capabilitiesActive", { count: String(capabilities.size) })}
-              </Badge>
-              <Badge>
-                {t("capabilitiesResources", { count: registryCount })}
-              </Badge>
-            </div>
-            <div className="mt-3 flex min-w-0 items-center gap-1">
-              <div
-                data-testid={`${testIdPrefix}-settings-resolution`}
-                className="text-xs text-ui-muted"
-              >
-                {copyIds.settings ? t("settingsWorkspace") : t("settingsDefault")}
+              <div className="mt-2 text-xs text-ui-muted">
+                {t("identityRole", {
+                  role: resolveUiRoleLabel(me.user?.user_type, { locale, messages, lookupRows: roleLookupRows }),
+                })}
               </div>
-              {copyIds.settings ? (
-                <CopyFieldButton
-                  value={copyIds.settings}
-                  label={t("details.settingsIdLabel")}
-                  locale={locale}
-                  className="opacity-100"
-                />
+            </div>
+            <div
+              className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-success))] bg-[rgb(var(--ui-success)/0.08)] p-5"
+            >
+              <div className="text-xs font-medium text-ui-muted">
+                {t("scopeTitle")}
+              </div>
+              <div className="mt-2 flex min-w-0 items-center gap-1">
+                <div
+                  className="min-w-0 break-words text-sm font-semibold text-ui-ink"
+                >
+                  {resolveScopeLabel(me, t)}
+                </div>
+                {copyIds.scope ? (
+                  <CopyFieldButton
+                    value={copyIds.scope}
+                    label={t("details.scopeIdLabel")}
+                    locale={locale}
+                    className="opacity-100"
+                  />
+                ) : null}
+              </div>
+              {orgName || copyIds.org ? (
+                <div className="mt-2 flex min-w-0 items-center gap-1">
+                  {orgName ? (
+                    <div
+                      className="min-w-0 break-words text-xs text-ui-muted"
+                    >
+                      {t("scopeOrg", { org: orgName })}
+                    </div>
+                  ) : null}
+                  {copyIds.org ? (
+                    <CopyFieldButton
+                      value={copyIds.org}
+                      label={t("details.orgIdLabel")}
+                      locale={locale}
+                      className="opacity-100"
+                    />
+                  ) : null}
+                </div>
               ) : null}
             </div>
-          </div>
-        </div>
-        <h3 className="mt-6 text-xs font-semibold text-ui-muted">
-          {t("contextHealthTitle")}
-        </h3>
-        <div
-          className="mt-2 grid gap-3 sm:grid-cols-2"
-          data-testid={`${testIdPrefix}-health`}
-        >
-          {healthChecks.map((check) => (
-            <div
-              key={check.id}
-              className={cn(
-                "rounded-lg border border-ui-border/60 p-4",
-                check.status === "ok"
-                  ? "bg-[rgb(var(--ui-success)/0.10)]"
-                  : check.status === "warn"
-                    ? "bg-[rgb(var(--ui-warning)/0.10)]"
-                    : check.status === "error"
-                      ? "bg-[rgb(var(--ui-danger)/0.10)]"
-                      : "bg-ui-highlight/40",
-              )}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="text-sm font-semibold text-ui-ink">
-                  {check.label}
-                </div>
-                <Badge
-                  tone={
-                    check.status === "ok"
-                      ? "success"
-                      : check.status === "warn"
-                        ? "warning"
-                        : check.status === "error"
-                          ? "danger"
-                          : "neutral"
-                  }
-                >
-                  {check.status === "ok"
-                    ? t("health.ok")
-                    : check.status === "error"
-                      ? t("health.blocked")
-                      : t("health.review")}
+            <div className="min-w-0 rounded-lg border border-ui-border/60 border-s-[3px] border-s-[rgb(var(--ui-info))] bg-[rgb(var(--ui-info)/0.08)] p-5">
+              <div className="text-xs font-medium text-ui-muted">
+                {t("capabilitiesTitle")}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Badge tone="accent">
+                  {t("capabilitiesActive", { count: String(capabilities.size) })}
+                </Badge>
+                <Badge>
+                  {t("capabilitiesResources", { count: registryCount })}
                 </Badge>
               </div>
-              <div className="mt-2 text-xs text-ui-muted">{check.detail}</div>
+              <div className="mt-3 flex min-w-0 items-center gap-1">
+                <div
+                  data-testid={`${testIdPrefix}-settings-resolution`}
+                  className="text-xs text-ui-muted"
+                >
+                  {copyIds.settings ? t("settingsWorkspace") : t("settingsDefault")}
+                </div>
+                {copyIds.settings ? (
+                  <CopyFieldButton
+                    value={copyIds.settings}
+                    label={t("details.settingsIdLabel")}
+                    locale={locale}
+                    className="opacity-100"
+                  />
+                ) : null}
+              </div>
             </div>
-          ))}
-        </div>
-      </Section>
+          </div>
+          <h3 className="mt-6 text-xs font-semibold text-ui-muted">
+            {t("contextHealthTitle")}
+          </h3>
+          <div
+            className="mt-2 grid gap-3 sm:grid-cols-2"
+            data-testid={`${testIdPrefix}-health`}
+          >
+            {healthChecks.map((check) => (
+              <div
+                key={check.id}
+                className={cn(
+                  "rounded-lg border border-ui-border/60 p-4",
+                  check.status === "ok"
+                    ? "bg-[rgb(var(--ui-success)/0.10)]"
+                    : check.status === "warn"
+                      ? "bg-[rgb(var(--ui-warning)/0.10)]"
+                      : check.status === "error"
+                        ? "bg-[rgb(var(--ui-danger)/0.10)]"
+                        : "bg-ui-highlight/40",
+                )}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="text-sm font-semibold text-ui-ink">
+                    {check.label}
+                  </div>
+                  <Badge
+                    tone={
+                      check.status === "ok"
+                        ? "success"
+                        : check.status === "warn"
+                          ? "warning"
+                          : check.status === "error"
+                            ? "danger"
+                            : "neutral"
+                    }
+                  >
+                    {check.status === "ok"
+                      ? t("health.ok")
+                      : check.status === "error"
+                        ? t("health.blocked")
+                        : t("health.review")}
+                  </Badge>
+                </div>
+                <div className="mt-2 text-xs text-ui-muted">{check.detail}</div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      </div>
     </PageContainer>
   );
 }

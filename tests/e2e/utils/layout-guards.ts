@@ -62,9 +62,12 @@ export async function waitForDashboardHealthReady(
   const dashboard = page.locator(`[data-testid="${appKey}-dashboard-ready"]`);
   await expect(dashboard).toHaveCount(1, { timeout: 10_000 });
   const identity = dashboard.locator('[data-evidence-mask="dashboard-identity"]');
-  await expect(identity.getByText(email, { exact: true })).toHaveCount(1, {
-    timeout: 10_000,
-  });
+  // The mask wraps the whole account-details section, which also holds the Identity health
+  // check whose detail is the bare email. Pin the identity card's <bdi> so the count still
+  // proves the signed-in user's email renders exactly once there.
+  await expect(
+    identity.getByText(email, { exact: true }).and(identity.locator("bdi")),
+  ).toHaveCount(1, { timeout: 10_000 });
   await expect(
     page.locator(`[data-testid="${appKey}-dashboard-health"]`),
   ).toHaveCount(1, { timeout: 10_000 });

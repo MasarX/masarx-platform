@@ -885,7 +885,7 @@ function NewFlagForm({ onClose }: { onClose: () => void }) {
   return (
     <div data-testid="ff-new-form">
       <p className="state__hint" style={{ marginTop: 0 }}>
-        {t('platformFeatureFlags.newFlagForm.createsANewFlag')} <code>{t('platformFeatureFlags.newFlagForm.featureFlags')}</code>{' '}
+        {t('platformFeatureFlags.newFlagForm.createsANewFlag')} {t('platformFeatureFlags.newFlagForm.featureFlags')}{' '}
         {t('platformFeatureFlags.newFlagForm.tableAtTheGlobalScope')}
       </p>
       <div className="field">

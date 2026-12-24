@@ -169,7 +169,6 @@ async function resolveDatabaseUrlWithFallback(options = {}) {
     sleepFn: options.sleepFn,
     syncProjectDbPassword: options.syncProjectDbPassword,
     buildPasswordSyncedCandidatesFn: options.buildPasswordSyncedCandidatesFn,
-    ensureIpv4HostnameFn: options.ensureIpv4HostnameFn,
     ensureHostaddrFn: options.ensureHostaddrFn,
   });
 

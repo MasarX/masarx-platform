@@ -55,7 +55,7 @@ const messages: CatalogShape<typeof English> = {
       loadingReadinessScopeRegistry: 'جارٍ تحميل سجل نطاقات الجاهزية',
       readinessScopeRegistryFailed: 'فشل سجل نطاقات الجاهزية',
       readinessScopeRegistryEmpty: 'سجل نطاقات الجاهزية فارغ',
-      configureEnabledScopeType: 'هيّئ صفوف scope_type_registry المفعّلة قبل تشغيل جاهزية الانضمام.',
+      configureEnabledScopeType: 'هيّئ أنواع النطاق المفعّلة قبل تشغيل جاهزية الانضمام.',
       loadingTenantScopeReference: 'جارٍ تحميل مرجع نطاق المستأجر',
       tenantScopeReferenceFailed: 'فشل مرجع نطاق المستأجر',
       selectAScope: 'حدّد نطاقًا',

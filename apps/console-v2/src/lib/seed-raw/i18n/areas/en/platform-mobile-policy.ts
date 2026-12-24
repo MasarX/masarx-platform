@@ -4,7 +4,7 @@ const messages = {
   platformMobilePolicy: {
     changeRequestForm: {
       proposeFailed: 'Propose failed · {value}',
-      submitsViaRequestSettings: 'Submits via request_settings_change_v1. Resolver chain: {resolverName} -> resolve_settings_row_from_policy_context_v1.',
+      submitsViaRequestSettings: 'Submits a settings change request for this policy.',
       scope: 'Scope',
       proposedValueJsonValidated: 'Proposed value (JSON · validated server-side)',
       justification: 'Justification',
@@ -36,8 +36,8 @@ const messages = {
       fieldOps: 'Field Ops',
       driverKhalidAlOtaibi: 'driver · Khalid Al-Otaibi',
       noSurfacesResolved: 'No surfaces resolved.',
-      lockThresholdKphDriver: 'lock_threshold_kph = {lockKph} · driver_safety_policy',
-      driverSafetyPolicyPending: 'driver_safety_policy · pending resolve',
+      lockThresholdKphDriver: 'Locks above {lockKph} km/h · driver safety policy',
+      driverSafetyPolicyPending: 'Driver safety policy · resolving',
       simulatedFieldopsShell: 'Simulated FieldOps shell re-resolves on policy edits via canonical resolver shapes — no fabricated mobile UI behavior.',
     },
     mobilePolicyModule: {

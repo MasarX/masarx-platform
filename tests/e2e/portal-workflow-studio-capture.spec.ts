@@ -9,18 +9,14 @@ import {
   workflowStepEditorCloseLabel,
 } from "./utils/workflow-studio";
 import {
-  captureFullPage,
+  captureFullPageIfEnabled,
   focusWithTab,
-  isCaptureEnabled,
   resolveEvidencePath,
 } from "./utils/evidence";
 
 const demoContext = loadDemoContext();
-const captureEnabled = isCaptureEnabled();
 
 test.describe("portal workflow studio screenshots", () => {
-  test.skip(!captureEnabled, "Set E2E_CAPTURE_UI=1 to enable screenshot capture.");
-
   test("captures workflow templates and studio pages", async ({ page }) => {
     test.setTimeout(300_000);
     const evidenceGroup = "ui-workflow-studio";
@@ -31,7 +27,7 @@ test.describe("portal workflow studio screenshots", () => {
 
     const missingEnv = page.locator('[data-testid="portal-missing-env"]');
     if (await missingEnv.isVisible()) {
-      await captureFullPage(page, evidencePath("portal-missing-env.png"));
+      await captureFullPageIfEnabled(page, evidencePath, "portal-missing-env.png");
       return;
     }
 
@@ -52,7 +48,7 @@ test.describe("portal workflow studio screenshots", () => {
       )
     ).toBeVisible();
 
-    await captureFullPage(page, evidencePath("portal-workflow-templates.png"));
+    await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-templates.png");
 
     const templatesPropertiesButton = page.getByRole("button", {
       name: "Properties",
@@ -60,10 +56,7 @@ test.describe("portal workflow studio screenshots", () => {
     if (await templatesPropertiesButton.isVisible()) {
       await templatesPropertiesButton.click({ timeout: 20_000 });
       await expect(page.getByTestId("table-columns-search")).toBeVisible();
-      await captureFullPage(
-        page,
-        evidencePath("portal-workflow-templates-properties.png")
-      );
+      await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-templates-properties.png");
     }
 
     await page.goto(`${basePath}/workflows/overlaps`, {
@@ -75,7 +68,7 @@ test.describe("portal workflow studio screenshots", () => {
       page.locator("#main-content").getByTestId("portal-workflow-overlaps-ready")
     ).toBeVisible();
 
-    await captureFullPage(page, evidencePath("portal-workflow-overlaps.png"));
+    await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-overlaps.png");
 
     await page.goto(`${basePath}/workflows/templates/new`, {
       waitUntil: "domcontentloaded",
@@ -88,7 +81,7 @@ test.describe("portal workflow studio screenshots", () => {
       )
     ).toBeVisible();
 
-    await captureFullPage(page, evidencePath("portal-workflow-template-create.png"));
+    await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-create.png");
 
     await page.goto(`${basePath}/workflows/templates`, {
       waitUntil: "domcontentloaded",
@@ -115,7 +108,7 @@ test.describe("portal workflow studio screenshots", () => {
       )
     ).toBeVisible();
 
-    await captureFullPage(page, evidencePath("portal-workflow-template-studio.png"));
+    await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio.png");
 
     const triggersTab = page.getByRole("tab", { name: /Triggers/i });
     if (await triggersTab.isVisible()) {
@@ -125,10 +118,7 @@ test.describe("portal workflow studio screenshots", () => {
           '[data-testid="portal-workflow-template-studio-triggers-ready"], [data-testid="portal-workflow-template-studio-triggers-error"]'
         )
       ).toBeVisible();
-      await captureFullPage(
-        page,
-        evidencePath("portal-workflow-template-studio-triggers.png")
-      );
+      await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-triggers.png");
 
       const scheduleCreateButton = page.locator(
         '[data-testid="portal-workflow-template-studio-triggers-schedules-new"]'
@@ -141,11 +131,7 @@ test.describe("portal workflow studio screenshots", () => {
               '[data-testid="portal-workflow-template-studio-triggers-schedules-editor-modal"]'
             )
           ).toBeVisible();
-          await captureFullPage(
-            page,
-            evidencePath("portal-workflow-template-studio-schedule-trigger-modal.png"
-            )
-          );
+          await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-schedule-trigger-modal.png");
           await page.keyboard.press("Escape");
           await expect(
             page.locator(
@@ -160,11 +146,7 @@ test.describe("portal workflow studio screenshots", () => {
       );
       if (await workflowRunTriggersPanel.isVisible()) {
         await workflowRunTriggersPanel.scrollIntoViewIfNeeded();
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-workflow-run-triggers.png"
-          )
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-workflow-run-triggers.png");
 
         const createOutgoing = page.locator(
           '[data-testid="portal-workflow-template-studio-triggers-workflow-runs-outgoing-new"]'
@@ -186,11 +168,7 @@ test.describe("portal workflow studio screenshots", () => {
           '[data-testid="portal-workflow-template-studio-triggers-workflow-runs-editor"]'
         );
         if (await workflowRunEditor.isVisible()) {
-          await captureFullPage(
-            page,
-            evidencePath("portal-workflow-template-studio-workflow-run-trigger-modal.png"
-            )
-          );
+          await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-workflow-run-trigger-modal.png");
           await page.keyboard.press("Escape");
           await expect(workflowRunEditor).toBeHidden({ timeout: 20_000 });
         }
@@ -208,10 +186,7 @@ test.describe("portal workflow studio screenshots", () => {
             '[data-testid="portal-workflow-template-studio-actions-test-run-modal"]'
           )
         ).toBeVisible();
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-test-run-modal.png")
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-test-run-modal.png");
 
         const submitRun = page.locator(
           '[data-testid="portal-workflow-template-studio-actions-test-run-submit"]'
@@ -288,10 +263,7 @@ test.describe("portal workflow studio screenshots", () => {
         .or(paletteList.getByText("Operation library unavailable."));
 
       await expect(paletteReady).toBeVisible({ timeout: 20_000 });
-      await captureFullPage(
-        page,
-        evidencePath("portal-workflow-template-studio-steps-flow.png")
-      );
+      await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow.png");
 
       const flowCanvasScroll = page.locator(
         '[data-testid="portal-workflow-template-studio-steps-flow-canvas-scroll"]'
@@ -300,11 +272,7 @@ test.describe("portal workflow studio screenshots", () => {
         await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
         const focusedCanvas = await focusWithTab(page, flowCanvasScroll);
         if (focusedCanvas) {
-          await captureFullPage(
-            page,
-            evidencePath("portal-workflow-template-studio-steps-flow-canvas-focused.png"
-            )
-          );
+          await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-canvas-focused.png");
           const firstFlowStepCard = page
             .locator(
               '[data-testid^="portal-workflow-template-studio-steps-flow-step-card-"]'
@@ -313,16 +281,17 @@ test.describe("portal workflow studio screenshots", () => {
           if (await firstFlowStepCard.isVisible()) {
             const focusedStep = await focusWithTab(page, firstFlowStepCard, 20);
             if (focusedStep) {
-              await captureFullPage(
-                page,
-                evidencePath("portal-workflow-template-studio-steps-flow-step-focused.png"
-                )
-              );
+              await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-step-focused.png");
             }
           }
         }
       }
 
+      // Shared or active templates are read-only without system.write, matching the server write policy.
+      const templateReadOnly =
+        (await page
+          .locator('[data-testid="portal-workflow-template-studio-steps-flow-read-only"]')
+          .count()) > 0;
       const connectFrom = page
         .locator(
           '[data-testid^="portal-workflow-template-studio-steps-flow-connect-from-"]'
@@ -333,17 +302,22 @@ test.describe("portal workflow studio screenshots", () => {
           '[data-testid^="portal-workflow-template-studio-steps-flow-connect-to-"]'
         )
         .nth(1);
-      if ((await connectFrom.isVisible()) && (await connectTo.isVisible())) {
+      if (templateReadOnly) {
+        if (await connectFrom.isVisible()) {
+          await expect(connectFrom).toHaveAttribute("draggable", "false");
+        }
+        await expect(
+          page.locator(
+            '[data-testid^="portal-workflow-template-studio-steps-flow-step-clear-next-"]'
+          )
+        ).toHaveCount(0);
+      } else if ((await connectFrom.isVisible()) && (await connectTo.isVisible())) {
         await connectFrom.scrollIntoViewIfNeeded();
         await connectFrom.focus();
         await page.keyboard.press("Enter");
         await expect(connectTo).toBeEnabled({ timeout: 20_000 });
         await connectTo.focus();
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-steps-flow-connect-keyboard.png"
-          )
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-connect-keyboard.png");
         await page.keyboard.press("Escape");
         await expect(connectTo).toBeDisabled({ timeout: 20_000 });
       }
@@ -357,21 +331,13 @@ test.describe("portal workflow studio screenshots", () => {
       if (await zoomValue.isVisible()) {
         await zoomValue.hover({ timeout: 20_000 });
         await expect(page.getByRole("tooltip")).toBeVisible({ timeout: 10_000 });
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-steps-flow-zoom-shortcuts.png"
-          )
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-zoom-shortcuts.png");
         await page.mouse.move(0, 0);
       }
       if (await zoomOut.isVisible()) {
         await zoomOut.click({ timeout: 20_000 });
         await expect(zoomValue).toHaveText("90%");
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-steps-flow-zoomed.png"
-          )
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-zoomed.png");
         if (await zoomValue.isEnabled()) {
           await zoomValue.click({ timeout: 20_000 });
           await expect(zoomValue).toHaveText("100%");
@@ -385,11 +351,7 @@ test.describe("portal workflow studio screenshots", () => {
       });
       if (wheelZoomed) {
         await expect(zoomValue).toHaveText("110%");
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-steps-flow-wheel-zoomed.png"
-          )
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-wheel-zoomed.png");
         if (await zoomValue.isEnabled()) {
           await zoomValue.click({ timeout: 20_000 });
           await expect(zoomValue).toHaveText("100%");
@@ -409,11 +371,7 @@ test.describe("portal workflow studio screenshots", () => {
             `[data-testid="${disconnectTestId}-confirm-dialog"]`
           );
           await expect(confirmDialog).toBeVisible({ timeout: 20_000 });
-          await captureFullPage(
-            page,
-            evidencePath("portal-workflow-template-studio-steps-flow-disconnect-confirm.png"
-            )
-          );
+          await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-disconnect-confirm.png");
           const confirmSubmit = page.locator(
             `[data-testid="${disconnectTestId}-confirm-submit"]`
           );
@@ -428,18 +386,10 @@ test.describe("portal workflow studio screenshots", () => {
             await expect(confirmDialog).toBeHidden({ timeout: 20_000 });
             if (await undoButton.isVisible()) {
               await expect(undoButton).toBeEnabled({ timeout: 20_000 });
-              await captureFullPage(
-                page,
-                evidencePath("portal-workflow-template-studio-steps-flow-routing-undo.png"
-                )
-              );
+              await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-routing-undo.png");
               await undoButton.click({ timeout: 20_000 });
               await expect(redoButton).toBeEnabled({ timeout: 20_000 });
-              await captureFullPage(
-                page,
-                evidencePath("portal-workflow-template-studio-steps-flow-routing-redo.png"
-                )
-              );
+              await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-routing-redo.png");
             }
           } else {
             await page.keyboard.press("Escape");
@@ -464,16 +414,22 @@ test.describe("portal workflow studio screenshots", () => {
         );
         await expect(operationInput).toBeVisible({ timeout: 20_000 });
         await expect(operationInput).toHaveValue(/\S+/, { timeout: 20_000 });
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-step-editor-flow.png")
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-flow.png");
 
         const enabledCheckbox = flowStepEditorDrawer.getByRole("checkbox", {
           name: workflowStepEnabledLabel(),
         });
         await expect(enabledCheckbox).toBeVisible({ timeout: 20_000 });
-        if (await enabledCheckbox.isVisible()) {
+        if (templateReadOnly) {
+          await expect(enabledCheckbox).toBeDisabled();
+          await expect(
+            page.locator(
+              '[data-testid="portal-workflow-template-studio-steps-flow-step-editor-save"]'
+            )
+          ).toBeDisabled();
+          await page.keyboard.press("Escape");
+          await expect(flowStepEditorDrawer).toBeHidden({ timeout: 20_000 });
+        } else if (await enabledCheckbox.isVisible()) {
           const initialEnabled = await enabledCheckbox.isChecked();
           await enabledCheckbox.setChecked(!initialEnabled);
 
@@ -482,11 +438,7 @@ test.describe("portal workflow studio screenshots", () => {
           );
           if (await saveStepButton.isVisible()) {
             if (await saveStepButton.isEnabled({ timeout: 20_000 })) {
-              await captureFullPage(
-                page,
-                evidencePath("portal-workflow-template-studio-step-editor-flow-save.png"
-                )
-              );
+              await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-flow-save.png");
               await saveStepButton.click({ timeout: 20_000 });
               await expect(saveStepButton).toBeEnabled({ timeout: 20_000 });
               const closeButton = flowStepEditorDrawer.getByRole("button", {
@@ -506,18 +458,10 @@ test.describe("portal workflow studio screenshots", () => {
               );
               if (await undoButton.isVisible()) {
                 await expect(undoButton).toBeEnabled({ timeout: 20_000 });
-                await captureFullPage(
-                  page,
-                  evidencePath("portal-workflow-template-studio-step-editor-flow-save-undo.png"
-                  )
-                );
+                await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-flow-save-undo.png");
                 await undoButton.click({ timeout: 20_000 });
                 await expect(redoButton).toBeEnabled({ timeout: 20_000 });
-                await captureFullPage(
-                  page,
-                  evidencePath("portal-workflow-template-studio-step-editor-flow-save-redo.png"
-                  )
-                );
+                await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-flow-save-redo.png");
               }
             } else {
               await page.keyboard.press("Escape");
@@ -540,10 +484,7 @@ test.describe("portal workflow studio screenshots", () => {
             '[data-testid="portal-workflow-template-studio-steps-flow-triggers-card-drawer"]'
           )
         ).toBeVisible({ timeout: 20_000 });
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-triggers-drawer.png")
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-triggers-drawer.png");
         await page.keyboard.press("Escape");
         await expect(
           page.locator(
@@ -567,11 +508,7 @@ test.describe("portal workflow studio screenshots", () => {
             await runPreviewSelect.selectOption(selected);
           }
         }
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-steps-flow-run-preview.png"
-          )
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-run-preview.png");
 
         const runInspectorOpen = page.locator(
           '[data-testid="portal-workflow-template-studio-steps-flow-run-preview-inspect"]'
@@ -588,11 +525,7 @@ test.describe("portal workflow studio screenshots", () => {
                '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-provenance"]'
              )
            ).toBeVisible({ timeout: 20_000 });
-           await captureFullPage(
-             page,
-             evidencePath("portal-workflow-template-studio-steps-flow-run-inspector.png"
-            )
-          );
+           await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-run-inspector.png");
 
           const runInspectorLogsPanel = page.locator(
             '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs"]'
@@ -615,11 +548,7 @@ test.describe("portal workflow studio screenshots", () => {
               '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-simple-empty"]'
             );
             await expect(simpleEmpty.or(simpleStep)).toBeVisible({ timeout: 20_000 });
-            await captureFullPage(
-              page,
-              evidencePath("portal-workflow-template-studio-steps-flow-run-inspector-logs-simple.png"
-              )
-            );
+            await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-run-inspector-logs-simple.png");
           }
 
           const runInspectorStepCard = page
@@ -631,11 +560,7 @@ test.describe("portal workflow studio screenshots", () => {
             await runInspectorStepCard.evaluate((element) => {
               if (element instanceof HTMLElement) element.click();
             });
-            await captureFullPage(
-              page,
-              evidencePath("portal-workflow-template-studio-steps-flow-run-inspector-step-filter.png"
-              )
-            );
+            await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-run-inspector-step-filter.png");
           }
 
           const runInspectorLogsAdvancedTab = page.locator(
@@ -658,11 +583,7 @@ test.describe("portal workflow studio screenshots", () => {
                 '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-action-download-json"]'
               )
             ).toBeVisible({ timeout: 20_000 });
-            await captureFullPage(
-              page,
-              evidencePath("portal-workflow-template-studio-steps-flow-run-inspector-logs-advanced.png"
-              )
-            );
+            await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-run-inspector-logs-advanced.png");
           }
 
           await page.keyboard.press("Escape");
@@ -688,10 +609,7 @@ test.describe("portal workflow studio screenshots", () => {
     if (await builderAddStepButton.isVisible()) {
       await builderAddStepButton.scrollIntoViewIfNeeded();
       await expect(builderAddStepButton).toBeVisible({ timeout: 20_000 });
-      await captureFullPage(
-        page,
-        evidencePath("portal-workflow-template-studio-steps-builder.png")
-      );
+      await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-builder.png");
     }
 
     const firstStepCard = page
@@ -706,10 +624,7 @@ test.describe("portal workflow studio screenshots", () => {
           '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-drawer"]'
         )
       ).toBeVisible();
-      await captureFullPage(
-        page,
-        evidencePath("portal-workflow-template-studio-step-editor.png")
-      );
+      await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor.png");
 
       const routingPanel = page.locator(
         '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-routing"]'
@@ -718,11 +633,7 @@ test.describe("portal workflow studio screenshots", () => {
         await routingPanel.evaluate((el) => {
           if (el instanceof HTMLDetailsElement) el.open = true;
         });
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-step-editor-routing.png"
-          )
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-routing.png");
 
         const routingCondition = page.locator(
           '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-routing-condition"]'
@@ -731,11 +642,7 @@ test.describe("portal workflow studio screenshots", () => {
           await expect(routingCondition).toBeVisible({ timeout: 20_000 });
           if (await routingCondition.isEditable()) {
             await routingCondition.fill("{ invalid-json");
-            await captureFullPage(
-              page,
-              evidencePath("portal-workflow-template-studio-step-editor-routing-invalid.png"
-              )
-            );
+            await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-routing-invalid.png");
           }
         }
 
@@ -756,11 +663,7 @@ test.describe("portal workflow studio screenshots", () => {
           '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-metadata-schema-loading"]'
         );
         await expect(schemaLoading).toBeHidden({ timeout: 60_000 });
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-step-editor-metadata.png"
-          )
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-metadata.png");
 
         const jsonModeButton = page.locator(
           '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-metadata-mode-json"]'
@@ -775,11 +678,7 @@ test.describe("portal workflow studio screenshots", () => {
         await expect(metadataText).toBeVisible({ timeout: 20_000 });
         if (await metadataText.isEditable()) {
           await metadataText.fill("{ invalid-json");
-          await captureFullPage(
-            page,
-            evidencePath("portal-workflow-template-studio-step-editor-metadata-invalid.png"
-            )
-          );
+          await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-metadata-invalid.png");
         }
       }
 
@@ -802,10 +701,7 @@ test.describe("portal workflow studio screenshots", () => {
             '[data-testid="portal-workflow-template-studio-steps-builder-add-modal"]'
           )
         ).toBeVisible();
-        await captureFullPage(
-          page,
-          evidencePath("portal-workflow-template-studio-add-step-modal.png")
-        );
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-add-step-modal.png");
         await page.keyboard.press("Escape");
         await expect(
           page.locator(

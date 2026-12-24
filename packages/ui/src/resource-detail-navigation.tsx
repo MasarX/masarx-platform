@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "./button";
+import { ChevronEndIcon, ChevronStartIcon } from "./icons";
 import { stripBasePath } from "./navigation-paths";
 import { resolveSafeAppBasePath } from "./url-guard";
 import { cn } from "./utils";
@@ -80,9 +81,7 @@ export function ResourceDetailNavigation({
         aria-label={t("previous")}
         title={t("previous")}
       >
-        <svg aria-hidden viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-          <path d="M10 4l-4 4 4 4" />
-        </svg>
+        <ChevronStartIcon />
       </Button>
       {positionLabel ? (
         <span className="text-xs tabular-nums text-ui-muted">{positionLabel}</span>
@@ -96,9 +95,7 @@ export function ResourceDetailNavigation({
         aria-label={t("next")}
         title={t("next")}
       >
-        <svg aria-hidden viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-          <path d="M6 4l4 4-4 4" />
-        </svg>
+        <ChevronEndIcon />
       </Button>
     </div>
   );

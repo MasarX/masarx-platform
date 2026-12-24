@@ -3,12 +3,13 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
-import { AR_STRINGS, EN_STRINGS, type FieldOpsStrings, type LocaleCode } from '../../apps/fieldops/src/i18n';
+import { AR_STRINGS, EN_STRINGS, formatFieldOpsReadbackState, type FieldOpsStrings, type LocaleCode } from '../../apps/fieldops/src/i18n';
 import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
+import { findMobileV2ItemById, parseMobileV2NavigationPayload } from '../../apps/fieldops/src/mobile-v2-navigation';
 import { capturePersistedStopVariants } from './helpers/persisted-stop-captures';
 
 const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
-const { withFixtureAdminContext } = require('../integration/helpers/tenant-utils');
+const { setFixtureUserPolicyCapabilities, withFixtureAdminContext } = require('../integration/helpers/tenant-utils');
 const {
   assertionValue, failureEvidence, opaqueId, policyScopes, proofMethods: proofEvidenceMethods, proofRefusal,
   recordCase: writeCase, sqlCode,
@@ -66,13 +67,14 @@ const cashDropReadRpc = 'resolve_fieldops_cash_drop_v1';
 const cashDropWriteRpc = 'sign_fieldops_cash_drop_v2';
 const reconciliationReadRpc = 'resolve_fieldops_eor_v1';
 const reconciliationWriteRpc = 'submit_fieldops_eod_recon_v2';
+const tasksReadRpc = 'resolve_fieldops_tasks_v2';
 const codReconciliationCase = 'cod-reconciliation';
 const proofMethods: readonly string[] = [...proofEvidenceMethods, 'otp'];
 const proofCases = ['proof-denied', 'proof-identity-denied', 'proof-persist'] as const;
 const verifiedRecipientOtp = { entered: true, verified: true, code_length: 4 };
 
 const observedRpcs = new Set([
-  'ui_navigation_v1', 'resolve_fieldops_tasks_v1', 'ui_route_run_execution_manifest_v1',
+  'ui_navigation_v1', 'resolve_fieldops_tasks_v1', tasksReadRpc, 'ui_route_run_execution_manifest_v1',
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
   'resolve_fieldops_returns_v1', returnReceivedRpc, syncPolicyRpc, uiEventLogRpc,
   'register_mobile_artifact_v1', proofRpc, incidentSubmitRpc, incidentReadbackRpc,
@@ -207,7 +209,7 @@ async function signIn(page: Page, baseURL: string, driver: Driver, label: Driver
   const endpoints = new Map([
     ['/auth/v1/token', 'auth'], ['/rest/v1/rpc/ui_context_v1', 'context'],
     ['/rest/v1/rpc/resolve_mobile_shell_policy', 'shellPolicy'],
-    ['/rest/v1/rpc/ui_navigation_v1', 'navigation'], ['/rest/v1/rpc/resolve_fieldops_tasks_v1', 'tasks'],
+    ['/rest/v1/rpc/ui_navigation_v1', 'navigation'], [`/rest/v1/rpc/${tasksReadRpc}`, 'tasks'],
   ]);
   const statuses: Record<string, number | string> = {};
   page.on('response', response => {
@@ -249,7 +251,7 @@ async function signIn(page: Page, baseURL: string, driver: Driver, label: Driver
 
 async function readTasks(page: Page): Promise<DriverTask[]> {
   const [response] = await Promise.all([
-    page.waitForResponse(rpc('resolve_fieldops_tasks_v1')),
+    page.waitForResponse(rpc(tasksReadRpc)),
     page.goto('/').then(async () => expect(tasksTab(page)).toBeVisible()),
   ]);
   expect(response.ok(), 'authenticated tasks read succeeded').toBe(true);
@@ -582,9 +584,19 @@ test.describe('warehouse parcel load confirmation', () => {
     const db = disposableDatabase();
 
     try {
+      await db.connect();
+      // Warehouse RBAC scopes the writes. Mobile navigation checks a separate per-user policy.
+      await setFixtureUserPolicyCapabilities(db, organizationId, loader.id,
+        ['tasks.read', 'loader.home.read', 'scan_events.write']);
       await allowFixtureOrigins(page, baseURL!);
       await page.goto('/');
-      const auth = await submitFixturePassword(page, loader);
+      const [navigation, auth] = await Promise.all([
+        page.waitForResponse(rpc('ui_navigation_v1')),
+        submitFixturePassword(page, loader),
+      ]);
+      expect(navigation.ok(), 'warehouse mobile navigation read succeeded').toBe(true);
+      const sections = parseMobileV2NavigationPayload(await navigation.json());
+      expect(findMobileV2ItemById(sections, 'mobile-loader-today')).toMatchObject({ disabledReason: null });
       const { access_token: loaderToken } = await auth.json();
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       const [selected] = await Promise.all([
@@ -617,7 +629,6 @@ test.describe('warehouse parcel load confirmation', () => {
         [driver.routeRunId],
       )).rows;
 
-      await db.connect();
       const before = await manifest();
       expect(before.load_manifest.parcels.map((parcel: ParcelStatus) => parcel.status))
         .toEqual(driver.parcels.map(() => 'pending'));
@@ -830,7 +841,7 @@ test.describe('supervisor approvals', () => {
     const supervisorRead = (name: string) => (response: Response) => rpc(name)(response)
       && response.request().postDataJSON()?.p_active_role === 'supervisor';
     const queueRead = supervisorRead(supervisorQueueRpc);
-    const tasksRead = supervisorRead('resolve_fieldops_tasks_v1');
+    const tasksRead = supervisorRead(tasksReadRpc);
     const roleRead = rpc('auth_get_active_role_v1');
 
     async function assertReads(queue: Response, tasks: Response, state: 'pending' | 'clarify' | 'approve') {
@@ -1088,7 +1099,7 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
       evidence.proof = result;
       // Finish the submit-triggered readback before listening for the reload's readback.
       await expect(page.getByText(
-        EN_STRINGS.preShiftGateScreen.shiftSavedState.replace('{state}', 'cleared'),
+        EN_STRINGS.preShiftGateScreen.shiftSavedState.replace('{state}', formatFieldOpsReadbackState('cleared', EN_STRINGS)),
         { exact: true },
       )).toBeVisible();
 
@@ -1113,7 +1124,7 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
         });
         await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
         await openReadiness(locale);
-        await expect(page.getByText(driver.routeRunId, { exact: false }).first()).toBeVisible();
+        await expectPreShiftHeader(page, db, driver.routeRunId, locale);
         await expect(attestation(locale)).toBeChecked();
         await page.screenshot({
           path: join(artifactDir(), info.project.name + '-driver-readiness-' + locale + '.png'),
@@ -1819,7 +1830,7 @@ test.describe('rider delivery proof', () => {
       await expect(choose('supervisor')).toHaveCount(0);
       const [selected, routeTasks] = await Promise.all([
         page.waitForResponse(rpc('auth_set_active_role_v1')),
-        page.waitForResponse(response => rpc('resolve_fieldops_tasks_v1')(response)
+        page.waitForResponse(response => rpc(tasksReadRpc)(response)
           && response.request().postDataJSON().p_active_role === 'rider'),
         choose('rider').click(),
       ]);
@@ -2456,7 +2467,7 @@ test.describe('Arabic COD closeout', () => {
               }
             }, { keys: MOBILE_V2_KV_KEYS, displayLocale: locale });
             const [tasks, initialCash] = await Promise.all([
-              page.waitForResponse(rpc('resolve_fieldops_tasks_v1')), page.waitForResponse(cashRead), page.goto('/'),
+              page.waitForResponse(rpc(tasksReadRpc)), page.waitForResponse(cashRead), page.goto('/'),
             ]);
             expect(tasks.status()).toBe(200);
             expect(await tasks.json()).toContainEqual(expect.objectContaining({
@@ -2623,3 +2634,20 @@ test.describe('Arabic COD closeout', () => {
       }, evidence);
     });
 });
+
+// #2590 shows the route code instead of the raw route-run UUID in the pre-shift header;
+// the onboarding readback request and response above still bind the exact routeRunId.
+async function expectPreShiftHeader(page: Page, db: Client, routeRunId: string, locale: LocaleCode) {
+  const { formatMobileV2PreShiftSubtitle }: typeof import('../../apps/fieldops/src/mobile-v2-ops-helpers') =
+    require('../../apps/fieldops/src/mobile-v2-ops-helpers');
+  const { rows: [{ routeStops }] } = await db.query(
+    'SELECT count(*)::int AS "routeStops" FROM public.route_stops WHERE route_run_id = $1', [routeRunId]);
+  expect(routeStops).toBeGreaterThan(0);
+  const routeCode = `RT-${routeRunId.slice(0, 8)}`;
+  const header = formatMobileV2PreShiftSubtitle({
+    routeDisplayCode: routeCode, routeRunId, stopCount: routeStops, locale: locale === 'ar' ? 'ar-SA' : 'en',
+  });
+  expect(header).toContain(routeCode);
+  await expect(page.getByText(header, { exact: true })).toBeVisible();
+  await expect(page.getByText(routeRunId, { exact: false })).toHaveCount(0);
+}

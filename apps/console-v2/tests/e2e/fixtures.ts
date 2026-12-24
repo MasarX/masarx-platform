@@ -95,18 +95,17 @@ export function requireLiveConsoleReadinessMode(): void {
   void liveReadinessSupabaseOrigin();
 }
 
-export function waitForLiveRpc(page: Page, rpcName: string, timeout = 30_000): Promise<void> {
+export function waitForLiveRpc(page: Page, rpcName: string, timeout = 30_000): Promise<Response> {
   requireLiveConsoleReadinessMode();
   return page
-    .waitForResponse((response) => isExpectedLiveRpcResponse(response, rpcName), { timeout })
-    .then(() => undefined);
+    .waitForResponse((response) => isExpectedLiveRpcResponse(response, rpcName), { timeout });
 }
 
 export function waitForLiveResourceList(
   page: Page,
   resource: string,
   timeout = 30_000,
-): Promise<void> {
+): Promise<Response> {
   requireLiveConsoleReadinessMode();
   return page
     .waitForResponse(
@@ -122,8 +121,7 @@ export function waitForLiveResourceList(
         }
       },
       { timeout },
-    )
-    .then(() => undefined);
+    );
 }
 
 function readManifestCredentials(): LiveAuthCredentials | null {
@@ -289,9 +287,10 @@ export async function gotoSurfaceBySidebar(
   label: string | RegExp,
   expectedPath: RoutePath,
   startPath = '/',
+  credentials?: LiveAuthCredentials,
 ): Promise<void> {
   await page.goto(startPath, { waitUntil: 'load' });
-  await ensureConsoleAuthenticated(page);
+  await ensureConsoleAuthenticated(page, credentials);
   await page.waitForSelector('header', { timeout: 15_000 });
   const pinButton = page.getByRole('button', { name: 'Pin sidebar open' });
   if (await pinButton.isVisible()) {

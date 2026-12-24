@@ -5172,6 +5172,8 @@ const buildSeedResourceMap = (): ResourceMap => ({
   scan_events: seed.scan_events,
   shipment_boxes: seed.shipment_boxes,
   comms_attempts: seed.comms_attempts,
+  // #408 — post-delivery ratings (public.feedback_events; read-only registry resource).
+  feedback_events: seed.feedback_events,
   wave_catalog: seed.wave_catalog,
   settlement_batches: seed.settlement_batches,
   // W11-1 / W8-4 — paired projection view `public.v_settlement_batch_summary`
@@ -6594,6 +6596,7 @@ export const ui_get_shipment_timeline_v1 = /* @__PURE__ */ lazyAdapter(loadShipm
 
 // ----------- Dashboard projection (mirrors a planned api.ui_resource_metrics_v1('dashboard_kpis')) -----------
 export const dashboardKpis = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.dashboardKpis);
+export const dashboardWorkCounts = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.dashboardWorkCounts);
 
 // ----------- KPI rollup resolver (Phase F1 / CLAIM-INSIGHTS-REPORTING) -----------
 //
@@ -10469,6 +10472,7 @@ export const api = {
   ui_get_onboarding_readiness_v1, ui_execute_onboarding_bootstrap_v1, ui_get_shipment_timeline_v1,
   // Dashboard
   dashboardKpis,
+  dashboardWorkCounts,
   // KPI rollups (Phase F1 / CLAIM-INSIGHTS-REPORTING) — mirrors the canonical
   // public.kpi_definitions + public.kpi_rollups_daily projection.
   compute_kpi_rollup_v1,

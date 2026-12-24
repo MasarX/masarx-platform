@@ -6,7 +6,7 @@ const messages: CatalogShape<typeof English> = {
   platformMobilePolicy: {
     changeRequestForm: {
       proposeFailed: 'فشل الاقتراح · {value}',
-      submitsViaRequestSettings: 'يُرسل عبر request_settings_change_v1. سلسلة الحسم: {resolverName} -> resolve_settings_row_from_policy_context_v1.',
+      submitsViaRequestSettings: 'يُرسل طلب تغيير إعدادات لهذه السياسة.',
       scope: 'النطاق',
       proposedValueJsonValidated: 'القيمة المقترحة (JSON · يتحقق منها الخادم)',
       justification: 'المبرر',
@@ -38,8 +38,8 @@ const messages: CatalogShape<typeof English> = {
       fieldOps: 'العمليات الميدانية',
       driverKhalidAlOtaibi: 'السائق · خالد العتيبي',
       noSurfacesResolved: 'لم تُحسم أي واجهات.',
-      lockThresholdKphDriver: 'حد القفل lock_threshold_kph = {lockKph} · driver_safety_policy',
-      driverSafetyPolicyPending: 'driver_safety_policy · بانتظار الحسم',
+      lockThresholdKphDriver: 'القفل فوق {lockKph} كم/س · سياسة سلامة السائق',
+      driverSafetyPolicyPending: 'سياسة سلامة السائق · بانتظار الحسم',
       simulatedFieldopsShell: 'واجهة FieldOps المحاكاة تعيد الحسم عند تعديل السياسات عبر أشكال الحسم المعتمدة — دون سلوك مختلق لواجهة الجوال.',
     },
     mobilePolicyModule: {

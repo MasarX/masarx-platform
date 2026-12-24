@@ -1,12 +1,4 @@
-export function requireLoopbackTestUrl(value: string, label: string): URL {
-  let url: URL;
-  try { url = new URL(value); } catch { throw new Error(`${label}: local test URL required`); }
-  if (!["http:", "https:", "postgres:", "postgresql:"].includes(url.protocol)
-      || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
-    throw new Error(`${label}: only an isolated loopback service is allowed`);
-  }
-  return url;
-}
+export { requireLoopbackTestUrl } from "./loopback";
 
 export function findInviteAcceptanceLink(html: string, callback: URL, requestId: string): URL | null {
   const matches: URL[] = [];

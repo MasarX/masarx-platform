@@ -1,4 +1,4 @@
-const { ensureHostaddr, ensureIpv4Hostname } = require('./pg-hostaddr');
+const { ensureHostaddr } = require('./pg-hostaddr');
 const { REGIONAL_POOLER_HOST } = require('./supabase-pooler');
 
 function normalizeCandidate(candidate) {
@@ -218,7 +218,6 @@ function buildSupabasePoolerUserVariant(dsn, options = {}) {
 
 async function buildDbConnectionCandidates(rawCandidates, options = {}) {
   const ensureHostaddrFn = options.ensureHostaddrFn || ensureHostaddr;
-  const ensureIpv4HostnameFn = options.ensureIpv4HostnameFn || ensureIpv4Hostname;
 
   const normalized = Array.isArray(rawCandidates)
     ? rawCandidates.map(normalizeCandidate).filter(Boolean)
@@ -238,14 +237,6 @@ async function buildDbConnectionCandidates(rawCandidates, options = {}) {
   async function addCandidateLadder(baseName, baseDsn) {
     const poolerVariants = buildSupabasePoolerHostVariants(baseDsn);
     const poolerPortVariants = buildSupabasePoolerPortVariants(baseDsn);
-
-    let ipv4HostDsn = baseDsn;
-    try {
-      ipv4HostDsn = (await ensureIpv4HostnameFn(baseDsn)) || baseDsn;
-    } catch {
-      ipv4HostDsn = baseDsn;
-    }
-    addCandidate(ipv4HostDsn === baseDsn ? baseName : `${baseName}+ipv4host`, ipv4HostDsn);
 
     let hostaddrDsn = baseDsn;
     try {

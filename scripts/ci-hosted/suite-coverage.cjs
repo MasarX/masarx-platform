@@ -4,15 +4,18 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { browserSuites, appSpeedConfig, listPlaywrightReport } = require('./tasks.cjs');
+const { appSpeedConfig } = require('./tasks.cjs');
+const { browserSuites } = require('./browser-servers.cjs');
+const { listPlaywrightReport, playwrightCases } = require('./playwright-terminal.cjs');
 const { shardFiles } = require('./pgtap.cjs');
 const { integrationInventory, integrationShardFiles, exceptionFile, hostedQaShard, hostedQaScripts } = require('./integration.cjs');
-const { verifyShardPartition } = require('./shard-completeness.cjs');
-const { checkCollection, checkAssignments, checkCommand } = require('./test-selection-guard.cjs');
-const { discoverJest, collectedIds } = require('./jest.cjs');
+const { verifyShardPartition, prLayout, evidence, partitionPlan, takeProofOutput } = require('./shard-completeness.cjs');
+const { checkAssignments, checkCommand } = require('./test-selection-guard.cjs');
+const { discoverJest, collectedIds, weightedJestShard } = require('./jest.cjs');
 const { checkDeadlines, bounded, runnerDeadline } = require('./test-deadlines.cjs');
 const { rollbackFiles } = require('./rollback.cjs');
 const { assertRunContext, fileEvidence } = require('./ui-jest-coverage.cjs');
+const { matrixAxisValues } = require('./hosted-workflow-budget.cjs');
 
 const policyPath = 'config/ci/test-suite-quarantine.json';
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -136,26 +139,35 @@ function listJson(command, args, options) {
   }));
 }
 
-function playwrightCases(report, config, leg, projects = []) {
-  const cases = [];
-  const files = report.suites.map(suite => path.resolve(report.config.rootDir, suite.file));
-  // spec.file may point to a shared registration helper. The top-level
-  // suite names the tracked entry point that Playwright actually selected.
-  function collect(suite, file) {
-    for (const spec of suite.specs) {
-      assert(spec.tests.length, 'Empty Playwright case in ' + spec.file);
-      for (const test of spec.tests) {
-        assert(typeof test.projectName === 'string', 'Missing Playwright project');
-        cases.push({ suite: 'playwright', job: config, project: test.projectName || 'default', leg,
-          file, id: spec.id, title: spec.title });
+// Every browser run in public-ci goes through the terminal-ID runner, directly
+// or through a tasks.cjs or browser-servers.cjs command that calls runPlaywright.
+const rawPlaywright = /(?:@playwright\/test|\bplaywright)(?:@[^\s/]+)?(?:\/cli(?:\.js)?)?(?:\s+--)*\s+test\b|\btest:(?:e2e|a11y|visual)\b/;
+const allowedTaskBrowserInstall = /return run\(process\.execPath,\s*\[require\.resolve\(['"`]@playwright\/test\/cli['"`]\),\s*['"`]install['"`],\s*['"`]--with-deps['"`],\s*['"`]chromium['"`]\]\);/;
+// Console V2 visual comparison runs its workspace script inside the digest-pinned Playwright image
+// (#683), outside the terminal runner. Only that image pin and that one call are exempt.
+const allowedTaskVisual = [
+  /const visualImage = 'mcr\.microsoft\.com\/playwright:v[\d.]+-noble@sha256:[0-9a-f]{64}';/,
+  /await visualRun\(update \? 'test:visual:update' : 'test:visual', process\.argv\.slice\(3\)\);/,
+];
+// runPlaywright and listPlaywrightReport are the only sanctioned entry points, so any other
+// playwright token (bin path, version pin, npx or shell string) is a raw run. Only the
+// terminal runner module and playwright.<name>.config files may be named.
+const rawTask = /@playwright\/test|\bplaywright\b(?!-terminal\.cjs\b|\.[\w-]+\.config\.(?:c?js|ts)\b)|\btest:(?:e2e|a11y|visual)\b/;
+function checkTerminalLegs(ci, tasksSource, browserServersSource = '') {
+  const raw = [];
+  for (const [job, { steps = [] }] of Object.entries(ci.jobs)) {
+    for (const { run } of steps) {
+      for (const line of logicalLines(run || '').split('\n')) {
+        const clean = line.replace(/['"`]/g, '');
+        if (rawPlaywright.test(clean)) raw.push(job);
       }
     }
-    for (const child of suite.suites || []) collect(child, file);
   }
-  report.suites.forEach((suite, index) => collect(suite, files[index]));
-  checkCollection({ cases, errors: report.errors, complete: report.stats?.skipped === cases.length }, files);
-  if (projects.length) assert.deepEqual(new Set(cases.map(row => row.project)), new Set(projects), 'Empty or unexpected Playwright project');
-  return cases;
+  assert.deepEqual(raw, [], 'Playwright leg without terminal-ID reconciliation in ' + raw.join(', '));
+  const strippedTasks = [allowedTaskBrowserInstall, ...allowedTaskVisual]
+    .reduce((source, allowed) => source.replace(allowed, ''), tasksSource);
+  assert(!rawTask.test(strippedTasks), 'tasks.cjs runs Playwright without terminal-ID reconciliation');
+  assert(!rawTask.test(browserServersSource), 'browser-servers.cjs runs Playwright without terminal-ID reconciliation');
 }
 
 function checkPreviewLegs(legs) {
@@ -252,7 +264,9 @@ function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
   // Match complete, uncommented run_browser calls in the corresponding shard, including filters.
   const lines = logicalLines(runner).split('\n').map(line => line.trim());
   assert(lines.includes('if "$@" > "$step_output" 2>&1; then'));
-  assert(lines.includes('PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$report" run_suite "$name" red "$report" "$@" --forbid-only --retries=0 --reporter=list,json'));
+  assert(lines.includes('local reporters=list,json'));
+  assert(lines.includes('if [[ $hosted == 1 ]]; then reporters+=",$PWD/scripts/ci/nightly-browser-reporter.cjs"; fi'));
+  assert(lines.includes('NIGHTLY_BROWSER_SUITE="$name" PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/$report" run_suite "$name" red "$report" "$@" --forbid-only --retries=0 --reporter="$reporters"'));
   function requireBrowser(shard, args) {
     const matches = lines.filter(line => /^run_browser '[^']+' [\w-]+ /.test(line)
       && line.replace(/^run_browser '[^']+' [\w-]+ /, '') === args + ' || :');
@@ -273,7 +287,7 @@ function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
     requireBrowser(portal, 'env ' + mode + 'FIELDOPS_WEB_EXPORT_DIR="$stack/fieldops-web" npm run test:e2e:fieldops --');
   }
   assert.match(runner, /^  first=\$\(find apps\/console-v2\/tests\/visual -type f .* -iname '\*\.spec\.\*' -o -iname '\*\.test\.\*' .* -print -quit\) \|\| exit 1$/m);
-  assert.equal(requireBrowser(portal, 'console_v2 true test:visual --'), 'if has_console_v2_visual_specs; then');
+  assert.equal(requireBrowser(portal, 'node scripts/ci-hosted/tasks.cjs visual-compare'), 'if has_console_v2_visual_specs; then');
   assert(lines.includes('npm run "$script" --workspace @masarx/console-v2 "$@"'));
   const consoleScript = 'playwright test --config=playwright.e2e.config.ts';
   assert.equal(visual['test:e2e:console:seed'], consoleScript + ' --grep-invert @live-readiness');
@@ -282,7 +296,7 @@ function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
   checkCommand(visual['test:a11y']);
   checkCommand(visual.test);
   assert.equal(visual['test:visual'], 'playwright test --config=' + path.basename(visualConfig));
-  // Snapshot maintenance uses the identical config. public-ci's visual-baselines targets legacy apps.
+  // Snapshot maintenance uses the identical config: public-ci's visual-baselines job runs this update script.
   assert.equal(visual['test:visual:update'], visual['test:visual'] + ' --update-snapshots');
   assert(require('../ci/nightly-result.cjs').configuredExclusions().some(row => row.suites?.includes('test:visual:update')));
 }
@@ -330,12 +344,32 @@ function nightlyCoverage(files, covered) {
     'apps/console-v2/package.json#test:visual', 'apps/console-v2/package.json#test:visual:update']) covered.add(entry);
 }
 
+function jestInventory(lane, files, shards, listJest, base) {
+  const assignments = shards.map(index => {
+    const shard = index + '/' + shards.length;
+    return weightedJestShard(files, shard, lane, base) ?? listJest('--shard=' + shard)
+      .map(file => path.relative(process.cwd(), file).split(path.sep).join('/'));
+  });
+  if (lane === 'ui') return checkUiShards(files, assignments).map(fileEvidence);
+  verifyShardPartition(files, assignments, { label: 'Unit Jest', minShards: 2 });
+  return assignments.map(evidence);
+}
+
 function ciCoverage(files, quarantine) {
   const ci = workflow('public-ci');
   const deploy = workflow('deploy');
   const covered = new Set();
   let uiFiles;
   let uiShards;
+  const partitions = {};
+  const logicalShards = suite => {
+    const { job, legs } = prLayout[suite];
+    const prMatrix = matrixAxisValues(ci.jobs[job].strategy.matrix.shard, 'pull_request');
+    const fullMatrix = matrixAxisValues(ci.jobs[job].strategy.matrix.shard, 'schedule');
+    assert.deepEqual(prMatrix.map(String), [...new Set(legs)], 'Wrong runner matrix for ' + suite);
+    assert.deepEqual(fullMatrix.map(String), legs.map((_, index) => String(index + 1)), 'Wrong full-suite runner matrix for ' + suite);
+    return legs.map((_, index) => index + 1);
+  };
   const browserFiles = new Set();
   const step = (job, command) => ciStep(ci, job, command, 'ci-gate');
   const addScripts = (manifest, scripts) => scripts.forEach(name => covered.add(manifest + '#' + name));
@@ -343,7 +377,7 @@ function ciCoverage(files, quarantine) {
   for (const [job, kind, config, command] of [
     ['unit', 'unit', 'jest.config.unit.js', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit'],
     ['ui', 'ui', 'jest.config.ui.js', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui'],
-    ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'node scripts/ci-hosted/jest.cjs ui:fieldops'],
+    ['ui', 'ui:fieldops', 'jest.config.ui.fieldops.js', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/jest.cjs" ui:fieldops'],
   ]) {
     step(job, command);
     checkCommand(readJson('package.json').scripts['test:' + kind]);
@@ -351,16 +385,14 @@ function ciCoverage(files, quarantine) {
     const inventory = listJest();
     const coveredFiles = addFiles(covered, inventory);
     if (kind === 'ui:fieldops') {
-      collectedIds(discoverJest('test:' + kind, kind, process.env), coveredFiles, process.cwd());
-    } else if (kind === 'unit') {
-      const shards = ci.jobs[job].strategy.matrix.shard;
-      verifyShardPartition(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)),
-        { label: 'Unit Jest', minShards: 2 });
-    } else if (kind === 'ui') {
-      const shards = ci.jobs[job].strategy.matrix.shard;
-      uiShards = checkUiShards(inventory, shards.map(index => listJest('--shard=' + index + '/' + shards.length)))
-        .map(files => fileEvidence(files.map(file => path.relative(process.cwd(), file).split(path.sep).join('/'))));
-      uiFiles = coveredFiles.sort();
+      const ids = collectedIds(discoverJest('test:' + kind, kind, process.env), coveredFiles, process.cwd());
+      partitions[kind] = [{ files: evidence(coveredFiles), ids: evidence(ids) }];
+    } else {
+      partitions[kind] = jestInventory(kind, coveredFiles, logicalShards(kind), listJest);
+      if (kind === 'ui') {
+        uiShards = partitions.ui;
+        uiFiles = coveredFiles.sort();
+      }
     }
     covered.add('config/tooling/' + config);
     addScripts('package.json', ['test:' + kind]);
@@ -377,16 +409,24 @@ function ciCoverage(files, quarantine) {
   addScripts('package.json', loadScripts);
 
   const workspace = 'apps/console-v2';
-  const vitest = step('ui', 'node scripts/ci-hosted/vitest.cjs ${{ matrix.shard }}/${{ strategy.job-total }}');
+  const vitest = step('ui', 'node "$RUNNER_TEMP/guards/scripts/ci-hosted/vitest.cjs" ${{ matrix.shard }}/${{ strategy.job-total }}');
   checkCommand(readJson(workspace + '/package.json').scripts.test);
-  const consoleV2Files = addFiles(covered, listJson(process.execPath,
-    [path.resolve(__dirname, 'vitest-discovery.cjs'), ...ci.jobs.ui.strategy.matrix.shard.map(String)], {
+  const discovery = listJson(process.execPath,
+    [path.resolve(__dirname, 'vitest-discovery.cjs'), ...logicalShards('vitest').map(String)], {
       cwd: workspace, env: { ...process.env, ...vitest.env }, timeout: 480000,
-    }));
+    });
+  const consoleV2Files = addFiles(covered, discovery.files);
+  partitions.vitest = discovery.assignments;
   covered.add(workspace + '/vitest.config.ts');
   addScripts(workspace + '/package.json', ['test', 'test:watch', 'test:coverage']);
 
-  const preview = step('ui', 'SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
+  checkTerminalLegs(
+    ci,
+    fs.readFileSync(path.join(__dirname, 'tasks.cjs'), 'utf8'),
+    fs.readFileSync(path.join(__dirname, 'browser-servers.cjs'), 'utf8'),
+  );
+  const terminalRunner = 'node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |';
+  const preview = step('ui', 'SWEEP_LOCALE="$locale" ' + terminalRunner);
   const localeLoop = [...preview.run.matchAll(/^for locale in (.+); do$/gm)];
   assert.equal(localeLoop.length, 1, 'Missing or duplicate preview locale loop');
   const locales = localeLoop[0][1].split(' ');
@@ -403,11 +443,11 @@ function ciCoverage(files, quarantine) {
   // identities across locales so a substitution at equal counts still fails.
   checkPreviewLegs(legs);
   addFiles(browserFiles, legs.flat().map(row => row.file));
-  const journeyStep = step('ui', 'node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |');
+  const journeyStep = step('ui', terminalRunner);
   addFiles(browserFiles, playwrightFiles('scripts/ci-hosted/preview-sweep.config.cjs', { ...sweepEnv, ...journeyStep.env }));
 
   for (const [suite, config] of Object.entries(browserSuites)) {
-    const browser = step('e2e', 'node scripts/ci-hosted/tasks.cjs ' + suite);
+    const browser = step('e2e', 'exec node scripts/ci-hosted/browser-servers.cjs ' + suite);
     addFiles(browserFiles, playwrightFiles(config, { ...process.env, ...browser.env }));
     covered.add(config);
   }
@@ -480,6 +520,9 @@ function ciCoverage(files, quarantine) {
 
   step('visual-baselines', 'node scripts/ci-hosted/tasks.cjs visual-preflight');
   step('visual-baselines', 'node scripts/ci-hosted/tasks.cjs visual');
+  // Ready PRs touching Console V2 inputs and every full run compare the committed baselines.
+  step('console-v2-visual', 'node scripts/ci-hosted/tasks.cjs visual-compare');
+  addFiles(browserFiles, playwrightFiles(visualConfig, process.env));
   assert.equal(ci.jobs['signed-in-browser'].uses, './.github/workflows/signed-in-browser.yml');
   assert(ci.jobs['ci-gate'].needs.includes('signed-in-browser'));
   nightlyCoverage(files, browserFiles);
@@ -555,13 +598,15 @@ function ciCoverage(files, quarantine) {
       for (const file of testFiles) covered.add(file);
     }
   }
-  return { covered, consoleV2Files, uiFiles, uiShards };
+  return { covered, consoleV2Files, uiFiles, uiShards, partitions };
 }
 
 function main() {
   const publishUiInventory = process.env.UI_REQUESTED === 'true';
-  const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, GITHUB_OUTPUT: output } = process.env;
-  if (publishUiInventory) assertRunContext(run, sha);
+  const { GITHUB_RUN_ID: run, GITHUB_SHA: sha } = process.env;
+  const publishPartitions = process.env.PR_PARTITION_PROOF === 'true';
+  if (publishUiInventory || publishPartitions) assertRunContext(run, sha);
+  const output = publishPartitions ? takeProofOutput() : process.env.GITHUB_OUTPUT;
   selfCheck();
   if (process.argv[2] === '--self-check') return;
   const flakes = require('../ops/ci/ui-flake-quarantine.js').loadUiFlakeQuarantine();
@@ -574,12 +619,21 @@ function main() {
   const discovered = inventory(files);
   checkDeadlines(files);
   const quarantine = readJson(policyPath);
-  const { covered, consoleV2Files, uiFiles, uiShards } = ciCoverage(files, quarantine);
+  const { covered, consoleV2Files, uiFiles, uiShards, partitions } = ciCoverage(files, quarantine);
   const errors = coverageErrors(discovered, covered, quarantine, new Date().toISOString().slice(0, 10));
   if (errors.length) throw new Error(errors.join('\n'));
-  if (publishUiInventory) {
+  if (publishUiInventory || publishPartitions) {
     const checkout = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     if (checkout !== sha) throw new Error('Invalid Ui Jest inventory checkout');
+  }
+  if (publishPartitions) {
+    const provenance = JSON.parse(process.env.GATE_PROVENANCE);
+    for (const suite of ['ui:fieldops', 'vitest']) {
+      partitions[suite] = partitionPlan(provenance, suite, partitions[suite]);
+    }
+    fs.appendFileSync(output, 'partition_inventory=' + JSON.stringify({ provenance, ...partitions }) + '\n');
+  }
+  if (publishUiInventory) {
     fs.mkdirSync('ci-reports', { recursive: true });
     fs.writeFileSync('ci-reports/ui-inventory.json', JSON.stringify({ sha, files: uiFiles }));
     if (output) fs.appendFileSync(output, `ui_inventory=${JSON.stringify({ provenance: JSON.parse(process.env.GATE_PROVENANCE), run, sha, shards: uiShards })}\n`);
@@ -598,4 +652,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { checkPreviewLegs, playwrightCases, inventory, hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };
+module.exports = { jestInventory, checkPreviewLegs, checkTerminalLegs, playwrightCases, inventory, hostedQaCoverage, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory };

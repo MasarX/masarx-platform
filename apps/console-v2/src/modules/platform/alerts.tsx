@@ -625,9 +625,9 @@ function ConditionEditor({ rule, triggers, onSave, onCancel }: ConditionBuilderP
     <div className="wf-cond-builder" data-testid="alerts-cond-builder">
       <p className="state__hint">
         {t('platformAlerts.conditionEditor.visualConditionBuilder')}{' '}
-        <span className="mono">{t('platformAlerts.conditionEditor.alertRulesCondition')}</span>{' '}
+        {t('platformAlerts.conditionEditor.alertRulesCondition')}{' '}
         {t('platformAlerts.conditionEditor.whenRoundTrippable')}{' '}
-        <span className="mono">{t('platformAlerts.conditionEditor.workflowBindings')}</span>.
+        {t('platformAlerts.conditionEditor.workflowBindings')}.
       </p>
       <div className="wf-cond-builder__grid">
         <div className="wf-cond-builder__main">
@@ -801,7 +801,6 @@ function TestRuleBody({ rule, triggers }: TestRuleBodyProps) {
             label={t('platformAlerts.testRuleBody.alertRuleTestPayload')}
             kind="danger"
             size="xs"
-            className="mono"
           />
         ) : null}
         {!parsed.ok ? (
@@ -1389,7 +1388,7 @@ export function AlertsModule() {
           </div>
           <div className="state__hint" style={{ padding: '8px 4px 0' }}>
             {t('platformAlerts.alertsModule.routesThrough')}{' '}
-            <span className="mono">{t('platformAlerts.alertsModule.alertsCreateRule')}</span>{' '}
+            {t('platformAlerts.alertsModule.alertsCreateRule')}{' '}
             {t('platformAlerts.alertsModule.whenConnectedPreviewOnly')}
           </div>
         </div>

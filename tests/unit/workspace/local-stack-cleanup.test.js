@@ -3,7 +3,7 @@ jest.mock('fs', () => ({
   existsSync: jest.fn().mockReturnValue(false),
   mkdirSync: jest.fn(),
   readFileSync: jest.fn(),
-  realpathSync: jest.fn(jest.requireActual('fs').realpathSync),
+  realpathSync: jest.fn(),
   writeFileSync: jest.fn(),
 }));
 
