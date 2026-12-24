@@ -42,6 +42,9 @@ updates:
         versions: ['>=19.3.0 <20.0.0']
       - dependency-name: '@types/react-dom'
         versions: ['>=19.3.0 <20.0.0']
+      # Expo SDK 55 supports react-native-web 0.21; 0.22 is a breaking, ES-module-only release.
+      - dependency-name: react-native-web
+        versions: ['>=0.22.0 <1.0.0']
       # Expo SDK 56 and later need a coordinated upgrade of the native packages.
       - dependency-name: expo
         versions: ['>=56.0.0']

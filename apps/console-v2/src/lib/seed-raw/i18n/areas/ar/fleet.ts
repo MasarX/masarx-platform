@@ -68,7 +68,6 @@ const messages: CatalogShape<typeof English> = {
       newDriver: 'سائق جديد',
       usersLoading: 'جارٍ تحميل مستخدمي المستأجر قبل إنشاء السائق.',
       reviewApplicationsLabel: 'مراجعة طلبات السائقين',
-      reviewApplications: 'مراجعة الطلبات',
       suspendDriver: 'إيقاف السائق',
       reinstateDriver: 'إعادة تفعيل السائق',
       suspend: 'إيقاف',

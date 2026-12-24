@@ -29,30 +29,30 @@ describe('dependency security foundation', () => {
 
     expect(consoleManifest.dependencies).toMatchObject({
       '@swc/helpers': '0.5.24',
-      next: '16.4.6',
+      next: '16.5.3',
       'next-intl': '4.15.1',
       zod: '4.6.7',
     });
     expect(portalManifest.dependencies).toMatchObject({
       '@swc/helpers': '0.5.24',
-      next: '16.4.6',
+      next: '16.5.3',
       'next-intl': '4.15.1',
       zod: '4.6.7',
     });
-    expect(uiManifest.peerDependencies.next).toBe('^16.4.6');
+    expect(uiManifest.peerDependencies.next).toBe('^16.5.3');
     expect(uiManifest.dependencies['@hookform/resolvers']).toBe('5.2.2');
     expect(uiManifest.dependencies.zod).toBe('4.6.7');
     expect(root.devDependencies).toMatchObject({
-      '@next/bundle-analyzer': '16.4.6',
+      '@next/bundle-analyzer': '16.5.3',
       '@swc/helpers': '0.5.24',
       '@xmldom/xmldom': '0.9.12',
-      '@next/bundle-analyzer': '16.4.6',
+      '@next/bundle-analyzer': '16.5.3',
       'brace-expansion': '2.1.7',
-      'eslint-config-next': '16.4.6',
+      'eslint-config-next': '16.5.3',
       esbuild: '^0.28.2',
       nx: '22.7.12',
-      postcss: '8.5.34',
-      sharp: '0.35.5',
+      postcss: '8.5.35',
+      sharp: '0.35.6',
       undici: '6.29.1',
     });
     expect(root.overrides['@expo/plist']).toEqual({
@@ -121,7 +121,7 @@ describe('dependency security foundation', () => {
   test('materializes the exact supported dependency graph in package-lock.json', () => {
     const lock = readJson('package-lock.json');
 
-    expect(lock.packages['node_modules/next'].version).toBe('16.4.6');
+    expect(lock.packages['node_modules/next'].version).toBe('16.5.3');
     expect(lock.packages['node_modules/next-intl'].version).toBe('4.15.1');
     expect(lock.packages['node_modules/nx'].version).toBe('22.7.12');
     expect(semver.satisfies(lock.packages['node_modules/postcss'].version, '^8.5.23')).toBe(true);
