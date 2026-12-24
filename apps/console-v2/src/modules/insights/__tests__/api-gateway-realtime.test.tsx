@@ -406,6 +406,12 @@ describe('api-gateway · realtime live-tail (Phase F)', () => {
 
   // ── 5. LIVE mode · canonical projection refresh while live-tail is running
   it('renders newly arrived request projections while live-tail is running', async () => {
+    // Request confirmation is one of the columns the operator turns on.
+    localStorage.setItem('console-v2.columns.api_gateway_requests', '1');
+    localStorage.setItem('demo-v2.view.api_gateway_requests', JSON.stringify({
+      activeViewId: 'default',
+      views: { default: { name: 'Default', cols: { request_id: { hidden: false } } } },
+    }));
     vi.stubEnv('VITE_REALTIME_ENABLED', 'true');
     mockClient = makeFakeClient();
     vi.useFakeTimers({ shouldAdvanceTime: true });

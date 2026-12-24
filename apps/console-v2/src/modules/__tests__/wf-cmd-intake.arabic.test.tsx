@@ -14,6 +14,7 @@ import enPlatformCommands from '@/lib/seed-raw/i18n/areas/en/platform-commands';
 import arPlatformCommands from '@/lib/seed-raw/i18n/areas/ar/platform-commands';
 import enIntegrationsIntake from '@/lib/seed-raw/i18n/areas/en/integrations-intake';
 import arIntegrationsIntake from '@/lib/seed-raw/i18n/areas/ar/integrations-intake';
+import arIntakeScreens from '@/lib/seed-raw/i18n/areas/ar/integrations-intake-screens';
 import arRoutes from '@/lib/seed-raw/i18n/areas/ar/routes';
 import {
   openWorkflowRunContextDrawer,
@@ -232,9 +233,9 @@ describe('workflow-run-context, platform/commands, and ExternalIntakeWorkspaceTo
       expect(screen.getByRole('group', { name: 'Test intake actions' })).toBeInTheDocument();
       expect(screen.getByRole('group', { name: 'Review intake actions' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Open Sources & tokens' })).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'Open Inbox failures & replay' })).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'Open API requests & replay' })).toBeEnabled();
-      expect(screen.getByRole('button', { name: 'Open API auth failures' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Inbound requests, current step' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Open API requests' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Open Sign-in failures' })).toBeEnabled();
     });
 
     it('renders AR workspace toolbar groups and actions without English leakage', () => {
@@ -246,7 +247,9 @@ describe('workflow-run-context, platform/commands, and ExternalIntakeWorkspaceTo
       const setupGroup = fill(arToolbar.groupAria, { group: arToolbar.groups.setup });
       const reviewGroup = fill(arToolbar.groupAria, { group: arToolbar.groups.review });
       const sourcesBtn = fill(arToolbar.openActionAria, { action: arTitles['/integrations/sources'] });
-      const inboxBtn = fill(arToolbar.openActionAria, { action: arToolbar.actions.inboxFailuresReplay });
+      const inboxBtn = fill(arIntakeScreens.intakeScreens.currentStep, {
+        action: arToolbar.actions.inboxFailuresReplay,
+      });
       const apiReqBtn = fill(arToolbar.openActionAria, { action: arToolbar.actions.apiRequestsReplay });
       const apiAuthBtn = fill(arToolbar.openActionAria, { action: arToolbar.actions.apiAuthFailures });
 

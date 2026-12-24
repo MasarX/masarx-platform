@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { pickGatewayFilter } from './api-gateway-filters';
 import { renderWithProviders } from '@/test/render';
 import * as api from '@/lib/api';
 import { ApiGatewayModule } from '../api-gateway';
@@ -148,9 +149,7 @@ describe('api-gateway provider latency (#649)', () => {
       await waitFor(() => {
         expect(screen.getByTestId('api-gateway-filter-bar')).toBeInTheDocument();
       });
-      const allRangeBtn = document.querySelector('[data-range="all"]') as HTMLButtonElement;
-      expect(allRangeBtn).not.toBeNull();
-      fireEvent.click(allRangeBtn);
+      pickGatewayFilter('Time', 'all');
 
       await waitFor(() => {
         expect(document.querySelector('.dt__table tbody tr')).not.toBeNull();
