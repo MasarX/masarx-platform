@@ -41,6 +41,7 @@ export async function openScreen(page: Page, variant: Variant, route: string) {
   await page.waitForSelector('main, [role="main"]', { state: 'attached', timeout: 15_000 });
   await expect(page.locator('html')).toHaveAttribute('data-theme', variant.theme);
   await expect(page.locator('html')).toHaveAttribute('lang', variant.locale);
+  await expect(page.locator('html')).toHaveAttribute('dir', variant.locale === 'ar' ? 'rtl' : 'ltr');
   await expect(page.locator('main .main__inner > *').first()).toBeVisible();
   // Screens show a loading StateView before their data arrives; measure the loaded screen, not the placeholder.
   await expect(page.locator('main .state--loading')).toHaveCount(0, { timeout: 15_000 });
