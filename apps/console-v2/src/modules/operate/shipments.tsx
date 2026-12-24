@@ -2894,7 +2894,7 @@ function TimelineTab({ shipmentId }: { shipmentId: string }) {
         return (
           <div key={`${row.time}-${i}`} className={`timeline__row ${isPending ? 'is-pending' : ''}`}>
             <span className="timeline__node" />
-            <span className="timeline__time mono">
+            <span className="timeline__time">
               {fmtDateTime(row.time, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
             </span>
             <div className="timeline__body">

@@ -114,6 +114,14 @@ export function ShipmentSections({ sections, initialSection, overview }: Shipmen
             id={moreId}
             hidden={!moreOpen}
             className="shipment-panel__more"
+            onKeyDown={(event) => {
+              const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+              if (!step) return;
+              event.preventDefault();
+              const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'));
+              const from = tabs.indexOf(event.target as HTMLElement);
+              tabs[(from + step + tabs.length) % tabs.length]?.focus();
+            }}
             onBlur={(event) => {
               const next = event.relatedTarget as Node | null;
               if (next && !event.currentTarget.contains(next) && next !== moreButtonRef.current) setMoreOpen(false);

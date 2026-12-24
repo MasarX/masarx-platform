@@ -42,6 +42,17 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Keep label and value on the same edge when one of them reads the other way. */
+.shipment-panel .kvgrid__row > * {
+  justify-self: start;
+  max-width: 100%;
+}
+.shipment-panel .kvgrid__val:has(input) {
+  justify-self: stretch;
+}
+[dir="rtl"] .shipment-panel .kvgrid__key {
+  direction: rtl;
+}
 /* Service and currency are words, not states. */
 .shipment-panel__refs .chip {
   padding: 0;
@@ -148,12 +159,16 @@
   position: absolute;
   inset-block-start: 100%;
   inset-inline-end: 0;
+  width: max-content;
   min-width: 200px;
   padding: var(--s-1);
   border: 1px solid var(--line);
   border-radius: var(--r-3);
   background: var(--paper-raise);
   box-shadow: var(--shadow-pop);
+}
+.shipment-panel__more [role="tablist"] {
+  display: grid;
 }
 .shipment-panel__more .rail-tab {
   width: 100%;
@@ -168,6 +183,8 @@
   grid-template-columns: 18px 120px minmax(0, 1fr);
 }
 .shipment-panel .timeline__time {
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-2xs);
 }
 .shipment-panel .timeline__body {
@@ -192,6 +209,10 @@
 }
 
 @media (max-width: 720px) {
+  .drawer:has(.shipment-panel) {
+    width: 100vw;
+    max-width: none;
+  }
   .shipment-panel .rail-tab,
   .shipment-panel__more-button,
   .shipment-panel__next {
@@ -209,7 +230,10 @@
   }
   .shipment-panel-footer {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .shipment-panel-footer .btn > svg {
+    display: none;
   }
   .shipment-panel-footer .btn {
     width: 100%;
