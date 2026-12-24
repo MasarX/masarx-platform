@@ -45,8 +45,11 @@ describe('UsersModule in Arabic', () => {
 
     const [title] = await screen.findAllByText(ar.platformUsers.usersModule.titleAccent);
     expect(findUntranslated(title)).toEqual([]);
-    const [copy] = await screen.findAllByText(ar.platformUsers.usersModule.totalUsers);
-    expect(findUntranslated(copy)).toEqual([]);
+    for (const status of ['all', 'active', 'invited', 'suspended'] as const) {
+      const filter = await screen.findByTestId(`users-status-${status}`);
+      expect(filter).toHaveTextContent(ar.platformUsers.status[status]);
+      expect(findUntranslated(filter)).toEqual([]);
+    }
   });
 
   it('shows the denied state in Arabic', async () => {
