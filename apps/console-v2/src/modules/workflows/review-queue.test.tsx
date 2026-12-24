@@ -68,7 +68,10 @@ async function activateTask(user: ReturnType<typeof userEvent.setup>, taskId: st
   return row;
 }
 
-async function selectVisibleTasks(user: ReturnType<typeof userEvent.setup>, count: number): Promise<string[]> {
+async function selectVisibleTasks(
+  user: ReturnType<typeof userEvent.setup>,
+  count: number,
+): Promise<string[]> {
   await user.click(screen.getByRole('button', { name: /^All/i }));
   await waitFor(() => {
     expect(screen.getAllByRole('checkbox', { name: /Select task/i }).length).toBeGreaterThanOrEqual(count);
@@ -117,7 +120,9 @@ describe('ReviewQueueModule', () => {
     try {
       renderWithProviders(<ReviewQueueModule />, { capabilities: ['audit_log.read'] });
 
-      expect(await screen.findByText(/You do not have permission to view the review queue/i)).toBeInTheDocument();
+      expect(
+        await screen.findByText(/You do not have permission to view the review queue/i),
+      ).toBeInTheDocument();
       await waitFor(() => {
         const resources = listSpy.mock.calls.map(([resource]) => resource);
         expect(tasksSpy).not.toHaveBeenCalled();
@@ -252,7 +257,9 @@ describe('ReviewQueueModule', () => {
     });
     expect(within(timeline).getByText(/Amount 64.5 SAR/i)).toBeInTheDocument();
     expect(within(timeline).getByText(/Reference BrowserCashierCloseout20260521/i)).toBeInTheDocument();
-    expect(timeline.textContent).not.toMatch(/task_events|audit_log\.read|Audit activity permission required/i);
+    expect(timeline.textContent).not.toMatch(
+      /task_events|audit_log\.read|Audit activity permission required/i,
+    );
     listSpy.mockRestore();
   });
 
@@ -416,22 +423,26 @@ describe('ReviewQueueModule', () => {
     let claimed = false;
     const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) => {
       const rows = await realTasks(filters);
-      return rows.map((row) => row.id === 'tsk_2902' && claimed
-        ? { ...row, status: 'assigned', assigned_to: 'usr_admin_rashed' }
-        : row);
+      return rows.map((row) =>
+        row.id === 'tsk_2902' && claimed
+          ? { ...row, status: 'assigned', assigned_to: 'usr_admin_rashed' }
+          : row,
+      );
     });
     const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
       if (resource === 'task_events') {
         return {
           rows: claimed
-            ? [{
-                id: 'tev_claim_readback_2902',
-                task_id: 'tsk_2902',
-                event_type: 'assigned',
-                actor_user_id: 'usr_admin_rashed',
-                payload: { idempotency_key: 'console-review-queue:claim:tsk_2902:usr_admin_rashed' },
-                created_at: new Date().toISOString(),
-              }]
+            ? [
+                {
+                  id: 'tev_claim_readback_2902',
+                  task_id: 'tsk_2902',
+                  event_type: 'assigned',
+                  actor_user_id: 'usr_admin_rashed',
+                  payload: { idempotency_key: 'console-review-queue:claim:tsk_2902:usr_admin_rashed' },
+                  created_at: new Date().toISOString(),
+                },
+              ]
             : [],
           total: claimed ? 1 : 0,
           page: 0,
@@ -467,7 +478,7 @@ describe('ReviewQueueModule', () => {
       expect(within(readback).getByText(/^Claim$/i)).toBeInTheDocument();
       expect(within(readback).getByText(/Task confirmed/i)).toBeInTheDocument();
       expect(within(readback).getByText(/Activity recorded/i)).toBeInTheDocument();
-      expect(within(readback).getByText(/Assignment confirmed usr_admin_rashed/i)).toBeInTheDocument();
+      expect(within(readback).getByText(/Assignment confirmed Rashed Al-Otaibi/i)).toBeInTheDocument();
       const timeline = await screen.findByTestId('wf-rq-audit-activity');
       expect(within(timeline).getByText(/Assigned - Task event/i)).toBeInTheDocument();
     } finally {
@@ -483,12 +494,12 @@ describe('ReviewQueueModule', () => {
     const realList = apiMod.ui_list_resource_v1;
     const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) => {
       const rows = await realTasks(filters);
-      return rows.map((row) => row.id === 'tsk_2902'
-        ? { ...row, status: 'open', assigned_to: null }
-        : row);
+      return rows.map((row) => (row.id === 'tsk_2902' ? { ...row, status: 'open', assigned_to: null } : row));
     });
     let finishUsers!: () => void;
-    const pendingUsers = new Promise<void>((resolve) => { finishUsers = resolve; });
+    const pendingUsers = new Promise<void>((resolve) => {
+      finishUsers = resolve;
+    });
     const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
       if (resource === 'users') {
         await pendingUsers;
@@ -523,9 +534,7 @@ describe('ReviewQueueModule', () => {
     let failUsers = false;
     const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) => {
       const rows = await realTasks(filters);
-      return rows.map((row) => row.id === 'tsk_2902'
-        ? { ...row, status: 'open', assigned_to: null }
-        : row);
+      return rows.map((row) => (row.id === 'tsk_2902' ? { ...row, status: 'open', assigned_to: null } : row));
     });
     const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
       if (resource === 'users' && failUsers) throw new Error('Users refetch failed');
@@ -541,14 +550,16 @@ describe('ReviewQueueModule', () => {
 
       failUsers = true;
       await act(async () => {
-        await expect(queryClient.refetchQueries(usersQuery, { throwOnError: true })).rejects.toThrow('Users refetch failed');
+        await expect(queryClient.refetchQueries(usersQuery, { throwOnError: true })).rejects.toThrow(
+          'Users refetch failed',
+        );
       });
 
       await activateTask(user, 'TSK-2902');
       await user.click(screen.getByRole('button', { name: /^\+ Assign$/i }));
       expect(screen.queryByText('User selection is not available')).not.toBeInTheDocument();
       const picker = screen.getByRole('combobox', { name: /Assign review task user/i });
-      expect(within(picker).getByRole('option', { name: /usr_ops_admin_layla/i })).toBeInTheDocument();
+      expect(within(picker).getByRole('option', { name: /Layla Bin Saeed/i })).toBeInTheDocument();
     } finally {
       listSpy.mockRestore();
       tasksSpy.mockRestore();
@@ -563,22 +574,26 @@ describe('ReviewQueueModule', () => {
     let assigned = false;
     const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) => {
       const rows = await realTasks(filters);
-      return rows.map((row) => row.id === 'tsk_2902'
-        ? { ...row, status: assigned ? 'assigned' : 'open', assigned_to: assigned ? pickedAssignee : null }
-        : row);
+      return rows.map((row) =>
+        row.id === 'tsk_2902'
+          ? { ...row, status: assigned ? 'assigned' : 'open', assigned_to: assigned ? pickedAssignee : null }
+          : row,
+      );
     });
     const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
       if (resource === 'task_events') {
         return {
           rows: assigned
-            ? [{
-                id: 'tev_assign_readback_2902',
-                task_id: 'tsk_2902',
-                event_type: 'assigned',
-                actor_user_id: 'usr_admin_rashed',
-                payload: { idempotency_key: `console-review-queue:assign:tsk_2902:${pickedAssignee}` },
-                created_at: new Date().toISOString(),
-              }]
+            ? [
+                {
+                  id: 'tev_assign_readback_2902',
+                  task_id: 'tsk_2902',
+                  event_type: 'assigned',
+                  actor_user_id: 'usr_admin_rashed',
+                  payload: { idempotency_key: `console-review-queue:assign:tsk_2902:${pickedAssignee}` },
+                  created_at: new Date().toISOString(),
+                },
+              ]
             : [],
           total: assigned ? 1 : 0,
           page: 0,
@@ -607,22 +622,29 @@ describe('ReviewQueueModule', () => {
       const assignButton = screen.getByRole('button', { name: /^\+ Assign$/i });
       await waitFor(() => expect(assignButton).toBeEnabled());
       await user.click(assignButton);
-      await user.selectOptions(screen.getByRole('combobox', { name: /Assign review task user/i }), pickedAssignee);
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: /Assign review task user/i }),
+        pickedAssignee,
+      );
       await user.click(screen.getByRole('button', { name: /^Assign$/i }));
 
       await waitFor(() => {
-        expect(assignSpy).toHaveBeenCalledWith(expect.objectContaining({
-          task_id: 'tsk_2902',
-          assigned_to: pickedAssignee,
-        }));
-        expect(screen.getByText(pickedAssignee)).toBeInTheDocument();
+        expect(assignSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            task_id: 'tsk_2902',
+            assigned_to: pickedAssignee,
+          }),
+        );
+        expect(
+          within(document.querySelector('.wf-rq-detail') as HTMLElement).getByText('Layla Bin Saeed'),
+        ).toBeInTheDocument();
       });
       const readback = await screen.findByTestId('wf-rq-task-readback');
       expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument();
       expect(within(readback).getByText(/^Assign$/i)).toBeInTheDocument();
       expect(within(readback).getByText(/Task confirmed/i)).toBeInTheDocument();
       expect(within(readback).getByText(/Activity recorded/i)).toBeInTheDocument();
-      expect(within(readback).getByText(new RegExp(`Assignment confirmed ${pickedAssignee}`, 'i'))).toBeInTheDocument();
+      expect(within(readback).getByText(/Assignment confirmed Layla Bin Saeed/i)).toBeInTheDocument();
       const timeline = await screen.findByTestId('wf-rq-audit-activity');
       expect(within(timeline).getByText(/Assigned - Task event/i)).toBeInTheDocument();
     } finally {
@@ -675,7 +697,7 @@ describe('ReviewQueueModule', () => {
       expect(screen.queryByTestId('wf-rq-action-resolve')).toBeNull();
       const primaryAction = screen.getByRole('button', { name: /^No task action$/i });
       expect(primaryAction).toBeDisabled();
-      expect(primaryAction).toHaveAttribute('title', 'No row-allowed task action is available');
+      expect(primaryAction).toHaveAttribute('title', 'No action is allowed for this task');
       await user.click(primaryAction);
 
       await waitFor(() => {
@@ -688,25 +710,21 @@ describe('ReviewQueueModule', () => {
 
   it('single Resolve follows the row-driven action and wakes the linked workflow', async () => {
     const user = userEvent.setup();
-    const transitionSpy = vi
-      .spyOn(apiMod, 'transition_task_v1')
-      .mockResolvedValueOnce({
-        ok: true,
-        task: {
-          id: 'tsk_wh_dispatch_0476',
-          task_id: 'TSK-WH-DISPATCH-0476',
-          status: 'completed',
-          allowed_actions: [],
-        },
-      });
-    const progressSpy = vi
-      .spyOn(apiMod, 'progress_workflow_run_until_wait_v1')
-      .mockResolvedValue({
-        workflow_run_id: 'wfr_wh_0476',
-        workflow_status: 'completed',
-        canonical_entrypoint: 'progress_workflow_run_until_wait_v1',
-        step_results: [],
-      } as never);
+    const transitionSpy = vi.spyOn(apiMod, 'transition_task_v1').mockResolvedValueOnce({
+      ok: true,
+      task: {
+        id: 'tsk_wh_dispatch_0476',
+        task_id: 'TSK-WH-DISPATCH-0476',
+        status: 'completed',
+        allowed_actions: [],
+      },
+    });
+    const progressSpy = vi.spyOn(apiMod, 'progress_workflow_run_until_wait_v1').mockResolvedValue({
+      workflow_run_id: 'wfr_wh_0476',
+      workflow_status: 'completed',
+      canonical_entrypoint: 'progress_workflow_run_until_wait_v1',
+      step_results: [],
+    } as never);
 
     try {
       await mountAndWait();
@@ -752,14 +770,12 @@ describe('ReviewQueueModule', () => {
     const sessionSpy = vi
       .spyOn(apiMod, 'open_ops_session_v1')
       .mockResolvedValueOnce({ ops_session_id: 'ops_cod_handover_1', created: true });
-    const progressSpy = vi
-      .spyOn(apiMod, 'progress_workflow_run_until_wait_v1')
-      .mockResolvedValue({
-        workflow_run_id: 'wfr_cod_4521',
-        workflow_status: 'in_progress',
-        canonical_entrypoint: 'progress_workflow_run',
-        step_results: [],
-      } as never);
+    const progressSpy = vi.spyOn(apiMod, 'progress_workflow_run_until_wait_v1').mockResolvedValue({
+      workflow_run_id: 'wfr_cod_4521',
+      workflow_status: 'in_progress',
+      canonical_entrypoint: 'progress_workflow_run',
+      step_results: [],
+    } as never);
 
     try {
       await mountAndWait();
@@ -775,10 +791,12 @@ describe('ReviewQueueModule', () => {
       await user.click(within(dialog).getByRole('button', { name: /Record handover/i }));
 
       await waitFor(() => {
-        expect(sessionSpy).toHaveBeenCalledWith(expect.objectContaining({
-          session_type: 'driver_shift',
-          idempotency_key: 'console-review-queue:tsk_cod_handover_4521:driver_shift',
-        }));
+        expect(sessionSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            session_type: 'driver_shift',
+            idempotency_key: 'console-review-queue:tsk_cod_handover_4521:driver_shift',
+          }),
+        );
         expect(transitionSpy).toHaveBeenCalledWith(
           'tsk_cod_handover_4521',
           expect.objectContaining({
@@ -818,14 +836,12 @@ describe('ReviewQueueModule', () => {
     const transitionSpy = vi
       .spyOn(apiMod, 'transition_task_v1')
       .mockResolvedValueOnce({ ok: true, task: undefined });
-    const progressSpy = vi
-      .spyOn(apiMod, 'progress_workflow_run_until_wait_v1')
-      .mockResolvedValue({
-        workflow_run_id: 'wfr_cod_4521',
-        workflow_status: 'completed',
-        canonical_entrypoint: 'progress_workflow_run_until_wait_v1',
-        step_results: [],
-      } as never);
+    const progressSpy = vi.spyOn(apiMod, 'progress_workflow_run_until_wait_v1').mockResolvedValue({
+      workflow_run_id: 'wfr_cod_4521',
+      workflow_status: 'completed',
+      canonical_entrypoint: 'progress_workflow_run_until_wait_v1',
+      step_results: [],
+    } as never);
     let refetchSpy: any = null;
 
     try {
@@ -854,18 +870,24 @@ describe('ReviewQueueModule', () => {
             max_steps: 8,
           }),
         );
-        expect(refetchSpy).toHaveBeenCalledWith(expect.objectContaining({
-          queryKey: ['list', 'finance_events', 'complete'],
-          type: 'active',
-        }));
-        expect(refetchSpy).toHaveBeenCalledWith(expect.objectContaining({
-          queryKey: ['list', 'cod_entries', 'complete'],
-          type: 'active',
-        }));
-        expect(refetchSpy).toHaveBeenCalledWith(expect.objectContaining({
-          queryKey: ['cod_summary'],
-          type: 'active',
-        }));
+        expect(refetchSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            queryKey: ['list', 'finance_events', 'complete'],
+            type: 'active',
+          }),
+        );
+        expect(refetchSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            queryKey: ['list', 'cod_entries', 'complete'],
+            type: 'active',
+          }),
+        );
+        expect(refetchSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            queryKey: ['cod_summary'],
+            type: 'active',
+          }),
+        );
       });
       const financeRefetchOrders = refetchSpy.mock.invocationCallOrder.filter((_: number, idx: number) => {
         const filters = refetchSpy?.mock.calls[idx]?.[0] as { queryKey?: unknown[] } | undefined;
@@ -887,14 +909,12 @@ describe('ReviewQueueModule', () => {
     const sessionSpy = vi
       .spyOn(apiMod, 'open_ops_session_v1')
       .mockResolvedValueOnce({ ops_session_id: 'ops_bank_deposit_1', created: true });
-    const progressSpy = vi
-      .spyOn(apiMod, 'progress_workflow_run_until_wait_v1')
-      .mockResolvedValue({
-        workflow_run_id: 'wfr_bank_deposit_5700',
-        workflow_status: 'in_progress',
-        canonical_entrypoint: 'progress_workflow_run_until_wait_v1',
-        step_results: [],
-      } as never);
+    const progressSpy = vi.spyOn(apiMod, 'progress_workflow_run_until_wait_v1').mockResolvedValue({
+      workflow_run_id: 'wfr_bank_deposit_5700',
+      workflow_status: 'in_progress',
+      canonical_entrypoint: 'progress_workflow_run_until_wait_v1',
+      step_results: [],
+    } as never);
 
     try {
       await mountAndWait();
@@ -913,17 +933,19 @@ describe('ReviewQueueModule', () => {
       await user.click(within(dialog).getByRole('button', { name: /Record deposit slip/i }));
 
       await waitFor(() => {
-        expect(sessionSpy).toHaveBeenCalledWith(expect.objectContaining({
-          session_type: 'branch_cash_drawer',
-          idempotency_key: 'console-review-queue:tsk_bank_deposit_5700:branch_cash_drawer',
-        }));
+        expect(sessionSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            session_type: 'branch_cash_drawer',
+            idempotency_key: 'console-review-queue:tsk_bank_deposit_5700:branch_cash_drawer',
+          }),
+        );
         expect(transitionSpy).toHaveBeenCalledWith(
           'tsk_bank_deposit_5700',
           expect.objectContaining({
             next_status: 'completed',
             action_kind: 'record_deposit_slip',
             payload: expect.objectContaining({
-              amount: 222.10,
+              amount: 222.1,
               currency: 'SAR',
               deposit_slip_ref: 'DSL-5700',
               notes: 'Posted by branch cashier',
@@ -979,7 +1001,9 @@ describe('ReviewQueueModule', () => {
       const amount = within(dialog).getByLabelText(/Deposit amount/i);
       await user.clear(amount);
       await user.type(amount, '222.10');
-      fireEvent.change(within(dialog).getByLabelText(/Deposit slip reference/i), { target: { value: 'DSL-WAKE-FAIL' } });
+      fireEvent.change(within(dialog).getByLabelText(/Deposit slip reference/i), {
+        target: { value: 'DSL-WAKE-FAIL' },
+      });
       await user.click(within(dialog).getByRole('button', { name: /Record deposit slip/i }));
 
       await waitFor(() => {
@@ -992,7 +1016,9 @@ describe('ReviewQueueModule', () => {
         );
         expect(progressSpy).toHaveBeenCalledTimes(1);
         expect(toast).toHaveBeenCalledWith(
-          expect.stringMatching(/Task completed .*workflow wake failed .*bank_reconciliation_policy is disabled/i),
+          expect.stringMatching(
+            /Task completed .*workflow wake failed .*bank_reconciliation_policy is disabled/i,
+          ),
           'danger',
         );
         expect(screen.queryByRole('dialog', { name: /Record bank deposit slip/i })).not.toBeInTheDocument();
@@ -1040,17 +1066,15 @@ describe('ReviewQueueModule', () => {
 
   it('keeps snooze_until visible when backend task readback omits or nulls the projection field', async () => {
     const user = userEvent.setup();
-    const transitionSpy = vi
-      .spyOn(apiMod, 'transition_task_v1')
-      .mockResolvedValueOnce({
-        ok: true,
-        task: {
-          id: 'tsk_3001',
-          task_id: 'TSK-3001',
-          status: 'snoozed',
-          snooze_until: null,
-        },
-      });
+    const transitionSpy = vi.spyOn(apiMod, 'transition_task_v1').mockResolvedValueOnce({
+      ok: true,
+      task: {
+        id: 'tsk_3001',
+        task_id: 'TSK-3001',
+        status: 'snoozed',
+        snooze_until: null,
+      },
+    });
 
     try {
       await mountAndWait();
@@ -1075,21 +1099,19 @@ describe('ReviewQueueModule', () => {
     const realTasks = apiMod.listTasks;
     const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) => {
       const rows = await realTasks(filters);
-      return rows.map((row) => row.id === 'tsk_3001'
-        ? { ...row, allowed_actions: ['snooze', 'escalate'] }
-        : row);
+      return rows.map((row) =>
+        row.id === 'tsk_3001' ? { ...row, allowed_actions: ['snooze', 'escalate'] } : row,
+      );
     });
-    const transitionSpy = vi
-      .spyOn(apiMod, 'transition_task_v1')
-      .mockResolvedValueOnce({
-        ok: true,
-        task: {
-          id: 'tsk_3001',
-          task_id: 'TSK-3001',
-          status: 'snoozed',
-          snooze_until: null,
-        },
-      });
+    const transitionSpy = vi.spyOn(apiMod, 'transition_task_v1').mockResolvedValueOnce({
+      ok: true,
+      task: {
+        id: 'tsk_3001',
+        task_id: 'TSK-3001',
+        status: 'snoozed',
+        snooze_until: null,
+      },
+    });
 
     try {
       await mountAndWait();
@@ -1222,9 +1244,9 @@ describe('ReviewQueueModule', () => {
       const assigned = new Set<string>();
       const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) => {
         const rows = await realTasks(filters);
-        return rows.map((row) => assigned.has(String(row.id))
-          ? { ...row, assigned_to: 'usr_admin_rashed' }
-          : row);
+        return rows.map((row) =>
+          assigned.has(String(row.id)) ? { ...row, assigned_to: 'usr_admin_rashed' } : row,
+        );
       });
       const assignSpy = vi.spyOn(apiMod, 'assign_task_v1').mockImplementation(async (args) => {
         assigned.add(args.task_id);
@@ -1254,7 +1276,7 @@ describe('ReviewQueueModule', () => {
         expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument();
         expect(within(readback).getByText(/^Claim$/i)).toBeInTheDocument();
         expect(within(readback).getByText(/confirmed 2\/2\s+\|\s+activity 2\/2/i)).toBeInTheDocument();
-        expect(within(readback).getByText(/Assignment confirmed usr_admin_rashed/i)).toBeInTheDocument();
+        expect(within(readback).getByText(/Assignment confirmed Rashed Al-Otaibi/i)).toBeInTheDocument();
         expect(selectedTaskIds.length).toBeGreaterThan(0);
         expect(within(readback).getByText(/Tasks confirmed/i)).toBeInTheDocument();
         expect(within(readback).getByText(/Activity recorded/i)).toBeInTheDocument();
@@ -1270,9 +1292,7 @@ describe('ReviewQueueModule', () => {
       const resolved = new Set<string>();
       const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) => {
         const rows = await realTasks(filters);
-        return rows.map((row) => resolved.has(String(row.id))
-          ? { ...row, status: 'completed' }
-          : row);
+        return rows.map((row) => (resolved.has(String(row.id)) ? { ...row, status: 'completed' } : row));
       });
       bulkSpy.mockImplementationOnce(async (args) => {
         const taskIds = (args.task_ids ?? []).map(String);
@@ -1315,9 +1335,7 @@ describe('ReviewQueueModule', () => {
       const escalated = new Set<string>();
       const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) => {
         const rows = await realTasks(filters);
-        return rows.map((row) => escalated.has(String(row.id))
-          ? { ...row, status: 'escalated' }
-          : row);
+        return rows.map((row) => (escalated.has(String(row.id)) ? { ...row, status: 'escalated' } : row));
       });
       bulkSpy.mockImplementationOnce(async (args) => {
         const taskIds = (args.task_ids ?? []).map(String);
@@ -1357,7 +1375,9 @@ describe('ReviewQueueModule', () => {
       const user = userEvent.setup();
       const realList = apiMod.ui_list_resource_v1;
       let releaseUsers!: () => void;
-      const usersPending = new Promise<void>((resolve) => { releaseUsers = resolve; });
+      const usersPending = new Promise<void>((resolve) => {
+        releaseUsers = resolve;
+      });
       const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
         if (resource === 'users') await usersPending;
         return realList(resource, opts);
@@ -1397,13 +1417,14 @@ describe('ReviewQueueModule', () => {
 
       try {
         await act(async () => {
-          await expect(queryClient.refetchQueries({ queryKey: qk.list('users'), exact: true }, { throwOnError: true }))
-            .rejects.toThrow(refetchError);
+          await expect(
+            queryClient.refetchQueries({ queryKey: qk.list('users'), exact: true }, { throwOnError: true }),
+          ).rejects.toThrow(refetchError);
         });
 
         await user.click(reassign);
         const picker = await screen.findByRole('combobox', { name: /Reassign selected review tasks user/i });
-        expect(within(picker).getByRole('option', { name: /usr_admin_rashed/i })).toBeInTheDocument();
+        expect(within(picker).getByRole('option', { name: /Rashed Al-Otaibi/i })).toBeInTheDocument();
         expect(screen.queryByText(/User selection is not available/i)).not.toBeInTheDocument();
       } finally {
         listSpy.mockRestore();
@@ -1416,9 +1437,9 @@ describe('ReviewQueueModule', () => {
       const reassigned = new Set<string>();
       const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) => {
         const rows = await realTasks(filters);
-        return rows.map((row) => reassigned.has(String(row.id))
-          ? { ...row, assigned_to: 'usr_admin_rashed' }
-          : row);
+        return rows.map((row) =>
+          reassigned.has(String(row.id)) ? { ...row, assigned_to: 'usr_admin_rashed' } : row,
+        );
       });
       const assignSpy = vi.spyOn(apiMod, 'assign_task_v1').mockImplementation(async (args) => {
         reassigned.add(args.task_id);
@@ -1450,7 +1471,7 @@ describe('ReviewQueueModule', () => {
         expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument();
         expect(within(readback).getByText(/^Reassign driver$/i)).toBeInTheDocument();
         expect(within(readback).getByText(/confirmed 2\/2\s+\|\s+activity 2\/2/i)).toBeInTheDocument();
-        expect(within(readback).getByText(/Assignment confirmed usr_admin_rashed/i)).toBeInTheDocument();
+        expect(within(readback).getByText(/Assignment confirmed Rashed Al-Otaibi/i)).toBeInTheDocument();
         expect(selectedTaskIds.length).toBeGreaterThan(0);
         expect(within(readback).getByText(/Tasks confirmed/i)).toBeInTheDocument();
         expect(within(readback).getByText(/Activity recorded/i)).toBeInTheDocument();
@@ -1469,9 +1490,7 @@ describe('ReviewQueueModule', () => {
       await mountAndWait();
       // Select first two tasks via the row checkboxes (when present). Falls back
       // to selecting the first via row click + keyboard `x`.
-      const checkboxes = screen
-        .queryAllByRole('checkbox')
-        .filter((c) => !(c as HTMLInputElement).checked);
+      const checkboxes = screen.queryAllByRole('checkbox').filter((c) => !(c as HTMLInputElement).checked);
       if (checkboxes.length >= 2) {
         await user.click(checkboxes[0]!);
         await user.click(checkboxes[1]!);
@@ -1488,8 +1507,7 @@ describe('ReviewQueueModule', () => {
         expect(bulkSpy).toHaveBeenCalled();
       });
       const args = bulkSpy.mock.calls[0]?.[0] as
-        | { task_ids?: string[]; to_status?: string; next_status?: string }
-        | undefined;
+        { task_ids?: string[]; to_status?: string; next_status?: string } | undefined;
       expect(args?.to_status).toBe('completed');
       // Negative assertion: FE-flavored key must NOT leak through to the cloud RPC.
       expect(args?.next_status).toBeUndefined();
@@ -1535,20 +1553,24 @@ describe('ReviewQueueModule', () => {
       let backendSnoozeUntil = snoozeUntil;
       const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) => {
         const rows = await realTasks(filters);
-        return rows.map((row) => row.id === 'tsk_3001' && bulkApplied
-          ? { ...row, status: 'snoozed', snooze_until: backendSnoozeUntil }
-          : row);
+        return rows.map((row) =>
+          row.id === 'tsk_3001' && bulkApplied
+            ? { ...row, status: 'snoozed', snooze_until: backendSnoozeUntil }
+            : row,
+        );
       });
       bulkSpy.mockImplementationOnce(async (args) => {
         bulkApplied = true;
         backendSnoozeUntil = String(args.payload?.snooze_until ?? snoozeUntil);
         return {
           ok: true,
-          outcomes: [{
-            task_id: 'tsk_3001',
-            task_event_id: 'tev_bulk_snooze_3001',
-            task_event_payload: { snooze_until: backendSnoozeUntil },
-          }],
+          outcomes: [
+            {
+              task_id: 'tsk_3001',
+              task_event_id: 'tev_bulk_snooze_3001',
+              task_event_payload: { snooze_until: backendSnoozeUntil },
+            },
+          ],
         };
       });
 
@@ -1573,7 +1595,7 @@ describe('ReviewQueueModule', () => {
         expect(within(readback).getByText(/Tasks confirmed/i)).toBeInTheDocument();
         expect(within(readback).getByText(/Activity recorded/i)).toBeInTheDocument();
         expect(within(readback).getByText(/Status confirmed snoozed/i)).toBeInTheDocument();
-        expect(within(readback).getByText(new RegExp(`Wake time confirmed ${backendSnoozeUntil.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))).toBeInTheDocument();
+        expect(within(readback).getByText(/Wake time confirmed (?!.*T\d\d:).*\d/)).toBeInTheDocument();
         expect(screen.queryByText('1 selected')).toBeNull();
         expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Snoozed 1 task\b/i), 'good');
       } finally {
@@ -1591,9 +1613,12 @@ describe('ReviewQueueModule', () => {
   describe('W35c-2 capability gating on bulk + keyboard surface', () => {
     it('header "Bulk claim" is disabled when tasks.write is missing', async () => {
       renderWithProviders(<ReviewQueueModule />, { capabilities: ['tasks.read'] });
-      await waitFor(() => {
-        expect(screen.getByRole('button', { name: /Bulk claim/ })).toBeInTheDocument();
-      }, { timeout: 4000 });
+      await waitFor(
+        () => {
+          expect(screen.getByRole('button', { name: /Bulk claim/ })).toBeInTheDocument();
+        },
+        { timeout: 4000 },
+      );
       const btn = screen.getByRole('button', { name: /Bulk claim/ });
       expect(btn).toBeDisabled();
       expect(btn.querySelector('.cap-lock, [data-capability]')).not.toBeNull();
@@ -1601,9 +1626,12 @@ describe('ReviewQueueModule', () => {
 
     it('header "Bulk claim" is enabled when tasks.write is present', async () => {
       renderWithProviders(<ReviewQueueModule />, { capabilities: ['tasks.read', 'tasks.write'] });
-      await waitFor(() => {
-        expect(screen.getByRole('button', { name: /Bulk claim/ })).toBeInTheDocument();
-      }, { timeout: 4000 });
+      await waitFor(
+        () => {
+          expect(screen.getByRole('button', { name: /Bulk claim/ })).toBeInTheDocument();
+        },
+        { timeout: 4000 },
+      );
       const btn = screen.getByRole('button', { name: /Bulk claim/ });
       expect(btn).not.toBeDisabled();
     });

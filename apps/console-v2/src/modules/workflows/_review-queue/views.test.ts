@@ -101,6 +101,10 @@ describe('views: SLA formatting (formatTimeUntilCanonical — W63)', () => {
   it('reports overdue when negative', () => {
     expect(formatTimeUntilCanonical(-15 * 60000, DURATION_POLICY)).toBe('15m overdue');
   });
+  it('reports a long overdue time in days, not minutes', () => {
+    expect(formatTimeUntilCanonical(-350328 * 60000, DURATION_POLICY)).toBe('243d overdue');
+  });
+
   it('renders 0<smallest-unit> when ms is below the smallest bucket', () => {
     expect(formatTimeUntilCanonical(0, DURATION_POLICY)).toBe('0m');
   });
@@ -109,9 +113,7 @@ describe('views: SLA formatting (formatTimeUntilCanonical — W63)', () => {
     expect(formatTimeUntilCanonical(60000, undefined)).toBe('—');
   });
   it('returns "—" placeholder when bucket array is empty', () => {
-    expect(
-      formatTimeUntilCanonical(60000, { duration_buckets: [], overdue_label: 'overdue' }),
-    ).toBe('—');
+    expect(formatTimeUntilCanonical(60000, { duration_buckets: [], overdue_label: 'overdue' })).toBe('—');
   });
   it('walks buckets largest→smallest regardless of seed-row order', () => {
     const reversedPolicy: DurationFormatPolicy = {
@@ -137,27 +139,23 @@ describe('views: SLA formatting (formatTimeUntilCanonical — W63)', () => {
 describe('views: snoozeUntil (Cycle E — canonical option only, string overload retired)', () => {
   const BASE = new Date('2026-04-25T12:00:00Z').getTime();
   it('accepts a resolved canonical option (only supported path)', () => {
-    expect(
-      snoozeUntil({ value: '1h', label: '1 hour', duration_seconds: 3600 }, BASE),
-    ).toBe('2026-04-25T13:00:00.000Z');
-    expect(
-      snoozeUntil({ value: '4h', label: '4 hours', duration_seconds: 14400 }, BASE),
-    ).toBe('2026-04-25T16:00:00.000Z');
-    expect(
-      snoozeUntil({ value: '1d', label: '1 day', duration_seconds: 86400 }, BASE),
-    ).toBe('2026-04-26T12:00:00.000Z');
-    expect(
-      snoozeUntil({ value: '3d', label: '3 days', duration_seconds: 259200 }, BASE),
-    ).toBe('2026-04-28T12:00:00.000Z');
+    expect(snoozeUntil({ value: '1h', label: '1 hour', duration_seconds: 3600 }, BASE)).toBe(
+      '2026-04-25T13:00:00.000Z',
+    );
+    expect(snoozeUntil({ value: '4h', label: '4 hours', duration_seconds: 14400 }, BASE)).toBe(
+      '2026-04-25T16:00:00.000Z',
+    );
+    expect(snoozeUntil({ value: '1d', label: '1 day', duration_seconds: 86400 }, BASE)).toBe(
+      '2026-04-26T12:00:00.000Z',
+    );
+    expect(snoozeUntil({ value: '3d', label: '3 days', duration_seconds: 259200 }, BASE)).toBe(
+      '2026-04-28T12:00:00.000Z',
+    );
   });
 
   it('returns null for malformed option (non-positive duration_seconds)', () => {
-    expect(
-      snoozeUntil({ value: '1h', label: '1 hour', duration_seconds: 0 }, BASE),
-    ).toBeNull();
-    expect(
-      snoozeUntil({ value: '1h', label: '1 hour', duration_seconds: -10 }, BASE),
-    ).toBeNull();
+    expect(snoozeUntil({ value: '1h', label: '1 hour', duration_seconds: 0 }, BASE)).toBeNull();
+    expect(snoozeUntil({ value: '1h', label: '1 hour', duration_seconds: -10 }, BASE)).toBeNull();
   });
 
   it('returns null for malformed option (missing duration_seconds)', () => {
@@ -190,12 +188,7 @@ describe('views: resolveAllowedActions (row-driven)', () => {
       task_type: 'dispatch_exception_review',
       allowed_actions: null,
     });
-    expect(acts.map((a) => a.kind)).toEqual([
-      'reschedule',
-      'reassign',
-      'rtb',
-      'resolve',
-    ]);
+    expect(acts.map((a) => a.kind)).toEqual(['reschedule', 'reassign', 'rtb', 'resolve']);
   });
 
   it('falls back to catalog defaults when allowed_actions is empty []', () => {

@@ -25,8 +25,9 @@ function readSafe(): SavedView[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((v): v is SavedView =>
-      v && typeof v.id === 'string' && typeof v.label === 'string' && typeof v.filter === 'string'
+    return parsed.filter(
+      (v): v is SavedView =>
+        v && typeof v.id === 'string' && typeof v.label === 'string' && typeof v.filter === 'string',
     );
   } catch {
     return [];
@@ -67,7 +68,15 @@ function norm(s: unknown): string {
 }
 
 export function matchesSearch(
-  task: { id?: string; reference?: string | null; task_id?: string; subject?: string; description?: string; queue?: string; assigned_to?: string | null },
+  task: {
+    id?: string;
+    reference?: string | null;
+    task_id?: string;
+    subject?: string;
+    description?: string;
+    queue?: string;
+    assigned_to?: string | null;
+  },
   q: string,
 ): boolean {
   const needle = q.trim().toLowerCase();
@@ -118,14 +127,9 @@ export function formatTimeUntilCanonical(
   policy: DurationFormatPolicy | null | undefined,
 ): string {
   if (!policy?.duration_buckets || policy.duration_buckets.length === 0) return '—';
-  const sortedBuckets = [...policy.duration_buckets].sort(
-    (a, b) => b.threshold_ms - a.threshold_ms,
-  );
+  const sortedBuckets = [...policy.duration_buckets].sort((a, b) => b.threshold_ms - a.threshold_ms);
   const smallestBucket = sortedBuckets[sortedBuckets.length - 1]!;
-  if (ms < 0) {
-    const value = Math.floor(-ms / smallestBucket.threshold_ms);
-    return `${value}${smallestBucket.label} ${policy.overdue_label}`;
-  }
+  if (ms < 0) return `${formatTimeUntilCanonical(-ms, policy)} ${policy.overdue_label}`;
   for (const bucket of sortedBuckets) {
     if (ms >= bucket.threshold_ms) return `${Math.floor(ms / bucket.threshold_ms)}${bucket.label}`;
   }
@@ -146,14 +150,9 @@ export function formatTimeUntilCanonical(
  *  sub-bucket value (typically seconds, when the smallest bucket is `m`)
  *  using `smallestBucket.threshold_ms / 60` so the legacy `Xs ago` shape
  *  is preserved without an inline 1000ms literal. */
-export function formatTimeAgoCanonical(
-  ms: number,
-  policy: DurationFormatPolicy | null | undefined,
-): string {
+export function formatTimeAgoCanonical(ms: number, policy: DurationFormatPolicy | null | undefined): string {
   if (!policy?.duration_buckets || policy.duration_buckets.length === 0) return '—';
-  const sortedBuckets = [...policy.duration_buckets].sort(
-    (a, b) => b.threshold_ms - a.threshold_ms,
-  );
+  const sortedBuckets = [...policy.duration_buckets].sort((a, b) => b.threshold_ms - a.threshold_ms);
   const smallestBucket = sortedBuckets[sortedBuckets.length - 1]!;
   const elapsed = Math.max(0, ms);
   for (const bucket of sortedBuckets) {
@@ -173,10 +172,13 @@ export function formatTimeAgoCanonical(
   }
   const subValue = Math.floor(elapsed / subBucketMs);
   const subLabel =
-    smallestBucket.label === 'm' ? 's' :
-    smallestBucket.label === 'h' ? 'm' :
-    smallestBucket.label === 'd' ? 'h' :
-    smallestBucket.label;
+    smallestBucket.label === 'm'
+      ? 's'
+      : smallestBucket.label === 'h'
+        ? 'm'
+        : smallestBucket.label === 'd'
+          ? 'h'
+          : smallestBucket.label;
   return `${subValue}${subLabel} ago`;
 }
 
@@ -202,10 +204,7 @@ export interface SnoozeOption {
  *  returns `null` so the caller surfaces a danger toast rather than
  *  silently snoozing for an unintended duration.
  */
-export function snoozeUntil(
-  option: SnoozeOption,
-  base: number = Date.now(),
-): string | null {
+export function snoozeUntil(option: SnoozeOption, base: number = Date.now()): string | null {
   if (!option || typeof option !== 'object') return null;
   const seconds = Number(option.duration_seconds);
   if (!Number.isFinite(seconds) || seconds <= 0) return null;
@@ -275,13 +274,12 @@ function describeAction(kind: string, idx: number): ActionDescriptor {
  *  (row-driven from `tasks.allowed_actions`), then falls back to canonical
  *  `task_type_catalog.default_actions` via `resolve_task_type_default_actions_v1`.
  *  Both signals are SSOT-faithful — no inline matrices. */
-export function resolveAllowedActions(
-  task: { task_type?: string; allowed_actions?: readonly string[] | null },
-): ActionDescriptor[] {
+export function resolveAllowedActions(task: {
+  task_type?: string;
+  allowed_actions?: readonly string[] | null;
+}): ActionDescriptor[] {
   const fromRow = Array.isArray(task.allowed_actions) ? task.allowed_actions : null;
-  const fromCatalog = task.task_type
-    ? api.resolve_task_type_default_actions_v1(task.task_type)
-    : [];
+  const fromCatalog = task.task_type ? api.resolve_task_type_default_actions_v1(task.task_type) : [];
   const kinds = fromRow && fromRow.length ? fromRow : fromCatalog;
   return kinds.map((k, i) => describeAction(k, i));
 }
@@ -292,5 +290,11 @@ export function resolveAllowedActions(
 export function nextStatusForAction(kind: string): string {
   const row = readActionRow(kind);
   const fallback = readDefaultActionRow();
-  return row?.next_status ?? row?.metadata?.next_status ?? fallback?.next_status ?? fallback?.metadata?.next_status ?? '';
+  return (
+    row?.next_status ??
+    row?.metadata?.next_status ??
+    fallback?.next_status ??
+    fallback?.metadata?.next_status ??
+    ''
+  );
 }

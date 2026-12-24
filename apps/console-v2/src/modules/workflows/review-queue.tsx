@@ -32,6 +32,8 @@ import {
   refreshFinanceWorkflowReadModels,
 } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
+import { catalogLabel } from '@/lib/decision-labels';
+import { humanizeToken } from '@/lib/display-text';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow, open_ops_session_v1, progress_workflow_run_until_wait_v1 } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
@@ -44,11 +46,13 @@ import {
   resolveAllowedActions,
   nextStatusForAction,
   snoozeUntil,
-  formatTimeUntilCanonical,
   type ActionDescriptor,
-  type DurationFormatPolicy,
   type SavedView,
 } from './_review-queue/views';
+import { KeyHints } from './_review-queue/key-hints';
+import { useReviewWords } from './_review-queue/words';
+import { lookupText } from './_shared/format';
+import { NARROW_QUERY, useMedia } from './_shared/use-media';
 import { fill, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 
 type FilterId = 'mine' | 'queue' | 'all' | 'breach' | 'snoozed';
@@ -74,34 +78,34 @@ type SortMode = 'sla_due' | 'priority' | 'created';
 //   - Task.sla_breach_at          -> sla_due_at (canonical column on public.tasks
 //                                    per supabase/migrations/202601212300_tasks_ssot_core.sql:377)
 interface Task extends Record<string, unknown> {
-  id: string;                             // SSOT: tasks.id
-  reference?: string | null;              // SSOT: api.tasks_controls_v1.reference
+  id: string; // SSOT: tasks.id
+  reference?: string | null; // SSOT: api.tasks_controls_v1.reference
   task_id?: string;
-  task_type: string;                      // SSOT: tasks.task_type_id (FK to task_types); registry projection deferred — extend ui_read_registry.tasks for task_type_key
-  task_type_key?: string;                 // SSOT: api.tasks task_type_key projection
-  status: string;                         // SSOT: tasks.status
-  subject?: string;                       // SSOT: projection — metadata.subject
-  description?: string;                   // SSOT: projection — metadata.description
-  queue?: string;                         // SSOT: tasks.queue_key (RENAME deferred — RPC contract switch)
-  queue_key?: string;                     // SSOT: api.tasks queue_key projection
-  assigned_to?: string | null;            // SSOT: tasks.assigned_to
-  priority?: string | number;             // SSOT: tasks.priority (canonical: integer; FE uses string label via lookup)
-  created_at?: string;                    // SSOT: tasks.created_at
-  sla_due_at?: string;                    // SSOT: tasks.sla_due_at (W14-3 rename applied)
-  snooze_until?: string | null;           // SSOT: projection — metadata.snooze_until
+  task_type: string; // SSOT: tasks.task_type_id (FK to task_types); registry projection deferred — extend ui_read_registry.tasks for task_type_key
+  task_type_key?: string; // SSOT: api.tasks task_type_key projection
+  status: string; // SSOT: tasks.status
+  subject?: string; // SSOT: projection — metadata.subject
+  description?: string; // SSOT: projection — metadata.description
+  queue?: string; // SSOT: tasks.queue_key (RENAME deferred — RPC contract switch)
+  queue_key?: string; // SSOT: api.tasks queue_key projection
+  assigned_to?: string | null; // SSOT: tasks.assigned_to
+  priority?: string | number; // SSOT: tasks.priority (canonical: integer; FE uses string label via lookup)
+  created_at?: string; // SSOT: tasks.created_at
+  sla_due_at?: string; // SSOT: tasks.sla_due_at (W14-3 rename applied)
+  snooze_until?: string | null; // SSOT: projection — metadata.snooze_until
   allowed_actions?: readonly string[] | null; // SSOT: projection — computed via task_type_catalog.allowed_actions or ndr_policy
-  workflow_run_id?: string;               // SSOT: tasks.workflow_run_id
-  metadata?: Record<string, unknown>;      // SSOT: tasks.metadata JSONB projection
+  workflow_run_id?: string; // SSOT: tasks.workflow_run_id
+  metadata?: Record<string, unknown>; // SSOT: tasks.metadata JSONB projection
 }
 
 interface WorkflowRun extends Record<string, unknown> {
-  id: string;                             // SSOT: workflow_runs.id
-  run_id: string;                         // SSOT: display alias (FE-fabricated WFR-* code)
-  template_id: string;                    // SSOT: workflow_runs.workflow_template_id (RENAME deferred — RPC contract switch)
-  template_name: string;                  // SSOT: projection — workflow_templates.name via join
-  status: string;                         // SSOT: workflow_runs.workflow_status (RENAME deferred — RPC contract switch)
-  correlation_id?: string | null;          // SSOT: workflow_runs.triggered_by_request_id -> request_contexts.correlation_id projection
-  context?: Record<string, unknown>;       // SSOT: workflow_runs.context
+  id: string; // SSOT: workflow_runs.id
+  run_id: string; // SSOT: display alias (FE-fabricated WFR-* code)
+  template_id: string; // SSOT: workflow_runs.workflow_template_id (RENAME deferred — RPC contract switch)
+  template_name: string; // SSOT: projection — workflow_templates.name via join
+  status: string; // SSOT: workflow_runs.workflow_status (RENAME deferred — RPC contract switch)
+  correlation_id?: string | null; // SSOT: workflow_runs.triggered_by_request_id -> request_contexts.correlation_id projection
+  context?: Record<string, unknown>; // SSOT: workflow_runs.context
 }
 
 interface CompletionPayloadField {
@@ -187,19 +191,6 @@ interface TaskActionReadback {
   requestedAt: string;
 }
 
-// Strict canonical resolver — `task_status` lookup_values.metadata.tone is the
-// SSOT for status chip presentation. Missing canonical row returns
-// `{ tone: null, label: null }` so callsites render an explicit
-// danger-toned `(missing)` chip instead of silently masking the gap with a
-// neutral default. See AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT).
-function statusTone(s: string): { tone: ChipKind | null; label: string | null } {
-  const row = lookupRow('task_status', s);
-  return {
-    tone: (row?.tone as ChipKind | undefined) ?? null,
-    label: row?.label ?? null,
-  };
-}
-
 // W64-Workflows (Cycle F-R-4 P1) — canonical "is this status snoozed?" reader.
 // Replaces literal `t.status === 'snoozed'` checks across the review-queue
 // surface (snoozed-tab filter, snoozed counter, wakes-in chips, snooze action
@@ -207,16 +198,12 @@ function statusTone(s: string): { tone: ChipKind | null; label: string | null } 
 // `metadata.is_snoozed` flag; adding a new snoozed-equivalent status flips a
 // single seed bit instead of touching call sites. AGENTS.md §2/§4/§6.
 function isTaskSnoozed(status: string): boolean {
-  const row = lookupRow('task_status', status) as
-    | { metadata?: { is_snoozed?: boolean } }
-    | null;
+  const row = lookupRow('task_status', status) as { metadata?: { is_snoozed?: boolean } } | null;
   return row?.metadata?.is_snoozed === true;
 }
 
 function isTaskTerminal(status: string): boolean {
-  const row = lookupRow('task_status', status) as
-    | { metadata?: { is_terminal?: boolean } }
-    | null;
+  const row = lookupRow('task_status', status) as { metadata?: { is_terminal?: boolean } } | null;
   return row?.metadata?.is_terminal === true;
 }
 
@@ -232,12 +219,17 @@ function recordFromUnknown(value: unknown): Record<string, unknown> | null {
 
 function recordsFromUnknown(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value)
-    ? value.filter((row): row is Record<string, unknown> => !!row && typeof row === 'object' && !Array.isArray(row))
+    ? value.filter(
+        (row): row is Record<string, unknown> => !!row && typeof row === 'object' && !Array.isArray(row),
+      )
     : [];
 }
 
 function readObjectPath(root: Record<string, unknown>, path: string): unknown {
-  const parts = path.split('.').map((part) => part.trim()).filter(Boolean);
+  const parts = path
+    .split('.')
+    .map((part) => part.trim())
+    .filter(Boolean);
   let cursor: unknown = root;
   for (const part of parts) {
     const obj = recordFromUnknown(cursor);
@@ -248,17 +240,11 @@ function readObjectPath(root: Record<string, unknown>, path: string): unknown {
 }
 
 function taskParentWorkflowRunId(task: Task): string {
-  return (
-    stringFromUnknown(task.workflow_run_id) ||
-    stringFromUnknown(task.metadata?.parent_workflow_run_id)
-  );
+  return stringFromUnknown(task.workflow_run_id) || stringFromUnknown(task.metadata?.parent_workflow_run_id);
 }
 
 function workflowRunStatusValue(run: WorkflowRun): string {
-  return (
-    stringFromUnknown(run.status) ||
-    stringFromUnknown(run.workflow_status)
-  );
+  return stringFromUnknown(run.status) || stringFromUnknown(run.workflow_status);
 }
 
 function taskCompletionSchema(task: Task, action?: ActionDescriptor | null): CompletionPayloadSchema | null {
@@ -287,9 +273,7 @@ function fieldDefaultValue(
   const workflowContext = recordFromUnknown(workflowRun?.context);
   const workflowPayload = recordFromUnknown(workflowContext?.payload);
   const workflowSettlement =
-    recordFromUnknown(workflowContext?.settlement) ??
-    recordFromUnknown(workflowPayload?.settlement) ??
-    {};
+    recordFromUnknown(workflowContext?.settlement) ?? recordFromUnknown(workflowPayload?.settlement) ?? {};
   return readObjectPath(
     {
       task,
@@ -320,23 +304,12 @@ function taskTypeValue(task: Task): string {
   );
 }
 
-function taskTypeRow(task: Task) {
-  const value = taskTypeValue(task);
-  return value ? lookupRow('task_type', value) : null;
-}
-
-function taskTypeLabel(task: Task): string {
-  const value = taskTypeValue(task);
-  const row = value ? lookupRow('task_type', value) : null;
-  return row?.label ?? (value ? value.replace(/_/g, ' ') : 'Review task');
-}
-
+/** The task's own title, or an empty string when it has none. */
 function taskSubject(task: Task): string {
   return (
     stringFromUnknown(task.subject) ||
     stringFromUnknown(task.metadata?.subject) ||
-    stringFromUnknown(task.metadata?.title) ||
-    taskTypeLabel(task)
+    stringFromUnknown(task.metadata?.title)
   );
 }
 
@@ -355,8 +328,10 @@ function taskPriorityValue(task: Task): string {
     return String(task.priority).trim();
   }
   return (
-    (getLookups('task_priority') as Array<{ value: string; is_default?: boolean; metadata?: { is_default?: boolean } }> | undefined)
-      ?.find((row) => row.is_default === true || row.metadata?.is_default === true)?.value ?? ''
+    (
+      getLookups('task_priority') as
+        Array<{ value: string; is_default?: boolean; metadata?: { is_default?: boolean } }> | undefined
+    )?.find((row) => row.is_default === true || row.metadata?.is_default === true)?.value ?? ''
   );
 }
 
@@ -372,34 +347,6 @@ function slaPercent(t: Task, noSlaDefaultPct: number, nowMs: number = Date.now()
   return Math.max(0, Math.min(100, ((nowMs - created) / total) * 100));
 }
 
-// W63 (Workflows Cycle F-R-3 P1-1/P1-2) — local `formatTimeUntil` ladder
-// retired. The canonical formatter is `formatTimeUntilCanonical(ms,
-// policy)` (in `_review-queue/views.ts`), driven by
-// `ui_presentation_policy.{duration_buckets,overdue_label}`. The thin
-// wrapper below stitches the iso-string + nowMs API used by the row /
-// detail-pane chips while the underlying ladder is fully row-driven.
-// When the canonical policy is missing or the iso is falsy, returns the
-// canonical placeholder so the gap surfaces (no inline FE-literal mask).
-function formatSlaCountdown(
-  iso: string | null | undefined,
-  policy: DurationFormatPolicy | null | undefined,
-  nowMs: number,
-): string {
-  if (!iso) return 'no SLA';
-  const ms = new Date(iso).getTime() - nowMs;
-  return formatTimeUntilCanonical(ms, policy);
-}
-
-// W34c — task description hint resolves from canonical `task_type` lookup
-// metadata (`reviewer_description`). No inline literal branches; missing
-// rows surface a deterministic placeholder so the operator sees the gap.
-function synthesizeDescription(t: Task): string {
-  const row = taskTypeRow(t) as { reviewer_description?: string; metadata?: { reviewer_description?: string } } | null;
-  const description = row?.reviewer_description ?? row?.metadata?.reviewer_description;
-  if (description) return description;
-  return `task_type/${taskTypeValue(t) || 'unset'} (missing reviewer_description in canonical lookup)`;
-}
-
 interface SLARingProps {
   percent: number;
   /** Canonical thresholds from `task_sla_thresholds`. */
@@ -409,19 +356,28 @@ interface SLARingProps {
 }
 
 function SLARing({ percent, warnPct, dangerPct, variant = 'list' }: SLARingProps) {
-  const { t } = useI18n();
+  const { t, fmtNumber } = useI18n();
   const r = 8;
   const c = 2 * Math.PI * r;
   const off = c - (Math.min(100, percent) / 100) * c;
-  const tone: 'good' | 'warn' | 'danger' = percent >= dangerPct ? 'danger' : percent >= warnPct ? 'warn' : 'good';
+  const tone: 'good' | 'warn' | 'danger' =
+    percent >= dangerPct ? 'danger' : percent >= warnPct ? 'warn' : 'good';
   const size = variant === 'inline' ? 14 : 22;
   return (
     <span
       className={`wf-sla-ring wf-sla-ring--${tone} wf-sla-ring--${variant}`}
-      title={fill(t('workflowReviewQueue.slaRing.toSlaBreach'), { value: String(percent.toFixed(0)) })}
+      title={fill(t('workflowReviewQueue.slaRing.toSlaBreach'), { value: fmtNumber(Math.round(percent)) })}
     >
-      <svg viewBox="0 0 22 22" width={size} height={size}>
-        <circle cx="11" cy="11" r={r} fill="none" stroke="currentColor" strokeOpacity="0.15" strokeWidth="2" />
+      <svg aria-hidden="true" viewBox="0 0 22 22" width={size} height={size}>
+        <circle
+          cx="11"
+          cy="11"
+          r={r}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity="0.15"
+          strokeWidth="2"
+        />
         <circle
           cx="11"
           cy="11"
@@ -481,20 +437,17 @@ function auditMatchesTask(row: AuditTableChangeRow, task: Task, correlationIds: 
   return typeof row.correlation_id === 'string' && correlationIds.has(row.correlation_id);
 }
 
-function auditSubjectLabel(tableName: unknown): string {
-  const key = String(tableName ?? '').toLowerCase();
-  if (key === 'tasks') return 'Review task';
-  if (key === 'workflow_runs') return 'Workflow run';
-  if (key === 'workflow_run_steps') return 'Workflow step';
-  return 'Activity record';
-}
+const AUDIT_SUBJECTS: Record<string, string> = {
+  tasks: 'task',
+  workflow_runs: 'run',
+  workflow_run_steps: 'step',
+};
+const AUDIT_CHANGES: Record<string, string> = { insert: 'created', update: 'updated', delete: 'removed' };
 
-function auditActionLabel(op: unknown): string {
-  const key = String(op ?? '').toLowerCase();
-  if (key === 'insert') return 'Created';
-  if (key === 'update') return 'Updated';
-  if (key === 'delete') return 'Removed';
-  return 'Changed';
+function auditTitle(row: AuditTableChangeRow, t: Translate): string {
+  const change = AUDIT_CHANGES[String(row.op ?? '').toLowerCase()] ?? 'changed';
+  const subject = AUDIT_SUBJECTS[String(row.table_name ?? '').toLowerCase()] ?? 'other';
+  return `${t(`workflowReviewQueue.activity.change.${change}`)} - ${t(`workflowReviewQueue.activity.subject.${subject}`)}`;
 }
 
 function taskEventTimestamp(row: TaskEventRow): string | undefined {
@@ -505,32 +458,36 @@ function taskEventMatchesTask(row: TaskEventRow, task: Task): boolean {
   return row.task_id === task.id || row.task_id === task.task_id;
 }
 
-function taskEventActionLabel(row: TaskEventRow): string {
+function taskEventActionLabel(row: TaskEventRow, t: Translate): string {
   const key = String(row.event_type ?? row.event ?? '').toLowerCase();
-  if (key === 'created') return 'Created - Task event';
-  if (key === 'assigned') return 'Assigned - Task event';
-  if (key === 'status_changed') return 'Status changed - Task event';
-  if (key) return `${key.replace(/_/g, ' ')} - Task event`;
-  return 'Task event';
+  const kind = t('workflowReviewQueue.activity.taskEvent');
+  if (!key) return kind;
+  return `${catalogLabel(t, 'workflowReviewQueue.activity.event', key) ?? humanizeToken(key)} - ${kind}`;
 }
 
-function taskEventDetail(row: TaskEventRow): string {
+function taskEventDetail(
+  row: TaskEventRow,
+  t: Translate,
+  who: (id: unknown) => string,
+  status: (value: unknown) => string,
+): string {
   const payload = recordOf(row.payload) ?? {};
   const parts: string[] = [];
+  const say = (key: string, params: Record<string, string>) =>
+    parts.push(fill(t(`workflowReviewQueue.activity.${key}`), params));
   const actor = row.actor_user_id ?? row.actor_system ?? row.actor;
-  if (actor) parts.push(`Actor ${compactActivityReference(actor)}`);
+  if (actor) say('by', { value: who(actor) });
   if (row.from_status || row.to_status) {
-    parts.push(`Status ${String(row.from_status ?? 'new')} -> ${String(row.to_status ?? 'unknown')}`);
+    say('status', { from: row.from_status ? status(row.from_status) : '—', to: status(row.to_status) });
   }
-  const amount = payload.amount;
-  const currency = payload.currency;
+  const { amount, currency } = payload;
   if (amount !== undefined && amount !== null) {
-    parts.push(`Amount ${String(amount)}${currency ? ` ${String(currency)}` : ''}`);
+    say('amount', { value: `${String(amount)}${currency ? ` ${String(currency)}` : ''}` });
   }
   const receiptContext = payload.receipt_context ?? payload.deposit_slip_ref;
-  if (receiptContext) parts.push(`Reference ${String(receiptContext)}`);
-  if (row.ops_session_id) parts.push(`Session ${compactActivityReference(row.ops_session_id)}`);
-  return parts.join(' - ') || 'Activity recorded';
+  if (receiptContext) say('reference', { value: String(receiptContext) });
+  if (row.ops_session_id) say('session', { value: compactActivityReference(row.ops_session_id) });
+  return parts.join(' - ') || t('workflowReviewQueue.activity.recorded');
 }
 
 function compactActivityReference(raw: unknown): string {
@@ -539,7 +496,9 @@ function compactActivityReference(raw: unknown): string {
     .map((part) => part.trim())
     .filter(Boolean);
   const meaningful = parts.length > 1 ? parts[parts.length - 1] : parts[0];
-  const value = String(meaningful ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase();
+  const value = String(meaningful ?? '')
+    .replace(/[^a-z0-9]/gi, '')
+    .toUpperCase();
   return value ? `#${value.slice(-6)}` : 'unknown';
 }
 
@@ -550,6 +509,7 @@ function AuditActivityPanel({
   isError,
   rows,
   taskEvents,
+  who,
 }: {
   canReadAuditLog: boolean;
   canReadTaskEvents: boolean;
@@ -557,22 +517,25 @@ function AuditActivityPanel({
   isError: boolean;
   rows: AuditTableChangeRow[];
   taskEvents: TaskEventRow[];
+  who: (id: unknown) => string;
 }) {
-  const { t, fmtList } = useI18n();
+  const { t, fmtList, fmtDateTime } = useI18n();
+  const words = useReviewWords();
+  const status = (value: unknown) => words.label('task_status', value);
   if (!canReadAuditLog && !canReadTaskEvents) {
     return (
       <div className="timeline" data-testid="wf-rq-audit-activity" style={{ padding: '0 14px 14px' }}>
-        <StateView
-          kind="denied"
-          hint={t('workflowReviewQueue.auditActivityPanel.taskOrAuditActivity')}
-        />
+        <StateView kind="denied" hint={t('workflowReviewQueue.auditActivityPanel.taskOrAuditActivity')} />
       </div>
     );
   }
   if (isLoading) {
     return (
       <div className="timeline" data-testid="wf-rq-audit-activity" style={{ padding: '0 14px 14px' }}>
-        <StateView kind="loading" hint={t('workflowReviewQueue.auditActivityPanel.loadingOperatorActivity')} />
+        <StateView
+          kind="loading"
+          hint={t('workflowReviewQueue.auditActivityPanel.loadingOperatorActivity')}
+        />
       </div>
     );
   }
@@ -600,11 +563,15 @@ function AuditActivityPanel({
         <div key={row.id ?? `${row.task_id}-${taskEventTimestamp(row)}`} className="timeline__row">
           <span className="timeline__node" />
           <span className="timeline__time mono">
-            {taskEventTimestamp(row) ? new Date(taskEventTimestamp(row)!).toLocaleString() : t('workflowReviewQueue.auditActivityPanel.unknown')}
+            {taskEventTimestamp(row) ? (
+              <bdi>{fmtDateTime(taskEventTimestamp(row)!)}</bdi>
+            ) : (
+              t('workflowReviewQueue.auditActivityPanel.unknown')
+            )}
           </span>
           <div className="timeline__body">
-            <div className="timeline__action">{taskEventActionLabel(row)}</div>
-            <div className="timeline__detail mono">{taskEventDetail(row)}</div>
+            <div className="timeline__action">{taskEventActionLabel(row, t)}</div>
+            <div className="timeline__detail mono">{taskEventDetail(row, t, who, status)}</div>
           </div>
         </div>
       ))}
@@ -612,14 +579,26 @@ function AuditActivityPanel({
         <div key={row.id ?? `${row.table_name}-${row.created_at}`} className="timeline__row">
           <span className="timeline__node" />
           <span className="timeline__time mono">
-            {row.created_at ? new Date(row.created_at).toLocaleString() : t('workflowReviewQueue.auditActivityPanel.unknown')}
+            {row.created_at ? (
+              <bdi>{fmtDateTime(row.created_at)}</bdi>
+            ) : (
+              t('workflowReviewQueue.auditActivityPanel.unknown')
+            )}
           </span>
           <div className="timeline__body">
-            <div className="timeline__action">{`${auditActionLabel(row.op)} - ${auditSubjectLabel(row.table_name)}`}</div>
+            <div className="timeline__action">{auditTitle(row, t)}</div>
             <div className="timeline__detail mono">
-              {fill(t('workflowReviewQueue.auditActivityPanel.actorRecord'), { value: String(compactActivityReference(row.changed_by)), value2: String(compactActivityReference(auditPkId(row))), value3: auditChangedKeys(row, t, fmtList) })}
+              {fill(t('workflowReviewQueue.auditActivityPanel.actorRecord'), {
+                value: who(row.changed_by),
+                value2: String(compactActivityReference(auditPkId(row))),
+                value3: auditChangedKeys(row, t, fmtList),
+              })}
             </div>
-            {row.correlation_id ? <div className="timeline__detail mono">{t('workflowReviewQueue.auditActivityPanel.activityReferenceRecorded')}</div> : null}
+            {row.correlation_id ? (
+              <div className="timeline__detail mono">
+                {t('workflowReviewQueue.auditActivityPanel.activityReferenceRecorded')}
+              </div>
+            ) : null}
           </div>
         </div>
       ))}
@@ -627,21 +606,43 @@ function AuditActivityPanel({
   );
 }
 
+function WordChip({ category, value }: { category: 'task_status' | 'task_priority'; value: string }) {
+  const words = useReviewWords();
+  const tone = lookupRow(category, value)?.tone as ChipKind | undefined;
+  return <Chip label={words.label(category, value)} kind={tone ?? 'neutral'} size="xs" />;
+}
+
+/** When a snoozed task wakes, or how long is left. A finished task is no longer late. */
+function TaskTime({ task, nowMs }: { task: Task; nowMs: number }) {
+  const { t } = useI18n();
+  const words = useReviewWords();
+  if (isTaskTerminal(task.status)) return null;
+  if (isTaskSnoozed(task.status) && task.snooze_until) {
+    return <Chip label={words.wakes(task.snooze_until, nowMs)} kind="info" size="xs" />;
+  }
+  const due = words.due(task.sla_due_at, nowMs);
+  return (
+    <bdi style={{ fontSize: '11px', color: due?.late ? 'var(--danger-ink)' : 'var(--ink-3)' }}>
+      {due ? due.text : t('workflowReviewQueue.reviewQueueModule.noSla')}
+    </bdi>
+  );
+}
+
 // Labels come from the workflowReviewQueue.filters and .sortModes catalog entries.
-const FILTERS: Array<{ id: FilterId; tone?: string; icon?: string }> = [
-  { id: 'mine', icon: 'user' },
-  { id: 'queue', icon: 'inbox' },
-  { id: 'all' },
+const FILTERS: Array<{ id: FilterId; tone?: string }> = [
+  { id: 'mine' },
+  { id: 'queue' },
   { id: 'breach', tone: 'danger' },
   { id: 'snoozed', tone: 'neutral' },
+  { id: 'all' },
 ];
 
 const SORT_MODES: Array<{ id: SortMode }> = [{ id: 'sla_due' }, { id: 'priority' }, { id: 'created' }];
 
 function prioritySortOrder(task: Task): number {
-  const row = lookupRow('task_priority', String(task.priority ?? '')) as
-    | { metadata?: { sort_order?: number } }
-    | null;
+  const row = lookupRow('task_priority', String(task.priority ?? '')) as {
+    metadata?: { sort_order?: number };
+  } | null;
   const sortOrder = row?.metadata?.sort_order;
   return typeof sortOrder === 'number' && Number.isFinite(sortOrder) ? sortOrder : Number.MAX_SAFE_INTEGER;
 }
@@ -668,7 +669,9 @@ interface UserRow {
 }
 
 export function ReviewQueueModule() {
-  const { t, tCount } = useI18n();
+  const { t, tCount, fmtDateTime, fmtNumber, dir } = useI18n();
+  const words = useReviewWords();
+  const narrow = useMedia(NARROW_QUERY);
   const modal = useModal();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -687,13 +690,17 @@ export function ReviewQueueModule() {
   // canonical `task_sla_thresholds` (W30 policy seed).
   const slaPolicy = useResolveSettings('task_sla_thresholds', undefined, taskReadQueryOptions);
   const slaThresholds = slaPolicy.data?.value as
-    | { sla_warn_minutes_before_breach?: number; sla_ring_warn_pct?: number; sla_ring_danger_pct?: number; no_sla_default_percent?: number }
+    | {
+        sla_warn_minutes_before_breach?: number;
+        sla_ring_warn_pct?: number;
+        sla_ring_danger_pct?: number;
+        no_sla_default_percent?: number;
+      }
     | undefined;
   const slaRingWarnPct = slaThresholds?.sla_ring_warn_pct;
   const slaRingDangerPct = slaThresholds?.sla_ring_danger_pct;
   const noSlaDefaultPct = slaThresholds?.no_sla_default_percent;
-  const noSlaDefaultPctResolved =
-    typeof noSlaDefaultPct === 'number' ? noSlaDefaultPct : Number.NaN;
+  const noSlaDefaultPctResolved = typeof noSlaDefaultPct === 'number' ? noSlaDefaultPct : Number.NaN;
 
   // W49/W52 strict closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT):
   // default snooze duration key + snooze picker options resolve strictly
@@ -704,18 +711,14 @@ export function ReviewQueueModule() {
   const uiPresentationPolicy = useResolveSettings('ui_presentation_policy', undefined, taskReadQueryOptions);
   const uiPresentationValue = uiPresentationPolicy.data?.value as
     | {
-        task_snooze?: { default_key?: string; options?: Array<{ value: string; label: string; duration_seconds: number }> };
+        task_snooze?: {
+          default_key?: string;
+          options?: Array<{ value: string; label: string; duration_seconds: number }>;
+        };
         // W61 (Workflows P2-4) — SLA tick cadence row-driven from
         // canonical `ui_presentation_policy.sla_tick_interval_ms`.
         // Replaces inline `setInterval(..., 1000)` magic literal.
         sla_tick_interval_ms?: number;
-        // W63 (Workflows Cycle F-R-3 P1-1/P1-2) — duration bucket
-        // ladder + overdue label consumed by the SLA-countdown chip
-        // formatter. Replaces duplicated 60000/3600000/86400000 magic-
-        // ms ladders in `formatTimeUntil` (retired) — see
-        // `formatTimeUntilCanonical` in `_review-queue/views.ts`.
-        duration_buckets?: Array<{ unit: string; threshold_ms: number; label: string }>;
-        overdue_label?: string;
       }
     | undefined;
   const defaultSnoozeKey = uiPresentationValue?.task_snooze?.default_key;
@@ -727,26 +730,33 @@ export function ReviewQueueModule() {
   // tick disabled (SLA percent stays static between backend re-fetches)
   // so the gap surfaces via the rest of the canonical policy ladder.
   const slaTickIntervalMs = uiPresentationValue?.sla_tick_interval_ms;
-  // W63 (Workflows Cycle F-R-3 P1-1/P1-2) — canonical duration policy
-  // for SLA-countdown chip rendering. Strict no-fallback: when the
-  // canonical row is missing, `formatTimeUntilCanonical` returns the
-  // `'—'` placeholder so the gap surfaces visibly.
-  const durationFormatPolicy = useMemo<DurationFormatPolicy | null>(() => {
-    const buckets = uiPresentationValue?.duration_buckets;
-    const overdueLabel = uiPresentationValue?.overdue_label;
-    if (!Array.isArray(buckets) || buckets.length === 0) return null;
-    if (typeof overdueLabel !== 'string' || !overdueLabel) return null;
-    return { duration_buckets: buckets, overdue_label: overdueLabel };
-  }, [uiPresentationValue?.duration_buckets, uiPresentationValue?.overdue_label]);
-
   // W52 strict closure: assign / reassign pickers consume the canonical
   // `users` resource (mirrors public.users). NO inline SAMPLE_USERS const
   // — missing/empty resource surfaces an error StateView via the modal
   // body instead of falling through to FE-fictional rows.
   const usersQuery = useResourceList<UserRow>('users', undefined, taskReadQueryOptions);
-  const usersList = useMemo<UserRow[]>(
-    () => usersQuery.data?.rows ?? [],
-    [usersQuery.data?.rows],
+  const usersList = useMemo<UserRow[]>(() => usersQuery.data?.rows ?? [], [usersQuery.data?.rows]);
+  /** A person's name. A system actor or an unknown person keeps a short reference. */
+  function who(id: unknown): string {
+    const raw = stringFromUnknown(id);
+    if (!raw) return t('workflowReviewQueue.auditActivityPanel.unknown');
+    const row = usersList.find((entry) => entry.id === raw);
+    return row?.full_name ?? row?.email ?? (raw === me ? user.name : null) ?? compactActivityReference(raw);
+  }
+  /** Two people can share a name, so the pickers also show the email. */
+  function personOption(row: UserRow): string {
+    return [row.full_name, row.email].filter(Boolean).join(' · ') || row.id;
+  }
+  const typeName = (task: Task) =>
+    taskTypeValue(task) ? words.label('task_type', taskTypeValue(task)) : t('workflowReviewQueue.words.task');
+  const titleOf = (task: Task) => taskSubject(task) || typeName(task);
+  const actionsOf = useCallback(
+    (task: Task) =>
+      resolveAllowedActions(task).map((action) => ({
+        ...action,
+        label: words.label('task_action_kind', action.kind),
+      })),
+    [words],
   );
   const auditChangesQuery = useResourceList<AuditTableChangeRow>(
     'audit_table_changes',
@@ -780,6 +790,8 @@ export function ReviewQueueModule() {
 
   const [activeFilter, setActiveFilter] = useState<FilterId>('mine');
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  // Narrow screens show the list or the open task, never both.
+  const [taskOpen, setTaskOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState<string>('');
   const [sortMode, setSortMode] = useState<SortMode>('sla_due');
@@ -799,7 +811,11 @@ export function ReviewQueueModule() {
   // chips stay static between backend re-fetches) so the gap surfaces
   // instead of being masked by a silent FE default.
   useEffect(() => {
-    if (typeof slaTickIntervalMs !== 'number' || !Number.isFinite(slaTickIntervalMs) || slaTickIntervalMs <= 0) {
+    if (
+      typeof slaTickIntervalMs !== 'number' ||
+      !Number.isFinite(slaTickIntervalMs) ||
+      slaTickIntervalMs <= 0
+    ) {
       return;
     }
     const id = window.setInterval(() => setNowTick(Date.now()), slaTickIntervalMs);
@@ -817,14 +833,20 @@ export function ReviewQueueModule() {
     const searched = search.trim() ? rows.filter((taskRow) => matchesSearch(taskRow, search)) : rows;
     return [...searched].sort((left, right) => {
       if (sortMode === 'priority') {
-        return prioritySortOrder(left) - prioritySortOrder(right)
-          || timestampMs(left.sla_due_at, Number.MAX_SAFE_INTEGER) - timestampMs(right.sla_due_at, Number.MAX_SAFE_INTEGER);
+        return (
+          prioritySortOrder(left) - prioritySortOrder(right) ||
+          timestampMs(left.sla_due_at, Number.MAX_SAFE_INTEGER) -
+            timestampMs(right.sla_due_at, Number.MAX_SAFE_INTEGER)
+        );
       }
       if (sortMode === 'created') {
         return timestampMs(right.created_at, 0) - timestampMs(left.created_at, 0);
       }
-      return timestampMs(left.sla_due_at, Number.MAX_SAFE_INTEGER) - timestampMs(right.sla_due_at, Number.MAX_SAFE_INTEGER)
-        || prioritySortOrder(left) - prioritySortOrder(right);
+      return (
+        timestampMs(left.sla_due_at, Number.MAX_SAFE_INTEGER) -
+          timestampMs(right.sla_due_at, Number.MAX_SAFE_INTEGER) ||
+        prioritySortOrder(left) - prioritySortOrder(right)
+      );
     });
   }, [allTasks, activeFilter, me, search, nowTick, noSlaDefaultPctResolved, sortMode]);
 
@@ -848,15 +870,19 @@ export function ReviewQueueModule() {
     const match = allTasks.find((task) => task.id === focus || task.task_id === focus);
     if (!match) return;
     focusedTaskParamRef.current = focus;
-    if (activeTaskId === match.id) return;
+    if (activeTaskId === match.id) {
+      setTaskOpen(true);
+      return;
+    }
     setSearch('');
     setActiveFilter('all');
     setActiveTaskId(match.id);
+    setTaskOpen(true);
   }, [focusParam, allTasks, activeTaskId]);
 
   const activeTask = useMemo(
     () => filteredTasks.find((taskRow) => taskRow.id === activeTaskId) || null,
-    [filteredTasks, activeTaskId]
+    [filteredTasks, activeTaskId],
   );
   const activeSettlementId = useMemo(() => {
     if (!activeTask) return undefined;
@@ -864,7 +890,10 @@ export function ReviewQueueModule() {
     const resourceId = stringFromUnknown(activeTask.resource_id);
     return resourceType === 'settlement_batch' && resourceId ? resourceId : undefined;
   }, [activeTask]);
-  const activeSettlementQuery = useResource<Record<string, unknown>>('settlement_batch_summary', activeSettlementId);
+  const activeSettlementQuery = useResource<Record<string, unknown>>(
+    'settlement_batch_summary',
+    activeSettlementId,
+  );
   const activeSettlement = activeSettlementQuery.data ?? null;
   const activeTaskEventsQuery = useResourceList<TaskEventRow>(
     'task_events',
@@ -875,14 +904,17 @@ export function ReviewQueueModule() {
     return activeTask
       ? (activeTaskEventsQuery.data?.rows ?? [])
           .filter((row) => taskEventMatchesTask(row, activeTask))
-          .sort((a, b) => String(taskEventTimestamp(b) ?? '').localeCompare(String(taskEventTimestamp(a) ?? '')))
+          .sort((a, b) =>
+            String(taskEventTimestamp(b) ?? '').localeCompare(String(taskEventTimestamp(a) ?? '')),
+          )
       : [];
   }, [activeTask, activeTaskEventsQuery.data?.rows]);
   const latestTaskStatusEvent = useMemo(() => {
-    return activeTaskEventRows.find((row) => {
-      return stringFromUnknown(row.event_type) === 'status_changed'
-        && stringFromUnknown(row.to_status);
-    }) ?? null;
+    return (
+      activeTaskEventRows.find((row) => {
+        return stringFromUnknown(row.event_type) === 'status_changed' && stringFromUnknown(row.to_status);
+      }) ?? null
+    );
   }, [activeTaskEventRows]);
 
   useEffect(() => {
@@ -910,10 +942,11 @@ export function ReviewQueueModule() {
       mine: allTasks.filter((taskRow) => taskRow.assigned_to === me).length,
       queue: allTasks.filter((taskRow) => !taskRow.assigned_to).length,
       all: allTasks.length,
-      breach: allTasks.filter((taskRow) => slaPercent(taskRow, noSlaDefaultPctResolved, nowTick) >= 100).length,
+      breach: allTasks.filter((taskRow) => slaPercent(taskRow, noSlaDefaultPctResolved, nowTick) >= 100)
+        .length,
       snoozed: allTasks.filter((taskRow) => isTaskSnoozed(taskRow.status)).length,
     }),
-    [allTasks, me, nowTick, noSlaDefaultPctResolved]
+    [allTasks, me, nowTick, noSlaDefaultPctResolved],
   );
 
   function patchTask(id: string, patch: Partial<Task>) {
@@ -943,7 +976,7 @@ export function ReviewQueueModule() {
     if (activeTask?.id) {
       await activeTaskEventsQuery.refetch();
     }
-    return ((taskReadback.data ?? tasksQuery.data ?? []) as Task[]);
+    return (taskReadback.data ?? tasksQuery.data ?? []) as Task[];
   }
 
   function taskReadbackMap(rows: Task[]): Map<string, Task> {
@@ -962,15 +995,16 @@ export function ReviewQueueModule() {
   }) {
     const byId = taskReadbackMap(args.refreshedTasks);
     const confirmedSnoozeUntil = args.expectedSnoozeUntil
-      ? args.taskEventPayloads
+      ? (args.taskEventPayloads
           ?.map((payload) => stringFromUnknown(payload?.snooze_until) || null)
-          .find((value) => value === args.expectedSnoozeUntil) ?? null
+          .find((value) => value === args.expectedSnoozeUntil) ?? null)
       : null;
     const confirmedTaskIds = args.tasks
       .filter((task) => {
         const readback = byId.get(task.id);
         if (!readback) return false;
-        if (args.expectedAssignedTo) return stringFromUnknown(readback.assigned_to) === args.expectedAssignedTo;
+        if (args.expectedAssignedTo)
+          return stringFromUnknown(readback.assigned_to) === args.expectedAssignedTo;
         if (args.expectedStatus) return stringFromUnknown(readback.status) === args.expectedStatus;
         return true;
       })
@@ -1011,8 +1045,8 @@ export function ReviewQueueModule() {
       ? stringFromUnknown(readback?.status) === args.expectedStatus
       : true;
     const wakeMatches = args.expectedSnoozeUntil
-      ? stringFromUnknown(readback?.snooze_until) === args.expectedSnoozeUntil
-        || args.confirmedSnoozeUntil === args.expectedSnoozeUntil
+      ? stringFromUnknown(readback?.snooze_until) === args.expectedSnoozeUntil ||
+        args.confirmedSnoozeUntil === args.expectedSnoozeUntil
       : true;
     setTaskActionReadback({
       kind: args.kind,
@@ -1022,22 +1056,19 @@ export function ReviewQueueModule() {
       expectedAssignedTo: args.expectedAssignedTo,
       expectedStatus: args.expectedStatus,
       expectedSnoozeUntil: args.expectedSnoozeUntil,
-      confirmedSnoozeUntil: args.confirmedSnoozeUntil
-        ?? (stringFromUnknown(readback?.snooze_until) || null),
+      confirmedSnoozeUntil: args.confirmedSnoozeUntil ?? (stringFromUnknown(readback?.snooze_until) || null),
       confirmed: Boolean(readback) && assignedMatches && statusMatches && wakeMatches,
       requestedAt: new Date().toISOString(),
     });
   }
 
   function bulkTaskActionLabel(kind: BulkTaskActionKind): string {
-    const row = lookupRow('task_action_kind', kind);
-    return stringFromUnknown(row?.label) || kind;
+    return words.label('task_action_kind', kind);
   }
 
   function taskActionLabel(kind: string): string {
-    if (kind === 'assign') return 'Assign';
-    const row = lookupRow('task_action_kind', kind);
-    return stringFromUnknown(row?.label) || kind;
+    if (kind === 'assign') return t('workflowReviewQueue.reviewQueueModule.assign');
+    return words.label('task_action_kind', kind);
   }
 
   function startTaskAction(actionKey: string): boolean {
@@ -1070,14 +1101,46 @@ export function ReviewQueueModule() {
           taskEventId: taskEventIdFromReadback(assigned),
           expectedAssignedTo: me,
         });
-        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.claimed'), { task_id: taskDisplayRef(taskRow) }), 'good');
-      } catch (err) {
+        pushToast(
+          fill(t('workflowReviewQueue.reviewQueueModule.claimed'), { task_id: taskDisplayRef(taskRow) }),
+          'good',
+        );
+        return true;
+      } catch {
         pushToast(t('workflowReviewQueue.reviewQueueModule.taskClaimCouldNot'), 'danger');
-        return;
+        return false;
       }
     },
-    [assignTask, me, t]
+    [assignTask, me, t],
   );
+
+  // The unassigned task that is due first, whatever view or search is open.
+  const nextToClaim = useMemo(
+    () =>
+      allTasks
+        .filter((task) => !task.assigned_to && !isTaskTerminal(task.status) && !isTaskSnoozed(task.status))
+        .sort(
+          (a, b) =>
+            timestampMs(a.sla_due_at, Number.MAX_SAFE_INTEGER) -
+              timestampMs(b.sla_due_at, Number.MAX_SAFE_INTEGER) ||
+            prioritySortOrder(a) - prioritySortOrder(b),
+        )[0] ?? null,
+    [allTasks],
+  );
+
+  async function claimNext() {
+    if (!nextToClaim || !startTaskAction('claim-next')) return;
+    const task = nextToClaim;
+    setSearch('');
+    setActiveFilter('all');
+    setActiveTaskId(task.id);
+    const claimed = await claim(task);
+    finishTaskAction('claim-next');
+    if (!claimed) return;
+    setActiveFilter('mine');
+    setActiveTaskId(task.id);
+    setTaskOpen(true);
+  }
 
   const completeTaskAction = useCallback(
     async (
@@ -1088,7 +1151,12 @@ export function ReviewQueueModule() {
     ) => {
       const next_status = stringFromUnknown(configuredNextStatus) || nextStatusForAction(action.kind);
       if (!next_status) {
-        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.failedTheNextStatus'), { label: String(action.label) }), 'danger');
+        pushToast(
+          fill(t('workflowReviewQueue.reviewQueueModule.failedTheNextStatus'), {
+            label: String(action.label),
+          }),
+          'danger',
+        );
         return false;
       }
       const actionPayload = { ...payload };
@@ -1099,12 +1167,23 @@ export function ReviewQueueModule() {
           ? snoozeOptions.find((entry) => entry.value === defaultSnoozeKey)
           : null;
         if (!option) {
-          pushToast(fill(t('workflowReviewQueue.reviewQueueModule.failedDefaultSnoozeOption'), { label: String(action.label) }), 'danger');
+          pushToast(
+            fill(t('workflowReviewQueue.reviewQueueModule.failedDefaultSnoozeOption'), {
+              label: String(action.label),
+            }),
+            'danger',
+          );
           return false;
         }
         const computedSnoozeUntil = snoozeUntil(option);
         if (!computedSnoozeUntil) {
-          pushToast(fill(t('workflowReviewQueue.reviewQueueModule.failedOptionHasInvalid'), { label: String(action.label), value: String(option.value) }), 'danger');
+          pushToast(
+            fill(t('workflowReviewQueue.reviewQueueModule.failedOptionHasInvalid'), {
+              label: String(action.label),
+              value: String(option.value),
+            }),
+            'danger',
+          );
           return false;
         }
         actionSnoozeUntil = computedSnoozeUntil;
@@ -1159,11 +1238,16 @@ export function ReviewQueueModule() {
         }
         if (workflowWakeError) {
           pushToast(
-            fill(t('workflowReviewQueue.reviewQueueModule.taskCompletedWorkflowWake'), { value: String(workflowWakeError.message ?? 'unknown error') }),
+            fill(t('workflowReviewQueue.reviewQueueModule.taskCompletedWorkflowWake'), {
+              value: String(workflowWakeError.message ?? 'unknown error'),
+            }),
             'danger',
           );
         } else {
-          pushToast(fill(t('workflowReviewQueue.reviewQueueModule.applied'), { label: String(action.label) }), 'good');
+          pushToast(
+            fill(t('workflowReviewQueue.reviewQueueModule.applied'), { label: String(action.label) }),
+            'good',
+          );
         }
         return true;
       } catch (err) {
@@ -1171,19 +1255,19 @@ export function ReviewQueueModule() {
         return false;
       }
     },
-    [defaultSnoozeKey, queryClient, runsQuery, snoozeOptions, tasksQuery, transitionTask, t]
+    [defaultSnoozeKey, queryClient, runsQuery, snoozeOptions, tasksQuery, transitionTask, t],
   );
 
   const resolve = useCallback(
     async (taskEntry: Task) => {
-      const action = resolveAllowedActions(taskEntry).find((entry) => entry.kind === 'resolve');
+      const action = actionsOf(taskEntry).find((entry) => entry.kind === 'resolve');
       if (!action) {
         pushToast(t('workflowReviewQueue.reviewQueueModule.resolveFailedResolveIs'), 'danger');
         return;
       }
       await completeTaskAction(taskEntry, action);
     },
-    [completeTaskAction, t]
+    [actionsOf, completeTaskAction, t],
   );
 
   const openCompletionPayloadModal = useCallback(
@@ -1191,7 +1275,7 @@ export function ReviewQueueModule() {
       const fields = (schema.fields ?? []).filter((field) => stringFromUnknown(field.key));
       const parentWorkflowRunId = taskParentWorkflowRunId(taskRow);
       const parentWorkflowRun = parentWorkflowRunId
-        ? runs.find((run) => run.id === parentWorkflowRunId) ?? null
+        ? (runs.find((run) => run.id === parentWorkflowRunId) ?? null)
         : null;
       const payload: Record<string, unknown> = {};
       for (const field of fields) {
@@ -1245,7 +1329,9 @@ export function ReviewQueueModule() {
             ) : null}
             {schema.requires_session_type ? (
               <div className="chip chip--xs chip--info">
-                {fill(t('workflowReviewQueue.reviewQueueModule.sessionRequired'), { value: String(schema.requires_session_type.replace(/_/g, ' ')) })}
+                {fill(t('workflowReviewQueue.reviewQueueModule.sessionRequired'), {
+                  value: humanizeToken(schema.requires_session_type),
+                })}
               </div>
             ) : null}
             {fields.map(renderInput)}
@@ -1253,7 +1339,11 @@ export function ReviewQueueModule() {
         ),
         footer: (
           <div style={{ display: 'flex', gap: '8px' }}>
-            <Button label={t('workflowReviewQueue.reviewQueueModule.cancel')} kind="ghost" onClick={() => modal.close()} />
+            <Button
+              label={t('workflowReviewQueue.reviewQueueModule.cancel')}
+              kind="ghost"
+              onClick={() => modal.close()}
+            />
             <Button
               label={schema.submit_label ?? action.label}
               kind="primary"
@@ -1263,17 +1353,28 @@ export function ReviewQueueModule() {
                   for (const field of fields) {
                     const key = stringFromUnknown(field.key);
                     const input = document.getElementById(`wf-task-completion-${key}`) as
-                      | HTMLInputElement
-                      | HTMLTextAreaElement
-                      | null;
+                      HTMLInputElement | HTMLTextAreaElement | null;
                     const value = input ? normalizeFieldValue(field, input.value) : payload[key];
                     payload[key] = value;
-                    if (field.required && (value === undefined || value === null || String(value).trim() === '')) {
-                      pushToast(fill(t('workflowReviewQueue.reviewQueueModule.isRequired'), { value: String(field.label ?? key) }), 'danger');
+                    if (
+                      field.required &&
+                      (value === undefined || value === null || String(value).trim() === '')
+                    ) {
+                      pushToast(
+                        fill(t('workflowReviewQueue.reviewQueueModule.isRequired'), {
+                          value: String(field.label ?? key),
+                        }),
+                        'danger',
+                      );
                       return;
                     }
                     if (field.type === 'number' && typeof value !== 'number') {
-                      pushToast(fill(t('workflowReviewQueue.reviewQueueModule.mustBeNumeric'), { value: String(field.label ?? key) }), 'danger');
+                      pushToast(
+                        fill(t('workflowReviewQueue.reviewQueueModule.mustBeNumeric'), {
+                          value: String(field.label ?? key),
+                        }),
+                        'danger',
+                      );
                       return;
                     }
                   }
@@ -1315,7 +1416,7 @@ export function ReviewQueueModule() {
       }
       await completeTaskAction(taskRow, action);
     },
-    [completeTaskAction, openCompletionPayloadModal]
+    [completeTaskAction, openCompletionPayloadModal],
   );
 
   /** Snooze a single task — resolves the option via canonical
@@ -1327,17 +1428,27 @@ export function ReviewQueueModule() {
   const snoozeOne = useCallback(
     async (taskRow: Task, durationKey: string | undefined) => {
       if (!durationKey) {
-      pushToast(t('workflowReviewQueue.reviewQueueModule.snoozeFailedDefaultSnooze'), 'danger');
+        pushToast(t('workflowReviewQueue.reviewQueueModule.snoozeFailedDefaultSnooze'), 'danger');
         return;
       }
       const option = snoozeOptions.find((o) => o.value === durationKey);
       if (!option) {
-      pushToast(fill(t('workflowReviewQueue.reviewQueueModule.snoozeFailedSnoozeOption'), { durationKey: String(durationKey) }), 'danger');
+        pushToast(
+          fill(t('workflowReviewQueue.reviewQueueModule.snoozeFailedSnoozeOption'), {
+            durationKey: String(durationKey),
+          }),
+          'danger',
+        );
         return;
       }
       const snooze_until = snoozeUntil(option);
       if (!snooze_until) {
-        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.snoozeFailedOptionHas'), { durationKey: String(durationKey) }), 'danger');
+        pushToast(
+          fill(t('workflowReviewQueue.reviewQueueModule.snoozeFailedOptionHas'), {
+            durationKey: String(durationKey),
+          }),
+          'danger',
+        );
         return;
       }
       // Cycle E2 (Workflows P1 #6) — `next_status` for the snooze
@@ -1371,13 +1482,19 @@ export function ReviewQueueModule() {
           expectedSnoozeUntil: snooze_until,
           confirmedSnoozeUntil: snooze_until,
         });
-        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.snoozedFor'), { task_id: taskDisplayRef(taskRow), durationKey: String(durationKey) }), 'info');
+        pushToast(
+          fill(t('workflowReviewQueue.reviewQueueModule.snoozedFor'), {
+            task_id: taskDisplayRef(taskRow),
+            durationKey: words.snooze(option),
+          }),
+          'info',
+        );
       } catch (err) {
         pushToast(t('workflowReviewQueue.reviewQueueModule.taskSnoozeCouldNot'), 'danger');
       }
       finishTaskAction(actionKey);
     },
-    [transitionTask, snoozeOptions, t]
+    [transitionTask, snoozeOptions, t, words],
   );
 
   const escalateOne = useCallback(
@@ -1400,12 +1517,15 @@ export function ReviewQueueModule() {
           taskEventId: taskEventIdFromReadback(transitioned),
           expectedStatus: nextStatus,
         });
-        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.escalated'), { task_id: taskDisplayRef(taskRow) }), 'warn');
+        pushToast(
+          fill(t('workflowReviewQueue.reviewQueueModule.escalated'), { task_id: taskDisplayRef(taskRow) }),
+          'warn',
+        );
       } catch (err) {
         pushToast(t('workflowReviewQueue.reviewQueueModule.taskEscalationCouldNot'), 'danger');
       }
     },
-    [transitionTask, t]
+    [transitionTask, t],
   );
 
   function openAssignPicker(taskRow: Task) {
@@ -1421,7 +1541,11 @@ export function ReviewQueueModule() {
         ),
         footer: (
           <div style={{ display: 'flex', gap: '8px' }}>
-            <Button label={t('workflowReviewQueue.reviewQueueModule.close')} kind="ghost" onClick={() => modal.close()} />
+            <Button
+              label={t('workflowReviewQueue.reviewQueueModule.close')}
+              kind="ghost"
+              onClick={() => modal.close()}
+            />
           </div>
         ),
       });
@@ -1442,7 +1566,7 @@ export function ReviewQueueModule() {
           >
             {usersList.map((u) => (
               <option key={u.id} value={u.id}>
-                {(u.full_name ?? u.email ?? u.id)} · {u.id}
+                {personOption(u)}
               </option>
             ))}
           </select>
@@ -1450,7 +1574,11 @@ export function ReviewQueueModule() {
       ),
       footer: (
         <div style={{ display: 'flex', gap: '8px' }}>
-          <Button label={t('workflowReviewQueue.reviewQueueModule.cancel')} kind="ghost" onClick={() => modal.close()} />
+          <Button
+            label={t('workflowReviewQueue.reviewQueueModule.cancel')}
+            kind="ghost"
+            onClick={() => modal.close()}
+          />
           <Button
             label={t('workflowReviewQueue.reviewQueueModule.assign')}
             kind="primary"
@@ -1473,7 +1601,13 @@ export function ReviewQueueModule() {
                   expectedAssignedTo: pickedId,
                 });
                 modal.close();
-                pushToast(fill(t('workflowReviewQueue.reviewQueueModule.assignedTo'), { task_id: taskDisplayRef(taskRow), pickedId: String(pickedId) }), 'good');
+                pushToast(
+                  fill(t('workflowReviewQueue.reviewQueueModule.assignedTo'), {
+                    task_id: taskDisplayRef(taskRow),
+                    pickedId: who(pickedId),
+                  }),
+                  'good',
+                );
               } catch (err) {
                 pushToast(t('workflowReviewQueue.reviewQueueModule.taskAssignmentCouldNot'), 'danger');
               }
@@ -1532,7 +1666,12 @@ export function ReviewQueueModule() {
     } else if (strategy === 'status_transition') {
       const to_status = nextStatusForAction(kind);
       if (!to_status) {
-        pushToast(fill(t('workflowReviewQueue.reviewQueueModule.failedTheNextStatus2'), { kind: String(kind) }), 'danger');
+        pushToast(
+          fill(t('workflowReviewQueue.reviewQueueModule.failedTheNextStatus2'), {
+            kind: bulkTaskActionLabel(kind),
+          }),
+          'danger',
+        );
         return;
       }
       // Phase C5: route through the canonical bulk_transition_tasks_v1 RPC
@@ -1564,11 +1703,19 @@ export function ReviewQueueModule() {
         return;
       }
     } else {
-      pushToast(fill(t('workflowReviewQueue.reviewQueueModule.failedTheBulkAction'), { kind: String(kind) }), 'danger');
+      pushToast(
+        fill(t('workflowReviewQueue.reviewQueueModule.failedTheBulkAction'), {
+          kind: bulkTaskActionLabel(kind),
+        }),
+        'danger',
+      );
       return;
     }
     setSelected(new Set());
-    pushToast(`${kind} · ${tasks.length} tasks`, 'good');
+    pushToast(
+      `${bulkTaskActionLabel(kind)} · ${tCount('workflowReviewQueue.reviewQueueModule.taskCount', tasks.length)}`,
+      'good',
+    );
   }
 
   function bulkReassign() {
@@ -1588,7 +1735,11 @@ export function ReviewQueueModule() {
         ),
         footer: (
           <div style={{ display: 'flex', gap: '8px' }}>
-            <Button label={t('workflowReviewQueue.reviewQueueModule.close')} kind="ghost" onClick={() => modal.close()} />
+            <Button
+              label={t('workflowReviewQueue.reviewQueueModule.close')}
+              kind="ghost"
+              onClick={() => modal.close()}
+            />
           </div>
         ),
       });
@@ -1609,7 +1760,7 @@ export function ReviewQueueModule() {
           >
             {usersList.map((u) => (
               <option key={u.id} value={u.id}>
-                {(u.full_name ?? u.email ?? u.id)} · {u.id}
+                {personOption(u)}
               </option>
             ))}
           </select>
@@ -1617,7 +1768,11 @@ export function ReviewQueueModule() {
       ),
       footer: (
         <div style={{ display: 'flex', gap: '8px' }}>
-          <Button label={t('workflowReviewQueue.reviewQueueModule.cancel')} kind="ghost" onClick={() => modal.close()} />
+          <Button
+            label={t('workflowReviewQueue.reviewQueueModule.cancel')}
+            kind="ghost"
+            onClick={() => modal.close()}
+          />
           <Button
             label={t('workflowReviewQueue.reviewQueueModule.reassign')}
             kind="primary"
@@ -1636,7 +1791,10 @@ export function ReviewQueueModule() {
                   ),
                 );
                 tasks.forEach((taskRow, index) => {
-                  patchTask(taskRow.id, taskReadbackPatch(assignmentResults[index]?.task) ?? { assigned_to: pickedId });
+                  patchTask(
+                    taskRow.id,
+                    taskReadbackPatch(assignmentResults[index]?.task) ?? { assigned_to: pickedId },
+                  );
                 });
                 const refreshedTasks = await refetchTaskQueueReadback();
                 recordBulkTaskReadback({
@@ -1648,7 +1806,13 @@ export function ReviewQueueModule() {
                 });
                 setSelected(new Set());
                 modal.close();
-                pushToast(fill(t('workflowReviewQueue.reviewQueueModule.reassignedTo'), { length: String(tasks.length), pickedId: String(pickedId) }), 'good');
+                pushToast(
+                  fill(t('workflowReviewQueue.reviewQueueModule.reassignedTo'), {
+                    length: fmtNumber(tasks.length),
+                    pickedId: who(pickedId),
+                  }),
+                  'good',
+                );
               } catch (err) {
                 pushToast(t('workflowReviewQueue.reviewQueueModule.taskReassignmentCouldNot'), 'danger');
               }
@@ -1670,13 +1834,17 @@ export function ReviewQueueModule() {
         body: (
           <StateView
             kind="error"
-      title={t('workflowReviewQueue.reviewQueueModule.snoozeOptionsAreNot')}
-      hint={t('workflowReviewQueue.reviewQueueModule.thisOptionIsNot')}
+            title={t('workflowReviewQueue.reviewQueueModule.snoozeOptionsAreNot')}
+            hint={t('workflowReviewQueue.reviewQueueModule.thisOptionIsNot')}
           />
         ),
         footer: (
           <div style={{ display: 'flex', gap: '8px' }}>
-            <Button label={t('workflowReviewQueue.reviewQueueModule.close')} kind="ghost" onClick={() => modal.close()} />
+            <Button
+              label={t('workflowReviewQueue.reviewQueueModule.close')}
+              kind="ghost"
+              onClick={() => modal.close()}
+            />
           </div>
         ),
       });
@@ -1688,6 +1856,7 @@ export function ReviewQueueModule() {
       body: (
         <div style={{ padding: '8px 14px' }}>
           <select
+            aria-label={t('workflowReviewQueue.reviewQueueModule.snoozeFor')}
             className="dt-inline-input"
             defaultValue={pickedId}
             onChange={(e) => {
@@ -1696,7 +1865,7 @@ export function ReviewQueueModule() {
           >
             {snoozeOptions.map((o) => (
               <option key={o.value} value={o.value}>
-                {o.label}
+                {words.snooze(o)}
               </option>
             ))}
           </select>
@@ -1704,7 +1873,11 @@ export function ReviewQueueModule() {
       ),
       footer: (
         <div style={{ display: 'flex', gap: '8px' }}>
-          <Button label={t('workflowReviewQueue.reviewQueueModule.cancel')} kind="ghost" onClick={() => modal.close()} />
+          <Button
+            label={t('workflowReviewQueue.reviewQueueModule.cancel')}
+            kind="ghost"
+            onClick={() => modal.close()}
+          />
           <Button
             label={t('workflowReviewQueue.reviewQueueModule.snooze')}
             kind="primary"
@@ -1717,12 +1890,22 @@ export function ReviewQueueModule() {
               // danger toast — no silent fallback.
               const option = snoozeOptions.find((o) => o.value === pickedId);
               if (!option) {
-      pushToast(fill(t('workflowReviewQueue.reviewQueueModule.snoozeFailedSnoozeOption2'), { pickedId: String(pickedId) }), 'danger');
+                pushToast(
+                  fill(t('workflowReviewQueue.reviewQueueModule.snoozeFailedSnoozeOption2'), {
+                    pickedId: String(pickedId),
+                  }),
+                  'danger',
+                );
                 return;
               }
               const snooze_until = snoozeUntil(option);
               if (!snooze_until) {
-                pushToast(fill(t('workflowReviewQueue.reviewQueueModule.snoozeFailedOptionHas2'), { pickedId: String(pickedId) }), 'danger');
+                pushToast(
+                  fill(t('workflowReviewQueue.reviewQueueModule.snoozeFailedOptionHas2'), {
+                    pickedId: String(pickedId),
+                  }),
+                  'danger',
+                );
                 return;
               }
               // Phase C5: route through canonical bulk_transition_tasks_v1.
@@ -1760,7 +1943,12 @@ export function ReviewQueueModule() {
                 });
                 setSelected(new Set());
                 modal.close();
-                pushToast(fill(tCount('workflowReviewQueue.reviewQueueModule.snoozedTasksFor', tasks.length), { pickedId: String(pickedId) }), 'good');
+                pushToast(
+                  fill(tCount('workflowReviewQueue.reviewQueueModule.snoozedTasksFor', tasks.length), {
+                    pickedId: words.snooze(option),
+                  }),
+                  'good',
+                );
               } catch (err) {
                 pushToast(t('workflowReviewQueue.reviewQueueModule.taskSnoozeCouldNot'), 'danger');
               }
@@ -1781,18 +1969,27 @@ export function ReviewQueueModule() {
     // from the matching option row). When the policy default key is
     // missing, the snooze entry is omitted rather than falling through
     // to a hardcoded label.
-    const defaultOption = defaultSnoozeKey
-      ? snoozeOptions.find((o) => o.value === defaultSnoozeKey)
-      : null;
+    const defaultOption = defaultSnoozeKey ? snoozeOptions.find((o) => o.value === defaultSnoozeKey) : null;
     const acts: Array<{ label: string; onPick: () => void }> = [
-      { label: t('workflowReviewQueue.reviewQueueModule.openDetail'), onPick: () => setActiveTaskId(taskRow.id) },
+      {
+        label: t('workflowReviewQueue.reviewQueueModule.openDetail'),
+        onPick: () => {
+          setActiveTaskId(taskRow.id);
+          setTaskOpen(true);
+        },
+      },
     ];
     if (canWriteTasks) {
       acts.push({ label: t('workflowReviewQueue.reviewQueueModule.claim'), onPick: () => claim(taskRow) });
-      acts.push({ label: t('workflowReviewQueue.reviewQueueModule.resolve'), onPick: () => void resolve(taskRow) });
+      acts.push({
+        label: t('workflowReviewQueue.reviewQueueModule.resolve'),
+        onPick: () => void resolve(taskRow),
+      });
       if (defaultOption) {
         acts.push({
-          label: fill(t('workflowReviewQueue.reviewQueueModule.snooze2'), { label: String(defaultOption.label) }),
+          label: fill(t('workflowReviewQueue.reviewQueueModule.snooze2'), {
+            label: words.snooze(defaultOption),
+          }),
           onPick: () => void snoozeOne(taskRow, defaultOption.value),
         });
       }
@@ -1803,7 +2000,7 @@ export function ReviewQueueModule() {
     }
     acts.push({
       label: t('workflowReviewQueue.reviewQueueModule.openInNewTab'),
-            onPick: () => window.open(`/workflows/review-queue?focus=${encodeURIComponent(taskRow.id)}`, '_blank'),
+      onPick: () => window.open(`/workflows/review-queue?focus=${encodeURIComponent(taskRow.id)}`, '_blank'),
     });
     modal.open({
       title: taskDisplayRef(taskRow),
@@ -1825,7 +2022,13 @@ export function ReviewQueueModule() {
           ))}
         </div>
       ),
-      footer: <Button label={t('workflowReviewQueue.reviewQueueModule.close')} kind="ghost" onClick={() => modal.close()} />,
+      footer: (
+        <Button
+          label={t('workflowReviewQueue.reviewQueueModule.close')}
+          kind="ghost"
+          onClick={() => modal.close()}
+        />
+      ),
     });
   }
 
@@ -1835,10 +2038,7 @@ export function ReviewQueueModule() {
       title: t('workflowReviewQueue.reviewQueueModule.saveView'),
       body: (
         <div style={{ padding: '8px 14px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <label
-            htmlFor="wf-rq-view-name"
-            style={{ fontSize: '11px', color: 'var(--ink-3)' }}
-          >
+          <label htmlFor="wf-rq-view-name" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
             {t('workflowReviewQueue.reviewQueueModule.viewName')}
           </label>
           <input
@@ -1852,14 +2052,22 @@ export function ReviewQueueModule() {
             autoFocus
           />
           <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
-            {fill(t('workflowReviewQueue.reviewQueueModule.capturesFilter'), { activeFilter: String(activeFilter) })}
-            {search ? <> {fill(t('workflowReviewQueue.reviewQueueModule.search'), { search: String(search) })}</> : null}
+            {fill(t('workflowReviewQueue.reviewQueueModule.capturesFilter'), {
+              activeFilter: t(`workflowReviewQueue.filters.${activeFilter}`),
+            })}
+            {search ? (
+              <> {fill(t('workflowReviewQueue.reviewQueueModule.search'), { search: String(search) })}</>
+            ) : null}
           </div>
         </div>
       ),
       footer: (
         <div style={{ display: 'flex', gap: '8px' }}>
-          <Button label={t('workflowReviewQueue.reviewQueueModule.cancel')} kind="ghost" onClick={() => modal.close()} />
+          <Button
+            label={t('workflowReviewQueue.reviewQueueModule.cancel')}
+            kind="ghost"
+            onClick={() => modal.close()}
+          />
           <Button
             label={t('workflowReviewQueue.reviewQueueModule.save')}
             kind="primary"
@@ -1872,7 +2080,10 @@ export function ReviewQueueModule() {
               saveView(label, activeFilter, search);
               setSavedViews(listSavedViews());
               modal.close();
-              pushToast(fill(t('workflowReviewQueue.reviewQueueModule.savedView'), { label: String(label) }), 'good');
+              pushToast(
+                fill(t('workflowReviewQueue.reviewQueueModule.savedView'), { label: String(label) }),
+                'good',
+              );
             }}
           />
         </div>
@@ -1901,6 +2112,7 @@ export function ReviewQueueModule() {
         focused &&
         (focused.tagName === 'INPUT' ||
           focused.tagName === 'TEXTAREA' ||
+          focused.tagName === 'SELECT' ||
           focused.isContentEditable);
 
       if (e.key === 'Escape') {
@@ -1920,6 +2132,8 @@ export function ReviewQueueModule() {
       }
 
       if (inField) return;
+      // A picker is open: its own keys must not act on the task behind it.
+      if (focused?.closest('[role="dialog"]')) return;
 
       const tasks = filteredTasks;
       if (!tasks.length) return;
@@ -1966,6 +2180,8 @@ export function ReviewQueueModule() {
         e.preventDefault();
         return;
       }
+      // Ctrl+C, Ctrl+S and similar belong to the browser.
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (!activeTask) return;
       if (e.key === 'c' || e.key === 'C') {
         if (!canWriteTasks) {
@@ -2006,11 +2222,16 @@ export function ReviewQueueModule() {
         return;
       }
       if (e.key >= '1' && e.key <= '9') {
-        const acts = resolveAllowedActions(activeTask);
+        const acts = actionsOf(activeTask);
         const a = acts[parseInt(e.key, 10) - 1];
         if (a) {
           if (!canWriteTasks) {
-            pushToast(fill(t('workflowReviewQueue.reviewQueueModule.permissionDeniedTaskUpdate5'), { label: String(a.label) }), 'warn');
+            pushToast(
+              fill(t('workflowReviewQueue.reviewQueueModule.permissionDeniedTaskUpdate5'), {
+                label: String(a.label),
+              }),
+              'warn',
+            );
             e.preventDefault();
             return;
           }
@@ -2021,7 +2242,20 @@ export function ReviewQueueModule() {
     }
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [filteredTasks, activeTaskId, activeTask, resolve, apply, claim, escalateOne, snoozeOne, canWriteTasks, defaultSnoozeKey, t]);
+  }, [
+    filteredTasks,
+    activeTaskId,
+    activeTask,
+    resolve,
+    apply,
+    claim,
+    escalateOne,
+    snoozeOne,
+    canWriteTasks,
+    defaultSnoozeKey,
+    actionsOf,
+    t,
+  ]);
 
   if (!canRead) {
     return (
@@ -2029,8 +2263,8 @@ export function ReviewQueueModule() {
         <PageHeader
           moduleKey="wf-review"
           eyebrow={t('workflowReviewQueue.reviewQueueModule.workflows')}
-          titleAccent="Review"
-          titlePlain="queue"
+          titleAccent={t('workflowReviewQueue.title.accent')}
+          titlePlain={t('workflowReviewQueue.title.plain')}
         />
         <StateView
           kind="denied"
@@ -2044,7 +2278,12 @@ export function ReviewQueueModule() {
   if (slaPolicy.isLoading || uiPresentationPolicy.isLoading) {
     return (
       <div className="page wf-rq">
-        <PageHeader moduleKey="wf-review" eyebrow={t('workflowReviewQueue.reviewQueueModule.workflows')} titleAccent="Review" titlePlain="queue" />
+        <PageHeader
+          moduleKey="wf-review"
+          eyebrow={t('workflowReviewQueue.reviewQueueModule.workflows')}
+          titleAccent={t('workflowReviewQueue.title.accent')}
+          titlePlain={t('workflowReviewQueue.title.plain')}
+        />
         <StateView kind="loading" />
       </div>
     );
@@ -2053,7 +2292,12 @@ export function ReviewQueueModule() {
   if (slaRingWarnPct == null || slaRingDangerPct == null || noSlaDefaultPct == null) {
     return (
       <div className="page wf-rq">
-        <PageHeader moduleKey="wf-review" eyebrow={t('workflowReviewQueue.reviewQueueModule.workflows')} titleAccent="Review" titlePlain="queue" />
+        <PageHeader
+          moduleKey="wf-review"
+          eyebrow={t('workflowReviewQueue.reviewQueueModule.workflows')}
+          titleAccent={t('workflowReviewQueue.title.accent')}
+          titlePlain={t('workflowReviewQueue.title.plain')}
+        />
         <StateView
           kind="error"
           title={t('workflowReviewQueue.reviewQueueModule.reviewQueueTimingSettings')}
@@ -2069,11 +2313,16 @@ export function ReviewQueueModule() {
   if (!uiPresentationPolicy.isLoading && defaultSnoozeKey == null) {
     return (
       <div className="page wf-rq">
-        <PageHeader moduleKey="wf-review" eyebrow={t('workflowReviewQueue.reviewQueueModule.workflows')} titleAccent="Review" titlePlain="queue" />
+        <PageHeader
+          moduleKey="wf-review"
+          eyebrow={t('workflowReviewQueue.reviewQueueModule.workflows')}
+          titleAccent={t('workflowReviewQueue.title.accent')}
+          titlePlain={t('workflowReviewQueue.title.plain')}
+        />
         <StateView
           kind="error"
-        title={t('workflowReviewQueue.reviewQueueModule.defaultSnoozeOptionIs')}
-        hint={t('workflowReviewQueue.reviewQueueModule.thisOptionIsNot')}
+          title={t('workflowReviewQueue.reviewQueueModule.defaultSnoozeOptionIs')}
+          hint={t('workflowReviewQueue.reviewQueueModule.thisOptionIsNot')}
         />
       </div>
     );
@@ -2085,8 +2334,8 @@ export function ReviewQueueModule() {
         <PageHeader
           moduleKey="wf-review"
           eyebrow={t('workflowReviewQueue.reviewQueueModule.workflows')}
-          titleAccent="Review"
-          titlePlain="queue"
+          titleAccent={t('workflowReviewQueue.title.accent')}
+          titlePlain={t('workflowReviewQueue.title.plain')}
           pills={[]}
         />
         <StateView kind="loading" />
@@ -2100,38 +2349,38 @@ export function ReviewQueueModule() {
         <PageHeader
           moduleKey="wf-review"
           eyebrow={t('workflowReviewQueue.reviewQueueModule.workflows')}
-          titleAccent="Review"
-          titlePlain="queue"
+          titleAccent={t('workflowReviewQueue.title.accent')}
+          titlePlain={t('workflowReviewQueue.title.plain')}
           pills={[]}
         />
-        <StateView kind="error" hint={String(tasksQuery.error)} />
+        <StateView
+          kind="error"
+          title={t('workflowReviewQueue.load.failed')}
+          hint={t('workflowReviewQueue.load.failedHint')}
+          onRetry={() => void tasksQuery.refetch()}
+        />
       </div>
     );
   }
 
   const item = activeTask;
   const parentWorkflowRunId = item ? taskParentWorkflowRunId(item) : '';
+  // Only the run this task names. Guessing from the template name linked unrelated runs.
   const linkedRun =
     item &&
     runs.find(
-      (r) =>
-        (parentWorkflowRunId && r.id === parentWorkflowRunId) ||
-        r.id === item.workflow_run_id ||
-        (typeof r.template_id === 'string' &&
-          taskTypeValue(item) &&
-          r.template_id.includes(taskTypeValue(item).split('_')[0] ?? ''))
+      (r) => r.id === parentWorkflowRunId || (!!item.workflow_run_id && r.id === item.workflow_run_id),
     );
   const activeTaskTerminal = item ? isTaskTerminal(item.status) : false;
-  const activeTaskActions = item && !activeTaskTerminal ? resolveAllowedActions(item) : [];
-  const completionPrimaryAction = item && !activeTaskTerminal
-    ? activeTaskActions.find((action) => taskCompletionSchema(item, action))
-    : null;
-  const primaryTaskAction = completionPrimaryAction
-    ?? activeTaskActions.find((action) => action.kind === 'resolve')
-    ?? null;
-  const completionPrimarySchema = item && completionPrimaryAction
-    ? taskCompletionSchema(item, completionPrimaryAction)
-    : null;
+  const activeTaskActions = item && !activeTaskTerminal ? actionsOf(item) : [];
+  const completionPrimaryAction =
+    item && !activeTaskTerminal
+      ? activeTaskActions.find((action) => taskCompletionSchema(item, action))
+      : null;
+  const primaryTaskAction =
+    completionPrimaryAction ?? activeTaskActions.find((action) => action.kind === 'resolve') ?? null;
+  const completionPrimarySchema =
+    item && completionPrimaryAction ? taskCompletionSchema(item, completionPrimaryAction) : null;
 
   // Decision evidence chip target — prefer the explicit workflow_run_id
   // (canonical FK once `tasks.workflow_run_id` is wired) and fall back to the
@@ -2144,18 +2393,21 @@ export function ReviewQueueModule() {
         .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))
     : [];
   const bulkTaskReadbackComplete = bulkTaskReadback
-    ? bulkTaskReadback.confirmedTaskIds.length === bulkTaskReadback.total
-      && bulkTaskReadback.taskEventIds.length >= bulkTaskReadback.total
-      && (!bulkTaskReadback.expectedSnoozeUntil || bulkTaskReadback.confirmedSnoozeUntil === bulkTaskReadback.expectedSnoozeUntil)
+    ? bulkTaskReadback.confirmedTaskIds.length === bulkTaskReadback.total &&
+      bulkTaskReadback.taskEventIds.length >= bulkTaskReadback.total &&
+      (!bulkTaskReadback.expectedSnoozeUntil ||
+        bulkTaskReadback.confirmedSnoozeUntil === bulkTaskReadback.expectedSnoozeUntil)
     : false;
   const taskActionReadbackComplete = taskActionReadback
-    ? taskActionReadback.confirmed
-      && Boolean(taskActionReadback.taskEventId)
-      && (!taskActionReadback.expectedSnoozeUntil || taskActionReadback.confirmedSnoozeUntil === taskActionReadback.expectedSnoozeUntil)
+    ? taskActionReadback.confirmed &&
+      Boolean(taskActionReadback.taskEventId) &&
+      (!taskActionReadback.expectedSnoozeUntil ||
+        taskActionReadback.confirmedSnoozeUntil === taskActionReadback.expectedSnoozeUntil)
     : false;
   const activeTaskEventsLoading = canRead && activeTaskEventsQuery.isLoading;
   const activeTaskEventsError = canRead && activeTaskEventsQuery.isError;
-  const auditActivityLoading = canReadAuditLog && auditChangesQuery.isLoading && activeTaskEventRows.length === 0;
+  const auditActivityLoading =
+    canReadAuditLog && auditChangesQuery.isLoading && activeTaskEventRows.length === 0;
   const auditActivityError = canReadAuditLog && auditChangesQuery.isError && activeTaskEventRows.length === 0;
 
   return (
@@ -2163,12 +2415,9 @@ export function ReviewQueueModule() {
       <PageHeader
         moduleKey="wf-review"
         eyebrow={t('workflowReviewQueue.reviewQueueModule.workflows')}
-        titleAccent="Review"
-        titlePlain="queue"
-        pills={[
-          <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-          <span key="src" className="chip chip--xs mono">{t('workflowReviewQueue.reviewQueueModule.taskQueueTaskCatalog')}</span>,
-        ]}
+        titleAccent={t('workflowReviewQueue.title.accent')}
+        titlePlain={t('workflowReviewQueue.title.plain')}
+        pills={[<ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />]}
         actions={[
           <Button
             key="bulk-claim"
@@ -2179,21 +2428,30 @@ export function ReviewQueueModule() {
             onClick={() => void bulkAction('claim')}
           />,
           <Button
-            key="filter"
-            label={t('workflowReviewQueue.reviewQueueModule.filter')}
-            iconName="filter"
-            kind="ghost"
-            onClick={() => pushToast(t('workflowReviewQueue.reviewQueueModule.useFilterChipsAbove'), 'info')}
+            key="claim-next"
+            label={t('workflowReviewQueue.claimNext')}
+            iconName="user"
+            kind="primary"
+            capability={CAP.TASKS_WRITE}
+            disabled={!nextToClaim}
+            title={nextToClaim ? undefined : t('workflowReviewQueue.claimNextNone')}
+            onClick={() => void claimNext()}
           />,
         ]}
       />
-      <div className="wf-rq-filterbar">
+      <div
+        className="wf-rq-filterbar"
+        role="group"
+        aria-label={t('workflowReviewQueue.views')}
+        style={{ flexWrap: 'wrap' }}
+      >
         {FILTERS.map((f) => {
           const count = (counts as Record<FilterId, number>)[f.id];
           return (
             <button
               key={f.id}
               type="button"
+              aria-pressed={activeFilter === f.id}
               className={`wf-rq-filterchip ${activeFilter === f.id ? 'is-active' : ''} ${f.tone ? `wf-rq-filterchip--${f.tone}` : ''}`}
               onClick={() => {
                 setActiveFilter(f.id);
@@ -2202,86 +2460,112 @@ export function ReviewQueueModule() {
             >
               <span>{t(`workflowReviewQueue.filters.${f.id}`)}</span>
               <span className="mono" style={{ color: 'var(--ink-2)' }}>
-                {String(count)}
+                <bdi>{fmtNumber(count)}</bdi>
               </span>
             </button>
           );
         })}
-        {savedViews.map((v) => (
-          <button
-            key={v.id}
-            type="button"
-            className="wf-rq-filterchip wf-rq-filterchip--saved"
-            onClick={() => applySavedView(v)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              removeSavedView(v.id);
-              pushToast(fill(t('workflowReviewQueue.reviewQueueModule.removedView'), { label: String(v.label) }), 'info');
-            }}
-            title={t('workflowReviewQueue.reviewQueueModule.clickToApplyRight')}
-          >
-            <Icon name="check" size={10} />
-            <span>{v.label}</span>
-          </button>
-        ))}
-        <div style={{ flex: 1 }} />
-        <input
-          ref={searchRef}
-          type="text"
-          data-testid="wf-rq-search"
-          className="wf-rq-search"
-          placeholder={t('workflowReviewQueue.reviewQueueModule.searchTaskIdSubject')}
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setActiveTaskId(null);
-          }}
-          aria-label={t('workflowReviewQueue.reviewQueueModule.searchTasks')}
-        />
+        {savedViews.map((v) => {
+          const remove = () => {
+            removeSavedView(v.id);
+            pushToast(
+              fill(t('workflowReviewQueue.reviewQueueModule.removedView'), { label: String(v.label) }),
+              'info',
+            );
+          };
+          return (
+            <span key={v.id} style={{ display: 'inline-flex', alignItems: 'center' }}>
+              <button
+                type="button"
+                className="wf-rq-filterchip wf-rq-filterchip--saved"
+                onClick={() => applySavedView(v)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  remove();
+                }}
+              >
+                <bdi>{v.label}</bdi>
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm btn--ghost"
+                aria-label={fill(t('workflowReviewQueue.removeView'), { label: v.label })}
+                title={fill(t('workflowReviewQueue.removeView'), { label: v.label })}
+                onClick={remove}
+              >
+                <Icon name="x" size={10} />
+              </button>
+            </span>
+          );
+        })}
         <Button
           label={t('workflowReviewQueue.reviewQueueModule.saveView')}
-          iconName="check"
+          iconName="plus"
           kind="ghost"
           onClick={() => openSaveViewPicker()}
         />
-        <div className="wf-rq-shortcut-hint mono">
-          {t('workflowReviewQueue.reviewQueueModule.jKNavigateC')}
-        </div>
       </div>
-      <div className="wf-rq-body">
-        <aside className="wf-rq-list">
+      <div
+        className="wf-rq-body"
+        style={{ gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(280px, 360px) minmax(0, 1fr)' }}
+      >
+        <aside
+          className="wf-rq-list"
+          hidden={narrow && taskOpen}
+          style={narrow && taskOpen ? { display: 'none' } : undefined}
+          aria-label={t('workflowReviewQueue.reviewQueueModule.reviewQueueTasks')}
+        >
+          <div className="wf-rq-list__head" style={{ flexWrap: 'wrap' }}>
+            <input
+              ref={searchRef}
+              type="text"
+              data-testid="wf-rq-search"
+              className="wf-rq-search"
+              style={{ flex: '1 1 140px' }}
+              placeholder={t('workflowReviewQueue.reviewQueueModule.searchTaskIdSubject')}
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setActiveTaskId(null);
+              }}
+              aria-label={t('workflowReviewQueue.reviewQueueModule.searchTasks')}
+            />
+            <select
+              aria-label={t('workflowReviewQueue.reviewQueueModule.sortReviewQueue')}
+              className="dt-inline-input"
+              value={sortMode}
+              onChange={(event) => setSortMode(event.target.value as SortMode)}
+              style={{ width: 120 }}
+            >
+              {SORT_MODES.map((mode) => (
+                <option key={mode.id} value={mode.id}>
+                  {t(`workflowReviewQueue.sortModes.${mode.id}`)}
+                </option>
+              ))}
+            </select>
+            <span role="status">
+              {tCount('workflowReviewQueue.reviewQueueModule.taskCount', filteredTasks.length)}
+            </span>
+          </div>
           {filteredTasks.length === 0 ? (
             <StateView
               kind="empty"
               title={t('workflowReviewQueue.reviewQueueModule.noTasks')}
               hint={
-                activeFilter === 'mine'
-                  ? t('workflowReviewQueue.reviewQueueModule.nothingAssignedToYou')
-                  : t('workflowReviewQueue.reviewQueueModule.noTasksMatchThis')
+                search.trim()
+                  ? t('workflowReviewQueue.noSearchMatch')
+                  : activeFilter === 'mine'
+                    ? t('workflowReviewQueue.reviewQueueModule.nothingAssignedToYou')
+                    : t('workflowReviewQueue.reviewQueueModule.noTasksMatchThis')
               }
             />
           ) : (
             <>
-              <div className="wf-rq-list__head">
-                <span className="mono">
-                  {tCount('workflowReviewQueue.reviewQueueModule.taskCount', filteredTasks.length)}
-                </span>
-                <div style={{ flex: 1 }} />
-                <select
-                  aria-label={t('workflowReviewQueue.reviewQueueModule.sortReviewQueue')}
-                  className="dt-inline-input"
-                  value={sortMode}
-                  onChange={(event) => setSortMode(event.target.value as SortMode)}
-                  style={{ width: 120 }}
-                >
-                  {SORT_MODES.map((mode) => (
-                    <option key={mode.id} value={mode.id}>
-                      {t(`workflowReviewQueue.sortModes.${mode.id}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="wf-rq-list__items" role="list" aria-label={t('workflowReviewQueue.reviewQueueModule.reviewQueueTasks')}>
+              <div
+                className="wf-rq-list__items"
+                role="list"
+                aria-label={t('workflowReviewQueue.reviewQueueModule.reviewQueueTasks')}
+              >
                 {filteredTasks.map((task) => {
                   // W34c bug fix: slaPercent signature is
                   // (task, noSlaDefaultPct, nowMs?). The prior call passed
@@ -2297,7 +2581,10 @@ export function ReviewQueueModule() {
                       key={task.id}
                       role="listitem"
                       aria-current={isActive ? 'true' : undefined}
-                      aria-label={fill(t('workflowReviewQueue.reviewQueueModule.task2'), { value: taskDisplayRef(task), value2: String(taskSubject(task)) })}
+                      aria-label={fill(t('workflowReviewQueue.reviewQueueModule.task2'), {
+                        value: taskDisplayRef(task),
+                        value2: titleOf(task),
+                      })}
                       tabIndex={0}
                       className={`wf-rq-row ${isActive ? 'is-active' : ''} ${isSelected ? 'is-selected' : ''} ${lookupRow('task_status', task.status)?.metadata?.is_terminal === true ? 'is-completed' : ''}`}
                       onClick={(e) => {
@@ -2314,11 +2601,15 @@ export function ReviewQueueModule() {
                           return;
                         }
                         setActiveTaskId(task.id);
+                        setTaskOpen(true);
                       }}
                       onKeyDown={(e) => {
+                        // The checkbox keeps its own Space key, and Ctrl+Enter finishes the open task.
+                        if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey) return;
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
                           setActiveTaskId(task.id);
+                          setTaskOpen(true);
                         }
                       }}
                       onContextMenu={(e) => {
@@ -2329,7 +2620,9 @@ export function ReviewQueueModule() {
                       <input
                         type="checkbox"
                         className="wf-rq-row__check"
-                        aria-label={fill(t('workflowReviewQueue.reviewQueueModule.selectTask'), { value: taskDisplayRef(task) })}
+                        aria-label={fill(t('workflowReviewQueue.reviewQueueModule.selectTask'), {
+                          value: taskDisplayRef(task),
+                        })}
                         checked={isSelected}
                         onClick={(e) => e.stopPropagation()}
                         onChange={() => {
@@ -2344,49 +2637,26 @@ export function ReviewQueueModule() {
                       <SLARing percent={slaPct} warnPct={slaRingWarnPct} dangerPct={slaRingDangerPct} />
                       <div className="wf-rq-row__body">
                         <div className="wf-rq-row__head">
-                          <span
-                            className="mono"
-                            style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}
-                          >
+                          <div className="wf-rq-row__subject" style={{ flex: 1, minWidth: 0 }}>
+                            <bdi>{titleOf(task)}</bdi>
+                          </div>
+                          <bdi className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
                             {taskDisplayRef(task)}
-                          </span>
-                          {(() => {
-                            // W34c — task_type chip tone resolves from canonical
-                            // `task_type` lookup metadata.tone. Missing rows fail
-                            // loud as a danger chip with the (missing) marker.
-                            const row = taskTypeRow(task);
-                            if (!row) {
-                              return (
-                                <Chip
-                                  label={fill(t('workflowReviewQueue.reviewQueueModule.taskTypeMissing'), { value: String(taskTypeValue(task) || 'unset') })}
-                                  kind="danger"
-                                  size="xs"
-                                />
-                              );
-                            }
-                            const tone = (row.tone as ChipKind | undefined) ?? 'neutral';
-                            const label = row.label ?? taskTypeLabel(task);
-                            return <Chip label={label} kind={tone} size="xs" />;
-                          })()}
-                          <div style={{ flex: 1 }} />
-                          {(() => {
-                            const r = statusTone(task.status);
-                            return r.tone && r.label
-                              ? <Chip label={r.label} kind={r.tone} size="xs" />
-                              : <Chip label={fill(t('workflowReviewQueue.reviewQueueModule.taskStatusMissing'), { status: String(task.status) })} kind="danger" size="xs" />;
-                          })()}
+                          </bdi>
                         </div>
-                        <div className="wf-rq-row__subject">{taskSubject(task)}</div>
-                        <div className="wf-rq-row__meta mono">
-                          <span>{taskQueueValue(task) || '—'}</span>
-                          <span style={{ opacity: 0.4, margin: '0 6px' }}>·</span>
-                          <span>
-                            {isTaskSnoozed(task.status) && task.snooze_until
-                              ? fill(t('workflowReviewQueue.reviewQueueModule.wakesIn'), { value: String(formatSlaCountdown(task.snooze_until, durationFormatPolicy, nowTick)) })
-                              : task.sla_due_at
-                                ? fill(t('workflowReviewQueue.reviewQueueModule.slaIn'), { value: String(formatSlaCountdown(task.sla_due_at, durationFormatPolicy, nowTick)) })
-                                : t('workflowReviewQueue.reviewQueueModule.noSla')}
-                          </span>
+                        <div className="wf-rq-row__meta">
+                          {[
+                            taskSubject(task) ? typeName(task) : null,
+                            words.label('queue', taskQueueValue(task)),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                        <div className="wf-rq-row__head" style={{ flexWrap: 'wrap', margin: '4px 0 0' }}>
+                          <WordChip category="task_priority" value={taskPriorityValue(task)} />
+                          <WordChip category="task_status" value={task.status} />
+                          <div style={{ flex: 1 }} />
+                          <TaskTime task={task} nowMs={nowTick} />
                         </div>
                       </div>
                     </div>
@@ -2396,7 +2666,22 @@ export function ReviewQueueModule() {
             </>
           )}
         </aside>
-        <section className="wf-rq-detail">
+        <section
+          className="wf-rq-detail"
+          hidden={narrow && !taskOpen}
+          style={narrow && !taskOpen ? { display: 'none' } : undefined}
+          aria-label={t('workflowReviewQueue.openTask')}
+        >
+          {narrow ? (
+            <div style={{ padding: '8px 14px 0' }}>
+              <Button
+                label={t('workflowReviewQueue.backToList')}
+                iconName={dir === 'rtl' ? 'arrowR' : 'arrowL'}
+                kind="ghost"
+                onClick={() => setTaskOpen(false)}
+              />
+            </div>
+          ) : null}
           {!item ? (
             <StateView
               kind="empty"
@@ -2405,75 +2690,37 @@ export function ReviewQueueModule() {
             />
           ) : (
             <>
-              <header className="wf-rq-detail__head">
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      fontSize: '11px',
-                      color: 'var(--ink-3)',
-                    }}
-                  >
-                    <span className="mono">{taskDisplayRef(item)}</span>
-                    <span>·</span>
-                    <span>{taskTypeLabel(item)}</span>
+              <header className="wf-rq-detail__head" style={{ flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                  <div style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
+                    <bdi className="mono">{taskDisplayRef(item)}</bdi>
+                    {' · '}
+                    {typeName(item)}
                   </div>
-                  <h2 className="wf-rq-detail__title">{taskSubject(item)}</h2>
+                  <h2 className="wf-rq-detail__title" style={{ overflowWrap: 'anywhere' }}>
+                    <bdi>{titleOf(item)}</bdi>
+                  </h2>
                   <div
                     style={{
                       display: 'flex',
+                      flexWrap: 'wrap',
                       alignItems: 'center',
                       gap: '6px',
                       marginTop: '4px',
                     }}
                   >
-                    {(() => {
-                      const r = statusTone(item.status);
-                      return r.tone && r.label
-                        ? <Chip label={r.label} kind={r.tone} size="xs" />
-                        : <Chip label={fill(t('workflowReviewQueue.reviewQueueModule.taskStatusMissing'), { status: String(item.status) })} kind="danger" size="xs" />;
-                    })()}
-                    {isTaskSnoozed(item.status) && item.snooze_until ? (
-                      <Chip
-                        label={fill(t('workflowReviewQueue.reviewQueueModule.wakesIn'), { value: String(formatSlaCountdown(item.snooze_until, durationFormatPolicy, nowTick)) })}
-                        kind="info"
-                        size="xs"
-                      />
-                    ) : null}
-                    <SLARing percent={slaPercent(item, noSlaDefaultPct, nowTick)} warnPct={slaRingWarnPct} dangerPct={slaRingDangerPct} variant="inline" />
-                    <span
-                      className="mono"
-                      style={{ fontSize: '11px', color: 'var(--ink-3)' }}
-                    >
-                      {item.sla_due_at
-                        ? fill(t('workflowReviewQueue.reviewQueueModule.sla'), { value: String(new Date(item.sla_due_at).toLocaleString()) })
-                        : t('workflowReviewQueue.reviewQueueModule.noSla')}
-                    </span>
-                    <button
-                      type="button"
-                      data-testid="wf-rq-evidence"
-                      className="wf-rq-evidence-btn"
-                      title={t('workflowReviewQueue.reviewQueueModule.openDecisionEvidenceTrail')}
-                      onClick={() => {
-                        if (!evidenceFocusId) return;
-                        navigate({
-                          to: '/insights/decisions',
-                          search: { focus: String(evidenceFocusId) } as never,
-                        });
-                      }}
-                    >
-                      <Chip
-                        label={fill(t('workflowReviewQueue.reviewQueueModule.evidence'), { value: String(evidenceFocusId ?? '—') })}
-                        kind="info"
-                        size="xs"
-                      />
-                    </button>
+                    <WordChip category="task_status" value={item.status} />
+                    <SLARing
+                      percent={slaPercent(item, noSlaDefaultPct, nowTick)}
+                      warnPct={slaRingWarnPct}
+                      dangerPct={slaRingDangerPct}
+                      variant="inline"
+                    />
+                    <TaskTime task={item} nowMs={nowTick} />
                   </div>
                 </div>
                 {!activeTaskTerminal ? (
-                  <div className="wf-rq-detail__actions">
+                  <div className="wf-rq-detail__actions" style={{ flexWrap: 'wrap', flex: '0 1 auto' }}>
                     <Button
                       label={t('workflowReviewQueue.reviewQueueModule.claim')}
                       iconName="check"
@@ -2482,11 +2729,19 @@ export function ReviewQueueModule() {
                       onClick={() => void claim(item)}
                     />
                     <Button
-                      label={completionPrimarySchema?.submit_label ?? primaryTaskAction?.label ?? t('workflowReviewQueue.reviewQueueModule.noTaskAction')}
+                      label={
+                        completionPrimarySchema?.submit_label ??
+                        primaryTaskAction?.label ??
+                        t('workflowReviewQueue.reviewQueueModule.noTaskAction')
+                      }
                       iconName="check"
                       kind="primary"
                       disabled={!primaryTaskAction}
-                      title={primaryTaskAction ? undefined : t('workflowReviewQueue.reviewQueueModule.noRowAllowedTask')}
+                      title={
+                        primaryTaskAction
+                          ? undefined
+                          : t('workflowReviewQueue.reviewQueueModule.noRowAllowedTask')
+                      }
                       capability={CAP.TASKS_WRITE}
                       onClick={() => {
                         if (completionPrimaryAction) {
@@ -2498,183 +2753,217 @@ export function ReviewQueueModule() {
                     />
                   </div>
                 ) : (
-                  <Chip label={t('workflowReviewQueue.reviewQueueModule.noActionsAvailable')} kind="neutral" size="xs" />
+                  <Chip
+                    label={t('workflowReviewQueue.reviewQueueModule.noActionsAvailable')}
+                    kind="neutral"
+                    size="xs"
+                  />
                 )}
               </header>
-              <div className="wf-rq-detail__kv">
-                <div className="wf-rq-detail__kv-row">
-                  <span className="wf-rq-detail__kv-key mono">{t('workflowReviewQueue.reviewQueueModule.queue')}</span>
-                  <span className="mono">{taskQueueValue(item) || '—'}</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                <div style={{ flex: '3 1 340px', minWidth: 0 }}>
+                  <div className="wf-insp__section-eyebrow">
+                    {t('workflowReviewQueue.reviewQueueModule.description')}
+                  </div>
+                  <div
+                    style={{
+                      padding: '0 14px 12px',
+                      fontSize: '12.5px',
+                      color: 'var(--ink-2)',
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    {item.description || words.help(taskTypeValue(item))}
+                  </div>
+                  <div className="wf-insp__section-eyebrow">
+                    {t('workflowReviewQueue.reviewQueueModule.allowedActions')}
+                  </div>
+                  <div className="wf-rq-actions-grid">
+                    {activeTaskActions.length === 0 ? (
+                      <p className="state__hint" style={{ margin: 0 }}>
+                        {activeTaskTerminal
+                          ? t('workflowReviewQueue.reviewQueueModule.noActionsAvailableFor')
+                          : t('workflowReviewQueue.reviewQueueModule.noRowAllowedTask2')}
+                      </p>
+                    ) : (
+                      activeTaskActions.map((a) => {
+                        // W74-Workflows (Cycle F-R-14 P2-1) — row-driven snooze gating.
+                        // Resolve the canonical `task_action_kind` row and consult
+                        // `metadata.is_snooze_action` instead of comparing against the
+                        // literal `'snooze'` string. The row is added in
+                        // lib/seed-raw/lookups.js and the boolean flag is the canonical
+                        // SSOT for "is this the snooze action?" so a future spelling
+                        // (e.g. `defer`) flows through one source.
+                        // AGENTS.md §2 (ZERO HARDCODING) + §6 (row-driven by configuration).
+                        const isSnoozed =
+                          lookupRow('task_action_kind', a.kind)?.metadata?.is_snooze_action === true &&
+                          isTaskSnoozed(item.status);
+                        return (
+                          <button
+                            key={a.kind}
+                            type="button"
+                            data-testid={`wf-rq-action-${a.kind}`}
+                            data-action-kind={a.kind}
+                            aria-pressed={isSnoozed ? 'true' : undefined}
+                            className="wf-rq-action"
+                            disabled={!canWriteTasks}
+                            title={
+                              canWriteTasks
+                                ? undefined
+                                : t('workflowReviewQueue.reviewQueueModule.taskUpdatePermissionRequired')
+                            }
+                            onClick={() => void apply(item, a)}
+                          >
+                            {a.shortcut ? (
+                              <kbd className="kbd" style={{ marginInlineStart: 0 }}>
+                                {a.shortcut}
+                              </kbd>
+                            ) : null}
+                            <span>{a.label}</span>
+                            <span style={{ marginInlineStart: 'auto', display: 'inline-flex' }}>
+                              <Icon name={a.icon} size={12} />
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
-                <div className="wf-rq-detail__kv-row">
-                  <span className="wf-rq-detail__kv-key mono">{t('workflowReviewQueue.reviewQueueModule.assignedTo2')}</span>
-                  {item.assigned_to ? (
-                    <span className="mono">{item.assigned_to}</span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn--sm btn--ghost"
-                      disabled={!canWriteTasks || usersQuery.isPending}
-                      title={canWriteTasks ? t('workflowReviewQueue.reviewQueueModule.assignTask') : t('workflowReviewQueue.reviewQueueModule.taskUpdatePermissionRequired')}
-                      onClick={() => openAssignPicker(item)}
-                    >
-                      {t('workflowReviewQueue.reviewQueueModule.assign2')}
-                    </button>
-                  )}
-                </div>
-                <div className="wf-rq-detail__kv-row">
-                  <span className="wf-rq-detail__kv-key mono">{t('workflowReviewQueue.reviewQueueModule.created')}</span>
-                  <span className="mono" style={{ fontSize: '11px' }}>
-                    {item.created_at ? new Date(item.created_at).toLocaleString() : '—'}
-                  </span>
-                </div>
-                <div className="wf-rq-detail__kv-row">
-                  <span className="wf-rq-detail__kv-key mono">{t('workflowReviewQueue.reviewQueueModule.priority')}</span>
-                  {(() => {
-                    // W76 (Cycle F-R-16 P1) — canonical default priority resolves
-                    // through `task_priority` row `is_default: true` (mirrors W75
-                    // templates.tsx:1314 / W68 runs.tsx defaultStepKind pattern).
-                    // Replaces literal `|| 'normal'` fallback past `_default`.
-                    // AGENTS.md §2 ZERO HARDCODING + §4 SSOT + §6 row-driven.
-                    const priorityValue = taskPriorityValue(item);
-                    const priorityRow = lookupRow('task_priority', priorityValue);
-                    if (!priorityRow) {
-                      return (
-                        <Chip
-                          label={fill(t('workflowReviewQueue.reviewQueueModule.taskPriorityMissing'), { priorityValue: String(priorityValue) })}
-                          kind="danger"
-                          size="xs"
-                        />
-                      );
-                    }
-                    return (
-                      <Chip
-                        label={priorityRow.label ?? priorityValue}
-                        kind={(priorityRow.tone as ChipKind) ?? 'neutral'}
-                        size="xs"
-                      />
-                    );
-                  })()}
-                </div>
-              </div>
-              {linkedRun ? (
-                <>
-                  <div className="wf-insp__section-eyebrow">{t('workflowReviewQueue.reviewQueueModule.linkedWorkflowRun')}</div>
+                <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+                  <div className="wf-insp__section-eyebrow">{t('workflowReviewQueue.details')}</div>
+                  <div
+                    className="wf-rq-detail__kv"
+                    style={{ gridTemplateColumns: 'minmax(0, 1fr)', padding: '0 14px 4px' }}
+                  >
+                    <div className="wf-rq-detail__kv-row">
+                      <span className="wf-rq-detail__kv-key">
+                        {t('workflowReviewQueue.reviewQueueModule.assignedTo2')}
+                      </span>
+                      {item.assigned_to ? <bdi>{who(item.assigned_to)}</bdi> : null}
+                      <button
+                        type="button"
+                        className="btn btn--sm btn--ghost"
+                        disabled={!canWriteTasks || usersQuery.isPending}
+                        title={
+                          canWriteTasks
+                            ? t('workflowReviewQueue.reviewQueueModule.assignTask')
+                            : t('workflowReviewQueue.reviewQueueModule.taskUpdatePermissionRequired')
+                        }
+                        onClick={() => openAssignPicker(item)}
+                      >
+                        {item.assigned_to
+                          ? t('workflowReviewQueue.change')
+                          : t('workflowReviewQueue.reviewQueueModule.assign2')}
+                      </button>
+                    </div>
+                    <div className="wf-rq-detail__kv-row">
+                      <span className="wf-rq-detail__kv-key">
+                        {t('workflowReviewQueue.reviewQueueModule.queue')}
+                      </span>
+                      <span>{words.label('queue', taskQueueValue(item))}</span>
+                    </div>
+                    <div className="wf-rq-detail__kv-row">
+                      <span className="wf-rq-detail__kv-key">
+                        {t('workflowReviewQueue.reviewQueueModule.priority')}
+                      </span>
+                      <WordChip category="task_priority" value={taskPriorityValue(item)} />
+                    </div>
+                    <div className="wf-rq-detail__kv-row">
+                      <span className="wf-rq-detail__kv-key">{t('workflowReviewQueue.time.due')}</span>
+                      <bdi>
+                        {item.sla_due_at
+                          ? fmtDateTime(item.sla_due_at)
+                          : t('workflowReviewQueue.reviewQueueModule.noSla')}
+                      </bdi>
+                    </div>
+                    <div className="wf-rq-detail__kv-row">
+                      <span className="wf-rq-detail__kv-key">
+                        {t('workflowReviewQueue.reviewQueueModule.created')}
+                      </span>
+                      <bdi>{item.created_at ? fmtDateTime(item.created_at) : '—'}</bdi>
+                    </div>
+                  </div>
+                  <div className="wf-insp__section-eyebrow">{t('workflowReviewQueue.evidenceTitle')}</div>
                   <div style={{ padding: '0 14px 10px' }}>
                     <button
                       type="button"
-                      className="wf-run-corr__chip"
+                      data-testid="wf-rq-evidence"
+                      className="btn btn--sm btn--ghost"
                       onClick={() => {
-                        void navigate({
-                          to: '/workflows/runs',
-                          search: { focus: linkedRun.id } as never,
+                        if (!evidenceFocusId) return;
+                        navigate({
+                          to: '/insights/decisions',
+                          search: { focus: String(evidenceFocusId) } as never,
                         });
                       }}
                     >
-                      {(() => {
-                        const runStatus = workflowRunStatusValue(linkedRun);
-                        const runRow = lookupRow('workflow_run_status', runStatus);
-                        if (!runRow) {
-                          return (
-                            <Chip
-                              label={t('workflowReviewQueue.reviewQueueModule.runStatusLabelIs')}
-                              kind="danger"
-                              size="xs"
-                            />
-                          );
-                        }
-                        const tone = (runRow.tone as ChipKind | undefined) ?? null;
-                        const dotKind: 'good' | 'warn' | 'danger' | 'neutral' =
-                          tone === 'good' || tone === 'warn' || tone === 'danger'
-                            ? tone
-                            : 'neutral';
-                        return (
-                          <>
-                            <Dot kind={dotKind} />
-                            <Chip
-                              label={runRow.label ?? runStatus}
-                              kind={tone ?? 'neutral'}
-                              size="xs"
-                            />
-                          </>
-                        );
-                      })()}
-                      <span className="mono">{stringFromUnknown(linkedRun.run_id) || linkedRun.id}</span>
-                      <span>
-                        {stringFromUnknown(linkedRun.template_name) ||
-                          stringFromUnknown(linkedRun.workflow_template_id) ||
-                          stringFromUnknown(linkedRun.template_id) ||
-                          t('workflowReviewQueue.reviewQueueModule.workflowRun')}
-                      </span>
+                      {t('workflowReviewQueue.reviewQueueModule.openDecisionEvidenceTrail')}
                     </button>
                   </div>
-                </>
-              ) : null}
-              <div className="wf-insp__section-eyebrow">{t('workflowReviewQueue.reviewQueueModule.description')}</div>
-              <div
-                style={{
-                  padding: '0 14px 12px',
-                  fontSize: '12.5px',
-                  color: 'var(--ink-2)',
-                  lineHeight: 1.5,
-                }}
-              >
-                {item.description || synthesizeDescription(item)}
+                  {linkedRun ? (
+                    <>
+                      <div className="wf-insp__section-eyebrow">
+                        {t('workflowReviewQueue.reviewQueueModule.linkedWorkflowRun')}
+                      </div>
+                      <div style={{ padding: '0 14px 10px' }}>
+                        <button
+                          type="button"
+                          className="wf-run-corr__chip"
+                          onClick={() => {
+                            void navigate({
+                              to: '/workflows/runs',
+                              search: { focus: linkedRun.id } as never,
+                            });
+                          }}
+                        >
+                          {(() => {
+                            const runStatus = workflowRunStatusValue(linkedRun);
+                            const runRow = lookupRow('workflow_run_status', runStatus);
+                            const tone = (runRow?.tone as ChipKind | undefined) ?? null;
+                            const dotKind: 'good' | 'warn' | 'danger' | 'neutral' =
+                              tone === 'good' || tone === 'warn' || tone === 'danger' ? tone : 'neutral';
+                            return (
+                              <>
+                                <Dot kind={dotKind} />
+                                <Chip
+                                  label={lookupText(t, 'workflow_run_status', runStatus)}
+                                  kind={tone ?? 'neutral'}
+                                  size="xs"
+                                />
+                              </>
+                            );
+                          })()}
+                          <bdi className="mono">{stringFromUnknown(linkedRun.run_id) || linkedRun.id}</bdi>
+                          <span>
+                            {stringFromUnknown(linkedRun.template_name) ||
+                              t('workflowReviewQueue.reviewQueueModule.workflowRun')}
+                          </span>
+                        </button>
+                      </div>
+                    </>
+                  ) : null}
+                  <div className="wf-insp__section-eyebrow">
+                    {t('workflowReviewQueue.reviewQueueModule.activity')}
+                  </div>
+                  <AuditActivityPanel
+                    canReadAuditLog={canReadAuditLog}
+                    canReadTaskEvents={canRead}
+                    isLoading={activeTaskEventsLoading || auditActivityLoading}
+                    isError={activeTaskEventsError || auditActivityError}
+                    rows={activeAuditRows}
+                    taskEvents={activeTaskEventRows}
+                    who={who}
+                  />
+                </div>
               </div>
-              <div className="wf-insp__section-eyebrow">{t('workflowReviewQueue.reviewQueueModule.allowedActions')}</div>
-              <div className="wf-rq-actions-grid">
-                {activeTaskActions.length === 0 ? (
-                  <p className="state__hint" style={{ margin: 0 }}>
-                    {activeTaskTerminal
-                      ? t('workflowReviewQueue.reviewQueueModule.noActionsAvailableFor')
-                      : t('workflowReviewQueue.reviewQueueModule.noRowAllowedTask2')}
-                  </p>
-                ) : activeTaskActions.map((a) => {
-                  // W74-Workflows (Cycle F-R-14 P2-1) — row-driven snooze gating.
-                  // Resolve the canonical `task_action_kind` row and consult
-                  // `metadata.is_snooze_action` instead of comparing against the
-                  // literal `'snooze'` string. The row is added in
-                  // lib/seed-raw/lookups.js and the boolean flag is the canonical
-                  // SSOT for "is this the snooze action?" so a future spelling
-                  // (e.g. `defer`) flows through one source.
-                  // AGENTS.md §2 (ZERO HARDCODING) + §6 (row-driven by configuration).
-                  const isSnoozed =
-                    lookupRow('task_action_kind', a.kind)?.metadata?.is_snooze_action === true
-                    && isTaskSnoozed(item.status);
-                  return (
-                    <button
-                      key={a.kind}
-                      type="button"
-                      data-testid={`wf-rq-action-${a.kind}`}
-                      data-action-kind={a.kind}
-                      aria-pressed={isSnoozed ? 'true' : undefined}
-                      className="wf-rq-action"
-                      onClick={() => void apply(item, a)}
-                    >
-                      <Icon name={a.icon} size={12} />
-                      <span>{a.label}</span>
-                      {a.shortcut ? <span className="kbd">{a.shortcut}</span> : null}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="wf-insp__section-eyebrow">{t('workflowReviewQueue.reviewQueueModule.activity')}</div>
-              <AuditActivityPanel
-                canReadAuditLog={canReadAuditLog}
-                canReadTaskEvents={canRead}
-                isLoading={activeTaskEventsLoading || auditActivityLoading}
-                isError={activeTaskEventsError || auditActivityError}
-                rows={activeAuditRows}
-                taskEvents={activeTaskEventRows}
-              />
             </>
           )}
         </section>
       </div>
       {selected.size > 0 ? (
-        <div className="wf-rq-bulkbar">
+        <div className="wf-rq-bulkbar" style={{ flexWrap: 'wrap' }}>
           <span className="mono" style={{ fontWeight: 600 }}>
-            {fill(t('workflowReviewQueue.reviewQueueModule.selected'), { size: String(selected.size) })}
+            {fill(t('workflowReviewQueue.reviewQueueModule.selected'), { size: fmtNumber(selected.size) })}
           </span>
           <div style={{ flex: 1 }} />
           <Button
@@ -2713,11 +3002,7 @@ export function ReviewQueueModule() {
             disabled={usersQuery.isPending}
             onClick={() => bulkReassign()}
           />
-          <button
-            type="button"
-            className="btn btn--sm btn--ghost"
-            onClick={() => setSelected(new Set())}
-          >
+          <button type="button" className="btn btn--sm btn--ghost" onClick={() => setSelected(new Set())}>
             {t('workflowReviewQueue.reviewQueueModule.clear')}
           </button>
         </div>
@@ -2728,7 +3013,8 @@ export function ReviewQueueModule() {
           data-testid="wf-rq-task-readback"
           aria-label={t('workflowReviewQueue.reviewQueueModule.taskActionSavedResult')}
           style={{
-            bottom: selected.size > 0 ? (bulkTaskReadback ? '126px' : '58px') : (bulkTaskReadback ? '84px' : '16px'),
+            bottom:
+              selected.size > 0 ? (bulkTaskReadback ? '126px' : '58px') : bulkTaskReadback ? '84px' : '16px',
             alignItems: 'flex-start',
             flexDirection: 'column',
             gap: '6px',
@@ -2737,7 +3023,11 @@ export function ReviewQueueModule() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%' }}>
             <Chip label={t('workflowReviewQueue.reviewQueueModule.taskActionResult')} kind="info" size="xs" />
             <Chip
-              label={taskActionReadbackComplete ? t('workflowReviewQueue.reviewQueueModule.confirmedFromSavedData') : t('workflowReviewQueue.reviewQueueModule.waitingForSavedData')}
+              label={
+                taskActionReadbackComplete
+                  ? t('workflowReviewQueue.reviewQueueModule.confirmedFromSavedData')
+                  : t('workflowReviewQueue.reviewQueueModule.waitingForSavedData')
+              }
               kind={taskActionReadbackComplete ? 'good' : 'warn'}
               size="xs"
             />
@@ -2766,17 +3056,25 @@ export function ReviewQueueModule() {
           ) : null}
           {taskActionReadback.expectedAssignedTo ? (
             <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.assignmentConfirmed'), { expectedAssignedTo: String(taskActionReadback.expectedAssignedTo) })}
+              {fill(t('workflowReviewQueue.reviewQueueModule.assignmentConfirmed'), {
+                expectedAssignedTo: who(taskActionReadback.expectedAssignedTo),
+              })}
             </div>
           ) : null}
           {taskActionReadback.expectedStatus ? (
             <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.statusConfirmed'), { expectedStatus: String(taskActionReadback.expectedStatus) })}
+              {fill(t('workflowReviewQueue.reviewQueueModule.statusConfirmed'), {
+                expectedStatus: words.label('task_status', taskActionReadback.expectedStatus),
+              })}
             </div>
           ) : null}
           {taskActionReadback.expectedSnoozeUntil ? (
             <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.wakeTimeConfirmed'), { value: String(taskActionReadback.confirmedSnoozeUntil ?? t('workflowReviewQueue.reviewQueueModule.pending')) })}
+              {fill(t('workflowReviewQueue.reviewQueueModule.wakeTimeConfirmed'), {
+                value: taskActionReadback.confirmedSnoozeUntil
+                  ? fmtDateTime(taskActionReadback.confirmedSnoozeUntil)
+                  : t('workflowReviewQueue.reviewQueueModule.pending'),
+              })}
             </div>
           ) : null}
         </section>
@@ -2796,7 +3094,11 @@ export function ReviewQueueModule() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%' }}>
             <Chip label={t('workflowReviewQueue.reviewQueueModule.bulkActionResult')} kind="info" size="xs" />
             <Chip
-              label={bulkTaskReadbackComplete ? t('workflowReviewQueue.reviewQueueModule.confirmedFromSavedData') : t('workflowReviewQueue.reviewQueueModule.waitingForSavedData')}
+              label={
+                bulkTaskReadbackComplete
+                  ? t('workflowReviewQueue.reviewQueueModule.confirmedFromSavedData')
+                  : t('workflowReviewQueue.reviewQueueModule.waitingForSavedData')
+              }
               kind={bulkTaskReadbackComplete ? 'good' : 'warn'}
               size="xs"
             />
@@ -2804,7 +3106,12 @@ export function ReviewQueueModule() {
               {bulkTaskActionLabel(bulkTaskReadback.kind)}
             </span>
             <span className="mono" style={{ color: 'var(--ink-3)' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.confirmedActivity'), { length: String(bulkTaskReadback.confirmedTaskIds.length), total: String(bulkTaskReadback.total), length2: String(bulkTaskReadback.taskEventIds.length), total2: String(bulkTaskReadback.total) })}
+              {fill(t('workflowReviewQueue.reviewQueueModule.confirmedActivity'), {
+                length: String(bulkTaskReadback.confirmedTaskIds.length),
+                total: String(bulkTaskReadback.total),
+                length2: String(bulkTaskReadback.taskEventIds.length),
+                total2: String(bulkTaskReadback.total),
+              })}
             </span>
             <div style={{ flex: 1 }} />
             <button
@@ -2825,21 +3132,30 @@ export function ReviewQueueModule() {
           ) : null}
           {bulkTaskReadback.expectedAssignedTo ? (
             <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.assignmentConfirmed'), { expectedAssignedTo: String(bulkTaskReadback.expectedAssignedTo) })}
+              {fill(t('workflowReviewQueue.reviewQueueModule.assignmentConfirmed'), {
+                expectedAssignedTo: who(bulkTaskReadback.expectedAssignedTo),
+              })}
             </div>
           ) : null}
           {bulkTaskReadback.expectedStatus ? (
             <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.statusConfirmed'), { expectedStatus: String(bulkTaskReadback.expectedStatus) })}
+              {fill(t('workflowReviewQueue.reviewQueueModule.statusConfirmed'), {
+                expectedStatus: words.label('task_status', bulkTaskReadback.expectedStatus),
+              })}
             </div>
           ) : null}
           {bulkTaskReadback.expectedSnoozeUntil ? (
             <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.wakeTimeConfirmed'), { value: String(bulkTaskReadback.confirmedSnoozeUntil ?? t('workflowReviewQueue.reviewQueueModule.pending')) })}
+              {fill(t('workflowReviewQueue.reviewQueueModule.wakeTimeConfirmed'), {
+                value: bulkTaskReadback.confirmedSnoozeUntil
+                  ? fmtDateTime(bulkTaskReadback.confirmedSnoozeUntil)
+                  : t('workflowReviewQueue.reviewQueueModule.pending'),
+              })}
             </div>
           ) : null}
         </section>
       ) : null}
+      {narrow ? null : <KeyHints />}
       {modal.node}
     </div>
   );
