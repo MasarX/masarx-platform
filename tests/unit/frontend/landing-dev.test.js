@@ -18,8 +18,8 @@ const intake = {
   LANDING_TRACKING_ENDPOINT: `${devUrl}/tracking`,
 };
 
-// Expected <form> count per landing route; track/ also has the delivery-options and delivery-feedback forms.
-const formCounts = { "": 4, "track/": 6, "drivers/": 4, "drivers/apply/": 4, "drivers/status/": 4 };
+// Expected <form> count per landing route; track/ also has the delivery-options, delivery-feedback and contact forms.
+const formCounts = { "": 4, "track/": 7, "drivers/": 4, "drivers/apply/": 4, "drivers/status/": 4 };
 
 function withBuild(env, check) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "landing-dev-test-"));

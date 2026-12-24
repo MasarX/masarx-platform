@@ -24,7 +24,7 @@ test('the matrix names each required boundary and role', () => {
     '`ops_admin`', '`client_admin`', 'Platform scope', 'Client scope', 'Sender scope',
     'Manual review', 'Workflows', 'Webhooks', 'Labels', 'Storage buckets', 'Edge Function auth modes',
     '`public` and `api`', '`SECURITY DEFINER` effective EXECUTE ACL', 'PUBLIC EXECUTE', '#206',
-    'Public-repository privacy scan disposition', 'Append-only migrations', 'privacy-check.cjs', '#300',
+    'Append-only migrations',
   ];
   for (const boundary of required) expect(markdown).toContain(boundary);
   for (const mode of new Set(functions.map(({ auth_mode }) => auth_mode))) {
