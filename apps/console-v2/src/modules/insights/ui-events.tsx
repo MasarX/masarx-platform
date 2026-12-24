@@ -22,6 +22,9 @@ import { useDrawer } from '@/hooks/useOverlay';
 import { clampByRange, type RangeKey } from './_shared';
 import { RangeChips } from './_components';
 import { useInsightsSearch, useUpdateSearch } from './_hooks';
+import { CodeValue, NamedCode } from './_cells';
+import { appName, uiEventName } from './_names';
+import { usePersonName } from './_people';
 
 // W30 — `UiEventLogDirectoryRow` mirrors the SQL view
 // `public.v_ui_event_log_directory`
@@ -84,48 +87,79 @@ function commandOf(row: UiEventRow | null | undefined): string | undefined {
   return typeof fromMeta === 'string' ? fromMeta : undefined;
 }
 
-function renderBdiCell(raw: unknown): ReactNode {
-  if (raw == null || raw === '') return '—';
-  return <bdi>{String(raw)}</bdi>;
-}
-
 function rangeLabelNode(range: RangeKey, t: Translate): ReactNode {
   const key = `insightsEvents.common.rangeValues.${range}`;
   const translated = t(key);
   return translated !== key ? translated : <bdi>{range}</bdi>;
 }
 
-function uiEventDrawer(
-  row: UiEventRow,
-  t: Translate,
-  fmtDateTime: (iso: string | number | Date) => string,
-): ReactNode {
-  const rawId = String(row.id ?? '').trim();
-  const activity = commandOf(row) ?? row.event_type;
-  const area = pathOf(row) ?? row.app;
+const DETAIL_STYLE = { display: 'grid', gap: '6px', fontSize: '12px', textAlign: 'start' } as const;
+const MAX_EARLIER = 4;
+
+/** What the same person did right before this event, newest first, from the rows on hand. */
+function eventsJustBefore(row: UiEventRow, all: UiEventRow[]): UiEventRow[] {
+  if (!row.user_id) return [];
+  const at = new Date(row.created_at).getTime();
+  return all
+    .filter(
+      (other) =>
+        other.id !== row.id &&
+        other.user_id === row.user_id &&
+        new Date(other.created_at).getTime() < at,
+    )
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    .slice(0, MAX_EARLIER);
+}
+
+function UiEventDetails({
+  row,
+  earlier,
+  person,
+}: {
+  row: UiEventRow;
+  earlier: UiEventRow[];
+  person: string | null;
+}) {
+  const { t, locale, fmtDateTime, fmtTime } = useI18n();
+  const line = (key: string, value: unknown) => (
+    <p className="state__hint">
+      {fillNodes(t(`insightsEvents.ui.drawer.${key}`), {
+        value: value ? <bdi>{String(value)}</bdi> : t('common.notAvailable'),
+      })}
+    </p>
+  );
   return (
-    <div style={{ textAlign: 'start' }}>
-      <h4 className="eyebrow">{t('insightsEvents.common.activityDetails')}</h4>
-      <p className="state__hint">
-        {fillNodes(t('insightsEvents.ui.drawer.activityReference'), {
-          value: rawId ? <bdi>{rawId}</bdi> : t('common.notAvailable'),
-        })}
-      </p>
-      <p className="state__hint">
-        {fillNodes(t('insightsEvents.ui.drawer.activity'), {
-          value: activity ? <bdi>{activity}</bdi> : t('common.notAvailable'),
-        })}
-      </p>
-      <p className="state__hint">
-        {fillNodes(t('insightsEvents.ui.drawer.area'), {
-          value: area ? <bdi>{area}</bdi> : t('common.notAvailable'),
-        })}
-      </p>
-      <p className="state__hint">
-        {fillNodes(t('insightsEvents.ui.drawer.recorded'), {
-          value: row.created_at ? <bdi>{fmtDateTime(row.created_at)}</bdi> : t('common.notAvailable'),
-        })}
-      </p>
+    <div style={{ textAlign: 'start' }} data-testid="ui-events-drawer-body">
+      <h3 className="eyebrow">{t('insightsEvents.common.activityDetails')}</h3>
+      {line('activity', uiEventName(row.event_type, t, locale))}
+      {line('command', commandOf(row))}
+      {line('person', person ?? row.user_id)}
+      {line('app', appName(row.app, t))}
+      {line('area', pathOf(row))}
+      {line('recorded', row.created_at ? fmtDateTime(row.created_at) : null)}
+      {line('activityReference', row.id)}
+      {earlier.length > 0 ? (
+        <>
+          <h3 className="eyebrow" style={{ marginTop: '12px' }}>
+            {t('insightsEvents.ui.drawer.justBefore')}
+          </h3>
+          <ol style={DETAIL_STYLE}>
+            {earlier.map((event) => (
+              <li key={event.id ?? event.created_at}>
+                <bdi>{fmtTime(event.created_at)}</bdi>
+                {' · '}
+                {uiEventName(event.event_type, t, locale)}
+                {(commandOf(event) ?? pathOf(event)) ? (
+                  <>
+                    {' · '}
+                    <bdi className="mono">{commandOf(event) ?? pathOf(event)}</bdi>
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -133,8 +167,9 @@ function uiEventDrawer(
 export function UiEventsModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
-  const { t, tCount, fmtDateTime, fmtNumber } = useI18n();
-  const { data, isLoading, isError } = useUiEventLog({ limit: 100 });
+  const { t, locale, tCount, fmtNumber } = useI18n();
+  const personName = usePersonName(canRead);
+  const { data, isLoading, isError, refetch } = useUiEventLog({ limit: 100 });
   const drawer = useDrawer();
   const search = useInsightsSearch();
   const updateSearch = useUpdateSearch();
@@ -147,6 +182,8 @@ export function UiEventsModule() {
   // `useUiEventLog`.
   const directoryQuery = useResourceList<UiEventLogDirectoryRow>(
     'ui_event_log_directory',
+    undefined,
+    { enabled: canRead },
   );
   const directory = useMemo(
     () => directoryQuery.data?.rows ?? [],
@@ -184,18 +221,30 @@ export function UiEventsModule() {
         sortable: true,
       },
       {
-        key: 'event_type',
-        label: t('insightsEvents.common.columns.event'),
+        key: 'user_id',
+        label: t('insightsEvents.ui.columns.user'),
         sortable: true,
         filterable: true,
-        render: renderBdiCell,
+        searchText: (row) => personName(row.user_id) ?? '',
+        render: (raw) => <CodeValue value={personName(raw) ?? raw} />,
+      },
+      {
+        key: 'event_type',
+        label: t('insightsEvents.ui.columns.action'),
+        sortable: true,
+        filterable: true,
+        searchText: (row) => uiEventName(row.event_type, t, locale),
+        render: (raw) => (
+          <NamedCode name={uiEventName(raw, t, locale)} code={String(raw ?? '')} />
+        ),
       },
       {
         key: 'app',
         label: t('insightsEvents.ui.columns.app'),
         sortable: true,
         filterable: true,
-        render: renderBdiCell,
+        searchText: (row) => appName(row.app, t),
+        render: (raw) => <CodeValue value={appName(raw, t)} />,
       },
       // W13-2: Path/Command columns resolve via canonical event_context /
       // event_name (or meta jsonb projection). Sort/filter still work because
@@ -207,25 +256,19 @@ export function UiEventsModule() {
         label: t('insightsEvents.ui.columns.path'),
         sortable: true,
         filterable: true,
-        render: (_raw, row) => renderBdiCell(pathOf(row)),
+        searchText: (row) => pathOf(row) ?? '',
+        render: (_raw, row) => <CodeValue value={pathOf(row)} />,
       },
       {
         key: 'event_name',
         label: t('insightsEvents.ui.columns.command'),
         sortable: true,
         filterable: true,
-        render: (_raw, row) => renderBdiCell(commandOf(row)),
-      },
-      {
-        key: 'user_id',
-        label: t('insightsEvents.ui.columns.user'),
-        mono: true,
-        sortable: true,
-        filterable: true,
-        render: renderBdiCell,
+        searchText: (row) => commandOf(row) ?? '',
+        render: (_raw, row) => <CodeValue value={commandOf(row)} />,
       },
     ],
-    [t],
+    [t, locale, personName],
   );
 
   const rows = useMemo<UiEventRow[]>(() => {
@@ -239,7 +282,13 @@ export function UiEventsModule() {
         id: row.id ? <bdi>{row.id}</bdi> : '—',
       }),
       size: 'lg',
-      body: uiEventDrawer(row, t, fmtDateTime),
+      body: (
+        <UiEventDetails
+          row={row}
+          earlier={eventsJustBefore(row, (data as UiEventRow[]) ?? [])}
+          person={personName(row.user_id)}
+        />
+      ),
     });
   };
 
@@ -305,7 +354,11 @@ export function UiEventsModule() {
       />
 
       {isError ? (
-        <StateView kind="error" hint={t('insightsEvents.ui.loadError')} />
+        <StateView
+          kind="error"
+          hint={t('insightsEvents.ui.loadError')}
+          onRetry={() => void refetch()}
+        />
       ) : isLoading || !data ? (
         <StateView kind="loading" hint={t('insightsEvents.ui.loading')} />
       ) : (
@@ -324,6 +377,7 @@ export function UiEventsModule() {
             viewKey="ui_event_log"
             entityKind="ui_event"
             onRowClick={openRow}
+            emptyText={t('insightsEvents.ui.emptyHint')}
           />
         </>
       )}

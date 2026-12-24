@@ -146,8 +146,10 @@ const DOMAIN_CASES = [
       headers: ['When', 'Event', 'Resource type', 'Resource', 'Activity reference', 'Workflow run'],
       drawerTitle: 'Activity details',
       eventLine: 'Event: shipment.created',
-      resourceLine: 'Resource: shipment',
-      workflowLine: 'Workflow: Recorded',
+      resourceLine: 'Resource: Shipment',
+      eventLabel: 'Shipment created',
+      resourceLabel: 'Shipment',
+      workflowLine: 'Workflow: wfr-301',
     },
   ],
   [
@@ -158,8 +160,10 @@ const DOMAIN_CASES = [
       headers: ['الوقت', 'الحدث', 'نوع المورد', 'المورد', 'مرجع النشاط', 'تشغيل سير العمل'],
       drawerTitle: 'تفاصيل النشاط',
       eventLine: 'الحدث: shipment.created',
-      resourceLine: 'المورد: shipment',
-      workflowLine: 'سير العمل: مسجّل',
+      resourceLine: 'المورد: الشحنة',
+      eventLabel: 'الشحنة: إنشاء',
+      resourceLabel: 'الشحنة',
+      workflowLine: 'سير العمل: wfr-301',
     },
   ],
 ] as const;
@@ -177,11 +181,13 @@ const UI_CASES = [
       windowPill: 'window · 24h',
       directoryPill: '3 actions · 2 resolved',
       directoryTitle: '3 action events, 2 with setting resolution, 1 with explicit scope.',
-      headers: ['When', 'Event', 'App', 'Path', 'Command', 'User'],
+      headers: ['When', 'Person', 'What they did', 'App', 'Screen', 'Command'],
+      app: 'Console',
+      action: 'Pressed a button',
       drawerTitle: 'UI event · ue-1',
       refLine: 'Activity reference: ue-1',
-      activityLine: 'Activity: shipments.export',
-      areaLine: 'Area: /operate/shipments',
+      activityLine: 'Command: shipments.export',
+      areaLine: 'Screen: /operate/shipments',
     },
   ],
   [
@@ -191,11 +197,13 @@ const UI_CASES = [
       windowPill: 'النافذة · 24 س',
       directoryPill: '3 إجراءات · محسومان',
       directoryTitle: '3 أحداث إجراءات، 2 مع حسم إعدادات، 1 بنطاق صريح.',
-      headers: ['الوقت', 'الحدث', 'التطبيق', 'المسار', 'الأمر', 'المستخدم'],
+      headers: ['الوقت', 'الشخص', 'ما الذي فعله', 'التطبيق', 'الشاشة', 'الأمر'],
+      app: 'لوحة التحكم',
+      action: 'الضغط على زر',
       drawerTitle: 'حدث واجهة · ue-1',
       refLine: 'مرجع النشاط: ue-1',
-      activityLine: 'النشاط: shipments.export',
-      areaLine: 'القسم: /operate/shipments',
+      activityLine: 'الأمر: shipments.export',
+      areaLine: 'الشاشة: /operate/shipments',
     },
   ],
 ] as const;
@@ -246,6 +254,7 @@ describe('DomainEventsModule EN/AR localization (#302)', () => {
 
     const eventCell = screen.getByText('shipment.created');
     expect(eventCell.tagName.toLowerCase()).toBe('bdi');
+    expect(screen.getByText(expected.eventLabel)).toBeInTheDocument();
     expect(screen.getByText('shp-401').tagName.toLowerCase()).toBe('bdi');
     expect(screen.getByText('cor-901').tagName.toLowerCase()).toBe('bdi');
     expect(screen.getByText('wfr-301').tagName.toLowerCase()).toBe('bdi');
@@ -266,10 +275,10 @@ describe('DomainEventsModule EN/AR localization (#302)', () => {
     const drawerEventToken = within(dialog).getByText('shipment.created');
     expect(drawerEventToken.tagName.toLowerCase()).toBe('bdi');
     expect(drawerEventToken.parentElement).toHaveTextContent(expected.eventLine);
-    const drawerResourceToken = within(dialog).getByText('shipment');
+    const drawerResourceToken = within(dialog).getByText(expected.resourceLabel);
     expect(drawerResourceToken.tagName.toLowerCase()).toBe('bdi');
     expect(drawerResourceToken.parentElement).toHaveTextContent(expected.resourceLine);
-    expect(within(dialog).getByText(expected.workflowLine)).toBeInTheDocument();
+    expect(within(dialog).getByText('wfr-301').parentElement).toHaveTextContent(expected.workflowLine);
 
     if (locale === 'ar') expect(findUntranslated(dialog)).toEqual([]);
   });
@@ -313,7 +322,8 @@ describe('UiEventsModule EN/AR localization (#302)', () => {
 
     const commandCell = screen.getByText('shipments.export');
     expect(commandCell.tagName.toLowerCase()).toBe('bdi');
-    expect(screen.getByText('console-v2').tagName.toLowerCase()).toBe('bdi');
+    expect(screen.getByText(expected.app).tagName.toLowerCase()).toBe('bdi');
+    expect(screen.getByText(expected.action)).toBeInTheDocument();
     expect(screen.getByText('/operate/shipments').tagName.toLowerCase()).toBe('bdi');
     expect(screen.getByText('usr-77').tagName.toLowerCase()).toBe('bdi');
 
