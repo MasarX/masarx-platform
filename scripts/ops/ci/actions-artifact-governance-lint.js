@@ -83,7 +83,7 @@ function findStepBlock(lines, usesIndex) {
   for (let cursor = usesIndex + 1; cursor < lines.length; cursor += 1) {
     const line = String(lines[cursor] || '');
     const indent = lineIndent(line);
-    if (indent <= usesIndent && /^\s*-\s+/.test(line)) {
+    if (line.trim() && !line.trimStart().startsWith('#') && indent <= lineIndent(lines[startIndex])) {
       endIndex = cursor;
       break;
     }

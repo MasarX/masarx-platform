@@ -28,10 +28,11 @@ function clearRunnerPaths() {
   for (const key of runnerMutationEnvKeys) delete process.env[key];
 }
 
-// Host runner paths and the job token stay readable in-process but never reach a subprocess,
-// so a spawned script cannot read the job event, write the workspace or call GitHub as the job.
+// Git overrides take precedence over a fixture's cwd. Capture only inherited values
+// so tests can still supply their own temporary repository or index.
+const gitPaths = new Set(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']);
 const hostRunnerEnv = new Map(Object.entries(process.env).filter(([key, value]) => (
-  key.startsWith('GITHUB_') && (key === 'GITHUB_TOKEN' || path.isAbsolute(value))
+  gitPaths.has(key) || (key.startsWith('GITHUB_') && (key === 'GITHUB_TOKEN' || path.isAbsolute(value)))
 )));
 
 // Clear inherited paths before test modules load. Tests can still substitute a synthetic env.

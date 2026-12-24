@@ -14,13 +14,13 @@ const image = workflow.env.FIELDOPS_ANDROID_SYSTEM_IMAGE;
 const install = workflow.jobs.detox.steps.find(step => step.name === 'Install verified Android emulator packages');
 const buildTools = workflow.jobs['fixture-detox'].env.ANDROID_BUILD_TOOLS;
 
-test('refreshes the signed APK on main every week within its artifact retention window', () => {
+test('refreshes the signed APK on main twice a week within its artifact retention window', () => {
   const signing = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-ci.yml'), 'utf8'));
   expect(signing.on.workflow_dispatch).toBeNull();
-  expect(signing.on.schedule).toEqual([{ cron: expect.stringMatching(/^[0-5]?\d (?:[01]?\d|2[0-3]) \* \* [0-6]$/) }]);
+  expect(signing.on.schedule).toEqual([{ cron: expect.stringMatching(/^[0-5]?\d (?:[01]?\d|2[0-3]) \* \* 1,4$/) }]);
   expect(signing.jobs.build.if).toBe("github.ref == 'refs/heads/main'");
   expect(signing.jobs.sign.steps.find(step => step.with?.name?.startsWith('fieldops-android-ci-'))
-    .with['retention-days']).toBeGreaterThan(7);
+    .with['retention-days']).toBe(7);
 });
 
 const repository = 'example/fieldops';
