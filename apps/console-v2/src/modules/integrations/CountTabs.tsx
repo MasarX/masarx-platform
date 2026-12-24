@@ -4,7 +4,8 @@ import { useI18n } from '@/lib/i18n';
 export interface CountTab<Id extends string> {
   id: Id;
   label: string;
-  count: number;
+  /** Left out for a view that is not a list. */
+  count?: number;
 }
 
 export function CountTabs<Id extends string>({
@@ -29,7 +30,13 @@ export function CountTabs<Id extends string>({
           aria-pressed={value === tab.id}
           onClick={() => onChange(tab.id)}
         >
-          {tab.label} <bdi className="mono">{fmtNumber(tab.count)}</bdi>
+          {tab.label}
+          {tab.count == null ? null : (
+            <>
+              {' '}
+              <bdi className="mono">{fmtNumber(tab.count)}</bdi>
+            </>
+          )}
         </button>
       ))}
     </div>
