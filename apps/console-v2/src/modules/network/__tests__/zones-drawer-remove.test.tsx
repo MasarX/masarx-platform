@@ -29,7 +29,7 @@ describe('ZonesModule district removal', () => {
     await user.click(districtsTab);
 
     const selectedDistrict = await screen.findByRole('radio', {
-      name: /cd_ruh_sulaymaniyah/i,
+      name: /Sulaymaniyah/i,
     });
     await user.click(selectedDistrict);
     await user.click(await screen.findByRole('button', { name: /Remove selected/i }));

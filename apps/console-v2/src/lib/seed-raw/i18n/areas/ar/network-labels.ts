@@ -237,6 +237,30 @@ const messages: CatalogShape<typeof English> = {
       manual_review: 'مراجعة يدوية',
       cache_hit: 'نتيجة محفوظة',
     },
+    zone_change_request: {
+      add_district: 'إضافة حي',
+      remove_district: 'إزالة حي',
+      suspend_zone: 'تعليق المنطقة',
+      restore_zone: 'استعادة المنطقة',
+      rename: 'إعادة تسمية',
+      reassign_role: 'تغيير دور الحي',
+    },
+    zone_change_field: {
+      district_id: 'الحي',
+      canonical_district_id: 'الحي',
+      proposed_role: 'الدور المقترح',
+      justification: 'السبب المذكور',
+      reason: 'السبب',
+      expires_at: 'ينتهي في',
+      from: 'من',
+      to: 'إلى',
+      shipment_id: 'الشحنة',
+    },
+    zone_change_value: {
+      primary: 'أساسي',
+      secondary: 'ثانوي',
+      fallback: 'احتياطي',
+    },
   },
 };
 

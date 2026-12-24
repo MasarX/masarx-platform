@@ -235,6 +235,30 @@ const messages = {
       manual_review: 'Manual review',
       cache_hit: 'Saved result',
     },
+    zone_change_request: {
+      add_district: 'Add a district',
+      remove_district: 'Remove a district',
+      suspend_zone: 'Suspend the zone',
+      restore_zone: 'Restore the zone',
+      rename: 'Rename',
+      reassign_role: 'Change district role',
+    },
+    zone_change_field: {
+      district_id: 'District',
+      canonical_district_id: 'District',
+      proposed_role: 'Proposed role',
+      justification: 'Reason given',
+      reason: 'Reason',
+      expires_at: 'Expires',
+      from: 'From',
+      to: 'To',
+      shipment_id: 'Shipment',
+    },
+    zone_change_value: {
+      primary: 'Primary',
+      secondary: 'Secondary',
+      fallback: 'Fallback',
+    },
   },
 };
 

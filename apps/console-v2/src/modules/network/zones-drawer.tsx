@@ -8,7 +8,7 @@
 // per the canonical RLS scope contract. The literal IS canonical
 // per-module; the `scopeId` value remains identity-derived (`tenantId`).
 
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { KPICard } from '@/components/KPICard';
@@ -26,13 +26,16 @@ import {
   useDeleteZone,
   useRemoveZoneDistrict,
   useResolveSettings,
+  useRestoreZone,
+  useSuspendZone,
   useUpdateZone,
 } from '@/lib/queries';
 import { pushToast } from '@/components/toastStore';
 import { fill, useT, useTCount } from '@/lib/i18n';
 import { lookupRow } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
-import { zoneStatusOf } from './_zone-status';
+import { zoneCountsAsActive, zoneCountsAsSuspended, zoneStatusOf } from './_zone-status';
+import { NetworkChip, useNetworkLabel } from './_network-labels';
 // W27 Cycle D Network closure (P2 #9): shared visual-band helper for the
 // priority projection. Identical helper previously inlined in branches.tsx
 // + zones-drawer.tsx.
@@ -248,46 +251,6 @@ interface PerfMetrics {
   spark_week: number[];
 }
 
-// ────────── Canonical-tone chip helper ──────────
-//
-// Status / color-token / override-status palettes are sourced strictly
-// from the canonical `lookups` SSOT — no inline `*_TONE` / `*_LABEL`
-// Records. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT). Missing canonical
-// rows render a danger-toned "missing" chip so the gap is visible to
-// operators rather than silently masked by a neutral fallback.
-function CanonicalChip({
-  category,
-  value,
-  className,
-  labelOverride,
-}: {
-  category: string;
-  value: string;
-  className?: string;
-  labelOverride?: ReactNode;
-}) {
-  const t = useT();
-  const row = lookupRow(category, value);
-  if (!row) {
-    return (
-      <Chip
-        label={fill(t('zones.missing'), { ref: `${category}/${value}` })}
-        kind="danger"
-        size="xs"
-        className={className}
-      />
-    );
-  }
-  return (
-    <Chip
-      label={labelOverride ?? row.label}
-      kind={(row.tone as ChipKind | undefined) ?? 'neutral'}
-      size="xs"
-      className={className}
-    />
-  );
-}
-
 function geometryExtent(geom: NetworkZoneRow['geometry']): string {
   if (!geom || !Array.isArray(geom.paths) || geom.paths.length === 0) return '—';
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -374,6 +337,15 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
   const deleteZoneMut = useDeleteZone();
   const removeDistrictMut = useRemoveZoneDistrict();
   const updateZoneMut = useUpdateZone();
+  const suspendZoneMut = useSuspendZone();
+  const restoreZoneMut = useRestoreZone();
+  const label = useNetworkLabel();
+  const status = zoneStatusOf(zone);
+  const statusMetadata = lookupRow('zone_status', status)?.metadata as
+    | { is_active_zone_status?: boolean; is_suspended_zone_status?: boolean }
+    | undefined;
+  const canSuspend = zoneCountsAsActive(zone, statusMetadata);
+  const canRestore = zoneCountsAsSuspended(zone, statusMetadata);
 
   const [tab, setTab] = useState<
     'profile' | 'districts' | 'branches' | 'overrides' | 'performance'
@@ -399,7 +371,7 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
       lookup: 'zone_color_token',
       capability: CAP.ZONES_WRITE,
     },
-    { key: 'status', label: t('zones.drawer.fields.status'), value: zoneStatusOf(zone), mono: true, editable: false },
+    { key: 'status', label: t('zones.drawer.fields.status'), value: label('zone_status', status), editable: false },
     { key: 'hub_code', label: t('zones.drawer.fields.hub'), value: zone.hub_code ?? '—', mono: true, editable: false },
     { key: 'updated_at', label: t('zones.drawer.fields.updated'), value: zone.updated_at ? fmtDateTime(zone.updated_at) : '—', mono: true, editable: false },
     { key: 'extent', label: t('zones.drawer.fields.extent'), value: geometryExtent(zone.geometry), mono: true, editable: false },
@@ -421,6 +393,25 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
       onTimelineMutate();
     } catch (error) {
       pushToast(fill(t('zones.drawer.updateFailed'), { error: (error as Error).message }), 'danger');
+    }
+  }
+
+  async function setSuspended(suspend: boolean) {
+    try {
+      if (suspend) {
+        await suspendZoneMut.mutateAsync({ zone_id: zone.id, reason: 'console_v2_zone_suspend' });
+      } else {
+        await restoreZoneMut.mutateAsync({ zone_id: zone.id, reason: 'console_v2_zone_restore' });
+      }
+      pushToast(
+        fill(t(suspend ? 'zones.drawer.suspendedToast' : 'zones.drawer.restoredToast'), {
+          name: zone.name,
+        }),
+        suspend ? 'warn' : 'good',
+      );
+      onTimelineMutate();
+    } catch {
+      pushToast(t(suspend ? 'zones.drawer.suspendFailed' : 'zones.drawer.restoreFailed'), 'danger');
     }
   }
 
@@ -447,12 +438,12 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
         const key = zoneDistrictSelectionKeyOf(row);
         const did = zoneDistrictIdOf(row);
         const name = did ? districtIndex.get(did)?.name : undefined;
-        const label = name ? `${name} ${did}` : did || key || t('zones.drawer.districtFallback');
+        const districtLabel = name || did || key || t('zones.drawer.districtFallback');
         return (
           <input
             type="radio"
             name={`zone-district-${zone.id}`}
-            aria-label={fill(t('zones.drawer.selectDistrict'), { label })}
+            aria-label={fill(t('zones.drawer.selectDistrict'), { label: districtLabel })}
             checked={key.length > 0 && selectedDistrictKey === key}
             onClick={(event) => event.stopPropagation()}
             onChange={() => {
@@ -465,16 +456,16 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
     {
       key: 'district_id',
       label: t('zones.drawer.cols.district'),
-      mono: true,
       sortable: true,
       filterable: true,
+      searchText: (row) => districtIndex.get(zoneDistrictIdOf(row))?.name ?? zoneDistrictIdOf(row),
       render: (_raw, row) => {
         // W20 — resolves canonical canonical_district_id first via
         // `zoneDistrictIdOf()`; FE alias `district_id` remains a back-compat
         // fallback inside the resolver.
         const did = zoneDistrictIdOf(row);
         const name = did ? districtIndex.get(did)?.name : undefined;
-        return name ? `${name} · ${did}` : (did || '—');
+        return name || <bdi className="mono">{did || '—'}</bdi>;
       },
     },
     // W17-2 — `role` column removed (no canonical analog). Linked-at remains
@@ -483,8 +474,8 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
   ];
 
   const branchColumns: Array<DataTableColumn<BranchZoneRow>> = [
-    { key: 'branch_id', label: t('zones.drawer.cols.branch'), mono: true, sortable: true, filterable: true },
-    { key: 'branch_label', label: t('zones.drawer.cols.label'), sortable: true, filterable: true },
+    { key: 'branch_id', label: t('zones.drawer.cols.branchId'), mono: true, sortable: true, filterable: true, hidden: true },
+    { key: 'branch_label', label: t('zones.drawer.cols.branch'), sortable: true, filterable: true },
     // W17-2 — `role` derived from canonical `priority` via `priorityToBand()`.
     // W27 Cycle D Network closure (P1 #2): chip routes through canonical
     // `branch_zone_band` lookup (primary/secondary/fallback) so tone
@@ -497,10 +488,19 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
       filterable: true,
       render: (_raw, row) => {
         const band = priorityToBand(row.priority, branchZoneBandFallbackMin);
-        return <CanonicalChip category="branch_zone_band" value={band} />;
+        return <NetworkChip category="branch_zone_band" value={band} />;
       },
     },
   ];
+
+  /** A requested change as words: district names, roles and dates rather than stored codes. */
+  function changeValueText(key: string, value: unknown): string {
+    if (typeof value === 'object') return JSON.stringify(value);
+    const text = String(value);
+    if (key.endsWith('district_id')) return districtIndex.get(text)?.name ?? text;
+    if (key.endsWith('_at') && !Number.isNaN(Date.parse(text))) return fmtDateTime(text);
+    return t(`networkLabels.zone_change_value.${text}`, text);
+  }
 
   const overrideEvents: TimelineEvent[] = zoneOverrides.map((o) => {
     // W17-2 — change kind sourced from canonical metadata jsonb.
@@ -512,12 +512,7 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
     const meta = overrideMetadataOf(o);
     const reviewedBy = overrideReviewedByOf(o);
     const reviewedAt = overrideReviewedAtOf(o);
-    // Canonical SSOT: zone_change_kind lookup category. Missing rows fall
-    // through to a `<category>/<value> (missing)` label to surface the
-    // unseeded gap to operators (TimelineLog renders the type as a plain
-    // string, so the missing key is visible inline rather than as a chip).
-    const kindRow = lookupRow('zone_change_kind', kind);
-    const kindLabel = kindRow?.label ?? fill(t('zones.missing'), { ref: `zone_change_kind/${kind}` });
+    const kindLabel = kind ? label('zone_change_request', kind) : t('zones.drawer.changeRequest');
     // Canonical SSOT: zone_override_status lookup category. The
     // TimelineLog `tone` enum is a strict subset of ChipKind
     // ('good' | 'warn' | 'danger' | 'info' | 'neutral') — missing rows
@@ -543,12 +538,12 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
     const summaryKind = statusMeta.summary_kind;
     const summaryLine =
       summaryKind === 'pending'
-        ? fill(t('zones.drawer.pendingReview'), { meta: JSON.stringify(meta) })
+        ? t('zones.drawer.pendingReview')
         : summaryKind === 'approved'
           ? fill(t('zones.drawer.approvedBy'), { who: reviewedBy ?? '—', at: reviewedAt ? fmtDateTime(reviewedAt) : '—' })
           : summaryKind === 'denied'
             ? fill(t('zones.drawer.deniedBy'), { who: reviewedBy ?? '—', at: reviewedAt ? fmtDateTime(reviewedAt) : '—' })
-            : fill(t('zones.missingMetadata'), { ref: `zone_override_status/${o.status}` });
+            : label('zone_override_status', o.status);
     return {
     id: o.id,
     at: o.created_at,
@@ -557,23 +552,26 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
     summary: summaryLine,
     detail: (
       <div style={{ padding: '8px 14px' }}>
-        <div className="state__hint" style={{ fontSize: '11px', marginBottom: '6px' }}>
-          <span className="mono"><bdi>metadata</bdi></span> · {t('zones.drawer.canonicalJsonb')}{/* i18n-literal-ok: jsonb column name */}
-        </div>
-        <pre
-          className="mono"
+        <dl
           style={{
-            fontSize: '11px',
+            display: 'grid',
+            gridTemplateColumns: 'auto 1fr',
+            gap: '4px 12px',
             margin: 0,
-            padding: '6px 8px',
-            background: 'var(--paper-2)',
-            borderRadius: '4px',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-all',
+            fontSize: '12px',
           }}
         >
-          {JSON.stringify(meta, null, 2)}
-        </pre>
+          {Object.entries(meta)
+            .filter(([key, value]) => key !== 'change_kind' && value != null && value !== '')
+            .map(([key, value]) => (
+              <Fragment key={key}>
+                <dt style={{ color: 'var(--ink-3)' }}>{label('zone_change_field', key)}</dt>
+                <dd style={{ margin: 0, overflowWrap: 'anywhere' }}>
+                  <bdi>{changeValueText(key, value)}</bdi>
+                </dd>
+              </Fragment>
+            ))}
+        </dl>
         {allowedActions.length > 0 ? (
           <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }}>
             {allowedActions.includes('approve') ? (
@@ -595,7 +593,7 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
                       ...(reviewerId ? { reviewed_by: reviewerId } : {}),
                     })
                     .then(() => {
-                      pushToast(fill(t('zones.drawer.approved'), { id: o.id }), 'good');
+                      pushToast(fill(t('zones.drawer.approved'), { change: kindLabel }), 'good');
                       onTimelineMutate();
                     })
                     .catch(() => pushToast(t('zones.drawer.approveFailed'), 'danger'));
@@ -618,7 +616,7 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
                       ...(reviewerId ? { reviewed_by: reviewerId } : {}),
                     })
                     .then(() => {
-                      pushToast(fill(t('zones.drawer.denied'), { id: o.id }), 'warn');
+                      pushToast(fill(t('zones.drawer.denied'), { change: kindLabel }), 'warn');
                       onTimelineMutate();
                     })
                     .catch(() => pushToast(t('zones.drawer.denyFailed'), 'danger'));
@@ -718,7 +716,7 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
       onClick={() => setTab(id)}
     >
       <span>{label}</span>
-      {count != null ? <span className="rail-tab__count mono">{String(count)}</span> : null}
+      {count != null ? <span className="rail-tab__count mono">{fmtNumber(count)}</span> : null}
     </button>
   );
 
@@ -734,22 +732,14 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
         }}
       >
         <ScopePill scopeType="tenant" scopeId={tenantId} />
-        <CanonicalChip
-          category="zone_status"
-          value={zoneStatusOf(zone)}
-          labelOverride={<>{t('zones.drawer.statusChip')} {t(`zones.status.${zoneStatusOf(zone)}`, zoneStatusOf(zone))}</>}
-          className="mono"
-        />
+        <NetworkChip category="zone_status" value={status} />
         {zone.color_token ? (
-          <CanonicalChip
+          <NetworkChip
             category="zone_color_token"
             value={String(zone.color_token)}
-            labelOverride={<>{t('zones.drawer.color')} <bdi>{String(zone.color_token)}</bdi></>}
-            className="mono"
+            prefix={t('zones.drawer.color')}
           />
-        ) : (
-          <Chip label={`${t('zones.drawer.color')} —`} kind="neutral" size="xs" className="mono" />
-        )}
+        ) : null}
         {pendingCount > 0 ? (
           <Chip
             label={tCount('zones.drawer.pendingCount', pendingCount)}
@@ -757,6 +747,30 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
             size="xs"
           />
         ) : null}
+        <span style={{ marginInlineStart: 'auto', display: 'inline-flex', gap: '6px' }}>
+          {canSuspend ? (
+            <Button
+              label={t('zones.actions.suspendZone')}
+              iconName="pause"
+              kind="ghost"
+              size="sm"
+              capability={CAP.ZONES_WRITE}
+              disabled={suspendZoneMut.isPending}
+              onClick={() => void setSuspended(true)}
+            />
+          ) : null}
+          {canRestore ? (
+            <Button
+              label={t('zones.actions.restoreZone')}
+              iconName="refresh"
+              kind="primary"
+              size="sm"
+              capability={CAP.ZONES_WRITE}
+              disabled={restoreZoneMut.isPending}
+              onClick={() => void setSuspended(false)}
+            />
+          ) : null}
+        </span>
       </div>
 
       <div className="rail-tabs" role="tablist" style={{ padding: '0 14px' }}>
@@ -865,7 +879,7 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
                       })
                       .then(() => {
                         setSelectedDistrictKey(null);
-                        pushToast(fill(t('zones.drawer.unlinked'), { id: districtId }), 'warn');
+                        pushToast(fill(t('zones.drawer.unlinked'), { id: districtIndex.get(districtId)?.name ?? districtId }), 'warn');
                         onTimelineMutate();
                       })
                       .catch(() => pushToast(t('zones.drawer.removeFailed'), 'danger'));
