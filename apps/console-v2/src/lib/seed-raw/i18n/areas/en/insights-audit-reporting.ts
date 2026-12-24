@@ -58,6 +58,14 @@ const messages = {
     },
   },
   insightsReporting: {
+    areaFilter: 'Area',
+    target: {
+      atLeast: 'Target: {value} or more',
+      atMost: 'Target: {value} or less',
+      onTarget: 'On target',
+      watch: 'Watch',
+      offTarget: 'Off target',
+    },
     pills: {
       sourceLabel: 'Daily KPI rollups',
       sourceTitle: 'All cards backed by the canonical KPI definitions and daily rollups projection',

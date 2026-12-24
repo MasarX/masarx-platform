@@ -60,6 +60,14 @@ const messages: CatalogShape<typeof English> = {
     },
   },
   insightsReporting: {
+    areaFilter: 'المجال',
+    target: {
+      atLeast: 'الهدف: {value} أو أكثر',
+      atMost: 'الهدف: {value} أو أقل',
+      onTarget: 'ضمن الهدف',
+      watch: 'يحتاج متابعة',
+      offTarget: 'خارج الهدف',
+    },
     pills: {
       sourceLabel: 'ملخصات المؤشرات اليومية',
       sourceTitle: 'جميع البطاقات مدعومة بالإسقاط المعتمد لتعريفات وملخصات المؤشرات اليومية',
