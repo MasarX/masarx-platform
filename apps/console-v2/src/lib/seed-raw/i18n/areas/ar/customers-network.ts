@@ -277,12 +277,10 @@ const messages: CatalogShape<typeof English> = {
   branches: {
     title: 'الفروع',
     titlePlain: '— الانتشار التشغيلي',
-    sourceChip: 'ملف الشبكة والمناطق والموظفون والنوافذ',
     denied: 'ليست لديك صلاحية لعرض الفروع.',
     loadError: 'تعذّر تحميل دليل الفروع.',
     loading: 'جارٍ تحميل الفروع والنوافذ…',
     userAccount: 'حساب مستخدم',
-    missingLookup: '{token} (مفقود)',
     dayN: 'اليوم {n}',
     weekday: {
       mon: 'الاثنين',
@@ -293,6 +291,17 @@ const messages: CatalogShape<typeof English> = {
       sat: 'السبت',
       sun: 'الأحد',
     },
+    list: {
+      branch: 'الفرع',
+      today: 'اليوم',
+      capacityUsed: 'السعة المستخدمة',
+    },
+    view: {
+      label: 'طريقة عرض الفروع',
+      cards: 'بطاقات',
+      list: 'قائمة',
+    },
+    empty: 'لا توجد فروع بعد.',
     kpi: {
       withCoverage: '{n} بتغطية',
       hubsDelta: 'نقاط ارتكاز التوزيع',

@@ -274,12 +274,10 @@ const messages = {
   branches: {
     title: 'Branches',
     titlePlain: '— operational footprint',
-    sourceChip: 'Network profile, zones, staff, and windows',
     denied: 'You do not have permission to view branches.',
     loadError: 'Could not load the branches catalog.',
     loading: 'Loading branches & windows…',
     userAccount: 'User account',
-    missingLookup: '{token} (missing)',
     dayN: 'Day {n}',
     weekday: {
       mon: 'Monday',
@@ -290,6 +288,17 @@ const messages = {
       sat: 'Saturday',
       sun: 'Sunday',
     },
+    list: {
+      branch: 'Branch',
+      today: 'Today',
+      capacityUsed: 'Capacity used',
+    },
+    view: {
+      label: 'Branch view',
+      cards: 'Cards',
+      list: 'List',
+    },
+    empty: 'No branches yet.',
     kpi: {
       withCoverage: '{n} with coverage',
       hubsDelta: 'dispatch anchors',
