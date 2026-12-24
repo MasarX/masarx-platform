@@ -18,7 +18,7 @@
 //   • Drawer surfaces every backed column we have today: name/code/slug/sla_tier/status,
 //     account_manager_id, contract_start_date, contract_end_date, suspension_reason, settings_override.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -35,8 +35,10 @@ import { getLookups, lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { englishT, englishTCount, fill, useFmtList, useFmtNumber, useT, useTCount, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtList, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
+import { contractState, useFmtDate } from './customer-dates';
+import { ViewTabs } from './view-tabs';
 
 // Phase G1 schema-drift fix: dropped fictional `code` column. Canonical key is
 // `slug` (public.clients has no `code`). All references below were migrated to
@@ -139,9 +141,12 @@ function canReactivateClient(row: ClientRow): boolean {
   return clientLifecycle(row.status) === 'suspended';
 }
 
-function formatDate(value: unknown): string {
-  if (!value) return '—';
-  return String(value);
+type ClientView = 'all' | 'ending' | 'ended' | 'notActive';
+
+function clientMatchesView(row: ClientRow, view: ClientView, timeZone: string): boolean {
+  if (view === 'all') return true;
+  if (view === 'notActive') return clientLifecycle(row.status) !== 'active';
+  return contractState(row.contract_end_date, timeZone) === view;
 }
 
 function humanizeSettingKey(key: string): string {
@@ -193,6 +198,9 @@ export function ClientsModule() {
   const tCount = useTCount();
   const fmtNumber = useFmtNumber();
   const fmtList = useFmtList();
+  const { timeZone } = useI18n();
+  const fmtDate = useFmtDate();
+  const [view, setView] = useState<ClientView>('all');
   const drawer = useDrawer();
   const modal = useModal();
   const go = useConsoleNavigator();
@@ -231,6 +239,34 @@ export function ClientsModule() {
   );
 
   const rows: ClientRow[] = useMemo(() => data?.rows ?? [], [data?.rows]);
+  // Counts come from the paired summary, so the list shows them without opening each client.
+  const listRows: ClientRow[] = useMemo(
+    () =>
+      rows.map((row) => {
+        const summary = summaryById.get(row.id);
+        return {
+          ...row,
+          sender_count: summary?.sender_count,
+          recipient_count: summary?.recipient_count,
+          active_shipments: summary?.active_shipments,
+        };
+      }),
+    [rows, summaryById],
+  );
+  const viewRows = useMemo(
+    () => listRows.filter((row) => clientMatchesView(row, view, timeZone)),
+    [listRows, view, timeZone],
+  );
+  const viewTabs = (['all', 'ending', 'ended', 'notActive'] as const).map((id) => ({
+    id,
+    label: {
+      all: t('customerViews.all'),
+      ending: t('customerViews.clients.contractEnding'),
+      ended: t('customerViews.clients.contractEnded'),
+      notActive: t('customerViews.notActive'),
+    }[id],
+    count: listRows.filter((row) => clientMatchesView(row, id, timeZone)).length,
+  }));
   const urlSource = useUrlSource();
   const focusParam = readUrlParam('focus', urlSource);
   const focusInRows = focusParam ? rows.some((row) => row.id === focusParam) : false;
@@ -323,8 +359,8 @@ export function ClientsModule() {
         value: r.account_manager_id ? t('clients.assignedManager') : t('clients.unassigned'),
         editable: false,
       },
-      { key: 'contract_start_date', label: t('clients.contractStart'), value: formatDate(r.contract_start_date), mono: true, editable: false },
-      { key: 'contract_end_date', label: t('clients.contractEnd'), value: formatDate(r.contract_end_date), mono: true, editable: false },
+      { key: 'contract_start_date', label: t('clients.contractStart'), value: fmtDate(r.contract_start_date), editable: false },
+      { key: 'contract_end_date', label: t('clients.contractEnd'), value: r.contract_end_date ? fmtDate(r.contract_end_date) : t('customerViews.clients.openEnded'), editable: false },
     ];
 
     drawer.open({
@@ -375,7 +411,7 @@ export function ClientsModule() {
                   [key]: value,
                 } as { client_id: string } & Record<string, unknown>);
                 await refetchClientForReadback(r.id, clientFieldMatches(key, value));
-                pushToast(fill(t('customers.msg.saved'), { field: key }), 'good');
+                pushToast(fill(t('customers.msg.saved'), { field: kvRows.find((row) => row.key === key)?.label ?? key }), 'good');
               } catch (err) {
                 pushToast(clientMutationErrorMessage(err, t), 'danger');
               }
@@ -638,27 +674,44 @@ export function ClientsModule() {
     modal.open({ title: fill(t('customers.msg.suspendTitle'), { name: r.name }), body: <SuspendForm /> });
   }
 
+  const countColumn = (key: string, label: string): DataTableColumn<ClientRow> => ({
+    key,
+    label,
+    align: 'right',
+    sortable: true,
+    filterable: false,
+    render: (raw) => (raw == null ? '—' : <bdi>{fmtNumber(Number(raw))}</bdi>),
+  });
+
   const columns: Array<DataTableColumn<ClientRow>> = [
     { key: 'name', label: t('customers.field.name'), sortable: true, filterable: true },
-    { key: 'slug', label: t('customers.field.slug'), mono: true, sortable: true, filterable: true },
     // W56-A closure: inline editable columns gate on `canWrite` so users
     // without `clients.write` cannot trigger an RLS-rejected mutation from
     // the surface (FE parity with backend RBAC; reads stay unaffected).
     { key: 'sla_tier', label: t('customers.field.slaTier'), sortable: true, filterable: true, lookup: 'sla_tier', editable: canWrite },
-    { key: 'status', label: t('customers.field.status'), sortable: true, filterable: true, lookup: 'client_status', editable: false },
+    countColumn('active_shipments', t('customerViews.clients.activeShipments')),
+    countColumn('sender_count', t('customerViews.clients.senders')),
+    countColumn('recipient_count', t('customerViews.clients.recipients')),
     {
       key: 'contract_end_date',
       label: t('clients.contractEnd'),
       sortable: true,
-      mono: true,
-      render: (raw) => (raw ? <span className="mono">{String(raw)}</span> : <span style={{ color: 'var(--ink-3)' }}>{t('clients.open')}</span>),
+      searchText: (row) => fmtDate(row.contract_end_date),
+      render: (_raw, row) => {
+        const end = row.contract_end_date;
+        if (!end) return <span style={{ color: 'var(--ink-3)' }}>{t('customerViews.clients.openEnded')}</span>;
+        const state = contractState(end, timeZone);
+        return (
+          <>
+            <bdi>{fmtDate(end)}</bdi>{' '}
+            {state === 'ending' ? <Chip label={t('customerViews.clients.endsSoon')} kind="warn" size="xs" /> : null}
+            {state === 'ended' ? <Chip label={t('customerViews.clients.ended')} kind="danger" size="xs" /> : null}
+          </>
+        );
+      },
     },
-  ];
-
-  const pills: ReactNode[] = [
-    <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-        <Chip key="cap" label={t('clients.capPill')} kind="info" size="xs" />,
-        <span key="seam" className="chip chip--xs mono">{t('clients.seam')}</span>,
+    { key: 'status', label: t('customers.field.status'), sortable: true, filterable: true, lookup: 'client_status', editable: false },
+    { key: 'slug', label: t('customers.field.slug'), mono: true, sortable: true, filterable: true, hidden: true },
   ];
 
   if (!canRead) {
@@ -682,7 +735,7 @@ export function ClientsModule() {
       <PageHeader
         moduleKey="clients"
         titlePlain={t('clients.titlePlain')}
-        pills={pills}
+        pills={[<ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />]}
         actions={[
           <Button
             key="new"
@@ -710,83 +763,87 @@ export function ClientsModule() {
       ) : isLoading ? (
         <StateView kind="loading" />
       ) : (
-        <DataTable<ClientRow>
-          columns={columns}
-          rows={rows}
-          viewKey="clients"
-          entityKind="client"
-          onRowClick={openClientDrawer}
-          rowDeepLink={(r) => `/customers/clients?focus=${r.id}`}
-          onCellEdit={async (row, key, val) => {
-            // Block writes to enum columns that are not in the canonical lookup so we never persist
-            // values like "disabled" that violate the client_status contract.
-            if (key === 'status') {
-              return {
-                ok: false,
-                error: t('clients.statusUseActions'),
-              };
-            }
-            if (key === 'sla_tier') {
-              const allowed = slaLookup().map((s) => s.value);
-              if (!allowed.includes(String(val))) {
-                return { ok: false, error: fill(t('clients.error.invalidSla'), { list: fmtList(allowed) }) };
+        <>
+          <ViewTabs label={t('customerViews.clients.label')} tabs={viewTabs} value={view} onChange={setView} />
+          <DataTable<ClientRow>
+            columns={columns}
+            rows={viewRows}
+            emptyText={view === 'all' ? undefined : t('customerViews.empty')}
+            viewKey="clients"
+            entityKind="client"
+            onRowClick={openClientDrawer}
+            rowDeepLink={(r) => `/customers/clients?focus=${r.id}`}
+            onCellEdit={async (row, key, val) => {
+              // Block writes to enum columns that are not in the canonical lookup so we never persist
+              // values like "disabled" that violate the client_status contract.
+              if (key === 'status') {
+                return {
+                  ok: false,
+                  error: t('clients.statusUseActions'),
+                };
               }
-            }
-            // All other editable fields go through client_update_v1 (Wave 6).
-            try {
-              await updateMut.mutateAsync({
-                client_id: row.id,
-                [key]: val,
-              } as { client_id: string } & Record<string, unknown>);
-              await refetchClientForReadback(row.id, clientFieldMatches(key, val));
-              return { ok: true };
-            } catch (err) {
-              return { ok: false, error: clientMutationErrorMessage(err, t) };
-            }
-          }}
-          rowActions={[
-            { label: t('customers.action.openDetail'), icon: 'eye', kind: 'primary', onClick: openClientDrawer },
-            { label: t('customers.action.viewShipments'), icon: 'package', onClick: (r) => go(`/operate/shipments?client=${r.id}`) },
-            { label: t('clients.action.viewSenders'), icon: 'right', onClick: (r) => go(`/customers/senders?client=${r.id}`) },
-            { label: t('clients.action.viewRecipients'), icon: 'user_in', onClick: (r) => go(`/customers/recipients?client=${r.id}`) },
-            { label: t('clients.action.viewSettlements'), icon: 'wallet', onClick: (r) => go(`/finance/settlements?client=${r.id}`) },
-            { label: t('clients.action.viewDisputes'), icon: 'alert', onClick: (r) => go(`/finance/disputes?client=${r.id}`) },
-            { label: t('clients.action.viewLedger'), icon: 'file', onClick: (r) => go(`/finance/ledger?client=${r.id}`) },
-            {
-              label: t('customers.action.reactivate'),
-              icon: 'refresh',
-              capability: WRITE_CAP,
-              disabled: (r) => !canReactivateClient(r),
-              disabledReason: t('clients.onlySuspended'),
-              onClick: async (r) => {
-                try {
-                  await reactivateMut.mutateAsync({ client_id: r.id });
-                  pushToast(fill(t('customers.msg.reactivated'), { name: r.name }), 'good');
-                } catch (err) {
-                  pushToast(clientMutationErrorMessage(err, t), 'danger');
+              if (key === 'sla_tier') {
+                const allowed = slaLookup().map((s) => s.value);
+                if (!allowed.includes(String(val))) {
+                  return { ok: false, error: fill(t('clients.error.invalidSla'), { list: fmtList(allowed) }) };
                 }
+              }
+              // All other editable fields go through client_update_v1 (Wave 6).
+              try {
+                await updateMut.mutateAsync({
+                  client_id: row.id,
+                  [key]: val,
+                } as { client_id: string } & Record<string, unknown>);
+                await refetchClientForReadback(row.id, clientFieldMatches(key, val));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: clientMutationErrorMessage(err, t) };
+              }
+            }}
+            rowActions={[
+              { label: t('customers.action.openDetail'), icon: 'eye', kind: 'primary', onClick: openClientDrawer },
+              { label: t('customers.action.viewShipments'), icon: 'package', onClick: (r) => go(`/operate/shipments?client=${r.id}`) },
+              { label: t('clients.action.viewSenders'), icon: 'right', onClick: (r) => go(`/customers/senders?client=${r.id}`) },
+              { label: t('clients.action.viewRecipients'), icon: 'user_in', onClick: (r) => go(`/customers/recipients?client=${r.id}`) },
+              { label: t('clients.action.viewSettlements'), icon: 'wallet', onClick: (r) => go(`/finance/settlements?client=${r.id}`) },
+              { label: t('clients.action.viewDisputes'), icon: 'alert', onClick: (r) => go(`/finance/disputes?client=${r.id}`) },
+              { label: t('clients.action.viewLedger'), icon: 'file', onClick: (r) => go(`/finance/ledger?client=${r.id}`) },
+              {
+                label: t('customers.action.reactivate'),
+                icon: 'refresh',
+                capability: WRITE_CAP,
+                disabled: (r) => !canReactivateClient(r),
+                disabledReason: t('clients.onlySuspended'),
+                onClick: async (r) => {
+                  try {
+                    await reactivateMut.mutateAsync({ client_id: r.id });
+                    pushToast(fill(t('customers.msg.reactivated'), { name: r.name }), 'good');
+                  } catch (err) {
+                    pushToast(clientMutationErrorMessage(err, t), 'danger');
+                  }
+                },
               },
-            },
-            {
-              label: t('customers.action.suspend'),
-              icon: 'lock',
-              kind: 'danger',
-              capability: WRITE_CAP,
-              disabled: (r) => !canSuspendClient(r),
-              disabledReason: t('clients.onlyActive'),
-              onClick: openSuspendClient,
-            },
-          ]}
-          // W35e-1: removed the "Bulk SLA tier" pushToast-only orphan. There is
-          // no canonical bulk-SLA RPC (`bulk_set_sla_tier_v1` /
-          // `propose_settings_change_v1` do not exist in supabase/migrations/);
-          // the only canonical mutation that touches `clients.sla_tier` is the
-          // per-row `client_update_v1` (`supabase/migrations/202604301010_client_update_v1.sql`).
-          // Per AGENTS.md "no defensive backwards-compat shims for hypothetical
-          // future requirements", absent-affordance is the correct surface
-          // when no canonical RPC backs the action. Closes REAUDIT3
-          // CUSTOMERS.md P1-1.
-        />
+              {
+                label: t('customers.action.suspend'),
+                icon: 'lock',
+                kind: 'danger',
+                capability: WRITE_CAP,
+                disabled: (r) => !canSuspendClient(r),
+                disabledReason: t('clients.onlyActive'),
+                onClick: openSuspendClient,
+              },
+            ]}
+            // W35e-1: removed the "Bulk SLA tier" pushToast-only orphan. There is
+            // no canonical bulk-SLA RPC (`bulk_set_sla_tier_v1` /
+            // `propose_settings_change_v1` do not exist in supabase/migrations/);
+            // the only canonical mutation that touches `clients.sla_tier` is the
+            // per-row `client_update_v1` (`supabase/migrations/202604301010_client_update_v1.sql`).
+            // Per AGENTS.md "no defensive backwards-compat shims for hypothetical
+            // future requirements", absent-affordance is the correct surface
+            // when no canonical RPC backs the action. Closes REAUDIT3
+            // CUSTOMERS.md P1-1.
+          />
+        </>
       )}
 
       {drawer.node}
