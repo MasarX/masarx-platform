@@ -25,7 +25,7 @@
 
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
-import { Chip } from '@/components/Chip';
+import { Chip, type ChipKind } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { KPICard } from '@/components/KPICard';
 import { Button } from '@/components/Button';
@@ -48,7 +48,7 @@ import {
 } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { englishT, fill, useFmtFields, useFmtList, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
-import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
+import { formatPayloadCount } from '@/lib/payload-count';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import type { ScopeType, SettingsResolution } from '@/types/domain';

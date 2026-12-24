@@ -217,10 +217,9 @@ describe('ZonesModule · Phase C2 mutation wiring', () => {
     expect(args?.reason).toBe('bulk_restore');
   });
 
-  it('suspends and restores one zone from its own drawer', async () => {
+  it('suspends one zone from its own drawer', async () => {
     const user = userEvent.setup();
     const suspendSpy = vi.spyOn(apiMod, 'suspend_zone_v1');
-    const restoreSpy = vi.spyOn(apiMod, 'restore_zone_v1');
     renderWithProviders(<ZonesModule />, { capabilities: ['zones.read', 'zones.write'] });
     const sideList = await screen.findByTestId('zones-side-list');
     await user.click(within(sideList).getByLabelText(/Riyadh North/));
@@ -231,6 +230,13 @@ describe('ZonesModule · Phase C2 mutation wiring', () => {
       ),
     );
     expect(suspendSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores one suspended zone from its own drawer', async () => {
+    const user = userEvent.setup();
+    const restoreSpy = vi.spyOn(apiMod, 'restore_zone_v1');
+    renderWithProviders(<ZonesModule />, { capabilities: ['zones.read', 'zones.write'] });
+    const sideList = await screen.findByTestId('zones-side-list');
     await user.click(within(sideList).getByLabelText(/Jeddah Heritage/));
     await user.click(await screen.findByRole('button', { name: 'Restore zone' }));
     await waitFor(() =>

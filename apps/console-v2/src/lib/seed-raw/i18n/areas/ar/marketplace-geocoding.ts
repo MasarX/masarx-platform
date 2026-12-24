@@ -8,14 +8,7 @@ const messages: CatalogShape<typeof English> = {
       notProvided: 'غير مقدَّم',
     },
     chip: {
-      missing: '{category}/{value} (مفقود)',
-      offer: 'العرض: {status}',
-      award: 'الترسية: {status}',
-      contract: 'العقد: {status}',
-      request: 'الطلب: {status}',
       score: 'الدرجة: {score}',
-      status: 'الحالة: {status}',
-      capabilityMissing: '{capability} · {status} (مفقود)',
     },
     tabs: {
       offers: 'العروض',
@@ -51,8 +44,7 @@ const messages: CatalogShape<typeof English> = {
       title: 'ترسية العرض · {id}',
     },
     cancelAward: {
-      hintBefore: 'اذكر سبب الإلغاء. سيتم إشعار المشارك (',
-      hintAfter: ') وتنتقل حالة العقد المرتبط (إن وُجد) إلى',
+      hint: 'اذكر سبب الإلغاء. سيتم إبلاغ {name}، وسينتهي أي عقد مرتبط.',
       reason: 'سبب الإلغاء',
       placeholder: 'أجّل العميل الإطلاق، أُعيد توزيع السعة، …',
       title: 'إلغاء الترسية · {id}',
@@ -144,6 +136,8 @@ const messages: CatalogShape<typeof English> = {
       },
     },
     field: {
+      timeLeft: 'الوقت المتبقي',
+      participantId: 'معرّف المشارك',
       offerNo: 'رقم العرض',
       bidder: 'مقدم العرض',
       lane: 'المسار',

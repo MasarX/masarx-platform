@@ -5,14 +5,7 @@ const messages = {
       notProvided: 'Not provided',
     },
     chip: {
-      missing: '{category}/{value} (missing)',
-      offer: 'offer: {status}',
-      award: 'award: {status}',
-      contract: 'contract: {status}',
-      request: 'request: {status}',
       score: 'score: {score}',
-      status: 'status: {status}',
-      capabilityMissing: '{capability} · {status} (missing)',
     },
     tabs: {
       offers: 'Offers',
@@ -48,8 +41,7 @@ const messages = {
       title: 'Award offer · {id}',
     },
     cancelAward: {
-      hintBefore: 'Provide a cancellation reason. The participant (',
-      hintAfter: ') will be notified and the linked contract (if any) drops to',
+      hint: 'Give a reason for the cancellation. {name} will be told, and any linked contract is ended.',
       reason: 'Cancellation reason',
       placeholder: 'Customer postponed rollout, capacity reallocated, …',
       title: 'Cancel award · {id}',
@@ -141,6 +133,8 @@ const messages = {
       },
     },
     field: {
+      timeLeft: 'Time left',
+      participantId: 'Participant ID',
       offerNo: 'Offer #',
       bidder: 'Bidder',
       lane: 'Lane',
