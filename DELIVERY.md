@@ -34,6 +34,7 @@
 ## Deploys
 
 - **DEV**: promoted from `main` by `nightly.yml` (`promote-dev` -> `deploy.yml`, `publish-dev-images` -> `dev-container-images.yml`), or manually via `workflow_dispatch`.
+- **API ingress artifact**: each push to `main` builds, signs and verifies the ingress Worker module via [`.github/workflows/api-ingress-artifact.yml`](.github/workflows/api-ingress-artifact.yml). No deploy consumes it yet ([#285](https://github.com/MasarX/masarx-platform/issues/285)).
 - **Staging**: triggered by an immutable `v*-rc.*` tag (`deploy-stg.yml`), which runs `deploy.yml`, qualifies the landing archive with provenance attestation, and rehearses backup/restore via [`.github/workflows/stg-backup.yml`](.github/workflows/stg-backup.yml).
 - **Releases**: pushing a `v*` tag runs [`.github/workflows/release-on-tag.yml`](.github/workflows/release-on-tag.yml), which verifies the tag and CI gate via [`.github/workflows/verify-release-tag.yml`](.github/workflows/verify-release-tag.yml), verifies the staging artifact and provenance, and publishes the GitHub release.
 

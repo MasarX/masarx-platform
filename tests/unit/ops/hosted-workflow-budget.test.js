@@ -218,3 +218,12 @@ test('consolidates public-ci unit shard matrix to [1] on pull_request while pres
   expect(countHostedJobs(publicCi.jobs, 'schedule', readCalled)).toBe(23);
   expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').planned).toBe(7);
 });
+
+test('reserve one runner for the sequential ingress producer only once it exists on main', () => {
+  const workflows = loadHostedWorkflows(root);
+  const producer = './.github/workflows/api-ingress-artifact.yml';
+  const older = { ...workflows };
+  delete older[producer];
+  expect(hostedAdmissionPlan(workflows, older, 'pull_request').reserve[producer]).toBeUndefined();
+  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').reserve[producer]).toBe(1);
+});

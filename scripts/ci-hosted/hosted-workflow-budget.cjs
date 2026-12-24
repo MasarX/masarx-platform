@@ -330,8 +330,8 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   const reserve = Object.fromEntries(Object.entries(mainPushWorkflows)
     .filter(([path]) => Object.hasOwn(reserveWorkflows, path) && matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push'))
     .map(([path, excluded]) => [path, width(reserveWorkflows, path, 'push', excluded)]));
-  // PR admission can read a main revision that predates the publisher or PR hygiene workflow.
-  for (const path of [devImagePublisher, prHygieneWorkflow]) {
+  // PR admission can read a main revision that predates these workflows.
+  for (const path of [devImagePublisher, prHygieneWorkflow, workflowPath('api-ingress-artifact')]) {
     if (Object.hasOwn(reserveWorkflows, path) && matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push')) {
       reserve[path] = width(reserveWorkflows, path, 'push');
     }

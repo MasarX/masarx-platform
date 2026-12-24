@@ -643,6 +643,7 @@ const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 's
 assert.equal(nightlySchedule.planned, 22);
 assert.deepEqual(nightlySchedule.downstream, []);
 assert.deepEqual(prAdmission.reserve, {
+  './.github/workflows/api-ingress-artifact.yml': 1,
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
 });
