@@ -5441,6 +5441,8 @@ const FIELDOPS_POLICY_RPCS = {
   pickup_policy: "resolve_pickup_policy",
   mobile_damage_severity_policy: "resolve_mobile_damage_severity_policy_v1",
   delivery_slot_policy: "resolve_delivery_slot_policy_v1",
+  mobile_support_policy: "resolve_mobile_support_policy_v1",
+  communication_policy: "resolve_communication_policy",
 } as const;
 
 type FieldopsPolicyCategory = keyof typeof FIELDOPS_POLICY_RPCS;

@@ -1,0 +1,5 @@
+{
+  "ok": false,
+  "findings": [],
+  "failure": "SUPABASE_CLI_BIN must name the verified CLI"
+}

@@ -1,8 +1,6 @@
-// Mobile V2 Break sheet — pixel-faithful port of design source
-// flow-extras.jsx SheetBreak. KSA labour-policy break timer with two
-// modes: idle (start a 15/30/45 min break) + ongoing (countdown +
-// resume CTA). All thresholds + texts come from props so production
-// resolves them via `mobile_break_policy` ladder.
+// Break sheet: pick a policy length and start, or watch and end the running
+// break. mobile_break_policy supplies every length and limit; the server owns
+// the break itself (see mobile-v2-driver-comms.ts).
 
 import * as React from "react";
 import { Pressable, Text as NativeText, View } from "react-native";
@@ -17,11 +15,12 @@ import {
   selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
+import { StatusText } from "./mobile-status-announcement";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
-import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
+import type { MobileV2BreakState } from "./mobile-v2-driver-comms";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -34,300 +33,289 @@ import {
 
 const Text = createFieldOpsText(NativeText);
 
-const BREAK_REMINDER_MINUTES = 5;
+const LOW_TIME_MS = 5 * 60_000;
 
 export interface MobileV2BreakSheetProps {
   readonly theme: MobileV2Theme;
   readonly visible: boolean;
   readonly onClose: () => void;
-  /** Configured break duration in minutes (policy). */
-  readonly durationMin: number;
-  /** Mandatory-break threshold in minutes of driving (e.g. 360 = 6h). */
-  readonly mandatoryAfterMin: number;
-  /**
-   * When set, the sheet shows the ongoing-break countdown mode. When
-   * undefined, the sheet shows the idle (start) mode.
-   */
-  readonly ongoingStartedAt?: number;
-  /** Caller passes Date.now() each second to drive the countdown. */
+  /** Undefined until the server's break has been read. */
+  readonly state: MobileV2BreakState | undefined;
+  /** Phone clock; `state.clockOffsetMs` corrects it to the server's. */
   readonly nowMs: number;
-  /** Optional display locale (defaults to theme context locale or "en"). */
-  readonly locale?: string;
-  /** Optional organization IANA time zone for formatting `ongoingStartedAt`. */
-  readonly timeZone?: string | null;
-  readonly onStart: () => void;
+  readonly locale: string;
+  readonly timeZone: string | null;
+  readonly online: boolean;
+  /** A start or end is on its way to the server. */
+  readonly busy: boolean;
+  readonly errorMessage: string | null;
+  readonly onStart: (minutes: number) => void;
   readonly onEnd: () => void;
+  readonly onRetry: () => void;
 }
 
-function formatBreakDuration(
-  minutes: number,
-  displayLocale: string,
-  copy: FieldOpsStrings["breakSheet"],
-): string {
-  const template = selectFieldOpsPluralForm(
-    copy,
-    "durationMin",
-    displayLocale,
-    minutes,
-  );
+/** Time left in the running break; negative once it has run over. */
+export function mobileV2BreakLeftMs(state: MobileV2BreakState, nowMs: number): number {
+  if (state.running === null) return 0;
+  return state.running.startedAtMs + state.running.durationMin * 60_000 - (nowMs + state.clockOffsetMs);
+}
+
+/** A length of time as m:ss, or h:mm:ss from one hour. */
+export function formatMobileV2BreakClock(ms: number, locale: string): string {
+  const seconds = Math.ceil(Math.abs(ms) / 1000);
+  const two = (n: number): string => formatMobileV2Number(n, locale, { minimumIntegerDigits: 2 });
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return hours > 0
+    ? `${formatMobileV2Number(hours, locale)}:${two(minutes)}:${two(seconds % 60)}`
+    : `${formatMobileV2Number(minutes, locale)}:${two(seconds % 60)}`;
+}
+
+function formatDuration(minutes: number, locale: string, copy: FieldOpsStrings["breakSheet"]): string {
   return formatFieldOpsTemplate(
-    template,
-    { minutes: formatMobileV2Number(minutes, displayLocale) },
-    displayLocale,
+    selectFieldOpsPluralForm(copy, "durationMin", locale, minutes),
+    { minutes: formatMobileV2Number(minutes, locale) },
+    locale,
   );
 }
 
-function formatDrivingHours(
-  hours: number,
-  displayLocale: string,
-  copy: FieldOpsStrings["breakSheet"],
-): string {
-  const template = selectFieldOpsPluralForm(
-    copy,
-    "drivingHours",
-    displayLocale,
-    hours,
-  );
-  return formatFieldOpsTemplate(
-    template,
-    { hours: formatMobileV2Number(hours, displayLocale) },
-    displayLocale,
-  );
-}
+export function MobileV2BreakSheet(props: MobileV2BreakSheetProps): React.ReactElement {
+  const { theme, state, locale } = props;
+  const copy = getStrings(resolveLocaleCode(locale)).breakSheet;
+  const writingDirection = resolveDirectionForLocale(resolveLocaleCode(locale));
+  const [picked, setPicked] = React.useState<number | null>(null);
+  const running = state?.running ?? null;
+  const formatTime = (ms: number): string =>
+    createFieldOpsTimeFormatter(locale, props.timeZone).format(new Date(ms));
+  const notice = !props.online ? copy.needsConnection : props.errorMessage;
+  const captionStyle = {
+    fontSize: MOBILE_V2_TYPE_SIZES.caption,
+    color: theme.muted,
+    fontFamily: MOBILE_V2_FONT_SANS,
+    lineHeight: 18,
+    writingDirection,
+  };
 
-export function MobileV2BreakSheet(
-  props: MobileV2BreakSheetProps,
-): React.ReactElement {
-  const { theme } = props;
-  const themeCtx = useOptionalMobileV2Theme();
-  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
-  const locale = resolveLocaleCode(displayLocale);
-  const copy = getStrings(locale).breakSheet;
-  const writingDirection = resolveDirectionForLocale(locale);
-  const isOngoing = props.ongoingStartedAt !== undefined;
-  const durationLabel = formatMobileV2Number(props.durationMin, displayLocale);
+  let title = copy.idleTitle;
+  let subtitle: string | undefined;
+  let primary: React.ReactElement | undefined;
+  let body: React.ReactNode;
 
-  if (isOngoing && props.ongoingStartedAt !== undefined) {
-    const elapsedMin = Math.floor((props.nowMs - props.ongoingStartedAt) / 60000);
-    const leftMin = Math.max(0, props.durationMin - elapsedMin);
-    const lowTime = leftMin <= 5;
-    const startedTime = createFieldOpsTimeFormatter(
-      displayLocale,
-      props.timeZone ?? null,
-    ).format(new Date(props.ongoingStartedAt));
-    const countdownHours = formatMobileV2Number(Math.floor(leftMin / 60), displayLocale, {
-      minimumIntegerDigits: 2,
-    });
-    const countdownMinutes = formatMobileV2Number(leftMin % 60, displayLocale, {
-      minimumIntegerDigits: 2,
-    });
-    const countdownDisplay = `${countdownHours}:${countdownMinutes}`;
-
-    return (
-      <MobileV2BottomSheet
+  if (state === undefined) {
+    primary = props.online && props.errorMessage !== null ? (
+      <FxButton theme={theme} variant="primary" full size="lg" onPress={props.onRetry}>
+        {getStrings(resolveLocaleCode(locale)).liveReads.retry}
+      </FxButton>
+    ) : undefined;
+    body = notice === null ? <Text style={captionStyle}>{copy.loading}</Text> : null;
+  } else if (running !== null) {
+    const leftMs = mobileV2BreakLeftMs(state, props.nowMs);
+    title = copy.ongoingTitle;
+    subtitle = formatFieldOpsTemplate(copy.ongoingSubtitle, { time: formatTime(running.startedAtMs) }, locale);
+    primary = (
+      <FxButton
         theme={theme}
-        visible={props.visible}
-        onClose={props.onClose}
-        title={copy.ongoingTitle}
-        subtitle={formatFieldOpsTemplate(
-          copy.ongoingSubtitle,
-          { time: startedTime },
-          displayLocale,
-        )}
-        primary={
-          <FxButton
-            theme={theme}
-            variant="primary"
-            full
-            size="lg"
-            icon="play"
-            onPress={props.onEnd}
-            accessibilityLabel={copy.resumeRouteA11y}
-          >
-            {copy.resumeRouteCta}
-          </FxButton>
-        }
+        variant="primary"
+        full
+        size="lg"
+        icon="play"
+        disabled={!props.online || props.busy}
+        onPress={props.onEnd}
       >
-        <FxCol
-          gap={MOBILE_V2_SPACING["3xl"]}
+        {copy.endBreakCta}
+      </FxButton>
+    );
+    body = (
+      <FxCol gap={MOBILE_V2_SPACING.lg} style={{ alignItems: "center" }}>
+        <FxLtrText
+          testID="mobile-v2-break-clock"
           style={{
-            alignItems: "center",
-            paddingTop: MOBILE_V2_SPACING.lg,
-            paddingBottom: MOBILE_V2_SPACING.sm,
+            fontSize: MOBILE_V2_TYPE_SIZES.metricDisplay,
+            fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+            fontFamily: MOBILE_V2_FONT_MONO,
+            color: leftMs <= LOW_TIME_MS ? theme.warning : theme.success,
+            letterSpacing: -1,
           }}
         >
-          <FxLtrText
-            style={{
-              fontSize: MOBILE_V2_TYPE_SIZES.metricDisplay,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-              fontFamily: MOBILE_V2_FONT_MONO,
-              color: lowTime ? theme.warning : theme.success,
-              letterSpacing: -1,
-            }}
-          >
-            {countdownDisplay}
-          </FxLtrText>
-          <Text
-            style={{
-              fontSize: MOBILE_V2_TYPE_SIZES.caption,
-              color: theme.muted,
-              fontFamily: MOBILE_V2_FONT_SANS,
-              writingDirection,
-            }}
-          >
-            {formatFieldOpsTemplate(
-              copy.timeRemainingCaption,
-              { minutes: durationLabel },
-              displayLocale,
-            )}
-          </Text>
-          <FxCard theme={theme} soft style={{ width: "100%" }}>
-            <FxRow gap={MOBILE_V2_SPACING.xl} align="center">
-              <FxIcon name="info" size={16} color={theme.info} />
+          {formatMobileV2BreakClock(leftMs, locale)}
+        </FxLtrText>
+        <Text style={captionStyle}>
+          {formatFieldOpsTemplate(
+            leftMs < 0 ? copy.timeOverCaption : copy.timeLeftCaption,
+            { duration: formatDuration(running.durationMin, locale, copy) },
+            locale,
+          )}
+        </Text>
+      </FxCol>
+    );
+  } else {
+    const minutes = picked !== null && state.durationOptionsMin.includes(picked) ? picked : state.defaultDurationMin;
+    const workHours = Math.round(state.mandatoryAfterMin / 6) / 10;
+    const hours = formatFieldOpsTemplate(
+      selectFieldOpsPluralForm(copy, "workHours", locale, workHours),
+      { hours: formatMobileV2Number(workHours, locale) },
+      locale,
+    );
+    subtitle = props.nowMs + state.clockOffsetMs >= state.dueAtMs
+      ? formatFieldOpsTemplate(copy.dueNow, { hours }, locale)
+      : formatFieldOpsTemplate(copy.dueAt, { time: formatTime(state.dueAtMs), hours }, locale);
+    primary = (
+      <FxButton
+        theme={theme}
+        variant="primary"
+        full
+        size="lg"
+        icon="pause"
+        disabled={!props.online || props.busy}
+        onPress={() => props.onStart(minutes)}
+        accessibilityLabel={formatFieldOpsTemplate(
+          selectFieldOpsPluralForm(copy, "startBreakA11y", locale, minutes),
+          { minutes: formatMobileV2Number(minutes, locale) },
+          locale,
+        )}
+      >
+        {formatFieldOpsTemplate(copy.startBreakCta, { minutes: formatMobileV2Number(minutes, locale) }, locale)}
+      </FxButton>
+    );
+    body = (
+      <View style={{ flexDirection: "row", columnGap: MOBILE_V2_SPACING.lg }}>
+        {state.durationOptionsMin.map((option) => {
+          const label = formatMobileV2Number(option, locale);
+          const on = option === minutes;
+          return (
+            <Pressable
+              key={option}
+              onPress={() => setPicked(option)}
+              accessibilityRole="button"
+              accessibilityLabel={formatFieldOpsTemplate(
+                selectFieldOpsPluralForm(copy, "durationOptionA11y", locale, option),
+                { minutes: label },
+                locale,
+              )}
+              accessibilityState={{ selected: on }}
+              style={{
+                flex: 1,
+                alignItems: "center",
+                paddingVertical: MOBILE_V2_SPACING["2xl"],
+                paddingHorizontal: MOBILE_V2_SPACING.lg,
+                backgroundColor: on ? theme.accentSoft : theme.surface,
+                borderColor: on ? theme.accent : theme.border,
+                borderWidth: 1,
+                borderRadius: MOBILE_V2_RADII.button,
+              }}
+            >
               <Text
                 style={{
-                  fontSize: MOBILE_V2_TYPE_SIZES.caption,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  flex: 1,
-                  writingDirection,
+                  fontSize: 18,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  color: on ? theme.accent : theme.ink,
                 }}
               >
-                {copy.ongoingDispatchInfo}
+                {label}
               </Text>
-            </FxRow>
-          </FxCard>
-        </FxCol>
-      </MobileV2BottomSheet>
+              <Text style={{ ...captionStyle, color: on ? theme.accent : theme.muted }}>{copy.minuteUnitShort}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
     );
   }
-
-  // Idle mode — choose duration + start
-  const hoursMandatory = Math.floor(props.mandatoryAfterMin / 60);
-  const formattedDuration = formatBreakDuration(props.durationMin, displayLocale, copy);
-  const formattedHours = formatDrivingHours(hoursMandatory, displayLocale, copy);
-  const reminderMinutesLabel = formatMobileV2Number(BREAK_REMINDER_MINUTES, displayLocale);
 
   return (
     <MobileV2BottomSheet
       theme={theme}
       visible={props.visible}
       onClose={props.onClose}
-      title={copy.idleTitle}
-      subtitle={formatFieldOpsTemplate(
-        copy.idleSubtitle,
-        { duration: formattedDuration, hours: formattedHours },
-        displayLocale,
-      )}
-      primary={
-        <FxButton
-          theme={theme}
-          variant="primary"
-          full
-          size="lg"
-          icon="pause"
-          onPress={props.onStart}
-          accessibilityLabel={formatFieldOpsTemplate(
-            selectFieldOpsPluralForm(copy, "startBreakA11y", displayLocale, props.durationMin),
-            { minutes: durationLabel },
-            displayLocale,
-          )}
-        >
-          {formatFieldOpsTemplate(
-            copy.startBreakCta,
-            { minutes: durationLabel },
-            displayLocale,
-          )}
-        </FxButton>
-      }
+      title={title}
+      subtitle={subtitle}
+      primary={primary}
     >
       <FxCol
         gap={MOBILE_V2_SPACING["2xl"]}
         style={{ paddingTop: MOBILE_V2_SPACING.lg, paddingBottom: MOBILE_V2_SPACING.sm }}
       >
-        <FxCard theme={theme} soft>
-          <FxCol gap={MOBILE_V2_SPACING.sm}>
+        {body}
+        {notice !== null ? (
+          <StatusText politeness="polite" style={{ ...captionStyle, color: theme.warning, textAlign: "auto" }}>
+            {notice}
+          </StatusText>
+        ) : null}
+        {state !== undefined ? (
+          <FxCard theme={theme} soft>
+            <FxRow gap={MOBILE_V2_SPACING.xl} align="flex-start">
+              <FxIcon name="info" size={16} color={theme.info} />
+              <Text style={{ ...captionStyle, color: theme.ink, flex: 1 }}>{copy.dispatchSeesInfo}</Text>
+            </FxRow>
+          </FxCard>
+        ) : null}
+      </FxCol>
+    </MobileV2BottomSheet>
+  );
+}
+
+/** The Today and More row that opens the sheet; shows the running timer. */
+export function MobileV2BreakEntry(props: {
+  readonly theme: MobileV2Theme;
+  readonly state: MobileV2BreakState | undefined;
+  readonly nowMs: number;
+  readonly locale: string;
+  readonly timeZone: string | null;
+  readonly onPress: () => void;
+}): React.ReactElement {
+  const { theme, state, locale } = props;
+  const copy = getStrings(resolveLocaleCode(locale)).breakSheet;
+  const running = state !== undefined && state.running !== null;
+  const leftMs = state === undefined ? 0 : mobileV2BreakLeftMs(state, props.nowMs);
+  const due = state !== undefined && !running && props.nowMs + state.clockOffsetMs >= state.dueAtMs;
+  const tone = running && leftMs > LOW_TIME_MS ? theme.success : running || due ? theme.warning : theme.accent;
+  let detail: string | null = null;
+  if (state !== undefined && running) {
+    detail = formatFieldOpsTemplate(
+      leftMs < 0 ? copy.entryOver : copy.entryLeft,
+      { time: formatMobileV2BreakClock(leftMs, locale) },
+      locale,
+    );
+  } else if (state !== undefined) {
+    detail = due
+      ? copy.entryDueNow
+      : formatFieldOpsTemplate(
+          copy.entryDueAt,
+          { time: createFieldOpsTimeFormatter(locale, props.timeZone).format(new Date(state.dueAtMs)) },
+          locale,
+        );
+  }
+  return (
+    <Pressable testID="mobile-v2-break-entry" onPress={props.onPress} accessibilityRole="button">
+      <FxCard theme={theme}>
+        <FxRow gap={MOBILE_V2_SPACING.xl} align="center">
+          <FxIcon name={running ? "pause" : "clock"} size={20} color={tone} />
+          <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
             <Text
               style={{
                 fontSize: MOBILE_V2_TYPE_SIZES.body,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                 color: theme.ink,
                 fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
               }}
             >
-              {copy.whileOnBreakTitle}
+              {running ? copy.ongoingTitle : copy.idleTitle}
             </Text>
-            <Text
-              style={{
-                fontSize: MOBILE_V2_TYPE_SIZES.caption,
-                color: theme.muted,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                lineHeight: 18,
-                writingDirection,
-              }}
-            >
-              {formatFieldOpsTemplate(
-                copy.whileOnBreakBody,
-                { reminderMinutes: reminderMinutesLabel },
-                displayLocale,
-              )}
-            </Text>
-          </FxCol>
-        </FxCard>
-        <View
-          style={{
-            flexDirection: "row",
-            columnGap: MOBILE_V2_SPACING.lg,
-          }}
-        >
-          {[15, 30, 45].map((m) => {
-            const optionLabel = formatMobileV2Number(m, displayLocale);
-            return (
-              <Pressable
-                key={m}
-                accessibilityRole="button"
-                accessibilityLabel={formatFieldOpsTemplate(
-                  selectFieldOpsPluralForm(copy, "durationOptionA11y", displayLocale, m),
-                  { minutes: optionLabel },
-                  displayLocale,
-                )}
+            {detail !== null ? (
+              <Text
                 style={{
-                  flex: 1,
-                  alignItems: "center",
-                  paddingVertical: MOBILE_V2_SPACING["2xl"],
-                  paddingHorizontal: MOBILE_V2_SPACING.lg,
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  borderWidth: 1,
-                  borderRadius: MOBILE_V2_RADII.button,
+                  fontSize: MOBILE_V2_TYPE_SIZES.caption,
+                  color: running || due ? tone : theme.muted,
+                  fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
-                <Text
-                  style={{
-                    fontSize: 18,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    color: theme.ink,
-                  }}
-                >
-                  {optionLabel}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: MOBILE_V2_TYPE_SIZES.label,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                >
-                  {copy.minuteUnitShort}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </FxCol>
-    </MobileV2BottomSheet>
+                {detail}
+              </Text>
+            ) : null}
+          </FxCol>
+          <FxIcon name="chevron-right" size={18} color={theme.muted} />
+        </FxRow>
+      </FxCard>
+    </Pressable>
   );
 }

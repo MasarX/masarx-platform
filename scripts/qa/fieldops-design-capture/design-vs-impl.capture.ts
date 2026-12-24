@@ -138,7 +138,6 @@ for (const [id, label] of IMPL_SCREENS) {
 // `tests/fieldops-e2e/mobile-v2-gallery-flows.spec.ts` so adding a sheet
 // here only requires matching entries in both files.
 const IMPL_SHEETS: ReadonlyArray<readonly [string, string]> = Object.freeze([
-  ["cash-drop", "Cash drop"],
   ["break", "Break"],
   ["incident", "Incident"],
   ["return", "Return"],

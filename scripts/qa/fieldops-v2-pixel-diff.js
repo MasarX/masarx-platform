@@ -68,13 +68,9 @@ const PAIR_EXCLUDE = new Set(["canvas-fullpage", "live-login"]);
 //
 // Keep this map keyed on pair name (not anchor id) so the script stays
 // pair-derivation-symmetric.
-// `pod` and `sheet-cash-drop` were cross-state until the 2026-05-16
-// audit-cycle-2 rebuilds: the POD screen became the design ScrPOD
-// multi-step wizard (its first step IS the p-scan scan viewfinder, so the
-// `pod` pair now compares the same state) and the cash-drop sheet became
-// the design SheetCashDrop numberpad form (the gallery demo is seeded to
-// the design canvas's 0-SAR artboard state). Both are now genuine
-// comparable pairs and have been removed from this exclusion map.
+// `pod` was cross-state until the 2026-05-16 audit-cycle-2 rebuild: the POD
+// screen became the design ScrPOD multi-step wizard (its first step IS the
+// p-scan scan viewfinder, so the `pod` pair now compares the same state).
 const CROSS_STATE_PAIRS = Object.freeze({
   "sheet-receive":
     "design=initial body (0/142, supplier ID input, missing/surplus/verified pills); impl=mid-flow body (46/48, seal intact, photo step). Subtitle already aligned via caller-controlled prop; remaining drift requires impl component to support hidden/optional seal+photo sections for initial-state rendering.",

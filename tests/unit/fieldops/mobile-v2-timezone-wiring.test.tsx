@@ -303,57 +303,33 @@ test.each([
 );
 
 test.each([
-  { timeZone: "Asia/Riyadh", chatTime: "09:05 AM", notifDate: "May 11, 2026" },
-  { timeZone: "America/New_York", chatTime: "02:05 AM", notifDate: "May 9, 2026" },
-])("MobileV2InboxScreen carries $timeZone into chat times and notification dates", ({ timeZone, chatTime, notifDate }) => {
+  { timeZone: "Asia/Riyadh", date: "May 11, 2026" },
+  { timeZone: "America/New_York", date: "May 9, 2026" },
+])("MobileV2InboxScreen carries $timeZone into reply dates", ({ timeZone, date }) => {
   const { MobileV2InboxScreen } = require(inboxModule) as typeof import("../../../apps/fieldops/src/mobile-v2-inbox-screen");
-  const notifications = [
-    { id: "n1", category: "sla" as const, title: "Sample notice", body: "Detail A", atMs: Date.parse("2026-05-10T22:30:00Z"), read: false },
-    { id: "n2", category: "route" as const, title: "Earlier notice", body: "Detail B", atMs: Date.parse("2026-05-10T01:30:00Z"), read: true },
-  ];
-  const chat = [
-    { id: "m1", who: "dispatch" as const, body: "Sample message", atMs: Date.parse("2026-05-17T06:05:00Z"), pending: false },
-  ];
+  const item = (id: string, sentAt: string) =>
+    ({ id, topicLabelEn: "Sample", topicLabelAr: "Sample", body: "Detail", atMs: Date.parse(sentAt), read: true });
 
   jest.useFakeTimers({
     now: NOW,
     doNotFake: ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "queueMicrotask"],
   });
   try {
-    const chatView = render(
+    const view = render(
       <MobileV2InboxScreen
         theme={MOBILE_V2_THEMES.light}
         locale="en"
         timeZone={timeZone}
-        activeTab="chat"
-        notifications={notifications}
-        chat={chat}
-        chatOnline
-        chatQuickReplies={[]}
+        inbox={{ unreadCount: 0, items: [item("n1", "2026-05-10T22:30:00Z"), item("n2", "2026-05-10T01:30:00Z")] }}
+        busy={false}
+        onMarkRead={() => undefined}
+        onMessageDispatch={() => undefined}
       />,
     );
     try {
-      expect(screen.getByText(chatTime)).toBeTruthy();
+      expect(screen.getByText(date)).toBeTruthy();
     } finally {
-      chatView.unmount();
-    }
-
-    const notifView = render(
-      <MobileV2InboxScreen
-        theme={MOBILE_V2_THEMES.light}
-        locale="en"
-        timeZone={timeZone}
-        activeTab="notif"
-        notifications={notifications}
-        chat={chat}
-        chatOnline
-        chatQuickReplies={[]}
-      />,
-    );
-    try {
-      expect(screen.getByText(notifDate)).toBeTruthy();
-    } finally {
-      notifView.unmount();
+      view.unmount();
     }
   } finally {
     jest.useRealTimers();

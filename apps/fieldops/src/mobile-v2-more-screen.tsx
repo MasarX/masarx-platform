@@ -96,6 +96,10 @@ export interface MobileV2MoreScreenProps {
   readonly onSyncNow?: () => void;
   readonly onOpenProfile?: () => void;
   readonly onOpenSettings?: () => void;
+  /** The break row while a shift is open. */
+  readonly breakEntry?: React.ReactNode;
+  /** Null hides the dispatch actions from users the server does not allow. */
+  readonly inbox?: { readonly unreadCount: number; readonly open: () => void; readonly messageDispatch: () => void } | null;
   readonly onOpenIncident?: () => void;
   readonly onOpenDiagnostics?: () => void;
   readonly onSignOut?: () => void;
@@ -157,6 +161,8 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
   const syncLabel = props.deviceStateUnknownLabel ?? (props.online ? strings.shell.online : strings.shell.offline);
   const statusDot = props.deviceStateUnknownLabel !== undefined ? "pending" : props.online ? "current" : "failed";
   const supportActionHandlers: Readonly<Record<MobileV2MoreSupportActionId, (() => void) | undefined>> = {
+    inbox: props.inbox?.open,
+    "message-dispatch": props.inbox?.messageDispatch,
     "report-incident": props.onOpenIncident,
     diagnostics: props.onOpenDiagnostics,
     "sign-out": props.onSignOut,
@@ -344,6 +350,8 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
             ))}
           </FxCard>
         </FxCol>
+
+        {props.breakEntry}
 
         {props.driverShift !== undefined ? (
           <FxCol gap={MOBILE_V2_SPACING.md}>
@@ -647,10 +655,14 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                 full
                 icon={action.icon}
                 onPress={handler}
-                accessibilityLabel={action.accessibilityLabel}
+                accessibilityLabel={action.id === "inbox" && (props.inbox?.unreadCount ?? 0) > 0
+                  ? formatFieldOpsTemplate(strings.inboxScreen.openUnreadA11y, { count: formatMobileV2Number(props.inbox!.unreadCount, props.locale) }, props.locale)
+                  : action.accessibilityLabel}
                 testID={action.id === "sign-out" ? "mobile-v2-more-sign-out" : undefined}
               >
-                {action.label}
+                {action.id === "inbox" && (props.inbox?.unreadCount ?? 0) > 0
+                  ? formatFieldOpsTemplate(strings.inboxScreen.moreUnread, { count: formatMobileV2Number(props.inbox!.unreadCount, props.locale) }, props.locale)
+                  : action.label}
               </FxButton>
             );
           })}

@@ -201,12 +201,9 @@ describe("FieldOps count messages use one form per CLDR category (#1270)", () =>
       .toContain("يجب أن تتكون كلمة المرور من 11 حرفًا على الأقل.");
   });
 
-  test("inbox online status names one minute in the noun", () => {
-    const oneMinute = render(AR_STRINGS, "breakSheet", "durationMin", "ar-SA", 1);
-    expect(oneMinute).toBe("دقيقة واحدة");
-    expect(AR_STRINGS.inboxScreen.onlineStatus.replace("{minutes}", oneMinute)).toBe("متصل · يرد عادة خلال دقيقة واحدة");
-    expect(EN_STRINGS.inboxScreen.onlineStatus.replace("{minutes}", render(EN_STRINGS, "breakSheet", "durationMin", "en", 1)))
-      .toBe("Online · usually replies in 1 min");
+  test("a one minute break names the minute in the noun", () => {
+    expect(render(AR_STRINGS, "breakSheet", "durationMin", "ar-SA", 1)).toBe("دقيقة واحدة");
+    expect(render(EN_STRINGS, "breakSheet", "durationMin", "en", 1)).toBe("1 min");
   });
 
   test("an overdue banner ETA keeps its minus sign", () => {

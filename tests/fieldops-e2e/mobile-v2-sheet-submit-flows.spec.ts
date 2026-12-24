@@ -121,7 +121,7 @@ test("damage-hold sheet · select severity + barcode + photo → Quarantine clos
   await expectSheetClosed(page);
 });
 
-test("break sheet (idle) · tap Start transitions to ongoing mode (Resume route)", async ({
+test("break sheet (idle) · tap Start transitions to ongoing mode (End break)", async ({
   page,
 }) => {
   await gotoGallery(page);
@@ -129,7 +129,7 @@ test("break sheet (idle) · tap Start transitions to ongoing mode (Resume route)
 
   // The break gallery demo opens in idle mode with `Start <N>-min break`
   // CTA. On tap it transitions to ongoing mode (no onClose call) so the
-  // sheet remains open and renders the `Resume route` countdown CTA.
+  // sheet remains open and renders the `End break` countdown CTA.
   const start = page
     .getByRole("button", { name: /Start \d+ minute break/i })
     .first();
@@ -137,10 +137,10 @@ test("break sheet (idle) · tap Start transitions to ongoing mode (Resume route)
   await shot(page, "break-idle");
   await start.click();
 
-  // Sheet stays open; primary CTA flips to Resume route per
+  // Sheet stays open; primary CTA flips to End break per
   // ongoing-mode design canvas s-sheet-break-ongoing artboard.
   const resume = page
-    .getByRole("button", { name: /Resume route/i })
+    .getByRole("button", { name: /End break/i })
     .first();
   await expect(resume).toBeVisible({ timeout: 5_000 });
   await shot(page, "break-ongoing");
@@ -183,25 +183,6 @@ test("reassign sheet · pick driver → Send to dispatch closes sheet", async ({
   await expectSheetClosed(page);
 });
 
-test("cash-drop sheet · gallery preset renders primary in disabled preflight state", async ({
-  page,
-}) => {
-  await gotoGallery(page);
-  await openSheet(page, "Cash drop");
-
-  // Gallery preset shows the "Complete amount + photo + signature" disabled
-  // preflight state. Full ready-state coverage is in
-  // `mobile-v2-driver-flows.spec.ts` which drives the count adjuster +
-  // photo capture from the driver shell. This test asserts only that
-  // the primary slot renders the correct preflight copy + accessible
-  // role, proving the FxSheet.primary footer slot wiring is intact.
-  const submit = page
-    .getByRole("button", { name: /Submit cash drop/i })
-    .first();
-  await expect(submit).toBeDisabled();
-  await expect(page.getByText(/Complete amount \+ photo \+ signature/i)).toBeVisible();
-  await shot(page, "cash-drop-preflight");
-});
 
 test("edge · sheet close button dismisses without firing primary action", async ({
   page,
