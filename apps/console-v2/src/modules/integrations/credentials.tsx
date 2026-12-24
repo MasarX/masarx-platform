@@ -37,8 +37,13 @@ import {
   deriveCredStatus,
   deriveLastRotatedAt,
 } from './_credentials/derive';
+import { countByTab, credentialDaysLeft, sortByUrgency, type CredentialTab } from './_credentials/urgency';
 import { ExternalIntakeWorkspaceToolbar } from './ExternalIntakeWorkspaceToolbar';
+import { IntakeTabs } from './IntakeTabs';
+import { resetSavedDefaultColumns } from './_reset-saved-columns';
 import { fill, useI18n } from '@/lib/i18n';
+
+const DATE_ONLY: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' };
 
 interface ProviderAuthConfigRaw extends Record<string, unknown> {
   id: string;
@@ -145,9 +150,9 @@ function CredStatusChip({ value }: { value: string }) {
   const { t } = useI18n();
   const row = lookupRow('provider_auth_status', value);
   return row ? (
-    <Chip label={row.label} kind={row.tone as ChipKind} size="xs" />
+    <Chip label={t(`intakeScreens.credentials.status.${value}`, row.label)} kind={row.tone as ChipKind} size="xs" />
   ) : (
-    <Chip label={fill(t('integrationsCredentials.credStatusChip.unknownCredentialStatus'), { value: String(value) })} kind="danger" size="xs" />
+    <Chip label={t('intakeScreens.credentials.status.unknown')} kind="danger" size="xs" title={value} />
   );
 }
 
@@ -275,7 +280,8 @@ function toDatetimeLocal(value?: string | null): string {
 }
 
 export function CredentialsModule() {
-  const { t } = useI18n();
+  const { t, tCount, fmtDateTime, fmtList, fmtNumber } = useI18n();
+  useState(() => resetSavedDefaultColumns('provider_auth_configs', '1'));
   const drawer = useDrawer();
   const modal = useModal();
   const { scope } = useIdentity();
@@ -393,7 +399,7 @@ export function CredentialsModule() {
   // projection-derived values when available (W27); fall back to client-side
   // derivation otherwise so the demo + production behave the same.
   const credentials = useMemo<ProviderAuthConfig[]>(
-    () =>
+    () => sortByUrgency(
       rawCredentials.map((r) => {
         const proj = credDirectoryById.get(r.id);
         return {
@@ -401,7 +407,7 @@ export function CredentialsModule() {
           status: proj?.status ?? deriveCredStatus(r, Date.now(), expiringDaysThreshold),
           last_rotated_at: proj?.last_rotated_at ?? deriveLastRotatedAt(r),
           // Carry projection-derived fields through for column rendering.
-          days_until_expiry: proj?.days_until_expiry ?? null,
+          days_until_expiry: credentialDaysLeft({ status: proj?.status ?? r.status ?? '', expires_at: r.expires_at, days_until_expiry: proj?.days_until_expiry }),
           provider_label: proj?.provider_label ?? null,
           provider_kind: proj?.provider_kind ?? null,
           provider_vendor: proj?.provider_vendor ?? null,
@@ -410,6 +416,7 @@ export function CredentialsModule() {
           is_active: proj?.is_active ?? false,
         };
       }),
+    ),
     [rawCredentials, credDirectoryById, expiringDaysThreshold],
   );
 
@@ -444,6 +451,16 @@ export function CredentialsModule() {
   const providerAccountCredential = providerAccountAuthConfigId
     ? credentials.find((credential) => credential.id === providerAccountAuthConfigId)
     : undefined;
+  const [tab, setTab] = useState<CredentialTab>('all');
+  const tabCounts = useMemo(() => countByTab(credentials), [credentials]);
+  const visibleCredentials = useMemo(
+    () => (tab === 'all' ? credentials : credentials.filter((row) => row.status === tab)),
+    [credentials, tab],
+  );
+  const providerNameOf = (row: ProviderAuthConfig) =>
+    row.provider_label ?? providerById.get(row.provider_id)?.name ?? row.provider_id;
+  const namesWithStatus = (status: string) =>
+    fmtList([...new Set(credentials.filter((row) => row.status === status).map(providerNameOf))]);
   function navigateToReadiness() {
     window.history.pushState(null, '', readinessHref);
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -795,7 +812,7 @@ export function CredentialsModule() {
           ...(expiresAt ? { expires_at: new Date(expiresAt).toISOString() } : {}),
           ...(reason ? { reason } : {}),
         });
-        pushToast(fill(t('integrationsCredentials.credentialsModule.rotatedCredential'), { id: String(row.id) }), 'good');
+        pushToast(fill(t('integrationsCredentials.credentialsModule.rotatedCredential'), { id: providerNameOf(row) }), 'good');
         modal.close();
       } catch (err) {
         pushToast(fill(t('integrationsCredentials.credentialsModule.rotateFailed'), { value: String((err as Error)?.message ?? '') }), 'danger');
@@ -881,8 +898,8 @@ export function CredentialsModule() {
       pushToast(
         rows.length === 1
           ? ok === 1
-            ? fill(t('integrationsCredentials.credentialsModule.revoked'), { id: String(rows[0]!.id) })
-            : fill(t('integrationsCredentials.credentialsModule.revokeFailed'), { id: String(rows[0]!.id) })
+            ? fill(t('integrationsCredentials.credentialsModule.revoked'), { id: providerNameOf(rows[0]!) })
+            : fill(t('integrationsCredentials.credentialsModule.revokeFailed'), { id: providerNameOf(rows[0]!) })
           : fill(t('integrationsCredentials.credentialsModule.revokedCredentials'), { ok: String(ok), length: String(rows.length) }),
         ok === rows.length ? 'warn' : 'danger',
       );
@@ -898,8 +915,8 @@ export function CredentialsModule() {
         <form id="provider-auth-config-revoke-form" data-testid="provider-auth-config-revoke-form" onSubmit={submit} className="form-grid">
           <div className="state state--warn">
             <div className="state__title">{t('integrationsCredentials.credentialsModule.revocationDisablesLiveProvider')}</div>
-            <div className="state__hint mono">
-              {rows.length === 1 ? rows[0]!.id : fill(t('integrationsCredentials.credentialsModule.selectedCredentials'), { length: String(rows.length) })}
+            <div className="state__hint">
+              {rows.length === 1 ? <bdi>{providerNameOf(rows[0]!)}</bdi> : fill(t('integrationsCredentials.credentialsModule.selectedCredentials'), { length: String(rows.length) })}
             </div>
           </div>
           <label className="field">
@@ -930,8 +947,10 @@ export function CredentialsModule() {
   }
 
   function openRotationHistory(row: ProviderAuthConfig) {
-    const provider = providerById.get(row.provider_id);
-    const providerName = row.provider_label ?? provider?.name ?? row.provider_id;
+    const providerName = providerNameOf(row);
+    const usedByDeliveryApi = row.id === providerAccountAuthConfigId;
+    const wasRotated = Boolean(row.last_rotated_at && row.last_rotated_at !== row.created_at);
+    const writeAllowed = !isCredentialRevoked(row);
     const revoked = isCredentialRevoked(row);
     drawer.open({
       title: fill(t('integrationsCredentials.credentialsModule.rotationHistory'), { providerName: String(providerName) }),
@@ -941,11 +960,11 @@ export function CredentialsModule() {
           <div className="kvgrid">
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsCredentials.credentialsModule.configId')}</span>
-              <span className="kvgrid__val mono">{row.id}</span>
+              <span className="kvgrid__val" style={{ overflowWrap: 'anywhere' }}><bdi className="mono">{row.id}</bdi></span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsCredentials.credentialsModule.provider')}</span>
-              <span className="kvgrid__val">{providerName}</span>
+              <span className="kvgrid__val"><bdi>{providerName}</bdi></span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsCredentials.credentialsModule.authType')}</span>
@@ -959,7 +978,7 @@ export function CredentialsModule() {
                   return r ? (
                     <Chip label={r.label ?? row.auth_type} kind={r.tone as ChipKind} size="xs" />
                   ) : (
-                    <Chip label={fill(t('integrationsCredentials.credentialsModule.unknownAuthType'), { auth_type: String(row.auth_type) })} kind="danger" size="xs" />
+                    <Chip label={t('intakeScreens.credentials.unknownType')} kind="danger" size="xs" />
                   );
                 })()}
               </span>
@@ -968,25 +987,31 @@ export function CredentialsModule() {
               <span className="kvgrid__key mono">{t('integrationsCredentials.credentialsModule.status')}</span>
               <span className="kvgrid__val">
                 <CredStatusChip value={row.status} />
-                <span className="chip chip--xs" style={{ marginInlineStart: '6px' }} title={t('integrationsCredentials.credentialsModule.calculatedFromCredentialExpiry')}>{t('integrationsCredentials.credentialsModule.calculated')}</span>
               </span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsCredentials.credentialsModule.lastRotated')}</span>
               <span className="kvgrid__val mono">
-                {row.last_rotated_at ? new Date(row.last_rotated_at).toLocaleString() : '—'}
+                {row.last_rotated_at ? <bdi>{fmtDateTime(row.last_rotated_at)}</bdi> : '—'}
               </span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsCredentials.credentialsModule.expires')}</span>
               <span className="kvgrid__val mono">
-                {row.expires_at ? new Date(row.expires_at).toLocaleString() : '—'}
+                {row.expires_at ? <bdi>{fmtDateTime(row.expires_at)}</bdi> : t('intakeScreens.credentials.noExpiry')}
               </span>
             </div>
           </div>
+          {usedByDeliveryApi ? (
+            <div className="kvgrid">
+              <div className="kvgrid__row">
+                <span className="kvgrid__key mono">{t('intakeScreens.credentials.usedBy')}</span>
+                <span className="kvgrid__val">{t('intakeScreens.credentials.deliveryApi')}</span>
+              </div>
+            </div>
+          ) : null}
           <div className="section-eyebrow">
             {t('integrationsCredentials.credentialsModule.rotationHistory2')}
-            <span className="chip chip--xs" style={{ marginInlineStart: '8px' }} title={t('integrationsCredentials.credentialsModule.summarizedFromAvailableCredential')}>{t('integrationsCredentials.credentialsModule.calculated')}</span>
           </div>
           <div className="timeline" style={{ padding: '0 14px 14px' }}>
             <div className="timeline__row">
@@ -994,47 +1019,68 @@ export function CredentialsModule() {
               <span className="timeline__time mono">{t('integrationsCredentials.credentialsModule.now')}</span>
               <div className="timeline__body">
                 <div className="timeline__action">{revoked ? t('integrationsCredentials.credentialsModule.revoked2') : t('integrationsCredentials.credentialsModule.current')}</div>
-                {revoked ? (
-                  <div className="timeline__detail">{t('integrationsCredentials.credentialsModule.revokedCredentialProviderOperations')}</div>
-                ) : (
-                  <div className="timeline__detail">
-                  {fill(t('integrationsCredentials.credentialsModule.activeCredentialExpires'), { value: String(row.expires_at ? new Date(row.expires_at).toLocaleDateString() : '—') })}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="timeline__row">
-              <span className="timeline__node" />
-              <span className="timeline__time mono">
-                {row.last_rotated_at ? new Date(row.last_rotated_at).toLocaleDateString() : '—'}
-              </span>
-              <div className="timeline__body">
-                <div className="timeline__action">{t('integrationsCredentials.credentialsModule.rotated')}</div>
                 <div className="timeline__detail">
-                  {t('integrationsCredentials.credentialsModule.lastRotationIsCalculated')}
+                  {revoked
+                    ? t('integrationsCredentials.credentialsModule.revokedCredentialProviderOperations')
+                    : row.status === 'expired'
+                      ? fill(t('intakeScreens.credentials.expiredOn'), { value: fmtDateTime(row.expires_at!, DATE_ONLY) })
+                      : row.expires_at
+                        ? fill(t('integrationsCredentials.credentialsModule.activeCredentialExpires'), { value: fmtDateTime(row.expires_at, DATE_ONLY) })
+                        : t('intakeScreens.credentials.noExpiry')}
                 </div>
               </div>
             </div>
+            {wasRotated ? (
+              <div className="timeline__row">
+                <span className="timeline__node" />
+                <span className="timeline__time mono"><bdi>{fmtDateTime(row.last_rotated_at!, DATE_ONLY)}</bdi></span>
+                <div className="timeline__body">
+                  <div className="timeline__action">{t('integrationsCredentials.credentialsModule.rotated')}</div>
+                </div>
+              </div>
+            ) : null}
             <div className="timeline__row">
               <span className="timeline__node" />
-              <span className="timeline__time mono">{t('integrationsCredentials.credentialsModule.created')}</span>
+              <span className="timeline__time mono">{row.created_at ? <bdi>{fmtDateTime(row.created_at, DATE_ONLY)}</bdi> : '—'}</span>
               <div className="timeline__body">
                 <div className="timeline__action">{t('integrationsCredentials.credentialsModule.issued')}</div>
-                <div className="timeline__detail">{t('integrationsCredentials.credentialsModule.initialCredentialIssuedAt')}</div>
               </div>
             </div>
           </div>
         </div>
       ),
+      footer: writeAllowed ? (
+        <>
+          <Button
+            label={t('integrationsCredentials.credentialsModule.rotate')}
+            iconName="refresh"
+            kind="primary"
+            capability={CAP.INTEGRATION_PLUGINS_WRITE}
+            onClick={() => { drawer.close(); openCredentialRotation(row); }}
+          />
+          <Button
+            label={t('integrationsCredentials.credentialsModule.editCredential')}
+            iconName="edit"
+            kind="ghost"
+            capability={CAP.INTEGRATION_PLUGINS_WRITE}
+            onClick={() => { drawer.close(); openCredentialEditor(row); }}
+          />
+          <Button
+            label={t('integrationsCredentials.credentialsModule.revoke')}
+            iconName="lock"
+            kind="danger"
+            capability={CAP.INTEGRATION_PLUGINS_WRITE}
+            onClick={() => { drawer.close(); openCredentialRevoke(row); }}
+          />
+        </>
+      ) : undefined,
     });
   }
 
   const COLUMNS: Array<DataTableColumn<ProviderAuthConfig>> = [
-    { key: 'id', label: t('integrationsCredentials.credentialsModule.credential2'), mono: true, sortable: true },
     {
       key: 'provider_id',
       label: t('integrationsCredentials.credentialsModule.provider'),
-      mono: true,
       sortable: true,
       filterable: true,
       reference: {
@@ -1043,13 +1089,12 @@ export function CredentialsModule() {
         value: (p) => (p as Provider).id,
         sub: (p) => (p as Provider).provider_type,
       },
+      searchText: providerNameOf,
       render: (raw, row) => {
         // W27 projection: prefer canonical provider_label when available,
         // fallback to provider's name from the local map.
-        const projLabel = (row as { provider_label?: string | null }).provider_label;
-        if (projLabel) return <span className="mono">{projLabel}</span>;
-        const provider = providerById.get(String(raw));
-        return <span className="mono">{provider?.name ?? String(raw)}</span>;
+        const label = row.provider_label ?? providerById.get(String(raw))?.name ?? String(raw);
+        return <bdi>{label}</bdi>;
       },
     },
     {
@@ -1066,18 +1111,8 @@ export function CredentialsModule() {
         return r ? (
           <Chip label={r.label ?? v} kind={r.tone as ChipKind} size="xs" />
         ) : (
-          <Chip label={fill(t('integrationsCredentials.credentialsModule.unknownAuthType2'), { v: String(v) })} kind="danger" size="xs" />
+          <Chip label={t('intakeScreens.credentials.unknownType')} kind="danger" size="xs" />
         );
-      },
-    },
-    {
-      key: 'status',
-      label: t('integrationsCredentials.credentialsModule.status'),
-      sortable: true,
-      filterable: true,
-      render: (raw) => {
-        const v = String(raw ?? '');
-        return <CredStatusChip value={v} />;
       },
     },
     // W27 projection-derived column. `days_until_expiry` populated from the
@@ -1108,11 +1143,32 @@ export function CredentialsModule() {
               : n <= expiringDaysThreshold
                 ? 'warn'
                 : 'good';
-        return <Chip label={String(n)} kind={tone} size="xs" />;
+        return <Chip label={<bdi>{fmtNumber(n)}</bdi>} kind={tone} size="xs" />;
       },
     },
-    { key: 'last_rotated_at', label: t('integrationsCredentials.credentialsModule.lastRotated'), format: 'datetime', sortable: true },
-    { key: 'expires_at', label: t('integrationsCredentials.credentialsModule.expires'), format: 'datetime', sortable: true },
+    {
+      key: 'last_rotated_at',
+      label: t('integrationsCredentials.credentialsModule.lastRotated'),
+      sortable: true,
+      render: (raw) => (raw ? <bdi>{fmtDateTime(String(raw), DATE_ONLY)}</bdi> : '—'),
+    },
+    {
+      key: 'expires_at',
+      label: t('integrationsCredentials.credentialsModule.expires'),
+      sortable: true,
+      render: (raw) => (raw ? <bdi>{fmtDateTime(String(raw), DATE_ONLY)}</bdi> : t('intakeScreens.credentials.noExpiry')),
+    },
+    {
+      key: 'status',
+      label: t('integrationsCredentials.credentialsModule.status'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => {
+        const v = String(raw ?? '');
+        return <CredStatusChip value={v} />;
+      },
+    },
+    { key: 'id', label: t('integrationsCredentials.credentialsModule.credential2'), mono: true, sortable: true, hidden: true },
   ];
 
   const ROW_ACTIONS: Array<DataTableAction<ProviderAuthConfig>> = [
@@ -1164,10 +1220,6 @@ export function CredentialsModule() {
           eyebrow={t('integrationsCredentials.credentialsModule.externalIntake')}
           titleAccent={t('integrationsCredentials.credentialsModule.titleAccent')}
           titlePlain={t('integrationsCredentials.credentialsModule.titlePlain')}
-          pills={[
-            <span key="src" className="chip chip--xs mono">{t('integrationsCredentials.credentialsModule.providerCredentialVault')}</span>,
-            <span key="dir" className="chip chip--xs mono">{t('integrationsCredentials.credentialsModule.credentialHealthDirectory')}</span>,
-          ]}
         />
         <StateView
           kind="denied"
@@ -1186,10 +1238,6 @@ export function CredentialsModule() {
           eyebrow={t('integrationsCredentials.credentialsModule.externalIntake')}
           titleAccent={t('integrationsCredentials.credentialsModule.titleAccent')}
           titlePlain={t('integrationsCredentials.credentialsModule.titlePlain')}
-          pills={[
-            <span key="src" className="chip chip--xs mono">{t('integrationsCredentials.credentialsModule.providerCredentialVault')}</span>,
-            <span key="dir" className="chip chip--xs mono">{t('integrationsCredentials.credentialsModule.credentialHealthDirectory')}</span>,
-          ]}
         />
         <StateView kind="loading" />
       </div>
@@ -1204,9 +1252,8 @@ export function CredentialsModule() {
           eyebrow={t('integrationsCredentials.credentialsModule.externalIntake')}
           titleAccent={t('integrationsCredentials.credentialsModule.titleAccent')}
           titlePlain={t('integrationsCredentials.credentialsModule.titlePlain')}
-          pills={[]}
         />
-        <StateView kind="error" hint={String(credDirectoryQuery.error)} />
+        <StateView kind="error" onRetry={() => void credDirectoryQuery.refetch()} />
       </div>
     );
   }
@@ -1220,14 +1267,12 @@ export function CredentialsModule() {
         titlePlain={t('integrationsCredentials.credentialsModule.titlePlain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-          <span key="src" className="chip chip--xs mono">{t('integrationsCredentials.credentialsModule.providerCredentialVault')}</span>,
-          <span key="dir" className="chip chip--xs mono">{t('integrationsCredentials.credentialsModule.credentialHealthDirectory')}</span>,
         ]}
         actions={[
           <Button
             key="bind-delivery-api"
             size="sm"
-            kind={providerAccountBound ? 'ghost' : 'primary'}
+            kind="ghost"
             iconName="key"
             capability={CAP.INTEGRATION_PLUGINS_WRITE}
             disabled={bindProviderAccount.isPending || Boolean(providerAccountRouteBlockedReason)}
@@ -1251,12 +1296,41 @@ export function CredentialsModule() {
         ]}
       />
       <ExternalIntakeWorkspaceToolbar activePath="/integrations/credentials" />
+      {tabCounts.expired > 0 || tabCounts.expiring > 0 ? (
+        <section
+          aria-label={t('intakeScreens.credentials.needAttention')}
+          className={`state state--${tabCounts.expired > 0 ? 'error' : 'warn'}`}
+          style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 14px', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', textAlign: 'start' }}
+        >
+          <div style={{ minWidth: 0 }}>
+            {tabCounts.expired > 0 ? (
+              <div className="state__title">
+                {tCount('intakeScreens.credentials.expiredCount', tabCounts.expired)}{' '}
+                <bdi>{namesWithStatus('expired')}</bdi>
+              </div>
+            ) : null}
+            {tabCounts.expiring > 0 ? (
+              <div className={tabCounts.expired > 0 ? 'state__hint' : 'state__title'}>
+                {tCount('intakeScreens.credentials.expiringCount', tabCounts.expiring)}{' '}
+                <bdi>{namesWithStatus('expiring')}</bdi>
+              </div>
+            ) : null}
+          </div>
+          <Button
+            size="sm"
+            kind="ghost"
+            label={t(tabCounts.expired > 0 ? 'intakeScreens.credentials.showExpired' : 'intakeScreens.credentials.showExpiring')}
+            onClick={() => setTab(tabCounts.expired > 0 ? 'expired' : 'expiring')}
+          />
+        </section>
+      ) : null}
       <div
         data-testid="delivery-api-account-status"
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
           gap: 14,
           border: '1px solid var(--line)',
           borderRadius: 8,
@@ -1341,27 +1415,43 @@ export function CredentialsModule() {
           )}
         />
       ) : null}
-      <DataTable<ProviderAuthConfig>
-        columns={COLUMNS}
-        rows={credentials}
-        viewKey="provider_auth_configs"
-        entityKind="provider_auth_config"
-        rowActions={ROW_ACTIONS}
-        bulkActions={BULK_ACTIONS}
-        // W70 (Cycle F-R-10 P2-4 closure — AGENTS.md §2 ZERO HARDCODING + §6
-        // row-driven by configuration): risk escalation resolves through the
-        // canonical `provider_auth_status` lookup `metadata.is_risk` boolean
-        // (no inline `r.status === 'expiring' || r.status === 'expired'`
-        // literal compare). The taxonomy of risk states lives in
-        // lib/seed-raw/lookups.js; adding a new escalation status (e.g.
-        // `compromised`) only requires a seed row update, not code change.
-        getRowClass={(r) =>
-          lookupRow('provider_auth_status', r.status)?.metadata?.is_risk === true
-            ? 'is-risk'
-            : undefined
-        }
-        onRowClick={openRotationHistory}
+      <IntakeTabs<CredentialTab>
+        idPrefix="credentials"
+        label={t('intakeScreens.credentials.tabsLabel')}
+        tabs={(['all', 'expired', 'expiring', 'active', 'revoked'] as const)
+          .filter((id) => id !== 'revoked' || tabCounts.revoked > 0 || tab === 'revoked')
+          .map((id) => ({
+            id,
+            label: t(id === 'all' ? 'intakeScreens.credentials.all' : `intakeScreens.credentials.status.${id}`),
+            count: tabCounts[id],
+          }))}
+        active={tab}
+        onSelect={setTab}
       />
+      <div id="credentials-panel" role="tabpanel" aria-labelledby={`credentials-tab-${tab}`} style={{ minWidth: 0 }}>
+        <DataTable<ProviderAuthConfig>
+          columns={COLUMNS}
+          rows={visibleCredentials}
+          viewKey="provider_auth_configs"
+          entityKind="provider_auth_config"
+          rowActions={ROW_ACTIONS}
+          bulkActions={BULK_ACTIONS}
+          // W70 (Cycle F-R-10 P2-4 closure — AGENTS.md §2 ZERO HARDCODING + §6
+          // row-driven by configuration): risk escalation resolves through the
+          // canonical `provider_auth_status` lookup `metadata.is_risk` boolean
+          // (no inline `r.status === 'expiring' || r.status === 'expired'`
+          // literal compare). The taxonomy of risk states lives in
+          // lib/seed-raw/lookups.js; adding a new escalation status (e.g.
+          // `compromised`) only requires a seed row update, not code change.
+          getRowClass={(r) =>
+            lookupRow('provider_auth_status', r.status)?.metadata?.is_risk === true
+              ? 'is-risk'
+              : undefined
+          }
+          onRowClick={openRotationHistory}
+          emptyText={tab === 'all' ? undefined : t('intakeScreens.credentials.emptyTab')}
+        />
+      </div>
       {drawer.node}
       {modal.node}
     </div>

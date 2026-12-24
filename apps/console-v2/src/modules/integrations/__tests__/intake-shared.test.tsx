@@ -8,6 +8,7 @@ import { CAP } from '@/lib/capabilities';
 import ar from '@/lib/seed-raw/i18n/areas/ar/integrations-intake-screens';
 import { ExternalIntakeWorkspaceToolbar } from '../ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from '../IntakeTabs';
+import { resetSavedDefaultColumns } from '../_reset-saved-columns';
 
 function Tabs() {
   const [active, setActive] = useState<'a' | 'b'>('a');
@@ -76,5 +77,19 @@ describe('ExternalIntakeWorkspaceToolbar on a phone', () => {
     );
     expect(screen.getByRole('combobox', { name: ar.intakeScreens.stepPicker })).toBeInTheDocument();
     expect(findUntranslated(container, ['Webhook'])).toEqual([]);
+  });
+});
+
+describe('resetSavedDefaultColumns', () => {
+  it('forgets the default view columns once and keeps saved views', () => {
+    const key = 'demo-v2.view.demo_table';
+    const cols = { id: { hidden: false } };
+    localStorage.setItem(key, JSON.stringify({ views: { default: { sort: 'id', cols }, mine: { cols } } }));
+    resetSavedDefaultColumns('demo_table', '1');
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ views: { default: { sort: 'id' }, mine: { cols } } });
+
+    localStorage.setItem(key, JSON.stringify({ views: { default: { cols } } }));
+    resetSavedDefaultColumns('demo_table', '1');
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ views: { default: { cols } } });
   });
 });

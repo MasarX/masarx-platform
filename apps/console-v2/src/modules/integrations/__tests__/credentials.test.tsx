@@ -398,8 +398,8 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
         expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
       });
 
-      expect(await screen.findByText('Revoked')).toBeInTheDocument();
-      expect(screen.queryByText('Expired')).not.toBeInTheDocument();
+      expect(within(credentialTableRows()[0] as HTMLTableRowElement).getByText('Revoked')).toBeInTheDocument();
+      expect(within(credentialTableRows()[0] as HTMLTableRowElement).queryByText('Expired')).not.toBeInTheDocument();
 
       const kebabs = await screen.findAllByRole('button', { name: /Row actions/ });
       await user.click(kebabs[0]!);
@@ -518,11 +518,11 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
       },
     });
 
-    await waitFor(() => expect(screen.getByText('auth_cfg_readback')).toBeInTheDocument());
+    await waitFor(() => expect(credentialTableRows()).toHaveLength(1));
     const readsBeforeMutation = listSpy.mock.calls.filter(
       ([resource]) => resource === 'integration_credential_directory',
     ).length;
-    const row = screen.getByText('auth_cfg_readback').closest('tr');
+    const row = credentialTableRows()[0] ?? null;
     expect(row).not.toBeNull();
     await user.click(within(row as HTMLTableRowElement).getByRole('button', { name: /Row actions/ }));
     await user.click(await screen.findByRole('option', { name: /^Revoke/ }));
@@ -532,7 +532,7 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
     await user.click(screen.getByRole('button', { name: /^Revoke credential$/ }));
 
     await waitFor(() => {
-      const updatedRow = screen.getByText('auth_cfg_readback').closest('tr');
+      const updatedRow = credentialTableRows()[0] ?? null;
       expect(updatedRow).not.toBeNull();
       expect(within(updatedRow as HTMLTableRowElement).getByText('Revoked')).toBeInTheDocument();
     });
@@ -562,11 +562,11 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
       },
     });
 
-    await waitFor(() => expect(screen.getByText('auth_cfg_readback')).toBeInTheDocument());
+    await waitFor(() => expect(credentialTableRows()).toHaveLength(1));
     const readsBeforeMutation = listSpy.mock.calls.filter(
       ([resource]) => resource === 'integration_credential_directory',
     ).length;
-    const row = screen.getByText('auth_cfg_readback').closest('tr') as HTMLTableRowElement;
+    const row = credentialTableRows()[0] as HTMLTableRowElement;
     expect(within(row).getByText('90')).toBeInTheDocument();
     await user.click(within(row).getByRole('button', { name: /Row actions/ }));
     await user.click(await screen.findByRole('option', { name: /^Rotate/ }));
@@ -579,7 +579,7 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
     await user.click(screen.getByRole('button', { name: /^Rotate credential$/ }));
 
     await waitFor(() => {
-      const updatedRow = screen.getByText('auth_cfg_readback').closest('tr') as HTMLTableRowElement;
+      const updatedRow = credentialTableRows()[0] as HTMLTableRowElement;
       expect(within(updatedRow).getByText('140')).toBeInTheDocument();
     });
     expect(rotateSpy).toHaveBeenCalledWith(
@@ -643,7 +643,8 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
     });
     await user.click(screen.getByRole('button', { name: /Save credential/i }));
 
-    expect(await screen.findByText('auth_cfg_created_readback')).toBeInTheDocument();
+    await waitFor(() => expect(credentialTableRows()).toHaveLength(2));
+    expect(within(credentialTableRows()[1] as HTMLTableRowElement).getByText('120')).toBeInTheDocument();
     expect(upsertSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         provider_id: 'prv_readback',
@@ -687,9 +688,9 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
     });
     await user.click(screen.getByRole('button', { name: /Save credential/i }));
 
-    const createdRow = await screen.findByText('auth_cfg_created_readback');
-    const tableRow = createdRow.closest('tr');
-    expect(tableRow).toBeTruthy();
+    await waitFor(() => expect(credentialTableRows()).toHaveLength(2));
+    // Fewest days left first, so the expired one leads the table.
+    const tableRow = credentialTableRows()[0];
     expect(within(tableRow as HTMLTableRowElement).getByText('Expired')).toBeInTheDocument();
     expect(upsertSpy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1483,16 +1484,58 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
     expect(args?.config_id).toBeTruthy();
   });
 
-  // W27 — paired projection consumption assertions. Module reads
-  // `integration_credential_directory` so projection-derived Days-left column
-  // and the operator-facing directory pill surface in the DOM.
-  it('renders the credential health directory projection pill (W27)', async () => {
-    renderWithProviders(<CredentialsModule />, { capabilities: ['all'] });
-    await waitFor(() => {
-      expect(
-        screen.getByText('Credential health directory'),
-      ).toBeInTheDocument();
+  it('warns about expired credentials, leads with them, and filters by tab', async () => {
+    const user = userEvent.setup();
+    const realList = apiMod.ui_list_resource_v1;
+    const day = 24 * 60 * 60 * 1000;
+    const credential = (id: string, label: string, status: string, days: number) => ({
+      id,
+      organization_id: 'org_launch',
+      provider_id: `prv_${id}`,
+      provider_label: label,
+      auth_type: 'api_key',
+      status,
+      days_until_expiry: status === 'expired' ? 0 : days,
+      created_at: '2026-01-02T06:00:00.000Z',
+      last_rotated_at: '2026-01-02T06:00:00.000Z',
+      expires_at: new Date(Date.now() + (days + 0.5) * day).toISOString(),
     });
+    const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+      if (resource === 'integration_credential_directory') {
+        const rows = [
+          credential('a', 'Example Courier', 'active', 97),
+          credential('b', 'Example Returns', 'expired', -4),
+          credential('c', 'Example Depot', 'expiring', 12),
+        ];
+        return { rows, total: rows.length } as ListResult<unknown>;
+      }
+      return realList(resource, opts);
+    });
+    try {
+      renderWithProviders(<CredentialsModule />, { capabilities: ['all'] });
+      const warning = await screen.findByRole('region', { name: 'Credentials that need attention' });
+      expect(warning).toHaveTextContent('1 credential has expired: Example Returns');
+      expect(warning).toHaveTextContent('1 credential expires soon: Example Depot');
+
+      const providers = credentialTableRows().map((row) => row.textContent ?? '');
+      expect(providers[0]).toContain('Example Returns');
+      expect(providers[0]).toContain('-4');
+      expect(providers[1]).toContain('Example Depot');
+      expect(providers[2]).toContain('Example Courier');
+
+      await user.click(within(warning).getByRole('button', { name: 'Show expired' }));
+      expect(screen.getByRole('tab', { name: 'Expired 1' })).toHaveAttribute('aria-selected', 'true');
+      await waitFor(() => expect(credentialTableRows()).toHaveLength(1));
+
+      await user.click(within(credentialTableRows()[0] as HTMLTableRowElement).getByText('Example Returns'));
+      const drawer = await screen.findByRole('dialog');
+      expect(within(drawer).getByRole('button', { name: 'Rotate' })).toBeEnabled();
+      expect(within(drawer).getByRole('button', { name: 'Revoke' })).toBeEnabled();
+      // Never rotated, so the history does not claim a rotation.
+      expect(within(drawer).queryByText('rotated')).not.toBeInTheDocument();
+    } finally {
+      listSpy.mockRestore();
+    }
   });
 
   it('renders the projection-derived Days-left column (W27)', async () => {
