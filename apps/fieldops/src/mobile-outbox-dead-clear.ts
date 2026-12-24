@@ -10,7 +10,9 @@ export class FieldOpsOutboxRejection extends Error {
   readonly code: unknown;
 
   constructor(code: unknown, message: string) {
-    super(message);
+    super(typeof code === "string" ? `${code}: ${message}` : message);
+    // The outbox stores the stack. Keep the refusal code readable without file paths.
+    this.stack = this.message;
     this.code = code;
   }
 }
