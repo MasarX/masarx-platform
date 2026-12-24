@@ -185,7 +185,7 @@ export function Topbar({
           title={fill(t('shell.topbar.densityTitle'), { density: t(`shell.density.${density}`, density) })}
           onClick={cycleDensity}
         >
-          <Icon name="list" size={14} />
+          <Icon name="density" size={14} />
         </button>
         <button
           className="icon-btn"

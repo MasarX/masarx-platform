@@ -765,8 +765,6 @@ export function DriverApplicationsModule() {
       <div
         className="kpi-strip"
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
           gap: '12px',
           padding: '8px 0 12px',
         }}
