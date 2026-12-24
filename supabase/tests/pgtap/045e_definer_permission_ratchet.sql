@@ -22,6 +22,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Evaluates the caller capability and scope against policy (202601022113_access_control_policy_core.sql:686).'),
   ('user_has_resource_capability_v1',
    'Evaluates the caller capability mapped to a resource and action (202601022113_access_control_policy_core.sql:745).'),
+  ('fieldops_outbox_device_eligible_v1',
+   'Requires tenant scope, the caller''s own active device and an active driver or rider role (20261217182609_fieldops_dead_outbox_entry_record_v1.sql:53).'),
   ('organization_profile_assert_writer_v1',
    'Requires organization write permission and scope (20261020130001_organization_profile_branding_v1.sql:15).');
 
