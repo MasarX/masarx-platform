@@ -292,6 +292,44 @@
                 </div>
                 </form>
               </article>
+              <article class="card card-pad track-contact" data-track-contact aria-labelledby="track-contact-title" hidden>
+                <div class="track-panel-head">
+                  <h3 id="track-contact-title" tabindex="-1" data-track-contact-title data-i18n="track_contact_title">Need help?</h3>
+                  <span class="track-lock" data-i18n="track_contact_pill">Private</span>
+                </div>
+                <p class="track-contact-intro" data-i18n="track_contact_intro">Send a message about this shipment. Your phone number stays private.</p>
+                <!-- The form stays shown and holds the card's one status region (WCAG 4.1.3). -->
+                <form class="track-contact-body" data-track-contact-form novalidate>
+                  <fieldset class="choices" role="radiogroup" aria-labelledby="track-contact-legend" data-track-contact-targets>
+                    <legend id="track-contact-legend" data-i18n="track_contact_legend">Who do you want to contact?</legend>
+                    <label class="choice">
+                      <input type="radio" name="target" value="support" data-track-contact-target="support">
+                      <span><span data-i18n="track_contact_support_label">Support team</span><small data-track-contact-support-hint></small></span>
+                    </label>
+                    <label class="choice">
+                      <input type="radio" name="target" value="courier" data-track-contact-target="courier">
+                      <span><span data-i18n="track_contact_courier_label">Courier</span><small data-track-contact-courier-hint></small></span>
+                    </label>
+                  </fieldset>
+                  <label class="field" data-track-contact-subject-field>
+                    <span data-i18n="track_contact_subject_label">Subject (optional)</span>
+                    <input type="text" name="subject" maxlength="200" autocomplete="off" data-track-contact-subject>
+                  </label>
+                  <label class="field">
+                    <span data-i18n="track_contact_message_label">Message</span>
+                    <textarea name="message" rows="4" maxlength="1000" aria-describedby="track-contact-counter" data-i18n-placeholder="track_contact_message_placeholder" placeholder="Write your message." data-track-contact-message></textarea>
+                  </label>
+                  <p class="track-option-counter" id="track-contact-counter" data-track-contact-counter></p>
+                  <button class="btn btn-primary" type="submit" data-track-contact-submit data-i18n="track_contact_submit_support">Send to support</button>
+                  <div class="track-contact-live" role="status" data-track-contact-live>
+                    <div class="track-courier-notice" data-track-contact-notice hidden>
+                      <strong data-track-contact-notice-title></strong>
+                      <p data-track-contact-notice-text></p>
+                    </div>
+                    <p class="form-status" id="track-contact-status" data-track-contact-status></p>
+                  </div>
+                </form>
+              </article>
               <div class="track-request-banner" data-track-request-banner hidden>
                 <span class="track-request-banner-badge" data-track-request-banner-badge></span>
                 <p class="track-request-banner-text" data-track-request-banner-text></p>
