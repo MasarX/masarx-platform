@@ -9,7 +9,6 @@ import { Textarea } from "./textarea";
 import {
   formatShipmentStatuses as formatStatuses,
   getShipmentModifyAllowedFields,
-  shipmentLockSourceLabel,
   shipmentOperationBlockedMessage as blockedMessage,
   shipmentStatusLabel,
 } from "./shipment-amend-cancel-policy";
@@ -99,6 +98,15 @@ export function ShipmentAmendCancelForm({
   const t = createUiTranslator("ui.shipmentAmendCancel");
   const returnBlocked = returnState && blockedMessage("return", returnState, options, t);
 
+  function allowedStatuses(state: OperationState | null) {
+    if (state?.reason === "shipment_route_frozen") return null;
+    return (
+      <span className="text-xs text-ui-muted">
+        {t("allowedStatuses")}: {formatStatuses(state?.allowed_statuses, t)}
+      </span>
+    );
+  }
+
   return (
     <div className="space-y-4" data-testid={`${testIdPrefix}-panel`}>
       <Section
@@ -112,7 +120,6 @@ export function ShipmentAmendCancelForm({
               {t("tracking")}: <span className="font-medium text-ui-ink">{currentValues.trackingNumber ?? shipmentId}</span>
             </div>
             <div>{t("currentStatus")}: {currentValues.status ? shipmentStatusLabel(currentValues.status) : t("unknown")}</div>
-            <div>{t("lockSource")}: {shipmentLockSourceLabel(options.lock_source, t)}</div>
           </div>
 
           <form action={formAction} className="space-y-3" data-testid={`${testIdPrefix}-modify-form`}>
@@ -204,9 +211,7 @@ export function ShipmentAmendCancelForm({
               >
                 {isPending ? t("saving") : t("applyModify")}
               </Button>
-              <span className="text-xs text-ui-muted">
-                {t("allowedStatuses")}: {formatStatuses(modifyState?.allowed_statuses, t)}
-              </span>
+              {allowedStatuses(modifyState)}
             </div>
             {blockedMessage("modify", modifyState, options, t) ? (
               <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">
@@ -237,9 +242,7 @@ export function ShipmentAmendCancelForm({
               >
                 {isPending ? t("saving") : t("reserveSlot")}
               </Button>
-              <span className="text-xs text-ui-muted">
-                {t("allowedStatuses")}: {formatStatuses(rescheduleState?.allowed_statuses, t)}
-              </span>
+              {allowedStatuses(rescheduleState)}
             </div>
             {blockedMessage("reschedule", rescheduleState, options, t) ? (
               <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">
@@ -374,9 +377,7 @@ export function ShipmentAmendCancelForm({
               >
                 {isPending ? t("saving") : t("applyAddressChange")}
               </Button>
-              <span className="text-xs text-ui-muted">
-                {t("allowedStatuses")}: {formatStatuses(addressState?.allowed_statuses, t)}
-              </span>
+              {allowedStatuses(addressState)}
             </div>
             {blockedMessage("address", addressState, options, t) ? (
               <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">
@@ -407,9 +408,7 @@ export function ShipmentAmendCancelForm({
               >
                 {isPending ? t("saving") : t("softCancel")}
               </Button>
-              <span className="text-xs text-ui-muted">
-                {t("allowedStatuses")}: {formatStatuses(cancelState?.allowed_statuses, t)}
-              </span>
+              {allowedStatuses(cancelState)}
             </div>
             {blockedMessage("cancel", cancelState, options, t) ? (
               <div className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">
@@ -441,9 +440,7 @@ export function ShipmentAmendCancelForm({
                 >
                   {isPending ? t("saving") : t("returnToOrigin")}
                 </Button>
-                <span className="text-xs text-ui-muted">
-                  {t("allowedStatuses")}: {formatStatuses(returnState?.allowed_statuses, t)}
-                </span>
+                {allowedStatuses(returnState)}
               </div>
               {returnBlocked ? (
                 <div role="status" className="rounded-xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted">

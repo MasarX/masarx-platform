@@ -1373,6 +1373,10 @@
         "loadRegistry": "تعذر تحميل صفحات لوحة التحكم."
       },
       "title": "نظرة عامة على {appLabel}",
+      "appLabels": {
+        "console": "لوحة التحكم",
+        "portal": "البوابة"
+      },
       "subtitle": "نظرة عامة على عملياتك ونشاط مساحة العمل.",
       "sections": {
         "overviewTitle": "نظرة عامة على الهوية"
@@ -1472,7 +1476,6 @@
           "recordsPending": "عدد السجلات قيد الانتظار",
           "metricUnavailable": "المقياس قيد الانتظار",
           "commands": "{count}/{total, plural, zero {# أوامر} one {# أمر} two {# أمران} few {# أوامر} many {# أمرًا} other {# أمر}}",
-          "capability": "صلاحية القراءة:",
           "openLane": "فتح المسار",
           "openCommands": "فتح الأوامر",
           "permissionRequired": "صلاحية القراءة مطلوبة."
@@ -1517,7 +1520,6 @@
       "quickActionsEmpty": "لا توجد إجراءات سريعة متاحة لهذا النطاق.",
       "actionAllowed": "مسموح",
       "actionRestricted": "مقيّد",
-      "actionCapabilityLabel": "الصلاحية:",
       "actionStart": "بدء الطلب",
       "modulesTitle": "الوحدات",
       "modulesEmpty": "تُحمَّل وحدات التنقل بمجرد تعيين الصلاحيات.",
@@ -3213,6 +3215,7 @@
         "goHome": "الانتقال إلى النظرة العامة"
       },
       "empty": {
+        "title": "لا توجد شحنات بعد.",
         "description": "ستظهر الشحنات المرتبطة بحسابك هنا.",
         "searchTitle": "لم يتم العثور على شحنات مطابقة.",
         "searchDescription": "تحقّق من المرجع أو امسح البحث لعرض جميع شحناتك."
@@ -3279,6 +3282,7 @@
       },
       "blocked": {
         "status": "غير متاح بينما حالة الشحنة {status}.",
+        "routeFrozen": "اعتُمد مسار التوصيل.",
         "statusNext": "تابع آخر تحديث في عرض التفاصيل، أو تواصل مع الدعم إذا كنت لا تزال تحتاج إلى هذا التغيير.",
         "detailNext": "راجع سجل الشحنة أدناه أو تواصل مع الدعم إذا كنت لا تزال تحتاج إلى هذا التغيير.",
         "cancelWindow": "انتهت مهلة إلغاء هذه الشحنة.",
@@ -4522,14 +4526,11 @@
     },
     "shipmentAmendCancel": {
       "sectionTitle": "تعديل / إلغاء",
-      "sectionDescription": "تحدّد سياسة تغيير الشحنات التغييرات المسموح بها قبل الإرسال.",
+      "sectionDescription": "يمكنك تعديل الشحنة أو إلغاؤها قبل اعتماد مسار التوصيل.",
       "tracking": "التتبع",
       "currentStatus": "الحالة الحالية",
       "unknown": "غير معروف",
-      "lockSource": "مصدر القفل",
-      "lockSources": {
-        "shipment_operation_policy": "سياسة تغيير الشحنات"
-      },
+      "blockedRouteFrozen": "اعتُمد مسار التوصيل. لم يعد بإمكانك تعديل هذه الشحنة أو إلغاؤها.",
       "modifyShipment": "تعديل الشحنة",
       "serviceType": "نوع الخدمة",
       "serviceLevel": "مستوى الخدمة",

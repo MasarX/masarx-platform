@@ -15,7 +15,6 @@ const deployWorkflowFiles = [
   'deploy-stg.yml',
   'production-preflight.yml',
   'release-on-tag.yml',
-  'dev-deploy-bug.yml',
   'nightly.yml',
   'nightly-suite.yml',
   'dev-container-images.yml',
@@ -101,7 +100,6 @@ describe('Deploy and nightly workflow security and structure', () => {
     const deploy = readWorkflow('deploy.yml').doc;
     const deployStg = readWorkflow('deploy-stg.yml').doc;
     const releaseOnTag = readWorkflow('release-on-tag.yml').doc;
-    const devDeployBug = readWorkflow('dev-deploy-bug.yml').doc;
 
     // Tier 3 promotes to DEV via workflow_call (no schedule trigger inside deploy.yml)
     expect(nightly.on.schedule).toBeDefined();
@@ -119,7 +117,6 @@ describe('Deploy and nightly workflow security and structure', () => {
     expect(deployStg.on.push.tags).toBeDefined();
     expect(deployStg.on.schedule).toBeUndefined();
     expect(releaseOnTag.on.push.tags).toBeDefined();
-    expect(devDeployBug.on.workflow_run.workflows).toEqual([nightly.name]);
 
     // Native GitHub Actions environments on deploy jobs; read-only probes set deployment: false
     expect(deploy.jobs.database.environment).toBe("${{ inputs.environment || 'dev' }}");

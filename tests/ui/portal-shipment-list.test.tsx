@@ -339,7 +339,7 @@ describe.each([
     const ready = screen.getByTestId("portal-resource-ready");
     const empty = ready.querySelector('[role="status"][data-state="empty"]');
     expect(empty).not.toBeNull();
-    expect(within(empty as HTMLElement).getByText(messages.ui.resourcePage.table.empty)).toBeVisible();
+    expect(within(empty as HTMLElement).getByText(copy.empty.title)).toBeVisible();
     expect(within(empty as HTMLElement).getByText(copy.empty.description)).toBeVisible();
     expect(within(empty as HTMLElement).getByRole("link", { name: copy.actions.refresh })).toHaveAttribute(
       "href",

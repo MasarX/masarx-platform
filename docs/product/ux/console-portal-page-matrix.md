@@ -15,6 +15,7 @@ Sources:
 - **Context**: every console/portal page uses shared `createUiServerClient().context(appKey)` and permission-aware navigation data from `ui.context`.
 - **API surface**: `/api/ui-event` and `/api/resource-download` are frontend server endpoints for telemetry events and signed resource downloads.
 - **Client imports**: supply `name` and `slug` when creating clients through universal import. The database generates each client ID on save.
+- **Shipment changes** use `shipment_amend_cancel_options_v1` for display and recheck the same rules at submission. Under `shipment_operation_policy.amend_lock_after = route_freeze`, a shipment on a frozen, published, applied or executing plan cannot be edited, rescheduled, redirected or cancelled. The hold ends when the shipment's stop closes, so a failed delivery can be rescheduled. An open driver reschedule proposal releases rescheduling only. The plan's solution stops take precedence over its input stops. Status restrictions and the cancellation window still apply. A repeated submission with a recorded action returns that result. Return requests retain their own rules.
 - **Field Ops execution boundary**: route acceptance, scan-out, stop progress, customer contact, delivery completion, exceptions, and shift closeout remain Field Ops-owned executor journeys. Console and Portal may expose oversight or support views for the same route/task resources, but they must not become the primary mutation surface for driver execution.
 
 ## Routing conventions

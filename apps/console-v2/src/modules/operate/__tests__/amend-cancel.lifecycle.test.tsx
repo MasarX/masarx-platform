@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
+import { getToasts } from '@/components/toastStore';
 import { AmendCancelModule } from '@/modules/operate/amend-cancel';
 import { AMEND_REVIEW_TASKS, amendOpLookup, taskActionKindLookup } from '@/modules/operate/amend-cancel.fixtures';
 import * as api from '@/lib/api';
@@ -134,6 +135,10 @@ describe('AmendCancelModule · review queue lifecycle (OPERATIONS reaudit D2)', 
   });
 
   it('Pre-flight policy reads shipment_operation_policy via resolveSettings', async () => {
+    RESOLVE_SETTINGS_SPY.mockResolvedValueOnce({
+      value: { amend_lock_after: 'route_freeze', delete: { window_hours: 12 } },
+      resolved_from: 'global', ladder_path: [], settings_resolution_id: 'synthetic', override_of: null,
+    });
     renderWithProviders(<AmendCancelModule />, { capabilities: ['all'] });
     const user = userEvent.setup();
     await waitFor(() => {
@@ -145,6 +150,9 @@ describe('AmendCancelModule · review queue lifecycle (OPERATIONS reaudit D2)', 
     });
     const [category] = RESOLVE_SETTINGS_SPY.mock.calls[0] as [string, unknown];
     expect(category).toBe('shipment_operation_policy');
+    await waitFor(() => expect(getToasts().map((toast) => toast.message)).toContain(
+      'Shipment changes · global · changes and cancellations close at route finalization · cancellation window 12h',
+    ));
   });
 
   it('Bulk preview preserves amend request payloads through per-request workflow preview', async () => {

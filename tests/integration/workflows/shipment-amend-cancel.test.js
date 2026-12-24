@@ -298,6 +298,40 @@ describe('shipment amend/cancel workflow engine contract', () => {
     await pool.end();
   });
 
+  test('another session cannot freeze the submitted shipment before the mutation transaction ends', async () => {
+    const tryFreeze = (org, id) => withFixtureAdminContext(pool, async (observer) => {
+      const { rows } = await observer.query(
+        'SELECT pg_try_advisory_xact_lock(public.shipment_route_lock_key_v1($1, $2)) AS acquired',
+        [org, id],
+      );
+      return rows[0].acquired;
+    });
+    const fixture = await withTransaction(async (client) => {
+      const shipment = await seedTenantFixture(client);
+      const result = await callShipmentAmendCancel(client, {
+        shipment_id: shipment.shipmentId, operation: 'modify', surface: 'console',
+        changes: { special_instructions: 'Leave at reception' },
+      }, { schema: 'api' });
+      expect(result.ok).toBe(true);
+      expect(await tryFreeze(shipment.organizationId, shipment.shipmentId)).toBe(false);
+      expect(await tryFreeze(shipment.organizationId, randomUUID())).toBe(true);
+      return shipment;
+    });
+    expect(await tryFreeze(fixture.organizationId, fixture.shipmentId)).toBe(true);
+  });
+
+  test('a transaction-wide snapshot cannot authorize a new shipment change', async () => {
+    await withTransaction(async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      const { shipmentId } = await seedTenantFixture(client);
+      const result = await callShipmentAmendCancel(client, {
+        shipment_id: shipmentId, operation: 'cancel', surface: 'portal', reason: 'Snapshot test',
+      }, { schema: 'api' });
+      expect(result).toMatchObject({ ok: false, error: { code: 'shipment_route_snapshot_unavailable' } });
+      expect(result.workflow_run_id).toBeUndefined();
+    });
+  });
+
   test('address capture persists code and coordinates and verifies already-processed readback', async () => {
     await withTransaction(async (client) => {
       const fixture = await seedTenantFixture(client);

@@ -65,20 +65,22 @@ function renderForm(locale: 'en' | 'ar') {
   );
 }
 
-test('English form shows status, lock source and block reasons as words', () => inLocale('en', () => {
+test('English form explains the route deadline and hides the lock source', () => inLocale('en', () => {
   const view = renderForm('en');
   expect(view.container.textContent).toContain('Current status: Out for delivery');
-  expect(view.container.textContent).toContain('Lock source: Shipment change policy');
+  expect(view.container.textContent).toContain('Make any changes or cancel before the delivery route is finalized.');
+  expect(view.container.textContent).not.toContain('Lock source');
   expect(screen.getByText("Editing isn't available for this shipment right now.")).toBeInTheDocument();
   expect(screen.getByText('Rescheduling is only allowed for shipments with these statuses: Pending, Out for delivery.')).toBeInTheDocument();
   expect(view.container.textContent).not.toMatch(SERVER_KEY);
   view.unmount();
 }));
 
-test('Arabic form shows status, lock source and block reasons in Arabic', () => inLocale('ar', () => {
+test('Arabic form explains the route deadline and hides the lock source', () => inLocale('ar', () => {
   const view = renderForm('ar');
   expect(view.container.textContent).toContain('الحالة الحالية: خارج للتسليم');
-  expect(view.container.textContent).toContain('مصدر القفل: سياسة تغيير الشحنات');
+  expect(view.container.textContent).toContain('يمكنك تعديل الشحنة أو إلغاؤها قبل اعتماد مسار التوصيل.');
+  expect(view.container.textContent).not.toContain('مصدر القفل');
   expect(screen.getByText('لا يمكن تنفيذ التعديل لهذه الشحنة حاليًا.')).toBeInTheDocument();
   expect(screen.getByText('لا يمكن تنفيذ إعادة الجدولة إلا للشحنات بهذه الحالات: قيد الانتظار وخارج للتسليم.')).toBeInTheDocument();
   expect(view.container.textContent).not.toMatch(SERVER_KEY);
@@ -119,19 +121,19 @@ test('server action names the operation and fields, never their keys', () => inL
   expect(rpc).not.toHaveBeenCalledWith('shipment_amend_cancel_v1', expect.anything());
 }));
 
-// Keys the catalogs do not know yet: the lock source falls back to "Unknown"; statuses and fields show words.
+// An unfamiliar lock source stays internal. Unknown statuses and fields show words.
 const UNKNOWN = {
   lockSource: 'route_freeze_lock',
   status: 'awaiting_customs_hold',
   field: 'gift_wrap_note',
 };
 const FALLBACK = {
-  en: { lockSource: 'Lock source: Unknown', codAmount: 'COD amount' },
-  ar: { lockSource: 'مصدر القفل: غير معروف', codAmount: 'مبلغ الدفع عند الاستلام' },
+  en: { lockSource: 'Lock source', codAmount: 'COD amount' },
+  ar: { lockSource: 'مصدر القفل', codAmount: 'مبلغ الدفع عند الاستلام' },
 };
 
 describe.each(['en', 'ar'] as const)('%s fallbacks for unknown keys', (locale) => {
-  test('form shows an unknown lock source as Unknown and an unknown status without its key', () => inLocale(locale, () => {
+  test('form hides unknown lock sources and shows an unknown status without its key', () => inLocale(locale, () => {
     formState = { status: 'idle' };
     const view = renderWithIntl(
       <ShipmentAmendCancelForm
@@ -150,7 +152,7 @@ describe.each(['en', 'ar'] as const)('%s fallbacks for unknown keys', (locale) =
       locale === 'ar' ? { locale, messages: arMessages } : { locale },
     );
     const shown = view.container.textContent ?? '';
-    expect(shown).toContain(FALLBACK[locale].lockSource);
+    expect(shown).not.toContain(FALLBACK[locale].lockSource);
     expect(shown).not.toContain(UNKNOWN.lockSource);
     expect(shown).not.toContain(UNKNOWN.status);
     expect(shown).not.toMatch(SERVER_KEY);

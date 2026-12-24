@@ -22,7 +22,6 @@ export function getShipmentModifyAllowedFields(
 }
 
 // Policy, status, field and reason keys are server tokens; the screen shows only their catalog labels (#2140).
-const DEFAULT_LOCK_SOURCE = "shipment_operation_policy";
 const MODIFY_FIELD_LABELS: Record<string, string> = {
   service_type: "serviceType",
   service_level: "serviceLevel",
@@ -64,10 +63,6 @@ export function formatShipmentModifyFields(fields: readonly string[], t: Transla
     MODIFY_FIELD_LABELS[field] ? t(MODIFY_FIELD_LABELS[field]) : labelFromKey(field)));
 }
 
-export function shipmentLockSourceLabel(source: string | null | undefined, t: Translator) {
-  return catalogLabel(["ui", "shipmentAmendCancel", "lockSources"], source ?? DEFAULT_LOCK_SOURCE) ?? t("unknown");
-}
-
 /** Why one operation is blocked, in catalog copy; null when the policy allows it. */
 export function shipmentOperationBlockedMessage(
   operation: ShipmentOperation,
@@ -78,6 +73,8 @@ export function shipmentOperationBlockedMessage(
   const operationName = t(`operationNames.${operation}`);
   if (!state) return t("blockedNotReturned", { operation: operationName });
   if (state.allowed === true) return null;
+  if (state.reason === "shipment_route_frozen") return t("blockedRouteFrozen");
+  if (state.reason === "shipment_route_snapshot_unavailable") return t("blockedNotReturned", { operation: operationName });
   if (state.reason === "shipment_delete_window_expired") {
     const hours = state.window_hours ?? options.policy?.delete_window_hours ?? null;
     return hours
