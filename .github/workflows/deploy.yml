@@ -1524,12 +1524,18 @@ jobs:
         run: rm -f -- "$RUNNER_TEMP/dev-e2e-preview-state.json"
       - name: Upload redacted Playwright report
         if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        id: upload_dev_e2e_playwright_report
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: dev-e2e-playwright-report
           path: ${{ runner.temp }}/dev-e2e-report.json
           if-no-files-found: error
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_dev_e2e_playwright_report.outcome == 'failure'
+        run: exit 1
 
   landing:
     needs: database
@@ -1666,6 +1672,8 @@ jobs:
           done
       - name: Retain the staging Landing archive
         if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
+        id: upload_landing_candidate
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: landing-candidate-${{ github.run_attempt }}
@@ -1673,9 +1681,12 @@ jobs:
             release/landing.tar.gz
             release/SHA256SUMS
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 7
           include-hidden-files: false
           compression-level: 0
+      - name: Require successful upload
+        if: always() && steps.upload_landing_candidate.outcome == 'failure'
+        run: exit 1
 
       - name: Check staging Landing health
         id: staging-health
@@ -1889,11 +1900,18 @@ jobs:
         run: node scripts/deploy/dev-api-caller-proof.cjs
       - name: Upload the redacted API caller proof results
         if: ${{ !cancelled() }}
+        id: upload_dev_api_caller_proof_results
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: dev-api-caller-proof-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/api-caller-proof-results.json
           if-no-files-found: error
+          retention-days: 3
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_dev_api_caller_proof_results.outcome == 'failure'
+        run: exit 1
 
   signed-in-journeys:
     needs: [console, portal, dev-health, api-caller-proof]
@@ -1933,6 +1951,8 @@ jobs:
         run: node scripts/ci-hosted/dev-journeys.cjs
       - name: Upload masked screenshots and redacted results
         if: ${{ !cancelled() && steps.journeys.outputs.evidence_ready == 'true' }}
+        id: upload_dev_signed_in_journeys
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: dev-signed-in-journeys-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1942,6 +1962,10 @@ jobs:
             ${{ runner.temp }}/dev-journey-results/*/*.json
           if-no-files-found: error
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_dev_signed_in_journeys.outcome == 'failure'
+        run: exit 1
 
   stg-release-journeys:
     needs: [console, console-v2-stg, portal, landing-stg, ingress]

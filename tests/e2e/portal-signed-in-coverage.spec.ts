@@ -32,7 +32,7 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
     const references = ready.locator('[data-column-key="tracking_number"]');
     const content = reference
       ? references.getByText(reference, { exact: true })
-      : ready.getByRole("status").getByText("No records returned for this resource.", { exact: true });
+      : ready.getByRole("status").getByText("No shipments yet.", { exact: true });
 
     try {
       await assertSenderScope();
