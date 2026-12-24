@@ -860,6 +860,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.settlement_summary_variance_flag_v1(uuid,uuid,numeric)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.shipment_amend_cancel_options_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.shipment_amend_cancel_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.shipment_create_options_v1()', '{authenticated}', 'reviewed: Portal create-page options; shipments.create or shipments.write checked, own organization only', 'postgres'),
   ('public.shipment_return_request_v1(jsonb)', '{authenticated}', 'Scoped shipment mutation and return workflow admission', 'postgres'),
   ('public.shipment_apply_destination_address_change_v1(jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.shipments_apply_service_offering_context_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),

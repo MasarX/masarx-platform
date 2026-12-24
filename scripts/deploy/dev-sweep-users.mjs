@@ -449,7 +449,9 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     /^[a-z_]+$/.test(key) && !/admin|owner|service|platform/.test(key) &&
     ['tenant', 'sender'].includes(role.scope) &&
     (!role.provisionTenantRole || role.scope === 'tenant') &&
-    [...role.required, ...role.optional].every(cap => /^(?:[a-z_]+\.read|labels\.download)$/.test(cap))), 'role_configuration');
+    // shipments.create only adds shipments in the sweep sender's own scope; it cannot change one.
+    [...role.required, ...role.optional].every(cap =>
+      /^(?:[a-z_]+\.read|labels\.download|shipments\.create)$/.test(cap))), 'role_configuration');
 
   const protectedAccounts = env.DEV_SWEEP_JOURNEY_PASSWORDS
     ? journeyAccounts(projectRef, env.DEV_SWEEP_JOURNEY_PASSWORDS)
