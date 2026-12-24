@@ -71,9 +71,7 @@ describe('BindingsModule', () => {
     try {
       renderWithProviders(<BindingsModule />, { capabilities: [] });
 
-      expect(
-        await screen.findByText(/You do not have permission to view workflow bindings/i),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(/You do not have permission to view workflow bindings/i)).toBeInTheDocument();
       await waitFor(() => {
         const resources = listSpy.mock.calls.map(([resource]) => resource);
         expect(resources).not.toContain('workflow_bindings');
@@ -190,8 +188,7 @@ describe('BindingsModule', () => {
         latestBindingStatus = args.enabled === false ? 'disabled' : 'active';
         latestBindingTemplateId = String(args.workflow_template_id ?? latestBindingTemplateId);
         latestBindingStage = String(args.stage_key ?? latestBindingStage);
-        latestBindingCondition =
-          (args.condition as Record<string, unknown> | null | undefined) ?? latestBindingCondition;
+        latestBindingCondition = (args.condition as Record<string, unknown> | null | undefined) ?? latestBindingCondition;
         return {
           ok: true,
           workflow_binding_registration_id: 'wbr_bindings_readback_test',
@@ -203,10 +200,7 @@ describe('BindingsModule', () => {
       });
       listSpy.mockImplementation(async (resource, opts) => {
         const result = await listResource(resource, opts);
-        if (
-          !latestBindingKey ||
-          (resource !== 'workflow_bindings' && resource !== 'workflow_binding_directory')
-        ) {
+        if (!latestBindingKey || (resource !== 'workflow_bindings' && resource !== 'workflow_binding_directory')) {
           return result;
         }
         return {
@@ -262,13 +256,7 @@ describe('BindingsModule', () => {
         expect(simulateSpy).toHaveBeenCalled();
       });
       const args = simulateSpy.mock.calls[0]?.[0] as
-        | {
-            binding_key?: string;
-            stage_key?: string;
-            event?: string;
-            inputs?: Record<string, unknown>;
-            payload?: Record<string, unknown>;
-          }
+        | { binding_key?: string; stage_key?: string; event?: string; inputs?: Record<string, unknown>; payload?: Record<string, unknown> }
         | undefined;
       expect(args?.binding_key).toBeTruthy();
       expect(args?.event).toBeTruthy();
@@ -331,12 +319,7 @@ describe('BindingsModule', () => {
       });
       expect(proposeSpy).not.toHaveBeenCalled();
       const args = registerSpy.mock.calls.at(-1)?.[0] as
-        | {
-            binding_key?: string;
-            stage_key?: string;
-            workflow_template_id?: string;
-            condition?: Record<string, unknown> | null;
-          }
+        | { binding_key?: string; stage_key?: string; workflow_template_id?: string; condition?: Record<string, unknown> | null }
         | undefined;
       expect(args).toMatchObject({
         binding_key: expect.any(String),
@@ -348,15 +331,9 @@ describe('BindingsModule', () => {
       await waitFor(() =>
         expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument(),
       );
-      expect(within(readback).getByTestId('workflow-binding-mutation-condition')).toHaveTextContent(
-        /sender/i,
-      );
-      expect(within(readback).getByTestId('workflow-binding-mutation-visible-table')).toHaveTextContent(
-        'Refreshed',
-      );
-      expect(within(readback).getByTestId('workflow-binding-mutation-directory')).toHaveTextContent(
-        'Refreshed',
-      );
+      expect(within(readback).getByTestId('workflow-binding-mutation-condition')).toHaveTextContent(/sender/i);
+      expect(within(readback).getByTestId('workflow-binding-mutation-visible-table')).toHaveTextContent('Refreshed');
+      expect(within(readback).getByTestId('workflow-binding-mutation-directory')).toHaveTextContent('Refreshed');
     });
 
     it('Disable and Re-enable actions write through register_workflow_binding_v1 for backend-backed status readback', async () => {
@@ -372,13 +349,7 @@ describe('BindingsModule', () => {
         expect(registerSpy).toHaveBeenCalled();
       });
       const disableArgs = registerSpy.mock.calls.at(-1)?.[0] as
-        | {
-            binding_key?: string;
-            stage_key?: string;
-            workflow_template_id?: string;
-            enabled?: boolean;
-            scope_type?: string;
-          }
+        | { binding_key?: string; stage_key?: string; workflow_template_id?: string; enabled?: boolean; scope_type?: string }
         | undefined;
       expect(disableArgs?.binding_key).toBeTruthy();
       expect(disableArgs?.stage_key).toBeTruthy();
@@ -393,15 +364,9 @@ describe('BindingsModule', () => {
       await waitFor(() =>
         expect(within(disableReadback).getByText(/Confirmed from saved data/i)).toBeInTheDocument(),
       );
-      expect(within(disableReadback).getByTestId('workflow-binding-mutation-status')).toHaveTextContent(
-        'Disabled',
-      );
-      expect(
-        within(disableReadback).getByTestId('workflow-binding-mutation-visible-table'),
-      ).toHaveTextContent('Refreshed');
-      expect(within(disableReadback).getByTestId('workflow-binding-mutation-directory')).toHaveTextContent(
-        'Refreshed',
-      );
+      expect(within(disableReadback).getByTestId('workflow-binding-mutation-status')).toHaveTextContent('Disabled');
+      expect(within(disableReadback).getByTestId('workflow-binding-mutation-visible-table')).toHaveTextContent('Refreshed');
+      expect(within(disableReadback).getByTestId('workflow-binding-mutation-directory')).toHaveTextContent('Refreshed');
       expect(within(disableReadback).getByText(/Registration recorded/i)).toBeInTheDocument();
 
       const refreshedCards = await screen.findAllByLabelText(/Open binding/i);
@@ -410,7 +375,9 @@ describe('BindingsModule', () => {
       await user.click(reEnable);
 
       await waitFor(() => {
-        const latest = registerSpy.mock.calls.at(-1)?.[0] as { enabled?: boolean } | undefined;
+        const latest = registerSpy.mock.calls.at(-1)?.[0] as
+          | { enabled?: boolean }
+          | undefined;
         expect(latest?.enabled).toBe(true);
       });
       await waitFor(() => {
@@ -421,9 +388,7 @@ describe('BindingsModule', () => {
         expect(within(reenableReadback).getByText(/Confirmed from saved data/i)).toBeInTheDocument(),
       );
       await waitFor(() => {
-        expect(within(reenableReadback).getByTestId('workflow-binding-mutation-status')).toHaveTextContent(
-          'Active',
-        );
+        expect(within(reenableReadback).getByTestId('workflow-binding-mutation-status')).toHaveTextContent('Active');
       });
     });
   });

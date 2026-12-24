@@ -24,7 +24,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CAP } from '@/lib/capabilities';
+import { CAP } from "@/lib/capabilities";
 import { useNavigate } from '@tanstack/react-router';
 import { PageHeader } from '@/components/PageHeader';
 import { Button, type ButtonKind } from '@/components/Button';
@@ -64,7 +64,10 @@ import {
 // W70 (Workflows Cycle F-R-10 P2-1) — canonical "time ago" formatter
 // reuses `ui_presentation_policy.duration_buckets`. Replaces the inline
 // `fmtTimeAgo` ladder that hardcoded 60000/3600000/86400000 thresholds.
-import { formatTimeAgoCanonical, type DurationFormatPolicy } from '@/modules/workflows/_review-queue/views';
+import {
+  formatTimeAgoCanonical,
+  type DurationFormatPolicy,
+} from '@/modules/workflows/_review-queue/views';
 
 import { FlowEdges, FlowZoom } from '@/modules/workflows/_templates/flow-view';
 import { fitZoom, layoutFlow } from '@/modules/workflows/_templates/flow-layout';
@@ -135,19 +138,19 @@ interface WorkflowCanvasLayout {
 //   - RecentEvent.event             -> event_type
 //   - RecentEvent.received_at       -> occurred_at
 interface WorkflowTemplateStep extends Record<string, unknown> {
-  id: string; // SSOT: workflow_template_steps.id
-  workflow_template_id?: string; // SSOT: workflow_template_steps.workflow_template_id
-  sequence_order?: number; // SSOT: workflow_template_steps.sequence_order
-  kind: string; // SSOT: projection — metadata.kind
-  label: string; // SSOT: projection — metadata.label
-  sub?: string; // SSOT: projection — metadata.sub
-  op?: string; // SSOT: workflow_template_steps.operation_name (RENAME deferred — heavy consumer cascade)
-  icon?: string; // SSOT: projection — metadata.icon (display-only)
-  branch?: string; // SSOT: projection — derived from condition_jsonlogic + next_operation_name
-  error_path?: string; // SSOT: projection — computed via condition_jsonlogic error branch
-  manual_path?: string; // SSOT: workflow_template_steps.manual_action_required (RENAME deferred — semantics differ)
+  id: string;                         // SSOT: workflow_template_steps.id
+  workflow_template_id?: string;       // SSOT: workflow_template_steps.workflow_template_id
+  sequence_order?: number;             // SSOT: workflow_template_steps.sequence_order
+  kind: string;                       // SSOT: projection — metadata.kind
+  label: string;                      // SSOT: projection — metadata.label
+  sub?: string;                       // SSOT: projection — metadata.sub
+  op?: string;                        // SSOT: workflow_template_steps.operation_name (RENAME deferred — heavy consumer cascade)
+  icon?: string;                      // SSOT: projection — metadata.icon (display-only)
+  branch?: string;                    // SSOT: projection — derived from condition_jsonlogic + next_operation_name
+  error_path?: string;                // SSOT: projection — computed via condition_jsonlogic error branch
+  manual_path?: string;               // SSOT: workflow_template_steps.manual_action_required (RENAME deferred — semantics differ)
   condition_jsonlogic?: Record<string, unknown> | null; // SSOT: workflow_template_steps.condition_jsonlogic
-  metadata?: Record<string, unknown> | null; // SSOT: workflow_template_steps.metadata
+  metadata?: Record<string, unknown> | null;            // SSOT: workflow_template_steps.metadata
 }
 
 interface WorkflowTemplateStepRow extends Record<string, unknown> {
@@ -161,26 +164,26 @@ interface WorkflowTemplateStepRow extends Record<string, unknown> {
 }
 
 interface WorkflowTemplate extends Record<string, unknown> {
-  id: string; // SSOT: workflow_templates.id
-  template_id: string; // SSOT: display alias (FE-fabricated TPL-* code; not on canonical schema)
-  name: string; // SSOT: workflow_templates.name
-  version: string; // SSOT: workflow_templates.version (canonical: integer)
-  status: string; // SSOT: workflow_templates.status
-  trigger: string; // SSOT: projection — workflow_bindings_registry.entrypoint_type or webhook_rules
+  id: string;                         // SSOT: workflow_templates.id
+  template_id: string;                // SSOT: display alias (FE-fabricated TPL-* code; not on canonical schema)
+  name: string;                       // SSOT: workflow_templates.name
+  version: string;                    // SSOT: workflow_templates.version (canonical: integer)
+  status: string;                     // SSOT: workflow_templates.status
+  trigger: string;                    // SSOT: projection — workflow_bindings_registry.entrypoint_type or webhook_rules
   // W10-6: dropped `author` and `updated_at` — never displayed in studio UI.
-  versions?: string[]; // SSOT: projection — historical version list
-  steps?: WorkflowTemplateStep[]; // SSOT: projection — workflow_template_steps[] joined separately
+  versions?: string[];                // SSOT: projection — historical version list
+  steps?: WorkflowTemplateStep[];     // SSOT: projection — workflow_template_steps[] joined separately
 }
 
 interface WorkflowRun extends Record<string, unknown> {
-  id: string; // SSOT: workflow_runs.id
-  run_id?: string; // SSOT: display alias (projection-only WFR-* code)
-  template_id: string; // SSOT: workflow_runs.workflow_template_id (RENAME deferred — RPC contract switch)
+  id: string;                         // SSOT: workflow_runs.id
+  run_id?: string;                    // SSOT: display alias (projection-only WFR-* code)
+  template_id: string;                // SSOT: workflow_runs.workflow_template_id (RENAME deferred — RPC contract switch)
   workflow_template_id?: string;
-  status: string; // SSOT: workflow_runs.workflow_status (RENAME deferred — RPC contract switch)
+  status: string;                     // SSOT: workflow_runs.workflow_status (RENAME deferred — RPC contract switch)
   workflow_status?: string;
-  started_at: string; // SSOT: workflow_runs.started_at
-  duration_ms?: number | null; // SSOT: projection — `completed_at - started_at`
+  started_at: string;                 // SSOT: workflow_runs.started_at
+  duration_ms?: number | null;        // SSOT: projection — `completed_at - started_at`
 }
 
 // W54-A — canonical projection over `workflow_run_steps` consumed by the
@@ -190,19 +193,19 @@ interface WorkflowRun extends Record<string, unknown> {
 // `step_status` is the canonical column; `status` is retained as a legacy
 // projection alias because the seed currently uses that key.
 interface WorkflowRunStepRow extends Record<string, unknown> {
-  id: string; // SSOT: workflow_run_steps.id
-  step_id: string; // SSOT: workflow_run_steps.step_id
-  status?: string; // SSOT: legacy seed projection alias for step_status
-  step_status?: string; // SSOT: workflow_run_steps.step_status
-  duration_ms?: number | null; // SSOT: workflow_run_steps.duration_ms
+  id: string;                         // SSOT: workflow_run_steps.id
+  step_id: string;                    // SSOT: workflow_run_steps.step_id
+  status?: string;                    // SSOT: legacy seed projection alias for step_status
+  step_status?: string;               // SSOT: workflow_run_steps.step_status
+  duration_ms?: number | null;        // SSOT: workflow_run_steps.duration_ms
 }
 
 interface RecentEvent extends Record<string, unknown> {
-  id: string; // SSOT: domain_events.id
-  event: string; // SSOT: domain_events.event_type (RENAME deferred — RPC contract switch)
-  received_at: string; // SSOT: domain_events.occurred_at (RENAME deferred — RPC contract switch)
-  payload: Record<string, unknown>; // SSOT: domain_events.payload
-  matched_template?: string; // SSOT: projection — computed via webhook_rules -> workflow_templates join
+  id: string;                         // SSOT: domain_events.id
+  event: string;                      // SSOT: domain_events.event_type (RENAME deferred — RPC contract switch)
+  received_at: string;                // SSOT: domain_events.occurred_at (RENAME deferred — RPC contract switch)
+  payload: Record<string, unknown>;   // SSOT: domain_events.payload
+  matched_template?: string;          // SSOT: projection — computed via webhook_rules -> workflow_templates join
 }
 
 // W22 — paired projection view `public.v_workflow_template_directory`
@@ -215,19 +218,19 @@ interface RecentEvent extends Record<string, unknown> {
 // the canvas / inspector callsites that already read the legacy seed
 // shape. See supabase/migrations/202604302110_v_workflow_template_directory.sql.
 interface WorkflowTemplateDirectoryRow extends Record<string, unknown> {
-  id: string; // SSOT: workflow_templates.id
-  workflow_template_id: string; // canonical alias
-  template_id: string | null; // SSOT: display alias (TPL-*-V*)
+  id: string;                         // SSOT: workflow_templates.id
+  workflow_template_id: string;       // canonical alias
+  template_id: string | null;         // SSOT: display alias (TPL-*-V*)
   name: string | null;
   version: string | number | null;
   status: string | null;
-  step_count: number; // SSOT: projection — count of workflow_template_steps
-  active_run_count: number; // SSOT: projection — runs with workflow_status IN (pending,in_progress,running,queued)
-  total_run_count: number; // SSOT: projection — total run count
-  last_run_at: string | null; // SSOT: projection — MAX(workflow_runs.created_at)
-  last_run_status: string | null; // SSOT: projection — workflow_status of most recent run
-  binding_count: number; // SSOT: projection — count of workflow_binding_dispatches per template
-  is_published: boolean; // SSOT: projection — status='active' AND published_at IS NOT NULL
+  step_count: number;                 // SSOT: projection — count of workflow_template_steps
+  active_run_count: number;           // SSOT: projection — runs with workflow_status IN (pending,in_progress,running,queued)
+  total_run_count: number;            // SSOT: projection — total run count
+  last_run_at: string | null;         // SSOT: projection — MAX(workflow_runs.created_at)
+  last_run_status: string | null;     // SSOT: projection — workflow_status of most recent run
+  binding_count: number;              // SSOT: projection — count of workflow_binding_dispatches per template
+  is_published: boolean;              // SSOT: projection — status='active' AND published_at IS NOT NULL
 }
 
 type WorkflowTemplatePromotionReadbackKind = 'create' | 'publish' | 'status';
@@ -291,9 +294,9 @@ function resolveDefaultWorkflowBranchKind(): string {
     metadata?: { lane_index?: number; is_default?: boolean };
   }>;
   return (
-    rows.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value ??
-    rows.find((r) => r.metadata?.lane_index === 0)?.value ??
-    ''
+    rows.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value
+    ?? rows.find((r) => r.metadata?.lane_index === 0)?.value
+    ?? ''
   );
 }
 
@@ -305,7 +308,9 @@ function resolveErrorWorkflowBranchKind(): string {
   return rows.find((r) => r.metadata?.is_error_branch === true)?.value ?? '';
 }
 
-function toWorkflowStepRpcPatch(patch: Partial<WorkflowTemplateStep>): Record<string, unknown> {
+function toWorkflowStepRpcPatch(
+  patch: Partial<WorkflowTemplateStep>,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(patch)) {
     const nextValue = value === undefined ? null : value;
@@ -324,19 +329,19 @@ function compactReferenceText(raw: unknown): string {
   return value.length > 14 ? `${value.slice(0, 8)}...${value.slice(-4)}` : value;
 }
 
-function workflowTemplatePublishCloneName(
-  template: Pick<WorkflowTemplate, 'id' | 'name' | 'template_id'>,
-): string {
+function workflowTemplatePublishCloneName(template: Pick<WorkflowTemplate, 'id' | 'name' | 'template_id'>): string {
   const base =
-    stringValue(template.name) ?? stringValue(template.template_id) ?? compactReferenceText(template.id);
+    stringValue(template.name)
+    ?? stringValue(template.template_id)
+    ?? compactReferenceText(template.id);
   const suffix = `${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${compactReferenceText(template.id)}`;
   return `${base} copy ${suffix}`.slice(0, 240);
 }
 
 function recordArray(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value)
-    ? value.filter(
-        (item): item is Record<string, unknown> => !!item && typeof item === 'object' && !Array.isArray(item),
+    ? value.filter((item): item is Record<string, unknown> =>
+        !!item && typeof item === 'object' && !Array.isArray(item),
       )
     : [];
 }
@@ -346,26 +351,23 @@ function workflowTemplateSourceCandidate(
   templates: WorkflowTemplate[],
 ): { id: string; version?: string | null; name?: string | null } | null {
   const metadata = recordValue(template.metadata);
-  const sourceId =
-    stringValue(metadata.source_template_id) ?? stringValue(metadata.restored_from_template_id);
+  const sourceId = stringValue(metadata.source_template_id)
+    ?? stringValue(metadata.restored_from_template_id);
   if (sourceId) {
     const source = templates.find((candidate) => candidate.id === sourceId);
     return {
       id: sourceId,
-      version:
-        source?.version ??
-        stringValue(metadata.source_version) ??
-        stringValue(metadata.restored_from_version) ??
-        null,
+      version: source?.version ?? stringValue(metadata.source_version) ?? stringValue(metadata.restored_from_version) ?? null,
       name: source?.name ?? stringValue(metadata.source_template_name) ?? null,
     };
   }
   const versions = template.versions ?? [];
   const priorVersion = versions.find((version) => version !== template.version);
   if (!priorVersion) return null;
-  const source = templates.find(
-    (candidate) =>
-      candidate.id !== template.id && candidate.name === template.name && candidate.version === priorVersion,
+  const source = templates.find((candidate) =>
+    candidate.id !== template.id
+    && candidate.name === template.name
+    && candidate.version === priorVersion,
   );
   return source ? { id: source.id, version: source.version, name: source.name } : null;
 }
@@ -411,7 +413,10 @@ function missingSetupLabel(label: string, raw: unknown): string {
 // missing (`policy === null`), the helper returns `'—'` so the gap
 // surfaces visibly. AGENTS.md §2 (ZERO HARDCODING) + §2 (ZERO REDUNDANCY)
 // + §4 (SSOT) + §6 (row-driven by configuration).
-function fmtTimeAgo(iso: string, policy: DurationFormatPolicy | null | undefined): string {
+function fmtTimeAgo(
+  iso: string,
+  policy: DurationFormatPolicy | null | undefined,
+): string {
   const ms = Date.now() - new Date(iso).getTime();
   return formatTimeAgoCanonical(ms, policy);
 }
@@ -449,21 +454,28 @@ function triggerDraftsToConditionNode(conditions: TriggerConditionDraft[]): Cond
   };
 }
 
-function triggerDraftsToJsonLogic(conditions: TriggerConditionDraft[]): Record<string, unknown> | null {
+function triggerDraftsToJsonLogic(
+  conditions: TriggerConditionDraft[],
+): Record<string, unknown> | null {
   const node = triggerDraftsToConditionNode(conditions);
   if (node.children.length === 0) return null;
   const jsonLogic = toJsonLogic(node);
-  return jsonLogic && typeof jsonLogic === 'object' ? (jsonLogic as Record<string, unknown>) : null;
+  return jsonLogic && typeof jsonLogic === 'object'
+    ? (jsonLogic as Record<string, unknown>)
+    : null;
 }
 
 function isTriggerStep(step: WorkflowTemplateStep): boolean {
   const metadata = lookupRow('workflow_step_kind', step.kind)?.metadata as
-    { is_trigger?: boolean } | undefined;
+    | { is_trigger?: boolean }
+    | undefined;
   return metadata?.is_trigger === true;
 }
 
 function isTriggerOperation(op: api.OperationTemplate): boolean {
-  const metadata = lookupRow('workflow_step_kind', op.kind)?.metadata as { is_trigger?: boolean } | undefined;
+  const metadata = lookupRow('workflow_step_kind', op.kind)?.metadata as
+    | { is_trigger?: boolean }
+    | undefined;
   return metadata?.is_trigger === true;
 }
 
@@ -474,7 +486,9 @@ function recordValue(value: unknown): Record<string, unknown> {
 }
 
 function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+  return typeof value === 'string' && value.trim().length > 0
+    ? value.trim()
+    : undefined;
 }
 
 function isUuidText(value: string | undefined): boolean {
@@ -490,7 +504,9 @@ function titleFromToken(value: string | undefined): string | undefined {
     .split(/\s+/)
     .filter(Boolean);
   if (!words.length) return undefined;
-  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ');
+  return words
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
 }
 
 /** The operation in words; its stored code stays available as the title. */
@@ -517,12 +533,7 @@ function workflowTemplateOperatorName(row: WorkflowTemplate, metadata: Record<st
   return stringValue(row.description) ?? stringValue(row.name) ?? stringValue(row.template_id) ?? row.id;
 }
 
-function workflowTemplateDisplayCode(
-  row: WorkflowTemplate,
-  metadata: Record<string, unknown>,
-  fallback: string,
-  t: Translate,
-): string {
+function workflowTemplateDisplayCode(row: WorkflowTemplate, metadata: Record<string, unknown>, fallback: string, t: Translate): string {
   const templateKey = stringValue(row.template_key);
   const rawTemplateId = stringValue(row.template_id);
   const sourceVersion = stringValue(metadata.source_version) ?? String(row.version ?? '').trim();
@@ -531,18 +542,12 @@ function workflowTemplateDisplayCode(
   if (rawTemplateId && !rawTemplateId.startsWith('workflow_binding.')) return rawTemplateId;
   const stage = titleFromToken(stringValue(metadata.stage_key));
   const scopeLabel = titleFromToken(scopeType);
-  const parts = [
-    stage ? fill(t('palette.stageFlow'), { stage }) : t('palette.workflowCode'),
-    scopeLabel,
-    sourceVersion ? `v${sourceVersion}` : '',
-  ].filter(Boolean);
+  const parts = [stage ? fill(t('palette.stageFlow'), { stage }) : t('palette.workflowCode'), scopeLabel, sourceVersion ? `v${sourceVersion}` : '']
+    .filter(Boolean);
   return parts.join(' - ') || fallback;
 }
 
-function isWorkflowTemplateVisibleForTenant(
-  template: WorkflowTemplate,
-  tenantId: string | undefined,
-): boolean {
+function isWorkflowTemplateVisibleForTenant(template: WorkflowTemplate, tenantId: string | undefined): boolean {
   if (!tenantId) return true;
   const scopeType = stringValue(template.scope_type);
   const scopeId = stringValue(template.scope_id);
@@ -611,7 +616,10 @@ function normalizeWorkflowTemplateStepRow(
 function normalizeWorkflowTemplateRow(row: WorkflowTemplate, t: Translate): WorkflowTemplate {
   const metadata = recordValue(row.metadata);
   const rawTemplateId =
-    stringValue(row.template_id) ?? stringValue(row.template_key) ?? stringValue(row.name) ?? row.id;
+    stringValue(row.template_id) ??
+    stringValue(row.template_key) ??
+    stringValue(row.name) ??
+    row.id;
   const trigger =
     stringValue(row.trigger) ??
     stringValue(metadata.trigger_event) ??
@@ -716,7 +724,9 @@ function TriggerComposerPreview({
 
   return (
     <div>
-      <p className="state__hint">{t('trigger.intro')}</p>
+      <p className="state__hint">
+        {t('trigger.intro')}
+      </p>
       <div className="wf-trigger-rule">
         <select
           className="dt-inline-input"
@@ -735,7 +745,11 @@ function TriggerComposerPreview({
         {t('trigger.conditionsHeading')}
       </div>
       {conditions.length === 0 ? (
-        <StateView kind="empty" title={t('trigger.noConditionsTitle')} hint={t('trigger.noConditionsHint')} />
+        <StateView
+          kind="empty"
+          title={t('trigger.noConditionsTitle')}
+          hint={t('trigger.noConditionsHint')}
+        />
       ) : (
         conditions.map((condition, index) => {
           const operatorOptions = operatorOptionsForField(condition.field, events);
@@ -820,12 +834,17 @@ function TriggerComposerPreview({
       <div className="wf-recent-events">
         {events.slice(0, 4).map((e) => (
           <div key={e.id} className="wf-recent-event-row">
-            <Dot kind={e.matched_template === template.id ? 'good' : 'neutral'} />
+            <Dot
+              kind={e.matched_template === template.id ? 'good' : 'neutral'}
+            />
             <span className="mono" style={{ width: '120px' }}>
               {compactReference(e.id)}
             </span>
             <span style={{ flex: 1 }}>{displayLookupLabel('workflow_binding_event', e.event)}</span>
-            <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
+            <span
+              className="mono"
+              style={{ fontSize: '11px', color: 'var(--ink-3)' }}
+            >
               {fmtTimeAgo(e.received_at, durationFormatPolicy)}
             </span>
             <Chip
@@ -875,14 +894,7 @@ interface TemplateCardProps {
   onClick: () => void;
 }
 
-function TemplateCard({
-  template,
-  isActive,
-  matchedRunsCount,
-  lastRunStatus,
-  directoryRow,
-  onClick,
-}: TemplateCardProps) {
+function TemplateCard({ template, isActive, matchedRunsCount, lastRunStatus, directoryRow, onClick }: TemplateCardProps) {
   const t = useTemplatesT();
   const { fmtNumber, tCount } = useI18n();
   // W22 — when the canonical projection row is present, prefer its
@@ -898,7 +910,9 @@ function TemplateCard({
   // a strict subset of the lookup tone vocabulary; `info` collapses to
   // `neutral` for the dot indicator. Missing canonical row produces a
   // fail-loud `danger` dot so the gap stays visible (AGENTS.md §2/§4).
-  const lastStatusRow = lastStatus ? lookupRow('workflow_run_status', lastStatus) : null;
+  const lastStatusRow = lastStatus
+    ? lookupRow('workflow_run_status', lastStatus)
+    : null;
   const lastDot: 'good' | 'warn' | 'danger' | 'neutral' = !lastStatus
     ? 'neutral'
     : !lastStatusRow
@@ -912,7 +926,11 @@ function TemplateCard({
           return 'neutral';
         })();
   return (
-    <button type="button" className={`wf-tpl-card ${isActive ? 'is-active' : ''}`} onClick={onClick}>
+    <button
+      type="button"
+      className={`wf-tpl-card ${isActive ? 'is-active' : ''}`}
+      onClick={onClick}
+    >
       <div className="wf-tpl-card__row1">
         <span className="wf-tpl-card__name">{template.name}</span>
         {(() => {
@@ -946,12 +964,7 @@ function TemplateCard({
         {activeRuns !== null && activeRuns > 0 ? (
           <Chip label={fill(t('card.active'), { count: fmtNumber(activeRuns) })} kind="info" size="xs" />
         ) : null}
-        {lastStatus ? (
-          <Dot
-            kind={lastDot}
-            title={fill(t('card.last'), { status: lastStatusRow?.label ?? t('canvas.runStatusMissing') })}
-          />
-        ) : null}
+        {lastStatus ? <Dot kind={lastDot} title={fill(t('card.last'), { status: lastStatusRow?.label ?? t('canvas.runStatusMissing') })} /> : null}
       </div>
     </button>
   );
@@ -1031,9 +1044,7 @@ function CanvasNode({ step, x, y, isActive, runStatus, onClick }: CanvasNodeProp
     .join(' ');
   const style: CSSProperties = { left: `${x}px`, top: `${y}px` };
   const kindLabel = kindTone(step.kind).label ?? t('config.stepTypeMissing');
-  const statusLabel = runStatus
-    ? (lookupRow('workflow_step_status', runStatus)?.label ?? t('test.stepStatusMissing'))
-    : null;
+  const statusLabel = runStatus ? lookupRow('workflow_step_status', runStatus)?.label ?? t('test.stepStatusMissing') : null;
   const aria = statusLabel
     ? fill(t('node.ariaLastRun'), { kind: kindLabel, label: step.label, status: statusLabel })
     : fill(t('node.aria'), { kind: kindLabel, label: step.label });
@@ -1120,9 +1131,9 @@ function Canvas({
   // returning null. The `lane_index === 0` fallback preserves backwards
   // compatibility with seeds that may not yet carry `is_default`.
   const defaultBranchKind =
-    branchKindRows.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value ??
-    branchKindRows.find((r) => r.metadata?.lane_index === 0)?.value ??
-    '';
+    branchKindRows.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value
+      ?? branchKindRows.find((r) => r.metadata?.lane_index === 0)?.value
+      ?? '';
   const branchLanes: Record<string, number> = {};
   const stepsByBranch: Record<string, WorkflowTemplateStep[]> = {};
   for (const row of branchKindRows) {
@@ -1143,7 +1154,7 @@ function Canvas({
   const lastRunStepsQuery = useResourceList<WorkflowRunStepRow>(
     'workflow_run_steps',
     lastRun ? { filter: { workflow_run_id: lastRun.id } } : undefined,
-    { enabled: !!lastRun },
+    { enabled: !!lastRun }
   );
 
   // Cycle E2 (Workflows P1 #1) — fail loud when the canonical
@@ -1155,7 +1166,11 @@ function Canvas({
     return (
       <div className="wf-canvas">
         <div style={{ padding: '24px' }}>
-          <StateView kind="error" title={t('canvas.lanesTitle')} hint={t('canvas.lanesHint')} />
+          <StateView
+            kind="error"
+            title={t('canvas.lanesTitle')}
+            hint={t('canvas.lanesHint')}
+          />
         </div>
       </div>
     );
@@ -1169,7 +1184,11 @@ function Canvas({
     return (
       <div className="wf-canvas">
         <div style={{ padding: '24px' }}>
-          <StateView kind="error" title={t('canvas.layoutTitle')} hint={t('canvas.layoutHint')} />
+          <StateView
+            kind="error"
+            title={t('canvas.layoutTitle')}
+            hint={t('canvas.layoutHint')}
+          />
         </div>
       </div>
     );
@@ -1198,10 +1217,8 @@ function Canvas({
   // update. Missing canonical row → empty string surfaces a fail-loud
   // `(missing)` chip via lookupRow returning null (W26 contract).
   const placeholderStepStatus =
-    (
-      api.getLookups('workflow_run_status') as
-        Array<{ value: string; metadata?: { is_placeholder?: boolean } }> | undefined
-    )?.find((r) => r.metadata?.is_placeholder === true)?.value ?? '';
+    (api.getLookups('workflow_run_status') as Array<{ value: string; metadata?: { is_placeholder?: boolean } }> | undefined)
+      ?.find((r) => r.metadata?.is_placeholder === true)?.value ?? '';
 
   const stepStatusMap: Record<string, string> = {};
   if (lastRun) {
@@ -1210,12 +1227,12 @@ function Canvas({
       const byStepId = new Map<string, string>();
       liveRows.forEach((r) => {
         const stepId = String(
-          (r as Record<string, unknown>).step_id ?? (r as Record<string, unknown>).id ?? '',
+          (r as Record<string, unknown>).step_id ?? (r as Record<string, unknown>).id ?? ''
         );
         const status = String(
           (r as Record<string, unknown>).status ??
             (r as Record<string, unknown>).step_status ??
-            placeholderStepStatus,
+            placeholderStepStatus
         );
         if (stepId) byStepId.set(stepId, status);
       });
@@ -1238,7 +1255,9 @@ function Canvas({
             <Icon name="package" size={32} />
           </div>
           <h3>{t('canvas.emptyTitle')}</h3>
-          <p>{t('canvas.emptyHint')}</p>
+          <p>
+            {t('canvas.emptyHint')}
+          </p>
           <Button
             label={t('canvas.addTrigger')}
             iconName="plus"
@@ -1367,7 +1386,11 @@ function Inspector({
   if (!step) {
     return (
       <aside className="wf-inspector">
-        <StateView kind="empty" title={t('inspector.noStepTitle')} hint={t('inspector.noStepHint')} />
+        <StateView
+          kind="empty"
+          title={t('inspector.noStepTitle')}
+          hint={t('inspector.noStepHint')}
+        />
       </aside>
     );
   }
@@ -1435,7 +1458,9 @@ function Inspector({
           <InputsTab template={template} step={step} events={events} opsCatalog={opsCatalog} />
         ) : null}
         {inspectorTab === 'outputs' ? <OutputsTab step={step} opsCatalog={opsCatalog} /> : null}
-        {inspectorTab === 'test' ? <TestTab template={template} events={events} layout={layout} /> : null}
+        {inspectorTab === 'test' ? (
+          <TestTab template={template} events={events} layout={layout} />
+        ) : null}
         {inspectorTab === 'history' ? (
           <HistoryTab
             template={template}
@@ -1567,7 +1592,9 @@ function ConfigTab({
   // .metadata via a real RPC. Backend SSOT:
   //   - `public.operation_templates.timeout_seconds`
   //   - `workflow_template_steps.metadata.max_retries|retry_policy`
-  const opRow = step.op ? (opsCatalog.find((o) => o.operation_name === step.op) ?? null) : null;
+  const opRow = step.op
+    ? opsCatalog.find((o) => o.operation_name === step.op) ?? null
+    : null;
   // `metadata` is a free-form jsonb projection on workflow_template_steps
   // (canonical seed: 202510150223_seed_workflow_templates.sql). The
   // engine reads `max_retries` / `retry_policy` from there.
@@ -1589,9 +1616,9 @@ function ConfigTab({
     metadata?: { lane_index?: number; label?: string; is_default?: boolean };
   }>;
   const defaultBranchKind =
-    branchKindRowsForConfig.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value ??
-    branchKindRowsForConfig.find((r) => r.metadata?.lane_index === 0)?.value ??
-    '';
+    branchKindRowsForConfig.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value
+      ?? branchKindRowsForConfig.find((r) => r.metadata?.lane_index === 0)?.value
+      ?? '';
   const branchValue = step.branch ?? defaultBranchKind;
   const branchRow = branchValue ? lookupRow('workflow_branch_kind', branchValue) : null;
   return (
@@ -1603,24 +1630,16 @@ function ConfigTab({
       <FieldRow label={t('config.kind')}>
         {(() => {
           const r = kindTone(step.kind);
-          return r.tone && r.label ? (
-            <Chip label={r.label} kind={r.tone} size="xs" />
-          ) : (
-            <Chip label={missingSetupLabel(t('config.stepTypeMissing'), step.kind)} kind="danger" size="xs" />
-          );
+          return r.tone && r.label
+            ? <Chip label={r.label} kind={r.tone} size="xs" />
+            : <Chip label={missingSetupLabel(t('config.stepTypeMissing'), step.kind)} kind="danger" size="xs" />;
         })()}
       </FieldRow>
       <FieldRow label={t('config.branch')}>
         {branchRow ? (
-          <span className="mono">
-            {(branchRow.metadata as { label?: string } | undefined)?.label ?? branchRow.label}
-          </span>
+          <span className="mono">{(branchRow.metadata as { label?: string } | undefined)?.label ?? branchRow.label}</span>
         ) : (
-          <Chip
-            label={missingSetupLabel(t('config.branchMissing'), branchValue || t('config.unset'))}
-            kind="danger"
-            size="xs"
-          />
+          <Chip label={missingSetupLabel(t('config.branchMissing'), branchValue || t('config.unset'))} kind="danger" size="xs" />
         )}
       </FieldRow>
       <FieldRow label={t('config.displayLabel')}>
@@ -1642,7 +1661,11 @@ function ConfigTab({
       </FieldRow>
       <FieldRow label={t('config.timeout')}>
         {step.op && !opRow ? (
-          <Chip label={missingSetupLabel(t('config.operationMissing'), step.op)} kind="danger" size="xs" />
+          <Chip
+            label={missingSetupLabel(t('config.operationMissing'), step.op)}
+            kind="danger"
+            size="xs"
+          />
         ) : opRow ? (
           <bdi>{fmtNumber(opRow.timeout_seconds, { style: 'unit', unit: 'second' })}</bdi>
         ) : (
@@ -1657,12 +1680,18 @@ function ConfigTab({
             {retryPolicy ?? ''}
           </span>
         ) : step.op && !opRow ? (
-          <Chip label={missingSetupLabel(t('config.operationMissing'), step.op)} kind="danger" size="xs" />
+          <Chip
+            label={missingSetupLabel(t('config.operationMissing'), step.op)}
+            kind="danger"
+            size="xs"
+          />
         ) : (
           <span className="mono">—</span>
         )}
       </FieldRow>
-      <div className="wf-insp__hint">{t('config.hint')}</div>
+      <div className="wf-insp__hint">
+        {t('config.hint')}
+      </div>
     </>
   );
 }
@@ -1699,9 +1728,7 @@ function InputsTab({
   // literal `s.branch !== 'error' && s.branch !== 'manual'` so the
   // canvas/scope tree main-lane filter is a single seed update.
   const main = (template.steps || []).filter(
-    (s) =>
-      (lookupRow('workflow_branch_kind', s.branch ?? '') as { metadata?: { lane_index?: number } } | null)
-        ?.metadata?.lane_index === 0,
+    (s) => (lookupRow('workflow_branch_kind', s.branch ?? '') as { metadata?: { lane_index?: number } } | null)?.metadata?.lane_index === 0
   );
 
   const [fieldName, setFieldName] = useState<string>('');
@@ -1710,7 +1737,11 @@ function InputsTab({
   if (!scopeRows.length) {
     return (
       <div style={{ padding: '0 14px 12px' }}>
-        <StateView kind="error" title={t('inputs.scopesTitle')} hint={t('inputs.scopesHint')} />
+        <StateView
+          kind="error"
+          title={t('inputs.scopesTitle')}
+          hint={t('inputs.scopesHint')}
+        />
       </div>
     );
   }
@@ -1760,11 +1791,15 @@ function InputsTab({
                     className="wf-var-pill mono"
                     title={t('inputs.pillTitle')}
                     draggable
-                    onDragStart={(e) => e.dataTransfer.setData('text/plain', `{{ ${k}.${it} }}`)}
+                    onDragStart={(e) =>
+                      e.dataTransfer.setData('text/plain', `{{ ${k}.${it} }}`)
+                    }
                     // WCAG 2.5.7: a click or Enter does what the drop does, and also copies.
                     onClick={() => {
                       setFieldExpr(`{{ ${k}.${it} }}`);
-                      navigator.clipboard?.writeText(`{{ ${k}.${it} }}`).catch(() => undefined);
+                      navigator.clipboard
+                        ?.writeText(`{{ ${k}.${it} }}`)
+                        .catch(() => undefined);
                       pushToast(fill(t('inputs.copied'), { expression: `{{ ${k}.${it} }}` }), 'good');
                     }}
                   >
@@ -1812,10 +1847,7 @@ function InputsTab({
           label={t('inputs.bindButton')}
           kind="ghost"
           onClick={() =>
-            pushToast(
-              fill(t('inputs.bound'), { field: fieldName || '?', expression: fieldExpr || '?' }),
-              'good',
-            )
+            pushToast(fill(t('inputs.bound'), { field: fieldName || '?', expression: fieldExpr || '?' }), 'good')
           }
         />
       </div>
@@ -1845,7 +1877,11 @@ function OutputsTab({
         <pre className="wf-code-block">{JSON.stringify(schema, null, 2)}</pre>
       ) : (
         <div style={{ padding: '0 14px 12px' }}>
-          <StateView kind="empty" title={t('outputs.noSchemaTitle')} hint={t('outputs.noSchemaHint')} />
+          <StateView
+            kind="empty"
+            title={t('outputs.noSchemaTitle')}
+            hint={t('outputs.noSchemaHint')}
+          />
         </div>
       )}
       <div className="wf-insp__section-eyebrow">{t('outputs.lastSample')}</div>
@@ -1853,7 +1889,11 @@ function OutputsTab({
         <pre className="wf-code-block">{JSON.stringify(sample, null, 2)}</pre>
       ) : (
         <div style={{ padding: '0 14px 12px' }}>
-          <StateView kind="empty" title={t('outputs.noSampleTitle')} hint={t('outputs.noSampleHint')} />
+          <StateView
+            kind="empty"
+            title={t('outputs.noSampleTitle')}
+            hint={t('outputs.noSampleHint')}
+          />
         </div>
       )}
       <div style={{ padding: '0 14px 14px' }}>
@@ -1916,10 +1956,8 @@ function TestTab({
     // downstream via `lookupRow('workflow_step_kind', '')` returning null
     // (mirrors the no-fallback pattern at templates.tsx:283-297, 1329-1333).
     const defaultStepKind =
-      (
-        api.getLookups('workflow_step_kind') as
-          Array<{ value: string; is_default?: boolean; metadata?: { is_default?: boolean } }> | undefined
-      )?.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value ?? '';
+      (api.getLookups('workflow_step_kind') as Array<{ value: string; is_default?: boolean; metadata?: { is_default?: boolean } }> | undefined)
+        ?.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value ?? '';
     return steps.map((s) => ({
       step: tplById.get(s.step_id) ?? {
         id: s.step_id,
@@ -1935,15 +1973,13 @@ function TestTab({
     setStepsReloading(true);
     try {
       const { rows } = await api.ui_get_workflow_run_steps_v1(runId);
-      setResult((prev) =>
-        prev && prev.runId === runId
-          ? {
-              ...prev,
-              trace: buildTrace(rows),
-              duration_ms: prev.duration_ms ?? rows.reduce((acc, s) => acc + (s.duration_ms ?? 0), 0),
-            }
-          : prev,
-      );
+      setResult((prev) => (prev && prev.runId === runId
+        ? {
+          ...prev,
+          trace: buildTrace(rows),
+          duration_ms: prev.duration_ms ?? rows.reduce((acc, s) => acc + (s.duration_ms ?? 0), 0),
+        }
+        : prev));
     } catch {
       // The steps area keeps its error state and Try again stays available.
     } finally {
@@ -1987,15 +2023,11 @@ function TestTab({
       // `info` for the toast surface.
       const finalToneRaw = lookupRow('workflow_run_status', progress.workflow_status)?.tone;
       const finalTone: 'good' | 'warn' | 'danger' | 'info' =
-        finalToneRaw === 'good' ||
-        finalToneRaw === 'warn' ||
-        finalToneRaw === 'danger' ||
-        finalToneRaw === 'info'
+        finalToneRaw === 'good' || finalToneRaw === 'warn' || finalToneRaw === 'danger' || finalToneRaw === 'info'
           ? finalToneRaw
           : 'info';
       // The lookup label, never the raw status token; a value with no setup row reads as missing setup.
-      const statusLabel =
-        lookupRow('workflow_run_status', progress.workflow_status)?.label ?? t('canvas.runStatusMissing');
+      const statusLabel = lookupRow('workflow_run_status', progress.workflow_status)?.label ?? t('canvas.runStatusMissing');
       const toastValues = { ref: compactReferenceText(start.workflow_run_id), status: statusLabel };
       pushToast(
         trace && progress.duration_ms !== null
@@ -2067,8 +2099,7 @@ function TestTab({
                   compare. Strict no-fallback: missing canonical row → `?`
                   so the gap surfaces. */}
               <span>
-                {(lookupRow('workflow_run_status', result.finalStatus)?.metadata?.glyph as
-                  string | undefined) ?? '?'}{' '}
+                {(lookupRow('workflow_run_status', result.finalStatus)?.metadata?.glyph as string | undefined) ?? '?'}{' '}
               </span>
               {result.trace ? (
                 <>
@@ -2095,8 +2126,9 @@ function TestTab({
                   // step has no canonical duration projection (or the
                   // policy is missing), the bar is omitted instead of
                   // padded to a synthetic `1ms / 2` minimum.
-                  const dur =
-                    typeof entry.duration_ms === 'number' && entry.duration_ms > 0 ? entry.duration_ms : null;
+                  const dur = typeof entry.duration_ms === 'number' && entry.duration_ms > 0
+                    ? entry.duration_ms
+                    : null;
                   const barWidthPx =
                     layout && dur !== null
                       ? Math.min(layout.test_trace_max_width, dur / layout.test_trace_divisor)
@@ -2112,9 +2144,7 @@ function TestTab({
                       <span className="wf-test-trace__step">{entry.step.label}</span>
                       {stepRow ? (
                         <Chip
-                          label={
-                            stepRow.label ?? missingSetupLabel(t('test.stepStatusMissing'), entry.status)
-                          }
+                          label={stepRow.label ?? missingSetupLabel(t('test.stepStatusMissing'), entry.status)}
                           kind={(stepRow.tone as ChipKind) ?? 'neutral'}
                           size="xs"
                         />
@@ -2140,7 +2170,7 @@ function TestTab({
         <StateView
           kind="error"
           hint={t('test.stepsUnavailable')}
-          action={
+          action={(
             <Button
               label={tRoot('common.retry')}
               iconName="refresh"
@@ -2148,7 +2178,7 @@ function TestTab({
               onClick={() => void reloadSteps(result.runId)}
               disabled={stepsReloading}
             />
-          }
+          )}
         />
       ) : null}
     </>
@@ -2177,9 +2207,7 @@ function HistoryTab({
   }
   return (
     <>
-      <div className="wf-insp__section-eyebrow">
-        {fill(t('history.recent'), { count: fmtNumber(matched.length) })}
-      </div>
+      <div className="wf-insp__section-eyebrow">{fill(t('history.recent'), { count: fmtNumber(matched.length) })}</div>
       <div className="wf-history-list">
         {matched.map((r) => {
           const status = workflowRunStatus(r);
@@ -2189,32 +2217,35 @@ function HistoryTab({
           const dotKind: 'good' | 'warn' | 'danger' | 'neutral' =
             tone === 'good' || tone === 'warn' || tone === 'danger' ? tone : 'neutral';
           return (
-            <button
-              key={r.id}
-              type="button"
-              className="wf-history-row"
-              onClick={() => onOpenRun(r.id)}
-              title={t('history.open')}
+          <button
+            key={r.id}
+            type="button"
+            className="wf-history-row"
+            onClick={() => onOpenRun(r.id)}
+            title={t('history.open')}
+          >
+            {row ? (
+              <Dot kind={dotKind} />
+            ) : (
+              <Chip
+                label={missingSetupLabel(t('canvas.runStatusMissing'), status ?? t('readback.unknown'))}
+                kind="danger"
+                size="xs"
+              />
+            )}
+            <span className="mono" style={{ fontWeight: 600 }} title={runRef}>
+              {compactReferenceText(runRef)}
+            </span>
+            <span style={{ flex: 1, color: 'var(--ink-3)', fontSize: '11px' }}>
+              {fmtTimeAgo(r.started_at, durationFormatPolicy)}
+            </span>
+            <span
+              className="mono"
+              style={{ fontSize: '11px', color: 'var(--ink-3)' }}
             >
-              {row ? (
-                <Dot kind={dotKind} />
-              ) : (
-                <Chip
-                  label={missingSetupLabel(t('canvas.runStatusMissing'), status ?? t('readback.unknown'))}
-                  kind="danger"
-                  size="xs"
-                />
-              )}
-              <span className="mono" style={{ fontWeight: 600 }} title={runRef}>
-                {compactReferenceText(runRef)}
-              </span>
-              <span style={{ flex: 1, color: 'var(--ink-3)', fontSize: '11px' }}>
-                {fmtTimeAgo(r.started_at, durationFormatPolicy)}
-              </span>
-              <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                {r.duration_ms ? fill(t('test.ms'), { ms: fmtNumber(r.duration_ms) }) : '—'}
-              </span>
-            </button>
+              {r.duration_ms ? fill(t('test.ms'), { ms: fmtNumber(r.duration_ms) }) : '—'}
+            </span>
+          </button>
           );
         })}
       </div>
@@ -2348,11 +2379,12 @@ export function TemplatesModule() {
   const [paletteTab, setPaletteTab] = useState<PaletteTab>('templates');
   const [stepEdits, setStepEdits] = useState<Record<string, Partial<WorkflowTemplateStep>>>({});
   const [pendingStepFocusId, setPendingStepFocusId] = useState<string | null>(null);
-  const [promotionReadback, setPromotionReadback] = useState<WorkflowTemplatePromotionReadback | null>(null);
-  const [restoreReadback, setRestoreReadback] = useState<WorkflowTemplateRestoreReadback | null>(null);
-  const [stepActionReadback, setStepActionReadback] = useState<WorkflowTemplateStepActionReadback | null>(
-    null,
-  );
+  const [promotionReadback, setPromotionReadback] =
+    useState<WorkflowTemplatePromotionReadback | null>(null);
+  const [restoreReadback, setRestoreReadback] =
+    useState<WorkflowTemplateRestoreReadback | null>(null);
+  const [stepActionReadback, setStepActionReadback] =
+    useState<WorkflowTemplateStepActionReadback | null>(null);
 
   const focusWorkflowTemplateMutationResult = useCallback((result: Record<string, unknown>) => {
     const nextTemplateId = stringValue(result.workflow_template_id) ?? stringValue(result.id);
@@ -2382,9 +2414,10 @@ export function TemplatesModule() {
   useEffect(() => {
     if (!scopedTemplates.length) return;
     if (activeTemplateId && scopedTemplates.some((template) => template.id === activeTemplateId)) return;
-    const preferred = promotionReadback
-      ? scopedTemplates.find((template) => template.id === promotionReadback.templateId)
-      : null;
+    const preferred =
+      promotionReadback
+        ? scopedTemplates.find((template) => template.id === promotionReadback.templateId)
+        : null;
     const next = preferred ?? scopedTemplates[0]!;
     setActiveTemplateId(next.id);
     setActiveStepId(next.steps?.[0]?.id || null);
@@ -2415,7 +2448,9 @@ export function TemplatesModule() {
   useEffect(() => {
     if (!activeTemplate) return;
     const versions = activeTemplate.versions || [activeTemplate.version];
-    setActiveVersion((current) => (current && versions.includes(current) ? current : activeTemplate.version));
+    setActiveVersion((current) =>
+      current && versions.includes(current) ? current : activeTemplate.version,
+    );
   }, [activeTemplate]);
 
   const activeStep = useMemo(() => {
@@ -2448,9 +2483,7 @@ export function TemplatesModule() {
     // literal `(s.branch ?? 'main') === 'main'` so the validation
     // main-lane filter is a single seed update.
     const main = steps.filter(
-      (s) =>
-        (lookupRow('workflow_branch_kind', s.branch ?? '') as { metadata?: { lane_index?: number } } | null)
-          ?.metadata?.lane_index === 0,
+      (s) => (lookupRow('workflow_branch_kind', s.branch ?? '') as { metadata?: { lane_index?: number } } | null)?.metadata?.lane_index === 0
     );
     // Cycle E2 (Workflows P2 #14) — trigger detection is row-driven via
     // `workflow_step_kind.metadata.is_trigger`. Replaces the literal
@@ -2473,9 +2506,7 @@ export function TemplatesModule() {
       // Replaces the literal `s.kind === 'guard'` validation branch so
       // adding another kind that requires an error_path is a single
       // seed update.
-      const stepKindMeta = (
-        lookupRow('workflow_step_kind', s.kind) as { metadata?: { requires_error_path?: boolean } } | null
-      )?.metadata;
+      const stepKindMeta = (lookupRow('workflow_step_kind', s.kind) as { metadata?: { requires_error_path?: boolean } } | null)?.metadata;
       if (stepKindMeta?.requires_error_path === true && !s.error_path) {
         issues.push({ stepId: s.id, msg: fill(t('validation.guardErrorPath'), { label: s.label }) });
       }
@@ -2488,16 +2519,10 @@ export function TemplatesModule() {
         });
       }
       if (s.error_path && !idsInBranch.has(s.error_path)) {
-        issues.push({
-          stepId: s.id,
-          msg: fill(t('validation.errorPath'), { ref: compactReferenceText(s.error_path) }),
-        });
+        issues.push({ stepId: s.id, msg: fill(t('validation.errorPath'), { ref: compactReferenceText(s.error_path) }) });
       }
       if (s.manual_path && !idsInBranch.has(s.manual_path)) {
-        issues.push({
-          stepId: s.id,
-          msg: fill(t('validation.manualPath'), { ref: compactReferenceText(s.manual_path) }),
-        });
+        issues.push({ stepId: s.id, msg: fill(t('validation.manualPath'), { ref: compactReferenceText(s.manual_path) }) });
       }
     });
     return issues;
@@ -2510,7 +2535,7 @@ export function TemplatesModule() {
       (t) =>
         t.name.toLowerCase().includes(q) ||
         t.template_id.toLowerCase().includes(q) ||
-        t.trigger.toLowerCase().includes(q),
+        t.trigger.toLowerCase().includes(q)
     );
   }, [scopedTemplates, search]);
 
@@ -2523,7 +2548,10 @@ export function TemplatesModule() {
     return m;
   }, [runs]);
 
-  async function patchStep(stepId: string, patch: Partial<WorkflowTemplateStep>): Promise<boolean> {
+  async function patchStep(
+    stepId: string,
+    patch: Partial<WorkflowTemplateStep>,
+  ): Promise<boolean> {
     if (!activeTemplate) return false;
     if (!canWrite) {
       pushToast(t('toast.updatePermission'), 'danger');
@@ -2570,7 +2598,9 @@ export function TemplatesModule() {
         value: string;
         metadata?: { lane_index?: number; is_keyboard_secondary?: boolean };
       }>;
-      const primaryKeys = new Set(branchRows.filter((r) => r.metadata?.lane_index === 0).map((r) => r.value));
+      const primaryKeys = new Set(
+        branchRows.filter((r) => r.metadata?.lane_index === 0).map((r) => r.value),
+      );
       const main = steps.filter((s) => primaryKeys.has(s.branch ?? ''));
       const secondaryStepGroups = branchRows
         .filter((r) => r.metadata?.is_keyboard_secondary === true)
@@ -2581,11 +2611,7 @@ export function TemplatesModule() {
       let idx = 0;
       outer: for (let i = 0; i < lanes.length; i++) {
         for (let j = 0; j < (lanes[i]?.length ?? 0); j++) {
-          if (lanes[i]![j]?.id === activeStepId) {
-            lane = i;
-            idx = j;
-            break outer;
-          }
+          if (lanes[i]![j]?.id === activeStepId) { lane = i; idx = j; break outer; }
         }
       }
       let next: WorkflowTemplateStep | undefined;
@@ -2624,6 +2650,7 @@ export function TemplatesModule() {
     [activeTemplate, activeStepId, dir],
   );
 
+
   function openVersionMenu() {
     if (!activeTemplate) return;
     const versions = activeTemplate.versions || [activeTemplate.version];
@@ -2649,7 +2676,9 @@ export function TemplatesModule() {
       size: 'md',
       body: (
         <div>
-          <p className="state__hint">{t('validation.drawerHint')}</p>
+          <p className="state__hint">
+            {t('validation.drawerHint')}
+          </p>
           <ul className="wf-issues">
             {validationIssues.map((iss, i) => (
               <li key={i}>
@@ -2705,13 +2734,7 @@ export function TemplatesModule() {
       >
         <span className="mono">{compactReferenceText(step.sequence_order ?? step.id)}</span>
         <span>{stringValue(step.label) ?? stringValue(step.operation_name) ?? t('diff.workflowStep')}</span>
-        {tone ? (
-          <Chip
-            label={t(`diff.tone.${tone}`)}
-            kind={tone === 'modified' ? 'warn' : tone === 'added' ? 'good' : 'neutral'}
-            size="xs"
-          />
-        ) : null}
+        {tone ? <Chip label={t(`diff.tone.${tone}`)} kind={tone === 'modified' ? 'warn' : tone === 'added' ? 'good' : 'neutral'} size="xs" /> : null}
       </div>
     );
     modal.open({
@@ -2725,33 +2748,23 @@ export function TemplatesModule() {
             </span>
             <span className="mono">{currentVersion}</span>
             <Chip
-              label={tCount(
-                'workflowTemplates.diff.sourceSteps',
-                Number(diff.source_step_count ?? removed.length + modified.length + unchanged.length),
-              )}
+              label={tCount('workflowTemplates.diff.sourceSteps', Number(diff.source_step_count ?? removed.length + modified.length + unchanged.length))}
               kind="neutral"
               size="xs"
             />
             <Chip
-              label={tCount(
-                'workflowTemplates.diff.currentSteps',
-                Number(diff.current_step_count ?? added.length + modified.length + unchanged.length),
-              )}
+              label={tCount('workflowTemplates.diff.currentSteps', Number(diff.current_step_count ?? added.length + modified.length + unchanged.length))}
               kind="neutral"
               size="xs"
             />
           </div>
           <div className="wf-diff-grid">
             <div className="wf-diff-pane">
-              <div className="wf-insp__section-eyebrow">
-                {fill(t('diff.source'), { version: sourceVersion })}
-              </div>
+              <div className="wf-insp__section-eyebrow">{fill(t('diff.source'), { version: sourceVersion })}</div>
               {removed.length || modified.length || unchanged.length ? (
                 <>
                   {removed.map((step, index) => renderStepRow(step, 'removed', index))}
-                  {modified.map((entry, index) =>
-                    renderStepRow(recordValue(entry.source), 'modified', index),
-                  )}
+                  {modified.map((entry, index) => renderStepRow(recordValue(entry.source), 'modified', index))}
                   {unchanged.map((step, index) => renderStepRow(step, undefined, index))}
                 </>
               ) : (
@@ -2759,15 +2772,11 @@ export function TemplatesModule() {
               )}
             </div>
             <div className="wf-diff-pane">
-              <div className="wf-insp__section-eyebrow">
-                {fill(t('diff.current'), { version: currentVersion })}
-              </div>
+              <div className="wf-insp__section-eyebrow">{fill(t('diff.current'), { version: currentVersion })}</div>
               {added.length || modified.length || unchanged.length ? (
                 <>
                   {added.map((step, index) => renderStepRow(step, 'added', index))}
-                  {modified.map((entry, index) =>
-                    renderStepRow(recordValue(entry.current), 'modified', index),
-                  )}
+                  {modified.map((entry, index) => renderStepRow(recordValue(entry.current), 'modified', index))}
                   {unchanged.map((step, index) => renderStepRow(step, undefined, index))}
                 </>
               ) : (
@@ -2794,9 +2803,9 @@ export function TemplatesModule() {
                 await Promise.all([templatesQuery.refetch(), directoryQuery.refetch()]);
                 const resultRecord = result as Record<string, unknown>;
                 const restoredVersion =
-                  stringValue(resultRecord.restored_version) ??
-                  stringValue(resultRecord.current_version) ??
-                  currentVersion;
+                  stringValue(resultRecord.restored_version)
+                  ?? stringValue(resultRecord.current_version)
+                  ?? currentVersion;
                 setActiveVersion(restoredVersion);
                 setStepEdits({});
                 setPendingStepFocusId(null);
@@ -2813,10 +2822,7 @@ export function TemplatesModule() {
                   requestedAt: new Date().toISOString(),
                 });
                 modal.close();
-                pushToast(
-                  fill(t('diff.restored'), { name: activeTemplate.name, version: sourceVersion }),
-                  'good',
-                );
+                pushToast(fill(t('diff.restored'), { name: activeTemplate.name, version: sourceVersion }), 'good');
               } catch (err) {
                 pushToast(t('diff.restoreFailed'), 'danger');
               }
@@ -2831,7 +2837,10 @@ export function TemplatesModule() {
   function openTriggerComposer() {
     if (!activeTemplate) return;
     const triggerStep =
-      activeTemplate.steps?.find(isTriggerStep) ?? activeTemplate.steps?.[0] ?? activeStep ?? null;
+      activeTemplate.steps?.find(isTriggerStep)
+      ?? activeTemplate.steps?.[0]
+      ?? activeStep
+      ?? null;
     modal.open({
       title: t('trigger.title'),
       body: (
@@ -2873,7 +2882,11 @@ export function TemplatesModule() {
       modal.open({
         title: t('create.title'),
         body: (
-          <StateView kind="error" title={t('create.noTriggersTitle')} hint={t('create.noTriggersHint')} />
+          <StateView
+            kind="error"
+            title={t('create.noTriggersTitle')}
+            hint={t('create.noTriggersHint')}
+          />
         ),
         actions: [],
       });
@@ -2885,7 +2898,9 @@ export function TemplatesModule() {
       title: t('create.title'),
       body: (
         <div>
-          <p className="state__hint">{t('create.intro')}</p>
+          <p className="state__hint">
+            {t('create.intro')}
+          </p>
           <div
             style={{
               display: 'grid',
@@ -2894,9 +2909,7 @@ export function TemplatesModule() {
               alignItems: 'center',
             }}
           >
-            <label htmlFor={`${fieldId}-name`} className="mono">
-              {t('create.name')}
-            </label>
+            <label htmlFor={`${fieldId}-name`} className="mono">{t('create.name')}</label>
             <input
               id={`${fieldId}-name`}
               className="dt-inline-input"
@@ -2905,9 +2918,7 @@ export function TemplatesModule() {
                 name = e.target.value;
               }}
             />
-            <label htmlFor={`${fieldId}-trigger-event`} className="mono">
-              {t('create.triggerEvent')}
-            </label>
+            <label htmlFor={`${fieldId}-trigger-event`} className="mono">{t('create.triggerEvent')}</label>
             {/*
               W27 Cycle D closure: trigger event picker reads strictly from
               the canonical `workflow_binding_event` lookup. Replaces the
@@ -2943,7 +2954,9 @@ export function TemplatesModule() {
                 const result = await createTemplate.mutateAsync({
                   name: name || 'untitled',
                   trigger: trigger || null,
-                  ...(isUuidText(activeTenantId) ? { scope_type: 'tenant', scope_id: activeTenantId } : {}),
+                  ...(isUuidText(activeTenantId)
+                    ? { scope_type: 'tenant', scope_id: activeTenantId }
+                    : {}),
                 });
                 await Promise.all([templatesQuery.refetch(), directoryQuery.refetch()]);
                 focusWorkflowTemplateMutationResult(result);
@@ -2963,10 +2976,7 @@ export function TemplatesModule() {
                 }
                 modal.close();
                 pushToast(
-                  fill(t('create.created'), {
-                    name: name || 'untitled',
-                    event: displayLookupLabel('workflow_binding_event', trigger),
-                  }),
+                  fill(t('create.created'), { name: name || 'untitled', event: displayLookupLabel('workflow_binding_event', trigger) }),
                   'good',
                 );
               } catch (err) {
@@ -2985,11 +2995,17 @@ export function TemplatesModule() {
   ) {
     if (!activeTemplate) return;
     const steps = activeTemplate.steps ?? [];
-    const activeIndex = activeStep ? steps.findIndex((s) => s.id === activeStep.id) : -1;
-    const sequenceOrder = opts.firstStep ? 1 : activeIndex >= 0 ? activeIndex + 2 : steps.length + 1;
+    const activeIndex = activeStep
+      ? steps.findIndex((s) => s.id === activeStep.id)
+      : -1;
+    const sequenceOrder = opts.firstStep
+      ? 1
+      : activeIndex >= 0
+        ? activeIndex + 2
+        : steps.length + 1;
     const branch = opts.firstStep
       ? resolveDefaultWorkflowBranchKind()
-      : (activeStep?.branch ?? resolveDefaultWorkflowBranchKind());
+      : activeStep?.branch ?? resolveDefaultWorkflowBranchKind();
     const result = await createTemplateStep.mutateAsync({
       workflow_template_id: activeTemplate.id,
       step: {
@@ -3023,7 +3039,12 @@ export function TemplatesModule() {
     }
     const operations = opts.firstStep ? opsCatalog.filter(isTriggerOperation) : opsCatalog;
     if (!operations.length) {
-      pushToast(opts.firstStep ? t('steps.noTriggerOperations') : t('steps.noOperations'), 'danger');
+      pushToast(
+        opts.firstStep
+          ? t('steps.noTriggerOperations')
+          : t('steps.noOperations'),
+        'danger',
+      );
       return;
     }
     palette.open({
@@ -3071,7 +3092,11 @@ export function TemplatesModule() {
     if (!activeTemplate || !activeStep) return;
     modal.open({
       title: fill(t('steps.deleteTitle'), { label: activeStep.label }),
-      body: <p className="state__hint">{t('steps.deleteHint')}</p>,
+      body: (
+        <p className="state__hint">
+          {t('steps.deleteHint')}
+        </p>
+      ),
       footer: (
         <div style={{ display: 'flex', gap: '8px' }}>
           <Button label={t('common.cancel')} kind="ghost" onClick={() => modal.close()} />
@@ -3083,7 +3108,8 @@ export function TemplatesModule() {
               try {
                 const steps = activeTemplate.steps ?? [];
                 const currentIndex = steps.findIndex((s) => s.id === activeStep.id);
-                const nextStep = steps[currentIndex + 1] ?? steps[currentIndex - 1] ?? null;
+                const nextStep =
+                  steps[currentIndex + 1] ?? steps[currentIndex - 1] ?? null;
                 await deleteTemplateStep.mutateAsync({
                   workflow_template_id: activeTemplate.id,
                   workflow_template_step_id: activeStep.id,
@@ -3170,7 +3196,10 @@ export function TemplatesModule() {
     };
     const stepActionRows = api.getLookups('workflow_step_action') as StepActionRow[];
     if (!stepActionRows.length) {
-      pushToast(t('steps.actionsMissing'), 'danger');
+      pushToast(
+        t('steps.actionsMissing'),
+        'danger',
+      );
       return;
     }
     const handlers: Record<string, () => void> = {
@@ -3219,12 +3248,7 @@ export function TemplatesModule() {
     // recogniser is row-driven and a single seed update redirects the
     // promptErrorPath palette to a renamed error-branch key.
     const candidates = (activeTemplate.steps || []).filter(
-      (s) =>
-        (
-          lookupRow('workflow_branch_kind', s.branch ?? '') as {
-            metadata?: { is_error_branch?: boolean };
-          } | null
-        )?.metadata?.is_error_branch === true,
+      (s) => (lookupRow('workflow_branch_kind', s.branch ?? '') as { metadata?: { is_error_branch?: boolean } } | null)?.metadata?.is_error_branch === true
     );
     palette.open({
       placeholder: t('config.onError'),
@@ -3257,7 +3281,10 @@ export function TemplatesModule() {
     // "No step selected"). Surface an explicit toast so the operator knows
     // what to do next.
     if (!activeStep) {
-      pushToast(t('steps.selectForTest'), 'info');
+      pushToast(
+        t('steps.selectForTest'),
+        'info',
+      );
     }
   }
 
@@ -3286,7 +3313,11 @@ export function TemplatesModule() {
           titleAccent={t('header.accent')}
           titlePlain={t('header.plain')}
         />
-        <StateView kind="denied" capability={CAP.WORKFLOWS_READ} hint={t('header.denied')} />
+        <StateView
+          kind="denied"
+          capability={CAP.WORKFLOWS_READ}
+          hint={t('header.denied')}
+        />
       </div>
     );
   }
@@ -3340,7 +3371,11 @@ export function TemplatesModule() {
             />,
           ]}
         />
-        <StateView kind="empty" title={t('header.emptyTitle')} hint={t('header.emptyHint')} />
+        <StateView
+          kind="empty"
+          title={t('header.emptyTitle')}
+          hint={t('header.emptyHint')}
+        />
         {modal.node}
         {drawer.node}
         {palette.node}
@@ -3351,10 +3386,10 @@ export function TemplatesModule() {
   const lastRun = lastRunByTemplate.get(activeTemplate.id);
   const activeTemplateDirectory = directoryByTemplateId.get(activeTemplate.id) ?? null;
   const promotionTemplate = promotionReadback
-    ? (scopedTemplates.find((template) => template.id === promotionReadback.templateId) ?? null)
+    ? scopedTemplates.find((template) => template.id === promotionReadback.templateId) ?? null
     : null;
   const promotionDirectory = promotionReadback
-    ? (directoryByTemplateId.get(promotionReadback.templateId) ?? null)
+    ? directoryByTemplateId.get(promotionReadback.templateId) ?? null
     : null;
   const promotionDirectoryStatus = stringValue(promotionDirectory?.status);
   const promotionStatus = promotionDirectoryStatus ?? promotionTemplate?.status ?? null;
@@ -3370,41 +3405,43 @@ export function TemplatesModule() {
     promotionSourceLineage === promotionReadback.sourceTemplateId;
   const promotionConfirmed = promotionReadback
     ? promotionReadback.kind === 'status'
-      ? Boolean(promotionDirectory) &&
-        promotionStatus === promotionReadback.expectedStatus &&
-        (promotionReadback.expectedStatus !== 'active' || promotionDirectory?.is_published === true)
+      ? Boolean(promotionDirectory)
+        && promotionStatus === promotionReadback.expectedStatus
+        && (
+          promotionReadback.expectedStatus !== 'active' ||
+          promotionDirectory?.is_published === true
+        )
       : promotionReadback.kind === 'create'
-        ? Boolean(promotionTemplate) &&
-          promotionHasExpectedStepReadback &&
-          (!promotionReadback.expectedStatus ||
+        ? Boolean(promotionTemplate)
+          && promotionHasExpectedStepReadback
+          && (
+            !promotionReadback.expectedStatus ||
             promotionStatus === promotionReadback.expectedStatus ||
-            promotionTemplate?.status === promotionReadback.expectedStatus)
-        : Boolean(promotionDirectory) &&
-          promotionHasExpectedStepReadback &&
-          promotionHasExpectedSourceReadback
+            promotionTemplate?.status === promotionReadback.expectedStatus
+          )
+      : Boolean(promotionDirectory) && promotionHasExpectedStepReadback && promotionHasExpectedSourceReadback
     : false;
   const restoredTemplate = restoreReadback
-    ? (scopedTemplates.find((template) => template.id === restoreReadback.templateId) ?? null)
+    ? scopedTemplates.find((template) => template.id === restoreReadback.templateId) ?? null
     : null;
   const restoredDirectory = restoreReadback
-    ? (directoryByTemplateId.get(restoreReadback.templateId) ?? null)
+    ? directoryByTemplateId.get(restoreReadback.templateId) ?? null
     : null;
   const restoredStepCount = numberValue(restoredDirectory?.step_count) ?? null;
   const restoredVersion =
-    restoredTemplate?.version ??
-    (restoredDirectory?.version != null ? String(restoredDirectory.version) : null);
-  const restoredSourceLineage =
-    stringValue(recordValue(restoredTemplate?.metadata).source_template_id) ??
-    stringValue(recordValue(restoredTemplate?.metadata).restored_from_template_id);
+    restoredTemplate?.version
+    ?? (restoredDirectory?.version != null ? String(restoredDirectory.version) : null);
+  const restoredSourceLineage = stringValue(recordValue(restoredTemplate?.metadata).source_template_id)
+    ?? stringValue(recordValue(restoredTemplate?.metadata).restored_from_template_id);
   const restoreHasExpectedStepReadback =
     restoreReadback?.restoredStepCount == null ||
     restoreReadback.restoredStepCount <= 0 ||
     (restoredStepCount != null && restoredStepCount === restoreReadback.restoredStepCount);
   const restoreConfirmed = restoreReadback
-    ? Boolean(restoredDirectory) &&
-      restoreHasExpectedStepReadback &&
-      restoredVersion === restoreReadback.restoredVersion &&
-      restoredSourceLineage === restoreReadback.sourceTemplateId
+    ? Boolean(restoredDirectory)
+      && restoreHasExpectedStepReadback
+      && restoredVersion === restoreReadback.restoredVersion
+      && restoredSourceLineage === restoreReadback.sourceTemplateId
     : false;
 
   return (
@@ -3427,7 +3464,9 @@ export function TemplatesModule() {
             title={t('topbar.versionTitle')}
           >
             <span>{activeVersion}</span>
-            <span style={{ fontSize: '8px', opacity: 0.6, marginLeft: '4px' }}>▾</span>
+            <span style={{ fontSize: '8px', opacity: 0.6, marginLeft: '4px' }}>
+              ▾
+            </span>
           </button>
         </div>
         <div style={{ flex: 1 }} />
@@ -3469,14 +3508,9 @@ export function TemplatesModule() {
           // instead of an inline `toggleTo === 'active' ? 'check' : 'lock'`
           // literal compare. Missing canonical metadata → button stays
           // disabled with a danger-chip-style label so the gap surfaces.
-          const statusRow = lookupRow('workflow_status', activeTemplate.status) as {
-            metadata?: {
-              toggle_to?: string;
-              toggle_label?: string;
-              toggle_icon?: string;
-              toggle_kind?: string;
-            };
-          } | null;
+          const statusRow = lookupRow('workflow_status', activeTemplate.status) as
+            | { metadata?: { toggle_to?: string; toggle_label?: string; toggle_icon?: string; toggle_kind?: string } }
+            | null;
           const toggleTo = statusRow?.metadata?.toggle_to;
           const toggleLabel = statusRow?.metadata?.toggle_label;
           const toggleIcon = statusRow?.metadata?.toggle_icon;
@@ -3513,11 +3547,13 @@ export function TemplatesModule() {
                     expectedStatus: toggleTo,
                     requestedAt: new Date().toISOString(),
                   });
-                  const verb =
-                    lookupRow('workflow_status', toggleTo)?.label ?? t('topbar.statusActionMissing');
+                  const verb = lookupRow('workflow_status', toggleTo)?.label ?? t('topbar.statusActionMissing');
                   pushToast(`${verb} - ${activeTemplate.name}`, 'good');
                 } catch (err) {
-                  pushToast(t('topbar.statusFailed'), 'danger');
+                  pushToast(
+                    t('topbar.statusFailed'),
+                    'danger',
+                  );
                 }
               }}
             />
@@ -3540,13 +3576,14 @@ export function TemplatesModule() {
               const result = await createTemplate.mutateAsync({
                 name: cloneName,
                 clone_from: activeTemplate.id,
-                ...(isUuidText(activeTenantId) ? { scope_type: 'tenant', scope_id: activeTenantId } : {}),
+                ...(isUuidText(activeTenantId)
+                  ? { scope_type: 'tenant', scope_id: activeTenantId }
+                  : {}),
               });
               await Promise.all([templatesQuery.refetch(), directoryQuery.refetch()]);
               focusWorkflowTemplateMutationResult(result);
               const resultRecord = result as Record<string, unknown>;
-              const nextTemplateId =
-                stringValue(resultRecord.workflow_template_id) ?? stringValue(resultRecord.id);
+              const nextTemplateId = stringValue(resultRecord.workflow_template_id) ?? stringValue(resultRecord.id);
               if (nextTemplateId) {
                 setRestoreReadback(null);
                 setPromotionReadback({
@@ -3561,10 +3598,7 @@ export function TemplatesModule() {
                 });
               }
               pushToast(
-                fill(t('topbar.cloneCreated'), {
-                  name: cloneName,
-                  ref: compactReferenceText(activeTemplate.id),
-                }),
+                fill(t('topbar.cloneCreated'), { name: cloneName, ref: compactReferenceText(activeTemplate.id) }),
                 'good',
               );
             } catch (err) {
@@ -3618,14 +3652,8 @@ export function TemplatesModule() {
               <div>
                 {promotionStatus ? (
                   <Chip
-                    label={
-                      lookupRow('workflow_status', promotionStatus)?.label ??
-                      missingSetupLabel(t('card.statusMissing'), promotionStatus)
-                    }
-                    kind={
-                      (lookupRow('workflow_status', promotionStatus)?.tone as ChipKind | undefined) ??
-                      'neutral'
-                    }
+                    label={lookupRow('workflow_status', promotionStatus)?.label ?? missingSetupLabel(t('card.statusMissing'), promotionStatus)}
+                    kind={(lookupRow('workflow_status', promotionStatus)?.tone as ChipKind | undefined) ?? 'neutral'}
                     size="xs"
                   />
                 ) : (
@@ -3642,10 +3670,10 @@ export function TemplatesModule() {
               <div>
                 {promotionDirectory
                   ? `${fmtNumber(promotionDirectory.step_count)} / ${fmtNumber(promotionDirectory.binding_count)}${
-                      promotionReadback.expectedStepCount != null
-                        ? ` ${fill(t('readback.expectedSteps'), { count: fmtNumber(promotionReadback.expectedStepCount) })}`
-                        : ''
-                    }`
+                    promotionReadback.expectedStepCount != null
+                      ? ` ${fill(t('readback.expectedSteps'), { count: fmtNumber(promotionReadback.expectedStepCount) })}`
+                      : ''
+                  }`
                   : t('readback.awaiting')}
               </div>
             </div>
@@ -3659,7 +3687,11 @@ export function TemplatesModule() {
               {promotionReadback.kind === 'publish' ? (
                 <>
                   {t('readback.sourceRecorded')}
-                  {promotionSourceLineage ? <> {t('readback.sourceConfirmed')}</> : null}
+                  {promotionSourceLineage ? (
+                    <>
+                      {' '}{t('readback.sourceConfirmed')}
+                    </>
+                  ) : null}
                 </>
               ) : null}
               {promotionReadback.correlationId ? <> {t('readback.referenceRecorded')}</> : null}
@@ -3702,9 +3734,7 @@ export function TemplatesModule() {
               <span>{t('readback.version')}</span>
               <div>
                 {restoredVersion ?? t('readback.awaiting')}
-                {restoreReadback.restoredVersion
-                  ? ` ${fill(t('readback.expected'), { value: restoreReadback.restoredVersion })}`
-                  : ''}
+                {restoreReadback.restoredVersion ? ` ${fill(t('readback.expected'), { value: restoreReadback.restoredVersion })}` : ''}
               </div>
             </div>
             <div>
@@ -3725,10 +3755,12 @@ export function TemplatesModule() {
             </div>
           </div>
           <div className="wf-promotion-readback__meta">
-            {fill(t('readback.sourceVersion'), {
-              version: restoreReadback.sourceVersion ?? t('readback.unknown'),
-            })}
-            {restoredSourceLineage ? <> {t('readback.sourceConfirmed')}</> : null}
+            {fill(t('readback.sourceVersion'), { version: restoreReadback.sourceVersion ?? t('readback.unknown') })}
+            {restoredSourceLineage ? (
+              <>
+                {' '}{t('readback.sourceConfirmed')}
+              </>
+            ) : null}
             {restoreReadback.correlationId ? <> {t('readback.referenceRecorded')}</> : null}
           </div>
           {activeTemplateDirectory && activeTemplate.id === restoreReadback.templateId ? (
@@ -3769,7 +3801,9 @@ export function TemplatesModule() {
               <div>{fmtDateTime(stepActionReadback.requestedAt)}</div>
             </div>
           </div>
-          <div className="wf-promotion-readback__meta">{t('readback.stepSettingsRecorded')}</div>
+          <div className="wf-promotion-readback__meta">
+            {t('readback.stepSettingsRecorded')}
+          </div>
         </section>
       ) : null}
       {isNarrow ? (
