@@ -3,7 +3,7 @@
 --
 -- Purpose:
 --   Support write RPCs enforce the caller's scope on the server, matching the
---   support_messages read rule from 20261208085205. support.write comes from
+--   support_messages_select read rule. support.write comes from
 --   access-control configuration, so the RPCs no longer rely on which roles a
 --   tenant grants it to.
 --
