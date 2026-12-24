@@ -560,7 +560,7 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
         }
         rows={countRead.isError ? [] : countRows.map((row) => ({
           id: row.id,
-          label: row.id === "received" ? copy.rowReceived : row.id === "loaded" ? copy.rowLoaded : copy.rowMissing,
+          label: row.id === "received" ? copy.rowReceived : row.id === "loaded" ? copy.rowLoaded : strings.manifestDetailScreen.statusNotes.missing,
           count: row.count,
           expected: row.expected,
           tone: row.count === row.expected ? "success" : row.id === "missing" ? "danger" : "warning",

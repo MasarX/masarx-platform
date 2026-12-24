@@ -188,7 +188,7 @@ describe("FieldOps i18n catalog parity for warehouse, loader, dock, and bay scre
   );
 
   test("reuses existing catalog entries instead of duplicating them", () => {
-    // trips.stage.loading, trips.parcels, trips.sealVerify, stop.parcelStatus.pending,
+    // trips.stage.loading, trips.parcels, receiveSheet.checkSealCta, stop.parcelStatus.pending,
     // routeLoad.{cold,pending,markMissing}, cleaningScreen.itemA11y, lookupScreen.metaPair
     // and routeStopDetail.kg own these values.
     for (const catalog of [EN_STRINGS, AR_STRINGS]) {
@@ -636,7 +636,7 @@ describe("MobileV2InboundDockScreen localization (#302)", () => {
         formatFieldOpsTemplate(copy.ctaWithArrow, { cta: copy.stageCta["in-transit"] }, locale),
       );
       expect(leafTexts).toContain(
-        formatFieldOpsTemplate(copy.ctaWithArrow, { cta: strings.trips.sealVerify }, locale),
+        formatFieldOpsTemplate(copy.ctaWithArrow, { cta: strings.receiveSheet.checkSealCta }, locale),
       );
       expect(leafTexts).toContain(
         formatFieldOpsTemplate(copy.ctaWithArrow, { cta: copy.stageCta["gate-out"] }, locale),

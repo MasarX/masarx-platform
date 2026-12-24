@@ -99,7 +99,6 @@ export function MobileV2ReceiveSheet(
   const scannedLabel = formatMobileV2Number(props.scannedCount, displayLocale);
   const expectedLabel = formatMobileV2Number(props.expectedCount, displayLocale);
   const missingLabel = formatMobileV2Number(props.missingCount, displayLocale);
-  const surplusCount = props.surplusCount;
   const sealStep = props.step === "seal";
   const fieldValue = sealStep ? props.sealNo ?? "" : props.supplier;
   const onFieldChange = sealStep ? props.onSealNoChange : props.onSupplierChange;
@@ -268,8 +267,8 @@ export function MobileV2ReceiveSheet(
           <FxChip theme={theme} dense tone="warning">
             {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "missingChip", displayLocale, props.missingCount), { count: missingLabel }, displayLocale)}
           </FxChip>
-          {surplusCount === undefined ? null : <FxChip theme={theme} dense tone="info">
-            {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "surplusChip", displayLocale, surplusCount), { count: formatMobileV2Number(surplusCount, displayLocale) }, displayLocale)}
+          {props.surplusCount === undefined ? null : <FxChip theme={theme} dense tone="info">
+            {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "surplusChip", displayLocale, props.surplusCount), { count: formatMobileV2Number(props.surplusCount, displayLocale) }, displayLocale)}
           </FxChip>}
           <FxChip theme={theme} dense tone="success">
             {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "verifiedChip", displayLocale, props.verifiedCount), { count: verifiedLabel }, displayLocale)}

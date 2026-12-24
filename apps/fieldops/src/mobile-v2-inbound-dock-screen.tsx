@@ -87,14 +87,14 @@ function stageChipLabel(truck: MobileV2InboundTruck, strings: FieldOpsStrings): 
   return truck.stageLabel;
 }
 
-// Next-step CTA by stage key; "arrived" reuses trips.sealVerify.
+// Next-step CTA by stage key; "arrived" reuses the receive sheet's action.
 function stageCtaLabel(stage: MobileV2InboundStage, strings: FieldOpsStrings): string {
   const stageKey: string = stage;
   switch (stage) {
     case "in-transit":
       return strings.inboundDockScreen.stageCta["in-transit"];
     case "arrived":
-      return strings.trips.sealVerify;
+      return strings.receiveSheet.checkSealCta;
     case "gate-out":
       return strings.inboundDockScreen.stageCta["gate-out"];
     default:

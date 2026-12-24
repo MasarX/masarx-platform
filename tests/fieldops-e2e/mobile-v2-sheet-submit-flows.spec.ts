@@ -311,12 +311,10 @@ test("eod-recon sheet · primary CTA closes sheet", async ({ page }) => {
   await gotoGallery(page);
   await openSheet(page, "EOD recon");
 
-  // EOD recon may render either "Submit & sign off shift" (no issues)
-  // or "Sign off · with variances" (issues). Match either via the
-  // shared accessibility label.
+  // The day count has one action, named by its accessibility label.
   const submit = page
     .getByRole("button", {
-      name: /Submit and sign off shift|Submit shift with variances/i,
+      name: /Send end of day count/i,
     })
     .first();
   await expect(submit).toBeEnabled();
