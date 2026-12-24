@@ -315,6 +315,7 @@ function patchHtml(html, patch) {
   // Use absolute pathing so localized routes (e.g. /ar/) resolve shared assets.
   const brandBase = `${joinUrlPath(patch.assetBasePath, "brand")}/`;
   out = out.replace(/\.\.\/brand\//g, brandBase);
+  out = out.replace(/\.\.\/assets\//g, `${joinUrlPath(patch.assetBasePath, "assets")}/`);
 
   const cssHref = joinUrlPath(patch.assetBasePath, patch.cssFile);
   const extraCssTags = [];
@@ -338,9 +339,6 @@ function patchHtml(html, patch) {
   const scriptTags = [
     `<script defer src="${joinUrlPath(patch.assetBasePath, patch.runtimeFile)}"></script>`,
   ];
-  if (patch.lottieFile) {
-    scriptTags.push(`<script defer src="${joinUrlPath(patch.assetBasePath, patch.lottieFile)}"></script>`);
-  }
   if (patch.leafletFile) {
     scriptTags.push(`<script defer src="${joinUrlPath(patch.assetBasePath, patch.leafletFile)}"></script>`);
   }
@@ -372,8 +370,8 @@ function patchHtml(html, patch) {
 
   // Theme color meta tags.
   const headInserts = [
-    `  <meta name="theme-color" content="#070c16" media="(prefers-color-scheme: dark)" />`,
-    `  <meta name="theme-color" content="#f7f7ff" media="(prefers-color-scheme: light)" />`,
+    `  <meta name="theme-color" content="#062418" media="(prefers-color-scheme: dark)" />`,
+    `  <meta name="theme-color" content="#062418" media="(prefers-color-scheme: light)" />`,
     `  <link rel="apple-touch-icon" href="${joinUrlPath(patch.assetBasePath, "brand/apple-touch-icon.png")}" />`,
     `  <link rel="manifest" href="${joinUrlPath(patch.assetBasePath, "manifest.json")}" />`,
     `  <link rel="dns-prefetch" href="https://challenges.cloudflare.com" />`,
@@ -549,6 +547,9 @@ function buildHeaders({
     "/brand/*",
     "  Cache-Control: public, max-age=604800",
     "",
+    "/assets/*",
+    "  Cache-Control: public, max-age=604800",
+    "",
   ].join("\n");
 }
 
@@ -565,7 +566,8 @@ function buildRedirects() {
 
 function writeLandingAliases(outDir, html, segments = []) {
   if (!Array.isArray(segments) || !segments.length) return;
-  writeFile(path.join(outDir, ...segments, "index.html"), html);
+  // The driver pages share the home document and show only its driver section.
+  writeFile(path.join(outDir, ...segments, "index.html"), html.replace("<html ", '<html data-view="drivers" '));
 }
 
 function buildRobotsTxt(siteUrl) {
@@ -736,6 +738,7 @@ function main() {
   fs.mkdirSync(outDir, { recursive: true });
 
   copyDir(brandDir, path.join(outDir, "brand"));
+  copyDir(path.join(srcDir, "assets"), path.join(outDir, "assets"));
 
   const cssSource = readSharedUiTokenCss(repoRoot) +
     readText(path.join(srcDir, "app.css")) +
@@ -751,11 +754,6 @@ function main() {
   const leafletCssPath = path.join(repoRoot, "node_modules", "leaflet", "dist", "leaflet.css");
   const leafletJsPath = path.join(repoRoot, "node_modules", "leaflet", "dist", "leaflet.js");
 
-  // Read lottie-web light build
-  const lottiePath = path.join(repoRoot, "node_modules/lottie-web/build/player/lottie_light.min.js");
-  const lottieSrc = fs.existsSync(lottiePath) ? readText(lottiePath) : "";
-  const lottieFile = lottieSrc ? `lottie.${sha8(lottieSrc)}.js` : "";
-  if (lottieSrc) writeFile(path.join(outDir, lottieFile), lottieSrc);
   const leafletCssSrc = fs.existsSync(leafletCssPath) ? readText(leafletCssPath) : "";
   const leafletJsSrc = fs.existsSync(leafletJsPath) ? readText(leafletJsPath) : "";
   const leafletCssFile = leafletCssSrc ? `leaflet.${sha8(leafletCssSrc)}.css` : "";
@@ -813,7 +811,6 @@ function main() {
       contentFile,
       appFile,
       runtimeFile,
-      lottieFile,
       assetBasePath,
     }),
     landingI18n,
@@ -832,7 +829,6 @@ function main() {
       contentFile,
       appFile,
       runtimeFile,
-      lottieFile,
       assetBasePath,
     }).replace(
       /<html lang="en" dir="ltr"/,
@@ -854,7 +850,6 @@ function main() {
       contentFile,
       appFile,
       runtimeFile,
-      lottieFile,
       leafletCssFile,
       leafletFile,
       assetBasePath,
@@ -875,7 +870,6 @@ function main() {
       contentFile,
       appFile,
       runtimeFile,
-      lottieFile,
       leafletCssFile,
       leafletFile,
       assetBasePath,
@@ -937,8 +931,8 @@ function main() {
     description: "Last-mile delivery operations platform",
     start_url: "/",
     display: "browser",
-    theme_color: "#070c16",
-    background_color: "#070c16",
+    theme_color: "#062418",
+    background_color: "#062418",
     icons: [
       { src: joinUrlPath(assetBasePath, "brand/apple-touch-icon.png"), sizes: "180x180", type: "image/png" },
     ],
@@ -958,9 +952,6 @@ function main() {
     { label: "content.js", raw: contentSource.length, out: contentOut.length, file: contentFile },
     { label: "runtime.js", raw: runtimeSource.length, out: runtimeSource.length, file: runtimeFile },
   ];
-  if (lottieSrc) {
-    sizeReport.push({ label: "lottie.js", raw: lottieSrc.length, out: lottieSrc.length, file: lottieFile });
-  }
   if (leafletCssSrc) {
     sizeReport.push({ label: "leaflet.css", raw: leafletCssSrc.length, out: leafletCssSrc.length, file: leafletCssFile });
   }

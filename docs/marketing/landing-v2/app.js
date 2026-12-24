@@ -186,8 +186,8 @@
   const langToggle = document.querySelector('[data-lang-toggle]');
   const themeToggle = document.querySelector('[data-theme-toggle]');
   const motionToggle = document.querySelector('[data-motion-toggle]');
-  const heroSection = document.querySelector('.hero');
-  const tiltEls = [...document.querySelectorAll('[data-tilt]')];
+  const driversLinks = [...document.querySelectorAll('[data-drivers-href]')];
+  const quickTrackForm = document.querySelector('[data-track-quick]');
   const navToggle = document.querySelector('.nav-toggle');
   const navEl = document.querySelector('#nav-primary');
   const navLinks = [...document.querySelectorAll('.nav a[href^="#"]')];
@@ -234,6 +234,8 @@
   const trackShipmentTracking = document.querySelector('[data-track-shipment-tracking]');
   const trackShipmentClientRef = document.querySelector('[data-track-shipment-client-ref]');
   const trackShipmentCarrierRef = document.querySelector('[data-track-shipment-carrier-ref]');
+  const trackSummary = document.querySelector('[data-track-summary]');
+  const trackSteps = document.querySelector('[data-track-steps]');
   const trackShipmentStatus = document.querySelector('[data-track-shipment-status]');
   const trackShipmentService = document.querySelector('[data-track-shipment-service]');
   const trackShipmentPromise = document.querySelector('[data-track-shipment-promise]');
@@ -649,18 +651,6 @@
   function applyMotion(next) {
     root.dataset.motion = next;
     labelMotionToggle(root.lang || 'en');
-
-    if (next === 'off') {
-      // Entrance animations run once; show their targets so a later resume never leaves them hidden.
-      document.querySelectorAll('.reveal, [data-reveal]').forEach((el) => el.classList.add('is-inview'));
-      document.querySelectorAll('.compare-card, .cap-card, .grid-2 .card').forEach((el) => el.classList.add('is-card-visible'));
-      document.querySelectorAll('.step-card').forEach((el) => el.classList.add('is-step-visible'));
-      document.querySelectorAll('.step-connector').forEach((el) => el.classList.add('is-connector-drawn'));
-      tiltEls.forEach((el) => {
-        el.style.removeProperty('--rx');
-        el.style.removeProperty('--ry');
-      });
-    }
   }
 
   function applyRuntimeLinks() {
@@ -686,6 +676,11 @@
     trackHrefEls.forEach((el) => {
       el.setAttribute('href', href);
     });
+  }
+
+  function applyDriversLinks() {
+    const href = `${buildHomeHref(root.lang || 'en')}drivers/`;
+    driversLinks.forEach((el) => el.setAttribute('href', href));
   }
 
   function applyHomeLinks() {
@@ -1130,6 +1125,7 @@
   function revealDriverSection(options = {}) {
     const driverSection = document.getElementById('drivers');
     if (!driverSection) return;
+    root.dataset.view = 'drivers';
 
     const focusStatus = Boolean(options.focusStatus);
     const focusTarget = focusStatus
@@ -1600,6 +1596,10 @@
 
   // --- Public tracking ---
 
+  const TRACKING_STATUS_STEPS = ['picked_up', 'in_transit', 'out_for_delivery', 'delivered'];
+  const TRACKING_STATUS_TONES = {
+    delivered: 'done', failed: 'late', exception: 'risk', on_hold: 'risk', returned: 'ended', cancelled: 'ended', canceled: 'ended',
+  };
   const TRACKING_SESSION_KEY = 'masarx_tracking_session_v1';
 
   function resolveTrackingEndpoint() {
@@ -1631,6 +1631,7 @@
     const focusStage = active && active !== document.body ? active.closest('[data-track-stage]') : lastFocusedTrackingStage;
     const moveFocus = Boolean(focusStage && !focusStage.hidden && focusStage !== stages[stage]);
     state.trackingStage = stage;
+    trackingPage.dataset.trackView = stage;
     if (lookupStage) lookupStage.hidden = stage !== 'lookup';
     if (verifyStage) verifyStage.hidden = stage !== 'verify';
     if (resultsStage) resultsStage.hidden = stage !== 'results';
@@ -1895,6 +1896,23 @@
     setRescheduleAvailability(dates, reschedule.enabled, { preserveStatus });
   }
 
+  // The four steps show only for a status with a known place in them.
+  function renderTrackingProgress(status) {
+    const normalized = String(status || '').trim().toLowerCase();
+    if (trackSummary) trackSummary.dataset.tone = TRACKING_STATUS_TONES[normalized] || 'move';
+    if (!trackSteps) return;
+    const current = TRACKING_STATUS_STEPS.indexOf(normalized === 'failed' ? 'out_for_delivery' : normalized);
+    trackSteps.hidden = current < 0;
+    [...trackSteps.children].forEach((item, index) => {
+      const isLast = index === TRACKING_STATUS_STEPS.length - 1;
+      if (index < current || (index === current && isLast)) item.dataset.state = 'done';
+      else if (index === current) item.dataset.state = 'current';
+      else delete item.dataset.state;
+      if (index === current) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+  }
+
   function renderTrackingTimeline(items) {
     if (!trackTimeline) return;
     trackTimeline.innerHTML = '';
@@ -1936,6 +1954,7 @@
     if (trackShipmentClientRef) trackShipmentClientRef.textContent = shipment.client_reference_number || (getText('track_not_available', root.lang || 'en') || '');
     if (trackShipmentCarrierRef) trackShipmentCarrierRef.textContent = shipment.carrier_reference_number || (getText('track_not_available', root.lang || 'en') || '');
     if (trackShipmentStatus) trackShipmentStatus.textContent = resolveTrackingValueLabel('status', shipment.status);
+    renderTrackingProgress(shipment.status);
     if (trackShipmentService) trackShipmentService.textContent = shipment.service_type ? resolveTrackingValueLabel('service', shipment.service_type) : (getText('track_not_available', root.lang || 'en') || '');
     setBdiText(trackShipmentPromise, formatDateRange(
       shipment.promised_window_start_at,
@@ -1943,12 +1962,12 @@
       shipment.promised_delivery_date
     ));
     if (trackShipmentCreated) trackShipmentCreated.textContent = formatDate(shipment.created_at);
-    if (trackRecipientName) trackRecipientName.textContent = recipient.name || '';
-    if (trackRecipientPhone) trackRecipientPhone.textContent = recipient.phone || '';
-    if (trackRecipientEmail) trackRecipientEmail.textContent = recipient.email || '';
+    setBdiText(trackRecipientName, recipient.name);
+    setBdiText(trackRecipientPhone, recipient.phone);
+    setBdiText(trackRecipientEmail, recipient.email);
     if (trackAddressCity) trackAddressCity.textContent = address.city || (getText('track_not_available', root.lang || 'en') || '');
     if (trackAddressDistrict) trackAddressDistrict.textContent = address.district || (getText('track_not_available', root.lang || 'en') || '');
-    if (trackAddressShort) trackAddressShort.textContent = address.short_national_address || (getText('track_not_available', root.lang || 'en') || '');
+    setBdiText(trackAddressShort, address.short_national_address);
 
     renderTrackingTimeline(timeline);
     renderTrackingDates(actions?.reschedule || {}, { preserveStatus: preserveLanguageSwitchState });
@@ -4191,61 +4210,13 @@
     refreshFormStatusesForLang(next);
     applyTrackLinks();
     applyHomeLinks();
+    applyDriversLinks();
+    if (quickTrackForm) quickTrackForm.setAttribute('action', buildTrackHref(root.lang || 'en'));
     refreshTrackingUiForLang();
     refreshTrackingRequestsLinks();
     refreshDriverDocumentsUiForLang();
     setDriverReviewNote(state.driverReviewNote);
-
-    if (isMotionOn()) applyWordReveal();
   }
-
-  // --- Tilt micro-interaction ---
-
-  function setupTilt(el, { maxDeg = 5 } = {}) {
-    if (!el || !('requestAnimationFrame' in window)) return;
-    let raf = 0;
-
-    const reset = () => {
-      if (raf) {
-        window.cancelAnimationFrame(raf);
-        raf = 0;
-      }
-      el.style.removeProperty('--rx');
-      el.style.removeProperty('--ry');
-    };
-
-    el.addEventListener('pointermove', (e) => {
-      if (!isMotionOn()) return;
-      if (raf) return;
-      raf = window.requestAnimationFrame(() => {
-        raf = 0;
-        const rect = el.getBoundingClientRect();
-        const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-        const x = px - 0.5;
-        const y = py - 0.5;
-        const rx = (-y * maxDeg).toFixed(2);
-        const ry = (x * maxDeg).toFixed(2);
-        el.style.setProperty('--rx', `${rx}deg`);
-        el.style.setProperty('--ry', `${ry}deg`);
-        // C4: edge glow position
-        el.style.setProperty('--edge-x', `${(px * 100).toFixed(1)}%`);
-        el.style.setProperty('--edge-y', `${(py * 100).toFixed(1)}%`);
-      });
-    });
-
-    el.addEventListener('pointerleave', reset);
-    el.addEventListener('blur', reset);
-    el.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      reset();
-    });
-  }
-
-  // Apply data-w attributes as CSS custom properties (avoids inline styles for CSP).
-  document.querySelectorAll('.bar[data-w]').forEach((el) => {
-    el.style.setProperty('--w', el.dataset.w);
-  });
 
   // --- Mobile hamburger menu ---
 
@@ -4558,6 +4529,13 @@
       });
     }
 
+    // The address panel starts closed, so the map gets its size when the panel opens.
+    document.querySelector('[data-track-change="location"]')?.addEventListener('toggle', (e) => {
+      if (!e.target.open) return;
+      ensureTrackingMap('inline');
+      invalidateMap(mapControllers.inline);
+    });
+
     bindMapPicker(trackMapPicker);
     bindMapPicker(trackMapDialogPicker);
 
@@ -4625,102 +4603,19 @@
       trackCourierReverify.addEventListener('click', () => resetTrackingFlow({ clearReference: false, scroll: true }));
     }
     window.addEventListener('pagehide', () => invalidateTrackingRequests());
-    hydrateTrackingSession();
+    // A number typed in the home page box arrives in the address; keep it out of the history and shared links.
+    const quickReference = String(query.get('reference') || '').trim();
+    if (quickReference && trackLookupForm) {
+      saveTrackingSession('');
+      trackLookupForm.elements.reference.value = quickReference;
+      const url = new URL(window.location.href);
+      url.searchParams.delete('reference');
+      window.history.replaceState(window.history.state, '', url);
+    } else {
+      hydrateTrackingSession();
+    }
     syncMapPinUi();
   }
-  // Tilt micro-interaction.
-  tiltEls.forEach((el) => setupTilt(el, { maxDeg: 4 }));
-
-  // --- Scroll progress ---
-
-  if ('requestAnimationFrame' in window) {
-    let rafScroll = 0;
-
-    const updateScroll = () => {
-      const doc = document.documentElement;
-      const max = Math.max(1, doc.scrollHeight - window.innerHeight);
-      const scrollY = window.scrollY || doc.scrollTop || 0;
-      const next = Math.max(0, Math.min(1, scrollY / max));
-      root.style.setProperty('--scroll', next.toFixed(4));
-
-      // C2: parallax on hero
-      if (heroSection && isMotionOn()) {
-        const parallax = Math.min(scrollY, 600);
-        heroSection.style.setProperty('--parallax', parallax.toFixed(1));
-      }
-    };
-
-    const onScroll = () => {
-      if (rafScroll) return;
-      rafScroll = window.requestAnimationFrame(() => {
-        rafScroll = 0;
-        updateScroll();
-      });
-    };
-
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll);
-    updateScroll();
-  }
-
-  // --- Scroll reveal ---
-
-  let revealObserver = null;
-  const focusRevealObservers = [];
-
-  function unobserveFocusRevealed(el) {
-    if (!el) return;
-    if (revealObserver) revealObserver.unobserve(el);
-    focusRevealObservers.forEach(({ observer, target }) => {
-      if (target === el || el.contains(target)) observer.unobserve(target);
-    });
-  }
-
-  // Keyboard focus inside any reveal container marks it revealed at once and keeps it shown after focus leaves (#1888).
-  function revealForFocus(target) {
-    if (!(target instanceof Element)) return;
-    for (
-      let node = target.closest('.reveal, [data-reveal]');
-      node;
-      node = node.parentElement ? node.parentElement.closest('.reveal, [data-reveal]') : null
-    ) {
-      node.classList.add('is-inview', 'is-focus-revealed');
-      node.querySelectorAll('.compare-card, .cap-card, .grid-2 .card').forEach((card) => {
-        card.classList.add('is-card-visible', 'is-focus-revealed');
-      });
-      node.querySelectorAll('.step-card').forEach((step) => {
-        step.classList.add('is-step-visible', 'is-focus-revealed');
-      });
-      node.querySelectorAll('.step-connector').forEach((conn) => {
-        conn.classList.add('is-connector-drawn');
-      });
-      unobserveFocusRevealed(node);
-    }
-    const card = target.closest('.compare-card, .step-card, .cap-card, .grid-2 .card');
-    if (card) {
-      card.classList.add(card.classList.contains('step-card') ? 'is-step-visible' : 'is-card-visible', 'is-focus-revealed');
-    }
-  }
-
-  if (isMotionOn() && 'IntersectionObserver' in window) {
-    const revealEls = document.querySelectorAll('.reveal, [data-reveal]');
-    revealObserver = new IntersectionObserver((entries) => {
-      entries.forEach((e) => {
-        if (!e.isIntersecting) return;
-        e.target.classList.add('is-inview');
-        revealObserver.unobserve(e.target);
-      });
-    }, { threshold: 0.14 });
-    revealEls.forEach((el) => revealObserver.observe(el));
-  } else {
-    document.querySelectorAll('.reveal, [data-reveal]').forEach((el) => el.classList.add('is-inview'));
-  }
-
-  document.addEventListener('focusin', (e) => {
-    revealForFocus(e.target);
-  });
-  if (document.activeElement) revealForFocus(document.activeElement);
-
   // --- Smooth scroll with header offset ---
 
   const pageHeader = document.querySelector('.header');
@@ -4733,6 +4628,7 @@
     if ('ResizeObserver' in window) new ResizeObserver(updateScrollOffset).observe(pageHeader);
   }
   // Use the measured header offset without deferring the form's initial focus.
+  if (window.location.hash === '#drivers' && document.getElementById('drivers')) root.dataset.view = 'drivers';
   void applyDriverRoute();
 
   document.addEventListener('click', (e) => {
@@ -4743,6 +4639,12 @@
     if (!id) return;
     const target = document.getElementById(id);
     if (!target) return;
+    // The driver pages hide the home sections, so their links open the home page.
+    if (root.dataset.view === 'drivers' && target.closest('[data-home-view]')) {
+      e.preventDefault();
+      navigateTo(`${buildHomeHref(root.lang || 'en')}#${id}`);
+      return;
+    }
     e.preventDefault();
     const header = document.querySelector('.header');
     const offset = (header ? header.offsetHeight : 0) + 16;
@@ -4793,476 +4695,4 @@
       navSections.forEach((sec) => navObserver.observe(sec));
     }
   }
-
-  // --- Word-by-word hero text reveal ---
-
-  function splitIntoWords(el) {
-    if (!el) return;
-    const text = el.textContent || '';
-    const words = text.split(/\s+/).filter(Boolean);
-    el.textContent = '';
-    words.forEach((word, i) => {
-      if (i > 0) el.appendChild(document.createTextNode(' '));
-      const span = document.createElement('span');
-      span.className = 'word';
-      span.textContent = word;
-      span.style.setProperty('--word-i', String(i));
-      el.appendChild(span);
-    });
-  }
-
-  function applyWordReveal() {
-    const heroH1 = document.querySelector('.hero h1');
-    const heroP = document.querySelector('.hero-copy > p');
-    if (heroH1) splitIntoWords(heroH1);
-    if (heroP) splitIntoWords(heroP);
-  }
-
-  if (isMotionOn()) applyWordReveal();
-
-  // --- Animated number counters ---
-
-  function countUp(el, target, durationMs) {
-    if (!el) return;
-    const dur = durationMs || 900;
-    const start = performance.now();
-    const prefix = el.dataset.countPrefix || '';
-    const suffix = el.dataset.countSuffix || '';
-    const step = (now) => {
-      const t = Math.min(1, (now - start) / dur);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const current = Math.round(eased * target);
-      el.textContent = prefix + current + suffix;
-      if (t < 1) requestAnimationFrame(step);
-    };
-    el.textContent = prefix + '0' + suffix;
-    requestAnimationFrame(step);
-  }
-
-  function triggerCounters(container) {
-    if (!container) return;
-    const els = [...container.querySelectorAll('[data-count-to]')];
-    els.forEach((el, i) => {
-      if (el.dataset.counted === '1') return;
-      el.dataset.counted = '1';
-      const target = parseInt(el.dataset.countTo, 10) || 0;
-      if (!isMotionOn()) {
-        const prefix = el.dataset.countPrefix || '';
-        const suffix = el.dataset.countSuffix || '';
-        el.textContent = prefix + target + suffix;
-        return;
-      }
-      setTimeout(() => countUp(el, target, 900), i * 100);
-    });
-  }
-
-  // Trigger proof bar counters on scroll reveal.
-  if ('IntersectionObserver' in window) {
-    const proofBar = document.querySelector('.proof-bar');
-    if (proofBar) {
-      const proofObs = new IntersectionObserver((entries) => {
-        entries.forEach((e) => {
-          if (!e.isIntersecting) return;
-          triggerCounters(proofBar);
-          proofObs.unobserve(e.target);
-        });
-      }, { threshold: 0.3 });
-      proofObs.observe(proofBar);
-    }
-  }
-
-  // --- Lifecycle step stagger ---
-
-  document.querySelectorAll('.lifecycle-step').forEach((el, i) => {
-    el.style.setProperty('--lc-i', String(i));
-  });
-
-  // Immediately mark hero as in-view so lifecycle animation starts on page load
-  if (heroSection) heroSection.classList.add('is-inview');
-
-  // C7: Typewriter lifecycle replay
-  if (isMotionOn() && heroSection) {
-    let replayInterval = 0;
-    let typewriterRunning = false;
-
-    function typewriterMeta(el, text) {
-      return new Promise((resolve) => {
-        const startLang = root.lang || 'en';
-        el.textContent = '';
-        el.setAttribute('data-typing', '');
-        let i = 0;
-        const step = () => {
-          if ((root.lang || 'en') !== startLang) {
-            el.removeAttribute('data-typing');
-            resolve();
-            return;
-          }
-          if (i < text.length && isMotionOn()) {
-            el.textContent += text[i];
-            i++;
-            setTimeout(step, 25 + Math.random() * 20);
-          } else {
-            el.textContent = text;
-            el.removeAttribute('data-typing');
-            resolve();
-          }
-        };
-        step();
-      });
-    }
-
-    async function replayLifecycleTypewriter() {
-      if (typewriterRunning || !isMotionOn()) return;
-      typewriterRunning = true;
-      const steps = heroSection.querySelectorAll('.lifecycle-step');
-      if (!steps.length) { typewriterRunning = false; return; }
-
-      // Re-trigger step-in animation
-      steps.forEach((s) => {
-        s.style.removeProperty('animation');
-        void s.offsetHeight;
-        s.style.setProperty('animation', '');
-      });
-
-      // Type each meta sequentially
-      for (const step of steps) {
-        const meta = step.querySelector('.lifecycle-meta');
-        if (!meta) continue;
-        const lang = root.lang || 'en';
-        const key = meta.dataset.i18n;
-        const fullText = key ? getText(key, lang) : (meta.textContent || '');
-        if (fullText) {
-          await typewriterMeta(meta, fullText);
-          await new Promise((r) => setTimeout(r, 120));
-        }
-      }
-      typewriterRunning = false;
-    }
-
-    if ('IntersectionObserver' in window) {
-      const heroReplayObs = new IntersectionObserver((entries) => {
-        entries.forEach((e) => {
-          if (e.isIntersecting) {
-            replayInterval = window.setInterval(replayLifecycleTypewriter, 10000);
-          } else {
-            window.clearInterval(replayInterval);
-          }
-        });
-      }, { threshold: 0.2 });
-      heroReplayObs.observe(heroSection);
-    }
-  }
-
-  // --- Compare card entrance ---
-
-  if ('IntersectionObserver' in window) {
-    const compareSection = document.querySelector('#integration');
-    if (compareSection) {
-      const compareCards = [...compareSection.querySelectorAll('.compare-card')];
-      compareCards.forEach((card, i) => card.style.setProperty('--card-i', String(i)));
-
-      if (!isMotionOn()) {
-        compareCards.forEach((card) => card.classList.add('is-card-visible'));
-      } else {
-        if (!compareSection.classList.contains('is-focus-revealed')) {
-          const compareObs = new IntersectionObserver((entries) => {
-            entries.forEach((e) => {
-              if (!e.isIntersecting) return;
-              compareCards.forEach((card) => card.classList.add('is-card-visible'));
-              compareObs.unobserve(e.target);
-            });
-          }, { threshold: 0.12 });
-          compareObs.observe(compareSection);
-          focusRevealObservers.push({ observer: compareObs, target: compareSection });
-        }
-      }
-    }
-  }
-
-  // --- 3-step card entrance ---
-
-  if ('IntersectionObserver' in window) {
-    const stepsContainer = document.querySelector('.steps-three');
-    if (stepsContainer) {
-      const stepCards = [...stepsContainer.querySelectorAll('.step-card')];
-      stepCards.forEach((card, i) => card.style.setProperty('--step-i', String(i)));
-
-      const stepConnectors = [...stepsContainer.querySelectorAll('.step-connector')];
-
-      if (!isMotionOn()) {
-        stepCards.forEach((s) => s.classList.add('is-step-visible'));
-        stepConnectors.forEach((c) => c.classList.add('is-connector-drawn'));
-      } else {
-        if (!stepsContainer.closest('.is-focus-revealed')) {
-          const stepObs = new IntersectionObserver((entries) => {
-            entries.forEach((e) => {
-              if (!e.isIntersecting) return;
-              stepCards.forEach((card) => card.classList.add('is-step-visible'));
-              // C5: draw connector lines after step cards appear
-              stepConnectors.forEach((conn, ci) => {
-                setTimeout(() => conn.classList.add('is-connector-drawn'), (ci + 1) * 200 + 300);
-              });
-              stepObs.unobserve(e.target);
-            });
-          }, { threshold: 0.12 });
-          stepObs.observe(stepsContainer);
-          focusRevealObservers.push({ observer: stepObs, target: stepsContainer });
-        }
-      }
-    }
-  }
-
-  // --- Capability card stagger entrance ---
-
-  if ('IntersectionObserver' in window) {
-    const capSection = document.querySelector('#capabilities');
-    if (capSection) {
-      const capCards = [...capSection.querySelectorAll('.cap-card')];
-      capCards.forEach((card, i) => card.style.setProperty('--cap-i', String(i)));
-
-      if (!isMotionOn()) {
-        capCards.forEach((card) => card.classList.add('is-card-visible'));
-      } else {
-        if (!capSection.classList.contains('is-focus-revealed')) {
-          const capObs = new IntersectionObserver((entries) => {
-            entries.forEach((e) => {
-              if (!e.isIntersecting) return;
-              capCards.forEach((card) => card.classList.add('is-card-visible'));
-              capObs.unobserve(e.target);
-            });
-          }, { threshold: 0.12 });
-          capObs.observe(capSection);
-          focusRevealObservers.push({ observer: capObs, target: capSection });
-        }
-      }
-    }
-  }
-
-  // --- Grid card stagger entrance ---
-
-  if (isMotionOn() && 'IntersectionObserver' in window) {
-    const grids = document.querySelectorAll('.grid-2');
-    grids.forEach((grid) => {
-      const cards = [...grid.querySelectorAll('.card')];
-      cards.forEach((card, i) => card.style.setProperty('--card-i', String(i)));
-    });
-
-    const cardObs = new IntersectionObserver((entries) => {
-      entries.forEach((e) => {
-        if (!e.isIntersecting) return;
-        const section = e.target;
-        const cards = [...section.querySelectorAll('.grid-2 .card')];
-        cards.forEach((card) => card.classList.add('is-card-visible'));
-        cardObs.unobserve(section);
-      });
-    }, { threshold: 0.12 });
-
-    document.querySelectorAll('.section.reveal').forEach((s) => {
-      if (!s.classList.contains('is-focus-revealed') && s.querySelectorAll('.grid-2 .card').length) {
-        cardObs.observe(s);
-        focusRevealObservers.push({ observer: cardObs, target: s });
-      }
-    });
-  }
-
-  // --- Floating CTA on scroll ---
-
-  if ('IntersectionObserver' in window) {
-    const floatCta = document.querySelector('[data-float-cta]');
-    const contactSection = document.querySelector('#contact');
-    if (floatCta && heroSection && contactSection) {
-      let heroVisible = true;
-      let contactVisible = false;
-
-      const floatLink = floatCta.querySelector('a');
-      // Never hide the float while it holds focus (WCAG 2.4.11, #1427); focusout re-evaluates.
-      const updateFloat = () => {
-        const show = (!heroVisible && !contactVisible) || floatCta.contains(document.activeElement);
-        floatCta.classList.toggle('is-visible', show);
-        floatCta.setAttribute('aria-hidden', String(!show));
-        if (floatLink) floatLink.setAttribute('tabindex', show ? '0' : '-1');
-      };
-      floatCta.addEventListener('focusout', updateFloat);
-
-      const heroVisObs = new IntersectionObserver((entries) => {
-        entries.forEach((e) => { heroVisible = e.isIntersecting; updateFloat(); });
-      }, { threshold: 0 });
-
-      const contactObs = new IntersectionObserver((entries) => {
-        entries.forEach((e) => { contactVisible = e.isIntersecting; updateFloat(); });
-      }, { threshold: 0 });
-
-      heroVisObs.observe(heroSection);
-      contactObs.observe(contactSection);
-    }
-  }
-
-  // --- Form shake on invalid submit ---
-
-  if (contactForm) {
-    contactForm.addEventListener('invalid', () => {
-      if (!isMotionOn()) return;
-      contactForm.classList.add('form-shake');
-    }, true);
-
-    contactForm.addEventListener('animationend', (e) => {
-      if (e.animationName === 'shake') contactForm.classList.remove('form-shake');
-    });
-  }
-
-  // --- C1: Mouse-reactive aurora ---
-
-  if (isMotionOn() && window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
-    let auroraRaf = 0;
-    document.body.addEventListener('pointermove', (e) => {
-      if (auroraRaf) return;
-      auroraRaf = requestAnimationFrame(() => {
-        auroraRaf = 0;
-        const x = ((e.clientX / window.innerWidth) - 0.5) * 30;
-        const y = ((e.clientY / window.innerHeight) - 0.5) * 30;
-        document.body.style.setProperty('--aurora-x', `${x.toFixed(1)}px`);
-        document.body.style.setProperty('--aurora-y', `${y.toFixed(1)}px`);
-      });
-    });
-  }
-
-  // --- C3: Cursor-following glow on primary buttons ---
-
-  if (isMotionOn() && window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
-    document.querySelectorAll('.btn-primary').forEach((btn) => {
-      let btnRaf = 0;
-      btn.addEventListener('pointermove', (e) => {
-        if (btnRaf) return;
-        btnRaf = requestAnimationFrame(() => {
-          btnRaf = 0;
-          const rect = btn.getBoundingClientRect();
-          const gx = e.clientX - rect.left;
-          const gy = e.clientY - rect.top;
-          btn.style.setProperty('--glow-x', `${gx.toFixed(0)}px`);
-          btn.style.setProperty('--glow-y', `${gy.toFixed(0)}px`);
-        });
-      });
-    });
-  }
-
-  // --- Lottie animations ---
-
-  // Inline animation data (Bodymovin JSON format)
-  const HERO_FLOW_DATA = {
-    v: '5.7.4', fr: 30, ip: 0, op: 90, w: 400, h: 200,
-    layers: [
-      // Node 1
-      { ty: 4, nm: 'n1', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 1, k: [{ t: 0, s: [60], e: [100] }, { t: 30, s: [100], e: [60] }, { t: 60, s: [60] }] }, p: { a: 0, k: [60, 100, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'el', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [24, 24] } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 1] }, w: { a: 0, k: 2 } }, { ty: 'fl', c: { a: 0, k: [0.31, 0.27, 0.90, 0.15] } }] },
-      // Node 2
-      { ty: 4, nm: 'n2', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 1, k: [{ t: 15, s: [60], e: [100] }, { t: 45, s: [100], e: [60] }, { t: 75, s: [60] }] }, p: { a: 0, k: [160, 70, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'el', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [24, 24] } }, { ty: 'st', c: { a: 0, k: [0.06, 0.73, 0.51, 1] }, w: { a: 0, k: 2 } }, { ty: 'fl', c: { a: 0, k: [0.06, 0.73, 0.51, 0.15] } }] },
-      // Node 3
-      { ty: 4, nm: 'n3', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 1, k: [{ t: 30, s: [60], e: [100] }, { t: 60, s: [100], e: [60] }, { t: 90, s: [60] }] }, p: { a: 0, k: [260, 130, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'el', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [24, 24] } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 1] }, w: { a: 0, k: 2 } }, { ty: 'fl', c: { a: 0, k: [0.31, 0.27, 0.90, 0.15] } }] },
-      // Node 4
-      { ty: 4, nm: 'n4', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 1, k: [{ t: 45, s: [60], e: [100] }, { t: 75, s: [100], e: [60] }, { t: 90, s: [60] }] }, p: { a: 0, k: [340, 80, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'el', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [24, 24] } }, { ty: 'st', c: { a: 0, k: [0.06, 0.73, 0.51, 1] }, w: { a: 0, k: 2 } }, { ty: 'fl', c: { a: 0, k: [0.06, 0.73, 0.51, 0.15] } }] },
-      // Path 1→2
-      { ty: 4, nm: 'p12', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 0, k: 50 }, p: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'sh', ks: { a: 0, k: { v: [[60, 100], [160, 70]], i: [[0, 0], [0, 0]], o: [[40, -20], [0, 0]], c: false } } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 0.5] }, w: { a: 0, k: 1.5 }, d: [{ n: 'd', nm: 'dash', v: { a: 0, k: 4 } }, { n: 'g', nm: 'gap', v: { a: 0, k: 4 } }, { n: 'o', nm: 'offset', v: { a: 1, k: [{ t: 0, s: [0], e: [-40] }, { t: 90, s: [-40] }] } }] }, { ty: 'tm', s: { a: 1, k: [{ t: 0, s: [0], e: [0] }, { t: 20, s: [0] }] }, e: { a: 1, k: [{ t: 0, s: [0], e: [100] }, { t: 20, s: [100] }] } }] },
-      // Path 2→3
-      { ty: 4, nm: 'p23', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 0, k: 50 }, p: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'sh', ks: { a: 0, k: { v: [[160, 70], [260, 130]], i: [[0, 0], [0, 0]], o: [[40, 20], [0, 0]], c: false } } }, { ty: 'st', c: { a: 0, k: [0.06, 0.73, 0.51, 0.5] }, w: { a: 0, k: 1.5 }, d: [{ n: 'd', nm: 'dash', v: { a: 0, k: 4 } }, { n: 'g', nm: 'gap', v: { a: 0, k: 4 } }, { n: 'o', nm: 'offset', v: { a: 1, k: [{ t: 0, s: [0], e: [-40] }, { t: 90, s: [-40] }] } }] }, { ty: 'tm', s: { a: 1, k: [{ t: 10, s: [0], e: [0] }, { t: 30, s: [0] }] }, e: { a: 1, k: [{ t: 10, s: [0], e: [100] }, { t: 30, s: [100] }] } }] },
-      // Path 3→4
-      { ty: 4, nm: 'p34', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 0, k: 50 }, p: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'sh', ks: { a: 0, k: { v: [[260, 130], [340, 80]], i: [[0, 0], [0, 0]], o: [[30, -20], [0, 0]], c: false } } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 0.5] }, w: { a: 0, k: 1.5 }, d: [{ n: 'd', nm: 'dash', v: { a: 0, k: 4 } }, { n: 'g', nm: 'gap', v: { a: 0, k: 4 } }, { n: 'o', nm: 'offset', v: { a: 1, k: [{ t: 0, s: [0], e: [-40] }, { t: 90, s: [-40] }] } }] }, { ty: 'tm', s: { a: 1, k: [{ t: 20, s: [0], e: [0] }, { t: 40, s: [0] }] }, e: { a: 1, k: [{ t: 20, s: [0], e: [100] }, { t: 40, s: [100] }] } }] },
-    ],
-  };
-
-  const STEP_CONNECT_DATA = {
-    v: '5.7.4', fr: 30, ip: 0, op: 60, w: 200, h: 80,
-    layers: [
-      // Bracket sliding in
-      { ty: 4, nm: 'bracket', ip: 0, op: 60, st: 0, sr: 1, ks: { o: { a: 0, k: 100 }, p: { a: 1, k: [{ t: 0, s: [-20, 40, 0], e: [30, 40, 0] }, { t: 15, s: [30, 40, 0] }] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'sh', ks: { a: 0, k: { v: [[8, -12], [0, -12], [0, 12], [8, 12]], i: [[0, 0], [0, 0], [0, 0], [0, 0]], o: [[0, 0], [0, 0], [0, 0], [0, 0]], c: false } } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 1] }, w: { a: 0, k: 2.5 } }] },
-      // Arrow path
-      { ty: 4, nm: 'arrow', ip: 0, op: 60, st: 0, sr: 1, ks: { o: { a: 0, k: 80 }, p: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'sh', ks: { a: 0, k: { v: [[50, 40], [130, 40]], i: [[0, 0], [0, 0]], o: [[0, 0], [0, 0]], c: false } } }, { ty: 'st', c: { a: 0, k: [0.06, 0.73, 0.51, 1] }, w: { a: 0, k: 2 }, d: [{ n: 'd', nm: 'dash', v: { a: 0, k: 6 } }, { n: 'g', nm: 'gap', v: { a: 0, k: 4 } }, { n: 'o', nm: 'offset', v: { a: 1, k: [{ t: 0, s: [0], e: [-30] }, { t: 60, s: [-30] }] } }] }, { ty: 'tm', s: { a: 0, k: 0 }, e: { a: 1, k: [{ t: 8, s: [0], e: [100] }, { t: 25, s: [100] }] } }] },
-      // Endpoint circle
-      { ty: 4, nm: 'endpoint', ip: 0, op: 60, st: 0, sr: 1, ks: { o: { a: 0, k: 100 }, p: { a: 0, k: [155, 40, 0] }, s: { a: 1, k: [{ t: 25, s: [80, 80], e: [110, 110] }, { t: 35, s: [110, 110], e: [100, 100] }, { t: 42, s: [100, 100] }] } }, shapes: [{ ty: 'el', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [20, 20] } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 1] }, w: { a: 0, k: 2 } }, { ty: 'fl', c: { a: 0, k: [0.31, 0.27, 0.90, 0.2] } }] },
-    ],
-  };
-
-  const STEP_CONFIGURE_DATA = {
-    v: '5.7.4', fr: 30, ip: 0, op: 90, w: 200, h: 80, _loop: false,
-    layers: [
-      // Source field 1
-      { ty: 4, nm: 'sf1', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 0, k: 100 }, p: { a: 0, k: [30, 20, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'rc', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [40, 10] }, r: { a: 0, k: 3 } }, { ty: 'fl', c: { a: 0, k: [0.31, 0.27, 0.90, 0.3] } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 0.6] }, w: { a: 0, k: 1 } }] },
-      // Source field 2
-      { ty: 4, nm: 'sf2', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 0, k: 100 }, p: { a: 0, k: [30, 40, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'rc', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [40, 10] }, r: { a: 0, k: 3 } }, { ty: 'fl', c: { a: 0, k: [0.31, 0.27, 0.90, 0.3] } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 0.6] }, w: { a: 0, k: 1 } }] },
-      // Source field 3
-      { ty: 4, nm: 'sf3', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 0, k: 100 }, p: { a: 0, k: [30, 60, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'rc', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [40, 10] }, r: { a: 0, k: 3 } }, { ty: 'fl', c: { a: 0, k: [0.31, 0.27, 0.90, 0.3] } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 0.6] }, w: { a: 0, k: 1 } }] },
-      // Target field 1
-      { ty: 4, nm: 'tf1', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 0, k: 100 }, p: { a: 0, k: [170, 20, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'rc', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [40, 10] }, r: { a: 0, k: 3 } }, { ty: 'fl', c: { a: 0, k: [0.06, 0.73, 0.51, 0.3] } }, { ty: 'st', c: { a: 0, k: [0.06, 0.73, 0.51, 0.6] }, w: { a: 0, k: 1 } }] },
-      // Target field 2
-      { ty: 4, nm: 'tf2', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 0, k: 100 }, p: { a: 0, k: [170, 40, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'rc', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [40, 10] }, r: { a: 0, k: 3 } }, { ty: 'fl', c: { a: 0, k: [0.06, 0.73, 0.51, 0.3] } }, { ty: 'st', c: { a: 0, k: [0.06, 0.73, 0.51, 0.6] }, w: { a: 0, k: 1 } }] },
-      // Target field 3
-      { ty: 4, nm: 'tf3', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 0, k: 100 }, p: { a: 0, k: [170, 60, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'rc', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [40, 10] }, r: { a: 0, k: 3 } }, { ty: 'fl', c: { a: 0, k: [0.06, 0.73, 0.51, 0.3] } }, { ty: 'st', c: { a: 0, k: [0.06, 0.73, 0.51, 0.6] }, w: { a: 0, k: 1 } }] },
-      // Mapping line 1
-      { ty: 4, nm: 'ml1', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 1, k: [{ t: 20, s: [0], e: [80] }, { t: 35, s: [80] }] }, p: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'sh', ks: { a: 0, k: { v: [[50, 20], [150, 20]], i: [[0, 0], [0, 0]], o: [[0, 0], [0, 0]], c: false } } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 0.7] }, w: { a: 0, k: 1.5 } }, { ty: 'tm', s: { a: 0, k: 0 }, e: { a: 1, k: [{ t: 20, s: [0], e: [100] }, { t: 40, s: [100] }] } }] },
-      // Mapping line 2
-      { ty: 4, nm: 'ml2', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 1, k: [{ t: 30, s: [0], e: [80] }, { t: 45, s: [80] }] }, p: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'sh', ks: { a: 0, k: { v: [[50, 40], [150, 40]], i: [[0, 0], [0, 0]], o: [[0, 0], [0, 0]], c: false } } }, { ty: 'st', c: { a: 0, k: [0.06, 0.73, 0.51, 0.7] }, w: { a: 0, k: 1.5 } }, { ty: 'tm', s: { a: 0, k: 0 }, e: { a: 1, k: [{ t: 30, s: [0], e: [100] }, { t: 50, s: [100] }] } }] },
-      // Mapping line 3
-      { ty: 4, nm: 'ml3', ip: 0, op: 90, st: 0, sr: 1, ks: { o: { a: 1, k: [{ t: 40, s: [0], e: [80] }, { t: 55, s: [80] }] }, p: { a: 0, k: [0, 0, 0] }, s: { a: 0, k: [100, 100] } }, shapes: [{ ty: 'sh', ks: { a: 0, k: { v: [[50, 60], [150, 60]], i: [[0, 0], [0, 0]], o: [[0, 0], [0, 0]], c: false } } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 0.7] }, w: { a: 0, k: 1.5 } }, { ty: 'tm', s: { a: 0, k: 0 }, e: { a: 1, k: [{ t: 40, s: [0], e: [100] }, { t: 60, s: [100] }] } }] },
-    ],
-  };
-
-  const STEP_GOLIVE_DATA = {
-    v: '5.7.4', fr: 30, ip: 0, op: 75, w: 200, h: 80,
-    layers: [
-      // Center dot
-      { ty: 4, nm: 'center', ip: 0, op: 75, st: 0, sr: 1, ks: { o: { a: 0, k: 100 }, p: { a: 0, k: [100, 40, 0] }, s: { a: 1, k: [{ t: 0, s: [100, 100], e: [115, 115] }, { t: 15, s: [115, 115], e: [100, 100] }, { t: 30, s: [100, 100], e: [115, 115] }, { t: 45, s: [115, 115], e: [100, 100] }, { t: 60, s: [100, 100] }] } }, shapes: [{ ty: 'el', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [12, 12] } }, { ty: 'fl', c: { a: 0, k: [0.31, 0.27, 0.90, 1] } }] },
-      // Ring 1
-      { ty: 4, nm: 'r1', ip: 0, op: 75, st: 0, sr: 1, ks: { o: { a: 1, k: [{ t: 0, s: [70], e: [0] }, { t: 25, s: [0] }] }, p: { a: 0, k: [100, 40, 0] }, s: { a: 1, k: [{ t: 0, s: [40, 40], e: [200, 200] }, { t: 25, s: [200, 200] }] } }, shapes: [{ ty: 'el', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [30, 30] } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 0.6] }, w: { a: 0, k: 1.5 } }] },
-      // Ring 2
-      { ty: 4, nm: 'r2', ip: 10, op: 75, st: 10, sr: 1, ks: { o: { a: 1, k: [{ t: 10, s: [70], e: [0] }, { t: 35, s: [0] }] }, p: { a: 0, k: [100, 40, 0] }, s: { a: 1, k: [{ t: 10, s: [40, 40], e: [200, 200] }, { t: 35, s: [200, 200] }] } }, shapes: [{ ty: 'el', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [30, 30] } }, { ty: 'st', c: { a: 0, k: [0.06, 0.73, 0.51, 0.5] }, w: { a: 0, k: 1.5 } }] },
-      // Ring 3
-      { ty: 4, nm: 'r3', ip: 20, op: 75, st: 20, sr: 1, ks: { o: { a: 1, k: [{ t: 20, s: [70], e: [0] }, { t: 45, s: [0] }] }, p: { a: 0, k: [100, 40, 0] }, s: { a: 1, k: [{ t: 20, s: [40, 40], e: [200, 200] }, { t: 45, s: [200, 200] }] } }, shapes: [{ ty: 'el', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [30, 30] } }, { ty: 'st', c: { a: 0, k: [0.31, 0.27, 0.90, 0.4] }, w: { a: 0, k: 1.5 } }] },
-    ],
-  };
-
-  function initLottie() {
-    if (typeof lottie === 'undefined') return;
-
-    const animations = {
-      'hero-flow': HERO_FLOW_DATA,
-      'step-connect': STEP_CONNECT_DATA,
-      'step-configure': STEP_CONFIGURE_DATA,
-      'step-golive': STEP_GOLIVE_DATA,
-    };
-
-    document.querySelectorAll('[data-lottie]').forEach((container) => {
-      const key = container.dataset.lottie;
-      const data = animations[key];
-      if (!data) return;
-
-      const loopAnim = data._loop !== false;
-
-      const anim = lottie.loadAnimation({
-        container,
-        renderer: 'svg',
-        loop: loopAnim,
-        autoplay: false,
-        animationData: data,
-      });
-
-      // Lazy-play on scroll
-      if ('IntersectionObserver' in window) {
-        const obs = new IntersectionObserver((entries) => {
-          entries.forEach((e) => {
-            if (e.isIntersecting && isMotionOn()) {
-              anim.play();
-            } else {
-              anim.pause();
-            }
-          });
-        }, { threshold: 0.2 });
-        obs.observe(container);
-      }
-
-      // Respect motion-off
-      if (!isMotionOn()) {
-        anim.goToAndStop(anim.totalFrames - 1, true);
-      }
-    });
-  }
-
-  initLottie();
 })();

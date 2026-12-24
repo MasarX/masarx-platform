@@ -4,357 +4,261 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" data-i18n-meta="meta_description" content="One API to run your entire last-mile operation. MasarX plugs into your existing systems — send delivery data however you already send it. We map, process, and automate everything." />
+    <meta name="description" data-i18n-meta="meta_description" content="MasarX runs last-mile delivery from pickup to proof: orders, dispatch, drivers and customer tracking, in Arabic and English." />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="MasarX" />
-    <meta property="og:title" data-i18n-meta="meta_title" content="MasarX - Zero-friction last-mile delivery integration" />
-    <meta property="og:description" data-i18n-meta="meta_description" content="One API to run your entire last-mile operation. MasarX plugs into your existing systems — send delivery data however you already send it. We map, process, and automate everything." />
+    <meta property="og:title" data-i18n-meta="meta_title" content="MasarX - Every delivery on one live map" />
+    <meta property="og:description" data-i18n-meta="meta_description" content="MasarX runs last-mile delivery from pickup to proof: orders, dispatch, drivers and customer tracking, in Arabic and English." />
     <meta property="og:image" content="../brand/masarx-mark-a.svg" />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" data-i18n-meta="meta_title" content="MasarX - Zero-friction last-mile delivery integration" />
-    <meta name="twitter:description" data-i18n-meta="meta_description" content="One API to run your entire last-mile operation. MasarX plugs into your existing systems — send delivery data however you already send it. We map, process, and automate everything." />
+    <meta name="twitter:title" data-i18n-meta="meta_title" content="MasarX - Every delivery on one live map" />
+    <meta name="twitter:description" data-i18n-meta="meta_description" content="MasarX runs last-mile delivery from pickup to proof: orders, dispatch, drivers and customer tracking, in Arabic and English." />
     <meta name="twitter:image" content="../brand/masarx-mark-a.svg" />
 
-    <title data-i18n="meta_title">MasarX - Zero-friction last-mile delivery integration</title>
+    <title data-i18n="meta_title">MasarX - Every delivery on one live map</title>
     <link rel="icon" href="../brand/masarx-favicon.svg" />
     <script>
       document.documentElement.classList.add('js');
     </script>
+    <link rel="preload" href="../assets/readex-pro-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="./app.css" />
   </head>
   <body>
     <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
 
     <header class="header">
-      <div class="container">
-        <div class="header-row">
-          <a class="brand" href="#" aria-label="MasarX">
-            <img class="brand-mark" src="../brand/masarx-mark-a.svg" alt="" fetchpriority="high" />
-            <span class="brand-name">MasarX</span>
-          </a>
+      <div class="container header-row">
+        <a class="brand" href="/" data-home-href aria-label="MasarX">
+          <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11"/><path d="M10 29V13l10 10 10-10v16"/><circle cx="30" cy="29" r="4.6"/></svg>
+          <span class="brand-name">MasarX</span>
+        </a>
 
-          <button class="btn btn-ghost nav-toggle" type="button" aria-expanded="false" aria-controls="nav-primary" aria-label="Menu" data-i18n-aria="nav_menu_aria">
+        <nav class="nav" id="nav-primary" aria-label="Primary" data-i18n-aria="nav_primary_aria">
+          <a href="#how" data-i18n="nav_how">How it works</a>
+          <a href="#capabilities" data-i18n="nav_setup">Set it up</a>
+          <a href="#integration" data-i18n="nav_connect">Connect</a>
+          <a href="#faq" data-i18n="nav_faq">Questions</a>
+          <a href="/track/" data-track-href data-i18n="nav_track">Track shipment</a>
+          <a href="/drivers/" data-drivers-href data-i18n="nav_drivers">Drivers</a>
+        </nav>
+
+        <div class="header-actions">
+          <button class="btn btn-ghost" type="button" data-lang-toggle>AR</button>
+          <a class="btn btn-ghost" href="#" data-runtime-href="appUrl" data-runtime-hide-empty="1" hidden data-i18n="cta_login">Log in</a>
+          <a class="btn btn-primary" href="#contact" data-i18n="cta_contact_sales">Contact sales</a>
+          <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-primary" aria-label="Menu" data-i18n-aria="nav_menu_aria">
             <span class="nav-toggle-icon" aria-hidden="true"></span>
           </button>
-
-          <nav class="nav" id="nav-primary" aria-label="Primary" data-i18n-aria="nav_primary_aria">
-            <a href="#product" data-i18n="nav_product">Product</a>
-            <a href="#how" data-i18n="nav_how">How it works</a>
-            <a href="#who" data-i18n="nav_who">Who it's for</a>
-            <a href="#drivers" data-i18n="nav_drivers">Drivers</a>
-            <a href="#enterprise" data-i18n="nav_enterprise">Enterprise</a>
-            <a href="/track/" data-track-href data-i18n="nav_track">Track shipment</a>
-            <a href="#faq" data-i18n="nav_faq">FAQ</a>
-            <a href="#contact" data-i18n="nav_contact_sales">Contact sales</a>
-          </nav>
-
-          <div class="header-actions">
-            <button class="btn btn-ghost btn-theme" type="button" data-theme-toggle>Dark</button>
-            <button class="btn btn-ghost" type="button" data-motion-toggle hidden>Pause motion</button>
-            <button class="btn btn-ghost" type="button" data-lang-toggle>AR</button>
-            <a class="btn btn-secondary btn-track-top" href="/track/" data-track-href data-i18n="nav_track">Track shipment</a>
-            <a class="btn btn-secondary" href="#" data-runtime-href="appUrl" data-runtime-hide-empty="1" hidden data-i18n="cta_login">Log in</a>
-            <a class="btn btn-primary" href="#contact" data-i18n="cta_contact_sales">Contact sales</a>
-          </div>
         </div>
       </div>
     </header>
 
     <main id="main">
-      <section class="hero reveal" id="product" data-reveal>
-        <div class="container hero-grid">
-          <div class="lottie-hero" data-lottie="hero-flow" aria-hidden="true"></div>
-          <div class="hero-copy">
-            <div class="eyebrow" data-i18n="hero_eyebrow">Zero-code last-mile integration</div>
-            <h1 data-i18n="hero_h1">Connect delivery systems with configurable webhooks</h1>
-            <p data-i18n="hero_sub">Connect your systems to MasarX and start managing deliveries immediately. No waiting for carriers or partners to integrate — we handle the last mile from your side.</p>
-
+      <div data-home-view>
+        <section class="hero" id="product">
+          <div class="hero-art">
+            <picture>
+              <source media="(max-width: 760px)" srcset="../assets/hero-phone.webp" width="860" height="1600" />
+              <img src="../assets/hero.webp" width="1920" height="914" alt="" fetchpriority="high" />
+            </picture>
+            <svg class="hero-route" viewBox="0 0 2000 952" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path class="is-flow" d="M1425 952L1190 560L1112 442"/></svg>
+          </div>
+          <div class="container hero-copy">
+            <h1 data-i18n="hero_h1">Every delivery, on one live map</h1>
+            <p data-i18n="hero_sub">Pickup, sorting, dispatch, delivery and cash, in Arabic and English.</p>
             <div class="hero-ctas">
-              <a class="btn btn-primary" href="#contact" data-i18n="cta_contact_sales">Contact sales</a>
-              <a class="btn btn-secondary" href="#how" data-i18n="cta_explore">See how it works</a>
-            </div>
-
-            <div class="badge-row" role="group" aria-label="Key highlights" data-i18n-aria="badge_row_aria">
-              <span class="badge" data-i18n="badge_zero_code">Zero-code integration</span>
-              <span class="badge" data-i18n="badge_minutes">Configurable webhook setup</span>
-              <span class="badge" data-i18n="badge_adapts">Adapts to your systems</span>
-              <span class="badge" data-i18n="badge_plugins">AI plugins anywhere</span>
+              <a class="btn btn-primary btn-lg" href="#contact" data-i18n="cta_contact_sales">Contact sales</a>
+              <a class="btn btn-glass btn-lg" href="#how" data-i18n="cta_explore">See how it works</a>
             </div>
           </div>
+          <div class="container hero-foot">
+            <form class="quick-track" action="/track/" method="get" data-track-quick novalidate>
+              <label>
+                <span data-i18n="quick_track_label">Waiting for a parcel?</span>
+                <input type="search" name="reference" autocomplete="off" data-i18n-placeholder="quick_track_placeholder" placeholder="Tracking number" />
+              </label>
+              <button class="btn btn-primary" type="submit" data-i18n="quick_track_submit">Track</button>
+            </form>
+          </div>
+        </section>
 
-          <div class="card hero-visual" data-tilt>
-            <div class="lifecycle-feed" aria-label="Order lifecycle preview" data-i18n-aria="lifecycle_aria">
-              <div class="lifecycle-header">
-                <strong data-i18n="lifecycle_title">Order ORD-4821</strong>
-                <span class="lifecycle-live" data-i18n="lifecycle_live">Processing</span>
-              </div>
-              <div class="lifecycle-steps">
-                <div class="lifecycle-step" data-lifecycle-step="0">
-                  <span class="lifecycle-dot done"></span>
-                  <div class="lifecycle-content">
-                    <svg class="lc-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="14" cy="10" r="5" stroke="currentColor" stroke-width="1.5" class="draw"/><path d="M2 10h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" class="slide-in"/></svg>
-                    <strong data-i18n="lc_1_title">Webhook received</strong>
-                    <span class="lifecycle-meta" data-i18n="lc_1_meta">POST /ingest — 2ms</span>
-                  </div>
+        <section class="section" id="how">
+          <div class="container">
+            <h2 class="section-title is-center" data-i18n="how_title">Follow one parcel</h2>
+            <ol class="steps">
+              <li class="step">
+                <span class="step-num" aria-hidden="true">1</span>
+                <div class="step-copy">
+                  <h3 data-i18n="step_send_title">Send</h3>
+                  <p data-i18n="step_send_text">Type an order, upload a file or connect your store.</p>
                 </div>
-                <div class="lifecycle-step" data-lifecycle-step="1">
-                  <span class="lifecycle-dot done"></span>
-                  <div class="lifecycle-content">
-                    <svg class="lc-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="4" cy="10" r="2.5" stroke="currentColor" stroke-width="1.5" class="draw"/><circle cx="16" cy="10" r="2.5" stroke="currentColor" stroke-width="1.5" class="draw"/><path d="M6.5 10h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" class="draw"/></svg>
-                    <strong data-i18n="lc_2_title">Auto-mapped</strong>
-                    <span class="lifecycle-meta" data-i18n="lc_2_meta">Delivery fields matched — format detected</span>
+                <div class="step-pic is-send" aria-hidden="true">
+                  <div class="pic-field"><span data-i18n="pic_mobile">Mobile</span><b><bdi>+966 55 555 0142</bdi></b></div>
+                  <div class="pic-field"><span data-i18n="pic_address">Address</span><b data-i18n="pic_address_value">Al Murooj, Riyadh</b></div>
+                  <div class="pic-pair">
+                    <div class="pic-field"><span data-i18n="pic_boxes">Boxes</span><b>2</b></div>
+                    <div class="pic-field"><span data-i18n="pic_collect">Collect</span><b data-i18n="pic_collect_value">SAR 320</b></div>
                   </div>
+                  <span class="pic-button" data-i18n="pic_create">Create shipment</span>
                 </div>
-                <div class="lifecycle-step" data-lifecycle-step="2">
-                  <span class="lifecycle-dot done"></span>
-                  <div class="lifecycle-content">
-                    <svg class="lc-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2l6 3.5v5.5c0 3.5-6 7-6 7s-6-3.5-6-7V5.5L10 2z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" class="draw"/><path d="M7 10l2 2 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="draw"/></svg>
-                    <strong data-i18n="lc_3_title">Policy applied</strong>
-                    <span class="lifecycle-meta" data-i18n="lc_3_meta">Express service — same-day delivery</span>
+              </li>
+              <li class="step">
+                <span class="step-num" aria-hidden="true">2</span>
+                <div class="step-copy">
+                  <h3 data-i18n="step_dispatch_title">Dispatch</h3>
+                  <p data-i18n="step_dispatch_text">Give each stop to the right route.</p>
+                </div>
+                <div class="step-pic is-dispatch" aria-hidden="true">
+                  <svg viewBox="0 0 440 250">
+                    <path class="pic-street" d="M-10 60H450M-10 130H450M-10 200H450M70-10V260M160-10V260M250-10V260M340-10V260"/>
+                    <path class="pic-route is-casing" d="M70 270V200H160V130H250V60H340"/>
+                    <path class="pic-route" d="M70 270V200H160V130H250V60H340"/>
+                    <g class="pic-stop"><circle cx="70" cy="200" r="11"/><circle cx="160" cy="130" r="11"/><circle cx="250" cy="60" r="11"/></g>
+                    <circle class="pic-stop is-next" cx="340" cy="60" r="15"/>
+                  </svg>
+                  <div class="pic-row"><b data-i18n="pic_route">Route 7</b><span data-i18n="pic_route_stops">4 stops</span><span class="chip is-ok" data-i18n="pic_on_time">On time</span></div>
+                </div>
+              </li>
+              <li class="step">
+                <span class="step-num" aria-hidden="true">3</span>
+                <div class="step-copy">
+                  <h3 data-i18n="step_deliver_title">Deliver</h3>
+                  <p data-i18n="step_deliver_text">The driver always sees the next step.</p>
+                </div>
+                <div class="step-pic is-deliver" aria-hidden="true">
+                  <span class="pic-small" data-i18n="pic_stop">Stop 5 of 12</span>
+                  <strong data-i18n="pic_place">Al Murooj</strong>
+                  <div class="pic-bars"><i class="is-done"></i><i class="is-done"></i><i></i><i></i></div>
+                  <div class="pic-pair is-strong">
+                    <div><span data-i18n="pic_collect">Collect</span><b data-i18n="pic_collect_value">SAR 320</b></div>
+                    <div><span data-i18n="pic_boxes">Boxes</span><b>2</b></div>
                   </div>
+                  <span class="pic-button" data-i18n="pic_arrived">I’ve arrived</span>
                 </div>
-                <div class="lifecycle-step" data-lifecycle-step="3">
-                  <span class="lifecycle-dot done"></span>
-                  <div class="lifecycle-content">
-                    <svg class="lc-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2" y="8" width="12" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5" class="drift"/><circle cx="6" cy="16" r="2" stroke="currentColor" stroke-width="1.5" class="drift"/><circle cx="12" cy="16" r="2" stroke="currentColor" stroke-width="1.5" class="drift"/><path d="M14 10h3l2 3v3h-2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="drift"/></svg>
-                    <strong data-i18n="lc_4_title">Carrier assigned</strong>
-                    <span class="lifecycle-meta" data-i18n="lc_4_meta">FastFleet → auto-selected by zone + SLA</span>
-                  </div>
+              </li>
+              <li class="step">
+                <span class="step-num" aria-hidden="true">4</span>
+                <div class="step-copy">
+                  <h3 data-i18n="step_track_title">Track</h3>
+                  <p data-i18n="step_track_text">Customers see a time and an area, never a live position.</p>
                 </div>
-                <div class="lifecycle-step" data-lifecycle-step="4">
-                  <span class="lifecycle-dot done"></span>
-                  <div class="lifecycle-content">
-                    <svg class="lc-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2a4 4 0 014 4c0 2-4 6-4 6s-4-4-4-6a4 4 0 014-4z" stroke="currentColor" stroke-width="1.5" class="rock"/><path d="M7 15h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" class="draw"/><path d="M8 17h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" class="draw"/></svg>
-                    <strong data-i18n="lc_5_title">Customer notified</strong>
-                    <span class="lifecycle-meta" data-i18n="lc_5_meta">WhatsApp AR — tracking link sent</span>
-                  </div>
+                <div class="step-pic is-track" aria-hidden="true">
+                  <span class="pic-small" data-i18n="pic_arrives">Arrives today</span>
+                  <strong data-i18n="pic_window">2:30–3:20 PM</strong>
+                  <ol class="track-steps">
+                    <li data-state="done" data-i18n="track_status_value_picked_up">Picked up</li>
+                    <li data-state="done" data-i18n="track_status_value_in_transit">In transit</li>
+                    <li data-state="current" data-i18n="track_status_value_out_for_delivery">Out for delivery</li>
+                    <li data-i18n="track_status_value_delivered">Delivered</li>
+                  </ol>
+                  <div class="pic-line"><span data-i18n="track_reschedule_title">Another day</span></div>
+                  <div class="pic-line"><span data-i18n="track_location_title">Another address</span></div>
                 </div>
-                <div class="lifecycle-step" data-lifecycle-step="5">
-                  <span class="lifecycle-dot active"></span>
-                  <div class="lifecycle-content">
-                    <svg class="lc-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.5" class="draw"/><path d="M7 10l2 2 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="draw"/></svg>
-                    <strong data-i18n="lc_6_title">Delivered</strong>
-                    <span class="lifecycle-meta" data-i18n="lc_6_meta">SLA met — 47 min ahead of deadline</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+              </li>
+            </ol>
+            <p class="section-note" data-i18n="sample_note">Illustrations with sample data.</p>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section class="proof-bar reveal" data-reveal>
-        <div class="container">
-          <div class="proof-grid">
-            <div class="proof-metric">
-              <strong class="proof-val" data-count-to="200" data-count-suffix="k+">200k+</strong>
-              <span data-i18n="proof_1">Deliveries managed monthly</span>
-            </div>
-            <div class="proof-metric">
-              <strong class="proof-val" data-count-to="15" data-count-suffix="+">15+</strong>
-              <span data-i18n="proof_2">Carrier integrations</span>
-            </div>
-            <div class="proof-metric">
-              <strong class="proof-val" data-count-to="98" data-count-suffix="%">98%</strong>
-              <span data-i18n="proof_3">SLA on-time rate</span>
-            </div>
-            <div class="proof-metric">
-              <strong class="proof-val" data-count-to="35" data-count-prefix="<" data-count-suffix="min">&lt;35min</strong>
-              <span data-i18n="proof_4">Avg exception resolution</span>
-            </div>
+        <section class="section is-route" id="capabilities">
+          <div class="container">
+            <h2 class="section-title" data-i18n="cap_title">Set it up your way</h2>
+            <ul class="features">
+              <li>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+                <h3 data-i18n="cap_1_title">Field mapping</h3>
+                <p data-i18n="cap_1_desc">Match any source once, per client.</p>
+              </li>
+              <li>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h5v5H5zM14 15h5v5h-5zM7.5 9v4a4 4 0 0 0 4 4H14"/></svg>
+                <h3 data-i18n="cap_2_title">Workflows</h3>
+                <p data-i18n="cap_2_desc">Steps, promises and routing rules.</p>
+              </li>
+              <li>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9.5 16h-19zM12 10v4M12 17v.01"/></svg>
+                <h3 data-i18n="cap_3_title">Exceptions</h3>
+                <p data-i18n="cap_3_desc">Retries, escalation and who gets told.</p>
+              </li>
+              <li>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg>
+                <h3 data-i18n="cap_4_title">Messages</h3>
+                <p data-i18n="cap_4_desc">WhatsApp, SMS and email, in both languages.</p>
+              </li>
+              <li>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.5-4 3-6 6.5-6s6 2 6.5 6M16 4.5a3.5 3.5 0 0 1 0 6M18 14.5c2 .8 3.2 2.7 3.5 5.5"/></svg>
+                <h3 data-i18n="cap_5_title">Roles</h3>
+                <p data-i18n="cap_5_desc">Who sees and does what, by client.</p>
+              </li>
+              <li>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></svg>
+                <h3 data-i18n="cap_6_title">Audit trail</h3>
+                <p data-i18n="cap_6_desc">Every automated decision, with its reason.</p>
+              </li>
+            </ul>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section class="section reveal" id="integration" data-reveal>
-        <div class="container">
-          <h2 data-i18n="int_title">Last-mile integration is broken</h2>
-          <p class="lead" data-i18n="int_sub">Most platforms force you to rebuild around them. MasarX adapts to you.</p>
-          <div class="lottie-compare" data-lottie="compare-transform" aria-hidden="true"></div>
-          <div class="compare">
-            <article class="compare-card compare-old card card-pad">
-              <h3 data-i18n="int_old_title">The old way</h3>
-              <ul class="list compare-list">
-                <li><span class="x-mark"></span><span data-i18n="int_old_1">Months of custom integration per carrier</span></li>
-                <li><span class="x-mark"></span><span data-i18n="int_old_2">Dedicated dev team for each connection</span></li>
-                <li><span class="x-mark"></span><span data-i18n="int_old_3">Hard-coded logic that breaks when carriers change</span></li>
-                <li><span class="x-mark"></span><span data-i18n="int_old_4">No visibility until something goes wrong</span></li>
-              </ul>
-            </article>
-            <article class="compare-card compare-new card card-pad">
-              <h3 data-i18n="int_new_title">With MasarX</h3>
-              <ul class="list compare-list">
-                <li><span class="check"></span><span data-i18n="int_new_1">One webhook URL — send data however you already send it</span></li>
-                <li><span class="check"></span><span data-i18n="int_new_2">Configuration, not code — no dev team needed</span></li>
-                <li><span class="check"></span><span data-i18n="int_new_3">Mapping rules adapt when formats change</span></li>
-                <li><span class="check"></span><span data-i18n="int_new_4">Real-time visibility from moment one</span></li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      
-
-      <section class="section reveal" id="how" data-reveal>
-        <div class="container">
-          <h2 data-i18n="how_title">Go live in three steps</h2>
-          <p class="lead" data-i18n="how_sub">No SDK. No custom code. No dedicated integration team.</p>
-
-          <div class="steps-three" aria-label="How it works" data-i18n-aria="nav_how">
-            <div class="step-card card card-pad" data-reveal-step>
-              <div class="lottie-step" data-lottie="step-connect" aria-hidden="true"></div>
-              <span class="step-num">1</span>
-              <strong data-i18n="how_1_title">Connect</strong>
-              <p data-i18n="how_1_desc">Point your system at our webhook URL. We accept any format — JSON, XML, CSV, form-data. One endpoint for all your delivery events.</p>
-            </div>
-            <div class="step-connector" aria-hidden="true"></div>
-            <div class="step-card card card-pad" data-reveal-step>
-              <div class="lottie-step" data-lottie="step-configure" aria-hidden="true"></div>
-              <span class="step-num">2</span>
-              <strong data-i18n="how_2_title">Configure</strong>
-              <p data-i18n="how_2_desc">Map your data fields to MasarX events. Set SLA rules, routing policies, and escalation playbooks. All through configuration — zero code.</p>
-            </div>
-            <div class="step-connector" aria-hidden="true"></div>
-            <div class="step-card card card-pad" data-reveal-step>
-              <div class="lottie-step" data-lottie="step-golive" aria-hidden="true"></div>
-              <span class="step-num">3</span>
-              <strong data-i18n="how_3_title">Go live</strong>
-              <p data-i18n="how_3_desc">Real-time processing starts immediately. Exceptions handled automatically. SLAs protected. Customer notifications sent. Full audit trail from day one.</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="section reveal" id="capabilities" data-reveal>
-        <div class="container">
-          <h2 data-i18n="cap_title">What happens after you plug in</h2>
-          <p class="lead" data-i18n="cap_sub">Every delivery event processed, every exception handled, every decision logged.</p>
-          <div class="cap-grid">
-            <details class="cap-card card">
-              <summary><svg class="cap-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="4" cy="12" r="2.5" stroke="currentColor" stroke-width="1.5" class="pulse-node" style="--node-i:0"/><circle cx="20" cy="6" r="2.5" stroke="currentColor" stroke-width="1.5" class="pulse-node" style="--node-i:1"/><circle cx="20" cy="18" r="2.5" stroke="currentColor" stroke-width="1.5" class="pulse-node" style="--node-i:2"/><path d="M6.5 11l11-4M6.5 13l11 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" class="draw-line" style="--node-i:0"/></svg><strong data-i18n="cap_1_title">Smart event mapping</strong></summary>
-              <div class="cap-body"><p data-i18n="cap_1_desc">Auto-detect formats, normalize events from any source. Mapping configs adapt per client, sender, and source — no code forks.</p></div>
-            </details>
-            <details class="cap-card card">
-              <summary><svg class="cap-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.5"/><path d="M12 8v4l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="spin"/></svg><strong data-i18n="cap_2_title">Policy engine</strong></summary>
-              <div class="cap-body"><p data-i18n="cap_2_desc">SLA rules, routing, retry logic, escalation — all configurable. Define once, apply everywhere.</p></div>
-            </details>
-            <details class="cap-card card">
-              <summary><svg class="cap-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 4a8 8 0 11-5.3 14l-1.4 1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" class="spin"/><path d="M5.3 18l-2 .5.5-2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><strong data-i18n="cap_3_title">Exception automation</strong></summary>
-              <div class="cap-body"><p data-i18n="cap_3_desc">Auto-retry with circuit breaker, failover between carriers, customer updates — all without human intervention.</p></div>
-            </details>
-            <details class="cap-card card">
-              <summary><svg class="cap-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2" y="4" width="14" height="10" rx="3" stroke="currentColor" stroke-width="1.5" class="stagger-up" style="--node-i:0"/><rect x="8" y="10" width="14" height="10" rx="3" stroke="currentColor" stroke-width="1.5" class="stagger-up" style="--node-i:1"/></svg><strong data-i18n="cap_4_title">Multi-channel notifications</strong></summary>
-              <div class="cap-body"><p data-i18n="cap_4_desc">WhatsApp, SMS, email in AR/EN. Quiet hours, opt-out, and tracking links — all configured per scope.</p></div>
-            </details>
-            <details class="cap-card card">
-              <summary><svg class="cap-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="6" width="16" height="4" rx="1.5" stroke="currentColor" stroke-width="1.5" class="layer-apart" style="--node-i:0;--layer-d:-2px"/><rect x="4" y="12" width="16" height="4" rx="1.5" stroke="currentColor" stroke-width="1.5" class="layer-apart" style="--node-i:1;--layer-d:2px"/><rect x="4" y="18" width="16" height="4" rx="1.5" stroke="currentColor" stroke-width="1.5" class="layer-apart" style="--node-i:2;--layer-d:4px"/></svg><strong data-i18n="cap_5_title">Scope-level control</strong></summary>
-              <div class="cap-body"><p data-i18n="cap_5_desc">Tune behavior per org, client, sender, and source. No code forks needed — just configuration.</p></div>
-            </details>
-            <details class="cap-card card">
-              <summary><svg class="cap-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M8 8h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" class="draw-line" style="--node-i:0"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" class="draw-line" style="--node-i:1"/><path d="M8 16h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" class="draw-line" style="--node-i:2"/></svg><strong data-i18n="cap_6_title">Decision logging</strong></summary>
-              <div class="cap-body"><p data-i18n="cap_6_desc">Every automated decision is logged with full context, giving operations teams a traceable audit trail.</p></div>
-            </details>
-          </div>
-        </div>
-      </section>
-
-      <section class="section reveal" id="who" data-reveal>
-        <div class="container">
-          <h2 data-i18n="who_title">Who MasarX is for</h2>
-          <p class="lead" data-i18n="who_sub">For last-mile delivery businesses that need fast client onboarding, automated exceptions, and SLA protection at scale.</p>
-
-          <div class="grid-2">
-            <article class="card card-pad">
-              <h3 class="card-title" data-i18n="who_ops_title">3PLs & delivery operators</h3>
-              <ul class="list">
-                <li><span class="check"></span><span data-i18n="who_ops_1_title">Onboard clients with reusable mapping rules</span></li>
-                <li><span class="check"></span><span data-i18n="who_ops_2_title">Automate exceptions and carrier handoffs</span></li>
-              </ul>
-            </article>
-            <article class="card card-pad">
-              <h3 class="card-title" data-i18n="who_biz_title">Last-mile platforms</h3>
-              <ul class="list">
-                <li><span class="check"></span><span data-i18n="who_biz_1_title">Protect SLA performance and customer experience</span></li>
-                <li><span class="check"></span><span data-i18n="who_biz_2_title">Scale volume without rebuilding integrations</span></li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section reveal" id="enterprise" data-reveal>
-        <div class="container">
-          <h2 data-i18n="ent_title">Enterprise-ready operations foundation</h2>
-          <p class="lead" data-i18n="ent_sub">Security, reliability, and scale for enterprise last-mile organizations.</p>
-
-          <div class="grid-2">
-            <article class="card card-pad">
-              <h3 class="card-title" data-i18n="footer_security">Security</h3>
-              <ul class="list">
-                <li><span class="check"></span><span data-i18n="ent_b1">Tenant-isolated data boundaries</span></li>
-                <li><span class="check"></span><span data-i18n="ent_b4">End-to-end audit trails</span></li>
-              </ul>
-            </article>
-            <article class="card card-pad">
-              <h3 class="card-title" data-i18n="nav_enterprise">Enterprise</h3>
-              <ul class="list">
-                <li><span class="check"></span><span data-i18n="ent_b2">Reliable event ingestion and replay</span></li>
-                <li><span class="check"></span><span data-i18n="ent_b3">Scales with volume</span></li>
-              </ul>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section class="section reveal" id="faq" data-reveal>
-        <div class="container">
-          <h2 data-i18n="faq_title">Frequently asked questions</h2>
-          <p class="lead" data-i18n="faq_sub">Common questions about integration, onboarding, and operations.</p>
-          <div class="faq">
-            <details>
-              <summary data-i18n="faq_q1">How long does integration take?</summary>
-              <div class="faq-body"><p data-i18n="faq_a1">Integration time depends on your setup. Configure your webhook and mapping rules, then validate incoming events before processing orders.</p></div>
-            </details>
-            <details>
-              <summary data-i18n="faq_q2">What data formats do you accept?</summary>
-              <div class="faq-body"><p data-i18n="faq_a2">JSON, XML, CSV, and form-data. Our mapping engine auto-detects formats and normalizes events. If your system can send an HTTP request, it can integrate with MasarX.</p></div>
-            </details>
-            <details>
-              <summary data-i18n="faq_q3">How does pricing work?</summary>
-              <div class="faq-body"><p data-i18n="faq_a3">Pricing is based on monthly delivery volume and the number of connected providers. Contact sales and we will share a tailored proposal for your operation.</p></div>
-            </details>
-            <details>
-              <summary data-i18n="faq_q4">Do I need a dev team to get started?</summary>
-              <div class="faq-body"><p data-i18n="faq_a4">No. MasarX is configured, not coded. Operations teams can set up mapping rules, SLA policies, and routing logic through the platform. Developers are only needed if you want custom AI plugins.</p></div>
-            </details>
-            <details>
-              <summary data-i18n="faq_q5">What happens when a carrier changes their API?</summary>
-              <div class="faq-body"><p data-i18n="faq_a5">When a carrier changes the format of its delivery updates, adjust the field mapping in MasarX. The mapping can change without a code release.</p></div>
-            </details>
-          </div>
-        </div>
-      </section>
-
-      <section class="section reveal" id="contact" data-reveal>
-        <div class="container">
-          <h2 data-i18n="contact_title">Contact sales</h2>
-          <p class="lead" data-i18n="contact_sub">
-            Share your current setup and integration needs. We will reply with a tailored onboarding plan.
-          </p>
-
-          <div class="contact-wrap">
-            <div class="card card-pad">
-              <h3 class="card-title" data-i18n="contact_see_title">What happens next</h3>
-              <ul class="list">
-                <li><span class="check"></span><span data-i18n="contact_see_1">We review your systems, volume, and routing requirements</span></li>
-                <li><span class="check"></span><span data-i18n="contact_see_2">We outline an onboarding plan for your webhooks and mapping</span></li>
-                <li><span class="check"></span><span data-i18n="contact_see_3">We share pricing aligned to your delivery volume</span></li>
+        <section class="section is-land" id="integration">
+          <div class="container split">
+            <div>
+              <h2 class="section-title" data-i18n="int_title">Plug in what you have</h2>
+              <p class="lead" data-i18n="int_sub">Map the fields once. Change them later without a release.</p>
+              <ul class="ticks" id="enterprise" aria-label="Security" data-i18n-aria="footer_security">
+                <li data-i18n="ent_b1">Each tenant’s data is kept apart</li>
+                <li data-i18n="ent_b4">An audit trail from start to finish</li>
+                <li data-i18n="ent_b2">Events can be replayed safely</li>
               </ul>
             </div>
+            <div class="joins">
+              <ul>
+                <li data-i18n="int_source_1">Your store or ERP</li>
+                <li data-i18n="int_source_2">File upload</li>
+                <li data-i18n="int_source_3">Webhooks</li>
+                <li data-i18n="int_source_4">Carrier partners</li>
+              </ul>
+              <svg viewBox="0 0 300 400" preserveAspectRatio="none" aria-hidden="true"><path class="is-4" d="M0 350H120L230 200H300"/><path class="is-3" d="M0 250H170L210 200H300"/><path class="is-2" d="M0 150H170L210 200H300"/><path class="is-1" d="M0 50H120L230 200H300"/></svg>
+              <svg class="joins-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11"/><path d="M10 29V13l10 10 10-10v16"/><circle cx="30" cy="29" r="4.6"/></svg>
+            </div>
+          </div>
+        </section>
 
+        <section class="section" id="faq">
+          <div class="container split is-top">
+            <h2 class="section-title" data-i18n="faq_title">Questions</h2>
+            <div class="faq">
+              <details>
+                <summary data-i18n="faq_q1">How long does integration take?</summary>
+                <p data-i18n="faq_a1">It depends on your setup. Point your system at a MasarX webhook, map the fields, then check test events before the first real order.</p>
+              </details>
+              <details>
+                <summary data-i18n="faq_q2">What data formats do you accept?</summary>
+                <p data-i18n="faq_a2">JSON, XML, CSV and form data.</p>
+              </details>
+              <details>
+                <summary data-i18n="faq_q3">How does pricing work?</summary>
+                <p data-i18n="faq_a3">By monthly volume and the number of connected providers.</p>
+              </details>
+              <details>
+                <summary data-i18n="faq_q4">Do we need developers?</summary>
+                <p data-i18n="faq_a4">No. Operations teams set up mappings, promises and routing on screen.</p>
+              </details>
+              <details>
+                <summary data-i18n="faq_q5">What if a carrier changes its format?</summary>
+                <p data-i18n="faq_a5">Adjust the field mapping. No code release is needed.</p>
+              </details>
+            </div>
+          </div>
+        </section>
+
+        <section class="section is-land" id="contact">
+          <div class="container split is-top">
+            <div>
+              <h2 class="section-title" data-i18n="contact_title">Let’s map your operation</h2>
+              <p class="lead" data-i18n="contact_sub">Tell us how you deliver today. We reply with a setup plan and a price.</p>
+              <p class="lead" data-i18n="form_response_time">We typically respond within one business day.</p>
+            </div>
             <form class="card card-pad" data-contact-form novalidate>
               <div class="form-row">
                 <label>
@@ -407,33 +311,20 @@
               <div class="turnstile" data-turnstile></div>
               <button class="btn btn-primary" type="submit" data-i18n="form_submit">Submit request</button>
               <button class="btn btn-secondary" type="button" data-tenant-signup-submit data-i18n="tenant_form_submit">Request tenant signup</button>
-              <p class="form-note" data-i18n="tenant_form_intent">Choose tenant signup only to submit these details for organization onboarding review.</p>
+              <p class="form-note" data-i18n="tenant_form_intent">Organization signup sends the same details for an onboarding review.</p>
               <p class="form-status" id="tenant-signup-status" data-tenant-signup-status aria-live="polite"></p>
               <p class="form-status" id="contact-status" data-contact-status aria-live="polite"></p>
               <p class="form-note" data-i18n="form_privacy_note">We only use this information to respond to your request. No spam.</p>
-              <p class="form-note" data-i18n="form_response_time">We typically respond within one business day.</p>
             </form>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      <section class="section reveal" id="drivers" data-reveal>
+      <section class="section drivers" id="drivers">
         <div class="container">
-          <h2 data-i18n="drivers_title">Join the driver network</h2>
-          <p class="lead" data-i18n="drivers_sub">
-            Apply as a vetted marketplace driver. We review identity, operating readiness, and service fit before activating work access.
-          </p>
-
-          <div class="contact-wrap">
-            <div class="card card-pad">
-              <h3 class="card-title" data-i18n="drivers_see_title">How onboarding works</h3>
-              <ul class="list">
-                <li><span class="check"></span><span data-i18n="drivers_see_1">Share your operating details, service area, and vehicle profile</span></li>
-                <li><span class="check"></span><span data-i18n="drivers_see_2">We review identity, compliance, and capability requirements</span></li>
-                <li><span class="check"></span><span data-i18n="drivers_see_3">Approved drivers unlock eligible marketplace work in FieldOps</span></li>
-              </ul>
-            </div>
-
+          <h1 class="section-title" data-i18n="drivers_title">Drive with MasarX</h1>
+          <p class="lead" data-i18n="drivers_sub">Apply once. We check your details, then send your next step by email.</p>
+          <div class="drivers-grid">
             <form class="card card-pad" data-driver-form novalidate>
               <div class="form-row">
                 <label>
@@ -491,68 +382,57 @@
               <p class="form-note" data-i18n="driver_form_privacy_note">We only use this information to review your driver application.</p>
               <p class="form-note" data-i18n="driver_form_response_time">Approved drivers receive the next-step invite by email.</p>
             </form>
-
-            <form class="card card-pad" data-driver-status-form novalidate>
-              <h3 class="card-title" data-i18n="driver_status_title">Check application status</h3>
-              <p class="form-note" data-i18n="driver_status_sub">
-                Use the status token from your application receipt to check the latest review state.
-              </p>
-              <label>
-                <span data-i18n="driver_status_token">Status token</span>
-                <input type="text" name="status_token" autocomplete="off" required data-i18n-placeholder="driver_status_token_ph" placeholder="Paste your token" />
-              </label>
-              <button class="btn btn-secondary" type="submit" data-i18n="driver_status_submit">Check status</button>
-              <p class="form-status" id="driver-status-lookup" data-driver-status-lookup aria-live="polite"></p>
-              <p class="form-note" data-driver-review-note aria-live="polite" hidden></p>
-              <p class="form-note" data-driver-status-token-note data-i18n="driver_status_help">
-                Keep your token. It is the browser-safe reference for future status checks.
-              </p>
-            </form>
-            <form class="card card-pad" method="post" data-driver-documents-form hidden novalidate>
-              <h3 class="card-title" data-i18n="driver_documents_requested">Additional documents requested</h3>
-              <p data-i18n="driver_documents_limits"></p>
-              <div data-driver-documents-fields></div>
-              <label><span data-i18n="driver_documents_note">Note for the reviewer</span><textarea name="note" maxlength="2000"></textarea></label>
-              <button class="btn btn-primary" type="submit" data-i18n="driver_documents_submit">Submit documents / check receipt</button>
-              <button class="btn btn-secondary" type="button" data-driver-documents-abandon data-i18n="driver_documents_abandon" hidden></button>
-              <p class="form-status" id="driver-documents-status" data-driver-documents-status aria-live="polite"></p>
-            </form>
+            <div class="drivers-side">
+              <ol class="card card-pad drivers-steps" aria-label="How onboarding works" data-i18n-aria="drivers_see_title">
+                <li data-i18n="drivers_see_1">Share your details, area and vehicle</li>
+                <li data-i18n="drivers_see_2">We check identity and documents</li>
+                <li data-i18n="drivers_see_3">Once approved, work appears in the driver app</li>
+              </ol>
+              <form class="card card-pad" data-driver-status-form novalidate>
+                <h3 class="card-title" data-i18n="driver_status_title">Check application status</h3>
+                <p class="form-note" data-i18n="driver_status_sub">Paste the token from your application receipt.</p>
+                <label>
+                  <span data-i18n="driver_status_token">Status token</span>
+                  <input type="text" name="status_token" autocomplete="off" required data-i18n-placeholder="driver_status_token_ph" placeholder="Paste your token" />
+                </label>
+                <button class="btn btn-secondary" type="submit" data-i18n="driver_status_submit">Check status</button>
+                <p class="form-status" id="driver-status-lookup" data-driver-status-lookup aria-live="polite"></p>
+                <p class="form-note" data-driver-review-note aria-live="polite" hidden></p>
+                <p class="form-note" data-driver-status-token-note data-i18n="driver_status_help">Keep your token for later checks.</p>
+              </form>
+              <form class="card card-pad" method="post" data-driver-documents-form hidden novalidate>
+                <h3 class="card-title" data-i18n="driver_documents_requested">Additional documents requested</h3>
+                <p data-i18n="driver_documents_limits">Send every requested type. Up to 12 files, 10 MiB each; the complete encoded request must fit 16 MiB (about 12 MiB of files). Use smaller files if the total is too large.</p>
+                <div data-driver-documents-fields></div>
+                <label><span data-i18n="driver_documents_note">Note for the reviewer</span><textarea name="note" maxlength="2000"></textarea></label>
+                <button class="btn btn-primary" type="submit" data-i18n="driver_documents_submit">Submit documents / check receipt</button>
+                <button class="btn btn-secondary" type="button" data-driver-documents-abandon data-i18n="driver_documents_abandon" hidden>Cancel pending attempt and choose files again</button>
+                <p class="form-status" id="driver-documents-status" data-driver-documents-status aria-live="polite"></p>
+              </form>
+            </div>
           </div>
         </div>
       </section>
     </main>
 
-    <div class="float-cta" data-float-cta aria-hidden="true">
-      <a class="btn btn-primary" href="#contact" data-i18n="cta_contact_sales" tabindex="-1">Contact sales</a>
-    </div>
-
     <footer class="footer">
       <div class="container">
-        <div class="footer-grid">
-          <div>
-            <strong>MasarX</strong>
-            <p class="footer-tagline" data-i18n="footer_tagline">Zero-friction integration for last-mile delivery operations.</p>
+        <div class="footer-row">
+          <span class="brand"><svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11"/><path d="M10 29V13l10 10 10-10v16"/><circle cx="30" cy="29" r="4.6"/></svg><strong>MasarX</strong></span>
+          <div class="footer-links">
+            <a href="#how" data-i18n="nav_how">How it works</a>
+            <a href="/track/" data-track-href data-i18n="nav_track">Track shipment</a>
+            <a href="/drivers/" data-drivers-href data-i18n="nav_drivers">Drivers</a>
+            <a href="#" data-runtime-href="docsUrl" data-i18n="footer_docs">Docs</a>
+            <a href="#enterprise" data-i18n="footer_security">Security</a>
+            <a href="#contact" data-i18n="nav_contact_sales">Contact sales</a>
           </div>
-          <div class="footer-links-grid">
-            <div class="footer-col">
-              <strong data-i18n="footer_product">Product</strong>
-              <a href="#how" data-i18n="how_title">Go live in three steps</a>
-              <a href="#capabilities" data-i18n="cap_title">What happens after you plug in</a>
-              <a href="/track/" data-track-href data-i18n="nav_track">Track shipment</a>
-              <a href="#faq" data-i18n="nav_faq">FAQ</a>
-            </div>
-            <div class="footer-col">
-              <strong data-i18n="footer_company">Company</strong>
-              <a href="#" data-runtime-href="docsUrl" data-i18n="footer_docs">Docs</a>
-              <a href="#enterprise" data-i18n="footer_security">Security</a>
-              <a href="#contact" data-i18n="nav_contact_sales">Contact sales</a>
-            </div>
+          <div class="footer-prefs">
+            <button class="btn btn-ghost" type="button" data-theme-toggle>Dark</button>
+            <button class="btn btn-ghost" type="button" data-motion-toggle hidden>Pause motion</button>
           </div>
         </div>
-        <div class="footer-bottom">
-          <span data-i18n="footer_copyright">MasarX. All rights reserved.</span>
-          <span data-i18n="footer_built_with">Built for operations teams.</span>
-        </div>
+        <p class="footer-bottom"><span data-i18n="footer_copyright">MasarX. All rights reserved.</span> <span data-i18n="footer_map_credit">Hero map: © OpenStreetMap contributors, Overture Maps Foundation.</span></p>
       </div>
     </footer>
 
