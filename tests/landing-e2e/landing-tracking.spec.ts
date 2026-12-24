@@ -143,6 +143,39 @@ test.describe("landing tracking", () => {
     await expect(page.locator('[data-track-lookup-form] input[name="reference"]')).toHaveValue("TRK-2026-0001");
   });
 
+  for (const turnstileSiteKey of ["", "test-site-key"]) {
+    test(`a number typed on the home page goes straight to the digits step (${turnstileSiteKey ? "with" : "without"} Turnstile)`, async ({ page }) => {
+      const lookups: unknown[] = [];
+      await patchRuntimeConfig(page, { trackingEndpoint: LANDING_TRACKING_ENDPOINT_MOCK, turnstileSiteKey });
+      if (turnstileSiteKey) {
+        await page.addInitScript(() => {
+          Object.assign(window, {
+            turnstile: {
+              render: (_host: unknown, options: { callback: (token: string) => void }) => {
+                window.setTimeout(() => options.callback("quick-token"), 50);
+                return "widget-quick";
+              },
+              reset: () => undefined,
+              remove: () => undefined,
+            },
+          });
+        });
+      }
+      await mockTrackingEndpoint(page, async (route) => {
+        lookups.push(route.request().postDataJSON());
+        await routePayload({ ok: true, step: "verify", verification: { phone_digits: 3 } })(route);
+      });
+
+      await page.goto("/?motion=off");
+      await page.locator('[data-track-quick] input[name="reference"]').fill("TRK-2026-0001");
+      await page.locator('[data-track-quick] button[type="submit"]').click();
+
+      await expect(page.locator('[data-track-stage="verify"]')).toBeVisible();
+      expect(lookups).toHaveLength(1);
+      expect(lookups[0]).toMatchObject({ reference: "TRK-2026-0001", turnstile_token: turnstileSiteKey ? "quick-token" : "" });
+    });
+  }
+
   test("renders /track and switches language to /ar/track", async ({ page }) => {
     await page.goto("/track/?motion=off");
 

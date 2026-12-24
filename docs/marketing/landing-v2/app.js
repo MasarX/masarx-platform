@@ -417,6 +417,7 @@
     trackingPayload: null,
     trackingRequestBanner: null,
     trackingLookupInFlight: false,
+    trackingLookupPending: false,
     trackingVerifyInFlight: false,
     trackingRequestInFlight: {
       reschedule_date: false,
@@ -1249,6 +1250,7 @@
         theme,
         callback: (token) => {
           turnstileState.token = String(token || '');
+          if (formKey === 'tracking' && state.trackingLookupPending) void submitTrackingLookup();
         },
         'expired-callback': () => {
           turnstileState.token = '';
@@ -3940,6 +3942,7 @@
       setFormStatus(trackLookupStatus, 'track_status_turnstile_required', 'error');
       return;
     }
+    state.trackingLookupPending = false;
 
     const fd = new FormData(trackLookupForm);
     state.trackingReference = String(fd.get('reference') || '').trim();
@@ -4451,6 +4454,7 @@
         submitTrackingLookup();
       });
       trackLookupForm.addEventListener('input', () => {
+        state.trackingLookupPending = false;
         invalidateTrackingRequests(['session', 'lookup', 'verify']);
         state.trackingReference = '';
         saveTrackingSession('');
@@ -4630,7 +4634,8 @@
     }
     window.addEventListener('pagehide', () => invalidateTrackingRequests());
     // A number typed in the home page box arrives through this tab's storage, or in the address without storage.
-    const quickReference = takeQuickReference() || String(query.get('reference') || '').trim();
+    const typedReference = takeQuickReference();
+    const quickReference = typedReference || String(query.get('reference') || '').trim();
     if (query.has('reference')) {
       const url = new URL(window.location.href);
       url.searchParams.delete('reference');
@@ -4639,6 +4644,9 @@
     if (quickReference && trackLookupForm) {
       saveTrackingSession('');
       trackLookupForm.elements.reference.value = quickReference;
+      // The person already pressed Track on the home page, so go on to the digits step. Addresses only fill the field.
+      if (typedReference && hasTurnstile()) state.trackingLookupPending = true;
+      else if (typedReference) void submitTrackingLookup();
     } else {
       hydrateTrackingSession();
     }
