@@ -184,7 +184,7 @@ if (!process.env.NEXT_PUBLIC_AUTH_METHODS) {
 
 function positiveTimeout(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 120_000) : fallback;
 }
 
 const jsonReport = process.env.FIELDOPS_E2E_JSON_REPORT?.trim();
@@ -201,7 +201,7 @@ export default hostedShipmentJourney ? hostedShipmentJourneyConfig() : hostedJou
     grepInvert: /@disposable-backend/,
     use: { browserName: "chromium" },
   }],
-  timeout: Math.min(positiveTimeout(process.env.FIELDOPS_E2E_TEST_TIMEOUT_MS, 90_000), 120_000),
+  timeout: positiveTimeout(process.env.FIELDOPS_E2E_TEST_TIMEOUT_MS, 90_000),
   // Same-renderer visual baselines (mobile-v2-visual-baseline.spec.ts) live
   // under __screenshots__/ with a flat, platform-agnostic name so each is a
   // single committed reference PNG.
