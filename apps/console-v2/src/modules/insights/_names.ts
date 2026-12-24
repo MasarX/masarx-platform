@@ -3,11 +3,7 @@
 // Known codes come from the `insightsNames` catalog. An unknown code reads as
 // words in English and as a generic Arabic label in Arabic; callers show the
 // stored code next to the label, so nothing is hidden.
-import {
-  catalogLabel,
-  decisionCategoryLabel,
-  decisionResourceLabel,
-} from '@/lib/decision-labels';
+import { catalogLabel, decisionCategoryLabel, decisionResourceLabel } from '@/lib/decision-labels';
 import { humanizeToken } from '@/lib/display-text';
 import { fill, type Translate } from '@/lib/i18n';
 

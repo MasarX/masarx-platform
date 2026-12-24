@@ -161,7 +161,7 @@ const DOMAIN_CASES = [
       drawerTitle: 'تفاصيل النشاط',
       eventLine: 'الحدث: shipment.created',
       resourceLine: 'المورد: الشحنة',
-      eventLabel: 'الشحنة: إنشاء',
+      eventLabel: 'حدث الشحنة: إنشاء',
       resourceLabel: 'الشحنة',
       workflowLine: 'سير العمل: wfr-301',
     },

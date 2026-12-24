@@ -273,9 +273,7 @@ describe('ResolutionsModule EN/AR localization (#302)', () => {
 
       fireEvent.click(rowIdCell);
       const drawerBody = await screen.findByTestId('resolutions-drawer-body');
-      expect(drawerBody).toHaveTextContent(
-        fill(cat.drawer.levels, { levels: '4', overrides: '2' }),
-      );
+      expect(drawerBody).toHaveTextContent(fill(cat.drawer.levels, { levels: '4', overrides: '2' }));
       if (locale === 'ar') expect(findUntranslated(drawerBody)).toEqual([]);
       const drawerHint = await screen.findByText(cat.drawer.hint);
       expect(drawerHint).toBeInTheDocument();

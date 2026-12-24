@@ -125,7 +125,8 @@ const messages = {
       deniedHint: 'You do not have permission to view the settings resolution log ({capability}).',
       errorHint: 'Could not load resolution log.',
       loadingHint: 'Loading resolution log…',
-      emptyHint: 'No settings were looked up here in this time range. Choose a longer range or another level.',
+      emptyHint:
+        'No settings were looked up here in this time range. Choose a longer range or another level.',
     },
   },
 };

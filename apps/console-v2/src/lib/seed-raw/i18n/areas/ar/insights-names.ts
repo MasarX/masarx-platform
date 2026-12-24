@@ -5,7 +5,7 @@ import type English from '../en/insights-names';
 
 const messages: CatalogShape<typeof English> = {
   insightsNames: {
-    eventPattern: '{resource}: {action}',
+    eventPattern: 'حدث {resource}: {action}',
     otherEvent: 'حدث آخر',
     otherRecord: 'سجل',
     event: {

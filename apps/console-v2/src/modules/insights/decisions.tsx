@@ -48,7 +48,7 @@
 // Phase F2 channel pattern (1:1).
 // ============================================================================
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { PageHeader } from '@/components/PageHeader';
 import { Chip } from '@/components/Chip';
