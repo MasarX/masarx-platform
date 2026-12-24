@@ -322,8 +322,8 @@ export function Statusbar({
   const lastSync = liveStatus?.syncedAt || state.lastSync;
   const syncedAgo = lastSync ? fmtRelative(lastSync) : null;
 
-  const navigateTo = (path: string) => {
-    router.navigate({ to: path as never });
+  const navigateTo = (path: string, search?: Record<string, string>) => {
+    router.navigate({ to: path as never, ...(search ? { search: search as never } : {}) });
   };
 
   const handleRefresh = () => {
@@ -392,7 +392,7 @@ export function Statusbar({
           type="button"
           data-testid="statusbar-exceptions"
           title={t('shell.status.exceptionsTitle')}
-          onClick={() => navigateTo('/operate/exceptions')}
+          onClick={() => navigateTo('/operate/exceptions', { sla: 'overdue' })}
         >
           <span className="status-seg__icon" aria-hidden="true">⚠</span>
           <span className="status-seg__value mono">

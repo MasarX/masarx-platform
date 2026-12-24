@@ -733,7 +733,7 @@ export async function PortalShipmentListPage({
           title={
             searchQuery
               ? t("empty.searchTitle")
-              : tResourcePage("table.empty")
+              : t("empty.title")
           }
           description={
             searchQuery ? t("empty.searchDescription") : t("empty.description")

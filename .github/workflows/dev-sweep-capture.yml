@@ -59,6 +59,8 @@ jobs:
         run: node scripts/ci-hosted/dev-sweep-capture.cjs
       - name: Upload screenshots and the findings report
         if: ${{ !cancelled() && steps.sweep.outputs.evidence_ready == 'true' }}
+        id: upload_dev_sweep_capture
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: dev-sweep-capture-${{ github.run_id }}-${{ github.run_attempt }}
@@ -68,3 +70,6 @@ jobs:
           if-no-files-found: error
           include-hidden-files: false
           retention-days: 7
+      - name: Require successful upload
+        if: always() && steps.upload_dev_sweep_capture.outcome == 'failure'
+        run: exit 1
