@@ -16,7 +16,8 @@
 //   • bulk dry-run now opens a summary modal with per-row results
 //     (ShipStation pattern), then a single Confirm to apply
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useRouter } from '@tanstack/react-router';
 import { Button } from '@/components/Button';
 import { CapabilityLock } from '@/components/CapabilityLock';
 import { Chip } from '@/components/Chip';
@@ -114,6 +115,44 @@ function ExceptionActionButton({
   );
 }
 
+export type ExceptionSlaFilter = 'all' | 'overdue' | 'due_soon';
+
+export function parseExceptionSlaFilter(raw: string | null | undefined): ExceptionSlaFilter {
+  const normalized = raw?.trim().toLowerCase();
+  if (normalized === 'overdue' || normalized === 'due_soon' || normalized === 'all') {
+    return normalized;
+  }
+  return 'all';
+}
+
+export function classifySlaTone(
+  iso: string | null | undefined,
+  warnMinutesBeforeBreach: number | undefined,
+  nowMs: number = Date.now(),
+): 'good' | 'warn' | 'danger' | null {
+  if (!iso) return null;
+  const dueMs = new Date(iso).getTime();
+  if (!Number.isFinite(dueMs)) return null;
+  const ms = dueMs - nowMs;
+  if (ms < 0) return 'danger';
+  if (warnMinutesBeforeBreach == null) return null;
+  const warnMs = warnMinutesBeforeBreach * 60_000;
+  return ms < warnMs ? 'warn' : 'good';
+}
+
+function parseDueTimeMs(iso: string | null | undefined): number {
+  if (!iso) return Number.POSITIVE_INFINITY;
+  const ms = new Date(iso).getTime();
+  return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+}
+
+export function sortTasksBySlaDueAsc<T extends { sla_due_at?: string | null }>(rows: readonly T[]): T[] {
+  return rows
+    .map((row, index) => ({ row, index, dueMs: parseDueTimeMs(row.sla_due_at) }))
+    .sort((a, b) => (a.dueMs !== b.dueMs ? a.dueMs - b.dueMs : a.index - b.index))
+    .map((entry) => entry.row);
+}
+
 // Local helpers (no shared primitive churn). Mirrors the relative-time
 // formatter pattern already used by workflows/review-queue.tsx.
 //
@@ -125,17 +164,18 @@ function formatSlaCountdown(
   iso: string,
   warnMinutesBeforeBreach: number,
   t: Translate = englishT,
+  nowMs: number = Date.now(),
 ): { label: string; tone: 'good' | 'warn' | 'danger' } {
-  const ms = new Date(iso).getTime() - Date.now();
-  if (ms < 0) {
+  const tone = classifySlaTone(iso, warnMinutesBeforeBreach, nowMs) ?? 'good';
+  const ms = new Date(iso).getTime() - nowMs;
+  if (tone === 'danger') {
     const m = Math.max(1, Math.floor(-ms / 60000));
-    return { label: fill(t('exceptions.sla.overdue'), { n: m }), tone: 'danger' };
+    return { label: fill(t('exceptions.sla.overdue'), { n: m }), tone };
   }
-  const warnMs = warnMinutesBeforeBreach * 60_000;
-  if (ms < warnMs) return { label: fill(t('exceptions.sla.inMinutes'), { n: Math.floor(ms / 60000) }), tone: 'warn' };
-  if (ms < 3_600_000) return { label: fill(t('exceptions.sla.inMinutes'), { n: Math.floor(ms / 60000) }), tone: 'good' };
-  if (ms < 86_400_000) return { label: fill(t('exceptions.sla.inHours'), { n: Math.floor(ms / 3_600_000) }), tone: 'good' };
-  return { label: fill(t('exceptions.sla.inDays'), { n: Math.floor(ms / 86_400_000) }), tone: 'good' };
+  if (tone === 'warn') return { label: fill(t('exceptions.sla.inMinutes'), { n: Math.floor(ms / 60000) }), tone };
+  if (ms < 3_600_000) return { label: fill(t('exceptions.sla.inMinutes'), { n: Math.floor(ms / 60000) }), tone };
+  if (ms < 86_400_000) return { label: fill(t('exceptions.sla.inHours'), { n: Math.floor(ms / 3_600_000) }), tone };
+  return { label: fill(t('exceptions.sla.inDays'), { n: Math.floor(ms / 86_400_000) }), tone };
 }
 
 interface BulkSummaryRow extends Record<string, unknown> {
@@ -265,8 +305,9 @@ export function ExceptionsModule() {
   const fieldId = useId();
   const t = useT();
   const tCount = useTCount();
-  const { fmtDateTime, fmtTime } = useI18n();
+  const { dir, fmtDateTime, fmtNumber, fmtTime } = useI18n();
   const { scope } = useIdentity();
+  const router = useRouter({ warn: false });
   const canRead = useCapability(CAP.SHIPMENTS_READ);
   const canWriteTasks = useCapability(CAP.TASKS_WRITE);
   const drawer = useDrawer();
@@ -406,6 +447,137 @@ export function ExceptionsModule() {
   }
 
   const urlSource = useUrlSource();
+  const hasRouterHistory = Boolean(router?.history);
+  const urlSlaFilter = parseExceptionSlaFilter(readUrlParam('sla', urlSource));
+  const [localSlaFilter, setLocalSlaFilter] = useState<ExceptionSlaFilter>(urlSlaFilter);
+
+  useEffect(() => {
+    setLocalSlaFilter(urlSlaFilter);
+  }, [urlSlaFilter]);
+
+  useEffect(() => {
+    if (hasRouterHistory || typeof window === 'undefined') return;
+    const handlePopState = () => {
+      setLocalSlaFilter(parseExceptionSlaFilter(readUrlParam('sla')));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [hasRouterHistory]);
+
+  const slaFilter: ExceptionSlaFilter = hasRouterHistory ? urlSlaFilter : localSlaFilter;
+
+  const selectSlaFilter = useCallback(
+    (next: ExceptionSlaFilter) => {
+      setLocalSlaFilter(next);
+      const currentSearch =
+        router?.history?.location.search ?? (typeof window !== 'undefined' ? window.location.search : '');
+      const currentPath =
+        router?.history?.location.pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '/operate/exceptions');
+      const currentHash =
+        router?.history?.location.hash ?? (typeof window !== 'undefined' ? window.location.hash : '');
+      const params = new URLSearchParams(currentSearch);
+      if (next === 'all') {
+        params.delete('sla');
+      } else {
+        params.set('sla', next);
+      }
+      const qs = params.toString();
+      const nextUrl = `${currentPath}${qs ? `?${qs}` : ''}${currentHash}`;
+      if (hasRouterHistory && router) {
+        router.history.replace(nextUrl);
+        return;
+      }
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    },
+    [hasRouterHistory, router],
+  );
+
+  const sortedTasks = useMemo(() => sortTasksBySlaDueAsc(tasks), [tasks]);
+
+  const { counts, visibleTasks } = useMemo(() => {
+    const nowMs = Date.now();
+    let overdue = 0;
+    let dueSoon = 0;
+    const overdueRows: TaskRow[] = [];
+    const dueSoonRows: TaskRow[] = [];
+
+    for (const task of sortedTasks) {
+      const tone = classifySlaTone(task.sla_due_at, slaWarnMinutes, nowMs);
+      if (tone === 'danger') {
+        overdue += 1;
+        overdueRows.push(task);
+      } else if (tone === 'warn') {
+        dueSoon += 1;
+        dueSoonRows.push(task);
+      }
+    }
+
+    const filtered =
+      slaFilter === 'overdue'
+        ? overdueRows
+        : slaFilter === 'due_soon'
+          ? dueSoonRows
+          : sortedTasks;
+
+    return {
+      counts: {
+        overdue,
+        dueSoon,
+        all: sortedTasks.length,
+      },
+      visibleTasks: filtered,
+    };
+  }, [sortedTasks, slaWarnMinutes, slaFilter]);
+
+  const slaFilterChipRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const slaFilterOptions = useMemo(
+    () =>
+      [
+        {
+          key: 'overdue' as const,
+          label: t('exceptions.slaFilter.overdue'),
+          count: counts.overdue,
+          tone: 'danger' as const,
+        },
+        {
+          key: 'due_soon' as const,
+          label: t('exceptions.slaFilter.dueSoon'),
+          count: counts.dueSoon,
+          tone: 'warn' as const,
+        },
+        {
+          key: 'all' as const,
+          label: t('exceptions.slaFilter.all'),
+          count: counts.all,
+          tone: 'default' as const,
+        },
+      ],
+    [counts.all, counts.dueSoon, counts.overdue, t],
+  );
+
+  const activeSlaFilterLabel =
+    slaFilterOptions.find((opt) => opt.key === slaFilter)?.label ?? t('exceptions.slaFilter.all');
+
+  const handleSlaChipKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const total = slaFilterOptions.length;
+    const isRtl = dir === 'rtl';
+    let targetIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      targetIndex = isRtl ? (index - 1 + total) % total : (index + 1) % total;
+    } else if (event.key === 'ArrowLeft') {
+      targetIndex = isRtl ? (index + 1) % total : (index - 1 + total) % total;
+    } else if (event.key === 'Home') {
+      targetIndex = 0;
+    } else if (event.key === 'End') {
+      targetIndex = total - 1;
+    }
+    if (targetIndex == null) return;
+    event.preventDefault();
+    slaFilterChipRefs.current[targetIndex]?.focus();
+  };
+
   const focusParam = readUrlParam('task', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
     const focus = focusParam;
@@ -833,14 +1005,70 @@ export function ExceptionsModule() {
       {isLoading ? (
         <StateView kind="loading" />
       ) : (
-        <DataTable<TaskRow>
-          columns={columns}
-          rows={tasks}
-          viewKey="tasks_ndr"
-          legacyColumnKeyMap={EXCEPTIONS_LEGACY_COLUMN_KEYS}
-          entityKind="task"
-          onRowClick={openExceptionDrawer}
-          getRowClass={(tk) => (new Date(tk.sla_due_at).getTime() < Date.now() ? 'is-risk' : undefined)}
+        <>
+          <div
+            role="group"
+            aria-label={t('exceptions.slaFilter.groupLabel')}
+            className="exceptions-sla-bar"
+            data-testid="exceptions-sla-filters"
+          >
+            {slaFilterOptions.map((option, index) => {
+              const isActive = slaFilter === option.key;
+              const toneClass =
+                option.tone === 'danger'
+                  ? 'exceptions-sla-chip--danger'
+                  : option.tone === 'warn'
+                    ? 'exceptions-sla-chip--warn'
+                    : '';
+              return (
+                <button
+                  key={option.key}
+                  ref={(node) => {
+                    slaFilterChipRefs.current[index] = node;
+                  }}
+                  type="button"
+                  className={['exceptions-sla-chip', toneClass, isActive ? 'is-active' : ''].filter(Boolean).join(' ')}
+                  aria-pressed={isActive}
+                  data-sla-filter={option.key}
+                  onClick={() => selectSlaFilter(option.key)}
+                  onKeyDown={(event) => handleSlaChipKeyDown(event, index)}
+                >
+                  {isActive ? (
+                    <Icon name="check" size={12} />
+                  ) : option.tone === 'danger' ? (
+                    <span className="dot dot--danger" aria-hidden="true" />
+                  ) : option.tone === 'warn' ? (
+                    <span className="dot dot--warn" aria-hidden="true" />
+                  ) : null}
+                  <span>{option.label}</span>
+                  <span className="exceptions-sla-chip__count tnum">{fmtNumber(option.count)}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {slaFilter !== 'all' && visibleTasks.length === 0 ? (
+            <StateView
+              kind="empty"
+              title={t('exceptions.slaFilter.emptyTitle')}
+              hint={fill(t('exceptions.slaFilter.emptyHint'), { filter: activeSlaFilterLabel })}
+              action={
+                <Button
+                  label={t('exceptions.slaFilter.clearFilter')}
+                  kind="primary"
+                  onClick={() => selectSlaFilter('all')}
+                />
+              }
+            />
+          ) : (
+            <DataTable<TaskRow>
+              columns={columns}
+              rows={visibleTasks}
+              viewKey="tasks_ndr"
+              legacyColumnKeyMap={EXCEPTIONS_LEGACY_COLUMN_KEYS}
+              entityKind="task"
+              onRowClick={openExceptionDrawer}
+              getRowClass={(tk) => (classifySlaTone(tk.sla_due_at, slaWarnMinutes) === 'danger' ? 'is-risk' : undefined)}
           onCellEdit={async (row, key, value) => {
             // W19-4 schema-drift closure (OPERATIONS §4): align cell-edit
             // contract with the canonical W16-1 TasksTab pattern in
@@ -974,6 +1202,8 @@ export function ExceptionsModule() {
             },
           ]}
         />
+          )}
+        </>
       )}
 
       {resolutionReadback ? <ExceptionResolutionReadbackPanel readback={resolutionReadback} /> : null}

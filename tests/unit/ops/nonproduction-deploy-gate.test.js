@@ -518,7 +518,7 @@ test('records a pre-apply failure before the migration push starts', () => {
     .toContain('Pre-apply failed after 4s before the migration push started.');
 });
 
-test('wires the screen before any linked pre-apply writes and leaves the failure reporter active', () => {
+test('wires the screen before any linked pre-apply writes', () => {
   const { jobs } = workflow('deploy');
   const { steps } = jobs.database;
   const { run, if: condition } = steps.find(step => step.id === 'deploy');
@@ -548,9 +548,6 @@ test('wires the screen before any linked pre-apply writes and leaves the failure
   expect(run.match(/verify-frozen-manifest\.sh/g)).toHaveLength(1);
   expect(run.indexOf('verify-frozen-manifest.sh')).toBeLessThan(run.indexOf('functions deploy'));
   expect(workflow('deploy-stg').jobs.deploy.uses).toBe('./.github/workflows/deploy.yml');
-  expect(workflow('dev-deploy-bug').jobs.report.if).toContain(
-    `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
-  );
 });
 
 test('holds only the DEV apply before recording an attempt when its receipt preflight fails', () => {

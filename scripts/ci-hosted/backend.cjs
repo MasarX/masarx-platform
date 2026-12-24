@@ -244,7 +244,7 @@ async function withHostedCloneIsolation(admin, restore, clone) {
   }
 }
 
-async function withHostedCloneServices({ checked, env, project, summary, remaining = () => CLONE_COMMAND_TIMEOUT }, clone) {
+async function withHostedCloneServices({ checked, env, project, summary, remaining = () => CLONE_COMMAND_TIMEOUT, pause = false }, clone) {
   const cloneBudget = () => Math.min(CLONE_COMMAND_TIMEOUT, remaining());
   const services = (await checked('docker', ['ps', '--filter', `label=com.supabase.cli.project=${project}`, '--format', '{{.Names}}'],
     env, cloneBudget(), { quiet: true })).trim().split(/\s+/).filter(name => name && name !== `supabase_db_${project}`)
@@ -257,11 +257,13 @@ async function withHostedCloneServices({ checked, env, project, summary, remaini
     });
   if (!services.length) return clone();
 
-  async function changeServices(step, options, timeout) {
-    const results = await Promise.allSettled(services.map(({ container, service }) =>
+  const paused = [];
+  async function changeServices(step, options, timeout, targets = services) {
+    const results = await Promise.allSettled(targets.map(({ container, service }) =>
       stage(summary, `database-clone-${step}:${service}`, async () => {
         try {
           await checked('docker', [step, ...options, container], env, timeout, { quiet: true, printQuietFailure: false });
+          if (step === 'pause') paused.push({ container, service });
         } catch (error) {
           const timedOut = Boolean(error.failure?.timeout);
           const failure = new Error(`Docker ${step} ${timedOut ? 'timed out' : 'failed'} for ${service}`);
@@ -279,16 +281,20 @@ async function withHostedCloneServices({ checked, env, project, summary, remaini
   }
 
   // The job tears down its disposable stack on a failed stop. Starting then could race a pending stop.
-  await changeServices('stop', ['--time', '1'], cloneBudget());
+  if (!pause) await changeServices('stop', ['--time', '1'], cloneBudget());
   let cloneError;
   try {
+    // On partial failure, thaw only the containers this window successfully paused.
+    if (pause) await changeServices('pause', [], cloneBudget());
     return await clone();
   } catch (error) {
     cloneError = error;
     throw error;
   } finally {
-    try { await changeServices('start', [], CLONE_COMMAND_TIMEOUT); }
-    catch (error) {
+    try {
+      if (pause) await changeServices('unpause', [], CLONE_COMMAND_TIMEOUT, paused);
+      else await changeServices('start', [], CLONE_COMMAND_TIMEOUT);
+    } catch (error) {
       if (!cloneError) throw error;
       console.error(error.message);
     }
@@ -296,12 +302,14 @@ async function withHostedCloneServices({ checked, env, project, summary, remaini
 }
 
 const integrationSnapshot = 'integration_pristine';
+const rollbackSnapshot = 'rollback_checkpoint';
 
 async function snapshotHostedDatabase({ checked, env, admin, dockerRoot, project, summary }, database) {
   const size = Number((await admin("SELECT pg_database_size('postgres')")).trim());
   if (!Number.isSafeInteger(size) || size < 1) throw new Error('Could not measure the hosted template database');
   diskFloor(dockerRoot, size);
-  await withHostedCloneServices({ checked, env, project, summary }, () =>
+  // Rollback copies only need clients frozen while Postgres drains sessions and seals the template.
+  await withHostedCloneServices({ checked, env, project, summary, pause: database === rollbackSnapshot }, () =>
     withHostedCloneIsolation(admin, admin, restore =>
       cloneHostedDatabases(admin, [database], [], restore)));
 }
@@ -862,14 +870,13 @@ async function qualify(diagnostic) {
             replayMs += Date.now() - replayStartedAt;
           }
           if (batch.suite) {
-            const scratch = 'rollback_checkpoint';
             await timed('rollback-snapshot:' + versions[batch.end - 1], () =>
-              snapshotHostedDatabase({ checked, env, admin: cloneAdmin, dockerRoot, project, summary }, scratch));
+              snapshotHostedDatabase({ checked, env, admin: cloneAdmin, dockerRoot, project, summary }, rollbackSnapshot));
             diagnostic.stage = 'rollback-boundary:' + versions[batch.end - 1];
             await runRollbackSuite(batch.suite, versions.slice(0, batch.end),
-              (...args) => stackPsql(scratch, 'postgres', 15000, ['-v', 'VERBOSITY=verbose', ...args],
+              (...args) => stackPsql(rollbackSnapshot, 'postgres', 15000, ['-v', 'VERBOSITY=verbose', ...args],
                 { printQuietFailure: false }), timed);
-            await dropHostedDatabases(summary, cloneAdmin, [scratch]);
+            await dropHostedDatabases(summary, cloneAdmin, [rollbackSnapshot]);
           }
         }
       });
@@ -1134,4 +1141,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { shouldTestRollbacks, hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, isDisposableHostedCi, prepareHostedTmpfsVolume, cleanupHostedTmpfsDir, configureHostedEphemeralTuning, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotIntegrationDatabase, pgtapDeadline };
+module.exports = { shouldTestRollbacks, hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, isDisposableHostedCi, prepareHostedTmpfsVolume, cleanupHostedTmpfsDir, configureHostedEphemeralTuning, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotHostedDatabase, snapshotIntegrationDatabase, pgtapDeadline };
