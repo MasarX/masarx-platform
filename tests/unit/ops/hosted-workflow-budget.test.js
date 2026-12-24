@@ -216,5 +216,5 @@ test('consolidates public-ci unit shard matrix to [1] on pull_request while pres
   expect(countHostedJobs(publicCi.jobs, 'pull_request', readCalled)).toBe(6);
   // The full graph's 22 jobs plus the policy pin (#2659).
   expect(countHostedJobs(publicCi.jobs, 'schedule', readCalled)).toBe(23);
-  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').planned).toBe(9);
+  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').planned).toBe(7);
 });

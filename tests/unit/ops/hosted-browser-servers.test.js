@@ -1,8 +1,9 @@
 'use strict';
 
 const { spawn } = require('node:child_process');
-const { once } = require('node:events');
-const { createServer } = require('node:net');
+const { errorMonitor, once } = require('node:events');
+const http = require('node:http');
+const { connect, createServer } = require('node:net');
 
 const owner = require.resolve('../../../scripts/ci-hosted/browser-servers.cjs');
 const processRunner = require.resolve('../../../scripts/ci-hosted/process.cjs');
@@ -16,6 +17,40 @@ async function bind(port) {
 
 const close = server => new Promise((resolve, reject) =>
   server.close(error => error ? reject(error) : resolve()));
+
+test('the deny proxy survives a reset after rejecting CONNECT and still denies external requests', async () => {
+  const { handleRequest, handleConnect } = require('../../../scripts/ci-hosted/deny-egress.cjs');
+  const server = http.createServer(handleRequest);
+  const reset = jest.fn();
+  server.on('connect', handleConnect);
+  server.listen(0, host);
+  await once(server, 'listening');
+  const { port } = server.address();
+  const client = connect(port, host);
+  try {
+    const accepted = once(server, 'connect');
+    const reply = once(client, 'data');
+    client.write('CONNECT fixture.invalid:443 HTTP/1.1\r\nHost: fixture.invalid\r\n\r\n');
+    const [, socket] = await accepted;
+    // Observe the reset without installing an error handler on behalf of the proxy.
+    socket.once(errorMonitor, reset);
+    const closed = new Promise(resolve => socket.once('close', resolve));
+    expect((await reply)[0].toString()).toMatch(/^HTTP\/1\.1 403 /);
+    client.resetAndDestroy();
+    await closed;
+    expect(reset).toHaveBeenCalledWith(expect.objectContaining({ code: 'ECONNRESET' }));
+
+    for (const [path, status] of [['/healthz', 200], ['http://fixture.invalid/healthz', 403]]) {
+      const request = http.get({ host, port, path, agent: false });
+      const [response] = await once(request, 'response');
+      response.resume();
+      expect(response.statusCode).toBe(status);
+    }
+  } finally {
+    client.destroy();
+    await close(server);
+  }
+});
 
 test.each([
   ['SIGINT', false],

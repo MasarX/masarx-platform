@@ -44,7 +44,7 @@ let phase = 'connection';
 async function seedReadinessFixture(values, manifest) {
   process.env.DATABASE_URL = values.DATABASE_URL;
   const { createClient: supabase } = require('@supabase/supabase-js');
-  const { createOrganization, createClient, createSender, createUser, setServiceContext } =
+  const { applySetting, createOrganization, createClient, createSender, createUser, setServiceContext } =
     require('../../tests/integration/helpers/tenant-utils');
   const { seedRouteRunWorkflowForShipment } = require('../../tests/integration/helpers/cross-surface-utils');
   const options = {
@@ -69,7 +69,7 @@ async function seedReadinessFixture(values, manifest) {
   const driver = { ...await account(), name: 'Readiness Driver ' + randomUUID().slice(0, 8) };
   const otherOperator = await account();
   const viewer = await account();
-  let dispatch, tracking, exception;
+  let dispatch, tracking, exception, configuration;
 
   phase = 'tenant and membership';
   const db = await connectFixture(values);
@@ -178,6 +178,24 @@ async function seedReadinessFixture(values, manifest) {
       }],
     );
     assert.equal(route.rowCount, 1);
+    phase = 'tenant configuration';
+    const category = 'acceptance_' + randomUUID().replaceAll('-', '');
+    await applySetting(db, { category, scopeType: 'tenant', scopeId: organizationId, value: { enabled: false } });
+    const policyContract = await db.query(
+      `UPDATE public.settings_category_registry
+          SET side_effecting = TRUE, allowed_scopes = '["tenant"]'::jsonb, request_capability = 'settings.request'
+        WHERE category = $1`,
+      [category],
+    );
+    assert.equal(policyContract.rowCount, 1);
+    const { rows: [mapping] } = await db.query(
+      `INSERT INTO public.mapping_configs (organization_id, mapping_type, mapping_key, mapping_config, mapping_version)
+       VALUES ($1, 'webhook_inbound', $2, $3, 1)
+       RETURNING id, mapping_key, mapping_config, mapping_version`,
+      [organizationId, 'readiness-' + randomUUID(), { target: 'shipments.create', external_id_path: 'order.id' }],
+    );
+    configuration = { organizationId, category, mapping };
+
     phase = 'initial shipment';
     await setServiceContext(db, userId, organizationId);
     const shipment = await db.query(
@@ -222,7 +240,7 @@ async function seedReadinessFixture(values, manifest) {
   assert(!logout.error);
 
   phase = 'auth manifest';
-  writeFileSync(manifest, JSON.stringify({ dispatch, tracking, exception, password, users: [{ email, user_type: 'super_admin' }] }), {
+  writeFileSync(manifest, JSON.stringify({ dispatch, tracking, exception, configuration, password, users: [{ email, user_type: 'super_admin' }] }), {
     mode: 0o600, flag: 'wx',
   });
   console.log('Console V2 readiness fixture: platform role and tenant verified');

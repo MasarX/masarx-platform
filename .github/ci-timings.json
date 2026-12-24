@@ -339,33 +339,121 @@
           "max_completed_seconds": 192,
           "sample": {
             "merge_group": [
-              {"run": 48445795130, "job": 148809056895, "elapsed_seconds": 150},
-              {"run": 48445798082, "job": 148809088239, "elapsed_seconds": 151},
-              {"run": 48448903972, "job": 148819856604, "elapsed_seconds": 188},
-              {"run": 48451652681, "job": 148829222650, "elapsed_seconds": 184},
-              {"run": 48451813350, "job": 148829761115, "elapsed_seconds": 150},
-              {"run": 48454091455, "job": 148837557625, "elapsed_seconds": 156},
-              {"run": 48455748461, "job": 148843356936, "elapsed_seconds": 126},
-              {"run": 48472626465, "job": 148900447749, "elapsed_seconds": 154},
-              {"run": 48473159129, "job": 148902245366, "elapsed_seconds": 147},
-              {"run": 48476530122, "job": 148913434736, "elapsed_seconds": 145},
-              {"run": 48477195251, "job": 148915648158, "elapsed_seconds": 192},
-              {"run": 48480913935, "job": 148928102834, "elapsed_seconds": 159},
-              {"run": 48483487368, "job": 148936710405, "elapsed_seconds": 188},
-              {"run": 48485895794, "job": 148944660347, "elapsed_seconds": 172},
-              {"run": 48486397676, "job": 148946342990, "elapsed_seconds": 187},
-              {"run": 48489151723, "job": 148955742949, "elapsed_seconds": 187},
-              {"run": 48489610993, "job": 148957072782, "elapsed_seconds": 178},
-              {"run": 48496631432, "job": 148980541478, "elapsed_seconds": 156}
+              {
+                "run": 48445795130,
+                "job": 148809056895,
+                "elapsed_seconds": 150
+              },
+              {
+                "run": 48445798082,
+                "job": 148809088239,
+                "elapsed_seconds": 151
+              },
+              {
+                "run": 48448903972,
+                "job": 148819856604,
+                "elapsed_seconds": 188
+              },
+              {
+                "run": 48451652681,
+                "job": 148829222650,
+                "elapsed_seconds": 184
+              },
+              {
+                "run": 48451813350,
+                "job": 148829761115,
+                "elapsed_seconds": 150
+              },
+              {
+                "run": 48454091455,
+                "job": 148837557625,
+                "elapsed_seconds": 156
+              },
+              {
+                "run": 48455748461,
+                "job": 148843356936,
+                "elapsed_seconds": 126
+              },
+              {
+                "run": 48472626465,
+                "job": 148900447749,
+                "elapsed_seconds": 154
+              },
+              {
+                "run": 48473159129,
+                "job": 148902245366,
+                "elapsed_seconds": 147
+              },
+              {
+                "run": 48476530122,
+                "job": 148913434736,
+                "elapsed_seconds": 145
+              },
+              {
+                "run": 48477195251,
+                "job": 148915648158,
+                "elapsed_seconds": 192
+              },
+              {
+                "run": 48480913935,
+                "job": 148928102834,
+                "elapsed_seconds": 159
+              },
+              {
+                "run": 48483487368,
+                "job": 148936710405,
+                "elapsed_seconds": 188
+              },
+              {
+                "run": 48485895794,
+                "job": 148944660347,
+                "elapsed_seconds": 172
+              },
+              {
+                "run": 48486397676,
+                "job": 148946342990,
+                "elapsed_seconds": 187
+              },
+              {
+                "run": 48489151723,
+                "job": 148955742949,
+                "elapsed_seconds": 187
+              },
+              {
+                "run": 48489610993,
+                "job": 148957072782,
+                "elapsed_seconds": 178
+              },
+              {
+                "run": 48496631432,
+                "job": 148980541478,
+                "elapsed_seconds": 156
+              }
             ],
             "main_nightly": [
-              {"run": 48131663431, "job": 147709159578, "elapsed_seconds": 135},
-              {"run": 48292012012, "job": 148261662467, "elapsed_seconds": 189},
-              {"run": 48462137100, "job": 148864876830, "elapsed_seconds": 154}
+              {
+                "run": 48131663431,
+                "job": 147709159578,
+                "elapsed_seconds": 135
+              },
+              {
+                "run": 48292012012,
+                "job": 148261662467,
+                "elapsed_seconds": 189
+              },
+              {
+                "run": 48462137100,
+                "job": 148864876830,
+                "elapsed_seconds": 154
+              }
             ]
           },
           "cancelled_at_limit": [
-            {"run": 48442465325, "job": 148797573353, "elapsed_seconds": 253}
+            {
+              "run": 48442465325,
+              "job": 148797573353,
+              "elapsed_seconds": 253
+            }
           ]
         }
       }
@@ -401,8 +489,18 @@
         "p95_minutes": 3.35
       },
       "cancelled_at_limit": [
-        { "run": 46445940534, "attempt": 2, "job": 141976127026, "elapsed_seconds": 201 },
-        { "run": 46445940534, "attempt": 3, "job": 142000144073, "elapsed_seconds": 111 }
+        {
+          "run": 46445940534,
+          "attempt": 2,
+          "job": 141976127026,
+          "elapsed_seconds": 201
+        },
+        {
+          "run": 46445940534,
+          "attempt": 3,
+          "job": 142000144073,
+          "elapsed_seconds": 111
+        }
       ],
       "reason": "The old limit predates database report aggregation. The two cancellations occurred despite successful gate steps. Both reruns downloaded six shard reports. The shard download took 181 seconds in attempt 2 and 2 seconds in attempt 3. In attempt 3, GitHub recorded completion 93 seconds after the final step. Apply the standard 25% margin to the rerun p95."
     },
@@ -483,7 +581,6 @@
         "step_p95_seconds": {
           "Migrations are append-only": 6,
           "Check proposed helper behavior": 7,
-          "Check candidate commits and added content": 5,
           "Review dependency changes": 3
         }
       },
@@ -631,7 +728,7 @@
       47475040469,
       47476467382
     ],
-    "basis": "All first-attempt successful CodeQL push runs on main between first_run and last_run, inclusive, through the 2026-12-05 04:15 UTC review snapshot. Take the slowest successful language per run, using job completion minus start and nearest-rank p95. JavaScript/TypeScript was slowest in all 25 runs. Healthy init took 10–18 seconds in this cohort. The p95 was 9m44s (run 47469442276); the maximum was 9m52s (run 47427454190, job 145371610564). Scheduled scans use the same full analysis as main pushes. The earlier 15m58s PR run (47136119015, job 144358573640) spent 10m10s in init after a refused restore. It records the pre-fix incident in #1672. #1678 bounds refused-restore stalls to one minute; it does not shorten healthy analysis.",
+    "basis": "All first-attempt successful CodeQL push runs on main between first_run and last_run, inclusive, through the 2026-12-05 04:15 UTC review snapshot. Take the slowest successful language per run, using job completion minus start and nearest-rank p95. JavaScript/TypeScript was slowest in all 25 runs. Healthy init took 10\u201318 seconds in this cohort. The p95 was 9m44s (run 47469442276); the maximum was 9m52s (run 47427454190, job 145371610564). Scheduled scans use the same full analysis as main pushes. The earlier 15m58s PR run (47136119015, job 144358573640) spent 10m10s in init after a refused restore. It records the pre-fix incident in #1672. #1678 bounds refused-restore stalls to one minute; it does not shorten healthy analysis.",
     "jobs": {
       "analyze": {
         "p95_minutes": 9.733333,
@@ -693,7 +790,7 @@
         "stage_max_seconds": {
           "setup": 16,
           "lockedDependencies": 44.531,
-          "isolatedSupabase": 265.730,
+          "isolatedSupabase": 265.73,
           "teardown": 11.085,
           "after_proof": 6
         }
@@ -761,7 +858,11 @@
             "conclusion": "success",
             "setup_seconds": 307,
             "teardown_and_post_seconds": 18,
-            "leg_workload_seconds": { "fieldops": 216, "portal": 177, "console": 256 }
+            "leg_workload_seconds": {
+              "fieldops": 216,
+              "portal": 177,
+              "console": 256
+            }
           },
           {
             "run": 48497479850,
@@ -770,7 +871,11 @@
             "conclusion": "cancelled",
             "setup_seconds": 321,
             "teardown_and_post_seconds": 16,
-            "leg_workload_seconds": { "fieldops": 294, "portal": 247, "console": 340 }
+            "leg_workload_seconds": {
+              "fieldops": 294,
+              "portal": 247,
+              "console": 340
+            }
           }
         ]
       }
@@ -788,17 +893,25 @@
     "jobs": {
       "code-scanning-gate": {
         "p95_minutes": 0.2,
-        "elapsed_seconds": [12],
+        "elapsed_seconds": [
+          12
+        ],
         "measured_at": "2026-12-15",
         "runs": 1,
-        "run_ids": [49557126318]
+        "run_ids": [
+          49557126318
+        ]
       },
       "nightly-gate": {
         "p95_minutes": 0.05,
-        "elapsed_seconds": [3],
+        "elapsed_seconds": [
+          3
+        ],
         "measured_at": "2026-12-15",
         "runs": 1,
-        "run_ids": [49557126318]
+        "run_ids": [
+          49557126318
+        ]
       },
       "extended-tests": {
         "runs": 10,
@@ -806,18 +919,6 @@
         "p95_minutes": 30.416667,
         "max_minutes": 30.416667,
         "reason": "Measured across 10 scheduled runs (all failed); ratcheted from 120m to r57 cap 46m (ceil(30.417 * 1.5)). Resample after green runs with cache reuse."
-      }
-    }
-  },
-  "nightly_report": {
-    "workflow": ".github/workflows/nightly-bug.yml",
-    "measured_at": "2026-12-15",
-    "runs": 5,
-    "run_ids": [49559822329, 49310346160, 49169990143, 49068525843, 48960808093],
-    "jobs": {
-      "report": {
-        "p95_minutes": 0.183333,
-        "elapsed_seconds": [11, 7, 9, 7, 8]
       }
     }
   },
@@ -898,13 +999,22 @@
           "runs": 31,
           "p95_minutes": 3.25,
           "max_minutes": 3.266667,
-          "cancelled_at_limit_runs": [46411342490, 46431138836, 46445647605]
+          "cancelled_at_limit_runs": [
+            46411342490,
+            46431138836,
+            46445647605
+          ]
         },
         "portal": {
           "runs": 31,
           "p95_minutes": 3.25,
           "max_minutes": 3.283333,
-          "cancelled_at_limit_runs": [46411342490, 46431138836, 46445647605, 46446712872]
+          "cancelled_at_limit_runs": [
+            46411342490,
+            46431138836,
+            46445647605,
+            46446712872
+          ]
         }
       }
     },
@@ -959,91 +1069,39 @@
       }
     }
   },
-  "main_fast_guard": {
-    "measured_at": "2026-12-14",
-    "workflow": ".github/workflows/main-fast-guard.yml",
-    "runs": 10,
-    "first_run": 48567694488,
-    "last_run": 48945126762,
-    "basis": "Latest 10 first-attempt successful push runs on main (2026-12-10 through 2026-12-12, measured 2026-12-14). Use slowest matrix leg per run for build and nearest-rank p95.",
-    "jobs": {
-      "build": {
-        "runs": 10,
-        "p95_minutes": 2.233333,
-        "max_minutes": 2.233333
-      },
-      "typecheck": {
-        "runs": 10,
-        "p95_minutes": 1.783333,
-        "max_minutes": 1.783333
-      },
-      "fast-integration": {
-        "runs": 10,
-        "p95_minutes": 0.783333,
-        "max_minutes": 0.783333
-      },
-      "targeted-pgtap": {
-        "measured_at": "2026-12-14",
-        "runs": 25,
-        "p95_minutes": 6.571733,
-        "basis": "Initial pre-rollout bound composed from the recorded 25-run database-pgtap slowest-shard setup p95 (374.528s across runs 47695979796..47723482785) plus the 10 global invariant pgTAP files in scripts/ci-hosted/pgtap-timings.json (19.776s). Resample directly from main-fast-guard.yml targeted-pgtap DB-push runs after merge (#2562)."
-      }
-    }
-  },
-  "verify_prebuilt": {
-    "measured_at": "2026-12-14",
-    "workflow": ".github/workflows/verify-prebuilt.yml",
-    "runs": 10,
-    "first_run": 47849867797,
-    "last_run": 49356176127,
-    "basis": "Latest 10 first-attempt successful pull request runs (2026-12-07 through 2026-12-14, measured 2026-12-14).",
-    "jobs": {
-      "prebuilt": {
-        "runs": 10,
-        "p95_minutes": 2.583333,
-        "max_minutes": 2.583333
-      }
-    }
-  },
   "secondary_basis": "For the 2026-12-15 run_ids below, use up to five latest successful first attempts on main, with elapsed_seconds in run order (job completion minus start). Nearest-rank p95 equals the maximum for these small cohorts. Nightly rows use successful jobs from scheduled first attempts even if a downstream job failed.",
-  "privacy_on_push": {
-    "workflow": ".github/workflows/privacy-on-push.yml",
-    "measured_at": "2026-12-15",
-    "runs": 5,
-    "run_ids": [49573165199, 49571195152, 49560823484, 49559640308, 49543999923],
-    "jobs": {
-      "privacy": {
-        "p95_minutes": 0.266667,
-        "elapsed_seconds": [13, 11, 12, 16, 15]
-      }
-    }
-  },
-  "dev_deploy_bug": {
-    "workflow": ".github/workflows/dev-deploy-bug.yml",
-    "measured_at": "2026-12-15",
-    "runs": 5,
-    "run_ids": [49559822416, 49549962192, 49533665240, 49518370474, 49479402798],
-    "jobs": {
-      "report": {
-        "p95_minutes": 0.15,
-        "elapsed_seconds": [9, 8, 7, 5, 4]
-      }
-    }
-  },
   "dev_container_images": {
     "basis": "Protected main push runs before the Tier 3 cutover. The reusable publisher retains both runner jobs and their measured limits.",
     "workflow": ".github/workflows/dev-container-images.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
-    "run_ids": [49560823522, 49559641572, 49543999929, 49541159723, 49529947334],
+    "run_ids": [
+      49560823522,
+      49559641572,
+      49543999929,
+      49541159723,
+      49529947334
+    ],
     "jobs": {
       "ci-gate": {
         "p95_minutes": 0.183333,
-        "elapsed_seconds": [6, 7, 7, 11, 8]
+        "elapsed_seconds": [
+          6,
+          7,
+          7,
+          11,
+          8
+        ]
       },
       "publish": {
         "p95_minutes": 14.15,
-        "elapsed_seconds": [840, 671, 849, 823, 754]
+        "elapsed_seconds": [
+          840,
+          671,
+          849,
+          823,
+          754
+        ]
       }
     }
   },
@@ -1051,15 +1109,27 @@
     "workflow": ".github/workflows/fieldops-android-ci.yml",
     "measured_at": "2026-12-15",
     "runs": 3,
-    "run_ids": [48621673229, 46359058118, 46288380486],
+    "run_ids": [
+      48621673229,
+      46359058118,
+      46288380486
+    ],
     "jobs": {
       "build": {
         "p95_minutes": 13.383333,
-        "elapsed_seconds": [803, 597, 733]
+        "elapsed_seconds": [
+          803,
+          597,
+          733
+        ]
       },
       "sign": {
         "p95_minutes": 0.383333,
-        "elapsed_seconds": [23, 23, 20]
+        "elapsed_seconds": [
+          23,
+          23,
+          20
+        ]
       }
     }
   },
@@ -1067,11 +1137,23 @@
     "workflow": ".github/workflows/renderer-upgrade-rehearsal.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
-    "run_ids": [49313643276, 49117404674, 48988918858, 48816200787, 48572364453],
+    "run_ids": [
+      49313643276,
+      49117404674,
+      48988918858,
+      48816200787,
+      48572364453
+    ],
     "jobs": {
       "rehearsal": {
         "p95_minutes": 5.9,
-        "elapsed_seconds": [350, 344, 354, 352, 343]
+        "elapsed_seconds": [
+          350,
+          344,
+          354,
+          352,
+          343
+        ]
       }
     }
   },
@@ -1079,11 +1161,23 @@
     "workflow": ".github/workflows/load-performance.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
-    "run_ids": [49354476336, 49135529420, 49003122083, 48849983473, 48602219558],
+    "run_ids": [
+      49354476336,
+      49135529420,
+      49003122083,
+      48849983473,
+      48602219558
+    ],
     "jobs": {
       "load-performance": {
         "p95_minutes": 8.216667,
-        "elapsed_seconds": [360, 378, 493, 385, 450]
+        "elapsed_seconds": [
+          360,
+          378,
+          493,
+          385,
+          450
+        ]
       }
     }
   },
@@ -1091,27 +1185,63 @@
     "workflow": ".github/workflows/warm-ci-npm-cache.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
-    "run_ids": [49463890565, 49457814213, 49448069074, 49431613191, 49428370802],
+    "run_ids": [
+      49463890565,
+      49457814213,
+      49448069074,
+      49431613191,
+      49428370802
+    ],
     "jobs": {
       "warm": {
         "p95_minutes": 1.133333,
-        "elapsed_seconds": [33, 67, 46, 68, 41]
+        "elapsed_seconds": [
+          33,
+          67,
+          46,
+          68,
+          41
+        ]
       },
       "warm-label-renderer": {
         "p95_minutes": 0.283333,
-        "elapsed_seconds": [7, 7, 17, 7, 8]
+        "elapsed_seconds": [
+          7,
+          7,
+          17,
+          7,
+          8
+        ]
       },
       "warm-pgtap-images": {
         "p95_minutes": 0.2,
-        "elapsed_seconds": [11, 11, 12, 10, 11]
+        "elapsed_seconds": [
+          11,
+          11,
+          12,
+          10,
+          11
+        ]
       },
       "warm-fieldops-gradle": {
         "p95_minutes": 11.783333,
-        "elapsed_seconds": [707, 7, 10, 7, 7]
+        "elapsed_seconds": [
+          707,
+          7,
+          10,
+          7,
+          7
+        ]
       },
       "warm-k6-modules": {
         "p95_minutes": 0.25,
-        "elapsed_seconds": [11, 15, 12, 11, 12]
+        "elapsed_seconds": [
+          11,
+          15,
+          12,
+          11,
+          12
+        ]
       }
     }
   },
@@ -1119,11 +1249,23 @@
     "workflow": ".github/workflows/nightly.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
-    "run_ids": [49557126318, 49306160437, 49167779162, 49067020982, 48958875771],
+    "run_ids": [
+      49557126318,
+      49306160437,
+      49167779162,
+      49067020982,
+      48958875771
+    ],
     "jobs": {
       "classify-ref": {
         "p95_minutes": 0.05,
-        "elapsed_seconds": [2, 3, 2, 3, 2]
+        "elapsed_seconds": [
+          2,
+          3,
+          2,
+          3,
+          2
+        ]
       },
       "console-route-screenshots": {
         "runs": 0,
@@ -1207,13 +1349,6 @@
         "jobs": [
           ".github/workflows/release-on-tag.yml/publish",
           ".github/workflows/verify-release-tag.yml/verify"
-        ]
-      },
-      {
-        "status": "unsampled",
-        "reason": "The retired provenance placeholder has no normal execution cohort.",
-        "jobs": [
-          ".github/workflows/provenance-on-tag.yml/retired"
         ]
       },
       {
