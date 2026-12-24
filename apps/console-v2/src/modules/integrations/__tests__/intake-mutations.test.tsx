@@ -403,7 +403,7 @@ describe('IntakeModule (Phase C5 mutations)', () => {
     await waitFor(() => {
       expect(screen.getAllByText(/^Failed$/i).length).toBeGreaterThan(0);
       expect(screen.getByTestId('inbound-intake-action-readback')).toHaveTextContent(/Force status/i);
-      expect(screen.getByTestId('inbound-intake-action-readback')).toHaveTextContent(/ledger operator_force_failed/i);
+      expect(screen.getByTestId('inbound-intake-action-readback')).toHaveTextContent(/ledger Status forced/i);
       expect(screen.getByTestId('inbound-intake-action-readback')).toHaveTextContent(/force 1/i);
     });
   });
@@ -432,7 +432,7 @@ describe('IntakeModule (Phase C5 mutations)', () => {
     await waitFor(() => {
       const readback = screen.getByTestId('inbound-intake-action-readback');
       expect(readback).toHaveTextContent(/Create fresh intake/i);
-      expect(readback).toHaveTextContent(/ledger retry_as_new_intake/i);
+      expect(readback).toHaveTextContent(/ledger Sent as a new intake/i);
       expect(readback).toHaveTextContent(/replay 1/i);
     });
   });
