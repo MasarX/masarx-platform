@@ -17,9 +17,15 @@ export async function createShipment(page: Page, { baseURL, language, sender, re
 
   await page.goto(baseURL);
   await expect(page.locator('html')).toHaveAttribute('dir', language === 'ar' ? 'rtl' : 'ltr');
+  // The form drops anything typed before its scripts have loaded.
+  await expect(page.locator('[data-hydrated="true"]')).toBeVisible();
   await page.getByLabel(signIn.emailLabel, { exact: true }).fill(sender.email);
   await page.getByLabel(signIn.passwordLabel, { exact: true }).fill(sender.password);
-  await page.getByRole('button', { name: signIn.submit, exact: true }).click();
+  const [reply] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname === '/auth/v1/token'),
+    page.getByRole('button', { name: signIn.submit, exact: true }).click(),
+  ]);
+  expect(reply.status(), 'Portal sign-in').toBe(200);
 
   // The list and the "create" link are both reached the way a sender reaches them.
   await page.getByRole('link', { name: navigation.items['portal-shipments'], exact: true }).first().click();
