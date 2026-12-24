@@ -8,6 +8,11 @@ function handleRequest(request, response) {
   response.end(health ? 'ok' : 'External network denied');
 }
 function handleConnect(_request, socket) {
+  // CONNECT hands us the raw socket. A client can reset it after receiving the denial.
+  socket.once('error', error => {
+    if (error.code !== 'ECONNRESET') throw error;
+    socket.destroy();
+  });
   socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
 }
 if (require.main === module) {

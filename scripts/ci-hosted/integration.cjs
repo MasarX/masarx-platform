@@ -3,10 +3,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomBytes, randomUUID } = require('node:crypto');
-const { shardOption, suiteRuntimeMs } = require('./jest.cjs');
+const { validWall, jestWalls } = require('./file-cost.cjs');
+const { shardOption } = require('./jest.cjs');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const { environmentSecrets } = require('./diagnostics.cjs');
 const { RESET_CRON_LAUNCHES, pollUntil } = require('./cron-pause.cjs');
+const { weightedShards } = require('./shard-completeness.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
 const exceptionFile = 'config/ci/hosted-integration-exceptions.json';
@@ -66,8 +68,7 @@ function integrationFunctionConfig(only) {
   });
 }
 
-function integrationShards(inventory, { jobs, seconds, fallbackSeconds, sample } = timing) {
-  const weight = file => seconds[file] ?? fallbackSeconds;
+function integrationShards(inventory, { jobs, seconds, sample } = timing) {
   const { late_start_seconds: lateStart = 0, integration_factor: factor = 1 } = sample?.stress ?? {};
   if (!Number.isFinite(lateStart) || lateStart < 0 || !Number.isFinite(factor) || factor < 1) {
     throw new Error('Invalid integration stress timing');
@@ -82,27 +83,17 @@ function integrationShards(inventory, { jobs, seconds, fallbackSeconds, sample }
       || !Number.isFinite(overheadSeconds) || overheadSeconds < 0 || overheadSeconds > capacity) {
       throw new Error(`Invalid integration timing or insufficient headroom for shard ${index + 1}`);
     }
-    return { load: overheadSeconds, capacity, files: [] };
+    return { load: overheadSeconds, capacity, constraint: '15% integration shard headroom' };
   });
   if (!shards.length) throw new Error('Missing integration shard timings');
-  const cost = (shard, fileSeconds) => (shard.load + fileSeconds) / shard.capacity;
-  for (const file of [...inventory].sort().sort((a, b) => weight(b) - weight(a))) {
-    const fileSeconds = weight(file);
-    if (!Number.isFinite(fileSeconds) || fileSeconds <= 0) throw new Error('Invalid integration timing for ' + file);
-    const shard = shards.reduce((best, row) => cost(row, fileSeconds) < cost(best, fileSeconds) ? row : best);
-    if (shard.load + fileSeconds > shard.capacity) {
-      throw new Error('Cannot place ' + file + ' with 15% integration shard headroom');
-    }
-    shard.files.push(file);
-    shard.load += fileSeconds;
-  }
-  return shards.map(shard => shard.files.sort());
+  return weightedShards(inventory, seconds, shards.length, { label: 'integration', jobs: shards })
+    .map(files => files.sort());
 }
 
-function integrationInventory() {
-  return fs.readdirSync(inventoryRoot, { recursive: true, withFileTypes: true })
+function integrationInventory(root = '.') {
+  return fs.readdirSync(path.join(root, inventoryRoot), { recursive: true, withFileTypes: true })
     .filter(entry => !entry.isDirectory() && entry.name.endsWith('.test.js'))
-    .map(entry => path.join(entry.parentPath, entry.name).split(path.sep).join('/')).sort();
+    .map(entry => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/')).sort();
 }
 
 function integrationCoverage(shards, inventory, entries, today = new Date().toISOString().slice(0, 10)) {
@@ -144,6 +135,7 @@ function integrationCoverage(shards, inventory, entries, today = new Date().toIS
         continue;
       }
       seen.add(row.file);
+      if (!validWall(row)) errors.push('Invalid integration file wall time: ' + row.file);
       const exception = exceptions.get(row.file);
       if (![row.passed, row.failed, row.skipped].every(value => Number.isSafeInteger(value) && value >= 0)
         || row.passed + row.failed + row.skipped === 0) {
@@ -265,16 +257,20 @@ async function runIntegration(selected, env, checked, remaining, raw) {
   };
   let failure;
   let activeSuite = null;
+  let phase = 'setup';
   const suites = new Set(selected);
   const onLine = line => {
     const match = /^(START|END) integration suite (.+)$/.exec(line);
     if (!match || !suites.has(match[2])) return;
+    phase = match[1] === 'START' ? 'test' : 'teardown';
     if (match[1] === 'START') activeSuite = match[2];
     else if (activeSuite === match[2]) activeSuite = null;
   };
   try {
-    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw, '--runTestsByPath', ...selected],
-      testEnv, remaining(), { onLine });
+    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw,
+      '--reporters=' + require.resolve('./jest-file-wall.cjs'), '--reporters=default',
+      '--reporters=<rootDir>/config/tooling/jest.qa.reporter.js', '--runTestsByPath', ...selected],
+      testEnv, remaining(), { onLine, active: () => ({ file: activeSuite, phase }) });
   } catch (error) {
     if (error.failure?.timeout || error.failure?.signal) {
       const reason = error.failure.timeout ? 'at its deadline' : `on ${error.failure.signal}`;
@@ -290,13 +286,14 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     if (report.wasInterrupted !== false || !Array.isArray(report.testResults) || !report.testResults.length) {
       throw new Error('Integration Jest reported no complete results');
     }
+    const walls = jestWalls(report);
     const files = report.testResults.map(suite => ({
       file: path.relative(process.cwd(), suite.name).split(path.sep).join('/'),
       passed: suite.assertionResults.filter(test => test.status === 'passed').length,
       failed: Math.max(suite.assertionResults.filter(test => test.status === 'failed').length,
         Number(suite.status === 'failed' || Boolean(suite.failureMessage || suite.testExecError || suite.message))),
       skipped: suite.assertionResults.filter(test => ['pending', 'todo', 'skipped', 'disabled'].includes(test.status)).length,
-      durationMs: suiteRuntimeMs(suite),
+      ...walls[suite.name],
     }));
     const failed = files.filter(file => file.failed > 0).length;
     // Only a completed Jest report can explain exit 1. Startup and timeout errors still fail the shard.

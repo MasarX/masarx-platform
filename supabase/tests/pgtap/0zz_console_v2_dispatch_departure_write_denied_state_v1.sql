@@ -103,6 +103,21 @@ BEGIN
       NULL
     );
 
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['ops_admin', 'driver'], v_ops);
+
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+  SELECT v_org, assignee.user_id, r.id, v_ops
+    FROM (
+      VALUES
+        (v_ops, 'ops_admin'),
+        (v_driver, 'driver'),
+        (v_owner, 'driver')
+    ) AS assignee(user_id, role_key)
+    JOIN public.rbac_roles r
+      ON r.organization_id = v_org
+     AND r.key = assignee.role_key
+  ON CONFLICT DO NOTHING;
+
   INSERT INTO public.shipments (organization_id, client_id, tracking_number, service_type, status)
   VALUES
     (v_org, v_client, 'DDD-' || upper(left(gen_random_uuid()::text, 8)), 'delivery', 'pending'),

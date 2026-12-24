@@ -100,5 +100,11 @@
     "reason": "Interactive, diagnostic or artifact-changing commands.",
     "covered_by": "Console V2 nightly unit and visual verification.",
     "suites": ["test:watch", "test:coverage", "test:visual:update"]
+  },
+  {
+    "name": "Hosted CI content-addressed task cache wrapper",
+    "reason": "CI helper wrapper verified directly by its unit suite and hit-verification check on every PR.",
+    "covered_by": "Check proposed helper behavior in .github/workflows/public-ci.yml.",
+    "suites": ["test:cached"]
   }
 ]

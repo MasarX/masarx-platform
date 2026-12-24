@@ -145,18 +145,55 @@ test('warms Chromium system packages only on a main push or schedule', () => {
 test('keeps pinned npm on cache hits and uses the locked install on misses', async () => {
   const checked = jest.fn().mockResolvedValue(undefined);
   const manager = JSON.parse(read('package.json')).packageManager;
+  const pinnedVersion = manager.slice('npm@'.length);
   const npmArgs = ['--ignore-scripts', '--no-audit', '--no-fund'];
-  await install(checked);
-  expect(checked.mock.calls).toEqual([
-    ['npm', ['install', '--global', manager, ...npmArgs]],
-    ['npm', ['ci', ...npmArgs]],
-  ]);
-  checked.mockClear();
-  await install(checked, true);
-  expect(checked.mock.calls).toEqual([['npm', ['install', '--global', manager, ...npmArgs]]]);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-tasks-install-'));
+  try {
+    fs.writeFileSync(path.join(temp, 'package.json'), JSON.stringify({ packageManager: manager }));
+    await install(checked, false, { currentNpmVersion: () => '10.0.0', cwd: temp });
+    expect(checked.mock.calls).toEqual([
+      ['npm', ['install', '--global', manager, ...npmArgs]],
+      ['npm', ['ci', ...npmArgs]],
+    ]);
+
+    checked.mockClear();
+    await install(checked, false, { currentNpmVersion: () => null, cwd: temp });
+    expect(checked.mock.calls).toEqual([
+      ['npm', ['install', '--global', manager, ...npmArgs]],
+      ['npm', ['ci', ...npmArgs]],
+    ]);
+
+    checked.mockClear();
+    await install(checked, false, { currentNpmVersion: () => pinnedVersion, cwd: temp });
+    expect(checked.mock.calls).toEqual([['npm', ['ci', ...npmArgs]]]);
+
+    checked.mockClear();
+    await expect(install(checked, true, { currentNpmVersion: () => pinnedVersion, cwd: temp }))
+      .rejects.toThrow('Restored npm workspace is incomplete');
+    expect(checked.mock.calls).toEqual([]);
+
+    fs.mkdirSync(path.join(temp, 'node_modules'));
+    fs.writeFileSync(path.join(temp, 'node_modules/.package-lock.json'), '{}');
+
+    checked.mockClear();
+    await install(checked, true, { currentNpmVersion: () => pinnedVersion, cwd: temp });
+    expect(checked.mock.calls).toEqual([]);
+
+    checked.mockClear();
+    await install(checked, true, { currentNpmVersion: () => '10.0.0', cwd: temp });
+    expect(checked.mock.calls).toEqual([['npm', ['install', '--global', manager, ...npmArgs]]]);
+
+    fs.writeFileSync(path.join(temp, 'package.json'), JSON.stringify({ packageManager: 'npm@^11.0.0' }));
+    checked.mockClear();
+    await expect(install(checked, true, { currentNpmVersion: () => pinnedVersion, cwd: temp }))
+      .rejects.toThrow('Exact npm packageManager required');
+    expect(checked.mock.calls).toEqual([]);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });
 
-test('database jobs restore every applicable pin before setup and only main pushes save verified misses', () => {
+test('database and browser jobs restore service archives before startup and only main pushes save verified misses', () => {
   const action = './.github/actions/ci-pgtap-images';
   const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
   const warmer = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml')).jobs['warm-pgtap-images'];
@@ -169,6 +206,13 @@ test('database jobs restore every applicable pin before setup and only main push
       ? undefined : { integration: '${{ env.LOAD_PERFORMANCE_REQUESTED }}' });
     expect(warmer['runs-on']).toBe(job['runs-on']);
   }
+  const { fieldops: browser } = yaml.parse(read('.github/workflows/signed-in-browser.yml')).jobs;
+  const browserRestore = browser.steps.findIndex(step => step.uses === action);
+  expect(browserRestore).toBeGreaterThan(-1);
+  expect(browserRestore).toBeLessThan(browser.steps.findIndex(step => step.id === 'backend'));
+  expect(browser.steps[browserRestore]).not.toHaveProperty('if');
+  expect(browser.steps[browserRestore]).not.toHaveProperty('with');
+  expect(browser['runs-on']).toBe(warmer['runs-on']);
   expect(jobs['database-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
     "${{ github.event_name != 'pull_request' }}",
   );
@@ -209,7 +253,11 @@ test('warms one checksummed Gradle dependency cache on main pushes and restores 
     expect(restoreAt(job)).toBeGreaterThanOrEqual(0);
     expect(restoreAt(job)).toBeLessThan(buildAt(job));
     expect(job.steps.filter(step => step.uses === action)).toHaveLength(1);
-    expect(job.steps[restoreAt(job)].if).toBeUndefined();
+    if (job === android) {
+      expect(job.steps[restoreAt(job)].if).toBeUndefined();
+    } else {
+      expect(job.steps[restoreAt(job)].if).toBe("steps.fixture_apks.outputs.cache-hit != 'true'");
+    }
   }
   expect(restoreAt(detox.detox)).toBe(-1);
   const androidBuild = android.steps[buildAt(android)];

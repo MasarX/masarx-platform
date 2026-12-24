@@ -454,8 +454,8 @@
     },
     "common": {
       "errorReference": "Reference: {id}",
-      "capabilityDenied": "Capability denied",
-      "capabilityDeniedWithKey": "Capability denied: {capability}",
+      "capabilityDenied": "You do not have permission for this action. Ask your organization admin for access.",
+      "capabilityDeniedWithLabel": "You do not have the {permission} permission. Ask your organization admin for access.",
       "workflowFirst": "Workflow-first",
       "remove": "Remove",
       "invalidJson": "Enter valid JSON in this field, then submit again.",
@@ -720,7 +720,17 @@
     },
     "breadcrumbs": {
       "home": "Home",
-      "ariaLabel": "Breadcrumb"
+      "ariaLabel": "Breadcrumb",
+      "segments": {
+        "new": "New",
+        "edit": "Edit",
+        "invite": "Invite",
+        "request": "Request",
+        "manage": "Manage",
+        "install": "Install",
+        "publish": "Publish",
+        "decide": "Decide"
+      }
     },
     "theme": {
       "label": "Theme",
@@ -843,10 +853,10 @@
         "noSelection": "Select rows to enable this action.",
         "noHref": "Command execution is not configured.",
         "noRpc": "Action execution is not configured.",
-        "requiresCapability": "Requires {capability} capability.",
         "requiresSingle": "Select exactly one row.",
         "minSelection": "Select at least {min, plural, one {# row} other {# rows}}.",
-        "maxSelection": "{max, plural, one {Select at most # row.} other {Select # or fewer rows.}}"
+        "maxSelection": "{max, plural, one {Select at most # row.} other {Select # or fewer rows.}}",
+        "missingPermission": "You do not have permission for this action."
       },
       "confirm": {
         "title": "Confirm {action}",
@@ -1363,6 +1373,10 @@
         "loadRegistry": "Unable to load dashboard pages."
       },
       "title": "{appLabel} overview",
+      "appLabels": {
+        "console": "Console",
+        "portal": "Portal"
+      },
       "subtitle": "Overview of your operations and workspace activity.",
       "sections": {
         "overviewTitle": "Identity overview"
@@ -1431,6 +1445,7 @@
       "commandCenter": {
         "viewOnly": "Your role can view records here but cannot start actions.",
         "viewOnlyOpen": "Open {page}",
+        "noWorkCounts": "There are no counts to show for your role yet.",
         "myDay": {
           "title": "My Day",
           "assigned": "{count} assigned to you",
@@ -1440,21 +1455,12 @@
         "title": "Command center",
         "description": "Today's work: the lanes you can open, their queues and the actions you can take.",
         "summary": {
-          "metricReadback": "Lane counts",
-          "metricReadbackValue": "{ready}/{total}",
-          "metricReadbackDetail": "Counts loaded for every lane you can see.",
           "metricReadbackPartialDetail": "Metrics returned for {ready}/{total} {total, plural, one {visible lane} other {visible lanes}}.",
           "unavailableValue": "Unavailable",
-          "workflowCommands": "Workflow commands",
-          "workflowCommandsDetail": "Actions that start a workflow.",
-          "workflowCommandsUnavailableDetail": "Workflow actions could not be loaded.",
-          "allowedCommands": "Allowed commands",
-          "allowedCommandsValue": "{allowed}/{total}",
-          "allowedCommandsDetail": "{restricted} restricted for this session.",
-          "allowedCommandsUnavailableDetail": "Your permitted actions could not be loaded.",
           "registryReadback": "Data status",
           "registryReadbackReview": "Needs attention",
-          "registryReadbackIssues": "{count, plural, one {Some data didn't load (# item). Try again.} other {Some data didn't load (# items). Try again.}}"
+          "registryReadbackIssues": "{count, plural, one {Some data didn't load (# item). Try again.} other {Some data didn't load (# items). Try again.}}",
+          "setupIssues": "{count, plural, one {Part of this page's setup needs an administrator (# item).} other {Part of this page's setup needs an administrator (# items).}}"
         },
         "degraded": {
           "authority": "Conflicting settings:",
@@ -1470,7 +1476,6 @@
           "recordsPending": "Metric pending records",
           "metricUnavailable": "Metric pending",
           "commands": "{count}/{total, plural, one {# command} other {# commands}}",
-          "capability": "Read capability:",
           "openLane": "Open lane",
           "openCommands": "Open commands",
           "permissionRequired": "Read permission required."
@@ -1515,7 +1520,6 @@
       "quickActionsEmpty": "No quick actions available for this scope.",
       "actionAllowed": "Allowed",
       "actionRestricted": "Restricted",
-      "actionCapabilityLabel": "Capability:",
       "actionStart": "Start request",
       "modulesTitle": "Modules",
       "modulesEmpty": "Navigation modules load once capabilities are assigned.",
@@ -1560,8 +1564,8 @@
         "openCommandCatalog": "Open command catalog"
       },
       "summary": {
-        "title": "Workspace summary",
-        "description": "Your route lanes, their queues and the actions you can take.",
+        "title": "Workspace setup",
+        "description": "The lists in this workspace and what each one supports.",
         "scope": "Scope",
         "lanes": "Resource lanes",
         "lanesValue": "{count} configured",
@@ -1578,6 +1582,15 @@
         "workflowCommands": "Workflow commands",
         "section": "Navigation section",
         "fallbackSection": "All sections (fallback)"
+      },
+      "needsAction": {
+        "title": "Routes needing action",
+        "description": "Late, exception and unassigned route lists come first. Open one to act on its routes.",
+        "emptyTitle": "No late, exception or unassigned route lists are open to you.",
+        "reasons": {
+          "risk": "Late or exception routes",
+          "assignment": "Routes to assign"
+        }
       },
       "monitor": {
         "title": "Route monitor presets",
@@ -1704,8 +1717,8 @@
         "openCommandCatalog": "Open command catalog"
       },
       "summary": {
-        "title": "Inbox summary",
-        "description": "Exception lanes resolved from workflow-engine navigation rows.",
+        "title": "Workspace setup",
+        "description": "The lists in this inbox and what each one supports.",
         "scope": "Scope",
         "lanes": "Exception lanes",
         "lanesValue": "{count} configured",
@@ -1808,7 +1821,6 @@
         "action": "Request access from your organization admin, then refresh."
       },
       "diagnostics": {
-        "blockedDetailWithCapability": "Missing required capability: {capability}.",
         "labels": {
           "resource": "Resource",
           "scope": "Scope",
@@ -1863,7 +1875,6 @@
         "manage": "Manage commands",
         "import": "Import",
         "importDisabled": "Import is not configured for this table yet.",
-        "importRequiresCapability": "Import requires the {capability} capability.",
         "createResource": "Create {resource}"
       },
       "table": {
@@ -1932,9 +1943,6 @@
         "loadResourceList": "Unable to load resource list.",
         "loadCommandRegistry": "Unable to load actions.",
         "loadRecord": "Unable to load record."
-      },
-      "commands": {
-        "requiresCapability": "Requires {capability} capability."
       },
       "openMode": {
         "title": "Open",
@@ -2086,7 +2094,7 @@
         "openFullView": "Open triggers",
         "webhooks": {
           "title": "Webhook sources",
-          "denied": "Webhook triggers unavailable. Requires {capability} capability."
+          "denied": "Webhook triggers unavailable."
         },
         "workflowRuns": {
           "count": "Workflow triggers: {count}",
@@ -2515,6 +2523,7 @@
         },
         "builder": {
           "instructions": "Drag and drop steps to reorder.",
+          "readOnly": "This template is read-only for you. Shared and active templates need platform system access to change.",
           "docs": "Docs",
           "palette": {
             "title": "Operation library",
@@ -2820,7 +2829,7 @@
         "firstAria": "First page",
         "first": "First",
         "prevAria": "Previous page",
-        "prev": "Prev",
+        "prev": "Previous",
         "nextAria": "Next page",
         "next": "Next",
         "lastAria": "Last page",
@@ -3206,6 +3215,7 @@
         "goHome": "Go to overview"
       },
       "empty": {
+        "title": "No shipments yet.",
         "description": "Shipments linked to your account will appear here.",
         "searchTitle": "No matching shipments found.",
         "searchDescription": "Check the reference or clear the search to view all your shipments."
@@ -3261,6 +3271,7 @@
     "shipmentSummary": {
       "ariaLabel": "Shipment {reference}",
       "lastUpdate": "Last update",
+      "allDetails": "All details",
       "references": "References",
       "requestChange": "Request a change",
       "actions": {
@@ -3272,6 +3283,7 @@
       "blocked": {
         "status": "Not available while the shipment is {status}.",
         "statusNext": "Follow the latest update in View details, or contact support if you still need this change.",
+        "detailNext": "Check the shipment history below or contact support if you still need this change.",
         "cancelWindow": "The time to cancel this shipment has passed.",
         "cancelWindowNext": "Contact support if you still need to stop this delivery."
       }
@@ -3399,8 +3411,7 @@
         "description": "You do not have permission to view the access policy for this scope."
       },
       "request": {
-        "label": "Request change",
-        "requiresCapability": "Requires {capability} capability."
+        "label": "Request change"
       },
       "summary": {
         "title": "Summary",
@@ -4688,6 +4699,7 @@
       "clientIdPlaceholder": "client UUID",
       "senderIdLabel": "Sender ID",
       "senderIdPlaceholder": "optional sender UUID",
+      "serviceTypePlaceholder": "Delivery",
       "serviceOffering": "Service offering",
       "selectActiveOffering": "Select an active offering",
       "noActiveOfferings": "No active offerings available",
@@ -5206,7 +5218,7 @@
         "createOnly": "Create only",
         "upsert": "Upsert",
         "importNotEnabled": "This table is available here, but import is not enabled for it yet.",
-        "missingCapability": "Import is enabled for this table, but your current role is missing the required capability:",
+        "missingCapability": "Import is enabled for this table, but your current role cannot import into it.",
         "scopeTitle": "Import scope",
         "scopeDescription": "Choose the tenant, client, or sender context once. The importer will reuse that scope automatically for matching, validation, related pickers, and the final write.",
         "scopeLockedPlaceholder": "{scope} is fixed by your access scope",

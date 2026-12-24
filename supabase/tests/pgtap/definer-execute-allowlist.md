@@ -6,9 +6,9 @@ The SQL allow-list in `045a_definer_execute_allowlist.sql` covers effective
 has no schema `USAGE`. Each row records an exact function signature, the allowed
 roles, a reason and the function owner.
 
-Entries must use the exact `p.oid::regprocedure::text` signature with its
-schema qualifier. CI prints the schema-qualified catalog signature to copy
-into the allow-list, including the exact argument types.
+Use the schema-qualified signature with the exact argument types. CI prints
+the signature for an unlisted grant and resolves the allow-list entries to
+function OIDs.
 
 Bundles that add a definer function callable by `anon` or `authenticated` must
 add an explicit `GRANT EXECUTE` to each intended caller role and an allow-list
@@ -17,6 +17,14 @@ any listed role must remove that role from the entry in the same PR or CI
 fails with the signature and role. Delete the entry when removing its last
 role. CI also fails on entries for functions that were dropped or are no
 longer SECURITY DEFINER.
+
+`045b_public_function_execute.sql` separately requires zero PUBLIC EXECUTE
+grants on application functions in both schemas, including SECURITY INVOKER
+functions and functions with a null ACL. The fixtures roll back after checking
+that PostgreSQL's built-in PUBLIC default and grants inherited through role
+membership reach the catalog checks. The policy uses per-signature revokes
+and grants in migrations. The default privilege change in the fixture lasts
+only for the test transaction.
 
 Reasons prefixed with `audit-static:` come from the static audit model. The
 original hosted grant diagnostics omitted function owners, so those owner
@@ -27,6 +35,29 @@ follow-up review.
 The import prepare helper `public.tabular_import_prepare_base_v1(jsonb)`
 retains `service_role` EXECUTE. Authenticated imports reach it through the
 SECURITY DEFINER prepare wrapper, which applies the import permission checks.
+
+## Permission-check ratchet
+
+`045e_definer_permission_ratchet.sql` uses the authenticated subset of
+045a's effective EXECUTE scope. It excludes the test’s reviewed no-check rows
+and the exact overload `public.verify_fieldops_otp_v1(text,text)` pending
+[retirement in #617](https://github.com/MasarX/masarx-platform/issues/617).
+
+Delegating to another function does not count as a direct permission check.
+For example, `public.resolve_fieldops_tasks_v2(text,jsonb)` uses authorized
+v1 rows but remains in the count. A body qualifies only if it directly calls
+one of the helpers listed in the test:
+`assert_capability_v1`, `user_has_permission_v1`, `user_has_capability_v1`,
+`user_has_resource_capability_v1` or `organization_profile_assert_writer_v1`.
+See the [test header](045e_definer_permission_ratchet.sql) for source matching
+limits. The check reports aggregate counts only.
+
+Add a reviewed no-check row only for a function that is safe without a
+permission helper, using its exact schema-qualified `regprocedure` signature
+and a one-line reason that shows why it is restricted to caller-owned or
+otherwise non-sensitive data. Changes to the no-check list require critical
+review. A fix PR lowers the ratchet baseline by the number of functions it
+fixes in that PR.
 
 ## Limits
 

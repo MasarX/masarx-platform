@@ -4,13 +4,24 @@ FROM ghcr.io/supabase/storage-api@sha256:528ec49c3c32561908b07ee91bced7f8456f3b6
 FROM ghcr.io/supabase/realtime@sha256:3211f8ebd59edcd0aa772186f1c8249c82c6b1ae5565f40dedb7aa93e951fe37 AS realtime
 FROM docker.io/library/node:24.22.1-bookworm-slim@sha256:e1582112fb9f152ed38eefcd712efc93fee1becb519fdfa57574d5e07eaa5e7d AS build
 WORKDIR /src
+COPY .nvmrc package.json package-lock.json ./
+COPY apps/console/package.json apps/console/
+COPY apps/console-v2/package.json apps/console-v2/
+COPY apps/fieldops/package.json apps/fieldops/
+COPY apps/portal/package.json apps/portal/
+COPY packages/api/package.json packages/api/
+COPY packages/auth/package.json packages/auth/
+COPY packages/config/package.json packages/config/
+COPY packages/landing-build/package.json packages/landing-build/
+COPY packages/mobile-core/package.json packages/mobile-core/
+COPY packages/ui/package.json packages/ui/
+RUN test "v$(cat .nvmrc | tr -d '\r\n')" = "$(node --version)" && npm ci --ignore-scripts --no-audit --no-fund
 COPY --from=deno /deno /usr/local/bin/deno
-COPY .nvmrc package.json package-lock.json deno.lock ./
+COPY deno.lock ./
 COPY apps/ apps/
 COPY packages/ packages/
 COPY scripts/ scripts/
 COPY supabase/functions/ supabase/functions/
-RUN test "v$(cat .nvmrc | tr -d '\r\n')" = "$(node --version)" && npm ci --ignore-scripts --no-audit --no-fund
 COPY config/ config/
 COPY supabase/config.toml supabase/config.toml
 ARG SOURCE_SHA

@@ -5,7 +5,19 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(11);
+SELECT plan(13);
+
+SELECT is_empty(
+  $$SELECT table_name, column_name
+      FROM public.lookup_column_contracts c
+     WHERE c.table_schema = 'public' AND c.column_name ILIKE '%status%'
+       AND NOT EXISTS (
+         SELECT 1 FROM information_schema.columns col
+          WHERE (col.table_schema, col.table_name, col.column_name)
+              = (c.table_schema, c.table_name, c.column_name)
+       )$$,
+  'Every public status contract references an existing column'
+);
 
 -- Fixtures (kept minimal; rolled back at end of file)
 INSERT INTO public.organizations (id, name, slug)
@@ -166,6 +178,19 @@ SELECT throws_ok(
   '23514',
   'Invalid lookup value for public.shipments.service_type: "bogus_service_type" is not an allowed value for category "service_type"',
   'shipments.service_type rejects invalid lookup value'
+);
+
+-- The geocoding provider is provisioned before its first health observation.
+SELECT lives_ok(
+  $$
+    INSERT INTO public.providers (organization_id, name, provider_type, health_status)
+    SELECT id, 'pgtap-unobserved', 'ai', 'unknown'
+    FROM public.organizations
+    WHERE slug LIKE 'pgtap-lookup-contracts-%'
+    ORDER BY created_at DESC
+    LIMIT 1
+  $$,
+  'providers accept the initial unobserved health status'
 );
 
 -- Smoke: contract enforcement rejects invalid values (webhook_sources.provider_type -> integration_type)

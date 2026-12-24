@@ -11,7 +11,7 @@ import type { TranslateFn } from "./table/types";
 import { hasCapability, resolveCapabilitySet } from "./capabilities";
 import { resolveRowDisplayText } from "./i18n";
 import { resolveSafeHref } from "./url-guard";
-import { isolateForLocale } from "./utils";
+import { formatCapabilityDenied } from "./utils";
 
 const uiDefaults = getUiDefaults();
 
@@ -132,9 +132,7 @@ export const resolveResourceBulkActions = ({
   if (resource?.download) {
     const downloadDisabledReason = downloadAllowed
       ? null
-      : t("disabled.requiresCapability", {
-          capability: isolateForLocale(downloadCapability ?? "", locale),
-        });
+      : formatCapabilityDenied(downloadCapability, t("disabled.missingPermission"), locale);
     output.push({
       key: `${resourceKey}.download.labels`,
       label: t("downloadLabels"),
@@ -182,9 +180,7 @@ export const resolveResourceBulkActions = ({
             ? t("disabled.noRpc")
             : null;
     const disabledReason = capabilityMissing
-      ? t("disabled.requiresCapability", {
-          capability: isolateForLocale(capability ?? "", locale),
-        })
+      ? formatCapabilityDenied(capability ?? null, t("disabled.missingPermission"), locale)
       : baseDisabledReason;
     const label = resolveLabel(command, locale);
     commandActions.push({
@@ -226,7 +222,7 @@ export const resolveResourceBulkActions = ({
     const cloneAllowed = hasCapability(capabilitySet, writeCapability);
     const cloneDisabledReason = cloneAllowed
       ? null
-      : t("disabled.requiresCapability", { capability: isolateForLocale(writeCapability, locale) });
+      : formatCapabilityDenied(writeCapability, t("disabled.missingPermission"), locale);
     output.push({
       key: cloneKey,
       label: t("clone"),

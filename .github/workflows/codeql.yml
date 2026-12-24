@@ -1,28 +1,26 @@
 name: CodeQL
 
 'on':
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
   push:
     branches: [main]
   schedule:
     - cron: '30 4 * * 1'
+  workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: codeql-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
   analyze:
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ !cancelled() }}
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04
     timeout-minutes: 13
@@ -31,15 +29,14 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+      max-parallel: ${{ github.workflow != 'CodeQL' && 1 || 2 }}
       matrix:
-        # Merge protection expects pull requests to report both categories scanned on main.
         language: [javascript-typescript, actions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.3 (Node24)
         env:
           # Use full analysis to avoid saving an overlay-base cache for every main commit.
           CODEQL_OVERLAY_DATABASE_MODE: 'none'
@@ -48,7 +45,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.3 (Node24)
         with:
           category: /language:${{ matrix.language }}
 
@@ -58,6 +55,7 @@ jobs:
     needs: analyze
     if: always() && github.workflow == 'CodeQL' && (github.event_name == 'schedule' || github.event_name == 'push')
     runs-on: ubuntu-24.04
+    timeout-minutes: 3
     permissions:
       actions: write
       contents: read
@@ -93,7 +91,7 @@ jobs:
           keys-only: 'true'
       - name: Prune oldest caches
         id: prune
-        timeout-minutes: 5
+        timeout-minutes: 2
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,6 +101,16 @@ jobs:
           NPM_CACHE_KEY: ${{ steps.workspace.outputs.npm-cache-key }}
           WORKSPACE_CACHE_KEY: ${{ steps.workspace.outputs.workspace-cache-key }}
           GRADLE_CACHE_KEY: ${{ steps.gradle.outputs.cache-key }}
+          FIXTURE_APKS_CACHE_KEY: >-
+            fieldops-fixture-apks-v1-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('package-lock.json', '.nvmrc', 'apps/fieldops/**', 'packages/**',
+            'tests/e2e/fieldops-e2e-detox/**', 'config/ci/fieldops-android.json',
+            'config/ci/mobile-fieldops-release-env-contract.json',
+            'scripts/utils/load-public-env.js', 'scripts/utils/env-file.js',
+            'scripts/ops/fieldops-release-contract.js',
+            'scripts/ops/mobile/fieldops-expo-peer-resolver.cjs',
+            'scripts/ci-hosted/disposable-backend.cjs',
+            '.github/workflows/fieldops-android-detox.yml') }}
         run: |
           python3 -I - <<'PY'
           import json
@@ -134,6 +142,7 @@ jobs:
               "node-cache-Linux-x64-npm-": "NPM_CACHE_KEY",
               "ci-workspace-dependencies-": "WORKSPACE_CACHE_KEY",
               "fieldops-gradle-v1-": "GRADLE_CACHE_KEY",
+              "fieldops-fixture-apks-v1-": "FIXTURE_APKS_CACHE_KEY",
           }
           # A main cache under a pinned prefix is protected only while current main restores its exact key.
           pinned_prefixes = (pins["images"]["prefix"], sdk_prefix, "k6-go-modules-", *checkout_keys)
@@ -160,8 +169,8 @@ jobs:
               # This key depends on the runner image and its APT resolution at install time.
               if key.startswith("chromium-debs-v1-"):
                   return "chromium-debs-v1-"
-              trap = re.fullmatch(r"(codeql-trap-[0-9]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]+-)[0-9a-f]{40}", key)
-              return trap.group(1) if trap else None
+              trap = re.fullmatch(r"(codeql-trap-[0-9]+-)[0-9]+\.[0-9]+\.[0-9]+-([a-z0-9-]+-)[0-9a-f]{40}", key)
+              return f"{trap.group(1)}{trap.group(2)}" if trap else None
 
           pages = json.loads(subprocess.check_output([
               "gh", "api", "--paginate", "--slurp",
@@ -183,7 +192,10 @@ jobs:
                       protected[cache["id"]] = next(pin for pin in pinned_prefixes if cache["key"].startswith(pin))
               elif family := family_of(cache):
                   families.setdefault((cache["ref"], family), []).append(cache)
+          trap_ids = set()
           for (ref, family), members in families.items():
+              if family.startswith("codeql-trap-"):
+                  trap_ids.update(cache["id"] for cache in members)
               # The newest entry is the latest save. The most recently restored one is the key in use, which
               # is an older entry after a rollback.
               for live in (max(members, key=created), max(members, key=accessed)):
@@ -196,10 +208,9 @@ jobs:
           print(f"Actions cache snapshot: {total} bytes (target below {cap})", flush=True)
           # Delete obsolete entries, least recently used first. Protected entries are never deleted.
           for cache in sorted(caches.values(), key=accessed):
-              if total < cap:
-                  break
               cache_id = cache["id"]
-              if cache_id in protected:
+              # Leave room for nightly saves even when this snapshot is already below the cap.
+              if cache_id in protected or (total < cap and cache_id not in trap_ids):
                   continue
               if is_main_pinned_cache(cache):
                   live_sha = subprocess.check_output([

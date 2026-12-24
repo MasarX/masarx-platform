@@ -59,6 +59,7 @@ db_query() {
 identifier=
 for _ in {1..60}; do
   if identifier="$(db_query 'SELECT system_identifier FROM pg_control_system()' 2>/dev/null)"; then break; fi
+  # observable-polling -- Check for a database system identifier on each of 60 attempts.
   sleep 2
 done
 [[ "$identifier" =~ ^[0-9]+$ ]]

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { Pool } from "pg";
 import { getDatabaseUrl, getSupabaseUrl } from "./env";
+import { requireLoopbackTestUrl } from "./loopback";
 import { assertE2EMutationsAllowed } from "./mutations";
 
 // Each role gets the access scope its user type signs in with.
@@ -32,35 +33,29 @@ type IdentityOptions = {
   names?: { organization?: string; client?: string; sender?: string };
 };
 
-const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
-
-export function assertLoopbackFixtureTarget(raw: string, protocols: string[], message: string) {
-  const url = new URL(raw);
-  if (!protocols.includes(url.protocol) || url.search || url.hash || !LOOPBACK_HOSTS.includes(url.hostname)) {
-    throw new Error(message);
-  }
-}
-
 // Generated fixtures write only to a loopback database and Auth service with mutations enabled.
-export function openGeneratedFixtureDatabase(label: string) {
+export function openGeneratedFixtureDatabase(options: IdentityOptions) {
+  const { label } = options;
   const databaseUrl = getDatabaseUrl();
   const supabaseUrl = getSupabaseUrl();
   assertE2EMutationsAllowed({ label });
   if (process.env.E2E_ALLOW_MUTATIONS !== "1") {
     throw new Error(`Generated ${label} fixtures require E2E_ALLOW_MUTATIONS=1.`);
   }
-  const message = `Generated ${label} fixtures require loopback Auth and database targets.`;
-  assertLoopbackFixtureTarget(databaseUrl, ["postgres:", "postgresql:"], message);
-  assertLoopbackFixtureTarget(supabaseUrl, ["http:"], message);
+  requireLoopbackTestUrl(databaseUrl, label, ["postgres:", "postgresql:"]);
+  requireLoopbackTestUrl(supabaseUrl, label, ["http:"]);
   const pool = new Pool({
     connectionString: databaseUrl, application_name: `e2e:${label}`,
     connectionTimeoutMillis: 5_000, query_timeout: 5_000,
   });
-  return { pool, supabaseUrl };
+  return {
+    pool,
+    createIdentity: (role: GeneratedRole) => createGeneratedIdentity(pool, supabaseUrl, role, options),
+  };
 }
 
 // Creates one confirmed user with a runtime-generated password in its own organization, client and sender.
-export async function createGeneratedIdentity(
+async function createGeneratedIdentity(
   pool: Pool,
   supabaseUrl: string,
   role: GeneratedRole,
@@ -106,9 +101,9 @@ export async function provisionGeneratedIdentity<T = Record<string, never>>(
   role: GeneratedRole,
   options: IdentityOptions & { seed?: (pool: Pool, identity: GeneratedIdentity) => Promise<T> },
 ): Promise<GeneratedIdentity & T> {
-  const { pool, supabaseUrl } = openGeneratedFixtureDatabase(options.label);
+  const { pool, createIdentity } = openGeneratedFixtureDatabase(options);
   try {
-    const identity = await createGeneratedIdentity(pool, supabaseUrl, role, options);
+    const identity = await createIdentity(role);
     const extra = options.seed ? await options.seed(pool, identity) : ({} as T);
     return { ...identity, ...extra };
   } finally {

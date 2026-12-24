@@ -54,10 +54,6 @@ export async function ManualReviewQueuePage({
   defaultAssignedToCurrentUser,
 }: ManualReviewQueuePageProps) {
   const ui = createUiServerClient();
-  const outcomeOptions = normalizeReviewDecisionOptions(
-    // A failed lookup read throws to the route error boundary, never an empty outcome list (#1526).
-    await ui.listLookupValues?.("manual_review_resolution_outcome"),
-  );
   let me: UiMe | null = null;
   let meError: string | null = null;
 
@@ -68,10 +64,16 @@ export async function ManualReviewQueuePage({
   }
 
   const assignedFilter = firstValue(searchParams.assigned_to);
-  const canResolve = hasCapability(
-    resolveCapabilitySet(me?.capabilities ?? null),
-    "manual_review.resolve"
-  );
+  const capabilitySet = resolveCapabilitySet(me?.capabilities ?? null);
+  const canResolve = hasCapability(capabilitySet, "manual_review.resolve");
+  // Only the resolve form uses the outcomes, and list_lookup_values_v1 refuses roles without
+  // lookups.read; the form falls back to approved/rejected. For a reader that can resolve, a
+  // failed lookup still throws to the route error boundary, never an empty list (#1526).
+  const outcomeOptions = canResolve && hasCapability(capabilitySet, "lookups.read")
+    ? normalizeReviewDecisionOptions(
+        await ui.listLookupValues?.("manual_review_resolution_outcome"),
+      )
+    : [];
   const resolveTelemetry = me
     ? {
         settingsResolutionId: me.settings_resolution_id ?? null,

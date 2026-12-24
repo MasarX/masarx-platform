@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
 
-SELECT plan(6);
+SELECT plan(9);
 
 CREATE TEMP TABLE definer_execute_allowlist (
   signature text PRIMARY KEY,
@@ -196,7 +196,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.ui_archive_webhook_source_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.ui_bind_provider_account_credential_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.ui_build_delivery_wave_route_plan_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
-  ('api.ui_confirm_route_run_departure_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.ui_create_bank_account_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.ui_create_route_plan_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.ui_create_settlement_batch_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
@@ -640,7 +639,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.organization_profile_assert_writer_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.organization_profile_read_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.partition_apply_index_templates()', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
-  ('public.pass_fieldops_pre_shift_gate_v1(text,boolean,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.pass_fieldops_pre_shift_gate_v1(text,boolean,uuid)', '{authenticated}', 'audit-static: tenant scope, tasks.complete + routes.read RBAC, shift/route ownership, and actor-bound idempotency enforced', 'postgres'),
   ('public.pause_alert_rule_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.pickup_generate_tracking_number_v1(uuid,text,text)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.pickup_policy_default_v1()', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
@@ -685,7 +684,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.reconcile_marketplace_tenant_default_settings_v1()', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.reconcile_stale_settlement_tasks_after_status_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.reconcile_stale_settlement_tasks_v1(uuid,text)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
-  ('public.record_fieldops_cleaning_check_v1(text[],text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.record_fieldops_cleaning_check_v1(text[],text,uuid)', '{authenticated}', 'audit-static: tenant scope, tasks.complete + routes.read RBAC, caller-owned artifact, and actor-bound idempotency enforced', 'postgres'),
   ('public.record_finance_event_v1(jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.record_hours_of_service_segment_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.record_location_ping_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
@@ -757,6 +756,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.resolve_fieldops_stop_detail_v1(uuid,text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_fieldops_supervisor_queue_v1(text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_fieldops_tasks_v1(text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.resolve_fieldops_tasks_v2(text,jsonb)', '{authenticated}', 'enriches authorized v1 task rows for the assigned driver or rider', 'postgres'),
   ('public.resolve_fieldops_trips_v1(text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_fieldops_wallet_v1(text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_integration_plugin_egress_policy_for_job_v1(uuid)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
@@ -880,7 +880,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.submit_fieldops_reassign_v1(uuid,uuid,text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.submit_fieldops_reschedule_v1(uuid, timestamp with time zone, timestamp with time zone, text, uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.submit_fieldops_role_set_v1(text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.submit_fieldops_vehicle_photos_v1(jsonb,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.submit_fieldops_vehicle_photos_v1(jsonb,uuid)', '{authenticated}', 'audit-static: tenant scope, tasks.complete + routes.read RBAC, caller-owned artifacts, and actor-bound idempotency enforced', 'postgres'),
   ('public.submit_self_kyc_v1(text,jsonb,text,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.subscription_events_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.subscriptions_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
@@ -955,7 +955,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_cancel_tabular_import_run_v1(uuid)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.ui_cancel_tabular_import_run_v1(uuid,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_command_registry_v1()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.ui_confirm_route_run_departure_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.ui_confirm_route_run_departure_v1(jsonb)', '{authenticated}', 'audit-static: tenant/platform scope, tasks.complete + routes.write or assigned driver routes.read ownership enforced', 'postgres'),
   ('public.ui_create_bank_account_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_create_manual_shipment_intake_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_create_mapping_operation_report_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
@@ -1288,6 +1288,40 @@ SELECT is_empty(
   $$SELECT * FROM pg_temp.definer_execute_stale
     WHERE signature = 'public.definer_execute_guard_fixture_v1()'$$,
   'Planted positive has no stale role after removing anon from the list'
+);
+
+-- The new function receives this grant from its creator's default ACL. Only
+-- authenticated inherits the fixture role, and it cannot SET ROLE to it.
+SELECT 'pgtap_045a_' || replace(gen_random_uuid()::text, '-', '') AS fixture_executor \gset
+CREATE ROLE :"fixture_executor" NOLOGIN;
+GRANT :"fixture_executor" TO authenticated WITH INHERIT TRUE, SET FALSE;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO :"fixture_executor";
+
+CREATE FUNCTION public.definer_execute_inherited_fixture_v1()
+RETURNS integer LANGUAGE sql SECURITY DEFINER
+SET search_path TO pg_catalog, pg_temp
+AS 'SELECT 1';
+
+REVOKE EXECUTE ON FUNCTION public.definer_execute_inherited_fixture_v1() FROM PUBLIC, anon, authenticated;
+
+SELECT results_eq(
+  $$SELECT signature COLLATE "default", role_name
+    FROM pg_temp.definer_execute_unlisted
+    WHERE signature = 'public.definer_execute_inherited_fixture_v1()'$$,
+  $$VALUES ('public.definer_execute_inherited_fixture_v1()', 'authenticated')$$,
+  'Detects an unlisted EXECUTE grant inherited from a new function default ACL through role membership'
+);
+
+SET LOCAL ROLE authenticated;
+SELECT is(public.definer_execute_inherited_fixture_v1(), 1, 'Authenticated can call through inherited EXECUTE');
+RESET ROLE;
+
+REVOKE EXECUTE ON FUNCTION public.definer_execute_inherited_fixture_v1() FROM :"fixture_executor";
+
+SELECT is_empty(
+  $$SELECT * FROM pg_temp.definer_execute_unlisted
+    WHERE signature = 'public.definer_execute_inherited_fixture_v1()'$$,
+  'Accepts the new function after exact-signature revocation from the inherited role'
 );
 
 SELECT finish();

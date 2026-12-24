@@ -62,10 +62,35 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    pool: 'threads',
     globals: true,
     globalSetup: [catalogSetup],
     setupFiles: [appTestSetup],
     include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
+    slowTestThreshold: 50,
+    testTimeout: 10_000,
+    hookTimeout: 10_000,
+    teardownTimeout: 10_000,
+    allowOnly: false,
+    ...(process.env.CI && {
+      reporters: ['default' as const, {
+        onInit(ctx: import('vitest/node').Vitest) {
+          if (ctx.config.testNamePattern || ctx.config.allowOnly) throw new Error('Filtered Vitest execution');
+        },
+        onTestRunEnd(modules: readonly import('vitest/node').TestModule[]) {
+          for (const file of modules) {
+            for (const test of file.children.allTests()) {
+              if (test.result().state !== 'passed' && test.result().state !== 'failed') {
+                throw new Error('Unexecuted Vitest case in ' + file.moduleId);
+              }
+            }
+          }
+        },
+      }],
+    }),
+    typecheck: {
+      enabled: false,
+    },
     coverage: {
       reporter: ['text', 'lcov'],
       include: ['src/**/*.{ts,tsx}'],

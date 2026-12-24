@@ -1,6 +1,13 @@
 -- The DEV migrate runner's pg_cron launch-pause marker. It lives in the DEV slot schema, outside the
 -- product migration history, and only its owner (the migration login) reads or writes it.
 -- The runner creates the marker on its first pause or upgrades a marker left by an earlier runner.
+--
+-- Operator takeover, during an apply or after a failed run, in one migration-login session:
+--   1. SELECT pg_advisory_lock(hashtextextended('masarx_dev_slot.cron_pause', 0));
+--   2. Read prior_auto_setting, then delete the marker and commit. Repeating SET ... = 'off' does not transfer ownership.
+--   3. To keep the pause: ALTER SYSTEM SET cron.launch_active_jobs = 'off'.
+--      To restore: ALTER SYSTEM RESET cron.launch_active_jobs for a null prior value, or SET it to 'on' for 'on'.
+--   4. SELECT pg_reload_conf(), check SHOW cron.launch_active_jobs, then close the session.
 CREATE TABLE IF NOT EXISTS masarx_dev_slot.cron_pause (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   paused_by text NOT NULL CHECK (paused_by ~ '^[0-9a-f]{40}$'),
