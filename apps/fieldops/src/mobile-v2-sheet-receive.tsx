@@ -24,6 +24,7 @@ import {
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { StatusText } from "./mobile-status-announcement";
 import {
   resolveMobileV2ReceiveSubtitle,
 } from "./mobile-v2-sheet-readiness";
@@ -44,9 +45,18 @@ export interface MobileV2ReceiveSheetProps {
   readonly theme: MobileV2Theme;
   readonly visible: boolean;
   readonly onClose: () => void;
+  /** `seal` asks for the seal number before unloading; `count` shows the counts. */
+  readonly step?: "seal" | "count";
   /** Supplier / line-haul identifier shown in the editable field. */
   readonly supplier: string;
-  readonly onSupplierChange: (next: string) => void;
+  /** Left out when the supplier is fixed: the field is not shown. */
+  readonly onSupplierChange?: (next: string) => void;
+  readonly sealNo?: string;
+  readonly onSealNoChange?: (next: string) => void;
+  /** Replaces the counts when the trip has no parcel list to count against. */
+  readonly countNote?: string;
+  readonly errorMessage?: string;
+  readonly isBusy?: boolean;
   /** Total parcels expected on the inbound manifest. */
   readonly expectedCount: number;
   /** Parcels scanned so far. */
@@ -58,7 +68,7 @@ export interface MobileV2ReceiveSheetProps {
   /** Parcels expected but not yet scanned — drives the "N missing" chip. */
   readonly missingCount: number;
   /** Parcels scanned beyond the manifest — drives the "N surplus" chip. */
-  readonly surplusCount: number;
+  readonly surplusCount?: number;
   /** Parcels reconciled clean — drives the "N verified" chip. */
   readonly verifiedCount: number;
   /**
@@ -89,7 +99,10 @@ export function MobileV2ReceiveSheet(
   const scannedLabel = formatMobileV2Number(props.scannedCount, displayLocale);
   const expectedLabel = formatMobileV2Number(props.expectedCount, displayLocale);
   const missingLabel = formatMobileV2Number(props.missingCount, displayLocale);
-  const surplusLabel = formatMobileV2Number(props.surplusCount, displayLocale);
+  const sealStep = props.step === "seal";
+  const fieldValue = sealStep ? props.sealNo ?? "" : props.supplier;
+  const onFieldChange = sealStep ? props.onSealNoChange : props.onSupplierChange;
+  const confirmLabel = sealStep ? copy.checkSealCta : copy.closeManifestCta;
   const verifiedLabel = formatMobileV2Number(props.verifiedCount, displayLocale);
 
   return (
@@ -112,9 +125,10 @@ export function MobileV2ReceiveSheet(
           size="lg"
           icon="check"
           onPress={props.onConfirm}
-          accessibilityLabel={copy.closeManifestA11y}
+          disabled={props.isBusy === true || (sealStep && fieldValue.trim() === "")}
+          accessibilityLabel={sealStep ? copy.checkSealCta : copy.closeManifestA11y}
         >
-          {copy.closeManifestCta}
+          {confirmLabel}
         </FxButton>
       }
     >
@@ -123,7 +137,7 @@ export function MobileV2ReceiveSheet(
           the design wants 16px so we add a 2px nudge on each side. */}
       <FxCol gap={MOBILE_V2_SPACING["2xl"]} style={{ paddingHorizontal: MOBILE_V2_SPACING.xs }}>
         {/* Supplier / line-haul ID — design FxField (label + mono input) */}
-        <FxCol gap={MOBILE_V2_SPACING.md}>
+        {onFieldChange === undefined ? null : <FxCol gap={MOBILE_V2_SPACING.md}>
           <Text
             style={{
               fontSize: MOBILE_V2_TYPE_SIZES.label,
@@ -135,12 +149,14 @@ export function MobileV2ReceiveSheet(
               writingDirection,
             }}
           >
-            {copy.supplierLabel}
+            {sealStep ? copy.sealLabel : copy.supplierLabel}
           </Text>
           <TextInput
-            value={props.supplier}
-            onChangeText={props.onSupplierChange}
-            accessibilityLabel={copy.supplierA11y}
+            value={fieldValue}
+            onChangeText={onFieldChange}
+            accessibilityLabel={sealStep ? copy.sealLabel : copy.supplierA11y}
+            autoCapitalize={sealStep ? "characters" : undefined}
+            autoCorrect={sealStep ? false : undefined}
             placeholderTextColor={theme.muted}
             style={resolveFieldOpsInputStyle(
               {
@@ -157,15 +173,33 @@ export function MobileV2ReceiveSheet(
                 writingDirection,
                 textAlign: isRtl ? "right" : "left",
               },
-              props.supplier,
+              fieldValue,
             )}
           />
-        </FxCol>
+          {sealStep ? (
+            <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.caption, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, writingDirection }}>
+              {copy.sealHint}
+            </Text>
+          ) : null}
+        </FxCol>}
+        {props.errorMessage !== undefined ? (
+          <StatusText
+            politeness="assertive"
+            style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.danger, fontFamily: MOBILE_V2_FONT_SANS, writingDirection }}
+          >
+            {props.errorMessage}
+          </StatusText>
+        ) : null}
+        {!sealStep && props.countNote !== undefined ? (
+          <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS, writingDirection }}>
+            {props.countNote}
+          </Text>
+        ) : null}
 
         {/* Counter card — Scanned / total + progress bar + in-card
             "Scan next parcel" button (design SheetReceive FxCard). */}
-        <FxCard theme={theme}>
-          <FxRow justify="space-between" align="center">
+        {sealStep ? null : <FxCard theme={theme}>
+          {props.countNote !== undefined ? null : <><FxRow justify="space-between" align="center">
             <Text
               style={{
                 fontSize: MOBILE_V2_TYPE_SIZES.caption,
@@ -214,7 +248,7 @@ export function MobileV2ReceiveSheet(
                 backgroundColor: theme.success,
               }}
             />
-          </View>
+          </View></>}
           <FxButton
             theme={theme}
             variant="primary"
@@ -226,20 +260,20 @@ export function MobileV2ReceiveSheet(
           >
             {copy.scanNextParcelCta}
           </FxButton>
-        </FxCard>
+        </FxCard>}
 
         {/* Reconciliation chip row — missing / surplus / verified. */}
-        <FxRow gap={MOBILE_V2_SPACING.md} wrap>
+        {sealStep || props.countNote !== undefined ? null : <FxRow gap={MOBILE_V2_SPACING.md} wrap>
           <FxChip theme={theme} dense tone="warning">
             {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "missingChip", displayLocale, props.missingCount), { count: missingLabel }, displayLocale)}
           </FxChip>
-          <FxChip theme={theme} dense tone="info">
-            {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "surplusChip", displayLocale, props.surplusCount), { count: surplusLabel }, displayLocale)}
-          </FxChip>
+          {props.surplusCount === undefined ? null : <FxChip theme={theme} dense tone="info">
+            {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "surplusChip", displayLocale, props.surplusCount), { count: formatMobileV2Number(props.surplusCount, displayLocale) }, displayLocale)}
+          </FxChip>}
           <FxChip theme={theme} dense tone="success">
             {formatFieldOpsTemplate(selectFieldOpsPluralForm(copy, "verifiedChip", displayLocale, props.verifiedCount), { count: verifiedLabel }, displayLocale)}
           </FxChip>
-        </FxRow>
+        </FxRow>}
       </FxCol>
     </MobileV2BottomSheet>
   );

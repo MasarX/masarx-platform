@@ -239,6 +239,7 @@ export function MobileV2KycVehiclePhotosScreen(
     try {
       const photo = await camera.takePictureAsync({
         quality: 0.55,
+        imageType: "jpg",
         base64: true,
         skipProcessing: true,
       }) as Record<string, unknown>;

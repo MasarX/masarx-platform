@@ -670,6 +670,7 @@ export interface MobileV2TripDetailScreenProps {
   readonly onAdvanceStage?: (next: MobileV2TripStage) => void;
   readonly onScanSeal?: () => void;
   readonly onScanManifest?: () => void;
+  readonly onOpenManifest?: () => void;
   readonly onLiveNav?: () => void;
   readonly onReportIncident?: () => void;
   readonly onClose?: () => void;
@@ -866,9 +867,15 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
                     {formatMobileV2ParcelCount(m.count, props.locale)}
                   </Text>
                 </FxCol>
-                <FxIcon name="chevron-right" size={16} color={theme.muted} />
               </FxRow>
             ))}
+            {props.onOpenManifest !== undefined ? (
+              <View style={{ padding: MOBILE_V2_SPACING["2xl"] }}>
+                <FxButton theme={theme} variant="soft" full icon="list" onPress={props.onOpenManifest}>
+                  {t.openManifest}
+                </FxButton>
+              </View>
+            ) : null}
           </FxCard>
         </FxCol>
 

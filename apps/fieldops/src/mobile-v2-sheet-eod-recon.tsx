@@ -23,6 +23,7 @@ import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitive
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { StatusText } from "./mobile-status-announcement";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
@@ -62,6 +63,10 @@ export interface MobileV2EODReconSheetProps {
   readonly rows: ReadonlyArray<MobileV2EODReconRow>;
   /** Sign-off action — wired by the host to the EOD recon write path. */
   readonly onConfirm: () => void;
+  readonly isBusy?: boolean;
+  /** Shown in place of the rows while they load or when they cannot. */
+  readonly statusMessage?: string;
+  readonly errorMessage?: string;
   readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -110,6 +115,7 @@ export function MobileV2EODReconSheet(
           size="lg"
           icon="check-double"
           onPress={props.onConfirm}
+          disabled={props.isBusy === true || props.statusMessage !== undefined}
           accessibilityLabel={copy.submitA11y}
         >
           {copy.submitCta}
@@ -117,6 +123,16 @@ export function MobileV2EODReconSheet(
       }
     >
       <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
+        {props.errorMessage !== undefined ? (
+          <StatusText politeness="assertive" style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.danger, fontFamily: MOBILE_V2_FONT_SANS, writingDirection }}>
+            {props.errorMessage}
+          </StatusText>
+        ) : null}
+        {props.statusMessage !== undefined ? (
+          <StatusText politeness="polite" style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, writingDirection }}>
+            {props.statusMessage}
+          </StatusText>
+        ) : null}
         {rows.map((row) => {
           const fg = toneFg(theme, row.tone);
           const formattedCount = formatMobileV2Number(row.count, displayLocale);
@@ -182,7 +198,7 @@ export function MobileV2EODReconSheet(
           );
         })}
 
-        <FxCard theme={theme} soft>
+        {varianceCount === 0 ? null : <FxCard theme={theme} soft>
           <FxRow gap={MOBILE_V2_SPACING.xl} align="center">
             <FxIcon name="info" size={14} color={theme.muted} />
             <Text
@@ -201,7 +217,7 @@ export function MobileV2EODReconSheet(
               )}
             </Text>
           </FxRow>
-        </FxCard>
+        </FxCard>}
       </FxCol>
     </MobileV2BottomSheet>
   );

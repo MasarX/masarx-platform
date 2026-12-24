@@ -55,6 +55,7 @@ export type MobileV2LoaderQuickActionId =
   | "bay-board"
   | "inbound"
   | "hold"
+  | "day-count"
   | "sync";
 
 export interface MobileV2LoaderQuickAction {
@@ -168,6 +169,8 @@ function quickActionCopy(
       return { label: tiles.inboundDock, sub: tiles.inboundDockSub };
     case "hold":
       return { label: strings.shell.screenTitles.hold, sub: strings.header.exceptions };
+    case "day-count":
+      return { label: strings.eodReconSheet.title, sub: strings.loaderHub.dayCountSub };
     case "sync":
       return { label: strings.taskViews.typeSync, sub: strings.shell.outboxLabel };
     default:

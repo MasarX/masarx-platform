@@ -321,8 +321,8 @@ describe("every caller passes the display locale (#2127 finding 7)", () => {
         setsLocale: /\blocale=\{/.test(match[2] ?? ""),
       })),
     );
-    // The gallery renders all six; the native shell renders the loader home.
-    expect(elements).toHaveLength(7);
+    // The gallery renders all six; the native shell renders the loader home and the hub renders the other five.
+    expect(elements).toHaveLength(12);
     expect(elements.filter((element) => !element.setsLocale)).toEqual([]);
   });
 

@@ -52,16 +52,19 @@ export interface MobileV2BayDetailScreenProps {
   readonly transfer: boolean;
   readonly exception: boolean;
   readonly count: number;
-  readonly capacity: number;
+  /** Null when the warehouse has not set a size for this bay. */
+  readonly capacity: number | null;
   readonly recent: ReadonlyArray<MobileV2BayDetailInduction>;
   readonly locale?: string;
   readonly onContinue?: () => void;
   readonly onSealBay?: () => void;
+  readonly sealDisabled?: boolean;
+  readonly onMoveParcels?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
 const SECTION_HEAD_STYLE = {
-  fontSize: 10,
+  fontSize: 11,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
   letterSpacing: 0.8,
   textTransform: "uppercase" as const,
@@ -87,6 +90,17 @@ function formatSlotsRemaining(
   );
 }
 
+function formatAge(ageMs: number, displayLocale: string, copy: FieldOpsStrings["bayDetailScreen"]): string {
+  const seconds = Math.max(0, Math.round(ageMs / 1000));
+  const [template, key, value] =
+    seconds < 60
+      ? [copy.ageSeconds, "seconds", seconds] as const
+      : seconds < 3600
+        ? [copy.ageMinutes, "minutes", Math.floor(seconds / 60)] as const
+        : [copy.ageHours, "hours", Math.floor(seconds / 3600)] as const;
+  return formatFieldOpsTemplate(template, { [key]: formatMobileV2Number(value, displayLocale) }, displayLocale);
+}
+
 export function MobileV2BayDetailScreen(
   props: MobileV2BayDetailScreenProps,
 ): React.ReactElement {
@@ -97,10 +111,9 @@ export function MobileV2BayDetailScreen(
   const copy = getStrings(locale).bayDetailScreen;
   const writingDirection = resolveDirectionForLocale(locale);
   const pct =
-    props.capacity > 0
+    props.capacity !== null && props.capacity > 0
       ? Math.max(0, Math.min(100, Math.round((props.count / props.capacity) * 100)))
       : 0;
-  const remaining = Math.max(0, props.capacity - props.count);
   // Match design source: outer ring r=42, stroke 6 → circumference 2π·42 ≈ 263.89
   const circumference = 2 * Math.PI * 42;
   const dashLen = (pct / 100) * circumference;
@@ -163,14 +176,16 @@ export function MobileV2BayDetailScreen(
                 }}
               >
                 {formatMobileV2Number(props.count, displayLocale)}
-                <Text
-                  style={{
-                    color: theme.onChrome,
-                    opacity: 0.45,
-                  }}
-                >
-                  /{formatMobileV2Number(props.capacity, displayLocale)}
-                </Text>
+                {props.capacity !== null ? (
+                  <Text
+                    style={{
+                      color: theme.onChrome,
+                      opacity: 0.45,
+                    }}
+                  >
+                    /{formatMobileV2Number(props.capacity, displayLocale)}
+                  </Text>
+                ) : null}
               </FxLtrText>
               <Text
                 style={{
@@ -181,7 +196,9 @@ export function MobileV2BayDetailScreen(
                   writingDirection,
                 }}
               >
-                {formatSlotsRemaining(remaining, displayLocale, copy)}
+                {props.capacity !== null
+                  ? formatSlotsRemaining(Math.max(0, props.capacity - props.count), displayLocale, copy)
+                  : copy.noCapacity}
               </Text>
             </FxCol>
 
@@ -189,7 +206,7 @@ export function MobileV2BayDetailScreen(
                 content-box sizing → 102×102 outer. RN Views are border-box,
                 so size the View to 102 (90 inner ring) to reproduce the
                 design's row-height contribution. */}
-            <View
+            {props.capacity !== null ? (<View
               style={{
                 width: 102,
                 height: 102,
@@ -229,7 +246,7 @@ export function MobileV2BayDetailScreen(
               >
                 {formatMobileV2Number(pct, displayLocale)}%
               </FxLtrText>
-            </View>
+            </View>) : null}
           </FxRow>
         </View>
 
@@ -250,6 +267,7 @@ export function MobileV2BayDetailScreen(
             variant="soft"
             icon="check"
             onPress={props.onSealBay}
+            disabled={props.sealDisabled}
             style={{ flexGrow: 1, flexBasis: 0 }}
             accessibilityLabel={formatFieldOpsTemplate(
               copy.sealBayA11y,
@@ -260,6 +278,19 @@ export function MobileV2BayDetailScreen(
             {copy.sealBay}
           </FxButton>
         </FxRow>
+        {props.onMoveParcels !== undefined ? (
+          <FxButton
+            theme={theme}
+            variant="soft"
+            full
+            icon="split"
+            onPress={props.onMoveParcels}
+            disabled={props.recent.length === 0}
+            style={{ marginTop: MOBILE_V2_SPACING.lg }}
+          >
+            {copy.moveParcels}
+          </FxButton>
+        ) : null}
 
         {/* Recent inductions — design source section head carries
             margin:'18px 4px 8px'; the 18px top + 8px bottom are applied
@@ -338,22 +369,13 @@ export function MobileV2BayDetailScreen(
                     </FxCol>
                     <Text
                       style={{
-                        fontSize: 10.5,
+                        fontSize: 11,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_MONO,
                         writingDirection,
                       }}
                     >
-                      {formatFieldOpsTemplate(
-                        copy.ageSeconds,
-                        {
-                          seconds: formatMobileV2Number(
-                            Math.max(0, Math.round(r.ageMs / 1000)),
-                            displayLocale,
-                          ),
-                        },
-                        displayLocale,
-                      )}
+                      {formatAge(r.ageMs, displayLocale, copy)}
                     </Text>
                   </FxRow>
                 </View>

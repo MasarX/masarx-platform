@@ -7,7 +7,7 @@
 // canonical bay registry / shift state. No bay literals here.
 
 import * as React from "react";
-import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import {
@@ -42,6 +42,7 @@ export interface MobileV2BayEntry {
 export interface MobileV2BayBoardScreenProps {
   readonly theme: MobileV2Theme;
   readonly bays: ReadonlyArray<MobileV2BayEntry>;
+  readonly onOpenBay?: (id: string) => void;
   readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -76,7 +77,8 @@ export function MobileV2BayBoardScreen(
         {props.bays.map((b) => {
           const tone = BAY_STATUS_TONE[b.status];
           const bayDisplay = formatMobileV2Bay(b.id, displayLocale);
-          return (
+          const statusLabel = b.status === "loading" ? strings.trips.stage.loading : strings.warehouseStatus[b.status];
+          const card = (
             <FxCard key={b.id} theme={theme} padding={14}>
               <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
                 {/* Letter tile */}
@@ -121,7 +123,7 @@ export function MobileV2BayBoardScreen(
                       )}
                     </Text>
                     <FxChip theme={theme} tone={tone} dense>
-                      {b.status === "loading" ? strings.trips.stage.loading : strings.warehouseStatus[b.status]}
+                      {statusLabel}
                     </FxChip>
                   </FxRow>
                   <Text
@@ -163,6 +165,20 @@ export function MobileV2BayBoardScreen(
                 </FxCol>
               </FxRow>
             </FxCard>
+          );
+          return props.onOpenBay === undefined ? card : (
+            <Pressable
+              key={b.id}
+              onPress={() => props.onOpenBay?.(b.id)}
+              accessibilityRole="button"
+              accessibilityLabel={formatFieldOpsTemplate(
+                strings.sortationScreen.openBayA11y,
+                { id: bayDisplay, label: statusLabel },
+                displayLocale,
+              )}
+            >
+              {card}
+            </Pressable>
           );
         })}
 
