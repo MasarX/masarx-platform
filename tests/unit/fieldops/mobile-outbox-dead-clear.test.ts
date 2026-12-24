@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createOutbox, MAX_OUTBOX_QUERY_LIMIT, type OutboxEntry, type RpcExecutor } from "@masarx/mobile-core";
+import { classifyOutboxErrorText, createOutbox, MAX_OUTBOX_QUERY_LIMIT, type OutboxEntry, type RpcExecutor } from "@masarx/mobile-core";
 import { drainMobileV2Outbox } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import { createMemoryOutboxStore } from "../../../apps/fieldops/src/mobile-memory-store";
 import {
@@ -70,6 +70,18 @@ test.each(["22023", "PGRST202"])("an attempt the tracker cannot take (%s) runs t
   execute.mockClear().mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "42501" }));
   await expect(executeEntry(scan, execute)).rejects.toMatchObject({ code: "42501" });
   expect(execute).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ["42501", "Task is not assigned to this driver", "permission"],
+  ["23514", "route_load_not_planned", null],
+])("a stored %s rejection keeps its code for the outbox display", async (code, message, category) => {
+  const store = createMemoryOutboxStore([{ ...scan, status: "queued" }]);
+  const executeEntry = createFieldOpsOutboxEntryExecutor({} as never, async () => device);
+  await createOutbox(store).sync(async () => ({ state: "rejected", error: { code, message } }), { executeEntry, shouldRetry: () => false });
+  const stored = (await store.get(scan.id))!.last_error!;
+  expect(classifyOutboxErrorText(stored)).toBe(category);
+  if (category === null) expect(stored).toBe(`${code}: ${message}`);
 });
 
 test("the V2 production drainer prepares the original proof before tracking the rejection", async () => {
