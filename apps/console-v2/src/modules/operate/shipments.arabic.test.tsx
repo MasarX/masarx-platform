@@ -40,7 +40,7 @@ describe('ShipmentsModule in Arabic', () => {
     });
     await user.click(row!);
     await waitFor(() => {
-      expect(document.querySelectorAll('.rail-tab').length).toBe(14);
+      expect(document.querySelectorAll('.rail-tab').length).toBe(15);
     });
     expect(findUntranslated(document.querySelector('.rail-tabs')!)).toEqual([]);
     expect(document.querySelector('.rail-tabs')?.textContent).toContain(ar.shipments.common.cod);

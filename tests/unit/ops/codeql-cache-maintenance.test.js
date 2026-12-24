@@ -50,11 +50,14 @@ const checkoutCacheKeys = {
   NPM_CACHE_KEY: 'node-cache-Linux-x64-npm-' + 'a'.repeat(64),
   WORKSPACE_CACHE_KEY: 'ci-workspace-dependencies-v1-Linux-X64-' + 'a'.repeat(64),
   GRADLE_CACHE_KEY: 'fieldops-gradle-v1-Linux-X64-' + 'b'.repeat(64),
+  FIXTURE_APKS_CACHE_KEY: 'fieldops-fixture-apks-v1-Linux-X64-' + 'b'.repeat(64),
 };
 
 test('maintenance gets the exact keys from the same actions that restore them', () => {
   const steps = maintenance().steps;
   const prune = steps.find(step => step.id === 'prune');
+  const detox = parse(readFileSync(resolve(repoRoot, '.github/workflows/fieldops-android-detox.yml'), 'utf8'));
+  const fixtureApksRestore = detox.jobs['fixture-detox'].steps.find(step => step.id === 'fixture_apks_cache');
   expect(prune.env).toMatchObject({
     CHROMIUM_CACHE_KEY: '${{ steps.chromium.outputs.cache-key }}',
     DENO_CACHE_KEY: '${{ steps.deno.outputs.cache-key }}',
@@ -62,6 +65,7 @@ test('maintenance gets the exact keys from the same actions that restore them', 
     NPM_CACHE_KEY: '${{ steps.workspace.outputs.npm-cache-key }}',
     WORKSPACE_CACHE_KEY: '${{ steps.workspace.outputs.workspace-cache-key }}',
     GRADLE_CACHE_KEY: '${{ steps.gradle.outputs.cache-key }}',
+    FIXTURE_APKS_CACHE_KEY: fixtureApksRestore.with.key,
   });
   for (const [id, action] of Object.entries({
     chromium: 'ci-chromium',
@@ -169,6 +173,8 @@ test.each([
   ['locked workspace', 'WORKSPACE_CACHE_KEY',
     'ci-workspace-dependencies-v1-Linux-X64-' + 'b'.repeat(64), 'ci-workspace-dependencies-v1-Linux-X64-' + 'c'.repeat(64)],
   ['locked Gradle', 'GRADLE_CACHE_KEY', 'fieldops-gradle-v1-Linux-X64-' + 'a'.repeat(64), 'fieldops-gradle-v1-Linux-X64-' + 'c'.repeat(64)],
+  ['deterministic FieldOps fixture APKs', 'FIXTURE_APKS_CACHE_KEY',
+    'fieldops-fixture-apks-v1-Linux-X64-' + 'a'.repeat(64), 'fieldops-fixture-apks-v1-Linux-X64-' + 'c'.repeat(64)],
 ])('keeps the %s cache before its first restore after a rollback', (_name, variable, recent, newest) => {
   const caches = [checkoutCacheKeys[variable], recent, newest]
     .map((key, index) => ({
@@ -192,7 +198,7 @@ test('stops before deleting caches when a restore key could not be resolved', ()
 });
 
 // Obsolete caches in least-recently-used order; every other entry in the fixture is live and protected.
-const prunable = [2, 3, 6, 7, 8, 9, 11, 13, 15, 16, 17, 27, 28];
+const prunable = [2, 3, 4, 6, 7, 8, 9, 11, 13, 15, 16, 17, 27, 28];
 
 function mainCaches({ activeCreatedDay = 1, oldCreatedDay = 2, size }) {
   // Access order follows the ID unless a case sets it, so the least recently used entry goes first.
@@ -273,14 +279,33 @@ test.each([
   const caches = mainCaches({
     activeCreatedDay, oldCreatedDay, size: id => prunable.includes(id) ? cap / 2 : cap / 20,
   });
-  expect(caches.length - prunable.length).toBe(16);
+  expect(caches.length - prunable.length).toBe(15);
   const { status, deleted, githubOutput } = runPrune({ caches, mainMoved });
   expect({ status, deleted, githubOutput }).toEqual({
     status: mainMoved ? 1 : 0,
     // The pinned-prefix check stops before the superseded image (11) when main has moved.
-    deleted: mainMoved ? [2, 3, 6, 7, 8, 9] : prunable,
+    deleted: mainMoved ? [2, 3, 4, 6, 7, 8, 9] : prunable,
     githubOutput: '',
   });
+});
+
+test('below the cap only obsolete TRAP family entries are deleted, even after a rollback', () => {
+  const caches = mainCaches({ size: () => 1_000_000 });
+  caches.find(entry => entry.id === 4).last_accessed_at = '2026-02-02T00:00:00Z';
+  caches.find(entry => entry.id === 10).size_in_bytes = pruneCap() - 20_000_000 - (caches.length - 1) * 1_000_000;
+
+  expect(runPrune({ caches })).toMatchObject({ status: 0, deleted: [2, 3], githubOutput: '' });
+});
+
+test('a CodeQL rollback protects both the newest TRAP save and the last restore across CLI versions', () => {
+  const cap = pruneCap();
+  const caches = mainCaches({ size: () => cap / 2 }).filter(entry => [1, 2, 3, 4].includes(entry.id));
+  caches.find(entry => entry.id === 4).last_accessed_at = '2026-02-02T00:00:00Z';
+
+  const { deleted, log, githubOutput } = runPrune({ caches });
+  expect(deleted).toEqual([2, 3]);
+  expect(githubOutput).toBe('overflow=true\n');
+  expect(log.at(-1)).toContain(`Largest live families: codeql-trap-1-javascript- ${cap} bytes`);
 });
 
 test('cache prune deletes every obsolete cache, keeps live ones and flags the overflow when live caches reach the cap', () => {
@@ -297,6 +322,6 @@ test('cache prune deletes every obsolete cache, keeps live ones and flags the ov
   expect(log.at(-1)).toBe(`::error::Live caches use ${liveTotal} bytes after every obsolete entry was deleted, `
     + `at or above the ${cap}-byte cap. Largest live families: `
     + `fieldops-sdk-v1- ${6 * cap / 8} bytes, hosted-pgtap-image- ${cap / 4 + 1_000_000} bytes, `
-    + `codeql-trap-1-2.27.6-javascript- ${cap / 8} bytes, chromium-debs-v1- 1000000 bytes, `
-    + 'codeql-trap-1-2.27.5-javascript- 1000000 bytes');
+    + `codeql-trap-1-javascript- ${cap / 8} bytes, chromium-debs-v1- 1000000 bytes, `
+    + 'codeql-trap-1-actions- 1000000 bytes');
 });

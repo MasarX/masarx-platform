@@ -7,6 +7,7 @@ const { describeCase } = require('./console-v2-readiness-report.cjs');
 const root = path.resolve(__dirname, '../..');
 
 module.exports = defineConfig({
+  globalTimeout: require('./test-deadlines.cjs').runnerDeadline('signed-in-browser'),
   testDir: path.join(root, 'apps/console-v2/tests/e2e'),
   grep: /@live-readiness/,
   forbidOnly: true,
@@ -33,6 +34,6 @@ module.exports = defineConfig({
     rejectSkipped: true,
     casePrefix: 'CONSOLE_V2_CASE',
     describeCase,
-  }], ...(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['json']] : [])],
+  }]],
   outputDir: path.join(process.env.RUNNER_TEMP, 'console-v2-readiness-results'),
 });

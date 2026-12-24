@@ -4,9 +4,11 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
+import componentTimeouts from './eslint.component-timeouts.config.js';
 
 export default tseslint.config(
-  { ignores: ['dist', '__screenshots__', 'src/routeTree.gen.ts', 'src/lib/seed-raw'] },
+  { ignores: ['dist', '__screenshots__'] },
+  ...componentTimeouts,
   {
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],

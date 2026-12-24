@@ -106,7 +106,7 @@ test('the signed-in workflow runs tenant invitations using the shared backend, b
     expect(invite.if).toContain(`steps.${dependency}.outcome == 'success'`);
   }
   expect(invite.run).toContain('source "$RUNNER_TEMP/disposable-backend/connection.env"');
-  expect(invite.run).toContain('npm run test:e2e:tenant-invite -- --reporter=list,json 2>&1 |');
+  expect(invite.run).toContain('npm run test:e2e:tenant-invite 2>&1 |');
   expect(steps.indexOf(invite)).toBeLessThan(steps.indexOf(teardown));
   expect(steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))
     .some(step => JSON.stringify(step).includes('tenant_invite'))).toBe(false);
@@ -114,7 +114,6 @@ test('the signed-in workflow runs tenant invitations using the shared backend, b
   withHostedPlaywrightConfig({ ...env, ...invite.env, GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' }, config => {
     expect(config.use).toMatchObject({ baseURL: env.CI_INVITE_CALLBACK_ORIGIN, trace: 'off', screenshot: 'off', video: 'off' });
     expect(config.projects.map(project => project.name)).toEqual(['console']);
-    expect(config.timeout).toBe(120_000);
     expect(config.reporter).toBe('list');
     const consoleServer = config.webServer.find(server => server.url === env.CI_INVITE_CALLBACK_ORIGIN);
     expect(consoleServer).toMatchObject({
@@ -122,19 +121,6 @@ test('the signed-in workflow runs tenant invitations using the shared backend, b
       env: { CONSOLE_BASE_URL: env.CI_INVITE_CALLBACK_ORIGIN, DATABASE_URL: '', DATABASE_URL_DIRECT: '' },
     });
   }, () => require('../../../playwright.tenant-invite.config.ts'));
-});
-
-test('signed-in browser timing evidence projects all raw reports before upload', () => {
-  const { jobs } = parse(read('.github/workflows/signed-in-browser.yml'));
-  const { steps } = jobs.fieldops;
-  const paths = steps.flatMap(step => step.env?.PLAYWRIGHT_JSON_OUTPUT_NAME || []);
-  expect(paths).toHaveLength(7);
-  expect(new Set(paths).size).toBe(paths.length);
-  const timingStep = steps.find(step => step.id === 'browser_timings');
-  expect(timingStep.run).toContain('scripts/ci/nightly-result.cjs browser-timings');
-  const upload = steps.find(step => step.with?.name?.startsWith('signed-in-browser-timings-'));
-  expect(upload.with.name).toContain('${{ matrix.shard.name }}');
-  expect(upload.with.path).toBe('${{ runner.temp }}/signed-in-browser-timings/*.json');
 });
 
 test('uploads masked Portal evidence and the checkpoint trace after a browser failure', () => {
@@ -157,7 +143,7 @@ test('uploads only named Portal shipment detail files and tracks every checkpoin
   const spec = read('tests/e2e/sender-shipment-detail.spec.ts');
   const named = [...spec.matchAll(/(?:await check\()"([a-z-]+)"/g)].map((match) => match[1]);
   expect(named).toEqual([
-    'open', 'url', 'locale', 'detail-record', 'timeline', 'evidence',
+    'open', 'detail-record', 'url', 'language', 'direction', 'timeline', 'evidence',
     'proof-link', 'proof-signing', 'proof-bytes', 'sibling-refused',
   ]);
   expect(filtered).toEqual(named);
@@ -211,8 +197,9 @@ test('includes the signed-in journey and both Android lanes in the full CI gate'
   expect(signedIn.uses).toBe('./.github/workflows/signed-in-browser.yml');
   expect(android.uses).toBe('./.github/workflows/fieldops-android-detox.yml');
   expect(android.with).toEqual({ run_smoke: true, run_writes: true });
+  expect(jobs['signed-in-browser'].needs).toEqual(['database-replay-build']);
+  expect(jobs['fieldops-android-detox'].needs).toBeUndefined();
   for (const name of ['signed-in-browser', 'fieldops-android-detox']) {
-    expect(jobs[name].needs).toBe('merge-group-migrations');
     expect(jobs['ci-gate'].needs).toContain(name);
   }
 });

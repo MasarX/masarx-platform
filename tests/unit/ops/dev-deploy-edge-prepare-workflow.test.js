@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const os = require('node:os');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const path = require('node:path');
 const yaml = require('yaml');
 
@@ -26,6 +26,46 @@ test('installs the root lockfile with scripts disabled before preparing deploy e
   ]);
 });
 
+test.each([
+  ['empty project', '[]', 0, ''],
+  ['enabled subset', '[{"slug":"current","name":"display"}]', 0, ''],
+  ['retired', '[{"slug":"old-z"},{"slug":"current"},{"slug":"old-a","name":"current"}]', 0,
+    'Deployed Edge functions outside the enabled registry: old-a, old-z'],
+  ['failed command', '[]', 1, 'Could not verify deployed Edge inventory.'],
+  ['missing list', '', 0, 'Could not verify deployed Edge inventory.'],
+  ['malformed JSON', 'private diagnostic', 0, 'Could not verify deployed Edge inventory.'],
+  ['missing slug', '[{"name":"current"}]', 0, 'Could not verify deployed Edge inventory.'],
+  ['unsafe slug', '[{"slug":"old\\n::warning::private"}]', 0, 'Could not verify deployed Edge inventory.'],
+])('checks Edge inventory before apply: %s', (_, inventory, status, error) => {
+  const steps = deploy.jobs.database.steps;
+  const prepare = steps.find(step => step.run?.includes("writeFileSync('edge-deploy.tsv'"));
+  const check = steps.find(step => step.run?.includes('functions list'));
+  expect(check.if).toBe(prepare.if);
+  expect(steps.indexOf(check)).toBeGreaterThan(steps.indexOf(prepare));
+  expect(steps.indexOf(check)).toBeLessThan(steps.findIndex(step => step.id === 'deploy'));
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-inventory-'));
+  try {
+    fs.writeFileSync(path.join(cwd, 'edge-deploy.tsv'), 'current\tsupabase_jwt\nnew\tpublic_no_jwt\n');
+    fs.mkdirSync(path.join(cwd, 'deploy-tools'));
+    fs.writeFileSync(path.join(cwd, 'deploy-tools/supabase'), `#!/bin/bash
+echo "$*" >> calls
+echo "private diagnostic" >&2
+printf '%s' "$INVENTORY"
+exit "$STATUS"
+`, { mode: 0o700 });
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', check.run], {
+      cwd, encoding: 'utf8', env: { PATH: process.env.PATH, RUNNER_TEMP: cwd,
+        SUPABASE_PROJECT_REF: 'fixture', INVENTORY: inventory, STATUS: String(status) },
+    });
+    expect(fs.readFileSync(path.join(cwd, 'calls'), 'utf8')).toBe('functions list --project-ref fixture --output json\n');
+    expect(result.status).toBe(error ? 1 : 0);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe(error ? `::error::${error}\n` : '');
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test('runs the deploy edge commands after locked dependencies are ready in CI lint', () => {
   const steps = ci.jobs.unit.steps;
   const install = steps.find(step => step.id === 'install');
@@ -36,7 +76,13 @@ test('runs the deploy edge commands after locked dependencies are ready in CI li
   expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
   expect(detect.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
   expect(detect.run).toContain('.github/actions/pinned-deno');
-  expect(deno.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' && (steps.unit_subject.outputs.present == 'true' || steps.edge_prep_inputs.outputs.changed == 'true') }}");
+  expect(deno.if).toBe(
+    "${{ !cancelled() && steps.install.outcome == 'success' && (steps.edge_prep_inputs.outputs.changed == 'true' "
+    + "|| (steps.unit_subject.outputs.present == 'true' && (steps.self_gate.outputs.tia_mode != 'tia' "
+    + "|| steps.self_gate.outputs.affected_unit_tests == '' "
+    + "|| contains(steps.self_gate.outputs.affected_unit_tests, 'edge') "
+    + "|| contains(steps.self_gate.outputs.affected_unit_tests, 'supabase')))) }}",
+  );
   expect(deno.uses).toBe('./.github/actions/pinned-deno');
   expect(deno.with).toBeUndefined();
   expect(check.if).toBe("${{ !cancelled() && steps.deno.outcome == 'success' && steps.edge_prep_inputs.outputs.changed == 'true' }}");

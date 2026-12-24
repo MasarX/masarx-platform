@@ -1,8 +1,9 @@
-const fs = jest.requireActual("fs");
+const fs = require("fs");
 const path = jest.requireActual("path");
 const { spawnSync } = jest.requireActual("child_process");
 const vm = jest.requireActual("vm");
 const ts = jest.requireActual("typescript");
+const deadlines = require("../../scripts/ci-hosted/test-deadlines.cjs");
 
 describe("landing E2E config", () => {
   const configFile = path.join(
@@ -23,6 +24,7 @@ describe("landing E2E config", () => {
       exports, process: { env: { ...env } }, URL,
       require: (name) => {
         if (name === "@playwright/test") return { defineConfig: value => value };
+        if (name === "./scripts/ci-hosted/test-deadlines.cjs") return deadlines;
         if (name === "./apps/shared/security-headers.js") {
           return require("../../apps/shared/security-headers.js");
         }
@@ -46,6 +48,7 @@ describe("landing E2E config", () => {
       return;
     }
     const result = evaluateConfig(env);
+    expect(result.config.globalTimeout).toBe(deadlines.runnerDeadline("e2e"));
     expect(result.resolvePort).not.toHaveBeenCalled();
     expect(result.resolveCache).not.toHaveBeenCalled();
     expect(result.config.webServer).toBeUndefined();
@@ -58,6 +61,7 @@ describe("landing E2E config", () => {
     [{ LANDING_HOST: "custom.test", LANDING_BASE_URL: "http://custom.test:3333" }, 3334, false],
   ])("local allocation and custom-host exact binding remain unchanged %#", (env, port, starts) => {
     const result = evaluateConfig(env, port);
+    expect(result.config.globalTimeout).toBe(deadlines.runnerDeadline("e2e"));
     expect(result.resolvePort).toHaveBeenCalledTimes(1);
     expect(result.resolveCache).toHaveBeenCalledTimes(1);
     expect(Boolean(result.config.webServer)).toBe(starts);

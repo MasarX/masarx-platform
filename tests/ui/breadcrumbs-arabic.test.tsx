@@ -6,8 +6,9 @@ import { focusRingClasses } from "../../packages/ui/src/form-classes";
 import { UiNavigationProvider } from "../../packages/ui/src/ui-navigation-context";
 
 let mockLocale = "en";
+let mockPathname = "/ops/shipments/SHP-1001";
 jest.mock("@masarx/config", () => ({ ...jest.requireActual("@masarx/config"), getPublicConfig: () => ({ locale: mockLocale }) }));
-jest.mock("next/navigation", () => ({ usePathname: () => "/ops/shipments/SHP-1001" }));
+jest.mock("next/navigation", () => ({ usePathname: () => mockPathname }));
 
 const FOCUS_RING_TOKENS = focusRingClasses.split(/\s+/);
 
@@ -41,6 +42,7 @@ const expectHiddenUnmirroredSlashes = (nav: HTMLElement) => {
 describe("Breadcrumbs copy and direction", () => {
   afterEach(() => {
     mockLocale = "en";
+    mockPathname = "/ops/shipments/SHP-1001";
   });
 
   test("names the trail in Arabic, renders the section and ancestor link with focus ring, keeps unmirrored hidden slashes and preserves record id direction", () => {
@@ -108,5 +110,25 @@ describe("Breadcrumbs copy and direction", () => {
     expect(screen.getByTestId("console-breadcrumb-0")).toHaveTextContent("Operations");
     expect(screen.getByTestId("console-breadcrumb-1")).toHaveTextContent("Shipments");
     expect(screen.getByTestId("console-breadcrumb-2")).toHaveTextContent("SHP-1001");
+  });
+
+  test.each([
+    { locale: "ar" as const, segment: "new", expected: "جديد", ancestorLabel: "الشحنات" },
+    { locale: "en" as const, segment: "new", expected: "New", ancestorLabel: "Shipments" },
+    { locale: "ar" as const, segment: "invite", expected: "دعوة", ancestorLabel: "الشحنات" },
+    { locale: "en" as const, segment: "invite", expected: "Invite", ancestorLabel: "Shipments" },
+    { locale: "ar" as const, segment: "request", expected: "طلب", ancestorLabel: "الشحنات" },
+    { locale: "en" as const, segment: "request", expected: "Request", ancestorLabel: "Shipments" },
+  ])("localizes static tail segment /$segment in $locale", ({ locale, segment, expected, ancestorLabel }) => {
+    mockLocale = locale;
+    mockPathname = `/ops/shipments/${segment}`;
+    renderTrail(locale);
+    expect(screen.getByRole("link", { name: ancestorLabel })).toHaveAttribute("href", "/ops/shipments");
+    const current = screen.getByText(expected);
+    expect(current).toHaveAttribute("aria-current", "page");
+    expect(current).toHaveAttribute("dir", "auto");
+    if (locale === "ar") {
+      expect(screen.queryByText(segment)).not.toBeInTheDocument();
+    }
   });
 });

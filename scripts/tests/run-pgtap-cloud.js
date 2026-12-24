@@ -211,7 +211,7 @@ function waitForDatabaseReady(libpqDatabaseUrl, maxSeconds = 60) {
       exitRunner(result.status || 1);
     }
 
-    // Brief backoff before retrying.
+    // eslint-disable-next-line no-restricted-syntax -- Pace failed psql readiness probes until the database startup deadline.
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   }
 }
@@ -302,7 +302,7 @@ function waitForDatabaseReadyWithFallback(candidates, maxSeconds = 60) {
       exitRunner(lastFailure.status || 1);
     }
 
-    // Brief backoff before retrying.
+    // eslint-disable-next-line no-restricted-syntax -- Pace failed psql readiness probes until the database startup deadline.
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   }
 }
@@ -353,6 +353,7 @@ function isRetryableDbConnectError(error) {
 }
 
 function sleep(ms) {
+  // eslint-disable-next-line no-restricted-syntax -- Space database probes within the readiness deadline.
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -451,6 +452,7 @@ async function waitForDatabaseReadyWithFallbackPg(candidates, maxSeconds = 60) {
         }
       }
     }
+    // eslint-disable-next-line no-restricted-syntax -- Recheck only retryable connection failures until the readiness deadline.
     await sleep(500);
   }
 
@@ -731,10 +733,9 @@ function parseBatchOutputSegments(output) {
   return segments;
 }
 
-function runPsqlCapture(libpqDatabaseUrl, args, description, timeoutMs) {
+function runPsqlCapture(libpqDatabaseUrl, args, description) {
   const result = spawnSync('psql', args, {
     env: { ...process.env, DATABASE_URL: libpqDatabaseUrl },
-    timeout: timeoutMs,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -752,7 +753,7 @@ function runPsqlCapture(libpqDatabaseUrl, args, description, timeoutMs) {
 
 function runPsqlForCandidate(candidate, args, description, options = {}) {
   const runPsqlCaptureFn = options.runPsqlCaptureFn || runPsqlCapture;
-  const result = runPsqlCaptureFn(candidate.dsn, args, description, options.timeoutMs);
+  const result = runPsqlCaptureFn(candidate.dsn, args, description);
   const outputLines = String(result.combined || '').split(/\r?\n/);
   const firstError = outputLines.find(line => /ERROR:|FATAL:/i.test(line))
     || outputLines.find(line => /\bnot ok\b|looks like you (failed|planned)/i.test(line));
@@ -1121,11 +1122,7 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
             filePath,
           ],
           file,
-          {
-            assessResult: reporter?.assessResult ? result => reporter.assessResult(file, result) : undefined,
-            // The hosted lane uses one process per file, so this also bounds multi-statement files.
-            timeoutMs: env.PGTAP_SHARD && env.GITHUB_ACTIONS === 'true' ? statementTimeoutMs : undefined,
-          },
+          { assessResult: reporter?.assessResult ? result => reporter.assessResult(file, result) : undefined },
         );
       } catch (err) {
         assessment = err.assessment;
@@ -1133,13 +1130,14 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
         errorSummary = err.message;
       }
 
+      const endedAt = Date.now();
       await qa.recordCaseResults(qaSuiteKey, [
         {
           case_key: file,
           status,
           started_at: new Date(startedAt).toISOString(),
-          ended_at: new Date().toISOString(),
-          duration_ms: Date.now() - startedAt,
+          ended_at: new Date(endedAt).toISOString(),
+          duration_ms: endedAt - startedAt,
           metadata: { file, suite: qaSuiteKey, ...(assessment ? { assessment } : {}) },
           error_summary: errorSummary,
         },

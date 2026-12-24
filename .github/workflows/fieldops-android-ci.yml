@@ -3,7 +3,7 @@ name: FieldOps Android CI
 'on':
   workflow_dispatch:
   schedule:
-    - cron: '41 3 * * 4'
+    - cron: '41 3 * * 1,4'
 
 permissions: {}
 
@@ -20,7 +20,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 21
     permissions:
       contents: read
       checks: read
@@ -55,7 +55,13 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
       - uses: ./.github/actions/fieldops-gradle-cache
         id: gradle_cache
+      - uses: ./.github/actions/ci-workspace-dependencies
+        id: workspace_deps
+        with:
+          restore-only: 'true'
       - name: Install locked dependencies and Android toolchain
+        env:
+          WORKSPACE_DEPENDENCIES_CACHE_HIT: ${{ steps.workspace_deps.outputs.workspace-cache-hit }}
         run: bash scripts/ops/mobile/fieldops-android-ci.sh install
       - name: Read the disposable Supabase fixture key
         id: fixture
@@ -158,17 +164,22 @@ jobs:
           printf 'detox_version=%s\n' "$DETOX_VERSION" >> "$GITHUB_OUTPUT"
       - name: Stage APKs for CI signing
         id: stage
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fieldops-android-build-inputs-${{ github.run_attempt }}
           path: ${{ runner.temp }}/build-apks/
           retention-days: 1
           if-no-files-found: error
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.stage.outcome == 'failure'
+        run: exit 1
 
   sign:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 3
     environment:
       name: fieldops-android-ci-signing
       deployment: false
@@ -183,7 +194,11 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
       - name: Install APK signing tools
         run: |
-          sdkmanager="${ANDROID_HOME:?The runner did not set ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [[ -x "${ANDROID_HOME:?The runner did not set ANDROID_HOME}/build-tools/$ANDROID_BUILD_TOOLS/apksigner" ]]; then
+            echo "Android build-tools $ANDROID_BUILD_TOOLS already installed; skipping sdkmanager."
+            exit 0
+          fi
+          sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           if [[ ! -x "$sdkmanager" ]]; then
             echo "::error::Android SDK manager is missing or not executable at $sdkmanager"
             exit 1
@@ -232,9 +247,15 @@ jobs:
             '{commit: $commit, tree: $tree, signer_cert_sha256: $signer, apk_sha256: $app, test_apk_sha256: $test, detox_version: $detox}' \
             > receipt.json
       - name: Publish the verified FieldOps test build
+        id: upload_fieldops_android_ci
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fieldops-android-ci-${{ github.run_attempt }}
           path: ${{ runner.temp }}/signed-apks/
-          retention-days: 14
+          retention-days: 7
           if-no-files-found: error
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_fieldops_android_ci.outcome == 'failure'
+        run: exit 1

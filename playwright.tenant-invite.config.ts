@@ -3,8 +3,6 @@ import path from "node:path";
 import { readDisposableInviteCallback } from "./apps/shared/tenant-user-invite-origin";
 import { requireLoopbackTestUrl } from "./tests/e2e/utils/tenant-user-invite-mail";
 
-const testTimeouts = require("./config/ci/test-runner-timeouts.json") as typeof import("./config/ci/test-runner-timeouts.json");
-
 const callback = readDisposableInviteCallback();
 const temp = process.env.RUNNER_TEMP;
 if (!callback || !temp) throw new Error("Tenant invite tests require the disposable hosted CI job");
@@ -15,12 +13,13 @@ const egressGuard = "http://127.0.0.1:3334";
 const noDatabase = { DATABASE_URL: "", DATABASE_URL_DIRECT: "" };
 
 export default defineConfig({
+  globalTimeout: require('./scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('signed-in-browser'),
   testDir: "./tests/e2e",
   outputDir: path.join(temp, "tenant-invite-results"),
   forbidOnly: true,
   retries: 0,
   workers: 1,
-  timeout: testTimeouts.browserMs,
+  timeout: 120_000,
   reporter: "list",
   use: {
     baseURL: consoleOrigin.origin,

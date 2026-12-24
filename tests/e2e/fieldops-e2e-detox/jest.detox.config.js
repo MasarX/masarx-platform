@@ -4,8 +4,6 @@
  * do not pollute the rest of the suite.
  */
 
-const { browserMs } = require('../../../config/ci/test-runner-timeouts.json');
-
 /** @type {import('jest').Config} */
 module.exports = {
   rootDir: __dirname,
@@ -18,6 +16,6 @@ module.exports = {
   globalSetup: "detox/runners/jest/globalSetup",
   globalTeardown: "detox/runners/jest/globalTeardown",
   verbose: true,
-  testTimeout: browserMs,
+  testTimeout: 120_000,
   maxWorkers: 1,
 };

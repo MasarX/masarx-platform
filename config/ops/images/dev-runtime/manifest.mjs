@@ -9,7 +9,9 @@ export function makeManifest({ env, digests, profile, edgeInventory }) {
   const commit = env.GITHUB_SHA;
   const run = [env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT];
   if (env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
-    || env.GITHUB_EVENT_NAME !== 'push' || !COMMIT.test(commit ?? '')
+    || env.GITHUB_REF_PROTECTED !== 'true'
+    || env.GITHUB_WORKFLOW_REF !== `${REPOSITORY}/.github/workflows/nightly.yml@${env.GITHUB_REF}`
+    || !['schedule', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) || !COMMIT.test(commit ?? '')
     || run.some(value => !/^[1-9][0-9]*$/.test(value ?? '') || !Number.isSafeInteger(Number(value)))) {
     throw new Error('Invalid protected main publication identity');
   }

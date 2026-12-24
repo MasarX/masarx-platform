@@ -41,6 +41,7 @@ import { StateView } from '@/components/StateView';
 import { Button } from '@/components/Button';
 import { Drawer } from '@/components/Drawer';
 import { Chip } from '@/components/Chip';
+import { RoleName } from '@/components/RoleName';
 import { KPICard } from '@/components/KPICard';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { CapabilityEvalDrilldown } from '@/components/CapabilityEvalDrilldown';
@@ -68,7 +69,8 @@ import type { UserSecurityActionRow } from '@/lib/api';
 import { hostedInviteRedirect } from '@/lib/hosted-redirect';
 import { readAuthorizedTenantOrganizationOverride } from '@/lib/scope-url';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
+import { fill, fillNodes, useFmtFields, useI18n, type Translate } from '@/lib/i18n';
+import { formatRoleName, roleDisplayName } from '@masarx/config';
 
 // Canonical user projection — mirrors public.users column shape (only the
 // columns surfaced to the operator UI; the production projection includes
@@ -158,9 +160,11 @@ interface LookupValueRow extends Record<string, unknown> {
   metadata?: Record<string, unknown> | null;
 }
 
+// A role the tenant can grant (`ui_list_tenant_invitable_roles_v1`): its key and its stored name. Screens name it
+// through the shared role-name helper (#2311, #2324); the server only ever receives the key.
 interface RoleOption {
   key: string;
-  label: string;
+  name: string | null;
   description: string | null;
 }
 
@@ -202,7 +206,7 @@ function roleOptionsFromRows(rows: RoleCatalogRow[] | undefined): RoleOption[] {
       if (!key) return null;
       return {
         key,
-        label: String(row.name ?? key),
+        name: typeof row.name === 'string' ? row.name : null,
         description: typeof row.description === 'string' ? row.description : null,
       };
     })
@@ -703,11 +707,11 @@ function RolesTab({
   activeRoleKeys: string[];
   roleOptions: RoleOption[];
   canManage: boolean;
-  onGrant: (roleKey: string) => void;
-  onRevoke: (roleKey: string) => void;
+  onGrant: (role: RoleOption) => void;
+  onRevoke: (role: RoleOption) => void;
   pending: boolean;
 }) {
-  const { t, fmtList } = useI18n();
+  const { t, fmtList, locale } = useI18n();
   const effectiveActiveRoleKeys = activeRoleKeys;
 
   return (
@@ -750,8 +754,8 @@ function RolesTab({
               data-testid={`users-role-row-${roleKey}`}
             >
               <span className="mono" style={{ fontSize: 12 }}>
-                {role.label}
-                <span style={{ color: 'var(--ink-3)' }}> · {roleKey}</span>
+                <RoleName role={role} locale={locale} />
+                <span style={{ color: 'var(--ink-3)' }}> · <bdi>{roleKey}</bdi></span>
               </span>
               {isActive ? (
                 <Chip label={t('platformUsers.rolesTab.active')} kind="good" size="xs" />
@@ -767,8 +771,8 @@ function RolesTab({
                   kind={isActive ? 'danger' : 'primary'}
                   capability={CAP.USERS_MANAGE}
                   disabled={!canManage || pending}
-                  onClick={() => (isActive ? onRevoke(roleKey) : onGrant(roleKey))}
-                  ariaLabel={fill(t(isActive ? 'platformUsers.rolesTab.revokeRole' : 'platformUsers.rolesTab.grantRole'), { roleKey: String(roleKey) })}
+                  onClick={() => (isActive ? onRevoke(role) : onGrant(role))}
+                  ariaLabel={fill(t(isActive ? 'platformUsers.rolesTab.revokeRole' : 'platformUsers.rolesTab.grantRole'), { role: formatRoleName(role, locale) })}
                 />
               </div>
             </li>
@@ -1001,7 +1005,8 @@ function InviteUserForm({
   onCancel,
   onSubmit,
 }: InviteUserFormProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const fmtFields = useFmtFields();
   const scopeRows = useMemo(
     () => accessScopeOptions.slice().sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)),
     [accessScopeOptions],
@@ -1190,7 +1195,7 @@ function InviteUserForm({
           onChange={(e) => setDraft((s) => ({ ...s, role_key: e.target.value }))}
         >
           {roleOptions.map((role) => (
-            <option key={role.key} value={role.key}>{role.label} ({role.key})</option>
+            <option key={role.key} value={role.key}>{fmtFields([roleDisplayName(role, locale), role.key], ' · ')}</option>
           ))}
         </select>
         <label className="mono" htmlFor="invite-user-scope-type">{t('platformUsers.inviteUserForm.accessScope')}</label>
@@ -1393,8 +1398,8 @@ interface UsersDrawerBodyProps {
   onReactivate: () => void;
   onForcePasswordReset: () => void;
   onResendInvite: () => void;
-  onGrant: (roleKey: string) => void;
-  onRevoke: (roleKey: string) => void;
+  onGrant: (role: RoleOption) => void;
+  onRevoke: (role: RoleOption) => void;
   pending: boolean;
   lifecycleReadback?: ReactNode;
 }
@@ -1530,7 +1535,7 @@ function UsersDrawerBody({
 
 // ─── Top-level module ───────────────────────────────────────────────────
 export function UsersModule() {
-  const { t, tCount, fmtNumber } = useI18n();
+  const { t, tCount, fmtNumber, locale } = useI18n();
   const columns = useMemo(() => userColumns(t), [t]);
   const identity = useIdentity();
   const { scope } = identity;
@@ -1712,24 +1717,24 @@ export function UsersModule() {
     usersQuery.isLoading,
   ]);
 
-  function handleGrantRole(user: UserRow, roleKey: string) {
+  function handleGrantRole(user: UserRow, role: RoleOption) {
     grantMutation.mutate(
-      { target_user_id: user.id, role_key: roleKey },
+      { target_user_id: user.id, role_key: role.key },
       {
         onSuccess: () =>
-          pushToast(fill(t('platformUsers.usersModule.roleGrantedToast'), { email: user.email, role: roleKey }), 'good'),
+          pushToast(fill(t('platformUsers.usersModule.roleGrantedToast'), { email: user.email, role: formatRoleName(role, locale) }), 'good'),
         onError: (err: Error) =>
           pushToast(t('platformUsers.usersModule.roleGrantCouldNot'), 'danger'),
       },
     );
   }
 
-  function handleRevokeRole(user: UserRow, roleKey: string) {
+  function handleRevokeRole(user: UserRow, role: RoleOption) {
     revokeMutation.mutate(
-      { target_user_id: user.id, role_key: roleKey },
+      { target_user_id: user.id, role_key: role.key },
       {
         onSuccess: () =>
-          pushToast(fill(t('platformUsers.usersModule.roleRevokedToast'), { email: user.email, role: roleKey }), 'warn'),
+          pushToast(fill(t('platformUsers.usersModule.roleRevokedToast'), { email: user.email, role: formatRoleName(role, locale) }), 'warn'),
         onError: (err: Error) =>
           pushToast(t('platformUsers.usersModule.roleRevokeCouldNot'), 'danger'),
       },
@@ -2149,8 +2154,8 @@ export function UsersModule() {
             directory={selectedDirectory}
             roleOptions={roleOptions}
             canManage={canManage}
-            onGrant={(roleKey) => handleGrantRole(selectedUser, roleKey)}
-            onRevoke={(roleKey) => handleRevokeRole(selectedUser, roleKey)}
+            onGrant={(role) => handleGrantRole(selectedUser, role)}
+            onRevoke={(role) => handleRevokeRole(selectedUser, role)}
             onSuspend={() => handleSuspendUser(selectedUser)}
             onReactivate={() => handleReactivateUser(selectedUser)}
             onForcePasswordReset={() => handleForcePasswordReset(selectedUser)}

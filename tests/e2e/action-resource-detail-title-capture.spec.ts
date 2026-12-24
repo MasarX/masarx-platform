@@ -7,14 +7,14 @@ import { fetchUserContext } from "./utils/role-matrix";
 import {
   resolveResourceKeyByLabel,
   resolveResourceKeysForUser,
+  usesOperatorTable,
 } from "./utils/core-resource";
-import { captureFullPage, isCaptureEnabled, resolveEvidencePath } from "./utils/evidence";
+import { captureFullPageIfEnabled, resolveEvidencePath } from "./utils/evidence";
 import enMessages from "../../packages/config/messages/en.json";
 import arMessages from "../../packages/config/messages/ar.json";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
-const captureEnabled = isCaptureEnabled();
 const evidenceGroup = "ui-resource-detail-title";
 const evidencePath = (...segments: string[]) =>
   resolveEvidencePath(evidenceGroup, ...segments);
@@ -49,7 +49,6 @@ const appConfigs: AppConfig[] = [
 ];
 
 test.describe("resource detail title screenshots", () => {
-  test.skip(!captureEnabled, "Set E2E_CAPTURE_UI=1 to enable screenshot capture.");
   test.skip(!demoContext.available && !strict, demoContext.reason ?? "Demo accounts missing.");
 
   for (const config of appConfigs) {
@@ -118,7 +117,11 @@ test.describe("resource detail title screenshots", () => {
         )
       ).toBeVisible();
 
-      const firstRowLink = page.locator("table tbody a").first();
+      // Portal's customer list renders rows as a list, not the operator table (#1926).
+      const rowLinkSelector = usesOperatorTable(config.app, resourceKey)
+        ? "table tbody a"
+        : `[data-testid="${config.resourceTestIdPrefix}-list"] li a`;
+      const firstRowLink = page.locator(rowLinkSelector).first();
       await expect(firstRowLink).toBeVisible();
       const href = await firstRowLink.getAttribute("href");
       if (!href) {
@@ -147,17 +150,17 @@ test.describe("resource detail title screenshots", () => {
         }
       );
 
-      const locale = process.env.STUDIO_BROWSER_EXPECTED_LOCALE;
+      // The app declares its active locale on <html lang>; an explicit expectation must match it.
+      const locale = await page.locator("html").getAttribute("lang");
       if (locale !== "en" && locale !== "ar") {
-        throw new Error("Explicit owned app locale proof selection required");
+        throw new Error(`Unsupported app locale for ${config.label}: ${locale}`);
       }
+      const expectedLocale = process.env.STUDIO_BROWSER_EXPECTED_LOCALE;
+      if (expectedLocale) expect(locale).toBe(expectedLocale);
       const messages = locale === "ar" ? arMessages : enMessages;
       await expect(page.getByRole("button", { name: messages.ui.resourcePage.detail.backToList, exact: true })).toBeVisible();
 
-      await captureFullPage(
-        page,
-        evidencePath(`${config.label}-${resourceKey}-drawer-title.png`)
-      );
+      await captureFullPageIfEnabled(page, evidencePath, `${config.label}-${resourceKey}-drawer-title.png`);
     });
   }
 });

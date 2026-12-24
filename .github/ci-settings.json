@@ -1,0 +1,73 @@
+{
+  "lanes": [
+    "lane:backend",
+    "lane:frontend",
+    "lane:mobile",
+    "lane:infra",
+    "lane:ci",
+    "lane:qa",
+    "lane:docs",
+    "lane:security"
+  ],
+  "lane_cap": 3,
+  "affected_graph": "scripts/ci-hosted/changes.cjs",
+  "slow_by_nature": [],
+  "lane_paths": {
+    "lane:security": [
+      ".github/workflows/codeql.yml",
+      "packages/auth/*",
+      "SECURITY.md"
+    ],
+    "lane:ci": [
+      ".github/*",
+      "scripts/ci/*",
+      "scripts/ci-hosted/*",
+      "scripts/ops/ci/*",
+      "config/ci/*",
+      "config/tooling/*"
+    ],
+    "lane:infra": [
+      "scripts/deploy/*",
+      "config/deploy/*",
+      "config/ops/*",
+      "tooling/*",
+      ".dockerignore"
+    ],
+    "lane:qa": [
+      "tests/*",
+      "scripts/qa/*",
+      "scripts/tests/*",
+      "playwright*.config.ts",
+      "*.test.*",
+      "*.spec.*"
+    ],
+    "lane:mobile": [
+      "apps/fieldops/*",
+      "packages/mobile-core/*"
+    ],
+    "lane:frontend": [
+      "apps/console/*",
+      "apps/console-v2/*",
+      "apps/portal/*",
+      "apps/shared/*",
+      "packages/ui/*",
+      "packages/landing-build/*",
+      "scripts/frontend/*"
+    ],
+    "lane:docs": [
+      "*.md",
+      "docs/*"
+    ],
+    "lane:backend": [
+      "supabase/*",
+      "packages/api/*",
+      "packages/config/*",
+      "*"
+    ]
+  },
+  "pr_workflow": "public-ci.yml",
+  "dispatch_pr_workflow": false,
+  "preview_host": null,
+  "context_budget": "config/docs/ssot-critical-docs.json",
+  "ci_budget": null
+}

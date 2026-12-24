@@ -103,61 +103,37 @@ for (const config of appConfigs) {
           throw new Error(`No resources available for ${user.email}.`);
         }
 
-        const printTarget = await resolveResourceActionTargetWithSample({
-          resourceKeys,
-          readRegistry: context.readRegistry,
-          commandRegistry: context.commandRegistry,
-          capabilities: context.me?.capabilities ?? null,
-          appBasePath: baseUrl,
-          downloadBasePath,
-          actionType: "print",
-          email: user.email,
-          password: demoContext.password ?? "",
-        });
-        const downloadTarget = await resolveResourceActionTargetWithSample({
-          resourceKeys,
-          readRegistry: context.readRegistry,
-          commandRegistry: context.commandRegistry,
-          capabilities: context.me?.capabilities ?? null,
-          appBasePath: baseUrl,
-          downloadBasePath,
-          actionType: "download",
-          email: user.email,
-          password: demoContext.password ?? "",
-        });
-        const workflowTarget = await resolveResourceActionTargetWithSample({
-          resourceKeys,
-          readRegistry: context.readRegistry,
-          commandRegistry: context.commandRegistry,
-          capabilities: context.me?.capabilities ?? null,
-          appBasePath: baseUrl,
-          downloadBasePath,
-          actionType: "workflow",
-          email: user.email,
-          password: demoContext.password ?? "",
-        });
-        const workflowBindingTarget = await resolveResourceActionTargetWithSample({
-          resourceKeys,
-          readRegistry: context.readRegistry,
-          commandRegistry: context.commandRegistry,
-          capabilities: context.me?.capabilities ?? null,
-          appBasePath: baseUrl,
-          downloadBasePath,
-          actionType: "workflow_binding",
-          email: user.email,
-          password: demoContext.password ?? "",
-        });
-        const rpcTarget = await resolveResourceActionTargetWithSample({
-          resourceKeys,
-          readRegistry: context.readRegistry,
-          commandRegistry: context.commandRegistry,
-          capabilities: context.me?.capabilities ?? null,
-          appBasePath: baseUrl,
-          downloadBasePath,
-          actionType: "rpc",
-          email: user.email,
-          password: demoContext.password ?? "",
-        });
+        const actionTypes = [
+          { label: "print", actionType: "print" },
+          { label: "download", actionType: "download" },
+          { label: "workflow", actionType: "workflow" },
+          { label: "workflow binding", actionType: "workflow_binding" },
+          { label: "rpc", actionType: "rpc" },
+        ];
+        const resolveTargets = async (includeDisabled: boolean) => {
+          const resolved = [];
+          for (const { label, actionType } of actionTypes) {
+            const target = await resolveResourceActionTargetWithSample({
+              resourceKeys,
+              readRegistry: context.readRegistry,
+              commandRegistry: context.commandRegistry,
+              capabilities: context.me?.capabilities ?? null,
+              appBasePath: baseUrl,
+              downloadBasePath,
+              actionType,
+              includeDisabled,
+              email: user.email,
+              password: demoContext.password ?? "",
+            });
+            resolved.push({ label, target });
+          }
+          return resolved;
+        };
+        let targets = await resolveTargets(false);
+        // A user without permission for any action, such as a read-only reader,
+        // must still see the actions on rows it can read, disabled with a reason.
+        const expectAllDisabled = !targets.some(({ target }) => target);
+        if (expectAllDisabled) targets = await resolveTargets(true);
 
         await page.goto(baseUrl);
         const authGate = page.locator(`[data-testid="${config.authTestId}"]`);
@@ -165,14 +141,6 @@ for (const config of appConfigs) {
           await signInWithPassword(page, user.email, demoContext.password || "");
         }
         await expectSignedIn(page, user.email, user.scope_type);
-
-        const targets = [
-          { label: "print", target: printTarget },
-          { label: "download", target: downloadTarget },
-          { label: "workflow", target: workflowTarget },
-          { label: "workflow binding", target: workflowBindingTarget },
-          { label: "rpc", target: rpcTarget },
-        ];
 
         if (!targets.some(({ target }) => target)) {
           expect(["driver"]).toContain(context.me?.user?.user_type);
@@ -224,6 +192,10 @@ for (const config of appConfigs) {
               );
             }
             const disabled = await isActionDisabled(action);
+            if (expectAllDisabled) {
+              expect(target.disabledReason).toBeTruthy();
+              expect(disabled).toBe(true);
+            }
             if (disabled) {
               await expect(action).toHaveAttribute("title", /.+/);
             }
