@@ -1,17 +1,13 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const { run: checked, retry } = require('./process.cjs');
+const { listPlaywrightReport, runPlaywright } = require('./playwright-terminal.cjs');
 
 const root = process.cwd();
 const appSpeedConfig = 'scripts/ci-hosted/playwright.app-speed.config.cjs';
-const browserSuites = {
-  'landing-e2e': 'scripts/ci-hosted/playwright.landing.config.cjs',
-  'console-a11y': 'scripts/ci-hosted/playwright.console-a11y.config.cjs',
-  'console-seed': 'scripts/ci-hosted/playwright.console-seed.config.cjs',
-};
 const exists = file => fs.existsSync(path.join(root, file));
 const read = file => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
 const nextApps = () => !exists('apps') ? [] : fs.readdirSync('apps').filter(name => {
@@ -21,17 +17,6 @@ const nextApps = () => !exists('apps') ? [] : fs.readdirSync('apps').filter(name
 function run(command, args) {
   const result = spawnSync(command, args, { stdio: 'inherit', env: process.env });
   if (result.error || result.status !== 0) throw new Error(`${command} failed`);
-}
-function listPlaywrightReport(config, { filters = [], cwd = root, env } = {}) {
-  const cli = require.resolve('@playwright/test/cli');
-  return JSON.parse(execFileSync(process.execPath, [cli, 'test', '-c', config, '--list', '--reporter=json', ...filters], {
-    cwd, env, encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
-  }));
-}
-async function runLandingE2e() {
-  // Leave time to report a Playwright deadline and stop its process group before Actions cancels the step.
-  await checked(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c',
-    browserSuites['landing-e2e']], { timeout: 165_000 });
 }
 function npmScript(name, prefix) {
   const manifest = prefix ? read(`${prefix}/package.json`) : read('package.json');
@@ -74,8 +59,7 @@ async function visualRun(script, args) {
 }
 function appSpeed(app) {
   process.env.SPEED_APP = app;
-  run(process.execPath, [require.resolve('@playwright/test/cli'), 'test',
-    '-c', appSpeedConfig]);
+  return runPlaywright(appSpeedConfig);
 }
 function detect(subject) {
   let present;
@@ -178,6 +162,7 @@ async function main() {
   if (command === 'detect') return detect(subject);
   if (command === 'install') return install(checked, subject === 'cached-workspace');
   if (command === 'lint') {
+    npmScript('lint:ci:artifact-governance');
     for (const name of ['lint:docs:ssot', 'lint:frontend', 'lint:commands', 'lint:structure', 'lint:ingress-worker', 'lint:ci:action-pins']) {
       npmScript(name);
     }
@@ -224,7 +209,7 @@ async function main() {
     }
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = crypto.randomBytes(32).toString('hex');
     npmScript('build', subject);
-    if (measurePortal) appSpeed('portal');
+    if (measurePortal) await appSpeed('portal');
     return;
   }
   if (command === 'console-v2-speed') {
@@ -232,11 +217,8 @@ async function main() {
     npmScript('build', 'apps/console-v2');
     return appSpeed('console-v2');
   }
-  if (command === 'landing-e2e') return runLandingE2e();
-  if (command === 'browser-install' || browserSuites[command]) {
-    const args = command === 'browser-install' ? ['install', '--with-deps', 'chromium']
-      : ['test', '-c', browserSuites[command]];
-    return run(process.execPath, [require.resolve('@playwright/test/cli'), ...args]);
+  if (command === 'browser-install') {
+    return run(process.execPath, [require.resolve('@playwright/test/cli'), 'install', '--with-deps', 'chromium']);
   }
   if (command === 'visual' || command === 'visual-compare' || command === 'visual-preflight') {
     visualPreflight();
@@ -252,4 +234,4 @@ async function main() {
   throw new Error('Unknown command');
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { sourceLintScopes, sourcePattern, nextApps, detect, install, browserSuites, appSpeedConfig, runLandingE2e, listPlaywrightReport, visualImage, visualDockerArgs };
+module.exports = { sourceLintScopes, sourcePattern, nextApps, detect, install, appSpeedConfig, listPlaywrightReport, visualImage, visualDockerArgs };

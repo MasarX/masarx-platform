@@ -3,19 +3,14 @@ import { expect, type Page, type TestInfo } from "@playwright/test";
 import type { Pool } from "pg";
 import { getConsoleBasePath, getPortalBasePath } from "./base-paths";
 import { seedBrowserAuthSession } from "./browser-auth";
-import { assertLoopbackFixtureTarget, createGeneratedIdentity, openGeneratedFixtureDatabase } from "./generated-identity";
+import { type GeneratedIdentity, openGeneratedFixtureDatabase } from "./generated-identity";
+import { requireLoopbackTestUrl } from "./loopback";
 
 type Surface = "console" | "portal";
 type Operation = "modify" | "cancel";
 
-async function provisionShipments(pool: Pool, supabaseUrl: string) {
-  const { email, password, userId, organizationId, clientId, senderId: sender } = await createGeneratedIdentity(
-    pool, supabaseUrl, "ops_admin", {
-      label: "shipment-amend-cancel",
-      emailPrefix: "shipment-ci",
-      names: { organization: "Shipment Browser Test", client: "Shipment Browser Client", sender: "Shipment Browser Sender" },
-    },
-  );
+async function provisionShipments(pool: Pool, identity: GeneratedIdentity) {
+  const { organizationId, clientId, senderId: sender } = identity;
 
   const { rows: [policy] } = await pool.query<{ window_hours: number }>(
     `SELECT (public.resolve_shipment_operation_policy_v1(
@@ -38,18 +33,24 @@ async function provisionShipments(pool: Pool, supabaseUrl: string) {
         statement_timestamp() - make_interval(hours => $6::int))`,
     [allowed, blocked, organizationId, clientId, sender, policy.window_hours + 1],
   );
-  return { allowed, blocked, email, password, userId, windowHours: policy.window_hours };
+  return { allowed, blocked, windowHours: policy.window_hours };
 }
 
 export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, surface: Surface, operation: Operation) {
   const appOrigin = testInfo.project.use.baseURL;
   if (!appOrigin) throw new Error("Shipment browser tests require an application origin.");
-  assertLoopbackFixtureTarget(appOrigin, ["http:"], "Shipment browser tests require a loopback application origin.");
+  requireLoopbackTestUrl(appOrigin, "Shipment browser", ["http:"]);
 
   // The helper owns the mutation, database and Auth loopback guards.
-  const { pool, supabaseUrl } = openGeneratedFixtureDatabase("shipment-amend-cancel");
+  const { pool, createIdentity } = openGeneratedFixtureDatabase({
+    label: "shipment-amend-cancel",
+    emailPrefix: "shipment-ci",
+    names: { organization: "Shipment Browser Test", client: "Shipment Browser Client", sender: "Shipment Browser Sender" },
+  });
   try {
-    const { allowed, blocked, email, password, userId, windowHours } = await provisionShipments(pool, supabaseUrl);
+    const identity = await createIdentity("ops_admin");
+    const { email, password, userId } = identity;
+    const { allowed, blocked, windowHours } = await provisionShipments(pool, identity);
     await seedBrowserAuthSession({ page, surfaceOrigin: appOrigin, email, password, label: surface });
 
     const basePath = surface === "portal" ? getPortalBasePath() : getConsoleBasePath();

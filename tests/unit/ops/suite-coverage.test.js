@@ -208,3 +208,188 @@ describe('nightly fixture for role-generated Playwright cases', () => {
     }
   });
 });
+
+describe('Playwright browser legs reconcile selected and terminal test IDs (#2371)', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { parse } = require('yaml');
+  const { checkTerminalLegs } = require('../../../scripts/ci-hosted/suite-coverage.cjs');
+  const { playwrightCases, reconcile, runPlaywright, summary } = require('../../../scripts/ci-hosted/playwright-terminal.cjs');
+
+  const config = 'scripts/ci-hosted/example.config.cjs';
+  const rootDir = path.resolve('tests/example');
+  const report = (rows, extra = {}) => ({
+    config: { rootDir }, errors: [], stats: {}, ...extra,
+    suites: [{ file: 'a.spec.ts', specs: rows.map(([id, test]) => ({ id, title: 'case ' + id, file: 'a.spec.ts', tests: [test] })), suites: [] }],
+  });
+  const listed = ids => report(ids.map(id => [id, { projectName: 'chromium', results: [] }]), { stats: { skipped: ids.length } });
+  const passed = (extra = {}) => ({ projectName: 'chromium', expectedStatus: 'passed', status: 'expected', results: [{ status: 'passed' }], ...extra });
+  const planned = playwrightCases(listed(['a', 'b']), config, config);
+  const reasons = (rows, exitCode = 0, extra) => reconcile(planned, report(rows, extra), exitCode, config).reasons;
+
+  test('accepts exactly one passed terminal result for every selected ID', () => {
+    expect(reconcile(planned, report([['b', passed()], ['a', passed()]]), 0, config))
+      .toEqual({ planned: 2, executed: 2, reasons: [] });
+  });
+
+  test.each([
+    ['missing', [['a', passed()]], ['MISSING_TEST_IDS']],
+    ['unexpected', [['a', passed()], ['b', passed()], ['c', passed()]], ['UNEXPECTED_TEST_IDS']],
+    ['other project', [['a', passed()], ['b', passed({ projectName: 'firefox' })]], ['MISSING_TEST_IDS', 'UNEXPECTED_TEST_IDS']],
+    ['duplicate', [['a', passed()], ['a', passed()], ['b', passed()]], ['DUPLICATE_TEST_IDS']],
+    ['skipped', [['a', passed()], ['b', passed({ status: 'skipped', results: [{ status: 'skipped' }] })]],
+      ['MISSING_TEST_IDS', 'SKIPPED_TEST_IDS']],
+    ['never started', [['a', passed()], ['b', passed({ status: 'skipped', results: [] })]], ['MISSING_TEST_IDS', 'SKIPPED_TEST_IDS']],
+    ['interrupted', [['a', passed()], ['b', passed({ status: 'unexpected', results: [{ status: 'interrupted' }] })]],
+      ['INTERRUPTED_TEST_IDS', 'MISSING_TEST_IDS']],
+    ['retried', [['a', passed()], ['b', passed({ status: 'flaky', results: [{ status: 'failed' }, { status: 'passed' }] })]],
+      ['MISSING_TEST_IDS', 'RETRIED_TEST_IDS']],
+    ['failed', [['a', passed()], ['b', passed({ status: 'unexpected', results: [{ status: 'timedOut' }] })]], ['FAILED_TEST_IDS']],
+    ['expected failure', [['a', passed()], ['b', passed({ expectedStatus: 'failed', results: [{ status: 'failed' }] })]],
+      ['FAILED_TEST_IDS']],
+  ])('rejects %s browser IDs', (_label, rows, expected) => {
+    expect(reasons(rows)).toEqual(expected);
+  });
+
+  test('rejects run errors, a non-zero exit and a missing or malformed report', () => {
+    const rows = [['a', passed()], ['b', passed()]];
+    expect(reasons(rows, 0, { errors: [{ message: 'Timed out waiting 150s for the test suite to run' }] })).toEqual(['RUN_ERRORS']);
+    expect(reasons(rows, 1)).toEqual(['PLAYWRIGHT_EXIT_NONZERO']);
+    expect(reconcile(planned, null, 1, config).reasons)
+      .toEqual(['MISSING_TERMINAL_REPORT', 'MISSING_TEST_IDS', 'PLAYWRIGHT_EXIT_NONZERO']);
+    expect(reconcile(planned, { errors: [] }, 0, config).reasons).toEqual(['INVALID_TERMINAL_REPORT', 'MISSING_TEST_IDS']);
+    expect(reconcile([], report([]), 0, config).reasons).toEqual(['EMPTY_PLANNED_TEST_IDS']);
+    expect(reconcile([...planned, planned[0]], report(rows), 0, config).reasons).toEqual(['DUPLICATE_PLANNED_TEST_IDS']);
+  });
+
+  const workflowText = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8');
+  const ci = parse(workflowText);
+  const tasks = fs.readFileSync('scripts/ci-hosted/tasks.cjs', 'utf8');
+  const browserServers = fs.readFileSync('scripts/ci-hosted/browser-servers.cjs', 'utf8');
+
+  test('every public-ci browser leg uses the reconciling runner and prints its summary', () => {
+    expect(() => checkTerminalLegs(ci, tasks, browserServers)).not.toThrow();
+    const filters = [...workflowText.matchAll(/-e '\/(\^PLAYWRIGHT-TERMINAL [^']+)\/p'/g)].map(match => new RegExp(match[1]));
+    const legs = ci.jobs.ui.steps.filter(step => step.run?.includes('scripts/ci-hosted/playwright-terminal.cjs -c'));
+    expect(legs.map(step => step.id)).toEqual(['preview-sweep', 'console-journeys']);
+    expect(filters).toHaveLength(legs.length);
+    for (const filter of filters) {
+      expect(summary({ planned: 24, executed: 24, reasons: [] })).toMatch(filter);
+      expect(summary({ planned: 24, executed: 23, reasons: ['MISSING_TEST_IDS', 'SKIPPED_TEST_IDS'] })).toMatch(filter);
+      expect('PLAYWRIGHT-TERMINAL planned=1 executed=1 failed case title').not.toMatch(filter);
+    }
+  });
+
+  test.each([
+    ['direct CLI', 'node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |'],
+    ['playwright cli alias', 'node node_modules/playwright/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['quoted CLI path', 'node "node_modules/@playwright/test/cli.js" test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['single-quoted CLI alias', "node 'node_modules/playwright/cli.js' test -c scripts/ci-hosted/preview-sweep.config.cjs"],
+    ['npx', 'npx playwright test --project=console'],
+    ['npx scoped package', 'npx @playwright/test test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm script', 'npm run test:e2e -- --project=console'],
+    ['npm run-script', 'npm run-script test:e2e'],
+    ['npm workspace flag before run', 'npm --workspace @masarx/console-v2 run test:e2e:console:seed'],
+    ['npm short workspace flag before run', 'npm -w @masarx/console-v2 run test:visual'],
+    ['npm prefix flag before run', 'npm --prefix apps/console-v2 run test:a11y'],
+    ['version-pinned npx alias', 'npx playwright@1.65.1 test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['version-pinned scoped package', 'npx @playwright/test@1.65.1 test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['backtick-quoted CLI path', 'node `node_modules/playwright/cli.js` test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm exec separator', 'npm exec playwright -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm exec version-pinned separator', 'npm exec playwright@1.65.1 -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm exec repeated separator', 'npm exec playwright -- -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm exec scoped package separator', 'npm exec @playwright/test -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['npm x alias separator', 'npm x playwright -- test -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['pnpm run script', 'pnpm run test:e2e'],
+  ])('rejects a public-ci browser leg that bypasses reconciliation: %s', (_label, run) => {
+    const mutated = structuredClone(ci);
+    mutated.jobs.ui.steps.push({ run });
+    expect(() => checkTerminalLegs(mutated, tasks)).toThrow('without terminal-ID reconciliation in ui');
+  });
+
+  test.each([
+    ['terminal runner', 'node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs'],
+    ['browser install', 'node node_modules/@playwright/test/cli.js install chromium'],
+  ])('allows non-bypass public-ci Playwright commands: %s', (_label, run) => {
+    const mutated = structuredClone(ci);
+    mutated.jobs.ui.steps.push({ run });
+    expect(() => checkTerminalLegs(mutated, tasks)).not.toThrow();
+  });
+
+  test.each([
+    ['direct CLI with -c', "run(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', config]);"],
+    ['flag between test and -c', "run(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--workers=1', '-c', config]);"],
+    ['option before test', "run(process.execPath, [require.resolve('@playwright/test/cli'), '-c', config, 'test']);"],
+    ['default config without -c', "run(process.execPath, [require.resolve('@playwright/test/cli'), 'test']);"],
+    ['aliased verb', "const verb = 'test'; run(process.execPath, [require.resolve('@playwright/test/cli'), verb, '-c', config]);"],
+    ['playwright cli alias', "run(process.execPath, [require.resolve('playwright/cli'), 'test', '-c', config]);"],
+    ['npx playwright', "run('npx', ['playwright', 'test']);"],
+    ['npmScript test:e2e', "npmScript('test:e2e');"],
+    ['npmScript test:a11y', "npmScript('test:a11y', 'apps/console-v2');"],
+    ['npmScript test:visual', "npmScript('test:visual', 'apps/console-v2');"],
+    ['npmScript test:e2e:console:seed', "npmScript('test:e2e:console:seed', 'apps/console-v2');"],
+    ['bin path alias', "run('node_modules/.bin/playwright', ['test', '-c', config]);"],
+    ['version-pinned npx', "run('npx', ['playwright@1.65.1', 'test']);"],
+    ['template-literal quoting', 'run(`npx`, [`playwright`, `test`]);'],
+    ['shell string', "spawnSync('npx playwright test', { shell: true });"],
+    ['template-literal scoped CLI', 'run(process.execPath, [require.resolve(`@playwright/test/cli`), `test`]);'],
+    ['second visual image run', "await visualRun('test:visual', []);"],
+    ['unpinned Playwright image', "const otherImage = 'mcr.microsoft.com/playwright:v1.65.1-noble';"],
+  ])('rejects a tasks.cjs browser command that bypasses reconciliation: %s', (_label, snippet) => {
+    const bypass = tasks + '\n' + snippet + '\n';
+    expect(() => checkTerminalLegs(ci, bypass, browserServers)).toThrow('tasks.cjs runs Playwright without terminal-ID reconciliation');
+  });
+
+  test('rejects a browser-servers.cjs command that bypasses reconciliation', () => {
+    const bypass = browserServers + "\nrun(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '-c', config]);\n";
+    expect(() => checkTerminalLegs(ci, tasks, bypass)).toThrow('browser-servers.cjs runs Playwright without terminal-ID reconciliation');
+  });
+
+  describe('with a real Playwright run', () => {
+    let dir;
+    beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'playwright-terminal-')); });
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const write = spec => {
+      const testModule = JSON.stringify(require.resolve('@playwright/test'));
+      fs.writeFileSync(path.join(dir, 'example.spec.js'), `const { test } = require(${testModule});\n${spec}`);
+      const file = path.join(dir, 'playwright.config.cjs');
+      fs.writeFileSync(file, `module.exports = { testDir: __dirname, outputDir: 'results', retries: 0, workers: 1,
+        reporter: [['line'], ...(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? [['json']] : [])] };`);
+      return file;
+    };
+    const env = () => {
+      const copy = { ...process.env };
+      delete copy.JEST_WORKER_ID;
+      delete copy.PLAYWRIGHT_JSON_OUTPUT_NAME;
+      return copy;
+    };
+
+    test('proves every listed case reached a terminal result', async () => {
+      const file = write("test('first', () => {});\ntest('second', () => {});");
+      const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        await expect(runPlaywright(file, { env: env() })).resolves.toEqual({ planned: 2, executed: 2, reasons: [] });
+        expect(log).toHaveBeenCalledWith('PLAYWRIGHT-TERMINAL planned=2 executed=2 ok');
+      } finally {
+        log.mockRestore();
+      }
+    }, 60_000);
+
+    test('fails a listed case that skips at runtime even when Playwright exits 0', async () => {
+      const file = write("test('first', () => {});\ntest('second', () => { test.skip(true, 'runtime'); });");
+      const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        await expect(runPlaywright(file, { env: env() })).rejects.toThrow('MISSING_TEST_IDS, SKIPPED_TEST_IDS');
+        expect(log).toHaveBeenCalledWith('PLAYWRIGHT-TERMINAL planned=2 executed=1 failed MISSING_TEST_IDS SKIPPED_TEST_IDS');
+      } finally {
+        log.mockRestore();
+      }
+    }, 60_000);
+
+    test('refuses a name filter before running', async () => {
+      await expect(runPlaywright(write("test('first', () => {});"), { env: env(), args: ['--grep', 'first'] }))
+        .rejects.toThrow('Unauthorized test selection option');
+    });
+  });
+});

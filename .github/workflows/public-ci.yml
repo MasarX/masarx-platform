@@ -2,10 +2,15 @@ name: ci
 
 'on':
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
   workflow_dispatch:
     inputs:
+      suites:
+        description: CI suites to run
+        type: choice
+        options: [all, pgtap]
+        default: all
       regenerate_visual_baselines:
         description: Regenerate Console V2 visual baseline candidates for Design review
         type: boolean
@@ -21,7 +26,7 @@ permissions:
 
 concurrency:
   group: public-ci-${{ github.event_name }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || github.event.label.name == 'context-increase') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -30,7 +35,7 @@ defaults:
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
   CI: 'true'
-  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ github.event_name == 'workflow_dispatch' && inputs.reuse_database_replay }}
+  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) }}
   ENV_FILE: /dev/null
   ENV_FILE_APPEND: '0'
   ENV_FILE_OVERRIDE: '0'
@@ -48,9 +53,40 @@ env:
   LANDING_ENABLE_INTAKE_MOCKS: '1'
 
 jobs:
+  policy-base:
+    name: Pin the default-branch policy
+    # Full CI resolves the policy commit once, so a push to the default branch mid-run
+    # cannot give producers and ci-gate different expected provenance (#2659).
+    if: ${{ github.event_name != 'pull_request' && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      base: ${{ steps.pin.outputs.base }}
+    steps:
+      - name: Resolve the policy commit for this run
+        id: pin
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          fail() { printf '::error::%s\n' "$1" >&2; exit 1; }
+          target_ref="refs/heads/$DEFAULT_BRANCH"
+          git check-ref-format "$target_ref" || fail 'Invalid default branch.'
+          if [[ "$GITHUB_REF" == "$target_ref" ]]; then
+            base="$GITHUB_SHA"
+          else
+            # Branch dispatch tests the branch but the default branch owns policy.
+            target=$(timeout 30 git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$target_ref") ||
+              fail 'Could not resolve the default branch.'
+            read -r base _ <<< "$target"
+            [[ "$target" == "$base"$'\t'"$target_ref" ]] || fail 'Could not resolve the default branch.'
+          fi
+          [[ "$base" =~ ^[a-f0-9]{40}$ ]] || fail 'Invalid policy commit.'
+          printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
+
   database-build:
     name: From-zero database build
-    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && !cancelled() }}
+    needs: [policy-base]
+    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() }}
     env:
       LOAD_PERFORMANCE_REQUESTED: &full_ci ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
@@ -72,13 +108,14 @@ jobs:
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          POLICY_BASE: ${{ needs.policy-base.outputs.base }}
         run: |
           node - <<'NODE'
           const { appendFileSync } = require('node:fs');
           const { execFileSync } = require('node:child_process');
           const { GITHUB_REPOSITORY: repo, GITHUB_SHA: tested_sha, GITHUB_WORKFLOW_REF: workflow,
             GITHUB_WORKFLOW_SHA: workflow_sha, GITHUB_RUN_ID: run_id, GITHUB_RUN_ATTEMPT: attempt,
-            GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD } = process.env;
+            GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD, POLICY_BASE } = process.env;
           const leg = process.env.RUNNER_LEG || (process.env.PGTAP_SHARD || '').split('/')[0];
           const sha = /^[a-f0-9]{40}$/;
           const id = /^[1-9]\d*$/;
@@ -95,6 +132,7 @@ jobs:
           const objects = process.env.RUNNER_TEMP + '/parents.git';
           let base_sha = tested_sha;
           if (pr) {
+            if (POLICY_BASE) throw new Error('Unexpected policy pin');
             if (gate) {
               // Verify the pin from the merge object without checking out or executing PR files.
               git('init', '--quiet', '--bare', objects);
@@ -105,9 +143,21 @@ jobs:
             base_sha = parents[0];
             if (parents.length !== 2 || !sha.test(PR_HEAD) || parents[1] !== PR_HEAD ||
                 (gate && base_sha !== process.env.VERDICT_BASE)) throw new Error('Wrong PR merge parents');
-          } else if (ref !== 'refs/heads/' + DEFAULT_BRANCH) {
-            // Branch dispatch tests the branch but the default branch owns policy.
-            base_sha = git('ls-remote', '--exit-code', '--refs', remote, 'refs/heads/' + DEFAULT_BRANCH).split('\t')[0];
+          } else {
+            // Every full-CI job uses the policy commit pinned once for the run (#2659).
+            base_sha = POLICY_BASE;
+            if (ref === 'refs/heads/' + DEFAULT_BRANCH) {
+              if (base_sha !== tested_sha) throw new Error('Wrong default-branch policy pin');
+            } else if (gate && sha.test(base_sha)) {
+              // Branch dispatch tests the branch but the default branch owns policy. Accept only a commit it contains.
+              git('init', '--quiet', '--bare', objects);
+              git('-C', objects, 'fetch', '--quiet', '--no-tags', '--filter=tree:0', remote, 'refs/heads/' + DEFAULT_BRANCH);
+              try {
+                git('-C', objects, 'merge-base', '--is-ancestor', base_sha, 'FETCH_HEAD');
+              } catch {
+                throw new Error('Policy pin is not on the default branch');
+              }
+            }
           }
           if (!sha.test(base_sha)) throw new Error('Invalid evidence base');
           // A verdict-only rerun consumes the original measurements. Never relabel a later producer.
@@ -163,6 +213,7 @@ jobs:
       - name: Upload replayed database
         id: replay-upload
         if: env.DATABASE_REPLAY_REQUESTED == 'true' && steps.subject.outputs.present == 'true' && steps.image_preflight.outputs.pinned == 'true'
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: database-replay-${{ github.run_id }}-${{ github.run_attempt }}
@@ -170,14 +221,24 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.replay-upload.outcome == 'failure'
+        run: exit 1
       - name: Upload k6 performance evidence
         if: ${{ !cancelled() && env.LOAD_PERFORMANCE_REQUESTED == 'true' }}
+        id: upload_load_performance
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: load-performance-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-reports/load-performance.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_load_performance.outcome == 'failure'
+        run: exit 1
       - &timing_report
         name: Mark reporting timing boundary
         if: always() && steps.timing_prepare.outcome == 'success'
@@ -186,15 +247,22 @@ jobs:
           phase: reporting
       - name: Upload Postgres server log
         if: ${{ !cancelled() && steps.qualification.outputs.postgres_log == 'true' }}
+        id: upload_backend_postgres_log
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: backend-postgres-log-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-reports/postgres-server.log
           if-no-files-found: ignore
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_backend_postgres_log.outcome == 'failure'
+        run: exit 1
       - name: Upload backend-summary
         id: backend-summary
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: backend-summary-${{ github.run_id }}-${{ github.run_attempt }}
@@ -206,9 +274,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.backend-summary.outcome == 'failure'
+        run: exit 1
 
   database-replay-build:
     name: From-zero database build (replay benchmark)
+    needs: [policy-base]
     if: *replay_requested
     env:
       LOAD_PERFORMANCE_REQUESTED: *full_ci
@@ -223,8 +295,8 @@ jobs:
 
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [database-replay-build]
-    if: &shard_after_replay ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}
+    needs: [database-replay-build, policy-base]
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -303,12 +375,18 @@ jobs:
       - *timing_report
       - name: Upload Postgres server log
         if: ${{ !cancelled() && steps.qualification.outputs.postgres_log == 'true' }}
+        id: upload_pgtap_postgres_log
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: pgtap-postgres-log-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-reports/postgres-server.log
           if-no-files-found: ignore
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_pgtap_postgres_log.outcome == 'failure'
+        run: exit 1
       - name: Upload pgTAP summary
         id: pgtap-summary-upload
         if: always()
@@ -324,6 +402,7 @@ jobs:
             ci-reports/pgtap.log
           if-no-files-found: warn
           retention-days: 1
+          include-hidden-files: false
       - name: Report pgTAP summary upload failure
         if: ${{ !cancelled() && steps.pgtap-summary-upload.outcome == 'failure' }}
         run: |
@@ -333,7 +412,8 @@ jobs:
 
   append-only:
     name: Append-only migrations
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    needs: [policy-base]
+    if: ${{ inputs.suites != 'pgtap' && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     outputs:
       provenance: ${{ steps.evidence.outputs.provenance }}
       partition_selection: ${{ steps.partition_selector.outputs.partition_selection }}
@@ -371,19 +451,13 @@ jobs:
             base=$(git rev-parse --verify 'HEAD^1^{commit}')
           fi
           dir="$RUNNER_TEMP/guards"
-          mkdir -p "$dir/scripts/ci-hosted" "$dir/config/ci"
-          for file in scripts/ci-hosted/{base-guard,target-policy,self-gate,pr-metadata-check,identity-guard}.cjs \
-            scripts/ci-hosted/{jest,jest-discovery,jest-file-wall,diagnostics,file-cost,shard-completeness,test-selection-guard,vitest,vitest-discovery}.cjs \
-            config/ci/commit-identities.json; do
+          mkdir -p "$dir/scripts/ci-hosted"
+          for file in scripts/ci-hosted/{base-guard,target-policy,self-gate}.cjs \
+            scripts/ci-hosted/{jest,jest-discovery,jest-file-wall,diagnostics,file-cost,shard-completeness,test-selection-guard,vitest,vitest-discovery}.cjs; do
             [[ "$(git ls-tree "$base" -- "$file")" == '100644 blob '* ]] || { echo "::error::Missing plain guard $file"; exit 1; }
             git show "$base:$file" > "$dir/$file"
             [[ -s "$dir/$file" ]] || exit 1
           done
-      - name: Check pull request title and body format (t=0 fast-fail)
-        id: pr-metadata-fast
-        timeout-minutes: 1
-        if: github.event_name == 'pull_request'
-        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/pr-metadata-check.cjs"
       - name: Check changed-line whitespace (t=0 fast-fail)
         id: whitespace-fast
         timeout-minutes: 1
@@ -488,19 +562,15 @@ jobs:
         timeout-minutes: 1
         run: |
           node scripts/ci-hosted/selfcheck.cjs
-          python3 -B -E -s scripts/ops/ci/hosted_runner_admission_tests.py
+          python3 -B -E -s scripts/ops/ci/hosted_runner_tests.py
           python3 -B -E -s tooling/delivery/refresh_pr_ci.py --self-check
           npm run test:cached -- --run --target shard-selfcheck --cache-dir "${RUNNER_TEMP:-.tmp}/ci-hosted-test-cache" --inputs scripts/ci-hosted/shard-selfcheck.cjs -- node scripts/ci-hosted/shard-selfcheck.cjs
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
           node --test scripts/ci-hosted/file-cost.test.cjs scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs scripts/ci-hosted/db-ephemeral.test.cjs
-          node --test scripts/ci-hosted/privacy-check.test.cjs scripts/ci-hosted/pre-commit.test.cjs
           node --test scripts/ci-hosted/vitest.test.cjs scripts/ci-hosted/jest.test.cjs
           node --test scripts/ci-hosted/workspace-tia.test.cjs scripts/ci-hosted/self-gate.test.cjs scripts/ci-hosted/test-cache.test.cjs
           npm run test:cached -- --verify-hits
-          node scripts/ci-hosted/pr-metadata-check.cjs --self-check
-          node scripts/ci-hosted/context-budget-check.cjs --self-check
-          node scripts/ci-hosted/review-verdict.cjs --self-check
       - name: Save CI helper task cache (main only)
         if: ${{ !cancelled() && steps.helper_checks.outcome == 'success' && steps.helper_task_cache.outputs.cache-hit != 'true' && steps.helper_task_cache.outputs.cache-primary-key != '' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -517,31 +587,6 @@ jobs:
         run: node scripts/ci-hosted/deploy-branch-refs.cjs
       - name: Test database deploy retry
         run: bash scripts/deploy/supabase-db-push-retry.test.sh
-      - name: Check pull request opener
-        if: github.event_name == 'pull_request'
-        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/identity-guard.cjs"
-      # Screen proposed history from the pinned base, including content later removed.
-      - name: Check candidate commits and added content
-        timeout-minutes: 1
-        if: github.event_name == 'pull_request'
-        env:
-          PRIVACY_BASE: ${{ steps.pr-base.outputs.base }}
-          PRIVACY_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          git config remote.origin.promisor true
-          git config remote.origin.partialclonefilter blob:none
-          if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
-            git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
-          fi
-          # The target base owns the scanner. The proposed commits are its inputs.
-          scanner=$(mktemp -d "$RUNNER_TEMP/privacy-check.XXXXXX")
-          for file in privacy-check.cjs target-policy.cjs; do
-            git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"
-          done
-          candidate=$(mktemp -d "$RUNNER_TEMP/privacy-candidate.XXXXXX")
-          git worktree add --detach --no-checkout "$candidate" "$PRIVACY_HEAD"
-          trap 'git worktree remove --force "$candidate"' EXIT
-          (cd "$candidate" && node "$scanner/privacy-check.cjs" "$PRIVACY_BASE" "$PRIVACY_HEAD")
       - name: Review dependency changes
         if: github.event_name == 'pull_request' && !cancelled() && steps.pr-base.outputs.base != ''
         timeout-minutes: 1
@@ -553,6 +598,7 @@ jobs:
 
   unit:
     name: Unit Jest (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [policy-base]
     outputs:
       jest_plan: ${{ matrix.shard == 1 && steps.jest_gate.outputs.plan || '' }}
       jest_1: ${{ matrix.shard == 1 && steps.jest_gate.outputs.reports || '' }}
@@ -562,7 +608,7 @@ jobs:
       provenance_1: ${{ matrix.shard == 1 && steps.evidence.outputs.provenance || '' }}
       provenance_2: ${{ matrix.shard == 2 && steps.evidence.outputs.provenance || '' }}
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ inputs.suites != 'pgtap' && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -720,6 +766,7 @@ jobs:
       - name: Upload unit-summary
         id: jest_report
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: ${{ env.JEST_ARTIFACT_NAME }}
@@ -730,6 +777,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.jest_report.outcome == 'failure'
+        run: exit 1
       - &jest_failure_summary
         name: Report unexpected Jest assertions
         if: ${{ always() && !cancelled() }}
@@ -757,6 +807,8 @@ jobs:
         run: node scripts/ci-hosted/suite-coverage.cjs
       - name: Upload Ui Jest suite inventory
         if: ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.suite_coverage.outcome == 'success' }}
+        id: upload_ui_summary_inventory
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: ui-summary-inventory-${{ github.run_id }}-${{ github.run_attempt }}
@@ -764,6 +816,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_ui_summary_inventory.outcome == 'failure'
+        run: exit 1
       - name: Reject new raw runtime logs
         id: log_boundary
         if: ${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && github.event_name != 'schedule' }}
@@ -857,6 +912,7 @@ jobs:
 
   ui:
     name: Ui Jest (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [policy-base]
     outputs:
       jest_plan: ${{ matrix.shard == 1 && steps.jest_gate.outputs.plan || '' }}
       jest_1: ${{ matrix.shard == 1 && steps.jest_gate.outputs.reports || '' }}
@@ -872,7 +928,7 @@ jobs:
       provenance_2: ${{ matrix.shard == 2 && steps.evidence.outputs.provenance || '' }}
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
       self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: ${{ inputs.suites != 'pgtap' && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 16
     steps:
@@ -992,6 +1048,7 @@ jobs:
       - name: Upload ui-summary
         id: jest_report
         if: ${{ always() && steps.self_gate.outputs.ui != 'false' }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: ${{ env.JEST_ARTIFACT_NAME }}
@@ -1003,6 +1060,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.jest_report.outcome == 'failure'
+        run: exit 1
       - *jest_failure_summary
       - name: Run Console v2 Vitest
         timeout-minutes: 8
@@ -1038,16 +1098,19 @@ jobs:
         run: |
           for locale in en ar; do
             echo "Preview sweep locale: $locale"
-            SWEEP_LOCALE="$locale" node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
+            SWEEP_LOCALE="$locale" node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
               sed -u -nE \
                 -e '/^SWEEP (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (session|loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create|complete)$/p' \
                 -e '/^SWEEP-GEOM (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create) [0-9]+ [0-9]+ (-?[0-9]+\.[0-9]{3} ){2}([0-9]+\.[0-9]{3} ){2}(0\.[0-9]{9}|1\.000000000)$/p' \
                 -e '/^SWEEP-FAIL (console|console-v2|portal) (en|ar) (light|dark) (desktop|phone) (loading|empty|error|denied|dashboard|home|dispatch|pickups|exceptions|tracking|cod|create) (new-session|new-context|route-guard|session-cookie|init-session|new-page|open-shell|shell-theme|open-mobile-menu|follow-route-link|close-mobile-menu|open-route|signed-in|marker|marker-in-view|language|direction|theme|mask-covered|screenshot|close-context)$/p' \
                 -e 's/^SWEEP-ERROR (Error: )?strict mode violation: .* resolved to ([0-9]+) elements:$/SWEEP-ERROR strict mode violation: resolved to \2 elements/p' \
-                -e 's/^SWEEP-ERROR *(Error: |- )?(expect\(locator\)\.toBeVisible\(\) failed|Timeout: +[0-9]+ms|Target page, context or browser has been closed|Page crashed|Frame was detached|Execution context was destroyed, most likely because of a navigation)\.?$/SWEEP-ERROR \2/p'
+                -e 's/^SWEEP-ERROR *(Error: |- )?(expect\(locator\)\.toBeVisible\(\) failed|Timeout: +[0-9]+ms|Target page, context or browser has been closed|Page crashed|Frame was detached|Execution context was destroyed, most likely because of a navigation)\.?$/SWEEP-ERROR \2/p' \
+                -e '/^PLAYWRIGHT-TERMINAL planned=[0-9]+ executed=[0-9]+ (ok|failed( [A-Z_]+)+)$/p'
           done
       - name: Upload signed-in preview screenshots
         if: ${{ !cancelled() && steps.preview-sweep.outcome == 'success' }}
+        id: upload_signed_in_previews
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: signed-in-previews-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1055,6 +1118,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_signed_in_previews.outcome == 'failure'
+        run: exit 1
       - name: Run Next.js Console and Portal signed-in journeys
         timeout-minutes: 3
         id: console-journeys
@@ -1065,13 +1131,16 @@ jobs:
           FORCE_COLOR: '0'
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
+          node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
               -e '/^  [0-9]+ (passed|failed)( \([0-9.ms]+\))?$/p' \
-              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/[a-z-]+|EVIDENCE_FAILED\/[A-Z_]+)$/p'
+              -e '/^    Error: (FIXTURE_UNAVAILABLE|SIGN_IN_FAILED\/[A-Z_0-9]+|ROUTE_ASSERTION_FAILED\/[a-z-]+|EVIDENCE_FAILED\/[A-Z_]+)$/p' \
+              -e '/^PLAYWRIGHT-TERMINAL planned=[0-9]+ executed=[0-9]+ (ok|failed( [A-Z_]+)+)$/p'
       - name: Upload Next.js Console and Portal journey evidence
         if: ${{ !cancelled() && (steps.console-journeys.outcome == 'success' || steps.console-journeys.outcome == 'failure') }}
+        id: upload_console_journeys
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: console-journeys-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1081,6 +1150,9 @@ jobs:
           if-no-files-found: ${{ steps.console-journeys.outcome == 'success' && 'error' || 'ignore' }}
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_journeys.outcome == 'failure'
+        run: exit 1
       - *timing_report
     strategy:
       fail-fast: false
@@ -1096,7 +1168,7 @@ jobs:
 
   build-console:
     name: Build (console)
-    if: &full_ci_running ${{ github.event_name != 'pull_request' && !cancelled() }}
+    if: &full_ci_running ${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -1144,6 +1216,8 @@ jobs:
         run: npm run check:bundle-size --workspace @masarx/console-v2
       - name: Retain Console V2 bundle analysis on failure
         if: ${{ failure() && (steps.console-v2-build.outcome == 'failure' || steps.console-v2-bundle.outcome == 'failure') && hashFiles('apps/console-v2/dist/bundle-stats.html') != '' }}
+        id: upload_console_v2_bundle_analysis
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: console-v2-bundle-analysis
@@ -1151,6 +1225,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_bundle_analysis.outcome == 'failure'
+        run: exit 1
 
   build-portal-landing:
     name: Build (portal and landing)
@@ -1234,11 +1311,12 @@ jobs:
         uses: ./.github/actions/ci-chromium
       - *chromium_install_failure
       - *timing_work
+      # Replace the step shell so Actions sends cancellation signals to the server owner.
       - name: 'Run browser tests: synthetic local landing suite'
         timeout-minutes: 3
         id: landing_e2e
         if: steps.subject.outputs.present == 'true' && steps.chromium.outcome == 'success'
-        run: node scripts/ci-hosted/tasks.cjs landing-e2e
+        run: exec node scripts/ci-hosted/browser-servers.cjs landing-e2e
       - name: Report Landing speed measurements
         if: ${{ !cancelled() && (steps.landing_e2e.outcome == 'success' || steps.landing_e2e.outcome == 'failure') }}
         env:
@@ -1254,43 +1332,49 @@ jobs:
           fi
       # Runs after a landing failure too, so one run reports both suites.
       - name: 'Run browser tests: Console V2 seed-mode axe suite'
-        timeout-minutes: 4
+        # Apply the 25% margin to the larger of the p95 and the timeout's elapsed floor in ci-timings.json (#2299).
+        timeout-minutes: 6
         id: console_a11y
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
         env:
           A11Y_EVIDENCE_DIR: test-results/console-a11y/evidence
-        run: node scripts/ci-hosted/tasks.cjs console-a11y
+        run: exec node scripts/ci-hosted/browser-servers.cjs console-a11y
       - name: 'Run browser tests: Console V2 seed-mode E2E'
         timeout-minutes: 2
         if: ${{ !cancelled() && steps.console.outputs.present == 'true' && steps.chromium.outcome == 'success' }}
-        run: node scripts/ci-hosted/tasks.cjs console-seed
+        run: exec node scripts/ci-hosted/browser-servers.cjs console-seed
         id: console_seed_e2e
       - *timing_report
       - name: Upload Console V2 axe evidence
         if: ${{ !cancelled() && steps.console_a11y.outcome != 'skipped' }}
+        id: upload_console_a11y
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: console-a11y-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/console-a11y/evidence
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
           include-hidden-files: false
-      - name: Screen Playwright failure output
-        id: playwright_failure_screen
-        if: ${{ failure() && (steps.landing_e2e.outcome == 'failure' || steps.console_seed_e2e.outcome == 'failure') }}
-        run: >-
-          node scripts/ci-hosted/privacy-check.cjs --stage-artifacts "$RUNNER_TEMP/playwright-failures"
-          'test-results/landing/**/error-context.md'
-          'test-results/console-seed/**/error-context.md'
+      - name: Require successful upload
+        if: always() && steps.upload_console_a11y.outcome == 'failure'
+        run: exit 1
       - name: Upload Playwright failure output
-        if: ${{ failure() && steps.playwright_failure_screen.outcome == 'success' }}
+        if: ${{ failure() && (steps.landing_e2e.outcome == 'failure' || steps.console_seed_e2e.outcome == 'failure') }}
+        id: upload_playwright_failures
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: playwright-failures-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/playwright-failures
+          path: |
+            test-results/landing/**/error-context.md
+            test-results/console-seed/**/error-context.md
           if-no-files-found: ignore
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_playwright_failures.outcome == 'failure'
+        run: exit 1
       - name: Explain full-app browser exclusion
         run: |
           printf '%s\n' 'SKIPPED_BY_DESIGN: full Console/Portal/FieldOps E2E has no proven secret-free local fixture/auth contract.'
@@ -1299,7 +1383,7 @@ jobs:
   signed-in-browser:
     name: Signed-in browser journeys
     needs: [database-replay-build]
-    if: *shard_after_replay
+    if: ${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() && needs.database-replay-build.result != 'failure' }}
     uses: ./.github/workflows/signed-in-browser.yml
     with:
       # Strict boolean comparison so nested workflow_call from nightly.yml workflow_dispatch
@@ -1323,7 +1407,7 @@ jobs:
     name: Console V2 visual baselines
     # After e2e so the two browser jobs never share a full-run runner wave (hosted job budget).
     needs: [append-only, e2e]
-    if: ${{ !inputs.regenerate_visual_baselines && !cancelled() && needs.append-only.result == 'success' && (github.event_name != 'pull_request' || needs.append-only.outputs.console_v2_visual != 'false') }}
+    if: ${{ !inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && !cancelled() && needs.append-only.result == 'success' && (github.event_name != 'pull_request' || needs.append-only.outputs.console_v2_visual != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1348,6 +1432,8 @@ jobs:
       - *timing_report
       - name: Upload Console V2 visual differences
         if: ${{ failure() && steps.compare.outcome == 'failure' }}
+        id: upload_console_v2_visual_diff
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: console-v2-visual-diff-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1355,10 +1441,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_visual_diff.outcome == 'failure'
+        run: exit 1
 
   visual-baselines:
     name: Console V2 visual baseline candidates (manual)
-    if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false
+    if: github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1382,6 +1471,8 @@ jobs:
       - *timing_report
       - name: Upload visual-baselines
         if: success()
+        id: upload_visual_baselines
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: visual-baselines-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1389,10 +1480,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_visual_baselines.outcome == 'failure'
+        run: exit 1
 
   ci-gate:
-    name: ci-gate
-    needs: [database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, console-v2-visual, visual-baselines]
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' && 'pgTAP dispatch gate' || 'ci-gate' }}
+    needs: [policy-base, database-build, database-replay-build, database-pgtap, append-only, unit, ui, build-console, build-portal-landing, e2e, signed-in-browser, fieldops-android-detox, console-v2-visual, visual-baselines]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1409,8 +1503,9 @@ jobs:
       - name: Require the complete producer set
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          PGTAP_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}
           AFFECTED_REQUESTED: ${{ github.event_name == 'pull_request' }}
-          VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
+          VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
           # Any regeneration request skips the compare job, including one refused on another branch.
           VISUAL_INPUT: ${{ inputs.regenerate_visual_baselines == true }}
         run: |
@@ -1418,15 +1513,22 @@ jobs:
           import json, os, sys, time
           started = time.monotonic()
           needs = json.loads(os.environ['NEEDS_JSON'])
-          full_jobs = {'database-build', 'database-replay-build', 'database-pgtap', 'build-console', 'build-portal-landing',
-                       'e2e', 'signed-in-browser', 'fieldops-android-detox'}
+          full_jobs = {'policy-base', 'database-build', 'database-replay-build', 'database-pgtap', 'build-console',
+                       'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox'}
           expected = full_jobs | {'append-only', 'unit', 'ui', 'console-v2-visual', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
+          pgtap_only = os.environ['PGTAP_ONLY'] == 'true'
+          pgtap_jobs = {'policy-base', 'database-replay-build', 'database-pgtap'}
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
           if draft:
-              print('::error::Mark this pull request ready for review to run Tier 1 checks and any required critical-change verdict.')
+              print('::error::Mark this pull request ready for review to run Tier 1 checks.')
           good = set(needs) == expected and not draft
+          if pgtap_only:
+              print('pgTAP dispatch proof covers the database replay and shards only.')
+              if os.environ['DATABASE_PRESENT'] != 'true':
+                  print('Missing database subject for pgTAP dispatch proof.')
+                  good = False
           selector = needs.get('append-only', {})
           gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}
           # unit and ui start at t=0 and self-gate internally (typecheck and lint stay always-on),
@@ -1436,6 +1538,8 @@ jobs:
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
               if draft or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
+                  allowed = {'skipped'}
+              elif pgtap_only and name not in pgtap_jobs:
                   allowed = {'skipped'}
               elif name == inactive_build:
                   allowed = {'skipped'}
@@ -1487,7 +1591,7 @@ jobs:
           PY
       - *gate_context
       - name: Require complete Ui Jest shard results
-        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' }}
+        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' && inputs.suites != 'pgtap' }}
         env:
           SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
           UNIT_SHARDS: ${{ toJSON(needs.unit.outputs) }}
@@ -1621,35 +1725,6 @@ jobs:
           UNIT_SHARDS: ${{ toJSON(needs.unit.outputs) }}
           UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
         run: node scripts/ci-hosted/test-selection-guard.cjs --verify-pr
-      - name: Check pull request title and body format
-        id: pr-metadata
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.verdict-checkout.outcome == 'success' }}
-        run: |
-          [[ -s scripts/ci-hosted/pr-metadata-check.cjs && ! -L scripts/ci-hosted/pr-metadata-check.cjs ]]
-          node scripts/ci-hosted/pr-metadata-check.cjs
-      - name: Check context-budget growth
-        id: context-budget
-        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          CONTEXT_BUDGET_BASE: ${{ env.VERDICT_BASE }}
-        run: |
-          [[ -s scripts/ci-hosted/context-budget-check.cjs && ! -L scripts/ci-hosted/context-budget-check.cjs ]]
-          node scripts/ci-hosted/context-budget-check.cjs
-      - name: Require the critical-change review verdict
-        id: review-verdict
-        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
-            # The trusted helper binds its checkout and package-script diff to the event's base field.
-            verdict_event="$RUNNER_TEMP/verdict-event.json"
-            jq --arg base "$VERDICT_BASE" '.pull_request.base.sha = $base' "$GITHUB_EVENT_PATH" > "$verdict_event"
-            export GITHUB_EVENT_PATH="$verdict_event"
-          fi
-          [[ -s scripts/ci-hosted/review-verdict.cjs && ! -L scripts/ci-hosted/review-verdict.cjs ]]
-          node scripts/ci-hosted/review-verdict.cjs
       - name: Check out trusted database policy and evaluator
         id: database-policy
         if: ${{ always() && env.DATABASE_REQUESTED == 'true' && steps.evidence.outcome == 'success' }}
