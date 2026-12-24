@@ -640,6 +640,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.organization_profile_read_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.partition_apply_index_templates()', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.pass_fieldops_pre_shift_gate_v1(text,boolean,uuid)', '{authenticated}', 'audit-static: tenant scope, tasks.complete + routes.read RBAC, shift/route ownership, and actor-bound idempotency enforced', 'postgres'),
+  ('public.pass_fieldops_pre_shift_gate_v2(text,boolean,text[],uuid)', '{authenticated}', 'audit-static: delegates tenant, RBAC, shift ownership and idempotency to v1, then validates the ticked checklist', 'postgres'),
   ('public.pause_alert_rule_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.pickup_generate_tracking_number_v1(uuid,text,text)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.pickup_policy_default_v1()', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
