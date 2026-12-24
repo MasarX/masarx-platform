@@ -540,7 +540,6 @@ const messages = {
     },
   },
   partners: {
-    missing: '{ref} (missing)',
     denied: 'You do not have permission to view network partners ({cap}).',
     loadError: 'Could not load marketplace participants.',
     loading: 'Loading partners…',
@@ -577,15 +576,19 @@ const messages = {
       pendingCompliance: 'Pending compliance',
       notVerified: 'not yet verified',
       totalBalance: 'Total balance',
+      owed: 'owed to partners',
       openDisputes: 'Open disputes',
       feedUnavailable: 'feed unavailable',
       allClear: 'all clear',
       awaiting: 'awaiting resolution',
     },
+    views: {
+      all: 'All',
+      needsCompliance: 'Needs compliance',
+      aria: 'Partner views',
+    },
     drawer: {
       title: 'Partner · {name}',
-      listing: 'listing:',
-      compliance: 'compliance:',
       contracts: 'Contracts',
       disputes: 'Disputes',
       quickLinks: 'Quick links',
@@ -597,7 +600,6 @@ const messages = {
       noDisputes: 'No disputes filed against this partner.',
       settlements: 'Settlements',
       ledger: 'Ledger',
-      latestDispute: 'Latest dispute filed',
     },
   },
   zones: {

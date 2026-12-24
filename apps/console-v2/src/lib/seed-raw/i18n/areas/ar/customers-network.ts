@@ -543,7 +543,6 @@ const messages: CatalogShape<typeof English> = {
     },
   },
   partners: {
-    missing: '{ref} (مفقود)',
     denied: 'ليست لديك صلاحية لعرض شركاء الشبكة ({cap}).',
     loadError: 'تعذّر تحميل المشاركين في السوق.',
     loading: 'جارٍ تحميل الشركاء…',
@@ -580,15 +579,19 @@ const messages: CatalogShape<typeof English> = {
       pendingCompliance: 'امتثال معلّق',
       notVerified: 'لم يُتحقق منه بعد',
       totalBalance: 'إجمالي الرصيد',
+      owed: 'مستحق للشركاء',
       openDisputes: 'النزاعات المفتوحة',
       feedUnavailable: 'البيانات غير متاحة',
       allClear: 'لا شيء معلّق',
       awaiting: 'بانتظار الحل',
     },
+    views: {
+      all: 'الكل',
+      needsCompliance: 'بحاجة إلى امتثال',
+      aria: 'عروض الشركاء',
+    },
     drawer: {
       title: 'الشريك · {name}',
-      listing: 'الإدراج:',
-      compliance: 'الامتثال:',
       contracts: 'العقود',
       disputes: 'النزاعات',
       quickLinks: 'روابط سريعة',
@@ -600,7 +603,6 @@ const messages: CatalogShape<typeof English> = {
       noDisputes: 'لا توجد نزاعات مقدّمة ضد هذا الشريك.',
       settlements: 'التسويات',
       ledger: 'دفتر الأستاذ',
-      latestDispute: 'آخر نزاع قُدّم في',
     },
   },
   zones: {
