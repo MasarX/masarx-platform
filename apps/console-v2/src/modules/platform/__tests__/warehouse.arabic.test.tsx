@@ -1,6 +1,7 @@
 // warehouse.arabic.test.tsx: the warehouse page renders its own copy in Arabic (issue #302).
 import { beforeEach, describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { WarehouseModule } from '@/modules/platform/warehouse';
@@ -23,6 +24,19 @@ describe('WarehouseModule in Arabic', () => {
     expect(findUntranslated(title)).toEqual([]);
     const [copy] = await screen.findAllByText(ar.platformWarehouse.warehouseModule.transferWorkflowScanSequence);
     expect(findUntranslated(copy)).toEqual([]);
+  });
+
+  it('shows the list, the board and the count check in Arabic', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<WarehouseModule />, { locale: 'ar' });
+    await screen.findByText('WTR-2026-0481');
+    expect(findUntranslated(screen.getByTestId('warehouse-kpi-strip'))).toEqual([]);
+
+    await user.click(screen.getByTestId('warehouse-view-board'));
+    expect(findUntranslated(await screen.findByTestId('warehouse-board'))).toEqual([]);
+
+    await user.click(screen.getByText('WTR-2026-0481'));
+    expect(findUntranslated(await screen.findByTestId('warehouse-count-check'))).toEqual([]);
   });
 
   it('shows the denied state in Arabic', async () => {

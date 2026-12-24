@@ -17,11 +17,47 @@ afterEach(() => {
 describe('WarehouseModule', () => {
   it('renders all kanban stages', async () => {
     renderWithProviders(<WarehouseModule />);
-    expect(await screen.findByText(/planned/)).toBeInTheDocument();
-    expect(screen.getByText(/in transit/)).toBeInTheDocument();
-    expect(screen.getByText(/received/)).toBeInTheDocument();
-    expect(screen.getByText(/reconciled/)).toBeInTheDocument();
-    expect(screen.getByText(/on hold/)).toBeInTheDocument();
+    await userEvent.setup().click(await screen.findByTestId('warehouse-view-board'));
+    const board = await screen.findByTestId('warehouse-board');
+    // Draft is a stored status outside the lookup; its transfers still show.
+    for (const stage of ['Draft', 'Planned', 'In transit', 'Received', 'Reconciled', 'On hold']) {
+      expect(within(board).getByRole('region', { name: stage })).toBeInTheDocument();
+    }
+    expect(document.querySelector('.dt__table')).toBeNull();
+  });
+
+  it('opens on the list, filters it by tab, and opens a board card from the keyboard', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<WarehouseModule />);
+    expect(await screen.findByText('WTR-2026-0480')).toBeInTheDocument();
+    expect(screen.queryByTestId('warehouse-board')).toBeNull();
+
+    await user.click(screen.getByTestId('warehouse-tab-hold'));
+    expect(await screen.findByText('WTR-2026-0481')).toBeInTheDocument();
+    expect(screen.queryByText('WTR-2026-0480')).toBeNull();
+
+    await user.click(screen.getByTestId('warehouse-view-board'));
+    screen.getByRole('button', { name: /WTR-2026-0481/ }).focus();
+    await user.keyboard('{Enter}');
+    const check = await screen.findByTestId('warehouse-count-check');
+    expect(check.textContent).toContain('4 missing, 2.8% of the transfer');
+    expect(check.textContent).toMatch(/Expected142/);
+    expect(check.textContent).toMatch(/Received138/);
+    expect(check.textContent).toMatch(/Missing4/);
+  });
+
+  it('does not call items missing before a transfer has arrived', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<WarehouseModule />);
+    await user.click(await screen.findByText('WTR-2026-0478'));
+    const check = await screen.findByTestId('warehouse-count-check');
+    expect(check.textContent).toContain('Not counted yet');
+  });
+
+  it('offers a retry when the transfers cannot be read', async () => {
+    vi.spyOn(apiMod, 'ui_list_resource_v1').mockRejectedValue(new Error('offline'));
+    renderWithProviders(<WarehouseModule />);
+    expect(await screen.findByRole('button', { name: /retry/i }, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it('variance pending chip appears in header when at least one transfer has variance_flag', async () => {
@@ -205,8 +241,8 @@ describe('WarehouseModule', () => {
         expect(screen.queryByRole('button', { name: /Approve variance/i })).toBeNull();
       });
       const readback = await screen.findByTestId('warehouse-action-readback');
-      expect(within(readback).getByText('approve_variance')).toBeInTheDocument();
-      expect(within(readback).getByText('reconciled')).toBeInTheDocument();
+      expect(within(readback).getByText('Difference approved')).toBeInTheDocument();
+      expect(within(readback).getByText('Reconciled')).toBeInTheDocument();
       expect(within(readback).getByText('wfr_wh_0481')).toBeInTheDocument();
     } finally {
       Object.assign(transfer!, originalTransfer);
@@ -227,9 +263,9 @@ describe('WarehouseModule', () => {
       expect.objectContaining({ warehouse_transfer_id: expect.stringMatching(/^wtr_/) }),
     );
     const readback = await screen.findByTestId('warehouse-action-readback');
-    expect(within(readback).getByText('dispatch')).toBeInTheDocument();
+    expect(within(readback).getByText('Dispatched')).toBeInTheDocument();
     expect(within(readback).getByText('Workflow status')).toBeInTheDocument();
-    expect(within(readback).getAllByText(/workflow_started|workflow_existing/).length).toBeGreaterThan(0);
+    expect(within(readback).getAllByText(/Workflow started|Workflow already running/).length).toBeGreaterThan(0);
   });
 
   it('checkpoint scan modal calls ui_execute_warehouse_transfer_checkpoint_v1 with the command key', async () => {
@@ -274,8 +310,8 @@ describe('WarehouseModule', () => {
         capabilities: ['warehouse.write', 'tasks.complete', 'all'],
       });
 
-      await user.click(await screen.findByRole('button', { name: /WTR-2026-0479/i }));
-      const scanRow = (await screen.findByText('origin_scan_in')).closest('tr');
+      await user.click(await screen.findByText('WTR-2026-0479'));
+      const scanRow = (await screen.findByText('Into origin')).closest('tr');
       expect(scanRow).toBeTruthy();
       await user.click(within(scanRow!).getByRole('button', { name: /^Row actions$/i }));
       await user.click((await screen.findAllByText('Request correction'))[0]!);
@@ -299,9 +335,9 @@ describe('WarehouseModule', () => {
         return text;
       });
       expect(drawerAfterRequest).toContain('scan wcs_1001');
-      expect(within(await screen.findByTestId('warehouse-action-readback')).getByText('request_scan_correction')).toBeInTheDocument();
+      expect(within(await screen.findByTestId('warehouse-action-readback')).getByText('Correction requested')).toBeInTheDocument();
 
-      const requestedScanRow = (await screen.findByText('origin_scan_in')).closest('tr');
+      const requestedScanRow = (await screen.findByText('Into origin')).closest('tr');
       expect(requestedScanRow).toBeTruthy();
       await user.click(within(requestedScanRow!).getByRole('button', { name: /^Row actions$/i }));
       await user.click((await screen.findAllByText('Record correction'))[0]!);
@@ -339,7 +375,7 @@ describe('WarehouseModule', () => {
       });
       expect(drawerAfterRecord).toContain('correction');
       const readback = await screen.findByTestId('warehouse-action-readback');
-      expect(within(readback).getByText('record_scan_correction')).toBeInTheDocument();
+      expect(within(readback).getByText('Correction recorded')).toBeInTheDocument();
       expect(within(readback).getAllByText(/sce_/).length).toBeGreaterThanOrEqual(1);
     } finally {
       taskSeed.tasks.splice(originalTaskLength);
@@ -380,7 +416,7 @@ describe('WarehouseModule', () => {
       }),
     );
     const readback = await screen.findByTestId('warehouse-action-readback');
-    expect(within(readback).getByText('task_completed')).toBeInTheDocument();
+    expect(within(readback).getByText('Task completed')).toBeInTheDocument();
   });
 
   it('keeps warehouse dispatch task scan-driven instead of generic task completion', async () => {
@@ -463,7 +499,7 @@ describe('WarehouseModule', () => {
         expect(text).toContain('No open warehouse workflow task is currently blocking this transfer.');
         return text;
       });
-      expect(drawerText).toContain('48 received / 88 expected');
+      expect(drawerText).toContain('Expected88Received48');
     } finally {
       Object.assign(transfer!, originalTransfer);
       Object.assign(task!, originalTask);
@@ -569,7 +605,7 @@ describe('WarehouseModule', () => {
       (spy.mock.calls[0]?.[0] as Record<string, unknown>).to_branch_id,
     );
     const readback = await screen.findByTestId('warehouse-action-readback');
-    expect(within(readback).getByText('manifest_created')).toBeInTheDocument();
+    expect(within(readback).getByText('Manifest created')).toBeInTheDocument();
     expect(within(readback).getByText(/WTR-/)).toBeInTheDocument();
   });
 
