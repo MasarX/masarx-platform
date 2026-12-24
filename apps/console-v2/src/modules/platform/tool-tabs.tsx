@@ -68,7 +68,15 @@ export function ToolTabs<Id extends string>({ name, ariaLabel, tabs, active, onC
   );
 }
 
-export function ToolTabPanel({ name, active, children }: { name: string; active: string; children: ReactNode }) {
+export function ToolTabPanel({
+  name,
+  active,
+  children,
+}: {
+  name: string;
+  active: string;
+  children: ReactNode;
+}) {
   return (
     <div
       id={`${name}-panel`}

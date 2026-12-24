@@ -1,7 +1,7 @@
 // release-proof-datasource-i18n.arabic.test.tsx: EN/AR localization for release-proof.tsx
 // and data-source.ts (issue #302).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import * as api from '@/lib/api';
 import * as dataSource from '@/lib/data-source';
 import { fill } from '@/lib/i18n-catalog';
@@ -135,21 +135,29 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
       capabilities: ['settings.read'],
     });
 
-    const workflowCell = await screen.findByText('deploy-stg-promote.yml');
-    expect(workflowCell.tagName).toBe('BDI');
+    const part = (await screen.findAllByText('Backend (DB + Edge)'))[0]!;
+    expect(part.tagName).toBe('BDI');
+    fireEvent.click(part);
+    const panel = await screen.findByTestId('release-proof-panel');
+    expect(within(panel).getAllByText(/\.yml$/)[0]?.tagName).toBe('BDI');
+    for (const token of [
+      'api.ui_list_resource_v1',
+      'release_deploy_proof_governance_v1',
+      'deploy-evidence-contract.json',
+      'config/ci/deploy-evidence-contract.json',
+    ]) {
+      expect(within(panel).getByText(token).tagName).toBe('BDI');
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('heading', { name: /Release proof/i })).toBeInTheDocument();
     expect(screen.getByText('read-only')).toBeInTheDocument();
-    expect(screen.getByText('api.ui_list_resource_v1').tagName).toBe('BDI');
-    expect(screen.getByText('release_deploy_proof_governance_v1').tagName).toBe('BDI');
-    expect(screen.getByText('deploy-evidence-contract.json').tagName).toBe('BDI');
-    expect(screen.getAllByText('config/ci/deploy-evidence-contract.json')[0]?.tagName).toBe('BDI');
 
     const kpis = screen.getByTestId('release-proof-kpis');
-    expect(within(kpis).getByText('Proof rows')).toBeInTheDocument();
+    expect(within(kpis).getByText('Parts')).toBeInTheDocument();
     expect(within(kpis).getByText('Configured')).toBeInTheDocument();
     expect(within(kpis).getByText('Evidence gaps')).toBeInTheDocument();
     expect(within(kpis).getByText('Console gaps')).toBeInTheDocument();
-    expect(within(kpis).getByText('Docs linked')).toBeInTheDocument();
+    expect(within(kpis).getByText('With documents')).toBeInTheDocument();
   });
 
   it('renders Arabic copy with zero untranslated chrome and <bdi> isolation', async () => {
@@ -191,13 +199,20 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
       capabilities: ['settings.read'],
     });
 
-    const workflowCell = await screen.findByText('deploy-console.yml');
-    expect(workflowCell.tagName).toBe('BDI');
-    expect(screen.getByText('console-stg').tagName).toBe('BDI');
-    expect(screen.getByText('console-stg-deploy-evidence').tagName).toBe('BDI');
-    expect(screen.getByText('console-deploy-evidence-manifest.json').tagName).toBe('BDI');
-    expect(screen.getByText('config/ci/deploy-evidence-contract.json').tagName).toBe('BDI');
-    expect(screen.getByText('docs/ops/runbooks/DEPLOYMENTS.md').tagName).toBe('BDI');
+    fireEvent.click(await screen.findByText('لوحة التحكم (المرحلة التجريبية)'));
+    const panel = await screen.findByTestId('release-proof-panel');
+    for (const token of [
+      'deploy-console.yml',
+      'console-stg',
+      'console-stg-deploy-evidence',
+      'console-deploy-evidence-manifest.json',
+      'config/ci/deploy-evidence-contract.json',
+      'docs/ops/runbooks/DEPLOYMENTS.md',
+    ]) {
+      expect(within(panel).getByText(token).tagName).toBe('BDI');
+    }
+    expect(findUntranslated(panel)).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'إغلاق' }));
 
     expect(
       screen.getByRole('heading', {

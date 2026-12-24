@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
@@ -6,9 +6,11 @@ import { KPICard, type KPITone } from '@/components/KPICard';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
 import { CAP } from '@/lib/capabilities';
+import { useDrawer } from '@/hooks/useOverlay';
 import { fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { useCapability } from '@/lib/identity';
 import { useResourceList } from '@/lib/queries';
+import { ToolFacts, ToolTabPanel, ToolTabs } from './tool-tabs';
 
 const PROOF_RPC = 'api.ui_list_resource_v1';
 const PROOF_RPC_SHORT = 'ui_list_resource_v1';
@@ -85,7 +87,30 @@ function pathTags(paths: string[] | null | undefined) {
   );
 }
 
-function buildColumns(t: Translate): Array<DataTableColumn<ReleaseDeployProofRow>> {
+const STAGES = new Set(['ci', 'dev', 'stg', 'prod']);
+
+function stageLabel(raw: unknown, t: Translate) {
+  const stage = String(raw ?? '');
+  return STAGES.has(stage) ? t(`platformReleaseProof.stages.${stage}`) : monoBdi(raw);
+}
+
+function StatusChip({ status }: { status: unknown }) {
+  const { t } = useI18n();
+  return <Chip label={formatEvidenceStatus(status, t)} kind={statusKind(String(status ?? 'missing'))} size="xs" />;
+}
+
+// File names start hidden: they are in the side panel, and the Columns menu can bring them back.
+function buildColumns(t: Translate, fmtNumber: (n: number) => string): Array<DataTableColumn<ReleaseDeployProofRow>> {
+  const file = (key: keyof ReleaseDeployProofRow & string, label: string): DataTableColumn<ReleaseDeployProofRow> => ({
+    key,
+    label: t(`platformReleaseProof.columns.${label}`),
+    type: 'text',
+    mono: true,
+    sortable: true,
+    filterable: true,
+    hidden: true,
+    render: monoBdi,
+  });
   return [
     {
       key: 'surface_label',
@@ -93,34 +118,7 @@ function buildColumns(t: Translate): Array<DataTableColumn<ReleaseDeployProofRow
       type: 'text',
       sortable: true,
       filterable: true,
-      width: '220px',
-    },
-    {
-      key: 'surface_id',
-      label: t('platformReleaseProof.columns.surfaceId'),
-      type: 'text',
-      mono: true,
-      sortable: true,
-      filterable: true,
-      render: monoBdi,
-    },
-    {
-      key: 'stage',
-      label: t('platformReleaseProof.columns.stage'),
-      type: 'text',
-      mono: true,
-      sortable: true,
-      filterable: true,
-      render: monoBdi,
-    },
-    {
-      key: 'deploy_environment',
-      label: t('platformReleaseProof.columns.deployEnvironment'),
-      type: 'text',
-      mono: true,
-      sortable: true,
-      filterable: true,
-      render: monoBdi,
+      render: (raw) => <bdi>{String(raw ?? '—')}</bdi>,
     },
     {
       key: 'evidence_status',
@@ -128,59 +126,83 @@ function buildColumns(t: Translate): Array<DataTableColumn<ReleaseDeployProofRow
       type: 'select',
       sortable: true,
       filterable: true,
-      render: (raw) => (
-        <Chip
-          label={formatEvidenceStatus(raw, t)}
-          kind={statusKind(String(raw ?? 'missing'))}
-          size="xs"
-        />
-      ),
+      render: (raw) => <StatusChip status={raw} />,
     },
     {
-      key: 'stage_workflow_file',
-      label: t('platformReleaseProof.columns.stageWorkflowFile'),
+      key: 'stage',
+      label: t('platformReleaseProof.columns.stage'),
       type: 'text',
-      mono: true,
       sortable: true,
       filterable: true,
-      render: monoBdi,
+      render: (raw) => stageLabel(raw, t),
+      searchText: (row) => (STAGES.has(row.stage) ? t(`platformReleaseProof.stages.${row.stage}`) : ''),
     },
     {
-      key: 'artifact_name',
-      label: t('platformReleaseProof.columns.artifactName'),
-      type: 'text',
-      mono: true,
-      sortable: true,
-      filterable: true,
-      render: monoBdi,
+      key: 'doc_paths',
+      label: t('platformReleaseProof.columns.docPaths'),
+      align: 'right',
+      render: (raw) => fmtNumber(Array.isArray(raw) ? raw.length : 0),
     },
-    {
-      key: 'json_entry_suffix',
-      label: t('platformReleaseProof.columns.jsonEntrySuffix'),
-      type: 'text',
-      mono: true,
-      sortable: true,
-      filterable: true,
-      render: monoBdi,
-    },
+    file('surface_id', 'surfaceId'),
+    file('deploy_environment', 'deployEnvironment'),
+    file('stage_workflow_file', 'stageWorkflowFile'),
+    file('artifact_name', 'artifactName'),
+    file('json_entry_suffix', 'jsonEntrySuffix'),
     {
       key: 'proof_guard',
       label: t('platformReleaseProof.columns.proofGuard'),
       type: 'text',
       sortable: true,
       filterable: true,
+      hidden: true,
+      render: monoBdi,
     },
     {
       key: 'source_paths',
       label: t('platformReleaseProof.columns.sourcePaths'),
-      render: (raw) => pathTags(raw as string[]),
-    },
-    {
-      key: 'doc_paths',
-      label: t('platformReleaseProof.columns.docPaths'),
+      hidden: true,
       render: (raw) => pathTags(raw as string[]),
     },
   ];
+}
+
+function ProofPanel({ row }: { row: ReleaseDeployProofRow }) {
+  const { t } = useI18n();
+  const heading = { margin: '16px 0 6px', fontSize: '13px' };
+  return (
+    <div data-testid="release-proof-panel">
+      <ToolFacts
+        rows={[
+          [t('platformReleaseProof.columns.evidenceStatus'), <StatusChip key="status" status={row.evidence_status} />],
+          [t('platformReleaseProof.columns.stage'), stageLabel(row.stage, t)],
+          [t('platformReleaseProof.columns.deployEnvironment'), monoBdi(row.deploy_environment)],
+          [t('platformReleaseProof.columns.proofGuard'), monoBdi(row.proof_guard)],
+        ]}
+      />
+      {row.notes ? (
+        <p style={{ marginTop: '8px' }}>
+          <bdi>{row.notes}</bdi>
+        </p>
+      ) : null}
+      <h3 style={heading}>{t('platformReleaseProof.panel.files')}</h3>
+      <ToolFacts
+        rows={[
+          [t('platformReleaseProof.columns.stageWorkflowFile'), monoBdi(row.stage_workflow_file)],
+          ...(row.evidence_workflow_file && row.evidence_workflow_file !== row.stage_workflow_file
+            ? ([[t('platformReleaseProof.panel.evidenceWorkflow'), monoBdi(row.evidence_workflow_file)]] as Array<
+                [string, ReturnType<typeof monoBdi>]
+              >)
+            : []),
+          [t('platformReleaseProof.columns.artifactName'), monoBdi(row.artifact_name)],
+          [t('platformReleaseProof.columns.jsonEntrySuffix'), monoBdi(row.json_entry_suffix)],
+          [t('platformReleaseProof.columns.sourcePaths'), pathTags(row.source_paths) ?? '—'],
+          [t('platformReleaseProof.columns.docPaths'), pathTags(row.doc_paths) ?? '—'],
+        ]}
+      />
+      <h3 style={heading}>{t('platformReleaseProof.panel.source')}</h3>
+      {pathTags([PROOF_RPC, PROOF_VIEW, PROOF_CONTRACT])}
+    </div>
+  );
 }
 
 export function ReleaseProofModule() {
@@ -191,9 +213,16 @@ export function ReleaseProofModule() {
     { sort: { key: 'surface_id', dir: 'asc' }, page_size: 1000 },
     { enabled: canRead },
   );
-  const rows = proofQuery.data?.rows ?? [];
+  // `name` is what the table reads for each row's accessible label and "Copy reference".
+  const rows = useMemo(
+    () => (proofQuery.data?.rows ?? []).map((row) => ({ ...row, name: row.surface_label })),
+    [proofQuery.data],
+  );
+  const [view, setView] = useState<'all' | 'gaps'>('all');
+  const drawer = useDrawer();
+  const gapRows = useMemo(() => rows.filter((row) => statusKind(row.evidence_status) !== 'good'), [rows]);
 
-  const columns = useMemo(() => buildColumns(t), [t]);
+  const columns = useMemo(() => buildColumns(t, fmtNumber), [t, fmtNumber]);
 
   const kpis = useMemo(() => {
     const configured = rows.filter((row) => row.evidence_status === 'configured').length;
@@ -261,15 +290,6 @@ export function ReleaseProofModule() {
         titlePlain={t('platformReleaseProof.page.titlePlain')}
         pills={[
           <Chip key="ro" label={t('platformReleaseProof.page.readOnly')} kind="info" size="xs" />,
-          <span key="rpc" className="chip chip--xs mono">
-            <bdi>{PROOF_RPC}</bdi>
-          </span>,
-          <span key="view" className="chip chip--xs mono">
-            <bdi>{PROOF_VIEW}</bdi>
-          </span>,
-          <span key="contract" className="chip chip--xs mono">
-            <bdi>{PROOF_CONTRACT}</bdi>
-          </span>,
         ]}
         actions={[
           <Button
@@ -296,6 +316,7 @@ export function ReleaseProofModule() {
                   rpc: <bdi>{PROOF_RPC_SHORT}</bdi>,
                 })
           }
+          onRetry={() => void proofQuery.refetch()}
         />
       ) : (
         <>
@@ -305,28 +326,49 @@ export function ReleaseProofModule() {
             ))}
           </div>
 
-          <DataTable
-            viewKey="platform.release-proof"
-            columns={columns}
-            rows={rows}
-            allowSelection={false}
-            virtualize={false}
-            emptyText={t('platformReleaseProof.page.emptyText')}
-            searchKeys={[
-              'surface_label',
-              'surface_id',
-              'stage',
-              'deploy_environment',
-              'evidence_status',
-              'stage_workflow_file',
-              'artifact_name',
-              'json_entry_suffix',
-              'proof_guard',
-              'notes',
+          <ToolTabs
+            name="release-proof"
+            ariaLabel={t('platformReleaseProof.tabs.label')}
+            active={view}
+            onChange={setView}
+            tabs={[
+              { id: 'all', label: t('common.all'), count: rows.length },
+              { id: 'gaps', label: t('platformReleaseProof.tabs.gaps'), count: gapRows.length },
             ]}
           />
+          <ToolTabPanel name="release-proof" active={view}>
+            <DataTable
+              // The first release of this screen saved every column as visible.
+              viewKey="platform.release-proof.v2"
+              columns={columns}
+              rows={view === 'gaps' ? gapRows : rows}
+              onRowClick={(row) =>
+                drawer.open({ title: <bdi>{row.surface_label}</bdi>, body: <ProofPanel row={row} /> })
+              }
+              allowSelection={false}
+              virtualize={false}
+              emptyText={
+                view === 'gaps' && rows.length > 0
+                  ? t('platformReleaseProof.tabs.noGaps')
+                  : t('platformReleaseProof.page.emptyText')
+              }
+              searchKeys={[
+                'surface_label',
+                'surface_id',
+                'stage',
+                'deploy_environment',
+                'evidence_status',
+                'stage_workflow_file',
+                'artifact_name',
+                'json_entry_suffix',
+                'proof_guard',
+                'notes',
+              ]}
+            />
+          </ToolTabPanel>
         </>
       )}
+      {drawer.node}
     </div>
   );
 }
