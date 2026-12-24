@@ -544,7 +544,7 @@ describe('DispatchModule lifecycle wiring', () => {
     const drawer = await waitFor(() => {
       const el = document.querySelector('.drawer') as HTMLElement | null;
       expect(el).not.toBeNull();
-      expect(within(el!).getByRole('tab', { name: 'Evidence' })).toHaveAttribute('aria-selected', 'true');
+      expect(within(el!).getByRole('tab', { name: 'Proof' })).toHaveAttribute('aria-selected', 'true');
       return el!;
     });
     expect(window.location.pathname).toBe('/operate/dispatch');
@@ -602,7 +602,7 @@ describe('DispatchModule lifecycle wiring', () => {
       const drawer = await waitFor(() => {
         const el = document.querySelector('.drawer') as HTMLElement | null;
         expect(el).not.toBeNull();
-        expect(within(el!).getByRole('tab', { name: 'Evidence' })).toHaveAttribute('aria-selected', 'true');
+        expect(within(el!).getByRole('tab', { name: 'Proof' })).toHaveAttribute('aria-selected', 'true');
         return el!;
       });
       expect(window.location.pathname).toBe('/operate/dispatch');

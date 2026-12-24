@@ -479,7 +479,7 @@ const ROWS: readonly Row[] = [
   ],
   [
     'routePlans.validate.warningCount',
-    ['1 WARNING', '2 WARNINGS'],
+    ['1 warning', '2 warnings'],
     ['0 تحذيرات', 'تحذير واحد', 'تحذيران', '3 تحذيرات', '11 تحذيرًا', '100 تحذير'],
   ],
   [

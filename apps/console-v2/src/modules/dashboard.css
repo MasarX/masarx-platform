@@ -13,7 +13,13 @@
 .dash-toolbar__asof { padding-inline: var(--s-1); color: var(--ink-3); font-size: 11px; }
 
 .dash-grid { grid-auto-rows: max-content; }
-.dash-grid > .dash-widget { grid-column: span var(--dash-span); min-block-size: 0; }
+.dash-grid > .dash-widget {
+  /* Each widget sets its own spans inline. */
+  --dash-span: 12;
+  --dash-span-narrow: 12;
+  grid-column: span var(--dash-span);
+  min-block-size: 0;
+}
 .dash-grid .kpi-strip { border-block: 0; }
 .dash-grid .status-cell { min-inline-size: 0; overflow-wrap: anywhere; }
 .dash-nowrap { white-space: nowrap; }

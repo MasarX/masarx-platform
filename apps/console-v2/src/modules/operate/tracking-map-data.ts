@@ -103,8 +103,14 @@ export function joinTrackedShipments(
   });
 }
 
-function rowsOf<T>(queries: Array<UseQueryResult<ListResult<T>>>): T[] {
-  return queries.flatMap((query) => query.data?.rows ?? []);
+/** Rows of several reads as one array, which stays the same array until a read brings new data. */
+function useQueryRows<T>(queries: Array<UseQueryResult<ListResult<T>>>): T[] {
+  const [seen, setSeen] = useState<{ data: Array<ListResult<T> | undefined>; rows: T[] }>({ data: [], rows: [] });
+  const data = queries.map((query) => query.data);
+  if (data.length === seen.data.length && data.every((page, index) => page === seen.data[index])) return seen.rows;
+  const rows = data.flatMap((page) => page?.rows ?? []);
+  setSeen({ data, rows });
+  return rows;
 }
 
 /**
@@ -166,22 +172,14 @@ export function useTrackedShipments(tenantId: string | null, enabled: boolean) {
     }),
   });
 
-  const shipmentRows = rowsOf(shipmentQueries);
-  const directoryRows = rowsOf(directoryQueries);
-  const geocodeRows = [...geocodes, ...rowsOf(missingQueries)];
-  // Every query result is a new array per render; its fetch time says whether the rows changed.
-  const version = [...shipmentQueries, ...directoryQueries, geocodesQuery, ...missingQueries]
-    .map((query) => query.dataUpdatedAt)
-    .join('.');
-  const items = useMemo(
-    () => {
-      // A row can move between pages while they load; keep the first copy.
-      const unique = Array.from(new Map(shipmentRows.map((row) => [row.id, row])).values());
-      return joinTrackedShipments(unique, directoryRows, geocodeRows);
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` stands for the rows above
-    [version],
-  );
+  const shipmentRows = useQueryRows(shipmentQueries);
+  const directoryRows = useQueryRows(directoryQueries);
+  const geocodeRows = useQueryRows([geocodesQuery, ...missingQueries]);
+  const items = useMemo(() => {
+    // A row can move between pages while they load; keep the first copy.
+    const unique = Array.from(new Map(shipmentRows.map((row) => [row.id, row])).values());
+    return joinTrackedShipments(unique, directoryRows, geocodeRows);
+  }, [shipmentRows, directoryRows, geocodeRows]);
 
   const total = Math.max(shipmentQueries[0]?.data?.total ?? 0, items.length);
   const required = [...shipmentQueries, geocodesQuery, ...missingQueries];
