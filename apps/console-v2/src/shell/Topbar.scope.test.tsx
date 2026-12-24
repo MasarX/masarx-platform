@@ -14,7 +14,7 @@ vi.mock('@tanstack/react-router', async () => {
 import { renderWithProviders } from '@/test/render';
 import { Topbar } from './Topbar';
 
-const scope = { tenant: { id: 'org_test', label: 'Test Logistics', rank: 2 } };
+const scope = { tenant: { id: 'org_test', label: 'Test Logistics', rank: 2 as const } };
 
 describe('Topbar scope control', () => {
   it('gives platform users the organization switcher only', () => {
