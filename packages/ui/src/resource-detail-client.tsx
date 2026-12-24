@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Button } from "./button";
 import { ResourceDetailNavigation } from "./resource-detail-navigation";
+import { ChevronStartIcon } from "./icons";
 import { ResourceDetailPanel } from "./resource-detail-panel";
 import { ResourcePageSplitLayout } from "./resource-page-split-layout";
 import { persistDetailOpenMode } from "./detail/detail-preferences";
@@ -159,32 +160,28 @@ export function ResourceDetailClient({
   // ---------------------------------------------------------------------------
 
   const headerControls = (
-    <div className="sticky top-0 z-20 -mx-1 flex items-center justify-between gap-2 border-b border-ui-border/30 bg-ui-paper/95 px-1 pb-3 pt-1 text-xs backdrop-blur supports-[backdrop-filter]:bg-ui-paper/85">
+    <div
+      className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ui-border/30 bg-ui-paper/95 px-1 pb-3 pt-1 text-xs backdrop-blur supports-[backdrop-filter]:bg-ui-paper/85"
+      data-testid="resource-detail-header-controls"
+    >
       <div className="flex min-w-0 items-center gap-2">
         <button
           type="button"
-          className="inline-flex items-center gap-2 text-ui-muted hover:text-ui-ink"
+          className="inline-flex min-h-8 items-center gap-2 text-ui-muted hover:text-ui-ink"
           onClick={handleBackToList}
         >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 20 20"
-            className="h-4 w-4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.6}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M12.5 4L7 10l5.5 6" />
-          </svg>
+          <ChevronStartIcon />
           <span className="whitespace-nowrap">{t("detail.backToList")}</span>
         </button>
         <span className="hidden max-w-[14rem] truncate text-xs text-ui-muted sm:inline">
           {detailTitle}
         </span>
       </div>
-      <div className="flex flex-wrap items-center gap-1">
+      {/* On narrow screens this group wraps as a whole under "Back to list", aligned to the inline end. */}
+      <div
+        className="ms-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-2"
+        data-testid="resource-detail-header-actions"
+      >
         <ResourceDetailNavigation
           prevHref={navigation.prevHref}
           nextHref={navigation.nextHref}

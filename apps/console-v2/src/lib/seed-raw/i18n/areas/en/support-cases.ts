@@ -277,6 +277,8 @@ const messages = {
       createCase: 'Create case',
       created: 'created',
       cannotCreateCaseOptionsMissing: 'Cannot create case - priority or channel options are missing.',
+      linkedShipment: 'Linked shipment',
+      lowRatingSubject: 'Low rating follow-up ({rating}/{max}): {tracking}',
     },
     queueFilters: {
       assignedToMe: 'Assigned to me',
