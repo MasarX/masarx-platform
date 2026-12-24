@@ -282,10 +282,13 @@ export const comms_attempts = shipments.slice(0, 12).flatMap((shp, i) => [
 // Post-delivery customer ratings (#408). Mirrors the `feedback_events`
 // registry projection from 20261217030529_public_tracking_delivery_feedback_v1.sql:
 // one public tracking rating per delivered shipment, attributed to the delivering
-// driver. Index 5 and 13 are delivered shipments in the seed rotation above.
+// driver. Index 5, 13, 21 and 29 are delivered shipments in the seed rotation above;
+// 21 and 29 are the low (1-2 star) ratings the Shipments "Low ratings" view lists (#2582).
 export const feedback_events = [
   { shipment: shipments[5], driver_user_id: 'usr_dr_khalid', rating: 5, comment: 'Friendly driver, right on time.', submitted_at: '2026-04-25T16:20:00Z' },
   { shipment: shipments[13], driver_user_id: 'usr_dr_mohammed', rating: 3, comment: 'وصلت الشحنة متأخرة قليلًا لكن السائق كان لطيفًا.', submitted_at: '2026-04-25T18:05:00Z' },
+  { shipment: shipments[21], driver_user_id: 'usr_dr_khalid', rating: 2, comment: 'The parcel arrived with a torn box.', submitted_at: '2026-04-25T19:10:00Z' },
+  { shipment: shipments[29], driver_user_id: 'usr_dr_mohammed', rating: 1, comment: 'لم يتصل السائق قبل الوصول.', submitted_at: '2026-04-25T20:40:00Z' },
 ].map(({ shipment, ...row }) => ({
   id: `fb_${shipment.id}`,
   organization_id: shipment.organization_id,
