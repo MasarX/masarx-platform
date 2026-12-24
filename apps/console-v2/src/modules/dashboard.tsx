@@ -540,7 +540,7 @@ function WidgetCard({
         <h2 className="eyebrow dash-widget__title">{title}</h2>
         {editMode ? (
           <div className="dash-widget__edit-actions">
-            <button className="icon-btn" type="button" onClick={onCycleSize} {...named('resize')}>
+            <button className="icon-btn" type="button" onClick={onCycleSize} title={t('dashboard.widget.resize')} aria-label={`${(widget.size || 'm').toUpperCase()}. ${t('dashboard.widget.resize')}: ${title}`}>
               {(widget.size || 'm').toUpperCase()}
             </button>
             <button className="icon-btn" type="button" onClick={onMoveUp} disabled={isFirst} {...named('moveUp')}><Icon name="up" size={14} /></button>
