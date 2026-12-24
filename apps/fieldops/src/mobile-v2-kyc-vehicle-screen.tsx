@@ -275,7 +275,7 @@ export function MobileV2KycVehicleScreen(
               <FxButton
                 theme={theme}
                 variant="primary"
-                size="sm"
+                size="md"
                 icon="scan"
                 disabled={busy}
                 onPress={() => { void handleScanPress(); }}
@@ -287,7 +287,7 @@ export function MobileV2KycVehicleScreen(
               {props.onUploadIstimara === undefined ? null : <FxButton
                 theme={theme}
                 variant="ghost"
-                size="sm"
+                size="md"
                 icon="doc"
                 disabled={busy}
                 onPress={props.onUploadIstimara}

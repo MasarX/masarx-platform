@@ -192,7 +192,7 @@ function DocCard(props: DocCardProps): React.ReactElement {
           <FxButton
             theme={theme}
             variant="primary"
-            size="sm"
+            size="md"
             icon="scan"
             onPress={props.onScan}
             accessibilityLabel={formatFieldOpsTemplate(
@@ -207,7 +207,7 @@ function DocCard(props: DocCardProps): React.ReactElement {
           {props.onUpload === undefined ? null : <FxButton
             theme={theme}
             variant="ghost"
-            size="sm"
+            size="md"
             icon="doc"
             onPress={props.onUpload}
             accessibilityLabel={formatFieldOpsTemplate(
