@@ -1,3 +1,8 @@
+/** @jest-environment jsdom */
+import { renderHook, waitFor } from "@testing-library/react";
+
+import { DEFAULT_MOBILE_PUSH_POLICY } from "../../../apps/fieldops/src/mobile-push-policy";
+import { useMobilePushTokenLifecycle } from "../../../apps/fieldops/src/mobile-push-registration";
 import {
   listMobileV2DevicePermissions,
   resolveMobileV2PermissionStatus,
@@ -7,6 +12,7 @@ import type { MobileV2ActiveRoleEnvelope } from "../../../apps/fieldops/src/mobi
 import { resolveMobileV2ActiveTabOrDefault } from "../../../apps/fieldops/src/mobile-v2-tab-routing";
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
+jest.mock(require.resolve("react", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops")] }), () => jest.requireActual("react"));
 jest.mock("react-native-svg", () => ({ __esModule: true, default: () => null }));
 jest.mock("expo-camera", () => ({}));
 jest.mock("expo-location", () => ({}));
@@ -45,4 +51,31 @@ test("Profile and Settings stay open while More is in the navigation", () => {
     expect(resolveMobileV2ActiveTabOrDefault(tab, items)).toBe(tab);
     expect(resolveMobileV2ActiveTabOrDefault(tab, items.slice(0, 1))).toBe("mobile-tasks");
   }
+});
+
+test("allowing notifications from the Permissions sheet registers this phone without a restart", async () => {
+  let granted = false;
+  const adapter = {
+    ensureAndroidDefaultChannel: async () => undefined,
+    getPermissions: async () => ({ granted }),
+    requestPermissions: async () => ({ granted }),
+    getExpoPushToken: jest.fn(async () => "ExponentPushToken[synthetic]"),
+  };
+  const options = {
+    enabledSession: true,
+    online: true,
+    policy: { ...DEFAULT_MOBILE_PUSH_POLICY, enabled: true },
+    platform: "ios",
+    isDevice: true,
+    constants: { expoConfig: { extra: { eas: { projectId: "synthetic-project" } } } },
+    loadNotifications: async () => adapter,
+  };
+  const hook = renderHook(({ retryKey }) => useMobilePushTokenLifecycle({ ...options, retryKey }), {
+    initialProps: { retryKey: 0 },
+  });
+  await waitFor(() => expect(hook.result.current).toBeNull());
+  expect(adapter.getExpoPushToken).not.toHaveBeenCalled();
+  granted = true;
+  hook.rerender({ retryKey: 1 });
+  await waitFor(() => expect(hook.result.current).toBe("ExponentPushToken[synthetic]"));
 });
