@@ -1,15 +1,15 @@
-// commands.tsx — ui_command_registry catalog with section/domain filter chips,
-// capability gating, and owner-module routing for real command execution.
+// commands.tsx — ui_command_registry catalog grouped by area, with capability
+// gating and owner-module routing for real command execution.
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
 import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
 import { CapabilityLock } from '@/components/CapabilityLock';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
-import { useCapability } from '@/lib/identity';
+import { useCapability, useIdentity } from '@/lib/identity';
 import * as api from '@/lib/api';
-import { CAP } from '@/lib/capabilities';
+import { CAP, formatCapabilityLabel } from '@/lib/capabilities';
 import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { normalizeConsoleHref } from '@/lib/legacy-hash-navigation';
 
@@ -81,8 +81,11 @@ function commandOwnerHref(cmd: CommandDef): string | undefined {
   return path ? normalizeConsoleHref(path) : undefined;
 }
 
+type CommandView = 'all' | 'allowed' | 'automatic';
+
 export function CommandsModule() {
   const { t, fmtNumber } = useI18n();
+  const { hasCapability } = useIdentity();
   const canRead = useCapability(CAP.AUDIT_LOG_READ);
 
   const cmds = useMemo<CommandDef[]>(
@@ -90,27 +93,41 @@ export function CommandsModule() {
     []
   );
 
-  const sections = useMemo<string[]>(() => {
-    const set = new Set<string>();
-    cmds.forEach((c) => set.add(c.section || FALLBACK_SECTION));
-    return Array.from(set);
-  }, [cmds]);
-
   const [search, setSearch] = useState<string>('');
+  const query = useDeferredValue(search);
+  const [view, setView] = useState<CommandView>('all');
   const [activeSection, setActiveSection] = useState<string | null>(null);
 
-  const filtered = useMemo(() => {
-    const q = search.toLowerCase();
-    return cmds.filter((c) => {
-      if (activeSection && (c.section || FALLBACK_SECTION) !== activeSection) return false;
-      if (!q) return true;
-      return (
-        c.label.toLowerCase().includes(q) ||
-        c.key.toLowerCase().includes(q) ||
-        (c.target?.toLowerCase().includes(q) ?? false)
-      );
-    });
-  }, [cmds, search, activeSection]);
+  const inView: Record<CommandView, (cmd: CommandDef) => boolean> = {
+    all: () => true,
+    allowed: (cmd) => !cmd.capability || hasCapability(cmd.capability),
+    automatic: (cmd) => commandExecutionKind(cmd) !== 'module',
+  };
+  const views: Array<[CommandView, string]> = [
+    ['all', t('common.all')],
+    ['allowed', t('platformCommands.viewAllowed')],
+    ['automatic', t('platformCommands.viewAutomatic')],
+  ];
+
+  const q = query.trim().toLowerCase();
+  const filtered = cmds.filter((cmd) => {
+    if (!inView[view](cmd)) return false;
+    if (activeSection && (cmd.section || FALLBACK_SECTION) !== activeSection) return false;
+    return (
+      !q ||
+      cmd.label.toLowerCase().includes(q) ||
+      cmd.key.toLowerCase().includes(q) ||
+      commandTarget(cmd).toLowerCase().includes(q)
+    );
+  });
+
+  const groups = new Map<string, CommandDef[]>();
+  for (const cmd of filtered) {
+    const section = cmd.section || FALLBACK_SECTION;
+    const group = groups.get(section);
+    if (group) group.push(cmd);
+    else groups.set(section, [cmd]);
+  }
 
   const headerPills = [
     <span key="reg" className="chip chip--xs">
@@ -136,6 +153,21 @@ export function CommandsModule() {
       <PageHeader moduleKey="commands" pills={headerPills} />
 
       <div className="dt-toolbar">
+        {views.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={view === id}
+            className={`dt-tb-view${view === id ? '' : '-tab'}`}
+            onClick={() => {
+              setView(id);
+              setActiveSection(null);
+            }}
+            data-testid={`commands-view-${id}`}
+          >
+            {label}
+          </button>
+        ))}
         <div className="dt-tb-search">
           <span>
             <Icon name="search" size={12} />
@@ -150,25 +182,7 @@ export function CommandsModule() {
           />
         </div>
         <div className="dt-tb-spacer" />
-        <button
-          type="button"
-          className={`dt-tb-view-tab ${activeSection === null ? 'is-active' : ''}`}
-          onClick={() => setActiveSection(null)}
-        >
-          {t('common.all')}
-        </button>
-        {sections.map((s) => (
-          <button
-            key={s}
-            type="button"
-            className={`dt-tb-view-tab ${activeSection === s ? 'is-active' : ''}`}
-            onClick={() => setActiveSection(s)}
-            data-testid={`commands-section-${s}`}
-          >
-            {commandSectionLabel(s, t)}
-          </button>
-        ))}
-        <span className="dt-tb-count mono">
+        <span className="dt-tb-count mono" role="status">
           {fill(t('platformCommands.countOfTotal'), {
             filtered: fmtNumber(filtered.length),
             total: fmtNumber(cmds.length),
@@ -179,19 +193,30 @@ export function CommandsModule() {
       {filtered.length === 0 ? (
         <StateView kind="empty" hint={t('platformCommands.emptyFilterHint')} />
       ) : (
-        <div
-          style={{
-            padding: '16px',
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-            gap: '8px',
-            overflow: 'auto',
-            flex: 1,
-          }}
-        >
-          {filtered.map((c) => (
-            <CommandCard key={c.key} cmd={c} />
-          ))}
+        <div style={{ overflow: 'auto', flex: 1, minHeight: 0 }}>
+          {Array.from(groups, ([section, rows]) => {
+            const active = activeSection === section;
+            return (
+              <section key={section}>
+                <h2 style={{ margin: 0, position: 'sticky', top: 0, zIndex: 1, background: 'var(--paper-2)' }}>
+                  <button
+                    type="button"
+                    className={`dt-tb-view-tab ${active ? 'is-active' : ''}`}
+                    aria-pressed={active}
+                    title={active ? t('platformCommands.showAllAreas') : t('platformCommands.showOnlyArea')}
+                    onClick={() => setActiveSection(active ? null : section)}
+                    data-testid={`commands-section-${section}`}
+                    style={{ padding: '8px 16px', width: '100%', textAlign: 'start', fontWeight: 600 }}
+                  >
+                    {commandSectionLabel(section, t)} <span className="mono">{fmtNumber(rows.length)}</span>
+                  </button>
+                </h2>
+                {rows.map((cmd) => (
+                  <CommandCard key={cmd.key} cmd={cmd} />
+                ))}
+              </section>
+            );
+          })}
         </div>
       )}
     </div>
@@ -203,71 +228,82 @@ function CommandCard({ cmd }: { cmd: CommandDef }) {
   const allowed = useCapability(cmd.capability);
   const ownerHref = commandOwnerHref(cmd);
   const target = commandTarget(cmd);
+  const automatic = commandExecutionKind(cmd) !== 'module';
   return (
     <div
-      className="card"
-      style={{ display: 'flex', flexDirection: 'column', gap: '4px', textAlign: 'start' }}
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: '6px 12px',
+        padding: '8px 16px',
+        borderBottom: '1px solid var(--line)',
+      }}
       data-testid={`command-card-${cmd.key}`}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+      <div style={{ flex: '1 1 260px', minWidth: 0 }}>
         <bdi style={{ fontWeight: 600 }}>{cmd.label}</bdi>
-        <div style={{ flex: 1 }} />
-        <Chip
-          label={
-            commandExecutionKind(cmd) === 'module'
-              ? t('platformCommands.moduleAction')
-              : t('platformCommands.automatedAction')
-          }
-          kind="info"
-          size="xs"
-        />
+        <details>
+          <summary style={{ cursor: 'pointer', fontSize: '11px', color: 'var(--ink-3)', minHeight: 24, lineHeight: '24px' }}>
+            {t('platformCommands.details')}
+          </summary>
+          <div style={{ fontSize: '11px', color: 'var(--ink-2)', overflowWrap: 'anywhere' }}>
+            <div>
+              <bdi className="mono">{cmd.key}</bdi>
+            </div>
+            {cmd.capability ? (
+              <div>
+                {fillNodes(t('platformCommands.permission'), {
+                  permission: <bdi>{formatCapabilityLabel(cmd.capability, {}, t)}</bdi>,
+                })}
+              </div>
+            ) : null}
+            {target ? (
+              <>
+                <div>
+                  <bdi className="mono">{commandExecutionKind(cmd)}</bdi>
+                </div>
+                <div>{fillNodes(t('platformCommands.target'), { target: <bdi>{target}</bdi> })}</div>
+              </>
+            ) : null}
+          </div>
+        </details>
       </div>
-      <bdi className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', textAlign: 'start' }}>
-        {cmd.key}
-      </bdi>
-      {target ? (
-        <div
-          className="mono"
-          style={{ fontSize: '10.5px', color: 'var(--ink-2)', display: 'flex', gap: '6px', flexWrap: 'wrap' }}
+      <Chip
+        label={automatic ? t('platformCommands.automatedAction') : t('platformCommands.moduleAction')}
+        kind={automatic ? 'info' : 'neutral'}
+        size="xs"
+      />
+      {cmd.capability ? (
+        allowed ? (
+          <Chip label={t('platformCommands.granted')} kind="good" size="xs" />
+        ) : (
+          <CapabilityLock capability={cmd.capability} />
+        )
+      ) : (
+        <Chip label={t('platformCommands.noCapability')} size="xs" />
+      )}
+      {ownerHref ? (
+        <a
+          className="btn btn--ghost btn--sm"
+          href={ownerHref}
+          data-testid={`command-owner-${cmd.key}`}
+          style={{ textDecoration: 'none' }}
         >
-          <bdi>{commandExecutionKind(cmd)}</bdi>
-          <span>{fillNodes(t('platformCommands.target'), { target: <bdi>{target}</bdi> })}</span>
-        </div>
-      ) : null}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
-        {cmd.capability ? (
-          allowed ? (
-            <Chip label={t('platformCommands.granted')} kind="good" size="xs" />
-          ) : (
-            <CapabilityLock capability={cmd.capability} />
-          )
-        ) : (
-          <Chip label={t('platformCommands.noCapability')} size="xs" />
-        )}
-        <Chip label={t('platformCommands.ownerWorkflow')} kind={ownerHref ? 'info' : 'warn'} size="xs" />
-        <div style={{ flex: 1 }} />
-        {ownerHref ? (
-          <a
-            className="btn btn--ghost btn--sm"
-            href={ownerHref}
-            data-testid={`command-owner-${cmd.key}`}
-            style={{ textDecoration: 'none' }}
-          >
-            <Icon name="external" size={12} />
-            <span>{t('platformCommands.openOwner')}</span>
-          </a>
-        ) : (
-          <button
-            type="button"
-            className="btn btn--ghost btn--sm"
-            disabled
-            title={t('platformCommands.ownerRequiresSelection')}
-          >
-            <Icon name="external" size={12} />
-            <span>{t('platformCommands.openOwner')}</span>
-          </button>
-        )}
-      </div>
+          <Icon name="external" size={12} />
+          <span>{t('platformCommands.openOwner')}</span>
+        </a>
+      ) : (
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          disabled
+          title={t('platformCommands.ownerRequiresSelection')}
+        >
+          <Icon name="external" size={12} />
+          <span>{t('platformCommands.openOwner')}</span>
+        </button>
+      )}
     </div>
   );
 }

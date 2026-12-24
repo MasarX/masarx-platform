@@ -176,16 +176,16 @@ describe('workflow-run-context, platform/commands, and ExternalIntakeWorkspaceTo
       expect(screen.getByText('2/2')).toBeInTheDocument();
 
       const transferCard = screen.getByTestId('command-card-warehouse.transfer_execute');
-      expect(within(transferCard).getByText('Automated action')).toBeInTheDocument();
+      expect(within(transferCard).getByText('Automatic')).toBeInTheDocument();
       const targetEl = within(transferCard).getByText('warehouse_transfer_execute_v1').parentElement;
-      expect(targetEl).toHaveTextContent(/^target: warehouse_transfer_execute_v1$/);
-      expect(within(transferCard).getByText('granted')).toBeInTheDocument();
-      expect(within(transferCard).getByText('owner workflow')).toBeInTheDocument();
+      expect(targetEl).toHaveTextContent(/^Runs: warehouse_transfer_execute_v1$/);
+      expect(within(transferCard).getByText('Allowed')).toBeInTheDocument();
+      expect(within(transferCard).getByText('Open screen')).toBeInTheDocument();
 
       const customCard = screen.getByTestId('command-card-custom.inspect');
-      expect(within(customCard).getByText('Module action')).toBeInTheDocument();
-      expect(within(customCard).getByText('no capability')).toBeInTheDocument();
-      const disabledTip = 'This command needs a selected record in its owning module.';
+      expect(within(customCard).getByText('By hand')).toBeInTheDocument();
+      expect(within(customCard).getByText('Open to all')).toBeInTheDocument();
+      const disabledTip = 'Pick a record on its own screen first.';
       expect(within(customCard).getByTitle(disabledTip)).toBeDisabled();
 
       fireEvent.change(screen.getByTestId('commands-search'), { target: { value: 'no-such-cmd' } });
@@ -206,7 +206,7 @@ describe('workflow-run-context, platform/commands, and ExternalIntakeWorkspaceTo
       const transferCard = screen.getByTestId('command-card-warehouse.transfer_execute');
       expect(within(transferCard).getByText(arCmd.automatedAction)).toBeInTheDocument();
       expect(within(transferCard).getByText(arCmd.granted)).toBeInTheDocument();
-      expect(within(transferCard).getByText(arCmd.ownerWorkflow)).toBeInTheDocument();
+      expect(within(transferCard).getByText(arCmd.openOwner)).toBeInTheDocument();
 
       const customCard = screen.getByTestId('command-card-custom.inspect');
       expect(within(customCard).getByText(arCmd.moduleAction)).toBeInTheDocument();
