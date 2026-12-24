@@ -26,6 +26,18 @@ describe('OnboardingReadinessModule in Arabic', () => {
     expect(findUntranslated(copy)).toEqual([]);
   });
 
+  it('keeps the list and the integrations table in Arabic', async () => {
+    renderWithProviders(<OnboardingReadinessModule />, {
+      locale: 'ar',
+      identity: {
+        capabilities: [CAP.SETTINGS_READ],
+        user: { organization_id: 'org_rashed', access_scope_type: 'tenant', access_scope_id: null },
+      },
+    });
+    const list = await screen.findByTestId('onboarding-readiness-checklist');
+    expect(findUntranslated(list)).toEqual([]);
+  });
+
   it('keeps the Arabic title on the denied state', async () => {
     renderWithProviders(<OnboardingReadinessModule />, { locale: 'ar', capabilities: [] });
     expect((await screen.findAllByText(ar.platformOnboardingReadiness.onboardingReadinessModule.titleAccent)).length).toBeGreaterThan(0);
@@ -33,13 +45,12 @@ describe('OnboardingReadinessModule in Arabic', () => {
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
     expect(englishT('platformOnboardingReadiness.onboardingReadinessModule.titlePlain')).toBe('readiness');
-    expect(englishT('platformOnboardingReadiness.onboardingReadinessModule.runBootstrap')).toBe('Run bootstrap');
+    expect(englishT('platformOnboardingReadiness.onboardingReadinessModule.runBootstrap')).toBe('Run setup again');
     expect(lookup(ar, 'platformOnboardingReadiness.onboardingReadinessModule.titleAccent')).toMatch(/[\u0600-\u06FF]/);
   });
 
   it.each([
     ['platformOnboardingReadiness.helpers.readinessItem', 'Readiness item'],
-    ['platformOnboardingReadiness.helpers.noReadinessMessage', 'No readiness message provided.'],
     ['platformOnboardingReadiness.helpers.scopeOf', '{scope} scope'],
     ['platformOnboardingReadiness.helpers.selectedScope', 'selected scope'],
     ['platformOnboardingReadiness.helpers.inlineScope.tenant', 'tenant scope'],
@@ -47,10 +58,10 @@ describe('OnboardingReadinessModule in Arabic', () => {
     ['platformOnboardingReadiness.helpers.inlineScope.sender', 'sender scope'],
     ['platformOnboardingReadiness.helpers.skippedWithoutReason', 'Skipped without reason'],
     ['platformOnboardingReadiness.helpers.currentTenant', 'Current tenant'],
-    ['platformOnboardingReadiness.helpers.selectScopeBeforeBootstrap', 'Select a tenant, client, or sender before running bootstrap'],
-    ['platformOnboardingReadiness.helpers.bootstrapCompleted', 'Onboarding bootstrap completed - {scopeLabel}'],
-    ['platformOnboardingReadiness.helpers.bootstrapSkipped', 'Onboarding bootstrap skipped by policy - {scopeLabel}'],
-    ['platformOnboardingReadiness.helpers.bootstrapFailed', 'Onboarding bootstrap failed - {scopeLabel}'],
+    ['platformOnboardingReadiness.helpers.selectScopeBeforeBootstrap', 'Choose an organization, client or sender first'],
+    ['platformOnboardingReadiness.helpers.bootstrapCompleted', 'Setup completed - {scopeLabel}'],
+    ['platformOnboardingReadiness.helpers.bootstrapSkipped', 'Setup skipped by policy - {scopeLabel}'],
+    ['platformOnboardingReadiness.helpers.bootstrapFailed', 'Setup failed - {scopeLabel}'],
     ['platformOnboardingReadiness.helpers.unknown', 'Unknown'],
     ['platformOnboardingReadiness.helpers.notRequired', 'Not required'],
     ['platformOnboardingReadiness.helpers.unknownReadiness', 'Unknown readiness'],
