@@ -1398,7 +1398,7 @@ export function WebhookTesterModule() {
                 dir="ltr"
                 spellCheck={false}
                 className="wf-code-block wf-code-block--editable"
-                style={{ width: '100%', fontFamily: 'var(--font-mono)', fontSize: '11.5px' }}
+                style={{ width: '100%', margin: 0, fontFamily: 'var(--font-mono)', fontSize: '11.5px' }}
                 value={payload}
                 onChange={(e) => {
                   clearWebhookExecutionEvidence();
@@ -1558,7 +1558,7 @@ export function WebhookTesterModule() {
                 className="state state--info"
                 role="status"
                 aria-label={t('integrationsWebhookTester.webhookTesterModule.receiverRequestProgress')}
-                style={{ padding: '10px 12px', borderRadius: '8px' }}
+                style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}
               >
                 <div className="state__title">{t('integrationsWebhookTester.webhookTesterModule.receiverRequestInProgress')}</div>
                 <div className="state__hint">

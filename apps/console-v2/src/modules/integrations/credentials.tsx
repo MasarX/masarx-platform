@@ -1300,7 +1300,7 @@ export function CredentialsModule() {
         <section
           aria-label={t('intakeScreens.credentials.needAttention')}
           className={`state state--${tabCounts.expired > 0 ? 'error' : 'warn'}`}
-          style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 14px', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', textAlign: 'start' }}
+          style={{ flex: 'none', flexDirection: 'row', flexWrap: 'wrap', gap: '8px 14px', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', textAlign: 'start' }}
         >
           <div style={{ minWidth: 0 }}>
             {tabCounts.expired > 0 ? (

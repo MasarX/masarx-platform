@@ -910,7 +910,7 @@ export function IntakeModule() {
         />
       ),
       footer: (
-        <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%' }}>
           <Button
             label={t('integrationsIntake.intakeModule.retryInbox')}
             iconName="refresh"
@@ -1073,14 +1073,11 @@ export function IntakeModule() {
         const ref = sourceReference(t, row as WebhookInboxRow & Partial<WebhookInboxDirectoryRow>);
         if (sourceLabel) {
           return (
-            <span>
-              <span style={{ fontWeight: 500 }}>{sourceLabel}</span>{' '}
+            <span title={ref}>
+              <span style={{ fontWeight: 500 }}>{sourceLabel}</span>
               {providerLabel ? (
-                <span style={{ color: 'var(--ink-3)' }}>{providerLabel} </span>
+                <span style={{ color: 'var(--ink-3)', display: 'block' }}>{providerLabel}</span>
               ) : null}
-              <span className="mono" style={{ color: 'var(--ink-3)' }}>
-                · {ref}
-              </span>
             </span>
           );
         }
@@ -1486,7 +1483,7 @@ export function IntakeModule() {
           className="state state--warn"
           data-testid="inbound-intake-related-data-warning"
           role="status"
-          style={{ padding: '10px 12px', borderRadius: 8 }}
+          style={{ flex: 'none', padding: '10px 12px', borderRadius: 8 }}
         >
           <div className="state__title">{t('integrationsIntake.intakeModule.inboundIntakeRelatedData')}</div>
           <div className="state__hint">{intakeRelatedWarning}</div>
@@ -1497,7 +1494,7 @@ export function IntakeModule() {
           className="state state--good"
           data-testid="inbound-intake-action-readback"
           role="status"
-          style={{ padding: '10px 12px', borderRadius: 8 }}
+          style={{ flex: 'none', padding: '10px 12px', borderRadius: 8 }}
         >
           <div className="state__title">{t('integrationsIntake.intakeModule.inboundActionConfirmed')}</div>
           <div className="state__hint">
@@ -1888,7 +1885,7 @@ function ProvenanceDrawerBody({
   return (
     <div className="rail-body" style={{ paddingBottom: 0 }}>
       {row.error_message ? (
-        <div className="state state--error" style={{ marginBottom: '12px' }}>
+        <div className="state state--error" style={{ padding: '10px 12px', marginBottom: '12px' }}>
           <div className="state__title">{t('integrationsIntake.provenanceDrawerBody.error')}</div>
           <div className="state__hint"><bdi>{redactSensitiveText(row.error_message)}</bdi></div>
         </div>

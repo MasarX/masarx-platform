@@ -3274,6 +3274,9 @@ function kpiWindowLabel(windowMs: number | undefined, t: Translate): string {
 function KpiStrip({ kpi, thresholds }: KpiStripProps) {
   const { t, tCount, fmtNumber } = useI18n();
   const tl = scopeT(t, 'insightsApiGateway.kpiStrip');
+  // With no calls there is no rate and no speed, so none is shown as good.
+  const quiet = kpi.total === 0;
+  const noCalls = t('intakeScreens.apiIntake.noCalls');
   const errorPct = kpi.total === 0 ? 0 : (kpi.errors / kpi.total) * 100;
   // Strict no-fallback: pass thresholds through unchanged. When a
   // boundary is undefined, the corresponding tone falls through to
@@ -3341,15 +3344,15 @@ function KpiStrip({ kpi, thresholds }: KpiStripProps) {
       />
       <KPICard
         label={fill(tl('errorRateWindowlabel'), { windowLabel: String(windowLabel) })}
-        value={pct(kpi.errors, kpi.total)}
-        tone={errorTone}
-        delta={errorDelta}
+        value={quiet ? '—' : pct(kpi.errors, kpi.total)}
+        tone={quiet ? 'neutral' : errorTone}
+        delta={quiet ? noCalls : errorDelta}
       />
       <KPICard
         label={fill(tl('p95LatencyWindowlabel'), { windowLabel: String(windowLabel) })}
-        value={fill(t('insightsApiGateway.units.ms'), { ms: fmtNumber(kpi.p95Latency) })}
-        tone={latencyTone}
-        delta={latencyDelta}
+        value={quiet ? '—' : fill(t('insightsApiGateway.units.ms'), { ms: fmtNumber(kpi.p95Latency) })}
+        tone={quiet ? 'neutral' : latencyTone}
+        delta={quiet ? noCalls : latencyDelta}
       />
       <KPICard
         label={fill(tl('rateLimitedWindowlabel'), { windowLabel: String(windowLabel) })}

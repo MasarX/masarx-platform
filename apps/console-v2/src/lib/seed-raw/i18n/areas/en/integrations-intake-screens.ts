@@ -148,6 +148,7 @@ const messages = {
     },
     apiIntake: {
       tabs: { live: 'Live calls', requests: 'Requests', rejected: 'Rejected', routes: 'Routes', sources: 'Sources' },
+      noCalls: 'No calls',
       noAlertLevel: 'No alert level set',
       noLimitYet: 'This source has no limit record yet.',
       cannotBlock: 'This source is already off, or is not known.',

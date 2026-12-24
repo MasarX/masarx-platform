@@ -137,7 +137,7 @@ export function ApiGatewayFilterBar(props: ApiGatewayFilterBarProps) {
           {props.show.map((key) => {
             if (key === 'rateLimited') {
               return (
-                <label key={key} className="view-bar__group" style={{ minHeight: 32 }}>
+                <label key={key} className="view-bar__group" style={{ minHeight: 32, marginBottom: 12 }}>
                   <input
                     type="checkbox"
                     checked={props.rateLimitOnly}

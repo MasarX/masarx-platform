@@ -229,7 +229,7 @@ const messages = {
       couldNotLoadApi: 'Could not load API gateway requests.',
       loadingApiGatewayRequests: 'Loading API gateway requests…',
       noMatchingRequests: 'No matching requests',
-      tryAWiderWindow: 'Try a wider window, clear the source filter, or disable rate-limited only.',
+      tryAWiderWindow: 'Clear a filter or pick a longer time.',
       couldNotLoadSaved: 'Could not load saved intake requests.',
       loadingSavedIntakeRequests: 'Loading saved intake requests…',
       tryClearingTheRoute: 'Try clearing the route pack or status filter.',

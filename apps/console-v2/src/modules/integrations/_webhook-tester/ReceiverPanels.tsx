@@ -69,13 +69,13 @@ export function ReceiverEvidence({ result, shipmentPending, onOpenInboxEvent, on
   return (
     <div style={{ display: 'grid', gap: '10px' }}>
       {isDiagnosticReceiverResult(result) ? (
-        <div className="state state--warn" style={{ padding: '10px 12px', borderRadius: '8px' }}>
+        <div className="state state--warn" style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}>
           <div className="state__title">{t(`${M}.checkOnly`)}</div>
           <div className="state__hint">{t(`${M}.thisReceiverResultIs`)}</div>
         </div>
       ) : null}
       {shipmentPending ? (
-        <div className="state state--info" style={{ padding: '10px 12px', borderRadius: '8px' }}>
+        <div className="state state--info" style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}>
           <div className="state__title">{t(`${M}.shipmentConfirmationPending`)}</div>
           <div className="state__hint">{t(`${M}.shipmentConfirmationIsStill`)}</div>
         </div>
@@ -162,7 +162,7 @@ export function ReceiverFailureDetails({ failure }: { failure: ReceiverFailure }
   const { t, fmtDateTime } = useI18n();
   return (
     <div role="group" aria-label={t(`${M}.receiverRequestFailure`)}>
-      <div className="state state--error" role="alert" style={{ padding: '10px 12px', borderRadius: '8px' }}>
+      <div className="state state--error" role="alert" style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}>
         <div className="state__title">{t(`${M}.receiverRequestFailed2`)}</div>
         <div className="state__hint">{redactSensitiveText(failure.message)}</div>
       </div>

@@ -150,6 +150,7 @@ const messages: CatalogShape<typeof English> = {
     },
     apiIntake: {
       tabs: { live: 'الاستدعاءات المباشرة', requests: 'الطلبات', rejected: 'المرفوضة', routes: 'المسارات', sources: 'المصادر' },
+      noCalls: 'لا استدعاءات',
       noAlertLevel: 'لم يُحدد مستوى التنبيه',
       noLimitYet: 'لا يوجد سجل حد لهذا المصدر بعد.',
       cannotBlock: 'هذا المصدر متوقف بالفعل أو غير معروف.',

@@ -231,7 +231,7 @@ const messages: CatalogShape<typeof English> = {
       couldNotLoadApi: 'تعذّر تحميل طلبات بوابة API.',
       loadingApiGatewayRequests: 'جارٍ تحميل طلبات بوابة API…',
       noMatchingRequests: 'لا توجد طلبات مطابقة',
-      tryAWiderWindow: 'جرّب نافذة زمنية أوسع، أو امسح عامل تصفية المصدر، أو عطّل خيار المقيّدة بالمعدل فقط.',
+      tryAWiderWindow: 'أزل تصفية أو اختر وقتًا أطول.',
       couldNotLoadSaved: 'تعذّر تحميل طلبات الاستقبال المحفوظة.',
       loadingSavedIntakeRequests: 'جارٍ تحميل طلبات الاستقبال المحفوظة…',
       tryClearingTheRoute: 'جرّب مسح عامل تصفية حزمة المسارات أو الحالة.',
