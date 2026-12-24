@@ -5,6 +5,7 @@
  * This enforces "live cloud tests only" (no localhost, no mocks) for gating.
  */
 /* eslint-disable no-console */
+const net = require('net');
 const { loadEnv } = require('../utils/load-env');
 const { getJwtRole } = require('../utils/jwt');
 const { resolveConfig: resolveGuardedEgressProxyProofConfig } = require('./verify-api-caller-guarded-egress-proxy');
@@ -48,6 +49,149 @@ function assertDbJwt(env, name, expectedRole) {
   }
 }
 
+function extractHostFromAuthorityEntry(rawEntry) {
+  const trimmed = String(rawEntry || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('[')) {
+    const stripped = trimmed.replace(/\]:\d*$/, ']');
+    return stripped;
+  }
+  return trimmed.replace(/:\d*$/, '').trim();
+}
+
+function parsePgUri(uri) {
+  const withoutScheme = uri.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  const hashIdx = withoutScheme.indexOf('#');
+  const beforeHash = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme;
+  const queryIdx = beforeHash.indexOf('?');
+  const beforeQuery = queryIdx >= 0 ? beforeHash.slice(0, queryIdx) : beforeHash;
+  const rawAuthority = beforeQuery.split('/')[0];
+  const rawHostSection = rawAuthority.includes('@')
+    ? rawAuthority.slice(rawAuthority.lastIndexOf('@') + 1)
+    : rawAuthority;
+
+  const parseRawAuthority = () => {
+    const hosts = [];
+    let hasEmptyHost = !rawHostSection.trim();
+    if (rawHostSection.trim()) {
+      for (const rawEntry of rawHostSection.split(',')) {
+        const entryHost = extractHostFromAuthorityEntry(rawEntry);
+        if (!entryHost) {
+          hasEmptyHost = true;
+        } else {
+          hosts.push(entryHost);
+        }
+      }
+    }
+    const rawQuery = queryIdx >= 0 ? beforeHash.slice(queryIdx + 1) : '';
+    return {
+      hosts,
+      hasEmptyHost,
+      searchParams: rawQuery ? new URLSearchParams(rawQuery) : null,
+    };
+  };
+
+  if (rawHostSection.includes('\\')) {
+    return parseRawAuthority();
+  }
+
+  try {
+    const rewritten = uri.replace(/^[a-z][a-z0-9+.-]*:\/\//i, (m) =>
+      m.toLowerCase().startsWith('http') ? m : 'http://',
+    );
+    const u = new URL(rewritten);
+    const hosts = [];
+    let hasEmptyHost = !u.hostname;
+    if (u.hostname) {
+      for (const rawEntry of u.hostname.split(',')) {
+        const entryHost = extractHostFromAuthorityEntry(rawEntry);
+        if (!entryHost) {
+          hasEmptyHost = true;
+        } else {
+          hosts.push(entryHost);
+        }
+      }
+    }
+    return { hosts, hasEmptyHost, searchParams: u.searchParams };
+  } catch {
+    return parseRawAuthority();
+  }
+}
+
+function parseLibpqKeyValuePairs(dsn) {
+  const v = String(dsn || '').trim();
+  const pairs = [];
+  if (!v) return { isKv: false, pairs, malformed: false };
+
+  let i = 0;
+  const len = v.length;
+  const isSpace = (ch) =>
+    ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '\f' || ch === '\v';
+
+  while (i < len) {
+    while (i < len && isSpace(v[i])) i += 1;
+    if (i >= len) break;
+
+    const keyStart = i;
+    while (i < len && !isSpace(v[i]) && v[i] !== '=') i += 1;
+    const key = v.slice(keyStart, i);
+    if (!/^[a-z_][a-z0-9_]*$/i.test(key)) {
+      return { isKv: pairs.length > 0, pairs, malformed: pairs.length > 0 };
+    }
+
+    while (i < len && isSpace(v[i])) i += 1;
+    if (i >= len || v[i] !== '=') {
+      return { isKv: pairs.length > 0, pairs, malformed: pairs.length > 0 };
+    }
+    i += 1;
+
+    while (i < len && isSpace(v[i])) i += 1;
+    if (i >= len) {
+      pairs.push({ key: key.toLowerCase(), value: '' });
+      break;
+    }
+
+    let value = '';
+    // Per PostgreSQL libpq conninfo_parse, only single quote opens a quoted value;
+    // double quote is a literal character inside unquoted values.
+    if (v[i] === "'") {
+      i += 1;
+      let closed = false;
+      while (i < len) {
+        if (v[i] === '\\' && i + 1 < len) {
+          value += v[i + 1];
+          i += 2;
+          continue;
+        }
+        if (v[i] === "'") {
+          closed = true;
+          i += 1;
+          break;
+        }
+        value += v[i];
+        i += 1;
+      }
+      if (!closed) {
+        return { isKv: true, pairs, malformed: true };
+      }
+    } else {
+      while (i < len && !isSpace(v[i])) {
+        if (v[i] === '\\' && i + 1 < len) {
+          value += v[i + 1];
+          i += 2;
+          continue;
+        }
+        value += v[i];
+        i += 1;
+      }
+    }
+
+    pairs.push({ key: key.toLowerCase(), value: value.trim() });
+  }
+
+  return { isKv: pairs.length > 0, pairs, malformed: false };
+}
+
 function parsePgHost(dsn) {
   // objectives:allow DSN_URL Justification: needed to parse DATABASE_URL and enforce cloud-only hostnames
   // Use URL semantics for URL-style DSNs and fall back to libpq-style
@@ -57,26 +201,23 @@ function parsePgHost(dsn) {
   const v = String(dsn).trim();
 
   // URL-style DSN: <scheme>://user:pass@host:port/db?params
-  try {
-    const rewritten = v.replace(/^[a-z]+:\/\/?/i, (m) =>
-      m.toLowerCase().startsWith('http') ? m : 'http://'
-    );
-    const u = new URL(rewritten);
-    if (u.hostname) return u.hostname;
-  } catch {
-    // fall through to non-URL parsing
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) {
+    const uri = parsePgUri(v);
+    return uri.hosts.length > 0 ? uri.hosts[0] : '';
   }
 
-  // libpq-style: host=... port=... dbname=...
-  const hostMatch = v.match(/\bhost=([^ \t\r\n]+)/i);
-  if (hostMatch && hostMatch[1]) {
-    // Strip surrounding quotes if present.
-    return hostMatch[1].replace(/^['"]|['"]$/g, '');
-  }
-
-  const hostaddrMatch = v.match(/\bhostaddr=([^ \t\r\n]+)/i);
-  if (hostaddrMatch && hostaddrMatch[1]) {
-    return hostaddrMatch[1].replace(/^['"]|['"]$/g, '');
+  // libpq-style: host=... port=... dbname=... (optional whitespace around '=')
+  const kv = parseLibpqKeyValuePairs(v);
+  if (kv.isKv) {
+    const hostPair = kv.pairs.find((pair) => pair.key === 'host' && pair.value);
+    if (hostPair) {
+      return hostPair.value.split(',')[0].trim();
+    }
+    const hostaddrPair = kv.pairs.find((pair) => pair.key === 'hostaddr' && pair.value);
+    if (hostaddrPair) {
+      return hostaddrPair.value.split(',')[0].trim();
+    }
+    return '';
   }
 
   // Bare postgres DSN without a scheme but with userinfo:
@@ -91,7 +232,7 @@ function parsePgHost(dsn) {
     }
     const slashIdx = rest.indexOf('/');
     const hostPort = slashIdx >= 0 ? rest.slice(0, slashIdx) : rest;
-    const hostOnly = hostPort.split(':')[0];
+    const hostOnly = extractHostFromAuthorityEntry(hostPort);
     if (hostOnly) {
       return hostOnly.replace(/^['"]|['"]$/g, '');
     }
@@ -103,14 +244,152 @@ function parsePgHost(dsn) {
 }
 
 function isSupabaseHost(host) {
-  return /\.supabase\.(co|com)$/i.test(String(host || '').trim());
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.supabase\.(?:co|com)$/i.test(
+    String(host || '').trim(),
+  );
 }
 
-function isIpLiteralHost(host) {
-  const normalized = String(host || '').trim();
+function stripHostBrackets(host) {
+  return String(host || '').trim().replace(/^\[|\]$/g, '');
+}
+
+function isLoopbackOrLocalIpv4(addr) {
+  if (net.isIP(addr) !== 4) return false;
+  const firstOctet = Number(addr.split('.')[0]);
+  return firstOctet === 127 || firstOctet === 0;
+}
+
+function canonicalizeIpv6(addr) {
+  const withoutZone = String(addr || '').split('%')[0];
+  try {
+    return stripHostBrackets(new URL(`http://[${withoutZone}]/`).hostname).toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function isLoopbackOrLocalHost(host) {
+  const normalized = stripHostBrackets(host).toLowerCase();
   if (!normalized) return false;
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(normalized)) return true;
-  return normalized.includes(':');
+  const dnsNormalized = normalized.replace(/\.+$/, '');
+  // objectives:allow LOCALHOST Justification: guard rejects localhost/loopback addresses to enforce cloud usage
+  if (
+    dnsNormalized === 'localhost'
+    || dnsNormalized.endsWith('.localhost')
+    || dnsNormalized.endsWith('.local')
+  ) {
+    return true;
+  }
+  if (isLoopbackOrLocalIpv4(normalized)) {
+    return true;
+  }
+  if (net.isIP(normalized) === 6) {
+    // Any zone-scoped IPv6 literal (e.g., %lo0, %eth0) targets a local interface.
+    if (normalized.includes('%')) return true;
+    const canonical = canonicalizeIpv6(normalized);
+    if (!canonical) return true;
+    if (canonical === '::1' || canonical === '::') return true;
+    if (/^fe[89ab][0-9a-f]:/i.test(canonical)) return true;
+    const mappedMatch = canonical.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+    if (mappedMatch) {
+      const hi = parseInt(mappedMatch[1], 16);
+      const lo = parseInt(mappedMatch[2], 16);
+      const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      if (isLoopbackOrLocalIpv4(ipv4)) return true;
+    }
+    const dottedMapped = canonical.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
+    if (dottedMapped && isLoopbackOrLocalIpv4(dottedMapped[1])) return true;
+  }
+  return false;
+}
+
+function collectSearchParams(searchParams, params) {
+  if (!searchParams) return;
+  for (const [rawKey, rawVal] of searchParams.entries()) {
+    const key = String(rawKey || '').trim().toLowerCase();
+    const val = String(rawVal || '').trim();
+    if (key === 'service' || key === 'servicefile') {
+      params.hasService = true;
+    } else if (key === 'host') {
+      if (!val) {
+        params.hasEmptyHost = true;
+        continue;
+      }
+      for (const entry of val.split(',')) {
+        const item = entry.trim();
+        if (!item) {
+          params.hasEmptyHost = true;
+        } else {
+          params.hosts.push(item);
+        }
+      }
+    } else if (key === 'hostaddr') {
+      if (!val) continue;
+      for (const entry of val.split(',')) {
+        const item = entry.trim();
+        if (item) params.hostaddrs.push(item);
+      }
+    }
+  }
+}
+
+function extractPgConnectionParams(dsn) {
+  const v = String(dsn || '').trim();
+  const params = {
+    hosts: [],
+    hostaddrs: [],
+    hasService: false,
+    hasEmptyHost: false,
+    malformedKv: false,
+  };
+  if (!v) return params;
+
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) {
+    const uri = parsePgUri(v);
+    params.hosts.push(...uri.hosts);
+    if (uri.hasEmptyHost) params.hasEmptyHost = true;
+    collectSearchParams(uri.searchParams, params);
+    return params;
+  }
+
+  const kv = parseLibpqKeyValuePairs(v);
+  if (kv.isKv) {
+    params.malformedKv = kv.malformed;
+    for (const { key, value } of kv.pairs) {
+      if (key === 'service' || key === 'servicefile') {
+        params.hasService = true;
+      } else if (key === 'host') {
+        if (!value) {
+          params.hasEmptyHost = true;
+          continue;
+        }
+        for (const entry of value.split(',')) {
+          const item = entry.trim();
+          if (!item) {
+            params.hasEmptyHost = true;
+          } else {
+            params.hosts.push(item);
+          }
+        }
+      } else if (key === 'hostaddr') {
+        if (!value) continue;
+        for (const entry of value.split(',')) {
+          const item = entry.trim();
+          if (item) params.hostaddrs.push(item);
+        }
+      }
+    }
+    return params;
+  }
+
+  const queryIdx = v.indexOf('?');
+  if (queryIdx >= 0) {
+    const rawQuery = v.slice(queryIdx + 1).split('#')[0];
+    if (rawQuery) {
+      collectSearchParams(new URLSearchParams(rawQuery), params);
+    }
+  }
+  return params;
 }
 
 function normalizeHostLike(value) {
@@ -183,22 +462,6 @@ function parseAllowedCustomSupabaseHosts(value) {
     .filter(Boolean);
 }
 
-function isDbSmokeHostFallbackSelected(env) {
-  const selected = String(env?.DB_SMOKE_SELECTED_DSN_NAME || '').trim();
-  return /(?:\+ipv4host|\+hostaddr)$/i.test(selected);
-}
-
-function isSelectedDbHostFallback(env, dbUrl) {
-  const explicitSelections = [
-    String(env?.DATABASE_URL_SELECTED_DSN_NAME || '').trim(),
-    String(env?.DB_SMOKE_SELECTED_DSN_NAME || '').trim(),
-  ].filter(Boolean);
-  if (explicitSelections.some((selected) => /(?:\+ipv4host|\+hostaddr)$/i.test(selected))) {
-    return true;
-  }
-  return /\bhostaddr=\d{1,3}(?:\.\d{1,3}){3}\b/i.test(String(dbUrl || '').trim());
-}
-
 function validateCloudEnv({ env } = {}) {
   const processEnv = env || process.env;
   const dbUrl = requireEnv(processEnv, 'DATABASE_URL');
@@ -240,31 +503,41 @@ function validateCloudEnv({ env } = {}) {
   const host = parsePgHost(dbUrl);
   if (!host) throw new Error('Could not parse DATABASE_URL host');
 
-  // objectives:allow LOCALHOST Justification: guard rejects localhost/127.0.0.1 to enforce cloud usage
   // Disallow local endpoints for gating
-  const localHosts = ['localhost', '127.0.0.1'];
-  if (localHosts.includes(host) || /\.local$/i.test(host)) {
+  if (isLoopbackOrLocalHost(host)) {
     throw new Error(`DATABASE_URL must point to cloud; got host=${host}`);
   }
 
-  const canonicalFallbackHosts = [
-    parsePgHost(String(processEnv.DATABASE_URL_DIRECT || '')),
-    parsePgHost(String(processEnv.DATABASE_URL_POOLER || '')),
-  ].filter(Boolean);
-  const hasCanonicalSupabaseFallback = canonicalFallbackHosts.some((candidateHost) =>
-    isSupabaseHost(candidateHost),
-  );
-  const dbSmokeFallbackSelected = isDbSmokeHostFallbackSelected(processEnv);
-  const selectedDbHostFallback = isSelectedDbHostFallback(processEnv, dbUrl);
-
-  // Enforce Supabase cloud endpoints for this repository.
-  // Allow temporary db-smoke hostaddr/ipv4 fallback only when canonical direct/pooler DSN
-  // still resolves to a Supabase host, preserving fail-closed source validation.
-  // Preview/project env overlays can also persist the selected fallback candidate explicitly
-  // via DATABASE_URL_SELECTED_DSN_NAME when the canonical direct/pooler DSNs remain intact.
+  // Enforce Supabase cloud endpoints for this repository on the configured route.
   if (!isSupabaseHost(host)) {
-    if (!((dbSmokeFallbackSelected || selectedDbHostFallback) && hasCanonicalSupabaseFallback)) {
-      throw new Error(`DATABASE_URL host must end with .supabase.co or .supabase.com; got ${host}`);
+    throw new Error(`DATABASE_URL host must end with .supabase.co or .supabase.com; got ${host}`);
+  }
+
+  const pgParams = extractPgConnectionParams(dbUrl);
+  if (pgParams.malformedKv) {
+    throw new Error('DATABASE_URL contains malformed libpq key-value syntax');
+  }
+  if (pgParams.hasService) {
+    throw new Error('DATABASE_URL must not use service or servicefile parameters');
+  }
+  if (pgParams.hasEmptyHost) {
+    throw new Error('DATABASE_URL must not contain empty host entries');
+  }
+  for (const paramHost of pgParams.hosts) {
+    if (isLoopbackOrLocalHost(paramHost)) {
+      throw new Error(`DATABASE_URL must point to cloud; got host=${paramHost}`);
+    }
+    if (!isSupabaseHost(paramHost)) {
+      throw new Error(`DATABASE_URL host must end with .supabase.co or .supabase.com; got ${paramHost}`);
+    }
+  }
+  for (const paramHostaddr of pgParams.hostaddrs) {
+    const normalizedAddr = stripHostBrackets(paramHostaddr);
+    if (isLoopbackOrLocalHost(normalizedAddr)) {
+      throw new Error(`DATABASE_URL must point to cloud; got hostaddr=${paramHostaddr}`);
+    }
+    if (net.isIP(normalizedAddr) === 0) {
+      throw new Error(`DATABASE_URL hostaddr must be a valid IP literal; got ${paramHostaddr}`);
     }
   }
 
@@ -390,6 +663,5 @@ module.exports = {
   parseProjectRefFromSupabaseHost,
   parseProjectRefFromJwtClaims,
   parseAllowedCustomSupabaseHosts,
-  isSelectedDbHostFallback,
   validateCloudEnv,
 };

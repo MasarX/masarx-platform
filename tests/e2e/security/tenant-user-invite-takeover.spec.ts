@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createServerClient } from "@supabase/ssr";
-import { createClient } from "@supabase/supabase-js";
+import { provisionGeneratedIdentity } from "../utils/generated-identity";
 import { Pool, type PoolClient } from "pg";
 import { seedBrowserAuthSession } from "../utils/browser-auth";
 import { getDatabaseUrl, getSupabaseAnonKey, getSupabaseUrl } from "../utils/env";
@@ -55,35 +55,27 @@ function inviteBindings(baseURL: string | undefined) {
   return { consoleUrl, supabase, mailbox, database };
 }
 
-async function provisionManager(database: URL, supabase: URL) {
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!serviceKey) throw new Error("Tenant invite: missing disposable Auth Admin binding");
-  const pool = new Pool({ connectionString: database.href, connectionTimeoutMillis: 5_000, query_timeout: 5_000 });
+async function provisionManager() {
   try {
-    const { createOrganization, createUser, withFixtureAdminContext } = await import("../../integration/helpers/tenant-utils.js");
-    const admin = createClient(supabase.origin, serviceKey, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      global: { fetch: authFetch },
+    return await provisionGeneratedIdentity("ops_admin", {
+      label: "tenant-invite",
+      emailPrefix: "invite-ci",
+      names: { organization: "Tenant invite browser fixture" },
+      async seed(pool, { organizationId }) {
+        const { withFixtureAdminContext } = await import("../../integration/helpers/tenant-utils.js");
+        const roleId = await withFixtureAdminContext(pool, async (db: PoolClient) => {
+          const { rows } = await db.query(
+            `INSERT INTO public.rbac_roles (organization_id, key, name)
+             VALUES ($1, 'invite_browser_member', 'Invite Browser Member') RETURNING id`,
+            [organizationId],
+          );
+          return rows[0].id;
+        });
+        return { roleId };
+      },
     });
-    const email = generatedEmail();
-    const password = generatedPassword();
-    const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-    if (error || !data.user) throw new Error("Generated manager Auth provisioning failed");
-    const organization = await createOrganization(pool, "Tenant invite browser fixture", { locale: "en" });
-    await createUser(pool, organization.id, email, { id: data.user.id, fullName: "Invite Manager", userType: "ops_admin" });
-    const roleId = await withFixtureAdminContext(pool, async (db: PoolClient) => {
-      const { rows } = await db.query(
-        `INSERT INTO public.rbac_roles (organization_id, key, name)
-         VALUES ($1, 'invite_browser_member', 'Invite Browser Member') RETURNING id`,
-        [organization.id],
-      );
-      return rows[0].id;
-    });
-    return { email, password, organizationId: organization.id, roleId };
   } catch {
     throw new Error("Tenant invite: generated manager provisioning failed");
-  } finally {
-    await pool.end();
   }
 }
 
@@ -102,7 +94,7 @@ async function submitInvite(manager: Page, origin: string, button: Locator) {
 
 async function issueInvitation(manager: Page, baseURL: string | undefined) {
   const { consoleUrl, supabase, mailbox, database } = inviteBindings(baseURL);
-  const { organizationId, roleId, email, password } = await provisionManager(database, supabase);
+  const { organizationId, roleId, email, password } = await provisionManager();
   await seedBrowserAuthSession({ page: manager, surfaceOrigin: consoleUrl.origin, email, password, label: "invite manager" })
     .catch(() => { throw new Error("Tenant invite: generated manager sign-in failed"); });
   await manager.goto("/");

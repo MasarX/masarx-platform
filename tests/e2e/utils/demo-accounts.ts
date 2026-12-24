@@ -103,7 +103,8 @@ export function loadDemoContext(): DemoContext {
     return {
       available: false,
       reason:
-        "Fixture identity manifest missing. Provision identity fixtures before running auth matrix tests.",
+        `Fixture identity manifest missing at ${manifestPath}. ` +
+        "Seed synthetic browser accounts with `node scripts/ci/nightly-local.cjs browser-accounts <file>` and set DEMO_ACCOUNTS_PATH to that file.",
       users: []
     };
   }

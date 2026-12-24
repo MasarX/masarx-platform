@@ -50,19 +50,17 @@ The registry and probe cover gateway mode and inventory. Individual handler asse
 
 [Issue #206](https://github.com/MasarX/masarx-platform/issues/206) tracks the exact-candidate hosted replay, verified callers and critical review. The catalog assertions establish the intended ACL check, with the remaining caller evidence tracked in that issue.
 
-## Public-repository privacy scan disposition
+## Public-repository hygiene
 
-Keep real personal and customer data, private identifiers, credentials and production payloads in approved storage. Tests use generated identities and records in disposable environments. Generate credential-shaped fixtures at runtime and keep environment files and real values out of Git. See the [data handling policy][data-safety] and [test guide][test-guide].
+Keep real personal and customer data, private identifiers, credentials and production payloads in approved storage. Tests use generated identities and records in disposable environments. Generate credential-shaped fixtures at runtime and keep environment files and real values out of Git. See the [data handling policy][data-safety], [test guide][test-guide], and [security guide][delivery].
 
-The **Append-only migrations** job in [public CI][public-ci] runs the [privacy scanner][privacy-check] on candidate commits and added content. It checks commit identities, paths and added lines for the rules implemented by the scanner, including credential shapes, private IPv4 addresses and workstation paths. It also checks commit messages for disallowed attribution. The [scanner tests][privacy-tests] exercise these rules. The [publication screening policy][delivery] covers public contribution metadata and requires private reporting for findings. [Issue #481](https://github.com/MasarX/masarx-platform/issues/481) tracks privacy enforcement.
-
-Candidate and publication screening cover the bytes submitted to those checks. A full public-repository data and history scan remains open under [#300](https://github.com/MasarX/masarx-platform/issues/300). Record any real-data finding privately as a milestone Blocker under that issue's disposition.
+The **Append-only migrations** job in [public CI][public-ci] verifies append-only migrations, install-script policy, and dependency reviews on pull requests.
 
 [capabilities]: ../../supabase/tests/pgtap/0zc_access_control_capabilities.sql
 [data-safety]: ../guides/DATA_SAFETY.md
 [definer-acl]: ../../supabase/tests/pgtap/045a_definer_execute_allowlist.sql
 [definer-guide]: ../../supabase/tests/pgtap/definer-execute-allowlist.md
-[delivery]: ../../DELIVERY.md#public-contribution-screening
+[delivery]: ../../DELIVERY.md#security
 [direct-grants]: ../../supabase/tests/pgtap/0zc_direct_query_contract_grants.sql
 [edge-probe]: ../../tests/unit/qa/verify-dev-edge-startup.test.js
 [edge-registry]: ../../config/edge/functions.json
@@ -77,8 +75,6 @@ Candidate and publication screening cover the bytes submitted to those checks. A
 [manual-rls]: ../../tests/integration/rls-manual-review.test.js
 [ops-rls]: ../../tests/integration/security/rls-coverage.test.js
 [postgrest]: ../../tests/integration/security/api-schema-boundary.test.js
-[privacy-check]: ../../scripts/ci-hosted/privacy-check.cjs
-[privacy-tests]: ../../scripts/ci-hosted/privacy-check.test.cjs
 [public-ci]: ../../.github/workflows/public-ci.yml
 [public-execute]: ../../supabase/tests/pgtap/045b_public_function_execute.sql
 [receiver-auth]: ../../tests/unit/edge/webhook-receiver-handler.test.js
