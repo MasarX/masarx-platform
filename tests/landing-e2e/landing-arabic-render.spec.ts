@@ -10,7 +10,7 @@ for (const [path, heading] of [
     await page.goto(`${path}?motion=off`);
     await expect(page.locator("html")).toHaveAttribute("lang", "ar");
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-    await expect(page.locator("h1")).toContainText(heading);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(heading);
     await expect(page.locator("[data-lang-toggle]")).toHaveText("EN");
 
     const copy = await page.evaluate(() => {
