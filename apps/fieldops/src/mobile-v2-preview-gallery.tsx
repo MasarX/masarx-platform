@@ -1596,7 +1596,7 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   // Design SSOT ScrInbox (flow-extras.jsx:806) renders sub as
   // `{state.inbox.filter(n=>!n.read).length} unread` — count-driven.
   // Fixture seeds 2 unread notifications (n-1 route, n-2 sla).
-  { id: "inbox", section: "System", label: "Inbox", title: "Inbox", sub: "2 unread", back: true, render: (t, l) => <InboxDemo theme={t} locale={l} /> },
+  { id: "inbox", section: "System", label: "Inbox", title: "Inbox", sub: "1 new", back: true, render: (t, l) => <InboxDemo theme={t} locale={l} /> },
   { id: "sync-queue", section: "System", label: "Sync queue", title: "Sync queue", sub: "Pending writes · outbox", back: true, render: (t) => <SyncQueueDemo theme={t} /> },
   { id: "more", section: "System", label: "More", title: "More", sub: "Theme · roles · support tools · sign out", back: true, render: (t, l) => <MoreDemo theme={t} locale={l} /> },
   // Sub omitted to match design canvas s-settings artboard (no AppBar sub).

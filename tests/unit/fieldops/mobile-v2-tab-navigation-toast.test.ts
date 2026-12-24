@@ -286,9 +286,11 @@ test("registers cash-drop evidence for an all-unrecorded route with no count ent
 
   expect(upload).toHaveBeenCalledTimes(1);
   expect(schema).toHaveBeenCalledWith("api");
-  expect(rpc).toHaveBeenCalledTimes(1);
-  expect(rpc.mock.calls[0][0]).toBe("register_mobile_artifact_v1");
-  expect(rpc.mock.calls[0][1].p_artifact.metadata).toStrictEqual({
+  // The shell also reads the inbox for its unread count.
+  const writes = rpc.mock.calls.filter(([name]) => name !== "read_fieldops_inbox_v1");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe("register_mobile_artifact_v1");
+  expect(writes[0][1].p_artifact.metadata).toStrictEqual({
     app: "fieldops",
     surface: "mobile_v2_cash_drop",
     active_role: "driver",

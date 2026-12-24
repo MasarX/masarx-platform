@@ -134,8 +134,8 @@ function untranslatedLatin(): string[] {
 const NATURAL_ARABIC_OMITTED_COUNT_KEYS = new Set<string>([
   "durationMinOne",
   "durationMinTwo",
-  "drivingHoursOne",
-  "drivingHoursTwo",
+  "workHoursOne",
+  "workHoursTwo",
   "transferParcelsOne",
   "transferParcelsTwo",
   "capacityZero",

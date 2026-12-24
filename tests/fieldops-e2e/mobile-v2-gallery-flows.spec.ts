@@ -77,7 +77,7 @@ const SCREENS: ReadonlyArray<ScreenSpec> = Object.freeze([
   { id: "manifest-detail", label: "Manifest detail", heading: "Manifest · 8 parcels", assertion: /WB-RYD-7740|PCL-44/i },
   { id: "rider-today", label: "Rider today", heading: "Bike · DRV-2041 · Online", assertion: /Omar|TK-77/i },
   { id: "supervisor", label: "Supervisor queue", heading: "4 pending · Omar Al-Saadi", assertion: /Reem Al-Shehri|cod_variance|COD variance/i },
-  { id: "inbox", label: "Inbox", heading: "2 unread", assertion: /SLA risk|Route reordered/i },
+  { id: "inbox", label: "Inbox", heading: "1 new", assertion: /replacement van/i },
   { id: "sync-queue", label: "Sync queue", heading: "Pending writes · outbox", assertion: /pending|last synced/i },
   { id: "more", label: "More", heading: "Theme · roles · support tools · sign out" },
   { id: "settings", label: "Settings", heading: "Settings", assertion: /English|Metric/i },
@@ -92,10 +92,10 @@ interface SheetSpec {
 }
 
 const SHEETS: ReadonlyArray<SheetSpec> = Object.freeze([
-  { id: "break", chipLabel: "Break", assertion: /Take a break|Break in progress/i },
+  { id: "break", chipLabel: "Break", assertion: /Take a break/i },
   { id: "incident", chipLabel: "Incident", assertion: /Report incident/i },
   { id: "switch-lang", chipLabel: "Language", assertion: /English|العربية/i },
-  { id: "support", chipLabel: "Support", assertion: /Dispatch chat/ },
+  { id: "support", chipLabel: "Support", assertion: /Message dispatch/ },
   { id: "reassign", chipLabel: "Reassign", assertion: /Reassign stop/ },
   { id: "reschedule", chipLabel: "Reschedule", assertion: /Reschedule|window/i },
   { id: "receive", chipLabel: "Receive", assertion: /Receive inbound truck/ },
