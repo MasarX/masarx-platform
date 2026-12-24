@@ -104,7 +104,6 @@ const SHEETS: ReadonlyArray<SheetSpec> = Object.freeze([
   { id: "eod-recon", chipLabel: "EOD recon", assertion: /End of route|parcels|reconcil/i },
   { id: "permissions", chipLabel: "Permissions", assertion: /Precise location|Camera/i },
   { id: "notif-prefs", chipLabel: "Notif prefs", assertion: /SLA risk|Route changes/i },
-  { id: "return", chipLabel: "Return", assertion: /refused|wrong|damaged/i },
   { id: "cash-drop", chipLabel: "Cash drop", assertion: /Cash counted/i },
 ]);
 

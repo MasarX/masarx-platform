@@ -16,6 +16,7 @@ import type {
   MobileV2TaskUrgency,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2RouteStop } from "./mobile-v2-route-screen";
+import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
 import type { MobileV2MapAlert, MobileV2MapStop } from "./mobile-v2-map-screen";
 import { createFieldOpsTimeFormatter, EN_STRINGS, type FieldOpsStrings } from "./i18n";
 
@@ -836,4 +837,30 @@ export function projectMobileV2RouteMap(
     upcoming: Object.freeze(upcoming),
     active: activeStop !== undefined ? routeStopToMapStop(activeStop) : null,
   });
+}
+
+/** Pickups on the same map; only pickups with a recorded location get a pin. */
+export function projectMobileV2PickupMap(pickups: ReadonlyArray<MobileV2Pickup>): MobileV2RouteMapProjection {
+  const stops = pickups.map((pickup): MobileV2MapStop => ({
+    id: pickup.id,
+    seq: pickup.sequence ?? 0,
+    customer: pickup.merchant,
+    address: pickup.address,
+    sla: pickup.window,
+    etaMin: 0,
+    distanceKm: 0,
+    cod: 0,
+    latitude: pickup.latitude ?? null,
+    longitude: pickup.longitude ?? null,
+  }));
+  const open = stops.filter((_, index) => pickups[index]!.status === "pending");
+  return {
+    routeId: "",
+    pendingCount: open.length,
+    distanceLeftKm: 0,
+    alerts: [],
+    mapStops: stops,
+    upcoming: open,
+    active: null,
+  };
 }

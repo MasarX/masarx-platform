@@ -624,7 +624,7 @@ export function MobileV2RouteScreen(
                   <FxRow gap={MOBILE_V2_SPACING.md} align="center">
                     <Text
                       style={{
-                        fontSize: 10,
+                        fontSize: 11,
                         color: theme.muted,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                         letterSpacing: 0.8,

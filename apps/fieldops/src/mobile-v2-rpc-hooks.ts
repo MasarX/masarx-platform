@@ -618,7 +618,7 @@ export function formatFieldOpsRoleSwitchFailure(error: unknown, strings: Pick<Fi
   return isMobileV2RpcAccessDenied(error) ? strings.more.roleSwitchDeniedBody : strings.more.roleSwitchFailedBody;
 }
 
-async function callRpc<TParams extends Record<string, unknown>>(
+export async function callRpc<TParams extends Record<string, unknown>>(
   input: RpcCallInput<TParams>,
 ): Promise<unknown> {
   if (input.supabase === null) {
@@ -2218,6 +2218,9 @@ export function parsePickupList(raw: unknown, _fallback?: ReadonlyArray<MobileV2
         status,
         priority: priorityIn === "high" ? "high" : "normal",
         sealRequired: row.seal_required === true || meta.seal_required === true,
+        latitude: readNumberField(row, meta, ["latitude"]),
+        longitude: readNumberField(row, meta, ["longitude"]),
+        sequence: readNumberField(row, meta, ["sequence_order"]),
       }),
     );
   }
@@ -2309,15 +2312,15 @@ export function parseTripList(raw: unknown, _fallback?: ReadonlyArray<MobileV2Tr
         driver: typeof row.driver === "string" ? row.driver : "—",
         vehicle: typeof row.vehicle === "string" ? row.vehicle : "—",
         stage: stage as MobileV2Trip["stage"],
-        origin: Object.freeze({ id: origin.id, name: origin.name }),
-        dest: Object.freeze({ id: dest.id, name: dest.name }),
+        origin: Object.freeze({ id: origin.id, name: origin.name, latitude: readNumberField(origin, {}, ["latitude"]), longitude: readNumberField(origin, {}, ["longitude"]) }),
+        dest: Object.freeze({ id: dest.id, name: dest.name, latitude: readNumberField(dest, {}, ["latitude"]), longitude: readNumberField(dest, {}, ["longitude"]) }),
         plannedDepart: typeof row.plannedDepart === "string" ? row.plannedDepart : "",
         plannedArrive: typeof row.plannedArrive === "string" ? row.plannedArrive : "",
         // 2nd-pass audit P2: default to null (not 0) so the FE renders
         // "—" for unknown ETAs instead of misleadingly showing "0m" /
         // "Now". MobileV2Trip.etaMin is typed `number | null`.
         etaMin: typeof row.etaMin === "number" && Number.isFinite(row.etaMin) ? row.etaMin : null,
-        distance: typeof row.distance === "number" && Number.isFinite(row.distance) ? row.distance : 0,
+        distance: typeof row.distance === "number" && Number.isFinite(row.distance) ? row.distance : null,
         totalParcels:
           typeof row.totalParcels === "number" && Number.isFinite(row.totalParcels) ? row.totalParcels : 0,
         scanned: typeof row.scanned === "number" && Number.isFinite(row.scanned) ? row.scanned : 0,
@@ -5302,33 +5305,6 @@ export function useFieldopsSubmitIncidentMutation(
         p_idempotency_key: key,
       });
       return parseWriteEnvelope(raw, "incident-filed");
-    },
-  });
-}
-
-// 16) submit_fieldops_reassign_v1 — escalate a stop to dispatch for reassign.
-export interface SubmitFieldopsReassignInput {
-  readonly p_stop_id: string;
-  readonly p_target_driver_id: string;
-  readonly p_reason: string;
-}
-
-export function useFieldopsSubmitReassignMutation(
-  options?: WriteMutationOptions<SubmitFieldopsReassignInput>,
-): UseMutationResult<MobileV2WriteEnvelope, Error, SubmitFieldopsReassignInput> {
-  const ctx = useMobileV2Rpc();
-  return useMutation<MobileV2WriteEnvelope, Error, SubmitFieldopsReassignInput>({
-    ...(options ?? {}),
-    mutationFn: async (input) => {
-      const key = newIdempotencyKey();
-      if (isPreviewMode(ctx.supabase)) {
-        return previewEnvelope("requested", { stop_id: input.p_stop_id });
-      }
-      const raw = await callRpcOrEnqueue(ctx, "submit_fieldops_reassign_v1", {
-        ...input,
-        p_idempotency_key: key,
-      });
-      return parseWriteEnvelope(raw, "requested");
     },
   });
 }

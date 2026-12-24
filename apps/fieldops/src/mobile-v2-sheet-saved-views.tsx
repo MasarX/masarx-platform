@@ -16,7 +16,7 @@ import {
   resolveDirectionForLocale,
   resolveLocaleCode,
 } from "./i18n";
-import { FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxChip, FxCol, FxIconButton, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
@@ -43,6 +43,9 @@ export interface MobileV2SavedViewsSheetProps {
   readonly views: ReadonlyArray<MobileV2SavedViewRow>;
   readonly activeId: string;
   readonly onPick: (id: string) => void;
+  /** Views the driver may delete; none when omitted. */
+  readonly canDelete?: (id: string) => boolean;
+  readonly onDelete?: (id: string) => void;
   readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -78,8 +81,8 @@ export function MobileV2SavedViewsSheet(
         {props.views.map((v) => {
           const active = v.id === props.activeId;
           return (
+            <View key={v.id} style={{ flexDirection: "row", alignItems: "center", backgroundColor: theme.surface }}>
             <Pressable
-              key={v.id}
               onPress={() => props.onPick(v.id)}
               accessibilityRole="button"
               accessibilityLabel={formatFieldOpsTemplate(
@@ -89,7 +92,7 @@ export function MobileV2SavedViewsSheet(
               )}
               accessibilityState={{ selected: active }}
               style={{
-                backgroundColor: theme.surface,
+                flex: 1,
                 paddingVertical: 12,
                 paddingHorizontal: 16,
                 flexDirection: "row",
@@ -140,6 +143,17 @@ export function MobileV2SavedViewsSheet(
               </FxCol>
               {active ? <FxIcon name="check" size={18} color={theme.ink} /> : null}
             </Pressable>
+            {props.onDelete !== undefined && props.canDelete?.(v.id) === true ? (
+              <FxIconButton
+                icon="x"
+                iconSize={18}
+                slot={44}
+                color={theme.danger}
+                accessibilityLabel={formatFieldOpsTemplate(copy.deleteViewA11y, { name: v.name }, displayLocale)}
+                onPress={() => props.onDelete?.(v.id)}
+              />
+            ) : null}
+            </View>
           );
         })}
       </View>

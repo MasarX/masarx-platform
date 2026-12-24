@@ -66,7 +66,7 @@ export interface MobileV2TodayScreenProps {
   readonly blockers: ReadonlyArray<MobileV2TodayPreShiftBlocker>;
   readonly activeStop: MobileV2TodayActiveStop | null;
   readonly onOpenPreShift?: () => void;
-  readonly onOptimizeRoute?: () => void;
+  readonly onShowLateStops?: () => void;
   readonly onContinueStop?: (stopId: string) => void;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -290,7 +290,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 {t.resequenceHint}
               </Text>
             </FxCol>
-            <FxButton theme={theme} variant="soft" size="sm" iconRight="arrow-right" onPress={props.onOptimizeRoute}>
+            <FxButton theme={theme} variant="soft" size="sm" iconRight="arrow-right" onPress={props.onShowLateStops}>
               {t.fix}
             </FxButton>
           </View>

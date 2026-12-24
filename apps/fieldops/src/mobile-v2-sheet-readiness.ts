@@ -1,4 +1,4 @@
-// Pure ready/state-derivation helpers for the 6 inline action sheets
+// Pure ready/state-derivation helpers for the 5 inline action sheets
 // whose primary CTA gates on multiple discriminated inputs. Extracting
 // the logic here lets Jest cover every state transition without
 // rendering React Native trees, and mirrors the inline derivation each
@@ -184,25 +184,4 @@ export function resolveMobileV2ReceiveSubtitle(input: {
     { manifestId: input.manifestId },
     displayLocale,
   );
-}
-
-// ---------------------------------------------------------------------------
-// Return sheet
-// ---------------------------------------------------------------------------
-
-export interface MobileV2ReturnReadinessInput {
-  readonly selectedTypeId: string | null;
-  readonly photoCaptured: boolean;
-}
-
-/**
- * `true` when the user has picked a return reason AND captured the
- * mandatory photo of the parcel state on hand-back.
- */
-export function isMobileV2ReturnReady(
-  input: MobileV2ReturnReadinessInput,
-): boolean {
-  if (input.selectedTypeId === null) return false;
-  if (!input.photoCaptured) return false;
-  return true;
 }

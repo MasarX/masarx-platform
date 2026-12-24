@@ -78,7 +78,7 @@ export interface MobileV2ReturnsScreenProps {
 }
 
 const SECTION_HEAD_STYLE = {
-  fontSize: 10,
+  fontSize: 11,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
   letterSpacing: 0.8,
   textTransform: "uppercase" as const,
@@ -268,7 +268,7 @@ export function MobileV2ReturnsScreen(
                       </Text>
                       <Text
                         style={{
-                          fontSize: 10.5,
+                          fontSize: 11,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_MONO,
                           writingDirection,
@@ -376,7 +376,7 @@ export function MobileV2ReturnsScreen(
                   </FxCol>
                   <Text
                     style={{
-                      fontSize: 10.5,
+                      fontSize: 11,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
                       writingDirection,
@@ -444,7 +444,7 @@ export function MobileV2ReturnsScreen(
                 </Text>
                 <Text
                   style={{
-                    fontSize: 10.5,
+                    fontSize: 11,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_MONO,
                     writingDirection,

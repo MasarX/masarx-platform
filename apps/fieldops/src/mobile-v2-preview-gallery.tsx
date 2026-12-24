@@ -126,10 +126,6 @@ import {
   MobileV2NotifPrefsSheet,
   type MobileV2NotifChannel,
 } from "./mobile-v2-sheet-notif-prefs";
-import {
-  MobileV2ReturnSheet,
-  type MobileV2ReturnType,
-} from "./mobile-v2-sheet-return";
 import { MobileV2CashDropSheet } from "./mobile-v2-sheet-cash-drop";
 
 // PREVIEW/DEV FIXTURES — same import-line gate as PreviewBody.
@@ -693,12 +689,6 @@ function PickupDetailDemo({ theme }: { readonly theme: MobileV2Theme }): React.R
       onGo={() => {
         /* gallery preview — no-op */
       }}
-      onCall={() => {
-        /* gallery preview — no-op */
-      }}
-      onWhatsApp={() => {
-        /* gallery preview — no-op */
-      }}
       onScanParcel={() => {
         /* gallery preview — no-op */
       }}
@@ -876,8 +866,6 @@ function MapDemo({
   locale,
 }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const seed = React.useMemo(() => buildMobileV2PreviewRoute(locale, null), [locale]);
-  const [follow, setFollow] = React.useState(true);
-  const [traffic, setTraffic] = React.useState(true);
   return (
     <MobileV2MapScreen
       theme={theme}
@@ -887,29 +875,13 @@ function MapDemo({
       alerts={seed.mapAlerts}
       upcoming={seed.mapUpcoming}
       active={seed.mapActive}
-      followEnabled={follow}
-      trafficEnabled={traffic}
       locale={locale}
       // The active-stop COD chip renders `<amount> ﷼` via
       // `formatMobileV2CurrencyCompact` (SAR → U+FDFC) — the canonical
       // FieldOps Mobile V2 design symbol (`flow-route.jsx` renders
       // `{s.cod} ﷼`). No currency-word override; production cutover
       // keeps the symbol row-driven via `mobile_wallet_locale_policy`.
-      onToggleFollow={() => setFollow((f) => !f)}
-      onToggleTraffic={() => setTraffic((t) => !t)}
-      onOptimize={() => {
-        /* no-op */
-      }}
-      onOpenList={() => {
-        /* no-op */
-      }}
       onSelectStop={() => {
-        /* no-op */
-      }}
-      onCallActive={() => {
-        /* no-op */
-      }}
-      onMessageActive={() => {
         /* no-op */
       }}
       onOpenActive={() => {
@@ -1434,58 +1406,6 @@ function NotifPrefsSheetDemo(p: SheetDemoChild): React.ReactElement {
   );
 }
 
-// Aligned to design canvas s-sheet-return artboard: four customer-return
-// reasons mirroring SheetReturn ScrSheetReturn (wrong size/model, damaged
-// on arrival, customer changed mind, duplicate / wrong order). The sheet
-// contract requires a non-null icon name; design renders only the radio
-// circle, so icons stay subdued via the unselected muted tone.
-const SAMPLE_RETURN_TYPES: ReadonlyArray<MobileV2ReturnType> = Object.freeze([
-  Object.freeze({ id: "wrong-size", label: "Wrong size / model", icon: "package" as const }),
-  Object.freeze({ id: "damaged", label: "Damaged on arrival", icon: "alert" as const }),
-  Object.freeze({ id: "changed-mind", label: "Customer changed mind", icon: "refresh" as const }),
-  Object.freeze({ id: "duplicate", label: "Duplicate / wrong order", icon: "x" as const }),
-]);
-
-function ReturnSheetDemo(p: SheetDemoChild): React.ReactElement {
-  const [type, setType] = React.useState<string | null>(null);
-  const [photo, setPhoto] = React.useState(false);
-  const [note, setNote] = React.useState("");
-  return (
-    <MobileV2ReturnSheet
-      theme={p.theme}
-      visible={p.visible}
-      onClose={p.onClose}
-      // orderRef omitted for design-parity: SheetReturn artboard shows the
-      // subtitle "Pick up reverse parcel · back to shelf" without an order
-      // prefix (the parent screen identifies the parcel via Stop detail).
-      orderRef=""
-      returnTypes={SAMPLE_RETURN_TYPES}
-      selectedTypeId={type}
-      photoCaptured={photo}
-      note={note}
-      // Design-parity flags: the canvas SheetReturn artboard omits per-row
-      // reason icons and the optional dispatch-note textarea, so the audit
-      // gallery preview opts out via these props. The canvas snapshot
-      // shows the empty-form unready state (soft CTA, no reason selected,
-      // no photo) so the preview no longer forces ready; the sheet
-      // emits a constant "Accept return · seal & scan" label matching
-      // the design source. Production cutover keeps all three surfaces
-      // (icon hint + dispatch note + state-driven readiness).
-      reasonIconEnabled={false}
-      noteEnabled={false}
-      onSelectType={setType}
-      onTogglePhoto={() => setPhoto((b) => !b)}
-      onNoteChange={setNote}
-      onConfirm={() => {
-        setType(null);
-        setPhoto(false);
-        setNote("");
-        p.onClose();
-      }}
-    />
-  );
-}
-
 function CashDropSheetDemo(p: SheetDemoChild): React.ReactElement {
   // Seeded to the design-canvas SheetCashDrop artboard state
   // (state.cod.collected = 0 → "Expected 0", numberpad at 0, not-ready)
@@ -1650,7 +1570,6 @@ const SHEET_IDS = Object.freeze([
   "eod-recon",
   "permissions",
   "notif-prefs",
-  "return",
   "cash-drop",
 ] as const);
 type SheetId = (typeof SHEET_IDS)[number];
@@ -1675,7 +1594,6 @@ const SHEET_META: ReadonlyArray<SheetMeta> = Object.freeze([
   { id: "eod-recon", label: "EOD recon", icon: "cash", tone: "info" },
   { id: "permissions", label: "Permissions", icon: "shield", tone: "neutral" },
   { id: "notif-prefs", label: "Notif prefs", icon: "info", tone: "neutral" },
-  { id: "return", label: "Return", icon: "package", tone: "warning" },
   { id: "cash-drop", label: "Cash drop", icon: "cash", tone: "accent" },
 ]);
 
@@ -2049,9 +1967,6 @@ function GalleryBody(): React.ReactElement {
             ) : null}
             {sheetId === "notif-prefs" ? (
               <NotifPrefsSheetDemo theme={theme} visible={true} onClose={closeSheet} />
-            ) : null}
-            {sheetId === "return" ? (
-              <ReturnSheetDemo theme={theme} visible={true} onClose={closeSheet} />
             ) : null}
             {sheetId === "cash-drop" ? (
               <CashDropSheetDemo theme={theme} visible={true} onClose={closeSheet} />

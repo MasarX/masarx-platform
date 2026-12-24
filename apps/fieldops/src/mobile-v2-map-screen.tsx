@@ -1,13 +1,6 @@
-// Mobile V2 Map screen — pixel-faithful port of design source
-// flow-route.jsx ScrMap. Live route surface: a base map placeholder with
-// floating traffic/hazard chips, a right-rail control stack (Follow /
-// Layers / Re-optimize), a horizontal bottom carousel of upcoming stops,
-// and a floating active-stop card with quick comm + open-stop CTA.
-//
-// The native route map is policy-driven: the shell resolves map_policy and
-// renders the approved open stack metadata plus coordinate-backed route pins.
-// This component keeps the visual canvas native-safe without binding to a
-// proprietary SDK.
+// Mobile V2 Map screen: the stops (or pickups) that have coordinates, a
+// carousel of what is still to do, and the active stop's card. Only places the
+// server recorded are drawn, and times and distances show only when known.
 
 import * as React from "react";
 import {
@@ -101,19 +94,11 @@ export interface MobileV2MapScreenProps {
   readonly upcoming: ReadonlyArray<MobileV2MapStop>;
   readonly active: MobileV2MapStop | null;
   readonly mapPolicy?: MobileMapPolicy | null;
-  readonly followEnabled: boolean;
-  readonly trafficEnabled: boolean;
   readonly locationReadback?: MobileV2MapLocationReadback | null;
   /** Display locale for control names; defaults to English. */
   readonly locale?: string;
-  readonly onToggleFollow?: () => void;
-  readonly onToggleTraffic?: () => void;
   readonly onRecordLocation?: () => void;
-  readonly onOptimize?: () => void;
-  readonly onOpenList?: () => void;
   readonly onSelectStop?: (id: string) => void;
-  readonly onCallActive?: () => void;
-  readonly onMessageActive?: () => void;
   readonly onOpenActive?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -149,47 +134,30 @@ function resolveAlertTone(tone: "warning" | "info" | undefined): FxChipTone {
   return tone === "warning" ? "warning" : "info";
 }
 
-function formatProviderToken(value: string): string {
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "maplibre") return "MapLibre";
-  if (normalized === "openstreetmap") return "OpenStreetMap";
-  if (normalized === "postgis") return "PostGIS";
-  if (normalized === "valhalla") return "Valhalla";
-  if (normalized === "vroom") return "VROOM";
-  return value.trim();
-}
-
-function formatMobileMapProviderLabel(policy: MobileMapPolicy): string {
-  return `${formatProviderToken(policy.tileProvider.engine)} - ${formatProviderToken(policy.tileProvider.provider)}`;
-}
-
-function formatMobileMapStackLabel(policy: MobileMapPolicy): string {
-  return [
-    policy.logisticsStack.spatialSourceOfTruth,
-    policy.logisticsStack.routingEngine,
-    policy.logisticsStack.optimizationEngine,
-  ]
-    .map(formatProviderToken)
-    .join(" - ");
-}
-
 export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactElement {
   const { theme, alerts, upcoming, active } = props;
   const strings = getStrings(resolveLocaleCode(props.locale));
   const a11y = strings.actionAccessibility;
-  const formatEta = (etaMin: number): string =>
+  // 0 is what the route read returns for "not computed", so it is never shown.
+  const formatEta = (etaMin: number): string | null =>
     etaMin > 0
       ? formatFieldOpsTemplate(strings.stop.etaMinutes, { n: formatMobileV2Number(etaMin, props.locale) }, props.locale)
-      : strings.stop.etaNow;
-  const formatStopSeq = (seq: number): string =>
-    formatFieldOpsTemplate(strings.stop.stopSeq, { seq: formatMobileV2Number(seq, props.locale) }, props.locale);
-  const withCustomer = (template: string, customer: string): string =>
-    formatFieldOpsTemplate(template, { name: customer }, props.locale);
+      : null;
+  const formatDistance = (distanceKm: number): string | null =>
+    distanceKm > 0
+      ? formatFieldOpsTemplate(strings.stop.distanceKm, { km: formatMobileV2Number(distanceKm, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }, props.locale)
+      : null;
+  const joinKnown = (parts: ReadonlyArray<string | null>): string =>
+    parts.filter((part) => part !== null && part !== "").join(" · ");
+  const formatStopSeq = (seq: number): string | null =>
+    seq > 0
+      ? formatFieldOpsTemplate(strings.stop.stopSeq, { seq: formatMobileV2Number(seq, props.locale) }, props.locale)
+      : null;
   const mapStops = props.mapStops ?? upcoming;
   const mapPolicy = props.mapPolicy ?? DEFAULT_MOBILE_MAP_POLICY;
-  const providerLabel = formatMobileMapProviderLabel(mapPolicy);
-  const stackLabel = formatMobileMapStackLabel(mapPolicy);
-  const attributionLabel = mapPolicy.tileProvider.attributionLabel;
+  const mappedCount = mapStops.filter(
+    (s) => typeof s.latitude === "number" && typeof s.longitude === "number",
+  ).length;
   const codCurrency = active?.codCurrency ?? null;
   const location = props.locationReadback ?? null;
   const readbackStop = resolveMobileV2RouteMapGeocodeReadbackStop(active, mapStops);
@@ -260,15 +228,16 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
               {a.text}
             </FxChip>
           ))}
-          <FxChip theme={theme} tone="info" icon="layers" dense>
-            {providerLabel}
-          </FxChip>
-          <FxChip theme={theme} tone="neutral" icon="route" dense>
-            {stackLabel}
-          </FxChip>
-          <FxChip theme={theme} tone="neutral" icon="pin" dense>
-            {attributionLabel}
-          </FxChip>
+          {mappedCount < mapStops.length ? (
+            <FxChip theme={theme} tone="warning" icon="pin" dense>
+              {mappedCount === 0
+                ? strings.routeMap.noPlaces
+                : formatFieldOpsTemplate(strings.routeMap.somePlaces, {
+                    shown: formatMobileV2Number(mappedCount, props.locale),
+                    total: formatMobileV2Number(mapStops.length, props.locale),
+                  }, props.locale)}
+            </FxChip>
+          ) : null}
           {topReadbackVisible && readbackShortAddress !== null ? (
             <FxChip theme={theme} tone="info" icon="pin" dense mono>
               {readbackShortAddress}
@@ -314,8 +283,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
           }}
         >
         {/* Right rail control stack: it takes the room above the carousel
-            (at least one box) and wraps into another column when the four
-            boxes do not fit. */}
+            (at least one box). */}
         <View
           pointerEvents="box-none"
           style={{
@@ -329,33 +297,15 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
             columnGap: MOBILE_V2_SPACING.lg,
           }}
         >
-          <MapBtn
-            theme={theme}
-            icon="locate"
-            active={props.followEnabled}
-            onPress={props.onToggleFollow}
-            accessibilityLabel={a11y.followLocation}
-          />
-          <MapBtn
-            theme={theme}
-            icon="layers"
-            active={props.trafficEnabled}
-            onPress={props.onToggleTraffic}
-            accessibilityLabel={a11y.toggleTraffic}
-          />
-          <MapBtn
-            theme={theme}
-            icon="route"
-            onPress={props.onOptimize}
-            accessibilityLabel={a11y.reoptimizeRoute}
-          />
-          <MapBtn
-            theme={theme}
-            icon="pin"
-            active={location?.status === "saved"}
-            onPress={props.onRecordLocation}
-            accessibilityLabel={a11y.saveCurrentLocation}
-          />
+          {props.onRecordLocation !== undefined ? (
+            <MapBtn
+              theme={theme}
+              icon="pin"
+              active={location?.status === "saved"}
+              onPress={props.onRecordLocation}
+              accessibilityLabel={a11y.saveCurrentLocation}
+            />
+          ) : null}
         </View>
 
         {/* Bottom mini-stops carousel */}
@@ -375,11 +325,13 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 key={s.id}
                 onPress={() => props.onSelectStop?.(s.id)}
                 accessibilityRole="button"
-                accessibilityLabel={formatFieldOpsTemplate(
-                  a11y.stopCustomer,
-                  { seq: formatMobileV2Number(s.seq, props.locale), name: s.customer },
-                  props.locale,
-                )}
+                accessibilityLabel={s.seq > 0
+                  ? formatFieldOpsTemplate(
+                      a11y.stopCustomer,
+                      { seq: formatMobileV2Number(s.seq, props.locale), name: s.customer },
+                      props.locale,
+                    )
+                  : s.customer}
                 style={{
                   // Design canvas FxMap carousel card uses content-box
                   // sizing with minWidth:128 + padding 10/10 + border 1/1,
@@ -397,14 +349,14 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
               >
                 <Text
                   style={{
-                    fontSize: 9,
+                    fontSize: 11,
                     color: theme.muted,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     letterSpacing: 0.5,
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {formatStopSeq(s.seq).toUpperCase()} · {s.sla}
+                  {joinKnown([formatStopSeq(s.seq)?.toUpperCase() ?? null, s.sla])}
                 </Text>
                 <Text
                   style={{
@@ -420,12 +372,12 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 </Text>
                 <Text
                   style={{
-                    fontSize: 10,
+                    fontSize: 11,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {formatEta(s.etaMin)} · {formatFieldOpsTemplate(strings.stop.distanceKm, { km: formatMobileV2Number(s.distanceKm, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }, props.locale)}
+                  {joinKnown([formatEta(s.etaMin), formatDistance(s.distanceKm)])}
                 </Text>
               </Pressable>
             );
@@ -439,7 +391,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
               <FxRow justify="space-between" align="center">
                 <Text
                   style={{
-                    fontSize: 10,
+                    fontSize: 11,
                     color: theme.accent,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     letterSpacing: 0.6,
@@ -447,7 +399,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {formatStopSeq(active.seq)} · {active.sla}
+                  {joinKnown([formatStopSeq(active.seq), active.sla])}
                 </Text>
                 <FxRow gap={MOBILE_V2_SPACING.md} wrap style={{ flexShrink: 1 }}>
                   {active.cod > 0 ? (
@@ -456,9 +408,11 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                         : formatMobileV2CurrencyCompact(active.cod, codCurrency, { grouped: false, locale: props.locale })}
                     </FxChip>
                   ) : null}
-                  <FxChip theme={theme} dense mono>
-                    {formatEta(active.etaMin)}
-                  </FxChip>
+                  {formatEta(active.etaMin) !== null ? (
+                    <FxChip theme={theme} dense mono>
+                      {formatEta(active.etaMin)}
+                    </FxChip>
+                  ) : null}
                 </FxRow>
               </FxRow>
               {active.cod > 0 && codCurrency === null ? (
@@ -529,7 +483,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 >
                   <Text
                     style={{
-                      fontSize: 10,
+                      fontSize: 11,
                       color: theme.success,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       letterSpacing: 0.6,
@@ -551,7 +505,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                   </Text>
                   <Text
                     style={{
-                      fontSize: 10,
+                      fontSize: 11,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_MONO,
                       marginTop: 2,
@@ -562,26 +516,6 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 </View>
               ) : null}
               <FxRow gap={MOBILE_V2_SPACING.lg} style={{ marginTop: MOBILE_V2_SPACING["2xl"] }}>
-                <FxButton
-                  theme={theme}
-                  variant="ghost"
-                  size="sm"
-                  icon="phone"
-                  onPress={props.onCallActive}
-                  accessibilityLabel={withCustomer(a11y.callCustomer, active.customer)}
-                >
-                  {strings.detail.call}
-                </FxButton>
-                <FxButton
-                  theme={theme}
-                  variant="ghost"
-                  size="sm"
-                  icon="message"
-                  onPress={props.onMessageActive}
-                  accessibilityLabel={withCustomer(a11y.notifyCustomer, active.customer)}
-                >
-                  {strings.routeMap.notify}
-                </FxButton>
                 <FxButton
                   theme={theme}
                   variant="ghost"

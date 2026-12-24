@@ -92,6 +92,8 @@ const STAGE_TONE: Readonly<Record<MobileV2TripStage, FxChipTone>> = Object.freez
 export interface MobileV2TripLocation {
   readonly id: string;
   readonly name: string;
+  readonly latitude?: number | null;
+  readonly longitude?: number | null;
 }
 
 export interface MobileV2TripManifestEntry {
@@ -110,11 +112,20 @@ export interface MobileV2Trip {
   readonly plannedDepart: string;
   readonly plannedArrive: string;
   readonly etaMin: number | null;
-  readonly distance: number;
+  /** Kilometres; null when it is not known. */
+  readonly distance: number | null;
   readonly totalParcels: number;
   readonly scanned: number;
   readonly sealNo: string | null;
   readonly manifest: ReadonlyArray<MobileV2TripManifestEntry>;
+}
+
+/** The name the server gives a destination it could not resolve. */
+export const MOBILE_V2_UNKNOWN_TRIP_DEST = "Dest hub";
+
+/** The seal goes on after loading, once every parcel is scanned. */
+export function isMobileV2TripReadyToSeal(trip: MobileV2Trip): boolean {
+  return trip.stage === "loading" && trip.scanned >= trip.totalParcels;
 }
 
 function formatEta(etaMin: number | null, t: FieldOpsStrings["trips"], locale?: string): string {
@@ -185,7 +196,7 @@ function TripCard({
             <FxRow gap={MOBILE_V2_SPACING.md}>
               <Text
                 style={{
-                  fontSize: 10.5,
+                  fontSize: 11,
                   fontFamily: MOBILE_V2_FONT_MONO,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   color: heroFg,
@@ -213,7 +224,7 @@ function TripCard({
           <FxCol gap={2} style={{ alignItems: "flex-end" }}>
             <Text
               style={{
-                fontSize: 10,
+                fontSize: 11,
                 color: heroFg,
                 opacity: 0.6,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -240,13 +251,13 @@ function TripCard({
         {/* Origin → progress → dest */}
         <FxRow gap={MOBILE_V2_SPACING.xl} align="center" style={{ marginBottom: MOBILE_V2_SPACING.xl }}>
           <FxCol gap={1}>
-            <Text style={{ fontSize: 10, color: heroFg, opacity: 0.55, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6 }}>
+            <Text style={{ fontSize: 11, color: heroFg, opacity: 0.55, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6 }}>
               {t.from}
             </Text>
             <Text style={{ fontSize: 12.5, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: heroFg, fontFamily: MOBILE_V2_FONT_SANS }}>
               {trip.origin.name}
             </Text>
-            <Text style={{ fontSize: 10.5, color: heroFg, opacity: 0.6, fontFamily: MOBILE_V2_FONT_MONO }}>
+            <Text style={{ fontSize: 11, color: heroFg, opacity: 0.6, fontFamily: MOBILE_V2_FONT_MONO }}>
               {trip.origin.id} · {trip.plannedDepart}
             </Text>
           </FxCol>
@@ -298,13 +309,13 @@ function TripCard({
           </View>
 
           <FxCol gap={1} style={{ alignItems: "flex-end" }}>
-            <Text style={{ fontSize: 10, color: heroFg, opacity: 0.55, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6 }}>
+            <Text style={{ fontSize: 11, color: heroFg, opacity: 0.55, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6 }}>
               {t.to}
             </Text>
             <Text style={{ fontSize: 12.5, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: heroFg, fontFamily: MOBILE_V2_FONT_SANS }}>
               {trip.dest.name}
             </Text>
-            <Text style={{ fontSize: 10.5, color: heroFg, opacity: 0.6, fontFamily: MOBILE_V2_FONT_MONO }}>
+            <Text style={{ fontSize: 11, color: heroFg, opacity: 0.6, fontFamily: MOBILE_V2_FONT_MONO }}>
               {trip.dest.id} · {trip.plannedArrive}
             </Text>
           </FxCol>
@@ -334,7 +345,7 @@ function TripCard({
           <FxCol gap={1}>
             <Text
               style={{
-                fontSize: 9.5,
+                fontSize: 11,
                 color: heroFg,
                 opacity: 0.55,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -359,7 +370,7 @@ function TripCard({
           <FxCol gap={1}>
             <Text
               style={{
-                fontSize: 9.5,
+                fontSize: 11,
                 color: heroFg,
                 opacity: 0.55,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -384,7 +395,7 @@ function TripCard({
           <FxCol gap={1}>
             <Text
               style={{
-                fontSize: 9.5,
+                fontSize: 11,
                 color: heroFg,
                 opacity: 0.55,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -453,7 +464,10 @@ export function MobileV2TripsScreen(props: MobileV2TripsScreenProps): React.Reac
   const strings = getStrings(resolveLocaleCode(props.locale));
   const t = strings.trips;
   const count = (template: string, n: number): string => template.replace("{count}", () => formatMobileV2Number(n, props.locale));
-  const base = props.trips;
+  const query = (props.searchQuery ?? "").trim().toLowerCase();
+  const base = query === ""
+    ? props.trips
+    : props.trips.filter((tr) => `${tr.id} ${tr.vehicle} ${tr.sealNo ?? ""} ${tr.leg}`.toLowerCase().includes(query));
   const filtered =
     props.tab === "mine"
       ? base.filter((tr) => tr.driver === "You")
@@ -512,8 +526,9 @@ export function MobileV2TripsScreen(props: MobileV2TripsScreenProps): React.Reac
               paddingVertical: 0,
             }}
           />
+          {props.onScanSeal !== undefined ? (
           <Pressable
-            onPress={() => props.onScanSeal?.()}
+            onPress={props.onScanSeal}
             accessibilityRole="button"
             accessibilityLabel={t.scanSeal}
             style={{
@@ -539,6 +554,7 @@ export function MobileV2TripsScreen(props: MobileV2TripsScreenProps): React.Reac
               {t.scanSeal}
             </Text>
           </Pressable>
+          ) : null}
         </View>
 
         {/* Filter pills */}
@@ -597,7 +613,7 @@ export function MobileV2TripsScreen(props: MobileV2TripsScreenProps): React.Reac
           <>
             <Text
               style={{
-                fontSize: 10,
+                fontSize: 11,
                 color: theme.muted,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.sectionHead,
@@ -612,11 +628,16 @@ export function MobileV2TripsScreen(props: MobileV2TripsScreenProps): React.Reac
             <TripCard strings={strings} theme={theme} trip={mine} hero locale={props.locale} onOpen={() => props.onOpenTrip(mine)} />
           </>
         ) : null}
+        {mine === null && others.length === 0 ? (
+          <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
+            {t.noTrips}
+          </Text>
+        ) : null}
         {others.length > 0 ? (
           <>
             <Text
               style={{
-                fontSize: 10,
+                fontSize: 11,
                 color: theme.muted,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.sectionHead,
@@ -704,12 +725,16 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
               </Text>
             </FxCol>
             <FxCol gap={2} style={{ alignItems: "flex-end" }}>
-              <Text style={{ fontSize: 10, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
-                {t.distance}
-              </Text>
-              <Text style={{ fontSize: 18, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}>
-                {t.distanceKm.replace("{distance}", () => formatMobileV2Number(trip.distance, props.locale))}
-              </Text>
+              {trip.distance !== null ? (
+                <>
+                  <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
+                    {t.distance}
+                  </Text>
+                  <Text style={{ fontSize: 18, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}>
+                    {t.distanceKm.replace("{distance}", () => formatMobileV2Number(trip.distance ?? 0, props.locale))}
+                  </Text>
+                </>
+              ) : null}
               <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.6, fontFamily: MOBILE_V2_FONT_SANS, marginTop: 2 }}>
                 {trip.driver}
               </Text>
@@ -723,7 +748,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
 
         {/* Stages timeline */}
         <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <Text style={{ fontSize: 10, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
+          <Text style={{ fontSize: 11, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
             {t.stages}
           </Text>
           <FxCard theme={theme} padding={0}>
@@ -798,7 +823,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
 
         {/* Manifest */}
         <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <Text style={{ fontSize: 10, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
+          <Text style={{ fontSize: 11, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
             {t.manifest}
           </Text>
           <FxCard theme={theme} padding={0}>
@@ -849,7 +874,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
 
         {/* Trailer seal */}
         <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <Text style={{ fontSize: 10, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
+          <Text style={{ fontSize: 11, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS, paddingHorizontal: MOBILE_V2_SPACING.xs }}>
             {t.trailerSeal}
           </Text>
           <FxCard theme={theme} padding={14}>
@@ -866,7 +891,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
                 <FxChip theme={theme} tone="success" icon="shield" dense>
                   {t.verified}
                 </FxChip>
-              ) : (
+              ) : !isMobileV2TripReadyToSeal(trip) ? null : (
                 <FxButton theme={theme} variant="soft" size="sm" icon="scan" onPress={props.onScanSeal} disabled={stageActionBusy}>
                   {t.scanSeal}
                 </FxButton>

@@ -43,8 +43,7 @@ export interface MobileV2PickupDetailScreenProps {
   readonly theme: MobileV2Theme;
   readonly pickup: MobileV2Pickup;
   readonly onGo?: () => void;
-  readonly onCall?: () => void;
-  readonly onWhatsApp?: () => void;
+  readonly onBack?: () => void;
   readonly onNote?: () => void;
   readonly onScanParcel?: () => void;
   readonly scanPolicyNotice?: MobileV2ScanPolicyNotice;
@@ -70,7 +69,7 @@ function MetadataCell({
     <View style={{ rowGap: 2 }}>
       <Text
         style={{
-          fontSize: 10,
+          fontSize: 11,
           color: onChrome,
           opacity: 0.6,
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -314,13 +313,6 @@ export function MobileV2PickupDetailScreen(
           <View style={{ height: 1, backgroundColor: theme.border }} />
 
           <FxRow gap={MOBILE_V2_SPACING.lg} style={{ paddingHorizontal: MOBILE_V2_SPACING["3xl"], paddingVertical: MOBILE_V2_SPACING.xl }}>
-            <FxButton theme={theme} variant="ghost" size="sm" icon="phone" onPress={props.onCall}>
-              {strings.detail.call}
-            </FxButton>
-            <FxButton theme={theme} variant="ghost" size="sm" icon="whatsapp" onPress={props.onWhatsApp}>
-              {strings.stop.whatsapp}
-            </FxButton>
-            <View style={{ flex: 1 }} />
             <FxButton theme={theme} variant="ghost" size="sm" icon="message" onPress={props.onNote}>
               {strings.pickupDetail.note}
             </FxButton>
@@ -333,7 +325,7 @@ export function MobileV2PickupDetailScreen(
               <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
                 <Text
                   style={{
-                    fontSize: 10,
+                    fontSize: 11,
                     color: theme.danger,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     letterSpacing: 0.8,
@@ -382,7 +374,7 @@ export function MobileV2PickupDetailScreen(
             <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
               <Text
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   color: theme.muted,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   letterSpacing: 0.8,
@@ -508,7 +500,7 @@ export function MobileV2PickupDetailScreen(
               {strings.pickupDetail.pickupFailure}
             </FxButton>
           ) : (
-            <FxButton theme={theme} variant="soft" full icon="check" onPress={props.onGo}>
+            <FxButton theme={theme} variant="soft" full icon="check" onPress={props.onBack}>
               {strings.pickupDetail.doneBackToPickups}
             </FxButton>
           )}
