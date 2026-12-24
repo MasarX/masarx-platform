@@ -1,33 +1,33 @@
 // Shipment drawer Feedback tab (#408): the recipient's post-delivery rating, read from the
 // tenant-scoped `feedback_events` registry resource that public tracking writes once per shipment.
+// A low rating offers the support-case follow-up (#2582) when the caller may open cases.
+import { Button } from '@/components/Button';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
+import { CAP } from '@/lib/capabilities';
 import { fill, useI18n } from '@/lib/i18n';
+import { useCapability } from '@/lib/identity';
 import { useResourceList } from '@/lib/queries';
+import { supportCaseFollowUpHref } from '@/lib/support-case-prefill';
+import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { isPermissionDeniedError, type Shipment } from './shipments';
+import {
+  FEEDBACK_MAX_RATING,
+  isLowRating,
+  ratingStars,
+  wholeStarRating,
+  type DeliveryFeedbackRow,
+} from './shipment-ratings';
 
-export const FEEDBACK_MAX_RATING = 5;
-
-export interface DeliveryFeedbackRow {
-  id: string;
-  shipment_id: string;
-  driver_user_id?: string | null;
-  channel?: string | null;
-  rating?: number | null;
-  comment?: string | null;
-  submitted_at?: string | null;
-  created_at?: string | null;
-}
-
-// Ratings are whole stars from 1 to 5; anything else is treated as no rating.
-function wholeStarRating(value: unknown): number | null {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= FEEDBACK_MAX_RATING
-    ? value
-    : null;
-}
-
-export function FeedbackTab({ shipment }: { shipment: Pick<Shipment, 'id'> }) {
+export function FeedbackTab({
+  shipment,
+}: {
+  shipment: Pick<Shipment, 'id'> & Partial<Pick<Shipment, 'tracking_number'>>;
+}) {
   const { t, fmtNumber, fmtDateTime } = useI18n();
+  const go = useConsoleNavigator();
+  const canReadCases = useCapability(CAP.SUPPORT_READ);
+  const canOpenCase = useCapability(CAP.SUPPORT_WRITE) && canReadCases;
   const query = useResourceList<DeliveryFeedbackRow>('feedback_events', {
     filter: { shipment_id: shipment.id },
     sort: { key: 'submitted_at', dir: 'desc' },
@@ -74,7 +74,7 @@ export function FeedbackTab({ shipment }: { shipment: Pick<Shipment, 'id'> }) {
         <span className="feedback-rating" data-rating={rating}>
           {/* Filled and outlined stars differ in shape; the text that follows carries the value. */}
           <span aria-hidden="true" style={{ color: 'var(--accent-ink)', marginInlineEnd: 6 }}>
-            {'★'.repeat(rating) + '☆'.repeat(FEEDBACK_MAX_RATING - rating)}
+            {ratingStars(rating)}
           </span>
           <bdi>
             {fill(t('shipments.feedback.ratingValue'), {
@@ -112,6 +112,24 @@ export function FeedbackTab({ shipment }: { shipment: Pick<Shipment, 'id'> }) {
   return (
     <div className="rail-body">
       <KvGrid rows={rows} />
+      {canOpenCase && isLowRating(rating) ? (
+        <Button
+          label={t('shipments.ratings.openCase')}
+          kind="primary"
+          size="sm"
+          iconName="message"
+          testId="feedback-open-support-case"
+          onClick={() =>
+            go(
+              supportCaseFollowUpHref({
+                shipmentId: shipment.id,
+                tracking: shipment.tracking_number ?? null,
+                rating,
+              }),
+            )
+          }
+        />
+      ) : null}
     </div>
   );
 }
