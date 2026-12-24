@@ -70,6 +70,7 @@ describe('console shell in Arabic', () => {
 
     await user.click(screen.getByRole('button', { name: /السمة: فاتحة/ }));
     await user.click(screen.getByRole('button', { name: /السمة: داكنة/ }));
+    await user.click(screen.getByRole('button', { name: /السمة: وضوح عالٍ/ }));
     await user.click(screen.getByRole('button', { name: /السمة: النظام/ }));
     expect(screen.getByRole('button', { name: /السمة: فاتحة/ })).toBeInTheDocument();
   });
