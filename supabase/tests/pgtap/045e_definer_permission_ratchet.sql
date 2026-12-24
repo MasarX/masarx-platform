@@ -23,7 +23,9 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
   ('user_has_resource_capability_v1',
    'Evaluates the caller capability mapped to a resource and action (202601022113_access_control_policy_core.sql:745).'),
   ('organization_profile_assert_writer_v1',
-   'Requires organization write permission and scope (20261020130001_organization_profile_branding_v1.sql:15).');
+   'Requires organization write permission and scope (20261020130001_organization_profile_branding_v1.sql:15).'),
+  ('shipment_change_request_target_v1',
+   'Requires sender scope, shipments.read and customer_shipment_changes.request, and returns only the caller''s own shipment (20261224230200_shipment_change_request_sender_v1.sql).');
 
 CREATE TEMP TABLE definer_permission_no_check (
   signature regprocedure PRIMARY KEY,
@@ -88,7 +90,7 @@ WHERE p.prosecdef
 CREATE TEMP TABLE definer_permission_before_fixture AS
 SELECT observed FROM pg_temp.definer_permission_count;
 
-WITH expected(baseline) AS (VALUES (795))
+WITH expected(baseline) AS (VALUES (794))
 SELECT ok(
   observed = baseline,
   CASE

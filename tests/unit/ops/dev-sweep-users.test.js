@@ -72,7 +72,7 @@ test('sweep delivery source contains no literal account address, hostname or cre
   expect(source).not.toMatch(/['"`](?:sbp_|sb_secret_|eyJ)[\w.-]{16,}['"`]|-----BEGIN .*PRIVATE KEY-----/);
 });
 
-test('sweep role configuration only grants reviewed read and create capabilities to nonprivileged personas', () => {
+test('sweep role configuration only grants reviewed read, create and review-request capabilities to nonprivileged personas', () => {
   expect(Object.keys(roles)).toEqual(['finance_viewer', 'sender_user', 'dispatcher']);
   expect(roles.dispatcher).toEqual({
     scope: 'tenant',
@@ -89,13 +89,14 @@ test('sweep role configuration only grants reviewed read and create capabilities
     optional: [
       'recipients.read', 'addresses.read', 'labels.read', 'labels.download', 'label_design.read', 'console_metadata.read',
       'shipments.create',
+      'customer_shipment_changes.request',
     ],
   });
   for (const [key, role] of Object.entries(roles)) {
     expect(key).not.toMatch(/admin|owner|service|platform/);
     expect(['tenant', 'sender']).toContain(role.scope);
     for (const capability of [...role.required, ...role.optional]) {
-      expect(capability).toMatch(/^(?:[a-z_]+\.read|labels\.download|shipments\.create)$/);
+      expect(capability).toMatch(/^(?:[a-z_]+\.read|labels\.download|shipments\.create|customer_shipment_changes\.request)$/);
     }
   }
 });
