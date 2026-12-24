@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
 import { expect, test, type Page } from '@playwright/test';
-import { gotoSurfaceBySidebar, requireLiveConsoleReadinessMode, waitForLiveResourceList, waitForLiveRpc } from './fixtures';
+import { gotoSurface, gotoSurfaceBySidebar, requireLiveConsoleReadinessMode, waitForLiveResourceList, waitForLiveRpc } from './fixtures';
 
 type Account = { id: string; email: string; password: string };
 type Point = {
@@ -49,7 +49,19 @@ test('@live-readiness · Resolve a delivery exception and reopen its completion 
   expect(attempt.error).toMatchObject({ code: '42501', message: expect.stringMatching(/Capability denied: tasks\./) });
 
   await gotoSurfaceBySidebar(page, /Exceptions/i, '/operate/exceptions', '/', operator);
+  // Discard any queue cached by the dashboard, then check the read before the screen.
+  await page.reload({ waitUntil: 'commit' });
+  const queue = await page.waitForResponse((response) => {
+    if (!response.url().endsWith('/rest/v1/rpc/ui_list_resource_v1') || response.request().method() !== 'POST') return false;
+    const { p_resource, p_filters } = response.request().postDataJSON();
+    return p_resource === 'tasks' && p_filters?.task_type_key === 'dispatch_exception_review';
+  }, { timeout: 30_000 });
+  expect(queue.status(), 'exception queue read').toBe(200);
+  expect((await queue.json()).items).toContainEqual(expect.objectContaining({
+    id, status: 'open', metadata: expect.objectContaining({ subject }),
+  }));
   const row = page.getByRole('row').filter({ hasText: subject });
+  await expect(row).toBeVisible();
   await row.click();
   const drawer = page.getByRole('dialog');
   await drawer.getByTitle('reattempt', { exact: true }).click();
@@ -82,7 +94,8 @@ test('@live-readiness · Resolve a delivery exception and reopen its completion 
 });
 
 async function openMap(page: Page, operator: Account, points: Point[]) {
-  await gotoSurfaceBySidebar(page, /Tracking map/i, '/operate/tracking-map', '/', operator);
+  // The live menu comes from the database and has no tracking map entry, so open the address directly.
+  await gotoSurface(page, '/operate/tracking-map', operator);
   // Discard any list already cached by the dashboard. Observe both reads on a fresh map.
   await page.reload({ waitUntil: 'commit' });
   const [shipments, geocodes] = await Promise.all([
