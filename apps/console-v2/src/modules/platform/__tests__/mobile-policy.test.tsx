@@ -45,6 +45,11 @@ function renderMobilePolicy(capabilities = MOBILE_POLICY_CAPABILITIES) {
   return renderWithProviders(<MobilePolicyModule />, { capabilities });
 }
 
+async function openPolicy(category: string) {
+  fireEvent.click(await screen.findByTestId(`policy-nav-${category}`));
+  return screen.findByTestId(`policy-card-${category}`);
+}
+
 describe('MobilePolicyModule', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -52,22 +57,45 @@ describe('MobilePolicyModule', () => {
 
   it('renders all 10 canonical policy categories', async () => {
     renderMobilePolicy();
+    const list = screen.getByRole('navigation', { name: 'Policies' });
+    expect(within(list).getAllByRole('button')).toHaveLength(10);
     for (const cat of CATEGORIES) {
-      const cards = await screen.findAllByTestId(`policy-card-${cat}`);
-      expect(cards.length).toBeGreaterThan(0);
+      await openPolicy(cat);
+      expect(screen.getAllByTestId(/^policy-card-/)).toHaveLength(1);
     }
   });
 
-  it('header pill reports the canonical category count', async () => {
+  it('shows the number of policies on the tab', async () => {
     renderMobilePolicy();
-    expect(await screen.findByText(/10 canonical categories/i)).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Policies 10' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('renders attestation policy as the 10th card', async () => {
+  it('shows values in plain words, with the stored code closed', async () => {
     renderMobilePolicy();
-    const card = await screen.findByTestId('policy-card-mobile_attestation_policy');
-    // Eyebrow text + chip text both contain "Attestation" — use getAllByText
-    expect(within(card).getAllByText(/Attestation/i).length).toBeGreaterThan(0);
+    const card = await openPolicy('mobile_attestation_policy');
+    expect(await within(card).findByText('Enforced')).toBeVisible();
+    expect(within(card).getByTestId('resolved-value-json')).not.toBeVisible();
+    expect(within(card).getByText('Who decides')).toBeInTheDocument();
+  });
+
+  it('asks for a change from the current value with controls, and sends it for review', async () => {
+    const propose = vi.spyOn(api, 'proposeSettingsChange');
+    renderMobilePolicy(['settings.read', 'settings.write']);
+    const card = await openPolicy('driver_safety_policy');
+    fireEvent.click(within(card).getByRole('button', { name: /Request change/i }));
+    const form = await screen.findByTestId('change-request-form');
+    fireEvent.change(within(form).getByRole('spinbutton', { name: 'Lock screen above (km/h)' }), { target: { value: '9' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Submit request' }));
+    await waitFor(() => expect(propose).toHaveBeenCalled());
+    const [category, , value, options] = propose.mock.calls[0]!;
+    expect(category).toBe('driver_safety_policy');
+    expect(value).toMatchObject({ lock_threshold_kph: 9, allowed_nav_keys_while_moving: ['emergency'] });
+    expect(options).toMatchObject({ dryRun: false });
+  });
+
+  it('keeps the resolver and its reference for the attestation policy', async () => {
+    renderMobilePolicy();
+    const card = await openPolicy('mobile_attestation_policy');
     expect(within(card).getByText(/resolve_mobile_attestation_policy/)).toBeInTheDocument();
   });
 
@@ -103,7 +131,7 @@ describe('MobilePolicyModule', () => {
 
   it('renders a per-policy "Request change" button gated by settings.write', async () => {
     renderMobilePolicy(['settings.read', 'settings.write']);
-    const card = await screen.findByTestId('policy-card-driver_safety_policy');
+    const card = await openPolicy('driver_safety_policy');
     const btn = within(card).getByRole('button', { name: /Request change/i });
     expect(btn).toBeEnabled();
   });
@@ -116,7 +144,7 @@ describe('MobilePolicyModule', () => {
 
   it('renders the resolved-view preview pane', async () => {
     renderMobilePolicy();
-    expect(await screen.findByText(/Resolved-view preview/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Preview' })).toBeInTheDocument();
     // Field Ops shell title is present
     const allFieldOps = await screen.findAllByText(/Field Ops/i);
     expect(allFieldOps.length).toBeGreaterThan(0);
@@ -188,7 +216,7 @@ describe('MobilePolicyModule', () => {
       expect(within(updatedRow).getByText('revoked')).toBeInTheDocument();
     });
     expect(screen.getByText('Security rotation')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Devices' }).className).toContain('is-active');
+    expect(screen.getByRole('tab', { name: /^Devices/ }).className).toContain('is-active');
 
     const updatedRow = screen.getByRole('row', { name: /AND-3F21-9911/i });
     await user.click(within(updatedRow).getByRole('button', { name: 'Row actions' }));

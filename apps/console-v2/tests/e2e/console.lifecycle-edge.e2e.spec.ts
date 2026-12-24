@@ -10,11 +10,12 @@ import {
 test('Lifecycle edge - Tenant signup reject path uses canonical review seam', async ({ page }) => {
   await gotoSurfaceBySidebar(page, /Organizations/i, '/platform/organizations');
 
+  await page.getByTestId('organizations-tab-requests').click();
   const pendingTab = page.getByTestId('signup-status-pending');
   await pendingTab.click();
   await expect(pendingTab).toHaveClass(/\bis-active\b/);
 
-  const signupTable = page.locator('.dt__table tbody').nth(1);
+  const signupTable = page.locator('.dt__table tbody').first();
   const rejectableRow = signupTable.locator('tr', { hasText: /Jazira Couriers/i }).first();
   await expect(rejectableRow, 'Expected a pending signup row with reject action coverage').toBeVisible();
   await rejectableRow.click();
