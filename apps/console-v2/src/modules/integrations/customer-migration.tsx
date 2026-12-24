@@ -14,13 +14,8 @@ import * as api from '@/lib/api';
 import { fill, useI18n } from '@/lib/i18n';
 import { CountTabs } from './CountTabs';
 import { GuidedStep, GuidedSteps } from './GuidedSteps';
-import {
-  CheckResult,
-  CreatedResult,
-  PastMoves,
-  RulesTable,
-  useMigrationWords,
-} from './CustomerMigrationResults';
+import { CheckResult, CreatedResult, PastMoves, RulesTable } from './CustomerMigrationResults';
+import { useMigrationWords } from './_migration-words';
 import {
   DEFAULT_SETUP,
   SAMPLE_PAYLOAD,

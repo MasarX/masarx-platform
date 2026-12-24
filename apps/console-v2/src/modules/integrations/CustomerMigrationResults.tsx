@@ -5,7 +5,6 @@ import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KPICard } from '@/components/KPICard';
 import { KvGrid } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
-import { humanizeToken } from '@/lib/display-text';
 import { fill, useI18n } from '@/lib/i18n';
 import {
   checkPassed,
@@ -16,24 +15,9 @@ import {
   type MigrationResult,
   type RuleRow,
 } from './_customer-migration';
+import { useMigrationWords } from './_migration-words';
 
 const K = 'integrationsCustomerMigration.guided';
-
-/** Plain words for the codes the server returns. An unknown code is spelled out, not hidden. */
-export function useMigrationWords() {
-  const { t } = useI18n();
-  return useMemo(() => {
-    const word = (family: string, value: string | null | undefined) =>
-      value ? t(`${K}.${family}.${value}`, humanizeToken(value)) : '';
-    return {
-      status: (value: string | null | undefined) => word('statusWord', value),
-      mode: (value: string | null | undefined) => word('modeWord', value),
-      field: (value: string | null | undefined) => word('fieldWord', value),
-      problem: (value: string | null | undefined) =>
-        value ? word('problemWord', value) : t(`${K}.problemUnknown`),
-    };
-  }, [t]);
-}
 
 export function RulesTable({ rows }: { rows: RuleRow[] }) {
   const { t } = useI18n();
