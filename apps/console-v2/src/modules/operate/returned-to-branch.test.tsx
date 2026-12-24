@@ -41,7 +41,7 @@ describe('ReturnedToBranchModule (CLAIM C)', () => {
     await waitFor(() => {
       expect(screen.queryByText(/loading/i)).not.toBeInTheDocument();
     }, { timeout: 3000 });
-    const btn = screen.getByRole('button', { name: /Intake scan/i });
+    const btn = screen.getByRole('button', { name: /Scan returns/i });
     // Pre-CLAIM C the button fired record_scan_event_v1 with no payload (no-op
     // in production). Post-CLAIM C the button is enabled but routes through a
     // modal that collects a tracking number first. We assert it is enabled
@@ -52,6 +52,6 @@ describe('ReturnedToBranchModule (CLAIM C)', () => {
   it('exposes the operator queue label in the seam pill', async () => {
     await mountAndWait();
     const allText = document.body.textContent ?? '';
-    expect(allText).toMatch(/Returned shipments queue/);
+    expect(allText).toMatch(/Waiting for a decision/);
   });
 });

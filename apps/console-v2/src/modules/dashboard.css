@@ -1,0 +1,61 @@
+/* dashboard.css: Home. Widgets fill every row; edit controls are large enough to tap. */
+.dash-work { padding: var(--s-3) var(--s-4); background: var(--paper-2); }
+.dash-work:empty { display: none; }
+.dash-work > p { margin: 0; padding: 0 !important; max-inline-size: none; }
+.dash-work .counter-board { padding: 0; }
+.dash-work .counter__label,
+.dash-grid .counter__label,
+.dash-grid .kpi__label,
+.dash-grid .eyebrow { font-size: 11px; }
+
+.dash-toolbar__tabs { flex-wrap: nowrap; overflow-x: auto; }
+.dash-toolbar__tabs .dash-tab { flex: none; white-space: nowrap; font-size: var(--text-sm); }
+.dash-toolbar__asof { padding-inline: var(--s-1); color: var(--ink-3); font-size: 11px; }
+
+.dash-grid { grid-auto-rows: max-content; }
+.dash-grid > .dash-widget { grid-column: span var(--dash-span); min-block-size: 0; }
+.dash-grid .kpi-strip { border-block: 0; }
+.dash-grid .status-cell { min-inline-size: 0; overflow-wrap: anywhere; }
+.dash-nowrap { white-space: nowrap; }
+.dash-widget__title { margin-inline-end: auto; }
+.dash-widget__all {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dash-widget__edit-actions .icon-btn { inline-size: 32px; block-size: 32px; }
+
+.dash-commands {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: var(--s-2);
+  padding: var(--s-3);
+}
+.dash-command {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  text-align: start;
+  font-size: var(--text-sm);
+}
+.dash-command:disabled { cursor: not-allowed; opacity: 0.55; }
+.dash-command__label { flex: 1; font-weight: 500; }
+.dash-command__need { color: var(--ink-3); font-size: 11px; text-align: end; }
+
+@media (max-width: 1100px) {
+  .dash-grid > .dash-widget { grid-column: span var(--dash-span-narrow); }
+}
+@media (max-width: 720px) {
+  .dash-work { padding-inline: var(--s-3); }
+  .dash-toolbar__tabs { inline-size: 100%; }
+  .dash-toolbar__tabs .dash-tab,
+  .dash-toolbar .btn,
+  .dash-command { min-block-size: 44px; }
+  .dash-grid > .dash-widget { grid-column: span 1; }
+  .dash-grid .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-grid .kpi__label { padding-inline-end: 60px; letter-spacing: 0.02em; }
+  .dash-grid .kpi { border-block-end: 1px solid var(--line); }
+  .dash-widget__edit-actions .icon-btn { inline-size: 44px; block-size: 44px; }
+}

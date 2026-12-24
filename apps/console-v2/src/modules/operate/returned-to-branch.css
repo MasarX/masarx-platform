@@ -1,0 +1,7 @@
+/* returned-to-branch.css: keeps a reason readable in a narrow table instead of breaking inside a word. */
+.return-reason {
+  display: inline-block;
+  min-inline-size: 11ch;
+  overflow-wrap: break-word;
+  word-break: normal;
+}

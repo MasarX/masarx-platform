@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
-import { ExceptionsModule } from './exceptions';
+import { ExceptionsModule, lateLabel } from './exceptions';
 import * as api from '@/lib/api';
 
 function ndrTasks(): Array<Record<string, unknown>> {
@@ -201,5 +201,27 @@ describe('ExceptionsModule (CLAIM C)', () => {
     // "Bulk reschedule" buttons in the initial render. (When opened, bulk
     // actions show up, but we are checking the page header surface only.)
     expect(headerButtons.length).toBe(0);
+  });
+});
+
+describe('lateLabel', () => {
+  const now = Date.parse('2026-05-10T12:00:00Z');
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const fmt = (n: number, options?: Intl.NumberFormatOptions) => new Intl.NumberFormat('en', options).format(n);
+
+  it.each([
+    [0.5, '1 min late'],
+    [59, '59 min late'],
+    [60, '1 hr late'],
+    [47 * 60 + 59, '47 hr late'],
+    [48 * 60, '2 days late'],
+    [350_000, '243 days late'],
+  ])('says %d minutes as "%s"', (minutes, label) => {
+    expect(lateLabel(ago(minutes), fmt, undefined, now)).toBe(label);
+  });
+
+  it('says nothing for a due time that has not passed, or is not a time', () => {
+    expect(lateLabel(ago(-5), fmt, undefined, now)).toBeNull();
+    expect(lateLabel('not a time', fmt, undefined, now)).toBeNull();
   });
 });

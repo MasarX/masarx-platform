@@ -44,7 +44,7 @@ describe('seed dashboard KPI hints', () => {
     }
   });
 
-  it('keeps the English hints as they read before', async () => {
-    expect(Object.values(await hintsIn('en'))).toEqual(['+12 vs avg', '94% on-time', '↑ in last 15m', 'NDR queue · 6', '4 partner-eligible', 'p95 · 3.8s']);
+  it('says each English hint in plain words', async () => {
+    expect(Object.values(await hintsIn('en'))).toEqual(['+12 vs usual', '94% on time', '↑ in last 15m', '6 need a decision', '4 fit a partner', '95% under 3.8s']);
   });
 });
