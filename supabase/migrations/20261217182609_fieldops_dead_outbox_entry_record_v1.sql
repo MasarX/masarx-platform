@@ -24,6 +24,15 @@ CREATE TABLE public.fieldops_outbox_rejections (
 );
 ALTER TABLE public.fieldops_outbox_rejections ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.fieldops_outbox_rejections FROM PUBLIC, anon, authenticated, service_role;
+CREATE POLICY fieldops_outbox_rejections_internal ON public.fieldops_outbox_rejections
+  AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
+INSERT INTO public.table_contracts (
+  table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes
+)
+VALUES (
+  'public', 'fieldops_outbox_rejections', FALSE, FALSE, FALSE,
+  'Server refusals of FieldOps outbox entries and their accepted discards. Rows expire after 30 days.'
+);
 
 CREATE INDEX fieldops_outbox_rejections_expiry_idx ON public.fieldops_outbox_rejections (expires_at);
 CREATE INDEX fieldops_outbox_rejections_shipment_idx
