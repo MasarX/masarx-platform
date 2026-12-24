@@ -97,6 +97,7 @@ describe('Labels statuses and counts from the catalog', () => {
     });
     const user = userEvent.setup();
     renderWithProviders(<LabelsModule />, { locale, identity });
+    await userEvent.setup().click(await screen.findByTestId('labels-tab-targets'));
 
     const workbench = await screen.findByTestId('route-run-label-workbench');
     const catalog = locale === 'ar' ? ar : en;

@@ -98,19 +98,24 @@ describe.each(LOCALES)('label formatters in $intlLocale', ({ locale, intlLocale 
       },
     });
 
+    const user = userEvent.setup();
+    const draftCard = await screen.findByTestId(`label-design-draft-${draft.id}`);
+    await user.click(screen.getByTestId('labels-tab-templates'));
     const templateCell = await screen.findByRole('cell', { name: 'Sample template' });
     const templateRow = templateCell.closest('tr');
-    const draftCard = await screen.findByTestId(`label-design-draft-${draft.id}`);
+    await waitFor(() => {
+      expect(templateRow?.textContent).toContain(localeDate.format(new Date(PUBLISHED_AT)));
+      expect(templateRow?.textContent).toContain(
+        `${localeNumber.format(3045)} (${localeNumber.format(2044)}/${localeNumber.format(1001)})`,
+      );
+    });
+    await user.click(screen.getByTestId('labels-tab-queue'));
     const failureCard = await screen.findByTestId('label-print-failure-readback');
     const openCard = await screen.findByTestId('label-print-handoff-latest-job');
     await userEvent.setup().click(within(openCard).getByRole('button', { name: t('labelsModule.openLabel') }));
     const expiryCard = await screen.findByTestId('label-download-handoff-readback');
 
     await waitFor(() => {
-      expect(templateRow?.textContent).toContain(localeDate.format(new Date(PUBLISHED_AT)));
-      expect(templateRow?.textContent).toContain(
-        `${localeNumber.format(3045)} (${localeNumber.format(2044)}/${localeNumber.format(1001)})`,
-      );
       expect(draftCard.textContent).toContain(fill(t('labelDesignDraftsPanel.published'), {
         value: localeDateTime.format(new Date(PUBLISHED_AT)),
       }));
