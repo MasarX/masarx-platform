@@ -1,11 +1,12 @@
 // api-gateway.arabic.test.tsx: the API request intake page renders its own copy in Arabic (issue #302).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { ApiGatewayModule } from '@/modules/insights/api-gateway';
 import { englishT, fill } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/insights-api-gateway';
+import arScreens from '@/lib/seed-raw/i18n/areas/ar/integrations-intake-screens';
 import lifecycleAr from '@/lib/seed-raw/i18n/areas/ar/insights-api-gateway-lifecycle';
 
 function lookup(catalog: unknown, path: string): unknown {
@@ -45,6 +46,12 @@ describe('ApiGatewayModule in Arabic', () => {
 
     expect(findUntranslated(await screen.findByTestId('api-gateway-view-tabs'))).toEqual([]);
     expect(findUntranslated(await screen.findByTestId('api-gateway-kpi-strip'))).toEqual([]);
+
+    const bar = await screen.findByTestId('api-gateway-filter-bar');
+    const filters = arScreens.intakeScreens.apiIntake.filters;
+    fireEvent.click(within(bar).getByRole('button', { name: new RegExp(`^${filters.button}`) }));
+    expect(within(bar).getByLabelText(filters.routePack)).toBeInTheDocument();
+    for (const label of bar.querySelectorAll('.field__label')) expect(findUntranslated(label as HTMLElement)).toEqual([]);
   });
 
   it('shows the denied state in Arabic', async () => {

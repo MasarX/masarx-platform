@@ -148,6 +148,30 @@ const messages: CatalogShape<typeof English> = {
         pending: 'قيد الانتظار',
       },
     },
+    apiIntake: {
+      tabs: { live: 'الاستدعاءات المباشرة', requests: 'الطلبات', rejected: 'المرفوضة', routes: 'المسارات', sources: 'المصادر' },
+      noAlertLevel: 'لم يُحدد مستوى التنبيه',
+      noLimitYet: 'لا يوجد سجل حد لهذا المصدر بعد.',
+      cannotBlock: 'هذا المصدر متوقف بالفعل أو غير معروف.',
+      scopes: { global: 'الجميع', tenant: 'المستأجر', client: 'العميل', sender: 'المرسل' },
+      filters: {
+        button: 'تصفية',
+        time: 'الوقت',
+        status: 'الحالة',
+        routePack: 'مجموعة المسارات',
+        source: 'المصدر',
+        rateLimited: 'المتجاوزة للحد فقط',
+        any: 'الكل',
+        remove: 'إزالة التصفية:',
+        clearAll: 'مسح الكل',
+        statusClasses: {
+          '2xx': '2xx مقبول',
+          '3xx': '3xx إعادة توجيه',
+          '4xx': '4xx مرفوض',
+          '5xx': '5xx خطأ في الخادم',
+        },
+      },
+    },
   },
 };
 

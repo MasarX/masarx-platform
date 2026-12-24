@@ -146,6 +146,30 @@ const messages = {
         pending: 'Pending',
       },
     },
+    apiIntake: {
+      tabs: { live: 'Live calls', requests: 'Requests', rejected: 'Rejected', routes: 'Routes', sources: 'Sources' },
+      noAlertLevel: 'No alert level set',
+      noLimitYet: 'This source has no limit record yet.',
+      cannotBlock: 'This source is already off, or is not known.',
+      scopes: { global: 'Everyone', tenant: 'Tenant', client: 'Client', sender: 'Sender' },
+      filters: {
+        button: 'Filter',
+        time: 'Time',
+        status: 'Status',
+        routePack: 'Route group',
+        source: 'Source',
+        rateLimited: 'Over the limit only',
+        any: 'Any',
+        remove: 'Remove filter:',
+        clearAll: 'Clear all',
+        statusClasses: {
+          '2xx': '2xx Accepted',
+          '3xx': '3xx Redirected',
+          '4xx': '4xx Refused',
+          '5xx': '5xx Server error',
+        },
+      },
+    },
   },
 };
 
