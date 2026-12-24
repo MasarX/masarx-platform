@@ -307,6 +307,19 @@ describe('DispatchModule lifecycle wiring', () => {
         },
       },
       {
+        id: 'task_driver_request',
+        task_type_key: 'dispatch_exception_review',
+        resource_type: 'route_stop',
+        resource_id: 'stop_3',
+        status: 'open',
+        created_at: '2026-06-01T07:00:00.000Z',
+        metadata: {
+          fieldops_reassignment_request_id: 'request_1',
+          source_route_run_id: 'run_1',
+          target_driver_user_id: 'driver_3',
+        },
+      },
+      {
         id: 'task_mobile_done',
         task_type_key: 'dispatch_exception_review',
         resource_type: 'route_stop',
@@ -317,6 +330,14 @@ describe('DispatchModule lifecycle wiring', () => {
           mobile_v2_reassign_request: true,
           source_route_run_id: 'run_1',
         },
+      },
+      {
+        id: 'task_other_review',
+        task_type_key: 'dispatch_exception_review',
+        resource_type: 'route_stop',
+        resource_id: 'stop_4',
+        status: 'open',
+        metadata: { source_route_run_id: 'run_1' },
       },
       {
         id: 'task_ndr',
@@ -330,6 +351,7 @@ describe('DispatchModule lifecycle wiring', () => {
 
     expect(fieldopsReassignRequestsForRun('run_1', tasks).map((task) => task.id)).toEqual([
       'task_mobile_pending',
+      'task_driver_request',
     ]);
     expect(fieldopsReassignRequestsForRun('run_2', tasks)).toEqual([]);
   });

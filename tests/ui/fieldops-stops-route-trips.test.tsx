@@ -22,11 +22,11 @@ import { MobileV2TripNavScreen, type MobileV2TripNavTrip } from "../../apps/fiel
 import { MobileV2TripDetailScreen, MobileV2TripsScreen } from "../../apps/fieldops/src/mobile-v2-trips-screen";
 import { createMemoryKeyValueStore } from "../../apps/fieldops/src/mobile-memory-store";
 
-jest.mock("react-native", () => jest.requireActual("react-native-web"));
+jest.mock("react-native", () => jest.requireActual("react-native-web"), { virtual: true });
 jest.mock("react-native-svg", () => {
   const Shape = () => null;
   return { __esModule: true, default: Shape, Circle: Shape, Defs: Shape, G: Shape, Path: Shape, Pattern: Shape, Rect: Shape, Text: Shape };
-});
+}, { virtual: true });
 
 const theme = MOBILE_V2_THEMES.light;
 const STOP = "1b6f4c0e-8a2d-4f37-9e15-3c7a0d2b9f01";
