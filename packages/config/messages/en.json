@@ -3215,6 +3215,7 @@
         "goHome": "Go to overview"
       },
       "empty": {
+        "title": "No shipments yet.",
         "description": "Shipments linked to your account will appear here.",
         "searchTitle": "No matching shipments found.",
         "searchDescription": "Check the reference or clear the search to view all your shipments."
