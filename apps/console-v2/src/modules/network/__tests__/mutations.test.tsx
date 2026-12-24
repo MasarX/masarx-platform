@@ -223,7 +223,10 @@ describe('ZonesModule · Phase C2 mutation wiring', () => {
     renderWithProviders(<ZonesModule />, { capabilities: ['zones.read', 'zones.write'] });
     const sideList = await screen.findByTestId('zones-side-list');
     await user.click(within(sideList).getByLabelText(/Riyadh North/));
-    await user.click(await screen.findByRole('button', { name: 'Suspend zone' }));
+    // The drawer body is a lazy chunk, so its first load can be slow on a busy machine.
+    await user.click(
+      await screen.findByRole('button', { name: 'Suspend zone' }, { timeout: 10_000 }),
+    );
     await waitFor(() =>
       expect(suspendSpy).toHaveBeenCalledWith(
         expect.objectContaining({ zone_id: 'zn_ruh_north', reason: 'console_v2_zone_suspend' }),

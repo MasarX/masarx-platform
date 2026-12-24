@@ -33,7 +33,6 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { fill, useT, useTCount } from '@/lib/i18n';
 import { lookupRow } from '@/lib/api';
-import type { ChipKind } from '@/components/Chip';
 import { zoneCountsAsActive, zoneCountsAsSuspended, zoneStatusOf } from './_zone-status';
 import { NetworkChip, useNetworkLabel } from './_network-labels';
 // W27 Cycle D Network closure (P2 #9): shared visual-band helper for the
