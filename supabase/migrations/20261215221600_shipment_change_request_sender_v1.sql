@@ -122,8 +122,8 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
-  IF NOT public.user_has_resource_capability_v1('shipments', 'read')
-     OR NOT public.user_has_resource_capability_v1('customer_shipment_changes', 'request') THEN
+  IF public.user_has_resource_capability_v1('shipments', 'read') IS NOT TRUE
+     OR public.user_has_resource_capability_v1('customer_shipment_changes', 'request') IS NOT TRUE THEN
     RAISE EXCEPTION 'shipment change request requires customer_shipment_changes.request capability'
       USING ERRCODE = '42501';
   END IF;
@@ -255,7 +255,8 @@ BEGIN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'request_type_disabled'));
   END IF;
 
-  -- The same status rule an operator amend would hit for this operation.
+  -- The status rule an operator amend would hit. A request changes nothing until an
+  -- operator reviews it, so a frozen route does not refuse the request itself.
   v_guard := public.shipment_operation_guard_state_v1(
     v_operation_policy,
     CASE v_request_type WHEN 'reschedule_date' THEN 'reschedule' ELSE 'address' END,

@@ -18,6 +18,7 @@ const { functionsForDeploy, loadRegistry } = require('../edge/functions-registry
 const { rendererInvocationEnvironment } = require('./integration.cjs');
 const { run } = require('./process.cjs');
 const { ClassifiedFailure, failureClass } = require('./diagnostics.cjs');
+const { captureIntegrationEdge } = require('./stack-diagnostics.cjs');
 const { checkDockerBindings, stackEnvironment } = require('../ci/nightly-local.cjs');
 const { loadLaneConfig, readSupabaseConfig } = require('../ops/ci/cloud-pool-db-local.js');
 const { readDisposableInviteCallback } = require('../../apps/shared/tenant-user-invite-origin');
@@ -54,32 +55,56 @@ const describeFailure = (step, error) =>
   `Disposable backend: ${step} failed: ${error?.[commandName] ? error[commandName] + ' ' : ''}${failureClass(error)}`;
 
 async function stop(workdir) {
-  if (!fs.existsSync(workdir)) return;
-  const project = fs.readFileSync(path.join(workdir, 'project'), 'utf8');
-  assert.match(project, /^journey-[a-f0-9]{16}$/);
-  if (fs.existsSync(path.join(workdir, 'started'))) {
-    await quiet(path.join(workdir, 'bin', 'supabase'),
-      ['stop', '--workdir', workdir, '--no-backup'], env, 120_000);
-    const filter = ['--filter', `label=com.supabase.cli.project=${project}`, '--quiet'];
-    assert(!(await quiet('docker', ['ps', '--all', ...filter])).trim(), 'Project containers remain after stop');
-    assert(!(await quiet('docker', ['volume', 'ls', ...filter])).trim(), 'Project volumes remain after stop');
-  }
-  if (fs.existsSync(path.join(workdir, 'network'))) {
-    const networks = await quiet('docker', ['network', 'ls', '--format', '{{.Name}}']);
-    if (networks.trim().split('\n').includes(project)) await quiet('docker', ['network', 'rm', project]);
-  }
-  if (fs.existsSync(path.join(workdir, 'shm-volume.json'))) {
-    const { shmDir, image } = JSON.parse(fs.readFileSync(path.join(workdir, 'shm-volume.json'), 'utf8'));
-    if (shmDir) {
-      await cleanupHostedTmpfsDir({
-        shmDir, image,
-        checked: (command, args, _cmdEnv, timeout, options) => quiet(command, args, env, timeout, options),
-        env, fsImpl: fs,
-      });
+  if (!fs.existsSync(workdir)) return true;
+  let step = 'stop: workspace';
+  try {
+    const project = fs.readFileSync(path.join(workdir, 'project'), 'utf8');
+    assert.match(project, /^journey-[a-f0-9]{16}$/);
+    const tmpfsFile = path.join(workdir, 'shm-volume.json');
+    if (fs.existsSync(path.join(workdir, 'started'))) {
+      step = 'stop: stack';
+      await quiet(path.join(workdir, 'bin', 'supabase'),
+        ['stop', '--workdir', workdir, '--no-backup'], env, 120_000);
+      const filter = ['--filter', `label=com.supabase.cli.project=${project}`];
+      step = 'stop: container check';
+      assert(!(await quiet('docker', ['ps', '--all', ...filter, '--quiet'])).trim(), 'Project containers remain after stop');
+      if (fs.existsSync(tmpfsFile)) {
+        // Docker volume prune skips volumes with mount options, so the CLI keeps the bind-backed replay volume.
+        step = 'stop: database tmpfs volume';
+        const volume = (await quiet('docker',
+          ['volume', 'ls', ...filter, '--filter', 'label=com.masarx.ci.tmpfs=true', '--quiet'])).trim();
+        if (volume) {
+          assert.equal(volume, 'supabase_db_' + project, 'Unexpected RAM-backed project volume');
+          await quiet('docker', ['volume', 'rm', volume]);
+        }
+      }
+      step = 'stop: volume check';
+      assert(!(await quiet('docker', ['volume', 'ls', ...filter, '--quiet'])).trim(), 'Project volumes remain after stop');
     }
+    if (fs.existsSync(path.join(workdir, 'network'))) {
+      step = 'stop: network';
+      const networks = await quiet('docker', ['network', 'ls', '--format', '{{.Name}}']);
+      if (networks.trim().split('\n').includes(project)) await quiet('docker', ['network', 'rm', project]);
+    }
+    if (fs.existsSync(tmpfsFile)) {
+      step = 'stop: database tmpfs directory';
+      const { shmDir, image } = JSON.parse(fs.readFileSync(tmpfsFile, 'utf8'));
+      if (shmDir) {
+        await cleanupHostedTmpfsDir({
+          shmDir, image,
+          checked: (command, args, _cmdEnv, timeout, options) => quiet(command, args, env, timeout, options),
+          env, fsImpl: fs,
+        });
+      }
+    }
+    step = 'stop: workspace';
+    fs.rmSync(workdir, { recursive: true });
+  } catch (error) {
+    console.error(describeFailure(step, error));
+    return false;
   }
-  fs.rmSync(workdir, { recursive: true });
   console.log('Disposable backend teardown: PASS');
+  return true;
 }
 
 function disposableAuthConfig(workdir, jwtSecret) {
@@ -102,17 +127,58 @@ function disposableAuthConfig(workdir, jwtSecret) {
   return [...auth, '[auth.email.template.recovery]', 'content_path = "./' + templatePath + '"'];
 }
 
-async function checkEdgeHealth(url, name, headers) {
+async function rendererCounters(project, since) {
+  try {
+    const { edgeLogs, gatewayLogs, lifecycle } = await captureIntegrationEdge({ project, env, since });
+    // Docker events use --since, but the classified logs also include earlier startup messages.
+    const start = Date.parse(since);
+    const count = (rows, kind) => rows?.filter(row => row.kind === kind && Date.parse(row.at) >= start).length;
+    const exits = service => lifecycle?.filter(row => row.service === service && row.action === 'die').length;
+    return {
+      gatewayTimeouts: count(gatewayLogs, 'upstream_timeout'),
+      workerBootFailures: count(edgeLogs, 'worker_boot'),
+      workerShutdowns: count(edgeLogs, 'worker_shutdown'),
+      edgeExits: exits('edge'),
+      gatewayExits: exits('gateway'),
+    };
+  } catch {
+    // Omit unavailable counters and preserve the probe failure.
+    return {};
+  }
+}
+
+async function checkEdgeHealth(url, name, headers, project) {
   const { dev_smoke: smoke } = require('../../config/edge/functions.json');
   const { method, status: expectedStatus, field, value } = smoke[name];
-  const result = await fetch(`${url}/functions/v1/${name}`, {
-    method, headers, redirect: 'error', signal: AbortSignal.timeout(5_000),
-  });
-  if (result.status !== expectedStatus) {
-    await result.body?.cancel();
-    throw new ClassifiedFailure('Edge function health check failed', `HTTP ${result.status}`);
+  const since = new Date().toISOString();
+  const started = performance.now();
+  let phase = 'await-headers';
+  let status;
+  try {
+    const result = await fetch(`${url}/functions/v1/${name}`, {
+      method, headers, redirect: 'error', signal: AbortSignal.timeout(5_000),
+    });
+    phase = 'check-status';
+    assert(Number.isInteger(result.status) && result.status >= 100 && result.status <= 599);
+    status = result.status;
+    if (status !== expectedStatus) {
+      phase = 'cancel-body';
+      await result.body?.cancel();
+      phase = 'check-status';
+      throw new ClassifiedFailure('Edge function health check failed', `HTTP ${status}`);
+    }
+    phase = 'read-json';
+    const body = await result.json();
+    phase = 'check-body';
+    assert(body?.[field] === value, 'Unexpected Edge function health response');
+  } catch (error) {
+    if (name === labelRenderer) {
+      const elapsedMs = Math.round(performance.now() - started);
+      const counters = await rendererCounters(project, since);
+      console.error('Disposable backend: label renderer probe ' + JSON.stringify({ phase, elapsedMs, status, ...counters }));
+    }
+    throw error;
   }
-  assert((await result.json())?.[field] === value, 'Unexpected Edge function health response');
 }
 
 async function start(workdir, withDownloadSigner, requestedFunctions, { deterministicLoopbackAuth = false } = {}) {
@@ -180,11 +246,12 @@ async function start(workdir, withDownloadSigner, requestedFunctions, { determin
     const ports = await hostedStackPorts(undefined, withInviteMailbox);
     step = 'prepare: Docker data root';
     const dockerRoot = (await quiet('docker', ['info', '--format', '{{.DockerRootDir}}'])).trim();
+    const imageSummary = {};
     const imageFailures = [];
     const [cliResult, imagesResult] = await Promise.allSettled([
       installHostedCli(quiet, env, workdir, bin),
       prepareImages(pins, { env, checked: quiet, timed: (_, action) => action(),
-        summary: {}, dockerRoot, quiet: true, onImageFailure(pin, error) {
+        summary: imageSummary, dockerRoot, cacheRoot: process.env.RUNNER_TEMP, quiet: true, onImageFailure(pin, error) {
           const image = /^[a-z0-9]+(?:[._/-][a-z0-9]+)*$/.test(pin.image) ? pin.image : 'unknown';
           imageFailures.push(describeFailure(`prepare: image ${image}`, error));
         } }),
@@ -197,6 +264,8 @@ async function start(workdir, withDownloadSigner, requestedFunctions, { determin
       for (const message of imageFailures) console.error(message);
       return false;
     }
+    const cachedImages = imageSummary.images.filter(({ served }) => served === 'cache').length;
+    console.log(`Disposable backend image archives: ${cachedImages}/${pins.length} loaded from cache`);
     step = 'start: stack configuration';
     const jwtSecret = deterministicLoopbackAuth ? deterministicLoopbackJwtSecret() : randomBytes(32).toString('hex');
     const edgeEnv = withEdgeRuntime ? {
@@ -358,7 +427,7 @@ async function start(workdir, withDownloadSigner, requestedFunctions, { determin
       // The gateway accepts this JWT. The worker must reject the missing invocation token.
       await checkEdgeHealth(SUPABASE_URL, labelRenderer, {
         apikey: SUPABASE_ANON_KEY, authorization: `Bearer ${edgeEnv.LABEL_RENDERER_GATEWAY_JWT}`,
-      });
+      }, project);
       console.log('Label renderer health: PASS');
     }
     step = 'start: connection binding';
@@ -404,8 +473,9 @@ async function main() {
   const edgeFunctions = options.slice(index);
   if (command === 'start' && edgeFunctions.every(name => !name.startsWith('-'))) {
     if (!await start(workdir, withDownloadSigner, edgeFunctions, { deterministicLoopbackAuth })) process.exitCode = 1;
-  } else if (command === 'stop' && options.length === 0) await stop(workdir);
-  else {
+  } else if (command === 'stop' && options.length === 0) {
+    if (!await stop(workdir)) process.exitCode = 1;
+  } else {
     const usage = 'start [--download-signer] [--deterministic-loopback-auth] [edge-function ...] or stop';
     throw new ClassifiedFailure(`Expected ${usage}`, `expected ${usage}`);
   }

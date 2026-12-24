@@ -29,6 +29,7 @@ name: Console V2 Auth stack proof
       - 'scripts/ci-hosted/docker-images.cjs'
       - 'scripts/ci-hosted/fieldops-fixture.cjs'
       - 'scripts/ci-hosted/file-cost.cjs'
+      - 'scripts/ci-hosted/hook-tools.cjs'
       - 'scripts/ci-hosted/images.cjs'
       - 'scripts/ci-hosted/integration-timings.json'
       - 'scripts/ci-hosted/integration.cjs'
@@ -39,6 +40,7 @@ name: Console V2 Auth stack proof
       - 'scripts/ci-hosted/pgtap-exceptions.cjs'
       - 'scripts/ci-hosted/pgtap-timings.json'
       - 'scripts/ci-hosted/pgtap.cjs'
+      - 'scripts/ci-hosted/playwright-terminal.cjs'
       - 'scripts/ci-hosted/process.cjs'
       - 'scripts/ci-hosted/rollback.cjs'
       - 'scripts/ci-hosted/shard-completeness.cjs'
@@ -136,12 +138,18 @@ jobs:
           GITHUB_SHA="$GITHUB_WORKFLOW_SHA" node ../workflow/scripts/ci-hosted/console-v2-auth-qualification.cjs --stack-only
       - name: Retain the stack proof
         if: ${{ !cancelled() && steps.proof.outcome != 'skipped' }}
+        id: upload_console_v2_auth_stack
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: console-v2-auth-stack-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json
           if-no-files-found: error
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_auth_stack.outcome == 'failure'
+        run: exit 1
       - name: Check evidence from a timed-out proof
         id: timeout-proof
         timeout-minutes: 1
@@ -168,9 +176,15 @@ jobs:
           grep -Fq '"code": "TIMEOUT_OR_LIMIT"' "$GITHUB_STEP_SUMMARY"
       - name: Retain the timeout proof
         if: ${{ !cancelled() && steps.timeout-proof.outcome != 'skipped' }}
+        id: upload_console_v2_auth_stack_timeout
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: console-v2-auth-stack-timeout-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/console-auth-timeout/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json
           if-no-files-found: error
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_auth_stack_timeout.outcome == 'failure'
+        run: exit 1

@@ -487,7 +487,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     rowDeepLink,
   } = props;
 
-  const { fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
+  const { dir: textDirection, fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
   // The default view keeps its stored English seed name; show it in the active language.
   const viewName = (id: string, v: { name?: string }) => (id === 'default' ? t('shell.table.defaultView') : v.name || id);
   const { hasCapability } = useIdentity();
@@ -1290,6 +1290,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     const cls = [
       c.align === 'right' ? 'cell-num' : '',
       c.mono ? 'mono' : '',
+      c.format === 'datetime' || c.format === 'date' ? 'cell-date' : '',
       isEditableCell ? 'is-editable' : '',
     ]
       .filter(Boolean)
@@ -1312,6 +1313,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       );
     }
 
+    const content = renderCellContent(c, r);
+    const isolate =
+      textDirection === 'rtl' && c.mono && (typeof content === 'string' || typeof content === 'number');
     return (
       <td
         key={c.key}
@@ -1326,7 +1330,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
             : undefined
         }
       >
-        {renderCellContent(c, r)}
+        {isolate ? <bdi>{content}</bdi> : content}
       </td>
     );
   }
@@ -1954,14 +1958,13 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     <div
       ref={wrapRef}
       className="dt-wrap"
-      tabIndex={0}
       data-density={density || undefined}
       style={wrapStyle}
     >
       {renderToolbar()}
       {renderFilterRow()}
       {renderBulkBar()}
-      <div ref={tableHostRef} className="dt">
+      <div ref={tableHostRef} className="dt" tabIndex={0}>
         <table className="dt__table">
           {renderHeader()}
           {renderBody()}

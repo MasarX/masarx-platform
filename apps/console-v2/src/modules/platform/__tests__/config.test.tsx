@@ -3,7 +3,7 @@
 // "Compare scopes" + "Request change" CTAs work end-to-end.
 
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 import { ConfigModule } from '@/modules/platform/config';
 import * as ds from '@/lib/data-source';
@@ -492,10 +492,13 @@ describe('ConfigModule', () => {
     // Default cat is `pod.required_evidence` → allowed scopes are
     // global, tenant, client, sender, resource (5 boxes).
     // Each ScopeBox has a "G/T/C/S/R" rank letter as a span — assert at least 4 are present.
-    expect(screen.getByText(/Global/)).toBeInTheDocument();
-    expect(screen.getByText(/Tenant/)).toBeInTheDocument();
-    expect(screen.getByText(/Client/)).toBeInTheDocument();
-    expect(screen.getByText(/Sender/)).toBeInTheDocument();
+    // Scope to the modal body: the page's LadderViz also shows localized scope
+    // rule names (for example "Tenant rule") outside the modal.
+    const modal = within(compareScopes);
+    expect(modal.getByText(/Global/)).toBeInTheDocument();
+    expect(modal.getByText(/Tenant/)).toBeInTheDocument();
+    expect(modal.getByText(/Client/)).toBeInTheDocument();
+    expect(modal.getByText(/Sender/)).toBeInTheDocument();
   });
 
   it('surfaces compare-scope failures without demo or synthetic wording', async () => {

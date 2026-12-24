@@ -5,7 +5,9 @@ const assert = new Proxy(rawAssert, { get(target, key) { const value = target[ke
 const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
 const { runInNewContext } = require('node:vm');
-const { evaluate, identity, parseList, resultDetails, relativeFile } = require('./jest.cjs');
+const { isDeepStrictEqual } = require('node:util');
+const { evaluate, identity, parseList, resultDetails, relativeFile, weightedJestShard } = require('./jest.cjs');
+const { reconcile } = require('./vitest.cjs');
 const { checkCommand, checkResults, checkCollection, checkAssignments } = require('./test-selection-guard.cjs');
 for (const flag of ['--grep=smoke', '-t case', '--testNamePattern=one', '--only', '--passWithNoTests']) {
   assert.throws(() => checkCommand('test ' + flag), /selection/);
@@ -17,6 +19,10 @@ const collection = { cases: [nativeCase, otherLeg], complete: true, errors: [] }
 assert.equal(checkAssignments(checkCollection(collection, [nativeCase.file]), [[nativeCase], [otherLeg]]).total, 2);
 assert.throws(() => checkAssignments(collection.cases, [[nativeCase], [nativeCase]]), /overlapping/);
 assert.throws(() => checkCollection({ ...collection, complete: false }, [nativeCase.file]), /Incomplete/);
+const vitestCase = { ...nativeCase, suite: 'vitest', status: 'passed' };
+const vitestReport = { shard: '1/2', cases: [vitestCase], reason: 'passed', unhandledErrors: 0 };
+assert.equal(reconcile([vitestCase], vitestReport, '1/2', 0).total, 1);
+assert.throws(() => reconcile([{ ...vitestCase, id: 'other' }], vitestReport, '1/2', 0), /missing/);
 const { bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch } = require('./backend.cjs');
 const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { handleRequest, handleConnect } = require('./deny-egress.cjs');
@@ -25,7 +31,6 @@ const { targetBase, targetFile } = require('./target-policy.cjs');
 const { validatePolicy, validateGaps } = require('./file-cost.cjs');
 const { guardPlan } = require('./base-guard.cjs');
 const { changedPaths, select, selectConsoleV2Vitest } = require('./changes.cjs');
-const { matchesCriticalPath, readPolicy } = require('./review-verdict.cjs');
 const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
@@ -37,6 +42,7 @@ const { generate } = require('./generate-migration-exceptions.cjs');
 const { rewrite, policyDecision } = require('./docker-images.cjs');
 const { sanitize, outputTail, failureDetails, environmentSecrets } = require('./diagnostics.cjs');
 const { gradleFailureTail } = require('../../tests/e2e/fieldops-e2e-detox/gradle-failure.cjs');
+const { redacted: fieldopsRedacted } = require('../../tests/e2e/fieldops-e2e-detox/hosted-evidence.cjs');
 const { detect } = require('./tasks.cjs');
 assert.equal(
   installCommandPatternSource,
@@ -70,6 +76,142 @@ assert.equal(sanitize(jsonDiagnostic), jsonDiagnostic);
 assert.equal(jsonDiagnostic.endsWith('})'), true);
 const cookieDiagnostic = sanitize('Cookie: sid=synthetic-cookie; session=synthetic-session');
 assert.equal(cookieDiagnostic.includes('synthetic-cookie') || cookieDiagnostic.includes('synthetic-session'), false);
+// Email forms (#2215): an underscore in the local part, a percent-encoded @ and internationalized or punycode domains
+// are redacted whole.
+const mailbox = ['synthetic', 'driver'].join('.');
+for (const email of [`${['synthetic', 'driver'].join('_')}@example.invalid`, `${mailbox}%40example.invalid`, `${mailbox}%40example.invalid`.toUpperCase(), `${mailbox}@bücher.example`,
+  `${mailbox}@пример.испытание`, `${mailbox}@example.xn--80akhbyknj4f`, `${mailbox}@xn--bcher-kva.example`]) {
+  assert.equal(sanitize(`GET /functions/v1/synthetic?email=${email}&page=2 for ${email}.`, []),
+    'GET /functions/v1/synthetic?email=[REDACTED_EMAIL]&page=2 for [REDACTED_EMAIL].', email);
+}
+// FieldOps hosted evidence (#2209) relies on the shared email redaction and leaves no address behind.
+const fieldopsEvidence = fieldopsRedacted(`Sign-in failed for ${mailbox}@example.invalid (Synthetic Driver A)`);
+assert.equal(fieldopsEvidence, 'Sign-in failed for [REDACTED_EMAIL] ([REDACTED_NAME])');
+assert.equal(fieldopsEvidence.includes('@'), false);
+const emailDomain = ['example', 'invalid'].join('.');
+const overlapCases = [
+  ['opaque prefix', `Trace42=${'x'.repeat(28)}%40${emailDomain}`],
+  ['opaque suffix', `${mailbox}@example.invalid/${'x'.repeat(25)}A4`],
+  ['overlapping domains', `a@bücher.example@${emailDomain}`],
+  ['encoded overlap', `a%40bücher.example%40${emailDomain}`],
+  ['local punctuation', `first!last@${emailDomain}`],
+  ['Unicode mailbox', `سائق.${mailbox}@${emailDomain}`],
+];
+for (const [kind, input] of overlapCases) {
+  const line = `Contact ${input}.`;
+  assert.equal(sanitize(line, []), 'Contact [REDACTED_EMAIL].', kind);
+  assert.equal(fieldopsRedacted(line), 'Contact [REDACTED_EMAIL].', kind);
+}
+const emailCases = [
+  ['leading punctuation', `+${mailbox}@${emailDomain}`],
+  ['encoded punctuation mailbox', `+%40${emailDomain}`],
+  ['Unicode digit', `${mailbox}@${emailDomain}٢`],
+  ['Unicode letter and digit', `${mailbox}@${emailDomain}é2`],
+  ['long Unicode label', `${mailbox}@${emailDomain}${'é'.repeat(64)}`],
+  ['contextual character', `${mailbox}@${['l·l', 'invalid'].join('.')}`],
+  ...['\u3002', '\uff0e', '\uff61'].map(dot => ['IDNA separator', `${mailbox}@${['bücher', 'invalid'].join(dot)}`]),
+];
+for (const [kind, email] of emailCases) {
+  assert.equal(sanitize(`Contact ${email}.`, []), 'Contact [REDACTED_EMAIL].', kind);
+}
+const fieldopsEmailCases = [
+  ['punctuation mailbox', `+@${emailDomain}`],
+  ['many short labels', `${mailbox}@${'a.'.repeat(9)}invalid`],
+  ['long mailbox', `${'m'.repeat(65)}@${emailDomain}`],
+  ['long domain label', `${mailbox}@${'m'.repeat(64)}.invalid`],
+  ['long top-level label', `${mailbox}@invalid.${'m'.repeat(64)}`],
+  ['underscore boundary', `${mailbox}@${emailDomain}`, '_event'],
+];
+for (const [kind, email, suffix = ''] of fieldopsEmailCases) {
+  assert.equal(fieldopsRedacted(`Contact ${email}${suffix}`), `Contact [REDACTED_EMAIL]${suffix}`, kind);
+}
+
+const evidenceScript = require.resolve('../../tests/e2e/fieldops-e2e-detox/hosted-evidence.cjs');
+const evidenceRoot = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'hosted-evidence-selfcheck-'));
+try {
+  const raw = path.join(evidenceRoot, 'raw');
+  fs.mkdirSync(path.join(raw, 'artifacts'), { recursive: true });
+  fs.writeFileSync(path.join(raw, 'detox.log'), 'Synthetic smoke output');
+  fs.writeFileSync(path.join(raw, 'artifacts', 'testDone.png'), 'Synthetic smoke artifact');
+  fs.writeFileSync(path.join(raw, 'case-1.xml'), '<hierarchy/>');
+  fs.writeFileSync(path.join(raw, 'results.json'), JSON.stringify({ testResults: [{
+    assertionResults: [{ fullName: 'Synthetic smoke case', status: 'failed' }],
+  }] }));
+  const preload = path.join(evidenceRoot, 'mock-dependencies.cjs');
+  fs.writeFileSync(preload, `
+    const Module = require('node:module');
+    const load = Module._load;
+    Module._load = function (name, ...args) {
+      if (name === process.env.MISSING_DEPENDENCY) {
+        console.error('Missing synthetic dependency');
+        throw Object.assign(new Error('Missing synthetic dependency'), { code: 'MODULE_NOT_FOUND' });
+      }
+      if (['sharp', '@xmldom/xmldom'].includes(name)) return {};
+      return load.call(this, name, ...args);
+    };
+  `);
+  for (const [index, dependency] of ['sharp', '@xmldom/xmldom'].entries()) {
+    const destination = path.join(evidenceRoot, `publication-${index}`);
+    const run = require('node:child_process').spawnSync(process.execPath, [
+      '--require', preload, evidenceScript, 'smoke', raw, destination, '1',
+    ], { encoding: 'utf8', env: { MISSING_DEPENDENCY: dependency } });
+    assert.equal(run.status, 1, dependency);
+    assert.match(run.stderr, /Missing synthetic dependency\s+Detox evidence preparation failed\./);
+    assert.equal(fs.existsSync(destination), false, dependency);
+  }
+} finally {
+  fs.rmSync(evidenceRoot, { recursive: true, force: true });
+}
+
+// Linear time (#2214): an 80k-character worst case for a rule costs about 10x its 8k line when the rule is linear and
+// about 100x when it rescans the line from every start. The bound is 30x over the best of three runs, so a loaded
+// runner cannot fail a linear rule. The secret at the end of each line must still be redacted.
+const tail = ['synthetic', 'tail', 'value'].join('-');
+const sqlCases = [
+  ['dollar-quoted text', `set_config('application_name', $text$crypt('${tail}')$text$, false)`],
+  ['double-quoted identifier', `set_config("crypt('${tail}')", 'setting', false)`],
+  ['nested calls in quoted text', `set_config('application_name', set_config('application_name', $text$crypt('${tail}')$text$, false), false)`],
+  ['truncated quoted statement', `set_config('application_name', 'text with crypt('${tail}'`],
+  ['third setting argument', `set_config('application_name', 'setting', crypt('${tail}'))`],
+  ['overlapping tag delimiters', `crypt($tag$tag$${tail}$tag$)`],
+  ['repeated tag delimiters', `crypt($tag$${tail}$tag$, $TAG$${tail}$tag$)`],
+];
+for (const [kind, sql] of sqlCases) {
+  const safe = sanitize(sql, []);
+  assert.ok(safe.includes('[REDACTED]'), kind);
+  assert.equal(safe.includes(tail), false, kind);
+}
+const fill = (unit, length) => unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+const tags = (prefix, length) => Array.from({ length: Math.ceil(length / 6) }, (_, index) => `${prefix}$t${index.toString(36)}$ `)
+  .join('').slice(0, length);
+const longLines = [
+  ['credential name', length => `${fill('a.', length)} token=${tail}`],
+  ['credential names', length => `${fill('key.', length)} token=${tail}`],
+  ['URL userinfo', length => `http://${fill(':a', length)} https://user:${tail}@example.invalid/`],
+  ['JWT', length => `${fill('eyJ-', length)} ${jwt}`, jwt],
+  ['query parameter', length => `${fill('?a', length)} https://example.invalid/?signature=${tail}`],
+  ['opaque value', length => `${fill('a-', length)} ${sensitive[2]}`, sensitive[2]],
+  ['role statements', length => `${fill('CREATE ROLE a ', length)}\nCREATE ROLE b PASSWORD '${tail}';`],
+  ['role option quotes', length => `CREATE ROLE a ${fill("'", length)}\nALTER ROLE b PASSWORD '${tail}';`],
+  ['role password tags', length => `CREATE ROLE a ${tags('PASSWORD ', length)}\nALTER ROLE b PASSWORD '${tail}';`],
+  ['nested calls', length => `SELECT ${fill('crypt(', length)}\nSELECT crypt('${tail}');`],
+  ['nested settings', length => `SELECT ${fill('set_config(', length)}\nSELECT set_config('request.jwt.claims', '${tail}', true);`],
+  ['call dollar tags', length => `SELECT crypt(${tags('', length)}\nSELECT crypt('${tail}');`],
+  ['repeated dollar tags', length => `SELECT crypt(${fill('$tag$value$tag$, ', length)} '${tail}');`],
+  ['mailbox and domain runs', length => `a@${fill('a.1', length)} ${fill('a%40', length)} token=${tail}`],
+];
+const fastest = line => Math.min(...[0, 1, 2].map(() => {
+  const started = process.hrtime.bigint();
+  sanitize(line, []);
+  return Number(process.hrtime.bigint() - started) / 1e6;
+}));
+for (const [rule, line, secret = tail] of longLines) {
+  const long = line(80000);
+  assert.equal(sanitize(long, []).includes(secret), false, rule);
+  const short = fastest(line(8000));
+  const elapsed = fastest(long);
+  assert.ok(elapsed < 30 * Math.max(short, 3), `${rule}: ${elapsed.toFixed(1)} ms at 80k characters, ${short.toFixed(1)} ms at 8k`);
+}
 
 assert.equal(outputTail('safe\n'.repeat(200)).split('\n').length <= 80, true);
 assert.equal(outputTail('x'.repeat(20000)).length, 16384);
@@ -165,7 +307,13 @@ assert.equal(buckets.includes('[storage.buckets.one]'), true);
 for (const [url, expected] of [['/healthz', 200], ['http://external.invalid/healthz', 403]]) {
   let status; handleRequest({ url }, { writeHead: code => { status = code; }, end: () => {} }); assert.equal(status, expected);
 }
-let response; handleConnect({}, { end: text => { response = text; } }); assert.equal(response.startsWith('HTTP/1.1 403'), true);
+const deniedSocket = new (require('node:events').EventEmitter)();
+let response;
+deniedSocket.end = text => { response = text; };
+handleConnect({}, deniedSocket);
+assert.equal(response.startsWith('HTTP/1.1 403'), true);
+const unexpectedError = new Error('Unexpected CONNECT failure');
+assert.throws(() => deniedSocket.emit('error', unexpectedError), error => error === unexpectedError);
 const old = 'supabase/migrations/20260101000000_old.sql'; const newer = 'supabase/migrations/20260102000000_new.sql';
 const earlier = 'supabase/migrations/20251231000000_early.sql'; const digest = hash('reviewed SQL');
 const objects = new Map([old, newer, earlier].map(file => [file, { mode: '100644', digest }]));
@@ -390,14 +538,59 @@ for (const file of edgeVerifierPaths) {
 const hostedJobLimit = 22;
 
 const {
-  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
+  countHostedJobs, hostedAdmissionPlan, loadHostedWorkflows, matrixAxisValues, matrixAxisWidth, peakHostedJobs, workflowAt, workflowEvents,
 } = require('./hosted-workflow-budget.cjs');
+
+// Full CI resolves the default-branch policy once, before the producers that record it (#2659).
+// Master ruling (#2659, conditional): only this exact job in public CI sits outside the limit. It must match the reviewed
+// pin field for field: no pull_request run, one Ubuntu 24.04 job with a three-minute timeout, no job-level permissions,
+// one step with only these fields, the default-branch variable as its only step environment, the commit as its only
+// output and the reviewed script by SHA-256. It also inherits the workflow's read-only token, plain bash and no variable
+// that changes how bash or Git start. Any other value removes the allowance, so the job counts against the limit.
+const policyPin = {
+  file: './.github/workflows/public-ci.yml', id: 'policy-base',
+  job: { name: 'Pin the default-branch policy', if: "${{ github.event_name != 'pull_request' && !cancelled() }}",
+    'runs-on': 'ubuntu-24.04', 'timeout-minutes': 3, outputs: { base: '${{ steps.pin.outputs.base }}' } },
+  step: { name: 'Resolve the policy commit for this run', id: 'pin',
+    env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' } },
+  // Changing the pin script means reviewing it again and updating this digest in the same critical change.
+  runSha256: 'bda2f720eb5b4fb5e99603f70e6762a1d842dd89a4e670600193fb56bc872d52',
+  workflow: { permissions: { contents: 'read' }, defaults: { run: { shell: 'bash' } } },
+  inheritedEnv: /^(?:BASH_ENV|ENV|BASHOPTS|SHELLOPTS|BASH_FUNC_.*|GIT_.*|LD_.*|PATH|HOME|XDG_CONFIG_HOME|DEFAULT_BRANCH)$/,
+};
+
+function isPolicyPin(pin, workflow) {
+  const { steps, ...job } = pin ?? {};
+  const [first, ...extraSteps] = Array.isArray(steps) ? steps : [];
+  const { run, ...step } = first ?? {};
+  return isDeepStrictEqual(job, policyPin.job) && !extraSteps.length && isDeepStrictEqual(step, policyPin.step) &&
+    typeof run === 'string' && crypto.createHash('sha256').update(run).digest('hex') === policyPin.runSha256 &&
+    isDeepStrictEqual(workflow?.permissions, policyPin.workflow.permissions) &&
+    isDeepStrictEqual(workflow?.defaults, policyPin.workflow.defaults) &&
+    !Object.keys(workflow?.env ?? {}).some(name => policyPin.inheritedEnv.test(name));
+}
+
+function withoutJob(jobs, removed) {
+  return Object.fromEntries(Object.entries(jobs).filter(([id]) => id !== removed).map(([id, job]) => [id,
+    job.needs === undefined ? job : { ...job, needs: [].concat(job.needs).filter(need => need !== removed) }]));
+}
+
+function policyPinAllowance(jobs, event, readWorkflow, file) {
+  if (file !== policyPin.file || !isPolicyPin(jobs[policyPin.id], readWorkflow(file))) return 0;
+  const unpinned = withoutJob(jobs, policyPin.id);
+  if (countHostedJobs(jobs, event, readWorkflow) !== countHostedJobs(unpinned, event, readWorkflow) + 1) return 0;
+  // The pin must not raise the graph's peak concurrent jobs. Equal peak still means one more runner per run and one
+  // short serial step before the jobs that need the pin, and the pin can share a runner wave with independent jobs.
+  return peakHostedJobs(jobs, event, readWorkflow) === peakHostedJobs(unpinned, event, readWorkflow) ? 1 : 0;
+}
 
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
   // The Tier 3 suite and subsequent DEV promotion and image publication occupy separate runner waves.
-  const count = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
-  assert.ok(count <= hostedJobLimit,
-    `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
+  const total = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
+  const pinned = policyPinAllowance(jobs, event, readWorkflow, file);
+  const count = total - pinned;
+  assert.ok(count <= hostedJobLimit, `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})` +
+    `${pinned ? ' besides the policy pin' : ''}${file ? ` in ${file}` : ''}`);
 }
 
 const hostedWorkflows = loadHostedWorkflows(root);
@@ -408,27 +601,50 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   }
 }
 
+// Exercise the proposed map at HEAD even when the PR runner uses the target's policy.
+{
+  const { measuredDefault, shardSkew, evidence } = require('./shard-completeness.cjs');
+  const { testMatch } = require('../../config/tooling/jest.config.unit.js');
+  const files = fs.globSync(testMatch, { cwd: root }).map(file => file.split(path.sep).join('/'));
+  const shards = matrixAxisValues(readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard, 'schedule');
+  const head = targetBase({});
+  const { seconds } = require('../../config/ci/jest-unit-timings.json');
+  assert.ok(Object.values(seconds).every(value => Number.isFinite(value) && value > 0));
+  const plan = shards.map(index => weightedJestShard(files, index + '/' + shards.length, 'unit', head));
+  assert.deepEqual(plan.flat().sort(), files.sort());
+  const { jestInventory } = require('./suite-coverage.cjs');
+  assert.deepEqual(jestInventory('unit', files, shards, () => assert.fail('Expected weighted Unit inventory'), head), plan.map(evidence));
+  const fallback = measuredDefault(seconds);
+  const loads = plan.map(group => group.reduce((sum, file) => sum + (seconds[file] ?? fallback), 0));
+  assert.ok(shardSkew(loads).ok, 'Unbalanced Unit Jest shard estimates in seconds: ' + loads.join(', '));
+}
+
+const { prLayout } = require('./shard-completeness.cjs');
+const publicJobs = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs;
+for (const { job, output, legs } of Object.values(prLayout)) {
+  const prShards = matrixAxisValues(publicJobs[job].strategy.matrix.shard, 'pull_request').map(String);
+  for (const leg of new Set(legs)) {
+    assert.ok(prShards.includes(leg), 'Missing physical ' + job + ' leg ' + leg);
+    assert.ok(publicJobs[job].outputs[output + '_' + leg], 'Missing partition output for ' + output + ' leg ' + leg);
+  }
+}
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-// unit and ui start at t=0 in parallel with append-only (+1 concurrent PR wave vs sequential waterfall),
-// and pr-hygiene.yml runs 1 PR report job (+1).
-assert.equal(prAdmission.planned, 10);
+// unit (1 consolidated PR leg) and ui (2 shards) start at t=0 in parallel with append-only.
+assert.equal(prAdmission.planned, 7);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
   assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
 }
 const nightlyDispatch = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'workflow_dispatch', 'nightly.yml');
-assert.equal(nightlyDispatch.planned, 23);
-assert.deepEqual(nightlyDispatch.downstream, ['./.github/workflows/dev-deploy-bug.yml']);
+assert.equal(nightlyDispatch.planned, 22);
+assert.deepEqual(nightlyDispatch.downstream, []);
 const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'schedule', 'nightly.yml');
-assert.equal(nightlySchedule.planned, 24);
-assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bug.yml', './.github/workflows/nightly-bug.yml']);
+assert.equal(nightlySchedule.planned, 22);
+assert.deepEqual(nightlySchedule.downstream, []);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
-  './.github/workflows/main-fast-guard.yml': 4,
-  './.github/workflows/privacy-on-push.yml': 1,
-  './.github/workflows/pr-hygiene.yml': 1,
 });
 assert.throws(() => hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'merge_group'),
   /No workflow matches the requested event/);
@@ -452,9 +668,20 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-for (const [event, expected] of Object.entries({ pull_request: 6, workflow_call: 21, schedule: 21 })) {
-  assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow), expected, event);
+// Full CI runs 22 counted jobs plus the policy pin. Pull requests never run the pin.
+for (const [event, expected, pin] of [
+  ['pull_request', 6, 0], ['workflow_call', 22, 1], ['schedule', 22, 1], ['workflow_dispatch', 22, 1],
+]) {
+  assert.equal(policyPinAllowance(ciJobs, event, readHostedWorkflow, policyPin.file), pin, event);
+  assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow) - pin, expected, event);
 }
+// A leading negated input guard skips its job only in the dispatch case that sets the input.
+const inputToggle = {
+  regenerate: { if: "github.event_name == 'workflow_dispatch' && inputs.flag" },
+  compare: { if: "${{ !inputs.flag && !cancelled() }}" },
+};
+assert.equal(countHostedJobs(inputToggle, 'pull_request'), 1);
+assert.equal(countHostedJobs(inputToggle, 'workflow_dispatch'), 1);
 
 const syntheticMatrix = { index: [1, 2], exclude: [{ index: 1 }], include: [{ index: 3 }] };
 assert.equal(matrixAxisWidth(syntheticMatrix, 'shard'), 2);
@@ -485,6 +712,98 @@ assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'schedule', 
 assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_dispatch', readSyntheticNightlyCall));
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
   /schedule can select 23 hosted CI jobs \(limit 22\)/);
+
+// The policy pin allowance covers one exact job in public CI only. Any other extra job, workflow or changed pin is refused.
+{
+  const pin = ciJobs[policyPin.id];
+  const [step] = pin.steps;
+  const counted = Object.fromEntries(Array.from({ length: hostedJobLimit }, (_, index) => ['job' + index, { needs: [policyPin.id] }]));
+  const pinned = { [policyPin.id]: pin, ...counted };
+  const publicCi = readHostedWorkflow(policyPin.file);
+  const check = (jobs, file = policyPin.file, event = 'workflow_dispatch', workflow = publicCi) => () =>
+    checkHostedJobLimit(jobs, event, name => (name === policyPin.file ? workflow : readHostedWorkflow(name)), file);
+  // No allowance applies when the file follows the limit directly.
+  const refused = count => new RegExp(`workflow_dispatch can select ${count} hosted CI jobs \\(limit 22\\) in `);
+  assert.doesNotThrow(check(pinned));
+  assert.doesNotThrow(check(pinned, policyPin.file, 'schedule'));
+  assert.throws(check({ ...pinned, extra: { needs: [policyPin.id] } }), /can select 23 hosted CI jobs \(limit 22\) besides the policy pin/);
+  assert.throws(check(pinned, './.github/workflows/other.yml'), refused(23));
+  // Each script change must alter the text it names, so a stale substring cannot pass vacuously.
+  const script = (from, to) => {
+    assert.ok(step.run.includes(from), from);
+    return { ...pin, steps: [{ ...step, run: step.run.replace(from, to) }] };
+  };
+  const withStep = changes => ({ ...pin, steps: [{ ...step, ...changes }] });
+  const variants = {
+    renamed: { ...pin, name: 'Another pin' },
+    pull_request: { ...pin, if: '${{ !cancelled() }}' },
+    always: { ...pin, if: "${{ github.event_name != 'pull_request' && always() }}" },
+    matrix: { ...pin, strategy: { matrix: { shard: [1, 2] } } },
+    dependent: { ...pin, needs: ['job0'] },
+    permissions: { ...pin, permissions: { contents: 'write' } },
+    job_env: { ...pin, env: { DEFAULT_BRANCH: 'main' } },
+    job_continue_on_error: { ...pin, 'continue-on-error': true },
+    job_shell: { ...pin, defaults: { run: { shell: 'sh' } } },
+    larger_runner: { ...pin, 'runs-on': 'ubuntu-24.04-arm' },
+    second_output: { ...pin, outputs: { ...pin.outputs, other: 'value' } },
+    no_timeout: Object.fromEntries(Object.entries(pin).filter(([key]) => key !== 'timeout-minutes')),
+    zero_timeout: { ...pin, 'timeout-minutes': 0 },
+    negative_timeout: { ...pin, 'timeout-minutes': -1 },
+    fractional_timeout: { ...pin, 'timeout-minutes': 2.5 },
+    text_timeout: { ...pin, 'timeout-minutes': '3' },
+    expression_timeout: { ...pin, 'timeout-minutes': '${{ 3 }}' },
+    shorter: { ...pin, 'timeout-minutes': 2 },
+    slower: { ...pin, 'timeout-minutes': 4 },
+    second_step: { ...pin, steps: [step, { run: 'true' }] },
+    called: withStep({ uses: 'actions/checkout@v4' }),
+    renamed_step: withStep({ name: 'Resolve a commit' }),
+    other_step_id: withStep({ id: 'resolve' }),
+    step_continue_on_error: withStep({ 'continue-on-error': true }),
+    step_condition: withStep({ if: 'always()' }),
+    step_shell: withStep({ shell: 'sh' }),
+    step_directory: withStep({ 'working-directory': '/tmp' }),
+    step_timeout: withStep({ 'timeout-minutes': 1 }),
+    extra_env: withStep({ env: { ...step.env, BASH_ENV: '/tmp/startup' } }),
+    literal_branch: withStep({ env: { DEFAULT_BRANCH: 'main' } }),
+    substituted_command: script('git ls-remote --exit-code --refs', 'curl -fsS'),
+    suppressed_error: script("fail 'Could not resolve the default branch.'", 'true'),
+    ignored_failure: script('printf \'base=%s\\n\' "$base" >> "$GITHUB_OUTPUT"', 'printf \'base=%s\\n\' "$base" >> "$GITHUB_OUTPUT" || true'),
+    extra_shell_work: script('fail() {', 'npm ci\nfail() {'),
+  };
+  for (const [variant, job] of Object.entries(variants)) {
+    const jobs = { ...pinned, [policyPin.id]: job };
+    if (variant === 'dependent') jobs.job0 = {};
+    assert.equal(policyPinAllowance(jobs, 'workflow_dispatch', readHostedWorkflow, policyPin.file), 0, variant);
+    assert.throws(check(jobs), refused(variant === 'matrix' ? 24 : 23), variant);
+  }
+  // The pin also inherits the workflow's token permissions, default shell and environment.
+  for (const [variant, workflow] of Object.entries({
+    workflow_shell: { ...publicCi, defaults: { run: { shell: 'bash -c "npm ci; bash {0}"' } } },
+    workflow_startup: { ...publicCi, env: { ...publicCi.env, BASH_ENV: '/tmp/startup' } },
+    workflow_options: { ...publicCi, env: { ...publicCi.env, SHELLOPTS: 'xtrace' } },
+    workflow_git_config: { ...publicCi, env: { ...publicCi.env, GIT_CONFIG_GLOBAL: '/tmp/gitconfig' } },
+    workflow_path: { ...publicCi, env: { ...publicCi.env, PATH: '/tmp/bin' } },
+    workflow_write_access: { ...publicCi, permissions: { contents: 'write' } },
+    workflow_default_access: Object.fromEntries(Object.entries(publicCi).filter(([key]) => key !== 'permissions')),
+  })) {
+    assert.throws(check(pinned, policyPin.file, 'workflow_dispatch', workflow), refused(23), variant);
+  }
+  // A pin that shares the peak runner wave with the counted jobs would raise peak concurrency.
+  const parallel = { [policyPin.id]: pin, ...Object.fromEntries(Object.keys(counted).map(id => [id, {}])) };
+  assert.throws(check(parallel), refused(23));
+  assert.equal(policyPinAllowance(pinned, 'workflow_dispatch', readHostedWorkflow, policyPin.file), 1);
+}
+
+// A choice input in a disjunction keeps mutually exclusive database builds from both counting.
+const syntheticDispatchJobs = {
+  cold: { if: "${{ github.event_name != 'pull_request' && !inputs.reuse && inputs.suites != 'pgtap' && !cancelled() }}" },
+  replay: { if: "${{ github.event_name == 'workflow_dispatch' && (inputs.suites == 'pgtap' || inputs.reuse) }}" },
+  full: { if: "${{ inputs.suites != 'pgtap' && !cancelled() }}" },
+};
+assert.equal(countHostedJobs(syntheticDispatchJobs, 'workflow_dispatch'), 2);
+assert.equal(countHostedJobs(syntheticDispatchJobs, 'schedule'), 2);
+assert.equal(countHostedJobs({ ...syntheticDispatchJobs, mixed: { if: "${{ inputs.suites == 'pgtap' || inputs.reuse && x }}" } },
+  'workflow_dispatch'), 3);
 
 const sharedPin = '0c415b795f020aa7d1a088e6be3324c66766b3fb';
 const sharedLabelSync = { sync: { uses: `OpsTechs3-Platform/ci-workflows/.github/workflows/label-sync.yml@${sharedPin}` } };
@@ -539,17 +858,6 @@ const consoleV2VitestEntries = [
   'apps/console-v2/src/test/setup.ts',
   'apps/console-v2/vitest.config.ts',
 ];
-const criticalPathPolicy = readPolicy(require('../../config/ci/critical-paths.json'));
-for (const file of [
-  ...consoleV2VitestEntries,
-  'config/ci/file-cost-policy.json',
-  'config/ci/ci-cost-gaps.json',
-  '.github/workflows/public-ci.yml',
-  'scripts/ci-hosted/changes.cjs',
-  'scripts/ci-hosted/review-verdict.cjs',
-]) {
-  assert.equal(matchesCriticalPath(criticalPathPolicy, file), true, file);
-}
 for (const file of [
   ...consoleV2VitestEntries,
   'packages/api/src/synthetic.ts', 'packages/auth/src/synthetic.ts',

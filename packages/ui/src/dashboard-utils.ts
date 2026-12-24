@@ -8,6 +8,10 @@ import {
   type UiReadResource,
 } from "@masarx/api";
 import type { NavigationItem, NavigationSection } from "./navigation";
+import {
+  normalizeWorkResourceKey,
+  resourceKeyFromNavigationHref,
+} from "./work-count-tiles";
 
 export type DashboardItem = {
   id: string;
@@ -70,12 +74,7 @@ export type DashboardSectionSelectionOptions = {
   maxItemsPerSection?: number;
 };
 
-const RESOURCE_PATH = /\/resources\/([^/?#]+)/i;
-
-function normalizeResourceKey(resourceKey?: string | null) {
-  const normalized = typeof resourceKey === "string" ? resourceKey.trim().toLowerCase() : "";
-  return normalized || null;
-}
+const normalizeResourceKey = normalizeWorkResourceKey;
 
 function normalizeCapability(capability?: string | null) {
   const normalized = typeof capability === "string" ? capability.trim() : "";
@@ -297,9 +296,7 @@ export function collectDashboardCommandAuthorityConflicts(
 }
 
 export function extractResourceKeyFromHref(href?: string | null) {
-  if (!href) return null;
-  const match = href.match(RESOURCE_PATH);
-  return match ? normalizeResourceKey(match[1]) : null;
+  return resourceKeyFromNavigationHref(href);
 }
 
 export function buildDashboardSections(
@@ -445,6 +442,9 @@ function isWorkflowCommand(command: UiCommandDefinition) {
   );
 }
 
+const isArabicLocale = (locale?: string | null) =>
+  typeof locale === "string" && locale.trim().toLowerCase().split("-")[0] === "ar";
+
 export function buildDashboardCommandCenterLanes(params: {
   sections: DashboardSection[];
   readRegistry?: UiReadRegistry | null;
@@ -452,6 +452,7 @@ export function buildDashboardCommandCenterLanes(params: {
   capabilities: Set<string>;
   resourceCounts: Map<string, number | null>;
   maxLanes?: number;
+  locale?: string | null;
 }): DashboardCommandCenterLane[] {
   const commands = normalizeDashboardCommands(params.commands);
   const resourceIndex = buildResourceAuthorityIndex(params.readRegistry);
@@ -499,11 +500,15 @@ export function buildDashboardCommandCenterLanes(params: {
     const allowedCommandCount = catalogCommands.filter((command) =>
       hasCapability(params.capabilities, command.capability),
     ).length;
-    const labelRaw = readState.resource.label ?? item.label ?? resourceKey;
+    // In Arabic the registry's English label must not win over a translation: its Arabic label first,
+    // then the navigation label the sidebar already localized (#2600).
+    const labelCandidates = isArabicLocale(params.locale)
+      ? [readState.resource.label_ar, item.label, readState.resource.label]
+      : [readState.resource.label, item.label];
     const resourceLabel =
-      typeof labelRaw === "string" && labelRaw.trim()
-        ? labelRaw.trim()
-        : resourceKey;
+      labelCandidates
+        .map((label) => (typeof label === "string" ? label.trim() : ""))
+        .find(Boolean) ?? resourceKey;
 
     lanes.push({
       ...item,

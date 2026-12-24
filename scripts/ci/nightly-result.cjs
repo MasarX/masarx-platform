@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { outputTail, sanitize } = require('../ci-hosted/diagnostics.cjs');
+const { outputTail, redactAddresses, sanitize } = require('../ci-hosted/diagnostics.cjs');
 
 const statuses = ['green', 'red', 'error'];
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -99,6 +99,24 @@ const failedTests = file => readSuiteReport(file).failedTests;
 
 const reasonLimits = { tests: 20, lines: 4, chars: 200, bytes: 4096 };
 
+function browserPhaseLines(suites, clean, file) {
+  const stepLines = steps => (steps || []).flatMap(step => {
+    const status = step.error ? 'failed' : step.duration < 0 ? 'incomplete' : 'passed';
+    const duration = Number.isFinite(step.duration) && step.duration >= 0 ? ` (${step.duration} ms)` : '';
+    const error = step.error?.message && clean(step.error.message).split(/\r?\n/, 1)[0];
+    return [`  ${status} ${step.title}${duration}${error ? ` — ${error}` : ''}`, ...stepLines(step.steps)];
+  });
+  return suites.flatMap(suite => [
+    ...(suite.specs || []).filter(spec => spec.tags?.includes('nightly-phases')).flatMap(spec =>
+      (spec.tests || []).flatMap(test => (test.results || []).map(result => [
+        `phases ${spec.file || suite.file || file}:${spec.line ?? '?'} › ${spec.title} (${result.status})`,
+        ...stepLines(result.steps),
+      ])),
+    ),
+    ...browserPhaseLines(suite.suites || [], clean, suite.file || file),
+  ]);
+}
+
 function reportFailures(report) {
   const firstError = test => (test.results || []).flatMap(result => [result.error, ...(result.errors || [])])
     .find(error => error?.message)?.message;
@@ -118,9 +136,11 @@ function reportFailures(report) {
 // Each failed test's first error lines from its report; the output tail alone ends at the failed-test list.
 function failureReasons(file, secrets) {
   if (!file || !fs.existsSync(file)) return [];
+  let report;
   let failures;
   try {
-    failures = reportFailures(JSON.parse(fs.readFileSync(file, 'utf8')));
+    report = JSON.parse(fs.readFileSync(file, 'utf8'));
+    failures = reportFailures(report);
   } catch {
     return ['report: missing or invalid test report'];
   }
@@ -142,7 +162,17 @@ function failureReasons(file, secrets) {
     if (bytes > reasonLimits.bytes) break;
     kept.push(line);
   }
-  return kept;
+  // Opt-in step summaries have their own cap so a long failure list cannot hide them.
+  const phases = browserPhaseLines(report.suites || [], clean).slice(0, reasonLimits.tests);
+  const phaseLines = phases.flatMap(lines => lines.map(line => clip(clean(line).replace(/[\r\n]+/g, ' '))));
+  let phaseBytes = 0;
+  const keptPhases = [];
+  for (const line of phaseLines) {
+    phaseBytes += Buffer.byteLength(line) + 1;
+    if (phaseBytes > reasonLimits.bytes) break;
+    keptPhases.push(line);
+  }
+  return [...keptPhases, ...kept];
 }
 
 function writeResult(file, { sha, started, finished, code, suites }) {
@@ -156,10 +186,30 @@ function writeResult(file, { sha, started, finished, code, suites }) {
   return result;
 }
 
+function outcomeLabel(label) {
+  // Titles are test declarations, which sometimes interpolate a fixture identity.
+  return sanitize(redactAddresses(label))
+    .replace(/(?:[a-z][\w+.-]*:)?\/\/[^\s<>"']+|\?[^\s<>"'=]+=\S+/gi, '[REDACTED_URL]')
+    .replace(/(?<!\w)\+?\d(?:[ .()-]*\d){6,}(?!\w)/g, '[REDACTED_NUMBER]')
+    .replace(/[\p{C}\r\n]+/gu, ' ')
+    .trim();
+}
+
+function appendOutcome(file, row) {
+  fs.appendFileSync(file, JSON.stringify(row) + '\n', { mode: 0o600 });
+}
+
+function recordSuiteOutcome(suite, status, exitCode, phase) {
+  const file = process.env.NIGHTLY_OUTCOMES_FILE;
+  if (!file) return;
+  fs.appendFileSync(path.join(path.dirname(file), 'summary.txt'), `${status} ${suite} (exit code ${exitCode})\n`);
+  appendOutcome(file, { suite, spec: null, test: null, phase, status, exitCode: Number(exitCode) });
+}
+
 if (require.main === module) {
   const [command, journal, ...args] = process.argv.slice(2);
   if (command === 'record') {
-    const [name, initial, report] = args;
+    const [name, initial, report, exitCode, phase] = args;
     let status = initial;
     let failed_tests = [];
     let skipped = 0;
@@ -175,6 +225,7 @@ if (require.main === module) {
       failed_tests = ['Missing or invalid test report'];
     }
     fs.appendFileSync(journal, JSON.stringify({ name, status, failed_tests, skipped }) + '\n');
+    if (phase) recordSuiteOutcome(name, status, exitCode, status === 'error' && report ? 'runner' : phase);
     console.log(status);
   } else if (command === 'failure-output') {
     const [name, code, failureLog, report] = args;
@@ -186,6 +237,9 @@ if (require.main === module) {
     const diagnostic = [`[nightly] ${name} exited with code ${code}`, ...lines].join('\n');
     console.error(diagnostic);
     if (failureLog) fs.appendFileSync(failureLog, diagnostic + '\n');
+  } else if (command === 'suite-outcome') {
+    const [status, exitCode, phase] = args;
+    recordSuiteOutcome(journal, status, exitCode, phase);
   } else if (command === 'browser-cases') {
     for (const line of browserCaseOutcomes(journal)) console.log(line);
   } else if (command === 'finish') {
@@ -199,4 +253,5 @@ if (require.main === module) {
   }
 }
 
-module.exports = { configuredExclusions, failedTests, failureReasons, isDay, readSuiteReport, validResult, writeResult };
+module.exports = { appendOutcome, configuredExclusions, failedTests, failureReasons, isDay, outcomeLabel, readSuiteReport,
+  validResult, writeResult };

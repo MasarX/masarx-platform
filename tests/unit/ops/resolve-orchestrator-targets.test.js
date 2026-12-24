@@ -132,15 +132,15 @@ describe('resolve-orchestrator-targets', () => {
     });
 
     expect(out.skip).toBe('0');
-    expect(out.approval_mode).toBe('surface');
-    expect(out.commit_approval_env).toBe('');
+    expect(out.approval_mode).toBe('commit');
+    expect(out.commit_approval_env).toBe('prod');
     const targets = JSON.parse(out.targets_json);
     expect(targets).toHaveLength(1);
 
     const t = targets[0];
     expect(t.surface_id).toBe('docs');
     expect(t.workflow_id).toBe('publish-public-docs.yml');
-    expect(t.approval_env_surface).toBe('prod-approval-docs');
+    expect(t.approval_env_surface).toBe('');
     expect(JSON.parse(t.dispatch_inputs_json)).toEqual({
       skip_approval: 'true',
       ref: 'def5678',

@@ -262,12 +262,19 @@ jobs:
       - &upload_detox_evidence
         name: Upload FieldOps Detox evidence
         if: always()
+        id: upload_detox_evidence
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ github.job }}-detox-evidence-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fieldops-detox-evidence
           retention-days: 1
           if-no-files-found: ignore
+          include-hidden-files: false
+      - &check_upload_detox_evidence
+        name: Require successful upload
+        if: always() && steps.upload_detox_evidence.outcome == 'failure'
+        run: exit 1
       - &stop_emulator
         name: Stop the Android emulator
         if: always()
@@ -278,12 +285,19 @@ jobs:
       - &upload_emulator_log
         name: Upload boot-only emulator log after failure
         if: failure()
+        id: upload_emulator_log
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ github.job }}-emulator-boot-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fieldops-emulator.log
           retention-days: 1
           if-no-files-found: ignore
+          include-hidden-files: false
+      - &check_upload_emulator_log
+        name: Require successful upload
+        if: always() && steps.upload_emulator_log.outcome == 'failure'
+        run: exit 1
 
   fixture-detox:
     name: FieldOps Android persisted writes
@@ -478,8 +492,10 @@ jobs:
       - name: Run the signed-in Detox cases
         run: bash tests/e2e/fieldops-e2e-detox/run-hosted-detox.sh fixture
       - *upload_detox_evidence
+      - *check_upload_detox_evidence
       - *stop_emulator
       - name: Stop the shared disposable backend
         if: always() && steps.backend.outcome != 'skipped'
         run: node scripts/ci-hosted/disposable-backend.cjs stop
       - *upload_emulator_log
+      - *check_upload_emulator_log

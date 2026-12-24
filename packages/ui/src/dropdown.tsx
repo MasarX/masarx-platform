@@ -2,10 +2,17 @@
 
 import * as React from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { useUiDirection } from "./direction";
 import { guardHydratedTriggerChild, useHydrated } from "./hooks/use-hydrated";
 import { cn } from "./utils";
 
-export const Dropdown = DropdownMenu.Root;
+export function Dropdown({
+  dir,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof DropdownMenu.Root>) {
+  const resolvedDir = useUiDirection(dir);
+  return <DropdownMenu.Root dir={resolvedDir} {...props} />;
+}
 export const DropdownGroup = DropdownMenu.Group;
 
 export const DropdownTrigger = React.forwardRef<

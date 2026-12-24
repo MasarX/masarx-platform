@@ -1,6 +1,15 @@
+const fs = require('fs');
 const path = require('path');
 
 const {
+  DEFAULT_POLICY_PATH: LINT_DEFAULT_POLICY_PATH,
+  loadRetentionPolicy,
+  maxRetentionDaysFromPolicy,
+} = require(path.join(process.cwd(), 'scripts', 'ops', 'ci', 'actions-artifact-governance-lint.js'));
+
+const {
+  DEFAULT_POLICY_PATH: PRUNE_DEFAULT_POLICY_PATH,
+  loadPolicy,
   compilePolicy,
   buildDeletionPlan,
   applyStoragePressurePlan,
@@ -50,6 +59,28 @@ describe('prune-actions-artifacts', () => {
       name: 'proof_and_ops_summaries',
       maxAgeHours: 168,
     });
+  });
+
+  test('keeps a single canonical artifact retention policy file shared by all consumers', () => {
+    const ciConfigDir = path.join(process.cwd(), 'config', 'ci');
+    const expectedPolicyPath = path.join(ciConfigDir, 'actions-artifact-retention-policy.json');
+    expect(fs.readdirSync(ciConfigDir).filter((name) => /^actions-artifact-.*policy\.json$/.test(name)))
+      .toEqual([path.basename(expectedPolicyPath)]);
+    expect(LINT_DEFAULT_POLICY_PATH).toBe(expectedPolicyPath);
+    expect(PRUNE_DEFAULT_POLICY_PATH).toBe(expectedPolicyPath);
+
+    const rawLintPolicy = loadRetentionPolicy();
+    const rawPrunePolicy = loadPolicy();
+    expect(rawLintPolicy).toEqual(rawPrunePolicy);
+
+    const compiled = compilePolicy(rawPrunePolicy);
+    expect(compiled.defaultRetentionHours).toBe(72);
+    const maxRuleHours = Math.max(
+      compiled.defaultRetentionHours,
+      ...compiled.rules.map((rule) => rule.maxAgeHours),
+    );
+    expect(maxRetentionDaysFromPolicy(rawLintPolicy)).toBe(Math.ceil(maxRuleHours / 24));
+    expect(maxRuleHours).toBe(168);
   });
 
   test('builds a deletion plan from artifact ages and policy windows', () => {

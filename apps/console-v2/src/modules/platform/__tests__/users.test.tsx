@@ -264,7 +264,7 @@ describe('UsersModule', () => {
     const drawer = await screen.findByTestId('users-drawer');
     await user.click(within(drawer).getByTestId('users-drawer-tab-roles'));
     const opsRow = await screen.findByTestId('users-role-row-ops_admin');
-    const revokeBtn = within(opsRow).getByRole('button', { name: /Revoke role ops_admin/i });
+    const revokeBtn = within(opsRow).getByRole('button', { name: /Revoke role Ops Admin/i });
     await user.click(revokeBtn);
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const args = spy.mock.calls[0]?.[0];
@@ -297,7 +297,7 @@ describe('UsersModule', () => {
     );
     expect(
       within(await screen.findByTestId('users-role-row-ops_admin')).getByRole('button', {
-        name: /Grant role ops_admin/i,
+        name: /Grant role Ops Admin/i,
       }),
     ).toBeEnabled();
   });
@@ -1253,7 +1253,7 @@ describe('UsersModule', () => {
     expect(within(evidence).getByText(/visible\.ops@example\.com/i)).toBeInTheDocument();
     expect(within(evidence).getByText(/Email requested: true/i)).toBeInTheDocument();
     expect(within(evidence).getByText(/Sent: true/i)).toBeInTheDocument();
-    expect(within(evidence).getByText(/^\- Redirect: https:\/\/unjijvxjrwurjgsnokovrvom\.example\.invalid\/auth\/callback$/)).toBeInTheDocument();
+    expect(within(evidence).getByText(/^- Redirect: https:\/\/unjijvxjrwurjgsnokovrvom\.example\.invalid\/auth\/callback$/)).toBeInTheDocument();
   });
 
   it('Resend invite stays in the drawer and surfaces backend evidence without reload', async () => {
@@ -1352,7 +1352,7 @@ describe('UsersModule', () => {
     expect(within(evidence).getByText(/huda\.am@rashed-logistics\.example/i)).toBeInTheDocument();
     expect(within(evidence).getByText(/Email requested: true/i)).toBeInTheDocument();
     expect(within(evidence).getByText(/Sent: true/i)).toBeInTheDocument();
-    expect(within(evidence).getByText(/^\- Redirect: https:\/\/unjijvxjrwurjgsnokovrvom\.example\.invalid\/auth\/callback$/)).toBeInTheDocument();
+    expect(within(evidence).getByText(/^- Redirect: https:\/\/unjijvxjrwurjgsnokovrvom\.example\.invalid\/auth\/callback$/)).toBeInTheDocument();
     expect(within(drawer).getByTestId('users-security-actions')).toBeInTheDocument();
   });
 

@@ -46,7 +46,7 @@ describe('ReportingModule (Phase F1 / KPI rollups)', () => {
     ).toBe(0);
     // Canonical projection chip is present (1 in header pill + 4 group chips).
     const canonicalChips = screen.getAllByTitle(
-      /Backed by canonical kpi_definitions \+ kpi_rollups_daily projection|All cards backed by the canonical/,
+      /Backed by the canonical KPI definitions and daily rollups projection|All cards backed by the canonical/,
     );
     expect(canonicalChips.length).toBeGreaterThanOrEqual(5);
   });

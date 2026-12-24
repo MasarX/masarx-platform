@@ -37,7 +37,7 @@ test.describe("FieldOps V2 shell", () => {
     // The banner names the connectivity state and the queued write count.
     const { online, queueCount } = MOBILE_V2_PREVIEW_CONNECTIVITY;
     const count = String(queueCount);
-    const bannerLabel = (online ? STRINGS.shell.pendingSync : STRINGS.shell.pendingOffline).replace("{count}", count);
+    const bannerLabel = (online ? STRINGS.shell.pendingSyncOther : STRINGS.shell.pendingOfflineOther).replace("{count}", count);
     const banner = page.getByRole("button", { name: bannerLabel, exact: true });
     await expect(banner, "Sync banner should report connectivity with the pending count").toBeVisible();
     await expect(

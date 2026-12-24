@@ -318,6 +318,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  DEFAULT_POLICY_PATH,
+  loadPolicy,
   compilePolicy,
   buildDeletionPlan,
   applyStoragePressurePlan,

@@ -1,24 +1,17 @@
 const mockSignInWithPassword = jest.fn();
 const mockSignOut = jest.fn();
 const mockCreateClient = jest.fn();
-const mockSpawnSync = jest.fn();
 const mockExistsSync = jest.fn();
 const mockReadFileSync = jest.fn();
-const actualFs = jest.requireActual("fs");
+// demo-accounts loads this isolation-guarded fs object again after jest.resetModules().
+const guardedFs = require("fs");
+const actualReadFileSync = guardedFs.readFileSync;
+jest.spyOn(guardedFs, "existsSync").mockImplementation((...args: unknown[]) => mockExistsSync(...args));
+jest.spyOn(guardedFs, "readFileSync").mockImplementation((...args: unknown[]) => mockReadFileSync(...args));
 
 jest.mock("@supabase/supabase-js", () => ({
   ...jest.requireActual("@supabase/supabase-js"),
   createClient: (...args: unknown[]) => mockCreateClient(...args),
-}));
-
-jest.mock("child_process", () => ({
-  spawnSync: (...args: unknown[]) => mockSpawnSync(...args),
-}));
-
-jest.mock("fs", () => ({
-  ...jest.requireActual("fs"),
-  existsSync: (...args: unknown[]) => mockExistsSync(...args),
-  readFileSync: (...args: unknown[]) => mockReadFileSync(...args),
 }));
 
 function configureManifest(password = "EXAMPLE_PASSWORD") {
@@ -36,7 +29,7 @@ function configureManifest(password = "EXAMPLE_PASSWORD") {
         users: [{ email: "synthetic-user@demo.local", scope_type: "platform" }],
       });
     }
-    return actualFs.readFileSync(target, encoding as BufferEncoding | undefined);
+    return actualReadFileSync(target, encoding as BufferEncoding | undefined);
   });
   return manifestPath;
 }
@@ -65,7 +58,6 @@ describe("e2e demo account password resolution", () => {
     mockCreateClient.mockReset();
     mockSignInWithPassword.mockReset();
     mockSignOut.mockReset().mockResolvedValue(undefined);
-    mockSpawnSync.mockReset();
     mockExistsSync.mockReset();
     mockReadFileSync.mockReset();
     mockCreateClient.mockImplementation(() => ({
@@ -95,30 +87,17 @@ describe("e2e demo account password resolution", () => {
         password: "EXAMPLE_PASSWORD",
       }),
     ).rejects.toThrow(/fetch failed/i);
-    expect(mockSpawnSync).not.toHaveBeenCalled();
   });
 
-  test("reprovisions demo accounts only after explicit invalid-credential failures", async () => {
+  test("fails closed on invalid-credential failures and points to the synthetic browser-role seeder", async () => {
     configureManifest("EXAMPLE_PASSWORD");
-    mockSignInWithPassword
-      .mockResolvedValueOnce({
-        data: { session: null },
-        error: {
-          message: "Invalid login credentials",
-          code: "invalid_credentials",
-          status: 400,
-        },
-      })
-      .mockResolvedValueOnce({
-        data: {
-          session: { access_token: "token" },
-        },
-        error: null,
-      });
-    mockSpawnSync.mockReturnValue({
-      status: 0,
-      stdout: "",
-      stderr: "",
+    mockSignInWithPassword.mockResolvedValue({
+      data: { session: null },
+      error: {
+        message: "Invalid login credentials",
+        code: "invalid_credentials",
+        status: 400,
+      },
     });
 
     const { resolveUsableDemoPassword } = await loadDemoAccountsModule();
@@ -128,8 +107,8 @@ describe("e2e demo account password resolution", () => {
         email: "synthetic-user@demo.local",
         password: "EXAMPLE_PASSWORD",
       }),
-    ).resolves.toBe("EXAMPLE_PASSWORD");
-    expect(mockSpawnSync).toHaveBeenCalledTimes(1);
+    ).rejects.toThrow(/rejected.*scripts\/ci\/nightly-local\.cjs/i);
+    expect(mockSignInWithPassword).toHaveBeenCalledTimes(1);
   });
 
   test("retries typed SDK fetch errors with opaque messages and recovers within the existing budget", async () => {
@@ -143,7 +122,6 @@ describe("e2e demo account password resolution", () => {
       .resolves.toBe("EXAMPLE_PASSWORD");
     expect(mockSignInWithPassword).toHaveBeenCalledTimes(2);
     expect(mockSignOut).toHaveBeenCalledTimes(2);
-    expect(mockSpawnSync).not.toHaveBeenCalled();
   });
 
   test("exhausts only three attempts for typed opaque SDK fetch errors without reprovisioning", async () => {
@@ -155,7 +133,6 @@ describe("e2e demo account password resolution", () => {
       .rejects.toThrow("{} [class=AuthRetryableFetchError status=0 code=none]");
     expect(mockSignInWithPassword).toHaveBeenCalledTimes(3);
     expect(mockSignOut).toHaveBeenCalledTimes(3);
-    expect(mockSpawnSync).not.toHaveBeenCalled();
   });
 
   test("fails closed for unknown opaque errors, without retrying or exposing arbitrary metadata", async () => {
@@ -165,6 +142,5 @@ describe("e2e demo account password resolution", () => {
     await expect(resolveUsableDemoPassword({ email: "synthetic-user@demo.local", password: "EXAMPLE_PASSWORD" }))
       .rejects.toThrow("{} [class=unclassified status=0 code=unclassified]");
     expect(mockSignInWithPassword).toHaveBeenCalledTimes(1);
-    expect(mockSpawnSync).not.toHaveBeenCalled();
   });
 });

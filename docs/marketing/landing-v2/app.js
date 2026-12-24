@@ -308,6 +308,40 @@
   const trackOptionConsentText = document.querySelector('[data-track-option-consent-text]');
   const trackOptionSubmit = document.querySelector('[data-track-option-submit]');
   const trackOptionStatus = document.querySelector('[data-track-option-status]');
+  const trackFeedback = document.querySelector('[data-track-feedback]');
+  const trackFeedbackTitle = document.querySelector('[data-track-feedback-title]');
+  const trackFeedbackBody = document.querySelector('[data-track-feedback-body]');
+  const trackFeedbackForm = document.querySelector('[data-track-feedback-form]');
+  const trackFeedbackStars = document.querySelector('[data-track-feedback-stars]');
+  const trackFeedbackChoice = document.querySelector('[data-track-feedback-choice]');
+  const trackFeedbackComment = document.querySelector('[data-track-feedback-comment]');
+  const trackFeedbackCounter = document.querySelector('[data-track-feedback-counter]');
+  const trackFeedbackSubmit = document.querySelector('[data-track-feedback-submit]');
+  const trackFeedbackDone = document.querySelector('[data-track-feedback-done]');
+  const trackFeedbackDoneGlyphs = document.querySelector('[data-track-feedback-done-glyphs]');
+  const trackFeedbackDoneRating = document.querySelector('[data-track-feedback-done-rating]');
+  const trackFeedbackDoneCommentRow = document.querySelector('[data-track-feedback-done-comment-row]');
+  const trackFeedbackDoneComment = document.querySelector('[data-track-feedback-done-comment]');
+  const trackFeedbackDoneTimeRow = document.querySelector('[data-track-feedback-done-time-row]');
+  const trackFeedbackDoneTime = document.querySelector('[data-track-feedback-done-time]');
+  const trackFeedbackNotice = document.querySelector('[data-track-feedback-notice]');
+  const trackFeedbackNoticeTitle = document.querySelector('[data-track-feedback-notice-title]');
+  const trackFeedbackNoticeText = document.querySelector('[data-track-feedback-notice-text]');
+  const trackFeedbackStatus = document.querySelector('[data-track-feedback-status]');
+  const trackContact = document.querySelector('[data-track-contact]');
+  const trackContactForm = document.querySelector('[data-track-contact-form]');
+  const trackContactTargets = [...document.querySelectorAll('[data-track-contact-target]')];
+  const trackContactSupportHint = document.querySelector('[data-track-contact-support-hint]');
+  const trackContactCourierHint = document.querySelector('[data-track-contact-courier-hint]');
+  const trackContactSubjectField = document.querySelector('[data-track-contact-subject-field]');
+  const trackContactSubject = document.querySelector('[data-track-contact-subject]');
+  const trackContactMessage = document.querySelector('[data-track-contact-message]');
+  const trackContactCounter = document.querySelector('[data-track-contact-counter]');
+  const trackContactSubmit = document.querySelector('[data-track-contact-submit]');
+  const trackContactNotice = document.querySelector('[data-track-contact-notice]');
+  const trackContactNoticeTitle = document.querySelector('[data-track-contact-notice-title]');
+  const trackContactNoticeText = document.querySelector('[data-track-contact-notice-text]');
+  const trackContactStatus = document.querySelector('[data-track-contact-status]');
   const trackMapPicker = document.querySelector('[data-track-map-picker]');
   const trackMapDialogPicker = document.querySelector('[data-track-map-picker-expanded]');
   const trackMapValue = document.querySelector('[data-track-map-value]');
@@ -371,6 +405,8 @@
       reschedule_date: false,
       location_change: false,
       delivery_option: false,
+      feedback: false,
+      contact: false,
     },
     trackingRequestSequence: 0,
     trackingRequestSlots: {
@@ -383,6 +419,8 @@
       proof: null,
       options: null,
       delivery_option: null,
+      feedback: null,
+      contact: null,
     },
     mapPin: null,
     mapPinConfirmed: false,
@@ -393,6 +431,8 @@
     liveDelivery: { view: 'none', data: null, timer: null, lastFetchAt: 0, map: null, rect: null },
     proof: { view: 'none', data: null, items: [], dialogIndex: -1 },
     options: { view: 'none', data: null },
+    feedback: { view: 'none', submitted: null },
+    contact: { view: 'none', canSupport: false, canCourier: false, supportCaseOpen: false, notice: '' },
   };
 
   function getIntakeConfig(formKey) {
@@ -715,6 +755,49 @@
     el.classList.toggle('is-error', tone === 'error');
   }
 
+  // Every landing form sets novalidate: a native bubble speaks the browser's language, not the page's
+  // (#2575). Mark each broken field, tie it to the form's status line, focus the first, and explain it
+  // there in English or Arabic. Editing a marked field clears its mark (see the input listener below).
+  const fieldErrorStatusIds = new WeakMap();
+
+  function validityErrorKey(field) {
+    if (field.validity.valueMissing) return 'form_status_required';
+    if (field.validity.typeMismatch && field.type === 'email') return 'form_status_invalid_email';
+    if (field.validity.typeMismatch && field.type === 'url') return 'form_status_invalid_url';
+    return 'form_status_invalid_format';
+  }
+
+  function describedByIds(field) {
+    return (field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+  }
+
+  function clearFieldError(field) {
+    if (!fieldErrorStatusIds.has(field)) return;
+    const statusId = fieldErrorStatusIds.get(field);
+    fieldErrorStatusIds.delete(field);
+    field.removeAttribute('aria-invalid');
+    const ids = describedByIds(field).filter((id) => id !== statusId);
+    if (ids.length) field.setAttribute('aria-describedby', ids.join(' '));
+    else field.removeAttribute('aria-describedby');
+  }
+
+  function validateFormFields(form, statusEl, reportStatus = (key) => setFormStatus(statusEl, key, 'error')) {
+    const fields = [...form.elements].filter((field) => field.willValidate);
+    fields.forEach(clearFieldError);
+    const invalid = fields.filter((field) => !field.validity.valid);
+    if (!invalid.length) return true;
+    const statusId = statusEl?.id || '';
+    invalid.forEach((field) => {
+      field.setAttribute('aria-invalid', 'true');
+      fieldErrorStatusIds.set(field, statusId);
+      const ids = describedByIds(field);
+      if (statusId && !ids.includes(statusId)) field.setAttribute('aria-describedby', [...ids, statusId].join(' '));
+    });
+    reportStatus(validityErrorKey(invalid[0]));
+    invalid[0].focus();
+    return false;
+  }
+
   function setIntakeStatus(formKey, key, tone) {
     setFormStatus(getIntakeConfig(formKey)?.status, key, tone);
   }
@@ -895,7 +978,7 @@
     if (mode === 'abandon' && !driverDocumentsPending) return;
     const endpoint = typeof runtime.driverApplicationDocumentsEndpoint === 'string' ? runtime.driverApplicationDocumentsEndpoint.trim() : '';
     if (!endpoint) { setDriverDocumentsStatus('driver_status_missing_endpoint'); return; }
-    if (!driverDocumentsPending && !driverDocumentsPayload && !driverDocumentsForm.reportValidity()) return;
+    if (!driverDocumentsPending && !driverDocumentsPayload && !validateFormFields(driverDocumentsForm, driverDocumentsStatus, setDriverDocumentsStatus)) return;
     const submittedToken = driverDocumentsToken;
     const submittedEpoch = driverDocumentsEpoch;
     const stillCurrent = () => submittedToken === driverDocumentsToken && submittedEpoch === driverDocumentsEpoch;
@@ -1226,10 +1309,7 @@
       return;
     }
 
-    if (typeof config.form.checkValidity === 'function' && !config.form.checkValidity()) {
-      if (typeof config.form.reportValidity === 'function') config.form.reportValidity();
-      return;
-    }
+    if (!validateFormFields(config.form, config.status)) return;
 
     const turnstileToken = getTurnstileToken('contact');
     if (hasTurnstile('contact') && !turnstileToken) {
@@ -1337,10 +1417,7 @@
       return;
     }
 
-    if (typeof config.form.checkValidity === 'function' && !config.form.checkValidity()) {
-      if (typeof config.form.reportValidity === 'function') config.form.reportValidity();
-      return;
-    }
+    if (!validateFormFields(config.form, config.status)) return;
 
     const turnstileToken = getTurnstileToken('driver');
     if (hasTurnstile('driver') && !turnstileToken) {
@@ -1450,10 +1527,7 @@
       return;
     }
 
-    if (typeof driverStatusForm.checkValidity === 'function' && !driverStatusForm.checkValidity()) {
-      if (typeof driverStatusForm.reportValidity === 'function') driverStatusForm.reportValidity();
-      return;
-    }
+    if (!validateFormFields(driverStatusForm, driverStatusLookup)) return;
 
     const fd = new FormData(driverStatusForm);
     const token = String(fd.get('status_token') || '').trim();
@@ -1594,6 +1668,8 @@
     stopLiveDelivery();
     resetProof();
     resetOptions();
+    resetFeedback();
+    resetContact();
     saveTrackingSession('');
     state.trackingReference = '';
     state.trackingPayload = null;
@@ -2830,6 +2906,451 @@
     }
   }
 
+  // --- Post-delivery feedback card (#408): one 1-5 star rating with an optional comment ---
+
+  const FEEDBACK_MAX_RATING = 5;
+  const FEEDBACK_COMMENT_MAX = 1000;
+
+  function readFeedbackSubmitted(value) {
+    if (!value || typeof value !== 'object') return null;
+    const rating = Number(value.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > FEEDBACK_MAX_RATING) return null;
+    const comment = typeof value.comment === 'string' && value.comment.trim() ? value.comment.trim() : null;
+    return { rating, comment, submitted_at: value.submitted_at || null };
+  }
+
+  // The server decides eligibility: `can_submit` is true only for a delivered shipment without a rating.
+  function applyFeedback(payload) {
+    const feedback = (payload?.tracking || payload)?.feedback;
+    const submitted = readFeedbackSubmitted(feedback?.submitted);
+    invalidateTrackingRequests(['feedback']);
+    if (trackFeedbackBody) trackFeedbackBody.reset();
+    setFormStatus(trackFeedbackStatus, '');
+    state.feedback.submitted = submitted;
+    if (submitted) setFeedbackView('done');
+    else setFeedbackView(feedback?.can_submit === true && state.trackingSessionToken ? 'ready' : 'none');
+  }
+
+  function setFeedbackView(view) {
+    state.feedback.view = view;
+    renderFeedbackCard();
+  }
+
+  function formatFeedbackNumber(value) {
+    try {
+      return new Intl.NumberFormat(root.lang || 'en').format(value);
+    } catch {
+      return String(value);
+    }
+  }
+
+  function formatFeedbackTime(value) {
+    const at = new Date(value);
+    if (!value || Number.isNaN(at.getTime())) return '';
+    try {
+      return new Intl.DateTimeFormat(root.lang || 'en', {
+        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+      }).format(at);
+    } catch {
+      return '';
+    }
+  }
+
+  function feedbackStarLabel(rating) {
+    return (getText(`track_feedback_star_${rating}`, root.lang || 'en') || '').replace('{count}', formatFeedbackNumber(rating));
+  }
+
+  function checkedFeedbackRating() {
+    const checked = trackFeedbackForm ? trackFeedbackForm.querySelector('input[name="rating"]:checked') : null;
+    return checked ? Number(checked.value) : 0;
+  }
+
+  function renderFeedbackStars() {
+    if (!trackFeedbackStars) return;
+    if (!trackFeedbackStars.querySelector('input[name="rating"]')) {
+      for (let rating = 1; rating <= FEEDBACK_MAX_RATING; rating += 1) {
+        const label = document.createElement('label');
+        label.className = 'track-feedback-star';
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'rating';
+        input.value = String(rating);
+        const glyph = document.createElement('span');
+        glyph.setAttribute('aria-hidden', 'true');
+        label.append(input, glyph);
+        trackFeedbackStars.appendChild(label);
+      }
+    }
+    // Filled and outlined glyphs differ in shape as well as colour, so the choice never relies on colour alone.
+    const selected = checkedFeedbackRating();
+    trackFeedbackStars.querySelectorAll('input[name="rating"]').forEach((input) => {
+      const rating = Number(input.value);
+      const filled = rating <= selected;
+      input.setAttribute('aria-label', feedbackStarLabel(rating));
+      input.parentElement.classList.toggle('is-filled', filled);
+      input.nextElementSibling.textContent = filled ? '★' : '☆';
+    });
+    if (trackFeedbackChoice) {
+      trackFeedbackChoice.hidden = !selected;
+      trackFeedbackChoice.textContent = selected ? feedbackStarLabel(selected) : '';
+    }
+  }
+
+  function renderFeedbackCounter() {
+    if (!trackFeedbackCounter) return;
+    const count = trackFeedbackComment ? trackFeedbackComment.value.length : 0;
+    trackFeedbackCounter.textContent = (getText('track_feedback_counter', root.lang || 'en') || '')
+      .replace('{count}', formatFeedbackNumber(count))
+      .replace('{max}', formatFeedbackNumber(FEEDBACK_COMMENT_MAX));
+  }
+
+  function renderFeedbackDone() {
+    const submitted = state.feedback.submitted;
+    if (!submitted) return;
+    const lang = root.lang || 'en';
+    if (trackFeedbackDoneGlyphs) {
+      trackFeedbackDoneGlyphs.textContent = '★'.repeat(submitted.rating) + '☆'.repeat(FEEDBACK_MAX_RATING - submitted.rating);
+    }
+    if (trackFeedbackDoneRating) {
+      trackFeedbackDoneRating.textContent = (getText('track_feedback_done_value', lang) || '')
+        .replace('{rating}', formatFeedbackNumber(submitted.rating))
+        .replace('{max}', formatFeedbackNumber(FEEDBACK_MAX_RATING));
+    }
+    if (trackFeedbackDoneCommentRow) trackFeedbackDoneCommentRow.hidden = !submitted.comment;
+    if (trackFeedbackDoneComment) {
+      const bdi = document.createElement('bdi');
+      bdi.textContent = submitted.comment || '';
+      trackFeedbackDoneComment.replaceChildren(bdi);
+    }
+    const time = formatFeedbackTime(submitted.submitted_at);
+    if (trackFeedbackDoneTimeRow) trackFeedbackDoneTimeRow.hidden = !time;
+    if (trackFeedbackDoneTime) setBdiText(trackFeedbackDoneTime, time);
+  }
+
+  function renderFeedbackCard() {
+    if (!trackFeedback) return;
+    const lang = root.lang || 'en';
+    const { view } = state.feedback;
+    trackFeedback.hidden = view === 'none';
+    if (trackFeedbackForm) trackFeedbackForm.hidden = view !== 'ready';
+    if (trackFeedbackDone) trackFeedbackDone.hidden = view !== 'done';
+    const titleKey = view === 'done' ? 'track_feedback_done_title' : 'track_feedback_title';
+    if (trackFeedbackTitle) {
+      trackFeedbackTitle.dataset.i18n = titleKey;
+      trackFeedbackTitle.textContent = getText(titleKey, lang) || '';
+    }
+    const noticeKey = { already: 'track_feedback_already', closed: 'track_feedback_closed' }[view] || '';
+    if (trackFeedbackNotice) trackFeedbackNotice.hidden = !noticeKey;
+    if (trackFeedbackNoticeTitle) trackFeedbackNoticeTitle.textContent = noticeKey ? getText(`${noticeKey}_title`, lang) || '' : '';
+    if (trackFeedbackNoticeText) trackFeedbackNoticeText.textContent = noticeKey ? getText(`${noticeKey}_text`, lang) || '' : '';
+    if (view === 'ready') {
+      renderFeedbackStars();
+      renderFeedbackCounter();
+    }
+    if (view === 'done') renderFeedbackDone();
+  }
+
+  function resetFeedback() {
+    invalidateTrackingRequests(['feedback']);
+    if (trackFeedbackBody) trackFeedbackBody.reset();
+    setFormStatus(trackFeedbackStatus, '');
+    state.feedback.submitted = null;
+    setFeedbackView('none');
+  }
+
+  function resolveFeedbackErrorKey(code) {
+    if (code === 'invalid_request') return 'track_feedback_status_invalid';
+    return resolveTrackingErrorKey(code);
+  }
+
+  async function submitFeedback() {
+    if (!trackFeedbackForm || state.feedback.view !== 'ready' || state.trackingRequestInFlight.feedback) return;
+    const rating = checkedFeedbackRating();
+    const comment = String(trackFeedbackComment?.value || '').trim();
+    if (!rating) {
+      setFormStatus(trackFeedbackStatus, 'track_feedback_rating_required', 'error');
+      trackFeedbackStars?.querySelector('input[name="rating"]')?.focus();
+      return;
+    }
+    if (comment.length > FEEDBACK_COMMENT_MAX) {
+      setFormStatus(trackFeedbackStatus, 'track_feedback_comment_too_long', 'error');
+      trackFeedbackComment?.focus();
+      return;
+    }
+    if (!state.trackingSessionToken) {
+      setFormStatus(trackFeedbackStatus, 'track_status_invalid_session', 'error');
+      return;
+    }
+
+    const wasSubmitDisabled = Boolean(trackFeedbackSubmit?.disabled);
+    const wasLangToggleDisabled = Boolean(langToggle?.disabled);
+    const releaseControls = lockMutableControls([trackFeedbackForm]);
+    const request = beginTrackingRequest('feedback', {
+      release: () => {
+        state.trackingRequestInFlight.feedback = false;
+        releaseControls();
+        if (trackFeedbackSubmit) trackFeedbackSubmit.disabled = wasSubmitDisabled;
+        if (langToggle) langToggle.disabled = wasLangToggleDisabled;
+      },
+      statusEl: trackFeedbackStatus,
+    });
+    state.trackingRequestInFlight.feedback = true;
+    if (trackFeedbackSubmit) trackFeedbackSubmit.disabled = true;
+    if (langToggle) langToggle.disabled = true;
+    claimTrackingRequestLoadingStatus(request);
+    try {
+      const { response, data } = await postTracking('feedback', {
+        session_token: state.trackingSessionToken,
+        rating,
+        comment: comment || null,
+      }, request.controller);
+      if (!isCurrentTrackingRequest(request)) return;
+      if (!response.ok || !data || data.ok === false) {
+        const code = data?.error?.code;
+        if (code === 'invalid_session') {
+          finishTrackingRequest(request);
+          saveTrackingSession('');
+          resetTrackingFlow({ clearReference: false });
+          setFormStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
+          return;
+        }
+        if (code === 'already_submitted' || code === 'not_delivered') {
+          // The notice sits inside the card's one status region, so revealing it is the announcement.
+          setOwnedTrackingRequestStatus(request, '');
+          setFeedbackView(code === 'already_submitted' ? 'already' : 'closed');
+          trackFeedbackTitle?.focus();
+          return;
+        }
+        setOwnedTrackingRequestStatus(request, resolveFeedbackErrorKey(code), 'error');
+        return;
+      }
+      const submitted = readFeedbackSubmitted({ rating: data.rating ?? rating, comment, submitted_at: data.created_at });
+      state.feedback.submitted = submitted;
+      const tracking = state.trackingPayload?.tracking || state.trackingPayload;
+      if (tracking && typeof tracking === 'object') tracking.feedback = { can_submit: false, submitted };
+      setFeedbackView(submitted ? 'done' : 'already');
+      setOwnedTrackingRequestStatus(request, 'track_feedback_status_sent', 'success');
+      trackFeedbackTitle?.focus();
+    } catch (error) {
+      if (!isCurrentTrackingRequest(request)) return;
+      setOwnedTrackingRequestStatus(
+        request,
+        error instanceof Error && error.message === 'missing_tracking_endpoint'
+          ? 'track_status_missing_endpoint'
+          : 'track_status_error',
+        'error'
+      );
+    } finally {
+      finishTrackingRequest(request);
+    }
+  }
+
+  // --- Contact support or the courier (#412): masked in-app messages from a verified session ---
+
+  const CONTACT_MESSAGE_MAX = 1000;
+  const CONTACT_SUBJECT_MAX = 200;
+
+  // The server decides what is offered: `can_message_courier` is true only while an active courier has the shipment.
+  // No phone number, courier or run identifier ever reaches the page.
+  function applyContact(payload) {
+    const contact = (payload?.tracking || payload)?.contact;
+    invalidateTrackingRequests(['contact']);
+    if (trackContactForm) trackContactForm.reset();
+    setFormStatus(trackContactStatus, '');
+    state.contact.canSupport = contact?.can_contact_support === true;
+    state.contact.canCourier = contact?.can_message_courier === true;
+    state.contact.supportCaseOpen = contact?.support_case_open === true;
+    state.contact.notice = '';
+    setContactTarget(state.contact.canSupport ? 'support' : 'courier');
+    const available = Boolean(state.trackingSessionToken) && (state.contact.canSupport || state.contact.canCourier);
+    setContactView(available ? 'ready' : 'none');
+  }
+
+  function setContactView(view) {
+    state.contact.view = view;
+    renderContactCard();
+  }
+
+  function selectedContactTarget() {
+    return trackContactTargets.find((input) => input.checked)?.value || '';
+  }
+
+  function setContactTarget(target) {
+    trackContactTargets.forEach((input) => {
+      input.checked = input.value === target;
+    });
+  }
+
+  function contactTargetEnabled(target) {
+    return target === 'courier' ? state.contact.canCourier : target === 'support' && state.contact.canSupport;
+  }
+
+  function renderContactCounter() {
+    if (!trackContactCounter) return;
+    const count = trackContactMessage ? trackContactMessage.value.length : 0;
+    trackContactCounter.textContent = (getText('track_contact_counter', root.lang || 'en') || '')
+      .replace('{count}', formatFeedbackNumber(count))
+      .replace('{max}', formatFeedbackNumber(CONTACT_MESSAGE_MAX));
+  }
+
+  function renderContactCard() {
+    if (!trackContact) return;
+    const lang = root.lang || 'en';
+    const { view, canSupport, canCourier, supportCaseOpen, notice } = state.contact;
+    trackContact.hidden = view === 'none';
+    if (view === 'none') return;
+    const inFlight = state.trackingRequestInFlight.contact;
+    // A target that closed (for example the courier finished the run) hands the choice to the one still open.
+    if (!contactTargetEnabled(selectedContactTarget())) {
+      setContactTarget(canSupport ? 'support' : canCourier ? 'courier' : '');
+    }
+    const target = selectedContactTarget();
+    if (!inFlight) {
+      trackContactTargets.forEach((input) => {
+        input.disabled = !contactTargetEnabled(input.value);
+      });
+      if (trackContactSubmit) trackContactSubmit.disabled = !target;
+    }
+    const supportHintKey = !canSupport
+      ? 'track_contact_support_off_hint'
+      : supportCaseOpen ? 'track_contact_support_open_hint' : 'track_contact_support_hint';
+    if (trackContactSupportHint) trackContactSupportHint.textContent = getText(supportHintKey, lang) || '';
+    if (trackContactCourierHint) {
+      trackContactCourierHint.textContent = getText(canCourier ? 'track_contact_courier_hint' : 'track_contact_courier_off_hint', lang) || '';
+    }
+    if (trackContactSubjectField) trackContactSubjectField.hidden = target !== 'support';
+    const submitKey = target === 'courier' ? 'track_contact_submit_courier' : 'track_contact_submit_support';
+    if (trackContactSubmit) {
+      trackContactSubmit.dataset.i18n = submitKey;
+      trackContactSubmit.textContent = getText(submitKey, lang) || '';
+    }
+    const noticeKey = notice === 'no_courier' ? 'track_contact_no_courier' : '';
+    if (trackContactNotice) trackContactNotice.hidden = !noticeKey;
+    if (trackContactNoticeTitle) trackContactNoticeTitle.textContent = noticeKey ? getText(`${noticeKey}_title`, lang) || '' : '';
+    if (trackContactNoticeText) trackContactNoticeText.textContent = noticeKey ? getText(`${noticeKey}_text`, lang) || '' : '';
+    renderContactCounter();
+  }
+
+  function resetContact() {
+    invalidateTrackingRequests(['contact']);
+    if (trackContactForm) trackContactForm.reset();
+    setFormStatus(trackContactStatus, '');
+    state.contact = { view: 'none', canSupport: false, canCourier: false, supportCaseOpen: false, notice: '' };
+    renderContactCard();
+  }
+
+  // Customers see a short case reference (the last six characters, as operators see it), never the full identifier.
+  function contactCaseReference(value) {
+    const raw = typeof value === 'string' ? value.replace(/[^0-9a-z]/gi, '') : '';
+    return raw.length >= 6 ? raw.slice(-6).toUpperCase() : '';
+  }
+
+  function resolveContactStatusKey(code) {
+    if (code === 'invalid_request') return 'track_contact_status_invalid';
+    if (code === 'rate_limited') return 'track_contact_status_rate_limited';
+    if (code === 'disabled') return 'track_contact_status_disabled';
+    return resolveTrackingErrorKey(code);
+  }
+
+  function markCourierUnavailable() {
+    state.contact.canCourier = false;
+    state.contact.notice = 'no_courier';
+    const tracking = state.trackingPayload?.tracking || state.trackingPayload;
+    if (tracking?.contact && typeof tracking.contact === 'object') tracking.contact.can_message_courier = false;
+  }
+
+  async function submitContact() {
+    if (!trackContactForm || state.contact.view !== 'ready' || state.trackingRequestInFlight.contact) return;
+    const target = selectedContactTarget();
+    if (!contactTargetEnabled(target)) return;
+    const message = String(trackContactMessage?.value || '').trim();
+    const subject = target === 'support' ? String(trackContactSubject?.value || '').trim() : '';
+    if (!message) {
+      setFormStatus(trackContactStatus, 'track_contact_message_required', 'error');
+      trackContactMessage?.focus();
+      return;
+    }
+    if (message.length > CONTACT_MESSAGE_MAX) {
+      setFormStatus(trackContactStatus, 'track_contact_message_too_long', 'error');
+      trackContactMessage?.focus();
+      return;
+    }
+    if (subject.length > CONTACT_SUBJECT_MAX) {
+      setFormStatus(trackContactStatus, 'track_contact_subject_too_long', 'error');
+      trackContactSubject?.focus();
+      return;
+    }
+    if (!state.trackingSessionToken) {
+      setFormStatus(trackContactStatus, 'track_status_invalid_session', 'error');
+      return;
+    }
+
+    const body = { session_token: state.trackingSessionToken, target, message };
+    // The server accepts a subject only for support.
+    if (target === 'support') body.subject = subject || null;
+    const wasLangToggleDisabled = Boolean(langToggle?.disabled);
+    const releaseControls = lockMutableControls([trackContactForm]);
+    const request = beginTrackingRequest('contact', {
+      release: () => {
+        state.trackingRequestInFlight.contact = false;
+        releaseControls();
+        if (langToggle) langToggle.disabled = wasLangToggleDisabled;
+        renderContactCard();
+      },
+      statusEl: trackContactStatus,
+    });
+    state.trackingRequestInFlight.contact = true;
+    if (trackContactSubmit) trackContactSubmit.disabled = true;
+    if (langToggle) langToggle.disabled = true;
+    state.contact.notice = '';
+    renderContactCard();
+    claimTrackingRequestLoadingStatus(request);
+    try {
+      const { response, data } = await postTracking('contact', body, request.controller);
+      if (!isCurrentTrackingRequest(request)) return;
+      if (!response.ok || !data || data.ok === false) {
+        const code = data?.error?.code;
+        if (code === 'invalid_session') {
+          finishTrackingRequest(request);
+          saveTrackingSession('');
+          resetTrackingFlow({ clearReference: false });
+          setFormStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
+          return;
+        }
+        if (code === 'no_active_courier') {
+          // The notice sits inside the form's one status region, so revealing it is the announcement.
+          markCourierUnavailable();
+          setOwnedTrackingRequestStatus(request, '');
+          renderContactCard();
+          return;
+        }
+        setOwnedTrackingRequestStatus(request, resolveContactStatusKey(code), 'error');
+        return;
+      }
+      if (trackContactMessage) trackContactMessage.value = '';
+      if (trackContactSubject) trackContactSubject.value = '';
+      if (target === 'support') state.contact.supportCaseOpen = true;
+      renderContactCard();
+      setOwnedTrackingRequestStatus(
+        request,
+        target === 'courier' ? 'track_contact_status_sent_courier' : 'track_contact_status_sent_support',
+        'success'
+      );
+      if (target === 'support') appendBackendReference(trackContactStatus, contactCaseReference(data.support_case_id));
+    } catch (error) {
+      if (!isCurrentTrackingRequest(request)) return;
+      setOwnedTrackingRequestStatus(
+        request,
+        error instanceof Error && error.message === 'missing_tracking_endpoint'
+          ? 'track_status_missing_endpoint'
+          : 'track_status_error',
+        'error'
+      );
+    } finally {
+      finishTrackingRequest(request);
+    }
+  }
+
   async function postTracking(action, body, controller = new AbortController()) {
     const url = resolveTrackingUrl(action);
     if (!url) throw new Error('missing_tracking_endpoint');
@@ -3303,6 +3824,8 @@
     renderLiveDeliveryCard();
     renderProofCard();
     renderOptionCard();
+    renderFeedbackCard();
+    renderContactCard();
     syncMapPinUi();
     Object.values(mapControllers).forEach((controller) => {
       syncTrackingMapLocale(controller);
@@ -3353,6 +3876,8 @@
       applyLiveDelivery(data);
       loadProof(data);
       loadOptions(data);
+      applyFeedback(data);
+      applyContact(data);
     } catch {
       if (!isCurrentTrackingRequest(request)) return;
       saveTrackingSession('');
@@ -3364,10 +3889,7 @@
   async function submitTrackingLookup() {
     if (!trackLookupForm) return;
     if (state.trackingLookupInFlight) return;
-    if (typeof trackLookupForm.checkValidity === 'function' && !trackLookupForm.checkValidity()) {
-      if (typeof trackLookupForm.reportValidity === 'function') trackLookupForm.reportValidity();
-      return;
-    }
+    if (!validateFormFields(trackLookupForm, trackLookupStatus)) return;
     const turnstileToken = getTurnstileToken();
     if (hasTurnstile() && !turnstileToken) {
       setFormStatus(trackLookupStatus, 'track_status_turnstile_required', 'error');
@@ -3423,10 +3945,7 @@
   async function submitTrackingVerify() {
     if (!trackVerifyForm) return;
     if (state.trackingVerifyInFlight) return;
-    if (typeof trackVerifyForm.checkValidity === 'function' && !trackVerifyForm.checkValidity()) {
-      if (typeof trackVerifyForm.reportValidity === 'function') trackVerifyForm.reportValidity();
-      return;
-    }
+    if (!validateFormFields(trackVerifyForm, trackVerifyStatus)) return;
     const turnstileToken = getTurnstileToken();
     if (hasTurnstile() && !turnstileToken) {
       setFormStatus(trackVerifyStatus, 'track_status_turnstile_required', 'error');
@@ -3468,6 +3987,8 @@
       startLiveDelivery(data);
       loadProof(data);
       loadOptions(data);
+      applyFeedback(data);
+      applyContact(data);
     } catch (error) {
       if (!isCurrentTrackingRequest(request)) return;
       setOwnedTrackingRequestStatus(
@@ -3487,10 +4008,7 @@
     const statusEl = { reschedule_date: trackRescheduleStatus, location_change: trackLocationStatus, delivery_option: trackOptionStatus }[kind];
     if (!form) return;
     if (hasTrackingMutationInFlight()) return;
-    if (typeof form.checkValidity === 'function' && !form.checkValidity()) {
-      if (typeof form.reportValidity === 'function') form.reportValidity();
-      return;
-    }
+    if (!validateFormFields(form, statusEl)) return;
     if (!state.trackingSessionToken) {
       setFormStatus(statusEl, 'track_status_invalid_session', 'error');
       return;
@@ -3878,6 +4396,8 @@
 
   ensureTurnstile();
 
+  ['input', 'change'].forEach((type) => document.addEventListener(type, (event) => clearFieldError(event.target)));
+
   if (contactForm) {
     contactForm.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -4009,6 +4529,32 @@
       trackOptionForm.addEventListener('change', (e) => {
         syncOptionSections();
         if (e.target === trackOptionBranchSelect) renderOptionBranches();
+      });
+    }
+
+    if (trackFeedbackBody) {
+      trackFeedbackBody.addEventListener('submit', (e) => {
+        e.preventDefault();
+        submitFeedback();
+      });
+      trackFeedbackBody.addEventListener('input', (e) => {
+        if (!state.trackingRequestInFlight.feedback) setFormStatus(trackFeedbackStatus, '');
+        if (e.target === trackFeedbackComment) renderFeedbackCounter();
+      });
+      trackFeedbackBody.addEventListener('change', () => renderFeedbackStars());
+    }
+
+    if (trackContactForm) {
+      trackContactForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        submitContact();
+      });
+      trackContactForm.addEventListener('input', (e) => {
+        if (!state.trackingRequestInFlight.contact) setFormStatus(trackContactStatus, '');
+        if (e.target === trackContactMessage) renderContactCounter();
+      });
+      trackContactForm.addEventListener('change', (e) => {
+        if (trackContactTargets.includes(e.target)) renderContactCard();
       });
     }
 
