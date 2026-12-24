@@ -64,6 +64,18 @@ describe('console shell in Arabic', () => {
     expect(chrome.flatMap((element) => findUntranslated(element, DATA))).toEqual([]);
   });
 
+  it.each([
+    ['icon menu', null],
+    ['pinned menu', '1'],
+  ])('%s names every section and page in Arabic', (_, pinned) => {
+    if (pinned) window.localStorage.setItem('console-v2.nav-pinned', pinned);
+    else window.localStorage.removeItem('console-v2.nav-pinned');
+    renderWithProviders(<AppShell />, { locale: 'ar', identity: IDENTITY });
+    const nav = document.getElementById('primary-nav')!;
+    expect(nav).toHaveTextContent('التشغيل');
+    expect(findUntranslated(nav, DATA)).toEqual([]);
+  });
+
   it('cycles the theme with a localized accessible name for each mode', async () => {
     const user = userEvent.setup();
     renderWithProviders(<Topbar />, { locale: 'ar', theme: 'light', identity: IDENTITY });

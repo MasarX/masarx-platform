@@ -6,7 +6,7 @@
 import { useCallback, type CSSProperties, type MouseEvent } from 'react';
 import { useLocation } from '@tanstack/react-router';
 import { Icon } from '@/components/Icon';
-import { useT } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import {
@@ -17,7 +17,9 @@ import {
   groupBadgeTone,
   loadNavigation,
   matchRoute,
+  navGroupLabel,
   navItemAccessLabel,
+  navItemLabel,
 } from './navigation';
 
 export interface SidenavProps {
@@ -46,11 +48,11 @@ function NavItemLink({
   onClick?: () => void;
 }) {
   const navigateTo = useConsoleNavigator();
-  const t = useT();
+  const { t, locale } = useI18n();
   const className = ['nav-item', active ? 'is-active' : '', allowed ? '' : 'is-locked']
     .filter(Boolean)
     .join(' ');
-  const title = !allowed ? navItemAccessLabel(item, t) : item.label;
+  const title = !allowed ? navItemAccessLabel(item, t) : navItemLabel(item, locale, t);
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!allowed) {
       e.preventDefault();
@@ -74,7 +76,7 @@ function NavItemLink({
       <span className="nav-item__icon">
         <Icon name={item.iconName} size={14} />
       </span>
-      <span className="nav-item__label">{item.label}</span>
+      <span className="nav-item__label">{navItemLabel(item, locale, t)}</span>
       {item.badge ? (
         <span className={`nav-item__badge ${item.badgeKind ?? ''}`.trim()}>{item.badge}</span>
       ) : null}
@@ -87,7 +89,7 @@ export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: Side
   const identity = useIdentity();
   const navigation = loadNavigation();
   const currentRoute = location.pathname || '/';
-  const t = useT();
+  const { t, locale } = useI18n();
 
   const handleGroupHover = useCallback(
     (group: NavSection, target: HTMLElement | null) => {
@@ -122,7 +124,7 @@ export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: Side
           if (pinned) {
             return (
               <div key={group.id} className="nav-group">
-                <div className="nav-group__label">{group.label}</div>
+                <div className="nav-group__label">{navGroupLabel(group, locale, t)}</div>
                 {group.items.map((item) => {
                   const allowed = canAccessNavItem(item, identity);
                   const active = matchRoute(item.routePath, currentRoute);
@@ -143,8 +145,8 @@ export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: Side
               key={group.id}
               type="button"
               className={`nav-domain ${groupActive ? 'is-active' : ''}`.trim()}
-              aria-label={group.label}
-              title={group.label}
+              aria-label={navGroupLabel(group, locale, t)}
+              title={navGroupLabel(group, locale, t)}
               onMouseEnter={(e) => handleGroupHover(group, e.currentTarget)}
               onFocus={(e) => handleGroupHover(group, e.currentTarget)}
               onMouseLeave={handleGroupLeave}
@@ -157,7 +159,7 @@ export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: Side
               <span aria-hidden="true">
                 <Icon name={DOMAIN_ICONS[group.id] ?? 'list'} size={19} />
               </span>
-              <span className="nav-domain__label">{group.label}</span>
+              <span className="nav-domain__label">{navGroupLabel(group, locale, t)}</span>
               {tone ? <span className="nav-domain__badge-dot" data-tone={tone} /> : null}
             </button>
           );
@@ -190,7 +192,7 @@ export function SidenavFlyout({
   const location = useLocation();
   const navigateTo = useConsoleNavigator();
   const identity = useIdentity();
-  const t = useT();
+  const { t, locale } = useI18n();
   if (!group || !anchorRect) return null;
   const currentRoute = location.pathname || '/';
   const viewportHeight = typeof window === 'undefined' ? 720 : window.innerHeight;
@@ -213,7 +215,7 @@ export function SidenavFlyout({
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
-      <div className="sidenav-flyout__title">{group.label}</div>
+      <div className="sidenav-flyout__title">{navGroupLabel(group, locale, t)}</div>
       {group.items.map((item) => {
         const allowed = canAccessNavItem(item, identity);
         const active = matchRoute(item.routePath, currentRoute);
@@ -229,7 +231,7 @@ export function SidenavFlyout({
             key={item.key}
             href={item.routePath}
             className={className}
-            title={!allowed ? navItemAccessLabel(item, t) : item.label}
+            title={!allowed ? navItemAccessLabel(item, t) : navItemLabel(item, locale, t)}
             aria-disabled={!allowed ? 'true' : undefined}
             onClick={(e: MouseEvent<HTMLAnchorElement>) => {
               if (!allowed) {
@@ -245,7 +247,7 @@ export function SidenavFlyout({
             <span className="nav-item__icon">
               <Icon name={item.iconName} size={14} />
             </span>
-            <span className="nav-item__label">{item.label}</span>
+            <span className="nav-item__label">{navItemLabel(item, locale, t)}</span>
             {item.badge ? (
               <span className={`nav-item__badge ${item.badgeKind ?? ''}`.trim()}>{item.badge}</span>
             ) : null}
