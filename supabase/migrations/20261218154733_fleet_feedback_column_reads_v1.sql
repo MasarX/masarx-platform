@@ -4,12 +4,225 @@ SET LOCAL lock_timeout = '10s';
 
 -- Keep the registry, policy, trigger and partition walk intact. Apply read
 -- limits once, after all paths to a relation have been combined.
-ALTER FUNCTION public.ui_rpc_executor_privilege_plan_v1()
-  RENAME TO ui_rpc_executor_dependency_plan_v1;
+-- The dependency plan below is the current planner body, copied unchanged.
+DO $planner$
+BEGIN
+  IF (SELECT encode(sha256(convert_to(replace(prosrc, E'\r\n', E'\n'), 'UTF8')), 'hex')
+        FROM pg_proc WHERE oid = 'public.ui_rpc_executor_privilege_plan_v1()'::regprocedure)
+     IS DISTINCT FROM '2d4f4d8da4478c2b0b3ae9b48925d00c145775f53a0df7b8298f081f4bb4efbf' THEN
+    RAISE EXCEPTION 'Unrecognized executor privilege planner definition';
+  END IF;
+END;
+$planner$;
+
+CREATE FUNCTION public.ui_rpc_executor_dependency_plan_v1()
+RETURNS TABLE(object_kind TEXT, object_id OID, privilege TEXT, column_name TEXT)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $plan$
+  WITH RECURSIVE resources AS (
+    SELECT resource, to_regclass(resource->>'relation') AS relation,
+      to_regclass(COALESCE(NULLIF(btrim(resource->>'read_relation'), ''), resource->>'relation')) AS read_relation
+      FROM jsonb_array_elements(COALESCE(public.resolve_settings_merged(
+        'ui_read_registry', public.get_root_scope_type_key_v1(), NULL)->'resources','[]'::jsonb)) resource
+  ), mutations AS (
+    SELECT r.relation::oid AS oid, 'UPDATE'::text AS operation, col->>'key' AS column_name FROM resources r
+      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(r.resource->'columns','[]'::jsonb)) col
+      JOIN pg_class c ON c.oid=r.relation AND c.relkind IN ('r','p')
+      JOIN pg_attribute a ON a.attrelid=r.relation AND a.attname=col->>'key' AND a.attnum>0 AND NOT a.attisdropped
+     WHERE lower(col->>'edit_mode') IN ('inline','modal','form') AND col->>'key'<>COALESCE(r.resource->>'id_column','id')
+    UNION
+    SELECT r.relation::oid, 'DELETE', NULL FROM resources r
+      JOIN pg_class c ON c.oid=r.relation AND c.relkind IN ('r','p')
+     WHERE r.resource->'allow_delete'='true'::jsonb OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(public.resolve_settings_merged(
+       'ui_command_registry',public.get_root_scope_type_key_v1(),NULL)->'commands','[]'::jsonb)) command
+       WHERE command->>'schema_category'='resource:' || (r.resource->>'key')
+         AND command#>>'{execution,params,handler}'='resource_delete')
+  ), invoker_rewrites AS (
+    SELECT w.oid,w.ev_class FROM pg_rewrite w JOIN pg_class c ON c.oid=w.ev_class
+     WHERE c.relkind='v' AND EXISTS(SELECT 1 FROM pg_options_to_table(c.reloptions) opt
+       WHERE lower(opt.option_name)='security_invoker' AND opt.option_value::boolean)
+  ), relation_edges(parent, child) AS (
+    SELECT w.ev_class, d.refobjid FROM invoker_rewrites w JOIN pg_depend d
+      ON d.classid='pg_rewrite'::regclass AND d.objid=w.oid AND d.refclassid='pg_class'::regclass
+    UNION
+    SELECT p.polrelid, d.refobjid FROM pg_policy p JOIN pg_depend d
+      ON d.classid='pg_policy'::regclass AND d.objid=p.oid AND d.refclassid='pg_class'::regclass
+     WHERE (0=ANY(p.polroles)
+       OR 'authenticated'::regrole::oid=ANY(p.polroles) OR 'ui_rpc_executor'::regrole::oid=ANY(p.polroles))
+  ), entrypoints(oid) AS (
+    SELECT unnest(ARRAY[
+      'public.ui_get_resource_v1(text,uuid)'::regprocedure::oid,
+      'public.ui_list_resource_v1(text,jsonb,integer,integer,jsonb)'::regprocedure::oid,
+      'public.ui_update_resource_v1(text,text,jsonb)'::regprocedure::oid,
+      'public.ui_delete_resource_v1(text,text)'::regprocedure::oid,
+      'public.ui_filter_distinct_values_v1(text,text,text,integer)'::regprocedure::oid,
+      'public.ui_resource_metrics_v1(text,jsonb,text[])'::regprocedure::oid])
+  ), function_edges(parent, child, needs_schema_usage) AS (
+    -- PL/pgSQL does not record call dependencies; named calls complement catalog dependencies.
+    SELECT p.oid, child.oid, TRUE FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname !~ '^pg_toast'
+      CROSS JOIN LATERAL regexp_matches(p.prosrc, '([a-zA-Z_][a-zA-Z_0-9]*)\.([a-zA-Z_][a-zA-Z_0-9]*)\s*\(', 'g') call
+      JOIN pg_namespace child_n ON child_n.oid=CASE WHEN call[1]='pg_temp' THEN pg_my_temp_schema() ELSE to_regnamespace(call[1]) END
+      JOIN pg_proc child ON child.pronamespace=child_n.oid AND child.proname=call[2] AND child.prokind='f'
+     WHERE NOT p.prosecdef OR p.oid IN (SELECT oid FROM entrypoints)
+    UNION
+    SELECT p.oid, d.refobjid, FALSE FROM pg_proc p JOIN pg_depend d
+      ON d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.refclassid='pg_proc'::regclass
+     WHERE NOT p.prosecdef OR p.oid IN (SELECT oid FROM entrypoints)
+  ), function_relation_edges(parent, child) AS (
+    SELECT p.oid, d.refobjid FROM pg_proc p JOIN pg_depend d
+      ON d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.refclassid='pg_class'::regclass
+     WHERE NOT p.prosecdef OR p.oid IN (SELECT oid FROM entrypoints)
+    UNION
+    -- String-defined invoker SQL helpers also need their data reads, without widening definer boundaries.
+    SELECT p.oid, c.oid FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname !~ '^pg_toast'
+      CROSS JOIN LATERAL regexp_matches(p.prosrc,
+        '(?:FROM|JOIN)\s+([a-zA-Z_][a-zA-Z_0-9]*)\.([a-zA-Z_][a-zA-Z_0-9]*)\M', 'gi') reference
+      JOIN pg_namespace child_n ON child_n.oid=CASE WHEN reference[1]='pg_temp' THEN pg_my_temp_schema() ELSE to_regnamespace(reference[1]) END
+      JOIN pg_class c ON c.relnamespace=child_n.oid AND c.relname=reference[2] AND c.relkind IN ('r','p','v')
+     WHERE NOT p.prosecdef OR p.oid IN (SELECT oid FROM entrypoints)
+  ), function_write_sources AS (
+    SELECT p.oid,p.prosrc,COALESCE((SELECT substr(setting,13) FROM unnest(p.proconfig) setting
+      WHERE setting LIKE 'search_path=%'),current_setting('search_path')) AS search_path
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname !~ '^pg_toast'
+     WHERE NOT p.prosecdef AND p.prokind='f'
+  ), function_configured_paths AS (
+    SELECT p.oid,n.oid AS namespace,path.position FROM function_write_sources p
+      CROSS JOIN LATERAL regexp_matches(p.search_path,'((?:[^",]|"(?:[^"]|"")*")+)', 'g') WITH ORDINALITY path(part,position)
+      JOIN pg_namespace n ON n.oid=CASE WHEN btrim(path.part[1]) IN ('pg_temp','"pg_temp"') THEN pg_my_temp_schema()
+        ELSE to_regnamespace(CASE WHEN btrim(path.part[1]) IN ('$user','"$user"')
+          THEN 'ui_rpc_executor' ELSE btrim(path.part[1]) END) END
+  ), function_effective_paths AS (
+    SELECT * FROM function_configured_paths
+    UNION ALL
+    SELECT p.oid,pg_my_temp_schema(),-2 FROM function_write_sources p
+     WHERE pg_my_temp_schema()<>0 AND NOT EXISTS(SELECT 1 FROM function_configured_paths path
+       WHERE path.oid=p.oid AND path.namespace=pg_my_temp_schema())
+    UNION ALL
+    SELECT p.oid,'pg_catalog'::regnamespace,-1 FROM function_write_sources p
+     WHERE NOT EXISTS(SELECT 1 FROM function_configured_paths path
+       WHERE path.oid=p.oid AND path.namespace='pg_catalog'::regnamespace)
+  ), function_write_references AS (
+    SELECT p.oid,reference[1] AS operation,parse_ident(reference[2]) AS name
+      FROM function_write_sources p CROSS JOIN LATERAL regexp_matches(p.prosrc,
+        '\m(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:ONLY\s+)?((?:"(?:[^"]|"")*"|[a-zA-Z_][a-zA-Z_0-9]*)(?:\s*\.\s*(?:"(?:[^"]|"")*"|[a-zA-Z_][a-zA-Z_0-9]*))?)(?=\s|\(|;|$)', 'gi') reference
+    UNION
+    -- ON CONFLICT DO UPDATE needs UPDATE privileges and its UPDATE triggers too.
+    SELECT p.oid,'UPDATE',parse_ident(reference[1])
+      FROM function_write_sources p CROSS JOIN LATERAL regexp_matches(p.prosrc,
+        '\mINSERT\s+INTO\s+((?:"(?:[^"]|"")*"|[a-zA-Z_][a-zA-Z_0-9]*)(?:\s*\.\s*(?:"(?:[^"]|"")*"|[a-zA-Z_][a-zA-Z_0-9]*))?)(?=\s|\()[^;]*\mON\s+CONFLICT\M[^;]*\mDO\s+UPDATE\M', 'gi') reference
+  ), function_write_edges(parent, child, operation) AS (
+    SELECT p.oid,c.oid,CASE WHEN upper(p.operation) LIKE 'INSERT%' THEN 'INSERT'
+      WHEN upper(p.operation) LIKE 'DELETE%' THEN 'DELETE' ELSE 'UPDATE' END
+      FROM function_write_references p JOIN LATERAL (
+        SELECT c.oid,c.relkind FROM (
+          SELECT CASE WHEN p.name[1]='pg_temp' THEN pg_my_temp_schema() ELSE to_regnamespace(quote_ident(p.name[1])) END AS namespace,
+            0 AS position WHERE cardinality(p.name)=2
+          UNION ALL
+          SELECT path.namespace,path.position FROM function_effective_paths path WHERE path.oid=p.oid AND cardinality(p.name)=1
+        ) path JOIN pg_class c ON c.relnamespace=path.namespace AND c.relname=p.name[cardinality(p.name)]
+         ORDER BY path.position LIMIT 1
+      ) c ON c.relkind IN ('r','p')
+  ), object_edges(parent_kind,parent,child_kind,child) AS (
+    SELECT 'relation'::text,parent,'relation'::text,child FROM relation_edges
+    UNION SELECT 'function',parent,'function',child FROM function_edges
+    UNION SELECT 'function',parent,'relation',child FROM function_relation_edges
+    UNION SELECT 'function',parent,operation,child FROM function_write_edges
+
+    UNION
+    SELECT operation,t.tgrelid,'function',t.tgfoid FROM pg_trigger t
+      CROSS JOIN (VALUES ('INSERT',4),('UPDATE',16),('DELETE',8)) op(operation,mask)
+     WHERE NOT t.tgisinternal AND t.tgenabled IN ('O','A') AND (t.tgtype::int & op.mask)<>0
+    UNION
+    SELECT operation,i.inhparent,operation,i.inhrelid FROM pg_inherits i
+      CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE')) op(operation)
+    UNION
+    -- Keep historical SELECT grants on partitions reached by routed writes.
+    SELECT operation,c.oid,'relation',c.oid FROM pg_class c
+      CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE')) op(operation)
+     WHERE NOT c.relispartition OR EXISTS (
+       SELECT 1 FROM aclexplode(c.relacl) acl
+       WHERE acl.grantee='ui_rpc_executor'::regrole AND acl.privilege_type='SELECT')
+    UNION
+    -- Direct writes still require the named relation, even without an existing grant.
+    SELECT 'function',parent,'relation',child FROM function_write_edges
+    UNION
+    SELECT 'relation',p.polrelid,'function',d.refobjid FROM pg_policy p
+      JOIN pg_depend d ON d.classid='pg_policy'::regclass AND d.objid=p.oid AND d.refclassid='pg_proc'::regclass
+     WHERE (0=ANY(p.polroles)
+       OR 'authenticated'::regrole::oid=ANY(p.polroles) OR 'ui_rpc_executor'::regrole::oid=ANY(p.polroles))
+    UNION
+    -- Function EXECUTE is checked as the querying user for every view.
+    SELECT 'relation',w.ev_class,'function',d.refobjid FROM pg_rewrite w
+      JOIN pg_depend d ON d.classid='pg_rewrite'::regclass AND d.objid=w.oid AND d.refclassid='pg_proc'::regclass
+    UNION
+    -- Below definer views, traverse for caller function privileges without granting relations.
+    SELECT 'relation',c.oid,'view_dependency',c.oid FROM pg_class c
+     WHERE c.relkind='v' AND NOT EXISTS(SELECT 1 FROM pg_options_to_table(c.reloptions) opt
+       WHERE lower(opt.option_name)='security_invoker' AND opt.option_value::boolean)
+    UNION
+    SELECT 'view_dependency',w.ev_class,
+      CASE WHEN d.refclassid='pg_proc'::regclass THEN 'function' ELSE 'view_dependency' END,d.refobjid
+      FROM pg_rewrite w JOIN pg_depend d ON d.classid='pg_rewrite'::regclass AND d.objid=w.oid
+        AND d.refclassid IN ('pg_proc'::regclass,'pg_class'::regclass)
+    UNION
+    SELECT 'view_dependency',p.polrelid,'function',d.refobjid FROM pg_policy p
+      JOIN pg_depend d ON d.classid='pg_policy'::regclass AND d.objid=p.oid AND d.refclassid='pg_proc'::regclass
+  ), objects(kind,oid) AS (
+    SELECT 'relation'::text,relation::oid FROM resources WHERE relation IS NOT NULL
+    UNION SELECT 'relation',read_relation::oid FROM resources WHERE read_relation IS NOT NULL
+    UNION SELECT operation,oid FROM mutations
+    UNION SELECT 'function',oid FROM entrypoints
+    UNION SELECT 'function',unnest(ARRAY['public.is_platform_user()'::regprocedure::oid,
+      'public.ui_rpc_request_is_service_v1()'::regprocedure::oid,
+      'public.ui_rpc_current_user_id_v1()'::regprocedure::oid,
+      -- Trusted raw-settings dependencies retain the credential resolver ACL contract.
+      'public.resolve_settings(text,text,uuid)'::regprocedure::oid,
+      'public.resolve_settings_row(text,text,uuid)'::regprocedure::oid])
+    UNION
+    SELECT e.child_kind,e.child FROM objects o JOIN object_edges e
+      ON e.parent_kind=o.kind AND e.parent=o.oid
+  ), relations(oid) AS (
+    SELECT o.oid FROM objects o JOIN pg_class c ON c.oid=o.oid AND c.relkind IN ('r','p','v') WHERE o.kind='relation'
+  ), functions(oid) AS (
+    SELECT oid FROM objects WHERE kind='function'
+  ), privileges AS (
+    SELECT 'relation'::text AS object_kind, r.oid AS object_id, 'SELECT'::text AS privilege, NULL::text AS column_name
+      FROM relations r JOIN pg_class c ON c.oid=r.oid WHERE NOT EXISTS (
+        SELECT 1 FROM aclexplode(COALESCE(c.relacl,acldefault('r',c.relowner))) acl
+         WHERE acl.grantee=0 AND acl.privilege_type='SELECT')
+    UNION
+    SELECT 'relation',oid,operation,column_name FROM mutations
+    UNION
+    SELECT 'relation',e.child,e.operation,NULL FROM objects o JOIN function_write_edges e ON e.parent=o.oid
+     WHERE o.kind='function'
+    UNION
+    SELECT 'function', f.oid, 'EXECUTE', NULL FROM functions f JOIN pg_proc p ON p.oid=f.oid
+     WHERE f.oid NOT IN (SELECT oid FROM entrypoints) AND NOT EXISTS (
+       SELECT 1 FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) acl
+        WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')
+  )
+  SELECT * FROM privileges
+  UNION
+  SELECT 'schema', n.oid, 'USAGE', NULL FROM relations r JOIN pg_class c ON c.oid=r.oid
+    JOIN pg_namespace n ON n.oid=c.relnamespace WHERE NOT EXISTS (
+      SELECT 1 FROM aclexplode(COALESCE(n.nspacl,acldefault('n',n.nspowner))) acl
+       WHERE acl.grantee=0 AND acl.privilege_type='USAGE')
+  UNION
+  -- Stored policy/view OIDs need EXECUTE, not schema name resolution. Named invoker calls need both.
+  SELECT 'schema', n.oid, 'USAGE', NULL FROM objects o
+    JOIN function_edges edge ON edge.parent=o.oid AND edge.needs_schema_usage
+    JOIN pg_proc p ON p.oid=edge.child JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE o.kind='function' AND NOT EXISTS (
+      SELECT 1 FROM aclexplode(COALESCE(n.nspacl,acldefault('n',n.nspowner))) acl
+       WHERE acl.grantee=0 AND acl.privilege_type='USAGE');
+$plan$;
 REVOKE ALL ON FUNCTION public.ui_rpc_executor_dependency_plan_v1()
   FROM PUBLIC, anon, authenticated, service_role, ui_rpc_executor;
 
-CREATE FUNCTION public.ui_rpc_executor_privilege_plan_v1()
+CREATE OR REPLACE FUNCTION public.ui_rpc_executor_privilege_plan_v1()
 RETURNS TABLE(object_kind text, object_id oid, privilege text, column_name text)
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path TO pg_catalog, pg_temp
