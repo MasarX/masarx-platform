@@ -157,6 +157,7 @@ DECLARE
   v_resp JSONB;
   v_resp2 JSONB;
   v_otp_ok BOOLEAN;
+  v_policy_version_id UUID;
 BEGIN
   PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
   INSERT INTO public.organizations (id, name, slug) VALUES
@@ -167,7 +168,7 @@ BEGIN
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type) VALUES
     (driver_a1, org_a, driver_a1 || '@example.test', 'Driver A1', 'fieldops_money_driver', 'active', 'tenant'),
     (driver_a2, org_a, driver_a2 || '@example.test', 'Driver A2', 'driver', 'active', 'tenant'),
-    (driver_a_inactive, org_a, driver_a_inactive || '@example.test', 'Driver Inactive', 'driver', 'inactive', 'tenant'),
+    (driver_a_inactive, org_a, driver_a_inactive || '@example.test', 'Driver Inactive', 'driver', 'suspended', 'tenant'),
     (driver_a_inactive_profile, org_a, driver_a_inactive_profile || '@example.test', 'Driver Inactive Profile', 'driver', 'active', 'tenant'),
     (no_perm_driver_a, org_a, no_perm_driver_a || '@example.test', 'No Perm Driver', 'driver', 'active', 'tenant'),
     (loader_a_assigned, org_a, loader_a_assigned || '@example.test', 'Loader Assigned', 'driver', 'active', 'tenant'),
@@ -324,20 +325,26 @@ BEGIN
     (extensions.digest(gen_random_uuid()::text, 'sha256'), org_a, task_a2, driver_a2,
      now() + interval '15 minutes', now(), art_contactless_a2);
 
-  -- Tenant-scoped OTP policy for org_a only (org_b keeps fail-closed global default).
+  -- Onboarding gives each tenant its own fail-closed copy of the policy. Replace
+  -- only org_a's copy with a test code.
+  UPDATE public.settings_versions
+     SET effective_until = GREATEST(clock_timestamp(), effective_from + interval '1 millisecond')
+   WHERE category = 'mobile_auth_policy' AND scope_type = 'tenant' AND scope_id = org_a AND effective_until IS NULL;
   INSERT INTO public.settings_versions (
     category, scope_type, scope_id, scope_hash, version, value, approved_at, effective_from
   ) VALUES (
-    'mobile_auth_policy', 'tenant', org_a, org_a, 1,
+    'mobile_auth_policy', 'tenant', org_a, org_a,
+    (SELECT COALESCE(max(sv.version), 0) + 1 FROM public.settings_versions sv
+      WHERE sv.category = 'mobile_auth_policy' AND sv.scope_type = 'tenant' AND sv.scope_id = org_a),
     jsonb_build_object('provider', 'test', 'test_otp', '741852', 'edge_fn_name', NULL),
     now(), now()
-  );
+  ) RETURNING id INTO v_policy_version_id;
   INSERT INTO public.settings (
     category, scope_type, scope_id, scope_hash, settings_version_id, cached_value, last_updated
   )
   SELECT sv.category, sv.scope_type, sv.scope_id, sv.scope_hash, sv.id, sv.value, now()
   FROM public.settings_versions sv
-  WHERE sv.category = 'mobile_auth_policy' AND sv.scope_type = 'tenant' AND sv.scope_id = org_a
+  WHERE sv.id = v_policy_version_id
   ON CONFLICT (category, scope_type, scope_hash) DO UPDATE
     SET settings_version_id = EXCLUDED.settings_version_id,
         cached_value = EXCLUDED.cached_value,
@@ -453,14 +460,16 @@ BEGIN
   INSERT INTO public.settings_versions (
     category, scope_type, scope_id, scope_hash, version, value, approved_at, effective_from
   ) VALUES (
-    'mobile_auth_policy', 'tenant', org_a, org_a, 2,
+    'mobile_auth_policy', 'tenant', org_a, org_a,
+    (SELECT max(sv.version) + 1 FROM public.settings_versions sv
+      WHERE sv.category = 'mobile_auth_policy' AND sv.scope_type = 'tenant' AND sv.scope_id = org_a),
     jsonb_build_object('provider', 'edge_fn', 'test_otp', NULL, 'edge_fn_name', 'fieldops-otp-verifier'),
-    now(), GREATEST(clock_timestamp(), now() + interval '1 millisecond')
-  );
+    now(), now()
+  ) RETURNING id INTO v_policy_version_id;
   UPDATE public.settings s
      SET settings_version_id = sv.id, cached_value = sv.value, last_updated = now()
     FROM public.settings_versions sv
-   WHERE sv.category = 'mobile_auth_policy' AND sv.scope_type = 'tenant' AND sv.scope_id = org_a AND sv.version = 2
+   WHERE sv.id = v_policy_version_id
      AND s.category = 'mobile_auth_policy' AND s.scope_type = 'tenant' AND s.scope_id = org_a;
 
   PERFORM pg_temp.act_as(driver_a1, org_a);

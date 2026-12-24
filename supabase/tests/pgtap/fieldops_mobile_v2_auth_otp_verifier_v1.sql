@@ -97,6 +97,13 @@ BEGIN
      AND r.key = 'driver'
   ON CONFLICT DO NOTHING;
 
+  -- Onboarding copies the policy to each new tenant. Remove that copy so these
+  -- checks read the global default.
+  DELETE FROM public.settings
+   WHERE category = 'mobile_auth_policy'
+     AND scope_type = 'tenant'
+     AND scope_id = v_org;
+
   PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
   PERFORM set_config(
