@@ -24,6 +24,54 @@ export function ChevronDownIcon({ className, ...props }: IconProps) {
   );
 }
 
+/**
+ * Points toward the inline start: left in LTR, right in RTL.
+ * Use for "back" and "previous" so callers never mirror chevrons themselves.
+ */
+export function ChevronStartIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      aria-hidden
+      focusable="false"
+      viewBox="0 0 20 20"
+      className={cn("h-4 w-4 shrink-0 rtl:rotate-180", className)}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      data-icon-direction="start"
+      {...props}
+    >
+      <path d="M12.5 4L7 10l5.5 6" />
+    </svg>
+  );
+}
+
+/**
+ * Points toward the inline end: right in LTR, left in RTL.
+ * Use for "forward" and "next" so callers never mirror chevrons themselves.
+ */
+export function ChevronEndIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      aria-hidden
+      focusable="false"
+      viewBox="0 0 20 20"
+      className={cn("h-4 w-4 shrink-0 rtl:rotate-180", className)}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      data-icon-direction="end"
+      {...props}
+    >
+      <path d="M7.5 4L13 10l-5.5 6" />
+    </svg>
+  );
+}
+
 export function ChevronUpIcon({ className, ...props }: IconProps) {
   return (
     <svg
