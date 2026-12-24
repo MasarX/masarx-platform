@@ -30,14 +30,40 @@ async function mountAndWait() {
 describe('BindingsModule', () => {
   beforeEach(() => {
     window.history.pushState(null, '', '/workflows/bindings');
+    localStorage.removeItem('demo-v2.view.workflow_bindings');
+  });
+
+  it('shows who decides, a test and past dispatches in the panel tabs', async () => {
+    const user = userEvent.setup();
+    await mountAndWait();
+    await user.click(screen.getByRole('button', { name: 'Open binding Webhook: Shipment created' }));
+    const panel = await screen.findByRole('dialog');
+    expect(within(panel).getByText('Sender is exampleparcel_ksa')).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole('tab', { name: 'Test' }));
+    expect(within(panel).getAllByText(/^(Would run|Skipped)$/).length).toBeGreaterThan(0);
+    await user.click(within(panel).getByRole('tab', { name: 'History' }));
+    expect(within(panel).getAllByRole('button', { name: 'Open run' }).length).toBeGreaterThan(0);
+    await user.click(within(panel).getByRole('tab', { name: 'Who decides' }));
+    expect(panel.querySelector('[role="tabpanel"]')?.textContent).toBeTruthy();
+  });
+
+  it('keeps a view the user already saved', async () => {
+    const saved = JSON.stringify({ activeViewId: 'default', views: { default: { name: 'Default' } } });
+    localStorage.setItem('demo-v2.view.workflow_bindings', saved);
+    await mountAndWait();
+    expect(screen.queryByText('Orders and shipments')).not.toBeInTheDocument();
   });
 
   it('renders the page header and bindings table', async () => {
     await mountAndWait();
     expect(screen.getAllByText(/Bindings/i).length).toBeGreaterThan(0);
-    expect(screen.getByText('Stage')).toBeInTheDocument();
-    // Event catalog visible.
-    expect(screen.getByLabelText(/event catalog/i)).toBeInTheDocument();
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('When this happens')).toBeInTheDocument();
+    // One table holds every binding, grouped by area.
+    expect(within(table).getByText('Orders and shipments')).toBeInTheDocument();
+    expect(within(table).getByText('Planning and warehouse')).toBeInTheDocument();
+    expect(within(table).queryByText('webhook.shipment.created')).not.toBeInTheDocument();
   });
 
   it('shows a denied state without issuing protected workflow binding reads', async () => {
@@ -45,7 +71,9 @@ describe('BindingsModule', () => {
     try {
       renderWithProviders(<BindingsModule />, { capabilities: [] });
 
-      expect(await screen.findByText(/You do not have permission to view workflow bindings/i)).toBeInTheDocument();
+      expect(
+        await screen.findByText(/You do not have permission to view workflow bindings/i),
+      ).toBeInTheDocument();
       await waitFor(() => {
         const resources = listSpy.mock.calls.map(([resource]) => resource);
         expect(resources).not.toContain('workflow_bindings');
@@ -60,7 +88,7 @@ describe('BindingsModule', () => {
     }
   });
 
-  it('opens a binding from the event catalog with the keyboard (WCAG 2.5.7, #301)', async () => {
+  it('opens a binding from the table with the keyboard (WCAG 2.5.7, #301)', async () => {
     const user = userEvent.setup();
     await mountAndWait();
     const card = screen.getAllByLabelText(/Open binding/i)[0]!;
@@ -162,7 +190,8 @@ describe('BindingsModule', () => {
         latestBindingStatus = args.enabled === false ? 'disabled' : 'active';
         latestBindingTemplateId = String(args.workflow_template_id ?? latestBindingTemplateId);
         latestBindingStage = String(args.stage_key ?? latestBindingStage);
-        latestBindingCondition = (args.condition as Record<string, unknown> | null | undefined) ?? latestBindingCondition;
+        latestBindingCondition =
+          (args.condition as Record<string, unknown> | null | undefined) ?? latestBindingCondition;
         return {
           ok: true,
           workflow_binding_registration_id: 'wbr_bindings_readback_test',
@@ -174,7 +203,10 @@ describe('BindingsModule', () => {
       });
       listSpy.mockImplementation(async (resource, opts) => {
         const result = await listResource(resource, opts);
-        if (!latestBindingKey || (resource !== 'workflow_bindings' && resource !== 'workflow_binding_directory')) {
+        if (
+          !latestBindingKey ||
+          (resource !== 'workflow_bindings' && resource !== 'workflow_binding_directory')
+        ) {
           return result;
         }
         return {
@@ -230,7 +262,13 @@ describe('BindingsModule', () => {
         expect(simulateSpy).toHaveBeenCalled();
       });
       const args = simulateSpy.mock.calls[0]?.[0] as
-        | { binding_key?: string; stage_key?: string; event?: string; inputs?: Record<string, unknown>; payload?: Record<string, unknown> }
+        | {
+            binding_key?: string;
+            stage_key?: string;
+            event?: string;
+            inputs?: Record<string, unknown>;
+            payload?: Record<string, unknown>;
+          }
         | undefined;
       expect(args?.binding_key).toBeTruthy();
       expect(args?.event).toBeTruthy();
@@ -293,7 +331,12 @@ describe('BindingsModule', () => {
       });
       expect(proposeSpy).not.toHaveBeenCalled();
       const args = registerSpy.mock.calls.at(-1)?.[0] as
-        | { binding_key?: string; stage_key?: string; workflow_template_id?: string; condition?: Record<string, unknown> | null }
+        | {
+            binding_key?: string;
+            stage_key?: string;
+            workflow_template_id?: string;
+            condition?: Record<string, unknown> | null;
+          }
         | undefined;
       expect(args).toMatchObject({
         binding_key: expect.any(String),
@@ -305,9 +348,15 @@ describe('BindingsModule', () => {
       await waitFor(() =>
         expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument(),
       );
-      expect(within(readback).getByTestId('workflow-binding-mutation-condition')).toHaveTextContent(/sender/i);
-      expect(within(readback).getByTestId('workflow-binding-mutation-visible-table')).toHaveTextContent('Refreshed');
-      expect(within(readback).getByTestId('workflow-binding-mutation-directory')).toHaveTextContent('Refreshed');
+      expect(within(readback).getByTestId('workflow-binding-mutation-condition')).toHaveTextContent(
+        /sender/i,
+      );
+      expect(within(readback).getByTestId('workflow-binding-mutation-visible-table')).toHaveTextContent(
+        'Refreshed',
+      );
+      expect(within(readback).getByTestId('workflow-binding-mutation-directory')).toHaveTextContent(
+        'Refreshed',
+      );
     });
 
     it('Disable and Re-enable actions write through register_workflow_binding_v1 for backend-backed status readback', async () => {
@@ -323,7 +372,13 @@ describe('BindingsModule', () => {
         expect(registerSpy).toHaveBeenCalled();
       });
       const disableArgs = registerSpy.mock.calls.at(-1)?.[0] as
-        | { binding_key?: string; stage_key?: string; workflow_template_id?: string; enabled?: boolean; scope_type?: string }
+        | {
+            binding_key?: string;
+            stage_key?: string;
+            workflow_template_id?: string;
+            enabled?: boolean;
+            scope_type?: string;
+          }
         | undefined;
       expect(disableArgs?.binding_key).toBeTruthy();
       expect(disableArgs?.stage_key).toBeTruthy();
@@ -338,9 +393,15 @@ describe('BindingsModule', () => {
       await waitFor(() =>
         expect(within(disableReadback).getByText(/Confirmed from saved data/i)).toBeInTheDocument(),
       );
-      expect(within(disableReadback).getByTestId('workflow-binding-mutation-status')).toHaveTextContent('Disabled');
-      expect(within(disableReadback).getByTestId('workflow-binding-mutation-visible-table')).toHaveTextContent('Refreshed');
-      expect(within(disableReadback).getByTestId('workflow-binding-mutation-directory')).toHaveTextContent('Refreshed');
+      expect(within(disableReadback).getByTestId('workflow-binding-mutation-status')).toHaveTextContent(
+        'Disabled',
+      );
+      expect(
+        within(disableReadback).getByTestId('workflow-binding-mutation-visible-table'),
+      ).toHaveTextContent('Refreshed');
+      expect(within(disableReadback).getByTestId('workflow-binding-mutation-directory')).toHaveTextContent(
+        'Refreshed',
+      );
       expect(within(disableReadback).getByText(/Registration recorded/i)).toBeInTheDocument();
 
       const refreshedCards = await screen.findAllByLabelText(/Open binding/i);
@@ -349,9 +410,7 @@ describe('BindingsModule', () => {
       await user.click(reEnable);
 
       await waitFor(() => {
-        const latest = registerSpy.mock.calls.at(-1)?.[0] as
-          | { enabled?: boolean }
-          | undefined;
+        const latest = registerSpy.mock.calls.at(-1)?.[0] as { enabled?: boolean } | undefined;
         expect(latest?.enabled).toBe(true);
       });
       await waitFor(() => {
@@ -362,7 +421,9 @@ describe('BindingsModule', () => {
         expect(within(reenableReadback).getByText(/Confirmed from saved data/i)).toBeInTheDocument(),
       );
       await waitFor(() => {
-        expect(within(reenableReadback).getByTestId('workflow-binding-mutation-status')).toHaveTextContent('Active');
+        expect(within(reenableReadback).getByTestId('workflow-binding-mutation-status')).toHaveTextContent(
+          'Active',
+        );
       });
     });
   });
