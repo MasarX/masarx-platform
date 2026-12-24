@@ -53,7 +53,8 @@ BEGIN
           'ops_admin', 'active', 'tenant');
 
   -- Scoped rows written before amend_lock_after existed inherit the root rule.
-  PERFORM public.upsert_settings_value_v1('shipment_operation_policy', 'tenant', v_org, '{
+  -- Onboarding copies the root policy to the sender, so write the row that wins there.
+  PERFORM public.upsert_settings_value_v1('shipment_operation_policy', 'sender', v_sender, '{
     "version":1,
     "modify":{"allowed_statuses":["pending"],"allowed_fields":["special_instructions"],
               "workflow_template_name":"shipment_modify_v1"},
