@@ -13,6 +13,15 @@ const messages: CatalogShape<typeof English> = {
       unavailable: 'إعدادات وقت الاستحقاق غير متاحة',
       late: 'متأخر {time}',
     },
+    slaFilter: {
+      groupLabel: 'تصفية الاستثناءات حسب وقت الاستحقاق',
+      overdue: 'متأخرة',
+      dueSoon: 'تستحق قريبًا',
+      all: 'الكل',
+      emptyTitle: 'لا توجد استثناءات مطابقة',
+      emptyHint: 'لا توجد استثناءات ضمن «{filter}» الآن.',
+      clearFilter: 'مسح التصفية',
+    },
     returnToBranch: 'الإرجاع إلى الفرع',
     recommendation: {
       hold: 'تعليق الشحنة',

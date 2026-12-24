@@ -15,6 +15,8 @@
 .dash-grid { grid-auto-rows: max-content; }
 .dash-grid > .dash-widget { grid-column: span var(--dash-span); min-block-size: 0; }
 .dash-grid .kpi-strip { border-block: 0; }
+.dash-grid .status-cell { min-inline-size: 0; overflow-wrap: anywhere; }
+.dash-nowrap { white-space: nowrap; }
 .dash-widget__title { margin-inline-end: auto; }
 .dash-widget__all {
   color: var(--ink-2);
@@ -53,6 +55,7 @@
   .dash-command { min-block-size: 44px; }
   .dash-grid > .dash-widget { grid-column: span 1; }
   .dash-grid .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-grid .kpi__label { padding-inline-end: 60px; letter-spacing: 0.02em; }
   .dash-grid .kpi { border-block-end: 1px solid var(--line); }
   .dash-widget__edit-actions .icon-btn { inline-size: 44px; block-size: 44px; }
 }

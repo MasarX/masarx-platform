@@ -11,6 +11,15 @@ const messages = {
       unavailable: 'Due time settings are unavailable',
       late: '{time} late',
     },
+    slaFilter: {
+      groupLabel: 'Filter exceptions by due time',
+      overdue: 'Overdue',
+      dueSoon: 'Due soon',
+      all: 'All',
+      emptyTitle: 'No matching exceptions',
+      emptyHint: 'No exceptions are in "{filter}" right now.',
+      clearFilter: 'Clear filter',
+    },
     returnToBranch: 'Return to branch',
     recommendation: {
       hold: 'Hold shipment',

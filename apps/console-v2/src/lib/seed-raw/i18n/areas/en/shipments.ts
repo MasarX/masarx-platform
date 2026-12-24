@@ -437,6 +437,18 @@ const messages = {
       channelWeb: 'Public tracking',
       channelOther: 'Other channel',
     },
+    ratings: {
+      column: 'Rating',
+      chipLabel: 'Customer rating {rating} out of {max}',
+      viewLabel: 'Customer rating views',
+      lowFilter: 'Low ratings',
+      lowActive: 'Showing deliveries rated 1 or 2 stars.',
+      lowActiveTruncated: 'Showing the {count} most recent deliveries rated 1 or 2 stars.',
+      lowLoading: 'Loading low ratings',
+      lowEmpty: 'No deliveries in this view were rated 1 or 2 stars.',
+      clearFilter: 'Show all shipments',
+      openCase: 'Open support case',
+    },
     drawer: {
       shipmentContext: 'Shipment context',
       shipmentContextUnavailable: 'Shipment context unavailable',

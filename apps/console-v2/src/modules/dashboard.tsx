@@ -42,6 +42,7 @@ import * as api from '@/lib/api';
 import { objectRecord } from '@/lib/data-source';
 import { asNonEmptyString } from '@/lib/data-source/shared';
 import { CAP, formatCapabilityRequirement, formatCapabilityTitle } from '@/lib/capabilities';
+import { serviceLabel } from './operate/recovery-labels';
 import { isShipmentRisk } from './operate/shipments';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { widgetSpans, type WidgetSize } from './dashboard-layout';
@@ -315,7 +316,8 @@ export function DashboardModule() {
             : [
                 <Button
                   key="palette"
-                  label={t('dashboard.toolbar.openPalette')}
+                  // The shortcut keeps its typing order in RTL (#2599).
+                  label={<>{t('dashboard.toolbar.openPalette')}{' · '}<bdi dir="ltr">⌘K</bdi></>}
                   iconName="cmd"
                   kind="ghost"
                   onClick={() => document.getElementById('cmd-trigger')?.click()}
@@ -716,7 +718,7 @@ function TasksQueueBody({ filter, limit }: { filter: Parameters<typeof useTasks>
           label: t('dashboard.col.type'),
           sortable: false,
           filterable: false,
-          render: (raw) => <span className="state__hint">{taskTypeLabel(raw, t)}</span>,
+          render: (raw) => <span className="state__hint dash-nowrap">{taskTypeLabel(raw, t)}</span>,
         },
         { key: 'status', label: t('dashboard.col.status'), lookup: 'task_status', sortable: false, filterable: false },
         { key: 'sla_due_at', label: t('dashboard.col.due'), format: 'datetime', sortable: false, filterable: false },
@@ -747,7 +749,13 @@ function ShipmentsQueueBody({ filter, limit }: { filter?: string; limit: number 
       <DataTable
         columns={[
           { key: 'tracking_number', label: t('dashboard.col.tracking'), mono: true, sortable: false, filterable: false },
-          { key: 'service_type', label: t('dashboard.col.service'), lookup: 'service_type', sortable: false, filterable: false },
+          {
+            key: 'service_type',
+            label: t('dashboard.col.service'),
+            sortable: false,
+            filterable: false,
+            render: (raw) => <span className="state__hint dash-nowrap">{serviceLabel(raw, '-', t)}</span>,
+          },
           { key: 'destination_city', label: t('dashboard.col.destination'), sortable: false, filterable: false },
           { key: 'status', label: t('dashboard.col.status'), lookup: 'shipment_status', sortable: false, filterable: false },
         ]}

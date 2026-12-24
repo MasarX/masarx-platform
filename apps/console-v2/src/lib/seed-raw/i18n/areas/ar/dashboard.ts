@@ -53,7 +53,7 @@ const messages: CatalogShape<typeof English> = {
       open: 'فتح {page}',
     },
     toolbar: {
-      openPalette: 'كل الأوامر · ⌘K',
+      openPalette: 'كل الأوامر',
       switchView: 'التخطيطات',
       timeRange: 'النطاق الزمني',
       range: 'النطاق',

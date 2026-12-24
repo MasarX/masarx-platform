@@ -142,6 +142,19 @@ const messages = {
       approveChange: 'Approve change',
       rejectChange: 'Reject change',
     },
+    publicTrackingContact: {
+      title: 'Customer contact from tracking',
+      tracking: 'Tracking',
+      request: 'Request',
+      delivery: 'Delivery',
+      kindSupport: 'Support request',
+      kindCourier: 'Message to courier',
+      subjectSupport: 'Customer support request',
+      subjectCourier: 'Customer message to the courier',
+      deliverySupport: 'In-app message to your support team',
+      deliveryCourier: 'Masked in-app message. No phone number is shared with the customer or the courier.',
+      customerAuthor: 'Customer (tracking page)',
+    },
     threadPane: {
       activeCaseThread: 'Active case thread',
       pickACaseFrom: 'Pick a case from the queue to see the conversation thread.',
@@ -264,6 +277,8 @@ const messages = {
       createCase: 'Create case',
       created: 'created',
       cannotCreateCaseOptionsMissing: 'Cannot create case - priority or channel options are missing.',
+      linkedShipment: 'Linked shipment',
+      lowRatingSubject: 'Low rating follow-up ({rating}/{max}): {tracking}',
     },
     queueFilters: {
       assignedToMe: 'Assigned to me',

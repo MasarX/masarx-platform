@@ -12,7 +12,7 @@
 // the api.* layer — they exercise the in-memory data-source adapter that
 // modules use today and that production will replace with supabase-js calls.
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 import { DashboardModule, formatCommandExecution } from '@/modules/dashboard';
 import * as api from '@/lib/api';
@@ -243,6 +243,20 @@ describe('DashboardModule layouts', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Settlements' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Finance' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'My day' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('reads the numbers again on the chosen refresh interval', async () => {
+    const setInterval = vi.spyOn(window, 'setInterval');
+    const { queryClient } = renderWithProviders(<DashboardModule />, { capabilities: ['all'] });
+    const refetch = vi.spyOn(queryClient, 'refetchQueries').mockResolvedValue(undefined);
+    await screen.findByRole('heading', { level: 2, name: 'My tasks' });
+    fireEvent.click(screen.getByRole('button', { name: /^Refresh:/ }));
+    fireEvent.click(await screen.findByText('5 minutes'));
+    await waitFor(() => expect(setInterval.mock.calls.some(([, ms]) => ms === 300_000)).toBe(true));
+    const tick = setInterval.mock.calls.find(([, ms]) => ms === 300_000)![0] as () => void;
+    expect(refetch).not.toHaveBeenCalled();
+    await act(async () => tick());
+    expect(refetch).toHaveBeenCalledWith({ type: 'active' });
   });
 
   it('moves, removes and resets widgets in edit mode', async () => {

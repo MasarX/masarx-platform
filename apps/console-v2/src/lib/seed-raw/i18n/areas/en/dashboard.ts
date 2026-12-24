@@ -52,7 +52,7 @@ const messages = {
       open: 'Open {page}',
     },
     toolbar: {
-      openPalette: 'All commands · ⌘K',
+      openPalette: 'All commands',
       switchView: 'Layouts',
       timeRange: 'Time range',
       range: 'Range',

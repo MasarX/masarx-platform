@@ -13,6 +13,9 @@ const usableSelectors: Record<string, string[]> = {
   "/operate/exceptions": [".dt-toolbar", "thead"],
   "/operate/pickups": [".dt-toolbar", "thead"],
   "/operate/tracking-map": [".map-canvas", ".tracking-map-list__title"],
+  "/operate/fleet/drivers": [".kpi-strip", ".dt-toolbar", "thead"],
+  "/operate/fleet/driver-applications": [".kpi-strip", ".dt-toolbar", "thead"],
+  "/operate/fleet/vehicles": [".kpi-strip", ".dt-toolbar", "thead"],
   "/finance/cod": [".kpi-strip", "thead"],
 };
 
