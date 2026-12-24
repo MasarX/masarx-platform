@@ -14,17 +14,35 @@ FieldOps theme files define light and dark semantic colors, radii and platform f
 
 ## 2. Tokens
 
+### Shared palette
+
+`packages/ui/src/tokens.css` is the one palette for every web app, so changing that file changes the look everywhere. The shared UI reads it directly, Console V2 aliases it in its own `tokens.css`, and the landing build copies it. FieldOps keeps its own theme objects with the same values in Field Light and Field Dark.
+
+- `accent` is the MasarX green for links, selection and focus.
+- `action` is the yellow of the main button and the active menu item. A view has one main button.
+- `route` is the live route line and the current stop. Draw it over a wider `route-casing` line so it stands out on any ground. Customer and sender views never show it, because they show an area and not the courier position or route.
+- Yellow is never text or an icon on a light surface, and never a status.
+- `chrome` is the dark bar and menu around the app. `land` is the map ground.
+- Status chips pair `<tone>-soft` with `<tone>-soft-ink` and always carry words. The plain tone is for text, dots and lines.
+
 ### Next.js console, portal and shared UI
 
 Both `globals.css` files import the shared stylesheet, which imports the `--ui-*` tokens from `packages/ui/src/tokens.css`. The Console V2 label designer imports that token file directly and declares no copy. The standalone Portal `/delivery-signing` document inlines those `--ui-*` tokens with `@media (prefers-color-scheme: dark)` (`apps/portal/app/delivery-signing/signing-document.ts`, `tests/unit/delivery-signing-tokens.test.ts`). Inside Console V2 its `ui-accent`, `ui-accent-soft`, `ui-accent-hover` and `ui-accent-ink` utilities resolve to Console V2's `--accent`, `--accent-soft`, `--accent-ink` and `--ink-inv`, mapped in `apps/console-v2/tailwind.config.cjs`. Both Tailwind configs extend the shared preset, which maps the core `ui-*` RGB channels to alpha-aware utilities. `apps/console/app/globals.css`, `apps/portal/app/globals.css`, `apps/console/tailwind.config.js`, `apps/portal/tailwind.config.js`, `packages/ui/tailwind-preset.js`, `apps/console-v2/src/styles/label-designer-shared.css`, `apps/console-v2/tailwind.config.cjs`
 
 | `--ui-*` suffixes, in order | Light RGB channels | Dark RGB channels | Source |
 | --- | --- | --- | --- |
-| `paper`, `surface`, `highlight` | `250 251 254`, `255 255 255`, `238 241 250` | `11 17 33`, `17 24 42`, `30 41 66` | `packages/ui/src/tokens.css` |
-| `ink`, `muted`, `border` | `15 23 42`, `71 85 105`, `226 232 240` | `241 245 249`, `148 163 184`, `45 55 80` | `packages/ui/src/tokens.css` |
-| `accent`, `accent-hover`, `accent-ink`, `accent-soft` | `79 70 229`, `67 56 202`, `255 255 255`, `224 231 255` | `129 140 248`, `165 180 252`, `11 17 33`, `30 27 75` | `packages/ui/src/tokens.css` |
-| `success`, `warning`, `danger`, `danger-ink`, `info` | `2 106 64`, `135 82 1`, `177 34 35`, `255 255 255`, `25 89 190` | `64 180 122`, `221 139 76`, `248 113 113`, `11 17 33`, `96 165 250` | `packages/ui/src/tokens.css` |
-| `shadow-rgb`, `shadow-pinned` opacity, `glow-accent` opacity | `15 23 42`, `0.12`, `0.18` | `0 0 0`, `0.35`, `0.25` | `packages/ui/src/tokens.css` |
+| `paper`, `surface`, `highlight` | `238 244 240`, `255 255 255`, `230 237 232` | `7 22 15`, `14 34 25`, `24 49 37` | `packages/ui/src/tokens.css` |
+| `ink`, `muted`, `subtle` | `10 31 22`, `64 86 74`, `82 102 90` | `234 250 241`, `172 201 185`, `140 171 154` | `packages/ui/src/tokens.css` |
+| `border`, `border-strong`, `border-field` | `219 229 222`, `198 212 203`, `118 138 126` | `33 61 48`, `48 80 64`, `104 138 120` | `packages/ui/src/tokens.css` |
+| `accent`, `accent-hover`, `accent-ink`, `accent-soft`, `accent-soft-ink` | `11 100 66`, `10 74 48`, `255 255 255`, `201 240 218`, `10 74 48` | `111 220 166`, `150 233 191`, `6 24 15`, `18 66 45`, `168 240 203` | `packages/ui/src/tokens.css` |
+| `action`, `action-hover`, `action-ink` | `255 217 26`, `255 228 92`, `6 24 15` | `255 217 26`, `255 228 92`, `6 24 15` | `packages/ui/src/tokens.css` |
+| `route`, `route-casing`, `land` | `255 217 26`, `4 20 13`, `11 59 42` | `255 217 26`, `4 20 13`, `9 45 32` | `packages/ui/src/tokens.css` |
+| `chrome`, `chrome-ink`, `chrome-muted`, `chrome-line`, `chrome-field` | `6 36 24`, `234 250 241`, `169 205 185`, `28 62 47`, `16 50 36` | `4 15 10`, `234 250 241`, `169 205 185`, `26 52 40`, `14 38 27` | `packages/ui/src/tokens.css` |
+| `success`, `success-soft`, `success-soft-ink` | `11 100 66`, `201 240 218`, `10 74 48` | `111 220 166`, `18 66 45`, `168 240 203` | `packages/ui/src/tokens.css` |
+| `warning`, `warning-soft`, `warning-soft-ink` | `144 68 0`, `255 227 194`, `125 58 0` | `255 176 102`, `74 42 10`, `255 206 156` | `packages/ui/src/tokens.css` |
+| `danger`, `danger-ink`, `danger-soft`, `danger-soft-ink` | `168 34 16`, `255 255 255`, `255 217 210`, `143 29 13` | `255 138 117`, `6 24 15`, `84 27 18`, `255 192 180` | `packages/ui/src/tokens.css` |
+| `info`, `info-soft`, `info-soft-ink` | `20 84 150`, `221 236 250`, `13 65 120` | `134 192 255`, `18 52 86`, `180 214 255` | `packages/ui/src/tokens.css` |
+| `shadow-rgb`, `shadow-pinned` opacity, `glow-accent` opacity | `6 36 24`, `0.12`, `0.18` | `0 0 0`, `0.35`, `0.25` | `packages/ui/src/tokens.css` |
 | `--table-*` overlays | `row-separator` uses border at 15%, `header-bg` highlight at 40%, `hover-bg` ink at 3%, `selected-bg` accent at 5% | 20%, 50%, 4%, 8% respectively | `packages/ui/src/styles.css` |
 
 | `--tag-*` color | Light background / text | Dark background / text | Source |
@@ -35,69 +53,58 @@ Both `globals.css` files import the shared stylesheet, which imports the `--ui-*
 
 | Token area | Shipped values | Source |
 | --- | --- | --- |
-| Typography | Inter for UI and display, Noto Sans Arabic as fallback, IBM Plex Mono for mono. Inter and Noto load weights 400/500/600/700 and Plex Mono loads 400/500. Shared fonts add no root class. The preset inherits the Tailwind type scale, including `xs/sm/base/lg/xl/2xl/3xl` at 0.75/0.875/1/1.125/1.25/1.5/1.875rem. Shared components use only this scale, with `text-xs` as the smallest size, including the page eyebrow. | `package.json`, `packages/ui/src/styles.css`, `packages/ui/tailwind-preset.js`, `apps/console/app/layout.tsx`, `apps/portal/app/layout.tsx`, `apps/shared/fonts.ts`, `packages/ui/src/page-header.tsx` |
-| Spacing, radius and breakpoints | The preset inherits Tailwind defaults. The panel section uses `p-5` (1.25rem) and `rounded-xl` (0.75rem). Shared fields use `px-3 py-2.5` (0.75/0.625rem) and `rounded-lg` (0.5rem). Screen minima `sm/md/lg/xl/2xl` are 640/768/1024/1280/1536px. The shell uses `lg` and the split layout uses `md`. | `package.json`, `packages/ui/tailwind-preset.js`, `packages/ui/src/section.tsx`, `packages/ui/src/form-classes.ts`, `packages/ui/src/app-shell.tsx`, `packages/ui/src/resource-page-split-layout.tsx` |
+| Typography | Geist for UI, Readex Pro for titles (`--font-display`), IBM Plex Sans Arabic for Arabic and Geist Mono for mono, self-hosted through `packages/ui/src/fonts.css`. Geist and Plex Sans Arabic load weights 400/500/600/700, Geist Mono 400/500 and Readex Pro 600. The same file loads Inter, IBM Plex Mono and Noto Sans Arabic for the label designer canvas only. Shared fonts add no root class. The preset inherits the Tailwind type scale, including `xs/sm/base/lg/xl/2xl/3xl` at 0.75/0.875/1/1.125/1.25/1.5/1.875rem. Shared components use only this scale, with `text-xs` as the smallest size, including the page eyebrow. | `package.json`, `packages/ui/src/fonts.css`, `packages/ui/src/styles.css`, `packages/ui/tailwind-preset.js`, `apps/shared/fonts.ts`, `packages/ui/src/page-header.tsx` |
+| Spacing, radius and breakpoints | The preset inherits Tailwind defaults. `--ui-radius-control` is 10px for buttons and `--ui-radius-panel` is 18px for floating panels. The panel section uses `p-5` (1.25rem) and `rounded-xl` (0.75rem). Shared fields use `px-3 py-2.5` (0.75/0.625rem) and `rounded-lg` (0.5rem). Screen minima `sm/md/lg/xl/2xl` are 640/768/1024/1280/1536px. The shell uses `lg` and the split layout uses `md`. | `package.json`, `packages/ui/tailwind-preset.js`, `packages/ui/src/section.tsx`, `packages/ui/src/form-classes.ts`, `packages/ui/src/app-shell.tsx`, `packages/ui/src/resource-page-split-layout.tsx` |
 | Shadow | `shadow-soft` uses `0 1px 2px` plus `0 10px 24px -20px` at 0.06/0.14 opacity in light, and `0 1px 2px` plus `0 14px 36px -26px` at 0.38/0.48 in dark, with the theme's shadow RGB. | `packages/ui/src/tokens.css`, `packages/ui/tailwind-preset.js` |
 | Motion | Table fast/normal transitions are 100/200ms. Preset durations are 220ms fade-in, 240ms fade-up and slide-up, 200ms slide-down, scale-in and slide-in-right, 150ms slide-out-right, 1.5s pulse-dot and 2s shimmer. | `packages/ui/src/styles.css`, `packages/ui/tailwind-preset.js` |
 | Stacking | Modal and drawer overlays use z-index 80 and their content 90. The toast viewport and focused skip link use 50. | `packages/ui/src/modal.tsx`, `packages/ui/src/drawer.tsx`, `packages/ui/src/toast.tsx`, `packages/ui/src/app-shell.tsx` |
 
 ### Console V2
 
-`tokens.css` is the source for the V2 palette. The CSS entry imports it before the base, shell and component styles. The root and V2 Tailwind configs also reference the shared preset. `apps/console-v2/src/styles/index.css`, `apps/console-v2/src/styles/tokens.css`, `tailwind.config.js`, `apps/console-v2/tailwind.config.cjs`
+`tokens.css` names the V2 palette and aliases every colour to a shared `--ui-*` token, so it holds no colour values. A guard test keeps it that way (`apps/console-v2/src/styles/tokens.guard.test.ts`). The CSS entry imports it before the base, shell and component styles. The root and V2 Tailwind configs also reference the shared preset. `apps/console-v2/src/styles/index.css`, `apps/console-v2/src/styles/tokens.css`, `tailwind.config.js`, `apps/console-v2/tailwind.config.cjs`
 
-| Token suffixes or names, in order | Light OKLCH channels | Dark OKLCH channels | Source |
-| --- | --- | --- | --- |
-| `paper`, `paper-2`, `paper-3`, `paper-raise` | `0.992 0.003 80`, `0.978 0.004 80`, `0.962 0.005 80`, `1 0 0` | `0.16 0.008 250`, `0.13 0.008 250`, `0.11 0.008 250`, `0.19 0.009 250` | `apps/console-v2/src/styles/tokens.css` |
-| `ink`, `ink-2`, `ink-3`, `ink-inv` | `0.20 0.012 250`, `0.38 0.012 250`, `0.46 0.012 250`, `0.99 0 0` | `0.92 0.005 250`, `0.74 0.008 250`, `0.60 0.008 250`, `0.10 0.008 250` | `apps/console-v2/src/styles/tokens.css` |
-| `line`, `line-2`, `line-strong` | `0.91 0.005 80`, `0.86 0.006 80`, `0.78 0.008 80` | `0.26 0.010 250`, `0.32 0.010 250`, `0.42 0.012 250` | `apps/console-v2/src/styles/tokens.css` |
-| `accent`, `accent-soft`, `accent-ink` | `0.45 0.13 158`, `0.94 0.05 158`, `0.32 0.10 158` | `0.68 0.13 158`, `0.28 0.06 158`, `0.85 0.12 158` | `apps/console-v2/src/styles/tokens.css` |
-| `warn`, `warn-soft`, `warn-ink` | `0.68 0.14 60`, `0.96 0.05 80`, `0.40 0.12 60` | `0.78 0.14 70`, `0.30 0.08 70`, `0.88 0.12 70` | `apps/console-v2/src/styles/tokens.css` |
-| `danger`, `danger-soft`, `danger-ink` | `0.58 0.18 28`, `0.96 0.04 28`, `0.42 0.16 28` | `0.70 0.16 28`, `0.30 0.10 28`, `0.85 0.14 28` | `apps/console-v2/src/styles/tokens.css` |
-| `info`, `info-soft`, `info-ink` | `0.55 0.13 245`, `0.96 0.03 245`, `0.38 0.12 245` | `0.70 0.12 245`, `0.28 0.06 245`, `0.85 0.10 245` | `apps/console-v2/src/styles/tokens.css` |
-| `chrome`, `chrome-ink`, `chrome-ink-soft`, `chrome-line` | `0.18 0.012 250`, `0.92 0.005 250`, `0.72 0.012 250`, `0.28 0.012 250` | `0.10 0.008 250`, `0.92 0.005 250`, `0.70 0.012 250`, `0.20 0.010 250` | `apps/console-v2/src/styles/tokens.css` |
-| `cmd-bg`, `cmd-kbd`, `rail-bg`, `rail-ink` | `0.24 0.012 250`, `0.30 0.012 250`, `0.97 0.005 80`, `0.42 0.012 250` | `0.16 0.010 250`, `0.22 0.010 250`, `0.13 0.008 250`, `0.74 0.008 250` | `apps/console-v2/src/styles/tokens.css` |
+| Console V2 token suffixes, in order | Shared `--ui-*` suffixes, in order | Source |
+| --- | --- | --- |
+| `paper`, `paper-2`, `paper-3`, `paper-raise` | `surface`, `paper`, `highlight`, `surface` | `apps/console-v2/src/styles/tokens.css` |
+| `ink`, `ink-2`, `ink-3`, `ink-inv` | `ink`, `muted`, `subtle`, `accent-ink` | `apps/console-v2/src/styles/tokens.css` |
+| `line`, `line-2`, `line-strong` | `border`, `border-strong`, `border-field` | `apps/console-v2/src/styles/tokens.css` |
+| `accent`, `accent-soft`, `accent-ink` | `accent`, `accent-soft`, `accent-soft-ink` | `apps/console-v2/src/styles/tokens.css` |
+| `action`, `action-hover`, `action-ink` | `action`, `action-hover`, `action-ink` | `apps/console-v2/src/styles/tokens.css` |
+| `route`, `route-casing`, `land` | `route`, `route-casing`, `land` | `apps/console-v2/src/styles/tokens.css` |
+| `warn`, `warn-soft`, `warn-ink` | `warning`, `warning-soft`, `warning-soft-ink` | `apps/console-v2/src/styles/tokens.css` |
+| `danger`, `danger-soft`, `danger-ink` | `danger`, `danger-soft`, `danger-soft-ink` | `apps/console-v2/src/styles/tokens.css` |
+| `info`, `info-soft`, `info-ink` | `info`, `info-soft`, `info-soft-ink` | `apps/console-v2/src/styles/tokens.css` |
+| `chrome`, `chrome-ink`, `chrome-ink-soft`, `chrome-line`, `cmd-bg`, `cmd-kbd` | `chrome`, `chrome-ink`, `chrome-muted`, `chrome-line`, `chrome-field`, `chrome-line` | `apps/console-v2/src/styles/tokens.css` |
+| `rail-bg`, `rail-ink` | `highlight`, `muted` | `apps/console-v2/src/styles/tokens.css` |
 
 `--good`, `--good-soft` and `--good-ink` alias their `accent` counterparts in both themes. `apps/console-v2/src/styles/tokens.css`
 
 | Token area | Shipped values | Source |
 | --- | --- | --- |
-| Typography | Geist for `--font-ui` and `--font-display` with IBM Plex Sans Arabic and system fallbacks, Geist Mono for `--font-mono`. `--text-2xs/xs/sm/base/md/lg/xl/2xl/3xl` are 11/12/13/14/15/18/24/30/38px. The HTML requests Geist 400–800, Geist Mono 400–600 and Plex Arabic 400–700 at 100 increments. | `apps/console-v2/src/styles/tokens.css`, `apps/console-v2/index.html` |
+| Typography | Geist for `--font-ui` and Readex Pro for `--font-display`, with IBM Plex Sans Arabic and system fallbacks, Geist Mono for `--font-mono`. `--text-2xs/xs/sm/base/md/lg/xl/2xl/3xl` are 11/12/13/14/15/18/24/30/38px. The HTML requests Geist 400–800, Geist Mono 400–600 and Plex Arabic 400–700 and Readex Pro 500–700 at 100 increments. Chips use `--font-ui`; ids, codes and times inside tables keep mono. | `apps/console-v2/src/styles/tokens.css`, `apps/console-v2/index.html` |
 | Spacing and density | `--s-1/2/3/4/5/6/8/10/12` are 4/8/12/16/20/24/32/40/48px. Row and cell vertical/horizontal padding are 4/8px compact, 6/10px comfortable and 9/12px cozy. | `apps/console-v2/src/styles/tokens.css` |
-| Radius and shell | `--r-1/2/3/4/pill` are 3/4/6/8/999px. `--topbar-h` 44px, `--sidenav-w` 240px, `--sidenav-w-collapsed` 56px, `--sidenav-w-rail` 52px, `--evidence-h` 28px and `--notifs-w` 360px. | `apps/console-v2/src/styles/tokens.css` |
-| Shadow and focus | `--shadow-soft` uses `0 1px 2px` and `0 4px 12px` at 0.06/0.04 opacity in light, 0.5/0.4 in dark. `--shadow-pop` uses `0 8px 24px` and `0 1px 4px` at 0.16/0.08 in light, 0.6/0.4 in dark. Both use `oklch(0.20 0.012 250)` in light and black in dark. `--focus-ring` layers 2px of paper and 4px of accent. | `apps/console-v2/src/styles/tokens.css` |
+| Radius and shell | `--r-1/2/3/4/pill` are 5/8/10/14/999px. Chips use the pill. `--topbar-h` 44px, `--sidenav-w` 240px, `--sidenav-w-collapsed` 56px, `--sidenav-w-rail` 52px, `--evidence-h` 28px and `--notifs-w` 360px. | `apps/console-v2/src/styles/tokens.css` |
+| Shadow and focus | `--shadow-soft` uses `0 1px 2px` and `0 4px 12px` at 0.06/0.04 opacity in light, 0.5/0.4 in dark. `--shadow-pop` uses `0 8px 24px` and `0 1px 4px` at 0.16/0.08 in light, 0.6/0.4 in dark. Both use the shared `--ui-shadow-rgb`. `--focus-ring` layers 2px of paper and 4px of accent. | `apps/console-v2/src/styles/tokens.css` |
 | Motion and stacking | Fast/base/drawer are 100/160/220ms with `cubic-bezier(0.2, 0.8, 0.2, 1)`. Rail/top bar/drawer/modal/palette/toast are 30/40/60/70/80/90. The notifications panel, navigation flyout and skip link use local z-index values 50, 100 and 1000. | `apps/console-v2/src/styles/tokens.css`, `apps/console-v2/src/styles/shell.css`, `apps/console-v2/src/styles/base.css` |
 | Breakpoints | Page headers, top bar and status bar reflow at max-width 720px, Dispatch switches to its single-pane `Runs` / `Map` / `Stop` tablist with a collapsed KPI summary disclosure and `scroll-padding-top` clearing both sticky top bar and tabs at max-width 720px (`PHONE_QUERY`), and KPI strips and key-value rows stack at max-width 480px. Module rules also use max-width 980px (three-pane dispatch tablet stack, tracking map split and zones split) and 1100px. Split-table pages change at max-height 700px, and modules include a max-height 760px rule. | `apps/console-v2/src/styles/shell.css`, `apps/console-v2/src/styles/components.css`, `apps/console-v2/src/styles/modules.css`, `apps/console-v2/src/modules/operate/dispatch.tsx` |
 
 ### Console V2 to shared token mapping
 
-Console V2's tokens define the reference look. The shared UI, Landing and public tracking tokens converge to them. Each difference in the table is a known gap tracked in [#1692](https://github.com/MasarX/masarx-platform/issues/1692). The label designer currently uses the shared `--ui-*` tokens. A change to either side updates this table. Values use each file's own notation: OKLCH channels for Console V2 and RGB channels for the shared tokens. `apps/console-v2/src/styles/tokens.css`, `packages/ui/src/tokens.css` ([#162](https://github.com/MasarX/masarx-platform/issues/162))
+Colours and fonts are the same in both: Console V2 aliases the shared palette. The gaps below are tracked in [#1692](https://github.com/MasarX/masarx-platform/issues/1692). `apps/console-v2/src/styles/tokens.css`, `packages/ui/src/tokens.css` ([#162](https://github.com/MasarX/masarx-platform/issues/162))
 
-| Console V2 token | Shared counterpart | Console V2 light / dark (OKLCH) | Shared light / dark (RGB) |
-| --- | --- | --- | --- |
-| `--paper` | `--ui-paper` | `0.992 0.003 80` / `0.16 0.008 250` | `250 251 254` / `11 17 33` |
-| `--paper-raise` | `--ui-surface` | `1 0 0` / `0.19 0.009 250` | `255 255 255` / `17 24 42` |
-| `--ink` | `--ui-ink` | `0.20 0.012 250` / `0.92 0.005 250` | `15 23 42` / `241 245 249` |
-| `--ink-2` | `--ui-muted` | `0.38 0.012 250` / `0.74 0.008 250` | `71 85 105` / `148 163 184` |
-| `--line` | `--ui-border` | `0.91 0.005 80` / `0.26 0.010 250` | `226 232 240` / `45 55 80` |
-| `--accent-soft` | `--ui-accent-soft` | `0.94 0.05 158` / `0.28 0.06 158` | `224 231 255` / `30 27 75` |
-| `--warn` | `--ui-warning` | `0.68 0.14 60` / `0.78 0.14 70` | `135 82 1` / `221 139 76` |
-| `--danger` | `--ui-danger` | `0.58 0.18 28` / `0.70 0.16 28` | `177 34 35` / `248 113 113` |
-| `--info` | `--ui-info` | `0.55 0.13 245` / `0.70 0.12 245` | `25 89 190` / `96 165 250` |
-
-- Fonts: Console V2 uses Geist, IBM Plex Sans Arabic and Geist Mono; shared UI uses Inter, Noto Sans Arabic and IBM Plex Mono. `packages/ui/src/styles.css`
-- Radii: Console V2 `--r-1/2/3/4` are 3/4/6/8px; shared UI has no radius variables and uses Tailwind defaults.
+- Radii: Console V2 `--r-1/2/3/4` are 5/8/10/14px; shared UI has `--ui-radius-control` and `--ui-radius-panel` and otherwise uses Tailwind defaults.
 - Type scale: Console V2 `--text-*` runs 11–38px; shared UI has no type-scale variables and uses the Tailwind scale.
 - Motion: Console V2 `--dur-fast/base/drawer` are 100/160/220ms; shared UI has no motion variables and uses the durations in its stylesheet and preset. `packages/ui/tailwind-preset.js`
 
 ### Landing and public tracking
 
-The landing build prepends the shared `--ui-*` declarations from `packages/ui/src/tokens.css` to `app.css`. `--bg` aliases `paper`, `--text` aliases `ink`, `--focus-ring` aliases `accent` in both themes, `--brand` aliases the light `accent`, and light `--surface-strong` aliases `surface`, all with unchanged values. The other values below differ from the shared tokens and form the one landing override at the top of `app.css`: `--muted`, dark `--surface-strong` and `--brand`, `--accent`, `--accent-2`, the translucent `--surface`, the 12/16/20/28px radii and the system font stacks. `scripts/frontend/build-landing.js`, `scripts/frontend/landing-shared-tokens.js`, `docs/marketing/landing-v2/app.css`
+The landing build prepends the shared `--ui-*` declarations from `packages/ui/src/tokens.css` to `app.css`, and every landing colour except the status and scrim values aliases one. `--bg` aliases `paper`, `--text` aliases `ink`, `--muted` aliases `muted`, `--border` aliases `border` and `--focus-ring` aliases `accent`, in both themes. The landing overrides at the top of `app.css` are the 12/16/20/28px radii, the shadows, the status and scrim values and the system font stacks. `scripts/frontend/build-landing.js`, `scripts/frontend/landing-shared-tokens.js`, `docs/marketing/landing-v2/app.css`
 
 | Token area | Shipped values | Source |
 | --- | --- | --- |
-| Brand | `--brand` `#4F46E5`, `--accent` `#818CF8`, `--accent-2` `#10B981` and `--btn-primary-text` `#ffffff` under `data-variant="ai"` in both themes. | `docs/marketing/landing-v2/app.css`, `docs/marketing/landing-v2/index.html`, `docs/marketing/landing-v2/track.html` |
-| Background and surfaces | `--bg` `#FAFBFE` / `#0B1121`, `--surface` `rgba(255, 255, 255, 0.92)` / `rgba(15, 23, 42, 0.80)`, `--surface-strong` `#ffffff` / `#111827` in light / dark order. | `docs/marketing/landing-v2/app.css` |
-| Text, grid and border | `--text` `#0F172A` / `#F1F5F9` and `--muted` `#546275` / `rgba(241, 245, 249, 0.65)`. Brand-colored text and icons use `--brand-text`, which is `--brand` in light and `--accent` in dark. For `rgba(79, 70, 229, alpha)`, light/dark alpha is 0.10/0.18 for `--border`, 0.03/0.06 for `--tint-1`, 0.06/0.10 for `--tint-2`, 0.06/0.10 for `--grid-a` and 0.03/0.05 for `--grid-b`. `--grid-opacity` is 0.10/0.30. | `docs/marketing/landing-v2/app.css` |
+| Brand | `--brand` and `--brand-text` alias `accent`, `--accent` aliases `accent-hover`, `--accent-2` aliases `success` and `--btn-primary-text` aliases `accent-ink`, in both themes. | `docs/marketing/landing-v2/app.css`, `docs/marketing/landing-v2/index.html`, `docs/marketing/landing-v2/track.html` |
+| Background and surfaces | `--bg` aliases `paper`; `--surface` and `--surface-strong` alias `surface`, in both themes. | `docs/marketing/landing-v2/app.css` |
+| Text, grid and border | `--text`, `--muted` and `--border` alias the shared tokens. Tints and the grid mix `--brand` with transparent: light/dark 3/6% for `--tint-1`, 6/10% for `--tint-2`, 6/10% for `--grid-a` and 3/5% for `--grid-b`. `--grid-opacity` is 0.10/0.30. | `docs/marketing/landing-v2/app.css` |
 | Status and scrim | `--success` `#047857`, `--warning` `#B45309`, `--danger` `#B91C1C` and `--scrim` `#080E1C` in both themes. Tracking map status, the map pin and map overlays use these landing tokens. Request banners keep their theme-specific shared status tokens. Tracking colors also use landing brand, surface, text and border tokens. | `docs/marketing/landing-v2/app.css`, `tests/unit/landing-tracking-tokens.test.js` |
 | Hero wash | `--wash-1/2/3` mix brand, accent and accent-2 with transparent at 14/8/6% in light and 18/12/8% in dark. | `docs/marketing/landing-v2/app.css` |
 | Typography | System-first sans stacks, with Noto Sans Arabic, IBM Plex Sans Arabic and Tajawal in the Arabic fallback list, and a system monospace stack. Selector-level sizes include 14px navigation/buttons, 16px card titles, 17px section leads, `clamp(26px, 2.5vw, 36px)` section headings and `clamp(40px, 4vw, 68px)` hero headings. | `docs/marketing/landing-v2/app.css` |
@@ -107,6 +114,8 @@ The landing build prepends the shared `--ui-*` declarations from `packages/ui/sr
 | Breakpoints | Marketing uses max-width 768px and 560px. Public tracking adds max-width 1100px and 720px. | `docs/marketing/landing-v2/app.css` |
 
 ### FieldOps V2
+
+Field Light and Field Dark use the shared palette values, with a yellow route on the deep green map ground. Field Hi-Vis stays black and yellow and is the default. Solid danger and success buttons take `accentInk` as their text colour, which is readable in all three themes. `apps/fieldops/src/mobile-v2-themes.ts`, `apps/fieldops/src/mobile-v2-primitives-styles.ts`
 
 `MOBILE_V2_DIMENSIONS` (`cameraPanelMinHeight` 160 px, `cameraPanelMaxHeight` 320 px) and `MOBILE_V2_CAMERA_PANEL_SHEET_HEIGHT_FRACTION` (0.4) size the stop parcel scan camera panel from the bottom sheet's default height fraction (`MOBILE_V2_BOTTOM_SHEET_DEFAULT_HEIGHT_FRACTION` 0.82) so the viewfinder scales across small and large screens without clipping sheet controls. `apps/fieldops/src/mobile-v2-themes.ts`, `apps/fieldops/src/mobile-v2-bottom-sheet-layering.ts`, `apps/fieldops/src/mobile-v2-stop-parcel-scan-sheet.tsx`
 

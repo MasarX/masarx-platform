@@ -60,9 +60,13 @@
     "./tailwind-preset": "./tailwind-preset.js"
   },
   "dependencies": {
+    "@fontsource/geist": "^5.3.1",
+    "@fontsource/geist-mono": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.0.19",
+    "@fontsource/ibm-plex-sans-arabic": "^5.3.1",
     "@fontsource/inter": "^5.0.19",
     "@fontsource/noto-sans-arabic": "^5.0.19",
+    "@fontsource/readex-pro": "^5.3.1",
     "@hookform/resolvers": "5.2.2",
     "@masarx/api": "0.1.0",
     "@masarx/auth": "0.1.0",
@@ -80,6 +84,7 @@
     "date-fns": "^4.4.0",
     "jszip": "3.10.2",
     "maplibre-gl": "6.20.0",
+    "pdfjs-dist": "^5.4.296",
     "react-colorful": "^5.8.2",
     "react-day-picker": "^10.0.2",
     "react-hook-form": "^7.92.0",
@@ -87,8 +92,7 @@
     "tailwind-merge": "^2.4.0",
     "zod": "4.6.7",
     "zundo": "^2.3.0",
-    "zustand": "^5.1.0",
-    "pdfjs-dist": "^5.4.296"
+    "zustand": "^5.1.0"
   },
   "peerDependencies": {
     "next": "^16.4.6",

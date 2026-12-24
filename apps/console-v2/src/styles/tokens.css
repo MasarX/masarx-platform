@@ -1,11 +1,10 @@
-/* tokens.css — OKLCH design system (light + dark + density + reduced motion)
-   Anchored in design archive Direction A; refined for Console V2.
+/* tokens.css — Console V2 design tokens (colour aliases, type, spacing, density, reduced motion).
    Every token is consumable across modules; modules MUST NOT redefine palette colors. */
 
 :root {
-  /* Typography stacks — Geist (Vercel) for readability + clean modern feel */
+  /* Typography stacks — Geist (Vercel) for readability + clean modern feel; Readex Pro for titles in both languages */
   --font-ui: 'Geist', 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-display: 'Geist', 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Readex Pro', 'Geist', 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Type scale (slightly bumped for readability) */
@@ -31,10 +30,10 @@
   --s-12: 48px;
 
   /* Radii */
-  --r-1: 3px;
-  --r-2: 4px;
-  --r-3: 6px;
-  --r-4: 8px;
+  --r-1: 5px;
+  --r-2: 8px;
+  --r-3: 10px;
+  --r-4: 14px;
   --r-pill: 999px;
 
   /* Shell metrics */
@@ -60,108 +59,70 @@
   --z-toast: 90;
 }
 
-/* ---------- Light theme (default) ---------- */
-:root[data-theme="light"] {
-  --paper: oklch(0.992 0.003 80);       /* warm cream — base surface */
-  --paper-2: oklch(0.978 0.004 80);     /* app bg */
-  --paper-3: oklch(0.962 0.005 80);     /* sunken */
-  --paper-raise: oklch(1 0 0);          /* card lift */
+/* ---------- Colour ----------
+   Every colour aliases a shared --ui-* token (packages/ui/src/tokens.css), which holds the light and dark
+   values, so one file changes the look of every app (#1692). */
+:root {
+  --paper: rgb(var(--ui-surface)); /* panels, tables and controls */
+  --paper-2: rgb(var(--ui-paper)); /* app background */
+  --paper-3: rgb(var(--ui-highlight)); /* sunken and hover */
+  --paper-raise: rgb(var(--ui-surface)); /* cards and overlays */
 
-  --ink: oklch(0.20 0.012 250);
-  --ink-2: oklch(0.38 0.012 250);
-  --ink-3: oklch(0.46 0.012 250);       /* darkened from 0.58 → 0.46 for WCAG 2 AA on --paper (small text) */
-  --ink-inv: oklch(0.99 0 0);
+  --ink: rgb(var(--ui-ink));
+  --ink-2: rgb(var(--ui-muted));
+  --ink-3: rgb(var(--ui-subtle)); /* 4.5:1 on every paper */
+  --ink-inv: rgb(var(--ui-accent-ink));
 
-  --line: oklch(0.91 0.005 80);
-  --line-2: oklch(0.86 0.006 80);
-  --line-strong: oklch(0.78 0.008 80);
+  --line: rgb(var(--ui-border));
+  --line-2: rgb(var(--ui-border-strong));
+  --line-strong: rgb(var(--ui-border-field));
 
-  --accent: oklch(0.45 0.13 158);       /* route-green signature — darkened from 0.55 → 0.45 so white text passes WCAG 2 AA */
-  --accent-soft: oklch(0.94 0.05 158);
-  --accent-ink: oklch(0.32 0.10 158);
+  --accent: rgb(var(--ui-accent));
+  --accent-soft: rgb(var(--ui-accent-soft));
+  --accent-ink: rgb(var(--ui-accent-soft-ink));
 
-  --warn: oklch(0.68 0.14 60);
-  --warn-soft: oklch(0.96 0.05 80);
-  --warn-ink: oklch(0.40 0.12 60);
+  --action: rgb(var(--ui-action)); /* main button and active menu item */
+  --action-hover: rgb(var(--ui-action-hover));
+  --action-ink: rgb(var(--ui-action-ink));
+  --route: rgb(var(--ui-route)); /* live route line, always with its casing */
+  --route-casing: rgb(var(--ui-route-casing));
+  --land: rgb(var(--ui-land)); /* map ground */
 
-  --danger: oklch(0.58 0.18 28);
-  --danger-soft: oklch(0.96 0.04 28);
-  --danger-ink: oklch(0.42 0.16 28);
+  --warn: rgb(var(--ui-warning));
+  --warn-soft: rgb(var(--ui-warning-soft));
+  --warn-ink: rgb(var(--ui-warning-soft-ink));
 
-  --info: oklch(0.55 0.13 245);
-  --info-soft: oklch(0.96 0.03 245);
-  --info-ink: oklch(0.38 0.12 245);
+  --danger: rgb(var(--ui-danger));
+  --danger-soft: rgb(var(--ui-danger-soft));
+  --danger-ink: rgb(var(--ui-danger-soft-ink));
+
+  --info: rgb(var(--ui-info));
+  --info-soft: rgb(var(--ui-info-soft));
+  --info-ink: rgb(var(--ui-info-soft-ink));
 
   --good: var(--accent);
   --good-soft: var(--accent-soft);
   --good-ink: var(--accent-ink);
 
-  --chrome: oklch(0.18 0.012 250);      /* dark top bar */
-  --chrome-ink: oklch(0.92 0.005 250);
-  --chrome-ink-soft: oklch(0.72 0.012 250);
-  --chrome-line: oklch(0.28 0.012 250);
-  --cmd-bg: oklch(0.24 0.012 250);
-  --cmd-kbd: oklch(0.30 0.012 250);
+  --chrome: rgb(var(--ui-chrome)); /* top bar and status bar */
+  --chrome-ink: rgb(var(--ui-chrome-ink));
+  --chrome-ink-soft: rgb(var(--ui-chrome-muted));
+  --chrome-line: rgb(var(--ui-chrome-line));
+  --cmd-bg: rgb(var(--ui-chrome-field));
+  --cmd-kbd: rgb(var(--ui-chrome-line));
 
-  --rail-bg: oklch(0.97 0.005 80);
-  --rail-ink: oklch(0.42 0.012 250);
+  --rail-bg: rgb(var(--ui-highlight));
+  --rail-ink: rgb(var(--ui-muted));
 
-  --shadow-soft: 0 1px 2px oklch(0.20 0.012 250 / 0.06), 0 4px 12px oklch(0.20 0.012 250 / 0.04);
-  --shadow-pop: 0 8px 24px oklch(0.20 0.012 250 / 0.16), 0 1px 4px oklch(0.20 0.012 250 / 0.08);
+  --shadow-soft: 0 1px 2px rgb(var(--ui-shadow-rgb) / 0.06), 0 4px 12px rgb(var(--ui-shadow-rgb) / 0.04);
+  --shadow-pop: 0 8px 24px rgb(var(--ui-shadow-rgb) / 0.16), 0 1px 4px rgb(var(--ui-shadow-rgb) / 0.08);
 
   --focus-ring: 0 0 0 2px var(--paper), 0 0 0 4px var(--accent);
 }
 
-/* ---------- Dark theme (parity) ---------- */
 :root[data-theme="dark"] {
-  --paper: oklch(0.16 0.008 250);
-  --paper-2: oklch(0.13 0.008 250);
-  --paper-3: oklch(0.11 0.008 250);
-  --paper-raise: oklch(0.19 0.009 250);
-
-  --ink: oklch(0.92 0.005 250);
-  --ink-2: oklch(0.74 0.008 250);
-  --ink-3: oklch(0.60 0.008 250);
-  --ink-inv: oklch(0.10 0.008 250);
-
-  --line: oklch(0.26 0.010 250);
-  --line-2: oklch(0.32 0.010 250);
-  --line-strong: oklch(0.42 0.012 250);
-
-  --accent: oklch(0.68 0.13 158);
-  --accent-soft: oklch(0.28 0.06 158);
-  --accent-ink: oklch(0.85 0.12 158);
-
-  --warn: oklch(0.78 0.14 70);
-  --warn-soft: oklch(0.30 0.08 70);
-  --warn-ink: oklch(0.88 0.12 70);
-
-  --danger: oklch(0.70 0.16 28);
-  --danger-soft: oklch(0.30 0.10 28);
-  --danger-ink: oklch(0.85 0.14 28);
-
-  --info: oklch(0.70 0.12 245);
-  --info-soft: oklch(0.28 0.06 245);
-  --info-ink: oklch(0.85 0.10 245);
-
-  --good: var(--accent);
-  --good-soft: var(--accent-soft);
-  --good-ink: var(--accent-ink);
-
-  --chrome: oklch(0.10 0.008 250);
-  --chrome-ink: oklch(0.92 0.005 250);
-  --chrome-ink-soft: oklch(0.70 0.012 250);
-  --chrome-line: oklch(0.20 0.010 250);
-  --cmd-bg: oklch(0.16 0.010 250);
-  --cmd-kbd: oklch(0.22 0.010 250);
-
-  --rail-bg: oklch(0.13 0.008 250);
-  --rail-ink: oklch(0.74 0.008 250);
-
-  --shadow-soft: 0 1px 2px oklch(0 0 0 / 0.5), 0 4px 12px oklch(0 0 0 / 0.4);
-  --shadow-pop: 0 8px 24px oklch(0 0 0 / 0.6), 0 1px 4px oklch(0 0 0 / 0.4);
-
-  --focus-ring: 0 0 0 2px var(--paper), 0 0 0 4px var(--accent);
+  --shadow-soft: 0 1px 2px rgb(var(--ui-shadow-rgb) / 0.5), 0 4px 12px rgb(var(--ui-shadow-rgb) / 0.4);
+  --shadow-pop: 0 8px 24px rgb(var(--ui-shadow-rgb) / 0.6), 0 1px 4px rgb(var(--ui-shadow-rgb) / 0.4);
 }
 
 /* ---------- Density ---------- */

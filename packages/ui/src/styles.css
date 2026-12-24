@@ -1,15 +1,16 @@
 @import "react-day-picker/src/style.css";
+@import "./fonts.css";
 @import "./tokens.css";
 
 :root {
   color-scheme: light;
-  --app-font-sans: "Inter";
-  --app-font-sans-arabic: "Noto Sans Arabic";
-  --app-font-mono: "IBM Plex Mono";
-  --app-font-display: "Inter";
-  --font-sans: var(--app-font-sans, "Inter"), var(--app-font-sans-arabic, "Noto Sans Arabic"), system-ui, sans-serif;
-  --font-display: var(--app-font-display, var(--app-font-sans, "Inter")), var(--app-font-sans-arabic, "Noto Sans Arabic"), system-ui, sans-serif;
-  --font-mono: var(--app-font-mono, "IBM Plex Mono"), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --app-font-sans: "Geist";
+  --app-font-sans-arabic: "IBM Plex Sans Arabic";
+  --app-font-mono: "Geist Mono";
+  --app-font-display: "Readex Pro";
+  --font-sans: var(--app-font-sans), var(--app-font-sans-arabic), system-ui, sans-serif;
+  --font-display: var(--app-font-display), var(--app-font-sans), var(--app-font-sans-arabic), system-ui, sans-serif;
+  --font-mono: var(--app-font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
 :root[data-theme="dark"] {
