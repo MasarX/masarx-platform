@@ -184,9 +184,16 @@ const messages: CatalogShape<typeof English> = {
     },
     kpi: {
       variance: 'التباين',
-      expectedDelta: 'من تحصيلات التسليم',
+      expectedRates: 'المحصّل {collected} · المحوَّل {remitted}',
       exceeded: 'تجاوز الفرق الحد المسموح به',
       tolerance: 'السماحية {amount}',
+      unremitted: 'محصّل غير محوَّل',
+      unremittedDelta: 'المحصّل {collected} · المحوَّل {remitted}',
+      overSla: 'تجاوز مهلة التسليم',
+      overSlaDelta: 'صفوف مفتوحة تجاوزت {sla}',
+      filterGroup: 'تصفية صفوف الدفع عند الاستلام حسب الملخص',
+      filterActive: 'عرض {filter}: {shown} من أصل {total}',
+      clearFilter: 'مسح التصفية',
     },
     actions: {
       recordCashierCount: 'تسجيل عدّ أمين الصندوق',
