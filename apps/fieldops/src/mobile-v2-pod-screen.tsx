@@ -419,6 +419,8 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
         quality: 0.55,
         base64: true,
         skipProcessing: true,
+        // expo-camera on web returns PNG unless told otherwise, and tracking hides a photo whose type does not match.
+        imageType: "jpg",
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
