@@ -18,7 +18,7 @@ const sameRun = '${{ github.run_id }}';
 const sameRepository = '${{ github.repository }}';
 
 const readyTypes = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
-const publicCiPrTypes = [...readyTypes, 'edited', 'unlabeled'];
+const publicCiPrTypes = [...readyTypes];
 const fullJobs = [
   'database-build', 'database-pgtap', 'build-console', 'build-portal-landing', 'e2e',
   'signed-in-browser', 'fieldops-android-detox', 'policy-base',
