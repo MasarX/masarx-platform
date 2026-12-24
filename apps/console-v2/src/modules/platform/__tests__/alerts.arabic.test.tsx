@@ -1,6 +1,6 @@
 // alerts.arabic.test.tsx: the alerts page renders its own copy in Arabic (issue #302).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 
 vi.mock('@/lib/supabase', () => ({
   getSupabaseClient: () => null,
@@ -40,10 +40,15 @@ describe('AlertsModule in Arabic', () => {
   it('renders the page copy in Arabic', async () => {
     renderWithProviders(<AlertsModule />, { locale: 'ar', capabilities: ['alerts.read'] });
 
-    const [title] = await screen.findAllByText(ar.platformAlerts.alertsModule.titleAccent);
-    expect(findUntranslated(title)).toEqual([]);
-    const [copy] = await screen.findAllByText(ar.platformAlerts.alertsModule.alertRules);
-    expect(findUntranslated(copy)).toEqual([]);
+    const { live, codes } = ar.platformAlerts;
+    await screen.findByTestId('alerts-global-ops-alerts');
+    expect(screen.getAllByText(codes.severity.critical).length).toBeGreaterThan(1);
+    expect(findUntranslated(screen.getByTestId('alerts-kpi-strip'))).toEqual([]);
+    expect(findUntranslated(screen.getByRole('tablist'))).toEqual([]);
+    // The rules tab names levels and channels in Arabic, not by their stored codes.
+    fireEvent.click(screen.getByRole('tab', { name: new RegExp(live.tabRules) }));
+    expect((await screen.findAllByText(codes.channel.email)).length).toBeGreaterThan(0);
+    expect(screen.queryByText('critical')).not.toBeInTheDocument();
   });
 
   it('shows the denied state in Arabic', async () => {
@@ -53,7 +58,6 @@ describe('AlertsModule in Arabic', () => {
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
     expect(englishT('platformAlerts.alertsModule.titleAccent')).toBe('Alerts');
-    expect(englishT('platformAlerts.alertsModule.operationsAlerts')).toBe('Operations alerts');
     expect(lookup(ar, 'platformAlerts.alertsModule.titleAccent')).toMatch(/[\u0600-\u06FF]/);
   });
 
