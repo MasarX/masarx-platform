@@ -1,7 +1,12 @@
 // settlements-overview.tsx: totals, stage board and list over the settlement batches the page already loads.
 import type { ReactNode } from 'react';
 import { Chip } from '@/components/Chip';
-import { DataTable, type DataTableBulkAction, type DataTableColumn, type DataTableAction } from '@/components/DataTable';
+import {
+  DataTable,
+  type DataTableBulkAction,
+  type DataTableColumn,
+  type DataTableAction,
+} from '@/components/DataTable';
 import { KPICard } from '@/components/KPICard';
 import { StateView } from '@/components/StateView';
 import { fill, useI18n } from '@/lib/i18n';
@@ -43,7 +48,12 @@ function useTotal() {
   const { fmtCurrency } = useI18n();
   return (rows: BatchView[], pick: (row: BatchView) => number): string => {
     const currency = sharedCurrency(rows);
-    return currency === null ? '—' : fmtCurrency(rows.reduce((sum, row) => sum + pick(row), 0), currency);
+    return currency === null
+      ? '—'
+      : fmtCurrency(
+          rows.reduce((sum, row) => sum + pick(row), 0),
+          currency,
+        );
   };
 }
 
@@ -52,7 +62,9 @@ export function SettlementTotals({ rows, now }: { rows: BatchView[]; now: Date }
   const total = useTotal();
   const open = rows.filter((row) => row.status === 'open');
   const locked = rows.filter((row) => row.status === 'locked');
-  const review = rows.filter((row) => row.needsReview && row.status !== 'posted' && row.status !== 'canceled');
+  const review = rows.filter(
+    (row) => row.needsReview && row.status !== 'posted' && row.status !== 'canceled',
+  );
   const posted = rows.filter((row) => {
     const at = row.status === 'posted' && row.posted_at ? Date.parse(row.posted_at) : NaN;
     return now.getTime() - at < POSTED_WINDOW_MS;
@@ -114,7 +126,11 @@ export function SettlementBoard({
   const total = useTotal();
   if (rows.length === 0) {
     return (
-      <StateView kind="empty" title={t('financeUi.settlements.empty')} hint={t('financeUi.settlements.emptyHint')} />
+      <StateView
+        kind="empty"
+        title={t('financeUi.settlements.empty')}
+        hint={t('financeUi.settlements.emptyHint')}
+      />
     );
   }
   const columns = stages.map((stage) => ({ stage, items: rows.filter((row) => row.status === stage.id) }));
@@ -229,7 +245,13 @@ export function SettlementList({
       align: 'right',
       sortable: true,
       render: (_raw, row) =>
-        row.difference === 0 ? '—' : row.needsReview ? <VarianceChip row={row} /> : amount(row.difference, row),
+        row.difference === 0 ? (
+          '—'
+        ) : row.needsReview ? (
+          <VarianceChip row={row} />
+        ) : (
+          amount(row.difference, row)
+        ),
     },
     {
       key: 'waiting',

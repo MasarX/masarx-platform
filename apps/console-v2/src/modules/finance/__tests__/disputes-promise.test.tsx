@@ -11,9 +11,16 @@ vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
 const HOUR = 3_600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
 const dispute = (id: string, status: string, hours: number) => ({
-  id, dispute_id: id, contract_id: 'mctr_1', category: 'execution', status, created_at: ago(hours),
-  metadata: { shipment_ref: `SHP-${id}`, amount_sar: 150 }, opened_by_label: `Filer ${id}`,
-  escalation_count: 0, is_escalated: false,
+  id,
+  dispute_id: id,
+  contract_id: 'mctr_1',
+  category: 'execution',
+  status,
+  created_at: ago(hours),
+  metadata: { shipment_ref: `SHP-${id}`, amount_sar: 150 },
+  opened_by_label: `Filer ${id}`,
+  escalation_count: 0,
+  is_escalated: false,
 });
 const rows = [
   dispute('d_new', 'submitted', 12),
@@ -28,10 +35,16 @@ const page = { rows, total: rows.length, page: 0, page_size: rows.length } as ne
 
 beforeEach(() => {
   vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (r, o) => (mine(r) ? page : realList(r, o)));
-  vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (r, o) => (mine(r) ? page : realComplete(r, o)));
+  vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (r, o) =>
+    mine(r) ? page : realComplete(r, o),
+  );
   vi.spyOn(api, 'resolveSettings').mockResolvedValue({
-    category: 'dispute_resolution_policy', value: { sla_hours: 72 }, resolved_from: 'tenant',
-    ladder_path: [], settings_resolution_id: 'srlv_test', override_of: null,
+    category: 'dispute_resolution_policy',
+    value: { sla_hours: 72 },
+    resolved_from: 'tenant',
+    ladder_path: [],
+    settings_resolution_id: 'srlv_test',
+    override_of: null,
   } as never);
 });
 afterEach(() => vi.restoreAllMocks());

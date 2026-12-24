@@ -11,7 +11,14 @@ import { SettlementsModule } from '../settlements';
 const realCompleteList = api.ui_list_resource_complete;
 const HOUR = 3_600_000;
 
-function batch(id: string, status: string, expected: number, collected: number, updatedHoursAgo = 5, over = {}) {
+function batch(
+  id: string,
+  status: string,
+  expected: number,
+  collected: number,
+  updatedHoursAgo = 5,
+  over = {},
+) {
   return {
     id,
     organization_id: 'org_rashed',
@@ -84,11 +91,14 @@ describe('Settlements totals, list and bulk approval', () => {
   });
 
   it('approves the selected batches one by one through apply_settlement_v1', async () => {
-    const spy = vi.spyOn(api, 'apply_settlement_v1').mockImplementation(async (args) => ({
-      ok: true,
-      settlement_batch_id: args.settlement_batch_id,
-      status: 'approved',
-    }) as Awaited<ReturnType<typeof api.apply_settlement_v1>>);
+    const spy = vi.spyOn(api, 'apply_settlement_v1').mockImplementation(
+      async (args) =>
+        ({
+          ok: true,
+          settlement_batch_id: args.settlement_batch_id,
+          status: 'approved',
+        }) as Awaited<ReturnType<typeof api.apply_settlement_v1>>,
+    );
     const user = await openList();
     for (const id of ['sb_lock_a', 'sb_lock_b']) {
       await user.click(within(screen.getByText(id).closest('tr') as HTMLElement).getByRole('checkbox'));
@@ -121,7 +131,9 @@ describe('Settlements totals, list and bulk approval', () => {
 
   it('keeps bulk approval off without settlements.write', async () => {
     const user = await openList(['settlements.read']);
-    await user.click(within(screen.getByText('sb_lock_a').closest('tr') as HTMLElement).getByRole('checkbox'));
+    await user.click(
+      within(screen.getByText('sb_lock_a').closest('tr') as HTMLElement).getByRole('checkbox'),
+    );
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
   });
 

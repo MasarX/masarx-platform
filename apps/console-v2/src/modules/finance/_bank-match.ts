@@ -120,7 +120,9 @@ export function buildLineViews({
         our_amount: match ? signedAmount(line, match.matched_amount) : null,
         possible: matched
           ? []
-          : targets.filter((target) => checkStatementMatch(line, target, accountId, policy).status === 'matched'),
+          : targets.filter(
+              (target) => checkStatementMatch(line, target, accountId, policy).status === 'matched',
+            ),
       } satisfies BankLineView;
     })
     .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));

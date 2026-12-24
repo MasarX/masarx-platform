@@ -11,15 +11,37 @@ const realComplete = api.ui_list_resource_complete;
 const AT = '2026-04-25T11:30:00Z';
 
 const account = (id: string, name: string, organization_id = 'org_rashed') => ({
-  id, organization_id, key: id, name, bank_name: 'NCB', currency: 'SAR', iban_last4: '8421', is_active: true,
+  id,
+  organization_id,
+  key: id,
+  name,
+  bank_name: 'NCB',
+  currency: 'SAR',
+  iban_last4: '8421',
+  is_active: true,
 });
 const line = (id: string, amount: number, extra: Record<string, unknown> = {}) => ({
-  id, organization_id: 'org_rashed', event_type: 'bank_statement', account_type: 'bank_account',
-  account_id: 'ba_ncb_ruh', direction: 'in', amount, currency: 'SAR', occurred_at: AT, attached: false, ...extra,
+  id,
+  organization_id: 'org_rashed',
+  event_type: 'bank_statement',
+  account_type: 'bank_account',
+  account_id: 'ba_ncb_ruh',
+  direction: 'in',
+  amount,
+  currency: 'SAR',
+  occurred_at: AT,
+  attached: false,
+  ...extra,
 });
 const batch = (id: string, amount: number) => ({
-  id, organization_id: 'org_rashed', kind: 'cod', scope_type: 'driver_shift',
-  expected_amount: amount, collected_amount: amount, currency: 'SAR', status: 'open',
+  id,
+  organization_id: 'org_rashed',
+  kind: 'cod',
+  scope_type: 'driver_shift',
+  expected_amount: amount,
+  collected_amount: amount,
+  currency: 'SAR',
+  status: 'open',
 });
 
 let accounts = [account('ba_ncb_ruh', 'NCB Riyadh Operations'), account('ba_stc_pay', 'STC Pay Clearing')];
@@ -30,19 +52,33 @@ const lines = [
   line('fe_done', 2110, { description: 'Jeddah cash deposit', attached: true }),
 ];
 const batches = [batch('sb_1', 4820), batch('sb_2', 900), batch('sb_3', 900)];
-const matches = [{
-  id: 'brm_1', organization_id: 'org_rashed', bank_statement_event_id: 'fe_done',
-  resource_type: 'settlement_batch', resource_id: 'sb_9', matched_amount: 2110, currency: 'SAR', status: 'matched',
-}];
+const matches = [
+  {
+    id: 'brm_1',
+    organization_id: 'org_rashed',
+    bank_statement_event_id: 'fe_done',
+    resource_type: 'settlement_batch',
+    resource_id: 'sb_9',
+    matched_amount: 2110,
+    currency: 'SAR',
+    status: 'matched',
+  },
+];
 
 function rowsFor(resource: string): unknown[] | null {
   switch (resource) {
-    case 'bank_accounts': return accounts;
-    case 'finance_events_bank_statement': return lines;
-    case 'bank_recon_matches': return matches;
-    case 'settlement_batch_summary': return batches;
-    case 'billing_invoice_directory': return [];
-    default: return null;
+    case 'bank_accounts':
+      return accounts;
+    case 'finance_events_bank_statement':
+      return lines;
+    case 'bank_recon_matches':
+      return matches;
+    case 'settlement_batch_summary':
+      return batches;
+    case 'billing_invoice_directory':
+      return [];
+    default:
+      return null;
   }
 }
 const page = (rows: unknown[]) => ({ rows, total: rows.length, page: 0, page_size: rows.length }) as never;
@@ -64,7 +100,8 @@ function open(capabilities = ['finance.read', 'finance.write'], locale: 'en' | '
   renderWithProviders(<BankReconModule />, { capabilities, locale });
   return userEvent.setup();
 }
-const rowOf = async (text: string) => (await screen.findByRole('cell', { name: text })).closest('tr') as HTMLElement;
+const rowOf = async (text: string) =>
+  (await screen.findByRole('cell', { name: text })).closest('tr') as HTMLElement;
 
 describe('Bank reconciliation match table', () => {
   it('shows open lines by default with what each one can match', async () => {
@@ -82,22 +119,30 @@ describe('Bank reconciliation match table', () => {
   it('switches the table to the selected account', async () => {
     const user = open();
     await rowOf('Riyadh cash deposit');
-    const other = within(screen.getByRole('group', { name: 'Bank accounts' })).getByRole('button', { name: /STC Pay/ });
+    const other = within(screen.getByRole('group', { name: 'Bank accounts' })).getByRole('button', {
+      name: /STC Pay/,
+    });
     await user.click(other);
     expect(other).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('cell', { name: 'Riyadh cash deposit' })).not.toBeInTheDocument();
   });
 
   it('matches a line to the chosen record through the existing RPC', async () => {
-    const match = vi.spyOn(api, 'bank_recon_match_v1').mockResolvedValue({ bank_recon_match_id: 'brm_new' } as never);
+    const match = vi
+      .spyOn(api, 'bank_recon_match_v1')
+      .mockResolvedValue({ bank_recon_match_id: 'brm_new' } as never);
     const user = open();
     await user.click(await rowOf('Counter deposit'));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /sb_3/ }));
     await waitFor(() => expect(match).toHaveBeenCalledTimes(1));
     expect(match.mock.calls[0]![0]).toMatchObject({
-      bank_statement_event_id: 'fe_two', bank_statement_occurred_at: AT, resource_type: 'settlement_batch',
-      resource_id: 'sb_3', matched_amount: 900, currency: 'SAR',
+      bank_statement_event_id: 'fe_two',
+      bank_statement_occurred_at: AT,
+      resource_type: 'settlement_batch',
+      resource_id: 'sb_3',
+      matched_amount: 900,
+      currency: 'SAR',
     });
   });
 

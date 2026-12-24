@@ -26,10 +26,13 @@ describe('Ledger accounts', () => {
   it('shows the account name above its code and exports every shown entry', async () => {
     const user = userEvent.setup();
     const blobs: Blob[] = [];
-    vi.stubGlobal('URL', Object.assign(URL, {
-      createObjectURL: (blob: Blob) => (blobs.push(blob), 'blob:ledger'),
-      revokeObjectURL: () => {},
-    }));
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, {
+        createObjectURL: (blob: Blob) => (blobs.push(blob), 'blob:ledger'),
+        revokeObjectURL: () => {},
+      }),
+    );
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     renderWithProviders(<LedgerModule />, { capabilities: ['finance.read'] });
     expect(within(await accountCell('cash_in_transit')).getByText('Cash with drivers')).toBeInTheDocument();

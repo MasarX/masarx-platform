@@ -3,7 +3,13 @@
 
 const messages = {
   financeUi: {
-    settlementStatus: { open: 'Open', locked: 'Locked', approved: 'Approved', posted: 'Posted', canceled: 'Canceled' },
+    settlementStatus: {
+      open: 'Open',
+      locked: 'Locked',
+      approved: 'Approved',
+      posted: 'Posted',
+      canceled: 'Canceled',
+    },
     settlementKind: { cod: 'COD', deposit: 'Deposit', billing: 'Billing', payout: 'Payout' },
     scopeType: {
       driver_shift: 'Driver shift',
@@ -187,7 +193,14 @@ const messages = {
       partial: 'Totals cover {n} of {total} entries.',
     },
     billing: {
-      tabs: { label: 'Invoices by state', all: 'All', late: 'Late', sent: 'Sent', drafts: 'Drafts', paid: 'Paid' },
+      tabs: {
+        label: 'Invoices by state',
+        all: 'All',
+        late: 'Late',
+        sent: 'Sent',
+        drafts: 'Drafts',
+        paid: 'Paid',
+      },
     },
   },
 };

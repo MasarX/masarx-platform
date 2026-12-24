@@ -6,7 +6,13 @@ import { DataTable, type DataTableAction, type DataTableColumn } from '@/compone
 import { useBankAccountBalance } from '@/lib/queries';
 import { CAP } from '@/lib/capabilities';
 import { fill, useI18n } from '@/lib/i18n';
-import { signedAmount, type BankAccountRow, type BankLineView, type BankReconMatchPolicy, type BankReconMatchTarget } from './_bank-match';
+import {
+  signedAmount,
+  type BankAccountRow,
+  type BankLineView,
+  type BankReconMatchPolicy,
+  type BankReconMatchTarget,
+} from './_bank-match';
 import { agingBucket } from './_matcher';
 import { DetailRow } from './_shared';
 import { FinanceTabs } from './_tabs';
@@ -66,7 +72,9 @@ function BankAccountCard({
   const last4 = account.iban_last4 || account.account_last4;
   const bank = account.bank_name?.trim() ?? '';
   const waiting =
-    data && data.balance < 0 && data.last_match_at ? waitingLabel(data.last_match_at, now, t, fmtNumber) : null;
+    data && data.balance < 0 && data.last_match_at
+      ? waitingLabel(data.last_match_at, now, t, fmtNumber)
+      : null;
   return (
     <button
       type="button"
@@ -106,14 +114,18 @@ function BankAccountCard({
         ) : null}
       </span>
       <span
-        style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          gap: '8px',
+          flexWrap: 'wrap',
+          marginTop: '6px',
+        }}
       >
         <bdi style={{ color: 'var(--ink-3)' }}>
           {last4 ? fill(t('financeUi.bank.masked'), { bank, last4 }) : bank}
         </bdi>
-        <bdi
-          style={{ fontWeight: 600, color: data && data.balance < 0 ? 'var(--danger-ink)' : undefined }}
-        >
+        <bdi style={{ fontWeight: 600, color: data && data.balance < 0 ? 'var(--danger-ink)' : undefined }}>
           {data ? fmtCurrency(data.balance, account.currency) : '—'}
         </bdi>
       </span>
@@ -209,7 +221,12 @@ export function BankLinesTable({
           <bdi>{fmtCurrency(view.our_amount, view.match?.currency ?? view.line.currency)}</bdi>
         ),
     },
-    { key: 'state', label: label('match'), sortable: true, render: (_raw, view) => <MatchChip view={view} /> },
+    {
+      key: 'state',
+      label: label('match'),
+      sortable: true,
+      render: (_raw, view) => <MatchChip view={view} />,
+    },
   ];
 
   const rowActions: Array<DataTableAction<BankLineView>> = [
@@ -241,7 +258,9 @@ export function BankLinesTable({
         columns={columns}
         rows={rows}
         viewKey="bank_recon_lines"
-        emptyText={t(tab === 'open' && views.length > 0 ? 'financeUi.bank.emptyOpen' : 'financeUi.bank.empty')}
+        emptyText={t(
+          tab === 'open' && views.length > 0 ? 'financeUi.bank.emptyOpen' : 'financeUi.bank.empty',
+        )}
         onRowClick={onOpen}
         rowActions={rowActions}
       />
@@ -292,7 +311,9 @@ export function BankLineDetails({
         <AmountCard
           title={word('ours')}
           amount={
-            view.our_amount == null ? null : fmtCurrency(view.our_amount, view.match?.currency ?? line.currency)
+            view.our_amount == null
+              ? null
+              : fmtCurrency(view.our_amount, view.match?.currency ?? line.currency)
           }
           note={view.record ?? word('notChosen')}
         />
@@ -303,7 +324,9 @@ export function BankLineDetails({
 
       {view.state === 'open' ? (
         <>
-          <h3 className="eyebrow" style={{ marginTop: '14px' }}>{word('possible')}</h3>
+          <h3 className="eyebrow" style={{ marginTop: '14px' }}>
+            {word('possible')}
+          </h3>
           {view.possible.length === 0 ? (
             <p className="state__hint">{word('possibleNone')}</p>
           ) : (
@@ -323,7 +346,10 @@ export function BankLineDetails({
                     <td>{target.label}</td>
                     <td className="cell-num">
                       <bdi>
-                        {fmtCurrency(signedAmount(line, target.expectedAmount), target.currency ?? line.currency)}
+                        {fmtCurrency(
+                          signedAmount(line, target.expectedAmount),
+                          target.currency ?? line.currency,
+                        )}
                       </bdi>
                     </td>
                     <td style={{ textAlign: 'end' }}>
@@ -345,13 +371,18 @@ export function BankLineDetails({
         </>
       ) : null}
 
-      <h3 className="eyebrow" style={{ marginTop: '14px' }}>{word('rules')}</h3>
+      <h3 className="eyebrow" style={{ marginTop: '14px' }}>
+        {word('rules')}
+      </h3>
       <div className="card">
         <DetailRow
           k={word('days')}
           v={<bdi>{`${fmtNumber(policy.window_days_before)} / ${fmtNumber(policy.window_days_after)}`}</bdi>}
         />
-        <DetailRow k={word('difference')} v={<bdi>{fmtCurrency(policy.amount_tolerance, line.currency)}</bdi>} />
+        <DetailRow
+          k={word('difference')}
+          v={<bdi>{fmtCurrency(policy.amount_tolerance, line.currency)}</bdi>}
+        />
         <DetailRow k={word('unique')} v={word(policy.require_unique ? 'yes' : 'no')} />
       </div>
     </div>

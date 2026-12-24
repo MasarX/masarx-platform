@@ -44,7 +44,8 @@ beforeEach(() => {
   ];
   vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
     if (resource === 'cod_entries') return { rows, total: rows.length };
-    if (resource === 'settlement_batches' || resource === 'workflow_run_directory') return { rows: [], total: 0 };
+    if (resource === 'settlement_batches' || resource === 'workflow_run_directory')
+      return { rows: [], total: 0 };
     return realCompleteList(resource, opts);
   });
   vi.spyOn(api, 'compute_cod_payment_collection_summary_v1').mockResolvedValue({

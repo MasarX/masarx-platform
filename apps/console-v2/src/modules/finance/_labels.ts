@@ -28,7 +28,11 @@ export function humanizeCode(value: string): string {
 export function financeLabel(t: Translate, group: FinanceLabelGroup, value: unknown): string {
   const code = String(value ?? '').trim();
   if (!code) return '—';
-  return catalogLabel(t, `financeUi.${group}`, code) ?? lookupRow(LOOKUPS[group], code)?.label ?? humanizeCode(code);
+  return (
+    catalogLabel(t, `financeUi.${group}`, code) ??
+    lookupRow(LOOKUPS[group], code)?.label ??
+    humanizeCode(code)
+  );
 }
 
 /** The ledger account in words, or null when the code has no known name (the code then stands alone). */

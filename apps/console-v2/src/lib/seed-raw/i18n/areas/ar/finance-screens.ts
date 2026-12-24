@@ -4,7 +4,13 @@ import type English from '../en/finance-screens';
 
 const messages: CatalogShape<typeof English> = {
   financeUi: {
-    settlementStatus: { open: 'مفتوحة', locked: 'مقفلة', approved: 'معتمدة', posted: 'مرحّلة', canceled: 'ملغاة' },
+    settlementStatus: {
+      open: 'مفتوحة',
+      locked: 'مقفلة',
+      approved: 'معتمدة',
+      posted: 'مرحّلة',
+      canceled: 'ملغاة',
+    },
     settlementKind: { cod: 'الدفع عند الاستلام', deposit: 'إيداع', billing: 'فوترة', payout: 'صرف' },
     scopeType: {
       driver_shift: 'وردية سائق',
@@ -181,14 +187,27 @@ const messages: CatalogShape<typeof English> = {
       promise: 'الرد خلال {hours} ساعة من التقديم. قُدّم {time}.',
       passed: 'انقضى وعد الـ{hours} ساعة منذ {time}',
       passedLong: 'انقضى وعد الـ{hours} ساعة منذ أكثر من {n} يومًا',
-      tabs: { label: 'النزاعات حسب الحالة', all: 'الكل', open: 'المفتوحة', late: 'المتأخرة', solved: 'المغلقة' },
+      tabs: {
+        label: 'النزاعات حسب الحالة',
+        all: 'الكل',
+        open: 'المفتوحة',
+        late: 'المتأخرة',
+        solved: 'المغلقة',
+      },
     },
     ledger: {
       exportShown: 'تصدير هذه القيود',
       partial: 'تشمل الإجماليات {n} من أصل {total} من القيود.',
     },
     billing: {
-      tabs: { label: 'الفواتير حسب الحالة', all: 'الكل', late: 'المتأخرة', sent: 'المرسلة', drafts: 'المسودات', paid: 'المدفوعة' },
+      tabs: {
+        label: 'الفواتير حسب الحالة',
+        all: 'الكل',
+        late: 'المتأخرة',
+        sent: 'المرسلة',
+        drafts: 'المسودات',
+        paid: 'المدفوعة',
+      },
     },
   },
 };

@@ -61,6 +61,8 @@ export function promiseState(
       ? fill(t(late ? 'financeUi.time.late' : 'financeUi.time.left'), { time })
       : late
         ? fill(t('financeUi.time.lateOverMax'), { n: fmtNumber(MAX_SHOWN_DAYS) })
-        : fill(t('financeUi.time.left'), { time: fill(t('financeUi.time.overMax'), { n: fmtNumber(MAX_SHOWN_DAYS) }) }),
+        : fill(t('financeUi.time.left'), {
+            time: fill(t('financeUi.time.overMax'), { n: fmtNumber(MAX_SHOWN_DAYS) }),
+          }),
   };
 }
