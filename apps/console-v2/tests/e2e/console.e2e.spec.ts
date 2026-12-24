@@ -424,7 +424,7 @@ test('Story 05 · Support case — assign + reply + resolve fire canonical RPCs'
 //
 // Surface: /platform/feature-flags
 // Capability: feature_flags.write
-// RPC: set_rollout_v1  (toast: "set_rollout_v1 · <flag.key>")
+// RPC: set_rollout_v1  (toast: "Rollout saved · <flag.label>")
 //      The targeting tab fires toggle_feature_flag_v1; the rollout tab fires
 //      set_rollout_v1. Rollout is the simplest happy path — a single slider
 //      change + Apply submit.
@@ -433,7 +433,7 @@ test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({
   await gotoSurfaceBySidebar(page, /Feature flags/i, '/platform/feature-flags');
 
   // The URL can change before the dashboard gives way to the feature flags table.
-  await page.getByRole('cell', { name: 'unified_dispatch_v2', exact: true }).click();
+  await page.getByRole('cell', { name: /unified_dispatch_v2/ }).click();
 
   const editor = page.getByRole('dialog', { name: 'Unified dispatch v2', exact: true });
   await expect(editor, 'Expected the Unified dispatch v2 flag editor to open').toBeVisible();
@@ -458,7 +458,7 @@ test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({
   const applyBtn = await expectButtonEnabled(page, /^Apply rollout$/);
   await applyBtn.click();
 
-  await expectToastWithRpc(page, 'set_rollout_v1');
+  await expectToastWithRpc(page, 'Rollout saved');
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -521,7 +521,7 @@ test('Story 07 · Tenant signup — approve fires tenant-signup-review', async (
 //
 // Surface: /platform/alerts → first rule row → drawer → first open ops alert
 // Capability: alerts.write
-// RPC: acknowledge_ops_alert_v1 (toast: "Ops alert acknowledged - <alert_id>")
+// RPC: acknowledge_ops_alert_v1 (toast: "Alert acknowledged")
 
 test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ page }) => {
   await gotoSurfaceBySidebar(page, /Alerts/i, '/platform/alerts');
@@ -530,27 +530,28 @@ test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ pa
   // ops_alert with an Ack button. The seed catalog ships open alerts, but
   // they may not all live under the *first* rule — iterate to find the first
   // rule with an active Ack button so the story is deterministic.
-  const ruleRows = page.locator('.dt__table tbody tr[tabindex="0"]');
-  await expect(ruleRows.first()).toBeVisible();
   // The list and each rule drawer use the same loaded ops-alert catalog.
   await expect(
-    page.getByTestId('alerts-global-ops-alerts').getByRole('button', { name: 'Ack', exact: true }).first(),
+    page.getByTestId('alerts-global-ops-alerts').getByRole('button', { name: 'Acknowledge', exact: true }).first(),
   ).toBeVisible();
+  await page.getByTestId('alerts-tab-rules').click();
+  const ruleRows = page.locator('.dt__table tbody tr[tabindex="0"]');
+  await expect(ruleRows.first()).toBeVisible();
   const ruleCount = await ruleRows.count();
   // eslint-disable-next-line no-restricted-syntax -- The retrying visibility check already proved that the same rule row collection is populated.
   expect(ruleCount, 'Expected at least one alert rule row').toBeGreaterThan(0);
 
   let ackBtn = page
-    .locator('[data-testid="alerts-active-ops-alerts"] button', { hasText: /^Ack$/ })
+    .locator('[data-testid="alerts-active-ops-alerts"] button', { hasText: /^Acknowledge$/ })
     .first();
   for (let i = 0; i < Math.min(ruleCount, 8); i++) {
-    const ruleName = ruleRows.nth(i).locator('td:not(.dt-checkbox) span').first();
+    const ruleName = ruleRows.nth(i).locator('td:not(.dt-checkbox) bdi').first();
     const drawer = page.getByRole('dialog', { name: 'Rule · ' + (await ruleName.innerText()), exact: true });
     await ruleName.click();
     const activeAlerts = drawer.getByTestId('alerts-active-ops-alerts');
     await expect(drawer).toBeVisible();
     await expect(activeAlerts).toBeVisible();
-    ackBtn = activeAlerts.getByRole('button', { name: 'Ack', exact: true }).first();
+    ackBtn = activeAlerts.getByRole('button', { name: 'Acknowledge', exact: true }).first();
     if ((await ackBtn.count()) > 0) break;
     // Close this rule's drawer before opening the next one.
     await page.keyboard.press('Escape');
@@ -564,7 +565,7 @@ test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ pa
   await expect(ackBtn).toBeEnabled(); // capability gate
   await ackBtn.click();
 
-  await expectToastWithRpc(page, 'Ops alert acknowledged');
+  await expectToastWithRpc(page, 'Alert acknowledged');
 });
 
 // ───────────────────────────────────────────────────────────────────────────

@@ -20,16 +20,14 @@
 //     a synthetic global-only step so the ladder is never empty.
 //
 // Operator UX:
-//   - KPI strip: total / on / off / percentage / kill-switched.
+//   - KPI strip and matching tabs: all / rolling out / on / off / stopped.
 //   - Page-header actions: "New flag" + "Bulk toggle" (both capability-gated).
-//   - DataTable columns: flag key (mono) + label + status pill (with mini bar
-//     for percentage rollouts) + targeting summary chip + owners + updated_at
-//     + kill-switch icon when engaged.
-//   - Editor drawer (5 tabs): Profile · Targeting (LadderViz + per-scope
-//     toggle + rollout slider) · Rollout (full-flag percentage slider with
-//     impact estimate chip) · History · Kill switch (big red toggle).
+//   - DataTable columns: plain name with the key under it, who it is on for,
+//     state, owners, last change. "Stopped" always wins over the stored status.
+//   - Editor drawer (5 tabs): Rollout · Who gets it (LadderViz + per-scope
+//     toggle + rollout slider) · History · Emergency stop · Details.
 
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { Dot } from '@/components/Dot';
@@ -46,6 +44,8 @@ import {
   type DataTableAction,
   type DataTableBulkAction,
 } from '@/components/DataTable';
+import { catalogLabel } from '@/lib/decision-labels';
+import { humanizeToken } from '@/lib/display-text';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import {
@@ -63,6 +63,7 @@ import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
 import type { Scope, ScopeType, SettingsResolution } from '@/types/domain';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { ToolTabPanel, ToolTabs } from './tool-tabs';
 
 type SettingsResolutionStep = SettingsResolution['ladder_path'][number];
 
@@ -142,7 +143,7 @@ interface FeatureFlag extends Record<string, unknown> {
 // W54-D — status pill tone + label resolve through canonical
 // `feature_flag_status` lookup rows (seeded by platform-flags.js Object.assign
 // extension). Kill-switch always overrides to `danger` per the platform
-// invariant. Missing canonical row falls through to `danger`/`(missing)` so the
+// invariant. Missing canonical row falls through to `danger` so the
 // gap is visible to operators rather than silently masked. AGENTS.md §2 (ZERO
 // HARDCODING) + §4 (SSOT).
 function statusKind(status: FeatureFlag['status'], killSwitch: boolean): ChipKind {
@@ -151,9 +152,61 @@ function statusKind(status: FeatureFlag['status'], killSwitch: boolean): ChipKin
   return ((row?.tone as ChipKind | undefined) ?? 'danger');
 }
 
-function statusLabel(status: FeatureFlag['status']): string {
-  const row = lookupRow('feature_flag_status', status);
-  return row?.label ?? `${status} (missing)`;
+function statusLabel(status: FeatureFlag['status'], t: Translate): string {
+  return (
+    catalogLabel(t, 'platformFeatureFlags.statuses', status) ??
+    lookupRow('feature_flag_status', status)?.label ??
+    humanizeToken(status, '—')
+  );
+}
+
+function scopeName(scopeType: string, t: Translate): string {
+  return catalogLabel(t, 'platformFeatureFlags.scopes', scopeType) ?? humanizeToken(scopeType, '—');
+}
+
+type FlagView = 'on' | 'off' | 'rollout' | 'stopped';
+
+/** The one tab a flag belongs to. An emergency stop wins over the stored status. */
+function flagView(flag: FeatureFlag): FlagView | null {
+  if (flag.kill_switch) return 'stopped';
+  const metadata = lookupRow('feature_flag_status', flag.status ?? '')?.metadata;
+  if (metadata?.is_rollout === true) return 'rollout';
+  if (metadata?.is_enabled === true) return 'on';
+  if (metadata?.is_disabled === true) return 'off';
+  return null;
+}
+
+/** Who the flag is on for, from its status and its enabled per-scope rows. */
+function reachText(flag: FeatureFlag, t: Translate, fmtNumber: (n: number, opts?: Intl.NumberFormatOptions) => string): string {
+  const view = flagView(flag);
+  if (view === 'stopped') return t('platformFeatureFlags.reach.nobody');
+  const groups = (flag.targeting?.scopes ?? [])
+    .filter((scope) => scope.enabled && scope.scope_type !== 'global')
+    .map((scope) =>
+      fill(t('platformFeatureFlags.reach.group'), {
+        group: scopeName(scope.scope_type, t),
+        percent: fmtNumber(scope.rollout_pct / 100, { style: 'percent' }),
+      }),
+    );
+  const named = groups.join(' · ');
+  if (view === 'off') return named || t('platformFeatureFlags.reach.nobody');
+  // A flag that belongs to one tenant, client or sender never reaches everyone.
+  if (flag.scope_type !== 'global') {
+    return (
+      named ||
+      fill(t('platformFeatureFlags.reach.group'), {
+        group: scopeName(flag.scope_type, t),
+        percent: fmtNumber(flag.rollout_percentage / 100, { style: 'percent' }),
+      })
+    );
+  }
+  const base =
+    view === 'rollout'
+      ? fill(t('platformFeatureFlags.reach.percent'), {
+          percent: fmtNumber(flag.rollout_percentage / 100, { style: 'percent' }),
+        })
+      : t('platformFeatureFlags.reach.everyone');
+  return named ? `${base} · ${named}` : base;
 }
 
 // CLAIM-OBJECTIVES-LADDER (Phase G3) — `scope_type_registry` is the SSOT for
@@ -181,6 +234,7 @@ function buildLadderResolution(
   flag: FeatureFlag,
   scopeRankByType: Record<string, number>,
   completePct: number,
+  t: Translate,
 ): SettingsResolution {
   const scopes = flag.targeting?.scopes ?? [];
   // W34c — order derives from canonical `scope_type_registry.ladder_rank`
@@ -206,11 +260,11 @@ function buildLadderResolution(
       value: row
         ? row.enabled
           ? row.rollout_pct >= completePct
-            ? 'on'
+            ? t('platformFeatureFlags.statuses.on')
             : row.rollout_pct > 0
-              ? `${row.rollout_pct}% rollout`
-              : 'on'
-          : 'off'
+              ? `${row.rollout_pct}%`
+              : t('platformFeatureFlags.statuses.on')
+          : t('platformFeatureFlags.statuses.off')
         : undefined,
     };
   });
@@ -242,8 +296,10 @@ function StatusPill({ flag }: { flag: FeatureFlag }) {
         data-testid={`ff-status-pill-${flag.id}`}
         title={t('platformFeatureFlags.statusPill.killSwitchEngagedFlag')}
       >
-        <Icon name="warn" size={10} />
-        <span style={{ marginLeft: 4 }}>{t('platformFeatureFlags.statusPill.killed')}</span>
+        <span data-testid="ff-kill-icon" style={{ display: 'inline-flex' }}>
+          <Icon name="warn" size={10} />
+        </span>
+        <span style={{ marginInlineStart: 4 }}>{t('platformFeatureFlags.statusPill.killed')}</span>
       </span>
     );
   }
@@ -259,7 +315,8 @@ function StatusPill({ flag }: { flag: FeatureFlag }) {
         data-testid={`ff-status-pill-${flag.id}`}
         style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
       >
-        <span>{`${pct}%`}</span>
+        <span>{statusLabel(flag.status, t)}</span>
+        <bdi>{`${pct}%`}</bdi>
         <span
           aria-hidden="true"
           style={{
@@ -289,7 +346,7 @@ function StatusPill({ flag }: { flag: FeatureFlag }) {
       className={`chip chip--${statusKind(flag.status, flag.kill_switch)} chip--xs`}
       data-testid={`ff-status-pill-${flag.id}`}
     >
-      {statusLabel(flag.status)}
+      {statusLabel(flag.status, t)}
     </span>
   );
 }
@@ -298,15 +355,15 @@ function StatusPill({ flag }: { flag: FeatureFlag }) {
 
 function editorTabs(t: Translate) {
   return [
-    { key: 'profile', label: t('platformFeatureFlags.editorDrawerBody.tabProfile') },
-    { key: 'targeting', label: t('platformFeatureFlags.editorDrawerBody.tabTargeting') },
-    { key: 'rollout', label: t('platformFeatureFlags.editorDrawerBody.tabRollout') },
-    { key: 'history', label: t('platformFeatureFlags.editorDrawerBody.tabHistory') },
-    { key: 'kill_switch', label: t('platformFeatureFlags.editorDrawerBody.tabKillSwitch') },
-  ] as const;
+    { id: 'rollout' as const, label: t('platformFeatureFlags.editorDrawerBody.tabRollout') },
+    { id: 'targeting' as const, label: t('platformFeatureFlags.editorDrawerBody.tabTargeting') },
+    { id: 'history' as const, label: t('platformFeatureFlags.editorDrawerBody.tabHistory') },
+    { id: 'kill_switch' as const, label: t('platformFeatureFlags.editorDrawerBody.tabKillSwitch') },
+    { id: 'profile' as const, label: t('platformFeatureFlags.editorDrawerBody.tabProfile') },
+  ];
 }
 
-type TabKey = ReturnType<typeof editorTabs>[number]['key'];
+type TabKey = ReturnType<typeof editorTabs>[number]['id'];
 
 interface EditorDrawerProps {
   flag: FeatureFlag;
@@ -315,10 +372,10 @@ interface EditorDrawerProps {
 }
 
 function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
-  const { t } = useI18n();
+  const { t, fmtDateTime, fmtNumber } = useI18n();
   const canWrite = useCapability(CAP.FEATURE_FLAGS_WRITE);
   const { scope } = useIdentity();
-  const [tab, setTab] = useState<TabKey>('profile');
+  const [tab, setTab] = useState<TabKey>('rollout');
   // CLAIM-PLATFORM-FF / Phase C6 — canonical write hooks. Each persist
   // routes the appropriate mutation through the swap-seam.
   const updateMutation = useUpdateFeatureFlag();
@@ -338,19 +395,6 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
       return acc;
     }, {});
   }, [scopeRegistryQuery.data]);
-  const scopeLabelByType = useMemo<Record<string, string>>(() => {
-    const rows = scopeRegistryQuery.data?.rows ?? [];
-    return rows.reduce<Record<string, string>>((acc, row) => {
-      // Title-case the scope_type for display (e.g. "tenant" → "Tenant"). The
-      // canonical seed `description` field is human-prose; the compact label
-      // shown next to ScopePill is derived from `scope_type` directly so it
-      // stays stable even if descriptions change.
-      acc[row.scope_type] =
-        row.scope_type.charAt(0).toUpperCase() + row.scope_type.slice(1);
-      return acc;
-    }, {});
-  }, [scopeRegistryQuery.data]);
-
   // Per-scope overrides — start from the canonical seed and let the operator
   // toggle/slide. Mirrors LaunchDarkly's per-environment toggle UI.
   const initialScopes: FeatureFlagScopeOverride[] = useMemo(
@@ -368,8 +412,9 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
       { ...flag, targeting: { ...flag.targeting, scopes } },
       scopeRankByType,
       completePct,
+      t,
     ),
-    [flag, scopes, scopeRankByType, completePct],
+    [flag, scopes, scopeRankByType, completePct, t],
   );
 
   // Impact estimate — lightweight heuristic so the operator gets feedback as
@@ -390,13 +435,15 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
       .sort((a, b) => (scopeRankByType[a.scope_type] ?? 0) - (scopeRankByType[b.scope_type] ?? 0))[0];
     const meta = (lookupRow('scope_type', broadest!.scope_type)?.metadata ?? {}) as {
       impact_tone?: ChipKind;
-      impact_label?: string;
     };
     return {
       kind: (meta.impact_tone ?? 'neutral') as ChipKind,
-      label: `~${rollout}% of ${meta.impact_label ?? `${broadest!.scope_type} sessions`}`,
+      label: fill(t('platformFeatureFlags.reach.estimate'), {
+        percent: fmtNumber(rollout / 100, { style: 'percent' }),
+        group: scopeName(broadest!.scope_type, t),
+      }),
     };
-  }, [killEngaged, rollout, scopes, scopeRankByType, t]);
+  }, [killEngaged, rollout, scopes, scopeRankByType, t, fmtNumber]);
 
   const profileRows: KvRow[] = useMemo(
     () => [
@@ -406,35 +453,41 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
       {
         key: 'status',
         label: t('platformFeatureFlags.editorDrawerBody.status'),
-        value: flag.status,
-        lookup: 'feature_flag_status',
+        value: statusLabel(flag.status, t),
       },
       {
         key: 'scope_type',
         label: t('platformFeatureFlags.editorDrawerBody.scope'),
-        value: flag.scope_type,
-        lookup: 'feature_flag_scope',
+        value: scopeName(flag.scope_type, t),
       },
       { key: 'scope_id', label: t('platformFeatureFlags.editorDrawerBody.scopeId'), value: flag.scope_id, mono: true },
       {
         key: 'kill_switch',
         label: t('platformFeatureFlags.editorDrawerBody.killSwitch'),
-        value: flag.kill_switch ? 'engaged' : 'off',
+        value: flag.kill_switch
+          ? t('platformFeatureFlags.editorDrawerBody.killSwitchEngaged')
+          : t('platformFeatureFlags.editorDrawerBody.killSwitchOff'),
       },
       {
         key: 'last_updated_at',
         label: t('platformFeatureFlags.editorDrawerBody.updated'),
-        value: flag.last_updated_at ?? '',
+        value: flag.last_updated_at ? fmtDateTime(flag.last_updated_at) : '—',
       },
+      {
+        key: 'owners',
+        label: t('platformFeatureFlags.featureFlagsModule.owners'),
+        value: <bdi>{(flag.owners ?? []).join(', ') || '—'}</bdi>,
+      },
+      { key: 'id', label: t('platformFeatureFlags.editorDrawerBody.reference'), value: <bdi>{flag.id}</bdi>, mono: true },
     ],
-    [flag, t],
+    [flag, t, fmtDateTime],
   );
 
-  // Persist routes to the canonical RPC for each editor action. The label
-  // tags the toast so operators see which RPC fired (cutover observability).
+  // Persist routes to the canonical RPC for each editor action.
   const persist = (label: 'update_targeting' | 'set_rollout') => {
     const onSuccess = () => {
-      pushToast(`${label === 'update_targeting' ? 'update_feature_flag_v1' : 'set_rollout_v1'} · ${flag.key}`, 'good');
+      const saved = label === 'update_targeting' ? 'targetingSaved' : 'rolloutSaved';
+      pushToast(fill(t(`platformFeatureFlags.done.${saved}`), { name: flag.label }), 'good');
       onClose();
     };
     const onError = (err: Error) => pushToast(err.message, 'danger');
@@ -456,47 +509,32 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
       {/* Header card */}
       <div className="card" style={{ padding: 12, marginBottom: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span
-            className="mono"
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: 16,
-              fontWeight: 600,
-              letterSpacing: '-0.015em',
-            }}
-          >
+          <bdi className="mono" style={{ overflowWrap: 'anywhere' }}>
             {flag.key}
-          </span>
+          </bdi>
           <StatusPill flag={flag} />
           <ScopePill scopeType={flag.scope_type} scopeId={flag.scope_id} />
-          {(flag.owners ?? []).slice(0, 2).map((o) => (
-            <Chip key={o} label={o} size="xs" />
-          ))}
-          <div style={{ flex: 1 }} />
-          <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-            {flag.id}
-          </span>
+          <span>{reachText(flag, t, fmtNumber)}</span>
         </div>
-        <p className="state__hint" style={{ marginTop: 6 }}>
-          {flag.description ?? '—'}
-        </p>
+        {flag.description ? (
+          <p className="state__hint" style={{ marginTop: 6 }}>
+            <bdi>{flag.description}</bdi>
+          </p>
+        ) : null}
       </div>
 
       {/* Tab strip */}
-      <div className="dt-toolbar" data-testid="ff-editor-tabs">
-        {editorTabs(t).map((entry) => (
-          <button
-            key={entry.key}
-            type="button"
-            className={`dt-tb-view-tab ${tab === entry.key ? 'is-active' : ''}`}
-            onClick={() => setTab(entry.key)}
-            data-testid={`ff-tab-${entry.key}`}
-          >
-            {entry.label}
-          </button>
-        ))}
+      <div data-testid="ff-editor-tabs" style={{ marginBottom: 12 }}>
+        <ToolTabs
+          name="ff"
+          ariaLabel={t('platformFeatureFlags.editorDrawerBody.tabsLabel')}
+          tabs={editorTabs(t)}
+          active={tab}
+          onChange={setTab}
+        />
       </div>
 
+      <ToolTabPanel name="ff" active={tab}>
       {tab === 'profile' ? (
         <div data-testid="ff-tab-profile-pane">
           <KvGrid rows={profileRows} />
@@ -535,12 +573,12 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
                 <div
                   key={scopeType}
                   className="card"
-                  style={{ padding: 10, display: 'flex', alignItems: 'center', gap: 10 }}
+                  style={{ padding: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}
                   data-testid={`ff-targeting-scope-${scopeType}`}
                 >
                   <ScopePill scopeType={scopeType} scopeId={scopeId} />
                   <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                    {scopeLabelByType[scopeType] ?? scopeType}
+                    {scopeName(scopeType, t)}
                   </span>
                   <div style={{ flex: 1 }} />
                   <label
@@ -581,7 +619,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
                     step={5}
                     value={pct}
                     disabled={!canWrite || !enabled}
-                    aria-label={fill(t('platformFeatureFlags.editorDrawerBody.rolloutPercentage'), { value: String(scopeLabelByType[scopeType] ?? scopeType) })}
+                    aria-label={fill(t('platformFeatureFlags.editorDrawerBody.rolloutPercentage'), { value: scopeName(scopeType, t) })}
                     data-testid={`ff-targeting-slider-${scopeType}`}
                     onChange={(e) => {
                       const next = Number(e.target.value);
@@ -602,7 +640,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
                   />
                   <span
                     className="mono"
-                    style={{ fontSize: 11, minWidth: 36, textAlign: 'right' }}
+                    style={{ fontSize: 11, minWidth: 36, textAlign: 'end' }}
                   >{`${pct}%`}</span>
                 </div>
               );
@@ -696,7 +734,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
       {tab === 'history' ? (
         <div data-testid="ff-tab-history-pane">
           <p className="state__hint" style={{ marginTop: 0 }}>
-            {t('platformFeatureFlags.editorDrawerBody.flagMutationHistory')} <code>{t('platformFeatureFlags.editorDrawerBody.insightsDecisions')}</code>.
+            {t('platformFeatureFlags.editorDrawerBody.flagMutationHistory')}
           </p>
           <div className="card" style={{ padding: 0 }}>
             <div
@@ -707,7 +745,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
               <span className="dt-tb-spacer" />
               <a
                 href={`/insights/decisions?resource_id=${encodeURIComponent(flag.id)}`}
-                className="chip chip--xs mono"
+                className="chip chip--xs"
                 style={{ textDecoration: 'none' }}
                 data-testid="ff-history-decisions-link"
               >
@@ -715,61 +753,15 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
               </a>
             </div>
             <div style={{ padding: 10, display: 'grid', gap: 8 }}>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '120px 1fr 1fr',
-                  gap: 8,
-                  alignItems: 'baseline',
-                }}
-              >
-                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                  {flag.last_updated_at?.slice(0, 16).replace('T', ' ') ?? '—'}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline', fontSize: 12 }}>
+                <bdi className="mono">{flag.last_updated_at ? fmtDateTime(flag.last_updated_at) : '—'}</bdi>
+                <span>
+                  {t('platformFeatureFlags.editorDrawerBody.statusChanged')}{' '}
+                  <strong>
+                    {flag.kill_switch ? t('platformFeatureFlags.statusPill.killed') : statusLabel(flag.status, t)}
+                  </strong>
                 </span>
-                <span style={{ fontSize: 12 }}>
-                  {t('platformFeatureFlags.editorDrawerBody.statusChanged')} <strong className="mono">{flag.status}</strong>
-                </span>
-                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                  {flag.last_updated_by_user_id ?? '—'}
-                </span>
-              </div>
-              {flag.kill_switch ? (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '120px 1fr 1fr',
-                    gap: 8,
-                    alignItems: 'baseline',
-                  }}
-                >
-                  <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                    {flag.last_updated_at?.slice(0, 16).replace('T', ' ') ?? '—'}
-                  </span>
-                  <span style={{ fontSize: 12, color: 'var(--ink)' }}>
-                    {t('platformFeatureFlags.editorDrawerBody.killSwitchEngaged')}
-                  </span>
-                  <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                    {flag.last_updated_by_user_id ?? '—'}
-                  </span>
-                </div>
-              ) : null}
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '120px 1fr 1fr',
-                  gap: 8,
-                  alignItems: 'baseline',
-                }}
-              >
-                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                  {t('platformFeatureFlags.editorDrawerBody.created')}
-                </span>
-                <span style={{ fontSize: 12 }}>
-                  {fill(t('platformFeatureFlags.editorDrawerBody.flagCreatedDefaultRollout'), { rollout_percentage: String(flag.rollout_percentage) })}
-                </span>
-                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                  {flag.last_updated_by_user_id ?? '—'}
-                </span>
+                {flag.last_updated_by_user_id ? <bdi className="mono">{flag.last_updated_by_user_id}</bdi> : null}
               </div>
             </div>
           </div>
@@ -815,10 +807,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
                     releaseKillMutation.mutate(
                       { feature_flag_id: flag.id },
                       {
-                        onSuccess: () => pushToast(
-                          `release_kill_switch_v1 · ${flag.key}`,
-                          'good',
-                        ),
+                        onSuccess: () => pushToast(fill(t('platformFeatureFlags.done.released'), { name: flag.label }), 'good'),
                         onError: (err: Error) => pushToast(err.message, 'danger'),
                       },
                     );
@@ -835,10 +824,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
                     engageKillMutation.mutate(
                       { feature_flag_id: flag.id },
                       {
-                        onSuccess: () => pushToast(
-                          `engage_kill_switch_v1 · ${flag.key}`,
-                          'warn',
-                        ),
+                        onSuccess: () => pushToast(fill(t('platformFeatureFlags.done.stopped'), { name: flag.label }), 'warn'),
                         onError: (err: Error) => pushToast(err.message, 'danger'),
                       },
                     );
@@ -849,6 +835,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
           </div>
         </div>
       ) : null}
+      </ToolTabPanel>
     </div>
   );
 }
@@ -875,7 +862,7 @@ function NewFlagForm({ onClose }: { onClose: () => void }) {
       },
       {
         onSuccess: () => {
-          pushToast(`create_feature_flag_v1 · ${key || 'new_flag'}`, 'good');
+          pushToast(fill(t('platformFeatureFlags.done.created'), { name: label || key || 'new_flag' }), 'good');
           onClose();
         },
         onError: (err: Error) => pushToast(err.message, 'danger'),
@@ -885,8 +872,7 @@ function NewFlagForm({ onClose }: { onClose: () => void }) {
   return (
     <div data-testid="ff-new-form">
       <p className="state__hint" style={{ marginTop: 0 }}>
-        {t('platformFeatureFlags.newFlagForm.createsANewFlag')} {t('platformFeatureFlags.newFlagForm.featureFlags')}{' '}
-        {t('platformFeatureFlags.newFlagForm.tableAtTheGlobalScope')}
+        {t('platformFeatureFlags.newFlagForm.createsANewFlag')}
       </p>
       <div className="field">
         <label htmlFor={`${fieldId}-flag-key`} className="field__label">{t('platformFeatureFlags.newFlagForm.flagKey')}</label>
@@ -974,10 +960,7 @@ function BulkToggleConfirm({
       },
       {
         onSuccess: () => {
-          pushToast(
-            `bulk_toggle_feature_flags_v1 · ${flags.length} flags → ${target}`,
-            'good',
-          );
+          pushToast(fill(t('platformFeatureFlags.done.bulk'), { state: statusLabel(target, t) }), 'good');
           onClose();
         },
         onError: (err: Error) => pushToast(err.message, 'danger'),
@@ -1006,7 +989,7 @@ function BulkToggleConfirm({
         <div className="eyebrow" style={{ fontSize: 10.5 }}>{fill(t('platformFeatureFlags.bulkToggleConfirm.targets'), { length: String(flags.length) })}</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
           {flags.slice(0, 24).map((f) => (
-            <Chip key={f.id} label={f.key} size="xs" />
+            <Chip key={f.id} label={<bdi>{f.label}</bdi>} title={f.key} size="xs" />
           ))}
           {flags.length > 24 ? <Chip label={fill(t('platformFeatureFlags.bulkToggleConfirm.more'), { value: String(flags.length - 24) })} size="xs" /> : null}
         </div>
@@ -1028,7 +1011,8 @@ function BulkToggleConfirm({
 // ---------- Page module ----------
 
 export function FeatureFlagsModule() {
-  const { t, tCount } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
+  const [view, setView] = useState<'all' | FlagView>('all');
   const canRead = useCapability(CAP.FEATURE_FLAGS_READ);
   // W11-3 — read seam pinned to `feature_flag_summary`, the paired projection
   // view (public.v_feature_flag_summary, supabase/migrations/202604300100).
@@ -1053,23 +1037,13 @@ export function FeatureFlagsModule() {
 
   const flags = useMemo(() => flagsQuery.data?.rows ?? [], [flagsQuery.data]);
 
-  const kpis = useMemo(() => {
-    // W71-Platform (Cycle F-R-11) closure — KPI status filters resolve
-    // through canonical `feature_flag_status.metadata.is_enabled|
-    // is_disabled|is_rollout` instead of inline `'on'|'off'|'percentage'`
-    // literal compares. AGENTS.md §2 (ZERO HARDCODING) + §6 (row-driven).
-    const total = flags.length;
-    const on = flags.filter(
-      (f) => lookupRow('feature_flag_status', f.status ?? '')?.metadata?.is_enabled === true && !f.kill_switch,
-    ).length;
-    const off = flags.filter(
-      (f) => lookupRow('feature_flag_status', f.status ?? '')?.metadata?.is_disabled === true && !f.kill_switch,
-    ).length;
-    const pct = flags.filter(
-      (f) => lookupRow('feature_flag_status', f.status ?? '')?.metadata?.is_rollout === true && !f.kill_switch,
-    ).length;
-    const killed = flags.filter((f) => f.kill_switch).length;
-    return { total, on, off, pct, killed };
+  const byView = useMemo(() => {
+    const groups: Record<'all' | FlagView, FeatureFlag[]> = { all: flags, rollout: [], on: [], off: [], stopped: [] };
+    for (const flag of flags) {
+      const group = flagView(flag);
+      if (group) groups[group].push(flag);
+    }
+    return groups;
   }, [flags]);
 
   const openEditor = (flag: FeatureFlag) => {
@@ -1107,13 +1081,19 @@ export function FeatureFlagsModule() {
 
   const COLUMNS: DataTableColumn<FeatureFlag>[] = [
     {
-      key: 'key',
-      label: t('platformFeatureFlags.featureFlagsModule.flagKey'),
-      mono: true,
+      key: 'label',
+      label: t('platformFeatureFlags.featureFlagsModule.label'),
       sortable: true,
       filterable: true,
+      render: (raw, row) => (
+        <span style={{ display: 'flex', flexDirection: 'column' }}>
+          <bdi style={{ fontWeight: 500 }}>{String(raw ?? row.key)}</bdi>
+          <bdi className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
+            {row.key}
+          </bdi>
+        </span>
+      ),
     },
-    { key: 'label', label: t('platformFeatureFlags.featureFlagsModule.label'), sortable: true, filterable: true },
     {
       key: 'status',
       label: t('platformFeatureFlags.featureFlagsModule.status'),
@@ -1127,15 +1107,16 @@ export function FeatureFlagsModule() {
       label: t('platformFeatureFlags.featureFlagsModule.targeting'),
       filterable: false,
       render: (_raw, row) => (
-        <Chip
-          label={row.targeting?.summary ?? '—'}
-          kind="neutral"
-          size="xs"
-          title={(row.targeting?.scopes ?? [])
-            .map((s) => `${s.scope_type}=${s.enabled ? `${s.rollout_pct}%` : 'off'}`)
-            .join(' · ')}
-        />
+        <span title={row.targeting?.summary || undefined}>{reachText(row, t, fmtNumber)}</span>
       ),
+    },
+    {
+      key: 'key',
+      label: t('platformFeatureFlags.featureFlagsModule.flagKey'),
+      mono: true,
+      sortable: true,
+      filterable: true,
+      hidden: true,
     },
     {
       key: 'owners',
@@ -1159,26 +1140,6 @@ export function FeatureFlagsModule() {
       },
     },
     { key: 'last_updated_at', label: t('platformFeatureFlags.featureFlagsModule.updated'), format: 'datetime', sortable: true },
-    {
-      key: 'kill_switch',
-      label: t('platformFeatureFlags.featureFlagsModule.kill'),
-      align: 'center',
-      render: (raw) =>
-        raw ? (
-          <span
-            className="chip chip--danger chip--xs"
-            title={t('platformFeatureFlags.featureFlagsModule.killSwitchEngaged')}
-            data-testid="ff-kill-icon"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
-          >
-            <Icon name="warn" size={10} />
-          </span>
-        ) : (
-          <span className="mono" style={{ color: 'var(--ink-3)', fontSize: 11 }}>
-            —
-          </span>
-        ),
-    },
   ];
 
   const ROW_ACTIONS: DataTableAction<FeatureFlag>[] = [
@@ -1209,16 +1170,6 @@ export function FeatureFlagsModule() {
           eyebrow={t('platformFeatureFlags.featureFlagsModule.platform')}
           titleAccent={t('platformFeatureFlags.featureFlagsModule.titleAccent')}
           titlePlain={t('platformFeatureFlags.featureFlagsModule.titlePlain')}
-          pills={
-            [
-              <span key="reg" className="chip chip--xs mono">
-                {t('platformFeatureFlags.featureFlagsModule.featureFlagAccessFeature')}
-              </span>,
-              <span key="parity" className="chip chip--xs">
-                {t('platformFeatureFlags.featureFlagsModule.launchdarklyUnleashGrowthbookParity')}
-              </span>,
-            ] as ReactNode[]
-          }
         />
         <StateView
           kind="denied"
@@ -1268,16 +1219,6 @@ export function FeatureFlagsModule() {
         eyebrow={t('platformFeatureFlags.featureFlagsModule.platform')}
         titleAccent={t('platformFeatureFlags.featureFlagsModule.titleAccent')}
         titlePlain={t('platformFeatureFlags.featureFlagsModule.titlePlain')}
-        pills={
-          [
-            <span key="reg" className="chip chip--xs mono">
-              {t('platformFeatureFlags.featureFlagsModule.featureFlagAccessFeature')}
-            </span>,
-            <span key="parity" className="chip chip--xs">
-              {t('platformFeatureFlags.featureFlagsModule.launchdarklyUnleashGrowthbookParity')}
-            </span>,
-          ] as ReactNode[]
-        }
         actions={[
           <Button
             key="bulk"
@@ -1285,7 +1226,7 @@ export function FeatureFlagsModule() {
             iconName="refresh"
             kind="ghost"
             capability={CAP.FEATURE_FLAGS_WRITE}
-            onClick={() => openBulkToggle(flags)}
+            onClick={() => openBulkToggle(byView[view])}
           />,
           <Button
             key="new"
@@ -1298,36 +1239,55 @@ export function FeatureFlagsModule() {
         ]}
       />
 
-      {/* KPI strip */}
-      <div
-        className="kpi-strip"
-        data-testid="ff-kpi-strip"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
-          gap: 8,
-          padding: '8px 0 12px',
-        }}
-      >
-        <KPICard label={t('platformFeatureFlags.featureFlagsModule.totalFlags')} value={kpis.total} tone="neutral" />
-        <KPICard label={t('platformFeatureFlags.featureFlagsModule.on')} value={kpis.on} tone="good" />
-        <KPICard label={t('platformFeatureFlags.featureFlagsModule.off')} value={kpis.off} tone="neutral" />
-        <KPICard label={t('platformFeatureFlags.featureFlagsModule.rollout')} value={kpis.pct} tone="info" />
-        <KPICard label={t('platformFeatureFlags.featureFlagsModule.killSwitched')} value={kpis.killed} tone={kpis.killed ? 'danger' : 'neutral'} />
+      <div className="kpi-strip" data-testid="ff-kpi-strip">
+        <KPICard label={t('platformFeatureFlags.featureFlagsModule.totalFlags')} value={fmtNumber(flags.length)} />
+        <KPICard label={t('platformFeatureFlags.featureFlagsModule.on')} value={fmtNumber(byView.on.length)} tone="good" />
+        <KPICard
+          label={t('platformFeatureFlags.featureFlagsModule.rollout')}
+          value={fmtNumber(byView.rollout.length)}
+          tone="info"
+        />
+        <KPICard label={t('platformFeatureFlags.featureFlagsModule.off')} value={fmtNumber(byView.off.length)} />
+        <KPICard
+          label={t('platformFeatureFlags.featureFlagsModule.killSwitched')}
+          value={fmtNumber(byView.stopped.length)}
+          tone={byView.stopped.length ? 'danger' : 'neutral'}
+        />
       </div>
 
       {flagsQuery.isLoading ? (
         <StateView kind="loading" />
+      ) : flagsQuery.isError ? (
+        <StateView kind="error" onRetry={() => void flagsQuery.refetch()} />
       ) : (
-        <DataTable<FeatureFlag>
-          columns={COLUMNS}
-          rows={flags}
-          viewKey="feature_flags"
-          entityKind="feature_flags"
-          onRowClick={openEditor}
-          rowActions={ROW_ACTIONS}
-          bulkActions={BULK_ACTIONS}
-        />
+        <>
+          <ToolTabs
+            name="flags"
+            ariaLabel={t('platformFeatureFlags.featureFlagsModule.titleAccent')}
+            active={view}
+            onChange={setView}
+            tabs={[
+              { id: 'all', label: t('common.all'), count: flags.length },
+              { id: 'rollout', label: t('platformFeatureFlags.featureFlagsModule.rollout'), count: byView.rollout.length },
+              { id: 'on', label: t('platformFeatureFlags.featureFlagsModule.on'), count: byView.on.length },
+              { id: 'off', label: t('platformFeatureFlags.featureFlagsModule.off'), count: byView.off.length },
+              { id: 'stopped', label: t('platformFeatureFlags.featureFlagsModule.killSwitched'), count: byView.stopped.length },
+            ]}
+          />
+          <ToolTabPanel name="flags" active={view}>
+            <DataTable<FeatureFlag>
+              columns={COLUMNS}
+              rows={byView[view]}
+              viewKey="feature_flags"
+              entityKind="feature_flags"
+              searchKeys={['label', 'key', 'description']}
+              emptyText={flags.length > 0 ? t('platformFeatureFlags.featureFlagsModule.noneInView') : undefined}
+              onRowClick={openEditor}
+              rowActions={ROW_ACTIONS}
+              bulkActions={BULK_ACTIONS}
+            />
+          </ToolTabPanel>
+        </>
       )}
 
       {drawer.node}
