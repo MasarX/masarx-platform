@@ -50,7 +50,7 @@ describe('dependency security foundation', () => {
       'brace-expansion': '2.1.7',
       'eslint-config-next': '16.4.6',
       esbuild: '^0.28.2',
-      nx: '22.7.12',
+      nx: '24.2.1',
       postcss: '8.5.34',
       sharp: '0.35.5',
       undici: '6.29.1',
@@ -58,10 +58,8 @@ describe('dependency security foundation', () => {
     expect(root.overrides['@expo/plist']).toEqual({
       '@xmldom/xmldom': '0.8.15',
     });
-    expect(root.overrides['nx@22.7.12']).toEqual({
-      'brace-expansion': '5.0.12',
-      'smol-toml': '1.9.0',
-    });
+    // nx 24 pins patched brace-expansion and smol-toml itself, so no nx-scoped override is needed.
+    expect(Object.keys(root.overrides).filter((key) => key === 'nx' || key.startsWith('nx@'))).toEqual([]);
     expect(root.overrides.axios).toBe('1.20.0');
     expect(root.overrides['fast-uri']).toBe('3.1.9');
     expect(root.overrides.uuid).toBe('11.1.1');
@@ -123,12 +121,11 @@ describe('dependency security foundation', () => {
 
     expect(lock.packages['node_modules/next'].version).toBe('16.4.6');
     expect(lock.packages['node_modules/next-intl'].version).toBe('4.15.1');
-    expect(lock.packages['node_modules/nx'].version).toBe('22.7.12');
+    expect(lock.packages['node_modules/nx'].version).toBe('24.2.1');
     expect(semver.satisfies(lock.packages['node_modules/postcss'].version, '^8.5.23')).toBe(true);
     expect(versionsForLockPackage(lock, 'postcss').every((version) => semver.gte(version, '8.5.33'))).toBe(true);
     expect(versionsForLockPackage(lock, 'sharp').every((version) => semver.gte(version, '0.35.5'))).toBe(true);
     for (const [packageName, floor] of [
-      ['axios', '1.20.0'],
       ['compression', '1.8.2'],
       ['esbuild', '0.28.2'],
       ['fast-uri', '3.1.9'],
@@ -144,6 +141,8 @@ describe('dependency security foundation', () => {
       expect(versions.length).toBeGreaterThan(0);
       expect(versions.every((version) => semver.gte(version, floor))).toBe(true);
     }
+    // nx 24 dropped axios; if a dependency brings it back it must be patched.
+    expect(versionsForLockPackage(lock, 'axios').every((version) => semver.gte(version, '1.20.0'))).toBe(true);
     expect(versionsForLockPackage(lock, 'js-yaml').every((version) => {
       const major = semver.major(version);
       return major === 3 ? semver.gte(version, '3.15.2') : semver.gte(version, '4.3.2');
