@@ -146,6 +146,7 @@ DECLARE
   art_a2_for_stop_a1_photo UUID := gen_random_uuid();
   art_a2_for_stop_a1_sig UUID := gen_random_uuid();
   art_a1_spoofed_contactless_photo UUID := gen_random_uuid();
+  art_a1_contactless_stop_photo UUID := gen_random_uuid();
   art_contactless_a1 UUID := gen_random_uuid();
   art_contactless_a2 UUID := gen_random_uuid();
 
@@ -312,6 +313,8 @@ BEGIN
      driver_a2, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'signature', 'route_stop_id', stop_a1)),
     (art_a1_spoofed_contactless_photo, org_a, 'fieldops-evidence', org_a || '/pod/' || art_a1_spoofed_contactless_photo || '.jpg', 'image/jpeg', 128,
      driver_a1, 'contactless_pod', jsonb_build_object('artifact_kind', 'photo', 'route_stop_id', stop_a1_contactless)),
+    (art_a1_contactless_stop_photo, org_a, 'fieldops-evidence', org_a || '/pod/' || art_a1_contactless_stop_photo || '.jpg', 'image/jpeg', 128,
+     driver_a1, 'fieldops_mobile_v2', jsonb_build_object('artifact_kind', 'photo', 'route_stop_id', stop_a1_contactless)),
     (art_contactless_a1, org_a, 'fieldops-evidence', org_a || '/' || task_a1_contactless || '/customer-signature-1.png', 'image/png', 128,
      NULL, 'contactless_pod', jsonb_build_object('file_name', 'customer-signature.png')),
     (art_contactless_a2, org_a, 'fieldops-evidence', org_a || '/' || task_a2 || '/customer-signature-2.png', 'image/png', 128,
@@ -667,6 +670,7 @@ BEGIN
     'submit_fieldops_proof_v1 rejects mislabeled non-signature upload for sig POD method'
   );
 
+  -- The tenant's delivery policy also requires the driver's photo at closeout.
   v_resp := public.submit_fieldops_proof_v1(
     stop_a1_contactless,
     'delivered',
@@ -674,7 +678,8 @@ BEGIN
       'handover_mode', 'mailroom',
       'pod_methods', 'scan+sig',
       'scan_codes', jsonb_build_array('FOA1C-' || left(ship_a1_contactless::text, 8) || ':1'),
-      'signature_artifact_id', art_contactless_a1
+      'signature_artifact_id', art_contactless_a1,
+      'artifact_ids', jsonb_build_array(art_a1_contactless_stop_photo)
     ),
     v_idem_contactless
   );
