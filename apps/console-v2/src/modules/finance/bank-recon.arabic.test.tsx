@@ -1,6 +1,6 @@
 // bank-recon.arabic.test.tsx: the bank reconciliation page renders its own copy in Arabic; account keys, names and amounts stay as data.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
@@ -9,10 +9,12 @@ import * as api from '@/lib/api';
 import { getLookups } from '@/lib/data-source';
 import { englishT } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/finance';
+import arScreens from '@/lib/seed-raw/i18n/areas/ar/finance-screens';
 
 const realListResource = api.ui_list_resource_v1;
 const realListResourceComplete = api.ui_list_resource_complete;
 const realResolveSettings = api.resolveSettings;
+const WHOLE_LISTS = new Set(['finance_events_bank_statement', 'bank_recon_matches', 'settlement_batch_summary']);
 
 const bankAccountRows = [
   {
@@ -91,6 +93,8 @@ beforeEach(async () => {
     return realListResource(resource, opts);
   });
   vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
+    // The page reads whole lists; each test overrides the rows once, on the paged read.
+    if (WHOLE_LISTS.has(resource)) return api.ui_list_resource_v1(resource, opts);
     if (resource === 'billing_invoice_directory') return listFromRows([], opts);
     return realListResourceComplete(resource, opts);
   });
@@ -147,12 +151,16 @@ describe('BankReconModule in Arabic', () => {
     expect(chrome.length).toBeGreaterThan(2);
     expect(chrome.flatMap((element) => findUntranslated(element))).toEqual([]);
 
-    await user.click(document.querySelectorAll('.card')[0] as HTMLElement);
+    const line = await screen.findByRole('cell', { name: 'مبلغ وارد' });
+    expect(findUntranslated(line.closest('table')!.tHead!)).toEqual([]);
+    expect(within(line.closest('tr')!).getByText(arScreens.financeUi.bank.status.none)).toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: ar.bankRecon.actions.openItems })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: arScreens.financeUi.bank.details }));
     expect(await screen.findByText(ar.bankRecon.account.resolvedPolicy)).toBeInTheDocument();
     const connected = await screen.findByText(ar.bankRecon.account.connected);
     expect(connected.nextElementSibling).not.toBeNull();
     expect(findUntranslated(connected.nextElementSibling as Element)).toEqual([]);
-    expect(await screen.findByRole('button', { name: ar.bankRecon.actions.openItems })).toBeInTheDocument();
   });
 
   it('keeps the English copy and reads Arabic from the catalog', () => {

@@ -122,6 +122,7 @@ const messages = {
     },
     bank: {
       accounts: 'Bank accounts',
+      loadError: 'Unable to load bank reconciliation',
       masked: '{bank} · •••• {last4}',
       openLines: '{n} open',
       allMatched: 'Matched',

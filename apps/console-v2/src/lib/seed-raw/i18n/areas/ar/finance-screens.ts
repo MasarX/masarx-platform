@@ -123,6 +123,7 @@ const messages: CatalogShape<typeof English> = {
     },
     bank: {
       accounts: 'الحسابات البنكية',
+      loadError: 'تعذّر تحميل مطابقة البنوك',
       masked: '{bank} · •••• {last4}',
       openLines: '{n} مفتوحة',
       allMatched: 'مطابق',

@@ -23,7 +23,6 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 're
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
-import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
 import { useDrawer, type OpenDrawerOptions } from '@/hooks/useOverlay';
 import {
@@ -50,11 +49,20 @@ import {
   type WorkflowRunDomainEvent,
 } from '@/modules/workflows/workflow-run-context';
 import { DetailRow, SeamLine } from './_shared';
+import { financeLabel } from './_labels';
+import { waitingLabel } from './_time';
 import {
-  agingBucket,
-  matchBankStatementLines,
-  type FinanceEventLine,
-} from './_matcher';
+  buildLineViews,
+  checkStatementMatch,
+  type BankAccountRow,
+  type BankLineView,
+  type BankReconMatchPolicy,
+  type BankReconMatchRow,
+  type BankReconMatchTarget,
+  type BankStatementLine,
+} from './_bank-match';
+import { BankAccountSelector, BankLineDetails, BankLinesTable } from './bank-recon-table';
+import { agingBucket } from './_matcher';
 
 // W11-1 / W8-4 — schema-drift closure per `__audit__/SCHEMA-DRIFT/FINANCE.md` §8:
 //
@@ -68,33 +76,12 @@ import {
 //   FE row interface no longer carries fictional columns. This keeps the FE
 //   row aligned with the backend SSOT and makes the production swap a single
 //   `getSupabaseClient()` branch in `data-source.ts:compute_bank_account_balance_v1`.
-interface BankAccountRow extends Record<string, unknown> {
-  id: string;                    // → bank_accounts.id
-  organization_id: string;       // → bank_accounts.organization_id
-  key: string;                   // → bank_accounts.key
-  name: string;                  // → bank_accounts.name
-  bank_name?: string;            // → bank_accounts.bank_name
-  currency: string;              // → bank_accounts.currency
-  iban_last4?: string | null;    // → bank_accounts.iban_last4
-  account_last4?: string | null; // → bank_accounts.account_last4
-  is_active: boolean;            // → bank_accounts.is_active
-  // NOTE (W11-1): `balance`, `last_match_at`, `open_items` are intentionally
-  // absent from this interface — read them via `useBankAccountBalance(id)`.
-}
-
 interface BranchOptionRow extends Record<string, unknown> {
   id: string;
   code?: string | null;
   name?: string | null;
   is_active?: boolean | null;
 }
-
-type BankReconMatchPolicy = {
-  window_days_before: number;
-  window_days_after: number;
-  amount_tolerance: number;
-  require_unique: boolean;
-};
 
 type BankReconciliationWorkflowPolicy = {
   enabled?: boolean | null;
@@ -136,18 +123,6 @@ interface BillingInvoiceTargetRow extends Record<string, unknown> {
   paid_at?: string | null;
 }
 
-type BankReconTargetResourceType = 'settlement_batch' | 'billing_invoice';
-
-type BankReconMatchTarget = {
-  key: string;
-  id: string;
-  resourceType: BankReconTargetResourceType;
-  label: string;
-  status: string;
-  expectedAmount: number;
-  currency?: string | null;
-};
-
 type FinanceDirectionOption = {
   value: string;
   label: string;
@@ -163,19 +138,10 @@ type LookupOption = {
 type BankReconDrawerState =
   | { kind: 'account'; accountId: string }
   | { kind: 'openItems'; accountId: string }
-  | { kind: 'unmatch'; accountId: string }
+  | { kind: 'line'; accountId: string; lineId: string }
+  | { kind: 'unmatch'; accountId: string; matchId?: string }
   | { kind: 'workflow'; accountId: string }
   | null;
-
-interface BankReconMatchRow extends Record<string, unknown> {
-  id: string;
-  bank_statement_event_id: string;
-  resource_type: string;
-  resource_id: string;
-  matched_amount: number;
-  currency: string;
-  status: string;
-}
 
 interface WorkflowRunStepReadback extends Record<string, unknown> {
   id: string;
@@ -304,32 +270,30 @@ function billingInvoiceIsReconcilable(invoice: BillingInvoiceTargetRow): boolean
 }
 
 function OpenItemsMatchForm({
-  account,
   accountActionDisabledReason,
   candidates,
   targets,
   matchPolicy,
-  matchMutation,
+  matchPending,
   fmtCurrency,
   fmtDateTime,
-  onMatched,
+  onMatch,
 }: {
-  account: BankAccountRow;
   accountActionDisabledReason?: string;
-  candidates: FinanceEventLine[];
+  candidates: BankStatementLine[];
   targets: BankReconMatchTarget[];
   matchPolicy: BankReconMatchPolicy;
-  matchMutation: ReturnType<typeof useBankReconMatch>;
+  matchPending: boolean;
   fmtCurrency: (amount: number, currency?: string) => string;
   fmtDateTime: (iso: string | number | Date) => string;
-  onMatched: (accountId: string) => void;
+  onMatch: (line: BankStatementLine, target: BankReconMatchTarget, onDone: () => void) => void;
 }) {
-  const { t } = useI18n();
+  const { t, fmtNumber } = useI18n();
   const [selectedStatementId, setSelectedStatementId] = useState('');
   const [selectedTargetKey, setSelectedTargetKey] = useState('');
   const matchDisabledReason = (() => {
     if (accountActionDisabledReason) return accountActionDisabledReason;
-    if (matchMutation.isPending) return t('bankRecon.reasons.matchRunning');
+    if (matchPending) return t('bankRecon.reasons.matchRunning');
     if (candidates.length === 0) return t('bankRecon.reasons.noCandidates');
     if (!selectedStatementId) return t('bankRecon.reasons.selectLine');
     if (targets.length === 0) return t('bankRecon.reasons.noTargets');
@@ -356,50 +320,10 @@ function OpenItemsMatchForm({
       pushToast(t('bankRecon.toast.selectTarget'), 'warn');
       return;
     }
-    const targetExpectedAmount = Number(target.expectedAmount);
-    if (!Number.isFinite(targetExpectedAmount)) {
-      pushToast(t('bankRecon.toast.targetNoAmount'), 'warn');
-      return;
-    }
-
-    const result = matchBankStatementLines({
-      anchor_at: selectedLine.occurred_at,
-      expected_amount: targetExpectedAmount,
-      expected_currency: target.currency ?? selectedLine.currency,
-      direction: selectedLine.direction,
-      bank_account_id: account.id,
-      candidates: [selectedLine],
-      policy: matchPolicy,
+    onMatch(selectedLine, target, () => {
+      setSelectedStatementId('');
+      setSelectedTargetKey('');
     });
-    if (result.status === 'ambiguous') {
-      pushToast(fill(t('bankRecon.toast.ambiguous'), { n: result.match_count }), 'warn');
-      return;
-    }
-    if (result.status !== 'matched') {
-      pushToast(t('bankRecon.toast.noMatch'), 'info');
-      return;
-    }
-
-    matchMutation.mutate(
-      {
-        bank_statement_event_id: result.match.id,
-        bank_statement_occurred_at: result.match.occurred_at,
-        resource_type: target.resourceType,
-        resource_id: target.id,
-        matched_amount: result.match.amount,
-        currency: result.match.currency,
-        match_reason: result.reason,
-      },
-      {
-        onSuccess: (res) => {
-          setSelectedStatementId('');
-          setSelectedTargetKey('');
-          onMatched(account.id);
-          pushToast(fill(t('bankRecon.toast.matched'), { id: res.bank_recon_match_id }), 'good');
-        },
-        onError: (err: Error) => pushToast(err.message, 'danger'),
-      },
-    );
   }
 
   return (
@@ -408,10 +332,10 @@ function OpenItemsMatchForm({
       <div className="card mono" style={{ fontSize: '11px', marginTop: '8px', padding: '10px' }}>
         <SeamLine
           k={t('bankRecon.match.window')}
-          v={`${matchPolicy.window_days_before} / ${matchPolicy.window_days_after}`}
+          v={`${fmtNumber(matchPolicy.window_days_before)} / ${fmtNumber(matchPolicy.window_days_after)}`}
         />
         <SeamLine k={t('bankRecon.match.tolerance')} v={fmtCurrency(matchPolicy.amount_tolerance)} />
-        <SeamLine k={t('bankRecon.match.requireUnique')} v={String(matchPolicy.require_unique)} />
+        <SeamLine k={t('bankRecon.match.requireUnique')} v={t(matchPolicy.require_unique ? 'financeUi.bank.line.yes' : 'financeUi.bank.line.no')} />
       </div>
       <div style={{ display: 'grid', gap: '10px', marginTop: '12px' }}>
         <label className="mono" htmlFor="bank-recon-statement-line">
@@ -427,7 +351,7 @@ function OpenItemsMatchForm({
           <option value="">{t('bankRecon.match.selectLine')}</option>
           {candidates.map((line) => (
             <option key={line.id} value={line.id}>
-              {line.id} - {line.direction} - {fmtDateTime(line.occurred_at)} -{' '}
+              {line.id} - {financeLabel(t, 'direction', line.direction)} - {fmtDateTime(line.occurred_at)} -{' '}
               {fmtCurrency(line.amount, line.currency)}
             </option>
           ))}
@@ -471,13 +395,13 @@ function OpenItemsMatchForm({
                 borderBottom: '1px solid var(--line)',
               }}
             >
-              <span className="mono" style={{ width: '120px' }}>{line.id}</span>
-              <span className="mono" style={{ flex: 1, fontSize: '11px' }}>
-                {line.direction} · {fmtDateTime(line.occurred_at)}
+              <bdi className="mono" style={{ flex: '0 1 120px', minWidth: 0, overflowWrap: 'anywhere' }}>{line.id}</bdi>
+              <span style={{ flex: 1, fontSize: '11px' }}>
+                {financeLabel(t, 'direction', line.direction)} · <bdi>{fmtDateTime(line.occurred_at)}</bdi>
               </span>
-              <span className="mono" style={{ fontWeight: 600 }}>
+              <bdi className="mono" style={{ fontWeight: 600 }}>
                 {fmtCurrency(line.amount, line.currency)}
-              </span>
+              </bdi>
             </div>
           ))
         )}
@@ -507,21 +431,23 @@ function OpenItemsMatchForm({
 function ActiveMatchesUnmatchForm({
   account,
   accountActionDisabledReason,
+  initialMatchId = '',
 }: {
   account: BankAccountRow;
+  initialMatchId?: string;
   accountActionDisabledReason?: string;
 }) {
   const { t, fmtCurrency } = useI18n();
   const resourceTypeLabel = (resourceType: string) =>
     t(`bankRecon.resourceType.${resourceType}`, resourceType.replace(/_/g, ' '));
   const { data: bankStatementsResp } =
-    useResourceList<FinanceEventLine>('finance_events_bank_statement');
+    useCompleteResourceList<BankStatementLine>('finance_events_bank_statement');
   const { data: matchesResp } =
-    useResourceList<BankReconMatchRow>('bank_recon_matches');
+    useCompleteResourceList<BankReconMatchRow>('bank_recon_matches');
   const bankStatements = bankStatementsResp?.rows ?? [];
   const matches = matchesResp?.rows ?? [];
   const unmatchMutation = useBankReconUnmatch();
-  const [selectedMatchId, setSelectedMatchId] = useState('');
+  const [selectedMatchId, setSelectedMatchId] = useState(initialMatchId);
   const [reason, setReason] = useState('');
   const activeMatches = useMemo(
     () =>
@@ -589,7 +515,8 @@ function ActiveMatchesUnmatchForm({
               key={m.id}
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'minmax(150px, 1fr) minmax(180px, 2fr) auto',
+                gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr) auto',
+                overflowWrap: 'anywhere',
                 alignItems: 'center',
                 gap: '10px',
                 padding: '8px 0',
@@ -1291,9 +1218,10 @@ function BankAccountSetupForm({
 export function BankReconModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.FINANCE_READ);
-  const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, fmtCurrency, fmtDateTime, fmtNumber } = useI18n();
   const drawer = useDrawer();
   const [activeDrawer, setActiveDrawer] = useState<BankReconDrawerState>(null);
+  const [pickedAccountId, setPickedAccountId] = useState('');
   const now = useMemo(() => new Date(), []);
   const directionOptions = useMemo(() => financeDirectionOptions(), []);
   const { scope, currentTenantId } = useIdentity();
@@ -1365,20 +1293,22 @@ export function BankReconModule() {
 
   const reconciliationReadbackPollingMs = activeDrawer ? 10_000 : false;
 
-  const { data: accountsResp, isLoading: accountsLoading } =
+  const { data: accountsResp, isLoading: accountsLoading, error: accountsError } =
     useResourceList<BankAccountRow>('bank_accounts', undefined, {
       refetchInterval: reconciliationReadbackPollingMs,
     });
   const accounts = accountsResp?.rows ?? [];
+  const selectedAccount = accounts.find((account) => account.id === pickedAccountId) ?? accounts[0];
 
-  const { data: bankStatementsResp } =
-    useResourceList<FinanceEventLine>('finance_events_bank_statement', undefined, {
+  // Whole lists, not one page: a match missing from the page would show a matched line as open.
+  const { data: bankStatementsResp, isLoading: linesLoading, error: linesError } =
+    useCompleteResourceList<BankStatementLine>('finance_events_bank_statement', undefined, {
       refetchInterval: reconciliationReadbackPollingMs,
     });
   const bankStatements = bankStatementsResp?.rows ?? [];
 
-  const { data: bankReconMatchesResp } =
-    useResourceList<BankReconMatchRow>('bank_recon_matches', undefined, {
+  const { data: bankReconMatchesResp, isLoading: matchesLoading, error: matchesError } =
+    useCompleteResourceList<BankReconMatchRow>('bank_recon_matches', undefined, {
       refetchInterval: reconciliationReadbackPollingMs,
     });
   const bankReconMatches = bankReconMatchesResp?.rows ?? [];
@@ -1407,7 +1337,7 @@ export function BankReconModule() {
   // (paired view shipped in 202604301120_v_settlement_batch_summary.sql) so
   // derived totals project canonically rather than from FE-fictional columns.
   const { data: batchesResp } =
-    useResourceList<SettlementBatchTargetRow>('settlement_batch_summary', undefined, {
+    useCompleteResourceList<SettlementBatchTargetRow>('settlement_batch_summary', undefined, {
       refetchInterval: reconciliationReadbackPollingMs,
     });
   const settlementBatches = batchesResp?.rows ?? [];
@@ -1456,8 +1386,11 @@ export function BankReconModule() {
       drawer.open(accountDrawerOptions(account));
     } else if (activeDrawer.kind === 'openItems') {
       drawer.open(openItemsDrawerOptions(account));
+    } else if (activeDrawer.kind === 'line') {
+      const view = lineViewsFor(account).find((row) => row.id === activeDrawer.lineId);
+      if (view) drawer.open(lineDrawerOptions(account, view));
     } else if (activeDrawer.kind === 'unmatch') {
-      drawer.open(unmatchDrawerOptions(account));
+      drawer.open(unmatchDrawerOptions(account, activeDrawer.matchId));
     } else if (activeDrawer.kind === 'workflow') {
       drawer.open(reconciliationWorkflowDrawerOptions(account));
     }
@@ -1471,6 +1404,7 @@ export function BankReconModule() {
     bankReconMatches,
     settlementBatches,
     billingInvoices,
+    matchMutation.isPending,
     matchPolicy.window_days_before,
     matchPolicy.window_days_after,
     matchPolicy.amount_tolerance,
@@ -1561,6 +1495,7 @@ export function BankReconModule() {
           onClose={drawer.close}
           onRecorded={(bankAccountId) => {
             const account = accounts.find((a) => a.id === bankAccountId);
+            setPickedAccountId(bankAccountId);
             setActiveDrawer({ kind: 'openItems', accountId: bankAccountId });
             if (account) drawer.open(openItemsDrawerOptions(account));
           }}
@@ -1586,6 +1521,7 @@ export function BankReconModule() {
           onClose={drawer.close}
           onCreated={(bankAccountId) => {
             const account = accounts.find((a) => a.id === bankAccountId);
+            setPickedAccountId(bankAccountId);
             setActiveDrawer({ kind: 'account', accountId: bankAccountId });
             if (account) drawer.open(accountDrawerOptions(account));
           }}
@@ -1599,13 +1535,9 @@ export function BankReconModule() {
     drawer.open(accountDrawerOptions(account));
   }
 
-  function openItemsDrawerOptions(account: BankAccountRow): OpenDrawerOptions {
-    const candidates = bankStatements.filter(
-      (s) =>
-        s.account_id === account.id &&
-        s.attached !== true &&
-        !activeMatchedStatementIds.has(s.id),
-    );
+  // Records a statement line may match: working settlement batches and settled invoices
+  // that no active match has claimed.
+  function reconciliationTargets(): BankReconMatchTarget[] {
     const settlementTargets: BankReconMatchTarget[] = settlementBatches
       .filter(
         (batch) =>
@@ -1617,7 +1549,7 @@ export function BankReconModule() {
         id: batch.id,
         resourceType: 'settlement_batch',
         label: fill(t('bankRecon.target.settlementBatch'), { id: batch.id }),
-        status: batch.status,
+        status: financeLabel(t, 'settlementStatus', batch.status),
         expectedAmount: numberOf(batch.expected_amount),
         currency: batch.currency,
       }));
@@ -1632,48 +1564,175 @@ export function BankReconModule() {
         id: invoice.id,
         resourceType: 'billing_invoice',
         label: fill(t('bankRecon.target.billingInvoice'), { id: invoice.invoice_number ?? invoice.id }),
-        status: textOf(invoice.payment_status ?? invoice.status) || t('bankRecon.target.unknownStatus'),
+        status: textOf(invoice.payment_status ?? invoice.status)
+          ? financeLabel(t, 'invoiceStatus', invoice.payment_status ?? invoice.status)
+          : t('bankRecon.target.unknownStatus'),
         expectedAmount: billingInvoiceReconciliationAmount(invoice),
         currency: invoice.currency,
       }));
-    const targets = [...settlementTargets, ...billingInvoiceTargets];
+    return [...settlementTargets, ...billingInvoiceTargets];
+  }
+
+  function recordLabel(match: BankReconMatchRow): string {
+    const invoice =
+      match.resource_type === 'billing_invoice'
+        ? billingInvoices.find((row) => row.id === match.resource_id)
+        : undefined;
+    return fill(
+      t(match.resource_type === 'billing_invoice' ? 'bankRecon.target.billingInvoice' : 'bankRecon.target.settlementBatch'),
+      { id: invoice?.invoice_number ?? match.resource_id },
+    );
+  }
+
+  function lineViewsFor(account: BankAccountRow): BankLineView[] {
+    return buildLineViews({
+      lines: bankStatements,
+      accountId: account.id,
+      activeMatches: bankReconMatches.filter(
+        (match) => bankReconMatchStatusMeta(match.status)?.is_active === true,
+      ),
+      targets: reconciliationTargets(),
+      policy: matchPolicy,
+      recordLabel,
+      t,
+    });
+  }
+
+  /** The one way to match a line: tenant check, amount check, policy check, then the match RPC. */
+  function matchLine(
+    account: BankAccountRow,
+    line: BankStatementLine,
+    target: BankReconMatchTarget,
+    onDone?: () => void,
+  ) {
+    const disabledReason = bankAccountTenantActionDisabledReason(account);
+    if (disabledReason) {
+      pushToast(disabledReason, 'warn');
+      return;
+    }
+    if (!Number.isFinite(Number(target.expectedAmount))) {
+      pushToast(t('bankRecon.toast.targetNoAmount'), 'warn');
+      return;
+    }
+    const result = checkStatementMatch(line, target, account.id, matchPolicy);
+    if (result.status === 'ambiguous') {
+      pushToast(fill(t('bankRecon.toast.ambiguous'), { n: result.match_count }), 'warn');
+      return;
+    }
+    if (result.status !== 'matched') {
+      pushToast(t('bankRecon.toast.noMatch'), 'info');
+      return;
+    }
+    matchMutation.mutate(
+      {
+        bank_statement_event_id: result.match.id,
+        bank_statement_occurred_at: result.match.occurred_at,
+        resource_type: target.resourceType,
+        resource_id: target.id,
+        matched_amount: result.match.amount,
+        currency: result.match.currency,
+        match_reason: result.reason,
+      },
+      {
+        onSuccess: (res) => {
+          onDone?.();
+          pushToast(fill(t('bankRecon.toast.matched'), { id: res.bank_recon_match_id }), 'good');
+        },
+        onError: (err: Error) => pushToast(err.message, 'danger'),
+      },
+    );
+  }
+
+  function openLineDrawer(account: BankAccountRow, view: BankLineView) {
+    setActiveDrawer({ kind: 'line', accountId: account.id, lineId: view.id });
+    drawer.open(lineDrawerOptions(account, view));
+  }
+
+  function lineDrawerOptions(account: BankAccountRow, view: BankLineView): OpenDrawerOptions {
+    const tenantReason = bankAccountTenantActionDisabledReason(account);
+    const match = view.match;
+    return {
+      title: <bdi>{view.text}</bdi>,
+      size: 'md',
+      onClose: () => setActiveDrawer(null),
+      body: (
+        <BankLineDetails
+          view={view}
+          account={account}
+          policy={matchPolicy}
+          matchDisabledReason={
+            tenantReason ?? (matchMutation.isPending ? t('bankRecon.reasons.matchRunning') : undefined)
+          }
+          onMatch={(target) => matchLine(account, view.line, target)}
+        />
+      ),
+      footer: match ? (
+        <Button
+          label={t('financeUi.bank.unmatch')}
+          iconName="close"
+          kind="danger"
+          capability={CAP.FINANCE_WRITE}
+          disabled={Boolean(tenantReason)}
+          title={tenantReason}
+          onClick={() => openUnmatchPicker(account, match.id)}
+        />
+      ) : view.state === 'open' ? (
+        <Button
+          label={t('bankRecon.actions.openItems')}
+          iconName="list"
+          kind="ghost"
+          onClick={() => openOpenItemsDrawer(account)}
+        />
+      ) : undefined,
+    };
+  }
+
+  function openItemsDrawerOptions(account: BankAccountRow): OpenDrawerOptions {
+    const candidates = bankStatements.filter(
+      (s) =>
+        s.account_id === account.id &&
+        s.attached !== true &&
+        !activeMatchedStatementIds.has(s.id),
+    );
+    const targets = reconciliationTargets();
     return {
       title: fill(t('bankRecon.drawer.openItems'), { key: account.key }),
       size: 'md',
       onClose: () => setActiveDrawer(null),
       body: (
         <OpenItemsMatchForm
-          account={account}
           accountActionDisabledReason={bankAccountTenantActionDisabledReason(account)}
           candidates={candidates}
           targets={targets}
           matchPolicy={matchPolicy}
-          matchMutation={matchMutation}
+          matchPending={matchMutation.isPending}
           fmtCurrency={fmtCurrency}
           fmtDateTime={fmtDateTime}
-          onMatched={(accountId) => setActiveDrawer({ kind: 'openItems', accountId })}
+          onMatch={(line, target, onDone) => matchLine(account, line, target, onDone)}
         />
       ),
     };
   }
 
-  function unmatchDrawerOptions(account: BankAccountRow): OpenDrawerOptions {
+  function unmatchDrawerOptions(account: BankAccountRow, matchId?: string): OpenDrawerOptions {
     return {
       title: fill(t('bankRecon.drawer.activeMatches'), { key: account.key }),
       size: 'md',
       onClose: () => setActiveDrawer(null),
       body: (
         <ActiveMatchesUnmatchForm
+          key={matchId ?? 'any'}
           account={account}
+          initialMatchId={matchId}
           accountActionDisabledReason={bankAccountTenantActionDisabledReason(account)}
         />
       ),
     };
   }
 
-  function openUnmatchPicker(account: BankAccountRow) {
-    setActiveDrawer({ kind: 'unmatch', accountId: account.id });
-    drawer.open(unmatchDrawerOptions(account));
+  function openUnmatchPicker(account: BankAccountRow, matchId?: string) {
+    setActiveDrawer({ kind: 'unmatch', accountId: account.id, matchId });
+    drawer.open(unmatchDrawerOptions(account, matchId));
   }
 
   async function openStartedReconciliationWorkflowContext({
@@ -1797,10 +1856,8 @@ export function BankReconModule() {
   function AccountDrawerBody({ account }: { account: BankAccountRow }) {
     const { data: balance } = useBankAccountBalance(account.id);
     const projection = balance ?? EMPTY_BALANCE;
-    const aging =
-      projection.balance < 0 && projection.last_match_at
-        ? agingBucket(projection.last_match_at, now, suspenseAgingSlaHours ?? 0)
-        : null;
+    const overdrawnSince = projection.balance < 0 ? projection.last_match_at : null;
+    const aging = overdrawnSince ? agingBucket(overdrawnSince, now, suspenseAgingSlaHours ?? 0) : null;
     return (
       <div>
         <p className="state__hint">{t('bankRecon.account.intro')}</p>
@@ -1811,20 +1868,23 @@ export function BankReconModule() {
           <DetailRow k={t('bankRecon.fields.currency')} v={<bdi>{account.currency}</bdi>} mono />
           <DetailRow
             k={t('bankRecon.fields.balance')}
-            v={<bdi>{fmtCurrency(projection.balance)}</bdi>}
+            v={<bdi>{fmtCurrency(projection.balance, account.currency)}</bdi>}
             danger={projection.balance < 0}
           />
           <DetailRow k={t('bankRecon.actions.openItems')} v={String(projection.open_items)} />
           <DetailRow
             k={t('bankRecon.fields.lastMatch')}
-            v={projection.last_match_at ? fmtDateTime(projection.last_match_at) : '—'}
+            v={<bdi>{projection.last_match_at ? fmtDateTime(projection.last_match_at) : '—'}</bdi>}
           />
           {account.iban_last4 ? <DetailRow k={t('bankRecon.fields.ibanShort')} v={<bdi>{account.iban_last4}</bdi>} mono /> : null}
           {account.account_last4 ? <DetailRow k={t('bankRecon.fields.acctShort')} v={<bdi>{account.account_last4}</bdi>} mono /> : null}
           {aging ? (
             <DetailRow
               k={t('bankRecon.fields.aging')}
-              v={fill(t('bankRecon.account.agingValue'), { age: aging.label, hours: suspenseAgingSlaHours ?? '' })}
+              v={fill(t('bankRecon.account.agingValue'), {
+                age: waitingLabel(overdrawnSince!, now, t, fmtNumber) ?? '—',
+                hours: suspenseAgingSlaHours ?? '',
+              })}
               danger={aging.tone === 'danger'}
             />
           ) : null}
@@ -1832,16 +1892,16 @@ export function BankReconModule() {
         <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('bankRecon.account.resolvedPolicy')}</h4>
         <div className="card mono" style={{ fontSize: '11px', lineHeight: 1.6 }}>
           <SeamLine
-            k="window_days_before/after"
+            k={t('bankRecon.match.window')}
             v={`${matchPolicy.window_days_before} / ${matchPolicy.window_days_after}`}
           />
           <SeamLine
-            k="amount_tolerance"
+            k={t('bankRecon.match.tolerance')}
             v={fmtCurrency(matchPolicy.amount_tolerance)}
           />
           <SeamLine
-            k="require_unique"
-            v={String(matchPolicy.require_unique)}
+            k={t('bankRecon.match.requireUnique')}
+            v={t(matchPolicy.require_unique ? 'financeUi.bank.line.yes' : 'financeUi.bank.line.no')}
           />
         </div>
         <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('bankRecon.account.connected')}</h4>
@@ -1856,64 +1916,23 @@ export function BankReconModule() {
           <SeamLine k={t('bankRecon.account.settlement')} v={t('bankRecon.account.settlementValue')} />
           <SeamLine k={t('bankRecon.account.variance')} v={t('bankRecon.account.varianceValue')} />
         </div>
-        {reconciliationWorkflowBlockReason ? (
-          <div style={{ marginTop: '12px' }}>
-            <p className="state__hint" style={{ color: 'var(--danger)' }}>
-              {reconciliationWorkflowBlockReason}
-            </p>
-            <a
-              className="chip chip--xs mono"
-              data-testid="bank-recon-policy-config-link"
-              href={bankReconciliationPolicyHref}
-              style={{ display: 'inline-flex', marginTop: '8px', textDecoration: 'none' }}
-            >
-              {t('bankRecon.actions.openPolicy')}
-            </a>
-          </div>
-        ) : null}
       </div>
     );
   }
 
   function accountDrawerOptions(account: BankAccountRow): OpenDrawerOptions {
     return {
-      title: `${account.key} · ${account.name}`,
+      title: <bdi>{`${account.key} · ${account.name}`}</bdi>,
       size: 'md',
       onClose: () => setActiveDrawer(null),
       body: <AccountDrawerBody account={account} />,
-      footer: (
-        <div style={{ display: 'flex', gap: '8px', width: '100%', flexWrap: 'wrap' }}>
-          <Button
-            label={t('bankRecon.actions.runRecon')}
-            iconName="refresh"
-            kind="ghost"
-            capability={CAP.FINANCE_WRITE}
-            disabled={Boolean(bankAccountTenantActionDisabledReason(account) ?? reconciliationWorkflowBlockReason)}
-            title={bankAccountTenantActionDisabledReason(account) ?? reconciliationWorkflowBlockReason ?? undefined}
-            onClick={() => openReconciliationWorkflowStart(account)}
-          />
-          <Button
-            label={t('bankRecon.actions.manageMatches')}
-            iconName="link"
-            kind="ghost"
-            capability={CAP.FINANCE_WRITE}
-            onClick={() => {
-              openUnmatchPicker(account);
-            }}
-          />
-          <div style={{ flex: 1 }} />
-          <Button
-            label={t('bankRecon.actions.openItems')}
-            iconName="list"
-            kind="primary"
-            onClick={() => {
-              openOpenItemsDrawer(account);
-            }}
-          />
-        </div>
-      ),
     };
   }
+
+  const runDisabledReason = selectedAccount
+    ? (bankAccountTenantActionDisabledReason(selectedAccount) ?? reconciliationWorkflowBlockReason ?? undefined)
+    : undefined;
+  const readError = accountsError ?? linesError ?? matchesError;
 
   const pills: ReactNode[] = [
     <ScopePill key="scope" scopeType="tenant" scopeId={activeTenantId ?? ''} />,
@@ -1938,127 +1957,99 @@ export function BankReconModule() {
             key="ingest-statement"
             label={t('bankRecon.actions.ingestStatement')}
             iconName="upload"
-            kind="primary"
+            kind="ghost"
             capability={CAP.FINANCE_WRITE}
             disabled={Boolean(statementIngestDisabledReason())}
             title={statementIngestDisabledReason()}
             onClick={openStatementIngestDrawer}
           />,
+          ...(selectedAccount
+            ? [
+                <Button
+                  key="run-reconciliation"
+                  label={t('bankRecon.actions.runRecon')}
+                  iconName="refresh"
+                  kind="primary"
+                  capability={CAP.FINANCE_WRITE}
+                  disabled={Boolean(runDisabledReason)}
+                  title={runDisabledReason}
+                  onClick={() => openReconciliationWorkflowStart(selectedAccount)}
+                />,
+              ]
+            : []),
         ]}
       />
 
-      {accountsLoading ? (
+      {readError ? (
+        <StateView kind="error" title={t('financeUi.bank.loadError')} hint={(readError as Error).message} />
+      ) : accountsLoading ? (
         <StateView kind="loading" />
-      ) : (
-        <div
-          style={{
-            padding: '16px',
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-            gap: '12px',
-          }}
-        >
-          {accounts.map((a) => (
-            <BankAccountCard
-              key={a.id}
-              account={a}
-              now={now}
-              suspenseAgingSlaHours={suspenseAgingSlaHours}
-              openItemsWarnThreshold={openItemsWarnThreshold}
-              onOpen={openAccountDrawer}
+      ) : !selectedAccount ? (
+        <div className="card" style={{ margin: '16px', padding: '24px', textAlign: 'center' }}>
+          <div className="state__hint">{t('bankRecon.empty.accounts')}</div>
+          <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'center' }}>
+            <Button
+              label={t('bankRecon.actions.newAccount')}
+              iconName="plus"
+              kind="primary"
+              capability={CAP.FINANCE_WRITE}
+              onClick={openBankAccountSetupDrawer}
             />
-          ))}
-          {accounts.length === 0 ? (
-            <div className="card" style={{ padding: '24px', textAlign: 'center' }}>
-              <div className="state__hint">{t('bankRecon.empty.accounts')}</div>
-              <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'center' }}>
-                <Button
-                  label={t('bankRecon.actions.newAccount')}
-                  iconName="plus"
-                  kind="primary"
-                  capability={CAP.FINANCE_WRITE}
-                  onClick={openBankAccountSetupDrawer}
-                />
-              </div>
-            </div>
-          ) : null}
+          </div>
         </div>
+      ) : (
+        <>
+          <BankAccountSelector
+            accounts={accounts}
+            selectedId={selectedAccount.id}
+            onSelect={(account) => setPickedAccountId(account.id)}
+            now={now}
+            suspenseAgingSlaHours={suspenseAgingSlaHours}
+            openItemsWarnThreshold={openItemsWarnThreshold}
+          />
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', padding: '0 16px 12px' }}>
+            <Button
+              label={t('bankRecon.actions.openItems')}
+              iconName="list"
+              kind="ghost"
+              onClick={() => openOpenItemsDrawer(selectedAccount)}
+            />
+            <Button
+              label={t('bankRecon.actions.manageMatches')}
+              iconName="link"
+              kind="ghost"
+              capability={CAP.FINANCE_WRITE}
+              onClick={() => openUnmatchPicker(selectedAccount)}
+            />
+            <Button
+              label={t('financeUi.bank.details')}
+              iconName="eye"
+              kind="ghost"
+              onClick={() => openAccountDrawer(selectedAccount)}
+            />
+          </div>
+          {reconciliationWorkflowBlockReason && !bankReconciliationPolicy.isLoading ? (
+            <p className="state__hint" style={{ padding: '0 16px 12px', margin: 0 }}>
+              {`${reconciliationWorkflowBlockReason} `}
+              <a data-testid="bank-recon-policy-config-link" href={bankReconciliationPolicyHref}>
+                {t('bankRecon.actions.openPolicy')}
+              </a>
+            </p>
+          ) : null}
+          {linesLoading || matchesLoading ? (
+            <StateView kind="loading" />
+          ) : (
+            <BankLinesTable
+              views={lineViewsFor(selectedAccount)}
+              onOpen={(view) => openLineDrawer(selectedAccount, view)}
+              onUnmatch={(view) => openUnmatchPicker(selectedAccount, view.match?.id)}
+              unmatchDisabledReason={bankAccountTenantActionDisabledReason(selectedAccount)}
+            />
+          )}
+        </>
       )}
 
       {drawer.node}
-    </div>
-  );
-}
-
-/**
- * BankAccountCard — single grid card. Owns its own `useBankAccountBalance(id)`
- * hook so each card caches/refetches independently and match/unmatch
- * mutations only refresh the affected account through the
- * `bank_account_balance` query-key invalidation in queries.ts.
- */
-function BankAccountCard({
-  account,
-  now,
-  suspenseAgingSlaHours,
-  openItemsWarnThreshold,
-  onOpen,
-}: {
-  account: BankAccountRow;
-  now: Date;
-  suspenseAgingSlaHours: number;
-  openItemsWarnThreshold: number;
-  onOpen: (a: BankAccountRow) => void;
-}) {
-  const { t, fmtCurrency, fmtTime } = useI18n();
-  const { data: balance } = useBankAccountBalance(account.id);
-  const projection = balance ?? EMPTY_BALANCE;
-  const aging =
-    projection.balance < 0 && projection.last_match_at
-      ? agingBucket(projection.last_match_at, now, suspenseAgingSlaHours)
-      : null;
-  return (
-    <div className="card" style={{ cursor: 'pointer' }} onClick={() => onOpen(account)}>
-      <div className="eyebrow"><bdi>{account.key.toUpperCase()}</bdi></div>
-      <div className="serif" style={{ fontSize: '20px', marginTop: '4px' }}><bdi>{account.name}</bdi></div>
-      <div
-        style={{
-          marginTop: '12px',
-          fontSize: '20px',
-          fontWeight: 600,
-          color: projection.balance < 0 ? 'var(--danger-ink)' : 'var(--ink)',
-        }}
-      >
-        <bdi>{fmtCurrency(projection.balance)}</bdi>
-      </div>
-      <div
-        className="mono"
-        style={{ marginTop: '4px', fontSize: '10.5px', color: 'var(--ink-3)' }}
-      >
-        {fill(t('bankRecon.card.openItems'), { n: projection.open_items })}
-        {projection.last_match_at
-          ? fill(t('bankRecon.card.lastMatch'), { time: fmtTime(projection.last_match_at) })
-          : null}
-      </div>
-      <div style={{ display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap' }}>
-        {projection.open_items > 0 ? (
-          <Chip
-            label={fill(t('bankRecon.card.openChip'), { n: projection.open_items })}
-            kind={projection.open_items > openItemsWarnThreshold ? 'warn' : 'info'}
-            size="xs"
-            title={fill(t('bankRecon.card.openThreshold'), { n: openItemsWarnThreshold })}
-          />
-        ) : (
-          <Chip label={t('bankRecon.card.reconciled')} kind="good" size="xs" />
-        )}
-        {aging ? (
-          <Chip
-            label={fill(t('bankRecon.card.unresolved'), { age: aging.label })}
-            kind={aging.tone}
-            size="xs"
-            title={fill(t('bankRecon.card.unresolvedTitle'), { age: aging.label, hours: suspenseAgingSlaHours })}
-          />
-        ) : null}
-      </div>
     </div>
   );
 }

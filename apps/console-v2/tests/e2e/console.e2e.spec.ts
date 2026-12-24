@@ -571,27 +571,23 @@ test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ pa
 // Story 09 — Bank-recon match → ledger entry created
 // ───────────────────────────────────────────────────────────────────────────
 //
-// Surface: /finance/bank-recon → account card → drawer → "Open items" → "Try match"
+// Surface: /finance/bank-recon → account selector → "Open items" → "Try match"
 // Capability: finance.write
 // RPC: bank_recon_match_v1 (toast: "Bank statement matched · <bank_recon_match_id>")
 
 test('Story 09 · Bank recon — Try match fires bank_recon_match_v1', async ({ page }) => {
   await gotoSurfaceBySidebar(page, /Bank reconciliation/i, '/finance/bank-recon');
 
-  // The bank-recon surface renders cards (not a DataTable). Click the first
-  // bank-account card to open its drawer.
-  const accountCard = page.locator('.card', { hasText: /Open items|reconciled/ }).first();
-  await expect(
-    accountCard,
-    'Expected at least one bank-account card on the recon page',
-  ).toBeVisible();
-  await accountCard.click();
+  // Accounts are a selector above the match table; pick one with open lines.
+  const accountButton = page
+    .getByRole('group', { name: 'Bank accounts' })
+    .getByRole('button', { name: /\d+ open/ })
+    .first();
+  await expect(accountButton, 'Expected at least one bank account with open lines').toBeVisible();
+  await accountButton.click();
+  await expect(accountButton).toHaveAttribute('aria-pressed', 'true');
 
-  // Account drawer footer → "Open items" closes the account drawer and
-  // re-opens a fresh drawer with the open-items list. The transition is
-  // drawer.close() -> drawer.open(), so we wait for the new drawer's
-  // distinctive "Try match" footer button to anchor.
-  await page.locator('.drawer__footer button', { hasText: /^Open items$/ }).first().click();
+  await page.getByRole('button', { name: /^Open items$/ }).click();
 
   // Open-items drawer → select the explicit statement line + settlement target
   // required by the production flow, then "Try match" fires the canonical RPC.
