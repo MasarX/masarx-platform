@@ -13,7 +13,7 @@ BEGIN
 END;
 $fixture$;
 
-SELECT plan(38);
+SELECT plan(45);
 
 CREATE FUNCTION pg_temp.test_fieldops_dead_outbox_entry_record()
 RETURNS SETOF TEXT LANGUAGE plpgsql AS $test$
@@ -49,6 +49,9 @@ DECLARE
   v_entry TEXT := gen_random_uuid()::TEXT;
   v_run_entry TEXT := gen_random_uuid()::TEXT;
   v_task_entry TEXT := gen_random_uuid()::TEXT;
+  v_scan_entry TEXT := gen_random_uuid()::TEXT;
+  v_scan JSONB;
+  v_first_scan JSONB;
   v_proof JSONB;
   v_report JSONB;
   v_first JSONB;
@@ -111,6 +114,10 @@ BEGIN
   INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
   VALUES (v_org, v_driver, v_driver_role), (v_org, v_same_tenant_driver, v_driver_role),
          (v_other_org, v_foreign_driver, v_foreign_role) ON CONFLICT DO NOTHING;
+  INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id)
+  SELECT v_org, v_driver_role, lv.id
+  FROM public.lookup_values lv JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
+  WHERE ld.category = 'rbac_permission' AND lv.value = 'tasks.complete' ON CONFLICT DO NOTHING;
   INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256)
   SELECT id, org, actor, 'web', encode(digest(id::TEXT, 'sha256'), 'hex')
   FROM (VALUES (v_device, v_org, v_driver), (v_other_device, v_org, v_driver),
@@ -118,7 +125,7 @@ BEGIN
     (v_foreign_device, v_other_org, v_foreign_driver)) AS fixture(id, org, actor);
   v_proof := jsonb_build_object('p_stop_id', v_stop, 'p_outcome', 'invalid_fixture_outcome',
     'p_idempotency_key', gen_random_uuid(), 'p_evidence', jsonb_build_object('note', 'Synthetic proof note'));
-  v_report := jsonb_build_object('entry_id', v_entry, 'device_id', v_device);
+  v_report := jsonb_build_object('entry_id', v_entry, 'device_id', v_device, 'queued_at', v_queued_at);
 
   RETURN NEXT ok(has_function_privilege('authenticated', 'api.record_fieldops_dead_outbox_entry_v1(jsonb)', 'EXECUTE')
     AND has_function_privilege('authenticated', 'public.record_fieldops_dead_outbox_entry_v1(jsonb)', 'EXECUTE'),
@@ -177,10 +184,37 @@ BEGIN
   RETURN NEXT is(api.record_fieldops_dead_outbox_entry_v1(v_report)->>'report_id', v_first->>'report_id',
     'an immediate report replay returns the same receipt');
   RETURN NEXT is(api.record_fieldops_dead_outbox_entry_v1(
-    jsonb_build_object('entry_id', v_run_entry, 'device_id', v_device))->>'status', 'accepted',
+    v_report || jsonb_build_object('entry_id', v_run_entry))->>'status', 'accepted',
     'the run-only rejection can be reported');
 
+  -- A valid scan keeps its canonical row result and writes once.
+  v_scan := jsonb_build_object('p_scan', jsonb_build_object('organization_id', v_org, 'route_stop_id', v_stop,
+    'scan_type', 'pickup', 'barcode', 'PGT-SCAN', 'device_id', v_device, 'idempotency_key', v_scan_entry));
+  v_first_scan := api.execute_fieldops_outbox_entry_v1(v_device, v_scan_entry, v_queued_at, 'record_scan_event_v1', v_scan);
+  RETURN NEXT ok(v_first_scan->>'state' = 'accepted' AND v_first_scan#>'{result,0,created}' = 'true'::jsonb
+    AND jsonb_array_length(v_first_scan->'result') = 1, 'a valid scan returns the canonical rows');
+  RETURN NEXT is(api.execute_fieldops_outbox_entry_v1(v_device, v_scan_entry, v_queued_at, 'record_scan_event_v1', v_scan)->'result',
+    jsonb_build_array(jsonb_build_object('scan_event_id', v_first_scan#>'{result,0,scan_event_id}', 'created', FALSE)),
+    'a repeated scan returns the original event');
+  RETURN NEXT throws_ok(format(v_call, v_report || jsonb_build_object('entry_id', v_scan_entry)),
+    '42501', NULL, 'an accepted scan cannot be reported as discarded');
+
+  -- An engine error is recorded apart from a refusal.
+  RETURN NEXT is(api.execute_fieldops_outbox_entry_v1(v_device, v_task_entry, v_queued_at, 'submit_fieldops_proof_v1',
+    v_proof || '{"p_idempotency_key":"not-a-uuid"}'::jsonb)->>'state', 'rejected', 'a processing error is terminal');
+
+  -- A route departure reuses its entry ID. A later enqueue is a new attempt with its own evidence.
+  RETURN NEXT throws_ok(format(v_call, v_report || jsonb_build_object('queued_at', v_queued_at + INTERVAL '1 minute')),
+    '42501', NULL, 'an earlier discard does not cover a later enqueue of the same entry');
+  RETURN NEXT is(api.execute_fieldops_outbox_entry_v1(v_device, v_entry, v_queued_at + INTERVAL '1 minute',
+    'submit_fieldops_proof_v1', v_proof) #>> '{error,message}' IS NOT NULL, TRUE,
+    'a later enqueue runs again instead of replaying the earlier rejection');
+
   EXECUTE 'RESET ROLE';
+  RETURN NEXT is((SELECT jsonb_object_agg(error_code, failure_reason) FROM public.fieldops_outbox_rejections
+      WHERE organization_id = v_org AND error_code = '22P02')
+    || jsonb_build_object('scans', (SELECT count(*) FROM public.scan_events WHERE organization_id = v_org)),
+    '{"22P02":"processing_error","scans":1}'::jsonb, 'the processing error keeps its own reason and the scan was written once');
   SELECT discard_accepted_at INTO v_before FROM public.fieldops_outbox_rejections WHERE id = (v_first->>'report_id')::UUID;
   UPDATE public.route_stops SET shipment_id = v_other_shipment WHERE id = v_stop;
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -244,7 +278,7 @@ BEGIN
   EXECUTE 'RESET ROLE';
   EXECUTE (SELECT command FROM cron.job WHERE jobname = 'fieldops_outbox_rejections_purge_hourly');
   RETURN NEXT is((SELECT count(*) FROM public.fieldops_outbox_rejections WHERE organization_id = v_org),
-    1::BIGINT, 'the scheduled command deletes the expired row and preserves the fresh rejection');
+    3::BIGINT, 'the scheduled command deletes the expired row and preserves the fresh rejections');
 END;
 $test$;
 

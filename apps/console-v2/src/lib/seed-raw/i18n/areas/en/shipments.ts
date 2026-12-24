@@ -476,7 +476,7 @@ const messages = {
         task_completion: 'Task completion',
         task_exception: 'Task exception',
       },
-      reasons: { permission: 'Permission denied', conflict: 'Conflict', rejected: 'Server refused the action' },
+      reasons: { permission: 'Permission denied', conflict: 'Conflict', rejected: 'Server refused the action', processing_error: 'Server error while processing' },
     },
     boxes: {
       weightKg: 'Weight (kg)',

@@ -54,9 +54,22 @@ test("a terminal rejection in a completed sync batch leaves the original for a t
   expect(await store.get(proof.id)).toMatchObject({ status: "dead" });
   await expect(clearDeadOutboxEntries(store, device, execute)).resolves.toEqual({ cleared: 1, retained: 0 });
   expect(execute.mock.calls.slice(1)).toEqual(Array.from({ length: 2 }, () => [
-    DEAD_OUTBOX_RECORD_RPC, { p_entry: { entry_id: proof.id, device_id: device } }, "rpc",
+    DEAD_OUTBOX_RECORD_RPC, { p_entry: { entry_id: proof.id, device_id: device, queued_at: queuedAt } }, "rpc",
   ]));
   expect(store.snapshot().map(item => [item.id, item.status])).toEqual([[scan.id, "queued"]]);
+});
+
+test.each(["22023", "PGRST202"])("an attempt the tracker cannot take (%s) runs through its own RPC", async (code) => {
+  const execute = jest.fn<ReturnType<RpcExecutor>, Parameters<RpcExecutor>>()
+    .mockRejectedValueOnce(Object.assign(new Error("untracked"), { code }))
+    .mockResolvedValueOnce([{ created: true }]);
+  const executeEntry = createFieldOpsOutboxEntryExecutor({} as never, async () => device);
+  await expect(executeEntry(scan, execute)).resolves.toEqual([{ created: true }]);
+  expect(execute).toHaveBeenLastCalledWith(scan.rpc, scan.args, "rpc");
+
+  execute.mockClear().mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "42501" }));
+  await expect(executeEntry(scan, execute)).rejects.toMatchObject({ code: "42501" });
+  expect(execute).toHaveBeenCalledTimes(1);
 });
 
 test("the V2 production drainer prepares the original proof before tracking the rejection", async () => {

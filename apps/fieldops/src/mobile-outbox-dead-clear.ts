@@ -59,13 +59,23 @@ export function createFieldOpsOutboxEntryExecutor(
     if (!deviceId) return original();
 
     const attempt = async (send: RpcExecutor, args: Record<string, unknown>) => {
-      const result = objectOf(await send(EXECUTE_FIELDOPS_OUTBOX_RPC, {
-        p_device_id: deviceId,
-        p_entry_id: entry.id,
-        p_queued_at: entry.created_at,
-        p_rpc: entry.rpc,
-        p_args: args,
-      }, "rpc"));
+      let response: unknown;
+      try {
+        response = await send(EXECUTE_FIELDOPS_OUTBOX_RPC, {
+          p_device_id: deviceId,
+          p_entry_id: entry.id,
+          p_queued_at: entry.created_at,
+          p_rpc: entry.rpc,
+          p_args: args,
+        }, "rpc");
+      } catch (error) {
+        // The tracker refused the entry metadata (a wrong device clock) or is not deployed yet.
+        // Nothing ran, so the action goes to its own RPC.
+        const { code } = objectOf(error);
+        if (code === "22023" || code === "PGRST202") return send(entry.rpc, args, "rpc");
+        throw error;
+      }
+      const result = objectOf(response);
       if (result.state === "accepted") return result.result;
       if (result.state === "untracked") return send(entry.rpc, args, "rpc");
       if (result.state === "rejected") {
@@ -102,7 +112,7 @@ export async function clearDeadOutboxEntries(
       let report;
       try {
         report = objectOf(await execute(DEAD_OUTBOX_RECORD_RPC, {
-          p_entry: { entry_id: entry.id, device_id: deviceId },
+          p_entry: { entry_id: entry.id, device_id: deviceId, queued_at: entry.created_at },
         }, "rpc"));
       } catch {
         retained += 1;

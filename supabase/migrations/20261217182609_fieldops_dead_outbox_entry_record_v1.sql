@@ -95,6 +95,8 @@ DECLARE
   v_result JSONB;
   v_code TEXT;
   v_message TEXT;
+  v_context TEXT;
+  v_reason TEXT;
   v_failed_at TIMESTAMPTZ;
 BEGIN
   IF v_session IS NULL OR NOT COALESCE(public.fieldops_outbox_device_eligible_v1(p_device_id), FALSE) THEN
@@ -102,11 +104,13 @@ BEGIN
     RETURN jsonb_build_object('state', 'untracked');
   END IF;
   IF p_entry_id IS NULL OR length(p_entry_id) NOT BETWEEN 1 AND 512
-     OR p_queued_at IS NULL OR NOT isfinite(p_queued_at) OR p_queued_at > statement_timestamp()
+     -- A device clock can run slightly ahead of the server.
+     OR p_queued_at IS NULL OR NOT isfinite(p_queued_at) OR p_queued_at > statement_timestamp() + INTERVAL '15 minutes'
      OR jsonb_typeof(p_args) IS DISTINCT FROM 'object' THEN
     RAISE EXCEPTION 'Invalid FieldOps outbox attempt metadata' USING ERRCODE = '22023';
   END IF;
-  v_hash := digest(p_entry_id, 'sha256');
+  -- A route departure reuses its entry ID after a clear. The queue time identifies this enqueue.
+  v_hash := digest(concat_ws('|', p_entry_id, extract(epoch FROM p_queued_at)::TEXT), 'sha256');
   PERFORM pg_advisory_xact_lock(hashtextextended(concat_ws(':', v_org, v_actor, p_device_id, encode(v_hash, 'hex')), 0));
   SELECT * INTO v_previous FROM public.fieldops_outbox_rejections
   WHERE organization_id = v_org AND actor_id = v_actor AND device_id = p_device_id AND entry_hash = v_hash;
@@ -205,7 +209,8 @@ BEGIN
         v_result := api.submit_fieldops_proof_v1(v_stop, p_args->>'p_outcome',
           COALESCE(p_args->'p_evidence', '{}'::jsonb), (p_args->>'p_idempotency_key')::UUID);
       WHEN 'record_scan_event_v1' THEN
-        v_result := api.record_scan_event_v1(v_input);
+        -- Return the row set as PostgREST does.
+        SELECT jsonb_agg(to_jsonb(scan)) INTO v_result FROM api.record_scan_event_v1(v_input) scan;
       WHEN 'ui_confirm_route_run_departure_v1' THEN
         v_result := api.ui_confirm_route_run_departure_v1(v_input);
       WHEN 'ui_record_route_load_action_v1' THEN
@@ -224,8 +229,16 @@ BEGIN
     RETURN jsonb_build_object('state', 'accepted', 'result', v_result);
   EXCEPTION
     WHEN data_exception OR integrity_constraint_violation OR insufficient_privilege OR raise_exception OR SQLSTATE 'ZX001' THEN
+      GET STACKED DIAGNOSTICS v_context = PG_EXCEPTION_CONTEXT;
       v_failed_at := clock_timestamp();
       v_code := CASE WHEN SQLSTATE = 'ZX001' THEN 'command_rejected' ELSE SQLSTATE END;
+      -- A refusal is raised by a command. Errors from the database engine are processing failures.
+      v_reason := CASE
+        WHEN split_part(COALESCE(v_context, ''), E'\n', 1) !~ ' at RAISE$' THEN 'processing_error'
+        WHEN v_code = '42501' THEN 'permission'
+        WHEN v_code = '23505' THEN 'conflict'
+        ELSE 'rejected'
+      END;
       v_message := CASE WHEN SQLSTATE = 'ZX001' THEN v_result #>> '{error,message}' ELSE SQLERRM END;
   END;
 
@@ -233,8 +246,7 @@ BEGIN
     (organization_id, actor_id, device_id, session_id, entry_hash, action_kind, failure_reason,
      error_code, shipment_id, route_run_id, queued_at, failed_at, expires_at)
   VALUES (v_org, v_actor, p_device_id, v_session, v_hash, v_kind,
-    CASE v_code WHEN '42501' THEN 'permission' WHEN '23505' THEN 'conflict' ELSE 'rejected' END,
-    v_code, v_shipment, v_run, p_queued_at, v_failed_at, v_failed_at + INTERVAL '30 days');
+    v_reason, v_code, v_shipment, v_run, LEAST(p_queued_at, v_failed_at), v_failed_at, v_failed_at + INTERVAL '30 days');
   RETURN jsonb_build_object('state', 'rejected', 'error', jsonb_build_object('code', v_code, 'message', v_message));
 END;
 $function$;
@@ -272,11 +284,12 @@ DECLARE
   v_report_id UUID;
 BEGIN
   IF jsonb_typeof(p_entry) IS DISTINCT FROM 'object'
-     OR p_entry - ARRAY['device_id', 'entry_id'] <> '{}'::jsonb
+     OR p_entry - ARRAY['device_id', 'entry_id', 'queued_at'] <> '{}'::jsonb
      OR jsonb_typeof(p_entry->'device_id') IS DISTINCT FROM 'string'
      OR jsonb_typeof(p_entry->'entry_id') IS DISTINCT FROM 'string'
+     OR jsonb_typeof(p_entry->'queued_at') IS DISTINCT FROM 'string'
      OR length(p_entry->>'entry_id') NOT BETWEEN 1 AND 512 THEN
-    RAISE EXCEPTION 'Dead outbox report requires a device and an entry identity' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'Dead outbox report requires a device, an entry identity and its queue time' USING ERRCODE = '22023';
   END IF;
   v_device := (p_entry->>'device_id')::UUID;
   IF v_session IS NULL OR NOT COALESCE(public.fieldops_outbox_device_eligible_v1(v_device), FALSE) THEN
@@ -287,7 +300,9 @@ BEGIN
   SELECT id INTO v_report_id
   FROM public.fieldops_outbox_rejections
   WHERE organization_id = v_org AND actor_id = v_actor AND device_id = v_device AND session_id = v_session
-    AND entry_hash = digest(p_entry->>'entry_id', 'sha256') AND expires_at > statement_timestamp()
+    AND entry_hash = digest(concat_ws('|', p_entry->>'entry_id',
+      extract(epoch FROM (p_entry->>'queued_at')::TIMESTAMPTZ)::TEXT), 'sha256')
+    AND expires_at > statement_timestamp()
   FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'No matching server rejection for this device entry' USING ERRCODE = '42501';

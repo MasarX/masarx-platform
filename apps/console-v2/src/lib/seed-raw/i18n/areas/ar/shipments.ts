@@ -478,7 +478,7 @@ const messages: CatalogShape<typeof English> = {
         task_completion: 'إكمال المهمة',
         task_exception: 'استثناء المهمة',
       },
-      reasons: { permission: 'تعذّر الإذن', conflict: 'تعارض', rejected: 'رفض الخادم الإجراء' },
+      reasons: { permission: 'تعذّر الإذن', conflict: 'تعارض', rejected: 'رفض الخادم الإجراء', processing_error: 'خطأ في الخادم أثناء المعالجة' },
     },
     boxes: {
       weightKg: 'الوزن (كغ)',
