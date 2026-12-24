@@ -726,11 +726,13 @@ describe('TemplatesModule (Workflow Studio)', () => {
       });
 
       await waitFor(() => expect(screen.getAllByText('Restore proof workflow').length).toBeGreaterThan(0));
-      await user.click(await screen.findByRole('button', { name: /^Diff$/ }));
-      await waitFor(() => expect(diffSpy).toHaveBeenCalledWith({
-        workflow_template_id: currentTemplateId,
-        source_workflow_template_id: sourceTemplateId,
-      }));
+      await user.click(await screen.findByRole('button', { name: /^Compare$/ }));
+      await waitFor(() =>
+        expect(diffSpy).toHaveBeenCalledWith({
+          workflow_template_id: currentTemplateId,
+          source_workflow_template_id: sourceTemplateId,
+        }),
+      );
       expect(await screen.findByText('Source trigger')).toBeInTheDocument();
       expect(screen.getAllByText('Current mapping').length).toBeGreaterThan(0);
       await user.click(await screen.findByRole('button', { name: /^Restore to 1$/ }));

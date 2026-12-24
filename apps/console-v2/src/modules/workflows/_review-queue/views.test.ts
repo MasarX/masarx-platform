@@ -101,6 +101,10 @@ describe('views: SLA formatting (formatTimeUntilCanonical — W63)', () => {
   it('reports overdue when negative', () => {
     expect(formatTimeUntilCanonical(-15 * 60000, DURATION_POLICY)).toBe('15m overdue');
   });
+  it('reports a long overdue time in days, not minutes', () => {
+    expect(formatTimeUntilCanonical(-350328 * 60000, DURATION_POLICY)).toBe('243d overdue');
+  });
+
   it('renders 0<smallest-unit> when ms is below the smallest bucket', () => {
     expect(formatTimeUntilCanonical(0, DURATION_POLICY)).toBe('0m');
   });

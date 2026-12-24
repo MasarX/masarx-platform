@@ -24,8 +24,8 @@
 //       ui_list_resource_v1 (see __audit__/CROSSWALK/WORKFLOWS.md §"Important
 //       gaps (P1)" — `recent_workflow_events` mock-only resolution).
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { CAP } from "@/lib/capabilities";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { CAP } from '@/lib/capabilities';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { PageHeader } from '@/components/PageHeader';
@@ -54,7 +54,9 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { workflowRunTraceSearch } from './_runs/trace-search';
-import { fill, useT, useTCount } from '@/lib/i18n';
+import { fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
+import { useFmtDuration, workflowEventLabel } from './_shared/format';
+import { isFailedStatus, RunFailure, RunKpis, StepsWithoutResult } from './_runs/run-parts';
 
 // Cycle E (Workflows P2 #6) — canonical replay-playback animation budget
 // shape. Resolved through `useResolveSettings('ui_presentation_policy')
@@ -362,9 +364,10 @@ function workflowRunDisplayId(id: string): string {
   return `WFR-${id.slice(0, 8).toUpperCase()}`;
 }
 
-function workflowRunAbortDisabledReason(status: string): string {
-  const label = statusTone('workflow_run_status', status).label ?? status;
-  return `Workflow status ${label} cannot be cancelled`;
+function workflowRunAbortDisabledReason(status: string, t: Translate): string {
+  return fill(t('runsModule.cannotCancel'), {
+    status: statusTone('workflow_run_status', status).label ?? status,
+  });
 }
 
 function workflowRunStatusValue(run: WorkflowRunDirectoryRow | WorkflowRun | undefined): string | null {
@@ -379,17 +382,9 @@ function workflowRunErrorValue(run: WorkflowRunDirectoryRow | WorkflowRun | unde
   return value || null;
 }
 
-function workflowRunDateLabel(value: string | null | undefined): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+function useRunDateLabel(): (value: string | null | undefined) => string {
+  const { fmtDateTime } = useI18n();
+  return (value) => (!value || Number.isNaN(new Date(value).getTime()) ? '—' : fmtDateTime(value));
 }
 
 function parseRouteQuery(): Record<string, string> {
@@ -402,6 +397,9 @@ function parseRouteQuery(): Record<string, string> {
   );
 }
 
+type RunDrawerTab = 'steps' | 'input' | 'output';
+const RUN_DRAWER_TABS: RunDrawerTab[] = ['steps', 'input', 'output'];
+
 interface RunDrawerBodyProps {
   run: WorkflowRun;
   template?: WorkflowTemplate;
@@ -411,6 +409,11 @@ interface RunDrawerBodyProps {
 
 function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawerBodyProps) {
   const t = useWorkflowRunsT();
+  const { fmtNumber } = useI18n();
+  const fmtDuration = useFmtDuration();
+  const runDateLabel = useRunDateLabel();
+  const tabId = useId();
+  const [tab, setTab] = useState<RunDrawerTab>('steps');
   const tplSteps = useMemo(() => template?.steps || [], [template]);
   // Phase C5: hook-driven cancel + replay so cache invalidates after the
   // canonical RPC settles. The progress/abort actions still ride through the
@@ -494,8 +497,10 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
             ((s as Record<string, unknown>).decision_log_id as string | null | undefined) ??
             null,
           metadata:
-            ((s as Record<string, unknown>).metadata as Record<string, unknown> | undefined) ??
-            undefined,
+            ((s as Record<string, unknown>).metadata as Record<string, unknown> | undefined) ?? undefined,
+          input: (s as Record<string, unknown>).input,
+          payload: (s as Record<string, unknown>).payload,
+          output: (s as Record<string, unknown>).output,
           retry_attempt: (s as Record<string, unknown>).retry_attempt as number | undefined,
           enqueued_at: (s as Record<string, unknown>).enqueued_at as string | undefined,
         };
@@ -509,17 +514,21 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
     return [];
   }, [liveSteps, tplSteps, defaultStepKind]);
 
-  // W61 (Workflows P1-1) — `is_failed` resolves through canonical
-  // `workflow_run_status.metadata.is_failed`. Replaces inline literal
-  // `s.status === 'failed'` compare. Strict no-fallback: missing
-  // canonical row → step is treated as not-failed (initialFailed = -1)
-  // so the gap surfaces via the rest of the canonical-row chip rendering.
-  const initialFailed = trace.findIndex(
-    (s) => lookupRow('workflow_run_status', s.status)?.metadata?.is_failed === true,
-  );
-  const [selectedIdx, setSelectedIdx] = useState<number>(
-    initialFailed >= 0 ? initialFailed : 0
-  );
+  // Steps load after the panel opens, so the failed step is picked on each
+  // render until the user chooses one.
+  const failedIdx = trace.findIndex((s) => isFailedStatus(s.status));
+  const [pickedIdx, setSelectedIdx] = useState<number | null>(null);
+  const selectedIdx = pickedIdx ?? Math.max(0, failedIdx);
+  const failureReason = trace[failedIdx]?.error?.trim() || workflowRunErrorValue(run);
+
+  // Steps the template has and this run saved no result for. They are listed
+  // only when the saved steps can be matched to the template.
+  const stepsWithoutResult = useMemo(() => {
+    const known = new Set(tplSteps.map((s) => s.id));
+    if (!trace.every((s) => known.has(s.id))) return [];
+    const saved = new Set(trace.map((s) => s.id));
+    return tplSteps.filter((s) => !saved.has(s.id));
+  }, [trace, tplSteps]);
   const [playbackIdx, setPlaybackIdx] = useState<number>(-1);
   const selectedStep = trace[selectedIdx];
 
@@ -679,24 +688,19 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
   // the target surfaces resolve their own canonical row sets (webhook_inbox,
   // audit_log, decision_log, traces) via `?correlation_id=<id>` filters
   // rather than relying on FE-fabricated synthetic ids.
-  const correlationItems = [
-    {
-      label: t('runDrawerBody.webhookActivity'),
-      href: `/integrations/webhook-tester?correlation_id=${encodeURIComponent(run.correlation_id)}`,
-    },
-    {
-      label: t('runDrawerBody.auditActivity'),
-      href: `/insights/audit?correlation_id=${encodeURIComponent(run.correlation_id)}`,
-    },
-    {
-      label: t('runDrawerBody.decisionHistory'),
-      href: `/insights/decisions?correlation_id=${encodeURIComponent(run.correlation_id)}`,
-    },
-    {
-      label: t('runDrawerBody.activityHistory'),
-      href: `/insights/traces?correlation_id=${encodeURIComponent(run.correlation_id)}`,
-    },
-  ];
+  const correlationItems = run.correlation_id
+    ? (
+        [
+          ['webhookActivity', '/integrations/webhook-tester'],
+          ['auditActivity', '/insights/audit'],
+          ['decisionHistory', '/insights/decisions'],
+          ['activityHistory', '/insights/traces'],
+        ] as const
+      ).map(([key, path]) => ({
+        label: t(`runDrawerBody.${key}`),
+        href: `${path}?correlation_id=${encodeURIComponent(run.correlation_id)}`,
+      }))
+    : [];
 
   let cumulative = 0;
   const traceRows = trace.map((s, i) => {
@@ -734,10 +738,17 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
         className={`wf-run-gantt__row ${isSelected ? 'is-selected' : ''}${phaseClass}`}
         onClick={() => setSelectedIdx(i)}
         data-replay-phase={phase}
-        style={{ opacity: phaseOpacity }}
+        aria-pressed={isSelected}
+        style={{
+          opacity: phaseOpacity,
+          width: '100%',
+          gridTemplateColumns: '24px minmax(96px, 2fr) minmax(24px, 1fr) max-content max-content',
+        }}
       >
-        <span className="wf-run-gantt__idx mono">{String(i + 1)}</span>
-        <span className="wf-run-gantt__label">{s.label}</span>
+        <span className="wf-run-gantt__idx">{fmtNumber(i + 1)}</span>
+        <span className="wf-run-gantt__label" title={s.label}>
+          {s.label}
+        </span>
         <div className="wf-run-gantt__bar-track">
           {widthPct > 0 ? (
             <span
@@ -749,7 +760,7 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
             />
           ) : null}
         </div>
-        <span className="wf-run-gantt__dur mono">{dur > 0 ? fill(t('runDrawerBody.ms'), { dur: String(dur) }) : '—'}</span>
+        <bdi className="wf-run-gantt__dur">{dur > 0 ? fmtDuration(dur) : '—'}</bdi>
         {(() => {
           const r = statusTone('workflow_step_status', status);
           return r.tone && r.label
@@ -770,8 +781,8 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
 
   return (
     <div>
-      <div className="wf-run-head">
-        <div style={{ flex: 1 }}>
+      <div className="wf-run-head" style={{ flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div
             style={{
               display: 'flex',
@@ -781,7 +792,7 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
               color: 'var(--ink-3)',
             }}
           >
-            <span className="mono">{run.run_id}</span>
+            <bdi className="mono">{run.run_id}</bdi>
             <span>·</span>
             <span>{template?.name || run.template_name}</span>
           </div>
@@ -792,17 +803,14 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
                 ? <Chip label={r.label} kind={r.tone} size="xs" />
                 : <Chip label={t('runDrawerBody.statusLabelIsNot')} kind="danger" size="xs" />;
             })()}
-            <span
-              className="mono"
-              style={{ fontSize: '11px', color: 'var(--ink-3)' }}
-            >
-              {run.duration_ms ? fill(t('runDrawerBody.ms2'), { duration_ms: String(run.duration_ms) }) : '—'}
+            <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
+              <bdi>{run.duration_ms ? fmtDuration(run.duration_ms) : '—'}</bdi>
             </span>
             <span
               className="mono"
-              style={{ fontSize: '11px', color: 'var(--ink-3)', marginLeft: '4px' }}
+              style={{ fontSize: '11px', color: 'var(--ink-3)', marginInlineStart: '4px' }}
             >
-              {workflowRunDateLabel(run.started_at)}
+              <bdi>{runDateLabel(run.started_at)}</bdi>
             </span>
           </div>
         </div>
@@ -811,7 +819,13 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
             label={t('runDrawerBody.viewTrace')}
             iconName="trace_tree"
             kind="ghost"
-            onClick={() => onNavigateRun('/insights/traces')}
+            onClick={() =>
+              onNavigateRun(
+                run.correlation_id
+                  ? `/insights/traces?correlation_id=${encodeURIComponent(run.correlation_id)}`
+                  : '/insights/traces',
+              )
+            }
           />
           <Button
             label={t('runDrawerBody.replayRun')}
@@ -828,199 +842,230 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
         </div>
       </div>
 
-      <div className="wf-insp__section-eyebrow">{t('runDrawerBody.requestTrail')}</div>
-      <div className="wf-run-corr">
-        {correlationItems.map((c) => (
+      {failedIdx >= 0 || isFailedStatus(run.status) ? (
+        <RunFailure step={trace[failedIdx]?.label} reason={failureReason} />
+      ) : null}
+
+      <div className="wf-insp__tabs" role="tablist" aria-label={t('steps.tabs')}>
+        {RUN_DRAWER_TABS.map((key) => (
           <button
-            key={c.label}
+            key={key}
             type="button"
-            className="wf-run-corr__chip"
-            onClick={() => onNavigateRun(c.href)}
+            role="tab"
+            id={`${tabId}-${key}`}
+            aria-selected={tab === key}
+            aria-controls={`${tabId}-panel`}
+            className={`wf-insp__tab ${tab === key ? 'is-active' : ''}`}
+            onClick={() => setTab(key)}
           >
-            <span>🔗</span>
-            <span>{c.label}</span>
+            {t(`steps.${key}`)}
           </button>
         ))}
       </div>
 
-      <div className="wf-insp__section-eyebrow">{t('runDrawerBody.stepTimeline')}</div>
-      {trace.length === 0 ? (
-        <StateView kind="empty" hint={t('runDrawerBody.workflowStepsNotYet')} />
-      ) : (
-      <div className="wf-run-split">
-        <div className="wf-run-gantt">{traceRows}</div>
-        <div className="wf-run-inspector">
-          {selectedStep ? (
-            <>
-              <div className="wf-insp__step-kind mono">
-                {(selectedStep.kind || 'step').toUpperCase()}
-              </div>
-              <h3 className="wf-insp__step-title">{selectedStep.label}</h3>
-              <div className="wf-insp__step-id mono">
-                {selectedStep.id} · {selectedStep.op || ''}
-              </div>
-              <div style={{ padding: '0 0 6px' }}>
-                {(() => {
-                  const r = statusTone('workflow_step_status', selectedStep.status);
-                  return r.tone && r.label
-                    ? <Chip label={r.label} kind={r.tone} size="xs" />
-                    : <Chip label={t('runDrawerBody.statusLabelIsNot')} kind="danger" size="xs" />;
-                })()}
-              </div>
-              {selectedStep.error ? (
-                <div className="wf-step-error">
-                  <span className="mono">{t('runDrawerBody.error')}</span>
-                  <div>{selectedStep.error}</div>
+      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`}>
+        {tab === 'steps' ? (
+          <>
+            <div className="wf-insp__section-eyebrow">{t('runDrawerBody.stepTimeline')}</div>
+            {stepsQuery.isLoading ? (
+              <StateView kind="loading" />
+            ) : stepsQuery.error ? (
+              <StateView
+                kind="error"
+                title={t('steps.loadFailed')}
+                hint={t('steps.loadFailedHint')}
+                action={
+                  <Button
+                    label={t('steps.tryAgain')}
+                    kind="ghost"
+                    onClick={() => void stepsQuery.refetch()}
+                  />
+                }
+              />
+            ) : trace.length === 0 ? (
+              <>
+                <StateView kind="empty" hint={t('runDrawerBody.workflowStepsNotYet')} />
+                <div style={{ padding: '0 14px 14px' }}>
+                  <StepsWithoutResult steps={stepsWithoutResult} from={0} />
                 </div>
-              ) : null}
-              <div className="wf-insp__section-eyebrow">{t('runDrawerBody.input')}</div>
-              {(() => {
-                // W27 Cycle D closure: read step input strictly from
-                // canonical `workflow_run_steps` projection (`input`,
-                // `payload`, or `metadata.input`). The previous
-                // hardcoded `{tracking_number: 'EXAMPLEMARKET-99281', sender:
-                // 'exampleparcel_ksa'}` literal was customer-facing fictitious
-                // data — replaced with a canonical-only render path
-                // that surfaces `<StateView kind="empty" />` when the
-                // projection has not yet been wired (AGENTS.md §2/§4).
-                const stepRecord = selectedStep as Record<string, unknown>;
-                const stepMeta = (stepRecord.metadata as Record<string, unknown> | undefined) ?? {};
-                const stepInput = stepRecord.input ?? stepRecord.payload ?? stepMeta.input;
-                if (stepInput === undefined || stepInput === null) {
-                  return (
-                    <div style={{ padding: '0 14px 12px' }}>
-                      <StateView
-                        kind="empty"
-                        title={t('runDrawerBody.noInputCaptured')}
-                        hint={t('runDrawerBody.thisStepHasNot')}
-                      />
-                    </div>
-                  );
-                }
-                return (
-                  <pre className="wf-code-block">
-                    {JSON.stringify(stepInput, null, 2)}
-                  </pre>
-                );
-              })()}
-              <div className="wf-insp__section-eyebrow">{t('runDrawerBody.output')}</div>
-              {(() => {
-                // Cycle E (Workflows P2 #5) — read step output strictly
-                // from the canonical `workflow_run_steps` projection
-                // (`output` then `metadata.output`). The previous status-
-                // branched fabrication (`{ok:false,error}` /
-                // `{ok:true,duration_ms}`) violated AGENTS.md §2 (ZERO
-                // HARDCODING) + §4 (SSOT) — the OK shape mirrored a
-                // synthetic JSON envelope that doesn't match any
-                // canonical step output. Missing canonical projection
-                // renders an explicit `<StateView kind="empty"/>` block
-                // instead of synthesising a plausible-but-fake payload.
-                const stepRecord = selectedStep as Record<string, unknown>;
-                const stepMeta = (stepRecord.metadata as Record<string, unknown> | undefined) ?? {};
-                const stepOutput = stepRecord.output ?? stepMeta.output;
-                if (stepOutput === undefined || stepOutput === null) {
-                  return (
-                    <div style={{ padding: '0 14px 12px' }}>
-                      <StateView
-                        kind="empty"
-                        title={t('runDrawerBody.noOutputCaptured')}
-                        hint={t('runDrawerBody.thisStepHasNot2')}
-                      />
-                    </div>
-                  );
-                }
-                return (
-                  <pre className="wf-code-block">
-                    {JSON.stringify(stepOutput, null, 2)}
-                  </pre>
-                );
-              })()}
-              <div className="wf-insp__section-eyebrow">{t('runDrawerBody.actions')}</div>
+              </>
+            ) : (
               <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: '6px',
-                  padding: '0 14px 14px',
-                }}
+                className="wf-run-split"
+                style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))' }}
               >
-                <Button
-                  label={t('runDrawerBody.replayFromThisStep')}
-                  iconName="rotate"
-                  kind="primary"
-                  // W37 — same gating as drawer-header "Replay run" Button.
-                  // Closes REAUDIT4 WORKFLOWS NEW P1.
-                  capability={CAP.WORKFLOWS_WRITE}
-                  onClick={() => void replayFromStep(selectedIdx)}
-                />
-                <Button
-                  label={t('runDrawerBody.openOperationTemplate')}
-                  iconName="right"
-                  kind="ghost"
-                  onClick={() =>
-                    pushToast(fill(t('runDrawerBody.openOpTemplate'), { op: String(selectedStep.op) }), 'info')
-                  }
-                />
-                <Button
-                  label={t('runDrawerBody.decisionTrail')}
-                  iconName="audit"
-                  kind="ghost"
-                  onClick={() => {
-                    // Deep-link to /insights/decisions filtered by this step's
-                    // decision_log_id (when available) or the run's correlation_id.
-                    // W35c-1: read canonical-first from `selectedStep.decision_log_id`
-                    // (workflow_run_steps.decision_log_id, 202510110005_*.sql:336),
-                    // falling back to legacy `metadata.decision_log_id` for any seed
-                    // rows that haven't been re-projected through the canonical column yet.
-                    const meta = (selectedStep as Record<string, unknown>).metadata as
-                      | Record<string, unknown>
-                      | undefined;
-                    const dlog =
-                      selectedStep.decision_log_id
-                      ?? (meta?.decision_log_id as string | undefined);
-                    onNavigateRun(
-                      dlog
-                        ? `/insights/decisions?decision_log_id=${encodeURIComponent(dlog)}`
-                        : `/insights/decisions?correlation_id=${encodeURIComponent(run.correlation_id)}`,
-                    );
-                  }}
-                />
-                {/* W61 (Workflows P1-1) — Retry/Abort gating resolves through
+                <div className="wf-run-gantt">
+                  {traceRows}
+                  <StepsWithoutResult steps={stepsWithoutResult} from={trace.length} />
+                </div>
+                <div className="wf-run-inspector">
+                  {selectedStep ? (
+                    <>
+                      <div className="wf-insp__step-kind">
+                        {lookupRow('workflow_step_kind', selectedStep.kind)?.label ?? t('steps.step')}
+                      </div>
+                      <h3 className="wf-insp__step-title">{selectedStep.label}</h3>
+                      {selectedStep.op ? (
+                        <div className="wf-insp__step-id" title={selectedStep.op}>
+                          {titleFromToken(selectedStep.op)}
+                        </div>
+                      ) : null}
+                      <div style={{ padding: '0 0 6px' }}>
+                        {(() => {
+                          const r = statusTone('workflow_step_status', selectedStep.status);
+                          return r.tone && r.label ? (
+                            <Chip label={r.label} kind={r.tone} size="xs" />
+                          ) : (
+                            <Chip label={t('runDrawerBody.statusLabelIsNot')} kind="danger" size="xs" />
+                          );
+                        })()}
+                      </div>
+                      {selectedStep.error ? (
+                        <div className="wf-step-error">
+                          <span>{t('runDrawerBody.error')}</span>
+                          <div style={{ overflowWrap: 'anywhere' }}>
+                            <bdi>{selectedStep.error}</bdi>
+                          </div>
+                        </div>
+                      ) : null}
+                      <div className="wf-insp__section-eyebrow">{t('runDrawerBody.actions')}</div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: '6px',
+                          padding: '0 14px 14px',
+                        }}
+                      >
+                        <Button
+                          label={t('runDrawerBody.replayFromThisStep')}
+                          iconName="rotate"
+                          kind="primary"
+                          // W37 — same gating as drawer-header "Replay run" Button.
+                          // Closes REAUDIT4 WORKFLOWS NEW P1.
+                          capability={CAP.WORKFLOWS_WRITE}
+                          onClick={() => void replayFromStep(selectedIdx)}
+                        />
+                        <Button
+                          label={t('steps.openTemplate')}
+                          iconName="right"
+                          kind="ghost"
+                          onClick={() =>
+                            onNavigateRun(
+                              `/workflows/templates?template=${encodeURIComponent(run.template_id)}&step=${encodeURIComponent(selectedStep.id)}`,
+                            )
+                          }
+                        />
+                        <Button
+                          label={t('runDrawerBody.decisionTrail')}
+                          iconName="audit"
+                          kind="ghost"
+                          onClick={() => {
+                            // Deep-link to /insights/decisions filtered by this step's
+                            // decision_log_id (when available) or the run's correlation_id.
+                            // W35c-1: read canonical-first from `selectedStep.decision_log_id`
+                            // (workflow_run_steps.decision_log_id, 202510110005_*.sql:336),
+                            // falling back to legacy `metadata.decision_log_id` for any seed
+                            // rows that haven't been re-projected through the canonical column yet.
+                            const meta = (selectedStep as Record<string, unknown>).metadata as
+                              Record<string, unknown> | undefined;
+                            const dlog =
+                              selectedStep.decision_log_id ?? (meta?.decision_log_id as string | undefined);
+                            onNavigateRun(
+                              dlog
+                                ? `/insights/decisions?decision_log_id=${encodeURIComponent(dlog)}`
+                                : `/insights/decisions?correlation_id=${encodeURIComponent(run.correlation_id)}`,
+                            );
+                          }}
+                        />
+                        {/* W61 (Workflows P1-1) — Retry/Abort gating resolves through
                     canonical `workflow_run_status.metadata.{allows_retry,
                     allows_abort}`. Replaces inline literal compares
                     (`selectedStep.status === 'failed'` and
                     `run.status === 'running'`). Strict no-fallback:
                     missing canonical row → button hidden so the gap surfaces
                     via the existing canonical-row chip rendering. */}
-                {lookupRow('workflow_step_status', selectedStep.status)?.metadata?.allows_retry === true ? (
-                  <Button
-                    label={t('runDrawerBody.retry')}
-                    iconName="refresh"
-                    kind="ghost"
-                    capability={CAP.WORKFLOWS_WRITE}
-                    onClick={() => void retryStep(selectedIdx)}
-                  />
-                ) : null}
-                {workflowRunAllowsAbort(run.status) ? (
-                  <Button
-                    label={t('runDrawerBody.abortRun')}
-                    iconName="x"
-                    kind="ghost"
-                    capability={CAP.WORKFLOWS_WRITE}
-                    onClick={() => void abortRun()}
-                  />
-                ) : null}
+                        {lookupRow('workflow_step_status', selectedStep.status)?.metadata?.allows_retry ===
+                        true ? (
+                          <Button
+                            label={t('runDrawerBody.retry')}
+                            iconName="refresh"
+                            kind="ghost"
+                            capability={CAP.WORKFLOWS_WRITE}
+                            onClick={() => void retryStep(selectedIdx)}
+                          />
+                        ) : null}
+                        {workflowRunAllowsAbort(run.status) ? (
+                          <Button
+                            label={t('runDrawerBody.abortRun')}
+                            iconName="x"
+                            kind="ghost"
+                            capability={CAP.WORKFLOWS_WRITE}
+                            onClick={() => void abortRun()}
+                          />
+                        ) : null}
+                      </div>
+                    </>
+                  ) : (
+                    <StateView
+                      kind="empty"
+                      title={t('runDrawerBody.noStepSelected')}
+                      hint={t('runDrawerBody.clickAStepOn')}
+                    />
+                  )}
+                </div>
               </div>
-            </>
-          ) : (
-            <StateView
-              kind="empty"
-              title={t('runDrawerBody.noStepSelected')}
-              hint={t('runDrawerBody.clickAStepOn')}
-            />
-          )}
-        </div>
+            )}
+          </>
+        ) : selectedStep ? (
+          <StepData step={selectedStep} side={tab} />
+        ) : (
+          <StateView kind="empty" hint={t('runDrawerBody.workflowStepsNotYet')} />
+        )}
       </div>
+
+      {correlationItems.length ? (
+        <>
+          <div className="wf-insp__section-eyebrow">{t('steps.related')}</div>
+          <div className="wf-run-corr">
+            {correlationItems.map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                className="wf-run-corr__chip"
+                style={{ minHeight: '24px' }}
+                onClick={() => onNavigateRun(c.href)}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** The data a step received or produced, exactly as saved. */
+function StepData({ step, side }: { step: RunStep; side: 'input' | 'output' }) {
+  const t = useWorkflowRunsT();
+  const record = step as Record<string, unknown>;
+  const meta = (record.metadata as Record<string, unknown> | undefined) ?? {};
+  const data =
+    side === 'input' ? (record.input ?? record.payload ?? meta.input) : (record.output ?? meta.output);
+  return (
+    <div style={{ padding: '12px 14px' }}>
+      <h3 className="wf-insp__step-title">{step.label}</h3>
+      {data === undefined || data === null ? (
+        <StateView
+          kind="empty"
+          title={t(side === 'input' ? 'runDrawerBody.noInputCaptured' : 'runDrawerBody.noOutputCaptured')}
+          hint={t(side === 'input' ? 'runDrawerBody.thisStepHasNot' : 'runDrawerBody.thisStepHasNot2')}
+        />
+      ) : (
+        <pre className="wf-code-block" dir="ltr">
+          {JSON.stringify(data, null, 2)}
+        </pre>
       )}
     </div>
   );
@@ -1045,49 +1090,44 @@ const RUNS_TABS: Array<{ key: RunsTab }> = [{ key: 'runs' }, { key: 'triggers' }
 // canonical row → renders the raw `type` value (loud surface; the
 // operator sees the un-mapped key string instead of a fabricated
 // summary).
-function scheduleSummary(schedule: Record<string, unknown> | undefined): string {
-  if (!schedule) return '—';
-  const type = String(schedule.type ?? '');
-  if (!type) return '—';
-  type ScheduleTypeRow = {
-    value: string;
-    label: string;
-    metadata?: {
-      summary_template?: string;
-      thresholds?: { hour_seconds?: number; minute_seconds?: number };
-    };
+function useScheduleSummary(): (
+  row: { schedule?: Record<string, unknown>; schedule_summary?: unknown } | undefined,
+) => string {
+  const t = useWorkflowRunsT();
+  const { locale, fmtNumber, fmtList } = useI18n();
+  return (row) => {
+    // The saved summary is English; other languages build it from the schedule.
+    const saved = String(row?.schedule_summary ?? '').trim();
+    if (saved && locale === 'en') return saved;
+    const schedule = row?.schedule;
+    const type = String(schedule?.type ?? '');
+    const lookup = lookupRow('workflow_schedule_type', type);
+    const template = lookup?.metadata?.summary_template;
+    if (!schedule || !template) return saved || type || '—';
+    if (template === 'cron') return String(schedule.cron ?? '—');
+    if (template === 'every') {
+      const seconds = Number(schedule.interval_seconds ?? 0);
+      const thresholds = lookup?.metadata?.thresholds as
+        { hour_seconds?: number; minute_seconds?: number } | undefined;
+      const hour = thresholds?.hour_seconds ?? 0;
+      const minute = thresholds?.minute_seconds ?? 0;
+      const [value, unit] =
+        hour > 0 && seconds >= hour && seconds % hour === 0
+          ? [seconds / hour, 'hour']
+          : minute > 0 && seconds >= minute
+            ? [Math.round(seconds / minute), 'minute']
+            : [seconds, 'second'];
+      return fill(t('scheduleSummary.every'), {
+        interval: fmtNumber(value, { style: 'unit', unit, unitDisplay: 'long' }),
+      });
+    }
+    const values = { time: String(schedule.at_time ?? '—'), zone: String(schedule.timezone ?? 'UTC') };
+    if (template === 'daily') return fill(t('scheduleSummary.daily'), values);
+    const days = (Array.isArray(schedule.days) ? schedule.days : []).map((day) =>
+      t(`workflowScheduleComposer.${String(day).slice(0, 3).toLowerCase()}`, String(day)),
+    );
+    return fill(t('scheduleSummary.weekly'), { ...values, days: days.length ? fmtList(days) : '—' });
   };
-  const row = lookupRow('workflow_schedule_type', type) as ScheduleTypeRow | null;
-  const template = row?.metadata?.summary_template;
-  if (!template) return type;
-
-  if (template === 'every') {
-    const sec = Number(schedule.interval_seconds ?? 0);
-    const hourSec = row?.metadata?.thresholds?.hour_seconds;
-    const minuteSec = row?.metadata?.thresholds?.minute_seconds;
-    if (typeof hourSec === 'number' && hourSec > 0 && sec >= hourSec) {
-      return `Every ${Math.round(sec / hourSec)}h`;
-    }
-    if (typeof minuteSec === 'number' && minuteSec > 0 && sec >= minuteSec) {
-      return `Every ${Math.round(sec / minuteSec)}m`;
-    }
-    return `Every ${sec}s`;
-  }
-  if (template === 'daily') {
-    const at = String(schedule.at_time ?? '—');
-    const tz = String(schedule.timezone ?? 'UTC');
-    return `Daily ${at} ${tz}`;
-  }
-  if (template === 'weekly') {
-    const days = Array.isArray(schedule.days) ? (schedule.days as string[]).join('/') : '—';
-    const at = String(schedule.at_time ?? '—');
-    const tz = String(schedule.timezone ?? 'UTC');
-    return `${days} ${at} ${tz}`;
-  }
-  if (template === 'cron') {
-    return String(schedule.cron ?? '—');
-  }
-  return type;
 }
 
 function titleFromToken(value: string | undefined): string | undefined {
@@ -1661,6 +1701,9 @@ function WorkflowScheduleComposer({
 export function RunsModule() {
   const t = useWorkflowRunsT();
   const tCount = useTCount();
+  const fmtDuration = useFmtDuration();
+  const runDateLabel = useRunDateLabel();
+  const scheduleSummary = useScheduleSummary();
   const navigate = useNavigate();
   const go = useConsoleNavigator();
   const drawer = useDrawer();
@@ -2007,7 +2050,14 @@ export function RunsModule() {
     setTriggerLifecycleReadback(triggerReadbackFromRow(readbackRow, action));
     setActiveTab('triggers');
     pushToast(
-      fill(t('runsModule.workflowTrigger'), { action: String(action), value: String(workflowTemplateOperatorLabel(readbackRow.source_template_name || readbackRow.source_workflow_template_id)) }),
+      fill(t('runsModule.workflowTrigger'), {
+        action: t(`triggerAction.${action}`),
+        value: String(
+          workflowTemplateOperatorLabel(
+            readbackRow.source_template_name || readbackRow.source_workflow_template_id,
+          ),
+        ),
+      }),
       'good',
     );
     return result;
@@ -2253,8 +2303,10 @@ export function RunsModule() {
             setScheduleCreateReadback({
               scheduleId: readbackRow.id,
               workflowTemplateId: readbackRow.workflow_template_id ?? null,
-              templateLabel: workflowTemplateOperatorLabel(readbackRow.template_name || readbackRow.workflow_template_id),
-              scheduleLabel: String(readbackRow.schedule_summary ?? scheduleSummary(readbackRow.schedule as Record<string, unknown>)),
+              templateLabel: workflowTemplateOperatorLabel(
+                readbackRow.template_name || readbackRow.workflow_template_id,
+              ),
+              scheduleLabel: scheduleSummary(readbackRow),
               enabled: Boolean(readbackRow.enabled),
               nextRunAt: readbackRow.next_run_at || null,
               scopeLabel: readbackRow.scope_type && readbackRow.scope_id
@@ -2323,7 +2375,13 @@ export function RunsModule() {
     { key: 'run_id', label: t('runsModule.run'), mono: true, sortable: true, filterable: true },
     { key: 'template_name', label: t('runsModule.template'), sortable: true, filterable: true },
     { key: 'started_at', label: t('runsModule.started'), format: 'datetime', sortable: true },
-    { key: 'duration_ms', label: t('runsModule.duration'), align: 'right', format: 'ms', sortable: true, type: 'number' },
+    {
+      key: 'duration_ms',
+      label: t('runsModule.duration'),
+      align: 'right',
+      sortable: true,
+      render: (raw) => <bdi>{raw == null ? '—' : fmtDuration(Number(raw))}</bdi>,
+    },
     {
       key: 'status',
       label: t('runsModule.status'),
@@ -2337,8 +2395,22 @@ export function RunsModule() {
           : <Chip label={t('runsModule.statusLabelIsNot')} kind="danger" size="xs" />;
       },
     },
-    { key: 'triggered_by', label: t('runsModule.triggeredBy'), sortable: true, filterable: true, mono: true },
-    { key: 'correlation_id', label: t('runsModule.requestTrail'), mono: true, sortable: true, filterable: true },
+    {
+      key: 'triggered_by',
+      label: t('runsModule.triggeredBy'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => <span title={String(raw ?? '')}>{workflowEventLabel(raw)}</span>,
+      searchText: (row) => workflowEventLabel(row.triggered_by),
+    },
+    {
+      key: 'correlation_id',
+      label: t('runsModule.requestTrail'),
+      mono: true,
+      sortable: true,
+      filterable: true,
+      hidden: true,
+    },
   ];
 
   const cancelRunBulk = useCancelWorkflowRun();
@@ -2378,7 +2450,7 @@ export function RunsModule() {
       kind: 'danger',
       capability: CAP.WORKFLOWS_WRITE,
       disabled: (r) => !workflowRunAllowsAbort(r.status),
-      disabledReason: (r) => workflowRunAbortDisabledReason(r.status),
+      disabledReason: (r) => workflowRunAbortDisabledReason(r.status, t),
       onClick: async (r) => {
         try {
           await cancelRunBulk.mutateAsync({ run_id: r.id });
@@ -2481,8 +2553,8 @@ export function RunsModule() {
         <PageHeader
           moduleKey="wf-runs"
           eyebrow={t('runsModule.workflows')}
-          titleAccent="Run"
-          titlePlain="history"
+          titleAccent={t('title.accent')}
+          titlePlain={t('title.plain')}
         />
         <StateView
           kind="denied"
@@ -2499,8 +2571,8 @@ export function RunsModule() {
         <PageHeader
           moduleKey="wf-runs"
           eyebrow={t('runsModule.workflows')}
-          titleAccent="Run"
-          titlePlain="history"
+          titleAccent={t('title.accent')}
+          titlePlain={t('title.plain')}
           pills={[]}
         />
         <StateView kind="loading" />
@@ -2514,8 +2586,8 @@ export function RunsModule() {
         <PageHeader
           moduleKey="wf-runs"
           eyebrow={t('runsModule.workflows')}
-          titleAccent="Run"
-          titlePlain="history"
+          titleAccent={t('title.accent')}
+          titlePlain={t('title.plain')}
           pills={[]}
         />
         <StateView kind="error" hint={String(runsQuery.error)} />
@@ -2631,8 +2703,7 @@ export function RunsModule() {
       key: 'schedule_summary',
       label: t('runsModule.schedule'),
       sortable: true,
-      render: (raw, row) =>
-        String(raw ?? scheduleSummary(row?.schedule as Record<string, unknown> | undefined)),
+      render: (raw, row) => scheduleSummary({ schedule: row?.schedule, schedule_summary: raw }),
     },
     { key: 'scope_type', label: t('runsModule.scope'), filterable: true, lookup: 'workflow_trigger_scope_type' },
     {
@@ -2672,7 +2743,11 @@ export function RunsModule() {
       render: (raw) => {
         const err = String(raw ?? '');
         if (!err) return <span style={{ color: 'var(--ink-3)' }}>—</span>;
-        return <Chip label={err.slice(0, 32)} kind="danger" size="xs" />;
+        return (
+          <span title={err}>
+            <Chip label={err.length > 40 ? `${err.slice(0, 40)}…` : err} kind="danger" size="xs" />
+          </span>
+        );
       },
     },
   ];
@@ -2818,8 +2893,8 @@ export function RunsModule() {
       <PageHeader
         moduleKey="wf-runs"
         eyebrow={t('runsModule.workflows')}
-        titleAccent="Run"
-        titlePlain="history"
+        titleAccent={t('title.accent')}
+        titlePlain={t('title.plain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
           <span key="src" className="chip chip--xs mono">
@@ -2831,30 +2906,22 @@ export function RunsModule() {
           </span>,
         ]}
         actions={[
-          ...(activeTab === 'triggers'
-            ? [
-                <Button
-                  key="new-trigger"
-                  label={t('runsModule.newTrigger')}
-                  iconName="plus"
-                  kind="primary"
-                  capability={CAP.WORKFLOWS_WRITE}
-                  onClick={openNewRunTrigger}
-                />,
-              ]
-            : []),
-          ...(activeTab === 'schedules'
-            ? [
-                <Button
-                  key="new-schedule"
-                  label={t('runsModule.newSchedule')}
-                  iconName="plus"
-                  kind="primary"
-                  capability={CAP.WORKFLOWS_WRITE}
-                  onClick={openNewSchedule}
-                />,
-              ]
-            : []),
+          <Button
+            key="new-trigger"
+            label={t('runsModule.newTrigger')}
+            iconName="plus"
+            kind={activeTab === 'triggers' ? 'primary' : 'ghost'}
+            capability={CAP.WORKFLOWS_WRITE}
+            onClick={openNewRunTrigger}
+          />,
+          <Button
+            key="new-schedule"
+            label={t('runsModule.newSchedule')}
+            iconName="plus"
+            kind={activeTab === 'schedules' ? 'primary' : 'ghost'}
+            capability={CAP.WORKFLOWS_WRITE}
+            onClick={openNewSchedule}
+          />,
           <Button
             key="refresh"
             label={t('runsModule.refreshRuns')}
@@ -2911,10 +2978,13 @@ export function RunsModule() {
                 ))}
               </div>
               <div style={{ color: 'var(--ink-3)', fontSize: '12px' }}>
-                {fill(t('runsModule.checkedAt'), { inspectedAt: String(inspectionReadback.inspectedAt) })}
+                {fill(t('runsModule.checkedAt'), {
+                  inspectedAt: runDateLabel(inspectionReadback.inspectedAt),
+                })}
               </div>
             </section>
           ) : null}
+          <RunKpis runs={filtered} total={hashQ.template ? filtered.length : (runsQuery.data?.total ?? 0)} />
           <DataTable<WorkflowRun>
             columns={COLUMNS}
             rows={filtered}
@@ -2989,7 +3059,7 @@ export function RunsModule() {
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.requested')}</span>
-                    <div>{workflowRunDateLabel(triggerCreateReadback.requestedAt)}</div>
+                    <div>{runDateLabel(triggerCreateReadback.requestedAt)}</div>
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.notes')}</span>
@@ -3019,7 +3089,7 @@ export function RunsModule() {
                   </div>
                   <span style={{ display: 'inline-flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                     <Chip
-                      label={triggerLifecycleReadback.action}
+                      label={t(`triggerAction.${triggerLifecycleReadback.action}`)}
                       kind={triggerLifecycleReadback.action === 'deleted' ? 'warn' : 'good'}
                       size="xs"
                     />
@@ -3071,7 +3141,7 @@ export function RunsModule() {
                   ) : null}
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.requested')}</span>
-                    <div>{workflowRunDateLabel(triggerLifecycleReadback.requestedAt)}</div>
+                    <div>{runDateLabel(triggerLifecycleReadback.requestedAt)}</div>
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.notes')}</span>
@@ -3139,7 +3209,7 @@ export function RunsModule() {
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.nextRun')}</span>
-                    <div>{workflowRunDateLabel(scheduleCreateReadback.nextRunAt)}</div>
+                    <div>{runDateLabel(scheduleCreateReadback.nextRunAt)}</div>
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.scope')}</span>
@@ -3147,7 +3217,7 @@ export function RunsModule() {
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.requested')}</span>
-                    <div>{workflowRunDateLabel(scheduleCreateReadback.requestedAt)}</div>
+                    <div>{runDateLabel(scheduleCreateReadback.requestedAt)}</div>
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.notes')}</span>
@@ -3234,7 +3304,7 @@ export function RunsModule() {
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.updated')}</span>
-                    <div>{workflowRunDateLabel(scheduleTaskRepairReadback.updatedAt)}</div>
+                    <div>{runDateLabel(scheduleTaskRepairReadback.updatedAt)}</div>
                   </div>
                 </div>
                 <div
@@ -3301,11 +3371,11 @@ export function RunsModule() {
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.lastRun')}</span>
-                    <div>{workflowRunDateLabel(activeScheduleRunNowLastRunAt)}</div>
+                    <div>{runDateLabel(activeScheduleRunNowLastRunAt)}</div>
                   </div>
                   <div>
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.requested')}</span>
-                    <div>{workflowRunDateLabel(scheduleRunNowReadback.requestedAt)}</div>
+                    <div>{runDateLabel(scheduleRunNowReadback.requestedAt)}</div>
                   </div>
                 </div>
                 {activeScheduleRunNowError ? (

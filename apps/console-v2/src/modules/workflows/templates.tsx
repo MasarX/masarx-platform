@@ -15,6 +15,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -67,6 +68,10 @@ import {
   formatTimeAgoCanonical,
   type DurationFormatPolicy,
 } from '@/modules/workflows/_review-queue/views';
+
+import { FlowEdges, FlowZoom } from '@/modules/workflows/_templates/flow-view';
+import { fitZoom, layoutFlow } from '@/modules/workflows/_templates/flow-layout';
+import { NARROW_QUERY, useMedia } from '@/modules/workflows/_shared/use-media';
 
 // Scope the catalog area once: repeating the full key path on every call pushed this chunk past its bundle budget.
 function useTemplatesT(): Translate {
@@ -502,6 +507,11 @@ function titleFromToken(value: string | undefined): string | undefined {
   return words
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
     .join(' ');
+}
+
+/** The operation in words; its stored code stays available as the title. */
+function operationLabel(op: string | undefined): string {
+  return titleFromToken(op) ?? '';
 }
 
 function workflowBindingDisplayName(metadata: Record<string, unknown>): string | undefined {
@@ -1061,7 +1071,9 @@ function CanvasNode({ step, x, y, isActive, runStatus, onClick }: CanvasNodeProp
         ) : null}
       </span>
       <span className="wf-node__title">{step.label}</span>
-      <span className="wf-node__sub mono">{step.sub || step.op || ''}</span>
+      <span className="wf-node__sub mono">
+        {step.sub && step.sub !== step.op ? step.sub : operationLabel(step.op)}
+      </span>
     </button>
   );
 }
@@ -1078,6 +1090,8 @@ interface CanvasProps {
   // resolved or has missing fields; the canvas renders a fail-loud
   // StateView in that case instead of mounting with synthetic constants.
   layout: WorkflowCanvasLayout | null;
+  /** Visible size of the canvas area; zero until it is measured. */
+  viewport: { width: number; height: number };
 }
 
 function Canvas({
@@ -1088,8 +1102,11 @@ function Canvas({
   onAddFirstStep,
   isCreatingStep,
   layout,
+  viewport,
 }: CanvasProps) {
   const t = useTemplatesT();
+  const { dir } = useI18n();
+  const [zoom, setZoom] = useState(1);
   const steps = template.steps ?? [];
 
   // Cycle E2 (Workflows P1 #1) — `branchLanes` is row-driven from the
@@ -1176,35 +1193,18 @@ function Canvas({
       </div>
     );
   }
-  const NODE_W = layout.node_w;
-  const NODE_H = layout.node_h;
-  const COL_GAP = layout.col_gap;
-  const ROW_GAP = layout.row_gap;
-
-  const xMap: Record<string, number> = {};
-  // Cycle E2 (Workflows P1 #1) — primary lane (lane_index 0) is row-driven.
-  // The canvas projects every step in the main lane onto its column
-  // position; secondary-lane steps (error+manual etc., flagged via
-  // `metadata.is_keyboard_secondary`) anchor off their parent.
-  const primaryLaneBranches = branchKindRows
-    .filter((r) => r.metadata?.lane_index === 0)
-    .map((r) => r.value);
-  const secondaryBranches = branchKindRows
-    .filter((r) => r.metadata?.is_keyboard_secondary === true)
-    .map((r) => r.value);
-  for (const branchKey of primaryLaneBranches) {
-    (stepsByBranch[branchKey] || []).forEach((s, i) => {
-      xMap[s.id] = 24 + i * (NODE_W + COL_GAP);
-    });
-  }
-  for (const branchKey of secondaryBranches) {
-    (stepsByBranch[branchKey] || []).forEach((s) => {
-      const parent = steps.find(
-        (p) => p.error_path === s.id || p.manual_path === s.id
-      );
-      xMap[s.id] = parent ? (xMap[parent.id] || 24) + (NODE_W + COL_GAP) : 24;
-    });
-  }
+  // Lane 0 holds the main flow; every other step belongs to a branch.
+  const isMainStep = (s: WorkflowTemplateStep) => branchLanes[s.branch ?? defaultBranchKind] === 0;
+  const mainSteps = steps.filter(isMainStep);
+  const branchSteps = steps.filter((s) => !isMainStep(s));
+  const size = {
+    nodeW: layout.node_w,
+    nodeH: layout.node_h,
+    colGap: layout.col_gap,
+    rowGap: layout.row_gap,
+  };
+  const viewWidth = viewport.width || layout.workflow_canvas_empty_width_px;
+  const flow = layoutFlow(mainSteps, branchSteps, viewWidth / zoom, size, dir === 'rtl');
 
   // Replaces the prior position-heuristic synthesis (i === steps.length - 2 etc.)
   // with canonical-first projection. While the resource is loading or before
@@ -1247,110 +1247,6 @@ function Canvas({
     }
   }
 
-  // W70 (Workflows Cycle F-R-10 P2-2) — canvas bbox budget is row-driven
-  // via `ui_presentation_policy.workflow_canvas_layout.{workflow_canvas_node_right_gutter_px,
-  // workflow_canvas_empty_width_px}`. Replaces the inline `+ 60` /
-  // `: 400` magic literals (AGENTS.md §2 ZERO HARDCODING + §4 SSOT + §6
-  // row-driven by configuration). The strict null-guarded `layout` reader
-  // above ensures we only reach this line when both fields are present.
-  const NODE_RIGHT_GUTTER = layout.workflow_canvas_node_right_gutter_px;
-  const EMPTY_CANVAS_WIDTH = layout.workflow_canvas_empty_width_px;
-  const maxX = steps.length
-    ? Math.max(...steps.map((s) => (xMap[s.id] ?? 0) + NODE_W + NODE_RIGHT_GUTTER))
-    : EMPTY_CANVAS_WIDTH;
-  const maxY = 28 + 2 * (NODE_H + ROW_GAP) + NODE_H;
-
-  // Build edges.
-  // Cycle E2 (Workflows P1 #1) — edge construction iterates the canonical
-  // primary-lane branches (lane_index === 0). The `error`/`manual` edge
-  // kinds remain the canonical taxonomy keys consumed by `renderEdge` as
-  // CSS classes; their human labels are resolved via
-  // `workflow_branch_kind.metadata.label` inside `renderEdge`.
-  const edges: ReactNode[] = [];
-  for (const branchKey of primaryLaneBranches) {
-    const lane = stepsByBranch[branchKey];
-    if (!lane) continue;
-    lane.forEach((step, i) => {
-      const next = lane[i + 1];
-      if (next) edges.push(...renderEdge(step.id, next.id, branchKey as 'main' | 'error' | 'manual'));
-      if (step.error_path) edges.push(...renderEdge(step.id, step.error_path, 'error'));
-      if (step.manual_path) edges.push(...renderEdge(step.id, step.manual_path, 'manual'));
-    });
-  }
-
-  function renderEdge(fromId: string, toId: string, kind: 'main' | 'error' | 'manual'): ReactNode[] {
-    const fromX = (xMap[fromId] ?? 0) + NODE_W;
-    const toX = xMap[toId] ?? 0;
-    const fromBranch = steps.find((s) => s.id === fromId)?.branch ?? defaultBranchKind;
-    const toBranch = steps.find((s) => s.id === toId)?.branch ?? defaultBranchKind;
-    const fromY = 28 + (branchLanes[fromBranch] ?? 0) * (NODE_H + ROW_GAP) + NODE_H / 2;
-    const toY = 28 + (branchLanes[toBranch] ?? 0) * (NODE_H + ROW_GAP) + NODE_H / 2;
-    const dx = (toX - fromX) * 0.5;
-    const out: ReactNode[] = [];
-    out.push(
-      <path
-        key={`${fromId}-${toId}-p`}
-        d={`M ${fromX} ${fromY} C ${fromX + dx} ${fromY}, ${toX - dx} ${toY}, ${toX} ${toY}`}
-        className={`wf-edge wf-edge--${kind}`}
-        fill="none"
-      />
-    );
-    // W78 (Workflows Cycle F-R-18 P1) — non-default-branch edge label
-    // gating resolves through the canonical `workflow_branch_kind` row's
-    // `is_default` flag. Replaces the literal `kind !== 'main'` compare so
-    // adding/renaming the canonical default branch is a single seed update
-    // (mirrors the W77 default-branch resolution at templates.tsx:480-483
-    // and templates.tsx:1013-1016). AGENTS.md §2 ZERO HARDCODING + §4 SSOT
-    // + §6 row-driven config. Missing canonical row → treat as non-default
-    // so the edge label still renders (loud render via the existing
-    // `metadata.label ?? kind` projection inside the block).
-    const kindRow = lookupRow('workflow_branch_kind', kind) as
-      | { is_default?: boolean; metadata?: { is_default?: boolean } }
-      | null;
-    const isDefaultBranch =
-      kindRow?.is_default === true || kindRow?.metadata?.is_default === true;
-    if (!isDefaultBranch) {
-      const midX = (fromX + toX) / 2;
-      const midY = (fromY + toY) / 2 - 6;
-      out.push(
-        <rect
-          key={`${fromId}-${toId}-bg`}
-          x={midX - 22}
-          y={midY - 8}
-          width={44}
-          height={14}
-          rx={7}
-          className={`wf-edge-label-bg wf-edge-label-bg--${kind}`}
-        />
-      );
-      // Cycle E2 (Workflows P1 #1) — edge-mid-label resolves canonically
-      // via `workflow_branch_kind.metadata.label`. Replaces the inline
-      // `kind === 'error' ? 'on error' : 'manual'` literal. Missing
-      // canonical row falls through to the kind key (loud rendering: the
-      // operator sees the un-mapped key string instead of a fabricated
-      // label).
-      out.push(
-        <text
-          key={`${fromId}-${toId}-label`}
-          x={midX}
-          y={midY + 2}
-          className={`wf-edge-label wf-edge-label--${kind}`}
-          textAnchor="middle"
-        >
-          {(lookupRow('workflow_branch_kind', kind)?.metadata?.label as string | undefined) ?? kind}
-        </text>
-      );
-    }
-    out.push(
-      <polygon
-        key={`${fromId}-${toId}-arrow`}
-        points={`${toX - 6},${toY - 4} ${toX},${toY} ${toX - 6},${toY + 4}`}
-        className={`wf-edge-arrow wf-edge-arrow--${kind}`}
-      />
-    );
-    return out;
-  }
-
   if (!steps.length) {
     return (
       <div className="wf-canvas">
@@ -1377,57 +1273,69 @@ function Canvas({
   }
 
   return (
-    <div
-      className="wf-canvas"
-      style={{ minWidth: `${maxX}px`, minHeight: `${maxY + 40}px` }}
-    >
-      <svg className="wf-edges" width={maxX} height={maxY}>
-        <g>{edges}</g>
-      </svg>
-      {steps.map((s) => {
-        const x = xMap[s.id] ?? 0;
-        const y = 28 + (branchLanes[s.branch ?? defaultBranchKind] ?? 0) * (NODE_H + ROW_GAP);
-        return (
-          <CanvasNode
-            key={s.id}
-            step={s}
-            x={x}
-            y={y}
-            isActive={activeStepId === s.id}
-            runStatus={stepStatusMap[s.id] || null}
-            onClick={() => onSelectStep(s.id)}
-          />
-        );
-      })}
-      {lastRun ? (() => {
-        const row = lookupRow('workflow_run_status', lastRun.status);
-        if (!row) {
-          return (
-            <div className="wf-canvas-pulse">
-              <Chip
-                label={missingSetupLabel(t('canvas.runStatusMissing'), lastRun.status)}
-                kind="danger"
-                size="xs"
-              />
-              <span className="mono">
-                {fill(t('canvas.lastRunRef'), { ref: compactReferenceText(lastRun.run_id) })}
-              </span>
-            </div>
-          );
-        }
-        const tone = (row.tone as ChipKind) ?? 'neutral';
-        const dotKind: 'good' | 'warn' | 'danger' | 'neutral' =
-          tone === 'good' || tone === 'warn' || tone === 'danger' ? tone : 'neutral';
-        return (
-          <div className="wf-canvas-pulse">
-            <Dot kind={dotKind} />
-            <span className="mono">
-              {fill(t('canvas.lastRunStatus'), { ref: lastRun.run_id ?? '—', status: row.label ?? t('canvas.runStatusMissing') })}
-            </span>
-          </div>
-        );
-      })() : null}
-    </div>
+    <>
+      <div className="wf-canvas" style={{ padding: '0 0 56px' }}>
+        <div
+          style={{
+            position: 'relative',
+            width: `${flow.width}px`,
+            height: `${flow.height}px`,
+            zoom,
+          }}
+        >
+          <FlowEdges edges={flow.edges} width={flow.width} height={flow.height} />
+          {steps.map((s) => (
+            <CanvasNode
+              key={s.id}
+              step={s}
+              x={flow.positions[s.id]?.x ?? 0}
+              y={flow.positions[s.id]?.y ?? 0}
+              isActive={activeStepId === s.id}
+              runStatus={stepStatusMap[s.id] || null}
+              onClick={() => onSelectStep(s.id)}
+            />
+          ))}
+        </div>
+        {lastRun
+          ? (() => {
+              const row = lookupRow('workflow_run_status', lastRun.status);
+              if (!row) {
+                return (
+                  <div className="wf-canvas-pulse">
+                    <Chip
+                      label={missingSetupLabel(t('canvas.runStatusMissing'), lastRun.status)}
+                      kind="danger"
+                      size="xs"
+                    />
+                    <span className="mono">
+                      {fill(t('canvas.lastRunRef'), { ref: compactReferenceText(lastRun.run_id) })}
+                    </span>
+                  </div>
+                );
+              }
+              const tone = (row.tone as ChipKind) ?? 'neutral';
+              const dotKind: 'good' | 'warn' | 'danger' | 'neutral' =
+                tone === 'good' || tone === 'warn' || tone === 'danger' ? tone : 'neutral';
+              return (
+                <div className="wf-canvas-pulse">
+                  <Dot kind={dotKind} />
+                  <span className="mono">
+                    {fill(t('canvas.lastRunStatus'), {
+                      ref: lastRun.run_id ?? '—',
+                      status: row.label ?? t('canvas.runStatusMissing'),
+                    })}
+                  </span>
+                </div>
+              );
+            })()
+          : null}
+      </div>
+      <FlowZoom
+        zoom={zoom}
+        onZoom={setZoom}
+        onFit={() => setZoom(fitZoom(mainSteps, branchSteps, { ...viewport, width: viewWidth }, size))}
+      />
+    </>
   );
 }
 
@@ -1474,6 +1382,7 @@ function Inspector({
   onOpenRun,
 }: InspectorProps) {
   const t = useTemplatesT();
+  const { fmtNumber } = useI18n();
   if (!step) {
     return (
       <aside className="wf-inspector">
@@ -1498,10 +1407,17 @@ function Inspector({
     <aside className="wf-inspector">
       <header className="wf-insp__head">
         <div>
-          <div className="wf-insp__step-kind mono">{step.kind.toUpperCase()}</div>
+          <div className="wf-insp__step-kind">
+            {kindTone(step.kind).label ?? t('config.stepTypeMissing')}
+            {' · '}
+            {fill(t('inspector.position'), {
+              index: fmtNumber((template.steps ?? []).findIndex((s) => s.id === step.id) + 1),
+              total: fmtNumber(template.steps?.length ?? 0),
+            })}
+          </div>
           <h2 className="wf-insp__step-title">{step.label}</h2>
-          <div className="wf-insp__step-id mono">
-            {compactReference(step.id)} · {step.op || ''}
+          <div className="wf-insp__step-id" title={step.op}>
+            {operationLabel(step.op)}
           </div>
         </div>
         <div style={{ flex: 1 }} />
@@ -1509,6 +1425,7 @@ function Inspector({
           type="button"
           className="wf-insp__more"
           title={t('inspector.stepActions')}
+          aria-label={t('inspector.stepActions')}
           onClick={onOpenStepActions}
         >
           ⋯
@@ -1520,6 +1437,7 @@ function Inspector({
             key={id}
             type="button"
             className={`wf-insp__tab ${inspectorTab === id ? 'is-active' : ''}`}
+            aria-pressed={inspectorTab === id}
             onClick={() => onChangeTab(id)}
           >
             {label}
@@ -1528,7 +1446,13 @@ function Inspector({
       </div>
       <div className="wf-insp__panel">
         {inspectorTab === 'config' ? (
-          <ConfigTab step={step} opsCatalog={opsCatalog} onPatch={(p) => onPatchStep(step.id, p)} onPromptErrorPath={onPromptErrorPath} />
+          <ConfigTab
+            step={step}
+            errorStepLabel={template.steps?.find((s) => s.id === step.error_path)?.label}
+            opsCatalog={opsCatalog}
+            onPatch={(p) => onPatchStep(step.id, p)}
+            onPromptErrorPath={onPromptErrorPath}
+          />
         ) : null}
         {inspectorTab === 'inputs' ? (
           <InputsTab template={template} step={step} events={events} opsCatalog={opsCatalog} />
@@ -1550,37 +1474,56 @@ function Inspector({
   );
 }
 
+const PLAIN_BUTTON: CSSProperties = {
+  background: 'transparent',
+  border: 0,
+  font: 'inherit',
+  color: 'inherit',
+  textAlign: 'start',
+  minHeight: '24px',
+  cursor: 'pointer',
+};
+
 function FieldRow({
   label,
   children,
-  editable,
   onClick,
 }: {
   label: string;
   children: ReactNode;
-  editable?: boolean;
   onClick?: () => void;
 }) {
+  const t = useTemplatesT();
   return (
     <div className="wf-field">
-      <label className="wf-field__label mono">{label}</label>
-      <div
-        className={editable ? 'wf-field__val is-editable' : 'wf-field__val'}
-        onClick={onClick}
-      >
-        {children}
-      </div>
+      <span className="wf-field__label">{label}</span>
+      {onClick ? (
+        <button
+          type="button"
+          className="wf-field__val is-editable"
+          style={PLAIN_BUTTON}
+          aria-label={fill(t('config.change'), { field: label })}
+          onClick={onClick}
+        >
+          {children}
+        </button>
+      ) : (
+        <div className="wf-field__val">{children}</div>
+      )}
     </div>
   );
 }
 
 function EditableText({
+  label,
   initial,
   onCommit,
 }: {
+  label: string;
   initial: string;
   onCommit: (v: string) => void;
 }) {
+  const t = useTemplatesT();
   const [editing, setEditing] = useState<boolean>(false);
   const [value, setValue] = useState<string>(initial);
   useEffect(() => {
@@ -1592,6 +1535,7 @@ function EditableText({
       <input
         autoFocus
         className="dt-inline-input"
+        aria-label={label}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onBlur={() => {
@@ -1611,25 +1555,32 @@ function EditableText({
     );
   }
   return (
-    <span className="mono" onClick={() => setEditing(true)} style={{ cursor: 'pointer' }}>
+    <button
+      type="button"
+      style={PLAIN_BUTTON}
+      aria-label={`${fill(t('config.change'), { field: label })}: ${value || '—'}`}
+      onClick={() => setEditing(true)}
+    >
       {value || '—'}
-    </span>
+    </button>
   );
 }
 
 function ConfigTab({
   step,
+  errorStepLabel,
   opsCatalog,
   onPatch,
   onPromptErrorPath,
 }: {
   step: WorkflowTemplateStep;
+  errorStepLabel?: string;
   opsCatalog: api.OperationTemplate[];
   onPatch: (p: Partial<WorkflowTemplateStep>) => void;
   onPromptErrorPath: () => void;
 }) {
   const t = useTemplatesT();
-  const { tCount } = useI18n();
+  const { tCount, fmtNumber } = useI18n();
   // W27 Cycle D closure: resolve canonical operation_templates row by op
   // name. The ConfigTab Timeout + Retry rows now project canonical fields
   // (operation_templates.timeout_seconds + workflow_template_steps.metadata
@@ -1672,11 +1623,9 @@ function ConfigTab({
   const branchRow = branchValue ? lookupRow('workflow_branch_kind', branchValue) : null;
   return (
     <>
-      <FieldRow label={t('config.stepId')}>
-        {compactReference(step.id)}
-      </FieldRow>
-      <FieldRow label={t('config.operation')} editable>
-        <span className="mono">{step.op || '—'}</span>
+      <FieldRow label={t('config.stepId')}>{compactReference(step.id)}</FieldRow>
+      <FieldRow label={t('config.operation')}>
+        <span title={step.op}>{operationLabel(step.op) || '—'}</span>
       </FieldRow>
       <FieldRow label={t('config.kind')}>
         {(() => {
@@ -1694,13 +1643,21 @@ function ConfigTab({
         )}
       </FieldRow>
       <FieldRow label={t('config.displayLabel')}>
-        <EditableText initial={step.label} onCommit={(v) => onPatch({ label: v })} />
+        <EditableText
+          label={t('config.displayLabel')}
+          initial={step.label}
+          onCommit={(v) => onPatch({ label: v })}
+        />
       </FieldRow>
       <FieldRow label={t('config.subtitle')}>
-        <EditableText initial={step.sub || ''} onCommit={(v) => onPatch({ sub: v })} />
+        <EditableText
+          label={t('config.subtitle')}
+          initial={step.sub || ''}
+          onCommit={(v) => onPatch({ sub: v })}
+        />
       </FieldRow>
-      <FieldRow label={t('config.onError')} editable onClick={onPromptErrorPath}>
-        {compactReference(step.error_path)}
+      <FieldRow label={t('config.onError')} onClick={onPromptErrorPath}>
+        {errorStepLabel ?? compactReference(step.error_path)}
       </FieldRow>
       <FieldRow label={t('config.timeout')}>
         {step.op && !opRow ? (
@@ -1710,7 +1667,7 @@ function ConfigTab({
             size="xs"
           />
         ) : opRow ? (
-          <span className="mono">{opRow.timeout_seconds * 1000}</span>
+          <bdi>{fmtNumber(opRow.timeout_seconds, { style: 'unit', unit: 'second' })}</bdi>
         ) : (
           <span className="mono">—</span>
         )}
@@ -2090,6 +2047,7 @@ function TestTab({
       <div className="wf-insp__section-eyebrow">{t('test.heading')}</div>
       <textarea
         className="wf-code-block wf-code-block--editable"
+        aria-label={t('test.payloadAria')}
         rows={8}
         value={payload}
         onChange={(e) => setPayload(e.target.value)}
@@ -2103,8 +2061,8 @@ function TestTab({
             title={fill(t('test.useAsInput'), { id: evt.id })}
             onClick={() => setPayload(JSON.stringify(evt.payload, null, 2))}
           >
-            <span className="mono">{evt.id}</span>
-            <span style={{ opacity: 0.6 }}>{evt.event}</span>
+            <span title={evt.event}>{displayWorkflowEventLabel(evt.event)}</span>
+            <bdi className="mono">{compactReferenceText(evt.id)}</bdi>
           </button>
         ))}
       </div>
@@ -2295,12 +2253,17 @@ function HistoryTab({
   );
 }
 
+type StudioPane = 'templates' | 'flow' | 'step';
 type PaletteTab = 'templates' | 'operations' | 'snippets';
 
 export function TemplatesModule() {
   const fieldId = useId();
   const t = useTemplatesT();
-  const { fmtNumber, fmtDateTime, tCount } = useI18n();
+  const { dir, fmtNumber, fmtDateTime, tCount } = useI18n();
+  const isNarrow = useMedia(NARROW_QUERY);
+  const [pane, setPane] = useState<StudioPane>('templates');
+  const canvasWrapRef = useRef<HTMLElement | null>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const navigate = useNavigate();
   const drawer = useDrawer();
   const modal = useModal();
@@ -2437,9 +2400,14 @@ export function TemplatesModule() {
   useEffect(() => {
     if (!scopedTemplates.length || initRef.current) return;
     initRef.current = true;
-    const first = scopedTemplates[0]!;
+    // A run links here with its template and step.
+    const query = new URLSearchParams(window.location.search);
+    const linked = scopedTemplates.find((template) => template.id === query.get('template'));
+    const first = linked ?? scopedTemplates[0]!;
+    const linkedStep = linked?.steps?.find((step) => step.id === query.get('step'));
     setActiveTemplateId(first.id);
-    setActiveStepId(first.steps?.[0]?.id || null);
+    setActiveStepId(linkedStep?.id ?? first.steps?.[0]?.id ?? null);
+    if (linked) setPane('flow');
     setActiveVersion(first.version);
   }, [scopedTemplates]);
 
@@ -2547,7 +2515,7 @@ export function TemplatesModule() {
       } else if (validOps.size && !validOps.has(s.op)) {
         issues.push({
           stepId: s.id,
-          msg: fill(t('validation.unknownOperation'), { label: s.label, operation: s.op }),
+          msg: fill(t('validation.unknownOperation'), { label: s.label, operation: operationLabel(s.op) }),
         });
       }
       if (s.error_path && !idsInBranch.has(s.error_path)) {
@@ -2608,6 +2576,7 @@ export function TemplatesModule() {
   }
 
   function selectTemplate(t: WorkflowTemplate) {
+    setPane('flow');
     setActiveTemplateId(t.id);
     setActiveStepId(t.steps?.[0]?.id || null);
     setActiveVersion(t.version);
@@ -2646,7 +2615,12 @@ export function TemplatesModule() {
         }
       }
       let next: WorkflowTemplateStep | undefined;
-      switch (event.key) {
+      // The flow is mirrored in Arabic, so left leads to the next step.
+      const key =
+        dir === 'rtl'
+          ? ({ ArrowRight: 'ArrowLeft', ArrowLeft: 'ArrowRight' }[event.key] ?? event.key)
+          : event.key;
+      switch (key) {
         case 'ArrowRight':
           next = lanes[lane]?.[idx + 1];
           break;
@@ -2673,7 +2647,7 @@ export function TemplatesModule() {
         setActiveStepId(next.id);
       }
     },
-    [activeTemplate, activeStepId],
+    [activeTemplate, activeStepId, dir],
   );
 
 
@@ -2717,7 +2691,8 @@ export function TemplatesModule() {
                       drawer.close();
                     }}
                   >
-                    {compactReference(iss.stepId)}
+                    {activeTemplate?.steps?.find((s) => s.id === iss.stepId)?.label ??
+                      compactReference(iss.stepId)}
                   </button>
                 ) : null}
                 <span>{iss.msg}</span>
@@ -3049,7 +3024,9 @@ export function TemplatesModule() {
     setPendingStepFocusId(result.workflow_template_step_id);
     setActiveStepId(result.workflow_template_step_id);
     pushToast(
-      fill(opts.firstStep ? t('steps.triggerCreated') : t('steps.created'), { operation: op.operation_name }),
+      fill(opts.firstStep ? t('steps.triggerCreated') : t('steps.created'), {
+        operation: operationLabel(op.operation_name),
+      }),
       'good',
     );
   }
@@ -3073,10 +3050,10 @@ export function TemplatesModule() {
     palette.open({
       placeholder: opts.firstStep ? t('steps.addFirstPlaceholder') : t('steps.addPlaceholder'),
       items: operations.map((op) => ({
-        label: op.operation_name,
+        label: operationLabel(op.operation_name),
         key: op.id,
-        section: op.category,
-        meta: op.kind,
+        section: titleFromToken(op.category),
+        meta: op.operation_name,
         value: op,
       })),
       onPick: async (it) => {
@@ -3278,7 +3255,7 @@ export function TemplatesModule() {
       items: [
         { label: t('steps.clear'), key: '__clear__', section: t('steps.actionSection') },
         ...candidates.map((s) => ({
-          label: `${compactReferenceText(s.id)} · ${s.label}`,
+          label: s.label,
           key: s.id,
           section: t('steps.errorBranch'),
         })),
@@ -3297,6 +3274,7 @@ export function TemplatesModule() {
 
   function openTestPanelInline() {
     setInspectorTab('test');
+    setPane('step');
     // The Test tab renders inside the right-pane Inspector, which only shows
     // step-level content once an operator clicks a step on the canvas. If
     // nothing is selected the click looked silent (Inspector kept showing
@@ -3309,6 +3287,22 @@ export function TemplatesModule() {
       );
     }
   }
+
+  const hasCanvas = Boolean(canRead && activeTemplate) && (!isNarrow || pane === 'flow');
+  useLayoutEffect(() => {
+    const element = canvasWrapRef.current;
+    if (!hasCanvas || !element) return undefined;
+    const measure = () =>
+      setViewport((current) =>
+        current.width === element.clientWidth && current.height === element.clientHeight
+          ? current
+          : { width: element.clientWidth, height: element.clientHeight },
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasCanvas]);
 
   if (!canRead) {
     return (
@@ -3452,10 +3446,13 @@ export function TemplatesModule() {
 
   return (
     <div className="page wf-studio">
-      <header className="wf-topbar">
+      <header
+        className="wf-topbar"
+        style={{ height: 'auto', minHeight: '44px', flexWrap: 'wrap', padding: '6px 14px' }}
+      >
         <div className="wf-topbar__brand">
           <span className="wf-topbar__eyebrow mono">{t('topbar.eyebrow')}</span>
-          <span className="wf-topbar__title">{t('topbar.title')}</span>
+          <h1 className="wf-topbar__title">{t('topbar.title')}</h1>
         </div>
         <div className="wf-topbar__crumb mono">
           {compactReference(activeTemplate.template_id)}
@@ -3809,89 +3806,112 @@ export function TemplatesModule() {
           </div>
         </section>
       ) : null}
-      <div className="wf-body">
-        <aside className="wf-palette">
-          <div className="wf-palette__search">
-            <Icon name="search" size={12} />
-            <input
-              type="text"
-              placeholder={
-                paletteTab === 'templates'
-                  ? t('palette.searchTemplates')
-                  : paletteTab === 'operations'
-                    ? t('palette.searchOperations')
-                    : t('palette.snippetsTitle')
-              }
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              aria-label={t('palette.searchAria')}
-            />
-          </div>
-          <div className="wf-palette__tabs">
-            <div role="tablist" aria-label={t('palette.sectionsAria')} style={{ display: 'contents' }}>
+      {isNarrow ? (
+        <div className="wf-insp__tabs" role="group" aria-label={t('panes.label')}>
+          {(['templates', 'flow', 'step'] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              className={`wf-insp__tab ${pane === id ? 'is-active' : ''}`}
+              style={{ minHeight: '44px' }}
+              aria-pressed={pane === id}
+              onClick={() => setPane(id)}
+            >
+              {t(`panes.${id}`)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div
+        className="wf-body"
+        style={{
+          gridTemplateColumns: isNarrow ? 'minmax(0, 1fr)' : 'min(280px, 24%) minmax(0, 1fr) min(380px, 32%)',
+          minHeight: isNarrow ? '60vh' : undefined,
+        }}
+      >
+        {isNarrow && pane !== 'templates' ? null : (
+          <aside className="wf-palette">
+            <div className="wf-palette__search">
+              <Icon name="search" size={12} />
+              <input
+                type="text"
+                placeholder={
+                  paletteTab === 'templates'
+                    ? t('palette.searchTemplates')
+                    : paletteTab === 'operations'
+                      ? t('palette.searchOperations')
+                      : t('palette.snippetsTitle')
+                }
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                aria-label={t('palette.searchAria')}
+              />
+            </div>
+            <div className="wf-palette__tabs">
+              <div role="tablist" aria-label={t('palette.sectionsAria')} style={{ display: 'contents' }}>
+                <button
+                  type="button"
+                  role="tab"
+                  id="wf-palette-tab-templates"
+                  aria-selected={paletteTab === 'templates'}
+                  aria-controls="wf-palette-panel"
+                  tabIndex={paletteTab === 'templates' ? 0 : -1}
+                  className={`wf-palette__tab ${paletteTab === 'templates' ? 'is-active' : ''}`}
+                  onClick={() => setPaletteTab('templates')}
+                >
+                  {t('palette.templates')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="wf-palette-tab-operations"
+                  aria-selected={paletteTab === 'operations'}
+                  aria-controls="wf-palette-panel"
+                  tabIndex={paletteTab === 'operations' ? 0 : -1}
+                  className={`wf-palette__tab ${paletteTab === 'operations' ? 'is-active' : ''}`}
+                  onClick={() => setPaletteTab('operations')}
+                  title={t('palette.operationsTitle')}
+                >
+                  {t('palette.operations')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="wf-palette-tab-snippets"
+                  aria-selected={paletteTab === 'snippets'}
+                  aria-controls="wf-palette-panel"
+                  tabIndex={paletteTab === 'snippets' ? 0 : -1}
+                  className={`wf-palette__tab ${paletteTab === 'snippets' ? 'is-active' : ''}`}
+                  onClick={() => setPaletteTab('snippets')}
+                  disabled
+                  title={t('palette.snippetsUnavailable')}
+                >
+                  {t('palette.snippets')}
+                </button>
+              </div>
               <button
                 type="button"
-                role="tab"
-                id="wf-palette-tab-templates"
-                aria-selected={paletteTab === 'templates'}
-                aria-controls="wf-palette-panel"
-                tabIndex={paletteTab === 'templates' ? 0 : -1}
-                className={`wf-palette__tab ${paletteTab === 'templates' ? 'is-active' : ''}`}
-                onClick={() => setPaletteTab('templates')}
+                className="wf-palette__tab"
+                onClick={openTriggerComposer}
+                title={t('palette.triggersTitle')}
               >
-                {t('palette.templates')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="wf-palette-tab-operations"
-                aria-selected={paletteTab === 'operations'}
-                aria-controls="wf-palette-panel"
-                tabIndex={paletteTab === 'operations' ? 0 : -1}
-                className={`wf-palette__tab ${paletteTab === 'operations' ? 'is-active' : ''}`}
-                onClick={() => setPaletteTab('operations')}
-                title={t('palette.operationsTitle')}
-              >
-                {t('palette.operations')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="wf-palette-tab-snippets"
-                aria-selected={paletteTab === 'snippets'}
-                aria-controls="wf-palette-panel"
-                tabIndex={paletteTab === 'snippets' ? 0 : -1}
-                className={`wf-palette__tab ${paletteTab === 'snippets' ? 'is-active' : ''}`}
-                onClick={() => setPaletteTab('snippets')}
-                disabled
-                title={t('palette.snippetsUnavailable')}
-              >
-                {t('palette.snippets')}
+                {t('palette.triggers')}
               </button>
             </div>
-            <button
-              type="button"
-              className="wf-palette__tab"
-              onClick={openTriggerComposer}
-              title={t('palette.triggersTitle')}
+            <div
+              className="wf-palette__list"
+              id="wf-palette-panel"
+              role="tabpanel"
+              aria-labelledby={
+                paletteTab === 'templates'
+                  ? 'wf-palette-tab-templates'
+                  : paletteTab === 'operations'
+                    ? 'wf-palette-tab-operations'
+                    : 'wf-palette-tab-snippets'
+              }
             >
-              {t('palette.triggers')}
-            </button>
-          </div>
-          <div
-            className="wf-palette__list"
-            id="wf-palette-panel"
-            role="tabpanel"
-            aria-labelledby={
-              paletteTab === 'templates'
-                ? 'wf-palette-tab-templates'
-                : paletteTab === 'operations'
-                  ? 'wf-palette-tab-operations'
-                  : 'wf-palette-tab-snippets'
-            }
-          >
-            {paletteTab === 'templates'
-              ? filteredTemplates.map((tpl) => {
+              {paletteTab === 'templates' ? (
+                filteredTemplates.map((tpl) => {
                   const matched = runs.filter((r) => workflowRunTemplateId(r) === tpl.id);
                   const last = matched[0];
                   // W22 — additive: pass the canonical directory projection
@@ -3909,100 +3929,123 @@ export function TemplatesModule() {
                     />
                   );
                 })
-              : paletteTab === 'operations'
-                ? (() => {
-                    const q = search.toLowerCase();
-                    const filtered = q
-                      ? opsCatalog.filter(
-                          (op) =>
-                            op.operation_name.toLowerCase().includes(q) ||
-                            op.category.toLowerCase().includes(q),
-                        )
-                      : opsCatalog;
-                    if (!filtered.length) {
-                      return (
-                        <StateView
-                          kind="empty"
-                          title={t('palette.noOperationsTitle')}
-                          hint={t('palette.noOperationsHint')}
-                        />
-                      );
-                    }
-                    return filtered.map((op) => (
-                      <button
-                        key={op.id}
-                        type="button"
-                        className="wf-tpl-card"
-                        onClick={async () => {
-                          if (!canWrite) {
-                            pushToast(fill(t('palette.bindPermission'), { operation: op.operation_name }), 'danger');
-                            return;
-                          }
-                          if (!activeStep) {
-                            pushToast(fill(t('palette.selectStep'), { operation: op.operation_name }), 'info');
-                            return;
-                          }
-                          await patchStep(activeStep.id, { op: op.operation_name });
-                        }}
-                        title={op.description}
-                      >
-                        <div className="wf-tpl-card__row1">
-                          <span className="wf-tpl-card__name mono">{op.operation_name}</span>
-                          {(() => {
-                            const r = kindTone(op.kind);
-                            return r.tone && r.label
-                              ? <Chip label={r.label} kind={r.tone} size="xs" />
-                              : <Chip label={missingSetupLabel(t('config.stepTypeMissing'), op.kind)} kind="danger" size="xs" />;
-                          })()}
-                        </div>
-                        <div className="wf-tpl-card__row2 mono">{op.category}</div>
-                        <div className="wf-tpl-card__row3">
-                          <span className="wf-tpl-card__runs mono">{fill(t('palette.timeout'), { seconds: fmtNumber(op.timeout_seconds) })}</span>
-                        </div>
-                      </button>
-                    ));
-                  })()
-                : (
-                    <StateView
-                      kind="empty"
-                      title={t('palette.snippetsTitle')}
-                      hint={t('palette.snippetsHint')}
-                    />
-                  )}
-          </div>
-        </aside>
-        <section
-          className="wf-canvas-wrap"
-          tabIndex={0}
-          role="region"
-          aria-label={t('palette.canvasAria')}
-          onKeyDown={onCanvasKeyDown}
-        >
-          <Canvas
+              ) : paletteTab === 'operations' ? (
+                (() => {
+                  const q = search.toLowerCase();
+                  const filtered = q
+                    ? opsCatalog.filter(
+                        (op) =>
+                          op.operation_name.toLowerCase().includes(q) ||
+                          operationLabel(op.operation_name).toLowerCase().includes(q) ||
+                          op.category.toLowerCase().includes(q),
+                      )
+                    : opsCatalog;
+                  if (!filtered.length) {
+                    return (
+                      <StateView
+                        kind="empty"
+                        title={t('palette.noOperationsTitle')}
+                        hint={t('palette.noOperationsHint')}
+                      />
+                    );
+                  }
+                  return filtered.map((op) => (
+                    <button
+                      key={op.id}
+                      type="button"
+                      className="wf-tpl-card"
+                      onClick={async () => {
+                        if (!canWrite) {
+                          pushToast(
+                            fill(t('palette.bindPermission'), {
+                              operation: operationLabel(op.operation_name),
+                            }),
+                            'danger',
+                          );
+                          return;
+                        }
+                        if (!activeStep) {
+                          pushToast(
+                            fill(t('palette.selectStep'), { operation: operationLabel(op.operation_name) }),
+                            'info',
+                          );
+                          return;
+                        }
+                        await patchStep(activeStep.id, { op: op.operation_name });
+                      }}
+                      title={op.description}
+                    >
+                      <div className="wf-tpl-card__row1">
+                        <span className="wf-tpl-card__name">{operationLabel(op.operation_name)}</span>
+                        {(() => {
+                          const r = kindTone(op.kind);
+                          return r.tone && r.label ? (
+                            <Chip label={r.label} kind={r.tone} size="xs" />
+                          ) : (
+                            <Chip
+                              label={missingSetupLabel(t('config.stepTypeMissing'), op.kind)}
+                              kind="danger"
+                              size="xs"
+                            />
+                          );
+                        })()}
+                      </div>
+                      <div className="wf-tpl-card__row2">{titleFromToken(op.category)}</div>
+                      <div className="wf-tpl-card__row3">
+                        <span className="wf-tpl-card__runs mono">
+                          {fill(t('palette.timeout'), { seconds: fmtNumber(op.timeout_seconds) })}
+                        </span>
+                      </div>
+                    </button>
+                  ));
+                })()
+              ) : (
+                <StateView kind="empty" title={t('palette.snippetsTitle')} hint={t('palette.snippetsHint')} />
+              )}
+            </div>
+          </aside>
+        )}
+        {isNarrow && pane !== 'flow' ? null : (
+          <section
+            ref={canvasWrapRef}
+            className="wf-canvas-wrap"
+            tabIndex={0}
+            role="region"
+            aria-label={t('palette.canvasAria')}
+            onKeyDown={onCanvasKeyDown}
+          >
+            <Canvas
+              template={activeTemplate}
+              activeStepId={activeStepId}
+              lastRun={lastRun}
+              onSelectStep={(id) => {
+                setActiveStepId(id);
+                setPane('step');
+              }}
+              onAddFirstStep={() => openAddStepPalette({ firstStep: true })}
+              isCreatingStep={createTemplateStep.isPending}
+              layout={canvasLayout}
+              viewport={viewport}
+            />
+          </section>
+        )}
+        {isNarrow && pane !== 'step' ? null : (
+          <Inspector
             template={activeTemplate}
-            activeStepId={activeStepId}
-            lastRun={lastRun}
-            onSelectStep={(id) => setActiveStepId(id)}
-            onAddFirstStep={() => openAddStepPalette({ firstStep: true })}
-            isCreatingStep={createTemplateStep.isPending}
+            step={activeStep}
+            events={events}
+            runs={runs}
+            inspectorTab={inspectorTab}
+            opsCatalog={opsCatalog}
             layout={canvasLayout}
+            durationFormatPolicy={durationFormatPolicy}
+            onChangeTab={setInspectorTab}
+            onPatchStep={patchStep}
+            onOpenStepActions={openStepActions}
+            onPromptErrorPath={promptErrorPath}
+            onOpenRun={(runId) => navigateToWorkflowRuns({ focus: runId })}
           />
-        </section>
-        <Inspector
-          template={activeTemplate}
-          step={activeStep}
-          events={events}
-          runs={runs}
-          inspectorTab={inspectorTab}
-          opsCatalog={opsCatalog}
-          layout={canvasLayout}
-          durationFormatPolicy={durationFormatPolicy}
-          onChangeTab={setInspectorTab}
-          onPatchStep={patchStep}
-          onOpenStepActions={openStepActions}
-          onPromptErrorPath={promptErrorPath}
-          onOpenRun={(runId) => navigateToWorkflowRuns({ focus: runId })}
-        />
+        )}
       </div>
       {drawer.node}
       {modal.node}
