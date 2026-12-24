@@ -328,6 +328,20 @@
   const trackFeedbackNoticeTitle = document.querySelector('[data-track-feedback-notice-title]');
   const trackFeedbackNoticeText = document.querySelector('[data-track-feedback-notice-text]');
   const trackFeedbackStatus = document.querySelector('[data-track-feedback-status]');
+  const trackContact = document.querySelector('[data-track-contact]');
+  const trackContactForm = document.querySelector('[data-track-contact-form]');
+  const trackContactTargets = [...document.querySelectorAll('[data-track-contact-target]')];
+  const trackContactSupportHint = document.querySelector('[data-track-contact-support-hint]');
+  const trackContactCourierHint = document.querySelector('[data-track-contact-courier-hint]');
+  const trackContactSubjectField = document.querySelector('[data-track-contact-subject-field]');
+  const trackContactSubject = document.querySelector('[data-track-contact-subject]');
+  const trackContactMessage = document.querySelector('[data-track-contact-message]');
+  const trackContactCounter = document.querySelector('[data-track-contact-counter]');
+  const trackContactSubmit = document.querySelector('[data-track-contact-submit]');
+  const trackContactNotice = document.querySelector('[data-track-contact-notice]');
+  const trackContactNoticeTitle = document.querySelector('[data-track-contact-notice-title]');
+  const trackContactNoticeText = document.querySelector('[data-track-contact-notice-text]');
+  const trackContactStatus = document.querySelector('[data-track-contact-status]');
   const trackMapPicker = document.querySelector('[data-track-map-picker]');
   const trackMapDialogPicker = document.querySelector('[data-track-map-picker-expanded]');
   const trackMapValue = document.querySelector('[data-track-map-value]');
@@ -392,6 +406,7 @@
       location_change: false,
       delivery_option: false,
       feedback: false,
+      contact: false,
     },
     trackingRequestSequence: 0,
     trackingRequestSlots: {
@@ -405,6 +420,7 @@
       options: null,
       delivery_option: null,
       feedback: null,
+      contact: null,
     },
     mapPin: null,
     mapPinConfirmed: false,
@@ -416,6 +432,7 @@
     proof: { view: 'none', data: null, items: [], dialogIndex: -1 },
     options: { view: 'none', data: null },
     feedback: { view: 'none', submitted: null },
+    contact: { view: 'none', canSupport: false, canCourier: false, supportCaseOpen: false, notice: '' },
   };
 
   function getIntakeConfig(formKey) {
@@ -1652,6 +1669,7 @@
     resetProof();
     resetOptions();
     resetFeedback();
+    resetContact();
     saveTrackingSession('');
     state.trackingReference = '';
     state.trackingPayload = null;
@@ -3127,6 +3145,212 @@
     }
   }
 
+  // --- Contact support or the courier (#412): masked in-app messages from a verified session ---
+
+  const CONTACT_MESSAGE_MAX = 1000;
+  const CONTACT_SUBJECT_MAX = 200;
+
+  // The server decides what is offered: `can_message_courier` is true only while an active courier has the shipment.
+  // No phone number, courier or run identifier ever reaches the page.
+  function applyContact(payload) {
+    const contact = (payload?.tracking || payload)?.contact;
+    invalidateTrackingRequests(['contact']);
+    if (trackContactForm) trackContactForm.reset();
+    setFormStatus(trackContactStatus, '');
+    state.contact.canSupport = contact?.can_contact_support === true;
+    state.contact.canCourier = contact?.can_message_courier === true;
+    state.contact.supportCaseOpen = contact?.support_case_open === true;
+    state.contact.notice = '';
+    setContactTarget(state.contact.canSupport ? 'support' : 'courier');
+    const available = Boolean(state.trackingSessionToken) && (state.contact.canSupport || state.contact.canCourier);
+    setContactView(available ? 'ready' : 'none');
+  }
+
+  function setContactView(view) {
+    state.contact.view = view;
+    renderContactCard();
+  }
+
+  function selectedContactTarget() {
+    return trackContactTargets.find((input) => input.checked)?.value || '';
+  }
+
+  function setContactTarget(target) {
+    trackContactTargets.forEach((input) => {
+      input.checked = input.value === target;
+    });
+  }
+
+  function contactTargetEnabled(target) {
+    return target === 'courier' ? state.contact.canCourier : target === 'support' && state.contact.canSupport;
+  }
+
+  function renderContactCounter() {
+    if (!trackContactCounter) return;
+    const count = trackContactMessage ? trackContactMessage.value.length : 0;
+    trackContactCounter.textContent = (getText('track_contact_counter', root.lang || 'en') || '')
+      .replace('{count}', formatFeedbackNumber(count))
+      .replace('{max}', formatFeedbackNumber(CONTACT_MESSAGE_MAX));
+  }
+
+  function renderContactCard() {
+    if (!trackContact) return;
+    const lang = root.lang || 'en';
+    const { view, canSupport, canCourier, supportCaseOpen, notice } = state.contact;
+    trackContact.hidden = view === 'none';
+    if (view === 'none') return;
+    const inFlight = state.trackingRequestInFlight.contact;
+    // A target that closed (for example the courier finished the run) hands the choice to the one still open.
+    if (!contactTargetEnabled(selectedContactTarget())) {
+      setContactTarget(canSupport ? 'support' : canCourier ? 'courier' : '');
+    }
+    const target = selectedContactTarget();
+    if (!inFlight) {
+      trackContactTargets.forEach((input) => {
+        input.disabled = !contactTargetEnabled(input.value);
+      });
+      if (trackContactSubmit) trackContactSubmit.disabled = !target;
+    }
+    const supportHintKey = !canSupport
+      ? 'track_contact_support_off_hint'
+      : supportCaseOpen ? 'track_contact_support_open_hint' : 'track_contact_support_hint';
+    if (trackContactSupportHint) trackContactSupportHint.textContent = getText(supportHintKey, lang) || '';
+    if (trackContactCourierHint) {
+      trackContactCourierHint.textContent = getText(canCourier ? 'track_contact_courier_hint' : 'track_contact_courier_off_hint', lang) || '';
+    }
+    if (trackContactSubjectField) trackContactSubjectField.hidden = target !== 'support';
+    const submitKey = target === 'courier' ? 'track_contact_submit_courier' : 'track_contact_submit_support';
+    if (trackContactSubmit) {
+      trackContactSubmit.dataset.i18n = submitKey;
+      trackContactSubmit.textContent = getText(submitKey, lang) || '';
+    }
+    const noticeKey = notice === 'no_courier' ? 'track_contact_no_courier' : '';
+    if (trackContactNotice) trackContactNotice.hidden = !noticeKey;
+    if (trackContactNoticeTitle) trackContactNoticeTitle.textContent = noticeKey ? getText(`${noticeKey}_title`, lang) || '' : '';
+    if (trackContactNoticeText) trackContactNoticeText.textContent = noticeKey ? getText(`${noticeKey}_text`, lang) || '' : '';
+    renderContactCounter();
+  }
+
+  function resetContact() {
+    invalidateTrackingRequests(['contact']);
+    if (trackContactForm) trackContactForm.reset();
+    setFormStatus(trackContactStatus, '');
+    state.contact = { view: 'none', canSupport: false, canCourier: false, supportCaseOpen: false, notice: '' };
+    renderContactCard();
+  }
+
+  // Customers see a short case reference (the last six characters, as operators see it), never the full identifier.
+  function contactCaseReference(value) {
+    const raw = typeof value === 'string' ? value.replace(/[^0-9a-z]/gi, '') : '';
+    return raw.length >= 6 ? raw.slice(-6).toUpperCase() : '';
+  }
+
+  function resolveContactStatusKey(code) {
+    if (code === 'invalid_request') return 'track_contact_status_invalid';
+    if (code === 'rate_limited') return 'track_contact_status_rate_limited';
+    if (code === 'disabled') return 'track_contact_status_disabled';
+    return resolveTrackingErrorKey(code);
+  }
+
+  function markCourierUnavailable() {
+    state.contact.canCourier = false;
+    state.contact.notice = 'no_courier';
+    const tracking = state.trackingPayload?.tracking || state.trackingPayload;
+    if (tracking?.contact && typeof tracking.contact === 'object') tracking.contact.can_message_courier = false;
+  }
+
+  async function submitContact() {
+    if (!trackContactForm || state.contact.view !== 'ready' || state.trackingRequestInFlight.contact) return;
+    const target = selectedContactTarget();
+    if (!contactTargetEnabled(target)) return;
+    const message = String(trackContactMessage?.value || '').trim();
+    const subject = target === 'support' ? String(trackContactSubject?.value || '').trim() : '';
+    if (!message) {
+      setFormStatus(trackContactStatus, 'track_contact_message_required', 'error');
+      trackContactMessage?.focus();
+      return;
+    }
+    if (message.length > CONTACT_MESSAGE_MAX) {
+      setFormStatus(trackContactStatus, 'track_contact_message_too_long', 'error');
+      trackContactMessage?.focus();
+      return;
+    }
+    if (subject.length > CONTACT_SUBJECT_MAX) {
+      setFormStatus(trackContactStatus, 'track_contact_subject_too_long', 'error');
+      trackContactSubject?.focus();
+      return;
+    }
+    if (!state.trackingSessionToken) {
+      setFormStatus(trackContactStatus, 'track_status_invalid_session', 'error');
+      return;
+    }
+
+    const body = { session_token: state.trackingSessionToken, target, message };
+    // The server accepts a subject only for support.
+    if (target === 'support') body.subject = subject || null;
+    const wasLangToggleDisabled = Boolean(langToggle?.disabled);
+    const releaseControls = lockMutableControls([trackContactForm]);
+    const request = beginTrackingRequest('contact', {
+      release: () => {
+        state.trackingRequestInFlight.contact = false;
+        releaseControls();
+        if (langToggle) langToggle.disabled = wasLangToggleDisabled;
+        renderContactCard();
+      },
+      statusEl: trackContactStatus,
+    });
+    state.trackingRequestInFlight.contact = true;
+    if (trackContactSubmit) trackContactSubmit.disabled = true;
+    if (langToggle) langToggle.disabled = true;
+    state.contact.notice = '';
+    renderContactCard();
+    claimTrackingRequestLoadingStatus(request);
+    try {
+      const { response, data } = await postTracking('contact', body, request.controller);
+      if (!isCurrentTrackingRequest(request)) return;
+      if (!response.ok || !data || data.ok === false) {
+        const code = data?.error?.code;
+        if (code === 'invalid_session') {
+          finishTrackingRequest(request);
+          saveTrackingSession('');
+          resetTrackingFlow({ clearReference: false });
+          setFormStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
+          return;
+        }
+        if (code === 'no_active_courier') {
+          // The notice sits inside the form's one status region, so revealing it is the announcement.
+          markCourierUnavailable();
+          setOwnedTrackingRequestStatus(request, '');
+          renderContactCard();
+          return;
+        }
+        setOwnedTrackingRequestStatus(request, resolveContactStatusKey(code), 'error');
+        return;
+      }
+      if (trackContactMessage) trackContactMessage.value = '';
+      if (trackContactSubject) trackContactSubject.value = '';
+      if (target === 'support') state.contact.supportCaseOpen = true;
+      renderContactCard();
+      setOwnedTrackingRequestStatus(
+        request,
+        target === 'courier' ? 'track_contact_status_sent_courier' : 'track_contact_status_sent_support',
+        'success'
+      );
+      if (target === 'support') appendBackendReference(trackContactStatus, contactCaseReference(data.support_case_id));
+    } catch (error) {
+      if (!isCurrentTrackingRequest(request)) return;
+      setOwnedTrackingRequestStatus(
+        request,
+        error instanceof Error && error.message === 'missing_tracking_endpoint'
+          ? 'track_status_missing_endpoint'
+          : 'track_status_error',
+        'error'
+      );
+    } finally {
+      finishTrackingRequest(request);
+    }
+  }
+
   async function postTracking(action, body, controller = new AbortController()) {
     const url = resolveTrackingUrl(action);
     if (!url) throw new Error('missing_tracking_endpoint');
@@ -3601,6 +3825,7 @@
     renderProofCard();
     renderOptionCard();
     renderFeedbackCard();
+    renderContactCard();
     syncMapPinUi();
     Object.values(mapControllers).forEach((controller) => {
       syncTrackingMapLocale(controller);
@@ -3652,6 +3877,7 @@
       loadProof(data);
       loadOptions(data);
       applyFeedback(data);
+      applyContact(data);
     } catch {
       if (!isCurrentTrackingRequest(request)) return;
       saveTrackingSession('');
@@ -3762,6 +3988,7 @@
       loadProof(data);
       loadOptions(data);
       applyFeedback(data);
+      applyContact(data);
     } catch (error) {
       if (!isCurrentTrackingRequest(request)) return;
       setOwnedTrackingRequestStatus(
@@ -4315,6 +4542,20 @@
         if (e.target === trackFeedbackComment) renderFeedbackCounter();
       });
       trackFeedbackBody.addEventListener('change', () => renderFeedbackStars());
+    }
+
+    if (trackContactForm) {
+      trackContactForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        submitContact();
+      });
+      trackContactForm.addEventListener('input', (e) => {
+        if (!state.trackingRequestInFlight.contact) setFormStatus(trackContactStatus, '');
+        if (e.target === trackContactMessage) renderContactCounter();
+      });
+      trackContactForm.addEventListener('change', (e) => {
+        if (trackContactTargets.includes(e.target)) renderContactCard();
+      });
     }
 
     bindMapPicker(trackMapPicker);

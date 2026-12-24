@@ -172,6 +172,49 @@
   height: 22px;
   opacity: 0.65;
 }
+/* KPI tile as a filter toggle (KPICard `onToggle`): check icon and accent bar mark the pressed tile. */
+.kpi--toggle {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 44px;
+  text-align: start;
+}
+.kpi--toggle > .kpi__label,
+.kpi--toggle > .kpi__delta { display: block; }
+.kpi--toggle > .kpi__value-row { display: flex; }
+.kpi--toggle:hover { background: var(--paper-2); }
+.kpi--toggle:focus-visible { z-index: 1; }
+.kpi--toggle[aria-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: 3px;
+  background: var(--accent);
+}
+.kpi__check {
+  display: inline-block;
+  margin-inline-end: 4px;
+  vertical-align: -1px;
+  color: var(--accent);
+}
+.kpi-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-block: 6px;
+  padding-inline: 14px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.kpi-filter-bar__text { min-width: 0; overflow-wrap: anywhere; }
+.kpi-filter-bar__clear { margin-inline-start: auto; }
+@media (max-width: 720px), (pointer: coarse) {
+  .kpi-filter-bar__clear { min-block-size: 44px; }
+}
 
 /* ---------- View bar ---------- */
 .view-bar {
@@ -1435,4 +1478,17 @@ a.btn:hover { text-decoration: none; }
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
+  /* Compact strips keep two tiles per row so the table header stays in the first phone viewport. */
+  .kpi-strip.kpi-strip--compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kpi-strip--compact > .kpi {
+    padding-block: 8px;
+    padding-inline: 10px;
+    border-bottom: none;
+    border-inline-end: 1px solid var(--line);
+  }
+  .kpi-strip--compact > .kpi:nth-child(2n) { border-inline-end: none; }
+  .kpi-strip--compact > .kpi:not(:nth-last-child(-n + 2)) { border-bottom: 1px solid var(--line); }
+  .kpi-strip--compact .kpi__value { font-size: var(--text-lg); }
 }

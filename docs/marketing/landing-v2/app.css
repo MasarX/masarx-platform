@@ -2385,6 +2385,42 @@ button.pod-thumb {
   overflow-wrap: anywhere;
 }
 
+/* --- Contact support or the courier (#412): the form stays shown and holds the card's one status region --- */
+.track-contact,
+.track-contact-body {
+  display: grid;
+  gap: 1rem;
+}
+
+.track-contact-live {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.track-contact-intro {
+  margin: 0;
+  color: var(--muted);
+}
+
+.track-contact .choice {
+  min-block-size: 44px;
+}
+
+.track-contact .choice:has(input:disabled) {
+  border-style: dashed;
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.track-contact .choice:has(input:disabled) > span > span {
+  color: var(--muted);
+}
+
+.track-contact h3[tabindex="-1"]:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .track-option-card {
   grid-column: 1 / -1;
 }
