@@ -307,3 +307,32 @@ export function ReadinessChecklist({ data }: { data: UiOnboardingReadiness }) {
     </ol>
   );
 }
+
+/** One short line per area, without links: for a place that only reports how ready something is. */
+export function ReadinessAreaStates({ data }: { data: UiOnboardingReadiness }) {
+  const { t } = useI18n();
+  return (
+    <ul
+      style={{
+        listStyle: 'none',
+        margin: 0,
+        padding: 0,
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: '6px 16px',
+        fontSize: '12px',
+      }}
+    >
+      {orderedAreas(data).map(({ key, state }) => (
+        <li key={key} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+          {t(`platformOnboardingReadiness.onboardingReadinessModule.${AREA_NAME[key]}`)}
+          <Chip
+            label={t(`platformOnboardingReadiness.checklist.${state}`)}
+            kind={STATE_CHIP[state]}
+            size="xs"
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
