@@ -8,13 +8,33 @@
 //   • Switching to the Coverage tab renders the 7×24 CoverageHeatmap grid.
 //   • Capability gate disables `New branch`, `Assign zone`, and `Remove staff`
 //     when `branches.write` is missing (positive + negative case).
-import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { ui_list_resource_complete, ui_list_resource_v1 } from '@/lib/data-source';
 import * as api from '@/lib/api';
 import { BranchesModule } from '../branches';
+import {
+  expectNoTimerAfterUnmount,
+  resetUnmountTimeoutsProbe,
+  unmountOnFirstSchedule,
+} from '@/test/helpers/unmount-timeouts-probe';
+
+// #2306 — the probed hook records each module timer and whether it ran.
+const timeoutProbe = vi.hoisted(() => ({
+  scheduled: [] as number[],
+  fired: [] as number[],
+  onSchedule: undefined as ((ms: number) => void) | undefined,
+}));
+vi.mock('@/hooks/useUnmountTimeouts', async (importOriginal) => {
+  const { probedUnmountTimeoutsModule } = await import('@/test/helpers/unmount-timeouts-probe');
+  return probedUnmountTimeoutsModule(importOriginal, timeoutProbe);
+});
+afterEach(() => {
+  resetUnmountTimeoutsProbe(timeoutProbe);
+  vi.useRealTimers();
+});
 
 describe('BranchesModule (CLAIM-NETWORK-BRANCHES)', () => {
   beforeEach(() => {
@@ -980,5 +1000,22 @@ describe('BranchesModule (CLAIM-NETWORK-BRANCHES)', () => {
     // The Coverage windows section eyebrow surfaces the count.
     const eyebrows = await screen.findAllByText(/Coverage windows · 1/);
     expect(eyebrows.length).toBeGreaterThan(0);
+  });
+
+  it('#2306 clears the zone-chip navigation timer when the module unmounts', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = renderWithProviders(<BranchesModule />);
+    await user.click(await screen.findByTestId('branch-card-hub_jed_n'));
+    const tablist = await screen.findByRole('tablist', { name: /Branch drawer tabs/i });
+    await user.click(within(tablist).getByRole('tab', { name: /Zones/i }));
+    const [zoneChip] = await screen.findAllByTitle(/^Open zone /);
+    unmountOnFirstSchedule(timeoutProbe, view.unmount);
+    fireEvent.click(zoneChip!);
+
+    expect(timeoutProbe.scheduled).toEqual([0]);
+    await expectNoTimerAfterUnmount(timeoutProbe);
+    // The delayed navigation to the zone never ran after unmount.
+    expect(window.location.pathname).toBe('/network/branches');
   });
 });

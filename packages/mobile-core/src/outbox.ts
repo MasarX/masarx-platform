@@ -267,7 +267,32 @@ const SCHEME = new RegExp(
   String.raw`(?=(Bearer\s+|Bearer(?:%20|:\s*)(?!${NEXT_SENSITIVE_KEY})|Basic(?:\s+|%20))([A-Za-z0-9._~+/=-]+))\1`, "gi",
 );
 const BASIC_CREDENTIAL = /^[A-Za-z0-9+/]{8,}={0,2}/;
-const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
+// Consume non-JWT eyJ runs whole so global scanning never restarts at each embedded eyJ.
+const JWT = /(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)|eyJ[A-Za-z0-9_-]+/g;
+
+function findJwtTailStart(text: string): number {
+  let dots = 0;
+  let start = text.length;
+  while (start > 0) {
+    const code = text.charCodeAt(start - 1);
+    if (code === 46) {
+      if (dots === 2) break;
+      dots += 1;
+    } else if (
+      !(
+        (code >= 65 && code <= 90)
+        || (code >= 97 && code <= 122)
+        || (code >= 48 && code <= 57)
+        || code === 95
+        || code === 45
+      )
+    ) {
+      break;
+    }
+    start -= 1;
+  }
+  return text.indexOf("eyJ", start);
+}
 
 type RedactionSpan = { start: number; end: number; prefix?: string; cookie?: true };
 
@@ -665,17 +690,18 @@ export function redactOutboxErrorText(value: string) {
 
   const jwtEnds = new Map<number, number>();
   for (const match of text.matchAll(JWT)) {
-    const jwtEnd = match.index + match[0].length;
+    if (match[1] === undefined) continue;
+    const jwtEnd = match.index + match[1].length;
     jwtEnds.set(match.index, jwtEnd);
     spans.push({ start: match.index, end: jwtEnd });
   }
   if (truncated) {
     const basicTail = /Basic\s+\S+$/i.exec(text);
     if (basicTail) spans.push({ start: basicTail.index, end: text.length, prefix: "Basic " });
-    const jwtTail = /eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*){0,2}$/.exec(text);
-    if (jwtTail) {
-      jwtEnds.set(jwtTail.index, text.length);
-      spans.push({ start: jwtTail.index, end: text.length });
+    const jwtTailStart = findJwtTailStart(text);
+    if (jwtTailStart >= 0) {
+      jwtEnds.set(jwtTailStart, text.length);
+      spans.push({ start: jwtTailStart, end: text.length });
     }
   }
 

@@ -296,7 +296,10 @@ export function WorkflowScheduleTriggersPanel({
     [safeBasePath]
   );
 
-  const lookupOptions = useWorkflowTriggerContextLookups(canWrite && editor.open);
+  const lookupOptions = useWorkflowTriggerContextLookups(
+    canWrite && editor.open,
+    hasCapability(capabilitySet, "lookups.read"),
+  );
   const contextPatchState = parseWorkflowTriggerContextPatch(
     editor.contextPatchText, t("triggers.schedules.toast.invalidContextPatch")
   );

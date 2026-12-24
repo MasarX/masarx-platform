@@ -213,8 +213,13 @@ async function writes(organizationId, driver) {
         (SELECT count(*)::int FROM public.scan_events
           WHERE organization_id = $1 AND actor_user_id = $2 AND route_stop_id = $4
             AND scan_type = 'stop_parcel' AND barcode = $5 AND metadata->>'scan_reason_code' = $6
-            AND metadata->>'scan_input_mode' = 'manual_entry') AS parcel_scan`,
-    [organizationId, driver.id, driver.routeRunId, driver.routeStopId, driver.parcels[0].barcode, reason]);
+            AND metadata->>'scan_input_mode' = 'manual_entry') AS parcel_scan,
+        (SELECT count(*)::int FROM public.scan_events
+          WHERE organization_id = $1 AND actor_user_id = $2 AND route_run_id = $3 AND route_stop_id = $4
+            AND device_id IN (SELECT id FROM devices) AND scan_type = 'stop_parcel' AND barcode = $7
+            AND metadata->>'scan_input_mode' = 'scanner' AND metadata->>'scan_reason_code' IS NULL) AS scanner_scan`,
+    [organizationId, driver.id, driver.routeRunId, driver.routeStopId, driver.parcels[0].barcode, reason,
+      driver.parcels[1]?.barcode ?? null]);
     return result;
   } finally {
     await db.end();
@@ -493,7 +498,7 @@ describe('FieldOps Android disposable fixture', () => {
     expect(diagnostics.location.fusedMockCleared).toBe(true);
   });
 
-  fixtureCase('parcel-scan', 'persists a manual parcel scan with enforcement off', async stage => {
+  async function openParcelScanner(stage) {
     await signIn(allowed, stage);
     stage('scan-baseline');
     const baseline = await writes(organizationId, allowed);
@@ -506,11 +511,16 @@ describe('FieldOps Android disposable fixture', () => {
     await visible(stop);
     stage('assigned-stop', 'tap');
     await element(stop).tap();
-    const { barcode } = allowed.parcels[0];
     const scan = by.id('mobile-v2-stop-scan-parcel').and(by.label('Scan parcel'));
     await scrollTo(scan, stage, 'scan-control', 'mobile-v2-stop-scan-parcel');
     stage('open-scan-sheet', 'tap', 'mobile-v2-stop-scan-parcel');
     await element(scan).tap();
+    return baseline;
+  }
+
+  fixtureCase('parcel-scan', 'persists a manual parcel scan with enforcement off', async stage => {
+    const baseline = await openParcelScanner(stage);
+    const { barcode } = allowed.parcels[0];
     stage('manual-code-control', 'toBeVisible');
     await visible(by.label('Type code'));
     stage('open-manual-code', 'tap');
@@ -526,6 +536,26 @@ describe('FieldOps Android disposable fixture', () => {
     await visible(by.id('mobile-v2-stop-scan-status').and(by.text(`Parcel ${barcode} is confirmed at this stop.`)));
     stage('scan-readback', 'toBe');
     expect((await writes(organizationId, allowed)).parcel_scan).toBe(baseline.parcel_scan + 1);
+  });
+
+  fixtureCase('scanner-wedge', 'records one stop parcel from the keyboard wedge with enforcement off', async stage => {
+    const baseline = await openParcelScanner(stage);
+    const { barcode } = allowed.parcels[1];
+    const inputId = 'mobile-v2-stop-scan-scanner-input';
+    const input = element(by.id(inputId));
+    stage('scanner-focus', 'toBeFocused', inputId);
+    await waitFor(input).toBeFocused().withTimeout(15_000);
+    stage('scanner-input', 'replaceText', inputId);
+    await input.replaceText(barcode);
+    stage('scanner-submit', 'tapReturnKey', inputId);
+    await input.tapReturnKey();
+    stage('scanner-confirmation', 'toBeVisible', 'mobile-v2-stop-scan-status');
+    await visible(by.id('mobile-v2-stop-scan-status').and(by.text(`Parcel ${barcode} is confirmed at this stop.`)));
+    stage('scanner-readback', 'toBe');
+    const after = await writes(organizationId, allowed);
+    expect(after.scanner_scan).toBe(baseline.scanner_scan + 1);
+    expect(after.scans).toBe(baseline.scans + 1);
+    expect(after.parcel_scan).toBe(baseline.parcel_scan);
   });
 
   fixtureCase('theme-switch-back',

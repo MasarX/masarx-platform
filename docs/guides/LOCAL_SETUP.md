@@ -1,8 +1,8 @@
 # Local development
 
-Use the Node.js version in the root [`.nvmrc`](../../.nvmrc) and run `npm ci --ignore-scripts` from the repository root. Use a disposable database and generated data for work that writes application state. Follow the [privacy rules](../../AGENTS.md#privacy).
+Use the Node.js version in the root [`.nvmrc`](../../.nvmrc) and run `npm ci --ignore-scripts` from the repository root. Use a disposable database and generated data for work that writes application state. Follow the [data safety and privacy rules](../../AGENTS.md#data-safety-and-privacy).
 
-Before pushing, install and verify the [shared pre-push privacy hook](../../DELIVERY.md#public-contribution-screening) from a trusted checkout of the default branch.
+Run lint, format, and targeted tests before pushing; see [DELIVERY.md](../../DELIVERY.md#checks).
 
 Run the application you are changing from the repository root.
 
@@ -15,6 +15,10 @@ Run the application you are changing from the repository root.
 | Landing site | `npm run dev:landing` |
 
 Use separate backend configuration for each isolated checkout. Verify the configured database and API target before seeding data, applying migrations, or running integration tests. The [testing guide](TESTING_GUIDE.md) identifies which suites require a backend.
+
+Run `npm run local:gc` from an isolated checkout to discard its local Supabase stack and Docker volumes. `npm run workspace:reset` performs the same teardown before clearing the workspace's local configuration and temporary files.
+
+The standalone local database scripts use a container name and ownership label derived from the worktree. They preserve legacy containers whose names contain only the workspace name because those names can be shared by several worktrees.
 
 The `privileged_session_assurance` feature flag controls whether the Data API requires authenticator verification for privileged sessions. When enabled, sign in to Console V2, Console, or Portal, then use the setup QR code or manual key to add the account to an authenticator app. Enter the six-digit code to finish setup or verify a subsequent sign-in. The Supabase Auth [configuration](../../supabase/config.toml) sets the password minimum for new and changed passwords.
 

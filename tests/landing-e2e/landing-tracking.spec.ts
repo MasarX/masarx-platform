@@ -339,6 +339,12 @@ test.describe("landing tracking", () => {
       .locator('[data-track-location-form] textarea[name="address_text"]')
       .evaluate((el) => (el instanceof HTMLTextAreaElement ? el.validationMessage : ""));
     expect(validationMessage).not.toHaveLength(0);
+    // #2575: the form reports the missing field inline, in the page language, not in a browser bubble.
+    const addressText = page.locator('[data-track-location-form] textarea[name="address_text"]');
+    await expect(addressText).toHaveAttribute("aria-invalid", "true");
+    await expect(addressText).toHaveAttribute("aria-describedby", "track-location-status");
+    await expect(addressText).toBeFocused();
+    await expect(page.locator('[data-track-location-status]')).toHaveText("Please fill in the highlighted required fields.");
     expect(requestCalls).toBe(1);
 
     await page.locator('[data-track-location-form] textarea[name="address_text"]').fill("Tower 4, gate B, service road");

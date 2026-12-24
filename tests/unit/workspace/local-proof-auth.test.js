@@ -156,41 +156,16 @@ describe('workspace local-proof-auth', () => {
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 
-  test('runProvisionDemoAccounts invokes the guarded local demo bootstrap with a relative manifest path', () => {
+  test('runProvisionDemoAccounts fails closed and points to the synthetic browser-role seeder', () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-local-proof-auth-'));
     const manifestPath = path.join(cwd, 'tmp', 'demo-accounts.json');
     writeJson(manifestPath, { users: [] });
 
-    const spawnSyncImpl = jest.fn(() => ({ status: 0, stdout: '', stderr: '' }));
-    const result = runProvisionDemoAccounts({
-      manifestPath,
-      password: 'EXAMPLE_PASSWORD',
-      env: { ENV_FILE: path.join('config', 'env', '.env.local') },
-      spawnSyncImpl,
-      cwd,
-    });
-
-    expect(result).toEqual({
-      code: 0,
-      manifestRel: path.join('tmp', 'demo-accounts.json'),
-    });
-    expect(spawnSyncImpl).toHaveBeenCalledWith(
-      process.execPath || 'node',
-      [
-        path.join('scripts', 'ops', 'provision-demo-accounts.js'),
-        '--out',
-        path.join('tmp', 'demo-accounts.json'),
-      ],
-      expect.objectContaining({
+    expect(() =>
+      runProvisionDemoAccounts({
+        manifestPath,
         cwd,
-        env: expect.objectContaining({
-          DEMO_ACCOUNTS_PROVISION_GUARD: 'enabled',
-          DEMO_PASSWORD: 'EXAMPLE_PASSWORD',
-        }),
       }),
-    );
-    const childArgs = spawnSyncImpl.mock.calls[0][1];
-    expect(childArgs).not.toContain('--password');
-    expect(childArgs).not.toContain('EXAMPLE_PASSWORD');
+    ).toThrow(/--bootstrap is unsupported.*scripts\/ci\/nightly-local\.cjs/);
   });
 });

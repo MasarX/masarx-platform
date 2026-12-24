@@ -5,7 +5,7 @@ import {
   formatMobileV2CurrencyCompact,
   formatMobileV2Eta,
   minutesSinceMs,
-  normalizeHubPickupCode,
+  normalizeFieldOpsDigits,
 } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 
 describe("mobile v2 ops helpers", () => {
@@ -16,7 +16,7 @@ describe("mobile v2 ops helpers", () => {
     ["٠1۲٣٤5", "012345"],
     [" ٠١٢x٣ ", " 012x3 "],
   ])("normalizes pickup digits in %j while preserving other characters", (input, expected) => {
-    expect(normalizeHubPickupCode(input)).toBe(expected);
+    expect(normalizeFieldOpsDigits(input)).toBe(expected);
   });
 
   describe("formatMobileV2Eta", () => {

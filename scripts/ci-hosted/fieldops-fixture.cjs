@@ -408,6 +408,22 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
       assert.equal(value.ok, true);
     };
     const proof = () => 'fieldops-ci/' + driver.id + '/' + randomUUID() + '.jpg';
+    const registerEvidence = async (folder) => {
+      const storageKey = `${organizationId}/${folder}/${randomUUID()}.jpg`;
+      const { rows: [registered] } = await db.query(
+        'SELECT * FROM api.register_mobile_artifact_v1($1::jsonb)',
+        [JSON.stringify({
+          organization_id: organizationId,
+          storage_bucket: 'fieldops-evidence',
+          storage_key: storageKey,
+          mime_type: 'image/jpeg',
+          size_bytes: 1024,
+          source_system: 'fieldops_mobile_v2',
+        })],
+      );
+      assert(registered?.artifact_id);
+      return storageKey;
+    };
 
     stage('read generated driver onboarding requirements');
     const { policy, requirements } = await readback();
@@ -422,13 +438,17 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
       ['CI-' + vehicleRef.slice(0, 6), 'C' + vehicleRef, '2026', 'Fixture vehicle', proof()]);
 
     stage('submit generated vehicle angle photos');
-    const photos = Object.fromEntries(policy.vehicle_photo_angles.map(angle => [angle, proof()]));
+    const photos = {};
+    for (const angle of policy.vehicle_photo_angles) {
+      photos[angle] = await registerEvidence('vehicle-photos/' + angle);
+    }
     await write('SELECT api.submit_fieldops_vehicle_photos_v1($1, $2) AS value', [photos]);
 
     if (requirements.cleaning_required) {
       stage('attest the configured cleaning items');
       const cleaningItems = policy.cleaning_items.map(item => typeof item === 'string' ? item : item.id);
-      await write('SELECT api.record_fieldops_cleaning_check_v1($1, $2, $3) AS value', [cleaningItems, proof()]);
+      const cleaningKey = await registerEvidence('cleaning/' + driver.routeRunId);
+      await write('SELECT api.record_fieldops_cleaning_check_v1($1, $2, $3) AS value', [cleaningItems, cleaningKey]);
     }
 
     stage('clear the generated driver pre-shift gate');

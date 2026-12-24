@@ -7,6 +7,7 @@ const { projects, specs, testMatch, describeCase } = require('./signed-in-journe
 const { RUNNER_TEMP, GITHUB_STEP_SUMMARY } = process.env;
 
 module.exports = defineConfig({
+  globalTimeout: require('./test-deadlines.cjs').runnerDeadline('signed-in-browser'),
   testDir: join(__dirname, '../../tests/e2e'),
   testMatch,
   projects,

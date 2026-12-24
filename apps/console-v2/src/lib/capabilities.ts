@@ -29,6 +29,7 @@
 //   * keeps seed-raw alignment enforced in tests/lint instead of importing
 //     seed-raw into production source.
 
+import { formatCapabilityLabel as formatSharedCapabilityLabel } from '@masarx/config/capability-labels/format';
 import { englishT, fill, type Translate } from './i18n-catalog';
 
 /**
@@ -219,27 +220,14 @@ export function hasWildcardCapability(
   return false;
 }
 
-function titleCasePhrase(value: string): string {
-  return value.replace(/\b[a-z]/g, (match) => match.toUpperCase());
-}
-
-// Labels come from the capabilities catalog (lib/seed-raw/i18n/areas).
-// A key the catalog does not name falls back to its own words. `t` defaults to English
-// for code outside React; components pass the active-locale `t`.
+// The one formatter, shared with the Next.js apps (@masarx/config, #2319); labels come from the
+// capabilities catalog. `t` defaults to English for code outside React; components pass the active-locale `t`.
 export function formatCapabilityLabel(
   capability: string | null | undefined,
   options: { titleCase?: boolean } = {},
   t: Translate = englishT,
 ): string {
-  const raw = String(capability ?? '').trim();
-  if (!raw) return t(options.titleCase ? 'capabilities.fallbackTitle' : 'capabilities.fallback');
-  const derived = raw
-    .split('.')
-    .map((part) => part.replace(/_/g, ' '))
-    .filter(Boolean)
-    .join(' ');
-  const phrase = raw.split('.').length === 2 ? t(`capabilities.labels.${raw}`, derived) : derived;
-  return options.titleCase ? titleCasePhrase(phrase) : phrase;
+  return formatSharedCapabilityLabel(capability, options, t);
 }
 
 export function formatCapabilityRequirement(capability: string | null | undefined, t: Translate = englishT): string {

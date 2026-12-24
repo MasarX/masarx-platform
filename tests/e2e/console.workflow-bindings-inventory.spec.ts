@@ -76,7 +76,8 @@ test.describe("workflow bindings inventory", () => {
         timeout: 60_000,
       });
 
-      // Wait for either the bindings table or an error marker
+      // Both sections render open by default. Never click a section title to "activate" it:
+      // the title is the collapse toggle, so a click after hydration hides the table.
       const bindingsTable = page.locator(
         '[data-testid="console-workflow-bindings-bindings-table"]',
       );
@@ -86,22 +87,17 @@ test.describe("workflow bindings inventory", () => {
       const errorMarker = page.locator(
         '[data-testid="console-workflow-bindings-error"]',
       );
-
-      // Activate the bindings tab if not already visible
-      if (!(await bindingsTable.isVisible().catch(() => false))) {
-        const bindingsTab = page.getByText("Bindings", { exact: true }).last();
-        if (await bindingsTab.isVisible().catch(() => false)) {
-          await bindingsTab.click();
-        }
-      }
+      const inventoryErrorMarker = page.locator(
+        '[data-testid="console-workflow-bindings-inventory-error"]',
+      );
 
       await expect(
         bindingsTable.or(errorMarker).first(),
       ).toBeVisible({ timeout: 30_000 });
 
-      if (await errorMarker.isVisible().catch(() => false)) {
+      if (await errorMarker.isVisible()) {
         const errorText =
-          (await errorMarker.textContent().catch(() => null))?.trim() ??
+          (await errorMarker.textContent())?.trim() ||
           "Unknown workflow bindings error.";
         throw new Error(
           `Workflow bindings workspace rendered an error state: ${errorText}`,
@@ -126,14 +122,15 @@ test.describe("workflow bindings inventory", () => {
       const uiRows = tableBody.locator("tr");
       await expect(uiRows, "UI binding row count should match DB binding count").toHaveCount(dbBindings.length);
 
-      // --- Activate and assert inventory tab ---
-      if (!(await inventoryTable.isVisible().catch(() => false))) {
-        const inventoryTab = page
-          .getByText("Business action inventory", { exact: true })
-          .first();
-        if (await inventoryTab.isVisible().catch(() => false)) {
-          await inventoryTab.click();
-        }
+      // --- Assert inventory section ---
+      await expect(inventoryTable.or(inventoryErrorMarker).first()).toBeVisible();
+      if (await inventoryErrorMarker.isVisible()) {
+        const errorText =
+          (await inventoryErrorMarker.textContent())?.trim() ||
+          "Unknown workflow inventory error.";
+        throw new Error(
+          `Workflow bindings inventory rendered an error state: ${errorText}`,
+        );
       }
       await expect(inventoryTable).toBeVisible();
       {

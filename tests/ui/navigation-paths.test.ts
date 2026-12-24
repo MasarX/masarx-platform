@@ -35,6 +35,17 @@ describe("navigation paths", () => {
     );
   });
 
+  test.each([
+    ["/insights/decisions", "/resources/decision_log"],
+    ["/insights/audit", "/security/audit-logs"],
+    ["/integrations/mapping", "/resources/mapping_configs"],
+    ["/insights/decisions/archive", "/insights/decisions/archive"],
+    ["/integrations/mappings/new", "/integrations/mappings/new"],
+  ])("normalizes shared navigation for %s without losing filters", (href, expected) => {
+    expect(normalizeAppHref(href)).toBe(expected);
+    expect(normalizeAppHref(`${href}?id=42#details`, "/console")).toBe(`${expected}?id=42#details`);
+  });
+
   test("normalizeAppHref dedupes leading segments and basePath doubles", () => {
     expect(normalizeAppHref("resources/shipments", "/console")).toBe(
       "/resources/shipments"

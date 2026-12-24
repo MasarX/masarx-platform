@@ -312,6 +312,7 @@ test('DEV browser report uses the locked install policy and uploads only the red
     path: '${{ runner.temp }}/dev-e2e-report.json',
     'if-no-files-found': 'error',
     'retention-days': 1,
+    'include-hidden-files': false,
   });
   const config = read('playwright.dev-report.config.ts');
   expect(config).toContain('trace: "off", screenshot: "off", video: "off"');

@@ -1,10 +1,11 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 const lintScript = path.join(repoRoot, 'scripts', 'tooling', 'lint-frontend.js');
-const tmpParent = path.join(repoRoot, 'apps', 'console', 'app');
+let tmpRoot;
 let tmpDir;
 
 function runLintFrontend({ timeoutMs = 30_000, scanRoots = [tmpDir] } = {}) {
@@ -31,13 +32,17 @@ function createLintCase(label, ext) {
 
 describe('lint-frontend app-context imports', () => {
   beforeAll(() => {
-    tmpDir = fs.mkdtempSync(path.join(tmpParent, '__lint_tmp__'));
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-frontend-'));
+    tmpDir = path.join(tmpRoot, 'apps', 'console', 'app', 'fixture');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, 'apps', 'console', 'app', 'app-context.ts'),
+      path.join(tmpDir, '..', 'app-context.ts'),
+    );
   });
 
   afterAll(() => {
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    } catch {}
+    if (tmpRoot) fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   test('fails when app-context relative import cannot be resolved', () => {

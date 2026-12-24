@@ -26,6 +26,7 @@ function hostedJourneyConfig() {
   const web = path.join(backend, "fieldops-web");
   const viewports = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
   return defineConfig({
+    globalTimeout: require('./scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('signed-in-browser'),
     testDir: "./tests/fieldops-e2e",
     testMatch: "**/fieldops-driver-smoke.spec.ts",
     ...hostedBrowserDefaults,
@@ -69,6 +70,7 @@ function hostedShipmentJourneyConfig() {
   ];
   const publicServerEnv = { DATABASE_URL: "", DATABASE_URL_DIRECT: "", SUPABASE_SERVICE_ROLE_KEY: "" };
   return defineConfig({
+    globalTimeout: require('./scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('signed-in-browser'),
     ...hostedBrowserDefaults,
     testDir: "./tests/e2e",
     outputDir: path.join(temp, "shipment-journey-results"),
@@ -185,10 +187,10 @@ function positiveTimeout(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-const globalTimeout = positiveTimeout(process.env.FIELDOPS_E2E_GLOBAL_TIMEOUT_MS, 0);
 const jsonReport = process.env.FIELDOPS_E2E_JSON_REPORT?.trim();
 
 export default hostedShipmentJourney ? hostedShipmentJourneyConfig() : hostedJourney ? hostedJourneyConfig() : defineConfig({
+  globalTimeout: require('./scripts/ci-hosted/test-deadlines.cjs').runnerDeadline('extended-tests'),
   testDir: "./tests/fieldops-e2e",
   projects: runPwaSmoke ? [
     { name: "fieldops-android-web", testMatch: /pwa\.spec\.ts/, use: { ...devices["Pixel 7"] } },
@@ -200,7 +202,6 @@ export default hostedShipmentJourney ? hostedShipmentJourneyConfig() : hostedJou
     use: { browserName: "chromium" },
   }],
   timeout: positiveTimeout(process.env.FIELDOPS_E2E_TEST_TIMEOUT_MS, 90_000),
-  ...(globalTimeout ? { globalTimeout } : {}),
   // Same-renderer visual baselines (mobile-v2-visual-baseline.spec.ts) live
   // under __screenshots__/ with a flat, platform-agnostic name so each is a
   // single committed reference PNG.

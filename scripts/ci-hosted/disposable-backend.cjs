@@ -2,19 +2,23 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  completePins, configureHostedDatabase, disableHostedAutovacuum, hostedStackPorts, imageGuard,
-  installHostedCli, migrationInventory, verifyHostedDatabaseInit, writeHostedStackConfig,
+  cleanupHostedTmpfsDir, completePins, configureHostedDatabase, configureHostedEphemeralTuning,
+  disableHostedAutovacuum, hostedStackPorts, imageGuard, installHostedCli, isDisposableHostedCi,
+  migrationInventory, prepareHostedTmpfsVolume, verifyHostedDatabaseInit, writeHostedStackConfig,
 } = require('./backend.cjs');
+const { isReplayRequested, buildReplayBinding, restoreReplayVolume, verifyReplayArtifact } = require('./database-replay.cjs');
+const { git } = require('./target-policy.cjs');
 const { prepareImages } = require('./images.cjs');
 const { readHostedIntegrationPins } = require('../edge/runtime-image-contract.cjs');
 const { functionsForDeploy, loadRegistry } = require('../edge/functions-registry.js');
 const { rendererInvocationEnvironment } = require('./integration.cjs');
 const { run } = require('./process.cjs');
 const { ClassifiedFailure, failureClass } = require('./diagnostics.cjs');
+const { captureIntegrationEdge } = require('./stack-diagnostics.cjs');
 const { checkDockerBindings, stackEnvironment } = require('../ci/nightly-local.cjs');
 const { loadLaneConfig, readSupabaseConfig } = require('../ops/ci/cloud-pool-db-local.js');
 const { readDisposableInviteCallback } = require('../../apps/shared/tenant-user-invite-origin');
@@ -22,6 +26,11 @@ const { createEdgeDbJwt, isJwtSignedWithSecret } = require('../ops/workspace/edg
 
 const downloadSigner = 'ui-resource-download';
 const labelRenderer = 'label-renderer';
+const DETERMINISTIC_LOOPBACK_AUTH_SEED = 'masarx-fieldops-disposable-loopback-fixture-v1:127.0.0.1:54321';
+
+function deterministicLoopbackJwtSecret() {
+  return createHash('sha256').update(DETERMINISTIC_LOOPBACK_AUTH_SEED).digest('hex');
+}
 const env = {
   PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8',
   DOCKER_HOST: 'unix:///var/run/docker.sock', SUPABASE_TELEMETRY_DISABLED: 'true',
@@ -46,22 +55,56 @@ const describeFailure = (step, error) =>
   `Disposable backend: ${step} failed: ${error?.[commandName] ? error[commandName] + ' ' : ''}${failureClass(error)}`;
 
 async function stop(workdir) {
-  if (!fs.existsSync(workdir)) return;
-  const project = fs.readFileSync(path.join(workdir, 'project'), 'utf8');
-  assert.match(project, /^journey-[a-f0-9]{16}$/);
-  if (fs.existsSync(path.join(workdir, 'started'))) {
-    await quiet(path.join(workdir, 'bin', 'supabase'),
-      ['stop', '--workdir', workdir, '--no-backup'], env, 120_000);
-    const filter = ['--filter', `label=com.supabase.cli.project=${project}`, '--quiet'];
-    assert(!(await quiet('docker', ['ps', '--all', ...filter])).trim(), 'Project containers remain after stop');
-    assert(!(await quiet('docker', ['volume', 'ls', ...filter])).trim(), 'Project volumes remain after stop');
+  if (!fs.existsSync(workdir)) return true;
+  let step = 'stop: workspace';
+  try {
+    const project = fs.readFileSync(path.join(workdir, 'project'), 'utf8');
+    assert.match(project, /^journey-[a-f0-9]{16}$/);
+    const tmpfsFile = path.join(workdir, 'shm-volume.json');
+    if (fs.existsSync(path.join(workdir, 'started'))) {
+      step = 'stop: stack';
+      await quiet(path.join(workdir, 'bin', 'supabase'),
+        ['stop', '--workdir', workdir, '--no-backup'], env, 120_000);
+      const filter = ['--filter', `label=com.supabase.cli.project=${project}`];
+      step = 'stop: container check';
+      assert(!(await quiet('docker', ['ps', '--all', ...filter, '--quiet'])).trim(), 'Project containers remain after stop');
+      if (fs.existsSync(tmpfsFile)) {
+        // Docker volume prune skips volumes with mount options, so the CLI keeps the bind-backed replay volume.
+        step = 'stop: database tmpfs volume';
+        const volume = (await quiet('docker',
+          ['volume', 'ls', ...filter, '--filter', 'label=com.masarx.ci.tmpfs=true', '--quiet'])).trim();
+        if (volume) {
+          assert.equal(volume, 'supabase_db_' + project, 'Unexpected RAM-backed project volume');
+          await quiet('docker', ['volume', 'rm', volume]);
+        }
+      }
+      step = 'stop: volume check';
+      assert(!(await quiet('docker', ['volume', 'ls', ...filter, '--quiet'])).trim(), 'Project volumes remain after stop');
+    }
+    if (fs.existsSync(path.join(workdir, 'network'))) {
+      step = 'stop: network';
+      const networks = await quiet('docker', ['network', 'ls', '--format', '{{.Name}}']);
+      if (networks.trim().split('\n').includes(project)) await quiet('docker', ['network', 'rm', project]);
+    }
+    if (fs.existsSync(tmpfsFile)) {
+      step = 'stop: database tmpfs directory';
+      const { shmDir, image } = JSON.parse(fs.readFileSync(tmpfsFile, 'utf8'));
+      if (shmDir) {
+        await cleanupHostedTmpfsDir({
+          shmDir, image,
+          checked: (command, args, _cmdEnv, timeout, options) => quiet(command, args, env, timeout, options),
+          env, fsImpl: fs,
+        });
+      }
+    }
+    step = 'stop: workspace';
+    fs.rmSync(workdir, { recursive: true });
+  } catch (error) {
+    console.error(describeFailure(step, error));
+    return false;
   }
-  if (fs.existsSync(path.join(workdir, 'network'))) {
-    const networks = await quiet('docker', ['network', 'ls', '--format', '{{.Name}}']);
-    if (networks.trim().split('\n').includes(project)) await quiet('docker', ['network', 'rm', project]);
-  }
-  fs.rmSync(workdir, { recursive: true });
   console.log('Disposable backend teardown: PASS');
+  return true;
 }
 
 function disposableAuthConfig(workdir, jwtSecret) {
@@ -84,20 +127,61 @@ function disposableAuthConfig(workdir, jwtSecret) {
   return [...auth, '[auth.email.template.recovery]', 'content_path = "./' + templatePath + '"'];
 }
 
-async function checkEdgeHealth(url, name, headers) {
-  const { dev_smoke: smoke } = require('../../config/edge/functions.json');
-  const { method, status: expectedStatus, field, value } = smoke[name];
-  const result = await fetch(`${url}/functions/v1/${name}`, {
-    method, headers, redirect: 'error', signal: AbortSignal.timeout(5_000),
-  });
-  if (result.status !== expectedStatus) {
-    await result.body?.cancel();
-    throw new ClassifiedFailure('Edge function health check failed', `HTTP ${result.status}`);
+async function rendererCounters(project, since) {
+  try {
+    const { edgeLogs, gatewayLogs, lifecycle } = await captureIntegrationEdge({ project, env, since });
+    // Docker events use --since, but the classified logs also include earlier startup messages.
+    const start = Date.parse(since);
+    const count = (rows, kind) => rows?.filter(row => row.kind === kind && Date.parse(row.at) >= start).length;
+    const exits = service => lifecycle?.filter(row => row.service === service && row.action === 'die').length;
+    return {
+      gatewayTimeouts: count(gatewayLogs, 'upstream_timeout'),
+      workerBootFailures: count(edgeLogs, 'worker_boot'),
+      workerShutdowns: count(edgeLogs, 'worker_shutdown'),
+      edgeExits: exits('edge'),
+      gatewayExits: exits('gateway'),
+    };
+  } catch {
+    // Omit unavailable counters and preserve the probe failure.
+    return {};
   }
-  assert((await result.json())?.[field] === value, 'Unexpected Edge function health response');
 }
 
-async function start(workdir, withDownloadSigner, requestedFunctions) {
+async function checkEdgeHealth(url, name, headers, project) {
+  const { dev_smoke: smoke } = require('../../config/edge/functions.json');
+  const { method, status: expectedStatus, field, value } = smoke[name];
+  const since = new Date().toISOString();
+  const started = performance.now();
+  let phase = 'await-headers';
+  let status;
+  try {
+    const result = await fetch(`${url}/functions/v1/${name}`, {
+      method, headers, redirect: 'error', signal: AbortSignal.timeout(5_000),
+    });
+    phase = 'check-status';
+    assert(Number.isInteger(result.status) && result.status >= 100 && result.status <= 599);
+    status = result.status;
+    if (status !== expectedStatus) {
+      phase = 'cancel-body';
+      await result.body?.cancel();
+      phase = 'check-status';
+      throw new ClassifiedFailure('Edge function health check failed', `HTTP ${status}`);
+    }
+    phase = 'read-json';
+    const body = await result.json();
+    phase = 'check-body';
+    assert(body?.[field] === value, 'Unexpected Edge function health response');
+  } catch (error) {
+    if (name === labelRenderer) {
+      const elapsedMs = Math.round(performance.now() - started);
+      const counters = await rendererCounters(project, since);
+      console.error('Disposable backend: label renderer probe ' + JSON.stringify({ phase, elapsedMs, status, ...counters }));
+    }
+    throw error;
+  }
+}
+
+async function start(workdir, withDownloadSigner, requestedFunctions, { deterministicLoopbackAuth = false } = {}) {
   let guard;
   let step = 'prepare: configuration';
   try {
@@ -115,6 +199,10 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     const withLabelWorker = withLabelRenderer && edgeFunctions.includes('api-caller');
     const services = withEdgeRuntime ? ['postgrest', 'edge-runtime'] : ['postgrest'];
     const withInviteMailbox = Boolean(readDisposableInviteCallback());
+    if (deterministicLoopbackAuth) {
+      assert(isDisposableHostedCi(process.env) && !withDownloadSigner && edgeFunctions.length === 0 && !withInviteMailbox,
+        'Deterministic loopback auth is only allowed for isolated 127.0.0.1 disposable fixtures');
+    }
     if (withInviteMailbox) services.push('mailpit');
     const integrationPins = readHostedIntegrationPins();
     const pins = [...dbPins, ...services.map(role => {
@@ -126,6 +214,25 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     const { exclude, psqlClientMajor } = loadLaneConfig();
     const { major } = readSupabaseConfig();
     assert.equal(String(major), String(psqlClientMajor));
+    const databasePin = dbPins.find(pin => pin.role === 'database');
+    const restoreReplay = isReplayRequested(process.env);
+    const migrationSource = path.resolve('supabase/migrations');
+    const migrationFiles = fs.readdirSync(migrationSource).filter(name => name.endsWith('.sql')).sort();
+    let replay;
+    if (restoreReplay) {
+      const { RUNNER_TEMP, GITHUB_SHA, GITHUB_RUN_ID, DATABASE_REPLAY_SHA256 } = process.env;
+      assert(path.isAbsolute(RUNNER_TEMP || '') && /^[a-f0-9]{40}$/.test(GITHUB_SHA || '')
+        && git(['rev-parse', 'HEAD']).trim() === GITHUB_SHA && /^[1-9]\d*$/.test(GITHUB_RUN_ID || '')
+        && /^[a-f0-9]{64}$/.test(DATABASE_REPLAY_SHA256 || ''),
+      'Missing exact hosted database replay source');
+      replay = {
+        directory: path.join(RUNNER_TEMP, 'database-replay'),
+        expectedSha256: DATABASE_REPLAY_SHA256,
+        binding: buildReplayBinding({
+          commit: GITHUB_SHA, runId: GITHUB_RUN_ID, migrationSource, migrationFiles, image: databasePin.image_id,
+        }),
+      };
+    }
 
     step = 'prepare: workspace';
     fs.mkdirSync(workdir, { mode: 0o700 });
@@ -139,11 +246,12 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
     const ports = await hostedStackPorts(undefined, withInviteMailbox);
     step = 'prepare: Docker data root';
     const dockerRoot = (await quiet('docker', ['info', '--format', '{{.DockerRootDir}}'])).trim();
+    const imageSummary = {};
     const imageFailures = [];
     const [cliResult, imagesResult] = await Promise.allSettled([
       installHostedCli(quiet, env, workdir, bin),
       prepareImages(pins, { env, checked: quiet, timed: (_, action) => action(),
-        summary: {}, dockerRoot, quiet: true, onImageFailure(pin, error) {
+        summary: imageSummary, dockerRoot, cacheRoot: process.env.RUNNER_TEMP, quiet: true, onImageFailure(pin, error) {
           const image = /^[a-z0-9]+(?:[._/-][a-z0-9]+)*$/.test(pin.image) ? pin.image : 'unknown';
           imageFailures.push(describeFailure(`prepare: image ${image}`, error));
         } }),
@@ -156,8 +264,10 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       for (const message of imageFailures) console.error(message);
       return false;
     }
+    const cachedImages = imageSummary.images.filter(({ served }) => served === 'cache').length;
+    console.log(`Disposable backend image archives: ${cachedImages}/${pins.length} loaded from cache`);
     step = 'start: stack configuration';
-    const jwtSecret = randomBytes(32).toString('hex');
+    const jwtSecret = deterministicLoopbackAuth ? deterministicLoopbackJwtSecret() : randomBytes(32).toString('hex');
     const edgeEnv = withEdgeRuntime ? {
       EDGE_SUPABASE_URL: 'http://kong:8000',
       EDGE_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${ports.apiPort}`,
@@ -205,6 +315,23 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       assert.equal(new URL(values.DATABASE_URL).port, String(ports.dbPort));
       assert.equal(new URL(values.SUPABASE_URL).port, String(ports.apiPort));
     };
+    if (restoreReplay) {
+      step = 'start: database replay verify';
+      await verifyReplayArtifact(replay.directory, replay.binding, replay.expectedSha256);
+      step = 'start: database tmpfs volume';
+      const tmpfsVolume = await prepareHostedTmpfsVolume({
+        checked: (command, args, _cmdEnv, timeout, options) => quiet(command, args, env, timeout, options),
+        env: process.env, volume: databaseContainer, project, image: databasePin.runtimeId, fsImpl: fs,
+      });
+      if (tmpfsVolume.enabled) {
+        fs.writeFileSync(path.join(workdir, 'shm-volume.json'),
+          JSON.stringify({ shmDir: tmpfsVolume.shmDir, image: databasePin.runtimeId }), { mode: 0o600 });
+      }
+      step = 'start: database replay restore';
+      await restoreReplayVolume({
+        checked: quiet, env, volume: databaseContainer, image: databasePin.runtimeId, directory: replay.directory,
+      });
+    }
     step = 'start: database stack';
     fs.writeFileSync(path.join(workdir, 'started'), '');
     await launch(exclude);
@@ -218,23 +345,30 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       'PGPASSWORD="$POSTGRES_PASSWORD" exec psql "$@"', 'sh', '--host=127.0.0.1', '--username=supabase_admin',
       '--dbname=postgres', '--no-psqlrc', '--no-password', '--quiet', '--tuples-only', '--no-align',
       '--set=ON_ERROR_STOP=1', ...sql.flatMap(statement => ['-c', statement])]);
-    step = 'start: from-zero migration replay';
+    step = restoreReplay ? 'start: restored migration verification' : 'start: from-zero migration replay';
     await db.connect();
     try {
-      const history = await db.query("SELECT to_regclass('supabase_migrations.schema_migrations') AS history");
-      if (history.rows[0].history) {
-        const migrations = await db.query('SELECT count(*)::int AS count FROM supabase_migrations.schema_migrations');
-        assert.equal(migrations.rows[0].count, 0);
+      if (!restoreReplay) {
+        const history = await db.query("SELECT to_regclass('supabase_migrations.schema_migrations') AS history");
+        if (history.rows[0].history) {
+          const migrations = await db.query('SELECT count(*)::int AS count FROM supabase_migrations.schema_migrations');
+          assert.equal(migrations.rows[0].count, 0);
+        }
       }
       await disableHostedAutovacuum(initial.DATABASE_URL, ports.dbPort, admin, db);
+      if (isDisposableHostedCi(process.env)) {
+        await configureHostedEphemeralTuning(initial.DATABASE_URL, ports.dbPort, admin, db, { env: process.env });
+      }
       await configureHostedDatabase(admin, db, false);
-      const migrations = path.join(workdir, 'supabase', 'migrations');
-      fs.rmdirSync(migrations);
-      fs.symlinkSync(path.resolve('supabase/migrations'), migrations, 'dir');
-      await cliRun(['migration', 'up', '--local'], 600_000);
+      if (!restoreReplay) {
+        const migrations = path.join(workdir, 'supabase', 'migrations');
+        fs.rmdirSync(migrations);
+        fs.symlinkSync(migrationSource, migrations, 'dir');
+        await cliRun(['migration', 'up', '--local'], 600_000);
+      }
       const applied = await db.query('SELECT version FROM supabase_migrations.schema_migrations ORDER BY version');
-      assert.deepEqual(applied.rows.map(row => row.version), migrationInventory(fs.readdirSync(migrations)));
-      console.log(`Disposable backend replay: ${applied.rowCount} migrations`);
+      assert.deepEqual(applied.rows.map(row => row.version), migrationInventory(migrationFiles));
+      console.log(`Disposable backend replay${restoreReplay ? ' restored' : ''}: ${applied.rowCount} migrations`);
       if (withLabelWorker) {
         step = 'start: local label provider';
         const invokeUrl = edgeEnv.EDGE_SUPABASE_URL + '/functions/v1/' + labelRenderer;
@@ -260,6 +394,9 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       stackEnvironment(await status());
     const values = { DATABASE_URL, DATABASE_URL_DIRECT, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY };
     assertPorts(values);
+    if (deterministicLoopbackAuth) {
+      assert.equal(new URL(SUPABASE_URL).hostname, '127.0.0.1', 'Deterministic loopback auth requires 127.0.0.1');
+    }
     assert(isJwtSignedWithSecret(SUPABASE_ANON_KEY, jwtSecret), 'Unexpected anon signing key');
     assert(isJwtSignedWithSecret(SUPABASE_SERVICE_ROLE_KEY, jwtSecret), 'Unexpected service signing key');
     assert.notEqual(SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY);
@@ -290,7 +427,7 @@ async function start(workdir, withDownloadSigner, requestedFunctions) {
       // The gateway accepts this JWT. The worker must reject the missing invocation token.
       await checkEdgeHealth(SUPABASE_URL, labelRenderer, {
         apikey: SUPABASE_ANON_KEY, authorization: `Bearer ${edgeEnv.LABEL_RENDERER_GATEWAY_JWT}`,
-      });
+      }, project);
       console.log('Label renderer health: PASS');
     }
     step = 'start: connection binding';
@@ -320,18 +457,31 @@ async function main() {
   'Disposable backend requires a Linux GitHub-hosted job');
   const workdir = path.join(RUNNER_TEMP, 'disposable-backend');
   const [command, ...options] = process.argv.slice(2);
-  const withDownloadSigner = options[0] === '--download-signer';
-  const edgeFunctions = withDownloadSigner ? options.slice(1) : options;
+  let withDownloadSigner = false;
+  let deterministicLoopbackAuth = false;
+  let index = 0;
+  while (index < options.length && options[index].startsWith('-')) {
+    if (options[index] === '--download-signer' && !withDownloadSigner) {
+      withDownloadSigner = true;
+    } else if (options[index] === '--deterministic-loopback-auth' && !deterministicLoopbackAuth) {
+      deterministicLoopbackAuth = true;
+    } else {
+      break;
+    }
+    index += 1;
+  }
+  const edgeFunctions = options.slice(index);
   if (command === 'start' && edgeFunctions.every(name => !name.startsWith('-'))) {
-    if (!await start(workdir, withDownloadSigner, edgeFunctions)) process.exitCode = 1;
-  } else if (command === 'stop' && options.length === 0) await stop(workdir);
-  else {
-    const usage = 'start [--download-signer] [edge-function ...] or stop';
+    if (!await start(workdir, withDownloadSigner, edgeFunctions, { deterministicLoopbackAuth })) process.exitCode = 1;
+  } else if (command === 'stop' && options.length === 0) {
+    if (!await stop(workdir)) process.exitCode = 1;
+  } else {
+    const usage = 'start [--download-signer] [--deterministic-loopback-auth] [edge-function ...] or stop';
     throw new ClassifiedFailure(`Expected ${usage}`, `expected ${usage}`);
   }
 }
 
-module.exports = { disposableAuthConfig };
+module.exports = { deterministicLoopbackJwtSecret, disposableAuthConfig };
 if (require.main === module) main().catch(error => {
   const command = process.argv[2];
   const step = command === 'start' || command === 'stop' ? command : 'command';

@@ -44,16 +44,21 @@ function writeSummary(targetPath, payload) {
 async function runUiResourcePreflight({ argv = process.argv.slice(2) } = {}) {
   const args = parseArgs(argv);
   const maxWaitMs = readPositiveInt('DEPLOY_UI_READY_MAX_WAIT_MS', 120_000);
-  const retryDelayMs = readPositiveInt('DEPLOY_UI_READY_RETRY_DELAY_MS', 5_000);
   const perAttemptTimeoutMs = Math.max(5_000, Math.min(maxWaitMs, readPositiveInt('DEPLOY_UI_READY_REQUEST_TIMEOUT_MS', 15_000)));
-  const maxAttempts = Math.max(1, Math.ceil(maxWaitMs / Math.max(1, retryDelayMs)));
+  const limits = {
+    max_wait_ms: maxWaitMs,
+    retry_delay_ms: 0,
+    request_timeout_ms: perAttemptTimeoutMs,
+    max_attempts: 1,
+    full_gate_ran: false,
+  };
 
   try {
     const smoke = await runUiSurfaceSmoke({
       argv: [
         '--timeout-ms', String(perAttemptTimeoutMs),
-        '--max-attempts', String(maxAttempts),
-        '--retry-delay-ms', String(retryDelayMs),
+        '--max-attempts', String(limits.max_attempts),
+        '--retry-delay-ms', String(limits.retry_delay_ms),
       ],
       env: process.env,
     });
@@ -64,31 +69,27 @@ async function runUiResourcePreflight({ argv = process.argv.slice(2) } = {}) {
       ui_state: 'ready',
       failed_step: '',
       matched_text: '',
-      max_wait_ms: maxWaitMs,
-      retry_delay_ms: retryDelayMs,
-      request_timeout_ms: perAttemptTimeoutMs,
-      max_attempts: maxAttempts,
-      full_gate_ran: false,
+      ...limits,
       results: smoke.results || [],
     };
     const targetPath = writeSummary(args['summary-out'], summary);
     console.log(`[ui-resource-preflight] status=passed summary=${targetPath}`);
     return { summary, targetPath };
   } catch (error) {
+    const outputText = String(error?.message || error || '');
     const base = buildHostedUiGateSummary({
       status: 'failed',
       failedStep: 'ui_resource_preflight',
-      outputText: String(error?.message || error || ''),
+      outputText,
     });
     const summary = {
       ...base,
+      matched_text: base.matched_text || outputText.match(
+        /redirect count exceeded|fetch failed|timed out|timeout|aborted|socket hang up/i,
+      )?.[0] || '',
       failure_class: base.failure_class || 'resource-unavailable',
       ui_state: base.ui_state || 'resource-unavailable',
-      max_wait_ms: maxWaitMs,
-      retry_delay_ms: retryDelayMs,
-      request_timeout_ms: perAttemptTimeoutMs,
-      max_attempts: maxAttempts,
-      full_gate_ran: false,
+      ...limits,
       results: [],
     };
     const targetPath = writeSummary(args['summary-out'], summary);
