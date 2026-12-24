@@ -21,7 +21,7 @@ const messages: CatalogShape<typeof English> = {
       nobody: 'لا أحد',
       everyone: 'الجميع',
       percent: '{percent} من المستخدمين',
-      group: '{group} {percent}',
+      group: 'مجموعة {group} {percent}',
       estimate: 'نحو {percent} · {group}',
     },
     done: {

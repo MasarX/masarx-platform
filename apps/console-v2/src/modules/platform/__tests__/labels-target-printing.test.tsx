@@ -243,7 +243,9 @@ describe('LabelsModule', () => {
     await waitFor(() => {
       expect(reprintSpy).toHaveBeenCalledWith('lart_route_target_visible', { reason: 'operator_request' });
     });
-    expect((await screen.findAllByText('Print request lj_route_target_reprint_visible')).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText('Print request lj_route_target_reprint_visible')).length,
+    ).toBeGreaterThan(0);
     expect(screen.getAllByText('Saved label pending').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Previous saved label lart_route_target_visible').length).toBeGreaterThan(0);
     await user.click(screen.getByTestId('labels-tab-queue'));
