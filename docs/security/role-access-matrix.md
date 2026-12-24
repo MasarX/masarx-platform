@@ -16,6 +16,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Platform scope | A platform-scoped identity can read shipments and shipment actions across the organizations in the fixture. Individual operations still apply their capability or role checks. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 | Client scope | The signed-in client sees its shipments, recipients and shipment actions. Another client's shipments and recipients are excluded, including those in the same tenant. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 | Shipment create, Portal roles | `sender_user` and `client_admin` hold `shipments.create`. It adds a shipment in the caller's own client or sender scope with recipient, address and cash on delivery. Another sender, another client, another tenant, an inactive sender and a tenant-scoped holder are denied. It gives no edit, amend, cancel, status change or delete. Recipient details entered for a sender are kept separate from other senders' entries for the same phone number. | [Portal sender create pgTAP][portal-create] |
+| Shipment file import, Portal roles | `shipments.create` also accepts a file of shipments. Client and sender come from the session. Columns for status, tracking number, owner and record ids are ignored, and rows only add shipments. A caller reaches only the runs it prepared; another person's run, saved tenant mappings and every other import resource are denied. | [Portal import pgTAP][portal-import] |
 | Sender scope | The signed-in sender sees its shipments and their linked recipients, origin and destination addresses and shipment actions. The fixture excludes another sender's linked rows. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 
 ## Operational data and privileged callers
@@ -76,6 +77,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [manual-rls]: ../../tests/integration/rls-manual-review.test.js
 [ops-rls]: ../../tests/integration/security/rls-coverage.test.js
 [portal-create]: ../../supabase/tests/pgtap/0zz_portal_sender_shipment_create_v1.sql
+[portal-import]: ../../supabase/tests/pgtap/0zz_portal_shipment_import_permission.sql
 [postgrest]: ../../tests/integration/security/api-schema-boundary.test.js
 [public-ci]: ../../.github/workflows/public-ci.yml
 [public-execute]: ../../supabase/tests/pgtap/045b_public_function_execute.sql
