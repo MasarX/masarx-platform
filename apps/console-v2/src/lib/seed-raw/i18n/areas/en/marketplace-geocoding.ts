@@ -215,16 +215,10 @@ const messages = {
     },
   },
   participantApplications: {
-    chip: {
-      missing: '{category}/{value} (missing)',
-      status: 'status: {status}',
-      listing: 'listing: {status}',
-      compliance: 'compliance: {status}',
-    },
     docs: {
       unavailableTitle: 'Document request options are not available',
       unavailableHint: 'Request-docs review actions require configured document options before they can be used.',
-      intro: 'Request additional documents from the applicant. The application stays pending while the requested document list is recorded on the canonical participant request.',
+      intro: 'Request additional documents from the applicant. The application stays pending while you wait for them.',
       documents: 'Documents to request',
       note: 'Note to applicant',
       notePlaceholder: 'Optional context for the applicant',
@@ -261,8 +255,7 @@ const messages = {
     },
     reject: {
       hintBefore: 'Provide a rejection reason. The applicant (',
-      hintMiddle: ') will be notified and the saved decision writes',
-      hintAfter: ' alongside the decision row.',
+      hintMiddle: ') will be notified, and the reason is saved with the decision.',
       reason: 'Rejection reason',
       placeholder: 'Incomplete commercial registration, …',
       title: 'Reject application · {name}',
@@ -271,7 +264,7 @@ const messages = {
     partner: {
       readback: 'Approved partner readback',
       profile: 'Approved partner profile',
-      approveFirst: 'Approve this application to materialize the partner profile.',
+      approveFirst: 'Approve this application to create the partner profile.',
       denied: 'Approved partner profile details require marketplace access.',
       loading: 'Loading approved partner profile...',
       error: 'Could not load the approved partner profile.',
@@ -292,6 +285,8 @@ const messages = {
       reviewActions: 'Review actions',
     },
     action: {
+      approveNamed: 'Approve {name}',
+      review: 'Review',
       requestDocs: 'Request docs',
       requestAdditionalDocs: 'Request additional documents',
     },
@@ -341,8 +336,8 @@ const messages = {
       typesInQueue: 'participant types in queue',
     },
     filter: {
-      aria: 'Participant applications status filter',
-      all: 'all',
+      aria: 'Applications by status',
+      all: 'All',
     },
   },
   geocoding: {

@@ -35,9 +35,10 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
     expect(
       await screen.findByTestId('participant-applications-kpi-strip')
     ).toBeInTheDocument();
-    expect(screen.getByText('Pending')).toBeInTheDocument();
-    expect(screen.getByText('Approved')).toBeInTheDocument();
-    expect(screen.getByText('Rejected')).toBeInTheDocument();
+    const strip = within(screen.getByTestId('participant-applications-kpi-strip'));
+    expect(strip.getByText('Pending')).toBeInTheDocument();
+    expect(strip.getByText('Approved')).toBeInTheDocument();
+    expect(strip.getByText('Rejected')).toBeInTheDocument();
     // Status filter chips.
     expect(screen.getByTestId('participant-applications-status-all')).toBeInTheDocument();
     expect(screen.getByTestId('participant-applications-status-pending')).toBeInTheDocument();
@@ -178,7 +179,7 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
 
     expect(await screen.findByText(/No Reload Partner Org/i)).toBeInTheDocument();
     await waitFor(() => {
-      expect(document.querySelector('.dt__table tbody')?.textContent ?? '').toContain('pending');
+      expect(document.querySelector('.dt__table tbody')?.textContent ?? '').toContain('Pending');
     });
 
     const actionButtons = await waitFor(() => {
@@ -200,8 +201,8 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
         }),
       );
       const tableText = document.querySelector('.dt__table tbody')?.textContent ?? '';
-      expect(tableText).toContain('approved');
-      expect(tableText).not.toContain('pending');
+      expect(tableText).toContain('Approved');
+      expect(tableText).not.toContain('Pending');
     });
     expect(
       listSpy.mock.calls.filter(([key]) => key === 'marketplace_participant_requests').length,
@@ -278,7 +279,7 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
       expect(document.querySelector('.drawer')?.textContent ?? '').toContain(
         'Application · mpr_drawer_approve_001',
       );
-      expect(document.querySelector('.drawer')?.textContent ?? '').toContain('pending');
+      expect(document.querySelector('.drawer')?.textContent ?? '').toContain('Pending');
     });
 
     const drawer = document.querySelector('.drawer') as HTMLElement;
@@ -293,7 +294,7 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
       );
       const drawerText = document.querySelector('.drawer')?.textContent ?? '';
       expect(drawerText).toContain('Application · mpr_drawer_approve_001');
-      expect(drawerText).toContain('status: approved');
+      expect(drawerText).toContain('Approved');
       expect(drawerText).toContain('drawer_approve');
       expect(drawerText).toContain('org_drawer_approve_001');
       expect(drawerText).toContain('profile_drawer_approve_001');
@@ -415,12 +416,12 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
         }),
       );
       const drawerText = document.querySelector('.drawer')?.textContent ?? '';
-      expect(drawerText).toContain('status: approved');
+      expect(drawerText).toContain('Approved');
       expect(drawerText).toContain('Approved partner readback');
       expect(drawerText).toContain('Approved Partner Readback Co');
       expect(drawerText).toContain('profile_partner_readback_001');
       expect(drawerText).toContain('org_partner_readback_001');
-      expect(drawerText).toContain('curated_network');
+      expect(drawerText).toContain('Curated network');
     });
     expect(
       listSpy.mock.calls.filter(([key]) => key === 'marketplace_participants').length,
@@ -556,7 +557,7 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
       expect(document.querySelector('.drawer')?.textContent ?? '').toContain(
         'Application · mpr_drawer_reject_001',
       );
-      expect(document.querySelector('.drawer')?.textContent ?? '').toContain('pending');
+      expect(document.querySelector('.drawer')?.textContent ?? '').toContain('Pending');
     });
 
     const drawer = document.querySelector('.drawer') as HTMLElement;
@@ -574,7 +575,7 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
       );
       const drawerText = document.querySelector('.drawer')?.textContent ?? '';
       expect(drawerText).toContain('Application · mpr_drawer_reject_001');
-      expect(drawerText).toContain('status: rejected');
+      expect(drawerText).toContain('Rejected');
       expect(drawerText).toContain('DrawerRejectReadback');
     });
 
@@ -694,7 +695,7 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
     await waitFor(() => {
       const drawerText = document.querySelector('.drawer')?.textContent ?? '';
       expect(drawerText).toContain('Application · mpr_drawer_request_docs_001');
-      expect(drawerText).toContain('pending');
+      expect(drawerText).toContain('Pending');
     });
 
     const drawer = document.querySelector('.drawer') as HTMLElement;
@@ -723,7 +724,7 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
       );
       const drawerText = document.querySelector('.drawer')?.textContent ?? '';
       expect(drawerText).toContain('Application · mpr_drawer_request_docs_001');
-      expect(drawerText).toContain('status: pending');
+      expect(drawerText).toContain('Pending');
       expect(drawerText).toContain('Additional docs requested');
       expect(drawerText).toContain('Commercial registration');
       expect(drawerText).toContain('NetworkDocsReadback');
@@ -822,7 +823,7 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
     expect(bulkApprove).toBeDisabled();
     expect(bulkApprove).toHaveAttribute(
       'title',
-      'Application mpr_terminal_approved_001 is approved and cannot approve',
+      'Application mpr_terminal_approved_001 is Approved and cannot approve',
     );
     await user.click(bulkApprove).catch(() => undefined);
 
@@ -893,7 +894,7 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
     expect(await screen.findByText(/Bulk No Reload Partner Org/i)).toBeInTheDocument();
     await waitFor(() => {
       const tableText = document.querySelector('.dt__table tbody')?.textContent ?? '';
-      expect(tableText).toContain('pending');
+      expect(tableText).toContain('Pending');
     });
 
     const checkboxes = screen.getAllByLabelText('Select row');
@@ -910,8 +911,8 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
         }),
       );
       const tableText = document.querySelector('.dt__table tbody')?.textContent ?? '';
-      expect(tableText).toContain('approved');
-      expect(tableText).not.toContain('pending');
+      expect(tableText).toContain('Approved');
+      expect(tableText).not.toContain('Pending');
     });
     expect(
       listSpy.mock.calls.filter(([key]) => key === 'marketplace_participant_requests').length,
@@ -919,6 +920,42 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
 
     reviewSpy.mockRestore();
     listSpy.mockRestore();
+  });
+
+  it('counts each status view and names types and statuses in words', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ParticipantApplicationsModule />, { capabilities: FULL_CAPS });
+    await screen.findByText(/Swift Logistics/i);
+    const all = screen.getByRole('tab', { name: 'All 5' });
+    expect(all).toHaveAttribute('aria-selected', 'true');
+    const table = document.querySelector('.dt__table tbody') as HTMLElement;
+    expect(within(table).getAllByText('Operator').length).toBeGreaterThan(0);
+    expect(table.textContent).not.toMatch(/provider_tenant|partner_carrier|partner_fleet/);
+
+    await user.click(screen.getByRole('tab', { name: 'Pending 3' }));
+    expect(document.querySelectorAll('.dt__table tbody tr[data-row-key], .dt__table tbody .dt-row-actions')).toHaveLength(3);
+  });
+
+  it('approves from the row without opening the drawer', async () => {
+    const user = userEvent.setup();
+    const reviewSpy = vi
+      .spyOn(ds, 'marketplace_participant_request_review_apply_v1')
+      .mockImplementation(async ({ participant_request_id }) => ({
+        ok: true,
+        participant_request_readback: { id: participant_request_id, status: 'approved' },
+      }) as never);
+    renderWithProviders(<ParticipantApplicationsModule />, { capabilities: FULL_CAPS });
+    await user.click(await screen.findByRole('button', { name: 'Approve Swift Logistics' }));
+    await waitFor(() =>
+      expect(reviewSpy).toHaveBeenCalledWith(expect.objectContaining({ decision: 'approve' })),
+    );
+    expect(document.querySelector('.drawer')).toBeNull();
+  });
+
+  it('offers no row approval to a reader without review permission', async () => {
+    renderWithProviders(<ParticipantApplicationsModule />, { capabilities: READ_CAPS });
+    await screen.findByText(/Swift Logistics/i);
+    expect(screen.queryByRole('button', { name: /^Approve / })).not.toBeInTheDocument();
   });
 
   it('Approve row action surfaces the canonical RPC name in the toast', () => {

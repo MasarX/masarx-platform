@@ -218,16 +218,10 @@ const messages: CatalogShape<typeof English> = {
     },
   },
   participantApplications: {
-    chip: {
-      missing: '{category}/{value} (مفقود)',
-      status: 'الحالة: {status}',
-      listing: 'الإدراج: {status}',
-      compliance: 'الامتثال: {status}',
-    },
     docs: {
       unavailableTitle: 'خيارات طلب المستندات غير متاحة',
       unavailableHint: 'تتطلب إجراءات طلب المستندات ضبط خيارات المستندات قبل استخدامها.',
-      intro: 'اطلب مستندات إضافية من مقدم الطلب. يبقى الطلب قيد الانتظار بينما تُسجَّل قائمة المستندات المطلوبة في طلب المشارك المعتمد.',
+      intro: 'اطلب مستندات إضافية من مقدم الطلب. يبقى الطلب قيد الانتظار حتى وصولها.',
       documents: 'المستندات المطلوبة',
       note: 'ملاحظة لمقدم الطلب',
       notePlaceholder: 'سياق اختياري لمقدم الطلب',
@@ -264,8 +258,7 @@ const messages: CatalogShape<typeof English> = {
     },
     reject: {
       hintBefore: 'اذكر سبب الرفض. سيتم إشعار مقدم الطلب (',
-      hintMiddle: ') ويكتب القرار المحفوظ الحقل',
-      hintAfter: ' مع سجل القرار.',
+      hintMiddle: ')، ويُحفظ السبب مع القرار.',
       reason: 'سبب الرفض',
       placeholder: 'سجل تجاري غير مكتمل، …',
       title: 'رفض الطلب · {name}',
@@ -295,6 +288,8 @@ const messages: CatalogShape<typeof English> = {
       reviewActions: 'إجراءات المراجعة',
     },
     action: {
+      approveNamed: 'اعتماد {name}',
+      review: 'المراجعة',
       requestDocs: 'طلب مستندات',
       requestAdditionalDocs: 'طلب مستندات إضافية',
     },
@@ -344,7 +339,7 @@ const messages: CatalogShape<typeof English> = {
       typesInQueue: 'أنواع المشاركين في القائمة',
     },
     filter: {
-      aria: 'تصفية طلبات المشاركين حسب الحالة',
+      aria: 'الطلبات حسب الحالة',
       all: 'الكل',
     },
   },

@@ -42,9 +42,20 @@ const messages = {
       bank_account_letter: 'Bank account letter',
     },
     review_action: {
-      approve: 'approval',
-      reject: 'rejection',
-      request_additional_docs: 'a document request',
+      approve: 'approve',
+      reject: 'reject',
+      request_additional_docs: 'ask for documents',
+    },
+    marketplace_participant_review_reason: {
+      background_check_clear: 'Background check clear',
+      capacity_available: 'Capacity available',
+      qualification_gap: 'Qualification gap',
+      compliance_gap: 'Compliance gap',
+      duplicate_identity: 'Duplicate identity',
+      compliance_document_mismatch: 'Compliance document mismatch',
+      other: 'Other',
+      bulk_reject: 'Rejected in bulk',
+      request_additional_docs: 'Documents requested',
     },
     marketplace_offer_status: {
       pending: 'Pending',

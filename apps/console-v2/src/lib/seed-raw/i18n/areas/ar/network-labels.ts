@@ -44,9 +44,20 @@ const messages: CatalogShape<typeof English> = {
       bank_account_letter: 'خطاب الحساب البنكي',
     },
     review_action: {
-      approve: 'القبول',
+      approve: 'الاعتماد',
       reject: 'الرفض',
       request_additional_docs: 'طلب المستندات',
+    },
+    marketplace_participant_review_reason: {
+      background_check_clear: 'فحص الخلفية سليم',
+      capacity_available: 'السعة متاحة',
+      qualification_gap: 'نقص في المؤهلات',
+      compliance_gap: 'نقص في الامتثال',
+      duplicate_identity: 'هوية مكررة',
+      compliance_document_mismatch: 'عدم تطابق مستند الامتثال',
+      other: 'أخرى',
+      bulk_reject: 'رُفض ضمن مجموعة',
+      request_additional_docs: 'طُلبت مستندات',
     },
     marketplace_offer_status: {
       pending: 'قيد الانتظار',
