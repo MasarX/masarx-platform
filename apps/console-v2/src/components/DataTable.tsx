@@ -164,6 +164,7 @@ export interface DataTableProps<T extends Record<string, unknown> = Record<strin
   emptyText?: string;
   viewKey?: string;
   legacyColumnKeyMap?: Record<string, string>;
+  /** The view the table opens with until this browser stores one under `viewKey`. */
   defaultView?: ViewSnapshot;
   virtualize?: boolean;
   searchKeys?: string[];
@@ -284,8 +285,14 @@ export function migrateViewStashColumnKeys(
   return changed ? { stash: { ...stash, views: nextViews }, changed: true } : { stash, changed: false };
 }
 
-function loadStash(key?: string, legacyColumnKeyMap?: Record<string, string>): ViewStash {
-  if (!key) return { views: { default: { name: 'Default' } }, activeViewId: 'default' };
+// `defaultView` seeds the default view only while nothing is stored; a stored view always wins.
+function loadStash(
+  key?: string,
+  legacyColumnKeyMap?: Record<string, string>,
+  defaultView?: ViewSnapshot
+): ViewStash {
+  const initial: ViewStash = { views: { default: { name: 'Default', ...defaultView } }, activeViewId: 'default' };
+  if (!key) return initial;
   try {
     const raw = JSON.parse(localStorage.getItem(viewStorageKey(key)) || 'null');
     if (raw?.views) {
@@ -306,7 +313,7 @@ function loadStash(key?: string, legacyColumnKeyMap?: Record<string, string>): V
   } catch {
     /* ignore */
   }
-  return { views: { default: { name: 'Default' } }, activeViewId: 'default' };
+  return initial;
 }
 
 function saveStash(key: string | undefined, value: ViewStash): void {
@@ -506,13 +513,15 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const palette = usePaletteImpl();
 
   // ---------- State init from stash (one-time) ----------
+  // Callers pass `defaultView` inline, so keep the first one: a new object each render must not reload the stash.
+  const [firstDefaultView] = useState(defaultView);
   const initialStash = useMemo<ViewStash>(
-    () => loadStash(viewKey, legacyColumnKeyMap),
-    [viewKey, legacyColumnKeyMap]
+    () => loadStash(viewKey, legacyColumnKeyMap, firstDefaultView),
+    [viewKey, legacyColumnKeyMap, firstDefaultView]
   );
   const initialActiveViewId = initialStash.activeViewId || 'default';
   const initialView: ViewSnapshot =
-    initialStash.views?.[initialActiveViewId] ?? defaultView ?? {};
+    initialStash.views?.[initialActiveViewId] ?? firstDefaultView ?? {};
 
   const [activeViewId, setActiveViewId] = useState<string>(initialActiveViewId);
   const [columns, setColumns] = useState<Array<DataTableColumn<T>>>(() =>
@@ -596,8 +605,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   // ---------- View management helpers ----------
   const getViews = useCallback((): Record<string, ViewSnapshot> => {
-    return loadStash(viewKey, legacyColumnKeyMap).views || { default: { name: 'Default' } };
-  }, [viewKey, legacyColumnKeyMap]);
+    return loadStash(viewKey, legacyColumnKeyMap, firstDefaultView).views || { default: { name: 'Default' } };
+  }, [viewKey, legacyColumnKeyMap, firstDefaultView]);
 
   const getActiveView = useCallback((): ViewSnapshot => {
     return getViews()[activeViewId] || { name: 'Default' };
