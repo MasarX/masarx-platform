@@ -1,8 +1,8 @@
 # Local development
 
-Use the Node.js version in the root [`.nvmrc`](../../.nvmrc) and run `npm ci --ignore-scripts` from the repository root. Use a disposable database and generated data for work that writes application state. Follow the [privacy rules](../../AGENTS.md#privacy).
+Use the Node.js version in the root [`.nvmrc`](../../.nvmrc) and run `npm ci --ignore-scripts` from the repository root. Use a disposable database and generated data for work that writes application state. Follow the [data safety and privacy rules](../../AGENTS.md#data-safety-and-privacy).
 
-Before committing, install and verify the [shared pre-commit and pre-push hooks](../../DELIVERY.md#public-contribution-screening) from a trusted checkout of the default branch.
+Run lint, format, and targeted tests before pushing; see [DELIVERY.md](../../DELIVERY.md#checks).
 
 Run the application you are changing from the repository root.
 

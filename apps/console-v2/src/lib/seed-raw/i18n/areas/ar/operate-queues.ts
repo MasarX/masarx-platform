@@ -12,6 +12,15 @@ const messages: CatalogShape<typeof English> = {
       inDays: 'خلال {n} ي',
       unavailable: 'إعدادات توقيت اتفاقية مستوى الخدمة غير متاحة',
     },
+    slaFilter: {
+      groupLabel: 'تصفية الاستثناءات حسب أولوية اتفاقية مستوى الخدمة',
+      overdue: 'متأخرة',
+      dueSoon: 'تستحق قريبًا',
+      all: 'الكل',
+      emptyTitle: 'لا توجد استثناءات مطابقة',
+      emptyHint: 'لا توجد مهام استثناء مطابقة لتصفية «{filter}».',
+      clearFilter: 'مسح التصفية',
+    },
     returnToBranch: 'الإرجاع إلى الفرع',
     recommendation: {
       hold: 'تعليق الشحنة',

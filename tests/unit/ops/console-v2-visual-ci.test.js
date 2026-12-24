@@ -211,7 +211,7 @@ test('runs the selected comparison after e2e and blocks ci-gate on a mismatch', 
   for (const step of compare.steps) expect(step.run ?? '').not.toMatch(/\|\| *(?:true|:)|update-snapshots|--retries/);
   expect(workflow.jobs['append-only'].outputs.console_v2_visual).toBe('${{ steps.changes.outputs.console_v2_visual }}');
   expect(workflow.jobs['ci-gate'].needs).toContain('console-v2-visual');
-  const upload = compare.steps[compare.steps.length - 1];
+  const upload = compare.steps.at(-2);
   expect(compare.steps.indexOf(upload)).toBeGreaterThan(compare.steps.indexOf(run));
   expect(upload).toMatchObject({
     if: "${{ failure() && steps.compare.outcome == 'failure' }}",

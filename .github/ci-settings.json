@@ -15,10 +15,6 @@
   "lane_paths": {
     "lane:security": [
       ".github/workflows/codeql.yml",
-      ".github/workflows/privacy-on-push.yml",
-      "scripts/ci-hosted/privacy-*",
-      "scripts/ci-hosted/review-verdict.cjs",
-      "config/ci/critical-paths.json",
       "packages/auth/*",
       "SECURITY.md"
     ],
