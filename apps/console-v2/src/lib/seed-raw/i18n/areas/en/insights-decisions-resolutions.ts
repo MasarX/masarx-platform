@@ -7,13 +7,14 @@ const messages = {
       category: 'Category',
       resource: 'Resource',
       id: 'ID',
-      scope: 'Scope',
+      outcome: 'Chosen',
+      scope: 'Decided by',
       resolution: 'Resolution',
     },
     actions: {
-      openTrail: 'Open trail',
+      openTrail: 'See why',
       openActivityHistory: 'Open activity history',
-      openScopeLadder: 'Open scope ladder',
+      openScopeLadder: 'Open the setting',
     },
     drawer: {
       title: 'Decision · {id}',
@@ -29,6 +30,8 @@ const messages = {
       policySource: 'Policy source: {value}',
       policyVersion: 'Policy version: {value}',
       age: 'Age: {value}',
+      levelsHeading: 'Settings behind it',
+      dataHeading: 'What it looked at',
       recorded: 'Recorded',
     },
     pills: {
@@ -65,19 +68,40 @@ const messages = {
       deniedHint: 'You do not have permission to view the decision log ({capability}).',
       errorHint: 'Could not load decision activity.',
       loadingHint: 'Loading decision log…',
+      emptyHint: 'No decisions match. Choose a longer time range, another category or another level.',
     },
   },
   insightsResolutions: {
     columns: {
       when: 'When',
-      category: 'Category',
-      winner: 'Winner',
+      category: 'Setting',
+      value: 'Value used',
+      winner: 'Came from',
+      replaced: 'Replaced',
       levels: 'Levels',
       overrides: 'Overrides',
       resolution: 'Resolution',
     },
     drawer: {
-      hint: 'Walk along the scope ladder. Winning scope marked with the green stripe.',
+      hint: 'The green stripe marks the level in use.',
+      value: 'Value used: {value}',
+      cameFrom: 'Came from: {value}',
+      replaced: 'Replaced: {value}',
+      version: 'Version: {value}',
+      decidedAt: 'Time: {value}',
+      levels: 'Levels checked: {levels} · Overrides: {overrides}',
+      levelsHeading: 'Levels',
+      noLevels: 'The levels were not recorded for this entry.',
+    },
+    value: {
+      versionOnly: 'Version {version}',
+    },
+    actions: {
+      openSetting: 'Open the setting',
+    },
+    categoryFilter: {
+      label: 'Setting: {name}',
+      clear: 'Show all settings',
     },
     pills: {
       source: 'Policy decision log',
@@ -101,6 +125,7 @@ const messages = {
       deniedHint: 'You do not have permission to view the settings resolution log ({capability}).',
       errorHint: 'Could not load resolution log.',
       loadingHint: 'Loading resolution log…',
+      emptyHint: 'No settings were looked up here in this time range. Choose a longer range or another level.',
     },
   },
 };

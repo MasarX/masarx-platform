@@ -81,6 +81,17 @@ const messages = {
       workflow_template_step: 'Workflow step',
       zone: 'Zone',
     },
+    setting: {
+      address_policy: 'Address rules',
+      communication_policy: 'Message rules',
+      dispatch_policy: 'Dispatch rules',
+      map_policy: 'Map settings',
+      ndr_policy: 'Failed delivery rules',
+      pickup_policy: 'Pickup rules',
+      pod_required_evidence: 'Proof of delivery',
+      route_assignment_policy: 'Route assignment',
+      shipment_operation_policy: 'Shipment change rules',
+    },
     app: {
       console: 'Console',
       console_v2: 'Console',

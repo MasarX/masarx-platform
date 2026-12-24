@@ -82,6 +82,17 @@ const messages: CatalogShape<typeof English> = {
       workflow_template_step: 'خطوة سير العمل',
       zone: 'المنطقة',
     },
+    setting: {
+      address_policy: 'قواعد العناوين',
+      communication_policy: 'قواعد الرسائل',
+      dispatch_policy: 'قواعد التوزيع',
+      map_policy: 'إعدادات الخريطة',
+      ndr_policy: 'قواعد التسليم الفاشل',
+      pickup_policy: 'قواعد الاستلام',
+      pod_required_evidence: 'إثبات التسليم',
+      route_assignment_policy: 'إسناد المسار',
+      shipment_operation_policy: 'قواعد تغيير الشحنة',
+    },
     app: {
       console: 'لوحة التحكم',
       console_v2: 'لوحة التحكم',

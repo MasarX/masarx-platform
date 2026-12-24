@@ -74,3 +74,15 @@ export function statusName(value: unknown, t: Translate, locale: string): string
 export function fieldName(value: string, t: Translate, locale: string): string {
   return known(t, 'field', value) ?? (locale === 'en' ? humanizeToken(value, value) : value);
 }
+
+/** A setting's name. Arabic keeps an unknown setting's code, so wrap the result in `<bdi>`. */
+export function settingName(value: unknown, t: Translate, locale: string): string {
+  const raw = String(value ?? '');
+  return known(t, 'setting', raw) ?? (locale === 'en' ? humanizeToken(raw, raw) : raw);
+}
+
+/** An outcome or action code in words. Arabic keeps an unknown code as stored. */
+export function actionName(value: unknown, t: Translate, locale: string): string {
+  const raw = String(value ?? '');
+  return locale === 'en' ? humanizeToken(raw, raw) : (known(t, 'action', raw) ?? raw);
+}

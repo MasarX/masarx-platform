@@ -20,14 +20,16 @@
 // LadderViz component accepts `ResolutionLogRow` directly — no adapter.
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import { PageHeader } from '@/components/PageHeader';
 import { Chip } from '@/components/Chip';
-import { DataTable, type DataTableColumn } from '@/components/DataTable';
+import { DataTable, type DataTableAction, type DataTableColumn } from '@/components/DataTable';
 import { LadderViz } from '@/components/LadderViz';
 import { StateView } from '@/components/StateView';
 import { useResolutionLog, useResourceList } from '@/lib/queries';
 import { useCapability } from '@/lib/identity';
-import { fillNodes, resolveIntlLocale, useI18n, type Translate } from '@/lib/i18n';
+import { fill, fillNodes, resolveIntlLocale, useI18n } from '@/lib/i18n';
+import { decisionScopeName } from '@/lib/decision-labels';
 import { CAP } from '@/lib/capabilities';
 import { useDrawer } from '@/hooks/useOverlay';
 import type { ResolutionLogRow } from '@/types/domain';
@@ -38,6 +40,9 @@ import {
 } from './_shared';
 import { RangeChips, ScopeChips } from './_components';
 import { useInsightsSearch, useUpdateSearch } from './_hooks';
+import { CodeValue, NamedCode, ScopeName } from './_cells';
+import { settingName } from './_names';
+import { useResolvedSettings, useSettingValueText, type ResolvedSetting } from './_setting-value';
 
 // W30 — `SettingsResolutionDirectoryRow` mirrors the SQL view
 // `public.v_settings_resolution_directory`
@@ -62,18 +67,58 @@ interface SettingsResolutionDirectoryRow extends Record<string, unknown> {
   winning_scope_type: string | null;
 }
 
-function renderScopeLabel(scopeType: string | null | undefined, t: Translate): ReactNode {
-  if (!scopeType) return '—';
-  const key = `scopePill.type.${scopeType}`;
-  const translated = t(key);
-  return translated !== key ? translated : <bdi>{scopeType}</bdi>;
-}
+// The log row plus what the table shows: the winning value in words, the level it
+// replaced, and the directory's counters.
+type ResolutionTableRow = ResolutionLogRow & {
+  value_text: string | null;
+  replaced_scope: string | null;
+  ladder_levels_visited?: number;
+  override_count?: number;
+};
 
-function ladderDrawerBody(row: ResolutionLogRow, t: Translate): ReactNode {
+const DETAIL_STYLE = { display: 'grid', gap: '6px', fontSize: '12px' } as const;
+
+function ResolutionDetails({
+  row,
+  resolved,
+}: {
+  row: ResolutionTableRow;
+  resolved: ResolvedSetting;
+}) {
+  const { t, fmtDateTime, fmtNumber } = useI18n();
+  const line = (key: string, value: ReactNode) => (
+    <div>{fillNodes(t(`insightsResolutions.drawer.${key}`), { value })}</div>
+  );
   return (
-    <div>
-      <p className="state__hint">{t('insightsResolutions.drawer.hint')}</p>
-      <LadderViz resolution={row} />
+    <div data-testid="resolutions-drawer-body">
+      <div style={DETAIL_STYLE}>
+        {line('value', <bdi>{row.value_text ?? t('common.notAvailable')}</bdi>)}
+        {line('cameFrom', <ScopeName value={row.winning_scope_type} />)}
+        {line('replaced', <ScopeName value={row.replaced_scope} />)}
+        {row.winning_version != null
+          ? line('version', <bdi>{fmtNumber(row.winning_version)}</bdi>)
+          : null}
+        {line('decidedAt', <bdi>{fmtDateTime(row.resolved_at)}</bdi>)}
+        {row.ladder_levels_visited != null ? (
+          <div>
+            {fill(t('insightsResolutions.drawer.levels'), {
+              levels: fmtNumber(row.ladder_levels_visited),
+              overrides: fmtNumber(row.override_count ?? 0),
+            })}
+          </div>
+        ) : null}
+      </div>
+      <h3 className="eyebrow" style={{ marginTop: '12px' }}>
+        {t('insightsResolutions.drawer.levelsHeading')}
+      </h3>
+      {resolved.ladder ? (
+        <>
+          <p className="state__hint">{t('insightsResolutions.drawer.hint')}</p>
+          <LadderViz resolution={resolved.ladder} />
+        </>
+      ) : (
+        <p className="state__hint">{t('insightsResolutions.drawer.noLevels')}</p>
+      )}
     </div>
   );
 }
@@ -81,7 +126,8 @@ function ladderDrawerBody(row: ResolutionLogRow, t: Translate): ReactNode {
 export function ResolutionsModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.OBSERVABILITY_READ);
-  const { locale, t, fmtNumber } = useI18n();
+  const { locale, t, fmtNumber, fmtList } = useI18n();
+  const navigate = useNavigate();
   const drawer = useDrawer();
   const search = useInsightsSearch();
   const updateSearch = useUpdateSearch();
@@ -95,7 +141,11 @@ export function ResolutionsModule() {
     if (search.range) setRange(search.range);
   }, [search.range]);
 
-  const { data, isLoading, isError } = useResolutionLog();
+  // `/platform/config` links here with `?category=`, so the log opens on that setting.
+  const category = search.category;
+  const { data, isLoading, isError, refetch } = useResolutionLog(category ? { category } : undefined);
+  const resolveSetting = useResolvedSettings(canRead);
+  const settingValueText = useSettingValueText();
 
   // W30 — paired projection view `public.v_settings_resolution_directory`
   // (supabase/migrations/202604302820_v_settings_resolution_directory.sql)
@@ -104,6 +154,8 @@ export function ResolutionsModule() {
   // the canonical SSOT seam stays `useResolutionLog`.
   const directoryQuery = useResourceList<SettingsResolutionDirectoryRow>(
     'settings_resolution_directory',
+    undefined,
+    { enabled: canRead },
   );
   const directory = useMemo(
     () => directoryQuery.data?.rows ?? [],
@@ -143,23 +195,26 @@ export function ResolutionsModule() {
     return out;
   }, [data, range, scope]);
 
-  // W30 — Decorate per-row directory projection fields onto the canonical
-  // ResolutionLogRow so the DataTable can render ladder_levels_visited /
-  // override_count without per-row jsonb digging.
-  type DecoratedRow = ResolutionLogRow & {
-    ladder_levels_visited?: number;
-    override_count?: number;
-  };
-  const decoratedRows = useMemo<DecoratedRow[]>(() => {
+  // The directory view adds the level counters; the settings versions add the value.
+  const decoratedRows = useMemo<ResolutionTableRow[]>(() => {
     return rows.map((r) => {
       const d = directoryById.get(String(r.id));
+      const { value, replaced } = resolveSetting(r);
       return {
         ...r,
+        value_text:
+          settingValueText(value) ??
+          (r.winning_version == null
+            ? null
+            : fill(t('insightsResolutions.value.versionOnly'), {
+                version: fmtNumber(r.winning_version),
+              })),
+        replaced_scope: replaced,
         ladder_levels_visited: d?.ladder_levels_visited,
         override_count: d?.override_count,
       };
     });
-  }, [rows, directoryById]);
+  }, [rows, directoryById, resolveSetting, settingValueText, t, fmtNumber]);
 
   const onScopeChange = (next: ScopeKey) => {
     setScope(next);
@@ -170,24 +225,39 @@ export function ResolutionsModule() {
     updateSearch({ range: next === 'all' ? undefined : next });
   };
 
-  const columns = useMemo<Array<DataTableColumn<DecoratedRow>>>(
+  const columns = useMemo<Array<DataTableColumn<ResolutionTableRow>>>(
     () => [
       { key: 'resolved_at', label: t('insightsResolutions.columns.when'), format: 'datetime', sortable: true },
       {
         key: 'category',
         label: t('insightsResolutions.columns.category'),
-        mono: true,
         sortable: true,
         filterable: true,
-        render: (raw) => (raw ? <bdi>{String(raw)}</bdi> : '—'),
+        searchText: (row) => settingName(row.category, t, locale),
+        render: (raw) => (
+          <NamedCode name={settingName(raw, t, locale)} code={String(raw ?? '')} />
+        ),
       },
+      {
+        key: 'value_text',
+        label: t('insightsResolutions.columns.value'),
+        sortable: true,
+        render: (raw) => <CodeValue value={raw} />,
+      },
+      // The level chips above the table filter this column.
       {
         key: 'winning_scope_type',
         label: t('insightsResolutions.columns.winner'),
         sortable: true,
-        filterable: true,
-        render: (raw) => renderScopeLabel(raw == null ? null : String(raw), t),
+        render: (raw) => <Chip label={<ScopeName value={raw} />} kind="info" size="xs" />,
       },
+      {
+        key: 'replaced_scope',
+        label: t('insightsResolutions.columns.replaced'),
+        sortable: true,
+        render: (raw) => <ScopeName value={raw} />,
+      },
+      // Counters, off by default: the value and its level answer the question first.
       // W30 — directory-projected counters from v_settings_resolution_directory
       // (jsonb_array_length(scope_path) + COUNT(scope_path elements WHERE
       // has_value=true AND scope_type<>global)).
@@ -198,6 +268,7 @@ export function ResolutionsModule() {
         align: 'right',
         sortable: true,
         type: 'number',
+        hidden: true,
       },
       {
         key: 'override_count',
@@ -206,6 +277,7 @@ export function ResolutionsModule() {
         align: 'right',
         sortable: true,
         type: 'number',
+        hidden: true,
       },
       {
         key: 'id',
@@ -213,23 +285,34 @@ export function ResolutionsModule() {
         mono: true,
         sortable: true,
         filterable: true,
-        render: (raw) => (raw ? <bdi>{String(raw)}</bdi> : '—'),
+        render: (raw) => <CodeValue value={raw} />,
       },
     ],
-    [t],
+    [t, locale],
   );
 
-  const openLadder = (row: DecoratedRow) => {
+  const openSetting = (row: ResolutionTableRow) =>
+    void navigate({ to: '/platform/config', search: { category: row.category } as never });
+  const rowActions: Array<DataTableAction<ResolutionTableRow>> = [
+    {
+      label: t('insightsResolutions.actions.openSetting'),
+      icon: 'layers',
+      capability: CAP.SETTINGS_READ,
+      onClick: openSetting,
+    },
+  ];
+
+  const openLadder = (row: ResolutionTableRow) => {
     drawer.open({
       title: (
         <>
-          <bdi>{row.category}</bdi>
+          <bdi>{settingName(row.category, t, locale)}</bdi>
           {' · '}
           <bdi>{row.id}</bdi>
         </>
       ),
       size: 'lg',
-      body: ladderDrawerBody(row, t),
+      body: <ResolutionDetails row={row} resolved={resolveSetting(row)} />,
     });
   };
 
@@ -249,10 +332,12 @@ export function ResolutionsModule() {
   }
 
   const scopePillValue: ReactNode =
-    scope === 'all' ? t('insightsResolutions.pills.scopeAll') : renderScopeLabel(scope, t);
-  const winnerBreakdown = Object.entries(directoryStats.winnersByType)
-    .map(([scopeType, count]) => `${scopeType.charAt(0)}${count}`)
-    .join('/');
+    scope === 'all' ? t('insightsResolutions.pills.scopeAll') : <ScopeName value={scope} />;
+  const winnerBreakdown = fmtList(
+    Object.entries(directoryStats.winnersByType).map(
+      ([scopeType, count]) => `${decisionScopeName(scopeType, t) ?? scopeType} ${fmtNumber(count)}`,
+    ),
+  );
   const overridesPlural = new Intl.PluralRules(resolveIntlLocale(locale)).select(
     directoryStats.totalOverrides,
   );
@@ -291,7 +376,7 @@ export function ResolutionsModule() {
               key="directory"
               label={fillNodes(directorySummaryTemplate, {
                 count: fmtNumber(directoryStats.totalOverrides),
-                breakdown: <bdi>{winnerBreakdown}</bdi>,
+                breakdown: winnerBreakdown,
               })}
               kind="info"
               size="xs"
@@ -305,7 +390,11 @@ export function ResolutionsModule() {
       />
 
       {isError ? (
-        <StateView kind="error" hint={t('insightsResolutions.states.errorHint')} />
+        <StateView
+          kind="error"
+          hint={t('insightsResolutions.states.errorHint')}
+          onRetry={() => void refetch()}
+        />
       ) : isLoading || !data ? (
         <StateView kind="loading" hint={t('insightsResolutions.states.loadingHint')} />
       ) : (
@@ -322,13 +411,33 @@ export function ResolutionsModule() {
               label={t('insightsResolutions.filters.scope')}
             />
             <div className="view-bar__spacer" />
+            {category ? (
+              <div className="view-bar__group">
+                <Chip
+                  label={fillNodes(t('insightsResolutions.categoryFilter.label'), {
+                    name: <bdi>{settingName(category, t, locale)}</bdi>,
+                  })}
+                  kind="info"
+                  size="xs"
+                />
+                <button
+                  type="button"
+                  className="btn btn--sm btn--ghost"
+                  onClick={() => updateSearch({ category: undefined })}
+                >
+                  {t('insightsResolutions.categoryFilter.clear')}
+                </button>
+              </div>
+            ) : null}
           </div>
-          <DataTable<DecoratedRow>
+          <DataTable<ResolutionTableRow>
             columns={columns}
             rows={decoratedRows}
             viewKey="resolution_log"
             entityKind="settings_resolution"
             onRowClick={openLadder}
+            rowActions={rowActions}
+            emptyText={t('insightsResolutions.states.emptyHint')}
           />
         </>
       )}

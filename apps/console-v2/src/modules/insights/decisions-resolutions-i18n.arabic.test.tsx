@@ -4,6 +4,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import * as api from '@/lib/api';
 import enCatalog from '@/lib/seed-raw/i18n/areas/en/insights-decisions-resolutions';
 import arCatalog from '@/lib/seed-raw/i18n/areas/ar/insights-decisions-resolutions';
+import { fill } from '@/lib/i18n';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { renderWithProviders } from '@/test/render';
 import { DecisionsModule } from './decisions';
@@ -175,7 +176,10 @@ describe('DecisionsModule EN/AR localization (#302)', () => {
       expect(screen.getByText(cat.pills.source)).toBeInTheDocument();
       expect(screen.getByText(cat.pills.liveOff)).toBeInTheDocument();
       expect(screen.getByTestId('decisions-live-toggle')).toHaveTextContent(cat.liveToggle.start);
-      expect(bdiTexts(container)).toEqual(expect.arrayContaining(['route_run', 'run_2843', 'srlv_8331']));
+      expect(bdiTexts(container)).toEqual(expect.arrayContaining(['run_2843', 'srlv_8331']));
+      // The table names the record; the raw code stays out of sight.
+      expect(screen.getByText(locale === 'ar' ? 'تشغيل المسار' : 'Route run')).toBeInTheDocument();
+      expect(head.getByText(cat.columns.outcome)).toBeInTheDocument();
 
       if (locale === 'ar') {
         const pageHeader = container.querySelector('.page-header');
@@ -241,7 +245,7 @@ describe('ResolutionsModule EN/AR localization (#302)', () => {
       expect(rowIdCell.tagName).toBe('BDI');
       const directoryPill = await screen.findByTestId('resolutions-directory-pill');
       expect(directoryPill).toHaveAttribute('title', cat.pills.directorySummaryTitle);
-      expect(bdiTexts(directoryPill)).toContain('t1');
+      expect(directoryPill).toHaveTextContent(locale === 'ar' ? 'المستأجر 1' : 'tenant 1');
 
       const thead = container.querySelector('thead');
       expect(thead).not.toBeNull();
@@ -249,8 +253,10 @@ describe('ResolutionsModule EN/AR localization (#302)', () => {
       expect(head.getByText(cat.columns.when)).toBeInTheDocument();
       expect(head.getByText(cat.columns.category)).toBeInTheDocument();
       expect(head.getByText(cat.columns.winner)).toBeInTheDocument();
-      expect(head.getByText(cat.columns.levels)).toBeInTheDocument();
-      expect(head.getByText(cat.columns.overrides)).toBeInTheDocument();
+      // The value that won comes first; the counts are off until someone adds the columns.
+      expect(head.getByText(cat.columns.value)).toBeInTheDocument();
+      expect(head.getByText(cat.columns.replaced)).toBeInTheDocument();
+      expect(head.queryByText(cat.columns.levels)).toBeNull();
       expect(head.getByText(cat.columns.resolution)).toBeInTheDocument();
 
       expect(screen.getByText(cat.pills.source)).toBeInTheDocument();
@@ -266,6 +272,11 @@ describe('ResolutionsModule EN/AR localization (#302)', () => {
       }
 
       fireEvent.click(rowIdCell);
+      const drawerBody = await screen.findByTestId('resolutions-drawer-body');
+      expect(drawerBody).toHaveTextContent(
+        fill(cat.drawer.levels, { levels: '4', overrides: '2' }),
+      );
+      if (locale === 'ar') expect(findUntranslated(drawerBody)).toEqual([]);
       const drawerHint = await screen.findByText(cat.drawer.hint);
       expect(drawerHint).toBeInTheDocument();
       if (locale === 'ar') {
