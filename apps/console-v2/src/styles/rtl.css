@@ -6,6 +6,21 @@
   font-feature-settings: 'tnum' 1, 'lnum' 1;
 }
 
+/* Never set Arabic words in a monospace face (DESIGN.md section 9, #2599): monospace stacks have no
+   Arabic, and their fallback spaces joined letters apart and clips their dots. In RTL the label stack
+   keeps Geist Mono for Latin glyphs and sends Arabic glyphs to the Arabic sans, never a monospace
+   fallback. Latin-only code tokens keep the full monospace stack. */
+[dir="rtl"] {
+  --font-mono: 'Geist Mono', 'IBM Plex Sans Arabic', var(--font-ui);
+}
+[dir="rtl"] .cell-id,
+[dir="rtl"] .run-row__id,
+[dir="rtl"] .kanban__card-id,
+[dir="rtl"] .ladder__id,
+[dir="rtl"] .kbd {
+  font-family: var(--font-code);
+}
+
 /* Edges, borders and offsets use logical (inline-start/end) properties in the
    base styles. Only what has no logical form is reversed here. */
 
@@ -70,4 +85,25 @@
   font-family: 'IBM Plex Sans Arabic', var(--font-ui);
   letter-spacing: 0;
   text-transform: none;
+}
+
+/* Mono-styled labels that hold Arabic words: no letter tracking or case transform, and enough line
+   height that Arabic dots and descenders stay inside pills (#2599). */
+[dir="rtl"] .dt__table thead th,
+[dir="rtl"] .chip,
+[dir="rtl"] .cap-lock,
+[dir="rtl"] .scope-pill,
+[dir="rtl"] .section-eyebrow,
+[dir="rtl"] .nav-group__label,
+[dir="rtl"] .palette__group-label,
+[dir="rtl"] .kanban__col-title,
+[dir="rtl"] .counter__label,
+[dir="rtl"] .statusbar {
+  letter-spacing: 0;
+  text-transform: none;
+}
+[dir="rtl"] .chip,
+[dir="rtl"] .cap-lock,
+[dir="rtl"] .scope-pill {
+  line-height: 1.6;
 }
