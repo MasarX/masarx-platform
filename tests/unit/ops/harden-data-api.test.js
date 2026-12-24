@@ -328,9 +328,12 @@ describe('workspace/harden-data-api', () => {
       expect(warn).toHaveBeenCalledTimes(1);
     });
 
-    test.each([new TypeError('fetch failed'), Object.assign(new Error('aborted'), { name: 'TimeoutError' })])(
+    test.each([
+      ['a fetch failure', new TypeError('fetch failed')],
+      ['a timeout', Object.assign(new Error('aborted'), { name: 'TimeoutError' })],
+    ])(
       'fails after one retry on %s',
-      async (error) => {
+      async (_case, error) => {
         global.fetch.mockRejectedValue(error);
         const check = expect(probeGraphqlDisabled(options)).rejects.toThrow('GraphQL check failed: request or response read failed (attempt=2)');
         await jest.advanceTimersByTimeAsync(options.intervalMs);
