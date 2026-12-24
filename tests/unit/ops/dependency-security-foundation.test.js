@@ -60,10 +60,10 @@ describe('dependency security foundation', () => {
     });
     // nx 24 pins patched brace-expansion and smol-toml itself, so no nx-scoped override is needed.
     expect(Object.keys(root.overrides).filter((key) => key === 'nx' || key.startsWith('nx@'))).toEqual([]);
-    expect(root.overrides.axios).toBe('1.20.0');
+    expect(root.overrides.axios).toBe('1.21.0');
     expect(root.overrides['fast-uri']).toBe('3.1.9');
     expect(root.overrides.uuid).toBe('11.1.1');
-    expect(root.overrides['postcss-selector-parser@^7.0.0']).toBe('7.1.6');
+    expect(root.overrides['postcss-selector-parser@^7.0.0']).toBe('7.1.8');
     expect(root.overrides).not.toHaveProperty('postcss-selector-parser');
     expect(root.overrides['@storybook/builder-webpack5@10.6.x']).toEqual({
       'webpack-dev-middleware': '7.4.6',
@@ -130,7 +130,7 @@ describe('dependency security foundation', () => {
       ['esbuild', '0.28.2'],
       ['fast-uri', '3.1.9'],
       ['handlebars', '4.7.10'],
-      ['postcss-selector-parser', '7.1.6'],
+      ['postcss-selector-parser', '7.1.8'],
       ['shell-quote', '1.11.0'],
       ['source-map-js', '1.2.2'],
       ['undici', '6.29.1'],
@@ -142,7 +142,7 @@ describe('dependency security foundation', () => {
       expect(versions.every((version) => semver.gte(version, floor))).toBe(true);
     }
     // nx 24 dropped axios; if a dependency brings it back it must be patched.
-    expect(versionsForLockPackage(lock, 'axios').every((version) => semver.gte(version, '1.20.0'))).toBe(true);
+    expect(versionsForLockPackage(lock, 'axios').every((version) => semver.gte(version, '1.21.0'))).toBe(true);
     expect(versionsForLockPackage(lock, 'js-yaml').every((version) => {
       const major = semver.major(version);
       return major === 3 ? semver.gte(version, '3.15.2') : semver.gte(version, '4.3.2');

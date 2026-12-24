@@ -39,9 +39,9 @@ describe('security transitive overrides', () => {
     // Root ownership propagates the UUID floor into Expo's workspace-only xcode tree.
     expect(root.devDependencies.xcode).toBe('3.0.1');
     expect(root.overrides['xcode@3.0.1']).toEqual({ uuid: '11.1.1' });
-    expect(root.overrides['postcss-selector-parser@^7.0.0']).toBe('7.1.6');
-    expect(root.overrides['postcss-nested']['postcss-selector-parser']).toBe('7.1.6');
-    expect(root.overrides.tailwindcss['postcss-selector-parser']).toBe('7.1.6');
+    expect(root.overrides['postcss-selector-parser@^7.0.0']).toBe('7.1.8');
+    expect(root.overrides['postcss-nested']['postcss-selector-parser']).toBe('7.1.8');
+    expect(root.overrides.tailwindcss['postcss-selector-parser']).toBe('7.1.8');
     expect(root.overrides).not.toHaveProperty('postcss-selector-parser');
     expect(root.overrides['@expo/cli'].compression).toBe('1.8.2');
     expect(root.overrides['source-map-js']).toBe('1.2.2');
@@ -111,7 +111,7 @@ describe('security transitive overrides', () => {
   // nx 24 dropped axios and its follow-redirects dependency. The root overrides stay so that
   // any dependency that brings them back resolves to a patched version.
   test.each([
-    ['axios', '1.20.0'], ['follow-redirects', '1.16.2'],
+    ['axios', '1.21.0'], ['follow-redirects', '1.16.2'],
   ])('%s is absent or at its patched floor', (packageName, floor) => {
     const root = readJson('package.json');
     const versions = lockVersions(readJson('package-lock.json'), packageName);
