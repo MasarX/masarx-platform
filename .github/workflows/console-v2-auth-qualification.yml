@@ -64,6 +64,8 @@ jobs:
         run: node ../workflow/scripts/ci-hosted/console-v2-auth-qualification.cjs
       - name: Retain validated qualification evidence
         if: ${{ !cancelled() && steps.qualification.outcome != 'skipped' }}
+        id: upload_console_v2_auth_qualification
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: console-v2-auth-qualification-${{ github.run_id }}-${{ github.run_attempt }}
@@ -73,3 +75,7 @@ jobs:
             ${{ runner.temp }}/console-auth-evidence/test-results/console-v2-auth/speed-evidence/speed--dashboard-demo.json
           if-no-files-found: error
           retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_auth_qualification.outcome == 'failure'
+        run: exit 1
