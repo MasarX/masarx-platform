@@ -718,8 +718,6 @@ export function VehiclesModule() {
       <div
         className="kpi-strip"
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(4, minmax(0, 1fr)) auto',
           gap: '12px',
           padding: '8px 0 12px',
         }}
