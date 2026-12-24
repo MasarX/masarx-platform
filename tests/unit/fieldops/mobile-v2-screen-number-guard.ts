@@ -102,7 +102,6 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-v2-rpc-hooks.ts": { max: 5, item: "#1191 scan-out labels" },
   "src/mobile-v2-tasks-types.ts": { max: 1, item: "#1191 task meta queued count" },
   "src/mobile-wallet.ts": { max: 1, item: "#1806 wallet balance amounts shown at App.tsx:8670-8673" },
-  "src/mobile-v2-preview-screen.tsx": { max: 21, item: "#1191 English toasts, outbox lines, handoff quantity and earnings statement (17), #1653 clock (4)" },
   "src/mobile-status-announcement.tsx": { max: 1, item: "#1191 iOS status text assembled from numeric children" },
   "src/mobile-v2-cash-drop-screen.tsx": { max: 1, item: "#1653 device-locale time" },
   "src/mobile-v2-sheet-damage-hold.tsx": { max: 1, item: "#1653 device-locale time" },
