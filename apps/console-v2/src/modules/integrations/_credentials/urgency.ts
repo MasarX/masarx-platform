@@ -24,7 +24,9 @@ export function credentialDaysLeft(row: UrgencyRow, nowMs: number = Date.now()):
 /** Fewest days left first, then credentials without an expiry, then revoked ones. */
 export function sortByUrgency<T extends UrgencyRow>(rows: T[]): T[] {
   const rank = (row: T) =>
-    row.status === 'revoked' ? Number.POSITIVE_INFINITY : credentialDaysLeft(row) ?? Number.MAX_SAFE_INTEGER;
+    row.status === 'revoked'
+      ? Number.POSITIVE_INFINITY
+      : (credentialDaysLeft(row) ?? Number.MAX_SAFE_INTEGER);
   return [...rows].sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));
 }
 

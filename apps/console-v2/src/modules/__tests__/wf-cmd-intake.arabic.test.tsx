@@ -247,7 +247,9 @@ describe('workflow-run-context, platform/commands, and ExternalIntakeWorkspaceTo
       const setupGroup = fill(arToolbar.groupAria, { group: arToolbar.groups.setup });
       const reviewGroup = fill(arToolbar.groupAria, { group: arToolbar.groups.review });
       const sourcesBtn = fill(arToolbar.openActionAria, { action: arTitles['/integrations/sources'] });
-      const inboxBtn = fill(arIntakeScreens.intakeScreens.currentStep, { action: arToolbar.actions.inboxFailuresReplay });
+      const inboxBtn = fill(arIntakeScreens.intakeScreens.currentStep, {
+        action: arToolbar.actions.inboxFailuresReplay,
+      });
       const apiReqBtn = fill(arToolbar.openActionAria, { action: arToolbar.actions.apiRequestsReplay });
       const apiAuthBtn = fill(arToolbar.openActionAria, { action: arToolbar.actions.apiAuthFailures });
 

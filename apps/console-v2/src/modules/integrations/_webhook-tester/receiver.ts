@@ -18,7 +18,9 @@ const words = (raw: string) =>
   raw.replace(/[._:-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 export function isReceiverFailedStatus(value: unknown): boolean {
-  const status = String(value ?? '').trim().toLowerCase();
+  const status = String(value ?? '')
+    .trim()
+    .toLowerCase();
   return (
     status.includes('fail') ||
     status === 'error' ||
@@ -33,10 +35,10 @@ export function hasReceiverShipmentReadback(
 ): result is ReceiverResult & { shipment_id: string } {
   return Boolean(
     result &&
-      result.is_terminal === true &&
-      typeof result.shipment_id === 'string' &&
-      result.shipment_id.trim() &&
-      !isReceiverFailedStatus(result.webhook_processing_status),
+    result.is_terminal === true &&
+    typeof result.shipment_id === 'string' &&
+    result.shipment_id.trim() &&
+    !isReceiverFailedStatus(result.webhook_processing_status),
   );
 }
 
@@ -47,11 +49,14 @@ export function isReceiverAuthRejectionResult(result: ReceiverResult | null | un
 function isReceiverShipmentCreateResult(result: ReceiverResult | null | undefined): boolean {
   return Boolean(
     result &&
-      (isShipmentCreateIntent(result.canonical_intent) || isShipmentCreateIntent(result.mapping_target)),
+    (isShipmentCreateIntent(result.canonical_intent) || isShipmentCreateIntent(result.mapping_target)),
   );
 }
 
-export function guardReceiverShipmentReadback(result: ReceiverResult, missingShipmentMessage: string): ReceiverResult {
+export function guardReceiverShipmentReadback(
+  result: ReceiverResult,
+  missingShipmentMessage: string,
+): ReceiverResult {
   if (
     isReceiverShipmentCreateResult(result) &&
     result.is_terminal === true &&
@@ -111,26 +116,38 @@ export function formatTraceStepLabel(value: unknown, t: Translate): string {
 }
 
 export function receiverOutcomeValue(result: ReceiverResult | null | undefined, t: Translate): string | null {
-  const ackOutcome = String(result?.ack_outcome ?? '').trim().toLowerCase();
-  const responseOutcome = String(result?.response_outcome ?? '').trim().toLowerCase();
+  const ackOutcome = String(result?.ack_outcome ?? '')
+    .trim()
+    .toLowerCase();
+  const responseOutcome = String(result?.response_outcome ?? '')
+    .trim()
+    .toLowerCase();
   if (isReceiverAuthRejectionResult(result)) return t(`${LABELS}.outcomes.authRejected`);
   if (ackOutcome === 'ack_replayed' || responseOutcome === 'response_replayed') {
     return t(`${LABELS}.outcomes.duplicateReplayed`);
   }
-  if (isReceiverFailedStatus(result?.webhook_processing_status)) return t(`${LABELS}.outcomes.terminalFailure`);
-  return humanizeReceiverOutcome(result?.ack_outcome, t) ?? humanizeReceiverOutcome(result?.response_outcome, t);
+  if (isReceiverFailedStatus(result?.webhook_processing_status))
+    return t(`${LABELS}.outcomes.terminalFailure`);
+  return (
+    humanizeReceiverOutcome(result?.ack_outcome, t) ?? humanizeReceiverOutcome(result?.response_outcome, t)
+  );
 }
 
 export function receiverOutcomeTone(result: ReceiverResult | null | undefined): ChipKind {
-  const ackOutcome = String(result?.ack_outcome ?? '').trim().toLowerCase();
-  const responseOutcome = String(result?.response_outcome ?? '').trim().toLowerCase();
+  const ackOutcome = String(result?.ack_outcome ?? '')
+    .trim()
+    .toLowerCase();
+  const responseOutcome = String(result?.response_outcome ?? '')
+    .trim()
+    .toLowerCase();
   if (isReceiverAuthRejectionResult(result)) return 'danger';
   if (ackOutcome === 'ack_replayed' || responseOutcome === 'response_replayed') return 'warn';
   if (isReceiverFailedStatus(result?.webhook_processing_status)) return 'danger';
   const normalized = ackOutcome || responseOutcome;
   if (!normalized) return 'neutral';
   if (normalized === 'ack_sent' || normalized === 'accepted') return 'good';
-  if (normalized.includes('fail') || normalized.includes('reject') || normalized.includes('invalid')) return 'danger';
+  if (normalized.includes('fail') || normalized.includes('reject') || normalized.includes('invalid'))
+    return 'danger';
   return 'info';
 }
 
@@ -145,8 +162,12 @@ export function receiverPostToast(
   result: ReceiverResult,
   t: Translate,
 ): [string, 'good' | 'warn' | 'danger' | 'info'] {
-  const ackOutcome = String(result.ack_outcome ?? '').trim().toLowerCase();
-  const responseOutcome = String(result.response_outcome ?? '').trim().toLowerCase();
+  const ackOutcome = String(result.ack_outcome ?? '')
+    .trim()
+    .toLowerCase();
+  const responseOutcome = String(result.response_outcome ?? '')
+    .trim()
+    .toLowerCase();
   if (ackOutcome.includes('replayed') || responseOutcome.includes('replayed')) {
     return [t(`${LABELS}.toasts.duplicateReplayed`), 'warn'];
   }
@@ -157,7 +178,8 @@ export function receiverPostToast(
     ];
   }
   if (isReceiverAuthRejectionResult(result)) return [t(`${LABELS}.toasts.authRejected`), 'danger'];
-  if (isReceiverFailedStatus(result.webhook_processing_status)) return [t(`${LABELS}.toasts.failed`), 'danger'];
+  if (isReceiverFailedStatus(result.webhook_processing_status))
+    return [t(`${LABELS}.toasts.failed`), 'danger'];
   if (result.is_terminal === true) return [t(`${LABELS}.toasts.noShipment`), 'warn'];
   return [t(`${LABELS}.toasts.queued`), 'info'];
 }

@@ -23,7 +23,10 @@ export function writeInboundTab(tab: InboundTab): void {
 }
 
 function sentence(code: string): string {
-  const words = code.split(/[_\s]+/).filter(Boolean).join(' ');
+  const words = code
+    .split(/[_\s]+/)
+    .filter(Boolean)
+    .join(' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
@@ -31,7 +34,12 @@ export function replayActionLabel(t: Translate, code: string): string {
   const name = code.trim().replace(/^operator_/, '');
   const key = name.startsWith('force_')
     ? 'forced'
-    : { replay: 'replayed', retry: 'retried', retry_as_new_intake: 'newIntake', create_fresh_intake: 'newIntake' }[name];
+    : {
+        replay: 'replayed',
+        retry: 'retried',
+        retry_as_new_intake: 'newIntake',
+        create_fresh_intake: 'newIntake',
+      }[name];
   return key ? t(`intakeScreens.inbound.actions.${key}`) : sentence(name);
 }
 

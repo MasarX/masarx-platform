@@ -7,5 +7,9 @@ export function buildCurlCommand(request: ReturnType<typeof buildRequestEnvelope
   const headers = Object.entries(request.headers)
     .filter(([, value]) => value)
     .map(([name, value]) => `-H ${quote(`${name}: ${value}`)}`);
-  return [`curl -X ${request.method} ${quote(request.url)}`, ...headers, `--data ${quote(request.body)}`].join(' \\\n  ');
+  return [
+    `curl -X ${request.method} ${quote(request.url)}`,
+    ...headers,
+    `--data ${quote(request.body)}`,
+  ].join(' \\\n  ');
 }

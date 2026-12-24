@@ -16,7 +16,10 @@ function Tabs() {
     <IntakeTabs
       idPrefix="demo"
       label="Demo"
-      tabs={[{ id: 'a', label: 'First', count: 1200 }, { id: 'b', label: 'Second' }]}
+      tabs={[
+        { id: 'a', label: 'First', count: 1200 },
+        { id: 'b', label: 'Second' },
+      ]}
       active={active}
       onSelect={setActive}
     />
@@ -86,7 +89,9 @@ describe('resetSavedDefaultColumns', () => {
     const cols = { id: { hidden: false } };
     localStorage.setItem(key, JSON.stringify({ views: { default: { sort: 'id', cols }, mine: { cols } } }));
     resetSavedDefaultColumns('demo_table', '1');
-    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ views: { default: { sort: 'id' }, mine: { cols } } });
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({
+      views: { default: { sort: 'id' }, mine: { cols } },
+    });
 
     localStorage.setItem(key, JSON.stringify({ views: { default: { cols } } }));
     resetSavedDefaultColumns('demo_table', '1');

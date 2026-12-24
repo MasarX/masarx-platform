@@ -24,7 +24,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="kvgrid__row">
       <span className="kvgrid__key mono">{label}</span>
-      <span className="kvgrid__val" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{children}</span>
+      <span className="kvgrid__val" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+        {children}
+      </span>
     </div>
   );
 }
@@ -44,7 +46,9 @@ function ShipmentValue({ result }: { result: ReceiverResult }) {
   if (isReceiverAuthRejectionResult(result)) return <>{t(`${M}.notCreatedAuthenticationRejected`)}</>;
   if (isReceiverFailedStatus(result.webhook_processing_status)) return <>{t(`${M}.notCreatedFailed`)}</>;
   if (result.tracking_number) {
-    return <>{fill(t(`${M}.pendingShipmentConfirmation`), { tracking_number: String(result.tracking_number) })}</>;
+    return (
+      <>{fill(t(`${M}.pendingShipmentConfirmation`), { tracking_number: String(result.tracking_number) })}</>
+    );
   }
   return <>{t(`${M}.notCreatedYet`)}</>;
 }
@@ -56,7 +60,12 @@ interface ReceiverEvidenceProps {
   onOpenShipment: () => void;
 }
 
-export function ReceiverEvidence({ result, shipmentPending, onOpenInboxEvent, onOpenShipment }: ReceiverEvidenceProps) {
+export function ReceiverEvidence({
+  result,
+  shipmentPending,
+  onOpenInboxEvent,
+  onOpenShipment,
+}: ReceiverEvidenceProps) {
   const { t } = useI18n();
   const authRejected = isReceiverAuthRejectionResult(result);
   const pending = t(`${M}.pendingConfirmation`);
@@ -69,13 +78,19 @@ export function ReceiverEvidence({ result, shipmentPending, onOpenInboxEvent, on
   return (
     <div style={{ display: 'grid', gap: '10px' }}>
       {isDiagnosticReceiverResult(result) ? (
-        <div className="state state--warn" style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}>
+        <div
+          className="state state--warn"
+          style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}
+        >
           <div className="state__title">{t(`${M}.checkOnly`)}</div>
           <div className="state__hint">{t(`${M}.thisReceiverResultIs`)}</div>
         </div>
       ) : null}
       {shipmentPending ? (
-        <div className="state state--info" style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}>
+        <div
+          className="state state--info"
+          style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}
+        >
           <div className="state__title">{t(`${M}.shipmentConfirmationPending`)}</div>
           <div className="state__hint">{t(`${M}.shipmentConfirmationIsStill`)}</div>
         </div>
@@ -83,7 +98,11 @@ export function ReceiverEvidence({ result, shipmentPending, onOpenInboxEvent, on
       <div className="kvgrid" aria-label={t(`${M}.receiverRequestEvidence`)} role="group">
         <Row label={t(`${M}.response`)}>{receiverStatusLabel(result, t)}</Row>
         <Row label={t(`${M}.receiverOutcome`)}>
-          <Chip kind={receiverOutcomeTone(result)} label={receiverOutcomeValue(result, t) ?? pending} size="xs" />
+          <Chip
+            kind={receiverOutcomeTone(result)}
+            label={receiverOutcomeValue(result, t) ?? pending}
+            size="xs"
+          />
           {result.ack_reason && !authRejected ? <Muted> · {result.ack_reason}</Muted> : null}
         </Row>
         <Row label={t(`${M}.status`)}>
@@ -92,41 +111,79 @@ export function ReceiverEvidence({ result, shipmentPending, onOpenInboxEvent, on
             <Muted> {result.is_terminal ? t(`${M}.terminal`) : t(`${M}.notTerminal`)}</Muted>
           ) : null}
         </Row>
-        <Row label={t(`${M}.shipment`)}><ShipmentValue result={result} /></Row>
+        <Row label={t(`${M}.shipment`)}>
+          <ShipmentValue result={result} />
+        </Row>
         {result.error_message ? (
-          <Row label={t(`${M}.error`)}><bdi>{redactSensitiveText(result.error_message)}</bdi></Row>
+          <Row label={t(`${M}.error`)}>
+            <bdi>{redactSensitiveText(result.error_message)}</bdi>
+          </Row>
         ) : null}
         {authRejected ? (
           <>
             <Row label={t(`${M}.authenticationCheck`)}>
               {t(`${M}.rejected`)}
               {result.auth_rejection_http_status != null ? (
-                <Muted> {fill(t(`${M}.http2`), { auth_rejection_http_status: String(result.auth_rejection_http_status) })}</Muted>
+                <Muted>
+                  {' '}
+                  {fill(t(`${M}.http2`), {
+                    auth_rejection_http_status: String(result.auth_rejection_http_status),
+                  })}
+                </Muted>
               ) : null}
             </Row>
             <Row label={t(`${M}.sourceMatch`)}>
-              {result.auth_rejection_source_resolved === true ? t(`${M}.matchedSource`) : t(`${M}.sourceCouldNotBe`)}
+              {result.auth_rejection_source_resolved === true
+                ? t(`${M}.matchedSource`)
+                : t(`${M}.sourceCouldNotBe`)}
             </Row>
           </>
         ) : null}
         <Row label={t(`${M}.source2`)}>
           {source ? <bdi>{source}</bdi> : pending}
-          {result.provider_type_label ? <Muted> · <bdi>{result.provider_type_label}</bdi></Muted> : null}
+          {result.provider_type_label ? (
+            <Muted>
+              {' '}
+              · <bdi>{result.provider_type_label}</bdi>
+            </Muted>
+          ) : null}
         </Row>
         <Row label={t(`${M}.mapping`)}>
           {mapping ? <bdi>{mapping}</bdi> : pending}
-          {result.mapping_target ? <Muted> · <bdi>{result.mapping_target}</bdi></Muted> : null}
-          {result.mapping_version != null ? <Muted> · <bdi>v{result.mapping_version}</bdi></Muted> : null}
+          {result.mapping_target ? (
+            <Muted>
+              {' '}
+              · <bdi>{result.mapping_target}</bdi>
+            </Muted>
+          ) : null}
+          {result.mapping_version != null ? (
+            <Muted>
+              {' '}
+              · <bdi>v{result.mapping_version}</bdi>
+            </Muted>
+          ) : null}
         </Row>
-        <Row label={t(`${M}.intent`)}><Code>{result.canonical_intent ?? '-'}</Code></Row>
+        <Row label={t(`${M}.intent`)}>
+          <Code>{result.canonical_intent ?? '-'}</Code>
+        </Row>
         <Row label={t(`${M}.webhook`)}>
-          {result.webhook_id
-            ? <Code>{result.webhook_id}</Code>
-            : authRejected ? t(`${M}.notCreatedAuthRejected`) : pending}
+          {result.webhook_id ? (
+            <Code>{result.webhook_id}</Code>
+          ) : authRejected ? (
+            t(`${M}.notCreatedAuthRejected`)
+          ) : (
+            pending
+          )}
         </Row>
-        <Row label={t(`${M}.workflow`)}><Code>{result.workflow_run_id ?? '-'}</Code></Row>
-        <Row label={t(`${M}.correlation`)}><Code>{result.correlation_id ?? '-'}</Code></Row>
-        <Row label={t(`${M}.idempotency2`)}><Code>{result.idempotency_key ?? '-'}</Code></Row>
+        <Row label={t(`${M}.workflow`)}>
+          <Code>{result.workflow_run_id ?? '-'}</Code>
+        </Row>
+        <Row label={t(`${M}.correlation`)}>
+          <Code>{result.correlation_id ?? '-'}</Code>
+        </Row>
+        <Row label={t(`${M}.idempotency2`)}>
+          <Code>{result.idempotency_key ?? '-'}</Code>
+        </Row>
       </div>
       <div
         style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}
@@ -151,7 +208,7 @@ export function ReceiverEvidence({ result, shipmentPending, onOpenInboxEvent, on
       <div>
         <h3 className="eyebrow">{t(`${M}.body`)}</h3>
         <pre className="wf-code-block" tabIndex={0} aria-label={t(`${M}.receiverResponseBody`)}>
-{JSON.stringify(redactJsonForOperator(result.response ?? {}), null, 2)}
+          {JSON.stringify(redactJsonForOperator(result.response ?? {}), null, 2)}
         </pre>
       </div>
     </div>
@@ -162,13 +219,21 @@ export function ReceiverFailureDetails({ failure }: { failure: ReceiverFailure }
   const { t, fmtDateTime } = useI18n();
   return (
     <div role="group" aria-label={t(`${M}.receiverRequestFailure`)}>
-      <div className="state state--error" role="alert" style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}>
+      <div
+        className="state state--error"
+        role="alert"
+        style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}
+      >
         <div className="state__title">{t(`${M}.receiverRequestFailed2`)}</div>
         <div className="state__hint">{redactSensitiveText(failure.message)}</div>
       </div>
       <div className="kvgrid" style={{ marginTop: '10px' }}>
-        <Row label={t(`${M}.idempotency2`)}><Code>{failure.idempotency_key}</Code></Row>
-        <Row label={t(`${M}.occurred`)}><bdi>{fmtDateTime(failure.occurred_at)}</bdi></Row>
+        <Row label={t(`${M}.idempotency2`)}>
+          <Code>{failure.idempotency_key}</Code>
+        </Row>
+        <Row label={t(`${M}.occurred`)}>
+          <bdi>{fmtDateTime(failure.occurred_at)}</bdi>
+        </Row>
       </div>
     </div>
   );
@@ -204,9 +269,13 @@ export function ReceiverInboxEventDrawerBody({ result }: { result: ReceiverResul
         </Row>
         <Row label={t(`${D}.source`)}>{source ? <bdi>{source}</bdi> : pending}</Row>
         <Row label={t(`${D}.mapping`)}>{mapping ? <bdi>{mapping}</bdi> : pending}</Row>
-        <Row label={t(`${D}.shipment`)}><ShipmentValue result={result} /></Row>
+        <Row label={t(`${D}.shipment`)}>
+          <ShipmentValue result={result} />
+        </Row>
         {result.error_message ? (
-          <Row label={t(`${D}.error`)}><bdi>{redactSensitiveText(result.error_message)}</bdi></Row>
+          <Row label={t(`${D}.error`)}>
+            <bdi>{redactSensitiveText(result.error_message)}</bdi>
+          </Row>
         ) : null}
       </div>
     </div>

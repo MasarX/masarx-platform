@@ -17,7 +17,13 @@ interface IntakeTabsProps<Id extends string> {
   onSelect: (id: Id) => void;
 }
 
-export function IntakeTabs<Id extends string>({ idPrefix, label, tabs, active, onSelect }: IntakeTabsProps<Id>) {
+export function IntakeTabs<Id extends string>({
+  idPrefix,
+  label,
+  tabs,
+  active,
+  onSelect,
+}: IntakeTabsProps<Id>) {
   const { dir, fmtNumber } = useI18n();
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -51,7 +57,12 @@ export function IntakeTabs<Id extends string>({ idPrefix, label, tabs, active, o
           onKeyDown={(event) => onKeyDown(event, index)}
         >
           {tab.label}
-          {tab.count != null ? <> <bdi>{fmtNumber(tab.count)}</bdi></> : null}
+          {tab.count != null ? (
+            <>
+              {' '}
+              <bdi>{fmtNumber(tab.count)}</bdi>
+            </>
+          ) : null}
         </button>
       ))}
     </div>

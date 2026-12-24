@@ -7,9 +7,9 @@ export function resetSavedDefaultColumns(viewKey: string, revision: string): voi
     const marker = `console-v2.columns.${viewKey}`;
     if (localStorage.getItem(marker) === revision) return;
     const storageKey = `demo-v2.view.${viewKey}`;
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as
-      | { views?: Record<string, { cols?: unknown }> }
-      | null;
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as {
+      views?: Record<string, { cols?: unknown }>;
+    } | null;
     if (saved?.views?.default?.cols) {
       delete saved.views.default.cols;
       localStorage.setItem(storageKey, JSON.stringify(saved));

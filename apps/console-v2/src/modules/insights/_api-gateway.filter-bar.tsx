@@ -34,18 +34,23 @@ export function ApiGatewayFilterBar(props: ApiGatewayFilterBarProps) {
   const nameOf = (options: Array<{ value: string; label: string }>, value: string) =>
     options.find((option) => option.value === value)?.label ?? value;
 
-  const selects: Record<Exclude<ApiGatewayFilterKey, 'rateLimited'>, {
-    label: string;
-    value: string;
-    none: string;
-    options: Array<{ value: string; label: string }>;
-    onChange: (next: string) => void;
-  }> = {
+  const selects: Record<
+    Exclude<ApiGatewayFilterKey, 'rateLimited'>,
+    {
+      label: string;
+      value: string;
+      none: string;
+      options: Array<{ value: string; label: string }>;
+      onChange: (next: string) => void;
+    }
+  > = {
     range: {
       label: text('time'),
       value: props.range,
       none: 'all',
-      options: getRangeOptions(t).filter((r) => RANGES.has(r.key)).map((r) => ({ value: r.key, label: r.label })),
+      options: getRangeOptions(t)
+        .filter((r) => RANGES.has(r.key))
+        .map((r) => ({ value: r.key, label: r.label })),
       onChange: props.onRangeChange,
     },
     status: {
@@ -91,11 +96,13 @@ export function ApiGatewayFilterBar(props: ApiGatewayFilterBarProps) {
     const filter = selects[key];
     return filter.value === filter.none
       ? []
-      : [{
-          key,
-          label: `${filter.label}: ${nameOf(filter.options, filter.value)}`,
-          clear: () => filter.onChange(filter.none),
-        }];
+      : [
+          {
+            key,
+            label: `${filter.label}: ${nameOf(filter.options, filter.value)}`,
+            clear: () => filter.onChange(filter.none),
+          },
+        ];
   });
 
   return (
@@ -109,7 +116,12 @@ export function ApiGatewayFilterBar(props: ApiGatewayFilterBarProps) {
           onClick={() => setOpen((shown) => !shown)}
         >
           {text('button')}
-          {active.length ? <> <bdi>{fmtNumber(active.length)}</bdi></> : null}
+          {active.length ? (
+            <>
+              {' '}
+              <bdi>{fmtNumber(active.length)}</bdi>
+            </>
+          ) : null}
         </button>
         {active.map((filter) => (
           <Button
@@ -123,7 +135,12 @@ export function ApiGatewayFilterBar(props: ApiGatewayFilterBarProps) {
           />
         ))}
         {active.length > 1 ? (
-          <Button size="sm" kind="ghost" label={text('clearAll')} onClick={() => active.forEach((filter) => filter.clear())} />
+          <Button
+            size="sm"
+            kind="ghost"
+            label={text('clearAll')}
+            onClick={() => active.forEach((filter) => filter.clear())}
+          />
         ) : null}
       </div>
       {open ? (
@@ -153,7 +170,9 @@ export function ApiGatewayFilterBar(props: ApiGatewayFilterBarProps) {
                 <span className="field__label">{filter.label}</span>
                 <select value={filter.value} onChange={(event) => filter.onChange(event.target.value)}>
                   {filter.options.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
                   ))}
                 </select>
               </label>
