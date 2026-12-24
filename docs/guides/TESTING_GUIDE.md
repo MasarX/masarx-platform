@@ -39,7 +39,7 @@ For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-p
 
 The [shared setup](../../config/tooling/jest.runtime-env-isolation.js) clears runner command and lease paths before module loading and around each test. Use a synthetic environment object for runner fixtures. Mock external requests with a test transport or a fetch spy. Local servers must bind explicitly to `127.0.0.1`, `::1` or `localhost`, and DNS queries resolve only those names. For `resolve*` or `reverse`, use a `Resolver` with only loopback servers. Changing the global DNS servers is blocked. Native fetch refuses automatic redirects, so inspect them with `redirect: "manual"`. Mock fetch in jsdom.
 
-Use a unique directory under `os.tmpdir()` for file fixtures and remove it after the test. Existing checkout fixtures use `.tmp/` and `tests/.tmp/`. `require('fs')` returns the guarded copy, so stub it with `jest.spyOn`; a guard test rejects `jest.requireActual('fs')` and `jest.unmock('fs')`. Run browser launches in the Playwright suite. These guards cover in-process Node APIs and Playwright imports. A subprocess runs its own code and needs its own isolated fixtures. Subprocesses still cannot start a browser binary directly, through a shell or with `fork`, and never receive the host's absolute `GITHUB_*` runner paths or `GITHUB_TOKEN`.
+Use a unique directory under `os.tmpdir()` for file fixtures and remove it after the test. Existing checkout fixtures use `.tmp/` and `tests/.tmp/`. `require('fs')` returns the guarded copy, so stub it with `jest.spyOn`; a guard test rejects `jest.requireActual('fs')` and `jest.unmock('fs')`. Run browser launches in the Playwright suite. These guards cover in-process Node APIs and Playwright imports. A subprocess runs its own code and needs its own isolated fixtures. Subprocesses still cannot start a browser binary directly, through a shell or with `fork`, and never receive the host's absolute `GITHUB_*` runner paths or `GITHUB_TOKEN`. The setup also strips inherited `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and `GIT_COMMON_DIR` values from subprocesses. Fixtures can supply their own temporary paths.
 
 ### Replay generated property tests
 
@@ -286,8 +286,12 @@ request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
 `labelRenderFailure` in `pgtap-diagnostic.json` or `backend-diagnostic.json`. Match the request ID to Kong's
 access row to read the upstream status and response time.
 
-When any hosted integration file fails, the same diagnostic file lists it under `failedSuiteFunctionLogs`
-with the Edge Runtime and Kong logs for that file's run window. Edge rows keep request dispatch and worker
+For failed files in the integration inventory, `failedSuiteFunctionLogs` contains Edge Runtime and Kong logs
+for the Jest start and end times. If these times are missing or identical, as on some teardown failures,
+capture uses the [reporter's](../../scripts/ci-hosted/jest-file-wall.cjs) file interval after validating
+the complete timing inventory. Files without a usable interval are omitted.
+The driver signup test reports policy restoration failures separately from request failures.
+Edge rows keep request dispatch and worker
 boot, retire and termination lines. Kong rows keep `/functions/v1/` routes and the status and timing row for
 requests tagged with `x-masarx-test-request-id`. The capture covers at most the first 5 failed files and keeps
 the last 400 matching lines per service for each file; earlier lines are dropped.
@@ -418,6 +422,8 @@ The `landing` project covers `tests/landing-e2e/`. By default it uses one worker
 The hosted browser job uses dedicated loopback configurations for [synthetic Landing E2E](../../scripts/ci-hosted/playwright.landing.config.cjs) and [Console V2 seed-mode axe](../../scripts/ci-hosted/playwright.console-a11y.config.cjs). Qualify full Next.js Console and Portal E2E separately with the origins above.
 
 Each hosted browser step starts its own app server and egress guard from the Playwright configuration. Server startup, Playwright discovery and test execution share the workflow step limit, with 15 seconds reserved for cleanup. Cancellation during discovery stops the listing before any test can launch. The step waits for both processes to stop and checks that both ports can be bound again. The [CI timing sample](../../.github/ci-timings.json) records the basis for the axe deadline.
+
+The [egress guard](../../scripts/ci-hosted/deny-egress.cjs) replies with HTTP 403 to CONNECT requests. If a client resets that connection, the guard closes only that socket and continues to deny external requests. Unexpected socket errors still fail the step.
 
 Landing specs inherit the test timeout from their Playwright config. The hosted log names each test when it starts. Its worker number identifies the named steps that follow.
 The hosted config also bounds idle worker shutdown and the whole suite. On a deadline the log names the active test and its named step when available, or the last test a worker completed. The browser job has a separate process deadline for a Playwright command that cannot shut down.
