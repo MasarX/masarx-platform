@@ -11,7 +11,7 @@ type ThemeToggleProps = {
 };
 
 /**
- * Theme mode selector for system/light/dark.
+ * Theme mode selector for system, light, dark and high visibility.
  */
 export function ThemeToggle({ className }: ThemeToggleProps) {
   const t = createUiTranslator("ui.theme");
@@ -50,6 +50,7 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
         <option value="system">{t("value.system")}</option>
         <option value="light">{t("value.light")}</option>
         <option value="dark">{t("value.dark")}</option>
+        <option value="hivis">{t("value.hivis")}</option>
       </Select>
       <div
         id={statusId}

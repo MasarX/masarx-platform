@@ -107,12 +107,19 @@ const STUDIO_ACCENT = Object.fromEntries(
 );
 const studio = (name) => STUDIO_ACCENT[name] ?? `missing ${name} in ${STUDIO_CONFIG}`;
 
+// High visibility is a contrast layer over dark, so its cascade holds both.
+const WEB_THEMES = {
+  light: [':root'],
+  dark: [':root', ':root[data-theme="dark"]'],
+  'high visibility': [':root', ':root[data-theme="dark"]', ':root[data-theme="dark"][data-contrast="high"]'],
+};
+
 // [foreground, background stack (top first), minimum, where it is used]
 const SURFACES = [
   {
     name: 'shared UI',
     file: ['packages/ui/src/tokens.css', 'packages/ui/src/styles.css'],
-    themes: { light: [':root'], dark: [':root', ':root[data-theme="dark"]'] },
+    themes: WEB_THEMES,
     pairs: [
       ['--ui-ink', ['--ui-surface'], TEXT, 'body text'],
       ['--ui-ink', ['--ui-paper'], TEXT, 'page text'],
@@ -130,6 +137,9 @@ const SURFACES = [
       ...['--ui-chrome-ink', '--ui-chrome-muted'].flatMap((ink) =>
         ['--ui-chrome', '--ui-chrome-field'].map((bg) => [ink, [bg], TEXT, `${ink} text on ${bg}`])
       ),
+      ...['success', 'warning', 'danger'].map((tone) => [
+        `--ui-chrome-${tone}`, ['--ui-chrome'], BOUNDARY, `${tone} mark on the dark bar`,
+      ]),
       ...['accent', 'success', 'warning', 'danger', 'info'].map((tone) => [
         `--ui-${tone}-soft-ink`, [`--ui-${tone}-soft`], TEXT, `${tone} chip`,
       ]),
@@ -147,7 +157,7 @@ const SURFACES = [
     name: 'Console V2',
     // Console V2 colours alias the shared tokens, so both files make its cascade (#1692).
     file: ['packages/ui/src/tokens.css', 'apps/console-v2/src/styles/tokens.css'],
-    themes: { light: [':root'], dark: [':root', ':root[data-theme="dark"]'] },
+    themes: WEB_THEMES,
     pairs: [
       ...['--ink', '--ink-2', '--ink-3'].flatMap((ink) =>
         ['--paper', '--paper-2', '--paper-raise'].map((bg) => [ink, [bg], TEXT, `${ink} text on ${bg}`])
@@ -160,6 +170,7 @@ const SURFACES = [
       ['--chrome-ink', ['--chrome'], TEXT, 'top bar text'],
       ['--chrome-ink-soft', ['--chrome'], TEXT, 'top bar secondary text'],
       ['--rail-ink', ['--rail-bg'], TEXT, 'navigation rail'],
+      ['--chrome-good', ['--chrome'], TEXT, 'decision name in the status bar'],
       ['--accent', ['--paper'], BOUNDARY, 'focus ring'],
     ],
   },
@@ -167,7 +178,7 @@ const SURFACES = [
     // The studio paints Console V2 accents over the shared --ui-* surfaces it imports. Accent text at 4.5:1 also covers its 3:1 focus ring and borders.
     name: 'Console V2 label designer studio',
     file: ['apps/console-v2/src/styles/tokens.css', 'packages/ui/src/tokens.css'],
-    themes: { light: [':root'], dark: [':root', ':root[data-theme="dark"]'] },
+    themes: WEB_THEMES,
     pairs: [
       ...['--ui-surface', '--ui-paper', '--paper'].map((bg) => [studio('ui-accent'), [bg], TEXT, `accent text and tabs on ${bg}`]),
       [studio('ui-accent-ink'), [studio('ui-accent')], TEXT, 'solid button'],

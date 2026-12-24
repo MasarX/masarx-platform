@@ -1,4 +1,4 @@
-// Console V2 theme follows the shared contract (#162 slice 1): system/light/dark,
+// Console V2 theme follows the shared contract (#162 slice 1): system/light/dark/high visibility,
 // one storage key, system by default, live OS changes. Density stays local.
 import { StrictMode } from 'react';
 import { act, render, screen } from '@testing-library/react';
@@ -93,7 +93,7 @@ describe('Console V2 theme', () => {
     expect(localStorage.getItem('console-v2.theme')).toBeNull();
   });
 
-  it('cycles system, light and dark, storing only explicit choices in the shared key', () => {
+  it('cycles system, light, dark and high visibility, storing only explicit choices in the shared key', () => {
     render(
       <ThemeProvider>
         <Probe />
@@ -113,8 +113,18 @@ describe('Console V2 theme', () => {
     // An explicit choice ignores OS changes.
     media.setDark(false);
     expect(root().dataset.theme).toBe('dark');
+    expect(root()).not.toHaveAttribute('data-contrast');
+
+    // High visibility is a contrast layer over dark.
+    act(() => button.click());
+    expect(screen.getByTestId('theme')).toHaveTextContent('hivis');
+    expect(screen.getByTestId('resolved')).toHaveTextContent('dark');
+    expect(root().dataset.theme).toBe('dark');
+    expect(root().dataset.contrast).toBe('high');
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('hivis');
 
     act(() => button.click());
+    expect(root()).not.toHaveAttribute('data-contrast');
     expect(screen.getByTestId('theme')).toHaveTextContent('system');
     expect(root().dataset.theme).toBe('light');
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();

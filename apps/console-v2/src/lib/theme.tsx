@@ -1,4 +1,4 @@
-// theme.tsx — theme comes from the shared provider (system/light/dark, stored in
+// theme.tsx — theme comes from the shared provider (system/light/dark/high visibility, stored in
 // the shared key, follows live OS changes in system mode). Density
 // (compact/comfortable/cozy) stays a Console V2 setting. Both apply to <html>
 // as data-theme and data-density so the tokens.css cascade resolves correctly.
@@ -18,7 +18,7 @@ type Density = 'compact' | 'comfortable' | 'cozy';
 const LEGACY_THEME_KEY = 'console-v2.theme';
 const DENSITY_KEY = 'console-v2.density';
 const DENSITIES: Density[] = ['compact', 'comfortable', 'cozy'];
-const THEME_CYCLE: ThemeMode[] = ['system', 'light', 'dark'];
+const THEME_CYCLE: ThemeMode[] = ['system', 'light', 'dark', 'hivis'];
 
 /** Moves a theme saved by the old Console V2 provider into the shared key, once. */
 export function migrateLegacyTheme(): void {

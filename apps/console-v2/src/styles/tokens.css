@@ -40,7 +40,7 @@
   --topbar-h: 44px;
   --sidenav-w: 240px;
   --sidenav-w-collapsed: 56px;
-  --sidenav-w-rail: 52px;
+  --sidenav-w-rail: 76px;
   --evidence-h: 28px;
   --notifs-w: 360px;
 
@@ -108,11 +108,14 @@
   --chrome-ink: rgb(var(--ui-chrome-ink));
   --chrome-ink-soft: rgb(var(--ui-chrome-muted));
   --chrome-line: rgb(var(--ui-chrome-line));
+  --chrome-good: rgb(var(--ui-chrome-success)); /* status marks on the dark bars */
+  --chrome-warn: rgb(var(--ui-chrome-warning));
+  --chrome-danger: rgb(var(--ui-chrome-danger));
   --cmd-bg: rgb(var(--ui-chrome-field));
   --cmd-kbd: rgb(var(--ui-chrome-line));
 
-  --rail-bg: rgb(var(--ui-highlight));
-  --rail-ink: rgb(var(--ui-muted));
+  --rail-bg: rgb(var(--ui-chrome));
+  --rail-ink: rgb(var(--ui-chrome-muted));
 
   --shadow-soft: 0 1px 2px rgb(var(--ui-shadow-rgb) / 0.06), 0 4px 12px rgb(var(--ui-shadow-rgb) / 0.04);
   --shadow-pop: 0 8px 24px rgb(var(--ui-shadow-rgb) / 0.16), 0 1px 4px rgb(var(--ui-shadow-rgb) / 0.08);

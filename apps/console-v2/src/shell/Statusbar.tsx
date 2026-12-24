@@ -417,7 +417,7 @@ export function Statusbar({
 
       <div id="statusbar-details" className="statusbar__details" data-testid="statusbar-details">
         <button
-          className="status-seg"
+          className="status-seg statusbar__extra"
           type="button"
           title={t('shell.status.telemetryTitle')}
           onClick={handleLink}
@@ -438,7 +438,7 @@ export function Statusbar({
         </button>
 
         <button
-          className="status-seg"
+          className="status-seg statusbar__extra"
           type="button"
           title={t('shell.status.healthTitle')}
           onClick={() => navigateTo('/integrations/health')}
@@ -470,7 +470,7 @@ export function Statusbar({
         </button>
 
         <button
-          className="status-seg"
+          className="status-seg statusbar__extra"
           type="button"
           title={t('shell.status.runsTitle')}
           onClick={() => navigateTo('/workflows/runs')}
@@ -480,7 +480,7 @@ export function Statusbar({
         </button>
 
         <span
-          className="status-evidence mono"
+          className="status-evidence statusbar__extra mono"
           role="button"
           tabIndex={0}
           title={t('shell.status.evidenceTitle')}
@@ -501,7 +501,7 @@ export function Statusbar({
         </span>
 
         <button
-          className="status-seg"
+          className="status-seg status-seg--fresh"
           type="button"
           title={t('shell.status.freshnessTitle')}
           onClick={handleRefresh}

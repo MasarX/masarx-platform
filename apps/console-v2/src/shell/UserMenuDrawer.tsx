@@ -33,6 +33,7 @@ import { getSupabaseClient } from '@/lib/supabase';
 import { CONSOLE_LOGIN_PATH, signOutConsole } from '@/lib/auth';
 import { pushToast } from '@/components/toastStore';
 import { fill, useI18n } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
 import { ROLE_LOOKUP_CATEGORY, resolveUiRoleLabel } from '@masarx/ui/role-label';
 import * as api from '@/lib/api';
 
@@ -122,7 +123,8 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
   const identity = useIdentity();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { locale, t } = useI18n();
+  const { locale, toggleLocale, t } = useI18n();
+  const { theme, density, cycleTheme, cycleDensity } = useTheme();
   const { user, scope } = identity;
 
   const tenantLabel = scope?.tenant?.label;
@@ -140,6 +142,13 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
   });
 
   const quickLinks = buildQuickLinks({ onOpenShortcuts, t });
+
+  // The top bar hides these three on phones, so the drawer is where they live there.
+  const displayRows = [
+    { key: 'theme', label: t('shell.userMenu.theme'), value: t(`shell.userMenu.themeValue.${theme}`), onPick: cycleTheme },
+    { key: 'density', label: t('shell.userMenu.density'), value: t(`shell.density.${density}`, density), onPick: cycleDensity },
+    { key: 'language', label: t('shell.userMenu.language'), value: t('shell.userMenu.languageValue'), onPick: toggleLocale },
+  ];
 
   const handleSignOut = useCallback(async () => {
     // Live mode: route through Supabase auth so refresh tokens get revoked
@@ -286,6 +295,41 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
                 {link.hint ? (
                   <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>{link.hint}</span>
                 ) : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+
+        {/* Display - each press moves to the next choice; the drawer stays open so the change shows. */}
+        <div className="section-eyebrow">{t('shell.userMenu.display')}</div>
+        <ul
+          className="user-menu-drawer__links"
+          aria-label={t('shell.userMenu.display')}
+          style={{ listStyle: 'none', padding: '4px 0', margin: 0 }}
+        >
+          {displayRows.map((row) => (
+            <li key={row.key}>
+              <button
+                type="button"
+                className="user-menu-drawer__link"
+                data-testid={`user-menu-display-${row.key}`}
+                onClick={row.onPick}
+                style={{
+                  width: '100%',
+                  minHeight: 44,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '10px 12px',
+                  background: 'transparent',
+                  border: 0,
+                  textAlign: 'inherit',
+                  cursor: 'pointer',
+                  color: 'inherit',
+                }}
+              >
+                <span style={{ fontWeight: 500 }}>{row.label}</span>{' '}
+                <span style={{ color: 'var(--ink-2)' }}>{row.value}</span>
               </button>
             </li>
           ))}

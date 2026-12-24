@@ -1,6 +1,6 @@
 // Sidenav.tsx — primary side navigation. Two render modes:
 //   pinned   → 240px column with section labels + every item visible inline.
-//   collapsed → 52px rail of domain icons; hovering an icon opens a flyout
+//   collapsed → 76px rail of domain icons with their names; hovering an icon opens a flyout
 //               panel beside it (rendered by SidenavFlyout, mounted by AppShell).
 // Pin state is owned by AppShell and persisted to localStorage there.
 import { useCallback, type CSSProperties, type MouseEvent } from 'react';
@@ -155,8 +155,9 @@ export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: Side
               }}
             >
               <span aria-hidden="true">
-                <Icon name={DOMAIN_ICONS[group.id] ?? 'list'} size={16} />
+                <Icon name={DOMAIN_ICONS[group.id] ?? 'list'} size={19} />
               </span>
+              <span className="nav-domain__label">{group.label}</span>
               {tone ? <span className="nav-domain__badge-dot" data-tone={tone} /> : null}
             </button>
           );

@@ -1,6 +1,7 @@
 /* Shared --ui-* tokens: the one palette for every web app. Console V2 aliases them in its own tokens.css and the landing build copies them (#162, #1692). Change the look here.
    accent: links, selection and focus. action: the main button and the active menu item. route: the live route line, always over its casing.
    Yellow (action, route) is never text on a light surface. chrome: the dark bar and menu. <tone>-soft and <tone>-soft-ink: status chips.
+   chrome-<tone>: status dots on the dark bar. The last block is the high visibility theme, a contrast layer over dark.
    Keep comments out of the blocks: the landing build and the delivery signing page parse their declarations. */
 :root {
   --ui-paper: 238 244 240;
@@ -28,6 +29,9 @@
   --ui-chrome-muted: 169 205 185;
   --ui-chrome-line: 28 62 47;
   --ui-chrome-field: 16 50 36;
+  --ui-chrome-success: 111 220 166;
+  --ui-chrome-warning: 255 176 102;
+  --ui-chrome-danger: 255 138 117;
   --ui-success: 11 100 66;
   --ui-success-soft: 201 240 218;
   --ui-success-soft-ink: 10 74 48;
@@ -76,6 +80,9 @@
   --ui-chrome-muted: 169 205 185;
   --ui-chrome-line: 26 52 40;
   --ui-chrome-field: 14 38 27;
+  --ui-chrome-success: 111 220 166;
+  --ui-chrome-warning: 255 176 102;
+  --ui-chrome-danger: 255 138 117;
   --ui-success: 111 220 166;
   --ui-success-soft: 18 66 45;
   --ui-success-soft-ink: 168 240 203;
@@ -93,4 +100,42 @@
   --ui-shadow-pinned: rgb(var(--ui-shadow-rgb) / 0.35);
   --ui-shadow-soft: 0 1px 2px rgb(var(--ui-shadow-rgb) / 0.38), 0 14px 36px -26px rgb(var(--ui-shadow-rgb) / 0.48);
   --ui-glow-accent: rgb(var(--ui-accent) / 0.25);
+}
+
+:root[data-theme="dark"][data-contrast="high"] {
+  --ui-paper: 0 0 0;
+  --ui-surface: 10 10 10;
+  --ui-highlight: 26 26 26;
+  --ui-ink: 255 255 255;
+  --ui-muted: 230 230 230;
+  --ui-subtle: 176 176 176;
+  --ui-border: 64 64 64;
+  --ui-border-strong: 110 110 110;
+  --ui-border-field: 160 160 160;
+  --ui-accent: 245 217 10;
+  --ui-accent-hover: 255 236 92;
+  --ui-accent-ink: 0 0 0;
+  --ui-accent-soft: 52 46 0;
+  --ui-accent-soft-ink: 255 236 92;
+  --ui-action: 245 217 10;
+  --ui-action-hover: 255 236 92;
+  --ui-land: 5 5 5;
+  --ui-chrome: 0 0 0;
+  --ui-chrome-ink: 255 255 255;
+  --ui-chrome-muted: 214 214 214;
+  --ui-chrome-line: 64 64 64;
+  --ui-chrome-field: 26 26 26;
+  --ui-success: 34 255 136;
+  --ui-success-soft: 0 51 26;
+  --ui-success-soft-ink: 122 255 184;
+  --ui-warning: 255 170 0;
+  --ui-warning-soft: 61 41 0;
+  --ui-warning-soft-ink: 255 204 102;
+  --ui-danger: 255 107 97;
+  --ui-danger-ink: 0 0 0;
+  --ui-danger-soft: 77 10 6;
+  --ui-danger-soft-ink: 255 179 173;
+  --ui-info: 90 200 250;
+  --ui-info-soft: 0 45 66;
+  --ui-info-soft-ink: 163 224 252;
 }

@@ -494,6 +494,7 @@ a.btn:hover { text-decoration: none; }
 .dt-wrap[data-density="cozy"] { --row-py: 9px; --row-px: 12px; --cell-py: 9px; --cell-px: 12px; }
 
 .dt-toolbar {
+  container-type: inline-size; /* names the tools when the toolbar itself is wide */
   display: flex;
   align-items: center;
   gap: 4px;
@@ -514,29 +515,16 @@ a.btn:hover { text-decoration: none; }
   white-space: nowrap;
 }
 
-/* View chip + view tabs */
-.dt-tb-view {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: var(--r-2);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border: 1px solid transparent;
-  font-size: 11.5px;
-  cursor: pointer;
-  transition: filter var(--dur-fast);
-}
-.dt-tb-view:hover { filter: brightness(0.97); }
-.dt-tb-view__count { font-family: var(--font-mono); font-size: 9.5px; color: var(--ink-2); }
+/* Saved views as tabs, each with its row count */
+.dt-tb-view__count { font-variant-numeric: tabular-nums; font-size: 11px; font-weight: 500; }
+.dt-tb-views { margin-inline-end: 6px; }
 
 .dt-tb-view-tab {
-  padding: 4px 8px;
+  padding: 4px 9px;
   border-radius: var(--r-2);
   background: transparent;
   color: var(--ink-2);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   border: 1px solid transparent;
@@ -544,6 +532,11 @@ a.btn:hover { text-decoration: none; }
   white-space: nowrap;
 }
 .dt-tb-view-tab:hover { background: var(--paper-3); color: var(--ink); }
+.dt-tb-view-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
 
 /* Search box */
 .dt-tb-search {
@@ -597,6 +590,17 @@ a.btn:hover { text-decoration: none; }
   background: var(--accent-soft);
   color: var(--accent-ink);
   border-color: var(--accent-soft);
+}
+.dt-tb-icon__name { display: none; }
+@container (min-width: 1200px) {
+  .dt-tb-icon:has(.dt-tb-icon__name) {
+    width: auto;
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .dt-tb-icon__name { display: inline; }
 }
 .dt-tb-icon__badge {
   position: absolute;
@@ -1406,7 +1410,6 @@ a.btn:hover { text-decoration: none; }
   .dt-tb-spacer {
     display: none;
   }
-  .dt-tb-view,
   .dt-tb-view-tab,
   .dt-tb-count {
     max-width: 100%;
