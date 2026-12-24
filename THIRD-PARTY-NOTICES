@@ -305,9 +305,13 @@ Package | Version | Declared terms
 @floating-ui/dom | 1.8.0 | MIT
 @floating-ui/react-dom | 2.1.9 | MIT
 @floating-ui/utils | 0.2.12 | MIT
+@fontsource/geist | 5.3.1 | OFL-1.1
+@fontsource/geist-mono | 5.3.1 | OFL-1.1
 @fontsource/ibm-plex-mono | 5.3.0 | OFL-1.1
+@fontsource/ibm-plex-sans-arabic | 5.3.1 | OFL-1.1
 @fontsource/inter | 5.3.0 | OFL-1.1
 @fontsource/noto-sans-arabic | 5.3.0 | OFL-1.1
+@fontsource/readex-pro | 5.3.1 | OFL-1.1
 @formatjs/fast-memoize | 3.1.7 | MIT
 @formatjs/icu-messageformat-parser | 3.5.23 | MIT
 @formatjs/icu-skeleton-parser | 2.1.13 | MIT

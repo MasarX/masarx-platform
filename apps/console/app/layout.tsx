@@ -7,6 +7,7 @@ import {
 } from "../../shared/app-layout";
 import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n/index";
+import "@masarx/ui/fonts";
 import "./globals.css";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

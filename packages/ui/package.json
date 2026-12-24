@@ -5,11 +5,13 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "sideEffects": [
-    "**/*.css"
+    "**/*.css",
+    "./src/fonts.ts"
   ],
   "exports": {
     ".": "./src/index.ts",
     "./client": "./src/client.ts",
+    "./fonts": "./src/fonts.ts",
     "./auth-assurance": "./src/auth-assurance.ts",
     "./auth-errors": "./src/auth-errors.ts",
     "./auth-mfa": "./src/auth-mfa.tsx",

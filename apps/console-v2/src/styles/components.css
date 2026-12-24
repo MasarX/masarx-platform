@@ -1482,15 +1482,3 @@ a.btn:hover { text-decoration: none; }
   .kpi-strip--compact > .kpi:not(:nth-last-child(-n + 2)) { border-bottom: 1px solid var(--line); }
   .kpi-strip--compact .kpi__value { font-size: var(--text-lg); }
 }
-
-/* Table tool names on a wide toolbar. Last in the file: the test DOM cannot parse container queries and drops what follows. */
-@container (min-width: 1200px) {
-  .dt-tb-icon:has(.dt-tb-icon__name) {
-    width: auto;
-    gap: 5px;
-    padding-inline: 8px;
-    font-size: 12px;
-    font-weight: 500;
-  }
-  .dt-tb-icon__name { display: inline; }
-}

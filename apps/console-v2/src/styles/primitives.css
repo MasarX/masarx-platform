@@ -1031,3 +1031,15 @@
 .primitive-msg__composer-hint--error {
   color: var(--danger);
 }
+
+/* Table tool names on a wide toolbar. Here and not in components.css: tests load that file into a DOM that rejects container queries. */
+@container (min-width: 1200px) {
+  .dt-tb-icon:has(.dt-tb-icon__name) {
+    width: auto;
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .dt-tb-icon__name { display: inline; }
+}
