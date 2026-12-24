@@ -25,6 +25,9 @@ DECLARE
   v_cancel UUID := gen_random_uuid();
   v_removed UUID := gen_random_uuid();
   v_plan UUID := gen_random_uuid();
+  v_run UUID;
+  v_task UUID;
+  v_claims TEXT;
   v_before JSONB;
   v_after JSONB;
   v_request JSONB;
@@ -159,6 +162,38 @@ BEGIN
     RETURN NEXT is(api.shipment_amend_cancel_options_v1(v_target)#>>'{operations,cancel,reason}',
                    'shipment_route_frozen', v_status || ' keeps the route locked');
   END LOOP;
+
+  -- The plan keeps its status after execution, so the stop decides when the hold ends.
+  UPDATE public.route_plans SET status = 'applied' WHERE id = v_plan;
+  SELECT r.route_run_id INTO STRICT v_run FROM public.create_route_run_v1(jsonb_build_object(
+    'organization_id', v_org, 'stops', jsonb_build_array(jsonb_build_object(
+      'client_id', v_client, 'shipment_id', v_target, 'stop_kind', 'delivery', 'sequence_order', 1)))) r;
+  UPDATE public.route_runs SET route_plan_id = v_plan WHERE id = v_run;
+  RETURN NEXT is(api.shipment_amend_cancel_options_v1(v_target)#>>'{operations,reschedule,reason}',
+                 'shipment_route_frozen', 'an open stop on the applied route keeps the shipment locked');
+  v_claims := current_setting('request.jwt.claims');
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', TRUE);
+  SELECT made.task_id INTO STRICT v_task FROM public.create_task_system_v1(jsonb_build_object(
+    'task_type_key', 'dispatch_reschedule_delivery', 'resource_type', 'shipment', 'resource_id', v_target,
+    'idempotency_key', 'freeze-proposal-' || v_target, 'actor_system', 'pgtap',
+    'context', jsonb_build_object('organization_id', v_org, 'client_id', v_client, 'shipment_id', v_target),
+    'metadata', jsonb_build_object('proposal_kind', 'route_stop_reschedule_v1'))) made;
+  PERFORM set_config('request.jwt.claims', v_claims, TRUE);
+  v_after := api.shipment_amend_cancel_options_v1(v_target);
+  RETURN NEXT is(v_after#>>'{operations,reschedule,allowed}', 'true',
+                 'a dispatcher can accept the reschedule that the driver proposed');
+  RETURN NEXT is(v_after#>>'{operations,cancel,reason}', 'shipment_route_frozen',
+                 'a driver reschedule proposal does not release cancellation');
+  UPDATE public.tasks SET status = 'canceled', canceled_at = now() WHERE id = v_task;
+  RETURN NEXT is(api.shipment_amend_cancel_options_v1(v_target)#>>'{operations,reschedule,reason}',
+                 'shipment_route_frozen', 'a closed proposal no longer releases reschedule');
+  UPDATE public.route_stops SET metadata = metadata || '{"status":"failed"}' WHERE route_run_id = v_run;
+  RETURN NEXT is(api.shipment_amend_cancel_options_v1(v_target)#>>'{operations,reschedule,allowed}',
+                 'true', 'a failed delivery can be rescheduled while its old route stays applied');
+  UPDATE public.route_stops SET metadata = metadata - 'status' WHERE route_run_id = v_run;
+  UPDATE public.route_runs SET status = 'completed' WHERE id = v_run;
+  RETURN NEXT is(api.shipment_amend_cancel_options_v1(v_target)#>>'{operations,reschedule,allowed}',
+                 'true', 'a stop left over from a completed route no longer locks the shipment');
   UPDATE public.route_plans SET status = 'canceled' WHERE id = v_plan;
   INSERT INTO public.route_plans (organization_id, status, inputs)
   VALUES (v_org, 'frozen', jsonb_build_object('stops', jsonb_build_array(jsonb_build_object('shipment_id', v_removed))));

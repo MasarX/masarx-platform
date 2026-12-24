@@ -141,6 +141,43 @@ CREATE TRIGGER route_plans_lock_shipments
 COMMENT ON FUNCTION public.shipment_operation_guard_state_v1(JSONB, TEXT, TEXT, TIMESTAMPTZ)
   IS 'Evaluate the status and cancellation window for one operation. Shipment RPCs use the shipment-aware overload.';
 
+-- A plan keeps its applied status after its run ends. Hold the shipment while its
+-- plan awaits a run or its stop is still open on a run, not after the attempt
+-- closes: a failed delivery must remain reschedulable.
+CREATE OR REPLACE FUNCTION public.shipment_route_is_frozen_v1(p_org UUID, p_shipment UUID)
+RETURNS BOOLEAN
+LANGUAGE sql STABLE
+SET search_path TO pg_catalog, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.route_plans rp
+     WHERE rp.organization_id = p_org
+       AND public.route_plan_frozen_shipment_ids_v1(rp.status, rp.inputs, rp.solution) @> ARRAY[p_shipment]
+       AND (
+         NOT EXISTS (SELECT 1 FROM public.route_runs rr WHERE rr.route_plan_id = rp.id)
+         -- A stop can move to another run, so do not require the plan's own run.
+         OR EXISTS (
+           SELECT 1 FROM public.route_stops rs
+             JOIN public.route_runs rr ON rr.id = rs.route_run_id AND rr.organization_id = rs.organization_id
+            WHERE rs.organization_id = p_org AND rs.shipment_id = p_shipment
+              AND rr.status NOT IN ('completed', 'canceled')
+              AND COALESCE(NULLIF(lower(btrim(rs.metadata->>'status')), ''), 'pending')
+                  IN ('open', 'pending', 'assigned', 'in_progress')
+              AND rs.metadata#>>'{delivery_completion,completion_kind}' IS NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM public.shipment_actions sa
+                 WHERE sa.organization_id = rs.organization_id AND sa.client_id = rs.client_id
+                   AND sa.shipment_id = rs.shipment_id AND sa.action_data->>'route_stop_id' = rs.id::text
+                   AND sa.delivery_attempt_outcome IS NOT NULL
+              )
+         )
+       )
+  );
+$function$;
+
+REVOKE ALL ON FUNCTION public.shipment_route_is_frozen_v1(UUID, UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.shipment_route_is_frozen_v1(UUID, UUID) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.shipment_operation_guard_state_v1(
   p_policy JSONB, p_organization_id UUID, p_shipment_id UUID, p_status TEXT, p_created_at TIMESTAMPTZ
 )
@@ -165,18 +202,24 @@ BEGIN
     -- A transaction-wide snapshot can predate a freeze that just released the
     -- lock. Deny new changes while still allowing previously recorded replays.
     v_block_reason := 'shipment_route_snapshot_unavailable';
-  ELSIF EXISTS (
-    SELECT 1 FROM public.route_plans rp
-     WHERE rp.organization_id = p_organization_id
-       AND public.route_plan_frozen_shipment_ids_v1(rp.status, rp.inputs, rp.solution) @> ARRAY[p_shipment_id]
-  ) THEN
+  ELSIF public.shipment_route_is_frozen_v1(p_organization_id, p_shipment_id) THEN
     v_block_reason := 'shipment_route_frozen';
   END IF;
 
   FOREACH v_operation IN ARRAY ARRAY['modify', 'reschedule', 'address', 'cancel', 'return']
   LOOP
     v_state := public.shipment_operation_guard_state_v1(p_policy, v_operation, p_status, p_created_at);
-    IF v_block_reason IS NOT NULL AND v_operation <> 'return' AND (v_state->>'allowed')::BOOLEAN THEN
+    -- Accepting the driver's own reschedule proposal goes through this rule while
+    -- the stop is open, so an open proposal releases reschedule only.
+    IF v_block_reason IS NOT NULL AND v_operation <> 'return' AND (v_state->>'allowed')::BOOLEAN
+       AND NOT (v_block_reason = 'shipment_route_frozen' AND v_operation = 'reschedule' AND EXISTS (
+         SELECT 1 FROM public.tasks t
+          WHERE t.organization_id = p_organization_id AND t.resource_type = 'shipment'
+            AND t.resource_id = p_shipment_id
+            AND t.metadata->>'proposal_kind' = 'route_stop_reschedule_v1'
+            AND lower(t.status) IN ('open', 'pending', 'assigned', 'in_progress')
+            AND t.completed_at IS NULL AND t.canceled_at IS NULL
+       )) THEN
       v_state := v_state || jsonb_build_object('allowed', FALSE, 'reason', v_block_reason);
     END IF;
     v_operations := v_operations || jsonb_build_object(v_operation, v_state);
