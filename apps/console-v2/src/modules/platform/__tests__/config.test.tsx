@@ -1,6 +1,6 @@
 // config.test.tsx — verifies the Configuration screen lists categories,
 // renders a LadderViz, exposes the resolution-log deeplink, and the
-// "Compare scopes" + "Request change" CTAs work end-to-end.
+// "Compare levels" + "Request change" CTAs work end-to-end.
 
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
@@ -24,7 +24,7 @@ describe('ConfigModule', () => {
   it('renders categories and a default selection with a resolution_log deep-link', async () => {
     renderWithProviders(<ConfigModule />, { capabilities: ['settings.read'] });
     // Default selected category renders its resolved card
-    expect(await screen.findByText(/Resolved value/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Value in use/i)).toBeInTheDocument();
     expect(screen.queryByText(/Something went wrong/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/resolution\.ladder_path missing winning scope_id/i)).not.toBeInTheDocument();
     // Deeplink
@@ -69,12 +69,12 @@ describe('ConfigModule', () => {
     });
 
     const summary = await screen.findByTestId('resolved-value-summary');
-    expect(summary).toHaveTextContent('Large saved policy value summarized');
-    expect(summary).toHaveTextContent('6 top-level keys');
-    expect(summary).toHaveTextContent('roles: 12 items');
-    expect(summary).toHaveTextContent('capabilities: 48 items');
-    expect(summary).toHaveTextContent('resource_map: 16 keys');
-    expect(screen.getByText('Show full saved policy details')).toBeInTheDocument();
+    expect(summary).toHaveTextContent('What it holds');
+    expect(summary).toHaveTextContent('6 fields');
+    expect(summary).toHaveTextContent(/Roles\s*12 items/);
+    expect(summary).toHaveTextContent(/Permissions\s*48 items/);
+    expect(summary).toHaveTextContent(/Resources\s*16 fields/);
+    expect(screen.getByText('Show as code')).toBeInTheDocument();
     expect(screen.getByTestId('resolved-value-json')).not.toBeVisible();
   });
 
@@ -88,7 +88,7 @@ describe('ConfigModule', () => {
       },
     });
 
-    expect(await screen.findByText(/Resolved value/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Value in use/i)).toBeInTheDocument();
     await waitFor(() => {
       expect(RESOLVE_SETTINGS_SPY).toHaveBeenCalledWith(
         expect.any(String),
@@ -115,7 +115,7 @@ describe('ConfigModule', () => {
       },
     });
 
-    expect(await screen.findByText(/Resolved value/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Value in use/i)).toBeInTheDocument();
     await waitFor(() => {
       expect(RESOLVE_SETTINGS_SPY).toHaveBeenCalledWith(
         expect.any(String),
@@ -169,7 +169,7 @@ describe('ConfigModule', () => {
       },
     });
 
-    expect(await screen.findByText(/Resolved value/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Value in use/i)).toBeInTheDocument();
     expect(screen.getByTestId('config-cat-bank_reconciliation_policy')).toHaveStyle({
       background: 'var(--accent-soft)',
     });
@@ -202,7 +202,7 @@ describe('ConfigModule', () => {
 
     renderWithProviders(<ConfigModule />, { capabilities: ['settings.read', 'settings.write'] });
 
-    expect(await screen.findByText(/Resolved value/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Value in use/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Request change$/i }));
     const form = await screen.findByTestId('change-request-form');
     expect(form).toHaveTextContent('Sends the change for review');
@@ -266,7 +266,7 @@ describe('ConfigModule', () => {
       },
     });
 
-    expect(await screen.findByText(/Resolved value/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Value in use/i)).toBeInTheDocument();
     const headerBtns = await screen.findAllByRole('button', { name: /Request change/i });
     fireEvent.click(headerBtns[0]!);
 
@@ -365,7 +365,7 @@ describe('ConfigModule', () => {
       },
     });
 
-    expect(await screen.findByText(/Resolved value/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Value in use/i)).toBeInTheDocument();
     expect(document.body).toHaveTextContent('"enabled": false');
     expect(document.body).not.toHaveTextContent('"enabled": true');
 
@@ -458,7 +458,7 @@ describe('ConfigModule', () => {
       },
     });
 
-    expect(await screen.findByText(/Resolved value/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Value in use/i)).toBeInTheDocument();
     const headerBtns = await screen.findAllByRole('button', { name: /^Request change$/i });
     expect(headerBtns[0]).toBeEnabled();
     fireEvent.click(headerBtns[0]!);
@@ -483,34 +483,55 @@ describe('ConfigModule', () => {
     });
   });
 
-  it('opens "Compare scopes" modal restricted to category-allowed scopes', async () => {
+  it('opens "Compare levels" modal restricted to category-allowed scopes', async () => {
     renderWithProviders(<ConfigModule />, { capabilities: ['settings.read'] });
-    const cmpBtn = await screen.findByRole('button', { name: /Compare scopes/i });
+    const cmpBtn = await screen.findByRole('button', { name: /Compare levels/i });
     fireEvent.click(cmpBtn);
     const compareScopes = await screen.findByTestId('compare-scopes');
     expect(compareScopes).toBeInTheDocument();
     // Default cat is `pod.required_evidence` → allowed scopes are
     // global, tenant, client, sender, resource (5 boxes).
-    // Each ScopeBox has a "G/T/C/S/R" rank letter as a span — assert at least 4 are present.
-    // Scope to the modal body: the page's LadderViz also shows localized scope
+    // Each level is a heading. Scope to the modal body: the page's LadderViz also shows localized scope
     // rule names (for example "Tenant rule") outside the modal.
     const modal = within(compareScopes);
-    expect(modal.getByText(/Global/)).toBeInTheDocument();
-    expect(modal.getByText(/Tenant/)).toBeInTheDocument();
-    expect(modal.getByText(/Client/)).toBeInTheDocument();
-    expect(modal.getByText(/Sender/)).toBeInTheDocument();
+    expect(modal.getByRole('heading', { name: /Global/ })).toBeInTheDocument();
+    expect(modal.getByRole('heading', { name: /Tenant/ })).toBeInTheDocument();
+    expect(modal.getByRole('heading', { name: /Client/ })).toBeInTheDocument();
+    expect(modal.getByRole('heading', { name: /Sender/ })).toBeInTheDocument();
+  });
+
+  it('lists settings by plain name and finds them by name or by code', async () => {
+    renderWithProviders(<ConfigModule />, { capabilities: ['settings.read'] });
+    const list = await screen.findByRole('navigation', { name: 'Settings' });
+    expect(within(list).getByRole('button', { name: 'Cash limit per driver' })).toBeInTheDocument();
+    expect(list).not.toHaveTextContent('cod.float.max_per_driver');
+
+    const search = within(list).getByRole('searchbox', { name: 'Search settings' });
+    for (const query of ['cash limit', 'cod.float']) {
+      fireEvent.change(search, { target: { value: query } });
+      expect(within(list).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cash limit per driver']);
+    }
+    fireEvent.change(search, { target: { value: 'zzz' } });
+    expect(list).toHaveTextContent('No setting matches this search.');
+  });
+
+  it('offers a retry when a setting cannot be loaded', async () => {
+    RESOLVE_SETTINGS_SPY.mockRejectedValueOnce(new Error('settings unavailable'));
+    renderWithProviders(<ConfigModule />, { capabilities: ['settings.read'] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Value in use')).toBeInTheDocument();
   });
 
   it('surfaces compare-scope failures without demo or synthetic wording', async () => {
     const toastSpy = vi.spyOn(toastStore, 'pushToast');
     renderWithProviders(<ConfigModule />, { capabilities: ['settings.read'] });
-    expect(await screen.findByText(/Resolved value/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Value in use/i)).toBeInTheDocument();
     RESOLVE_SETTINGS_SPY.mockRejectedValueOnce(new Error('scope comparison unavailable'));
 
-    fireEvent.click(screen.getByRole('button', { name: /Compare scopes/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Compare levels/i }));
 
     await waitFor(() => {
-      expect(toastSpy).toHaveBeenCalledWith('Compare scopes failed', 'danger');
+      expect(toastSpy).toHaveBeenCalledWith('Compare levels failed', 'danger');
     });
     expect(toastSpy).not.toHaveBeenCalledWith(expect.stringMatching(/synthetic|demo/i), expect.anything());
   });
