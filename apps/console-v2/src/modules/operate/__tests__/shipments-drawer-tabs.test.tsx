@@ -226,11 +226,15 @@ async function clickRailTab(
   label: string,
 ) {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const target = await waitFor(() => screen.getByRole('tab', { name: new RegExp(escaped, 'i') }));
-  expect(target).toBeTruthy();
-  await user.click(target as HTMLElement);
+  const name = new RegExp(escaped, 'i');
+  await waitFor(() => expect(screen.getByRole('tab', { name, hidden: true })).toBeTruthy());
+  // Less used sections open from More, then join the line as the selected tab.
+  if (!screen.queryByRole('tab', { name })) {
+    await user.click(screen.getByRole('button', { name: 'More' }));
+  }
+  await user.click(screen.getByRole('tab', { name }));
   await waitFor(() => {
-    expect((target as HTMLElement).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
   });
 }
 
@@ -426,18 +430,18 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
     );
     expect(labels).toEqual([
       'Timeline',
-      'Evidence',
-      'Feedback',
-      'Boxes',
-      'Baskets',
-      'Recipient',
       'Address',
-      'COD',
       'Route',
+      'Boxes',
+      'COD',
       'Tasks',
-      'Comms',
-      'Labels',
+      'Messages',
       'Scans',
+      'Proof',
+      'Recipient',
+      'Baskets',
+      'Labels',
+      'Feedback',
       'Decisions',
       'Audit',
     ]);
@@ -841,7 +845,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
     try {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       await openFirstShipmentDrawer(user);
-      await clickRailTab(user, 'Evidence');
+      await clickRailTab(user, 'Proof');
       const drawer = await waitFor(() => {
         const node = document.querySelector('.drawer') as HTMLElement | null;
         expect(node?.textContent).toMatch(/Proof of delivery/);
@@ -911,7 +915,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
     try {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       await openFirstShipmentDrawer(user);
-      await clickRailTab(user, 'Evidence');
+      await clickRailTab(user, 'Proof');
       const drawer = await waitFor(() => {
         const node = document.querySelector('.drawer') as HTMLElement | null;
         expect(node?.textContent).toMatch(/Proof of delivery/);
@@ -994,7 +998,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       await openFirstShipmentDrawer(user);
       await waitFor(() => {
-        expect(screen.getByRole('tab', { name: /Labels 1/i })).toBeTruthy();
+        expect(screen.getByRole('tab', { name: /Labels 1/i, hidden: true })).toBeTruthy();
       });
       await clickRailTab(user, 'Labels');
 
@@ -2129,7 +2133,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
     const user = userEvent.setup();
     renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
     await openFirstShipmentDrawer(user);
-    await clickRailTab(user, 'Comms');
+    await clickRailTab(user, 'Messages');
     await waitFor(() => {
       const calls = LIST_SPY.mock.calls.map((c) => c[0]);
       expect(calls).toContain('comms_attempts');
