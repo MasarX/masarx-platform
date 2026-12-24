@@ -92,8 +92,6 @@ function renderMap(locale: Locale, locationReadback: MobileV2MapLocationReadback
       alerts: [],
       upcoming: [ACTIVE],
       active: ACTIVE,
-      followEnabled: false,
-      trafficEnabled: false,
       locationReadback,
       locale,
     }),

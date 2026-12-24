@@ -16,6 +16,7 @@ import {
   resolveDirectionForLocale,
   resolveLocaleCode,
 } from "./i18n";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { FxChip, FxCol, FxIconButton, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
@@ -147,7 +148,7 @@ export function MobileV2SavedViewsSheet(
               <FxIconButton
                 icon="x"
                 iconSize={18}
-                slot={44}
+                slot={MIN_TOUCH_TARGET_PX}
                 color={theme.danger}
                 accessibilityLabel={formatFieldOpsTemplate(copy.deleteViewA11y, { name: v.name }, displayLocale)}
                 onPress={() => props.onDelete?.(v.id)}

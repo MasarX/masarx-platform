@@ -152,8 +152,6 @@ function mapText(active: ReturnType<typeof projectMobileV2RouteMap>["active"], u
       alerts: [],
       upcoming,
       active,
-      followEnabled: false,
-      trafficEnabled: false,
     }),
   );
 }

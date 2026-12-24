@@ -814,7 +814,7 @@ export const AR_STRINGS: FieldOpsStrings = {
       fuzzy: "مطابقة تقريبية",
     },
     noPlaces: "لم يُسجَّل موقع على الخريطة بعد",
-    somePlaces: "{shown} من {total} لها موقع على الخريطة",
+    somePlaces: "المواقع على الخريطة: {shown} من {total}",
   },
   currentStopBanner: {
     empty_label: "لا توجد محطة نشطة",

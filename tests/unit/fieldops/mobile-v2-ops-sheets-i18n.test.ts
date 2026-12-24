@@ -802,6 +802,7 @@ describe("MobileV2ReassignSheet localization (#302, #1530)", () => {
         {
           id: assertNoLatin ? "سائق-1" : "DRV-1",
           name: assertNoLatin ? "عمر السعدي" : "Omar Al-Saadi",
+          code: null,
           etaMin: 5,
           capacityLeft: 4,
           distanceKm: 1.4,
@@ -809,6 +810,7 @@ describe("MobileV2ReassignSheet localization (#302, #1530)", () => {
         {
           id: assertNoLatin ? "سائق-2" : "DRV-2",
           name: assertNoLatin ? "خالد الحربي" : "Khalid Al-Harbi",
+          code: null,
           etaMin: 8,
           capacityLeft: 0,
           distanceKm: 2.0,
@@ -816,6 +818,7 @@ describe("MobileV2ReassignSheet localization (#302, #1530)", () => {
         {
           id: assertNoLatin ? "سائق-3" : "DRV-3",
           name: assertNoLatin ? "فهد العتيبي" : "Fahad Al-Otaibi",
+          code: null,
           etaMin: 3,
           capacityLeft: 2,
           distanceKm: 0.9,

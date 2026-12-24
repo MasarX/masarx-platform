@@ -794,7 +794,7 @@ export const EN_STRINGS = {
       fuzzy: "Close match",
     },
     noPlaces: "No map location recorded yet",
-    somePlaces: "{shown} of {total} have a map location",
+    somePlaces: "Map locations: {shown} of {total}",
   },
   currentStopBanner: {
     empty_label: "No active stop",
