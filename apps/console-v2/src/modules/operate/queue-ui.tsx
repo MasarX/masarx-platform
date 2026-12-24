@@ -32,16 +32,18 @@ export function FigureFilters<Id extends string>({
   allId,
   onChange,
   label,
+  testId,
 }: {
   figures: Array<Figure<Id>>;
   active: Id;
   allId: Id;
   onChange: (id: Id) => void;
   label: string;
+  testId?: string;
 }) {
   const { fmtNumber } = useI18n();
   return (
-    <div className={`kpi-strip figure-strip figure-strip--${figures.length}`} role="group" aria-label={label}>
+    <div className={`kpi-strip figure-strip figure-strip--${figures.length}`} role="group" aria-label={label} data-testid={testId}>
       {figures.map((figure) => (
         <button
           key={figure.id}

@@ -808,7 +808,7 @@ function useRoutePlanDrawerSnapshot(planId: string, fallbackPlan: RoutePlanRow):
 function RoutePlanDrawerTitle({ planId, fallbackPlan }: { planId: string; fallbackPlan: RoutePlanRow }) {
   const snapshot = useRoutePlanDrawerSnapshot(planId, fallbackPlan);
   return (
-    <span className="plan-title">
+    <span className="drawer-title">
       <bdi>{snapshot.planDisplay}</bdi>
       <LookupChip category="route_plan_status" value={snapshot.plan.status} />
       <small><bdi>{snapshot.waveLabel}</bdi></small>
