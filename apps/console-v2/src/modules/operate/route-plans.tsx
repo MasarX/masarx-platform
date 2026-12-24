@@ -19,8 +19,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
-import { Dot, type DotKind } from '@/components/Dot';
-import { ScopePill } from '@/components/ScopePill';
+import { Dot } from '@/components/Dot';
 import { PageHeader } from '@/components/PageHeader';
 import { Stepper, type StepperStage } from '@/components/Stepper';
 import { StateView } from '@/components/StateView';
@@ -47,7 +46,7 @@ import {
   useRoutePlanExecutionPack,
   useResolveSettings,
 } from '@/lib/queries';
-import type { RoutePlanConstraintCheck, RoutePlanRebalanceInput } from '@/lib/api';
+import type { RoutePlanRebalanceInput } from '@/lib/api';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
@@ -57,6 +56,10 @@ import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/ship
 // W54-C — strict canonical lookup resolver (NO inline status→stage map).
 import { getLookups, lookupRow, ui_list_resource_v1 } from '@/lib/api';
 import { rpc } from '@/lib/supabase';
+import { LookupChip, PhoneRow, QueueTabs } from './queue-ui';
+import { PlanValidatePanel } from './route-plan-checks';
+import { PlanNextStep, PlanStepActions, type PlanStepId } from './route-plan-steps';
+import { usePhoneRows } from './use-phone-rows';
 
 // Plan lifecycle stages — UX progression. Cloud lookup `route_plan_status`
 // (created/submitted/solved/applied/failed/canceled) maps onto a subset; we
@@ -804,7 +807,13 @@ function useRoutePlanDrawerSnapshot(planId: string, fallbackPlan: RoutePlanRow):
 
 function RoutePlanDrawerTitle({ planId, fallbackPlan }: { planId: string; fallbackPlan: RoutePlanRow }) {
   const snapshot = useRoutePlanDrawerSnapshot(planId, fallbackPlan);
-  return <>{snapshot.planDisplay} - {snapshot.waveLabel}</>;
+  return (
+    <span className="plan-title">
+      <bdi>{snapshot.planDisplay}</bdi>
+      <LookupChip category="route_plan_status" value={snapshot.plan.status} />
+      <small><bdi>{snapshot.waveLabel}</bdi></small>
+    </span>
+  );
 }
 
 function RoutePlanDrawerBody({
@@ -821,40 +830,33 @@ function RoutePlanDrawerBody({
   const { t } = useI18n();
   const snapshot = useRoutePlanDrawerSnapshot(planId, fallbackPlan);
   const validateMutation = useValidateRoutePlanConstraints();
+  const stages = getPlanLifecycleStages();
   return (
     <div>
-      <Stepper stages={getPlanLifecycleStages()} current={snapshot.stage} />
+      <Stepper className="plan-stepper" stages={stages} current={snapshot.stage} />
+      <PlanNextStep stage={snapshot.stage} stages={stages} />
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginTop: '14px' }}>
-        <InfoCard label={t('routePlans.info.status')} value={snapshot.statusLabel} />
-        <InfoCard label={t('routePlans.info.hub')} value={snapshot.branchLabel} />
-        <InfoCard label={t('routePlans.info.stops')} value={snapshot.stopsLabel} />
-        <InfoCard label={t('routePlans.info.runs')} value={snapshot.runsLabel} />
-        <InfoCard label={t('routePlans.info.driversNotified')} value={snapshot.driversNotifiedLabel} />
-      </div>
+      <dl className="plan-facts">
+        <div><dt>{t('routePlans.info.stops')}</dt><dd>{snapshot.stopsLabel}</dd></div>
+        <div><dt>{t('routePlans.info.runs')}</dt><dd>{snapshot.runsLabel}</dd></div>
+        <div><dt>{t('routePlans.info.driversNotified')}</dt><dd>{snapshot.driversNotifiedLabel}</dd></div>
+        <div><dt>{t('routePlans.info.hub')}</dt><dd><bdi>{snapshot.branchLabel}</bdi></dd></div>
+      </dl>
 
-      <div style={{ marginTop: '14px' }}>
-        <RoutePlanMapPanel
-          plan={snapshot.plan}
-          tileProvider={mapTileProvider}
-          bounds={mapDefaultViewport}
-        />
-      </div>
+      {/* A new status means new stops or limits, so earlier results are dropped. */}
+      <PlanValidatePanel key={snapshot.plan.status} planId={planId} run={(id) => validateMutation.mutateAsync(id)} />
 
-      <ExecutionPackPanel planId={planId} enabled={snapshot.stage === 'published' || snapshot.stage === 'applied'} />
+      <RoutePlanMapPanel
+        plan={snapshot.plan}
+        tileProvider={mapTileProvider}
+        bounds={mapDefaultViewport}
+      />
 
-      <h4 className="eyebrow" style={{ marginTop: '16px' }}>{t('routePlans.workflow.title')}</h4>
-      <div className="card" style={{ fontSize: '11px', lineHeight: 1.6 }}>
-        <SeamLine k={t('routePlans.actions.solve')} v={t('routePlans.workflow.solve')} />
-        <SeamLine k={t('routePlans.actions.validate')} v={t('routePlans.workflow.validate')} />
-        <SeamLine k={t('routePlans.actions.freeze')} v={t('routePlans.workflow.freeze')} />
-        <SeamLine k={t('routePlans.actions.publish')} v={t('routePlans.workflow.publish')} />
-        <SeamLine k={t('routePlans.actions.apply')} v={t('routePlans.workflow.apply')} />
-        <SeamLine k={t('routePlans.actions.rebalance')} v={t('routePlans.workflow.rebalance')} />
-      </div>
-
-      <h4 className="eyebrow" style={{ marginTop: '16px' }}>{t('routePlans.actions.validateConstraints')}</h4>
-      <PlanValidatePanel planId={planId} run={(id) => validateMutation.mutateAsync(id)} />
+      <ExecutionPackPanel
+        planId={planId}
+        enabled={snapshot.stage === 'published' || snapshot.stage === 'applied'}
+        planStops={snapshot.plan.stops}
+      />
     </div>
   );
 }
@@ -894,109 +896,57 @@ function RoutePlanDrawerFooter({
       fallbackPlan,
     );
   }, [fallbackPlan, scopedPlanStops, snapshot.plan]);
+  const steps: Record<PlanStepId, { run: () => Promise<void>; failed: string }> = {
+    solve: {
+      run: async () => {
+        await solveMutation.mutateAsync(planId);
+        pushToast(fill(t('routePlans.toast.solvedDash'), { plan: snapshot.planDisplay }), 'good');
+      },
+      failed: t('routePlans.toast.solveFailed'),
+    },
+    freeze: {
+      run: async () => {
+        const res = await freezeMutation.mutateAsync(planId);
+        const fails = res.constraint_validation.fail_count;
+        pushToast(fill(tCount('routePlans.toast.frozenDash', fails), { plan: snapshot.planDisplay }), fails > 0 ? 'warn' : 'good');
+      },
+      failed: t('routePlans.toast.freezeFailed'),
+    },
+    publish: {
+      run: async () => {
+        const res = await publishMutation.mutateAsync(planId);
+        pushToast(fill(t('routePlans.toast.publishedDash'), { hash: res.execution_pack_hash ?? '-' }), 'good');
+      },
+      failed: t('routePlans.toast.publishFailed'),
+    },
+    apply: {
+      run: async () => {
+        const res = await applyMutation.mutateAsync(planId);
+        pushToast(tCount('routePlans.toast.appliedDash', res.runs_materialized), 'good');
+      },
+      failed: t('routePlans.toast.applyFailed'),
+    },
+  };
   return (
-    <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
-      <Button
-        label={t('routePlans.actions.solve')}
-        iconName="play"
-        kind="ghost"
-        capability={CAP.ROUTE_PLANS_WRITE}
-        disabled={Boolean(tenantLifecycleDisabledReason)}
-        title={tenantLifecycleDisabledReason}
-        onClick={async () => {
-          if (tenantLifecycleDisabledReason) {
-            pushToast(tenantLifecycleDisabledReason, 'warn');
-            return;
-          }
-          try {
-            await solveMutation.mutateAsync(planId);
-            pushToast(fill(t('routePlans.toast.solvedDash'), { plan: snapshot.planDisplay }), 'good');
-          } catch {
-            pushToast(t('routePlans.toast.solveFailed'), 'danger');
-          }
-        }}
-      />
-      <Button
-        label={t('routePlans.actions.freeze')}
-        iconName="lock"
-        kind="ghost"
-        capability={CAP.ROUTE_PLANS_WRITE}
-        disabled={Boolean(tenantLifecycleDisabledReason)}
-        title={tenantLifecycleDisabledReason}
-        onClick={async () => {
-          if (tenantLifecycleDisabledReason) {
-            pushToast(tenantLifecycleDisabledReason, 'warn');
-            return;
-          }
-          try {
-            const res = await freezeMutation.mutateAsync(planId);
-            pushToast(
-              fill(tCount('routePlans.toast.frozenDash', res.constraint_validation.fail_count), { plan: snapshot.planDisplay }),
-              res.constraint_validation.fail_count > 0 ? 'warn' : 'good',
-            );
-          } catch {
-            pushToast(t('routePlans.toast.freezeFailed'), 'danger');
-          }
-        }}
-      />
-      <div style={{ flex: 1 }} />
-      <Button
-        label={t('routePlans.actions.rebalanceFooter')}
-        iconName="rotate"
-        kind="ghost"
-        capability={CAP.ROUTE_PLANS_WRITE}
-        disabled={Boolean(tenantLifecycleDisabledReason)}
-        title={tenantLifecycleDisabledReason}
-        onClick={() => {
-          if (tenantLifecycleDisabledReason) {
-            pushToast(tenantLifecycleDisabledReason, 'warn');
-            return;
-          }
-          onRebalance({ ...rebalancePlan, id: planId });
-        }}
-      />
-      <Button
-        label={t('routePlans.actions.publish')}
-        iconName="bolt"
-        kind="ghost"
-        capability={CAP.ROUTE_PLANS_WRITE}
-        disabled={Boolean(tenantLifecycleDisabledReason)}
-        title={tenantLifecycleDisabledReason}
-        onClick={async () => {
-          if (tenantLifecycleDisabledReason) {
-            pushToast(tenantLifecycleDisabledReason, 'warn');
-            return;
-          }
-          try {
-            const res = await publishMutation.mutateAsync(planId);
-            pushToast(fill(t('routePlans.toast.publishedDash'), { hash: res.execution_pack_hash ?? '-' }), 'good');
-          } catch {
-            pushToast(t('routePlans.toast.publishFailed'), 'danger');
-          }
-        }}
-      />
-      <Button
-        label={t('routePlans.actions.apply')}
-        iconName="check"
-        kind="primary"
-        capability={CAP.ROUTE_PLANS_WRITE}
-        disabled={Boolean(tenantLifecycleDisabledReason)}
-        title={tenantLifecycleDisabledReason}
-        onClick={async () => {
-          if (tenantLifecycleDisabledReason) {
-            pushToast(tenantLifecycleDisabledReason, 'warn');
-            return;
-          }
-          try {
-            const res = await applyMutation.mutateAsync(planId);
-            pushToast(tCount('routePlans.toast.appliedDash', res.runs_materialized), 'good');
-          } catch {
-            pushToast(t('routePlans.toast.applyFailed'), 'danger');
-          }
-        }}
-      />
-    </div>
+    <PlanStepActions
+      stage={snapshot.stage}
+      disabledReason={tenantLifecycleDisabledReason}
+      busy={solveMutation.isPending || freezeMutation.isPending || publishMutation.isPending || applyMutation.isPending}
+      onStep={(step) => {
+        void steps[step].run().catch(() => pushToast(steps[step].failed, 'danger'));
+      }}
+      onRebalance={() => onRebalance({ ...rebalancePlan, id: planId })}
+    />
   );
+}
+
+const PLAN_LISTS = ['all', 'open', 'late', 'applied'] as const;
+type PlanList = (typeof PLAN_LISTS)[number];
+
+/** Still being planned: not yet applied to dispatch, and not closed without running. */
+function isOpenPlan(status: string): boolean {
+  if (['archived', 'canceled'].includes(status)) return false;
+  return !['applied', 'executing'].includes(mapDbStatusToStage(status));
 }
 
 export function RoutePlansModule() {
@@ -1009,6 +959,8 @@ export function RoutePlansModule() {
   const modal = useModal();
   const readQueryOptions = useMemo(() => ({ enabled: canRead }), [canRead]);
   const [deepLinkFocus, setDeepLinkFocus] = useState<RoutePlanDeepLinkFocus>(() => routePlanFocusFromBrowserLocation());
+  const [planList, setPlanList] = useState<PlanList>('all');
+  const phone = usePhoneRows();
   const [openedDeepLinkShipmentId, setOpenedDeepLinkShipmentId] = useState<string | null>(null);
 
   // AGENTS.md §2/§3: Validation fail-count tone band + SLA breach window
@@ -1132,7 +1084,7 @@ export function RoutePlansModule() {
     modal.close();
     openShipmentContextDrawer(drawer, shipmentId, {
       fallbackShipment: fallbackShipment ?? null,
-    });
+    }, t);
   }
 
   function openNewPlanModal(focus?: RoutePlanDeepLinkFocus) {
@@ -1421,7 +1373,7 @@ export function RoutePlansModule() {
               id={`${fieldId}-hub`}
               type="button"
               className="dt-inline-input"
-              style={{ textAlign: 'left' }}
+              style={{ textAlign: 'start' }}
               onClick={() => setPickerOpen('hub')}
               aria-label={t('routePlans.form.pickHub')}
             >
@@ -1439,7 +1391,7 @@ export function RoutePlansModule() {
                 id={`${fieldId}-wave`}
                 type="button"
                 className="dt-inline-input"
-                style={{ textAlign: 'left' }}
+                style={{ textAlign: 'start' }}
                 onClick={() => setPickerOpen('wave')}
                 aria-label={t('routePlans.form.pickWave')}
               >
@@ -1579,7 +1531,7 @@ export function RoutePlansModule() {
                           <td>
                             <Chip size="xs" kind="good" label={fill(t('routePlans.candidate.eligible'), { seq: candidate.sequence_order ?? '-' })} />
                             {candidate.priority_score != null ? (
-                              <span className="state__hint" style={{ marginLeft: '6px' }}>
+                              <span className="state__hint" style={{ marginInlineStart: '6px' }}>
                                 {fill(t('routePlans.candidate.priority'), { score: candidate.priority_score })}
                               </span>
                             ) : null}
@@ -1923,7 +1875,7 @@ export function RoutePlansModule() {
               id={`${fieldId}-move-to-plan`}
               type="button"
               className="dt-inline-input"
-              style={{ textAlign: 'left', width: '100%' }}
+              style={{ textAlign: 'start', width: '100%' }}
               onClick={() => setPickerOpen(true)}
               aria-label={t('routePlans.rebalance.pickTarget')}
             >
@@ -1994,7 +1946,28 @@ export function RoutePlansModule() {
   }
 
   const columns: Array<DataTableColumn<RoutePlanRow>> = [
-    { key: 'plan_id', label: t('routePlans.columns.plan'), mono: true, sortable: true },
+    {
+      key: 'plan_id',
+      label: t('routePlans.columns.plan'),
+      mono: true,
+      sortable: true,
+      ...(phone ? {
+        render: (_raw: unknown, r: RoutePlanRow) => (
+          <PhoneRow
+            title={<bdi>{r.wave_label}</bdi>}
+            sub={<><bdi className="mono">{r.plan_id}</bdi> · {tCount('dispatch.runs.stopCount', r.stops)}</>}
+            side={
+              <>
+                <LookupChip category="route_plan_status" value={r.status} />
+                {isSlaBreach(r, wavePromiseWindowSeconds)
+                  ? <Chip size="xs" kind="danger" label={t('routePlans.columns.breach')} />
+                  : null}
+              </>
+            }
+          />
+        ),
+      } : {}),
+    },
     { key: 'wave_label', label: t('routePlans.columns.wave'), sortable: true, filterable: true },
     { key: 'hub', label: t('routePlans.columns.hub'), sortable: true, filterable: true },
     { key: 'status', label: t('routePlans.columns.status'), lookup: 'route_plan_status', sortable: true, filterable: true },
@@ -2007,7 +1980,7 @@ export function RoutePlansModule() {
       filterable: false,
       render: (_v, r) =>
         isSlaBreach(r, wavePromiseWindowSeconds) ? (
-          <Chip size="xs" kind="warn" label={t('routePlans.columns.breach')} />
+          <Chip size="xs" kind="danger" label={t('routePlans.columns.breach')} />
         ) : (
           <span className="mono" style={{ color: 'var(--ink-3)' }}>—</span>
         ),
@@ -2016,12 +1989,14 @@ export function RoutePlansModule() {
   ];
 
   const pills: ReactNode[] = [
-    // W56-C closure — `scopeType="tenant"` is the canonical resource-tier literal
-    // (route_plans scope via current_user_org_id()). `scopeId` is identity-derived.
-    // See shipments.tsx top-of-file ScopePill SSOT note.
-    <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-    <Chip key="count" size="xs" label={<span className="mono">{tCount('routePlans.plansCount', rows.length)}</span>} />,
+    <Chip key="count" size="xs" label={tCount('routePlans.plansCount', rows.length)} />,
   ];
+  const lists: Record<PlanList, RoutePlanRow[]> = {
+    all: rows,
+    open: rows.filter((r) => isOpenPlan(r.status)),
+    late: rows.filter((r) => isSlaBreach(r, wavePromiseWindowSeconds)),
+    applied: rows.filter((r) => mapDbStatusToStage(r.status) === 'applied'),
+  };
 
   if (!canRead) {
     return (
@@ -2072,7 +2047,7 @@ export function RoutePlansModule() {
   }
 
   return (
-    <div className="page">
+    <div className="page queue-list">
       <PageHeader
         moduleKey="routePlans"
         pills={pills}
@@ -2096,12 +2071,19 @@ export function RoutePlansModule() {
         ]}
       />
 
+      <QueueTabs<PlanList>
+        label={t('routePlans.lists.label')}
+        active={planList}
+        onChange={setPlanList}
+        tabs={PLAN_LISTS.map((id) => ({ id, label: t(`routePlans.lists.${id}`), count: isLoading ? undefined : lists[id].length }))}
+      />
+
       {isLoading ? (
         <StateView kind="loading" />
       ) : (
         <DataTable<RoutePlanRow>
           columns={columns}
-          rows={rows}
+          rows={lists[planList]}
           viewKey="route_plans"
           entityKind="route_plan"
           onRowClick={openPlanDrawer}
@@ -2265,154 +2247,26 @@ export function RoutePlansModule() {
   );
 }
 
-interface InfoCardProps { label: string; value: string }
-function InfoCard({ label, value }: InfoCardProps) {
-  return (
-    <div className="card">
-      <div className="eyebrow">{label}</div>
-      <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: '20px', letterSpacing: '-0.018em', marginTop: '4px' }}>
-        {value}
-      </div>
-    </div>
-  );
-}
-
-function ExecutionPackPanel({ planId, enabled }: { planId: string; enabled: boolean }) {
-  const { t } = useI18n();
+function ExecutionPackPanel({ planId, enabled, planStops }: { planId: string; enabled: boolean; planStops: number }) {
+  const { t, fmtNumber } = useI18n();
   const pack = useRoutePlanExecutionPack(planId, enabled);
-  if (!enabled) {
-    return (
-      <div className="card mono" style={{ marginTop: '14px', fontSize: '11px', color: 'var(--ink-3)' }}>
-        {t('routePlans.pack.afterPublish')}
-      </div>
-    );
-  }
-  if (pack.isLoading) {
-    return (
-      <div style={{ marginTop: '14px' }}>
-        <StateView kind="loading" />
-      </div>
-    );
-  }
+  if (!enabled) return <p className="plan-pack">{t('routePlans.pack.afterPublish')}</p>;
+  if (pack.isLoading) return <StateView kind="loading" />;
   if (pack.isError) {
-    return (
-      <div style={{ marginTop: '14px' }}>
-        <StateView kind="error" hint={(pack.error as Error)?.message ?? t('routePlans.pack.readFailed')} />
-      </div>
-    );
+    return <StateView kind="error" hint={(pack.error as Error)?.message ?? t('routePlans.pack.readFailed')} />;
   }
   const data = pack.data;
-  if (!data) {
-    return (
-      <div className="card mono" style={{ marginTop: '14px', fontSize: '11px', color: 'var(--danger-ink)' }}>
-        {t('routePlans.pack.none')}
-      </div>
-    );
-  }
+  if (!data) return <StateView kind="empty" hint={t('routePlans.pack.none')} />;
+  const packStops = data.stop_count ?? 0;
   return (
-    <div className="card mono" style={{ marginTop: '14px', fontSize: '11px', lineHeight: 1.6 }}>
-      <SeamLine k={t('routePlans.pack.pack')} v={data.execution_pack_hash ?? t('routePlans.pack.missingHash')} />
-      <SeamLine k={t('routePlans.pack.stops')} v={String(data.stop_count ?? 0)} />
-      <SeamLine k={t('routePlans.pack.shipments')} v={String(data.shipment_count ?? 0)} />
-    </div>
-  );
-}
-
-interface SeamLineProps { k: string; v: string }
-function SeamLine({ k, v }: SeamLineProps) {
-  return (
-    <div style={{ display: 'flex', gap: '8px', padding: '3px 0', borderBottom: '1px solid var(--line)' }}>
-      <span style={{ color: 'var(--ink-3)', minWidth: '90px', fontSize: '10.5px' }}>{k}</span>
-      <span style={{ color: 'var(--ink)' }}>{v}</span>
-    </div>
-  );
-}
-
-// Per-plan validation result panel — calls route_plan_validate_constraints_v1
-// and renders the items[] array with status dots.
-interface PlanValidatePanelProps {
-  planId: string;
-  run: (planId: string) => Promise<{ items: RoutePlanConstraintCheck[]; fail_count: number }>;
-}
-function PlanValidatePanel({ planId, run }: PlanValidatePanelProps) {
-  const { t, tCount } = useI18n();
-  const [state, setState] = useState<
-    | { kind: 'idle' }
-    | { kind: 'loading' }
-    | { kind: 'ready'; items: RoutePlanConstraintCheck[]; fail_count: number }
-    | { kind: 'error'; message: string }
-  >({ kind: 'idle' });
-
-  async function handleRun() {
-    setState({ kind: 'loading' });
-    try {
-      const res = await run(planId);
-      setState({ kind: 'ready', items: res.items, fail_count: res.fail_count });
-    } catch {
-      setState({ kind: 'error', message: t('routePlans.validate.failed') });
-    }
-  }
-
-  if (state.kind === 'idle') {
-    return (
-      <div>
-        <p className="state__hint">{t('routePlans.validate.idle')}</p>
-        <Button
-          label={t('routePlans.actions.runValidation')}
-          iconName="check"
-          kind="ghost"
-          capability={CAP.ROUTE_PLANS_READ}
-          onClick={handleRun}
-        />
-      </div>
-    );
-  }
-  if (state.kind === 'loading') {
-    return <StateView kind="loading" />;
-  }
-  if (state.kind === 'error') {
-    return <StateView kind="error" hint={state.message} />;
-  }
-  return (
-    <div className="card" style={{ marginTop: '8px' }}>
-      {state.items.map((c) => {
-        // CYCLE-E2 STRICT-ISOLATION (P2 #5) — chip tone resolves through the
-        // canonical `constraint_check_status` lookup row (no inline ternary
-        // over status literals). Render `(missing)` marker when the row is
-        // absent so the operator surface is fail-loud.
-        const row = lookupRow('constraint_check_status', c.status);
-        const dotKind: DotKind = ((row?.tone as DotKind | undefined) ?? 'danger');
-        return (
-          <div
-            key={c.name}
-            style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 0', borderBottom: '1px solid var(--line)' }}
-          >
-            <Dot kind={dotKind} />
-            <span style={{ flex: 1 }}>
-              <bdi>{c.name}</bdi>
-              {!row ? (
-                <span className="mono" style={{ marginLeft: '6px', color: 'var(--danger-ink)' }}>
-                  {t('routePlans.validate.missing')}
-                </span>
-              ) : null}
-            </span>
-            <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-              {fill(t('routePlans.validate.passFail'), { passed: c.passed, failed: c.failed })}
-            </span>
-          </div>
-        );
-      })}
-      {state.fail_count > 0 ? (
-        <div className="card" style={{ background: 'var(--warn-soft)', marginTop: '10px' }}>
-          <div className="mono" style={{ fontSize: '10.5px', color: 'var(--warn-ink)' }}>
-            {tCount('routePlans.validate.warningCount', state.fail_count)}
-          </div>
-          <div style={{ fontSize: '12px', marginTop: '4px' }}>
-            <bdi>{state.items.filter((i) => i.detail).map((i) => i.detail).join(' · ')}</bdi>
-          </div>
-        </div>
-      ) : null}
-    </div>
+    <details className="plan-pack">
+      <summary>{fill(t('routePlans.pack.summary'), { n: fmtNumber(data.shipment_count ?? 0) })}</summary>
+      <dl className="plan-facts">
+        <div><dt>{t('routePlans.pack.pack')}</dt><dd className="mono"><bdi>{data.execution_pack_hash ?? t('routePlans.pack.missingHash')}</bdi></dd></div>
+        {/* The plan already shows its stops above, so the pack repeats them only when the two disagree. */}
+        {packStops !== planStops ? <div><dt>{t('routePlans.pack.stops')}</dt><dd>{fmtNumber(packStops)}</dd></div> : null}
+      </dl>
+    </details>
   );
 }
 

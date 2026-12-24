@@ -1,0 +1,58 @@
+.plan-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+  gap: var(--s-3);
+  margin: var(--s-3) 0;
+}
+.plan-facts dt { color: var(--ink-3); font-size: var(--text-2xs); }
+.plan-facts dd {
+  margin: 2px 0 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.plan-next { margin: var(--s-2) 0 0; color: var(--ink-2); font-size: var(--text-sm); }
+.plan-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.plan-title small { flex-basis: 100%; color: var(--ink-2); font-size: var(--text-xs); font-weight: 400; }
+.plan-pack { margin-block-start: var(--s-3); color: var(--ink-2); font-size: var(--text-xs); }
+
+.plan-checks { margin-block: var(--s-4); }
+.plan-checks__head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.plan-checks__sum { margin: var(--s-1) 0; color: var(--good-ink); font-size: var(--text-sm); font-weight: 600; }
+.plan-checks__sum--warn { color: var(--warn-ink); }
+.plan-checks__list, .plan-actions__more ul { margin: 0; padding: 0; list-style: none; }
+.plan-checks__list li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding-block: var(--s-2);
+  border-block-end: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+.plan-checks__name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plan-checks__name small { display: block; color: var(--ink-2); font-size: var(--text-xs); }
+.plan-checks__count { color: var(--ink-2); font-size: var(--text-xs); white-space: nowrap; }
+
+.plan-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); width: 100%; }
+.plan-actions__more > summary { min-height: 28px; align-content: center; color: var(--ink-2); font-size: var(--text-xs); cursor: pointer; }
+.plan-actions__more[open] { flex-basis: 100%; }
+.plan-actions__more li { display: flex; align-items: center; gap: var(--s-3); padding-block: var(--s-1); }
+.plan-actions__more li > span { color: var(--ink-2); font-size: var(--text-xs); }
+.plan-actions__more .btn { min-width: 112px; justify-content: flex-start; }
+.plan-actions__main { display: flex; gap: var(--s-2); margin-inline-start: auto; }
+
+@media (max-width: 720px) {
+  .plan-actions .btn, .plan-actions__more > summary, .plan-checks .btn { min-height: 44px; }
+  /* Six labels do not fit one line; the sentence below the steps names the current and next one. */
+  .plan-stepper { justify-content: space-between; padding-inline: 0; }
+  .plan-stepper .lifecycle__step { padding-inline: 0; }
+  .plan-stepper .lifecycle__step::after { margin-inline: var(--s-1); }
+  .plan-stepper .lifecycle__step:not(.is-current) > .lifecycle__node + span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
