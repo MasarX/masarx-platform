@@ -10,7 +10,6 @@ import ar from '@/lib/seed-raw/i18n/areas/ar/operate-queues';
 import { PickupsModule } from '@/modules/operate/pickups';
 
 // Header title, header actions, tabs and table headers are module copy; table cells hold seeded data.
-// The scope pill is a shared component outside this slice, so the pills row is not checked.
 const chrome = () => [...document.querySelectorAll('.page-header__title-block, .page-header__actions, .tabs, .dt__table thead')];
 
 describe('PickupsModule in Arabic', () => {
@@ -25,7 +24,8 @@ describe('PickupsModule in Arabic', () => {
       expect(screen.queryByText(/جارٍ التحميل/)).not.toBeInTheDocument();
       expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
     }, { timeout: 3000 });
-    expect(screen.getByText(ar.pickups.policyConfigured)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('الاستلام');
+    expect(screen.getByRole('tablist', { name: ar.pickups.tabs.label })).toBeInTheDocument();
     expect(chrome().length).toBeGreaterThan(0);
     expect(chrome().flatMap((element) => findUntranslated(element))).toEqual([]);
 
