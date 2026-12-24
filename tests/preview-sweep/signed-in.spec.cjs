@@ -8,7 +8,12 @@ const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
 
 const locale = process.env.SWEEP_LOCALE;
 // The page must show this locale's catalog text, so an untranslated value fails once the catalog is translated.
-const emptyMessage = require('../../packages/config/messages/' + locale + '.json').ui.resourcePage.table.empty;
+const messages = require('../../packages/config/messages/' + locale + '.json');
+// Each Next.js app's empty Shipments title: Console keeps the resource wording, Portal names shipments.
+const emptyMessages = {
+  console: messages.ui.resourcePage.table.empty,
+  portal: messages.ui.portalShipmentList.empty.title,
+};
 const output = join(process.env.RUNNER_TEMP, 'signed-in-previews');
 const allowedOrigins = new Set([...appOrigins, origin(ports.fixture)]);
 const viewports = {
@@ -191,6 +196,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
           if (v2) {
             await screenshot(page, 'empty', main.locator('.state--empty'));
           } else {
+            const emptyMessage = emptyMessages[app];
             const empty = main.getByTestId(app + '-resource-ready').locator('[role="status"][data-state="empty"]').filter({
               hasText: emptyMessage,
             });

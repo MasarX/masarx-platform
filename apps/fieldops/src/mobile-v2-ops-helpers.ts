@@ -496,12 +496,23 @@ export function applyMobileV2CashAdjust(currentSar: number, deltaSar: number): n
   return Math.round(next * 10000) / 10000;
 }
 
-const CASH_INPUT_ASCII_ZERO = 48;
+const ASCII_ZERO = 48;
 const CASH_INPUT_IGNORABLE = /[\s\u00a0\u200e\u200f\u061c\u2066-\u2069]/g;
-const CASH_INPUT_ARABIC_INDIC = /[\u0660-\u0669]/g;
-const CASH_INPUT_EASTERN_ARABIC_INDIC = /[\u06f0-\u06f9]/g;
+const ARABIC_INDIC = /[\u0660-\u0669]/g;
+const EASTERN_ARABIC_INDIC = /[\u06f0-\u06f9]/g;
 const CASH_INPUT_GROUP_SEPARATOR = /[,٬]/g;
 const CASH_INPUT_DECIMAL_PATTERN = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+
+/** Convert Arabic-Indic and Eastern Arabic-Indic digits without changing input validation. */
+export function normalizeFieldOpsDigits(raw: string): string {
+  return raw
+    .replace(ARABIC_INDIC, (digit) =>
+      String.fromCharCode(digit.charCodeAt(0) - 0x0660 + ASCII_ZERO),
+    )
+    .replace(EASTERN_ARABIC_INDIC, (digit) =>
+      String.fromCharCode(digit.charCodeAt(0) - 0x06f0 + ASCII_ZERO),
+    );
+}
 
 /**
  * Parse a driver-entered Cash Drop amount string into a non-negative finite
@@ -515,14 +526,7 @@ const CASH_INPUT_DECIMAL_PATTERN = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
  */
 export function parseMobileV2CashInput(raw: string): number | null {
   if (typeof raw !== "string") return null;
-  const cleaned = raw
-    .replace(CASH_INPUT_IGNORABLE, "")
-    .replace(CASH_INPUT_ARABIC_INDIC, (digit) =>
-      String.fromCharCode(digit.charCodeAt(0) - 0x0660 + CASH_INPUT_ASCII_ZERO),
-    )
-    .replace(CASH_INPUT_EASTERN_ARABIC_INDIC, (digit) =>
-      String.fromCharCode(digit.charCodeAt(0) - 0x06f0 + CASH_INPUT_ASCII_ZERO),
-    )
+  const cleaned = normalizeFieldOpsDigits(raw.replace(CASH_INPUT_IGNORABLE, ""))
     .replace(/\u066b/g, ".");
 
   if (cleaned === "") return null;

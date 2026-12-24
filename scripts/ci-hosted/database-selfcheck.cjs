@@ -142,8 +142,19 @@ async function checkDatabaseLog(temp) {
     assert.match(job, /steps:(?: &database_build_steps)?\n      - name: Record database job start\n        run: echo "JOB_STARTED_AT=\$\(date \+%s\)" >> "\$GITHUB_ENV"\n/, jobId);
     assert.match(job, /id: qualification\n +if: steps\.subject\.outputs\.present == 'true'\n +run: node scripts\/ci-hosted\/backend\.cjs\n/, jobId);
     if (!/^      PGTAP_SHARD:/m.test(job)) hostedBuilds.push(jobId);
-    assert.match(job, /- name: Upload Postgres server log\n +if: \$\{\{ !cancelled\(\) && steps\.qualification\.outputs\.postgres_log == 'true' \}\}\n +uses: actions\/upload-artifact@[a-f0-9]{40}/, jobId);
-    assert.match(job, /path: ci-reports\/postgres-server\.log\n +if-no-files-found: ignore\n +retention-days: 1\n/, jobId);
+    const uploadId = jobId === 'database-build' ? 'upload_backend_postgres_log' : 'upload_pgtap_postgres_log';
+    const steps = job.split(/^      - /m);
+    const index = steps.findIndex(step => step.startsWith('name: Upload Postgres server log\n'));
+    assert.ok(index > 0, jobId + ' missing Postgres log upload');
+    const upload = steps[index];
+    assert.match(upload, /^name: Upload Postgres server log\n +if: \$\{\{ !cancelled\(\) && steps\.qualification\.outputs\.postgres_log == 'true' \}\}\n/, jobId);
+    assert.equal(upload.match(/^        id: (\S+)$/m)?.[1], uploadId, jobId);
+    assert.match(upload, /^        continue-on-error: true\n        uses: actions\/upload-artifact@[a-f0-9]{40}(?: #.*)?$/m, jobId);
+    assert.match(upload, /path: ci-reports\/postgres-server\.log\n +if-no-files-found: ignore\n +retention-days: 1\n +include-hidden-files: false\n$/, jobId);
+    assert.equal(steps[index + 1], `name: Require successful upload
+        if: always() && steps.${uploadId}.outcome == 'failure'
+        run: exit 1
+`, jobId + ' must fail on a failed Postgres log upload');
   }
   assert.deepEqual(hostedBuilds, ['database-build']);
   assert.equal(needsHostedDatabaseInit({
@@ -821,6 +832,70 @@ async function checkDisposableFailures(inChild = false) {
   assert.deepEqual(stopped.errors, []);
   assert.deepEqual(teardown, ['stop', 'ps', 'volume', 'network', 'remove']);
   assert.deepEqual(stopped.logs, ['Disposable backend teardown: PASS']);
+
+  // A replay restore pre-creates its database volume with bind mount options. Docker volume prune skips
+  // volumes with mount options, so `supabase stop --no-backup` leaves that volume behind (#2657).
+  const stopReplay = (extraVolumes = []) => {
+    const project = 'journey-' + '0'.repeat(16);
+    const volumes = new Map([
+      [`supabase_db_${project}`, { options: true, tmpfs: true }],
+      [`supabase_config_${project}`, { options: false }],
+      ...extraVolumes.map(name => [name.replace('PROJECT', project), { options: true, tmpfs: name.startsWith('tmpfs:') }]),
+    ]);
+    const calls = [];
+    const result = evaluate('disposable-backend.cjs', 'stop', { dependencies: {
+      'node:fs': { ...fixtureFs,
+        existsSync: file => ['disposable-backend', 'started', 'network', 'shm-volume.json'].includes(path.basename(file)),
+        readFileSync: file => file.endsWith('shm-volume.json')
+          ? JSON.stringify({ shmDir: '/dev/shm/masarx-pgdata-fixture', image: 'fixture' }) : fixtureFs.readFileSync(file),
+        rmSync() { calls.push('remove workspace'); } },
+      ...withBackend({ async cleanupHostedTmpfsDir() {
+        calls.push('remove tmpfs directory');
+        return { removed: true, method: 'direct' };
+      } }),
+      './process.cjs': { async run(command, args) {
+        calls.push([path.basename(command), ...args].join(' ').replaceAll(project, 'PROJECT'));
+        if (args[0] === 'stop') {
+          for (const [name, volume] of volumes) if (!volume.options) volumes.delete(name);
+        } else if (args[0] === 'volume' && args[1] === 'ls') {
+          const tmpfsOnly = args.includes('label=com.masarx.ci.tmpfs=true');
+          return [...volumes].filter(([, volume]) => !tmpfsOnly || volume.tmpfs).map(([name]) => name).join('\n');
+        } else if (args[0] === 'volume' && args[1] === 'rm') {
+          assert(volumes.delete(args[2]), 'removed an unknown volume');
+        } else if (args[0] === 'network' && args[1] === 'ls') return project + '\n';
+        return '';
+      } },
+    } });
+    return { ...result, calls, project };
+  };
+  const projectFilter = '--filter label=com.supabase.cli.project=PROJECT';
+  const replayStop = stopReplay();
+  await replayStop.run;
+  assert.deepEqual(replayStop.errors, []);
+  assert.equal(replayStop.processStub.exitCode, undefined);
+  assert.deepEqual(replayStop.calls, [
+    `supabase stop --workdir ${path.join('/fixture', 'disposable-backend')} --no-backup`,
+    `docker ps --all ${projectFilter} --quiet`,
+    `docker volume ls ${projectFilter} --filter label=com.masarx.ci.tmpfs=true --quiet`,
+    'docker volume rm supabase_db_PROJECT',
+    `docker volume ls ${projectFilter} --quiet`,
+    'docker network ls --format {{.Name}}',
+    'docker network rm PROJECT',
+    'remove tmpfs directory',
+    'remove workspace',
+  ]);
+  assert.deepEqual(replayStop.logs, ['Disposable backend teardown: PASS']);
+  // Every remaining project volume still fails teardown, and the failure names the phase but no resource.
+  for (const [extra, phase] of [['supabase_storage_PROJECT', 'volume check'], ['tmpfs:PROJECT', 'database tmpfs volume']]) {
+    const leftover = stopReplay([extra]);
+    await leftover.run;
+    assert.equal(leftover.processStub.exitCode, 1);
+    assert.deepEqual(leftover.errors, [`Disposable backend: stop: ${phase} failed: validation failed`]);
+    assert.equal(leftover.calls.filter(call => call.startsWith('docker volume rm')).length, phase === 'volume check' ? 1 : 0);
+    assert(!leftover.calls.includes('remove workspace') && !leftover.calls.includes('remove tmpfs directory'));
+    assert.deepEqual(leftover.logs, []);
+  }
+  console.log('PASS: disposable replay teardown removes only its RAM-backed volume and reports the failed stop phase');
   await expectFailure('disposable-backend.cjs', 'start', ['prepare: configuration failed: validation failed'], {
     args: [renderer, 'unregistered-function'],
   });
