@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
+const { jestWalls } = require('./file-cost.cjs');
+const { integrationInventory } = require('./integration.cjs');
 const { run } = require('./process.cjs');
 const { sanitize, environmentSecrets, outputTail, redactAddresses: redactIpAddresses } = require('./diagnostics.cjs');
 
@@ -174,18 +176,34 @@ async function captureWindowLogs({ project, env, window, keep = {}, execute = ru
   return { since, until, edge, gateway };
 }
 
-// Jest records each file's start and end. Capture function request logs for each failed file's window.
+// Jest uses the report time for both endpoints when a suite fails during teardown.
+function failedSuiteWindow({ name, startTime, endTime }, walls) {
+  const native = Number.isFinite(startTime) && Number.isFinite(endTime) && startTime !== endTime;
+  const start = native ? Math.min(startTime, endTime) : walls?.[name]?.start;
+  const end = native ? Math.max(startTime, endTime) : walls?.[name]?.end;
+  // Leave room for captureWindowLogs to pad both endpoints.
+  if (!(start > 0 && end > start) || !Number.isFinite(new Date(end + 1000).getTime())) return null;
+  return { startedAt: new Date(start).toISOString(), endedAt: new Date(end).toISOString() };
+}
+
 async function captureFailedSuiteLogs({ project, env, reportFile, root = process.cwd(), limit = 5, execute = run }) {
   let report;
   try { report = JSON.parse(fs.readFileSync(reportFile, 'utf8')); } catch { return []; }
-  const failed = (Array.isArray(report?.testResults) ? report.testResults : [])
-    .filter(suite => suite.status === 'failed' && Number.isFinite(suite.startTime) && Number.isFinite(suite.endTime))
-    .slice(0, limit);
-  return Promise.all(failed.map(async suite => ({
-    file: path.relative(root, String(suite.name)).split(path.sep).join('/'),
-    logs: await captureWindowLogs({ project, env, execute, keep: functionRequestLines, window: {
-      startedAt: new Date(Math.min(suite.startTime, suite.endTime)).toISOString(),
-      endedAt: new Date(Math.max(suite.startTime, suite.endTime)).toISOString() } }),
+  if (!Array.isArray(report?.testResults)) return [];
+  let walls;
+  try { walls = jestWalls(report); } catch {
+    // An incomplete reporter inventory cannot supply fallback times. Native windows still stand.
+  }
+  const inventory = new Map(integrationInventory(root).map(file => [path.resolve(root, file), file]));
+  const failed = [];
+  for (const suite of report.testResults) {
+    if (failed.length >= limit) break;
+    if (suite?.status !== 'failed' || !inventory.has(suite.name)) continue;
+    const window = failedSuiteWindow(suite, walls);
+    if (window) failed.push({ file: inventory.get(suite.name), window });
+  }
+  return Promise.all(failed.map(async ({ file, window }) => ({
+    file, logs: await captureWindowLogs({ project, env, execute, keep: functionRequestLines, window }),
   })));
 }
 

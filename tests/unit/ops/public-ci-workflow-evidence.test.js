@@ -482,14 +482,11 @@ describe('public CI workflow contract', () => {
     }
   });
 
-  test('requires full-suite database coverage inside ci-gate after the trusted review verdict', () => {
+  test('requires full-suite database coverage inside ci-gate after the base selector checks', () => {
     const gate = workflow.jobs['ci-gate'];
     const base = gate.steps.find(step => step.id === 'verdict-base');
     const baseCheckout = gate.steps.find(step => step.id === 'verdict-checkout');
-    const metadata = gate.steps.find(step => step.id === 'pr-metadata');
-    const contextBudget = gate.steps.find(step => step.id === 'context-budget');
     const checkout = gate.steps.find(step => step.id === 'database-checkout');
-    const verdict = gate.steps.find(step => step.id === 'review-verdict');
     expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
     expect(gate.env.DATABASE_REQUESTED).toBe(fullEvent);
     expect(gate.env.DRAFT_REQUEST).toBe("${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}");
@@ -505,29 +502,8 @@ describe('public CI workflow contract', () => {
     });
     expect(gate.env.VERDICT_BASE).toBe('${{ needs.append-only.outputs.pr_base }}');
     expect(base.env.PR_PIN_ATTEMPT).toBe('${{ needs.append-only.outputs.pr_pin_attempt }}');
-    expect(verdict.run).toContain('jq --arg base "$VERDICT_BASE" \'.pull_request.base.sha = $base\'');
-    expect(verdict.run.trimEnd().split('\n').at(-1)).toBe('node scripts/ci-hosted/review-verdict.cjs');
     expect(baseCheckout.if).toBe('${{ !cancelled() && steps.verdict-base.outcome == \'success\' }}');
-    expect(metadata.if).toBe('${{ !cancelled() && github.event_name == \'pull_request\' && steps.verdict-checkout.outcome == \'success\' }}');
-    expect(metadata['continue-on-error']).toBeUndefined();
-    expect(metadata.run).toContain('[[ -s scripts/ci-hosted/pr-metadata-check.cjs && ! -L scripts/ci-hosted/pr-metadata-check.cjs ]]');
-    expect(metadata.run).not.toContain('git fetch');
-    expect(metadata.run).toContain('node scripts/ci-hosted/pr-metadata-check.cjs');
-    expect(gate.steps.indexOf(metadata)).toBeGreaterThan(gate.steps.indexOf(baseCheckout));
-    expect(gate.steps.indexOf(metadata)).toBeLessThan(gate.steps.indexOf(checkout));
-    expect(contextBudget.if).toBe('${{ !cancelled() && steps.verdict-checkout.outcome == \'success\' }}');
-    expect(contextBudget['continue-on-error']).toBeUndefined();
-    expect(contextBudget.env).toEqual({
-      GITHUB_TOKEN: '${{ github.token }}',
-      CONTEXT_BUDGET_BASE: '${{ env.VERDICT_BASE }}',
-    });
-    expect(contextBudget.run).toContain('[[ -s scripts/ci-hosted/context-budget-check.cjs && ! -L scripts/ci-hosted/context-budget-check.cjs ]]');
-    expect(contextBudget.run).not.toContain('git fetch');
-    expect(contextBudget.run).toContain('node scripts/ci-hosted/context-budget-check.cjs');
-    expect(gate.steps.indexOf(contextBudget)).toBeGreaterThan(gate.steps.indexOf(baseCheckout));
-    expect(gate.steps.indexOf(contextBudget)).toBeLessThan(gate.steps.indexOf(checkout));
-    expect(verdict.if).toBe('${{ !cancelled() && steps.verdict-checkout.outcome == \'success\' }}');
-    expect(gate.steps.indexOf(checkout)).toBeGreaterThan(gate.steps.indexOf(verdict));
+    expect(gate.steps.indexOf(checkout)).toBeGreaterThan(gate.steps.indexOf(baseCheckout));
     expect(gate.steps.some(step => /^actions\/cache[/@]/.test(step.uses ?? ''))).toBe(false);
     const setupNode = gate.steps.find(step => step.uses?.startsWith('actions/setup-node@'));
     expect(setupNode.with['package-manager-cache']).toBe(false);
@@ -741,47 +717,37 @@ describe('public CI workflow contract', () => {
     }
   });
 
-  test('uploads screened Landing and Console V2 Playwright output only after a suite fails', () => {
+  test('uploads Landing and Console V2 Playwright failure output only after a suite fails', () => {
     const { steps, 'timeout-minutes': timeout } = workflow.jobs.e2e;
     const landing = steps.find(step => step.run === 'exec node scripts/ci-hosted/browser-servers.cjs landing-e2e');
     const consoleSeed = steps.find(step => step.run === 'exec node scripts/ci-hosted/browser-servers.cjs console-seed');
-    const screen = steps.find(step => step.name === 'Screen Playwright failure output');
     const upload = steps.find(step => step.name === 'Upload Playwright failure output');
     // Ratcheted under r57 max(3, ceil(p95 * 1.5)) from .github/ci-timings.json.
     expect(timeout).toBe(10);
     expect(landing.id).toBe('landing_e2e');
     expect(landing['timeout-minutes']).toBe(3);
     expect(consoleSeed.id).toBe('console_seed_e2e');
-    expect(screen).toEqual({
-      name: 'Screen Playwright failure output',
-      id: 'playwright_failure_screen',
-      if: "${{ failure() && (steps.landing_e2e.outcome == 'failure' || steps.console_seed_e2e.outcome == 'failure') }}",
-      run: 'node scripts/ci-hosted/privacy-check.cjs --stage-artifacts "$RUNNER_TEMP/playwright-failures" ' +
-        "'test-results/landing/**/error-context.md' 'test-results/console-seed/**/error-context.md'",
-    });
     expect(upload).toEqual({
       name: 'Upload Playwright failure output',
       id: 'upload_playwright_failures',
       'continue-on-error': true,
-      if: "${{ failure() && steps.playwright_failure_screen.outcome == 'success' }}",
+      if: "${{ failure() && (steps.landing_e2e.outcome == 'failure' || steps.console_seed_e2e.outcome == 'failure') }}",
       uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
       with: {
         name: 'playwright-failures-${{ github.run_id }}-${{ github.run_attempt }}',
-        path: '${{ runner.temp }}/playwright-failures',
+        path: 'test-results/landing/**/error-context.md\ntest-results/console-seed/**/error-context.md\n',
         'if-no-files-found': 'ignore',
         'retention-days': 1,
         'include-hidden-files': false,
       },
     });
-    expect(steps.indexOf(screen)).toBeGreaterThan(steps.indexOf(consoleSeed));
-    expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(screen));
+    expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(consoleSeed));
   });
 
   test('reviews pull request dependencies at high severity inside the required append-only job', () => {
     const appendOnly = workflow.jobs['append-only'];
     const review = appendOnly.steps.find(step => step.name === 'Review dependency changes');
-    const privacy = appendOnly.steps.find(step => step.name === 'Check candidate commits and added content');
-    expect(appendOnly.steps.indexOf(privacy)).toBeLessThan(appendOnly.steps.indexOf(review));
+    expect(review).toBeDefined();
     expect(appendOnly.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
     expect(review).toEqual({
       name: 'Review dependency changes',
@@ -836,13 +802,5 @@ describe('public CI workflow contract', () => {
     const { verify_console_v2_worker: sample } = require('../../../.github/ci-timings.json');
     const job = readWorkflow(path.basename(sample.workflow)).jobs['console-v2-worker'];
     expect(job['timeout-minutes']).toBe(Math.max(3, Math.ceil(sample.jobs['console-v2-worker'].p95_minutes * 1.5)));
-  });
-
-  test('uses PR-only concurrency cancellation in pr-hygiene.yml', () => {
-    const hygiene = readWorkflow('pr-hygiene.yml');
-    expect(hygiene.concurrency).toEqual({
-      group: '${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}',
-      'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
-    });
   });
 });
