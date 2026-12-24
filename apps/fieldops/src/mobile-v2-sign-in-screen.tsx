@@ -38,6 +38,7 @@ import { toMobileV2SystemChrome, type MobileV2LocaleCode } from "./mobile-v2-dis
 import { FxIcon } from "./mobile-v2-icon";
 import { normalizeFieldOpsDigits } from "./mobile-v2-ops-helpers";
 import { FxButton, FxLtrText } from "./mobile-v2-primitives";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { createFieldOpsText } from "./mobile-v2-text";
 import { MobileV2ThemeProvider, useMobileV2Theme } from "./mobile-v2-theme-context";
 import {
@@ -204,7 +205,7 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
             accessibilityRole="button"
             accessibilityLabel={strings.login.otherLanguageA11y}
             onPress={switchLocale}
-            style={{ minHeight: 44, flexDirection: "row", alignItems: "center", columnGap: 6, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}
+            style={{ minHeight: MIN_TOUCH_TARGET_PX, flexDirection: "row", alignItems: "center", columnGap: 6, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}
           >
             <FxIcon name="globe" size={16} color={theme.ink} />
             <Text style={{ color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS, fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
@@ -244,7 +245,7 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
                   setErrorMessage(null);
                 }}
                 style={{
-                  minHeight: 44,
+                  minHeight: MIN_TOUCH_TARGET_PX,
                   flexGrow: 1,
                   alignItems: "center",
                   justifyContent: "center",
@@ -338,7 +339,7 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
                 accessibilityState={{ disabled: loading }}
                 disabled={loading}
                 onPress={() => { void sendCode(); }}
-                style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}
+                style={{ minHeight: MIN_TOUCH_TARGET_PX, justifyContent: "center", alignSelf: "flex-start" }}
               >
                 <Text style={{ color: theme.accent, fontFamily: MOBILE_V2_FONT_SANS, fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
                   {strings.login.resendCode}
@@ -389,7 +390,7 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
                   setErrorMessage(strings.auth.signupUnavailable);
                 }
               }}
-              style={{ minHeight: 44, alignItems: "center", justifyContent: "center" }}
+              style={{ minHeight: MIN_TOUCH_TARGET_PX, alignItems: "center", justifyContent: "center" }}
             >
               <Text style={{ color: theme.accent, fontFamily: MOBILE_V2_FONT_SANS, fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, textAlign: "center" }}>
                 {strings.auth.signupBrowser}
