@@ -20,9 +20,7 @@
   font-size: var(--text-2xs);
   letter-spacing: 0;
   text-transform: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: break-word;
 }
 .dispatch-kpis .kpi__value-row { margin-top: 0; }
 .dispatch-kpis .kpi__value { font-size: var(--text-lg); }
@@ -107,18 +105,15 @@
   text-align: start;
 }
 .page--dispatch .run-row__select-btn > span { display: flex; }
-.page--dispatch .run-row__head { flex-wrap: nowrap; gap: 6px; margin-bottom: 2px; }
+.page--dispatch .run-row__head { flex-wrap: wrap; gap: 2px 6px; margin-bottom: 2px; }
 .page--dispatch .run-row__driver {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
+  flex: 1 1 auto;
   font-size: var(--text-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 .page--dispatch .run-row__head .chip { flex: none; }
 .page--dispatch .run-row__meta {
-  gap: 2px 8px;
+  gap: 2px 6px;
   align-items: center;
   font-family: var(--font-ui);
   font-size: var(--text-2xs);
@@ -194,7 +189,12 @@
 }
 .dispatch-scan > form > .field { grid-column: 1; grid-row: 1; margin: 0 !important; }
 .dispatch-scan .field__input { inline-size: 100%; min-height: 30px; }
-.dispatch-scan > form > div:last-child { grid-column: 3; grid-row: 1; gap: 6px !important; margin-top: 0 !important; }
+.dispatch-scan > form > div:last-child { display: contents !important; }
+.dispatch-scan > form > div:last-child > :last-child { grid-column: 3; grid-row: 1; }
+.dispatch-scan > form > div:last-child > :first-child:not(:only-child) { grid-column: 1 / -1; grid-row: 2; }
+.dispatch-scan > form > div:last-child > :first-child:empty { display: none; }
+/* The result below names the match, so the code keeps the room of the state chip. */
+.dispatch-scan > form:has(> [data-testid="ops-scanner-match"], > [data-testid="ops-scanner-no-match"]) > div:first-child { display: none !important; }
 .dispatch-scan > form > .state__hint,
 .dispatch-scan > form > [data-testid="ops-scanner-match"],
 .dispatch-scan > form > div:nth-child(3):not(:last-child) {
@@ -290,6 +290,10 @@
 .dispatch-side__map .geo-point-map { min-height: 176px; border: 0; border-radius: 0; }
 .dispatch-side__map .geo-point-map__plot { margin-bottom: 44px; }
 .dispatch-side__map-open { position: absolute; inset-block-end: 8px; right: 8px; /* physical: sits opposite the map controls, which do not mirror */ z-index: 4; }
+@media (max-width: 1240px) {
+  /* No room beside the map controls: the button goes under them. */
+  .dispatch-side__map-open { position: static; margin: 0 8px 8px; }
+}
 .dispatch-side__section { padding-block: 10px; padding-inline: 14px; border-bottom: 1px solid var(--line); }
 .dispatch-side__title {
   display: flex;
@@ -375,6 +379,7 @@
 .dispatch-move__run > .run-row__meta { grid-column: 2; }
 .dispatch-move__run:hover { background: var(--paper-3); }
 .dispatch-move__run.is-selected { background: var(--accent-soft); }
+.dispatch-move__run.is-selected .run-row__meta { color: var(--ink-2); }
 .dispatch-move__run:focus-within { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .dispatch-move__runs > .dispatch-note { margin-inline: 14px; }
 .dispatch-move__foot { display: flex; gap: 6px; padding-block: 10px; padding-inline: 14px; border-top: 1px solid var(--line); }
@@ -393,7 +398,7 @@
     border-inline-end: 1px solid var(--line);
   }
   .dispatch-phone .chip,
-  .dispatch-phone .chip--xs { min-height: 20px; font-size: var(--text-2xs); }
+  .dispatch-phone .chip--xs { font-size: var(--text-2xs); }
   .dispatch-phone .dispatch-search { min-height: 44px; }
   .dispatch-phone .dispatch-search input { min-height: 42px; font-size: var(--text-base); }
   .dispatch-phone .dispatch-filters { flex-wrap: nowrap; overflow-x: auto; padding-inline: 12px; }
@@ -422,16 +427,18 @@
   [dir="rtl"] .dispatch-phone__back svg { transform: scaleX(-1); }
   .dispatch-phone__title { flex: 1; min-width: 0; }
   .dispatch-phone__title h1 {
-    overflow: hidden;
     font-size: var(--text-md);
     font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .dispatch-phone__title > span { display: block; color: var(--ink-2); font-size: var(--text-2xs); }
   .dispatch-phone__state { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: 2px; }
   .dispatch-phone__tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .dispatch-phone__tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
     min-block-size: 44px;
     padding-inline: 4px;
     color: var(--ink-2);
@@ -439,7 +446,7 @@
     border-block-end: 2px solid transparent;
   }
   .dispatch-phone__tab[aria-selected="true"] { color: var(--accent-ink); font-weight: 600; border-block-end-color: var(--accent); }
-  .dispatch-phone__tab .mono { display: inline-block; margin-inline-start: 6px; font-size: var(--text-2xs); }
+  .dispatch-phone__tab .mono { font-size: var(--text-2xs); }
   .dispatch-phone__scan { display: grid; gap: 8px; padding: 10px 12px; background: var(--paper-2); border-block-end: 1px solid var(--line); }
   .dispatch-phone__scan .field__input { min-height: 44px; font-size: var(--text-md); }
   .dispatch-phone__scan .run-progress { font-size: var(--text-xs); }
@@ -464,7 +471,7 @@
   .phone-stop__row > input { inline-size: 20px; block-size: 20px; margin: 2px; accent-color: var(--accent); }
   .phone-stop__seq { flex: none; min-inline-size: 20px; padding-block-start: 2px; color: var(--ink-2); font-size: var(--text-xs); }
   .phone-stop__text { display: grid; flex: 1; gap: 2px; min-width: 0; }
-  .phone-stop__name { overflow: hidden; font-size: var(--text-base); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .phone-stop__name { font-size: var(--text-base); font-weight: 500; overflow-wrap: anywhere; }
   .phone-stop__place { color: var(--ink-2); font-size: var(--text-xs); overflow-wrap: anywhere; }
   .phone-stop__chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--text-xs); }
   .phone-stop__time { flex: none; padding-block-start: 2px; color: var(--ink-2); font-size: var(--text-xs); }

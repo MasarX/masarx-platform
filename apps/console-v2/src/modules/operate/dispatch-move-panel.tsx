@@ -1,5 +1,5 @@
 // dispatch-move-panel.tsx — pick the run that takes the selected stops.
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
@@ -41,6 +41,22 @@ export function DispatchMovePanel({
   const shown = filterRunViews(targets, 'all', search);
   const target = targets.find((view) => view.run.id === targetRunId);
 
+  // Closing gives focus back to what opened the panel, or to what replaced it.
+  const formRef = useRef<HTMLFormElement | null>(null);
+  useLayoutEffect(() => {
+    const form = formRef.current;
+    const opener = document.activeElement;
+    const container = form?.parentElement;
+    return () => {
+      const focused = document.activeElement;
+      if (focused !== document.body && !form?.contains(focused)) return;
+      requestAnimationFrame(() => {
+        const target = opener?.isConnected ? opener : container?.querySelector('button:not(:disabled)');
+        if (target instanceof HTMLElement) target.focus();
+      });
+    };
+  }, []);
+
   useEffect(() => {
     if (autoFocus) searchRef.current?.focus();
   }, [autoFocus]);
@@ -52,6 +68,7 @@ export function DispatchMovePanel({
 
   return (
     <form
+      ref={formRef}
       className="dispatch-move"
       data-testid="dispatch-move-panel"
       aria-labelledby={`${groupName}-title`}

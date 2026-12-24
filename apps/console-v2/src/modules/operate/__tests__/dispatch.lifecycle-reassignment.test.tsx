@@ -4,7 +4,7 @@ import {
   expectInvalidatedResource,
   expectInvalidatedCompleteResource,
 } from './dispatch.lifecycle.fixtures';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 import { DispatchModule } from '@/modules/operate/dispatch';
 import userEvent from '@testing-library/user-event';
@@ -55,22 +55,18 @@ describe('DispatchModule lifecycle wiring', () => {
     expect(checkbox).not.toBeNull();
     await user.click(checkbox);
 
-    const targetOwner = screen.getByRole('combobox', { name: /Target owner/i }) as HTMLSelectElement;
-    const targetOption = targetOwner.options[1];
-    expect(targetOption).toBeDefined();
-    targetRunId = targetOption.value;
-    const reassignButton = await screen.findByRole('button', { name: /Reassign/i });
-    await waitFor(() => expect(reassignButton).not.toBeDisabled());
-    await user.click(reassignButton);
+    const moveStops = await screen.findByRole('button', { name: /Move stops · 1/i });
+    await waitFor(() => expect(moveStops).not.toBeDisabled());
+    await user.click(moveStops);
 
-    await waitFor(() => {
-      expect(document.querySelector('.palette__item')).not.toBeNull();
-    });
-    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
-    const targetRuns = Array.from(document.querySelectorAll('.palette__item')) as HTMLElement[];
+    const panel = within(await screen.findByTestId('dispatch-move-panel'));
+    const targetRuns = panel.getAllByRole('radio') as HTMLInputElement[];
     expect(targetRuns.length).toBeGreaterThan(1);
-    const targetRun = targetRuns[1]!;
-    await user.click(targetRun);
+    targetRunId = targetRuns[1]!.value;
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    await user.click(targetRuns[1]!);
+    expect(targetRuns[1]).toBeChecked();
+    await user.click(panel.getByRole('button', { name: /^Move 1 stop$/i }));
 
     await waitFor(() => {
       expect(reassignSpy).toHaveBeenCalledTimes(1);
@@ -120,16 +116,16 @@ describe('DispatchModule lifecycle wiring', () => {
       await user.click(checkbox);
     }
 
-    const reassignButton = await screen.findByRole('button', { name: /Reassign/i });
+    const reassignButton = await screen.findByRole('button', { name: /Move stops/i });
     expect(reassignButton).toBeDisabled();
     expect(reassignButton).toHaveAttribute(
       'title',
-      'Use route takeover for whole-route reassignment; stop reassignment requires leaving at least one stop on the source run.',
+      'At least one stop must stay on the run. To hand over the whole run, assign another driver.',
     );
     expect(reassignSpy).not.toHaveBeenCalled();
   });
 
-  it('moves selected stops from the inline target owner action', async () => {
+  it('moves selected stops to the run the panel suggests', async () => {
     const user = userEvent.setup();
     const reassignSpy = vi.spyOn(ds, 'ui_execute_route_stop_reassign_v1').mockResolvedValue({
       ok: true,
@@ -148,7 +144,7 @@ describe('DispatchModule lifecycle wiring', () => {
     const checkbox = firstStop.querySelector('input[type="checkbox"]') as HTMLInputElement;
     await user.click(checkbox);
 
-    const moveSelected = await screen.findByRole('button', { name: /^Move selected$/i });
+    const moveSelected = await screen.findByRole('button', { name: /^Move 1 stop$/i });
     await waitFor(() => expect(moveSelected).not.toBeDisabled());
     await user.click(moveSelected);
 
@@ -163,7 +159,7 @@ describe('DispatchModule lifecycle wiring', () => {
     expect(target.driver_user_id || target.partner_id).toEqual(expect.any(String));
   });
 
-  it('moves selected stops from a target owner row without opening the picker', async () => {
+  it('moves selected stops from Move here on a run row', async () => {
     const user = userEvent.setup();
     const reassignSpy = vi.spyOn(ds, 'ui_execute_route_stop_reassign_v1').mockResolvedValue({
       ok: true,
@@ -182,7 +178,7 @@ describe('DispatchModule lifecycle wiring', () => {
     const checkbox = firstStop.querySelector('input[type="checkbox"]') as HTMLInputElement;
     await user.click(checkbox);
 
-    const moveButtons = await screen.findAllByRole('button', { name: /Move to this owner/i });
+    const moveButtons = await screen.findAllByRole('button', { name: /^Move here$/i });
     expect(moveButtons.length).toBeGreaterThan(0);
     await user.click(moveButtons[0]!);
 
@@ -217,7 +213,7 @@ describe('DispatchModule lifecycle wiring', () => {
     await user.click(checkbox);
 
     const targetRow = Array.from(document.querySelectorAll('.run-row')).find((row) =>
-      (row.textContent ?? '').includes('Move to this owner'),
+      (row.textContent ?? '').includes('Move here'),
     ) as HTMLElement | undefined;
     expect(targetRow).toBeTruthy();
     await user.click(targetRow!);

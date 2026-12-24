@@ -2264,7 +2264,7 @@ export function DispatchModule() {
             history={rulesAndHistory}
             movePanel={movePanelNode}
             onMoveSelected={() => openMovePanel(selectedStops)}
-            moveDisabledReason={selectedStopsDisabledReason}
+            moveDisabledReason={canWriteRoutes ? selectedStopsDisabledReason : t('dispatch.perm.routesWrite')}
             movePending={reassignMutation.isPending}
             assignPending={runAssignMutation.isPending}
             onAssignDriver={openAssignDriver}
@@ -2290,7 +2290,7 @@ export function DispatchModule() {
                     view={activeRunView}
                     gate={gate}
                     selectedCount={selectedStops.size}
-                    moveDisabledReason={selectedStopsDisabledReason}
+                    moveDisabledReason={canWriteRoutes ? selectedStopsDisabledReason : t('dispatch.perm.routesWrite')}
                     movePending={reassignMutation.isPending}
                     movePanelOpen={Boolean(movePanelNode)}
                     assignPending={runAssignMutation.isPending}
