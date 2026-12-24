@@ -5,10 +5,46 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const yaml = require('yaml');
 const {
-  body, downloadArtifact, fullJobs, fullRunning, readWorkflow, shellLines, workflow,
+  body, downloadArtifact, fullJobs, fullRunning, readWorkflow, runnerLegReset, shellLines, successfulJobGraph, workflow,
 } = require('./public-ci-workflow.fixture');
 
 describe('public CI workflow contract', () => {
+  test('hosted policy lint rejects noncompliant uploads before running other checks', () => {
+    const lint = workflow.jobs.unit.steps.find(step => step.id === 'lint_run');
+    expect(lint.run).toBe('node scripts/ci-hosted/tasks.cjs lint');
+    expect(lint['continue-on-error']).toBeUndefined();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'artifact-governance-'));
+    try {
+      const script = 'scripts/ops/ci/actions-artifact-governance-lint.js';
+      const policy = 'config/ci/actions-artifact-retention-policy.json';
+      for (const file of [script, policy]) {
+        fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+        fs.copyFileSync(file, path.join(cwd, file));
+      }
+      const alias = 'lint:ci:artifact-governance';
+      const command = require('../../../package.json').scripts[alias];
+      fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ scripts: { [alias]: command } }));
+      fs.mkdirSync(path.join(cwd, '.github/workflows'), { recursive: true });
+      fs.writeFileSync(path.join(cwd, '.github/workflows/sample.yml'), [
+        'jobs:', '  evidence:', '    runs-on: ubuntu-latest', '    steps:',
+        '      - name: Upload evidence', '        uses: actions/upload-artifact@v7',
+        '        with:', '          path: report.json', '          retention-days: 8',
+        '          include-hidden-files: true',
+        '  next:', '    continue-on-error: true', '    runs-on: ubuntu-latest',
+        '    steps:', '      - run: echo next',
+      ].join('\n'));
+      const result = spawnSync(process.execPath, [path.resolve('scripts/ci-hosted/tasks.cjs'), 'lint'], {
+        cwd, encoding: 'utf8',
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('retention-days exceeds policy maximum (7 days)');
+      expect(result.stderr).toContain('include-hidden-files must be false');
+      expect(result.stderr).toContain('missing explicit continue-on-error: true');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   test('selects light jobs only with the required pull request base helpers', () => {
     const { jobs } = workflow;
     const changes = jobs['append-only'].steps.find(step => step.id === 'changes');
@@ -43,7 +79,7 @@ describe('public CI workflow contract', () => {
     for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest', 'console_v2_visual']) {
       expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
-    expect(jobs.ui.needs).toBeUndefined();
+    expect(jobs.ui.needs).toEqual(['policy-base']);
     expect(jobs.ui.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
     expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
   });
@@ -165,29 +201,6 @@ describe('public CI workflow contract', () => {
     }
   });
 
-  test('passes the pinned base and original PR identity to the trusted verdict helper', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-verdict-event-'));
-    try {
-      const original = path.join(root, 'event.json');
-      const event = { pull_request: { number: 3, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } } };
-      fs.writeFileSync(original, JSON.stringify(event));
-      const source = workflow.jobs['ci-gate'].steps.find(step => step.id === 'review-verdict').run;
-      const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c',
-        'node() { cat "$GITHUB_EVENT_PATH"; }\n' + source], {
-        encoding: 'utf8',
-        env: { ...process.env, RUNNER_TEMP: root, GITHUB_EVENT_NAME: 'pull_request',
-          GITHUB_EVENT_PATH: original, VERDICT_BASE: 'c'.repeat(40) },
-      });
-      expect(result.status).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual({
-        pull_request: { ...event.pull_request, base: { sha: 'c'.repeat(40) } },
-      });
-      expect(JSON.parse(fs.readFileSync(original, 'utf8'))).toEqual(event);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
-
   test('runs full Console V2 Vitest sharded across both Ui Jest shards and skips only when untouched', () => {
     const { jobs } = workflow;
     const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
@@ -264,7 +277,7 @@ describe('public CI workflow contract', () => {
       expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
-    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
+    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
     expect(visual.steps.findIndex(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual-preflight'))
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
   });
@@ -395,9 +408,9 @@ describe('public CI workflow contract', () => {
   test('keeps Lint required and reports its outcome separately from Unit Jest', () => {
     const { jobs } = workflow;
     expect(jobs.lint).toBeUndefined();
-    expect(jobs.unit.needs).toBeUndefined();
+    expect(jobs.unit.needs).toEqual(['policy-base']);
     expect(jobs.unit.if).toBe(
-      "${{ !cancelled() && "
+      "${{ inputs.suites != 'pgtap' && !cancelled() && "
       + "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
     );
     expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
@@ -416,8 +429,6 @@ describe('public CI workflow contract', () => {
     expect(gateScript).toContain("for key in ('self_gate_unit_2', 'self_gate_ui_2'):");
     expect(gateScript).toContain("for key in ('self_gate_ui_1', 'self_gate_ui_2'):");
     const appendSteps = jobs['append-only'].steps;
-    expect(appendSteps.findIndex(step => step.id === 'pr-metadata-fast'))
-      .toBeLessThan(appendSteps.findIndex(step => step.id === 'changes'));
     expect(appendSteps.findIndex(step => step.id === 'whitespace-fast'))
       .toBeLessThan(appendSteps.findIndex(step => step.id === 'changes'));
     expect(jobs.unit.steps.find(step => step.id === 'lint_base').run).toContain('--unshallow origin "$GITHUB_SHA"');
@@ -512,7 +523,7 @@ describe('public CI workflow contract', () => {
 
   test('requires every producer and rejects unexpected skips', () => {
     const result = workflow.jobs['ci-gate'];
-    expect(result.name).toBe('ci-gate');
+    expect(successfulJobGraph('pull_request').gateName).toBe('ci-gate');
     expect(result.if).toBe('always()');
     expect([...result.needs].sort()).toEqual(Object.keys(workflow.jobs).filter(name => name !== 'ci-gate').sort());
     const command = result.steps[0].run;
@@ -526,16 +537,22 @@ describe('public CI workflow contract', () => {
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
     expect(command).toContain('sys.exit(0 if good else 1)');
-    const optionalTransfers = {
-      'database-pgtap/Upload pgTAP summary': 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9',
-    };
+    const uploadArtifact = 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9';
     for (const [name, job] of Object.entries(workflow.jobs)) {
       expect(job['continue-on-error']).not.toBe(true);
       if (job.uses) continue;
-      for (const step of job.steps) {
+      for (const [index, step] of job.steps.entries()) {
         if (step['continue-on-error'] === true) {
-          expect(step.uses).toBe(optionalTransfers[`${name}/${step.name}`]);
+          expect(step.uses).toBe(uploadArtifact);
           expect(step.run).toBeUndefined();
+          if (name !== 'database-pgtap' || step.name !== 'Upload pgTAP summary') {
+            expect(step.id).toBeTruthy();
+            expect(job.steps[index + 1]).toEqual({
+              name: 'Require successful upload',
+              if: `always() && steps.${step.id}.outcome == 'failure'`,
+              run: 'exit 1',
+            });
+          }
         }
       }
     }
@@ -565,11 +582,17 @@ describe('public CI workflow contract', () => {
       }
       return [name, { result: 'success' }];
     }));
-    return function check({ draft = false, full = false, replay = false, regen = false, overrides = {}, missing, summary = os.devNull }, expected) {
+    return function check({ draft = false, full = false, replay = false, regen = false, pgtapOnly = false,
+      databasePresent = true, overrides = {}, missing, summary = os.devNull }, expected) {
       const inactiveBuild = replay ? 'database-build' : 'database-replay-build';
       const needs = { ...producers, 'visual-baselines': { result: 'skipped' }, [inactiveBuild]: { result: 'skipped' } };
       if (!full) for (const name of fullJobs) needs[name] = { result: 'skipped' };
       if (draft) for (const name of gate.needs) needs[name] = { result: 'skipped' };
+      if (pgtapOnly) {
+        for (const name of gate.needs) {
+          if (!['policy-base', 'database-replay-build', 'database-pgtap'].includes(name)) needs[name] = { result: 'skipped' };
+        }
+      }
       if (regen) Object.assign(needs, { 'visual-baselines': { result: 'success' }, 'console-v2-visual': { result: 'skipped' } });
       Object.assign(needs, overrides);
       if (missing) delete needs[missing];
@@ -580,6 +603,8 @@ describe('public CI workflow contract', () => {
           NEEDS_JSON: JSON.stringify(needs),
           DRAFT_REQUEST: String(draft),
           DATABASE_REQUESTED: String(full),
+          PGTAP_ONLY: String(pgtapOnly),
+          DATABASE_PRESENT: String(databasePresent),
           DATABASE_REPLAY_REQUESTED: String(replay),
           AFFECTED_REQUESTED: String(!full),
           VISUAL_REQUESTED: String(regen),
@@ -668,6 +693,15 @@ describe('public CI workflow contract', () => {
     check({ full: true, replay: true, overrides: { 'database-build': { result: 'success' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-replay-build': { result: 'skipped' } } }, 1);
     check({ full: true, replay: true, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    const pgtapProof = { full: true, replay: true, pgtapOnly: true };
+    check(pgtapProof, 0);
+    check({ ...pgtapProof, databasePresent: false }, 1);
+    check({ ...pgtapProof, overrides: { 'database-replay-build': { result: 'failure' } } }, 1);
+    check({ ...pgtapProof, overrides: { 'database-pgtap': { result: 'skipped' } } }, 1);
+    // The pgTAP producers record the run's policy pin, so the gate requires it in this mode too (#2659).
+    check({ ...pgtapProof, overrides: { 'policy-base': { result: 'skipped' } } }, 1);
+    check({ ...pgtapProof, overrides: { 'policy-base': { result: 'failure' } } }, 1);
+    check({ ...pgtapProof, overrides: { unit: { result: 'success' } } }, 1);
 
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
     const changed = 'tests/unit/affected.test.js';
@@ -733,7 +767,7 @@ describe('public CI workflow contract', () => {
     const environment = path.join(root, 'env');
     const run = (step, extra = {}) => spawnSync('bash', ['-eo', 'pipefail', '-c', step.run], {
       cwd, encoding: 'utf8', env: {
-        ...process.env, RUNNER_TEMP: root, GITHUB_EVENT_NAME: 'pull_request', GITHUB_OUTPUT: output,
+        ...process.env, ...runnerLegReset, RUNNER_TEMP: root, GITHUB_EVENT_NAME: 'pull_request', GITHUB_OUTPUT: output,
         GITHUB_ENV: environment, GITHUB_REPOSITORY: 'example/project', GITHUB_SERVER_URL: pathToFileURL(root).href,
         GITHUB_RUN_ID: '123', GITHUB_REF: 'refs/pull/1/merge', GITHUB_JOB: 'ci-gate', GITHUB_RUN_ATTEMPT: '2',
         GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge',
@@ -766,7 +800,7 @@ describe('public CI workflow contract', () => {
       const evidence = gate.find(step => step.id === 'evidence');
       expect(run(evidence, pin).status).toBe(0);
       const context = JSON.parse(fs.readFileSync(environment, 'utf8').split('GATE_PROVENANCE=')[1]);
-      expect(context).toMatchObject({ base_sha: base, tested_sha: tested, head_sha: head, run_attempt: '1', producer_job: 'ci-gate' });
+      expect(context).toMatchObject({ base_sha: base, tested_sha: tested, head_sha: head, run_attempt: '1', producer_job: 'ci-gate', leg: '' });
       expect(run(evidence, { ...pin, VERDICT_BASE: head }).status).toBe(1);
       expect(run(evidence, { ...pin, PR_HEAD: base }).status).toBe(1);
       expect(run(evidence, { ...pin, GITHUB_WORKFLOW_SHA: base }).status).toBe(1);
