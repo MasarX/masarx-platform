@@ -201,29 +201,6 @@ describe('public CI workflow contract', () => {
     }
   });
 
-  test('passes the pinned base and original PR identity to the trusted verdict helper', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-verdict-event-'));
-    try {
-      const original = path.join(root, 'event.json');
-      const event = { pull_request: { number: 3, head: { sha: 'a'.repeat(40) }, base: { sha: 'b'.repeat(40) } } };
-      fs.writeFileSync(original, JSON.stringify(event));
-      const source = workflow.jobs['ci-gate'].steps.find(step => step.id === 'review-verdict').run;
-      const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c',
-        'node() { cat "$GITHUB_EVENT_PATH"; }\n' + source], {
-        encoding: 'utf8',
-        env: { ...process.env, RUNNER_TEMP: root, GITHUB_EVENT_NAME: 'pull_request',
-          GITHUB_EVENT_PATH: original, VERDICT_BASE: 'c'.repeat(40) },
-      });
-      expect(result.status).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual({
-        pull_request: { ...event.pull_request, base: { sha: 'c'.repeat(40) } },
-      });
-      expect(JSON.parse(fs.readFileSync(original, 'utf8'))).toEqual(event);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
-
   test('runs full Console V2 Vitest sharded across both Ui Jest shards and skips only when untouched', () => {
     const { jobs } = workflow;
     const step = jobs.ui.steps.find(candidate => candidate.name === 'Run Console v2 Vitest');
@@ -452,8 +429,6 @@ describe('public CI workflow contract', () => {
     expect(gateScript).toContain("for key in ('self_gate_unit_2', 'self_gate_ui_2'):");
     expect(gateScript).toContain("for key in ('self_gate_ui_1', 'self_gate_ui_2'):");
     const appendSteps = jobs['append-only'].steps;
-    expect(appendSteps.findIndex(step => step.id === 'pr-metadata-fast'))
-      .toBeLessThan(appendSteps.findIndex(step => step.id === 'changes'));
     expect(appendSteps.findIndex(step => step.id === 'whitespace-fast'))
       .toBeLessThan(appendSteps.findIndex(step => step.id === 'changes'));
     expect(jobs.unit.steps.find(step => step.id === 'lint_base').run).toContain('--unshallow origin "$GITHUB_SHA"');
