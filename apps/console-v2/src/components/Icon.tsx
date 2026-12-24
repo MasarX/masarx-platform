@@ -103,6 +103,10 @@ export const ICON_PATHS: Record<string, string> = {
   // conversation / triage at a glance, matching the Zendesk / Front /
   // Linear-triage support-conversation metaphor.
   message: 'M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z',
+  // Display density cycle control — top/bottom row rails with opposing vertical
+  // spacing chevrons. Distinct from `list` (navigation drawer hamburger) so
+  // phone headers do not show two identical three-bar buttons (#2579).
+  density: 'M4 3h16M4 21h16M8 10l4-3 4 3M8 14l4 3 4-3',
 };
 
 export interface IconProps {
@@ -125,6 +129,7 @@ export function Icon({ name, size = 14, stroke = 1.6, className, style, title }:
   const classes = [RTL_MIRROR_ICONS.has(name) ? 'icon--rtl-mirror' : '', className].filter(Boolean).join(' ') || undefined;
   return (
     <svg
+      data-icon={name}
       viewBox="0 0 24 24"
       width={size}
       height={size}
