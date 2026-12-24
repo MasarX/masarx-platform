@@ -135,7 +135,7 @@ describe('dependency security foundation', () => {
       ['handlebars', '4.7.10'],
       ['postcss-selector-parser', '7.1.8'],
       ['shell-quote', '1.11.0'],
-      ['source-map-js', '1.2.2'],
+      ['source-map-js', '1.3.0'],
       ['undici', '6.29.1'],
       ['uuid', '11.1.1'],
       ['webpack-dev-middleware', '7.4.6'],
@@ -184,6 +184,11 @@ describe('dependency security foundation', () => {
       expect(versionsForLockPackage({ packages: remainingPackages }, name)).toEqual(['19.2.9']);
     }
     expect(versionsForLockPackage(lock, 'react-native')).toEqual(['0.83.10']);
+    // The css-select override key also spans v4, so npm accepts v4 here; FieldOps needs the v5 it declares.
+    const svg = lock.packages['node_modules/react-native-svg'];
+    const cssSelect = lock.packages['node_modules/react-native-svg/node_modules/css-select']
+      ?? lock.packages['node_modules/css-select'];
+    expect(semver.satisfies(cssSelect.version, svg.dependencies['css-select'])).toBe(true);
   });
 
   test('npm lock graph has no invalid or missing edges', () => {
