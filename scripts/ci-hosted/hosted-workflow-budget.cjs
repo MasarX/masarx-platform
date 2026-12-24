@@ -328,7 +328,7 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   }
 
   const reserve = Object.fromEntries(Object.entries(mainPushWorkflows)
-    .filter(([path]) => matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push'))
+    .filter(([path]) => Object.hasOwn(reserveWorkflows, path) && matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push'))
     .map(([path, excluded]) => [path, width(reserveWorkflows, path, 'push', excluded)]));
   // PR admission can read a main revision that predates the publisher or PR hygiene workflow.
   for (const path of [devImagePublisher, prHygieneWorkflow]) {
@@ -338,6 +338,7 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   }
   const legacyDeploy = workflowPath('deploy');
   if (Object.hasOwn(reserve, legacyDeploy)
+      && Object.hasOwn(reserveWorkflows, deployFailureWorkflow)
       && workflowRunFollows(workflowAt(reserveWorkflows, deployFailureWorkflow),
         new Set([workflowAt(reserveWorkflows, legacyDeploy).name]), 'push')) {
     reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');

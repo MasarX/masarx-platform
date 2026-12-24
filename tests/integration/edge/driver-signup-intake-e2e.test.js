@@ -7,6 +7,19 @@ const { getIntegrationFixtureProfile } = require('../helpers/integration-fixture
 describe('driver signup intake rejections', () => {
   let db;
   let base;
+  let restorePolicy;
+
+  // Jest records hook failures separately, so restoration cannot replace a request failure.
+  afterEach(async () => {
+    const restore = restorePolicy;
+    restorePolicy = undefined;
+    if (!restore) return;
+    try {
+      await restore();
+    } catch {
+      throw new Error('Failed to restore driver signup fixture policy');
+    }
+  });
 
   beforeAll(async () => {
     const { DATABASE_URL, SUPABASE_URL } = process.env;
@@ -109,12 +122,11 @@ describe('driver signup intake rejections', () => {
       },
       changeReason: 'Driver signup rejection fixture',
     });
-    try {
-      await expectSignupRejection({
-        label: 'allowed origin without a challenge response', origin: base.origin, entryKey, status: 400, code: 'turnstile_required',
-      });
-    } finally {
-      await upsertSettingValue(db, { ...setting, value: policy.value, changeReason: 'Restore driver signup fixture policy' });
-    }
+    restorePolicy = () => upsertSettingValue(db, {
+      ...setting, value: policy.value, changeReason: 'Restore driver signup fixture policy',
+    });
+    await expectSignupRejection({
+      label: 'allowed origin without a challenge response', origin: base.origin, entryKey, status: 400, code: 'turnstile_required',
+    });
   });
 });
