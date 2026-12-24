@@ -2553,6 +2553,7 @@ button.activity-row:hover { background: var(--paper-2); }
   align-items: center;
   gap: var(--s-2);
   margin-block: var(--s-2);
+  padding-inline: 14px;
 }
 .rating-filter {
   display: inline-flex;
