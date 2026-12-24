@@ -403,11 +403,10 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
       alerts: [],
       upcoming: [stop],
       active: stop,
-      followEnabled: false,
-      trafficEnabled: false,
+      onRecordLocation: () => undefined,
     }));
     const a11y = strings.actionAccessibility;
-    const labels = [a11y.followLocation, a11y.toggleTraffic, a11y.reoptimizeRoute, a11y.saveCurrentLocation];
+    const labels = [a11y.saveCurrentLocation];
     for (const label of labels) {
       // The active-stop card also has a save-location button; the rail's comes first.
       const button = screen.getAllByRole("button", { name: label })[0];
@@ -423,7 +422,7 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     // (none positioned on its own), so the rail ends a row gap above the
     // carousel at any map height. On a short map the rail wraps into more
     // columns instead of running down into the carousel.
-    const rail = screen.getByRole("button", { name: labels[0] }).parentElement;
+    const rail = screen.getAllByRole("button", { name: labels[0] })[0]?.parentElement ?? null;
     const overlay = rail?.parentElement ?? null;
     if (rail === null || overlay === null) throw new Error("Expected the control rail in its column");
     const carouselCard = screen.getByRole("button", {

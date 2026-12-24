@@ -54,10 +54,6 @@ export interface MobileV2RiderTodayScreenProps {
   /** ISO currency code, defaults to "SAR". */
   readonly currency?: string;
   readonly onNavigatePickup?: () => void;
-  readonly onCallVendor?: () => void;
-  readonly onMessageVendor?: () => void;
-  readonly onPauseQueue?: () => void;
-  readonly onSelectUpcoming?: (id: string) => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -137,7 +133,7 @@ export function MobileV2RiderTodayScreen(
             <FxCol gap={MOBILE_V2_SPACING.xs} style={{ flex: 1, minWidth: 0 }}>
               <Text
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   color: theme.onChrome,
                   opacity: 0.6,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -221,7 +217,7 @@ export function MobileV2RiderTodayScreen(
               <FxCol gap={3} style={{ flex: 1, minWidth: 0 }}>
                 <Text
                   style={{
-                    fontSize: 9,
+                    fontSize: 11,
                     color: theme.accent,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     letterSpacing: 0.6,
@@ -354,26 +350,6 @@ export function MobileV2RiderTodayScreen(
               >
                 {t.navigatePickup}
               </FxButton>
-              <FxButton
-                theme={theme}
-                variant="ghost"
-                size="md"
-                icon="phone"
-                onPress={props.onCallVendor}
-                accessibilityLabel={t.callVendor}
-              >
-                {""}
-              </FxButton>
-              <FxButton
-                theme={theme}
-                variant="ghost"
-                size="md"
-                icon="message"
-                onPress={props.onMessageVendor}
-                accessibilityLabel={t.messageVendor}
-              >
-                {""}
-              </FxButton>
             </FxRow>
           </FxCard>
         ) : (
@@ -396,22 +372,6 @@ export function MobileV2RiderTodayScreen(
           theme={theme}
           label={t.upNext}
           style={SECTION_HEAD_INSET}
-          right={
-            <Text
-              onPress={props.onPauseQueue}
-              suppressHighlighting
-              style={{
-                fontSize: 11,
-                color: theme.accent,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={t.pauseQueue}
-            >
-              {t.pauseQueue}
-            </Text>
-          }
         />
         <FxCol gap={MOBILE_V2_SPACING.md}>
           {upcoming.map((tk) => (
@@ -453,7 +413,7 @@ export function MobileV2RiderTodayScreen(
                   </Text>
                   <Text
                     style={{
-                      fontSize: 10.5,
+                      fontSize: 11,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
@@ -475,7 +435,7 @@ export function MobileV2RiderTodayScreen(
                   </Text>
                   <Text
                     style={{
-                      fontSize: 10,
+                      fontSize: 11,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}

@@ -193,7 +193,7 @@ test.each(localeCases)("Today excludes unrecorded COD from totals and shows the 
 
 test.each(localeCases)("Map shows the active stop's resolved currency or unrecorded recovery in %s", (locale, status, recovery, amount, unrecordedAmount) => {
   const base = { theme, locale, routeId: "TEST-ROUTE", pendingCount: 2, distanceLeftKm: 0,
-    alerts: [], upcoming: [], followEnabled: false, trafficEnabled: false };
+    alerts: [], upcoming: [] };
   const tree = render(React.createElement(MobileV2MapScreen, {
     ...base, active: { ...unrecorded, etaMin: 0, distanceKm: 0 },
   }));

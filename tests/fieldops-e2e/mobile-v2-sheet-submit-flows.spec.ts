@@ -62,32 +62,6 @@ async function expectSheetClosed(page: Page): Promise<void> {
   );
 }
 
-test("return sheet · pick reason + photo → Accept return closes sheet", async ({
-  page,
-}) => {
-  await gotoGallery(page);
-  await openSheet(page, "Return");
-
-  // Pick the first return reason — radio rows.
-  await page.getByRole("radio").first().click();
-
-  // Toggle the parcel-condition photo tile.
-  await page
-    .getByRole("button", {
-      name: /Capture parcel condition|Photo captured — tap to retake/i,
-    })
-    .first()
-    .click();
-
-  const accept = page
-    .getByRole("button", { name: /^Accept return$/i })
-    .first();
-  await expect(accept).toBeEnabled();
-  await shot(page, "return-ready");
-  await accept.click();
-  await expectSheetClosed(page);
-});
-
 test("incident sheet · pick low-severity type + photo → Submit closes sheet", async ({
   page,
 }) => {
@@ -227,35 +201,6 @@ test("cash-drop sheet · gallery preset renders primary in disabled preflight st
   await expect(submit).toBeDisabled();
   await expect(page.getByText(/Complete amount \+ photo \+ signature/i)).toBeVisible();
   await shot(page, "cash-drop-preflight");
-});
-
-test("edge · double-submit prevention · return sheet stays gated by readiness", async ({
-  page,
-}) => {
-  // Edge case: double-submit prevention.
-  // From the gallery → open Return sheet. The Accept return CTA is
-  // gated by `isMobileV2ReturnReady` until BOTH a reason and a photo
-  // are captured. A user mashing Accept before fulfilling preconditions
-  // must NOT trigger a submission (gallery's `onConfirm` clears state
-  // + closes sheet on submit). The CTA must remain disabled and the
-  // sheet must stay open until the user actually completes both fields.
-  await gotoGallery(page);
-  await openSheet(page, "Return");
-
-  const accept = page
-    .getByRole("button", { name: /^Accept return$/i })
-    .first();
-  // Preflight: disabled even though gallery may render success-tone variant.
-  await expect(accept).toBeDisabled();
-
-  // Try to tap repeatedly — the button is disabled so Playwright will
-  // refuse the click, but the assertion is the visible disabled state.
-  await expect(accept).toBeDisabled();
-  await expect(accept).toBeDisabled();
-
-  // The sheet must still be open (Close button visible).
-  await expect(page.getByRole("button", { name: /Close sheet/i }).first()).toBeVisible();
-  await shot(page, "edge-double-submit-blocked");
 });
 
 test("edge · sheet close button dismisses without firing primary action", async ({

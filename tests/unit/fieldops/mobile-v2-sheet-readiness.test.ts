@@ -9,7 +9,6 @@ import {
   isMobileV2CashDropReady,
   isMobileV2DamageHoldReady,
   isMobileV2IncidentReady,
-  isMobileV2ReturnReady,
   resolveMobileV2ReceiveSubtitle,
   MOBILE_V2_DAMAGE_HOLD_MIN_NOTE_LEN,
   MOBILE_V2_INCIDENT_MIN_STATEMENT_LEN,
@@ -370,30 +369,6 @@ describe("resolveMobileV2ReceiveSubtitle", () => {
     expect(
       resolveMobileV2ReceiveSubtitle({ subtitle: "  ", manifestId: "WB-RYD-9999" }),
     ).toBe("  ");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Return sheet
-// ---------------------------------------------------------------------------
-
-describe("isMobileV2ReturnReady", () => {
-  test("returns false when selectedTypeId is null", () => {
-    expect(
-      isMobileV2ReturnReady({ selectedTypeId: null, photoCaptured: true }),
-    ).toBe(false);
-  });
-
-  test("returns false when photo not captured", () => {
-    expect(
-      isMobileV2ReturnReady({ selectedTypeId: "refused", photoCaptured: false }),
-    ).toBe(false);
-  });
-
-  test("returns true when type picked AND photo captured", () => {
-    expect(
-      isMobileV2ReturnReady({ selectedTypeId: "refused", photoCaptured: true }),
-    ).toBe(true);
   });
 });
 

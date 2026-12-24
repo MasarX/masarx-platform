@@ -190,6 +190,8 @@ export interface MobileV2StopScreenProps {
   readonly onDamageHold?: () => void;
   /** Open the delivery reschedule sheet for this stop. */
   readonly onReschedule?: () => void;
+  /** Ask dispatch to move this stop to another driver; omit when the person may not ask. */
+  readonly onReassign?: () => void;
   /** Open the stop-scoped incident report sheet for this stop (#991). */
   readonly onReportIncident?: () => void;
   /** Actor-scoped stop incident history and confirmation state (#991). */
@@ -569,7 +571,7 @@ function StopStat({
         </View>
         <Text
           style={{
-            fontSize: 9,
+            fontSize: 11,
             color: theme.muted,
             fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
             letterSpacing: 0.5,
@@ -800,7 +802,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                   <FxRow gap={MOBILE_V2_SPACING.md} align="center">
                     <Text
                       style={{
-                        fontSize: 9,
+                        fontSize: 11,
                         color: theme.accent,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                         letterSpacing: 0.6,
@@ -812,7 +814,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     </Text>
                     <Text
                       style={{
-                        fontSize: 9,
+                        fontSize: 11,
                         color: theme.muted,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                       }}
@@ -821,7 +823,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                     </Text>
                     <Text
                       style={{
-                        fontSize: 9,
+                        fontSize: 11,
                         color: theme.muted,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                         fontFamily: MOBILE_V2_FONT_MONO,
@@ -1073,7 +1075,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                       style={{
                         color: theme.info,
                         fontFamily: MOBILE_V2_FONT_SANS,
-                        fontSize: 10,
+                        fontSize: 11,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                         letterSpacing: 0.6,
                         textTransform: "uppercase",
@@ -1334,6 +1336,20 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                 testID: "mobile-v2-stop-action-mark-return",
               })
             : null}
+          {!isClosed && props.onReassign !== undefined ? (
+            <FxButton
+              theme={theme}
+              variant="outline-accent"
+              icon="user"
+              size="md"
+              full
+              onPress={props.onReassign}
+              accessibilityLabel={strings.stop.requestReassign}
+              testID="mobile-v2-stop-action-reassign"
+            >
+              {strings.stop.requestReassign}
+            </FxButton>
+          ) : null}
           {!isClosed && props.onReportIncident !== undefined ? (
             <FxButton
               theme={theme}

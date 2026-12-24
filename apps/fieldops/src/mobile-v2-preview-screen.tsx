@@ -234,8 +234,10 @@ import {
 } from "./mobile-v2-pickups-screen";
 import { MobileV2PickupDetailScreen } from "./mobile-v2-pickup-detail-screen";
 import {
+  MOBILE_V2_UNKNOWN_TRIP_DEST,
   MobileV2TripDetailScreen,
   MobileV2TripsScreen,
+  isMobileV2TripReadyToSeal,
   type MobileV2Trip,
   type MobileV2TripStage,
   type MobileV2TripsTab,
@@ -392,7 +394,6 @@ import {
   MOBILE_V2_TASK_DEFAULT_VIEWS,
   MOBILE_V2_TASK_GROUP_OPTIONS,
   MOBILE_V2_TASK_SORT_OPTIONS,
-  MOBILE_V2_ROUTE_DEFAULT_VIEWS,
   MOBILE_V2_ROUTE_GROUP_OPTIONS,
   MOBILE_V2_ROUTE_SORT_OPTIONS,
   MOBILE_V2_TASK_FILTER_FIELDS,
@@ -410,6 +411,7 @@ import {
   getMobileV2TaskGroupLabel,
   getMobileV2TaskSortLabel,
   getMobileV2TaskViewName,
+  projectMobileV2PickupMap,
   projectMobileV2RouteMap,
   type MobileV2TaskFilterState,
   type MobileV2TaskBoardSavedView,
@@ -572,11 +574,20 @@ import {
   copyMobileV2Text,
   openMobileV2Call,
   openMobileV2Maps,
+  openMobileV2Url,
   openMobileV2WhatsApp,
   shareMobileV2Text,
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
-import { composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
+import { buildMobileV2MapsUrlFromCoords, composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
+import { MobileV2StopReassignSheet, useMobileV2ReassignCandidates } from "./mobile-v2-stop-reassign";
+import { MobileV2MissingRecordView } from "./mobile-v2-missing-record-view";
+import {
+  isMobileV2CustomRouteView,
+  mobileV2RouteViewDiffers,
+  useMobileV2RouteSavedViews,
+  type MobileV2RouteViewSettings,
+} from "./mobile-v2-route-saved-views";
 import {
   createFieldOpsTimeFormatter,
   formatFieldOpsList,
@@ -652,6 +663,7 @@ import {
   MOBILE_V2_PREVIEW_SYNC_QUEUE,
   MOBILE_V2_PREVIEW_TASKS,
   buildMobileV2PreviewToday,
+  MOBILE_V2_PREVIEW_REASSIGN_CANDIDATES,
   MOBILE_V2_PREVIEW_TRIPS,
   MOBILE_V2_PREVIEW_USER as MOBILE_V2_PREVIEW_PROFILE,
   MOBILE_V2_PREVIEW_WALLET,
@@ -1140,8 +1152,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [routeSearch, setRouteSearch] = React.useState("");
   // #600: live mode follows the driver's display-density preference until they toggle.
   const [routeDensity, toggleRouteDensity] = useMobileV2RouteDensity(isShowcase ? MOBILE_V2_PREVIEW_ROUTE.density : null);
-  const [mapFollow, setMapFollow] = React.useState(true);
-  const [mapTraffic, setMapTraffic] = React.useState(true);
+  const [pickupsMapOpen, setPickupsMapOpen] = React.useState(false);
+  const [tripsQuery, setTripsQuery] = React.useState("");
+  const [tripSealSheet, setTripSealSheet] = React.useState<MobileV2Trip | null>(null);
+  const [tripSealNo, setTripSealNo] = React.useState("");
   // ---------------------------------------------------------------------
   // F7/F8/F9 — Tasks + Route saved-view / filter / sort / group state.
   // The Tasks app-bar title is a saved-view picker (F8); the segmented
@@ -1164,12 +1178,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [tasksGroupKey, setTasksGroupKey] = React.useState<MobileV2TaskGroupKey>("urgency");
   const [tasksSheet, setTasksSheet] = React.useState<"views" | "filters" | "group" | "sort" | null>(null);
   // Route saved-view / sort / group state (design ScrRoute).
+  const routeSavedViews = useMobileV2RouteSavedViews(props.incidentCacheStore ?? null);
+  /** Text of the "Save view" sheet; null keeps it closed. */
+  const [routeViewName, setRouteViewName] = React.useState<string | null>(null);
   const [routeActiveViewId, setRouteActiveViewId] = React.useState<string>("route");
   const routeActiveView = React.useMemo<MobileV2RouteListView>(
     () =>
-      MOBILE_V2_ROUTE_DEFAULT_VIEWS.find((v) => v.id === routeActiveViewId)
-      ?? MOBILE_V2_ROUTE_DEFAULT_VIEWS[0]!,
-    [routeActiveViewId],
+      routeSavedViews.views.find((v) => v.id === routeActiveViewId)
+      ?? routeSavedViews.views[0]!,
+    [routeActiveViewId, routeSavedViews.views],
   );
   const [routeSortKey, setRouteSortKey] = React.useState<MobileV2RouteSortKey>("sequence");
   const [routeGroupKey, setRouteGroupKey] = React.useState<MobileV2RouteGroupKey>("none");
@@ -1181,6 +1198,23 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [routeStatusFilter, setRouteStatusFilter] = React.useState<
     ReadonlyArray<string>
   >([]);
+  const routeViewSettings: MobileV2RouteViewSettings = {
+    statusFilter: routeStatusFilter as MobileV2RouteViewSettings["statusFilter"],
+    codOnly: routeCodOnly,
+    fragileOnly: routeFragileOnly,
+    reattemptOnly: routeReattemptOnly,
+    sort: routeSortKey,
+    group: routeGroupKey,
+  };
+  const applyRouteView = (view: MobileV2RouteListView): void => {
+    setRouteActiveViewId(view.id);
+    setRouteStatusFilter(view.statusFilter);
+    setRouteCodOnly(view.codOnly);
+    setRouteFragileOnly(view.fragileOnly);
+    setRouteReattemptOnly(view.reattemptOnly);
+    setRouteSortKey(view.sort);
+    setRouteGroupKey(view.group);
+  };
   const [routeSheet, setRouteSheet] = React.useState<"views" | "filters" | "group" | "sort" | null>(null);
   // Route view result — applies the active saved-view's status / COD /
   // fragile / re-attempt filter + sort + group to the resolver-driven
@@ -1984,6 +2018,35 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     tasksRpc.data,
   ]);
 
+  const openPickup = (id: string): void => {
+    setActivePickupId(id);
+    setActiveTabId("mobile-pickup-detail");
+  };
+  // With nothing opened yet the first trip is shown; an opened trip that left
+  // the list is never swapped for another one.
+  const findOpenTrip = (): MobileV2Trip | undefined =>
+    activeTripId === null ? liveTrips[0] : liveTrips.find((x) => x.id === activeTripId);
+  const renderMissingTrip = (): React.ReactElement => (
+    <MobileV2ListStateView
+      theme={ctx.theme}
+      locale={ctx.locale}
+      isLoading={isMobileV2ListLoading(tripsRpc)}
+      isError={tripsRpc.isError}
+      onRetry={() => { void tripsRpc.refetch(); }}
+    >
+      <MobileV2MissingRecordView
+        theme={ctx.theme}
+        message={activeTripId === null ? strings.trips.noTrips : strings.trips.notFound}
+        backLabel={strings.trips.backToTrips}
+        onBack={() => setActiveTabId("mobile-trips")}
+      />
+    </MobileV2ListStateView>
+  );
+  const sealReadyTrip = liveTrips.find((x) => x.driver === "You" && isMobileV2TripReadyToSeal(x)) ?? null;
+  const openTripSealSheet = (trip: MobileV2Trip): void => {
+    setTripSealNo("");
+    setTripSealSheet(trip);
+  };
   const advanceTripStageWithReadback = React.useCallback((input: {
     readonly trip: MobileV2Trip;
     readonly nextStage: MobileV2TripStage;
@@ -3082,6 +3145,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     strings.stop,
   ]);
 
+  const [reassignOpen, setReassignOpen] = React.useState(false);
+  const reassignCandidates = useMobileV2ReassignCandidates(
+    activeTabId === "mobile-stop"
+      && (isShowcase || isMobileV2PersistedUuid(activeStopId))
+      && !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))
+      ? activeStopId
+      : null,
+    MOBILE_V2_PREVIEW_REASSIGN_CANDIDATES,
+  );
   const openRescheduleForActiveStop = React.useCallback((): void => {
     if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("reschedule_stop")) {
       setToast({
@@ -5052,6 +5124,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               accessibilityLabel={strings.actionAccessibility.openRouteList}
               onPress={() => setActiveTabId("mobile-route")}
             />
+          ) : activeTabId === "mobile-pickups" && pickupsMapOpen ? (
+            <FxIconButton
+              icon="list"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
+              accessibilityLabel={strings.pickupsScreen.openList}
+              onPress={() => setPickupsMapOpen(false)}
+            />
           ) : activeTabId === "mobile-pickups" ? (
             <FxChip theme={ctx.theme} tone="info" icon="package" dense>
               {strings.header.firstMile}
@@ -5326,40 +5407,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   },
                 )
               }
-              onCallVendor={() =>
-                // The rider ticket carries no vendor phone, so the
-                // intent honestly surfaces a "no number" state rather
-                // than faking a call. STAGED: a vendor-phone field on
-                // the rider resolver wires this to openMobileV2Call.
-                runIntent(() => openMobileV2Call(null), {
-                  success: strings.riderToday.callingVendor,
-                  missing: strings.riderToday.noPhone,
-                })
-              }
-              onMessageVendor={() =>
-                runIntent(() => openMobileV2WhatsApp(null), {
-                  success: strings.shell.whatsAppOpened,
-                  missing: strings.riderToday.noPhone,
-                })
-              }
-              onPauseQueue={() =>
-                // Pausing the rider queue needs a rider-status write RPC
-                // (none in the V2 RPC pack). No fabricated "queue paused"
-                // success — surface honest guidance. STAGED: rider
-                // availability RPC is a follow-up.
-                setToast({
-                  id: `rider-pause-${Date.now()}`,
-                  message: strings.riderToday.pauseUnavailable,
-                  kind: "info",
-                })
-              }
-              onSelectUpcoming={(id) =>
-                setToast({
-                  id: `rider-up-${Date.now()}`,
-                  message: formatFieldOpsTemplate(strings.riderToday.queuedTicket, { id: formatMobileV2HeaderCode(id, "TKT") }, ctx.locale),
-                  kind: "info",
-                })
-              }
             />
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-supervisor-today" ? (
@@ -5400,63 +5447,43 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-trip-nav" ? (
           (() => {
-            const tr = liveTrips.find((x) => x.id === activeTripId) ?? liveTrips[0];
-            if (tr === undefined) {
-              return (
-                <MobileV2ListStateView
-                  theme={ctx.theme}
-                  locale={ctx.locale}
-                  isLoading={isMobileV2ListLoading(tripsRpc)}
-                  isError={tripsRpc.isError}
-                  onRetry={() => { void tripsRpc.refetch(); }}
-                >
-                  {null}
-                </MobileV2ListStateView>
-              );
-            }
-            const etaMinSafe = tr.etaMin ?? 0;
+            const base = findOpenTrip();
+            if (base === undefined) return renderMissingTrip();
+            const stageOverride = isShowcase ? tripStageOverrides.get(base.id) : undefined;
+            const { latitude, longitude } = base.dest;
+            const directions =
+              latitude != null && longitude != null
+                ? () => openMobileV2Url(buildMobileV2MapsUrlFromCoords(latitude, longitude))
+                : base.dest.name === MOBILE_V2_UNKNOWN_TRIP_DEST
+                  ? null
+                  : () => openMobileV2Maps(base.dest.name);
             return (
               <MobileV2TripNavScreen
                 theme={ctx.theme}
                 locale={ctx.locale}
                 trip={{
-                  id: tr.id,
-                  vehicle: tr.vehicle,
-                  destName: tr.dest.name,
-                  etaMin: etaMinSafe,
-                  distanceKm: tr.distance,
-                  plannedArrive: tr.plannedArrive
-                    ? formatMobileV2WallClock(tr.plannedArrive, ctx.locale)
-                    : tr.etaMin === null
-                      ? strings.shell.unavailable
-                      : clock.format(new Date(Date.now() + tr.etaMin * 60_000)),
-                  nextInstructionPrimary: formatFieldOpsTemplate(strings.tripNav.continueOnRoad, { road: headerNumber(40), distance: headerNumber(184) }, ctx.locale),
-                  nextInstructionSecondary: formatFieldOpsTemplate(strings.tripNav.exitToHub, { destination: tr.dest.name, gate: "B" }, ctx.locale),
+                  id: base.id,
+                  vehicle: base.vehicle === "—" ? null : base.vehicle,
+                  sealNo: base.sealNo,
+                  origin: base.origin,
+                  dest: base.dest,
+                  etaMin: base.etaMin,
+                  distanceKm: base.distance,
+                  plannedArrive: base.plannedArrive ? formatMobileV2WallClock(base.plannedArrive, ctx.locale) : null,
                 }}
-                onCallHub={() =>
-                  // B1 fix: the trip resolver carries no per-hub phone
-                  // number, so "Call hub" launches a real maps intent to
-                  // the destination hub (a genuine action for the
-                  // line-haul driver) rather than a no-op toast.
-                  runIntent(() => openMobileV2Maps(tr.dest.name), {
-                    success: formatFieldOpsTemplate(strings.tripNav.routingToHub, { destination: tr.dest.name }, ctx.locale),
-                  })
+                onOpenDirections={directions === null ? undefined : () =>
+                  runIntent(directions, { success: strings.shell.openingNavigation, missing: strings.stop.noAddress })
                 }
                 onReportIncident={() => openIncidentSheet(null)}
-                onArrived={() => {
-                  // F6 fix: "Arrived" is a real trip-lifecycle write —
-                  // advance the trip to `arrived` via
-                  // advance_fieldops_trip_stage_v1 (mirrors the trip
-                  // detail screen's onAdvanceStage). Previously this only
-                  // set a local override + fired a success toast.
+                onArrived={(stageOverride ?? base.stage) !== "in-transit" ? undefined : () =>
                   advanceTripStageWithReadback({
-                    trip: tr,
+                    trip: base,
                     nextStage: "arrived",
                     sealNo: null,
-                    successMessage: formatFieldOpsTemplate(strings.tripNav.arrivedAt, { destination: tr.dest.name }, ctx.locale),
+                    successMessage: formatFieldOpsTemplate(strings.tripNav.arrivedAt, { destination: base.dest.name }, ctx.locale),
                     afterReadback: () => setActiveTabId("mobile-trip-detail"),
-                  });
-                }}
+                  })
+                }
                 isArriving={tripStageReadbackPending}
               />
             );
@@ -6294,18 +6321,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 kind: "info",
               });
             }}
-            onOptimizeRoute={() =>
-              // B1: route optimization needs a server-side optimizer RPC
-              // (none exists in the V2 RPC surface). No fabricated
-              // "saved N min" success is shown. STAGED: an
-              // `optimize_fieldops_route_v1`-class RPC is a follow-up;
-              // until then the driver keeps the planned sequence.
-              setToast({
-                id: `opt-${Date.now()}`,
-                message: strings.route.optimizationUnavailable,
-                kind: "info",
-              })
-            }
+            onShowLateStops={() => {
+              applyRouteView({ ...routeSavedViews.views[0]!, statusFilter: ["sla"] });
+              setRouteSearch("");
+              setActiveTabId("mobile-route");
+            }}
             onContinueStop={(id) => {
               // Live stop ids are task ids (`stop:<uuid>`); the stop tab keys on the uuid.
               setActiveStopId(id.startsWith("stop:") ? id.slice("stop:".length) : id);
@@ -6437,20 +6457,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-trip-detail" ? (
           (() => {
-            const base = liveTrips.find((x) => x.id === activeTripId) ?? liveTrips[0];
-            if (base === undefined) {
-              return (
-                <MobileV2ListStateView
-                  theme={ctx.theme}
-                  locale={ctx.locale}
-                  isLoading={isMobileV2ListLoading(tripsRpc)}
-                  isError={tripsRpc.isError}
-                  onRetry={() => { void tripsRpc.refetch(); }}
-                >
-                  {null}
-                </MobileV2ListStateView>
-              );
-            }
+            const base = findOpenTrip();
+            if (base === undefined) return renderMissingTrip();
             const stageOverride = isShowcase ? tripStageOverrides.get(base.id) : undefined;
             const tr = stageOverride !== undefined ? { ...base, stage: stageOverride } : base;
             return (
@@ -6463,50 +6471,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   advanceTripStageWithReadback({
                     trip: base,
                     nextStage: next,
-                    // Seal number is captured separately by Scan-seal in
-                    // the trip detail screen; pass-through null lets the
-                    // RPC accept the transition without forcing a seal
-                    // for stages other than `sealed`.
                     sealNo: null,
                     successMessage: formatFieldOpsTemplate(strings.trips.advancedTo, { stage: strings.trips.stage[next] }, ctx.locale),
                   });
                 }}
-                onScanSeal={() => {
-                  // Seal-scan is a real trip-lifecycle write — it advances
-                  // the trip to `sealed` with the scanned seal number via
-                  // advance_fieldops_trip_stage_v1.
-                  //
-                  // E9 (hidden mock): the seal number must be a REAL
-                  // scanned value. resolve_fieldops_trips_v1 returns
-                  // `sealNo` null for an unsealed trip, so a real seal is
-                  // only available once the device scanner/handheld
-                  // captures it. The production native shell has no
-                  // synthetic scanner, so when no real seal is resolvable
-                  // it surfaces honest guidance instead of fabricating a
-                  // `SEAL-<route-run-uuid>` string into the real trip
-                  // lifecycle write + decision_log. The `?v2=preview`
-                  // showcase uses a synthetic seal to demonstrate the flow.
-                  const realSeal =
-                    typeof base.sealNo === "string" && base.sealNo.length > 0
-                      ? base.sealNo
-                      : null;
-                  if (realSeal === null && !isShowcase) {
-                    setToast({
-                      id: `seal-${Date.now()}`,
-                      message:
-                        strings.trips.scanSealRequired,
-                      kind: "info",
-                    });
-                    return;
-                  }
-                  const sealNo = realSeal ?? `SEAL-${base.id}`;
-                  advanceTripStageWithReadback({
-                    trip: base,
-                    nextStage: "sealed",
-                    sealNo,
-                    successMessage: formatFieldOpsTemplate(strings.trips.sealVerified, { seal: sealNo }, ctx.locale),
-                  });
-                }}
+                onScanSeal={() => openTripSealSheet(base)}
                 onScanManifest={() => {
                   // B1 fix: manifest-scan is the `loading` trip stage —
                   // advance the trip into `loading` so the manifest
@@ -6539,6 +6508,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               trips={liveTrips}
               tab={tripsTab}
               onTabChange={setTripsTab}
+              searchQuery={tripsQuery}
+              onSearchChange={setTripsQuery}
+              onScanSeal={sealReadyTrip === null ? undefined : () => openTripSealSheet(sealReadyTrip)}
               onOpenTrip={(tr) => {
                 setActiveTripId(tr.id);
                 setActiveTabId("mobile-trip-detail");
@@ -6547,7 +6519,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-pickup-detail" ? (
           (() => {
-            const p = livePickups.find((x) => x.id === activePickupId) ?? livePickups[0];
+            const p = activePickupId === null ? livePickups[0] : livePickups.find((x) => x.id === activePickupId);
             if (p === undefined) {
               return (
                 <MobileV2ListStateView
@@ -6557,7 +6529,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   isError={pickupsRpc.isError}
                   onRetry={() => { void pickupsRpc.refetch(); }}
                 >
-                  {null}
+                  <MobileV2MissingRecordView
+                    theme={ctx.theme}
+                    message={strings.pickupDetail.notFound}
+                    backLabel={strings.pickupDetail.doneBackToPickups}
+                    onBack={() => setActiveTabId("mobile-pickups")}
+                  />
                 </MobileV2ListStateView>
               );
             }
@@ -6567,43 +6544,18 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 locale={ctx.locale}
                 pickup={p}
                 onGo={() =>
-                  // B1 fix: real maps navigation intent to the pickup
-                  // address (merchant area appended for precision).
                   runIntent(
                     () =>
-                      openMobileV2Maps(
-                        [p.address, p.area].filter((s) => s.length > 0).join(", "),
-                      ),
+                      p.latitude != null && p.longitude != null
+                        ? openMobileV2Url(buildMobileV2MapsUrlFromCoords(p.latitude, p.longitude))
+                        : openMobileV2Maps(
+                            [p.address, p.area].filter((s) => s.length > 0).join(", "),
+                          ),
                     { success: strings.shell.openingNavigation, missing: strings.pickupDetail.noAddress },
                   )
                 }
-                onCall={() =>
-                  // B1 fix: real device dialer intent. The pickups
-                  // resolver/`MobileV2Pickup` contract does not yet carry
-                  // a merchant phone number, so the intent honestly
-                  // surfaces a "no number" state instead of faking a
-                  // call. STAGED: when the pickups resolver adds a
-                  // `merchantPhone` field, pass it to openMobileV2Call.
-                  runIntent(() => openMobileV2Call(null), {
-                    success: formatFieldOpsTemplate(strings.shell.calling, { name: p.merchant }, ctx.locale),
-                    missing: strings.pickupDetail.noPhone,
-                  })
-                }
-                onWhatsApp={() =>
-                  // B1 fix: real WhatsApp intent (honest no-number state
-                  // until the pickups resolver supplies the merchant
-                  // phone — STAGED, see onCall above).
-                  runIntent(() => openMobileV2WhatsApp(null), {
-                    success: strings.shell.whatsAppOpened,
-                    missing: strings.pickupDetail.noPhone,
-                  })
-                }
+                onBack={() => setActiveTabId("mobile-pickups")}
                 onNote={() =>
-                  // B1 fix: share the pickup context via the OS share
-                  // sheet so the driver can hand a note to dispatch
-                  // (a real device action; the pickups write-RPC pack
-                  // has no free-text note endpoint yet — STAGED: a
-                  // dedicated pickup-note RPC + sheet is a follow-up).
                   runIntent(
                     () =>
                       shareMobileV2Text(
@@ -6656,6 +6608,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             errorMessage={formatMobileV2UserError(pickupsRpc.error, strings.rpcErrors.pickups, strings.routeReadAccess.title)}
             onRetry={() => { void pickupsRpc.refetch(); }}
           >
+            {pickupsMapOpen ? (
+              <MobileV2MapScreen
+                theme={ctx.theme}
+                locale={ctx.locale}
+                {...projectMobileV2PickupMap(livePickups)}
+                mapPolicy={mapPolicy}
+                onSelectStop={openPickup}
+              />
+            ) : (
             <MobileV2PickupsScreen
               theme={ctx.theme}
               pickups={livePickups}
@@ -6668,30 +6629,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 // "Scanner opened" toast.
                 setActiveTabId("mobile-scan");
               }}
-              onOpenPickup={(p) => {
-                setActivePickupId(p.id);
-                setActiveTabId("mobile-pickup-detail");
-              }}
-              onOpenMap={() => {
-                // B1: a pickups map view is a separate screen not yet
-                // mounted in the V2 shell. No fabricated "(preview)"
-                // toast — route to the route screen when registered,
-                // else give an explicit instruction. STAGED: a pickups
-                // map surface is a follow-up.
-                const routeItem = resolvedNav
-                  .flatMap((s) => s.items)
-                  .find((i) => i.id === "mobile-route");
-                if (routeItem !== undefined) {
-                  setActiveTabId(routeItem.id);
-                  return;
-                }
-                setToast({
-                  id: `map-${Date.now()}`,
-                  message: strings.pickupsScreen.mapUnavailable,
-                  kind: "info",
-                });
-              }}
+              onOpenPickup={(p) => openPickup(p.id)}
+              onOpenMap={() => setPickupsMapOpen(true)}
             />
+            )}
           </MobileV2ListStateView>
         ) : activeTabId === "mobile-loader-scan" || activeTabId === "mobile-scan" ? (
           <MobileV2LoaderScanScreen
@@ -7254,6 +7195,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             }}
             onDamageHold={openDamageHoldForActiveStop}
             onReschedule={openRescheduleForActiveStop}
+            onReassign={reassignCandidates.length === 0 ? undefined : () => setReassignOpen(true)}
             onReportIncident={() => openIncidentSheet(activeStopId)}
             stopIncidentHistory={stopIncidentController.historyState}
             onRefreshStopIncidents={() => { void stopIncidentController.refetchHistory(); }}
@@ -7288,17 +7230,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           <MobileV2ListStateView
             theme={ctx.theme}
             locale={ctx.locale}
-            isLoading={isMobileV2ListLoading(routeRpc) || mapPolicyQuery.isLoading}
-            isError={routeRpc.isError || mapPolicyQuery.isError || mapPolicy === null}
-            errorMessage={
-              routeRpc.error !== null || mapPolicyQuery.error !== null
-                ? formatMobileV2UserError(routeRpc.error ?? mapPolicyQuery.error, strings.rpcErrors.route, strings.routeReadAccess.title)
-                : strings.routeMap.settingsUnavailable
-            }
-            onRetry={() => {
-              void routeRpc.refetch();
-              void mapPolicyQuery.refetch();
-            }}
+            isLoading={isMobileV2ListLoading(routeRpc)}
+            isError={routeRpc.isError}
+            errorMessage={formatMobileV2UserError(routeRpc.error, strings.rpcErrors.route, strings.routeReadAccess.title)}
+            onRetry={() => { void routeRpc.refetch(); }}
           >
             <MobileV2RouteScreen
               theme={ctx.theme}
@@ -7313,15 +7248,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   builtin: routeActiveView.builtin,
                 } as MobileV2RouteSavedView
               }
-              views={MOBILE_V2_ROUTE_DEFAULT_VIEWS.map(
-                (v) =>
-                  ({
-                    id: v.id,
-                    name: v.name,
-                    emoji: v.emoji,
-                    builtin: v.builtin,
-                  }) as MobileV2RouteSavedView,
-              )}
+              views={routeSavedViews.views}
               // F9: rows are the LIVE filtered + sorted route stop list.
               rows={routeViewResult.rows}
               // U1 fix: when the active view's group key is not "none",
@@ -7338,7 +7265,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               sortLabel={getMobileV2RouteSortLabel(routeSortKey, strings)}
               groupLabel={getMobileV2RouteGroupLabel(routeGroupKey, strings)}
               filterCount={routeFilterCount}
-              dirty={false}
+              dirty={mobileV2RouteViewDiffers(routeActiveView, routeViewSettings)}
               manifestSummary={routeManifestSummary}
               onConfirmDeparture={handleConfirmRouteDeparture}
               isConfirmingDeparture={confirmRouteDepartureMutation.isPending || routeDepartureReadbackPending}
@@ -7349,17 +7276,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               onOpenGroup={() => setRouteSheet("group")}
               onOpenSort={() => setRouteSheet("sort")}
               onToggleDensity={toggleRouteDensity}
-              onSaveView={() => {
-                // Persisting a custom route view needs a saved-view write
-                // RPC (none in the V2 RPC pack). No fabricated "saved"
-                // success — surface honest guidance. STAGED: route
-                // saved-view persistence is a follow-up.
-                setToast({
-                  id: `save-view-${Date.now()}`,
-                  message: strings.route.viewsUnavailable,
-                  kind: "info",
-                });
-              }}
+              onSaveView={() => setRouteViewName("")}
               onOpenMap={() => setActiveTabId("mobile-map")}
               onOpenScan={() => setActiveTabId("mobile-scan")}
               onSelectStop={(id) => {
@@ -7407,48 +7324,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             upcoming={routeMapView.upcoming}
             active={routeMapView.active}
             mapPolicy={mapPolicy}
-            followEnabled={mapFollow}
-            trafficEnabled={mapTraffic}
             locationReadback={mapLocationReadback}
             locale={ctx.locale}
-            onToggleFollow={() => setMapFollow((f) => !f)}
-            onToggleTraffic={() => setMapTraffic((t) => !t)}
             onRecordLocation={handleRecordMapLocation}
-            onOptimize={() =>
-              // E2: route re-optimization needs a server-side optimizer
-              // RPC (none exists in the V2 RPC surface). No fabricated
-              // "Route re-optimized" success is shown — the driver keeps
-              // the planned sequence. Mirrors the honest mobile-today
-              // onOptimizeRoute handler. STAGED: an
-              // `optimize_fieldops_route_v1`-class RPC is a follow-up.
-              setToast({
-                id: `optimize-${Date.now()}`,
-                message: strings.route.optimizationUnavailable,
-                kind: "info",
-              })
-            }
-            onOpenList={() => setActiveTabId("mobile-route")}
             onSelectStop={(id) => {
               const stopId = id.startsWith("stop:") ? id.slice("stop:".length) : id;
               setActiveStopId(stopId);
               setActiveTabId("mobile-stop");
             }}
-            onCallActive={() =>
-              // Real device dialer intent (`tel:`). The resolved route
-              // stop carries no customer phone, so the intent honestly
-              // surfaces a "no number" state rather than faking a call
-              // (production cutover passes the resolved phone).
-              runIntent(() => openMobileV2Call(null), {
-                success: strings.stop.callingCustomer,
-                missing: strings.stop.noPhone,
-              })
-            }
-            onMessageActive={() =>
-              runIntent(() => openMobileV2WhatsApp(null, strings.stop.deliveryOnWay), {
-                success: strings.shell.openingWhatsApp,
-                missing: strings.stop.noPhone,
-              })
-            }
             onOpenActive={() => {
               const activeId = routeMapView.active?.id;
               if (activeId === undefined) return;
@@ -7505,11 +7388,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   });
                   return;
                 }
-                setToast({
-                  id: `pickup-missing-${Date.now()}`,
-                  message: strings.pickupDetail.statusUnavailable,
-                  kind: "warning",
-                });
+                // Not in the list yet: open its own screen and read again.
+                setActivePickupId(routeStopId ?? shipmentId ?? task.task_id);
+                setActiveTabId("mobile-pickup-detail");
+                void pickupsRpc.refetch();
                 return;
               }
               if (task.task_id.startsWith("stop:")) {
@@ -8002,7 +7884,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         theme={ctx.theme}
         visible={routeSheet === "views"}
         onClose={() => setRouteSheet(null)}
-        views={MOBILE_V2_ROUTE_DEFAULT_VIEWS.map((v) => ({
+        views={routeSavedViews.views.map((v) => ({
           id: v.id,
           name: getMobileV2RouteViewName(v.id, v.name, strings),
           emoji: v.emoji,
@@ -8013,17 +7895,19 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           }, ctx.locale),
         }))}
         activeId={routeActiveViewId}
+        canDelete={(id) => isMobileV2CustomRouteView({ id })}
+        onDelete={(id) => {
+          void routeSavedViews.remove(id).then(
+            () => {
+              if (id === routeActiveViewId) applyRouteView(routeSavedViews.views[0]!);
+              setToast({ id: `view-deleted-${Date.now()}`, message: strings.route.viewDeleted, kind: "success" });
+            },
+            () => setToast({ id: `view-delete-failed-${Date.now()}`, message: strings.route.viewSaveFailed, kind: "danger" }),
+          );
+        }}
         onPick={(id) => {
-          const view = MOBILE_V2_ROUTE_DEFAULT_VIEWS.find((v) => v.id === id);
-          if (view !== undefined) {
-            setRouteActiveViewId(view.id);
-            setRouteStatusFilter(view.statusFilter);
-            setRouteCodOnly(view.codOnly);
-            setRouteFragileOnly(view.fragileOnly);
-            setRouteReattemptOnly(view.reattemptOnly);
-            setRouteSortKey(view.sort);
-            setRouteGroupKey(view.group);
-          }
+          const view = routeSavedViews.views.find((v) => v.id === id);
+          if (view !== undefined) applyRouteView(view);
           setRouteSheet(null);
         }}
       />
@@ -8351,6 +8235,60 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           submitPickupCloseout(pickupFailureNoteSheet, "failed", pickupFailureNotes.trim());
           setPickupFailureNoteSheet(null);
           setPickupFailureNotes("");
+        }}
+      />
+
+      {reassignOpen ? (
+        <MobileV2StopReassignSheet
+          theme={ctx.theme}
+          locale={ctx.locale}
+          stopId={activeStopId}
+          customer={liveStop.customerName}
+          candidates={reassignCandidates}
+          onClose={() => setReassignOpen(false)}
+        />
+      ) : null}
+      <MobileV2NoteSheet
+        theme={ctx.theme}
+        visible={routeViewName !== null}
+        onClose={() => setRouteViewName(null)}
+        title={strings.route.saveView}
+        prompt={strings.route.saveViewPrompt}
+        placeholder={strings.route.saveViewPlaceholder}
+        value={routeViewName ?? ""}
+        onChangeValue={setRouteViewName}
+        confirmLabel={strings.route.saveView}
+        onConfirm={() => {
+          void routeSavedViews.save(routeViewName ?? "", routeViewSettings).then(
+            (view) => {
+              setRouteActiveViewId(view.id);
+              setRouteViewName(null);
+              setToast({ id: `view-saved-${Date.now()}`, message: strings.route.viewSaved, kind: "success" });
+            },
+            () => setToast({ id: `view-save-failed-${Date.now()}`, message: strings.route.viewSaveFailed, kind: "danger" }),
+          );
+        }}
+      />
+      <MobileV2NoteSheet
+        theme={ctx.theme}
+        visible={tripSealSheet !== null}
+        onClose={() => setTripSealSheet(null)}
+        title={strings.trips.sealEntryTitle}
+        prompt={strings.trips.sealEntryPrompt}
+        placeholder={strings.trips.sealEntryPlaceholder}
+        value={tripSealNo}
+        onChangeValue={setTripSealNo}
+        confirmLabel={strings.trips.sealEntryConfirm}
+        onConfirm={() => {
+          if (tripSealSheet === null) return;
+          const sealNo = tripSealNo.trim();
+          advanceTripStageWithReadback({
+            trip: tripSealSheet,
+            nextStage: "sealed",
+            sealNo,
+            successMessage: formatFieldOpsTemplate(strings.trips.sealVerified, { seal: sealNo }, ctx.locale),
+          });
+          setTripSealSheet(null);
         }}
       />
 

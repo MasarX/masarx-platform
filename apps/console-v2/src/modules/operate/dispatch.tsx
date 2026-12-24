@@ -773,7 +773,10 @@ export function fieldopsReassignRequestsForRun(
       if (taskType !== 'dispatch_exception_review') return false;
       if (task.resource_type !== 'route_stop') return false;
       if (status === 'completed' || status === 'canceled' || status === 'cancelled') return false;
-      if (booleanValue(metadata.mobile_v2_reassign_request) !== true) return false;
+      if (
+        booleanValue(metadata.mobile_v2_reassign_request) !== true &&
+        nonBlankText(metadata.fieldops_reassignment_request_id) === undefined
+      ) return false;
       return (
         nonBlankText(metadata.source_route_run_id) === runId ||
         nonBlankText(metadata.route_run_id) === runId

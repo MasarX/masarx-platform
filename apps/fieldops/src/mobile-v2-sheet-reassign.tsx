@@ -14,10 +14,12 @@ import {
   type ViewStyle,
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
+import { statusAnnouncementProps } from "./mobile-status-announcement";
 
 import {
   formatFieldOpsTemplate,
   getStrings,
+  isolateFieldOpsValue,
   resolveDirectionForLocale,
   resolveLocaleCode,
   selectFieldOpsPluralForm,
@@ -43,12 +45,12 @@ const Text = createFieldOpsText(NativeText);
 export interface MobileV2ReassignCandidate {
   readonly id: string;
   readonly name: string;
-  /** Additional ETA the candidate adds vs current driver (minutes). */
-  readonly etaMin: number;
-  /** Capacity left on the candidate's route (stops). */
-  readonly capacityLeft: number;
-  /** Great-circle distance from candidate to the stop in km. */
-  readonly distanceKm: number;
+  /** Driver code to show; the id is never shown because it can be a raw key. */
+  readonly code: string | null;
+  /** Extra minutes, free stops and distance; null when the server does not know. */
+  readonly etaMin: number | null;
+  readonly capacityLeft: number | null;
+  readonly distanceKm: number | null;
 }
 
 export interface MobileV2ReassignSheetProps {
@@ -62,6 +64,8 @@ export interface MobileV2ReassignSheetProps {
   readonly onSelectDriver: (id: string) => void;
   readonly onReasonChange: (next: string) => void;
   readonly onConfirm: () => void;
+  readonly pending?: boolean;
+  readonly errorMessage?: string;
   /**
    * Overrides the auto-composed `<stopRef> · pick a nearby driver`
    * subtitle. Used by the design-parity preview to lead with the
@@ -146,7 +150,7 @@ export function MobileV2ReassignSheet(
           full
           size="lg"
           icon="user"
-          disabled={!ready}
+          disabled={!ready || props.pending === true}
           onPress={props.onConfirm}
           accessibilityLabel={copy.submitA11y}
         >
@@ -157,12 +161,18 @@ export function MobileV2ReassignSheet(
       <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
         {candidates.map((d) => {
           const on = props.selectedDriverId === d.id;
-          const distanceLabel = formatMobileV2Number(d.distanceKm, displayLocale, {
-            minimumFractionDigits: 1,
-            maximumFractionDigits: 1,
-          });
-          const capacityLabel = formatCapacityLeft(d.capacityLeft, displayLocale, copy);
-          const etaLabel = formatMobileV2Number(d.etaMin, displayLocale);
+          const meta = [
+            d.code !== null && d.code !== d.name ? isolateFieldOpsValue(d.code, displayLocale) : null,
+            d.distanceKm !== null
+              ? formatFieldOpsTemplate(copy.distanceAway, {
+                  distance: formatMobileV2Number(d.distanceKm, displayLocale, {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  }),
+                }, displayLocale)
+              : null,
+            d.capacityLeft !== null ? formatCapacityLeft(d.capacityLeft, displayLocale, copy) : null,
+          ].filter((part) => part !== null).join(" · ");
           return (
             <Pressable
               key={d.id}
@@ -199,24 +209,24 @@ export function MobileV2ReassignSheet(
                 >
                   {d.name}
                 </Text>
-                <Text
-                  style={{
-                    fontSize: MOBILE_V2_TYPE_SIZES.label,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    writingDirection,
-                  }}
-                >
-                  {formatFieldOpsTemplate(
-                    copy.candidateMeta,
-                    { id: d.id, distance: distanceLabel, capacity: capacityLabel },
-                    displayLocale,
-                  )}
-                </Text>
+                {meta !== "" ? (
+                  <Text
+                    style={{
+                      fontSize: MOBILE_V2_TYPE_SIZES.label,
+                      color: theme.muted,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                      writingDirection,
+                    }}
+                  >
+                    {meta}
+                  </Text>
+                ) : null}
               </FxCol>
-              <FxChip theme={theme} dense tone="info">
-                {formatFieldOpsTemplate(copy.etaChip, { minutes: etaLabel }, displayLocale)}
-              </FxChip>
+              {d.etaMin !== null ? (
+                <FxChip theme={theme} dense tone="info">
+                  {formatFieldOpsTemplate(copy.etaChip, { minutes: formatMobileV2Number(d.etaMin, displayLocale) }, displayLocale)}
+                </FxChip>
+              ) : null}
             </Pressable>
           );
         })}
@@ -242,6 +252,7 @@ export function MobileV2ReassignSheet(
               placeholder={copy.reasonPlaceholder}
               placeholderTextColor={theme.muted}
               accessibilityLabel={copy.reasonHeading}
+              maxLength={2000}
               multiline
               numberOfLines={3}
               style={{
@@ -263,6 +274,14 @@ export function MobileV2ReassignSheet(
         ) : null}
 
       </FxCol>
+
+      {props.errorMessage !== undefined ? (
+        <View {...statusAnnouncementProps("assertive")}>
+          <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.danger, fontFamily: MOBILE_V2_FONT_SANS, writingDirection }}>
+            {props.errorMessage}
+          </Text>
+        </View>
+      ) : null}
 
       {/* Dispatch-approval hint is rendered alongside the reason field
           (developer / full-flow view). The design canvas s-sheet-reassign

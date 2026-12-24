@@ -72,6 +72,10 @@ export interface MobileV2Pickup {
   readonly status: MobileV2PickupStatus;
   readonly priority: MobileV2PickupPriority;
   readonly sealRequired: boolean;
+  readonly latitude?: number | null;
+  readonly longitude?: number | null;
+  /** Position on the route; null when the pickup is not sequenced. */
+  readonly sequence?: number | null;
 }
 
 export type MobileV2PickupsTab = "pending" | "done" | "priority";
@@ -167,7 +171,7 @@ function PickupRow({
                   style={{
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_MONO,
-                    fontSize: 10.5,
+                    fontSize: 11,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
                   }}
