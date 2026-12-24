@@ -12,7 +12,7 @@ const usableSelectors: Record<string, string[]> = {
   "/operate/dispatch": [".three-pane .pane__header"],
   "/operate/exceptions": [".dt-toolbar", "thead"],
   "/operate/pickups": [".dt-toolbar", "thead"],
-  "/operate/tracking-map": [".map-canvas", ".section-eyebrow"],
+  "/operate/tracking-map": [".map-canvas", ".tracking-map-list__title"],
   "/finance/cod": [".kpi-strip", "thead"],
 };
 

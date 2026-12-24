@@ -4,13 +4,13 @@
 // the toggle now persists via `proposeSettingsChange('map_policy', ...)`.
 //
 // Asserted behavior:
-//   1. Header exposes either "Enable clustering" or "Disable clustering"
+//   1. Map settings exposes either "Turn on grouping" or "Turn off grouping"
 //      depending on the resolved value (label is row-driven).
 //   2. Clicking the toggle fires `proposeSettingsChange` with category
 //      'map_policy', scope { tenant_id }, and clustering.enabled flipped.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { TrackingMapModule } from '@/modules/operate/tracking-map';
@@ -22,21 +22,27 @@ beforeEach(() => {
   PROPOSE_SPY.mockClear();
 });
 
+async function openMapSettings() {
+  await userEvent.click(await screen.findByRole('button', { name: 'Map settings' }));
+}
+
 describe('TrackingMapModule · clustering toggle persistence (Phase C1)', () => {
   it('renders a toggle button labelled by current clustering state', async () => {
     renderWithProviders(<TrackingMapModule />, { capabilities: ['all'] });
+    await openMapSettings();
     await waitFor(() => {
       const btn = Array.from(document.querySelectorAll('button'))
-        .find((b) => /Enable clustering|Disable clustering/.test(b.textContent ?? ''));
+        .find((b) => /Turn on grouping|Turn off grouping/.test(b.textContent ?? ''));
       expect(btn).toBeTruthy();
     });
   });
 
   it('disables toggle when settings.write capability is missing', async () => {
     renderWithProviders(<TrackingMapModule />, { capabilities: ['shipments.read'] });
+    await openMapSettings();
     await waitFor(() => {
       const btn = Array.from(document.querySelectorAll('button'))
-        .find((b) => /Enable clustering|Disable clustering/.test(b.textContent ?? ''));
+        .find((b) => /Turn on grouping|Turn off grouping/.test(b.textContent ?? ''));
       expect(btn).toBeTruthy();
       expect(btn).toBeDisabled();
     });
@@ -45,9 +51,10 @@ describe('TrackingMapModule · clustering toggle persistence (Phase C1)', () => 
   it('clicking fires proposeSettingsChange("map_policy", scope, value)', async () => {
     const user = userEvent.setup();
     renderWithProviders(<TrackingMapModule />, { capabilities: ['all'] });
+    await openMapSettings();
     const btn = await waitFor(() => {
       const found = Array.from(document.querySelectorAll('button'))
-        .find((b) => /Enable clustering|Disable clustering/.test(b.textContent ?? ''));
+        .find((b) => /Turn on grouping|Turn off grouping/.test(b.textContent ?? ''));
       expect(found).toBeTruthy();
       return found as HTMLElement;
     });
