@@ -217,7 +217,9 @@ WorkflowLoader.add_constructor(
 
 def workflow(file, source):
     parsed = yaml.load(source, Loader=WorkflowLoader)
-    return "./" + file, {"name": parsed.get("name"), "on": parsed["on"], "jobs": parsed["jobs"]}
+    # Jobs inherit the workflow's token permissions, run defaults and environment.
+    inherited = {key: parsed[key] for key in ("permissions", "defaults", "env") if key in parsed}
+    return "./" + file, {"name": parsed.get("name"), "on": parsed["on"], "jobs": parsed["jobs"], **inherited}
 
 
 def disk_workflows():
@@ -252,7 +254,9 @@ function loadHostedWorkflows(root, sha) {
     '-rjson', '-ryaml', '-rstringio', '-rrubygems/package', '-e', `
       def workflow(file, text)
         parsed = YAML.safe_load(text, aliases: true)
-        ["./#{file}", { name: parsed["name"], on: parsed.fetch("on"), jobs: parsed.fetch("jobs") }]
+        # Jobs inherit the workflow's token permissions, run defaults and environment.
+        fields = { "name" => parsed["name"], "on" => parsed.fetch("on"), "jobs" => parsed.fetch("jobs") }
+        ["./#{file}", fields.merge(parsed.slice("permissions", "defaults", "env"))]
       end
 
       if ARGV.empty?
@@ -324,7 +328,7 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   }
 
   const reserve = Object.fromEntries(Object.entries(mainPushWorkflows)
-    .filter(([path]) => matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push'))
+    .filter(([path]) => Object.hasOwn(reserveWorkflows, path) && matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push'))
     .map(([path, excluded]) => [path, width(reserveWorkflows, path, 'push', excluded)]));
   // PR admission can read a main revision that predates the publisher or PR hygiene workflow.
   for (const path of [devImagePublisher, prHygieneWorkflow]) {
@@ -334,6 +338,7 @@ function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
   }
   const legacyDeploy = workflowPath('deploy');
   if (Object.hasOwn(reserve, legacyDeploy)
+      && Object.hasOwn(reserveWorkflows, deployFailureWorkflow)
       && workflowRunFollows(workflowAt(reserveWorkflows, deployFailureWorkflow),
         new Set([workflowAt(reserveWorkflows, legacyDeploy).name]), 'push')) {
     reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');

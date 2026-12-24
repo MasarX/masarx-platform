@@ -130,7 +130,7 @@ test('writes uncapped redacted hosted pgTAP logs to the one-day artifact path', 
     expect(printed.mock.calls.flat().join('\n')).toContain('Postgres health probe (start ns, end ns, exit code) 123 456 2');
     const workflow = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8').replace(/\r\n/g, '\n');
     const job = workflow.split('\n  database-pgtap:\n')[1].split('\n  database:\n')[0];
-    expect(job).toMatch(/path: ci-reports\/postgres-server\.log\n +if-no-files-found: ignore\n +retention-days: 1/);
+    expect(job).toMatch(/path: ci-reports\/postgres-server\.log\n +if-no-files-found: ignore\n +retention-days: 1\n +include-hidden-files: false\n/);
   } finally {
     printed.mockRestore();
     fs.rmSync(temp, { recursive: true, force: true });

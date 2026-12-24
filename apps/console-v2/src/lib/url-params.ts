@@ -16,22 +16,46 @@ function hashQuery(hash: string | undefined): string {
   return hash.slice(hash.indexOf('?') + 1);
 }
 
-const noSubscribe = () => () => {};
+function subscribeToBrowserHistory(onChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('popstate', onChange);
+  return () => window.removeEventListener('popstate', onChange);
+}
+
+function browserUrlKey(): string {
+  const { search, hash } = currentUrlSource();
+  return `${search ?? ''}${hash ?? ''}`;
+}
 
 /**
  * The current URL's search and hash, re-rendering on every router navigation.
  * The router memoises route components, so a search-only navigation does not
  * re-render them; reading `window.location` during render misses it. Outside a
- * router it reads the browser URL on each render.
+ * router it reads the browser URL and re-renders on `popstate`.
  */
 export function useUrlSource(): UrlParamSource {
   const history = useRouter({ warn: false })?.history;
   const location = useSyncExternalStore(
-    history?.subscribe ?? noSubscribe,
-    () => history?.location,
-    () => history?.location,
+    history?.subscribe ?? subscribeToBrowserHistory,
+    () => history?.location ?? browserUrlKey(),
+    () => history?.location ?? '',
   );
-  return location ? { search: location.search, hash: location.hash } : currentUrlSource();
+  return typeof location === 'object' ? { search: location.search, hash: location.hash } : currentUrlSource();
+}
+
+/**
+ * Sets (or, with null, removes) one search param as a new history entry. Router
+ * history and `useUrlSource` both follow the dispatched `popstate`.
+ */
+export function pushUrlParam(name: string, value: string | null): void {
+  if (typeof window === 'undefined') return;
+  const params = new URLSearchParams(window.location.search);
+  if (value) params.set(name, value);
+  else params.delete(name);
+  const query = params.toString();
+  const nextUrl = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
+  window.history.pushState(null, '', nextUrl);
+  window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
 export function readUrlParam(name: string, source: UrlParamSource = currentUrlSource()): string | null {

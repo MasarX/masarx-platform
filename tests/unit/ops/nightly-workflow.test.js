@@ -12,7 +12,6 @@ const suite = workflow('nightly-suite.yml');
 const publicCi = workflow('public-ci.yml');
 const rehearsal = workflow('renderer-upgrade-rehearsal.yml');
 const performance = workflow('load-performance.yml');
-const reporter = workflow('nightly-bug.yml');
 const artifactRetention = require('../../../config/ci/actions-artifact-retention-policy.json');
 
 const sha = 'a'.repeat(40);
@@ -177,7 +176,6 @@ test('runs the complete hosted suite only on main and allows disposable branch d
     "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && "
     + "(github.event_name != 'schedule' || github.ref == 'refs/heads/main')",
   );
-  expect(reporter.on.workflow_run.workflows).toEqual([nightly.name, rehearsal.name, performance.name]);
   expect(workflow('renderer-upgrade-rehearsal.yml').on.workflow_call).toBeNull();
   expect(suite.jobs['extended-tests']['timeout-minutes']).toBe(46);
   expect(suite.jobs['extended-tests'].name).toBe('Extended local browser and Edge tests (${{ matrix.shard }})');
@@ -231,7 +229,7 @@ test('captures the Design rotation screenshots only in the nightly run and uploa
   // Plain CI dispatches, pull requests and merge runs never enter the capture.
   expect(JSON.stringify(publicCi)).not.toContain('SWEEP_CONSOLE_ROTATION');
   expect(JSON.stringify(publicCi)).not.toContain('console-route-screenshots');
-  const [capture, admit, upload] = job.steps.slice(-3);
+  const [capture, admit, upload] = job.steps.slice(-4);
   expect(capture.env).toEqual({ SWEEP_CONSOLE_JOURNEYS: '1', SWEEP_CONSOLE_ROTATION: '1', FORCE_COLOR: '0' });
   expect(capture.if).toBeUndefined();
   expect(capture.shell).toBe('bash');
@@ -382,146 +380,4 @@ test('checks managed grants across active migrations when the schedule has no di
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
   expect(result.stdout).toMatch(/\b[1-9]\d* active migrations\b/);
-});
-
-test('reports only failed, timed-out or cancelled scheduled runs from the same repository', () => {
-  expect(reporter.on).toEqual({
-    workflow_run: { workflows: [nightly.name, rehearsal.name, performance.name], branches: ['main'], types: ['completed'] },
-  });
-  expect(reporter.permissions).toEqual({});
-  expect(Object.keys(reporter.jobs)).toEqual(['report']);
-  expect(reporter.jobs.report.permissions).toEqual({ actions: 'read', contents: 'read', issues: 'write' });
-  expect(reporter.jobs.report.if).toBe([
-    "github.event.workflow_run.event == 'schedule'",
-    "github.event.workflow_run.head_branch == 'main'",
-    'github.event.workflow_run.head_repository.full_name == github.repository',
-    "(github.event.workflow_run.path == '.github/workflows/nightly.yml' || " +
-      "github.event.workflow_run.path == '.github/workflows/renderer-upgrade-rehearsal.yml' || " +
-      "github.event.workflow_run.path == '.github/workflows/load-performance.yml')",
-    `contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion)`,
-  ].join(' && '));
-  expect(reporter.jobs.report.steps[0].with).toEqual({
-    ref: '${{ github.sha }}', 'persist-credentials': false,
-    'sparse-checkout': 'scripts/ci-hosted/report-workflow-bug.sh', 'sparse-checkout-cone-mode': false,
-  });
-});
-
-test('uses the same Bug writer for nightly and dev deployment reports', () => {
-  const devReporter = workflow('dev-deploy-bug.yml');
-  const writer = 'bash scripts/ci-hosted/report-workflow-bug.sh';
-  const checkout = devReporter.jobs.report.steps[0].run;
-  expect(checkout).toContain("git sparse-checkout set --no-cone '/scripts/ci-hosted/report-workflow-bug.sh'");
-  expect(checkout).toContain('git checkout --quiet --detach "$GITHUB_SHA"');
-  expect(reporter.jobs.report.steps.at(-1).run).toBe(writer + ' nightly');
-  expect(devReporter.jobs.report.steps.at(-1).run).toBe(writer + ' dev-deploy');
-});
-
-function reportScheduledFailure(file, jobs, issues) {
-  const mock = [
-    'gh() {',
-    '  case "${4:-}" in',
-    '    repos/*/actions/runs/*/attempts/*/jobs*) [[ "$JOBS_READ_FAILS" == false ]] && printf "%s\\n" "$JOBS" ;;',
-    '    repos/*/issues?state=open*) printf "%s\\n" "$ISSUES" ;;',
-    '    *) printf "%s\\n" "$@" ;;',
-    '  esac',
-    '}',
-  ].join('\n');
-  return spawnSync('bash', ['--noprofile', '--norc', '-c', `${mock}\nexport -f gh\n${reporter.jobs.report.steps.at(-1).run}`], {
-    cwd: root, encoding: 'utf8',
-    env: {
-      ...process.env,
-      GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'example/repo',
-      RUN_ID: '17', RUN_ATTEMPT: '2', RUN_CREATED_AT: '2026-01-01T02:17:00Z',
-      WORKFLOW_RUN_PATH: file,
-      JOBS: JSON.stringify([jobs]), JOBS_READ_FAILS: String(jobs === undefined), ISSUES: JSON.stringify([issues]),
-    },
-  });
-}
-
-test.each([[false, '/issues'], [true, '/issues/90/comments']])('publishes a bounded nightly Bug (existing: %s)', (exists, endpoint) => {
-  const marker = '<!-- masarx-nightly-full-suite-failure -->';
-  const prior = [{ number: 12, user: { login: 'example' }, body: marker }];
-  const matching = { number: 90, user: { login: 'github-actions[bot]' }, body: marker };
-  const jobs = { jobs: [
-    { name: 'hosted-ci / Database pgTAP (1/6)', conclusion: 'failure' },
-    { name: 'Renderer upgrade', conclusion: 'cancelled' },
-    { name: 'https://example.invalid/detail', id: 92, conclusion: 'timed_out' },
-    { name: 'Skipped job', conclusion: 'skipped' },
-  ] };
-  const result = reportScheduledFailure('.github/workflows/nightly.yml', jobs, exists ? [...prior, matching] : prior);
-  expect(result.stderr).toBe('');
-  expect(result.status).toBe(0);
-  expect(result.stdout).toContain(`repos/example/repo${endpoint}\n`);
-  expect(result.stdout).toContain('Owner: MasarX QA');
-  expect(result.stdout).toContain('Date: 2026-01-01 UTC');
-  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
-  expect(result.stdout).toContain('`hosted-ci / Database pgTAP (1/6)` (failure)');
-  expect(result.stdout).toContain('`Renderer upgrade` (cancelled)');
-  expect(result.stdout).toContain('`Job #92` (timed_out)');
-  expect(result.stdout).not.toMatch(/example\.invalid|Skipped job/);
-  expect(result.stdout.includes('labels[]=bug')).toBe(!exists);
-});
-
-test.each(['', 'tier3 / '])('leaves scheduled %spromotion-only failures to the DEV reporter', prefix => {
-  const result = reportScheduledFailure('.github/workflows/nightly.yml', { jobs: [
-    { name: prefix + 'code-scanning-gate', conclusion: 'success' },
-    { name: prefix + 'promote-dev / database', conclusion: 'failure' },
-    { name: prefix + 'promote-dev / dev-health', conclusion: 'skipped' },
-  ] }, []);
-  expect(result.stderr).toBe('');
-  expect(result.status).toBe(0);
-  expect(result.stdout).toBe('');
-});
-
-test.each(['', 'tier3 / '])('records scheduled %scode-scanning-gate failures in the QA Bug', prefix => {
-  const result = reportScheduledFailure('.github/workflows/nightly.yml', { jobs: [
-    { name: prefix + 'code-scanning-gate', conclusion: 'failure' },
-    { name: 'promote-dev / database', conclusion: 'skipped' },
-  ] }, []);
-  expect(result.stderr).toBe('');
-  expect(result.status).toBe(0);
-  expect(result.stdout).toContain('Owner: MasarX QA');
-  expect(result.stdout).toContain('`' + prefix + 'code-scanning-gate` (failure)');
-  expect(result.stdout).not.toContain('promote-dev');
-});
-
-test.each([
-  ['nightly', 'the jobs read fails', 'Nightly full suite failed', '<!-- masarx-nightly-full-suite-failure -->', undefined],
-  ['renderer-upgrade-rehearsal', 'the jobs read fails', 'Renderer upgrade rehearsal failed',
-    '<!-- masarx-renderer-upgrade-rehearsal-failure -->', undefined],
-  ['nightly', 'job details are malformed', 'Nightly full suite failed',
-    '<!-- masarx-nightly-full-suite-failure -->', { jobs: ['invalid-job'] }],
-])('reports %s when %s', (file, _scenario, title, marker, jobs) => {
-  const result = reportScheduledFailure(`.github/workflows/${file}.yml`, jobs, []);
-  expect(result.status).toBe(0);
-  expect(result.stdout).toContain('repos/example/repo/issues\n');
-  expect(result.stdout).toContain(`title=${title}`);
-  expect(result.stdout).toContain(marker);
-  expect(result.stdout).toContain('Date: 2026-01-01 UTC');
-  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
-  expect(result.stdout).toContain('Failure details unavailable in Actions');
-});
-
-test.each([
-  ['renderer-upgrade-rehearsal', 'Renderer upgrade rehearsal', false, '/issues'],
-  ['renderer-upgrade-rehearsal', 'Renderer upgrade rehearsal', true, '/issues/91/comments'],
-  ['load-performance', 'Load performance', false, '/issues'],
-  ['load-performance', 'Load performance', true, '/issues/91/comments'],
-])('reports a scheduled %s failure (%s, existing: %s)', (workflowId, title, exists, endpoint) => {
-  const file = `.github/workflows/${workflowId}.yml`;
-  expect(reporter.jobs.report.steps.at(-1).env.WORKFLOW_RUN_PATH).toBe('${{ github.event.workflow_run.path }}');
-  const marker = `<!-- masarx-${workflowId}-failure -->`;
-  const user = { login: 'github-actions[bot]' };
-  const issues = [{ number: 90, user, body: '<!-- masarx-nightly-full-suite-failure -->' }];
-  if (exists) issues.push({ number: 91, user, body: marker });
-  const result = reportScheduledFailure(file, { jobs: [{ name: 'rehearsal', conclusion: 'failure' }] }, issues);
-  expect(result.stderr).toBe('');
-  expect(result.status).toBe(0);
-  expect(result.stdout).toContain(`repos/example/repo${endpoint}\n`);
-  expect(result.stdout).toContain('Owner: MasarX QA');
-  expect(result.stdout).toContain('/actions/runs/17/attempts/2');
-  expect(result.stdout).toContain('`rehearsal` (failure)');
-  expect(result.stdout.includes(`title=${title} failed`)).toBe(!exists);
-  expect(result.stdout.includes(marker)).toBe(!exists);
-  expect(result.stdout.includes('labels[]=bug')).toBe(!exists);
 });

@@ -142,6 +142,69 @@ test.each([
   expect(attempt).toThrow(browserError);
 });
 
+test('Git fixtures leave the invoking repository unchanged', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jest-git-'));
+  const parent = path.join(root, 'parent');
+  const child = path.join(root, 'child');
+  const metadata = path.join(parent, '.git');
+  const env = {
+    PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: '1', GIT_CEILING_DIRECTORIES: root,
+    GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+  };
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
+  function snapshot() {
+    const refs = fs.readdirSync(path.join(metadata, 'refs'), { recursive: true });
+    const files = ['HEAD', 'config', 'index', ...refs.map(file => path.join('refs', file))];
+    if (fs.existsSync(path.join(metadata, 'packed-refs'))) files.push('packed-refs');
+    return Object.fromEntries(files.filter(file => fs.statSync(path.join(metadata, file)).isFile())
+      .map(file => [file, fs.readFileSync(path.join(metadata, file))]));
+  }
+  try {
+    fs.mkdirSync(parent);
+    fs.mkdirSync(child);
+    git(parent, 'init', '-q', '-b', 'parent');
+    fs.writeFileSync(path.join(parent, 'file'), 'parent');
+    git(parent, 'add', 'file');
+    git(parent, 'commit', '-qm', 'parent');
+    const before = snapshot();
+
+    // Start Jest with disposable overrides so the shared setup sees them at module load.
+    fs.writeFileSync(path.join(root, 'fixture.test.js'), `
+      const { execFileSync } = require('node:child_process');
+      test('creates a child commit', () => {
+        const cwd = require('node:path').resolve('child');
+        const git = (...args) => execFileSync('git', args, { cwd });
+        git('init', '-q');
+        git('config', 'fixture.name', 'child');
+        git('switch', '-qc', 'child');
+        execFileSync('git', ['add', 'file'], { cwd, env: { ...process.env } });
+        git('commit', '-qm', 'child');
+        const env = { ...process.env, GIT_INDEX_FILE: cwd + '/alternate' };
+        execFileSync('git', ['read-tree', 'HEAD'], { cwd, env });
+      });
+    `);
+    fs.writeFileSync(path.join(child, 'file'), 'child');
+    const config = { rootDir: root, transform: {}, setupFilesAfterEnv: [
+      require.resolve('../../../config/tooling/jest.runtime-env-isolation'),
+    ] };
+    const result = spawnSync(process.execPath, [require.resolve('jest/bin/jest'), '--runInBand',
+      '--config', JSON.stringify(config)], {
+      cwd: root, encoding: 'utf8', env: { ...env, GIT_DIR: metadata, GIT_COMMON_DIR: metadata, GIT_WORK_TREE: parent,
+        GIT_INDEX_FILE: path.join(metadata, 'index') },
+    });
+    expect(snapshot()).toEqual(before);
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(result.stderr || 'Fixture Jest process failed');
+    expect(git(child, 'show', 'HEAD:file')).toBe('child');
+    expect(git(child, 'config', '--local', 'fixture.name')).toBe('child');
+    expect(git(child, 'branch', '--show-current')).toBe('child');
+    expect(fs.existsSync(path.join(child, 'alternate'))).toBe(true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('subprocesses never inherit host runner paths or the job token', async () => {
   const host = Object.entries(process.env)
     .filter(([key, value]) => key.startsWith('GITHUB_') && (key === 'GITHUB_TOKEN' || path.isAbsolute(value)));
