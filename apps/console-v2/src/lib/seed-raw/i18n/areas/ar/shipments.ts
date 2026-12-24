@@ -439,6 +439,18 @@ const messages: CatalogShape<typeof English> = {
       channelWeb: 'التتبع العام',
       channelOther: 'قناة أخرى',
     },
+    ratings: {
+      column: 'التقييم',
+      chipLabel: 'تقييم العميل {rating} من {max}',
+      viewLabel: 'عروض تقييم العملاء',
+      lowFilter: 'التقييمات المنخفضة',
+      lowActive: 'تُعرض الشحنات المسلّمة التي قُيّمت بنجمة أو نجمتين.',
+      lowActiveTruncated: 'تُعرض أحدث {count} شحنة مسلّمة قُيّمت بنجمة أو نجمتين.',
+      lowLoading: 'جارٍ تحميل التقييمات المنخفضة',
+      lowEmpty: 'لا توجد شحنات مسلّمة في هذا العرض قُيّمت بنجمة أو نجمتين.',
+      clearFilter: 'عرض كل الشحنات',
+      openCase: 'فتح طلب دعم',
+    },
     drawer: {
       shipmentContext: 'سياق الشحنة',
       shipmentContextUnavailable: 'سياق الشحنة غير متاح',
