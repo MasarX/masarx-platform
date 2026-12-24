@@ -35,7 +35,7 @@ import {
 
 const Text = createFieldOpsText(NativeText);
 
-export type MobileV2PermissionStatus = "granted" | "denied" | "pending";
+export type MobileV2PermissionStatus = "granted" | "denied" | "pending" | "unknown";
 
 export interface MobileV2PermissionItem {
   readonly id: string;
@@ -81,7 +81,7 @@ export interface MobileV2PermissionsSheetProps {
 }
 
 function chipToneForStatus(s: MobileV2PermissionStatus): FxChipTone {
-  return s === "granted" ? "success" : s === "pending" ? "warning" : "danger";
+  return s === "granted" ? "success" : s === "pending" ? "warning" : s === "unknown" ? "neutral" : "danger";
 }
 
 function chipLabelForStatus(
@@ -92,7 +92,9 @@ function chipLabelForStatus(
     ? copy.statusGranted
     : s === "pending"
       ? copy.statusPending
-      : copy.statusDenied;
+      : s === "unknown"
+        ? copy.statusUnknown
+        : copy.statusDenied;
 }
 
 export function MobileV2PermissionsSheet(
@@ -125,13 +127,17 @@ export function MobileV2PermissionsSheet(
               ? theme.successSoft
               : it.status === "pending"
                 ? theme.warningSoft
-                : theme.dangerSoft;
+                : it.status === "unknown"
+                  ? theme.surfaceAlt
+                  : theme.dangerSoft;
           const iconFg =
             it.status === "granted"
               ? theme.success
               : it.status === "pending"
                 ? theme.warning
-                : theme.danger;
+                : it.status === "unknown"
+                  ? theme.muted
+                  : theme.danger;
 
           return (
             <Pressable

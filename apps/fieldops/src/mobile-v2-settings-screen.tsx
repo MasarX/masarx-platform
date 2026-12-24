@@ -4,7 +4,8 @@
 // source presents granular changes (language, permissions, notifications,
 // break, cash drop, incident, support) via bottom sheets — the screen
 // itself emits row-callbacks so each can be wired to the host shell
-// without nesting navigation.
+// without nesting navigation. A row shows only when the host passes its
+// callback, so a control the server does not support never appears.
 
 import * as React from "react";
 import {
@@ -54,21 +55,27 @@ export interface MobileV2SettingsNotificationPrefs {
 }
 
 export interface MobileV2SettingsShiftStatus {
-  readonly breakDurationMin: number;
-  readonly cashCollectedDisplay: string;
+  readonly breakDurationMin?: number;
+  readonly cashCollectedDisplay?: string;
 }
 
 export interface MobileV2SettingsAccount {
   readonly employeeId: string;
-  readonly dispatchOnline: boolean;
+  readonly dispatchOnline?: boolean;
 }
 
 export interface MobileV2SettingsScreenProps {
   readonly theme: MobileV2Theme;
   readonly locale?: string;
   readonly language: MobileV2SettingsLanguage;
-  readonly notifications: MobileV2SettingsNotificationPrefs;
-  readonly shift: MobileV2SettingsShiftStatus;
+  readonly notifications?: MobileV2SettingsNotificationPrefs;
+  readonly shift?: MobileV2SettingsShiftStatus;
+  /** Live grant counts for the Permissions row. */
+  readonly permissions?: { readonly grantedCount: number; readonly totalCount: number };
+  /** The theme and spacing choices, shown as their own section. */
+  readonly display?: React.ReactNode;
+  /** Saved work waiting to be sent; null when this device cannot tell. */
+  readonly waitingToSend?: number | null;
   readonly account: MobileV2SettingsAccount;
   readonly onOpenLanguage?: () => void;
   readonly onOpenPermissions?: () => void;
@@ -78,6 +85,7 @@ export interface MobileV2SettingsScreenProps {
   readonly onOpenIncident?: () => void;
   readonly onOpenSupport?: () => void;
   readonly onOpenHelp?: () => void;
+  readonly onSyncNow?: () => void;
   readonly onSignOut?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -220,24 +228,42 @@ function RowGroup(props: { readonly theme: MobileV2Theme; readonly children: Rea
 export function MobileV2SettingsScreen(
   props: MobileV2SettingsScreenProps,
 ): React.ReactElement {
-  const { theme, language, notifications, shift, account } = props;
+  const { theme, language, notifications, shift, account, waitingToSend } = props;
   const themeCtx = useOptionalMobileV2Theme();
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).settingsScreen;
   const writingDirection = resolveDirectionForLocale(locale);
-  const notificationsRatio = `${formatMobileV2Number(notifications.onCount, displayLocale)}/${formatMobileV2Number(notifications.totalCount, displayLocale)}`;
-  const notificationsSub = formatFieldOpsTemplate(
+  const notificationsRatio = notifications === undefined ? "" : `${formatMobileV2Number(notifications.onCount, displayLocale)}/${formatMobileV2Number(notifications.totalCount, displayLocale)}`;
+  const notificationsSub = notifications === undefined ? undefined : formatFieldOpsTemplate(
     selectFieldOpsPluralForm(copy, "notificationsSub", displayLocale, notifications.totalCount),
     { ratio: notificationsRatio },
     displayLocale,
   );
-  const takeBreakSub = formatBreakDurationSub(shift.breakDurationMin, displayLocale, copy);
-  const cashDropSub = formatFieldOpsTemplate(
+  const permissionsSub = props.permissions === undefined ? copy.permissionsSub : formatFieldOpsTemplate(
+    copy.permissionsCount,
+    {
+      granted: formatMobileV2Number(props.permissions.grantedCount, displayLocale),
+      total: formatMobileV2Number(props.permissions.totalCount, displayLocale),
+    },
+    displayLocale,
+  );
+  const takeBreakSub = shift?.breakDurationMin === undefined
+    ? undefined
+    : formatBreakDurationSub(shift.breakDurationMin, displayLocale, copy);
+  const cashDropSub = shift?.cashCollectedDisplay === undefined ? undefined : formatFieldOpsTemplate(
     copy.cashDropSub,
     { amount: shift.cashCollectedDisplay },
     displayLocale,
   );
+  const syncSub = waitingToSend === undefined || waitingToSend === null ? undefined : formatFieldOpsTemplate(
+    selectFieldOpsPluralForm(copy, "syncSub", displayLocale, waitingToSend),
+    { count: formatMobileV2Number(waitingToSend, displayLocale) },
+    displayLocale,
+  );
+  const showShift = props.onOpenBreak !== undefined || props.onOpenCashDrop !== undefined
+    || props.onOpenIncident !== undefined || props.onSyncNow !== undefined;
+  const showHelp = props.onOpenSupport !== undefined || props.onOpenHelp !== undefined;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
@@ -261,6 +287,7 @@ export function MobileV2SettingsScreen(
             top-level settings rows. */}
         <FxSectionHead theme={theme} label={copy.sectionApp} style={SECTION_HEAD_INSET} />
         <RowGroup theme={theme}>
+          {props.onOpenLanguage !== undefined ? (
           <SettingsRow
             theme={theme}
             // Design canvas ScrSettings (flow-extras.jsx:857) uses the
@@ -277,15 +304,19 @@ export function MobileV2SettingsScreen(
             onPress={props.onOpenLanguage}
             accessibilityLabel={copy.languageA11y}
           />
+          ) : null}
+          {props.onOpenPermissions !== undefined ? (
           <SettingsRow
             theme={theme}
             icon="shield"
             label={copy.permissionsLabel}
-            sub={copy.permissionsSub}
+            sub={permissionsSub}
             writingDirection={writingDirection}
             onPress={props.onOpenPermissions}
             accessibilityLabel={copy.permissionsA11y}
           />
+          ) : null}
+          {props.onOpenNotifications !== undefined ? (
           <SettingsRow
             theme={theme}
             // Design canvas ScrSettings (flow-today.jsx:300) uses
@@ -299,11 +330,24 @@ export function MobileV2SettingsScreen(
             onPress={props.onOpenNotifications}
             accessibilityLabel={copy.notificationsA11y}
           />
+          ) : null}
         </RowGroup>
 
+        {props.display !== undefined ? (
+          <>
+            <FxSectionHead theme={theme} label={copy.sectionLook} style={SECTION_HEAD_INSET} />
+            <View style={{ backgroundColor: theme.surface, paddingHorizontal: 16, paddingVertical: 14 }}>
+              {props.display}
+            </View>
+          </>
+        ) : null}
+
         {/* Shift */}
+        {showShift ? (
+        <>
         <FxSectionHead theme={theme} label={copy.sectionShift} style={SECTION_HEAD_INSET} />
         <RowGroup theme={theme}>
+          {props.onOpenBreak !== undefined ? (
           <SettingsRow
             theme={theme}
             // Design SSOT flow-extras.jsx:863 uses `pause` for this row
@@ -317,6 +361,8 @@ export function MobileV2SettingsScreen(
             onPress={props.onOpenBreak}
             accessibilityLabel={copy.takeBreakA11y}
           />
+          ) : null}
+          {props.onOpenCashDrop !== undefined ? (
           <SettingsRow
             theme={theme}
             icon="cash"
@@ -326,6 +372,8 @@ export function MobileV2SettingsScreen(
             onPress={props.onOpenCashDrop}
             accessibilityLabel={copy.cashDropA11y}
           />
+          ) : null}
+          {props.onOpenIncident !== undefined ? (
           <SettingsRow
             theme={theme}
             icon="alert"
@@ -335,20 +383,41 @@ export function MobileV2SettingsScreen(
             onPress={props.onOpenIncident}
             accessibilityLabel={copy.reportIncidentA11y}
           />
+          ) : null}
+          {props.onSyncNow !== undefined ? (
+          <SettingsRow
+            theme={theme}
+            icon="cloud-up"
+            label={copy.syncLabel}
+            sub={syncSub}
+            writingDirection={writingDirection}
+            onPress={props.onSyncNow}
+            accessibilityLabel={copy.syncA11y}
+          />
+          ) : null}
         </RowGroup>
+        </>
+        ) : null}
 
         {/* Help */}
+        {showHelp ? (
+        <>
         <FxSectionHead theme={theme} label={copy.sectionHelp} style={SECTION_HEAD_INSET} />
         <RowGroup theme={theme}>
+          {props.onOpenSupport !== undefined ? (
           <SettingsRow
             theme={theme}
             icon="message"
             label={copy.dispatchChatLabel}
-            sub={account.dispatchOnline ? copy.dispatchOnlineSub : copy.dispatchOfflineSub}
+            sub={account.dispatchOnline === undefined
+              ? undefined
+              : account.dispatchOnline ? copy.dispatchOnlineSub : copy.dispatchOfflineSub}
             writingDirection={writingDirection}
             onPress={props.onOpenSupport}
             accessibilityLabel={copy.dispatchChatA11y}
           />
+          ) : null}
+          {props.onOpenHelp !== undefined ? (
           <SettingsRow
             theme={theme}
             icon="doc"
@@ -358,11 +427,21 @@ export function MobileV2SettingsScreen(
             onPress={props.onOpenHelp}
             accessibilityLabel={copy.helpArticlesA11y}
           />
+          ) : null}
+        </RowGroup>
+        </>
+        ) : null}
+
+        {/* Account */}
+        {props.onSignOut !== undefined ? (
+        <>
+        <FxSectionHead theme={theme} label={copy.sectionAccount} style={SECTION_HEAD_INSET} />
+        <RowGroup theme={theme}>
           <SettingsRow
             theme={theme}
             icon="logout"
             label={copy.signOutLabel}
-            sub={account.employeeId}
+            sub={account.employeeId.length > 0 ? account.employeeId : undefined}
             subLtr
             writingDirection={writingDirection}
             onPress={props.onSignOut}
@@ -373,6 +452,8 @@ export function MobileV2SettingsScreen(
             accessibilityLabel={copy.signOutA11y}
           />
         </RowGroup>
+        </>
+        ) : null}
       </ScrollView>
     </View>
   );

@@ -203,6 +203,23 @@ async function submitFixturePassword(page: Page, user: Credentials, onSubmit?: (
   return auth;
 }
 
+/** Someone with several roles and none saved picks one first; start as a driver so the test can switch in More. */
+async function signInWithSeveralRoles(page: Page, user: Credentials) {
+  const [roleRead] = await Promise.all([
+    page.waitForResponse(rpc('auth_get_active_role_v1')),
+    submitFixturePassword(page, user),
+  ]);
+  if ((await roleRead.json()).switched_at) return;
+  await page.getByRole('radio', { name: new RegExp(`^${EN_STRINGS.header.roles.driver}`) }).click();
+  const [saved] = await Promise.all([
+    page.waitForResponse(rpc('auth_set_active_role_v1')),
+    page.getByRole('button', {
+      name: EN_STRINGS.roleSelectScreen.startShiftAs.replace('{role}', EN_STRINGS.header.roles.driver), exact: true,
+    }).click(),
+  ]);
+  expect(saved.ok(), 'first role choice saved').toBe(true);
+}
+
 async function signIn(page: Page, baseURL: string, driver: Driver, label: DriverSession) {
   await allowFixtureOrigins(page, baseURL);
   const api = apiOrigin();
@@ -1691,7 +1708,7 @@ test.describe('rider pickup', () => {
     observeRpcs(page, evidence, 'rider');
     await phase(info, 'rider-pickup', async () => {
       await page.goto('/');
-      await submitFixturePassword(page, rider);
+      await signInWithSeveralRoles(page, rider);
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       await expect(page.getByTestId('mobile-v2-start-driver-shift'), 'rider device is online and registered')
         .toBeEnabled();
@@ -1820,7 +1837,7 @@ test.describe('rider delivery proof', () => {
         throw new Error('Missing generated rider recipient identity challenge');
       }
       await page.goto('/');
-      await submitFixturePassword(page, rider);
+      await signInWithSeveralRoles(page, rider);
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       const choose = (role: keyof typeof EN_STRINGS.header.roles) => page.getByRole('button', {
         name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles[role]), exact: true,

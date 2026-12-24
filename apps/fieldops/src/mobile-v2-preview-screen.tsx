@@ -41,6 +41,7 @@ import {
 import {
   AppDrawer,
   BottomTabs,
+  FxFrame,
   ScreenShell,
   ToastDescriptor,
 } from "./mobile-v2-shell";
@@ -367,6 +368,15 @@ import {
 } from "./mobile-v2-route-map-location";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
 import { MobileV2StopDetailStateView } from "./mobile-v2-stop-detail-state-view";
+import {
+  MOBILE_V2_PROFILE_TAB,
+  MOBILE_V2_SETTINGS_TAB,
+  MobileV2AccountSurface,
+  isMobileV2AccountTab,
+  mobileV2AccountHeader,
+  useMobileV2AccountNav,
+} from "./mobile-v2-account-surfaces";
+import { MobileV2RoleGate, mobileV2NeedsRoleChoice } from "./mobile-v2-role-gate";
 import {
   MobileV2MoreScreen,
   resolveMobileV2DrawerIdentity,
@@ -833,6 +843,8 @@ interface PreviewBodyProps {
    */
   readonly activeRole?: MobileV2Role;
   readonly onActiveRoleChange?: (role: MobileV2Role) => void;
+  /** The driver has just allowed notifications, so this phone can register for them. */
+  readonly onNotificationsAllowed?: () => void;
   /**
    * Native device registration id. The showcase omits this; production
    * Mobile V2 passes the persisted device id so route-map location pings
@@ -860,6 +872,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const isShowcase = mobileRpc.supabase === null;
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [activeTabId, setActiveTabId] = React.useState("mobile-tasks");
+  const accountNav = useMobileV2AccountNav(activeTabId, setActiveTabId);
   const [, startTabTransition] = React.useTransition();
   const [activeRole, setActiveRole] = React.useState<MobileV2Role>(
     props.activeRole ?? mobileRpc.activeRole,
@@ -4674,6 +4687,31 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     );
   }
 
+  // Only a settled server read asks; the role it saves answers it for every later sign-in.
+  if (
+    !isShowcase && activeRoleQuery.isPlaceholderData === false && !setActiveRoleMutation.isSuccess
+    && mobileV2NeedsRoleChoice(activeRoleEnvelope)
+  ) {
+    return (
+      <FxFrame theme={ctx.theme}>
+        <MobileV2RoleGate
+          theme={ctx.theme}
+          locale={ctx.locale}
+          roles={availableRoles}
+          name={profile.name}
+          badge={profile.badge}
+          busy={setActiveRoleMutation.isPending}
+          errorMessage={setActiveRoleMutation.isError
+            ? formatMobileV2UserError(setActiveRoleMutation.error, strings.more.roleSwitchFailed)
+            : null}
+          onChoose={handleActiveRoleChange}
+          onSignOut={handleSignOut}
+        />
+      </FxFrame>
+    );
+  }
+
+  const accountHeader = isMobileV2AccountTab(activeTabId) ? mobileV2AccountHeader(activeTabId, ctx.locale) : null;
   const routeReadErrors: Readonly<Record<string, unknown>> = {
     "mobile-tasks": tasksRpc.error,
     "mobile-today": routeRpc.error,
@@ -4711,7 +4749,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         // shell's bar on that tab so two headers do not stack.
         hideAppBar={activeTabId === "mobile-pod" && !routeReadDenied && stopDetailRpc.data !== undefined}
         title={
-          routeReadDenied ? routeReadAccess.title : activeTabId === "mobile-stop"
+          routeReadDenied ? routeReadAccess.title : accountHeader !== null ? accountHeader.title : activeTabId === "mobile-stop"
             ? // Design ScrStopDetail (flow-route.jsx:318) titles the app
               // bar `Stop <seq> of <total>` (e.g. "Stop 3 of 12"). The
               // sequence + route total are resolver-driven (liveStop.seq +
@@ -4813,7 +4851,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               : undefined
         }
         sub={
-          routeReadDenied ? undefined : activeTabId === "mobile-stop" && stopDetailRpc.data !== undefined
+          routeReadDenied ? undefined : accountHeader !== null ? accountHeader.sub : activeTabId === "mobile-stop" && stopDetailRpc.data !== undefined
             ? // Design ScrStopDetail subtitle (flow-route.jsx:318):
               // `SLA <window> · <eta>` where the eta segment reads
               // "arrives in <n>m" while en route, "arriving now" once the
@@ -4960,7 +4998,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           // Demo-parity fix: only true detail / sub-flow screens show
           // the back chevron. Tab-roots (lists, dashboards) show the
           // hamburger menu to open the drawer instead.
-          activeTabId === "mobile-stop"
+          accountNav.back !== undefined ? accountNav.back : activeTabId === "mobile-stop"
             ? () => setActiveTabId("mobile-tasks")
             : activeTabId === "mobile-pod"
               ? () => {
@@ -5197,6 +5235,30 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           >
             {null}
           </MobileV2ListStateView>
+        ) : isMobileV2AccountTab(activeTabId) ? (
+          <MobileV2AccountSurface
+            tabId={activeTabId}
+            role={activeRole}
+            profile={profile}
+            identityState={profileIdentityState}
+            onboarding={onboardingReadbackRpc.data}
+            onboardingError={onboardingReadbackRpc.isError
+              ? {
+                  message: formatMobileV2UserError(onboardingReadbackRpc.error, strings.rpcErrors.documents, strings.routeReadAccess.title),
+                  onRetry: () => { void onboardingReadbackRpc.refetch(); },
+                }
+              : undefined}
+            documents={liveKycDocs}
+            route={eorRpc.data?.summary}
+            waitingToSend={deviceStateUnknown ? null : queueCount}
+            canOpenTab={(tabId) => visibleRoutingItems.some((item) => item.id === tabId)}
+            onOpenTab={accountNav.open}
+            onOpenIncident={() => openIncidentSheet(null)}
+            onSyncNow={handleManualSync}
+            onSignOut={handleSignOut}
+            onNotice={(message) => setToast({ id: `account-${Date.now()}`, message, kind: "info" })}
+            onNotificationsAllowed={props.onNotificationsAllowed}
+          />
         ) : activeTabId === "mobile-more" ? (
           <MobileV2MoreScreen
             theme={ctx.theme}
@@ -5205,6 +5267,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             activeThemeKey={ctx.themeKey}
             availableThemeKeys={ctx.availableThemeKeys ?? MOBILE_V2_THEME_KEYS}
             onSelectTheme={(k) => ctx.setTheme(k)}
+            density={ctx.density}
+            onSelectDensity={ctx.setDensity}
+            onOpenProfile={() => accountNav.open(MOBILE_V2_PROFILE_TAB)}
+            onOpenSettings={() => accountNav.open(MOBILE_V2_SETTINGS_TAB)}
             activeRole={activeRole}
             availableRoles={availableRoles}
             onSelectRole={handleActiveRoleChange}
@@ -8742,7 +8808,10 @@ function MobileV2NativeShellBody(props: {
         : null;
     return normalizeMobilePushPolicy(value ?? null);
   }, [mobilePushPolicyQuery.data]);
+  const [notificationsAllowedCount, setNotificationsAllowedCount] = React.useState(0);
+  const handleNotificationsAllowed = React.useCallback(() => setNotificationsAllowedCount((count) => count + 1), []);
   const expoPushToken = useMobilePushTokenLifecycle({
+    retryKey: notificationsAllowedCount,
     enabledSession: rpcCtx.supabase !== null,
     online: connectivity.online,
     policy: mobilePushPolicy,
@@ -9140,6 +9209,7 @@ function MobileV2NativeShellBody(props: {
       driverShift={driverShift}
       deviceId={deviceId}
       incidentCacheStore={props.incidentCacheStore}
+      onNotificationsAllowed={handleNotificationsAllowed}
     />
   );
 }

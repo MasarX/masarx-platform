@@ -456,8 +456,8 @@ describe("MobileV2SwitchLangSheet localization (#302, #1530)", () => {
       expect(values).toContain(copy.currentBadge);
       expect(values).toContain("English");
       expect(values).toContain("العربية");
-      expect(values).toContain("en-SA · LTR");
-      expect(values).toContain("ar-SA · RTL");
+      if (!isArabic) expect(values).toContain("Arabic");
+      expect(values.join(" ")).not.toMatch(/en-SA|ar-SA|LTR|RTL/);
       expect(values).toContain(
         formatFieldOpsTemplate(
           copy.selectLanguageA11y,
@@ -477,17 +477,13 @@ describe("MobileV2SwitchLangSheet localization (#302, #1530)", () => {
       const ltrTokens = Array.from(view.container.querySelectorAll<HTMLElement>('[dir="ltr"]'))
         .map((el) => el.textContent);
       expect(ltrTokens).toContain("English");
-      expect(ltrTokens).toContain("en-SA · LTR");
-      expect(ltrTokens).toContain("ar-SA · RTL");
 
       if (isArabic) {
-        // Only the intentional autonym and technical locale/direction codes carry Latin letters.
+        // Only the intentional autonym carries Latin letters.
         const latinValues = untranslatedLatin();
         expect(latinValues.sort()).toEqual(
           [
             "English",
-            "ar-SA · RTL",
-            "en-SA · LTR",
             formatFieldOpsTemplate(copy.selectLanguageA11y, { language: "English" }, locale),
           ].sort(),
         );

@@ -117,6 +117,19 @@ describe("FieldOps i18n catalog parity for Settings and Pre-shift Gate screens (
   );
 });
 
+// A row shows only with its callback, so the full screen needs them all.
+const ALL_ROWS = {
+  onOpenLanguage: () => undefined,
+  onOpenPermissions: () => undefined,
+  onOpenNotifications: () => undefined,
+  onOpenBreak: () => undefined,
+  onOpenCashDrop: () => undefined,
+  onOpenIncident: () => undefined,
+  onOpenSupport: () => undefined,
+  onOpenHelp: () => undefined,
+  onSignOut: () => undefined,
+};
+
 describe("MobileV2SettingsScreen localization (#302)", () => {
   test.each([
     ["en-SA", EN_STRINGS.settingsScreen, "ltr", false, false, "5/5", "30"],
@@ -129,6 +142,7 @@ describe("MobileV2SettingsScreen localization (#302)", () => {
       const view = renderIn(
         locale,
         React.createElement(MobileV2SettingsScreen, {
+          ...ALL_ROWS,
           theme,
           locale,
           language: assertNoLatin
@@ -198,6 +212,7 @@ describe("MobileV2SettingsScreen localization (#302)", () => {
     renderIn(
       locale,
       React.createElement(MobileV2SettingsScreen, {
+        ...ALL_ROWS,
         theme,
         locale,
         language: assertNoLatin
@@ -230,6 +245,7 @@ describe("MobileV2SettingsScreen localization (#302)", () => {
     const arView = renderIn(
       "ar-SA",
       React.createElement(MobileV2SettingsScreen, {
+        ...ALL_ROWS,
         theme,
         locale: "ar-SA",
         language: { label: "English (SA)", id: "en-SA", direction: "ltr" },
@@ -253,6 +269,7 @@ describe("MobileV2SettingsScreen localization (#302)", () => {
     renderIn(
       "en-SA",
       React.createElement(MobileV2SettingsScreen, {
+        ...ALL_ROWS,
         theme,
         locale: "en-SA",
         language: { label: "English (SA)", id: "en-SA", direction: "ltr" },
@@ -273,6 +290,7 @@ describe("MobileV2SettingsScreen localization (#302)", () => {
     renderIn(
       "ar-SA",
       React.createElement(MobileV2SettingsScreen, {
+        ...ALL_ROWS,
         theme,
         language: { label: "العربية", id: "ar-SA", direction: "rtl" },
         notifications: { onCount: 4, totalCount: 5 },

@@ -321,6 +321,18 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
           accountId: assertNoLatin ? "٢٠٤١" : "AC-2041",
           appVersion: assertNoLatin ? "٣٫٤٫١" : "v3.4.1",
           currency: "AED",
+          kycVerified: true,
+          onOpenAvatar: jest.fn(),
+          onOpenQr: jest.fn(),
+          onOpenHelp: jest.fn(),
+          onOpenAbout: jest.fn(),
+          onOpenEmergency: jest.fn(),
+          onOpenBank: jest.fn(),
+          onOpenLanguage: jest.fn(),
+          onOpenSecurity: jest.fn(),
+          onOpenNotifications: jest.fn(),
+          onOpenAppearance: jest.fn(),
+          onOpenPermissions: jest.fn(),
           onEditProfile: jest.fn(),
           onReuploadDocs: jest.fn(),
           onOpenShift: jest.fn(),
@@ -432,6 +444,7 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
           accountId: "٢٠٤١",
           appVersion: "٣٫٤٫١",
           currency: "AED",
+          onOpenVehicle: jest.fn(),
         }),
       );
       const textNodes = collectVisibleAndAccessibleText();
@@ -441,7 +454,7 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
       if (expectsVehicle) {
         expect(textNodes).toContain(AR_STRINGS.profileScreen.vehicleHeading);
         expect(textNodes).toContain(AR_STRINGS.profileScreen.plateLabel);
-        expect(textNodes).toContain(AR_STRINGS.profileScreen.updateVehicleA11y);
+        expect(textNodes).toContain(`${AR_STRINGS.profileScreen.updateVehicleA11y}: ${vehiclePlate}`);
         expect(textNodes).toContain(vehiclePlate);
       } else {
         expect(textNodes).not.toContain(AR_STRINGS.profileScreen.vehicleHeading);
@@ -468,6 +481,8 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
         accountId: "AC-2041",
         appVersion: "v3.4.1",
         currency: "SAR",
+        kycVerified: true,
+        onOpenAbout: jest.fn(),
       }),
     );
     const joined = collectVisibleAndAccessibleText().join(" ");
