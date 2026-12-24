@@ -33,6 +33,8 @@ import { Button } from '@/components/Button';
 import { CapabilityLock } from '@/components/CapabilityLock';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
+import { ViewTabs } from '@/modules/customers/view-tabs';
+import { LevelBar, OfferingsList, type OfferingListRow } from './service-offerings-list';
 import {
   useResource,
   useResourceList,
@@ -55,6 +57,7 @@ import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow } from '@/lib/api';
 import { humanizeToken } from '@/lib/display-text';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
+import { readLayout, writeLayout, type OfferingsLayout } from './service-offerings-layout';
 import { ProductContextSetupForm } from './product-context-setup';
 import type {
   BranchRow,
@@ -138,7 +141,7 @@ function serviceLevelChipTone(level: ServiceLevelRow | undefined): ChipKind {
 }
 
 function serviceLevelChipLabel(level: ServiceLevelRow | undefined, fallback: string): string {
-  return level?.name ?? `${fallback} (missing)`;
+  return level?.name ?? fallback;
 }
 
 function serviceLevelChipTitle(level: ServiceLevelRow | undefined, label: string, t: Translate): string {
@@ -270,9 +273,9 @@ function formatSla(
     return fmtNumber(minutes / 1440, { style: 'unit', unit: 'day', unitDisplay: 'long' });
   }
   if (minutes >= 60) {
-    return fmtNumber(minutes / 60, { style: 'unit', unit: 'hour', unitDisplay: 'narrow', maximumFractionDigits: 1 });
+    return fmtNumber(minutes / 60, { style: 'unit', unit: 'hour', unitDisplay: 'long', maximumFractionDigits: 1 });
   }
-  return fmtNumber(minutes, { style: 'unit', unit: 'minute', unitDisplay: 'narrow' });
+  return fmtNumber(minutes, { style: 'unit', unit: 'minute', unitDisplay: 'long' });
 }
 
 function serviceLevelOptionLabel(level: ServiceLevelRow, t: Translate): string {
@@ -315,7 +318,7 @@ interface EditPriceDraft {
 
 export function ServiceOfferingsModule() {
   const { scope, currentTenantId } = useIdentity();
-  const { tCount, fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
+  const { t: rootT, tCount, fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
   const t = useOfferingsT();
   const drawer = useDrawer();
   const modal = useModal();
@@ -518,6 +521,18 @@ export function ServiceOfferingsModule() {
     }).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
   }, [offerings, levelById, t]);
 
+  const viewT = (key: string) => rootT(`catalogViews.offerings.${key}`);
+  const [view, setView] = useState<'all' | 'active' | 'archived'>('all');
+  const [layout, setLayout] = useState<OfferingsLayout>(readLayout);
+  function changeLayout(next: OfferingsLayout) {
+    setLayout(next);
+    writeLayout(next);
+  }
+  const viewOfferings =
+    view === 'all'
+      ? offerings
+      : offerings.filter((o) => (view === 'active' ? isOfferingActive(o) : isOfferingTerminal(o)));
+
   const tenantId = scope.tenant?.id;
   const isLoading = offeringsQuery.isLoading || levelsQuery.isLoading;
   const isError = offeringsQuery.isError || levelsQuery.isError;
@@ -636,43 +651,43 @@ export function ServiceOfferingsModule() {
     if (bulkPendingDismissMs == null) return;
     scheduleTimeout(() => setBulkPending(null), bulkPendingDismissMs);
   }
-  async function bulkToggleAvailability() {
-    if (!canWrite || offerings.length === 0) return;
-    setBulkPending(tCount('catalogServiceOfferings.serviceOfferingsModule.togglingAvailabilityAcross', offerings.length));
+  async function toggleAvailability(targets: ServiceOfferingRow[]) {
+    if (!canWrite || targets.length === 0) return;
+    setBulkPending(tCount('catalogServiceOfferings.serviceOfferingsModule.togglingAvailabilityAcross', targets.length));
     try {
       // Each toggle is its own canonical RPC call (matches backend semantics).
       const results = await Promise.allSettled(
-        offerings.map((o) => toggleMut.mutateAsync({ service_offering_id: o.id, is_active: !o.is_active })),
+        targets.map((o) => toggleMut.mutateAsync({ service_offering_id: o.id, is_active: !o.is_active })),
       );
       const ok = results.filter((r) => r.status === 'fulfilled').length;
       const fail = results.length - ok;
       const fulfilledIds = results
-        .map((result, index) => (result.status === 'fulfilled' ? offerings[index]?.id : null))
+        .map((result, index) => (result.status === 'fulfilled' ? targets[index]?.id : null))
         .filter((id): id is string => Boolean(id));
       if (fulfilledIds.length) {
         await refetchOfferingsForBulkReadback(
           fulfilledIds,
           (row) => {
-            const previous = offerings.find((offering) => offering.id === row.id);
+            const previous = targets.find((offering) => offering.id === row.id);
             return previous
               ? row.is_active !== previous.is_active && isOfferingActive(row) !== isOfferingActive(previous)
               : false;
           },
         );
       }
-      setBulkPending(fill(tCount(`catalogServiceOfferings.serviceOfferingsModule.${fail ? 'toggledOfferingsWithFailures' : 'toggledOfferings'}`, offerings.length), { ok: fmtNumber(ok), fail: fmtNumber(fail) }));
-      pushToast(fill(t('serviceOfferingsModule.toggledAvailabilityOkLength'), { ok: String(ok), length: String(offerings.length) }), fail ? 'warn' : 'good');
+      setBulkPending(fill(tCount(`catalogServiceOfferings.serviceOfferingsModule.${fail ? 'toggledOfferingsWithFailures' : 'toggledOfferings'}`, targets.length), { ok: fmtNumber(ok), fail: fmtNumber(fail) }));
+      pushToast(fill(t('serviceOfferingsModule.toggledAvailabilityOkLength'), { ok: String(ok), length: String(targets.length) }), fail ? 'warn' : 'good');
     } catch (err) {
       pushToast((err as Error).message, 'danger');
     }
     scheduleBulkBannerDismiss();
   }
-  async function bulkArchive() {
+  async function archiveOfferings(rows: ServiceOfferingRow[]) {
     if (!canWrite) return;
     // W61-Catalog+Customers closure: archive targets resolve via canonical
     // `service_offering_status.metadata.lifecycle === 'active'` (seed:
     // catalog-offerings.js) instead of inline literal compare.
-    const targets = offerings.filter((o) => isOfferingActive(o));
+    const targets = rows.filter((o) => isOfferingActive(o));
     if (targets.length === 0) {
       pushToast(t('serviceOfferingsModule.noActiveOfferingsTo'), 'info');
       return;
@@ -902,7 +917,7 @@ export function ServiceOfferingsModule() {
               id="new-lv-sla-label"
               className="dt-inline-input"
               placeholder={fill(t('serviceOfferingsModule.exampleSlaLabel'), {
-                duration: fmtNumber(24, { style: 'unit', unit: 'hour', unitDisplay: 'narrow' }),
+                duration: fmtNumber(24, { style: 'unit', unit: 'hour', unitDisplay: 'long' }),
               })}
               value={draft.sla_label}
               onChange={(e) => setDraft((s) => ({ ...s, sla_label: e.target.value }))}
@@ -1385,6 +1400,7 @@ export function ServiceOfferingsModule() {
   ) {
     setSelectedId(offering.id);
     drawer.open({
+      footer: renderDrawerFooter(offering),
       title: fill(t('serviceOfferingsModule.offeringValue'), { value: String(offering.metadata?.display?.name ?? t('serviceOfferingsModule.serviceOffering')) }),
       size: 'lg',
       deepLink: `/catalog/service-offerings?focus=${encodeURIComponent(offering.id)}`,
@@ -1394,6 +1410,7 @@ export function ServiceOfferingsModule() {
   }
   function switchTab(offering: ServiceOfferingRow, next: DrawerTabKey) {
     drawer.open({
+      footer: renderDrawerFooter(offering),
       title: fill(t('serviceOfferingsModule.offeringValue'), { value: String(offering.metadata?.display?.name ?? t('serviceOfferingsModule.serviceOffering')) }),
       size: 'lg',
       deepLink: `/catalog/service-offerings?focus=${encodeURIComponent(offering.id)}`,
@@ -1417,6 +1434,44 @@ export function ServiceOfferingsModule() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [focusParam, focusTarget, openOfferingDrawerStable]);
+
+  // The drawer shows one snapshot of the service, so it closes before a change that the list then reads back.
+  function renderDrawerFooter(offering: ServiceOfferingRow): ReactNode {
+    const active = isOfferingActive(offering);
+    const closeThen = (run: () => Promise<void>) => () => {
+      drawer.close();
+      void run();
+    };
+    return (
+      <>
+        <Button
+          label={t('pricingTab.editPrice')}
+          iconName="edit"
+          kind="primary"
+          size="sm"
+          capability={CAP.SERVICE_OFFERINGS_WRITE}
+          onClick={() => openEditPrice(offering)}
+        />
+        <Button
+          label={active ? viewT('turnOff') : viewT('turnOn')}
+          kind="ghost"
+          size="sm"
+          capability={CAP.SERVICE_OFFERINGS_WRITE}
+          onClick={closeThen(() => toggleAvailability([offering]))}
+        />
+        {active ? (
+          <Button
+            label={t('serviceOfferingsModule.archive')}
+            iconName="trash"
+            kind="ghost"
+            size="sm"
+            capability={CAP.SERVICE_OFFERINGS_WRITE}
+            onClick={closeThen(() => archiveOfferings([offering]))}
+          />
+        ) : null}
+      </>
+    );
+  }
 
   function renderDrawerBody(
     offering: ServiceOfferingRow,
@@ -1462,7 +1517,9 @@ export function ServiceOfferingsModule() {
           <Chip label={lookupDisplayLabel('service_offering_status', status)} kind={statusTone(status)} size="xs" />
           <Chip
             label={
-              <span className="mono">{`${m.base_price ?? '—'} ${m.currency ?? tenantCurrencyIso ?? '—'}`}</span>
+              <bdi className="mono">
+                {m.base_price != null ? fmtCurrency(m.base_price, m.currency ?? tenantCurrencyIso ?? '') : '—'}
+              </bdi>
             }
             kind="neutral"
             size="xs"
@@ -1515,8 +1572,6 @@ export function ServiceOfferingsModule() {
             <PricingTab
               offering={offering}
               fmtCurrency={fmtCurrency}
-              canWrite={canWrite}
-              onEditPrice={() => openEditPrice(offering)}
               tenantCurrencyIso={tenantCurrencyIso}
             />
           ) : tab === 'sla' ? (
@@ -1534,6 +1589,31 @@ export function ServiceOfferingsModule() {
         </div>
       </div>
     );
+  }
+
+  function toListRow(offering: ServiceOfferingRow): OfferingListRow {
+    const level = levelById.get(offering.service_level_id);
+    const branch = branchById.get(offering.branch_id);
+    const m = offering.metadata ?? {};
+    const levelLabel = level?.name ?? t('serviceOfferingsModule.serviceLevelNotLinked');
+    const minutes = level?.metadata?.sla_minutes;
+    return {
+      id: offering.id,
+      name: serviceOfferingDisplay(offering, level, branch, t).name,
+      branch: branch?.name ?? t('serviceOfferingsModule.branchNotLinked'),
+      level: levelLabel,
+      levelTone: serviceLevelChipTone(level),
+      levelTitle: serviceLevelChipTitle(level, levelLabel, t),
+      price: m.base_price ?? null,
+      priceText: m.base_price != null ? fmtCurrency(m.base_price, m.currency ?? tenantCurrencyIso ?? '') : '—',
+      promise: minutes ?? null,
+      promiseText: formatSla(minutes, fmtNumber),
+      maxKg: m.max_weight_kg ?? null,
+      clients: liveSubsByOffering.get(offering.id) ?? 0,
+      status: effectiveStatus(offering),
+      active: isOfferingActive(offering),
+      offering,
+    };
   }
 
   // ---------- Page ----------
@@ -1562,22 +1642,6 @@ export function ServiceOfferingsModule() {
       capability={CAP.AGREEMENTS_WRITE}
       onClick={openManageLevels}
     />,
-    <Button
-      key="toggle"
-      label={t('serviceOfferingsModule.toggleAvailability')}
-      iconName="rotate"
-      kind="ghost"
-      capability={CAP.SERVICE_OFFERINGS_WRITE}
-      onClick={bulkToggleAvailability}
-    />,
-    <Button
-      key="archive"
-      label={t('serviceOfferingsModule.archive')}
-      iconName="trash"
-      kind="ghost"
-      capability={CAP.SERVICE_OFFERINGS_WRITE}
-      onClick={bulkArchive}
-    />,
   ];
 
   if (!canRead) {
@@ -1605,20 +1669,6 @@ export function ServiceOfferingsModule() {
         titlePlain={t('serviceOfferingsModule.offeringsPricingSlaCatalog')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={tenantId} />,
-          <Chip
-            key="src"
-            label={t('serviceOfferingsModule.serviceTiersServiceOptions')}
-            kind="neutral"
-            size="xs"
-            className="mono"
-          />,
-          <Chip
-            key="cap"
-            label={t('serviceOfferingsModule.catalogAccessCatalogUpdate')}
-            kind="neutral"
-            size="xs"
-            className="mono"
-          />,
         ]}
         actions={headerActions}
       />
@@ -1690,46 +1740,61 @@ export function ServiceOfferingsModule() {
             />
           </div>
 
-          {/* Service-level distribution (mini-donut as labeled chip cluster).
-              Each chip shows the level count + a pct of the active total —
-              row-driven, no per-tier branching in the JSX. */}
+          <LevelBar
+            title={t('serviceOfferingsModule.serviceLevelDistribution')}
+            emptyText={t('serviceOfferingsModule.noActiveOfferingsYet')}
+            segments={distribution.map((d) => ({
+              id: d.id,
+              label: serviceLevelChipLabel(d.level, d.label),
+              tone: serviceLevelChipTone(d.level),
+              count: d.count,
+              title: fill(tCount('catalogServiceOfferings.serviceOfferingsModule.valueCountActiveOfferings', d.count), {
+                value: serviceLevelChipTitle(d.level, d.label, t),
+              }),
+            }))}
+          />
+
           <div
-            className="section"
-            data-testid="offerings-distribution"
-            style={{ padding: '0 16px 6px' }}
+            style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', padding: '0 16px' }}
           >
-            <div className="section-eyebrow" style={{ marginTop: '6px' }}>
-              {t('serviceOfferingsModule.serviceLevelDistribution')}
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
-              {distribution.length === 0 ? (
-                <span className="state__hint" style={{ fontSize: '12px' }}>
-                  {t('serviceOfferingsModule.noActiveOfferingsYet')}
-                </span>
-              ) : (
-                distribution.map((d) => {
-                  // Strict canonical resolver — `service_levels.metadata.tone`
-                  // is the SSOT. Missing row → `danger` chip + `(missing)`
-                  // marker.
-                  const dTone = serviceLevelChipTone(d.level);
-                  return (
-                    <Chip
-                      key={d.id}
-                      label={
-                        <span className="mono">
-                          {serviceLevelChipLabel(d.level, d.label)} · {fmtNumber(d.count)} ({d.pct}%)
-                        </span>
-                      }
-                      kind={dTone}
-                      size="xs"
-                      title={fill(tCount('catalogServiceOfferings.serviceOfferingsModule.valueCountActiveOfferings', d.count), { value: String(serviceLevelChipTitle(d.level, d.label, t)) })}
-                    />
-                  );
-                })
-              )}
-            </div>
+            <ViewTabs
+              label={viewT('viewsLabel')}
+              value={view}
+              onChange={setView}
+              tabs={[
+                { id: 'all', label: viewT('all'), count: totalOfferings },
+                { id: 'active', label: t('serviceOfferingsModule.active'), count: activeOfferings },
+                { id: 'archived', label: t('serviceOfferingsModule.archived'), count: archivedOfferings },
+              ]}
+            />
+            <ViewTabs
+              label={viewT('layoutLabel')}
+              value={layout}
+              onChange={changeLayout}
+              tabs={[
+                { id: 'list', label: viewT('list') },
+                { id: 'cards', label: viewT('cards') },
+              ]}
+            />
           </div>
 
+          {layout === 'list' && offerings.length > 0 ? (
+            <OfferingsList
+              rows={viewOfferings.map(toListRow)}
+              clientsKnown={subsRegistryAvailable}
+              emptyText={viewT('empty')}
+              onOpen={openOfferingDrawer}
+              onEditPrice={openEditPrice}
+              onToggle={toggleAvailability}
+              onArchive={archiveOfferings}
+            />
+          ) : null}
+
+          {layout === 'cards' && offerings.length > 0 && viewOfferings.length === 0 ? (
+            <StateView kind="empty" hint={viewT('empty')} />
+          ) : null}
+
+          {layout === 'cards' && viewOfferings.length > 0 ? (
           <div
             className="offerings-grid"
             data-testid="offerings-grid"
@@ -1742,7 +1807,7 @@ export function ServiceOfferingsModule() {
               padding: '12px 16px',
             }}
           >
-            {offerings.map((o) => {
+            {viewOfferings.map((o) => {
               const lv = levelById.get(o.service_level_id);
               const branch = branchById.get(o.branch_id);
               const status = effectiveStatus(o);
@@ -1919,6 +1984,7 @@ export function ServiceOfferingsModule() {
               );
             })}
           </div>
+          ) : null}
 
           {offerings.length === 0 ? (
             <div>
@@ -1978,7 +2044,7 @@ interface ProfileTabProps {
 }
 
 function ProfileTab({ offering, level, branch, zone, fmtDateTime, tenantCurrencyIso }: ProfileTabProps) {
-  const { fmtNumber } = useI18n();
+  const { fmtNumber, fmtCurrency } = useI18n();
   const t = useOfferingsT();
   const m = offering.metadata ?? {};
   const display = serviceOfferingDisplay(offering, level, branch, t);
@@ -2001,7 +2067,7 @@ function ProfileTab({ offering, level, branch, zone, fmtDateTime, tenantCurrency
     {
       key: 'base_price',
       label: t('profileTab.basePrice'),
-      value: m.base_price != null ? `${m.base_price} ${m.currency ?? tenantCurrencyIso ?? '—'}` : '—',
+      value: m.base_price != null ? fmtCurrency(m.base_price, m.currency ?? tenantCurrencyIso ?? '') : '—',
       mono: true,
     },
     { key: 'currency', label: t('profileTab.currency'), value: m.currency ?? '—', mono: true },
@@ -2035,8 +2101,6 @@ function ProfileTab({ offering, level, branch, zone, fmtDateTime, tenantCurrency
 interface PricingTabProps {
   offering: ServiceOfferingRow;
   fmtCurrency: (n: number, ccy?: string) => string;
-  canWrite: boolean;
-  onEditPrice: () => void;
   /**
    * Tenant default currency resolved by the parent module. Same scoping
    * contract as ProfileTab — `null` falls through to `'—'` display when the
@@ -2047,7 +2111,7 @@ interface PricingTabProps {
   tenantCurrencyIso: string | null;
 }
 
-function PricingTab({ offering, fmtCurrency, canWrite, onEditPrice, tenantCurrencyIso }: PricingTabProps) {
+function PricingTab({ offering, fmtCurrency, tenantCurrencyIso }: PricingTabProps) {
   const t = useOfferingsT();
   const m = offering.metadata ?? {};
   const breakpoints = m.pricing_breakpoints ?? [];
@@ -2073,16 +2137,6 @@ function PricingTab({ offering, fmtCurrency, canWrite, onEditPrice, tenantCurren
           }
           kind="neutral"
           size="xs"
-        />
-        <div style={{ flex: 1 }} />
-        <Button
-          label={t('pricingTab.editPrice')}
-          iconName="edit"
-          kind="primary"
-          capability={CAP.SERVICE_OFFERINGS_WRITE}
-          onClick={onEditPrice}
-          disabled={!canWrite}
-          size="sm"
         />
       </div>
       <div className="section-eyebrow" style={{ marginTop: '8px' }}>
