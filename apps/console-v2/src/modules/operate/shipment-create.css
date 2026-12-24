@@ -128,7 +128,7 @@
   min-width: 0;
 }
 .shipment-create__map-placeholder {
-  min-height: 240px;
+  min-height: 300px;
   border-radius: var(--r-3);
   background: var(--paper-2);
 }

@@ -45,7 +45,6 @@ import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
-import { RelatedRail, type RelatedTab } from '@/components/RelatedRail';
 import { StateView } from '@/components/StateView';
 import { DeferredView } from '@/components/DeferredView';
 import { useDrawer, useModal, type UseDrawerHandle } from '@/hooks/useOverlay';
@@ -82,6 +81,7 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { defaultLabelReprintReason } from '@/lib/label-reprint';
 import type { ListResult } from '@/types/domain';
+import { ServiceTypeText, ShipmentOverview, ShipmentSections, type ShipmentSection } from './shipment-panel';
 import { CreateShipmentDialog, type CreatedShipment } from './shipment-create';
 import { asRecord, compactReference, compactReferenceToken, firstText } from './shipment-display';
 
@@ -92,6 +92,8 @@ const AddressTabLazy = lazy(() =>
 );
 
 const loadShipmentHistory = () => import('./shipment-history');
+const loadShipmentTabs = () => import('./shipment-tabs');
+const loadFeedbackTab = () => import('./shipment-feedback-tab');
 
 // Wave 6 schema-drift remediation (OPERATIONS Section 1):
 // - `risk_flag` REMOVED — fictional column on `public.shipments`. Risk is
@@ -304,7 +306,7 @@ const SHIPMENT_LIST_COLUMN_BLUEPRINT: Array<Omit<DataTableColumn<Shipment>, 'lab
   { key: 'client_label', labelKey: 'shipments.list.columnClient', sortable: true, filterable: true },
   { key: 'recipient_label', labelKey: 'shipments.list.columnRecipient', sortable: true, filterable: true },
   { key: 'destination_city', labelKey: 'shipments.list.columnDestination', sortable: true, filterable: true },
-  { key: 'service_type', labelKey: 'shipments.list.columnService', lookup: 'service_type', editable: true, sortable: true, filterable: true },
+  { key: 'service_type', labelKey: 'shipments.list.columnService', lookup: 'service_type', editable: true, sortable: true, filterable: true, render: (raw) => <ServiceTypeText value={raw} /> },
   { key: 'status', labelKey: 'shipments.list.columnStatus', lookup: 'shipment_status', editable: true, sortable: true, filterable: true },
   { key: 'promised_delivery_date', labelKey: 'shipments.list.columnPromised', format: 'datetime', sortable: true, filterable: true },
   { key: 'cod_amount', labelKey: 'shipments.common.cod', type: 'number', align: 'right', format: 'currency', editable: true, sortable: true, filterable: true },
@@ -1326,7 +1328,7 @@ export function ShipmentDrawerFooter({
   );
 
   return (
-    <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+    <div className="shipment-panel-footer">
       <Button
         label={t('common.resort')}
         iconName="rotate"
@@ -1340,24 +1342,14 @@ export function ShipmentDrawerFooter({
         }}
       />
       <RefreshRoutingButton shipment={shipment} />
-      <Button
-        label={t('shipments.footer.reschedule')}
-        iconName="history"
-        kind="ghost"
-        capability={CAP.SHIPMENTS_WRITE}
-        disabled={Boolean(rescheduleDisabledReason)}
-        title={rescheduleDisabledReason ?? t('shipments.footer.openDeliverySlotPolicyOptions')}
-        onClick={onOpenReschedule}
-      />
       <ShipmentFooterReprintLabelButton
         shipment={shipment}
         onOpenLabels={onOpenLabels}
       />
-      <div style={{ flex: 1 }} />
+      <div className="shipment-panel-footer__spacer" />
       <Button
         label={t('shipments.common.previewCancel')}
         iconName="close"
-        kind="danger"
         capability={CAP.SHIPMENTS_WRITE}
         disabled={Boolean(cancelDisabledReason)}
         title={cancelDisabledReason ?? t('shipments.footer.previewCancelThroughShipmentPolicy')}
@@ -1366,11 +1358,19 @@ export function ShipmentDrawerFooter({
       <Button
         label={t('shipments.common.amend')}
         iconName="edit"
-        kind="primary"
         capability={CAP.SHIPMENTS_WRITE}
         disabled={Boolean(amendDisabledReason)}
         title={amendDisabledReason ?? t('shipments.footer.openAllowedAmendmentWorkflow')}
         onClick={onOpenAmend}
+      />
+      <Button
+        label={t('shipments.footer.reschedule')}
+        iconName="history"
+        kind="primary"
+        capability={CAP.SHIPMENTS_WRITE}
+        disabled={Boolean(rescheduleDisabledReason)}
+        title={rescheduleDisabledReason ?? t('shipments.footer.openDeliverySlotPolicyOptions')}
+        onClick={onOpenReschedule}
       />
     </div>
   );
@@ -1765,7 +1765,7 @@ export function ShipmentsModule() {
 
   function openShipmentDrawer(s: Shipment, initialTab = 'timeline') {
     drawer.open({
-      title: `${s.tracking_number} · ${s.service_type}`,
+      title: s.tracking_number,
       size: 'xl',
       deepLink: `/operate/shipments?focus=${encodeURIComponent(s.id)}`,
       onClose: () => {
@@ -2263,7 +2263,6 @@ export function ShipmentsModule() {
       scopeType={scope.client?.id ? 'client' : 'tenant'}
       scopeId={scope.client?.id ?? scope.tenant?.id}
     />,
-    <Chip key="reg" size="xs" label={t('shipments.page.shipmentData')} />,
   ];
 
   if (!canRead) {
@@ -2273,7 +2272,7 @@ export function ShipmentsModule() {
           moduleKey="shipments"
           eyebrow={t('modules.shipments.eyebrow')}
           titleAccent={t('modules.shipments.accent')}
-          titlePlain={t('shipments.page.titlePlain')}
+          titlePlain=""
         />
         <StateView
           kind="denied"
@@ -2290,7 +2289,7 @@ export function ShipmentsModule() {
         moduleKey="shipments"
         eyebrow={t('modules.shipments.eyebrow')}
         titleAccent={t('modules.shipments.accent')}
-        titlePlain={t('shipments.page.titlePlain')}
+        titlePlain=""
         pills={pills}
         actions={[
           <Button
@@ -2668,12 +2667,9 @@ export function ShipmentContextPanel({
   const destinationLabel = directory?.destination_city ?? shipment.destination_city;
   const queuedLabelJobCount = labelJobsBadgeQuery.data?.total ?? labelJobsBadgeQuery.data?.rows?.length ?? 0;
   const labelBadgeCount = Math.max(directory?.label_count ?? 0, queuedLabelJobCount);
-  const summaryRows: KvRow[] = [
-    { key: 'tracking_number', label: t('shipments.drawer.tracking'), value: shipment.tracking_number, mono: true, editable: false },
-    { key: 'client_reference_number', label: t('shipments.drawer.clientRef'), value: shipment.client_reference_number, mono: true, capability: CAP.SHIPMENTS_WRITE },
-    { key: 'carrier_reference_number', label: t('shipments.drawer.carrierRef'), value: shipment.carrier_reference_number, mono: true, capability: CAP.SHIPMENTS_WRITE },
+  const factRows: KvRow[] = [
     { key: 'status', label: t('shipments.common.status'), value: shipment.status, lookup: 'shipment_status', capability: CAP.SHIPMENTS_WRITE },
-    { key: 'service_type', label: t('shipments.common.service'), value: shipment.service_type, lookup: 'service_type', capability: CAP.SHIPMENTS_WRITE },
+    { key: 'promised_delivery_date', label: t('shipments.common.promised'), value: fmtDateTime(shipment.promised_delivery_date ?? ''), editable: false },
     {
       key: 'cod_amount',
       label: t('shipments.common.cod'),
@@ -2681,64 +2677,27 @@ export function ShipmentContextPanel({
       mono: true,
       editable: false,
     },
-    { key: 'cod_currency', label: t('shipments.common.currency'), value: shipment.cod_currency, lookup: 'currency', editable: false },
-    { key: 'promised_delivery_date', label: t('shipments.common.promised'), value: fmtDateTime(shipment.promised_delivery_date ?? ''), editable: false },
+    ...(directory?.recipient_label
+      ? [{ key: 'recipient_label', label: t('shipments.common.recipient'), value: directory.recipient_label, editable: false }]
+      : []),
     { key: 'destination_city', label: t('shipments.common.destination'), value: destinationLabel, editable: false },
+  ];
+  const detailRows: KvRow[] = [
+    { key: 'tracking_number', label: t('shipments.drawer.tracking'), value: shipment.tracking_number, mono: true, editable: false },
+    { key: 'client_reference_number', label: t('shipments.drawer.clientRef'), value: shipment.client_reference_number, mono: true, capability: CAP.SHIPMENTS_WRITE },
+    { key: 'carrier_reference_number', label: t('shipments.drawer.carrierRef'), value: shipment.carrier_reference_number, mono: true, capability: CAP.SHIPMENTS_WRITE },
     ...(directory?.client_label
       ? [{ key: 'client_label', label: t('shipments.common.client'), value: directory.client_label, editable: false }]
       : []),
     ...(directory?.sender_label
       ? [{ key: 'sender_label', label: t('shipments.common.sender'), value: directory.sender_label, editable: false }]
       : []),
-    ...(directory?.recipient_label
-      ? [{ key: 'recipient_label', label: t('shipments.common.recipient'), value: directory.recipient_label, editable: false }]
-      : []),
+    { key: 'service_type', label: t('shipments.common.service'), value: shipment.service_type, lookup: 'service_type', capability: CAP.SHIPMENTS_WRITE },
+    { key: 'cod_currency', label: t('shipments.common.currency'), value: shipment.cod_currency, lookup: 'currency', editable: false },
   ];
 
-  const tabs: RelatedTab[] = [
+  const sections: ShipmentSection[] = [
     { id: 'timeline', label: t('shipments.drawer.timeline'), render: () => <TimelineTab shipmentId={shipment.id} /> },
-    {
-      id: 'evidence',
-      label: t('shipments.drawer.evidence'),
-      render: async () => {
-        const { EvidenceTab } = await import('./shipment-tabs');
-        return <EvidenceTab shipment={shipment} />;
-      },
-    },
-    {
-      id: 'feedback',
-      label: t('shipments.drawer.feedback'),
-      render: async () => {
-        const { FeedbackTab } = await import('./shipment-feedback-tab');
-        return <FeedbackTab shipment={shipment} />;
-      },
-    },
-    {
-      id: 'boxes',
-      label: t('shipments.common.boxes'),
-      count: directory?.box_actual_count ?? shipment.box_count,
-      render: async () => {
-        const { BoxesTab } = await import('./shipment-tabs');
-        return <BoxesTab shipmentId={shipment.id} />;
-      },
-    },
-    {
-      id: 'baskets',
-      label: t('shipments.drawer.baskets'),
-      render: async () => {
-        const { BasketsTab } = await import('./shipment-tabs');
-        return <BasketsTab shipmentId={shipment.id} />;
-      },
-    },
-    {
-      id: 'recipient',
-      label: t('shipments.common.recipient'),
-      count: 1,
-      render: async () => {
-        const { RecipientTab } = await import('./shipment-tabs');
-        return <RecipientTab shipment={shipment} />;
-      },
-    },
     {
       id: 'address',
       label: t('shipments.drawer.address'),
@@ -2750,45 +2709,53 @@ export function ShipmentContextPanel({
       ),
     },
     {
+      id: 'route',
+      label: t('shipments.drawer.route'),
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ RouteTab }) => <RouteTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
+    {
+      id: 'boxes',
+      label: t('shipments.common.boxes'),
+      count: directory?.box_actual_count ?? shipment.box_count,
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ BoxesTab }) => <BoxesTab shipmentId={shipment.id} />}
+        </DeferredView>
+      ),
+    },
+    {
       id: 'cod',
       label: t('shipments.common.cod'),
       count: shipment.cod_amount ? 1 : 0,
-      render: async () => {
-        const { CodTab } = await import('./shipment-tabs');
-        return <CodTab shipment={shipment} />;
-      },
-    },
-    {
-      id: 'route',
-      label: t('shipments.drawer.route'),
-      render: async () => {
-        const { RouteTab } = await import('./shipment-tabs');
-        return <RouteTab shipment={shipment} />;
-      },
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ CodTab }) => <CodTab shipment={shipment} />}
+        </DeferredView>
+      ),
     },
     {
       id: 'tasks',
       label: t('shipments.common.tasks'),
       count: directory?.active_task_count,
-      render: async () => {
-        const { TasksTab } = await import('./shipment-tabs');
-        return <TasksTab shipment={shipment} />;
-      },
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ TasksTab }) => <TasksTab shipment={shipment} />}
+        </DeferredView>
+      ),
     },
     {
       id: 'comms',
       label: t('shipments.drawer.comms'),
       count: directory?.comms_attempt_count,
-      render: async () => {
-        const { CommsTab } = await import('./shipment-tabs');
-        return <CommsTab shipment={shipment} />;
-      },
-    },
-    {
-      id: 'labels',
-      label: t('shipments.drawer.labels'),
-      count: labelBadgeCount,
-      render: () => <LabelsTab shipment={shipment} />,
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ CommsTab }) => <CommsTab shipment={shipment} />}
+        </DeferredView>
+      ),
     },
     {
       id: 'scans',
@@ -2801,8 +2768,50 @@ export function ShipmentContextPanel({
       ),
     },
     {
+      id: 'evidence',
+      label: t('shipments.drawer.evidence'),
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ EvidenceTab }) => <EvidenceTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
+    {
+      id: 'recipient',
+      label: t('shipments.common.recipient'),
+      count: 1,
+      more: true,
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ RecipientTab }) => <RecipientTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
+    {
+      id: 'baskets',
+      label: t('shipments.drawer.baskets'),
+      more: true,
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ BasketsTab }) => <BasketsTab shipmentId={shipment.id} />}
+        </DeferredView>
+      ),
+    },
+    { id: 'labels', label: t('shipments.drawer.labels'), count: labelBadgeCount, more: true, render: () => <LabelsTab shipment={shipment} /> },
+    {
+      id: 'feedback',
+      label: t('shipments.drawer.feedback'),
+      more: true,
+      render: () => (
+        <DeferredView load={loadFeedbackTab}>
+          {({ FeedbackTab }) => <FeedbackTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
+    {
       id: 'decisions',
       label: t('shipments.drawer.decisions'),
+      more: true,
       render: () => (
         <DeferredView load={loadShipmentHistory}>
           {({ DecisionsTab }) => <DecisionsTab shipment={shipment} />}
@@ -2812,6 +2821,7 @@ export function ShipmentContextPanel({
     {
       id: 'audit',
       label: t('shipments.drawer.audit'),
+      more: true,
       render: () => (
         <DeferredView load={loadShipmentHistory}>
           {({ AuditTab }) => <AuditTab shipment={shipment} />}
@@ -2820,42 +2830,50 @@ export function ShipmentContextPanel({
     },
   ];
 
-  const summary: ReactNode = (
-    <div className="rail-body" style={{ paddingBottom: 0 }}>
-      <h4 className="eyebrow">{t('shipments.drawer.shipment')}</h4>
-      <KvGrid
-        rows={summaryRows}
-        onEdit={
-          canWrite
-            ? async (key, value) => {
-                try {
-                  if (!SHIPMENT_SUMMARY_EDIT_KEYS.has(key)) {
-                    throw new Error(`Shipment summary field ${key} is read-only`);
-                  }
-                  const next = normalizeShipmentSummaryEditValue(value);
-                  await amend.mutateAsync({
-                    shipmentId: shipment.id,
-                    op: 'amend_field',
-                    payload: { [key]: next },
-                    dryRun: false,
-                  });
-                  const readback = await api.ui_get_resource_v1<Shipment>('shipments', shipment.id);
-                  assertShipmentSummaryReadback(readback, key, next);
-                  pushToast(fill(t('shipments.drawer.savedKey'), { key: String(key) }), 'good');
-                } catch {
-                  pushToast(t('shipments.drawer.shipmentSummaryCouldNotBe'), 'danger');
-                }
-              }
-            : undefined
+  const onEdit = canWrite
+    ? async (key: string, value: unknown) => {
+        try {
+          if (!SHIPMENT_SUMMARY_EDIT_KEYS.has(key)) {
+            throw new Error(`Shipment summary field ${key} is read-only`);
+          }
+          const next = normalizeShipmentSummaryEditValue(value);
+          await amend.mutateAsync({
+            shipmentId: shipment.id,
+            op: 'amend_field',
+            payload: { [key]: next },
+            dryRun: false,
+          });
+          const readback = await api.ui_get_resource_v1<Shipment>('shipments', shipment.id);
+          assertShipmentSummaryReadback(readback, key, next);
+          pushToast(fill(t('shipments.drawer.savedKey'), { key: String(key) }), 'good');
+        } catch {
+          pushToast(t('shipments.drawer.shipmentSummaryCouldNotBe'), 'danger');
         }
-      />
-    </div>
-  );
+      }
+    : undefined;
 
-  return <RelatedRail key={`${shipment.id}:${initialTab}`} summary={summary} tabs={tabs} defaultTab={initialTab} />;
+  return (
+    <ShipmentSections
+      key={`${shipment.id}:${initialTab}`}
+      sections={sections}
+      initialSection={initialTab}
+      overview={(openSection) => (
+        <ShipmentOverview
+          shipmentId={shipment.id}
+          facts={factRows}
+          details={detailRows}
+          atRisk={isShipmentRisk(shipment)}
+          openTaskCount={directory?.active_task_count ?? 0}
+          onEdit={onEdit}
+          onOpenTasks={() => openSection('tasks')}
+        />
+      )}
+    />
+  );
 }
 
 function TimelineTab({ shipmentId }: { shipmentId: string }) {
+  const { fmtDateTime } = useI18n();
   const { data, isLoading, error } = useShipmentTimeline(shipmentId);
   if (isLoading) return <StateView kind="loading" />;
   if (error) return <StateView kind="error" hint={(error as Error).message} />;
@@ -2877,7 +2895,7 @@ function TimelineTab({ shipmentId }: { shipmentId: string }) {
           <div key={`${row.time}-${i}`} className={`timeline__row ${isPending ? 'is-pending' : ''}`}>
             <span className="timeline__node" />
             <span className="timeline__time mono">
-              {row.time.split('T')[1]?.slice(0, 5) || row.time}
+              {fmtDateTime(row.time, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
             </span>
             <div className="timeline__body">
               <div className="timeline__action">{row.action}</div>

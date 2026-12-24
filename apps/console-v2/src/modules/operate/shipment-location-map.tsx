@@ -35,7 +35,7 @@ interface View {
   w: number;
 }
 
-const HEIGHT = 240;
+const HEIGHT = 300;
 const MAX_LAT = 85.0511;
 // Raster tiles stop at zoom 18.
 const TILE = 256;
@@ -69,7 +69,7 @@ function insideWorld(view: View, aspect: number): View {
 export default function ShipmentLocationMap({ point, onChange, viewport, tileProvider }: ShipmentLocationMapProps) {
   const t = useT();
   const hintId = useId();
-  const { svg, setSvg, width, height } = useMapSize(HEIGHT);
+  const { setSvg, width, height } = useMapSize(HEIGHT);
   const aspect = width / height;
   const [moved, setMoved] = useState<View | null>(null);
   const [drag, setDrag] = useState<{ dx: number; dy: number } | null>(null);
