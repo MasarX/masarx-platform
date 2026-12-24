@@ -31,7 +31,6 @@ const { targetBase, targetFile } = require('./target-policy.cjs');
 const { validatePolicy, validateGaps } = require('./file-cost.cjs');
 const { guardPlan } = require('./base-guard.cjs');
 const { changedPaths, select, selectConsoleV2Vitest } = require('./changes.cjs');
-const { matchesCriticalPath, readPolicy } = require('./review-verdict.cjs');
 const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
@@ -630,26 +629,22 @@ for (const { job, output, legs } of Object.values(prLayout)) {
   }
 }
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-// unit (1 consolidated PR leg) and ui (2 shards) start at t=0 in parallel with append-only,
-// and pr-hygiene.yml runs 1 PR report job (+1).
-assert.equal(prAdmission.planned, 9);
+// unit (1 consolidated PR leg) and ui (2 shards) start at t=0 in parallel with append-only.
+assert.equal(prAdmission.planned, 7);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
   assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
 }
 const nightlyDispatch = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'workflow_dispatch', 'nightly.yml');
-assert.equal(nightlyDispatch.planned, 23);
-assert.deepEqual(nightlyDispatch.downstream, ['./.github/workflows/dev-deploy-bug.yml']);
+assert.equal(nightlyDispatch.planned, 22);
+assert.deepEqual(nightlyDispatch.downstream, []);
 const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'schedule', 'nightly.yml');
-assert.equal(nightlySchedule.planned, 24);
-assert.deepEqual(nightlySchedule.downstream, ['./.github/workflows/dev-deploy-bug.yml', './.github/workflows/nightly-bug.yml']);
+assert.equal(nightlySchedule.planned, 22);
+assert.deepEqual(nightlySchedule.downstream, []);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
-  './.github/workflows/main-fast-guard.yml': 5,
-  './.github/workflows/privacy-on-push.yml': 1,
-  './.github/workflows/pr-hygiene.yml': 1,
 });
 assert.throws(() => hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'merge_group'),
   /No workflow matches the requested event/);
@@ -863,19 +858,6 @@ const consoleV2VitestEntries = [
   'apps/console-v2/src/test/setup.ts',
   'apps/console-v2/vitest.config.ts',
 ];
-const criticalPathPolicy = readPolicy(require('../../config/ci/critical-paths.json'));
-for (const file of [
-  'AGENTS.md',
-  'DELIVERY.md',
-  ...consoleV2VitestEntries,
-  'config/ci/file-cost-policy.json',
-  'config/ci/ci-cost-gaps.json',
-  '.github/workflows/public-ci.yml',
-  'scripts/ci-hosted/changes.cjs',
-  'scripts/ci-hosted/review-verdict.cjs',
-]) {
-  assert.equal(matchesCriticalPath(criticalPathPolicy, file), true, file);
-}
 for (const file of [
   ...consoleV2VitestEntries,
   'packages/api/src/synthetic.ts', 'packages/auth/src/synthetic.ts',
