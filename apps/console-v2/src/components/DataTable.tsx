@@ -42,13 +42,14 @@ import {
   type ReactNode,
 } from 'react';
 import * as api from '@/lib/api';
-import { fill, useI18n, useT } from '@/lib/i18n';
+import { fill, useI18n } from '@/lib/i18n';
 import { Icon } from '@/components/Icon';
 import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
 import { buildDecisionTrailDrawerSpec, DecisionTrailDrawer } from '@/components/decisionTrail';
 import { normalizeConsoleHref } from '@/lib/legacy-hash-navigation';
 import { formatCapabilityTitle } from '@/lib/capabilities';
+import { localizedLookupLabel } from '@/lib/lookup-label';
 
 // ---------- Optional collaborator imports ----------
 // These collaborators are owned by sibling tasks. We import permissively so
@@ -395,7 +396,7 @@ function humanizeLookupValue(value: unknown): string {
 }
 
 function ChipFromLookup({ category, value }: { category: string; value: unknown }): ReactNode {
-  const t = useT();
+  const { t, locale } = useI18n();
   if (value == null) return <span className="mono">—</span>;
   const row = getLookupRow(category, value);
   if (!row) {
@@ -420,7 +421,7 @@ function ChipFromLookup({ category, value }: { category: string; value: unknown 
     | 'neutral'
     | 'ink'
     | undefined) ?? 'neutral';
-  return <Chip label={row.label} kind={tone} size="xs" />;
+  return <Chip label={localizedLookupLabel(category, row, locale)} kind={tone} size="xs" />;
 }
 
 // ---------- CSV export helpers (port of exportSelectionCsv + table exportCsv) ----------
@@ -494,7 +495,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     rowDeepLink,
   } = props;
 
-  const { dir: textDirection, fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
+  const { dir: textDirection, locale, fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
   // The default view keeps its stored English seed name; show it in the active language.
   const viewName = (id: string, v: { name?: string }) => (id === 'default' ? t('shell.table.defaultView') : v.name || id);
   const { hasCapability } = useIdentity();
@@ -1356,15 +1357,19 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     return m;
   }
 
-  function formatGroupKey(colKey: string, key: unknown): string {
-    const col = columns.find((c) => c.key === colKey);
-    if (col?.lookup) {
-      const row = getLookupRow(col.lookup, key);
-      // Loud-on-missing: surface the gap in the group header so the
-      // operator can see the un-seeded value.
-      return row?.label ?? `${col.lookup}/${String(key)} (missing)`;
-    }
-    return String(key);
+  // The caller's current label, so chips and group headers follow a language switch.
+  function columnLabel(key: string): string {
+    return latestColumnByKey.get(key)?.label || humanizeLookupValue(key);
+  }
+
+  // The text the grouped cells show, from any row in the group.
+  function formatGroupKey(colKey: string, key: unknown, sample: T): string {
+    const col = latestColumnByKey.get(colKey);
+    const shown = col?.searchText?.(sample);
+    if (shown) return shown;
+    if (!col?.lookup) return String(key);
+    const row = getLookupRow(col.lookup, key);
+    return row ? localizedLookupLabel(col.lookup, row, locale) : humanizeLookupValue(key);
   }
 
   function formatAgg(v: number, col: DataTableColumn<T>): string {
@@ -1491,13 +1496,13 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         )}
         {ibtn(
           'list',
-          sort ? fill(t('shell.table.sortActive'), { key: sort, dir: sortDir === 'asc' ? '↑' : '↓' }) : t('shell.table.sort'),
+          sort ? fill(t('shell.table.sortActive'), { key: columnLabel(sort), dir: sortDir === 'asc' ? '↑' : '↓' }) : t('shell.table.sort'),
           !!sort,
           openSortMenu
         )}
         {ibtn(
           'layers',
-          groupBy ? fill(t('shell.table.groupBy'), { label: groupBy }) : t('shell.table.group'),
+          groupBy ? fill(t('shell.table.groupBy'), { label: columnLabel(groupBy) }) : t('shell.table.group'),
           !!groupBy,
           openGroupMenu
         )}
@@ -1532,10 +1537,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     return (
       <div className="dt-filters" style={{ display: 'flex' }}>
         {filterEntries.map(([k, f]) => {
-          const col = columns.find((c) => c.key === k);
           return (
             <span key={k} className="chip chip--info">
-              <span>{`${col?.label || k}: `}</span>
+              <span>{`${columnLabel(k)}: `}</span>
               <span className="mono">{String(f.value)}</span>
               <button
                 type="button"
@@ -1556,7 +1560,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         })}
         {sort ? (
           <span className="chip">
-            <span>{fill(t('shell.table.sortChip'), { key: sort, dir: sortDir === 'asc' ? '↑' : '↓' })}</span>
+            <span>{fill(t('shell.table.sortChip'), { key: columnLabel(sort), dir: sortDir === 'asc' ? '↑' : '↓' })}</span>
             <button
               type="button"
               className="chip-clear"
@@ -1569,7 +1573,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         ) : null}
         {groupBy ? (
           <span className="chip">
-            <span>{fill(t('shell.table.groupChip'), { key: groupBy })}</span>
+            <span>{fill(t('shell.table.groupChip'), { key: columnLabel(groupBy) })}</span>
             <button
               type="button"
               className="chip-clear"
@@ -1876,13 +1880,13 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
                   style={{
                     color: 'var(--ink-3)',
                     fontSize: '11px',
-                    marginRight: '6px',
+                    marginInlineEnd: '6px',
                   }}
                 >
-                  {groupBy}
+                  {columnLabel(groupBy)}
                 </span>
                 <span className="mono" style={{ fontWeight: 600 }}>
-                  {formatGroupKey(groupBy, key)}
+                  {formatGroupKey(groupBy, key, group[0]!)}
                 </span>
               </span>
               <button
