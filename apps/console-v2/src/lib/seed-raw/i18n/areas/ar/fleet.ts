@@ -254,7 +254,6 @@ const messages: CatalogShape<typeof English> = {
     denied: 'ليست لديك صلاحية لعرض مركبات الأسطول.',
     header: {
       accent: 'المركبات',
-      plain: '— السجل والتعيينات والصيانة والقياس عن بُعد',
     },
     error: {
       roster: 'تعذّر تحميل سجل المركبات',
@@ -263,19 +262,17 @@ const messages: CatalogShape<typeof English> = {
     },
     scope: {
       filteredBy: 'مصفّى حسب الفرع {branch}',
-      policy: 'سياسة مخزون الأسطول',
       selectedBranch: 'الفرع المحدد',
     },
     kpi: {
+      label: 'أرقام المركبات',
+      inUse: '{percent} قيد الاستخدام',
+      lowFuel: 'وقود منخفض',
+      lowFuelHint: 'أقل من {percent}',
       total: 'إجمالي الأسطول',
       inMaintenance: 'في الصيانة',
     },
-    utilisation: {
-      aria: 'استخدام الأسطول',
-      label: 'الاستخدام',
-      ready: 'المركبات الجاهزة للتوزيع',
-      activeOfTotal: '{active} نشطة من أصل {total}',
-    },
+    fuelLow: 'منخفض',
     field: {
       plate: 'اللوحة',
       vin: 'رقم الهيكل',

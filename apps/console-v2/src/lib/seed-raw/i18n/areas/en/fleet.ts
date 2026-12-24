@@ -252,7 +252,6 @@ const messages = {
     denied: 'You do not have permission to view fleet vehicles.',
     header: {
       accent: 'Vehicles',
-      plain: '— roster, assignments, maintenance, telemetry',
     },
     error: {
       roster: 'Vehicle roster failed',
@@ -261,19 +260,17 @@ const messages = {
     },
     scope: {
       filteredBy: 'Filtered by branch {branch}',
-      policy: 'Fleet inventory policy',
       selectedBranch: 'selected branch',
     },
     kpi: {
+      label: 'Vehicle figures',
+      inUse: '{percent} in use',
+      lowFuel: 'Low fuel',
+      lowFuelHint: 'under {percent}',
       total: 'Total fleet',
       inMaintenance: 'In maintenance',
     },
-    utilisation: {
-      aria: 'Fleet utilisation',
-      label: 'Utilisation',
-      ready: 'Vehicles ready for dispatch',
-      activeOfTotal: '{active} active of {total} total',
-    },
+    fuelLow: 'Low',
     field: {
       plate: 'Plate',
       vin: 'VIN',
