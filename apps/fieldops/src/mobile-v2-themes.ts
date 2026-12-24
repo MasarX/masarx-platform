@@ -71,7 +71,7 @@ export const MOBILE_V2_THEMES: Readonly<Record<MobileV2ThemeKey, MobileV2Theme>>
     accentInk: "#FFFFFF",
     success: "#0B6442",
     successSoft: "#C9F0DA",
-    warning: "#904400",
+    warning: "#8A4100",
     warningSoft: "#FFE3C2",
     danger: "#A82210",
     dangerSoft: "#FFD9D2",

@@ -39,7 +39,7 @@ Both `globals.css` files import the shared stylesheet, which imports the `--ui-*
 | `route`, `route-casing`, `land` | `255 217 26`, `4 20 13`, `11 59 42` | `255 217 26`, `4 20 13`, `9 45 32` | `packages/ui/src/tokens.css` |
 | `chrome`, `chrome-ink`, `chrome-muted`, `chrome-line`, `chrome-field` | `6 36 24`, `234 250 241`, `169 205 185`, `28 62 47`, `16 50 36` | `4 15 10`, `234 250 241`, `169 205 185`, `26 52 40`, `14 38 27` | `packages/ui/src/tokens.css` |
 | `success`, `success-soft`, `success-soft-ink` | `11 100 66`, `201 240 218`, `10 74 48` | `111 220 166`, `18 66 45`, `168 240 203` | `packages/ui/src/tokens.css` |
-| `warning`, `warning-soft`, `warning-soft-ink` | `144 68 0`, `255 227 194`, `125 58 0` | `255 176 102`, `74 42 10`, `255 206 156` | `packages/ui/src/tokens.css` |
+| `warning`, `warning-soft`, `warning-soft-ink` | `138 65 0`, `255 227 194`, `125 58 0` | `255 176 102`, `74 42 10`, `255 206 156` | `packages/ui/src/tokens.css` |
 | `danger`, `danger-ink`, `danger-soft`, `danger-soft-ink` | `168 34 16`, `255 255 255`, `255 217 210`, `143 29 13` | `255 138 117`, `6 24 15`, `84 27 18`, `255 192 180` | `packages/ui/src/tokens.css` |
 | `info`, `info-soft`, `info-soft-ink` | `20 84 150`, `221 236 250`, `13 65 120` | `134 192 255`, `18 52 86`, `180 214 255` | `packages/ui/src/tokens.css` |
 | `shadow-rgb`, `shadow-pinned` opacity, `glow-accent` opacity | `6 36 24`, `0.12`, `0.18` | `0 0 0`, `0.35`, `0.25` | `packages/ui/src/tokens.css` |
