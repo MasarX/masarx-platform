@@ -1,4 +1,4 @@
-// integrations/catalog.tsx — Plugin catalog (card grid view).
+// integrations/catalog.tsx — Plugin catalog (list or cards).
 // Ports apps/console/demo-v2/assets/js/modules/int-catalog.js to TypeScript/React.
 // Backed by: integration_plugins + integration_plugin_versions.
 
@@ -37,7 +37,18 @@ import {
   displayRedactedIntegrationJson,
   isRedactedIntegrationSecret,
 } from './secret-redaction';
-import { fill, useI18n } from '@/lib/i18n';
+import { fill, fillNodes, useI18n } from '@/lib/i18n';
+import { humanizeToken } from '@/lib/display-text';
+import { CountTabs } from './CountTabs';
+import { PanelTabs } from './PanelTabs';
+import { byHealth, readCatalogView, saveCatalogView, type CatalogView } from './_plugin-catalog-view';
+import {
+  PluginCatalogCards,
+  PluginCatalogList,
+  PluginStatusChip,
+  PluginVersionRowChip,
+  type CatalogItem,
+} from './PluginCatalogViews';
 
 type I18n = ReturnType<typeof useI18n>;
 
@@ -459,26 +470,6 @@ function runtimeSourceTokenBindingForApiRoute(
   ) ?? null;
 }
 
-function statBox(label: string, value: ReactNode): ReactNode {
-  return (
-    <div
-      style={{
-        background: 'var(--paper-2)',
-        border: '1px solid var(--line)',
-        borderRadius: 'var(--r-2)',
-        padding: '6px 8px',
-      }}
-    >
-      <div className="eyebrow" style={{ fontSize: '8.5px' }}>
-        {label}
-      </div>
-      <div className="mono" style={{ fontSize: '12px', fontWeight: 600 }}>
-        {value}
-      </div>
-    </div>
-  );
-}
-
 function LookupChip({
   category,
   value,
@@ -490,17 +481,16 @@ function LookupChip({
   const row = lookupRow(category, value);
   return (
     <Chip
-      label={row?.label ?? value}
+      label={row?.label ?? humanizeToken(value)}
       kind={(row?.tone as ChipKind | undefined) ?? 'neutral'}
       size="xs"
     />
   );
 }
 
-function formatAuditTimestamp(value?: string | null): string {
-  if (!value) return '-';
-  const ms = Date.parse(value);
-  return Number.isNaN(ms) ? value : new Date(ms).toLocaleString();
+function AuditTime({ value }: { value?: string | null }) {
+  const { fmtDateTime } = useI18n();
+  return value ? <bdi>{fmtDateTime(value)}</bdi> : <>—</>;
 }
 
 function hashPreview(value?: string | null): string {
@@ -509,7 +499,7 @@ function hashPreview(value?: string | null): string {
 }
 
 function pluginKindLabel(value?: string | null): string {
-  if (!value) return '-';
+  if (!value) return '—';
   return lookupRow('integration_plugin_kind', value)?.label ?? value;
 }
 
@@ -588,8 +578,8 @@ function resolveRollbackTargetVersion(
 function AuditMetaRow({ label, value }: { label: string; value?: ReactNode }) {
   if (value === undefined || value === null || value === '') return null;
   return (
-    <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
-      {label}: {value}
+    <div style={{ fontSize: '11px', color: 'var(--ink-3)', overflowWrap: 'anywhere' }}>
+      {label}: {typeof value === 'string' ? <bdi className="mono">{value}</bdi> : value}
     </div>
   );
 }
@@ -625,14 +615,14 @@ function PluginAuditTrail({
                   />
                   <div style={{ flex: 1 }} />
                   <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
-                    {formatAuditTimestamp(run.created_at)}
+                    <AuditTime value={run.created_at} />
                   </span>
                 </div>
                 <div style={{ marginTop: '6px', display: 'grid', gap: '2px' }}>
                   <AuditMetaRow label={t('integrationsCatalog.pluginAuditTrail.validationReference')} value={run.id} />
                   <AuditMetaRow label={t('integrationsCatalog.pluginAuditTrail.versionReference')} value={run.plugin_version_id} />
                   <AuditMetaRow label={t('integrationsCatalog.pluginAuditTrail.requestReference')} value={run.correlation_id} />
-                  <AuditMetaRow label={t('integrationsCatalog.pluginAuditTrail.completed')} value={formatAuditTimestamp(run.completed_at)} />
+                  <AuditMetaRow label={t('integrationsCatalog.pluginAuditTrail.completed')} value={run.completed_at ? <AuditTime value={run.completed_at} /> : null} />
                   <AuditMetaRow label={t('integrationsCatalog.pluginAuditTrail.reviewNote')} value={run.error_message} />
                 </div>
               </div>
@@ -656,7 +646,7 @@ function PluginAuditTrail({
                   />
                   <div style={{ flex: 1 }} />
                   <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
-                    {formatAuditTimestamp(event.created_at)}
+                    <AuditTime value={event.created_at} />
                   </span>
                 </div>
                 <div style={{ marginTop: '6px', display: 'grid', gap: '2px' }}>
@@ -672,41 +662,6 @@ function PluginAuditTrail({
       ) : null}
     </div>
   );
-}
-
-// Canonical-tone chip for `integration_plugins.status`. Tone + label resolve
-// strictly through the `plugin_status` lookup category (lib/seed-raw/lookups.js).
-// Missing canonical row renders a danger-toned `(missing)` chip so operators
-// see the seed gap rather than a silent neutral default.
-function PluginStatusChip({ value }: { value: string }) {
-  const { t } = useI18n();
-  const row = lookupRow('plugin_status', value);
-  return row ? (
-    <Chip label={row.label} kind={row.tone as ChipKind} size="xs" />
-  ) : (
-    <Chip label={fill(t('integrationsCatalog.pluginStatusChip.unknownPluginStatus'), { value: String(value) })} kind="danger" size="xs" />
-  );
-}
-
-// W70 (Cycle F-R-10 P2-1/P2-2/P2-3 closure): visibility-gated canonical chip
-// for the version-row badge in the plugin drawer + the plugin card header
-// pending-review badge. Renders strictly when the canonical `plugin_status`
-// lookup row for `value` carries `metadata.is_chip_visible === true`. Missing
-// canonical row surfaces a danger-toned `(missing)` chip so seed gaps fail
-// loud (parity with `PluginStatusChip`); rows without `is_chip_visible: true`
-// render nothing — this is row-driven by configuration, not a code branch.
-function PluginVersionRowChip({ value }: { value: string }) {
-  const { t } = useI18n();
-  const row = lookupRow('plugin_status', value);
-  if (!row) {
-    return (
-      <Chip label={fill(t('integrationsCatalog.pluginVersionRowChip.unknownPluginStatus'), { value: String(value) })} kind="danger" size="xs" />
-    );
-  }
-  if (row.metadata?.is_chip_visible !== true) {
-    return null;
-  }
-  return <Chip label={row.label} kind={row.tone as ChipKind} size="xs" />;
 }
 
 type PluginExportHandoffReadback = api.IntegrationPluginExportHandoffResult;
@@ -766,11 +721,11 @@ function PluginExportHandoffCard({
         ) : null}
       </div>
       <div style={{ marginTop: '8px', display: 'grid', gap: '3px' }}>
-        <AuditMetaRow label={t('integrationsCatalog.pluginExportHandoffCard.exportSetupConfirmed')} value="Ready" />
+        <AuditMetaRow label={t('integrationsCatalog.pluginExportHandoffCard.exportSetupConfirmed')} value={t('integrationsCatalog.pluginExportHandoffCard.ready')} />
         <AuditMetaRow label={t('integrationsCatalog.pluginExportHandoffCard.integrationReference')} value={handoff.plugin_id} />
         <AuditMetaRow label={t('integrationsCatalog.pluginExportHandoffCard.versionReference')} value={handoff.plugin_version_id} />
-        <AuditMetaRow label={t('integrationsCatalog.pluginExportHandoffCard.exportRequest')} value={endpoint ? 'Configured' : 'Pending setup'} />
-        <AuditMetaRow label={t('integrationsCatalog.pluginExportHandoffCard.token')} value={token && token !== '{{TOKEN}}' ? 'Issued - redacted' : 'Not issued'} />
+        <AuditMetaRow label={t('integrationsCatalog.pluginExportHandoffCard.exportRequest')} value={endpoint !== '-' ? t('integrationsCatalog.pluginExportHandoffCard.configured') : t('integrationsCatalog.pluginExportHandoffCard.pendingSetup')} />
+        <AuditMetaRow label={t('integrationsCatalog.pluginExportHandoffCard.token')} value={token && token !== '{{TOKEN}}' ? t('integrationsCatalog.pluginExportHandoffCard.issuedRedacted') : t('integrationsCatalog.pluginExportHandoffCard.notIssued')} />
       </div>
       {sampleCurl ? (
         <StateView
@@ -833,7 +788,7 @@ function PluginBindingToggle({
     if (busy || inFlightRef.current) return;
     inFlightRef.current = true;
     setIsToggling(true);
-    setStatusMessage('Updating runtime binding...');
+    setStatusMessage(t('integrationsCatalog.pluginBindingToggle.updating'));
     try {
       await setPluginBinding.mutateAsync({
         plugin_version_id: latest.id,
@@ -842,14 +797,17 @@ function PluginBindingToggle({
         scope_id: bindingScope.scope_id,
       });
       pushToast(
-        `${enabled ? 'Disabled' : 'Enabled'} binding · ${plugin.name} v${latest.version}`,
+        fill(t(enabled ? 'integrationsCatalog.pluginBindingToggle.bindingDisabled' : 'integrationsCatalog.pluginBindingToggle.bindingEnabled'), {
+          name: plugin.name,
+          version: pluginVersionDisplay(latest),
+        }),
         enabled ? 'warn' : 'good',
       );
       await onAfterToggle();
       setStatusMessage(null);
     } catch (err) {
       const message = (err as Error)?.message ?? '';
-      setStatusMessage(`Set binding failed${message ? `: ${message}` : ''}`);
+      setStatusMessage(fill(t('integrationsCatalog.pluginBindingToggle.setBindingFailed'), { message }));
       pushToast(fill(t('integrationsCatalog.pluginBindingToggle.setBindingFailed'), { message: String(message) }), 'danger');
     } finally {
       inFlightRef.current = false;
@@ -890,7 +848,7 @@ function PluginDrawerBody({
   onRunTest,
   onAfterBindingToggle,
 }: PluginDrawerProps) {
-  const { t, tCount, fmtNumber } = useI18n();
+  const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
   const latest = versions[0] ?? null;
   const activeVersion = versions.find((version) => version.id === plugin.active_version_id) ?? null;
   const latestBindings = latest
@@ -953,6 +911,14 @@ function PluginDrawerBody({
 
   return (
     <div>
+      <PanelTabs
+        label={t('integrationsCatalog.pluginDrawerBody.tabs.label')}
+        tabs={[
+          {
+            id: 'overview',
+            label: t('integrationsCatalog.pluginDrawerBody.tabs.overview'),
+            panel: (
+              <>
       <p className="state__hint">
         {t('integrationsCatalog.pluginDrawerBody.pluginAuthoringLivesIn')}
       </p>
@@ -975,13 +941,18 @@ function PluginDrawerBody({
         />
         <KvRow
           label={t('integrationsCatalog.pluginDrawerBody.health24h')}
-          value={plugin.health == null ? '—' : `${(plugin.health * 100).toFixed(1)}%`}
+          value={plugin.health == null ? '—' : <bdi>{fmtNumber(plugin.health, { style: 'percent', maximumFractionDigits: 1 })}</bdi>}
         />
         <KvRow label={t('integrationsCatalog.pluginDrawerBody.activeVersion')} value={activeVersionLabel} />
       </div>
-      <h4 className="eyebrow" style={{ marginTop: '14px' }}>
-        {t('integrationsCatalog.pluginDrawerBody.versionHistory')}
-      </h4>
+              </>
+            ),
+          },
+          {
+            id: 'versions',
+            label: t('integrationsCatalog.pluginDrawerBody.versionHistory'),
+            panel: (
+              <>
       {versions.length ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
           {versions.map((v) => (
@@ -1012,11 +983,8 @@ function PluginDrawerBody({
                     label="archived" />` literal label/tone. */}
                 <PluginVersionRowChip value={v.status} />
                 <div style={{ flex: 1 }} />
-                <span
-                  className="mono"
-                  style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}
-                >
-                  {new Date(v.created_at).toLocaleDateString()}
+                <span style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
+                  <bdi>{fmtDateTime(v.created_at, { year: 'numeric', month: 'short', day: 'numeric' })}</bdi>
                 </span>
               </div>
               <div
@@ -1029,7 +997,7 @@ function PluginDrawerBody({
                 <div
                   style={{ fontSize: '10.5px', color: 'var(--ink-2)', marginTop: '2px' }}
                 >
-                  {fill(t('integrationsCatalog.pluginDrawerBody.submittedBy'), { submitted_by: String(v.submitted_by) })}
+                  {fillNodes(t('integrationsCatalog.pluginDrawerBody.submittedBy'), { submitted_by: <bdi>{v.submitted_by}</bdi> })}
                 </div>
               ) : null}
             </div>
@@ -1038,12 +1006,16 @@ function PluginDrawerBody({
       ) : (
         <div className="state__hint">{t('integrationsCatalog.pluginDrawerBody.noVersionHistoryIs')}</div>
       )}
-      <PluginAuditTrail validationRuns={validationRuns} approvalEvents={approvalEvents} />
+              </>
+            ),
+          },
+          {
+            id: 'bindings',
+            label: t('integrationsCatalog.pluginDrawerBody.runtimeBindings'),
+            panel: (
+              <>
       {bindings.length ? (
         <>
-          <h4 className="eyebrow" style={{ marginTop: '14px' }}>
-            {t('integrationsCatalog.pluginDrawerBody.runtimeBindings')}
-          </h4>
           {latest && canToggleBinding ? (
             <div style={{ display: 'flex', justifyContent: 'flex-start', margin: '8px 0' }}>
               <PluginBindingToggle
@@ -1072,7 +1044,7 @@ function PluginDrawerBody({
                   </span>
                   <div style={{ flex: 1 }} />
                   <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
-                    {formatAuditTimestamp(binding.updated_at ?? binding.created_at)}
+                    <AuditTime value={binding.updated_at ?? binding.created_at} />
                   </span>
                 </div>
                 <div style={{ marginTop: '6px', display: 'grid', gap: '2px' }}>
@@ -1093,8 +1065,25 @@ function PluginDrawerBody({
             ))}
           </div>
         </>
-      ) : null}
-      <div style={{ display: 'flex', gap: '8px', marginTop: '14px' }}>
+      ) : (
+        <p className="state__hint">{t('integrationsCatalog.pluginDrawerBody.noBindings')}</p>
+      )}
+              </>
+            ),
+          },
+          {
+            id: 'activity',
+            label: t('integrationsCatalog.pluginDrawerBody.tabs.activity'),
+            panel:
+              validationRuns.length || approvalEvents.length ? (
+                <PluginAuditTrail validationRuns={validationRuns} approvalEvents={approvalEvents} />
+              ) : (
+                <p className="state__hint">{t('integrationsCatalog.pluginDrawerBody.noActivity')}</p>
+              ),
+          },
+        ]}
+      />
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '14px' }}>
         <Button label={t('integrationsCatalog.pluginDrawerBody.openInIntakeMappings')} iconName="edit" kind="ghost" onClick={onOpenMapping} />
         <Button
           label={isExporting ? t('integrationsCatalog.pluginDrawerBody.exportingHandoff') : t('integrationsCatalog.pluginDrawerBody.exportHandoff')}
@@ -1262,6 +1251,8 @@ export function CatalogModule() {
   const defaultPluginKind = defaultLookupValue(pluginKindOptions);
   const defaultSourceType = defaultLookupValue(sourceTypeOptions);
   const defaultAuthMode = defaultLookupValue(authModeOptions);
+  const [view, setView] = useState<CatalogView>(readCatalogView);
+  const [filter, setFilter] = useState<'all' | 'attention'>('all');
   const [manualDraftReadback, setManualDraftReadback] = useState<ManualDraftReadback | null>(null);
 
   function resolvePluginLifecycleScope(): { scope_type: string; scope_id: string | null } {
@@ -1440,9 +1431,9 @@ export function CatalogModule() {
     const rollbackTarget = resolveRollbackTargetVersion(plugin, versions, bindings);
     const rollbackTargetLabel = pluginVersionDisplay(rollbackTarget);
     const rollbackDisabledReason = !plugin.active_version_id
-      ? 'Rollback unavailable until this plugin has an active version.'
+      ? t('integrationsCatalog.catalogModule.rollbackNeedsActiveVersion')
       : !rollbackTarget
-        ? 'Rollback unavailable until another version has reusable runtime bindings.'
+        ? t('integrationsCatalog.catalogModule.rollbackNeedsReusableBinding')
         : null;
     drawer.open({
       title: plugin.name,
@@ -1579,7 +1570,7 @@ export function CatalogModule() {
                   onClick={async () => {
                     try {
                       await submitPlugin.mutateAsync({ plugin_version_id: latest.id });
-                      pushToast(fill(t('integrationsCatalog.catalogModule.submittedV'), { name: String(plugin.name), version: String(latest.version) }), 'good');
+                      pushToast(fill(t('integrationsCatalog.catalogModule.submittedV'), { name: String(plugin.name), version: pluginVersionDisplay(latest) }), 'good');
                       await openPluginDrawer(plugin);
                     } catch (err) {
                       pushToast(fill(t('integrationsCatalog.catalogModule.submitFailed'), { value: String((err as Error)?.message ?? '') }), 'danger');
@@ -1602,7 +1593,7 @@ export function CatalogModule() {
                         plugin_version_id: latest.id,
                         decision: 'approved',
                       });
-                      pushToast(fill(t('integrationsCatalog.catalogModule.approvedV'), { name: String(plugin.name), version: String(latest.version) }), 'good');
+                      pushToast(fill(t('integrationsCatalog.catalogModule.approvedV'), { name: String(plugin.name), version: pluginVersionDisplay(latest) }), 'good');
                       await openPluginDrawer(plugin);
                     } catch (err) {
                       pushToast(fill(t('integrationsCatalog.catalogModule.approveFailed'), { value: String((err as Error)?.message ?? '') }), 'danger');
@@ -1625,7 +1616,7 @@ export function CatalogModule() {
                         plugin_version_id: latest.id,
                         decision: 'rejected',
                       });
-                      pushToast(fill(t('integrationsCatalog.catalogModule.rejectedV'), { name: String(plugin.name), version: String(latest.version) }), 'warn');
+                      pushToast(fill(t('integrationsCatalog.catalogModule.rejectedV'), { name: String(plugin.name), version: pluginVersionDisplay(latest) }), 'warn');
                       await openPluginDrawer(plugin);
                     } catch (err) {
                       pushToast(fill(t('integrationsCatalog.catalogModule.rejectFailed'), { value: String((err as Error)?.message ?? '') }), 'danger');
@@ -1649,7 +1640,7 @@ export function CatalogModule() {
                         scope_type: lifecycleScope.scope_type,
                         scope_id: lifecycleScope.scope_id,
                       });
-                      pushToast(fill(t('integrationsCatalog.catalogModule.activatedV'), { name: String(plugin.name), version: String(latest.version) }), 'good');
+                      pushToast(fill(t('integrationsCatalog.catalogModule.activatedV'), { name: String(plugin.name), version: pluginVersionDisplay(latest) }), 'good');
                       await openPluginDrawer(plugin);
                     } catch (err) {
                       pushToast(fill(t('integrationsCatalog.catalogModule.activateFailed'), { value: String((err as Error)?.message ?? '') }), 'danger');
@@ -1738,8 +1729,8 @@ export function CatalogModule() {
         <PageHeader
           moduleKey="int-catalog"
           eyebrow={t('integrationsCatalog.catalogModule.integrations')}
-          titleAccent="Plugin"
-          titlePlain="catalog"
+          titleAccent={t('integrationsCatalog.catalogModule.titleAccent')}
+          titlePlain={t('integrationsCatalog.catalogModule.titlePlain')}
           pills={[]}
         />
         <StateView
@@ -1757,8 +1748,8 @@ export function CatalogModule() {
         <PageHeader
           moduleKey="int-catalog"
           eyebrow={t('integrationsCatalog.catalogModule.integrations')}
-          titleAccent="Plugin"
-          titlePlain="catalog"
+          titleAccent={t('integrationsCatalog.catalogModule.titleAccent')}
+          titlePlain={t('integrationsCatalog.catalogModule.titlePlain')}
           pills={[]}
         />
         <StateView kind="loading" />
@@ -1772,28 +1763,82 @@ export function CatalogModule() {
         <PageHeader
           moduleKey="int-catalog"
           eyebrow={t('integrationsCatalog.catalogModule.integrations')}
-          titleAccent="Plugin"
-          titlePlain="catalog"
+          titleAccent={t('integrationsCatalog.catalogModule.titleAccent')}
+          titlePlain={t('integrationsCatalog.catalogModule.titlePlain')}
           pills={[]}
         />
-        <StateView kind="error" hint={String(pluginsQuery.error)} />
+        <StateView kind="error" onRetry={() => void pluginsQuery.refetch()} />
       </div>
     );
   }
+
+  const items: CatalogItem[] = displayedPlugins
+    .map((plugin) => {
+      const directory = pluginDirectoryById.get(plugin.id);
+      const bindingCount = directory?.binding_count ?? 0;
+      const activeBindingCount = directory?.active_binding_count ?? 0;
+      return {
+        id: plugin.id,
+        name: plugin.name,
+        vendor: directory?.vendor ?? plugin.vendor ?? null,
+        kind: pluginKindLabel(plugin.plugin_kind),
+        version: directory?.version_label ?? plugin.version ?? null,
+        usedFor: normalizePluginBindingLabel(plugin.binding),
+        bindingLabel: formatPluginBindingLabel(plugin.binding, activeBindingCount, bindingCount, tCount, fmtNumber),
+        versionCount: directory?.version_count ?? 0,
+        bindingCount,
+        activeBindingCount,
+        health: plugin.health ?? null,
+        status: plugin.status,
+        pendingReview: directory?.is_pending_review ?? false,
+      };
+    })
+    .sort(byHealth);
+  const attention = items.filter((item) => {
+    const tone = lookupRow('plugin_status', item.status)?.tone;
+    return item.pendingReview || tone === 'warn' || tone === 'danger';
+  });
+  const shown = filter === 'attention' ? attention : items;
+  const openById = (id: string) => {
+    const plugin = displayedPlugins.find((candidate) => candidate.id === id);
+    if (plugin) void openPluginDrawer(plugin);
+  };
+  const chooseView = (next: CatalogView) => {
+    setView(next);
+    saveCatalogView(next);
+  };
 
   return (
     <div className="page">
       <PageHeader
         moduleKey="int-catalog"
         eyebrow={t('integrationsCatalog.catalogModule.integrations')}
-        titleAccent="Plugin"
-        titlePlain="catalog"
+        titleAccent={t('integrationsCatalog.catalogModule.titleAccent')}
+        titlePlain={t('integrationsCatalog.catalogModule.titlePlain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
           <span key="src" className="chip chip--xs mono">{t('integrationsCatalog.catalogModule.pluginLifecycleVersions')}</span>,
           <span key="dir" className="chip chip--xs mono">{t('integrationsCatalog.catalogModule.catalogDirectory')}</span>,
         ]}
         actions={[
+          <span
+            key="view"
+            role="group"
+            aria-label={t('integrationsCatalog.list.viewAs')}
+            style={{ display: 'inline-flex', gap: 4 }}
+          >
+            {(['list', 'cards'] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`btn ${view === option ? '' : 'btn--ghost'}`}
+                aria-pressed={view === option}
+                onClick={() => chooseView(option)}
+              >
+                {t(`integrationsCatalog.list.${option}`)}
+              </button>
+            ))}
+          </span>,
           <Button
             key="add"
             label={t('integrationsCatalog.catalogModule.addIntegration')}
@@ -1835,23 +1880,31 @@ export function CatalogModule() {
               size="xs"
             />
             <span style={{ fontWeight: 600 }}>{manualDraftReadback.name || manualDraftReadback.vendor}</span>
-            {manualDraftReadback.status ? (
-              <span className="mono" style={{ color: 'var(--ink-3)' }}>
-                {manualDraftReadback.status}
-              </span>
-            ) : null}
+            {manualDraftReadback.status ? <PluginStatusChip value={manualDraftReadback.status} /> : null}
           </div>
           <div className="state__hint" style={{ color: 'var(--ink-3)', fontSize: '12px' }}>
             {[
-              'Integration details confirmed',
-              manualDraftReadback.vendor ? `Vendor: ${manualDraftReadback.vendor}` : null,
-              manualDraftReadback.pluginKind ? `Type: ${manualDraftReadback.pluginKind}` : null,
-              manualDraftReadback.sourceType ? `Source: ${manualDraftReadback.sourceType}` : null,
-              manualDraftReadback.authMode ? `Security: ${manualDraftReadback.authMode}` : null,
-              manualDraftReadback.directoryStatus ? `Directory: ${manualDraftReadback.directoryStatus}` : null,
-              manualDraftReadback.pluginId ? `Integration reference: ${manualDraftReadback.pluginId}` : null,
-              manualDraftReadback.visibleInCatalog ? 'Catalog listing confirmed' : null,
-              manualDraftReadback.visibleInDirectory ? 'Directory listing confirmed' : null,
+              t('integrationsCatalog.draftReadback.confirmed'),
+              manualDraftReadback.vendor ? fill(t('integrationsCatalog.draftReadback.vendor'), { value: manualDraftReadback.vendor }) : null,
+              manualDraftReadback.pluginKind
+                ? fill(t('integrationsCatalog.draftReadback.type'), { value: pluginKindLabel(manualDraftReadback.pluginKind) })
+                : null,
+              manualDraftReadback.sourceType
+                ? fill(t('integrationsCatalog.draftReadback.source'), { value: lookupLabel(sourceTypeOptions, manualDraftReadback.sourceType) })
+                : null,
+              manualDraftReadback.authMode
+                ? fill(t('integrationsCatalog.draftReadback.security'), { value: lookupLabel(authModeOptions, manualDraftReadback.authMode) })
+                : null,
+              manualDraftReadback.directoryStatus
+                ? fill(t('integrationsCatalog.draftReadback.directory'), {
+                    value:
+                      lookupRow('plugin_status', manualDraftReadback.directoryStatus)?.label
+                      ?? humanizeToken(manualDraftReadback.directoryStatus),
+                  })
+                : null,
+              manualDraftReadback.pluginId ? fill(t('integrationsCatalog.draftReadback.reference'), { value: manualDraftReadback.pluginId }) : null,
+              manualDraftReadback.visibleInCatalog ? t('integrationsCatalog.draftReadback.catalogConfirmed') : null,
+              manualDraftReadback.visibleInDirectory ? t('integrationsCatalog.draftReadback.directoryConfirmed') : null,
             ].filter(Boolean).join(' | ')}
           </div>
         </section>
@@ -1863,104 +1916,24 @@ export function CatalogModule() {
           hint={t('integrationsCatalog.catalogModule.addAnIntegrationTo')}
         />
       ) : (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
-            gap: '12px',
-            padding: '16px',
-            overflow: 'auto',
-            flex: 1,
-          }}
-        >
-          {displayedPlugins.map((p) => {
-            // W27 — read projection-derived fields when available.
-            const proj = pluginDirectoryById.get(p.id);
-            const vendorLabel = proj?.vendor ?? p.vendor ?? null;
-            const versionLabel = proj?.version_label ?? p.version ?? null;
-            const versionCount = proj?.version_count ?? 0;
-            const bindingCount = proj?.binding_count ?? 0;
-            const activeBindingCount = proj?.active_binding_count ?? 0;
-            const bindingLabel = formatPluginBindingLabel(
-              p.binding,
-              activeBindingCount,
-              bindingCount,
-              tCount,
-              fmtNumber,
-            );
-            const isPendingReview = proj?.is_pending_review ?? false;
-            return (
-              <div
-                key={p.id}
-                className="card"
-                aria-current={focusParam === p.id ? 'true' : undefined}
-                data-testid={`integration-plugin-card-${p.id}`}
-                style={{ cursor: 'pointer' }}
-                onClick={() => void openPluginDrawer(p)}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    marginBottom: '8px',
-                  }}
-                >
-                  <span style={{ fontWeight: 600, fontSize: '13.5px' }}>{p.name}</span>
-                  <span
-                    className="mono"
-                    style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}
-                  >
-                    {versionLabel}
-                  </span>
-                  <div style={{ flex: 1 }} />
-                  {/* W70 (Cycle F-R-10 P2-3 closure): pending-review badge
-                      sources label/tone strictly from the canonical
-                      `plugin_status='pending_review'` lookup row (no inline
-                      `label="pending review"` / `kind="warn"` literals).
-                      Visibility is policy-driven — the row is only rendered
-                      when `metadata.is_chip_visible === true`. */}
-                  {isPendingReview ? (
-                    <PluginVersionRowChip value="pending_review" />
-                  ) : null}
-                  <PluginStatusChip value={p.status} />
-                </div>
-                <div
-                  className="mono"
-                  style={{ fontSize: '10.5px', color: 'var(--ink-2)', marginBottom: '8px' }}
-                >
-                  {vendorLabel ?? '—'} · {pluginKindLabel(p.plugin_kind)}
-                </div>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(3, 1fr)',
-                    gap: '6px',
-                    marginTop: '6px',
-                  }}
-                >
-                  {statBox(
-                    'Versions',
-                    versionCount > 0 ? versionCount.toLocaleString() : '—',
-                  )}
-                  {statBox(
-                    'Bindings',
-                    bindingCount > 0
-                      ? `${activeBindingCount}/${bindingCount}`
-                      : '—',
-                  )}
-                  {statBox(
-                    'Health',
-                    p.health == null ? '—' : `${(p.health * 100).toFixed(0)}%`,
-                  )}
-                </div>
-                <div style={{ marginTop: '8px', fontSize: '11px', color: 'var(--ink-2)' }}>
-                  {fill(t('integrationsCatalog.catalogModule.binding'), { bindingLabel: String(bindingLabel) })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <>
+          <CountTabs
+            label={t('integrationsCatalog.list.show')}
+            value={filter}
+            onChange={setFilter}
+            tabs={[
+              { id: 'all', label: t('integrationsCatalog.list.all'), count: items.length },
+              { id: 'attention', label: t('integrationsCatalog.list.needsAttention'), count: attention.length },
+            ]}
+          />
+          {shown.length === 0 ? (
+            <StateView kind="empty" title={t('integrationsCatalog.list.nothingNeedsAttention')} hint="" />
+          ) : view === 'cards' ? (
+            <PluginCatalogCards items={shown} focusedId={focusParam ?? null} onOpen={openById} />
+          ) : (
+            <PluginCatalogList items={shown} focusedId={focusParam ?? null} onOpen={openById} />
+          )}
+        </>
       )}
       {drawer.node}
       {modal.node}

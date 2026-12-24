@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { CustomerMigrationModule } from '@/modules/integrations/customer-migration';
@@ -28,6 +28,18 @@ const migrationPayload = {
     { external_id: 'FIXTURE-002', name: 'Example Recipient Two', phone: '+12025550102' },
   ],
 };
+
+type User = ReturnType<typeof userEvent.setup>;
+
+const press = (user: User, name: RegExp) => user.click(screen.getByRole('button', { name }));
+
+/** From the first step, with a saved source, to the step that checks the data. */
+async function openCheckStep(user: User) {
+  await screen.findByRole('option', { name: /Example Legacy CRM/i });
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Next: match/i })).toBeEnabled());
+  await press(user, /^Next: match/i);
+  await press(user, /^Next: check/i);
+}
 
 async function enterMigrationInput(
   user: ReturnType<typeof userEvent.setup>,
@@ -126,17 +138,18 @@ const executeResult: api.LogisticsCustomerMigrationResult = {
 
 function installBackendListReadback() {
   return vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (resource: string) => {
-    const rows = resource === 'logistics_migration_sources'
-      ? [sourceRow, secondSourceRow]
-      : resource === 'logistics_migration_profiles'
-        ? [profileRow, secondProfileRow]
-        : resource === 'clients'
-          ? [importedClientRow]
-          : resource === 'recipients'
-            ? importedRecipientRows
-            : resource === 'import_jobs'
-              ? [importJobRow]
-              : [];
+    const rows =
+      resource === 'logistics_migration_sources'
+        ? [sourceRow, secondSourceRow]
+        : resource === 'logistics_migration_profiles'
+          ? [profileRow, secondProfileRow]
+          : resource === 'clients'
+            ? [importedClientRow]
+            : resource === 'recipients'
+              ? importedRecipientRows
+              : resource === 'import_jobs'
+                ? [importJobRow]
+                : [];
     return { rows, total: rows.length } as never;
   });
 }
@@ -174,68 +187,90 @@ describe('CustomerMigrationModule', () => {
       .mockResolvedValue(configResult);
     const executeSpy = vi
       .spyOn(api, 'ui_execute_logistics_customer_migration_v1')
-      .mockImplementation(async (args) => args.dry_run ? previewResult : executeResult);
+      .mockImplementation(async (args) => (args.dry_run ? previewResult : executeResult));
 
     renderWithProviders(<CustomerMigrationModule />, {
       capabilities: fullCapabilities,
     });
 
     expect(await screen.findByRole('heading', { name: /Customer migration/i })).toBeInTheDocument();
-    await screen.findByRole('option', { name: /Example Legacy CRM/i });
+    await user.click(await screen.findByRole('radio', { name: /Set up a source/i }));
+    expect(screen.getByLabelText(/^Source key$/i)).toHaveValue('example-legacy-crm');
+    await press(user, /^Next: match/i);
 
-    await user.click(screen.getByRole('button', { name: /^Save config$/i }));
+    await press(user, /^Save config$/i);
     await waitFor(() => {
-      expect(configSpy).toHaveBeenCalledWith(expect.objectContaining({
-        source_key: 'example-legacy-crm',
-        mapping_rules: expect.objectContaining({
-          version: 1,
-          objects: expect.objectContaining({ client: expect.any(Object) }),
-          collections: expect.objectContaining({ recipients: expect.any(Object) }),
+      expect(configSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source_key: 'example-legacy-crm',
+          mapping_rules: expect.objectContaining({
+            version: 1,
+            objects: expect.objectContaining({ client: expect.any(Object) }),
+            collections: expect.objectContaining({ recipients: expect.any(Object) }),
+          }),
+          validation_rules: expect.objectContaining({
+            version: 1,
+            limits: { max_recipients: 100, max_payload_bytes: 262144 },
+            conflict_policy: expect.objectContaining({ client_slug: 'fail' }),
+          }),
         }),
-        validation_rules: expect.objectContaining({
-          version: 1,
-          limits: {
-            max_recipients: 100,
-            max_payload_bytes: 262144,
-          },
-          conflict_policy: expect.objectContaining({ client_slug: 'fail' }),
-        }),
-      }));
+      );
     });
-    expect(await screen.findByText(`Decision: ${configResult.decision_log_id}`)).toBeInTheDocument();
-    expect(screen.getByText(/customer-logistics-migration/i)).toBeInTheDocument();
-    expect(screen.getByText('Plugin status: active')).toBeInTheDocument();
-    expect(screen.getByText(/Onboarding readiness: Ready/i)).toBeInTheDocument();
+    const facts = await screen.findByTestId('migration-setup-facts');
+    expect(facts).toHaveTextContent(configResult.decision_log_id);
+    expect(facts).toHaveTextContent('customer-logistics-migration');
+    expect(facts).toHaveTextContent(/Plugin status\s*Active/);
+    expect(facts).toHaveTextContent(/Ready to use\s*Ready/);
 
-    const previewButton = screen.getByRole('button', { name: /^Preview$/i });
-    await waitFor(() => expect(previewButton).not.toBeDisabled());
+    await press(user, /^Next: check/i);
     expect(screen.getByLabelText(/External batch ID/i)).toHaveValue('');
     expect(screen.getByLabelText(/JSON payload/i)).toHaveValue('');
-    await user.click(previewButton);
-    await user.click(screen.getByRole('button', { name: /^Execute$/i }));
+    await press(user, /^Check the data$/i);
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter an external batch ID');
+    expect(screen.getByRole('button', { name: /^Next: create$/i })).toBeDisabled();
     expect(executeSpy).not.toHaveBeenCalled();
 
     await enterMigrationInput(user);
-    await user.click(previewButton);
-    await waitFor(() => expect(executeSpy).toHaveBeenCalledWith(expect.objectContaining({
-      dry_run: true,
-      external_batch_id: batchId,
-      payload: migrationPayload,
-    })));
-    expect(await screen.findByText(/queued \/ dry_run/i)).toBeInTheDocument();
-    expect(screen.getByText(/Redacted fields: 0/i)).toBeInTheDocument();
+    await press(user, /^Check the data$/i);
+    await waitFor(() =>
+      expect(executeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dry_run: true,
+          external_batch_id: batchId,
+          payload: migrationPayload,
+        }),
+      ),
+    );
+    const checked = await screen.findByTestId('migration-check-result');
+    expect(checked).toHaveTextContent('No problems found');
+    expect(checked).toHaveTextContent('No private fields to hide.');
+    expect(checked).not.toHaveTextContent('dry_run');
 
-    const executeButton = screen.getByRole('button', { name: /^Execute$/i });
-    await waitFor(() => expect(executeButton).not.toBeDisabled());
-    await user.click(executeButton);
-    await waitFor(() => expect(executeSpy).toHaveBeenCalledWith(expect.objectContaining({ dry_run: false })));
-    expect(await screen.findByText(/completed \/ execute/i)).toBeInTheDocument();
-    expect(await screen.findByText(/Imported client: Example Migration Client/i)).toBeInTheDocument();
-    expect(screen.getByText(/Recipients: 2/i)).toBeInTheDocument();
-    expect(screen.getByText(/Imported recipients: Example Recipient One, Example Recipient Two/i)).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(`Import job: ${importJobRow.id}`, 'i'))).toBeInTheDocument();
-    expect(screen.getByText(/Workflow:/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/Decision:/i).length).toBeGreaterThanOrEqual(2);
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Next: create$/i })).toBeEnabled());
+    await press(user, /^Next: create$/i);
+    expect(screen.getByRole('heading', { name: /^Create$/i })).toHaveFocus();
+    expect(screen.getByText('Nothing is created until you confirm.')).toBeInTheDocument();
+    expect(executeSpy).toHaveBeenCalledTimes(1);
+    await press(user, /^Create client and recipients$/i);
+    await waitFor(() =>
+      expect(executeSpy).toHaveBeenLastCalledWith(expect.objectContaining({ dry_run: false })),
+    );
+    const made = await screen.findByTestId('migration-created-result');
+    expect(made).toHaveTextContent(/Client\s*Example Migration Client/);
+    expect(made).toHaveTextContent(/Recipients\s*2/);
+    expect(made).toHaveTextContent('Example Recipient One, Example Recipient Two');
+    expect(made).toHaveTextContent('First time for this batch');
+    expect(made).toHaveTextContent(importJobRow.id);
+    expect(made).toHaveTextContent('Done / 3 rows');
+    expect(made).toHaveTextContent('wfr_customer_migration_execute');
+    expect(made).toHaveTextContent('dlog_customer_migration_execute');
+    expect(screen.queryByRole('button', { name: /^Create client and recipients$/i })).not.toBeInTheDocument();
+
+    await press(user, /^Start another move$/i);
+    await press(user, /^Next: match/i);
+    await press(user, /^Next: check/i);
+    expect(screen.getByLabelText(/External batch ID/i)).toHaveValue('');
+    expect(screen.getByLabelText(/JSON payload/i)).toHaveValue('');
   });
 
   it('does not expose secret values in visible readback after preview', async () => {
@@ -250,29 +285,40 @@ describe('CustomerMigrationModule', () => {
       capabilities: previewCapabilities,
     });
 
-    await screen.findByRole('option', { name: /Example Legacy CRM/i });
+    await openCheckStep(user);
     await enterMigrationInput(user, { ...migrationPayload, credentials: { api_key: 'redacted-in-ui' } });
-    await user.click(screen.getByRole('button', { name: /^Preview$/i }));
+    await press(user, /^Check the data$/i);
 
-    await screen.findByText(/queued \/ dry_run/i);
-    expect(screen.getByRole('heading', { name: /Run readback/i }).parentElement).not.toHaveTextContent('redacted-in-ui');
-    expect(screen.getByText(/Redacted fields: 1/i)).toBeInTheDocument();
+    const checked = await screen.findByTestId('migration-check-result');
+    expect(checked).not.toHaveTextContent('redacted-in-ui');
+    expect(checked).toHaveTextContent('1 private field hidden.');
   });
 
-  it('allows preview but blocks execution without client and recipient write access', async () => {
+  it('allows the check but blocks creating without client and recipient write access', async () => {
+    const user = userEvent.setup();
     installBackendListReadback();
+    const executeSpy = vi
+      .spyOn(api, 'ui_execute_logistics_customer_migration_v1')
+      .mockResolvedValue(previewResult);
 
     renderWithProviders(<CustomerMigrationModule />, {
       capabilities: previewCapabilities,
     });
 
-    await screen.findByRole('option', { name: /Example Legacy CRM/i });
-    expect(screen.getByRole('button', { name: /^Preview$/i })).not.toBeDisabled();
-    expect(screen.getByRole('button', { name: /^Execute$/i })).toBeDisabled();
+    await openCheckStep(user);
+    expect(screen.getByRole('button', { name: /^Check the data$/i })).toBeEnabled();
+    await enterMigrationInput(user);
+    await press(user, /^Check the data$/i);
+    await screen.findByTestId('migration-check-result');
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Next: create$/i })).toBeEnabled());
+    await press(user, /^Next: create$/i);
+    expect(screen.getByRole('button', { name: /^Create client and recipients$/i })).toBeDisabled();
     expect(screen.getByText(/Client and recipient write access is required/i)).toBeInTheDocument();
+    expect(executeSpy).toHaveBeenCalledTimes(1);
   });
 
   it('blocks mutations when required audit and workflow readback access is missing', async () => {
+    const user = userEvent.setup();
     installBackendListReadback();
     const configSpy = vi.spyOn(api, 'ui_upsert_logistics_customer_migration_config_v1');
     const executeSpy = vi.spyOn(api, 'ui_execute_logistics_customer_migration_v1');
@@ -284,11 +330,18 @@ describe('CustomerMigrationModule', () => {
     });
 
     await screen.findByRole('option', { name: /Example Legacy CRM/i });
+    await press(user, /^Next: match/i);
+    await press(user, /^Change this setup$/i);
     expect(screen.getByRole('button', { name: /^Save config$/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /^Preview$/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /^Execute$/i })).toBeDisabled();
     expect(screen.getByText(/audit read access are required to save configuration/i)).toBeInTheDocument();
-    expect(screen.getByText(/audit, and workflow read access are required to preview/i)).toBeInTheDocument();
+    await press(user, /^Back$/i);
+    await user.click(screen.getByRole('radio', { name: /Use a saved source/i }));
+    await press(user, /^Next: match/i);
+    await press(user, /^Next: check/i);
+    expect(screen.getByRole('button', { name: /^Check the data$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Next: create$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Create$/i })).toBeDisabled();
+    expect(screen.getByText(/audit, and workflow read access are required to check/i)).toBeInTheDocument();
     expect(configSpy).not.toHaveBeenCalled();
     expect(executeSpy).not.toHaveBeenCalled();
   });
@@ -321,15 +374,118 @@ describe('CustomerMigrationModule', () => {
       capabilities: previewCapabilities,
     });
 
-    await screen.findByRole('option', { name: /Example Legacy CRM/i });
+    await openCheckStep(user);
     await enterMigrationInput(user, { client: { name: 'Example Invalid Client' }, customers: [] });
-    await user.click(screen.getByRole('button', { name: /^Preview$/i }));
+    await press(user, /^Check the data$/i);
 
-    expect(await screen.findByText(/failed \/ dry_run/i)).toBeInTheDocument();
-    expect(screen.getByText(/Validation errors: 1/i)).toBeInTheDocument();
-    expect(screen.getByText(/Error: validation_failed/i)).toBeInTheDocument();
-    expect(screen.getByText(/wfr_validation_failed/i)).toBeInTheDocument();
-    expect(screen.getByText(/dlog_validation_failed/i)).toBeInTheDocument();
+    const checked = await screen.findByTestId('migration-check-result');
+    expect(checked).toHaveTextContent('Problems found');
+    expect(checked).toHaveTextContent(/Problems\s*1/);
+    expect(checked).toHaveTextContent('The data did not pass the check.');
+    expect(checked).toHaveTextContent('validation_failed');
+    expect(checked).toHaveTextContent('wfr_validation_failed');
+    expect(checked).toHaveTextContent('dlog_validation_failed');
+    expect(screen.getByRole('button', { name: /^Next: create$/i })).toBeDisabled();
+  });
+
+  it('names the row, the field and the reason of each problem without the submitted value', async () => {
+    const user = userEvent.setup();
+    installBackendListReadback();
+    vi.spyOn(api, 'ui_execute_logistics_customer_migration_v1').mockResolvedValue({
+      ...previewResult,
+      ok: false,
+      status: 'failed',
+      validation_summary: {
+        clients: 1,
+        recipients: 2,
+        errors: [
+          { path: '$.recipients[1].phone_number', code: 'required', actual: '+12025550102' },
+          { path: '$.client.slug', code: 'target_conflict' },
+        ],
+      },
+      error: { code: 'validation_failed' },
+    });
+    renderWithProviders(<CustomerMigrationModule />, { capabilities: previewCapabilities });
+
+    await openCheckStep(user);
+    await enterMigrationInput(user);
+    await press(user, /^Check the data$/i);
+
+    const checked = await screen.findByTestId('migration-check-result');
+    const phoneRow = within(checked).getByText('Phone number').closest('tr');
+    expect(phoneRow).toHaveTextContent('2');
+    expect(phoneRow).toHaveTextContent('This field is missing');
+    expect(within(checked).getByText('Short name').closest('tr')).toHaveTextContent(
+      'Already exists in MasarX',
+    );
+    expect(checked).not.toHaveTextContent('+12025550102');
+    expect(checked).not.toHaveTextContent('$.recipients');
+  });
+
+  it('drops a passing check when the data changes, so unchecked data cannot be created', async () => {
+    const user = userEvent.setup();
+    installBackendListReadback();
+    vi.spyOn(api, 'ui_execute_logistics_customer_migration_v1').mockResolvedValue(previewResult);
+    renderWithProviders(<CustomerMigrationModule />, { capabilities: fullCapabilities });
+
+    await openCheckStep(user);
+    await enterMigrationInput(user);
+    await press(user, /^Check the data$/i);
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Next: create$/i })).toBeEnabled());
+    await user.type(screen.getByLabelText(/External batch ID/i), '-b');
+
+    expect(screen.queryByTestId('migration-check-result')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Next: create$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Create$/i })).toBeDisabled();
+  });
+
+  it('reports data that is not JSON without quoting it', async () => {
+    const user = userEvent.setup();
+    installBackendListReadback();
+    const executeSpy = vi.spyOn(api, 'ui_execute_logistics_customer_migration_v1');
+    renderWithProviders(<CustomerMigrationModule />, { capabilities: fullCapabilities });
+
+    await openCheckStep(user);
+    await user.type(screen.getByLabelText(/External batch ID/i), batchId);
+    await user.click(screen.getByLabelText(/JSON payload/i));
+    await user.paste('Example Recipient One, +12025550101');
+    await press(user, /^Check the data$/i);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('The data must be a valid JSON object.');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Example Recipient');
+    expect(executeSpy).not.toHaveBeenCalled();
+  });
+
+  it('lists past moves in plain words', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (resource: string) => {
+      const rows =
+        resource === 'logistics_migration_requests'
+          ? [
+              {
+                id: 'imp_past',
+                import_job_id: 'imp_past',
+                request_key: 'example-legacy-crm:past-batch',
+                external_batch_id: 'past-batch',
+                mode: 'dry_run',
+                status: 'completed',
+                validation_summary: { clients: 1, recipients: 4, errors: [] },
+                redaction_summary: { secret_fields_redacted: 3 },
+                updated_at: '2026-01-01T08:05:00Z',
+              },
+            ]
+          : [];
+      return { rows, total: rows.length } as never;
+    });
+    renderWithProviders(<CustomerMigrationModule />, { capabilities: previewCapabilities });
+
+    await user.click(await screen.findByRole('button', { name: /^Past moves 1$/i }));
+    const row = (await screen.findByText('past-batch')).closest('tr');
+    expect(row).toHaveTextContent('Check only');
+    expect(row).toHaveTextContent('Done');
+    expect(row).toHaveTextContent('No client created');
+    expect(row).toHaveTextContent('3 private fields hidden.');
+    expect(row).not.toHaveTextContent('2026-01-01T');
   });
 
   it('clears stale profile and result when the operator changes source', async () => {
@@ -339,14 +495,20 @@ describe('CustomerMigrationModule', () => {
 
     renderWithProviders(<CustomerMigrationModule />, { capabilities: previewCapabilities });
 
-    await screen.findByRole('option', { name: /Example Legacy CRM/i });
+    await openCheckStep(user);
     await enterMigrationInput(user);
-    await user.click(screen.getByRole('button', { name: /^Preview$/i }));
-    expect(await screen.findByText(/queued \/ dry_run/i)).toBeInTheDocument();
+    await press(user, /^Check the data$/i);
+    expect(await screen.findByTestId('migration-check-result')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Where from, done/i })).toBeEnabled());
 
+    await press(user, /Where from, done/i);
     await user.selectOptions(screen.getByLabelText(/^Source$/i), secondSourceRow.id);
-
-    expect(screen.getByText(/Result: No run yet/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^Profile$/i)).toHaveValue(secondProfileRow.id);
+    expect(screen.getByRole('complementary', { name: 'This move' })).toHaveTextContent('Not checked yet');
+
+    await press(user, /^Next: match/i);
+    await press(user, /^Next: check/i);
+    expect(screen.queryByTestId('migration-check-result')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Next: create$/i })).toBeDisabled();
   });
 });

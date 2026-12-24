@@ -1,154 +1,59 @@
+// customer-migration.tsx: moves one client and its recipients from another system in four steps.
+// The server checks the data first (dry run). Creating is offered only for the data it checked.
 import { useMemo, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
-import { DataTable, type DataTableColumn } from '@/components/DataTable';
+import { KvGrid } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
+import { pushToast } from '@/components/toastStore';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { useResourceList } from '@/lib/queries';
 import * as api from '@/lib/api';
-import { pushToast } from '@/components/toastStore';
 import { fill, useI18n } from '@/lib/i18n';
+import { CountTabs } from './CountTabs';
+import { GuidedStep, GuidedSteps } from './GuidedSteps';
+import { CheckResult, CreatedResult, PastMoves, RulesTable } from './CustomerMigrationResults';
+import { useMigrationWords } from './_migration-words';
+import {
+  DEFAULT_SETUP,
+  SAMPLE_PAYLOAD,
+  checkPassed,
+  countOf,
+  migrationTone,
+  parseObject,
+  readRules,
+  setupFromSaved,
+  type MigrationProfile,
+  type MigrationRequest,
+  type MigrationResult,
+  type MigrationSetup,
+  type MigrationSource,
+} from './_customer-migration';
 
-interface MigrationSource extends Record<string, unknown> {
-  id: string;
-  display_name: string;
-  provider_name?: string | null;
-  plugin_key?: string | null;
-  plugin_id?: string | null;
-  plugin_version_id?: string | null;
-  plugin_binding_id?: string | null;
-  plugin_version_no?: number | null;
-  plugin_status?: string | null;
-  plugin_version_status?: string | null;
-  plugin_binding_enabled?: boolean | null;
-  status: string;
-}
-
-interface MigrationProfile extends Record<string, unknown> {
-  id: string;
-  source_id: string;
-  display_name: string;
-  status: string;
-  mapping_rules?: Record<string, unknown> | null;
-  validation_rules?: Record<string, unknown> | null;
-}
-
-interface MigrationRequest extends Record<string, unknown> {
-  id: string;
-  import_job_id: string;
-  request_key: string;
-  mode: string;
-  status: string;
-  external_batch_id: string;
-  imported_client_id?: string | null;
-  imported_client_name?: string | null;
-  imported_recipient_ids?: string[] | null;
-  plugin_id?: string | null;
-  plugin_version_id?: string | null;
-  plugin_binding_id?: string | null;
-  validation_summary?: Record<string, unknown> | null;
-  result_summary?: Record<string, unknown> | null;
-  redaction_summary?: Record<string, unknown> | null;
-  error_summary?: Record<string, unknown> | null;
-  workflow_run_id?: string | null;
-  decision_log_id?: string | null;
-  updated_at?: string | null;
-}
+const M = 'integrationsCustomerMigration.customerMigrationModule';
+const K = 'integrationsCustomerMigration.guided';
+const COLUMNS = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
+  gap: '0 16px',
+} as const;
 
 interface ImportJob extends Record<string, unknown> {
   id: string;
   status: string;
-  kind?: string | null;
   row_count?: number | null;
-  error_count?: number | null;
 }
 
-interface RecipientRow extends Record<string, unknown> {
+interface NamedRow extends Record<string, unknown> {
   id: string;
   name?: string | null;
-  external_id?: string | null;
-}
-
-type MigrationResult = api.LogisticsCustomerMigrationResult & {
-  workflow_run_id?: string | null;
-  decision_log_id?: string | null;
-  error?: { code?: string; details?: unknown };
-};
-
-const DEFAULT_MAPPING_RULES = {
-  version: 1,
-  objects: {
-    client: {
-      source_path: '$.client',
-      field_mappings: {
-        name: '$.name',
-        slug: '$.slug',
-        sla_tier: '$.sla',
-      },
-    },
-  },
-  collections: {
-    recipients: {
-      source_path: '$.customers[*]',
-      field_mappings: {
-        external_id: '$.external_id',
-        name: '$.name',
-        phone_number: '$.phone',
-        email: '$.email',
-      },
-    },
-  },
-};
-
-const DEFAULT_VALIDATION_RULES = {
-  version: 1,
-  required_paths: ['$.client.name', '$.client.slug'],
-  required_collections: [
-    { path: '$.recipients', min_items: 1, required_fields: ['name', 'phone_number'] },
-  ],
-  limits: {
-    max_recipients: 100,
-    max_payload_bytes: 262144,
-  },
-  conflict_policy: {
-    client_slug: 'fail',
-    recipient_external_id: 'fail',
-    recipient_phone_number: 'fail',
-  },
-};
-
-const SAMPLE_PAYLOAD = JSON.stringify(
-  {
-    client: { name: 'Example Migration Client', slug: 'example-migration-client', sla: 'standard' },
-    customers: [
-      { external_id: 'FIXTURE-001', name: 'Example Recipient One', phone: '+12025550101', email: 'recipient-one@example.invalid' },
-      { external_id: 'FIXTURE-002', name: 'Example Recipient Two', phone: '+12025550102', email: 'recipient-two@example.invalid' },
-    ],
-  },
-  null,
-  2,
-);
-
-const DEFAULT_MAPPING_RULES_TEXT = JSON.stringify(DEFAULT_MAPPING_RULES, null, 2);
-const DEFAULT_VALIDATION_RULES_TEXT = JSON.stringify(DEFAULT_VALIDATION_RULES, null, 2);
-
-function summaryValue(summary: Record<string, unknown> | null | undefined, key: string): string {
-  const value = summary?.[key];
-  if (value == null || value === '') return '0';
-  if (Array.isArray(value)) return String(value.length);
-  return String(value);
-}
-
-function statusTone(status: string) {
-  if (status === 'completed' || status === 'validated' || status === 'active' || status === 'configured') return 'good';
-  if (status === 'failed') return 'danger';
-  return 'neutral';
 }
 
 export function CustomerMigrationModule() {
-  const { t, tCount, fmtList } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
+  const words = useMigrationWords();
   const canReadPlugin = useCapability(CAP.INTEGRATION_PLUGINS_READ);
   const canWritePlugin = useCapability(CAP.INTEGRATION_PLUGINS_WRITE);
   const canTestPlugin = useCapability(CAP.INTEGRATION_PLUGINS_TEST);
@@ -162,352 +67,643 @@ export function CustomerMigrationModule() {
   const canWriteRecipients = useCapability(CAP.RECIPIENTS_WRITE);
   const canReadAudit = useCapability(CAP.AUDIT_LOG_READ);
   const canReadWorkflows = useCapability(CAP.WORKFLOWS_READ);
-  const canConfigure = canReadPlugin
-    && canWritePlugin
-    && canTestPlugin
-    && canApprovePlugin
-    && canActivatePlugin
-    && canReadAudit;
-  const canPreview = canReadPlugin
-    && canReadImports
-    && canWriteImports
-    && canReadClients
-    && canReadRecipients
-    && canReadAudit
-    && canReadWorkflows;
+  const canConfigure =
+    canReadPlugin && canWritePlugin && canTestPlugin && canApprovePlugin && canActivatePlugin && canReadAudit;
+  const canPreview =
+    canReadPlugin &&
+    canReadImports &&
+    canWriteImports &&
+    canReadClients &&
+    canReadRecipients &&
+    canReadAudit &&
+    canReadWorkflows;
   const canExecute = canPreview && canWriteClients && canWriteRecipients;
-  const sourcesQuery = useResourceList<MigrationSource>('logistics_migration_sources', undefined, { enabled: canReadPlugin });
-  const profilesQuery = useResourceList<MigrationProfile>('logistics_migration_profiles', undefined, { enabled: canReadPlugin });
-  const requestsQuery = useResourceList<MigrationRequest>('logistics_migration_requests', undefined, { enabled: canReadImports });
-  const importJobsQuery = useResourceList<ImportJob>('import_jobs', undefined, { enabled: canReadImports });
-  const clientsQuery = useResourceList<Record<string, unknown>>('clients', undefined, { enabled: canReadClients });
-  const recipientsQuery = useResourceList<RecipientRow>('recipients', undefined, { enabled: canReadRecipients });
+
+  const sourcesQuery = useResourceList<MigrationSource>('logistics_migration_sources', undefined, {
+    enabled: canReadPlugin,
+  });
+  const profilesQuery = useResourceList<MigrationProfile>('logistics_migration_profiles', undefined, {
+    enabled: canReadPlugin,
+  });
+  const requestsQuery = useResourceList<MigrationRequest>('logistics_migration_requests', undefined, {
+    enabled: canReadImports,
+  });
+  const importJobsQuery = useResourceList<ImportJob>('import_jobs', undefined, {
+    enabled: canReadImports,
+  });
+  const clientsQuery = useResourceList<NamedRow>('clients', undefined, { enabled: canReadClients });
+  const recipientsQuery = useResourceList<NamedRow>('recipients', undefined, {
+    enabled: canReadRecipients,
+  });
+
+  const [view, setView] = useState<'new' | 'past'>('new');
+  const [step, setStep] = useState(0);
+  const [moved, setMoved] = useState(false);
+  const [wantsSetup, setWantsSetup] = useState(false);
+  const [editsSaved, setEditsSaved] = useState(false);
+  const [setup, setSetup] = useState<MigrationSetup>(DEFAULT_SETUP);
   const [sourceId, setSourceId] = useState('');
   const [profileId, setProfileId] = useState('');
-  const [displayName, setDisplayName] = useState('Example Legacy CRM');
-  const [sourceKey, setSourceKey] = useState('example-legacy-crm');
-  const [providerName, setProviderName] = useState('Example Source Provider');
-  const [profileName, setProfileName] = useState('Clients and customers');
-  const [profileKey, setProfileKey] = useState('clients-and-customers');
-  const [mappingRules, setMappingRules] = useState(DEFAULT_MAPPING_RULES_TEXT);
-  const [validationRules, setValidationRules] = useState(DEFAULT_VALIDATION_RULES_TEXT);
   const [externalBatchId, setExternalBatchId] = useState('');
   const [payload, setPayload] = useState('');
+  const [inputError, setInputError] = useState<string | null>(null);
   const [busy, setBusy] = useState<'config' | 'preview' | 'execute' | null>(null);
   const [configResult, setConfigResult] = useState<api.LogisticsCustomerMigrationConfigResult | null>(null);
-  const [result, setResult] = useState<MigrationResult | null>(null);
+  const [check, setCheck] = useState<MigrationResult | null>(null);
+  const [created, setCreated] = useState<MigrationResult | null>(null);
 
   const sources = sourcesQuery.data?.rows ?? [];
   const selectedSourceId = sourceId || sources[0]?.id || '';
-  const profilesForSource = selectedSourceId
-    ? profilesQuery.data?.rows.filter((profile) => profile.source_id === selectedSourceId) ?? []
-    : profilesQuery.data?.rows ?? [];
+  const profilesForSource = (profilesQuery.data?.rows ?? []).filter(
+    (profile) => profile.source_id === selectedSourceId,
+  );
   const selectedProfileId = profilesForSource.some((profile) => profile.id === profileId)
     ? profileId
     : profilesForSource[0]?.id || '';
   const selectedSource = sources.find((source) => source.id === selectedSourceId);
   const selectedProfile = profilesForSource.find((profile) => profile.id === selectedProfileId);
-  const requests = requestsQuery.data?.rows ?? [];
-  const importedClient = result?.imported_client_id
-    ? (clientsQuery.data?.rows ?? []).find((row) => row.id === result.imported_client_id)
-    : null;
-  const importedRecipients = (result?.imported_recipient_ids ?? [])
-    .map((id) => (recipientsQuery.data?.rows ?? []).find((row) => row.id === id))
-    .filter((row): row is RecipientRow => Boolean(row));
-  const importJob = result?.import_job_id
-    ? (importJobsQuery.data?.rows ?? []).find((row) => row.id === result.import_job_id)
-    : null;
+  // A save just returned this pair, so it can be used before the list shows it.
+  const savedPair = Boolean(
+    configResult && sourceId === configResult.source_id && profileId === configResult.profile_id,
+  );
+  const runSourceId = selectedSourceId;
+  const runProfileId = selectedProfileId || (savedPair ? profileId : '');
+  const inSetup = wantsSetup || (sources.length === 0 && !savedPair);
+  const setupReady = !inSetup && Boolean(runSourceId && runProfileId);
+  const passed = checkPassed(check);
+  const finished = checkPassed(created);
 
-  const requestColumns = useMemo<DataTableColumn<MigrationRequest>[]>(
-    () => [
-      { key: 'request_key', label: t('integrationsCustomerMigration.customerMigrationModule.request') },
-      { key: 'mode', label: t('integrationsCustomerMigration.customerMigrationModule.mode') },
-      {
-        key: 'status',
-        label: t('integrationsCustomerMigration.customerMigrationModule.status'),
-        render: (_raw, row) => <Chip kind={statusTone(row.status)} label={row.status} />,
-      },
-      {
-        key: 'validation',
-        label: t('integrationsCustomerMigration.customerMigrationModule.validation'),
-        render: (_raw, row) =>
-          `${summaryValue(row.validation_summary, 'clients')} client / ${summaryValue(row.validation_summary, 'recipients')} recipients / ${summaryValue(row.validation_summary, 'errors')} errors`,
-      },
-      {
-        key: 'redaction',
-        label: t('integrationsCustomerMigration.customerMigrationModule.redaction'),
-        render: (_raw, row) => `${summaryValue(row.redaction_summary, 'secret_fields_redacted')} fields`,
-      },
-      { key: 'workflow_run_id', label: t('integrationsCustomerMigration.customerMigrationModule.workflowRun') },
-      { key: 'decision_log_id', label: t('integrationsCustomerMigration.customerMigrationModule.decision') },
-      { key: 'updated_at', label: t('integrationsCustomerMigration.customerMigrationModule.updated') },
-    ],
-    [t],
+  const clientNameById = useMemo(
+    () => new Map((clientsQuery.data?.rows ?? []).flatMap((row) => (row.name ? [[row.id, row.name]] : []))),
+    [clientsQuery.data],
   );
 
-  async function saveConfig() {
-    if (!canConfigure) return;
-    setBusy('config');
-    try {
-      const parsedMapping = JSON.parse(mappingRules) as Record<string, unknown>;
-      const parsedValidation = JSON.parse(validationRules) as Record<string, unknown>;
-      const response = await api.ui_upsert_logistics_customer_migration_config_v1({
-        source_key: sourceKey.trim(),
-        display_name: displayName.trim(),
-        provider_name: providerName.trim(),
-        profile_key: profileKey.trim(),
-        profile_display_name: profileName.trim(),
-        auth_mode: 'api_key',
-        mapping_rules: parsedMapping,
-        validation_rules: parsedValidation,
-      });
-      setConfigResult(response);
-      setSourceId(response.source_id);
-      setProfileId(response.profile_id);
-      setResult(null);
-      await Promise.all([sourcesQuery.refetch(), profilesQuery.refetch()]);
-      pushToast(t('integrationsCustomerMigration.customerMigrationModule.migrationConfigSaved'), 'good');
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : t('integrationsCustomerMigration.customerMigrationModule.configSaveFailed'), 'danger');
-    } finally {
-      setBusy(null);
-    }
+  function jobText(result: MigrationResult): string | null {
+    const job = (importJobsQuery.data?.rows ?? []).find((row) => row.id === result.import_job_id);
+    return job ? fill(tCount(`${M}.rows`, job.row_count ?? 0), { status: words.status(job.status) }) : null;
   }
 
-  async function run(mode: 'preview' | 'execute') {
-    if ((mode === 'execute' ? !canExecute : !canPreview) || !selectedSourceId || !selectedProfileId) return;
-    const batchId = externalBatchId.trim();
-    if (!batchId || !payload.trim()) {
-      pushToast(t('integrationsCustomerMigration.customerMigrationModule.enterAnExternalBatch'), 'warn');
-      return;
-    }
-    setBusy(mode);
-    try {
-      const parsed = JSON.parse(payload) as Record<string, unknown>;
-      const response = await api.ui_execute_logistics_customer_migration_v1({
-        source_id: selectedSourceId,
-        profile_id: selectedProfileId,
-        external_batch_id: batchId,
-        payload: parsed,
-        dry_run: mode === 'preview',
-      }) as MigrationResult;
-      setResult(response);
-      await Promise.all([
-        requestsQuery.refetch(),
-        importJobsQuery.refetch(),
-        clientsQuery.refetch(),
-        recipientsQuery.refetch(),
-      ]);
-      pushToast(
-        response.ok === false
-          ? response.error?.code === 'validation_failed'
-            ? t('integrationsCustomerMigration.customerMigrationModule.migrationValidationFailed')
-            : t('integrationsCustomerMigration.customerMigrationModule.migrationFailed')
-          : mode === 'preview'
-            ? t('integrationsCustomerMigration.customerMigrationModule.migrationPreviewReady')
-            : t('integrationsCustomerMigration.customerMigrationModule.customerMigrationExecuted'),
-        response.ok === false ? 'warn' : 'good',
-      );
-    } catch (err) {
-      await Promise.all([requestsQuery.refetch(), importJobsQuery.refetch()]);
-      pushToast(err instanceof Error ? err.message : t('integrationsCustomerMigration.customerMigrationModule.migrationFailed'), 'danger');
-    } finally {
-      setBusy(null);
-    }
+  function goTo(next: number) {
+    setMoved(true);
+    setStep(next);
+  }
+
+  function clearResults() {
+    setInputError(null);
+    setCheck(null);
+    setCreated(null);
   }
 
   function changeSource(nextSourceId: string) {
     setSourceId(nextSourceId);
     setProfileId('');
     setConfigResult(null);
-    setResult(null);
+    clearResults();
+  }
+
+  function chooseMode(next: 'saved' | 'setup') {
+    setWantsSetup(next === 'setup');
+    if (next === 'setup' && editsSaved) setSetup(DEFAULT_SETUP);
+    setEditsSaved(false);
+    setInputError(null);
+  }
+
+  function changeSavedSetup() {
+    if (!selectedSource) return;
+    setSetup(setupFromSaved(selectedSource, selectedProfile));
+    setEditsSaved(true);
+    setWantsSetup(true);
+  }
+
+  function edit(field: keyof MigrationSetup) {
+    return (event: { target: { value: string } }) => {
+      const { value } = event.target;
+      setInputError(null);
+      setSetup((previous) => ({ ...previous, [field]: value }));
+    };
+  }
+
+  async function saveConfig() {
+    if (!canConfigure) return;
+    const mappingRules = parseObject(setup.mappingRules);
+    const validationRules = parseObject(setup.validationRules);
+    if (!mappingRules || !validationRules) {
+      setInputError(t(`${K}.rulesNotValid`));
+      return;
+    }
+    setInputError(null);
+    setBusy('config');
+    try {
+      const response = await api.ui_upsert_logistics_customer_migration_config_v1({
+        source_key: setup.sourceKey.trim(),
+        display_name: setup.displayName.trim(),
+        provider_name: setup.providerName.trim(),
+        profile_key: setup.profileKey.trim(),
+        profile_display_name: setup.profileName.trim(),
+        auth_mode: 'api_key',
+        mapping_rules: mappingRules,
+        validation_rules: validationRules,
+      });
+      setConfigResult(response);
+      setSourceId(response.source_id);
+      setProfileId(response.profile_id);
+      clearResults();
+      setWantsSetup(false);
+      await Promise.all([sourcesQuery.refetch(), profilesQuery.refetch()]);
+      pushToast(t(`${M}.migrationConfigSaved`), 'good');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : t(`${M}.configSaveFailed`), 'danger');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function run(mode: 'preview' | 'execute') {
+    if ((mode === 'execute' ? !canExecute : !canPreview) || !setupReady) return;
+    if (mode === 'execute' && (!passed || finished)) return;
+    const batchId = externalBatchId.trim();
+    if (!batchId || !payload.trim()) {
+      setInputError(t(`${M}.enterAnExternalBatch`));
+      pushToast(t(`${M}.enterAnExternalBatch`), 'warn');
+      return;
+    }
+    const parsed = parseObject(payload);
+    if (!parsed) {
+      setInputError(t(`${K}.dataNotValid`));
+      return;
+    }
+    setInputError(null);
+    if (mode === 'preview') setCheck(null);
+    setCreated(null);
+    setBusy(mode);
+    try {
+      const response = await api.ui_execute_logistics_customer_migration_v1({
+        source_id: runSourceId,
+        profile_id: runProfileId,
+        external_batch_id: batchId,
+        payload: parsed,
+        dry_run: mode === 'preview',
+      });
+      if (mode === 'preview') setCheck(response);
+      else setCreated(response);
+      await Promise.all([
+        requestsQuery.refetch(),
+        importJobsQuery.refetch(),
+        clientsQuery.refetch(),
+        recipientsQuery.refetch(),
+      ]);
+      const failedText =
+        response.error?.code === 'validation_failed'
+          ? t(`${M}.migrationValidationFailed`)
+          : t(`${M}.migrationFailed`);
+      const doneText =
+        mode === 'preview' ? t(`${M}.migrationPreviewReady`) : t(`${M}.customerMigrationExecuted`);
+      pushToast(response.ok === false ? failedText : doneText, response.ok === false ? 'warn' : 'good');
+    } catch (err) {
+      await Promise.all([requestsQuery.refetch(), importJobsQuery.refetch()]);
+      pushToast(err instanceof Error ? err.message : t(`${M}.migrationFailed`), 'danger');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function startAnother() {
+    setExternalBatchId('');
+    setPayload('');
+    clearResults();
+    goTo(0);
   }
 
   if (!canReadPlugin || !canReadImports) {
     return (
       <StateView
         kind="denied"
-        title={t('integrationsCustomerMigration.customerMigrationModule.customerMigrationIsNot')}
-        hint={t('integrationsCustomerMigration.customerMigrationModule.integrationPluginAndImport')}
+        title={t(`${M}.customerMigrationIsNot`)}
+        hint={t(`${M}.integrationPluginAndImport`)}
       />
     );
   }
 
-  return (
-    <section className="page-stack">
-      <PageHeader
-        eyebrow={t('integrationsCustomerMigration.customerMigrationModule.integrations')}
-        titleAccent={t('integrationsCustomerMigration.customerMigrationModule.titleAccent')}
-        titlePlain={t('integrationsCustomerMigration.customerMigrationModule.titlePlain')}
+  const notSaved = t(`${M}.notSaved`);
+  const lineError = inputError ? (
+    <p role="alert" style={{ color: 'var(--danger-ink)' }}>
+      {inputError}
+    </p>
+  ) : null;
+  const text = (field: keyof MigrationSetup, label: string) => (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      <input value={setup[field]} onChange={edit(field)} />
+    </label>
+  );
+  const rulesBox = (field: 'mappingRules' | 'validationRules', label: string) => (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      <textarea className="mono" dir="ltr" value={setup[field]} onChange={edit(field)} rows={12} />
+    </label>
+  );
+  const readiness = configResult?.onboarding_readiness;
+  const versionStatus = selectedSource?.plugin_version_status ?? configResult?.status;
+  const versionId = selectedSource?.plugin_version_id ?? configResult?.plugin_version_id;
+  const bindingId = selectedSource?.plugin_binding_id ?? configResult?.plugin_binding_id;
+  const code = (value: string | null | undefined) => (value ? <bdi className="mono">{value}</bdi> : notSaved);
+  const setupFacts = (
+    <div data-testid="migration-setup-facts" style={{ marginTop: 16 }}>
+      <KvGrid
+        rows={[
+          {
+            key: 'plugin',
+            label: t(`${K}.plugin`),
+            value: code(selectedSource?.plugin_key ?? configResult?.plugin_id),
+          },
+          {
+            key: 'status',
+            label: t(`${K}.pluginStatus`),
+            value: versionStatus ? (
+              <Chip kind={migrationTone(versionStatus)} label={words.status(versionStatus)} />
+            ) : (
+              notSaved
+            ),
+          },
+          {
+            key: 'readiness',
+            label: t(`${K}.readiness`),
+            value: readiness
+              ? readiness.ok === true
+                ? t(`${M}.ready`)
+                : fill(t(`${M}.blocked`), { value: fmtNumber(countOf(readiness, 'blocking_count')) })
+              : t(`${M}.notChecked`),
+          },
+        ]}
       />
-
-      <div className="surface-panel">
-        <div className="section-header">
-          <div>
-            <h2>{t('integrationsCustomerMigration.customerMigrationModule.pluginConfig')}</h2>
-            <p>{t('integrationsCustomerMigration.customerMigrationModule.sourceProfileAndMapping')}</p>
-          </div>
-          <div className="action-row">
-            <Button onClick={() => void saveConfig()} disabled={!canConfigure || busy != null}>
-              {busy === 'config' ? t('integrationsCustomerMigration.customerMigrationModule.saving') : t('integrationsCustomerMigration.customerMigrationModule.saveConfig')}
-            </Button>
-          </div>
-        </div>
-        <div className="form-grid">
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.sourceName')}
-            <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
-          </label>
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.sourceKey')}
-            <input value={sourceKey} onChange={(event) => setSourceKey(event.target.value)} />
-          </label>
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.provider')}
-            <input value={providerName} onChange={(event) => setProviderName(event.target.value)} />
-          </label>
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.profileName')}
-            <input value={profileName} onChange={(event) => setProfileName(event.target.value)} />
-          </label>
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.profileKey')}
-            <input value={profileKey} onChange={(event) => setProfileKey(event.target.value)} />
-          </label>
-        </div>
-        <div className="split-panel">
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.mappingRules')}
-            <textarea value={mappingRules} onChange={(event) => setMappingRules(event.target.value)} rows={12} />
-          </label>
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.validationRules')}
-            <textarea value={validationRules} onChange={(event) => setValidationRules(event.target.value)} rows={12} />
-          </label>
-        </div>
-        {!canConfigure ? (
-          <p>{t('integrationsCustomerMigration.customerMigrationModule.pluginReadWriteTest')}</p>
-        ) : null}
-        <div className="split-panel">
-          <div className="readback-card">
-            <h3>{t('integrationsCustomerMigration.customerMigrationModule.configReadback')}</h3>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.source'), { value: String(selectedSource?.display_name ?? configResult?.source_id ?? t('integrationsCustomerMigration.customerMigrationModule.notSaved')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.profile'), { value: String(selectedProfile?.display_name ?? configResult?.profile_id ?? t('integrationsCustomerMigration.customerMigrationModule.notSaved')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.plugin'), { value: String(selectedSource?.plugin_key ?? configResult?.plugin_id ?? t('integrationsCustomerMigration.customerMigrationModule.notSaved')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.version'), { value: String(selectedSource?.plugin_version_id ?? configResult?.plugin_version_id ?? t('integrationsCustomerMigration.customerMigrationModule.notSaved')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.binding'), { value: String(selectedSource?.plugin_binding_id ?? configResult?.plugin_binding_id ?? t('integrationsCustomerMigration.customerMigrationModule.notSaved')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.pluginStatus'), { value: String(selectedSource?.plugin_version_status ?? configResult?.status ?? t('integrationsCustomerMigration.customerMigrationModule.notSaved')) })}</p>
-            <p>
-              {fill(t('integrationsCustomerMigration.customerMigrationModule.onboardingReadiness'), { value: String(configResult?.onboarding_readiness
-                ? configResult.onboarding_readiness.ok === true
-                  ? t('integrationsCustomerMigration.customerMigrationModule.ready')
-                  : fill(t('integrationsCustomerMigration.customerMigrationModule.blocked'), { value: String(String(configResult.onboarding_readiness.blocking_count ?? 0)) })
-                : t('integrationsCustomerMigration.customerMigrationModule.notChecked')) })}
-            </p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.decision2'), { value: String(configResult?.decision_log_id ?? t('integrationsCustomerMigration.customerMigrationModule.notSaved')) })}</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="surface-panel">
-        <div className="section-header">
-          <div>
-            <h2>{t('integrationsCustomerMigration.customerMigrationModule.migrationRun')}</h2>
-            <p>{t('integrationsCustomerMigration.customerMigrationModule.previewValidatesStoredMapping')}</p>
-          </div>
-          <div className="action-row">
-            <Button onClick={() => void run('preview')} disabled={!canPreview || busy != null || !selectedSourceId || !selectedProfileId}>
-              {busy === 'preview' ? t('integrationsCustomerMigration.customerMigrationModule.previewing') : t('integrationsCustomerMigration.customerMigrationModule.preview')}
-            </Button>
-            <Button kind="primary" onClick={() => void run('execute')} disabled={!canExecute || busy != null || !selectedSourceId || !selectedProfileId}>
-              {busy === 'execute' ? t('integrationsCustomerMigration.customerMigrationModule.executing') : t('integrationsCustomerMigration.customerMigrationModule.execute')}
-            </Button>
-          </div>
-        </div>
-        {canPreview && !canExecute ? (
-          <p>{t('integrationsCustomerMigration.customerMigrationModule.clientAndRecipientWrite')}</p>
-        ) : null}
-        {!canPreview ? (
-          <p>{t('integrationsCustomerMigration.customerMigrationModule.importWritePlusClient')}</p>
-        ) : null}
-        <div className="form-grid">
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.source2')}
-            <select value={selectedSourceId} onChange={(event) => changeSource(event.target.value)}>
-              {sources.map((source) => (
-                <option key={source.id} value={source.id}>{source.display_name}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.profile2')}
-            <select value={selectedProfileId} onChange={(event) => setProfileId(event.target.value)}>
-              {profilesForSource.map((profile) => (
-                <option key={profile.id} value={profile.id}>{profile.display_name}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.externalBatchIdRequired')}
-            <input
-              value={externalBatchId}
-              onChange={(event) => setExternalBatchId(event.target.value)}
-              placeholder={t('integrationsCustomerMigration.customerMigrationModule.exampleBatch001')}
-              required
-            />
-          </label>
-        </div>
-        <div className="split-panel">
-          <label>
-            {t('integrationsCustomerMigration.customerMigrationModule.jsonPayloadRequired')}
-            <textarea
-              value={payload}
-              onChange={(event) => setPayload(event.target.value)}
-              placeholder={SAMPLE_PAYLOAD}
-              rows={14}
-              required
-            />
-          </label>
-          <div className="readback-card">
-            <h3>{t('integrationsCustomerMigration.customerMigrationModule.runReadback')}</h3>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.result'), { value: String(result ? `${result.status} / ${result.mode}` : t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.importJob'), { value: String(result?.import_job_id ?? t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.importedClient'), { value: String(importedClient ? String(importedClient.name) : result?.imported_client_id ?? t('integrationsCustomerMigration.customerMigrationModule.notCreated')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.recipients'), { value: String(summaryValue(result?.result_summary, 'imported_recipients')) })}</p>
-            <p>
-              {fill(t('integrationsCustomerMigration.customerMigrationModule.importedRecipients'), { value: String(importedRecipients.length > 0
-                ? fmtList(importedRecipients.map((recipient) => recipient.name ?? recipient.id))
-                : fmtList(result?.imported_recipient_ids ?? []) || t('integrationsCustomerMigration.customerMigrationModule.notCreated')) })}
-            </p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.validationErrors'), { value: String(summaryValue(result?.validation_summary, 'errors')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.redactedFields'), { value: String(summaryValue(result?.redaction_summary, 'secret_fields_redacted')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.idempotency'), { value: String(result?.idempotency_reused ? t('integrationsCustomerMigration.customerMigrationModule.existingImportJobReused') : result ? t('integrationsCustomerMigration.customerMigrationModule.newImportJob') : t('integrationsCustomerMigration.customerMigrationModule.notChecked')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.pluginVersion'), { value: String(result?.plugin_version_id ?? t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.pluginBinding'), { value: String(result?.plugin_binding_id ?? t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.jobReadback'), { value: String(importJob ? fill(tCount('integrationsCustomerMigration.customerMigrationModule.rows', importJob.row_count ?? 0), { status: String(importJob.status) }) : t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.workflow'), { value: String(result?.workflow_run_id ?? t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.decision2'), { value: String(result?.decision_log_id ?? t('integrationsCustomerMigration.customerMigrationModule.noRunYet')) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.events'), { value: String(result?.domain_event_ids?.length ?? 0) })}</p>
-            <p>{fill(t('integrationsCustomerMigration.customerMigrationModule.error'), { value: String(result?.error?.code ?? t('integrationsCustomerMigration.customerMigrationModule.none')) })}</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="surface-panel">
-        <div className="section-header">
-          <div>
-            <h2>{t('integrationsCustomerMigration.customerMigrationModule.migrationImportJobs')}</h2>
-            <p>{t('integrationsCustomerMigration.customerMigrationModule.canonicalImportLifecycleWith')}</p>
-          </div>
-        </div>
-        <DataTable
-          rows={requests}
-          columns={requestColumns}
-          viewKey="customer-migration-import-jobs"
-          entityKind="migration import job"
-          emptyText={requestsQuery.isLoading ? t('integrationsCustomerMigration.customerMigrationModule.loadingMigrationImportJobs') : t('integrationsCustomerMigration.customerMigrationModule.noMigrationImportJobs')}
+      <details>
+        <summary style={{ marginTop: 8, fontSize: 12.5, cursor: 'pointer' }}>{t(`${K}.references`)}</summary>
+        <KvGrid
+          rows={[
+            { key: 'version', label: t(`${K}.pluginVersion`), value: code(versionId) },
+            { key: 'binding', label: t(`${K}.pluginBinding`), value: code(bindingId) },
+            { key: 'decision', label: t(`${K}.decision`), value: code(configResult?.decision_log_id) },
+          ]}
         />
-      </div>
+      </details>
+    </div>
+  );
+
+  const rules = readRules(selectedProfile?.mapping_rules, selectedProfile?.validation_rules);
+  const recipientLimit = countOf(
+    selectedProfile?.validation_rules?.limits as Record<string, unknown> | undefined,
+    'max_recipients',
+  );
+  const back = (to: number) => <Button label={t(`${K}.back`)} onClick={() => goTo(to)} />;
+
+  const whereFrom = (
+    <GuidedStep
+      key="where"
+      title={t(`${K}.stepWhere`)}
+      hint={t(`${K}.stepWhereHint`)}
+      focusTitle={moved}
+      footer={
+        <>
+          <span />
+          <Button
+            kind="primary"
+            label={t(`${K}.nextMatch`)}
+            disabled={inSetup ? !setup.displayName.trim() : !setupReady}
+            onClick={() => goTo(1)}
+          />
+        </>
+      }
+    >
+      {sources.length > 0 ? (
+        <fieldset
+          style={{ border: 0, margin: '0 0 12px', padding: 0, display: 'flex', flexWrap: 'wrap', gap: 16 }}
+        >
+          <legend className="sr-only">{t(`${K}.stepWhere`)}</legend>
+          {(['saved', 'setup'] as const).map((mode) => (
+            <label key={mode} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 24 }}>
+              <input
+                type="radio"
+                name="migration-source-mode"
+                checked={inSetup === (mode === 'setup')}
+                onChange={() => chooseMode(mode)}
+              />
+              {mode === 'saved' ? t(`${K}.useSaved`) : t(`${K}.setUpSource`)}
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+      {inSetup ? (
+        <div style={COLUMNS}>
+          {text('displayName', t(`${M}.sourceName`))}
+          {text('sourceKey', t(`${M}.sourceKey`))}
+          {text('providerName', t(`${M}.provider`))}
+          {text('profileName', t(`${M}.profileName`))}
+          {text('profileKey', t(`${M}.profileKey`))}
+        </div>
+      ) : (
+        <>
+          <div style={COLUMNS}>
+            <label className="field">
+              <span className="field__label">{t(`${M}.source2`)}</span>
+              <select value={selectedSourceId} onChange={(event) => changeSource(event.target.value)}>
+                {sources.map((source) => (
+                  <option key={source.id} value={source.id}>
+                    {source.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field__label">{t(`${M}.profile2`)}</span>
+              <select
+                value={selectedProfileId}
+                onChange={(event) => {
+                  setProfileId(event.target.value);
+                  setConfigResult(null);
+                  clearResults();
+                }}
+              >
+                {profilesForSource.map((profile) => (
+                  <option key={profile.id} value={profile.id}>
+                    {profile.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {setupReady || profilesQuery.isLoading ? null : (
+            <p>
+              {t(`${K}.noProfile`)}{' '}
+              <Button size="sm" label={t(`${K}.changeSetup`)} onClick={changeSavedSetup} />
+            </p>
+          )}
+        </>
+      )}
+    </GuidedStep>
+  );
+
+  const matchFields = (
+    <GuidedStep
+      key="match"
+      title={t(`${K}.stepMatch`)}
+      hint={inSetup ? t(`${K}.stepMatchSetupHint`) : t(`${K}.stepMatchHint`)}
+      focusTitle={moved}
+      footer={
+        <>
+          {back(0)}
+          {inSetup ? (
+            <Button
+              kind="primary"
+              label={busy === 'config' ? t(`${M}.saving`) : t(`${M}.saveConfig`)}
+              disabled={!canConfigure || busy != null}
+              onClick={() => void saveConfig()}
+            />
+          ) : (
+            <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8 }}>
+              <Button label={t(`${K}.changeSetup`)} disabled={!selectedSource} onClick={changeSavedSetup} />
+              <Button
+                kind="primary"
+                label={t(`${K}.nextCheck`)}
+                disabled={!setupReady}
+                onClick={() => goTo(2)}
+              />
+            </span>
+          )}
+        </>
+      }
+    >
+      {inSetup ? (
+        <>
+          <div style={COLUMNS}>
+            {rulesBox('mappingRules', t(`${M}.mappingRules`))}
+            {rulesBox('validationRules', t(`${M}.validationRules`))}
+          </div>
+          {lineError}
+          {canConfigure ? null : <p>{t(`${M}.pluginReadWriteTest`)}</p>}
+        </>
+      ) : (
+        <>
+          <RulesTable rows={rules} />
+          {recipientLimit > 0 ? (
+            <p className="state__hint">{tCount(`${K}.recipientLimit`, recipientLimit)}</p>
+          ) : null}
+          {setupFacts}
+        </>
+      )}
+    </GuidedStep>
+  );
+
+  const checkData = (
+    <GuidedStep
+      key="check"
+      title={t(`${K}.stepCheck`)}
+      hint={t(`${K}.stepCheckHint`)}
+      focusTitle={moved}
+      footer={
+        <>
+          {back(1)}
+          <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8 }}>
+            <Button
+              kind={passed ? undefined : 'primary'}
+              label={busy === 'preview' ? t(`${K}.checking`) : t(`${K}.runCheck`)}
+              disabled={!canPreview || busy != null || !setupReady}
+              onClick={() => void run('preview')}
+            />
+            <Button
+              kind={passed ? 'primary' : undefined}
+              label={t(`${K}.nextCreate`)}
+              disabled={!passed || busy != null}
+              onClick={() => goTo(3)}
+            />
+          </span>
+        </>
+      }
+    >
+      {canPreview ? null : <p>{t(`${M}.importWritePlusClient`)}</p>}
+      <label className="field">
+        <span className="field__label">{t(`${M}.externalBatchIdRequired`)}</span>
+        <input
+          value={externalBatchId}
+          disabled={busy != null}
+          onChange={(event) => {
+            setExternalBatchId(event.target.value);
+            clearResults();
+          }}
+          placeholder={t(`${M}.exampleBatch001`)}
+          required
+        />
+      </label>
+      <label className="field">
+        <span className="field__label">{t(`${M}.jsonPayloadRequired`)}</span>
+        <textarea
+          className="mono"
+          dir="ltr"
+          value={payload}
+          disabled={busy != null}
+          onChange={(event) => {
+            setPayload(event.target.value);
+            clearResults();
+          }}
+          placeholder={SAMPLE_PAYLOAD}
+          rows={14}
+          required
+        />
+      </label>
+      {lineError}
+      {check ? <CheckResult result={check} jobText={jobText(check)} /> : null}
+    </GuidedStep>
+  );
+
+  const recipientNames = (created?.imported_recipient_ids ?? []).map(
+    (id) => (recipientsQuery.data?.rows ?? []).find((row) => row.id === id)?.name ?? id,
+  );
+  const createdClientId = created?.imported_client_id;
+  const createStep = (
+    <GuidedStep
+      key="create"
+      title={t(`${K}.stepCreate`)}
+      hint={created ? undefined : t(`${K}.stepCreateHint`)}
+      focusTitle={moved}
+      footer={
+        <>
+          {back(2)}
+          {finished ? (
+            <Button kind="primary" label={t(`${K}.startAnother`)} onClick={startAnother} />
+          ) : (
+            <Button
+              kind="primary"
+              label={busy === 'execute' ? t(`${K}.creating`) : t(`${K}.createNow`)}
+              disabled={!canExecute || busy != null || !setupReady || !passed}
+              onClick={() => void run('execute')}
+            />
+          )}
+        </>
+      }
+    >
+      {created ? null : (
+        <KvGrid
+          rows={[
+            {
+              key: 'clients',
+              label: t(`${K}.clients`),
+              value: fmtNumber(countOf(check?.validation_summary, 'clients')),
+            },
+            {
+              key: 'recipients',
+              label: t(`${K}.recipients`),
+              value: fmtNumber(countOf(check?.validation_summary, 'recipients', 'customers')),
+            },
+          ]}
+        />
+      )}
+      {canExecute ? null : <p>{t(`${M}.clientAndRecipientWrite`)}</p>}
+      {lineError}
+      {created ? (
+        <CreatedResult
+          result={created}
+          clientName={createdClientId ? (clientNameById.get(createdClientId) ?? createdClientId) : null}
+          recipientNames={recipientNames}
+          jobText={jobText(created)}
+        />
+      ) : null}
+    </GuidedStep>
+  );
+
+  const sourceText = inSetup ? setup.displayName : selectedSource?.display_name;
+  const profileText = inSetup ? setup.profileName : selectedProfile?.display_name;
+  const past = requestsQuery.data?.rows ?? [];
+
+  return (
+    <section className="page">
+      <PageHeader
+        eyebrow={t(`${M}.integrations`)}
+        titleAccent={t(`${M}.titleAccent`)}
+        titlePlain={t(`${M}.titlePlain`)}
+      />
+      <CountTabs
+        label={t(`${K}.views`)}
+        tabs={[
+          { id: 'new', label: t(`${K}.newMove`) },
+          { id: 'past', label: t(`${K}.pastMoves`), count: past.length },
+        ]}
+        value={view}
+        onChange={setView}
+      />
+      {view === 'past' ? (
+        <PastMoves
+          rows={past}
+          clientNameById={clientNameById}
+          loading={requestsQuery.isLoading}
+          failed={requestsQuery.isError}
+          onRetry={() => void requestsQuery.refetch()}
+        />
+      ) : sourcesQuery.isLoading ? (
+        <StateView kind="loading" />
+      ) : sourcesQuery.isError ? (
+        <StateView kind="error" onRetry={() => void sourcesQuery.refetch()} />
+      ) : (
+        <>
+          <GuidedSteps
+            label={t(`${K}.steps`)}
+            current={step}
+            onSelect={goTo}
+            steps={[
+              { label: t(`${K}.stepWhere`), open: busy == null, done: step > 0 },
+              { label: t(`${K}.stepMatch`), open: busy == null && step > 1, done: setupReady && step > 1 },
+              { label: t(`${K}.stepCheck`), open: busy == null && setupReady && step > 2, done: passed },
+              { label: t(`${K}.stepCreate`), open: busy == null && setupReady && passed, done: finished },
+            ]}
+          />
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'flex-start',
+              gap: 16,
+              padding: 16,
+            }}
+          >
+            <div style={{ flex: '3 1 420px', minWidth: 0, maxWidth: '100%' }}>
+              {[whereFrom, matchFields, checkData, createStep][step]}
+            </div>
+            <aside className="card" aria-label={t(`${K}.thisMove`)} style={{ flex: '1 1 260px' }}>
+              <h2 style={{ margin: '0 0 8px', fontSize: 14 }}>{t(`${K}.thisMove`)}</h2>
+              <KvGrid
+                rows={[
+                  {
+                    key: 'source',
+                    label: t(`${K}.from`),
+                    value: sourceText ? <bdi>{sourceText}</bdi> : notSaved,
+                  },
+                  {
+                    key: 'profile',
+                    label: t(`${M}.profile2`),
+                    value: profileText ? <bdi>{profileText}</bdi> : notSaved,
+                  },
+                  {
+                    key: 'batch',
+                    label: t(`${K}.batch`),
+                    value: externalBatchId.trim() ? (
+                      <bdi className="mono">{externalBatchId.trim()}</bdi>
+                    ) : (
+                      t(`${K}.notEntered`)
+                    ),
+                  },
+                  {
+                    key: 'check',
+                    label: t(`${K}.lastCheck`),
+                    value: check
+                      ? passed
+                        ? t(`${K}.checkPassed`)
+                        : t(`${K}.checkFailed`)
+                      : t(`${K}.notCheckedYet`),
+                  },
+                ]}
+              />
+            </aside>
+          </div>
+        </>
+      )}
     </section>
   );
 }
