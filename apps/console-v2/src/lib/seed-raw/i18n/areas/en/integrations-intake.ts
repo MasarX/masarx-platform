@@ -233,9 +233,9 @@ const messages = {
         review: 'Review',
       },
       actions: {
-        inboxFailuresReplay: 'Inbox failures & replay',
-        apiRequestsReplay: 'API requests & replay',
-        apiAuthFailures: 'API auth failures',
+        inboxFailuresReplay: 'Inbound requests',
+        apiRequestsReplay: 'API requests',
+        apiAuthFailures: 'Sign-in failures',
       },
     },
   },

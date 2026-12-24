@@ -235,9 +235,9 @@ const messages: CatalogShape<typeof English> = {
         review: 'المراجعة',
       },
       actions: {
-        inboxFailuresReplay: 'إخفاقات الوارد وإعادة التشغيل',
-        apiRequestsReplay: 'طلبات الواجهة البرمجية وإعادة التشغيل',
-        apiAuthFailures: 'إخفاقات مصادقة الواجهة البرمجية',
+        inboxFailuresReplay: 'الطلبات الواردة',
+        apiRequestsReplay: 'طلبات الواجهة البرمجية',
+        apiAuthFailures: 'إخفاقات تسجيل الدخول',
       },
     },
   },

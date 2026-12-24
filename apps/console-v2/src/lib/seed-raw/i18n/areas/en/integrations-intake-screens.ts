@@ -1,0 +1,67 @@
+// Test webhook intake, credentials, inbound requests, sources and API request intake.
+
+const messages = {
+  intakeScreens: {
+    stepPicker: 'Intake step',
+    currentStep: '{action}, current step',
+    webhookTest: {
+      setup: 'Test setup',
+      waysToTest: 'Ways to test',
+      checkPlugin: 'Check the plugin',
+      sendRealTest: 'Send a real test',
+      result: 'Result',
+      copyAsCurl: 'Copy as cURL',
+      curlCopied: 'Copied. Add your own address, token and keys.',
+      curlNotCopied: 'Could not copy. Your browser blocked it.',
+      openInbound: 'Open inbound requests',
+      anyAnswer: 'Any',
+      repeatKeyAndSignature: 'Idempotency key and signature',
+      replayInbox: 'Replay inbox',
+      replayPluginCheck: 'Replay plugin check',
+      webhookSource: 'Webhook source',
+      pending: 'Pending confirmation',
+      none: 'None',
+      notSent: 'Not sent',
+      statusOk: 'OK',
+      statusNeedsAttention: 'Needs attention',
+      errors: {
+        repeatKeyNotUuid: 'This key must be a UUID. Make a new key before sending.',
+        repeatTokenGone: 'The last token is no longer held here. Paste a source token first.',
+        tokenRequired: 'Paste a source token to send a real test.',
+      },
+      outcomes: {
+        accepted: 'Accepted',
+        succeeded: 'Succeeded',
+        failed: 'Failed',
+        pending: 'Pending',
+        processing: 'Processing',
+        failedMissingShipment: 'Failed, no shipment confirmed',
+        authRejected: 'Auth rejected',
+        duplicateReplayed: 'Duplicate replayed',
+        terminalFailure: 'Terminal failure',
+        failurePreserved: 'Terminal failure preserved',
+        replayQueued: 'Replay queued',
+        replayReceived: 'Replay confirmation received',
+      },
+      steps: {
+        unnamed: 'Step',
+        verifySignature: 'Signature',
+        parsePayload: 'Message format',
+        applyMapping: 'Field matching',
+        validateSchema: 'Rules',
+        bindWorkflow: 'Workflow',
+        respond: 'Answer',
+      },
+      toasts: {
+        duplicateReplayed: 'Receiver duplicate replayed',
+        shipmentCreated: 'Receiver created shipment {value}',
+        authRejected: 'Receiver authentication rejected',
+        failed: 'Receiver request failed',
+        noShipment: 'Receiver finished without a confirmed shipment',
+        queued: 'Receiver queued. Shipment confirmation is pending.',
+      },
+    },
+  },
+};
+
+export default messages;
