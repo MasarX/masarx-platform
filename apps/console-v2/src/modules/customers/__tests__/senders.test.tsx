@@ -25,10 +25,10 @@ beforeEach(() => {
 });
 
 describe('SendersModule', () => {
-  it('renders the Senders page header and capability pill', async () => {
+  it('renders the Senders page header without internal access wording', async () => {
     renderWithProviders(<SendersModule />, { capabilities: ['senders.read', 'senders.write'] });
     expect(await screen.findByRole('heading', { name: /Senders/ })).toBeInTheDocument();
-    expect(screen.getByText(/Sender access · sender update/)).toBeInTheDocument();
+    expect(screen.queryByText(/Sender access|status policy/)).not.toBeInTheDocument();
   });
 
   it('scopes sender related reads to the active tenant lens', async () => {
@@ -190,11 +190,24 @@ describe('SendersModule', () => {
     expect(screen.queryByText(/Nothing here yet/i)).not.toBeInTheDocument();
   });
 
-  it('surfaces resolved scope ladder rank in seam pill (not hardcoded)', async () => {
+  it('surfaces resolved scope ladder rank in the sender drawer (not hardcoded)', async () => {
     renderWithProviders(<SendersModule />, { capabilities: ['senders.read'] });
-    await screen.findByRole('heading', { name: /Senders/ });
+    await userEvent.click(await screen.findByText(/Exampleparcel JED Warehouse/));
     // Rank 3 is sourced from scope_type lookup in lib/seed-raw/lookups.js (line ~164).
-    expect(screen.getByText(/status policy.*priority 3/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Sender scope - priority 3/)).toBeInTheDocument();
+  });
+
+  it('says who created each sender and filters to the ones the system created', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SendersModule />, { capabilities: ['senders.read'] });
+
+    expect((await screen.findByText('Exampleoutlet Main Branch')).closest('tr')).toHaveTextContent('A person');
+    expect(screen.getByText('Exampleparcel JED Warehouse').closest('tr')).toHaveTextContent('System');
+
+    await user.click(screen.getByRole('button', { name: 'Created by system 3' }));
+    expect(screen.queryByText('Exampleoutlet Main Branch')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Not active 1' }));
+    expect(screen.getByText('Exampleoutlet Main Branch')).toBeInTheDocument();
   });
 
   it('opens drawer and surfaces backed columns', async () => {
@@ -206,8 +219,8 @@ describe('SendersModule', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Brand')).toBeInTheDocument();
-      expect(screen.getAllByText('Auto-provisioned').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText('Auto-recreate')).toBeInTheDocument();
+      expect(screen.getByText('System, when the first shipment arrived')).toBeInTheDocument();
+      expect(screen.getByText('Recreate if deleted')).toBeInTheDocument();
       expect(screen.getByText('Sender settings')).toBeInTheDocument();
       expect(screen.queryByText(/\{|\}/)).not.toBeInTheDocument();
       // Operator-facing control summary shows the dynamic sender scope priority.
@@ -252,6 +265,10 @@ describe('SendersModule', () => {
       );
       expect(screen.getByText('Related shipments')).toBeInTheDocument();
       expect(screen.getByText('SHP-SENDER-RELATED-1')).toBeInTheDocument();
+      // Labels and a formatted date, not stored codes and timestamps.
+      expect(screen.getByText('In transit')).toBeInTheDocument();
+      expect(screen.getByText('Express')).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain('2026-04-25T18:00:00Z');
       expect(screen.getAllByRole('button', { name: 'Open shipment' }).length).toBeGreaterThan(0);
     });
   });

@@ -31,7 +31,6 @@ describe('ServiceOfferingsModule in Arabic', () => {
     const [kpi] = await screen.findAllByText(copy.totalOfferings);
     expect(findUntranslated(kpi)).toEqual([]);
     expect(await screen.findByText(/^العروض غير النشطة: \p{Number}+$/u)).toBeInTheDocument();
-    expect((await screen.findAllByText(copy.catalogAccessCatalogUpdate)).length).toBeGreaterThan(0);
   });
 
   it('shows the denied state in Arabic', async () => {
@@ -59,7 +58,7 @@ describe('ServiceOfferingsModule in Arabic', () => {
     window.history.pushState(null, '', '/catalog/service-offerings');
     const user = userEvent.setup();
     renderWithProviders(<ServiceOfferingsModule />, { locale: 'ar', capabilities: ['service_offerings.read'] });
-    await user.click(await screen.findByTestId('offering-card-sof_eco_kingdom'));
+    await user.click((await screen.findAllByText('Kingdom Economy'))[0]!);
     await user.click(within(await screen.findByTestId('offering-drawer-tabs')).getByTestId('offering-tab-coverage'));
 
     const link = await screen.findByTestId('offering-coverage-zones-link');

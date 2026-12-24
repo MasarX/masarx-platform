@@ -28,11 +28,10 @@ afterEach(() => {
 });
 
 describe('RecipientsModule', () => {
-  it('renders the Recipients page with canonical capability pill', async () => {
+  it('renders the Recipients page without internal access wording', async () => {
     renderWithProviders(<RecipientsModule />, { capabilities: ['recipients.read', 'recipients.write'] });
     expect(await screen.findByRole('heading', { name: /Recipients/ })).toBeInTheDocument();
-    // Wave 6: capability pill reflects operator-correction wiring via recipient_update_v1.
-    expect(screen.getByText(/Recipient access · recipient update/)).toBeInTheDocument();
+    expect(screen.queryByText(/Recipient access|Recipient registry/)).not.toBeInTheDocument();
   });
 
   it('scopes recipient, client, and directory reads to the active tenant lens', async () => {
@@ -196,10 +195,23 @@ describe('RecipientsModule', () => {
     });
   });
 
-  it('surfaces SPLIT chip flagging self-edit is portal-bound future work', async () => {
+  it('leads with name, phone and phone check, and joins the quiet hours', async () => {
     renderWithProviders(<RecipientsModule />, { capabilities: ['recipients.read'] });
-    await screen.findByRole('heading', { name: /Recipients/ });
-    expect(screen.getByText(/Recipient self-service planned for Portal/)).toBeInTheDocument();
+    const row = (await screen.findByText('Layla Al-Saud')).closest('tr')!;
+    const headers = [...document.querySelectorAll('.dt__table thead th')].map((th) => th.textContent?.trim());
+    expect(headers.slice(1, 8)).toEqual(['Name', 'Phone', 'Phone check', 'Client', 'Language', 'Channel', 'Quiet hours']);
+    expect(row.textContent).toMatch(/10:00\sPM to 8:00\sAM/);
+    // Roadmap notes do not belong on the page.
+    expect(screen.queryByText(/planned for Portal/)).not.toBeInTheDocument();
+  });
+
+  it('filters to recipients whose phone check found a problem', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<RecipientsModule />, { capabilities: ['recipients.read'] });
+    await screen.findByText('Layla Al-Saud');
+    await user.click(screen.getByRole('button', { name: /^Phone problem \d+/ }));
+    expect(screen.queryByText('Layla Al-Saud')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Invalid').length).toBeGreaterThan(0);
   });
 
   it('renders phone validation lookup column header', async () => {
