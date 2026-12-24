@@ -118,7 +118,7 @@ describe('PluginStudioModule (W12-2 4-stage authoring loop)', () => {
       expect(screen.getByRole('button', { name: /^Find again$/ })).not.toBeDisabled();
     });
     expect(screen.getByRole('heading', { name: 'Match the fields' })).toHaveFocus();
-    expect(screen.getByTestId('plugin-studio-contract')).toHaveTextContent('Contract prepared');
+    expect(screen.getByTestId('plugin-studio-contract')).toHaveTextContent(/^Read$/);
   });
 
   it('Infer calls plugin_studio_infer_v1 with the parsed contract (Stage 2)', async () => {
@@ -750,7 +750,7 @@ describe('PluginStudioModule (W12-2 4-stage authoring loop)', () => {
     expect(JSON.stringify(inferSpy.mock.calls[0]?.[0]?.source_payload)).not.toMatch(
       /raw-bearer-secret|raw-query-secret|raw-password|raw-client-secret/,
     );
-    expect(screen.getByText('Contract prepared')).toBeInTheDocument();
+    expect(screen.getByTestId('plugin-studio-contract')).toHaveTextContent(/^Read$/);
     expect(screen.getByText('Mapping suggestion prepared')).toBeInTheDocument();
 
     await waitFor(() => expect(inferSpy).toHaveBeenCalled());

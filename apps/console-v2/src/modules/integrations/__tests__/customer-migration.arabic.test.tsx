@@ -6,11 +6,8 @@ import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { CustomerMigrationModule } from '@/modules/integrations/customer-migration';
 import * as api from '@/lib/api';
-import {
-  logistics_migration_profiles,
-  logistics_migration_requests,
-  logistics_migration_sources,
-} from '@/lib/seed-raw/customer-migration';
+// @ts-expect-error - seed-raw/*.js has no declaration file by design.
+import * as migrationSeed from '@/lib/seed-raw/customer-migration';
 import { englishT } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/integrations-customer-migration';
 
@@ -41,11 +38,7 @@ describe('CustomerMigrationModule in Arabic', () => {
   it('renders every step before the check in Arabic', async () => {
     const user = userEvent.setup();
     const copy = ar.integrationsCustomerMigration.guided;
-    const seed: Record<string, unknown[]> = {
-      logistics_migration_sources,
-      logistics_migration_profiles,
-      logistics_migration_requests,
-    };
+    const seed = migrationSeed as Record<string, unknown[]>;
     vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (resource: string) => {
       const rows = seed[resource] ?? [];
       return { rows, total: rows.length } as never;

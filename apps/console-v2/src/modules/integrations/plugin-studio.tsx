@@ -1063,7 +1063,9 @@ export function PluginStudioModule() {
           />
           {step > 0 ? (
             <details open={step === 1}>
-              <summary>{t(`${K}.theirSample`)}</summary>
+              <summary style={{ marginTop: 8, fontSize: 12.5, cursor: 'pointer' }}>
+                {t(`${K}.theirSample`)}
+              </summary>
               <p className="state__hint">{t(`${K}.secretsHidden`)}</p>
               <pre
                 className="wf-code-block"

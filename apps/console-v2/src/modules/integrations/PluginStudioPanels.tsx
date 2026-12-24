@@ -6,38 +6,11 @@ import { StateView } from '@/components/StateView';
 import type { PluginStudioReview } from '@/lib/api';
 import { humanizeToken } from '@/lib/display-text';
 import { fill, useI18n } from '@/lib/i18n';
+import { readFieldMatches, type FieldMatch } from './_field-matches';
 import { redactIntegrationSecretText } from './secret-redaction';
 
 const M = 'integrationsPluginStudio.pluginStudioModule';
 const K = 'integrationsPluginStudio.guided';
-
-interface FieldRow extends Record<string, unknown> {
-  id: string;
-  source: string;
-  target: string;
-}
-
-const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
-
-/** Reads the matched fields from both shapes the service returns: a rule list or a field map. */
-function readMatches(suggestion: Record<string, unknown> | null): FieldRow[] {
-  if (Array.isArray(suggestion?.fields)) {
-    return suggestion.fields
-      .filter((rule): rule is Record<string, unknown> => Boolean(rule) && typeof rule === 'object')
-      .map((rule, index) => ({
-        id: String(index),
-        source: text(rule.source_path) || text(rule.source_column),
-        target: text(rule.target_field),
-      }));
-  }
-  const map = suggestion?.field_mappings;
-  if (!map || typeof map !== 'object' || Array.isArray(map)) return [];
-  return Object.entries(map).map(([target, raw]) => ({
-    id: target,
-    source: text(Array.isArray(raw) ? raw[0] : raw),
-    target,
-  }));
-}
 
 export function MatchedFields({
   suggestion,
@@ -47,9 +20,9 @@ export function MatchedFields({
   outbound: Array<Record<string, unknown>>;
 }) {
   const { t, fmtNumber } = useI18n();
-  const rows = readMatches(suggestion);
+  const rows = readFieldMatches(suggestion);
   const ready = rows.filter((row) => row.source && row.target).length;
-  const columns: DataTableColumn<FieldRow>[] = [
+  const columns: DataTableColumn<FieldMatch>[] = [
     {
       key: 'source',
       label: t(`${K}.inTheirData`),

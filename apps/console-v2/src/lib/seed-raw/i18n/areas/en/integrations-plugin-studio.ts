@@ -28,7 +28,7 @@ const messages = {
       previewing: 'Previewing…',
       saving: 'Saving…',
       save: 'Save',
-      contractPrepared: 'Contract prepared',
+      contractPrepared: 'Read',
       mappingSuggestion: 'Mapping suggestion',
       mappingSuggestionPrepared: 'Mapping suggestion prepared',
       noMappingYet: 'No mapping yet',

@@ -64,8 +64,8 @@ function ResultReferences({ result, jobText }: { result: MigrationResult; jobTex
   const none = t('integrationsCustomerMigration.customerMigrationModule.none');
   const code = (value: string | null | undefined) => (value ? <bdi className="mono">{value}</bdi> : none);
   return (
-    <details style={{ marginTop: 12 }}>
-      <summary>{t(`${K}.references`)}</summary>
+    <details>
+      <summary style={{ marginTop: 8, fontSize: 12.5, cursor: 'pointer' }}>{t(`${K}.references`)}</summary>
       <KvGrid
         rows={[
           { key: 'job', label: t(`${K}.importJob`), value: code(result.import_job_id) },

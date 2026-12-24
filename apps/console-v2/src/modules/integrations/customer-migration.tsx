@@ -336,8 +336,8 @@ export function CustomerMigrationModule() {
           },
         ]}
       />
-      <details style={{ marginTop: 8 }}>
-        <summary>{t(`${K}.references`)}</summary>
+      <details>
+        <summary style={{ marginTop: 8, fontSize: 12.5, cursor: 'pointer' }}>{t(`${K}.references`)}</summary>
         <KvGrid
           rows={[
             { key: 'version', label: t(`${K}.pluginVersion`), value: code(versionId) },

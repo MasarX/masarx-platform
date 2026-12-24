@@ -30,7 +30,7 @@ const messages: CatalogShape<typeof English> = {
       previewing: 'جارٍ المعاينة…',
       saving: 'جارٍ الحفظ…',
       save: 'حفظ',
-      contractPrepared: 'تم تجهيز العقد',
+      contractPrepared: 'تمت القراءة',
       mappingSuggestion: 'اقتراح التحويل',
       mappingSuggestionPrepared: 'تم تجهيز اقتراح التحويل',
       noMappingYet: 'لا يوجد تحويل بعد',
