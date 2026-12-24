@@ -187,6 +187,6 @@ describe('i18n area catalogs', () => {
 
   it('serves area keys through the English catalog lookup', () => {
     expect(englishT('shell.userMenu.access')).toBe('Access control');
-    expect(englishT('dashboard.menu.reset')).toBe('Reset to defaults');
+    expect(englishT('dashboard.menu.reset')).toBe('Reset layouts');
   });
 });

@@ -293,12 +293,6 @@ const ROWS: readonly Row[] = [
       '{used} من أصل 100 محطة',
     ],
   ],
-  // dashboard
-  [
-    'dashboard.menu.widgetCount',
-    ['1 widget', '2 widgets'],
-    ['0 عناصر', 'عنصر واحد', 'عنصران', '3 عناصر', '11 عنصرًا', '100 عنصر'],
-  ],
   // dispatch
   [
     'dispatch.pod.artifactCount',
