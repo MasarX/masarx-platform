@@ -497,6 +497,8 @@ const messages = {
     recipient: {
       recipientUnavailable: 'Recipient unavailable',
       noRecipientOnThisShipment: 'No recipient on this shipment.',
+      missingRecipientEffect: 'The customer cannot open tracking and the driver has no number to call.',
+      missingRecipientAction: 'A recipient cannot be added here. If the shipment is not collected yet, cancel it and create a new one with the recipient and a different client reference.',
       name: 'Name',
       phone: 'Phone',
       email: 'Email',

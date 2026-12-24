@@ -82,6 +82,19 @@
   text-align: start;
   cursor: pointer;
 }
+.shipment-panel__note {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: var(--text-sm);
+}
+.shipment-panel__note p {
+  margin: 0;
+}
 .shipment-panel__next strong {
   margin-inline-end: var(--s-1);
 }

@@ -187,6 +187,8 @@ interface ShipmentOverviewProps {
   openTaskCount: number;
   onEdit?: KvGridProps['onEdit'];
   onOpenTasks: () => void;
+  /** Set only when the shipment has no recipient. */
+  onOpenMissingRecipient?: () => void;
 }
 
 export function ShipmentOverview({
@@ -197,14 +199,24 @@ export function ShipmentOverview({
   openTaskCount,
   onEdit,
   onOpenTasks,
+  onOpenMissingRecipient,
 }: ShipmentOverviewProps) {
   const { t } = useI18n();
   const [detailsOpen, setDetailsOpen] = useState(() => !(window.matchMedia?.(PHONE_QUERY).matches ?? false));
   return (
     <section className="shipment-panel__overview" aria-label={t('shipments.drawer.shipment')}>
       <KvGrid rows={facts} onEdit={onEdit} className="shipment-panel__facts" />
-      {atRisk || openTaskCount > 0 ? (
+      {atRisk || openTaskCount > 0 || onOpenMissingRecipient ? (
         <div className="shipment-panel__attention">
+          {onOpenMissingRecipient ? (
+            <button type="button" className="shipment-panel__next" onClick={onOpenMissingRecipient}>
+              <Icon name="alert" size={14} />
+              <span>
+                <strong>{t('shipments.recipient.noRecipientOnThisShipment')}</strong>{' '}
+                {t('shipments.recipient.missingRecipientEffect')}
+              </span>
+            </button>
+          ) : null}
           {atRisk ? <Chip kind="warn" label={t('shipments.drawer.atRisk')} /> : null}
           {openTaskCount > 0 ? <NextStep shipmentId={shipmentId} onOpenTasks={onOpenTasks} /> : null}
         </div>
