@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.3 (Node24)
         env:
           # Use full analysis to avoid saving an overlay-base cache for every main commit.
           CODEQL_OVERLAY_DATABASE_MODE: 'none'
@@ -45,7 +45,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.3 (Node24)
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.3 (Node24)
         with:
           category: /language:${{ matrix.language }}
 

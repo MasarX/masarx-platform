@@ -124,7 +124,10 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
       if (code.length === 0) return;
       onBarcodeEntry(code);
       setBarcodeValue("");
-      barcodeInputRef.current?.blur();
+      // Enter can arrive before onChangeText. Clear the native buffer even
+      // when the controlled value is already empty, and keep the wedge ready.
+      barcodeInputRef.current?.clear();
+      if (value === undefined) barcodeInputRef.current?.blur();
     },
     [barcodeValue, onBarcodeEntry],
   );
@@ -347,7 +350,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
                 autoCapitalize="characters"
                 autoCorrect={false}
                 returnKeyType="done"
-                blurOnSubmit
+                blurOnSubmit={false}
                 accessibilityLabel={copy.barcodeInput}
                 testID="mobile-v2-loader-barcode-input"
                 style={resolveFieldOpsInputStyle(

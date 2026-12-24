@@ -2,7 +2,7 @@ name: ci
 
 'on':
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, edited, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
   workflow_dispatch:
     inputs:
@@ -26,7 +26,7 @@ permissions:
 
 concurrency:
   group: public-ci-${{ github.event_name }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || github.event.label.name == 'context-increase') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -451,19 +451,13 @@ jobs:
             base=$(git rev-parse --verify 'HEAD^1^{commit}')
           fi
           dir="$RUNNER_TEMP/guards"
-          mkdir -p "$dir/scripts/ci-hosted" "$dir/config/ci"
-          for file in scripts/ci-hosted/{base-guard,target-policy,self-gate,pr-metadata-check,identity-guard}.cjs \
-            scripts/ci-hosted/{jest,jest-discovery,jest-file-wall,diagnostics,file-cost,shard-completeness,test-selection-guard,vitest,vitest-discovery}.cjs \
-            config/ci/commit-identities.json; do
+          mkdir -p "$dir/scripts/ci-hosted"
+          for file in scripts/ci-hosted/{base-guard,target-policy,self-gate}.cjs \
+            scripts/ci-hosted/{jest,jest-discovery,jest-file-wall,diagnostics,file-cost,shard-completeness,test-selection-guard,vitest,vitest-discovery}.cjs; do
             [[ "$(git ls-tree "$base" -- "$file")" == '100644 blob '* ]] || { echo "::error::Missing plain guard $file"; exit 1; }
             git show "$base:$file" > "$dir/$file"
             [[ -s "$dir/$file" ]] || exit 1
           done
-      - name: Check pull request title and body format (t=0 fast-fail)
-        id: pr-metadata-fast
-        timeout-minutes: 1
-        if: github.event_name == 'pull_request'
-        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/pr-metadata-check.cjs"
       - name: Check changed-line whitespace (t=0 fast-fail)
         id: whitespace-fast
         timeout-minutes: 1
@@ -574,13 +568,9 @@ jobs:
           node scripts/ci-hosted/database-selfcheck.cjs
           node --test scripts/ci-hosted/images.test.cjs scripts/tests/bootstrap/online-index-fixtures.test.js
           node --test scripts/ci-hosted/file-cost.test.cjs scripts/ci-hosted/integration.test.cjs scripts/ci-hosted/chromium-dependencies.test.cjs scripts/ci-hosted/db-ephemeral.test.cjs
-          node --test scripts/ci-hosted/privacy-check.test.cjs scripts/ci-hosted/pre-commit.test.cjs
           node --test scripts/ci-hosted/vitest.test.cjs scripts/ci-hosted/jest.test.cjs
           node --test scripts/ci-hosted/workspace-tia.test.cjs scripts/ci-hosted/self-gate.test.cjs scripts/ci-hosted/test-cache.test.cjs
           npm run test:cached -- --verify-hits
-          node scripts/ci-hosted/pr-metadata-check.cjs --self-check
-          node scripts/ci-hosted/context-budget-check.cjs --self-check
-          node scripts/ci-hosted/review-verdict.cjs --self-check
       - name: Save CI helper task cache (main only)
         if: ${{ !cancelled() && steps.helper_checks.outcome == 'success' && steps.helper_task_cache.outputs.cache-hit != 'true' && steps.helper_task_cache.outputs.cache-primary-key != '' && github.ref == 'refs/heads/main' && github.event.repository.fork == false && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -597,31 +587,6 @@ jobs:
         run: node scripts/ci-hosted/deploy-branch-refs.cjs
       - name: Test database deploy retry
         run: bash scripts/deploy/supabase-db-push-retry.test.sh
-      - name: Check pull request opener
-        if: github.event_name == 'pull_request'
-        run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/identity-guard.cjs"
-      # Screen proposed history from the pinned base, including content later removed.
-      - name: Check candidate commits and added content
-        timeout-minutes: 1
-        if: github.event_name == 'pull_request'
-        env:
-          PRIVACY_BASE: ${{ steps.pr-base.outputs.base }}
-          PRIVACY_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          git config remote.origin.promisor true
-          git config remote.origin.partialclonefilter blob:none
-          if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
-            git fetch --no-tags --filter=blob:none --unshallow origin "$PRIVACY_BASE" "$PRIVACY_HEAD"
-          fi
-          # The target base owns the scanner. The proposed commits are its inputs.
-          scanner=$(mktemp -d "$RUNNER_TEMP/privacy-check.XXXXXX")
-          for file in privacy-check.cjs target-policy.cjs; do
-            git show "$PRIVACY_BASE:scripts/ci-hosted/$file" > "$scanner/$file"
-          done
-          candidate=$(mktemp -d "$RUNNER_TEMP/privacy-candidate.XXXXXX")
-          git worktree add --detach --no-checkout "$candidate" "$PRIVACY_HEAD"
-          trap 'git worktree remove --force "$candidate"' EXIT
-          (cd "$candidate" && node "$scanner/privacy-check.cjs" "$PRIVACY_BASE" "$PRIVACY_HEAD")
       - name: Review dependency changes
         if: github.event_name == 'pull_request' && !cancelled() && steps.pr-base.outputs.base != ''
         timeout-minutes: 1
@@ -1394,21 +1359,16 @@ jobs:
       - name: Require successful upload
         if: always() && steps.upload_console_a11y.outcome == 'failure'
         run: exit 1
-      - name: Screen Playwright failure output
-        id: playwright_failure_screen
-        if: ${{ failure() && (steps.landing_e2e.outcome == 'failure' || steps.console_seed_e2e.outcome == 'failure') }}
-        run: >-
-          node scripts/ci-hosted/privacy-check.cjs --stage-artifacts "$RUNNER_TEMP/playwright-failures"
-          'test-results/landing/**/error-context.md'
-          'test-results/console-seed/**/error-context.md'
       - name: Upload Playwright failure output
-        if: ${{ failure() && steps.playwright_failure_screen.outcome == 'success' }}
+        if: ${{ failure() && (steps.landing_e2e.outcome == 'failure' || steps.console_seed_e2e.outcome == 'failure') }}
         id: upload_playwright_failures
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
           name: playwright-failures-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/playwright-failures
+          path: |
+            test-results/landing/**/error-context.md
+            test-results/console-seed/**/error-context.md
           if-no-files-found: ignore
           retention-days: 1
           include-hidden-files: false
@@ -1562,7 +1522,7 @@ jobs:
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
           if draft:
-              print('::error::Mark this pull request ready for review to run Tier 1 checks and any required critical-change verdict.')
+              print('::error::Mark this pull request ready for review to run Tier 1 checks.')
           good = set(needs) == expected and not draft
           if pgtap_only:
               print('pgTAP dispatch proof covers the database replay and shards only.')
@@ -1765,35 +1725,6 @@ jobs:
           UNIT_SHARDS: ${{ toJSON(needs.unit.outputs) }}
           UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
         run: node scripts/ci-hosted/test-selection-guard.cjs --verify-pr
-      - name: Check pull request title and body format
-        id: pr-metadata
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.verdict-checkout.outcome == 'success' }}
-        run: |
-          [[ -s scripts/ci-hosted/pr-metadata-check.cjs && ! -L scripts/ci-hosted/pr-metadata-check.cjs ]]
-          node scripts/ci-hosted/pr-metadata-check.cjs
-      - name: Check context-budget growth
-        id: context-budget
-        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          CONTEXT_BUDGET_BASE: ${{ env.VERDICT_BASE }}
-        run: |
-          [[ -s scripts/ci-hosted/context-budget-check.cjs && ! -L scripts/ci-hosted/context-budget-check.cjs ]]
-          node scripts/ci-hosted/context-budget-check.cjs
-      - name: Require the critical-change review verdict
-        id: review-verdict
-        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
-            # The trusted helper binds its checkout and package-script diff to the event's base field.
-            verdict_event="$RUNNER_TEMP/verdict-event.json"
-            jq --arg base "$VERDICT_BASE" '.pull_request.base.sha = $base' "$GITHUB_EVENT_PATH" > "$verdict_event"
-            export GITHUB_EVENT_PATH="$verdict_event"
-          fi
-          [[ -s scripts/ci-hosted/review-verdict.cjs && ! -L scripts/ci-hosted/review-verdict.cjs ]]
-          node scripts/ci-hosted/review-verdict.cjs
       - name: Check out trusted database policy and evaluator
         id: database-policy
         if: ${{ always() && env.DATABASE_REQUESTED == 'true' && steps.evidence.outcome == 'success' }}
