@@ -25,7 +25,7 @@ function npmScript(name, prefix) {
 }
 // Console V2 visual baselines render in the Playwright image for the lockfile version, pinned by digest,
 // so local, PR, nightly and regeneration runs share one Chromium build, system libraries and font set.
-const visualImage = 'mcr.microsoft.com/playwright:v1.65.1-noble@sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9';
+const visualImage = 'mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e';
 const visualWorkspace = 'apps/console-v2';
 const visualSnapshots = `${visualWorkspace}/tests/visual/**/*-snapshots/*.png`;
 function visualPreflight() {
