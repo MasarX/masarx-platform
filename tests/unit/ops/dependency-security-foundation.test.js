@@ -62,10 +62,10 @@ describe('dependency security foundation', () => {
       'brace-expansion': '5.0.12',
       'smol-toml': '1.9.0',
     });
-    expect(root.overrides.axios).toBe('1.20.0');
+    expect(root.overrides.axios).toBe('1.21.0');
     expect(root.overrides['fast-uri']).toBe('3.1.9');
     expect(root.overrides.uuid).toBe('11.1.1');
-    expect(root.overrides['postcss-selector-parser@^7.0.0']).toBe('7.1.6');
+    expect(root.overrides['postcss-selector-parser@^7.0.0']).toBe('7.1.8');
     expect(root.overrides).not.toHaveProperty('postcss-selector-parser');
     expect(root.overrides['@storybook/builder-webpack5@10.6.x']).toEqual({
       'webpack-dev-middleware': '7.4.6',
@@ -128,12 +128,12 @@ describe('dependency security foundation', () => {
     expect(versionsForLockPackage(lock, 'postcss').every((version) => semver.gte(version, '8.5.33'))).toBe(true);
     expect(versionsForLockPackage(lock, 'sharp').every((version) => semver.gte(version, '0.35.5'))).toBe(true);
     for (const [packageName, floor] of [
-      ['axios', '1.20.0'],
+      ['axios', '1.21.0'],
       ['compression', '1.8.2'],
       ['esbuild', '0.28.2'],
       ['fast-uri', '3.1.9'],
       ['handlebars', '4.7.10'],
-      ['postcss-selector-parser', '7.1.6'],
+      ['postcss-selector-parser', '7.1.8'],
       ['shell-quote', '1.11.0'],
       ['source-map-js', '1.2.2'],
       ['undici', '6.29.1'],
