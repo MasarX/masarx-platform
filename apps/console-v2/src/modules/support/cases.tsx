@@ -29,7 +29,7 @@
 // now > sla_due_at). The same helper drives the queue chip and the KPI
 // counter so there is a single source of truth.
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -66,7 +66,27 @@ import { getLookups } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
 import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
-import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
+import {
+  publicTrackingContactInfo,
+  publicTrackingContactKindLabel,
+  supportCaseSubject,
+  supportMessageAuthorName,
+} from './public-tracking-contact';
+import {
+  formatPayloadValue,
+  humanizeKey,
+  shortReference,
+  type PublicTrackingReviewDecision,
+  type PublicTrackingReviewInfo,
+} from './support-case-format';
+
+// The public tracking review and contact panels only show on public tracking cases, so they load on demand.
+const PublicTrackingReviewPanel = lazy(() =>
+  import('./public-tracking-panels').then((m) => ({ default: m.PublicTrackingReviewPanel })),
+);
+const PublicTrackingContactPanel = lazy(() =>
+  import('./public-tracking-panels').then((m) => ({ default: m.PublicTrackingContactPanel })),
+);
 
 // ─── Strict canonical lookup resolvers (NO fallback constants) ────────────
 //
@@ -288,22 +308,6 @@ function initialsOf(name: string): string {
   return trimmed.slice(0, 2).toUpperCase();
 }
 
-function humanizeKey(value: string): string {
-  return value
-    .replace(/[._-]+/g, ' ')
-    .replace(/\b\w/g, (m) => m.toUpperCase());
-}
-
-function shortReference(value: unknown): string {
-  const raw = String(value ?? '').trim();
-  if (!raw) return 'none';
-  if (/^[a-z]+_[a-z0-9_]+$/i.test(raw)) {
-    return raw.split('_').filter(Boolean).at(-1) ?? raw.slice(-6);
-  }
-  if (raw.length <= 12) return raw;
-  return `${raw.slice(0, 4)}...${raw.slice(-6)}`;
-}
-
 /** `kind` is already translated by the caller. */
 function operatorReference(t: Translate, kind: string, value: unknown): string {
   return fill(t('supportCases.operatorReference.kindRef'), { kind, ref: shortReference(value) });
@@ -402,30 +406,6 @@ function supportShipmentFallback(row: ShipmentRow | null): Partial<Shipment> | n
 function formatScopeLabel(value: string | null | undefined, t: Translate): string {
   if (!value) return t('supportCases.formatScopeLabel.tenantPolicy');
   return fill(t('supportCases.formatScopeLabel.scopePolicy'), { scope: humanizeKey(value) });
-}
-
-function formatPayloadValue(key: string, value: unknown, t: Translate, tCount: TranslateCount): string {
-  if (value == null || value === '') return t('supportCases.formatPayloadValue.notSet');
-  void key;
-  if (typeof value === 'object') return formatPayloadCount(value, tCount);
-  return String(value);
-}
-
-type PublicTrackingReviewDecision = 'approved' | 'rejected';
-
-interface PublicTrackingReviewInfo {
-  source: string;
-  requestType: string | null;
-  outcome: string | null;
-  channel: string | null;
-  trackingNumber: string | null;
-  shipmentStatus: string | null;
-  changeSummary: string | null;
-  changedFields: string[];
-  reviewTaskId: string | null;
-  beforeSnapshot: Record<string, unknown> | null;
-  requestedSnapshot: Record<string, unknown> | null;
-  currentSnapshot: Record<string, unknown> | null;
 }
 
 function metadataRecord(row: SupportCaseRow | DecoratedSupportCase): Record<string, unknown> {
@@ -1560,7 +1540,7 @@ export function SupportCasesModule() {
   function openDetailDrawer() {
     if (!activeCase) return;
     drawer.open({
-      title: fill(t('supportCases.supportCasesModule.caseSubject'), { subject: String(activeCase.subject) }),
+      title: fill(t('supportCases.supportCasesModule.caseSubject'), { subject: supportCaseSubject(activeCase, t) }),
       size: 'xl',
       body: (
         <DetailDrawerBody
@@ -1977,6 +1957,8 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
   const fallbackAssignee = users.find((u) => u.id === row.assigned_to) ?? null;
   const assigneeLabel = row.assignee_label ?? fallbackAssignee?.name ?? null;
   const publicTrackingReview = publicTrackingReviewInfo(row);
+  const publicTrackingContact = publicTrackingContactInfo(row);
+  const subject = supportCaseSubject(row, t);
   return (
     <button
       type="button"
@@ -2023,6 +2005,9 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
             size="xs"
           />
         ) : null}
+        {publicTrackingContact ? (
+          <Chip label={publicTrackingContactKindLabel(publicTrackingContact.kind, t)} kind="info" size="xs" />
+        ) : null}
         <span style={{ flex: 1 }} />
         <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
           {fmtRelative(row.opened_at, now.getTime())}
@@ -2037,9 +2022,9 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
         }}
-        title={row.subject}
+        title={subject}
       >
-        {row.subject}
+        {subject}
       </div>
       <div
         style={{
@@ -2080,128 +2065,6 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
 }
 
 // ─── Pane: Thread (middle) ───────────────────────────────────────────────
-
-interface PublicTrackingReviewPanelProps {
-  review: PublicTrackingReviewInfo;
-  compact?: boolean;
-  canAct: boolean;
-  reason?: string;
-  onReasonChange?: (value: string) => void;
-  onReview?: (decision: PublicTrackingReviewDecision) => Promise<boolean | void> | boolean | void;
-}
-
-function PublicTrackingReviewPanel({
-  review,
-  compact = false,
-  canAct,
-  reason = '',
-  onReasonChange,
-  onReview,
-}: PublicTrackingReviewPanelProps) {
-  const { t, fmtList, tCount } = useI18n();
-  const rows: KvRow[] = [
-    { key: 'tracking', label: t('supportCases.publicTrackingReviewPanel.tracking'), value: review.trackingNumber, mono: true },
-    { key: 'type', label: t('supportCases.publicTrackingReviewPanel.request'), value: review.requestType ? humanizeKey(review.requestType) : null },
-    { key: 'channel', label: t('supportCases.publicTrackingReviewPanel.channel'), value: review.channel ? humanizeKey(review.channel) : null },
-    { key: 'outcome', label: t('supportCases.publicTrackingReviewPanel.outcome'), value: review.outcome ? humanizeKey(review.outcome) : null },
-    { key: 'shipment_status', label: t('supportCases.publicTrackingReviewPanel.shipment'), value: review.shipmentStatus ? humanizeKey(review.shipmentStatus) : null },
-    { key: 'changed', label: t('supportCases.publicTrackingReviewPanel.changed'), value: review.changedFields.length ? fmtList(review.changedFields.map(humanizeKey)) : null },
-  ];
-  const snapshotRows = [
-    { label: t('supportCases.publicTrackingReviewPanel.before'), value: review.beforeSnapshot },
-    { label: t('supportCases.publicTrackingReviewPanel.requested'), value: review.requestedSnapshot },
-    { label: t('supportCases.publicTrackingReviewPanel.current'), value: review.currentSnapshot },
-  ].filter((row) => row.value);
-  return (
-    <div
-      className="insight-card"
-      data-testid="public-tracking-review-panel"
-      style={{
-        display: 'grid',
-        gap: 8,
-        margin: compact ? '0 14px 10px' : '0 0 14px',
-        borderColor: review.outcome === 'pending_review' ? 'var(--warn)' : 'var(--line)',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <span className="insight-card__label">{t('supportCases.publicTrackingReviewPanel.publicTrackingReview')}</span>
-        <Chip
-          label={review.outcome ? humanizeKey(review.outcome) : t('supportCases.publicTrackingReviewPanel.publicTracking')}
-          kind={review.outcome === 'pending_review' ? 'warn' : 'good'}
-          size="xs"
-        />
-        {review.reviewTaskId ? (
-          <Chip label={fill(t('supportCases.publicTrackingReviewPanel.taskValue'), { value: String(shortReference(review.reviewTaskId)) })} kind="info" size="xs" />
-        ) : null}
-      </div>
-      {review.changeSummary ? (
-        <div data-testid="public-tracking-review-summary" style={{ fontSize: 12 }}>
-          {review.changeSummary}
-        </div>
-      ) : null}
-      <KvGrid rows={rows} />
-      {!compact && snapshotRows.length > 0 ? (
-        <div
-          data-testid="public-tracking-review-snapshots"
-          style={{ display: 'grid', gap: 6, fontSize: 11 }}
-        >
-          {snapshotRows.map((row) => (
-            <div key={row.label}>
-              <div className="eyebrow">{row.label}</div>
-              <div className="mono" style={{ whiteSpace: 'pre-wrap' }}>
-                {formatPayloadValue(row.label, row.value, t, tCount)}
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {canAct ? (
-        <div style={{ display: 'grid', gap: 8 }} data-testid="public-tracking-review-actions">
-          <label style={{ display: 'grid', gap: 4, fontSize: 11 }}>
-            <span className="eyebrow">{t('supportCases.publicTrackingReviewPanel.reviewReason')}</span>
-            <textarea
-              value={reason}
-              onChange={(event) => onReasonChange?.(event.target.value)}
-              placeholder={t('supportCases.publicTrackingReviewPanel.optionalReviewerNote')}
-              rows={compact ? 2 : 3}
-              style={{
-                resize: 'vertical',
-                minHeight: compact ? 48 : 64,
-                border: '1px solid var(--line)',
-                borderRadius: 6,
-                background: 'var(--paper-2)',
-                color: 'var(--ink)',
-                padding: '6px 8px',
-              }}
-            />
-          </label>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Button
-              label={t('supportCases.publicTrackingReviewPanel.approveChange')}
-              iconName="check"
-              kind="primary"
-              size="sm"
-              capability={CAP.MANUAL_REVIEW_RESOLVE}
-              onClick={() => {
-                void Promise.resolve(onReview?.('approved')).catch(() => undefined);
-              }}
-            />
-            <Button
-              label={t('supportCases.publicTrackingReviewPanel.rejectChange')}
-              iconName="x"
-              kind="danger"
-              size="sm"
-              capability={CAP.MANUAL_REVIEW_RESOLVE}
-              onClick={() => {
-                void Promise.resolve(onReview?.('rejected')).catch(() => undefined);
-              }}
-            />
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 interface ThreadPaneProps {
   caseRow: DecoratedSupportCase | null;
@@ -2278,10 +2141,12 @@ function ThreadPane({
   const threadMessages: ThreadMessage[] = messages.map((m) => {
     const proj = messageDirectoryById.get(m.id);
     const role = (proj?.author_role ?? m.author_role) as MessageRole;
-    const name =
+    const name = supportMessageAuthorName(
       proj?.author_label ??
-      m.author_name ??
-      operatorReference(t, m.author_user_id ? t('supportCases.threadPane.user') : t('supportCases.threadPane.actor'), m.author_user_id ?? role);
+        m.author_name ??
+        operatorReference(t, m.author_user_id ? t('supportCases.threadPane.user') : t('supportCases.threadPane.actor'), m.author_user_id ?? role),
+      t,
+    );
     return {
       id: m.id,
       at: String(proj?.sent_at ?? m.sent_at ?? m.created_at ?? new Date().toISOString()),
@@ -2302,6 +2167,8 @@ function ThreadPane({
     caseRow.priority !== escalationTargetPriority;
   const canReopenCase = caseRow.effective_is_resolved;
   const reviewInfo = publicTrackingReviewInfo(caseRow);
+  const contactInfo = publicTrackingContactInfo(caseRow);
+  const subject = supportCaseSubject(caseRow, t);
 
   return (
     <section
@@ -2328,10 +2195,10 @@ function ThreadPane({
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <h3
             style={{ fontSize: 14, margin: 0, flex: 1, minWidth: 0 }}
-            title={caseRow.subject}
+            title={subject}
             data-testid="support-thread-subject"
           >
-            {caseRow.subject}
+            {subject}
           </h3>
           {(() => {
             const r = lookupRow('support_case_status', caseRow.status);
@@ -2473,6 +2340,8 @@ function ThreadPane({
         </div>
       </header>
 
+      <Suspense fallback={null}>
+      {contactInfo ? <PublicTrackingContactPanel contact={contactInfo} compact /> : null}
       {reviewInfo ? (
         <PublicTrackingReviewPanel
           review={reviewInfo}
@@ -2488,6 +2357,7 @@ function ThreadPane({
           }}
         />
       ) : null}
+      </Suspense>
 
       <div
         style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}
@@ -2905,6 +2775,7 @@ function DetailDrawerBody({
 }: DetailDrawerBodyProps) {
   const { t, tCount } = useI18n();
   const reviewInfo = publicTrackingReviewInfo(caseRow);
+  const contactInfo = publicTrackingContactInfo(caseRow);
   // W26 — prefer the projection's author_label for the attachment "from"
   // breadcrumb so the drawer renders the canonical user name resolution
   // (users.full_name OR actor_system OR 'system') consistently with the
@@ -2913,13 +2784,13 @@ function DetailDrawerBody({
     const out: Array<{ id: string; name: string; href?: string; from: string }> = [];
     for (const m of messages) {
       const proj = messageDirectoryById.get(m.id);
-      const from = proj?.author_label ?? m.author_name;
+      const from = supportMessageAuthorName(proj?.author_label ?? m.author_name, t);
       for (const a of m.attachments ?? []) {
         out.push({ ...a, from });
       }
     }
     return out;
-  }, [messages, messageDirectoryById]);
+  }, [messages, messageDirectoryById, t]);
 
   const timelineEvents: TimelineEvent[] = useMemo(
     () =>
@@ -2990,10 +2861,12 @@ function DetailDrawerBody({
   const threadMessages: ThreadMessage[] = messages.map((m) => {
     const proj = messageDirectoryById.get(m.id);
     const role = (proj?.author_role ?? m.author_role) as MessageRole;
-    const name =
+    const name = supportMessageAuthorName(
       proj?.author_label ??
-      m.author_name ??
-      operatorReference(t, m.author_user_id ? t('supportCases.detailDrawerBody.user') : t('supportCases.detailDrawerBody.actor'), m.author_user_id ?? role);
+        m.author_name ??
+        operatorReference(t, m.author_user_id ? t('supportCases.detailDrawerBody.user') : t('supportCases.detailDrawerBody.actor'), m.author_user_id ?? role),
+      t,
+    );
     return {
       id: m.id,
       at: String(proj?.sent_at ?? m.sent_at ?? m.created_at ?? new Date().toISOString()),
@@ -3018,12 +2891,15 @@ function DetailDrawerBody({
         }}
       >
         <div>
-          {reviewInfo ? (
-            <PublicTrackingReviewPanel
-              review={reviewInfo}
-              canAct={false}
-            />
-          ) : null}
+          <Suspense fallback={null}>
+            {contactInfo ? <PublicTrackingContactPanel contact={contactInfo} /> : null}
+            {reviewInfo ? (
+              <PublicTrackingReviewPanel
+                review={reviewInfo}
+                canAct={false}
+              />
+            ) : null}
+          </Suspense>
           <h4 className="eyebrow" style={{ marginBottom: 6 }}>
             {t('supportCases.detailDrawerBody.conversation')}
           </h4>

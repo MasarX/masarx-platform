@@ -81,7 +81,6 @@ type ActionCard = {
   label: string;
   description: string | null;
   href: string;
-  capability: string | null;
   allowed: boolean;
 };
 
@@ -257,16 +256,14 @@ function buildActionCards(
     .map((command) => {
       const href = resolveDashboardCommandHref(command, appBasePath, appKey);
       if (!href) return null;
-      const capability = command.capability ?? null;
       const allowed =
-        hasCapability(capabilities, capability) &&
+        hasCapability(capabilities, command.capability ?? null) &&
         commandResourceReadAllowed(command, readRegistry, capabilities);
       return {
         key: command.key,
         label: command.label ?? command.key,
         description: command.description ?? null,
         href,
-        capability,
         allowed,
       };
     })
@@ -345,6 +342,10 @@ export async function DashboardPage({
   onboarding,
 }: DashboardPageProps) {
   const t = createUiTranslator("ui.dashboard", { locale, messages });
+  // The configured app name is English; the catalog names each app in the page's language (#2600).
+  const title = t("title", {
+    appLabel: t.has(`appLabels.${appKey}`) ? t(`appLabels.${appKey}`) : appLabel,
+  });
   let hasSession = false;
   try {
     const { user } = await getVerifiedUser({ allowCookieSet: false });
@@ -391,7 +392,7 @@ export async function DashboardPage({
     return (
       <PageContainer className="space-y-6">
         <PageHeader
-          title={t("title", { appLabel })}
+          title={title}
           description={t("subtitle")}
         />
         <ContextNotice
@@ -514,6 +515,7 @@ export async function DashboardPage({
     capabilities,
     resourceCounts,
     maxLanes: dashboardConfig.maxMetrics,
+    locale,
   });
   const commandCenterSummary = buildDashboardCommandCenterSummary({
     lanes: commandCenterLanes,
@@ -628,7 +630,7 @@ export async function DashboardPage({
       data-testid={buildTestId(testIdPrefix, "ready")}
     >
       <PageHeader
-        title={t("title", { appLabel })}
+        title={title}
         description={t("subtitle")}
       />
       {onboarding && onboardingSteps.length > 0
@@ -655,7 +657,7 @@ export async function DashboardPage({
               <>
                 {" "}
                 <a
-                  className={`font-semibold text-ui-accent underline-offset-4 hover:underline ${focusRingClasses}`}
+                  className={`font-semibold text-ui-accent underline underline-offset-4 ${focusRingClasses}`}
                   href={firstViewablePage.href}
                 >
                   {t("commandCenter.viewOnlyOpen", {
@@ -801,14 +803,6 @@ export async function DashboardPage({
                       })}
                     </div>
                   ) : null}
-                  {lane.capability ? (
-                    <div className="mt-3 text-xs text-ui-muted">
-                      {t("commandCenter.lanes.capability")}{" "}
-                      <span className="font-mono text-ui-ink">
-                        {lane.capability}
-                      </span>
-                    </div>
-                  ) : null}
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     {laneHref && !disabled ? (
                       <Button asChild variant="ghost">
@@ -894,14 +888,6 @@ export async function DashboardPage({
                       : t("actionRestricted")}
                   </Badge>
                 </div>
-                {action.capability ? (
-                  <div className="mt-3 text-xs text-ui-muted">
-                    {t("actionCapabilityLabel")}{" "}
-                    <span className="font-mono text-ui-ink">
-                      {action.capability}
-                    </span>
-                  </div>
-                ) : null}
                 {action.allowed ? (
                   <div className="mt-4">
                     <Button asChild>

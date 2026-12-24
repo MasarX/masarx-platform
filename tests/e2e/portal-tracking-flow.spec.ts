@@ -169,6 +169,18 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       }
     });
     await check("own-open", () => expect(open).toHaveAttribute("href", `/resources/shipments?id=${fixture.ownId}`));
+    await check("own-arabic-copy", async () => {
+      // The generated tracking number is the only Latin data in this one-match fixture.
+      const tracking = page.getByTestId("portal-tracking-ready");
+      await expect(tracking).toContainText(PENDING_AR);
+      const copy = await tracking.evaluate((root) => [
+        root.textContent,
+        ...Array.from(root.querySelectorAll("[aria-label], [placeholder], [title]"), (el) =>
+          ["aria-label", "placeholder", "title"].map((name) => el.getAttribute(name)).join(" ")
+        ),
+      ]);
+      expect(copy.join("\n").replaceAll(reference, "")).not.toMatch(/\p{Script=Latin}/u);
+    });
     await check("own-no-table", async () => {
       await expect(result).toHaveCount(0);
       await expect(trackingCells).toHaveCount(0);
