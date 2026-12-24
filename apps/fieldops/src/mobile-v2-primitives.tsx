@@ -436,7 +436,7 @@ export function FxChip(props: FxChipProps): React.ReactElement {
 // ---------------------------------------------------------------------------
 // FxChipButton — pressable pill for filter / sort / group toolbars. Port of
 // the design `ChipBtn` (flow-route.jsx / flow-tasks.jsx): a rounded-999 pill
-// with a leading icon. `active` swaps to the chrome fill; `accent` tone uses
+// with a leading icon. `active` swaps to the accent fill; `accent` tone uses
 // the soft accent fill. Distinct from `FxChip` (a static, non-pressable
 // status pill) — this one carries an action.
 // ---------------------------------------------------------------------------
@@ -455,8 +455,8 @@ export function FxChipButton(props: FxChipButtonProps): React.ReactElement {
   const t = props.theme;
   const isActive = props.active === true;
   const isAccent = props.tone === "accent";
-  const bg = isActive ? t.chrome : isAccent ? t.accentSoft : t.surface;
-  const fg = isActive ? t.onChrome : isAccent ? t.accent : t.ink;
+  const bg = isActive ? t.accent : isAccent ? t.accentSoft : t.surface;
+  const fg = isActive ? t.accentInk : isAccent ? t.accent : t.ink;
   const bd = isActive ? "transparent" : isAccent ? "transparent" : t.border;
   return (
     <Pressable
