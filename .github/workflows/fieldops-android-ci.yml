@@ -25,6 +25,8 @@ jobs:
       contents: read
       checks: read
       actions: read
+      # Reads the merged pull request behind the commit when no signed build is stored.
+      pull-requests: read
     outputs:
       commit: ${{ steps.source.outputs.commit }}
       tree: ${{ steps.source.outputs.tree }}
@@ -43,7 +45,8 @@ jobs:
           commit=$(git rev-parse HEAD)
           tree=$(git rev-parse 'HEAD^{tree}')
           test "$commit" = "$GITHUB_SHA"
-          bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$commit" gh
+          bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$commit" gh ||
+            bash scripts/ops/mobile/fieldops-apk-bootstrap-gate.sh "$GITHUB_REPOSITORY" "$commit"
           printf 'commit=%s\ntree=%s\n' "$commit" "$tree" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
