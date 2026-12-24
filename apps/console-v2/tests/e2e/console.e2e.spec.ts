@@ -81,9 +81,9 @@ test('Story 01B @live-readiness - Tenant readiness proves onboarding defaults be
   await expect(page.locator('[data-testid="onboarding-readiness-status"]')).toBeVisible({
     timeout: 10_000,
   });
-  await expect(page.locator('.section-eyebrow').filter({ hasText: 'Settings defaults' })).toBeVisible();
-  await expect(page.locator('.section-eyebrow').filter({ hasText: 'Workflow bindings' })).toBeVisible();
-  await expect(page.locator('.section-eyebrow').filter({ hasText: 'Integration plugins' })).toBeVisible();
+  await expect(page.getByTestId('onboarding-readiness-checklist').getByRole('heading', { name: 'Settings defaults', exact: true })).toBeVisible();
+  await expect(page.getByTestId('onboarding-readiness-checklist').getByRole('heading', { name: 'Workflow bindings', exact: true })).toBeVisible();
+  await expect(page.getByTestId('onboarding-readiness-checklist').getByRole('heading', { name: 'Integration plugins', exact: true })).toBeVisible();
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -477,6 +477,8 @@ test('Story 07 · Tenant signup — approve fires tenant-signup-review', async (
 }) => {
   await gotoSurfaceBySidebar(page, /Organizations & requests/i, '/platform/organizations');
 
+  await page.getByTestId('organizations-tab-requests').click();
+
   // Filter to pending signups so the row we click has an enabled Approve
   // button (rows already approved/rejected disable both review actions).
   const pendingTab = page.locator('[data-testid="signup-status-pending"]');
@@ -485,22 +487,13 @@ test('Story 07 · Tenant signup — approve fires tenant-signup-review', async (
   await expect(pendingTab).toHaveClass(/\bis-active\b/);
 
   // Click the first pending signup row to open the review drawer.
-  // The signup table renders below the orgs table — find within the page
-  // shell rather than first-table-only.
-  const signupRow = page.locator('[data-testid="signup-status-pending"]').first();
-  // Re-resolve by clicking the row in the second DataTable (signup queue).
-  // The simplest selector: target a row inside the drawer-opening table that
-  // also contains "pending" text.
-  const tables = page.locator('.dt__table tbody');
-  const signupTable = tables.nth(1); // orgs is .nth(0), signups is .nth(1)
-  const firstSignup = signupTable.locator('tr').first();
+  const firstSignup = page.locator('.dt__table tbody tr').first();
   await expect(firstSignup, 'Expected at least one signup row').toBeVisible();
   await firstSignup.click();
 
   // Capability gate — Approve is gated on tenant_signup_requests.review.
   // The drawer renders the action.
   const approveBtn = await expectButtonEnabled(page, /^Approve(?: request)?$/);
-  void signupRow; // selector kept above for readability
   await approveBtn.click();
 
   await expectToastWithRpc(page, 'tenant-signup-review');
@@ -512,7 +505,7 @@ test('Story 07 · Tenant signup — approve fires tenant-signup-review', async (
     timeout: 15_000,
   });
   await expect(page.getByRole('heading', { name: /Onboarding readiness/i })).toBeVisible();
-  await expect(page.getByLabel('Scope reference')).toContainText('Tenant scope');
+  await expect(page.getByLabel('Item', { exact: true })).toContainText('Tenant scope');
 });
 
 // ───────────────────────────────────────────────────────────────────────────

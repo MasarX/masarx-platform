@@ -49,7 +49,7 @@ import { SessionsList } from '@/components/SessionsList';
 import { useModal } from '@/hooks/useOverlay';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP, formatCapabilityLabel } from '@/lib/capabilities';
-import { catalogLabel, policyScopeLabel } from '@/lib/decision-labels';
+import { catalogLabel } from '@/lib/decision-labels';
 import {
   useCompleteResourceList,
   useResourceList,
@@ -71,6 +71,7 @@ import { readAuthorizedTenantOrganizationOverride } from '@/lib/scope-url';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { fill, fillNodes, useFmtFields, useI18n, type Translate } from '@/lib/i18n';
 import { formatRoleName, roleDisplayName } from '@masarx/config';
+import { settingLevel } from './setting-labels';
 
 // Canonical user projection — mirrors public.users column shape (only the
 // columns surfaced to the operator UI; the production projection includes
@@ -153,8 +154,8 @@ function userColumns(t: Translate): DataTableColumn<UserRow>[] {
       label: t('platformUsers.usersModule.scope'),
       sortable: true,
       filterable: true,
-      searchText: (row) => (row.access_scope_type ? policyScopeLabel(row.access_scope_type, t) : ''),
-      render: (raw) => (raw ? policyScopeLabel(raw, t) : '—'),
+      searchText: (row) => (row.access_scope_type ? settingLevel(String(row.access_scope_type ?? ''), t) : ''),
+      render: (raw) => (raw ? settingLevel(String(raw ?? ''), t) : '—'),
     },
     // The record shows the ID; the list can show it from Columns.
     { key: 'access_scope_id', label: t('platformUsers.usersModule.scopeId'), mono: true, sortable: true, filterable: true, hidden: true },
@@ -449,7 +450,7 @@ function ProfileTab({
     {
       key: 'access_scope_type',
       label: t('platformUsers.profileTab.accessScope'),
-      value: user.access_scope_type ? policyScopeLabel(user.access_scope_type, t) : '—',
+      value: user.access_scope_type ? settingLevel(String(user.access_scope_type ?? ''), t) : '—',
       editable: false,
     },
     {

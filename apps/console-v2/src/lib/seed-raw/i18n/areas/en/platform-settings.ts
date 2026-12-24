@@ -96,6 +96,7 @@ const messages = {
       General: 'Other',
     },
     levelName: {
+      platform: 'Platform',
       global: 'Global',
       tenant: 'Tenant',
       client: 'Client',

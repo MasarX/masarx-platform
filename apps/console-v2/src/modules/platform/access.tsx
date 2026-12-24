@@ -35,6 +35,7 @@ import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { useModal, useDrawer } from '@/hooks/useOverlay';
 import { useIdentity } from '@/lib/identity';
+import { catalogLabel } from '@/lib/decision-labels';
 import {
   CAP,
   formatCapabilityLabel,
@@ -61,6 +62,10 @@ import { CapabilityEvalDrilldown } from '@/components/CapabilityEvalDrilldown';
 import { readAuthorizedConsoleScopeOverride } from '@/lib/scope-url';
 import { fill, fillNodes, useFmtFields, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatRoleName, roleDisplayName, type RoleNameSource } from '@masarx/config';
+import { buildMatrixRoles, matrixPermissions, type AccessDecision, type MatrixRole, type PolicyDenyRule, type PolicyRoleRule } from './access-matrix';
+import { AccessLadder, AccessRoleMatrix, AccessWhy, type MatrixPerson } from './access-role-matrix';
+import { settingLevel } from './setting-labels';
+import { ModuleTabPanel, ModuleTabs, type ModuleTab } from './module-tabs';
 
 interface PolicyCapability {
   key: string;
@@ -75,6 +80,8 @@ interface PolicyResourceMapEntry {
 interface AccessControlPolicyBody {
   capabilities?: PolicyCapability[];
   resource_map?: Record<string, PolicyResourceMapEntry>;
+  roles?: PolicyRoleRule[];
+  denies?: PolicyDenyRule[];
 }
 
 function accessResourceLabel(value: string, t: Translate): string {
@@ -88,13 +95,21 @@ function accessResourceLabel(value: string, t: Translate): string {
     .replace(/\b\w/g, (match) => match.toUpperCase());
 }
 
-function accessScopeLabel(value: string | null | undefined, t: Translate): string {
-  return accessResourceLabel(value ?? 'global', t);
+function requestStatusLabel(value: unknown, t: Translate): string {
+  return catalogLabel(t, 'platformAccess.requestStatus', value) ?? String(value ?? '');
 }
 
-function accessScopeReferenceLabel(scopeType: string | null | undefined, scopeId: string | null | undefined, t: Translate): ReactNode {
-  if (!scopeId) return t('platformAccess.accessModule.globalDefault');
-  return fillNodes(t('platformAccess.accessModule.scopeReference'), { scope: <bdi>{accessScopeLabel(scopeType, t)}</bdi> });
+/** The plain name, with the code under it for people who search by code. */
+function PermissionLabel({ value }: { value: string | null | undefined }) {
+  const t = useT();
+  return (
+    <span style={{ minWidth: 0, overflowWrap: 'anywhere', fontSize: '12px' }}>
+      <bdi>{formatCapabilityLabel(value, { titleCase: true }, t)}</bdi>
+      <code className="mono" style={{ display: 'block', fontSize: '11px', color: 'var(--ink-2)' }}>
+        <bdi dir="ltr">{value}</bdi>
+      </code>
+    </span>
+  );
 }
 
 function accessQueryErrorHint(error: unknown, fallback: string): string {
@@ -539,17 +554,7 @@ function normalizeTemplateApplyRoles(result: RbacTemplateApplyResult | null): Rb
   return [];
 }
 
-type AccessTabKey = 'policy' | 'roles' | 'assignments' | 'templates' | 'requests';
-
-function accessTabs(t: Translate): Array<{ key: AccessTabKey; label: string }> {
-  return [
-    { key: 'policy', label: t('platformAccess.accessModule.policy') },
-    { key: 'roles', label: t('platformAccess.accessModule.roles') },
-    { key: 'assignments', label: t('platformAccess.accessModule.assignments') },
-    { key: 'templates', label: t('platformAccess.accessModule.templates') },
-    { key: 'requests', label: t('platformAccess.accessModule.requests') },
-  ];
-}
+type AccessTabKey = 'matrix' | 'policy' | 'roles' | 'assignments' | 'templates' | 'requests';
 
 // -----------------------------------------------------------------------------
 // AccessModule — top-level surface with tabbed lifecycle.
@@ -558,7 +563,7 @@ function accessTabs(t: Translate): Array<{ key: AccessTabKey; label: string }> {
 export function AccessModule() {
   const fieldId = useId();
   const t = useT();
-  const { locale } = useI18n();
+  const { locale, fmtDateTime } = useI18n();
   const fmtFields = useFmtFields();
   const tCount = useTCount();
   const fmtNumber = useFmtNumber();
@@ -604,7 +609,7 @@ export function AccessModule() {
   }, [policy?.resource_map]);
 
   const [search, setSearch] = useState('');
-  const [tab, setTab] = useState<AccessTabKey>('policy');
+  const [tab, setTab] = useState<AccessTabKey>('matrix');
   const [templateApplyEvidence, setTemplateApplyEvidence] = useState<RbacTemplateApplyResult | null>(null);
   const [assignmentMutationEvidence, setAssignmentMutationEvidence] =
     useState<RbacAssignmentMutationEvidence | null>(null);
@@ -683,9 +688,9 @@ export function AccessModule() {
       .sort((a, b) => a.ladder_rank - b.ladder_rank)
       .map((r) => ({
         value: r.scope_type,
-        label: r.scope_type.charAt(0).toUpperCase() + r.scope_type.slice(1),
+        label: settingLevel(String(r.scope_type ?? ''), t),
       }));
-  }, [scopeRegistryQuery.data]);
+  }, [scopeRegistryQuery.data, t]);
 
   // W-Cycle-E2 (P2 #13) — `capability_grant_policy` policy. Drives the
   // capability-grant request modal Duration input (default + max hours).
@@ -748,8 +753,10 @@ export function AccessModule() {
   const filteredCaps = useMemo(() => {
     const q = search.toLowerCase();
     if (!q) return policyCaps;
-    return policyCaps.filter((c) => c.toLowerCase().includes(q));
-  }, [policyCaps, search]);
+    return policyCaps.filter(
+      (c) => c.toLowerCase().includes(q) || formatCapabilityLabel(c, { titleCase: true }, t).toLowerCase().includes(q),
+    );
+  }, [policyCaps, search, t]);
 
   const filteredResources = useMemo(() => {
     const q = search.toLowerCase();
@@ -936,7 +943,7 @@ export function AccessModule() {
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
             <Chip label={request.capability_key} kind="neutral" size="xs" className="mono" />
-            <Chip label={request.status} kind={request.status === 'pending' ? 'warn' : 'info'} size="xs" />
+            <Chip label={requestStatusLabel(request.status, t)} kind={request.status === 'pending' ? 'warn' : 'info'} size="xs" />
             <Chip
               label={request.target_user_email ?? request.target_user_full_name ?? request.target_user_id ?? t('platformAccess.accessModule.targetUser')}
               kind="neutral"
@@ -998,6 +1005,66 @@ export function AccessModule() {
 
   const scopePath = access.data?.scope_path ?? [];
   const winningScopeType = access.data?.scope_type ?? 'global';
+
+  const matrixRoles = useMemo(
+    () => buildMatrixRoles(rolesQuery.data?.rows ?? [], rolePermsQuery.data?.rows ?? [], policy?.roles ?? []),
+    [policy?.roles, rolePermsQuery.data, rolesQuery.data],
+  );
+  const matrixPermissionKeys = useMemo(() => matrixPermissions(policyCaps, matrixRoles), [matrixRoles, policyCaps]);
+  // A number shows only once its list has loaded.
+  const loadedCount = (query: { data?: { rows: unknown[] } }) => query.data?.rows.length;
+  const tabs: Array<ModuleTab<AccessTabKey>> = [
+    { key: 'matrix', label: t('platformAccess.matrix.tab') },
+    { key: 'roles', label: t('platformAccess.accessModule.roles'), count: loadedCount(rolesQuery) },
+    { key: 'assignments', label: t('platformAccess.accessModule.assignments'), count: loadedCount(assignmentsQuery) },
+    { key: 'templates', label: t('platformAccess.accessModule.templates'), count: loadedCount(templatesQuery) },
+    { key: 'requests', label: t('platformAccess.accessModule.requests'), count: loadedCount(grantRequestsQuery) },
+    { key: 'policy', label: t('platformAccess.accessModule.policy'), count: access.data ? policyCaps.length : undefined },
+  ];
+
+  const openWhy = (role: MatrixRole, permission: string, decision: AccessDecision) => {
+    const row = (rolesQuery.data?.rows ?? []).find((candidate) => candidate.id === role.row?.id);
+    const people: MatrixPerson[] = userOptions.map((person) => ({
+      id: person.id,
+      label: userPickerLabel(person),
+      scopeType: typeof person.access_scope_type === 'string' ? person.access_scope_type : undefined,
+      scopeId: typeof person.access_scope_id === 'string' ? person.access_scope_id : null,
+    }));
+    drawer.open({
+      title: formatCapabilityLabel(permission, { titleCase: true }, t),
+      size: 'lg',
+      body: (
+        <AccessWhy
+          role={role}
+          permission={permission}
+          decision={decision}
+          steps={scopePath}
+          winner={winningScopeType}
+          holders={(assignmentsQuery.data?.rows ?? [])
+            .filter((assignment) => assignment.role_id === row?.id && !assignment.revoked_at)
+            .map(
+              (assignment) =>
+                assignment.user_full_name ?? assignment.user_email ?? t('platformAccess.accessModule.assignedUser'),
+            )}
+          people={people}
+          waiting={
+            (grantRequestsQuery.data?.rows ?? []).filter(
+              (request) => request.capability_key === permission && request.status === 'pending',
+            ).length
+          }
+          onRequest={() => {
+            drawer.close();
+            requestCapability(permission);
+          }}
+          onOpenRole={row ? () => openRoleDrawer(row) : null}
+          onOpenRequests={() => {
+            drawer.close();
+            setTab('requests');
+          }}
+        />
+      ),
+    });
+  };
 
   // -----------------------------------------------------------------------
   // RBAC mutation handlers — modal/drawer-driven flows.
@@ -1440,7 +1507,7 @@ export function AccessModule() {
             ) : null}
             {lastAssignedAt ? (
               <Chip
-                label={fillNodes(t('platformAccess.accessModule.lastAssigned'), { value: <bdi>{String(lastAssignedAt.slice(0, 10))}</bdi> })}
+                label={fillNodes(t('platformAccess.accessModule.lastAssigned'), { value: <bdi>{fmtDateTime(lastAssignedAt)}</bdi> })}
                 kind="neutral"
                 size="xs"
                 data-testid="rbac-role-drawer-last-assigned"
@@ -1489,12 +1556,10 @@ export function AccessModule() {
                   style={{ padding: '6px 8px', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}
                 >
                   <Dot kind="good" />
-                  <code className="mono" style={{ fontSize: '11px' }}>
-                    {p.permission_value}
-                  </code>
+                  <PermissionLabel value={p.permission_value} />
                   <span style={{ flex: 1 }} />
-                  <span className="mono" style={{ fontSize: '10px', color: 'var(--ink-3)' }}>
-                    {new Date(p.granted_at).toISOString().slice(0, 10)}
+                  <span style={{ fontSize: '11px', color: 'var(--ink-2)' }}>
+                    <bdi>{fmtDateTime(p.granted_at)}</bdi>
                   </span>
                 </li>
               ))
@@ -1591,9 +1656,7 @@ export function AccessModule() {
                   style={{ padding: '6px 8px', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}
                 >
                   <Dot kind="good" />
-                  <code className="mono" style={{ fontSize: '11px' }}>
-                    {permission}
-                  </code>
+                  <PermissionLabel value={permission} />
                 </li>
               ))
             )}
@@ -1684,7 +1747,14 @@ export function AccessModule() {
   ];
 
   const REQUEST_COLUMNS: DataTableColumn<CapabilityGrantRequestRow>[] = [
-    { key: 'capability_key', label: t('platformAccess.accessModule.capability'), mono: true, sortable: true, filterable: true },
+    {
+      key: 'capability_key',
+      label: t('platformAccess.accessModule.capability'),
+      sortable: true,
+      filterable: true,
+      render: (_raw, row) => <PermissionLabel value={row.capability_key} />,
+      searchText: (row) => formatCapabilityLabel(row.capability_key, { titleCase: true }, t),
+    },
     {
       key: 'target_user_email',
       label: t('platformAccess.accessModule.targetUser2'),
@@ -1699,7 +1769,14 @@ export function AccessModule() {
       filterable: true,
       render: (raw, row) => String(raw ?? row.requested_by_full_name ?? row.requested_by ?? t('platformAccess.accessModule.unknownRequester')),
     },
-    { key: 'scope_type', label: t('platformAccess.accessModule.scope'), sortable: true, filterable: true },
+    {
+      key: 'scope_type',
+      label: t('platformAccess.accessModule.scope'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => settingLevel(String(raw ?? ''), t),
+      searchText: (row) => settingLevel(String(row.scope_type ?? ''), t),
+    },
     {
       key: 'status',
       label: t('platformAccess.accessModule.status'),
@@ -1709,7 +1786,7 @@ export function AccessModule() {
         const status = String(raw ?? 'pending');
         return (
           <Chip
-            label={status}
+            label={requestStatusLabel(status, t)}
             kind={status === 'approved' ? 'good' : status === 'denied' ? 'danger' : 'warn'}
             size="xs"
           />
@@ -1735,19 +1812,12 @@ export function AccessModule() {
         ].filter(Boolean) as ReactNode[]}
       />
 
-      {/* Tab strip — stable ordering: policy / roles / assignments / templates */}
-      <div className="dt-toolbar" data-testid="access-tabs">
-        {accessTabs(t).map((entry) => (
-          <button
-            key={entry.key}
-            type="button"
-            className={`dt-tb-view-tab ${tab === entry.key ? 'is-active' : ''}`}
-            onClick={() => setTab(entry.key)}
-            data-testid={`access-tab-${entry.key}`}
-          >
-            {entry.label}
-          </button>
-        ))}
+      <div data-testid="access-tabs">
+        <ModuleTabs idPrefix="access" label={t('platformAccess.matrix.tabs')} tabs={tabs} active={tab} onChange={setTab} />
+      </div>
+      <ModuleTabPanel idPrefix="access" active={tab}>
+      {tab === 'policy' || tab === 'roles' || tab === 'assignments' ? (
+      <div className="dt-toolbar">
         <span className="dt-tb-spacer" />
         {tab === 'policy' ? (
           <div className="dt-tb-search">
@@ -1756,6 +1826,7 @@ export function AccessModule() {
             </span>
             <input
               type="text"
+              aria-label={t('platformAccess.accessModule.filterCapabilitiesResources')}
               placeholder={t('platformAccess.accessModule.filterCapabilitiesResources')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -1792,6 +1863,122 @@ export function AccessModule() {
           </span>
         ) : null}
       </div>
+      ) : null}
+
+      {(tab === 'policy' || tab === 'matrix') && accessRequestEvidence ? (
+        <div
+          className="card"
+          data-testid="access-request-evidence"
+          style={{
+            margin: '8px 16px 16px',
+            padding: '10px 12px',
+            display: 'grid',
+            gap: '8px',
+            borderColor: 'var(--good)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div className="section-eyebrow" style={{ margin: 0 }}>
+                  {t('platformAccess.accessModule.accessRequestConfirmed')}
+            </div>
+            {accessRequestEvidence.status ? (
+              <Chip label={requestStatusLabel(accessRequestEvidence.status, t)} kind="info" size="xs" />
+            ) : null}
+            {accessRequestEvidence.idempotent ? (
+              <Chip label={t('platformAccess.accessModule.existingPendingRequest')} kind="neutral" size="xs" />
+            ) : null}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+            {accessRequestEvidence.capability_key ? (
+              <Chip
+                label={String(accessRequestEvidence.capability_key)}
+                kind="neutral"
+                size="xs"
+                className="mono"
+              />
+            ) : null}
+            {accessRequestEvidence.scope_type ? (
+              <Chip
+                label={fillNodes(t('platformAccess.accessModule.scope2'), { scope_type: <bdi>{settingLevel(String(accessRequestEvidence.scope_type ?? ''), t)}</bdi> })}
+                kind="neutral"
+                size="xs"
+                className="mono"
+              />
+            ) : null}
+            {accessRequestEvidence.capability_grant_request_id ? (
+              <Chip
+                label={fillNodes(t('platformAccess.accessModule.request2'), { capability_grant_request_id: <bdi>{String(accessRequestEvidence.capability_grant_request_id)}</bdi> })}
+                kind="neutral"
+                size="xs"
+                className="mono"
+              />
+            ) : null}
+            {accessRequestEvidence.duration_hours ? (
+              <Chip
+                label={fill(t('platformAccess.accessModule.hRequested'), { duration_hours: String(accessRequestEvidence.duration_hours) })}
+                kind="neutral"
+                size="xs"
+                className="mono"
+              />
+            ) : null}
+            {accessRequestEvidence.correlation_id ? (
+              <Chip
+                label={t('platformAccess.accessModule.referenceRecorded')}
+                kind="info"
+                size="xs"
+                className="mono"
+              />
+            ) : null}
+          </div>
+          {accessRequestEvidence.reason ? (
+            <div className="state__hint mono" style={{ margin: 0 }}>
+              {accessRequestEvidence.reason}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* ------------------------- Tab: Who can do what ------------------------- */}
+      {tab === 'matrix' ? (
+        <div data-testid="access-matrix-pane">
+          {!accessRead ? (
+            <StateView
+              kind="denied"
+              capability={CAP.ACCESS_POLICY_READ}
+              hint={t('platformAccess.accessModule.accessPolicyResolutionRequires')}
+            />
+          ) : access.error || (!access.isLoading && !access.data) ? (
+            <StateView
+              kind="error"
+              title={t('platformAccess.accessModule.accessPolicyUnavailable')}
+              hint={
+                access.error
+                  ? accessQueryErrorHint(access.error, t('platformAccess.accessModule.couldNotLoadAccessPolicy'))
+                  : t('platformAccess.accessModule.theAccessPolicyResolver')
+              }
+            />
+          ) : rolesQuery.error || rolePermsQuery.error ? (
+            <StateView
+              kind="error"
+              title={t('platformAccess.accessModule.accessRolesUnavailable')}
+              hint={accessQueryErrorHint(
+                rolesQuery.error ?? rolePermsQuery.error,
+                t('platformAccess.accessModule.couldNotLoadAccessRoles'),
+              )}
+            />
+          ) : access.isLoading || rolesQuery.isLoading || rolePermsQuery.isLoading ? (
+            <StateView kind="loading" />
+          ) : (
+            <AccessRoleMatrix
+              roles={matrixRoles}
+              permissions={matrixPermissionKeys}
+              denies={policy?.denies ?? []}
+              scope={{ type: winningScopeType, id: access.data?.scope_id ?? null }}
+              onOpen={openWhy}
+            />
+          )}
+        </div>
+      ) : null}
 
       {/* ------------------------- Tab: Policy ------------------------- */}
       {tab === 'policy' ? (
@@ -1833,36 +2020,18 @@ export function AccessModule() {
             </div>
           ) : (
             <>
-          <div className="section-eyebrow">{fillNodes(t('platformAccess.accessModule.currentUserRole'), { name: <bdi>{String(user.name)}</bdi>, role: <bdi>{String(user.role)}</bdi> })}</div>
+          <div className="section-eyebrow">{fillNodes(t('platformAccess.accessModule.currentUserRole'), { name: <bdi>{String(user.name)}</bdi>, role: <bdi>{formatRoleName({ key: user.role }, locale)}</bdi> })}</div>
           <div className="section-eyebrow">{t('platformAccess.accessModule.accessResolutionLadder')}</div>
-          <div className="ladder" data-testid="access-ladder" style={{ padding: '0 16px 8px' }}>
-            {scopePath.map((step, i) => {
-              const isMatch = step.scope_type === winningScopeType;
-              const stepClasses = ['ladder__step', isMatch ? 'is-match' : 'is-dim']
-                .filter(Boolean)
-                .join(' ');
-              return (
-                <div
-                  key={`${step.scope_type}-${step.scope_id ?? 'null'}-${i}`}
-                  className={stepClasses}
-                  data-testid={`access-ladder-step-${step.scope_type}`}
-                >
-                  <span className="ladder__rank">{String(i + 1)}</span>
-                  <span className="ladder__level"><bdi>{accessScopeLabel(step.scope_type, t)}</bdi></span>
-                  <span className="ladder__id">{accessScopeReferenceLabel(step.scope_type, step.scope_id, t)}</span>
-                  <span className="ladder__value">{isMatch ? t('platformAccess.accessModule.resolved') : t('platformAccess.accessModule.inherit')}</span>
-                </div>
-              );
-            })}
+          <div style={{ padding: '0 16px 12px' }}>
+            <AccessLadder steps={scopePath} winner={winningScopeType} idPrefix="access-ladder" />
           </div>
 
           <div
             style={{
               padding: '0 16px 16px',
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
               gap: '6px',
-              overflow: 'auto',
             }}
           >
             {filteredCaps.map((c) => {
@@ -1883,9 +2052,7 @@ export function AccessModule() {
                   data-testid={`access-cap-${c}`}
                 >
                   <Dot kind={allowed ? 'good' : 'neutral'} />
-                  <span className="mono" style={{ fontSize: '11px' }}>
-                    {c}
-                  </span>
+                  <PermissionLabel value={c} />
                   <div style={{ flex: 1 }} />
                   {allowed ? (
                     <>
@@ -1956,78 +2123,6 @@ export function AccessModule() {
               </tbody>
             </table>
           </div>
-          {accessRequestEvidence ? (
-            <div
-              className="card"
-              data-testid="access-request-evidence"
-              style={{
-                margin: '8px 16px 16px',
-                padding: '10px 12px',
-                display: 'grid',
-                gap: '8px',
-                borderColor: 'var(--good)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <div className="section-eyebrow" style={{ margin: 0 }}>
-                      {t('platformAccess.accessModule.accessRequestConfirmed')}
-                </div>
-                {accessRequestEvidence.status ? (
-                  <Chip label={String(accessRequestEvidence.status)} kind="info" size="xs" />
-                ) : null}
-                {accessRequestEvidence.idempotent ? (
-                  <Chip label={t('platformAccess.accessModule.existingPendingRequest')} kind="neutral" size="xs" />
-                ) : null}
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                {accessRequestEvidence.capability_key ? (
-                  <Chip
-                    label={String(accessRequestEvidence.capability_key)}
-                    kind="neutral"
-                    size="xs"
-                    className="mono"
-                  />
-                ) : null}
-                {accessRequestEvidence.scope_type ? (
-                  <Chip
-                    label={fillNodes(t('platformAccess.accessModule.scope2'), { scope_type: <bdi>{String(accessRequestEvidence.scope_type)}</bdi> })}
-                    kind="neutral"
-                    size="xs"
-                    className="mono"
-                  />
-                ) : null}
-                {accessRequestEvidence.capability_grant_request_id ? (
-                  <Chip
-                    label={fillNodes(t('platformAccess.accessModule.request2'), { capability_grant_request_id: <bdi>{String(accessRequestEvidence.capability_grant_request_id)}</bdi> })}
-                    kind="neutral"
-                    size="xs"
-                    className="mono"
-                  />
-                ) : null}
-                {accessRequestEvidence.duration_hours ? (
-                  <Chip
-                    label={fill(t('platformAccess.accessModule.hRequested'), { duration_hours: String(accessRequestEvidence.duration_hours) })}
-                    kind="neutral"
-                    size="xs"
-                    className="mono"
-                  />
-                ) : null}
-                {accessRequestEvidence.correlation_id ? (
-                  <Chip
-                    label={t('platformAccess.accessModule.referenceRecorded')}
-                    kind="info"
-                    size="xs"
-                    className="mono"
-                  />
-                ) : null}
-              </div>
-              {accessRequestEvidence.reason ? (
-                <div className="state__hint mono" style={{ margin: 0 }}>
-                  {accessRequestEvidence.reason}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
 
             </>
           )}
@@ -2158,9 +2253,9 @@ export function AccessModule() {
                 <div className="section-eyebrow" style={{ margin: 0 }}>
                   {t('platformAccess.accessModule.assignmentConfirmed')}
                 </div>
-                <Chip label={assignmentMutationEvidence.action} kind="info" size="xs" />
+                <Chip label={requestStatusLabel(assignmentMutationEvidence.action, t)} kind="info" size="xs" />
                 <Chip
-                  label={assignmentMutationEvidence.status}
+                  label={requestStatusLabel(assignmentMutationEvidence.status, t)}
                   kind={assignmentMutationEvidence.status === 'active' ? 'good' : 'warn'}
                   size="xs"
                 />
@@ -2413,7 +2508,7 @@ export function AccessModule() {
                 </div>
                 {accessRequestReviewEvidence.status ? (
                   <Chip
-                    label={String(accessRequestReviewEvidence.status)}
+                    label={requestStatusLabel(accessRequestReviewEvidence.status, t)}
                     kind={accessRequestReviewEvidence.status === 'approved' ? 'good' : 'warn'}
                     size="xs"
                   />
@@ -2476,6 +2571,7 @@ export function AccessModule() {
         </div>
       ) : null}
 
+      </ModuleTabPanel>
       {modal.node}
       {drawer.node}
     </div>

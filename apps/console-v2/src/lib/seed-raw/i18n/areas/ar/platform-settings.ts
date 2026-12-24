@@ -98,6 +98,7 @@ const messages: CatalogShape<typeof English> = {
       General: 'أخرى',
     },
     levelName: {
+      platform: 'المنصة',
       global: 'عام',
       tenant: 'المستأجر',
       client: 'العميل',
