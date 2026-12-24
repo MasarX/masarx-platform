@@ -85,7 +85,7 @@ test('routes the attested candidate archive separately from version publication'
     with: {
       name: 'landing-candidate-${{ github.run_attempt }}',
       path: 'release/landing.tar.gz\nrelease/SHA256SUMS\n',
-      'if-no-files-found': 'error', 'retention-days': 90,
+      'if-no-files-found': 'error', 'retention-days': 7,
     },
   });
   expect(qualification.steps[0].with.name).toBe(landing[retained].with.name);

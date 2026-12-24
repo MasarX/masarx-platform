@@ -182,9 +182,16 @@ const messages = {
     },
     kpi: {
       variance: 'Variance',
-      expectedDelta: 'From delivery collections',
+      expectedRates: '{collected} collected · {remitted} remitted',
       exceeded: 'Variance exceeds the allowed amount',
       tolerance: 'tolerance {amount}',
+      unremitted: 'Collected, not remitted',
+      unremittedDelta: '{collected} collected · {remitted} remitted',
+      overSla: 'Over handover SLA',
+      overSlaDelta: 'Open rows past {sla}',
+      filterGroup: 'Filter COD rows by summary',
+      filterActive: 'Showing {filter}: {shown} of {total}',
+      clearFilter: 'Clear filter',
     },
     actions: {
       recordCashierCount: 'Record cashier count',

@@ -294,9 +294,12 @@ describe.each(["en", "ar"] as const)(
         expect(detailsOf(role).open).toBe(false);
 
         if (role.expectsCommandsFor) {
+          // In Arabic the lane takes the sidebar's Arabic page name, not the English registry label (#2600).
+          const laneName =
+            locale === "ar" ? "الشحنات" : role.expectsCommandsFor;
           expect(
             within(commandCenter).getByRole("link", {
-              name: `${copy.commandCenter.lanes.openCommands}: ${role.expectsCommandsFor}`,
+              name: `${copy.commandCenter.lanes.openCommands}: ${laneName}`,
             }),
           ).toHaveAttribute(
             "href",
