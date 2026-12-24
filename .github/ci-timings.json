@@ -1281,15 +1281,6 @@
     "exceptions": [
       {
         "status": "unsampled",
-        "reason": "New workflow (#285). It runs only on pushes to main. Measure the first successful main runs.",
-        "jobs": [
-          ".github/workflows/api-ingress-artifact.yml/produce",
-          ".github/workflows/api-ingress-artifact.yml/sign",
-          ".github/workflows/api-ingress-artifact.yml/verify"
-        ]
-      },
-      {
-        "status": "unsampled",
         "reason": "Manual qualification, diagnostics and release operations lack a comparable successful sample. Measure each mode on its next full run.",
         "jobs": [
           ".github/workflows/console-v2-auth-qualification.yml/qualify",
