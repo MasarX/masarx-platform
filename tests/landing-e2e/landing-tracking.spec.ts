@@ -6,6 +6,7 @@ import {
   patchRuntimeConfig,
   routePayload,
   routePayloadWithDelay,
+  openTrackingChange,
 } from "./helpers";
 
 const trackingPayload = {
@@ -119,8 +120,19 @@ test.describe("landing tracking", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/?motion=off");
 
-    await expect(page.locator(".header-actions").getByRole("link", { name: "Track shipment" })).toBeVisible();
-    await expect(page.locator(".header-actions").getByRole("link", { name: "Track shipment" })).toHaveAttribute("href", "/track/");
+    // On a phone the first screen has its own tracking field instead of a header link.
+    await page.getByRole("searchbox", { name: "Waiting for a parcel?" }).fill("TRK-2026-0001");
+    await page.locator("[data-track-quick]").getByRole("button", { name: "Track" }).click();
+    await expect(page).toHaveURL(/\/track\/$/);
+    await expect(page.locator('[data-track-lookup-form] input[name="reference"]')).toHaveValue("TRK-2026-0001");
+  });
+
+  test("the Arabic home page tracking field opens the Arabic tracking page", async ({ page }) => {
+    await page.goto("/ar/?motion=off");
+    await page.locator('[data-track-quick] input[name="reference"]').fill("TRK-2026-0001");
+    await page.locator('[data-track-quick] button[type="submit"]').click();
+    await expect(page).toHaveURL(/\/ar\/track\/$/);
+    await expect(page.locator('[data-track-lookup-form] input[name="reference"]')).toHaveValue("TRK-2026-0001");
   });
 
   test("renders /track and switches language to /ar/track", async ({ page }) => {
@@ -128,7 +140,7 @@ test.describe("landing tracking", () => {
 
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(page.locator("html")).toHaveClass(/js/);
-    await expect(page.locator('#nav-primary').getByRole("link", { name: "Track shipment" })).toHaveAttribute("aria-current", "true");
+    await expect(page.locator('#nav-primary').getByRole("link", { name: "Track shipment" })).toHaveAttribute("aria-current", "page");
 
     await page.locator("[data-lang-toggle]").click();
 
@@ -307,14 +319,16 @@ test.describe("landing tracking", () => {
     await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
     await expect(page.locator('[data-track-shipment-tracking]')).toContainText("TRK-2026-0001");
 
+    await openTrackingChange(page, "reschedule");
     await page.locator('[data-track-date-select]').selectOption("2026-03-08");
     await page.locator('[data-track-reschedule-form] button[type="submit"]').click();
     await expect(page.locator('[data-track-reschedule-status]')).toContainText("Change applied");
     await expect(page.locator('[data-track-request-banner-badge]')).toContainText("Applied");
-    await expect(page.locator('[data-track-request-banner-text]')).toContainText("updated right away");
+    await expect(page.locator('[data-track-request-banner-text]')).toContainText("Your delivery is updated");
     await expect(page.locator('[data-track-shipment-promise]')).toContainText("2026");
 
     await expect(page.locator('[data-track-map-clear]').first()).toBeDisabled();
+    await openTrackingChange(page, "location");
     await page.locator('[data-track-map-center]').first().click();
     await expect(page.locator('[data-track-map-value]')).toContainText("Pin:");
     await expect(page.locator('[data-track-map-clear]').first()).toBeEnabled();
@@ -353,7 +367,7 @@ test.describe("landing tracking", () => {
     await page.locator('[data-track-location-form] button[type="submit"]').click();
     await expect(page.locator('[data-track-location-status]')).toContainText("sent for review");
     await expect(page.locator('[data-track-request-banner-badge]')).toContainText("Sent for review");
-    await expect(page.locator('[data-track-request-banner-text]')).toContainText("queued for operator review");
+    await expect(page.locator('[data-track-request-banner-text]')).toContainText("until the operations team approves it");
     expect(requestCalls).toBe(2);
   });
 
@@ -403,6 +417,7 @@ test.describe("landing tracking", () => {
     await page.locator('[data-track-verify-form] button[type="submit"]').click();
 
     await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
+    await openTrackingChange(page, "reschedule");
     await page.locator("[data-track-date-select]").selectOption("2026-03-08");
     await page.locator("[data-track-reschedule-form]").evaluate((form) => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -462,6 +477,7 @@ test.describe("landing tracking", () => {
     await page.locator('[data-track-verify-form] button[type="submit"]').click();
     await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
 
+    await openTrackingChange(page, "location");
     await page.locator('[data-track-map-center]').first().click();
     await expect(page.locator('[data-track-map-status]')).toContainText("Confirm location");
     await page.locator('[data-track-map-confirm]').first().click();
@@ -798,6 +814,7 @@ test.describe("landing tracking", () => {
     await page.locator('[data-track-lookup-form] button[type="submit"]').click();
     await page.locator('[data-track-verify-form] input[name="phone_last3"]').fill("123");
     await page.locator('[data-track-verify-form] button[type="submit"]').click();
+    await openTrackingChange(page, "reschedule");
     await page.locator("[data-track-date-select]").selectOption("2026-03-08");
     await page.locator('[data-track-reschedule-form] button[type="submit"]').click();
     await expect.poll(() => rescheduleStarted).toBe(true);
@@ -821,6 +838,7 @@ test.describe("landing tracking", () => {
     await expect(page.locator("[data-track-reschedule-status]")).toHaveAttribute("aria-live", "polite");
     await expect(page.locator("[data-track-reschedule-status]")).not.toBeEmpty();
 
+    await openTrackingChange(page, "location");
     await page.locator("[data-track-location-form]").evaluate((form) => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
@@ -938,6 +956,7 @@ test.describe("landing tracking", () => {
     await page.locator('[data-track-lookup-form] button[type="submit"]').click();
     await page.locator('[data-track-verify-form] input[name="phone_last3"]').fill("123");
     await page.locator('[data-track-verify-form] button[type="submit"]').click();
+    await openTrackingChange(page, "reschedule");
     await page.locator("[data-track-date-select]").selectOption("2026-03-08");
     await page.locator('[data-track-reschedule-form] button[type="submit"]').click();
     await expect.poll(() => mutationStarted).toBe(true);
@@ -1016,6 +1035,7 @@ test.describe("landing tracking", () => {
     await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
 
     const rescheduleForm = page.locator("[data-track-reschedule-form]");
+    await openTrackingChange(page, "reschedule");
     await rescheduleForm.locator('select[name="requested_date"]').selectOption("2026-03-08");
     await rescheduleForm.locator('button[type="submit"]').click();
 
@@ -1142,6 +1162,7 @@ test.describe("landing tracking", () => {
     await page.locator("[data-turnstile]").evaluate((el) => {
       el.innerHTML = "";
     });
+    await openTrackingChange(page, "location");
     await page.locator('[data-track-map-center]').first().click();
     await expect(page.locator('[data-track-map-status]')).toContainText("Confirm location");
     await page.locator('[data-track-map-confirm]').first().click();
@@ -1200,6 +1221,7 @@ test.describe("landing tracking", () => {
     await page.locator('[data-track-verify-form] button[type="submit"]').click();
 
     await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
+    await openTrackingChange(page, "location");
     await page.locator('[data-track-map-center]').first().click();
     await page.locator('[data-track-location-form] textarea[name="address_text"]').fill("Tower 4, gate B, service road");
     await page.locator('[data-track-location-form] input[name="short_national_address"]').fill("RAHA1234");
@@ -1260,6 +1282,7 @@ test.describe("landing tracking", () => {
     await page.locator('[data-track-verify-form] input[name="phone_last3"]').fill("123");
     await page.locator('[data-track-verify-form] button[type="submit"]').click();
 
+    await openTrackingChange(page, "reschedule");
     await page.locator('[data-track-date-select]').selectOption("2026-03-08");
     await page.locator('[data-track-reschedule-form] textarea[name="notes"]').fill("Need a different day");
     await page.locator('[data-track-reschedule-form] button[type="submit"]').click();
@@ -1383,6 +1406,7 @@ test.describe("landing tracking", () => {
     await page.locator('[data-track-verify-form] button[type="submit"]').click();
 
     await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
+    await openTrackingChange(page, "location");
     await page.locator('[data-track-map-locate]').first().click();
     await expect(page.locator('[data-track-map-status]')).toContainText("confirm");
     await expect(page.locator('[data-track-map-value]')).toContainText(/24\.713|46\.675/);

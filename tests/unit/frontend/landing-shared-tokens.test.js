@@ -5,19 +5,16 @@ const {
   sharedUiTokenCss,
 } = require("../../../scripts/frontend/landing-shared-tokens");
 
-// #162 slice 3: landing names that equal a shared token alias it, and each
-// alias still resolves to the value the landing shipped before.
+// The landing build prepends the shared --ui-* tokens; its own Live map palette sits on top (DESIGN.md section 2).
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
 const appCss = fs.readFileSync(path.join(repoRoot, "docs/marketing/landing-v2/app.css"), "utf8");
 // The token rules sit at the top of app.css, before the first element rule.
 const tokenCss = readSharedUiTokenCss(repoRoot) + appCss.slice(0, appCss.indexOf("\n* {"));
 
-const ALIASES = {
-  light: { "--bg": "#FAFBFE", "--text": "#0F172A", "--brand": "#4F46E5", "--surface-strong": "#FFFFFF" },
-  dark: { "--bg": "#0B1121", "--text": "#F1F5F9" },
+const LIVE_MAP = {
+  light: { "--bg": "#EEF4F0", "--text": "#0A1F16", "--brand": "#FFD91A", "--surface-strong": "#FFFFFF" },
+  dark: { "--bg": "#051D13", "--text": "#EAFAF1", "--brand": "#FFD91A", "--surface-strong": "#0B3222" },
 };
-// Values that really differ stay landing literals in the dark theme.
-const DARK_OVERRIDES = { "--brand": "#4F46E5", "--surface-strong": "#111827" };
 
 function themeProps(theme) {
   const selectors = new Set([":root", "html", 'html[data-variant="ai"]', `html[data-theme="${theme}"]`]);
@@ -51,19 +48,11 @@ describe("landing shared tokens", () => {
   });
 
   for (const theme of ["light", "dark"]) {
-    test(`${theme} aliases resolve to the shared tokens with unchanged values`, () => {
+    test(`${theme} palette resolves to the Live map colours`, () => {
       const props = themeProps(theme);
-      for (const [name, shipped] of Object.entries(ALIASES[theme])) {
-        expect([name, props[name]]).toEqual([name, expect.stringMatching(/^rgb\(var\(--ui-[a-z-]+\)\)$/)]);
+      for (const [name, shipped] of Object.entries(LIVE_MAP[theme])) {
         expect([name, resolveHex(props, name)]).toEqual([name, shipped]);
       }
     });
   }
-
-  test("dark keeps the landing values that differ from the shared tokens", () => {
-    const props = themeProps("dark");
-    for (const [name, shipped] of Object.entries(DARK_OVERRIDES)) {
-      expect([name, resolveHex(props, name)]).toEqual([name, shipped]);
-    }
-  });
 });

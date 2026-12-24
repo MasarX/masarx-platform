@@ -114,7 +114,6 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 main { flex: 1; }
-main:focus { outline: none; }
 
 /* Letter spacing pulls joined Arabic letters apart (DESIGN.md section 9). */
 :lang(ar) { letter-spacing: normal !important; }
@@ -396,6 +395,7 @@ html[data-theme="dark"] .is-land .card { --focus-ring: var(--route); }
 .track-streets-route .is-line { stroke: var(--route); stroke-width: 13; }
 .track-streets-route .is-flow { stroke: var(--on-land); stroke-width: 4; }
 /* Once a shipment is open, a drawn route could be read as its real one. */
+html[dir="rtl"] .track-streets { transform: scaleX(-1); }
 [data-track-view="results"] .track-streets-route { display: none; }
 [data-track-view="results"] .track-band { min-height: 0; padding-block: 24px 96px; }
 [data-track-view="results"] .track-band h1 { font-size: 22px; letter-spacing: -0.02em; }
@@ -437,6 +437,7 @@ html[data-theme="dark"] .is-land .card { --focus-ring: var(--route); }
 .track-steps li[data-state] { color: var(--text); font-weight: 600; }
 .track-steps li[data-state] + li[data-state]::after, .track-steps li + li[data-state]::after { background: var(--route); box-shadow: 0 -2px var(--route-ink), 0 2px var(--route-ink); }
 .track-steps li[data-state="done"]::before { border-color: var(--route-ink); background: var(--route-ink); box-shadow: inset 0 0 0 3px var(--route); }
+.track-summary[data-tone="late"] .track-steps li[data-state="current"]::before { background: var(--danger); }
 .track-steps li[data-state="current"]::before { inset-block-start: 0; width: 24px; height: 24px; margin-inline-start: -12px; border: 4px solid var(--route-ink); background: var(--route); }
 
 .track-definition { margin: 0; }
@@ -450,7 +451,7 @@ html[data-theme="dark"] .is-land .card { --focus-ring: var(--route); }
 .track-timeline { margin-block-start: 16px; margin-inline-start: 8px; }
 .track-timeline-item { position: relative; display: grid; gap: 1px; padding-block-end: 18px; padding-inline-start: 22px; border-inline-start: 5px solid var(--route); }
 .track-timeline-item:last-child { padding-block-end: 0; border-inline-start-color: transparent; }
-.track-timeline-item::before { content: ""; position: absolute; inset-block-start: 3px; inset-inline-start: -11px; width: 17px; height: 17px; border: 4px solid var(--route-ink); border-radius: 50%; background: var(--route); }
+.track-timeline-item::before { content: ""; position: absolute; inset-block-start: 3px; inset-inline-start: -15px; width: 25px; height: 25px; border: 4px solid var(--route-ink); border-radius: 50%; background: var(--route); }
 .track-timeline-item strong { font-weight: 600; }
 .track-timeline-item span { color: var(--muted); font-size: 14px; }
 .track-timeline-empty { color: var(--muted); }
@@ -641,6 +642,7 @@ body.track-map-overlay-open { overflow: hidden; }
   .track-courier-card .track-summary-grid { grid-template-columns: 1fr 1fr; }
   .track-courier-card .track-summary-grid > :first-child { grid-column: 1 / -1; }
   .track-steps { font-size: 12px; }
+  .track-streets-route { display: none; }
   .track-map-modal { padding: 16px; }
 }
 

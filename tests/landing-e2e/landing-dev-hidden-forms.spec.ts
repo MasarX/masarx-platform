@@ -18,12 +18,14 @@ const mimeTypes: Record<string, string> = {
 };
 
 const routes = [
-  ...["/", "/drivers/", "/drivers/apply/", "/drivers/status/"].map((route) => ({
+  { route: "/", scope: "[data-home-view]", hiddenForm: "[data-driver-documents-form]", visibleForm: "[data-contact-form]" },
+  ...["/drivers/", "/drivers/apply/", "/drivers/status/"].map((route) => ({
     route,
+    scope: "#drivers",
     hiddenForm: "[data-driver-documents-form]",
     visibleForm: "[data-driver-status-form]",
   })),
-  { route: "/track/", hiddenForm: "[data-track-option-form]", visibleForm: "[data-track-lookup-form]" },
+  { route: "/track/", scope: "main", hiddenForm: "[data-track-option-form]", visibleForm: "[data-track-lookup-form]" },
 ];
 
 let tmpDir: string | undefined;
@@ -98,7 +100,7 @@ for (const [locale, expectedNotice] of [
       return route.abort();
     });
 
-    for (const { route, hiddenForm, visibleForm } of routes) {
+    for (const { route, scope, hiddenForm, visibleForm } of routes) {
       const localizedRoute = `${locale === "ar" ? "/ar" : ""}${route}`;
       await test.step(localizedRoute, async () => {
         const response = await page.goto(`${baseUrl}${localizedRoute}?motion=off`);
@@ -107,12 +109,19 @@ for (const [locale, expectedNotice] of [
         await expect(page.locator(`form${hiddenForm}[hidden]`)).toHaveCount(1);
         await expect(page.locator(`form${visibleForm}`)).toBeVisible();
 
+        // Only one delivery change row opens at a time; open them all to reach every form.
+        await page.locator("details:has(form)").evaluateAll((rows) => {
+          for (const row of rows) {
+            row.removeAttribute("name");
+            row.setAttribute("open", "");
+          }
+        });
         // Open hidden ancestor panels so the form's own hidden state controls its notice.
         await page.locator("[hidden]:has(form[hidden])").evaluateAll((ancestors) => {
           for (const ancestor of ancestors) ancestor.removeAttribute("hidden");
         });
 
-        for (const form of await page.locator("form").all()) {
+        for (const form of await page.locator(`${scope} form`).all()) {
           const wrapper = form.locator("xpath=parent::div");
           await expect(wrapper).toHaveClass(/\bdev-form-wrap\b/);
           const notice = wrapper.locator(":scope > p.dev-form-notice");
@@ -136,6 +145,7 @@ for (const [locale, expectedNotice] of [
         }
       });
     }
-    expect(externalRequests).toEqual([]);
+    // Opening the address row draws its map, so map tiles are the one expected outside request.
+    expect(externalRequests.filter((origin) => origin !== "https://tile.openstreetmap.org")).toEqual([]);
   });
 }

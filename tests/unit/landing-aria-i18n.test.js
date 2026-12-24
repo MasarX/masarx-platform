@@ -62,8 +62,8 @@ describe("landing accessible names come from the catalog", () => {
   test("built Arabic landing and tracking pages have no English accessible names apart from the product name", () => {
     const outDir = buildLanding();
     const cases = [
-      [path.join("ar", "index.html"), ["القائمة", "التنقل الرئيسي", "أبرز المزايا", "معاينة دورة حياة الطلب", "كيف تعمل"]],
-      [path.join("ar", "track", "index.html"), ["القائمة", "التنقل الرئيسي", "أبرز مزايا التتبع", "خريطة موقع الشحنة"]],
+      [path.join("ar", "index.html"), ["القائمة", "التنقل الرئيسي", "كيف تعمل عملية الانضمام"]],
+      [path.join("ar", "track", "index.html"), ["القائمة", "التنقل الرئيسي", "خريطة موقع الشحنة"]],
     ];
     for (const [file, expected] of cases) {
       const labels = openingTagsWithAriaLabel(fs.readFileSync(path.join(outDir, file), "utf8")).map((t) => t.label);
@@ -71,6 +71,6 @@ describe("landing accessible names come from the catalog", () => {
       expect(labels.filter((label) => label !== PRODUCT_NAME && /[A-Za-z]/.test(label))).toEqual([]);
     }
     const enLabels = openingTagsWithAriaLabel(fs.readFileSync(path.join(outDir, "index.html"), "utf8")).map((t) => t.label);
-    expect(enLabels).toEqual(expect.arrayContaining(["Menu", "Primary", "Key highlights", "Order lifecycle preview", "How it works"]));
+    expect(enLabels).toEqual(expect.arrayContaining(["Menu", "Primary", "How onboarding works"]));
   });
 });

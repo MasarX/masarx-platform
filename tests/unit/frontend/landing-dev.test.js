@@ -19,7 +19,7 @@ const intake = {
 };
 
 // Expected <form> count per landing route; track/ also has the delivery-options, delivery-feedback and contact forms.
-const formCounts = { "": 4, "track/": 7, "drivers/": 4, "drivers/apply/": 4, "drivers/status/": 4 };
+const formCounts = { "": 5, "track/": 7, "drivers/": 5, "drivers/apply/": 5, "drivers/status/": 5 };
 
 function withBuild(env, check) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "landing-dev-test-"));
