@@ -187,9 +187,20 @@ describe('BillingModule (CLAIM-FINANCE-BILLING)', () => {
     await waitForRows();
 
     // Two invoices are seeded as `status: overdue` (exampleoutlet March + EXAMPLESTORE Q1) —
-    // both rows must surface an aging chip whose text starts with "overdue ".
-    const chips = await screen.findAllByText(/^overdue \d+(d|h|m)$/);
+    // both rows must surface an aging chip that ends in "late".
+    const chips = await screen.findAllByText(/^(\d+(d|h|m)|Over 30 days) late$/);
     expect(chips.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('filters the list by tab, with a count on each', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<BillingModule />, { capabilities: ['billing.read'] });
+    await waitForRows();
+    const drafts = billing_invoices.filter((invoice) => invoice.status === 'draft');
+    const other = billing_invoices.find((invoice) => invoice.status !== 'draft')!;
+    await user.click(screen.getByRole('tab', { name: `Drafts ${drafts.length}` }));
+    expect(screen.getByText(drafts[0]!.invoice_number)).toBeInTheDocument();
+    expect(screen.queryByText(other.invoice_number)).not.toBeInTheDocument();
   });
 
   it('consumes the W25 billing_invoice_directory paired projection (overdue derives via projection.is_overdue)', async () => {
@@ -1268,7 +1279,7 @@ describe('BillingModule — Phase B5/C4 mutation wiring', () => {
       expect(invoiceRow as HTMLElement).toHaveTextContent('Jun 20');
     });
     const readbackDrawer = screen.getByRole('dialog', { name: 'Invoice · INV-2026-0403' });
-    expect(within(readbackDrawer).getByText('2026-05-01 → 2026-05-31')).toBeInTheDocument();
+    expect(within(readbackDrawer).getByText(/^May 1\s–\s31, 2026$/)).toBeInTheDocument();
     expect(window.location.pathname).toBe(pathBefore);
     expect(
       completeSpy.mock.calls.filter(([resource]) => resource === 'billing_invoice_directory').length,
@@ -1896,8 +1907,7 @@ describe('BillingModule — Phase B5/C4 mutation wiring', () => {
 
     const invoiceRow = screen.getByText('INV-LIVE-RAW-001').closest('tr');
     expect(invoiceRow).not.toBeNull();
-    expect(invoiceRow as HTMLElement).toHaveTextContent('2026-05-01');
-    expect(invoiceRow as HTMLElement).toHaveTextContent('2026-05-31');
+    expect(invoiceRow as HTMLElement).toHaveTextContent(/May 1\s–\s31, 2026/);
     expect(invoiceRow as HTMLElement).toHaveTextContent('SAR 115');
 
     await user.click(screen.getByText('INV-LIVE-RAW-001'));
