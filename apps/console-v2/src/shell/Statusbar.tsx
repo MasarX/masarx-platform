@@ -377,7 +377,7 @@ export function Statusbar({
 
         {liveStatus ? (
           // aria-hidden: the page's LiveChip is the only connection live region.
-          <span className="status-seg" aria-hidden="true" data-testid="statusbar-realtime">
+          <span className="status-seg status-seg--live" aria-hidden="true" data-testid="statusbar-realtime">
             <span className="status-seg__dot" data-tone={LIVE_TONE[liveStatus.state]} />
             <span className="status-seg__value">
               {liveStatus.state === 'not-configured'
@@ -395,8 +395,11 @@ export function Statusbar({
           onClick={() => navigateTo('/operate/exceptions', { sla: 'overdue' })}
         >
           <span className="status-seg__icon" aria-hidden="true">⚠</span>
-          <span className="status-seg__value mono">
-            {fill(t('shell.status.exceptions'), { ndr: metrics.ndrTasks, atRisk: metrics.atRiskTasks })}
+          {/* Each count stays with its own label in either direction (#2599). */}
+          <span className="status-seg__value">
+            <bdi>{fill(t('shell.status.exceptionsNdr'), { n: metrics.ndrTasks })}</bdi>
+            {' · '}
+            <bdi>{fill(t('shell.status.exceptionsAtRisk'), { n: metrics.atRiskTasks })}</bdi>
           </span>
         </button>
 
@@ -423,8 +426,8 @@ export function Statusbar({
           onClick={handleLink}
         >
           <span className="status-seg__dot" aria-hidden="true" data-tone="good" />
-          <span className="status-seg__label mono">{t('shell.status.telemetry')}</span>
-          <span className="status-seg__value mono">
+          <span className="status-seg__label">{t('shell.status.telemetry')}</span>
+          <span className="status-seg__value">
             {formatProviderTelemetryLatency(
               {
                 canRead: canReadProviderHealth,
@@ -444,7 +447,7 @@ export function Statusbar({
           onClick={() => navigateTo('/integrations/health')}
         >
           <span className="status-seg__icon" aria-hidden="true">⚡</span>
-          <span className="status-seg__value mono">
+          <span className="status-seg__value">
             {formatProviderTelemetryHealth(
               {
                 canRead: canReadProviderHealth,
@@ -464,7 +467,7 @@ export function Statusbar({
           onClick={() => navigateTo('/integrations/intake')}
         >
           <span className="status-seg__icon" aria-hidden="true">↻</span>
-          <span className="status-seg__value mono">
+          <span className="status-seg__value">
             {fill(t('shell.status.outbox'), { queued: metrics.queuedComms, synced: syncedAgo ?? '—' })}
           </span>
         </button>
@@ -476,11 +479,11 @@ export function Statusbar({
           onClick={() => navigateTo('/workflows/runs')}
         >
           <span className="status-seg__icon" aria-hidden="true">▷</span>
-          <span className="status-seg__value mono">{tCount('shell.status.runs', metrics.activeWorkflowRuns)}</span>
+          <span className="status-seg__value">{tCount('shell.status.runs', metrics.activeWorkflowRuns)}</span>
         </button>
 
         <span
-          className="status-evidence statusbar__extra mono"
+          className="status-evidence statusbar__extra"
           role="button"
           tabIndex={0}
           title={t('shell.status.evidenceTitle')}
@@ -507,7 +510,7 @@ export function Statusbar({
           onClick={handleRefresh}
         >
           <span className="status-seg__icon" aria-hidden="true">⟳</span>
-          <span className="status-seg__value mono">{fill(t('shell.status.asOf'), { time: state.lastSync ? fmtTime(state.lastSync) : '—' })}</span>
+          <span className="status-seg__value">{fill(t('shell.status.asOf'), { time: state.lastSync ? fmtTime(state.lastSync) : '—' })}</span>
         </button>
 
         <button
@@ -517,7 +520,10 @@ export function Statusbar({
           title={t('shell.status.shortcutsTitle')}
           onClick={onOpenShortcuts}
         >
-          <span className="status-seg__value mono">⌘K · ?</span>
+          {/* Key names stay in typing order in RTL (#2599). */}
+          <span className="status-seg__value">
+            <bdi dir="ltr">⌘K</bdi>{' · '}<bdi>?</bdi>
+          </span>
         </button>
       </div>
     </footer>

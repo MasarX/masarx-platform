@@ -321,7 +321,8 @@ export function DashboardModule() {
         actions={[
           <Button
             key="palette"
-            label={t('dashboard.toolbar.openPalette')}
+            // The shortcut keeps its typing order in RTL (#2599).
+            label={<>{t('dashboard.toolbar.openPalette')}{' · '}<bdi dir="ltr">⌘K</bdi></>}
             iconName="cmd"
             kind="primary"
             onClick={() => {

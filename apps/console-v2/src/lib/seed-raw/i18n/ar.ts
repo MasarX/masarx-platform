@@ -72,7 +72,7 @@ export const ar: CatalogShape<typeof en> = {
     dispatch: { eyebrow: 'التشغيل', accent: 'لوحة', plain: 'الإيفاد' },
     shipments: { eyebrow: 'التشغيل', accent: 'الشحنات', plain: '— السجل القانوني' },
     amendCancel: { eyebrow: 'التشغيل', accent: 'التعديل', plain: 'والإلغاء' },
-    exceptions: { eyebrow: 'التشغيل', accent: 'الاستثناءات', plain: '(NDR)' },
+    exceptions: { eyebrow: 'التشغيل', accent: 'الاستثناءات', plain: 'وتعذّر التسليم' },
     returnedToBranch: { eyebrow: 'التشغيل', accent: 'الإرجاع', plain: 'إلى الفرع' },
     pickups: {
       eyebrow: 'التشغيل',
@@ -245,7 +245,7 @@ export const ar: CatalogShape<typeof en> = {
     metadataLoadingHint: 'تحمّل وحدة التحكم التنقل والسجلات وجداول البحث والإعدادات المباشرة.',
     metadataErrorLabel: 'خطأ في بيانات وحدة التحكم',
     metadataErrorTitle: 'تعذّر تحميل بيانات وحدة التحكم',
-    metadataErrorHint: 'تعذّر تحميل بيانات وحدة التحكم.',
+    metadataErrorHint: 'أعد المحاولة. إذا استمر الخطأ، تواصل مع مسؤول النظام.',
     metadataDeniedLabel: 'رُفض الإذن ببيانات وحدة التحكم',
     metadataDeniedTitle: 'الوصول إلى وحدة التحكم محدود',
     metadataDeniedHint:

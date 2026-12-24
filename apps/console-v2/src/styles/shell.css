@@ -616,6 +616,7 @@
   border-top: 1px solid var(--chrome-line);
   display: flex;
   align-items: stretch;
+  font-feature-settings: 'tnum' 1;
   font-size: 11px;
   z-index: var(--z-rail);
   /* Scrolls rather than clips when its segments outgrow a narrow screen (WCAG 1.4.10, 1.4.12). */
@@ -931,10 +932,13 @@
     min-width: 0;
     max-width: 100%;
   }
+  /* One summary row (#2599): the environment badge drops the tenant (the top bar shows it), the live
+     segment keeps its dot (the page's live chip says the state), and exception counts wrap inside
+     their own segment. */
   .statusbar__summary {
     display: flex;
     align-items: stretch;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     flex: 1 1 100%;
     min-width: 0;
     max-width: 100%;
@@ -952,7 +956,9 @@
   .statusbar[data-expanded="true"] .statusbar__details {
     display: flex;
   }
-  .statusbar[data-has-live="true"][data-expanded="false"] .status-seg--env {
+  .statusbar__summary .status-seg--env .status-seg__sep,
+  .statusbar__summary .status-seg--env .status-seg__value,
+  .statusbar__summary .status-seg--live .status-seg__value {
     display: none;
   }
   .status-seg {

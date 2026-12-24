@@ -5,7 +5,9 @@
   /* Typography stacks — Geist (Vercel) for readability + clean modern feel; Readex Pro for titles in both languages */
   --font-ui: 'Geist', 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: 'Readex Pro', 'Geist', 'IBM Plex Sans Arabic', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Latin-only code faces (IDs, keys). --font-mono is the label stack; rtl.css keeps Arabic out of monospace. */
+  --font-code: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-mono: var(--font-code);
 
   /* Type scale (slightly bumped for readability) */
   --text-2xs: 11px;

@@ -246,7 +246,7 @@ export const en = {
     metadataLoadingHint: 'Console is loading the live navigation, registries, lookups, and settings catalog.',
     metadataErrorLabel: 'Console metadata error',
     metadataErrorTitle: 'Console metadata could not be loaded',
-    metadataErrorHint: 'Console metadata could not be loaded.',
+    metadataErrorHint: 'Try again. If it keeps failing, contact your administrator.',
     metadataDeniedLabel: 'Console metadata permission denied',
     metadataDeniedTitle: 'Console access is limited',
     metadataDeniedHint:

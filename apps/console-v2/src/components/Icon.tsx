@@ -21,7 +21,6 @@ export const ICON_PATHS: Record<string, string> = {
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
   list: 'M3 6h18M3 12h18M3 18h18',
   sort: 'M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4',
-  density: 'M4 3h16M4 21h16M8 10l4-3 4 3M8 14l4 3 4-3',
   columns: 'M4 4h16v16H4zM10 4v16M15 4v16',
   filter: 'M3 6h18l-7 9v5l-4-2v-3L3 6z',
   search: 'M11 19a8 8 0 110-16 8 8 0 010 16zm10 2l-4.35-4.35',
@@ -106,6 +105,10 @@ export const ICON_PATHS: Record<string, string> = {
   // conversation / triage at a glance, matching the Zendesk / Front /
   // Linear-triage support-conversation metaphor.
   message: 'M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z',
+  // Display density cycle control — top/bottom row rails with opposing vertical
+  // spacing chevrons. Distinct from `list` (navigation drawer hamburger) so
+  // phone headers do not show two identical three-bar buttons (#2579).
+  density: 'M4 3h16M4 21h16M8 10l4-3 4 3M8 14l4 3 4-3',
 };
 
 export interface IconProps {
@@ -128,6 +131,7 @@ export function Icon({ name, size = 14, stroke = 1.6, className, style, title }:
   const classes = [RTL_MIRROR_ICONS.has(name) ? 'icon--rtl-mirror' : '', className].filter(Boolean).join(' ') || undefined;
   return (
     <svg
+      data-icon={name}
       viewBox="0 0 24 24"
       width={size}
       height={size}
