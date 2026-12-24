@@ -29,7 +29,7 @@
 // now > sla_due_at). The same helper drives the queue chip and the KPI
 // counter so there is a single source of truth.
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -64,6 +64,7 @@ import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { ViewTabs } from '@/modules/customers/view-tabs';
 import { SlaClock } from './sla-clock';
+import { useStackedScroll } from './use-stacked-scroll';
 import { getLookups } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
 import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
@@ -1069,7 +1070,7 @@ export function SupportCasesModule() {
   // Bulk actions run on the open cases the operator ticks, never on the whole queue unseen.
   const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(new Set());
   const checkedCases = decoratedCases.filter((c) => c.effective_is_open && checkedIds.has(c.id));
-  const threadPaneRef = useRef<HTMLDivElement>(null);
+  const { paneRef: threadPaneRef, scrollIfStacked } = useStackedScroll();
 
   // ─── Active case selection ──────────────────────────────────────────────
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
@@ -1756,10 +1757,7 @@ export function SupportCasesModule() {
             activeCaseId={activeCaseId}
             onPickCase={(id) => {
               setActiveCaseId(id);
-              const thread = threadPaneRef.current;
-              const queue = thread?.previousElementSibling as HTMLElement | null;
-              // Stacked on a phone: bring the conversation into view.
-              if (thread && queue && thread.offsetTop > queue.offsetTop) thread.scrollIntoView({ block: 'start' });
+              scrollIfStacked();
             }}
             users={supportUsers}
             now={now}
