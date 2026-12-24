@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { captureRouteEvidence, portalTrackingEvidenceMask } from "./utils/evidence";
+import { runPortalShipmentDetailCheckpoint } from "./utils/portal-shipment-detail";
 import { strictPortalSenderSignIn } from "./utils/strict-console-sign-in";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -55,13 +56,17 @@ function readTrackingFixture() {
 }
 
 test("Portal sender tracks an owned shipment in Arabic", async ({ context }, info) => {
-  const { page, reference, excludedReference } = await strictPortalSenderSignIn(context, "rows");
+  const { page: signInPage, reference, excludedReference } = await strictPortalSenderSignIn(context, "rows");
   if (!reference || !excludedReference) throw new Error("FIXTURE_UNAVAILABLE");
   const fixture = readTrackingFixture();
   if (fixture.manyReferences.includes(reference) || fixture.manyReferences.includes(excludedReference)) {
     throw new Error("FIXTURE_UNAVAILABLE");
   }
   const route = "/tracking";
+  const target = new URL(route, signInPage.url());
+  // The sign-in redirect can still navigate its page after session verification.
+  await signInPage.close();
+  const page = await context.newPage();
   const input = page.getByTestId("portal-tracking-input");
   const submit = page.getByTestId("portal-tracking-submit");
   const result = page.getByTestId("portal-tracking-results-ready");
@@ -78,17 +83,13 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
   const outsideQueryEcho = page.locator(`:not(:is(${queryEcho})):not(:is(${queryEcho}) *)`);
   const filterChips = page.getByTestId("portal-tracking-results-filter-chips");
 
-  const completed: string[] = [];
-  let checkpoint = "open";
-  async function check(label: string, action: () => Promise<unknown>) {
-    checkpoint = label;
-    await action();
-    completed.push(label);
-  }
+  const progress = { completed: [] as string[], checkpoint: "open" };
+  const check = <T>(label: string, action: () => T | Promise<T>) =>
+    runPortalShipmentDetailCheckpoint(progress, label, action);
 
   try {
     const accountMenu = page.getByTestId("portal-app-shell-account-menu");
-    await check("open", () => page.goto(new URL(route, page.url()).href, { waitUntil: "domcontentloaded" }));
+    await check("open", () => page.goto(target.href, { waitUntil: "domcontentloaded" }));
     await check("account-menu-open", () => page.getByTestId("portal-app-shell-account-open").click());
     await check("signed-in", () => expect(page.getByTestId("ui-context-strip-sign-out")).toBeVisible());
     await check("sender-scope", () => expect(page.getByTestId("ui-context-strip-scope")).toContainText(/\bsender\b/));
@@ -135,6 +136,7 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
     await check("own-fill", () => input.fill(reference));
     await check("own-submit", () => submit.click());
     await check("own-query-readback", () => expect(readback).toContainText(reference));
+    await check("own-record", () => expect(card.getByText(reference, { exact: true })).toBeVisible());
     await check("own-card-count", () => expect(card).toHaveCount(1));
     await check("own-card-reference", () => expect(card.getByRole("heading", { level: 2 })).toHaveText(reference));
     await check("own-status", () => expect(cardStatus).toHaveText(PENDING_AR));
@@ -219,12 +221,11 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
     writeFileSync(info.outputPath("portal-tracking-failure.json"), JSON.stringify({
       checkoutSha: process.env.GITHUB_SHA,
       variant: info.project.name,
-      completed,
-      checkpoint,
+      ...progress,
       observed,
       screenshot,
     }));
-    if (checkpoint === "capture-evidence") throw error;
-    throw new Error("ROUTE_ASSERTION_FAILED/portal-tracking-" + checkpoint);
+    if (progress.checkpoint === "capture-evidence") throw error;
+    throw new Error("ROUTE_ASSERTION_FAILED/portal-tracking-" + progress.checkpoint);
   }
 });
