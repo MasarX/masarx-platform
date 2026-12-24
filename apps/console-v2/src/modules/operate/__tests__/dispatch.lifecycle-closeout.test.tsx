@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   installDispatchLifecycleMocks,
+  openFirstStopMenu,
   proofArtifactMocks,
   mockSuccessfulShipmentContextRead,
   expectShipmentContextRead,
@@ -197,7 +198,7 @@ describe('DispatchModule lifecycle wiring', () => {
 
       await waitFor(() => {
         expect(
-          getToasts().some((toast) => toast.message.includes('Photo proof is required by POD policy')),
+          getToasts().some((toast) => toast.message.includes('A photo is required to close this stop')),
         ).toBe(true);
       });
       expect(proofArtifactMocks.register).not.toHaveBeenCalled();
@@ -410,7 +411,7 @@ describe('DispatchModule lifecycle wiring', () => {
       );
       await waitFor(() => expect(transitionSpy).toHaveBeenCalledTimes(1));
       expect(
-        getToasts().some((toast) => toast.message.includes('Photo proof is required by POD policy')),
+        getToasts().some((toast) => toast.message.includes('A photo is required to close this stop')),
       ).toBe(false);
     } finally {
       listSpy.mockRestore();
@@ -490,9 +491,9 @@ describe('DispatchModule lifecycle wiring', () => {
       });
       expect(await screen.findByTestId('route-stop-closeout-modal')).toBeInTheDocument();
       expect(
-        getToasts().some((toast) => toast.message.includes('Stop closeout could not be saved. Try again.')),
+        getToasts().some((toast) => toast.message.includes('The stop could not be closed. Try again.')),
       ).toBe(true);
-      expect(getToasts().some((toast) => toast.message.includes('Stop closeout saved'))).toBe(false);
+      expect(getToasts().some((toast) => toast.message.includes('Stop closed'))).toBe(false);
       expect(proofArtifactMocks.register).toHaveBeenCalledTimes(1);
       expect(await screen.findByTestId('route-stop-closeout-modal')).toBeInTheDocument();
       clearToasts();
@@ -538,8 +539,7 @@ describe('DispatchModule lifecycle wiring', () => {
     const shipmentReadSpy = mockSuccessfulShipmentContextRead();
     renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
 
-    const evidenceButtons = await screen.findAllByRole('button', { name: /^Evidence$/i });
-    await user.click(evidenceButtons[0]!);
+    await user.click((await openFirstStopMenu()).getByRole('menuitem', { name: /^Proof$/i }));
 
     const drawer = await waitFor(() => {
       const el = document.querySelector('.drawer') as HTMLElement | null;

@@ -49,7 +49,7 @@ describe.each(LOCALES)('Dispatch run start times (%s)', (locale) => {
     renderWithProviders(<DispatchModule />, { locale, capabilities: ['all'] });
     await waitFor(() => expect(document.querySelector('.run-row.is-active')).not.toBeNull());
 
-    const starts = [...document.querySelectorAll('.run-row__meta .mono')];
+    const starts = [...document.querySelectorAll('.run-row__start')];
     expect(starts.length).toBeGreaterThan(0);
     for (const start of starts) expect(expected).toContain(start.textContent);
     if (locale === 'ar') expect(starts.flatMap((start) => findUntranslated(start))).toEqual([]);

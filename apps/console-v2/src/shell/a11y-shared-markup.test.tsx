@@ -118,7 +118,7 @@ describe('Console V2 shared accessibility markup (#1765)', () => {
     const tableSources = [
       'components/DataTable.tsx',
       'modules/operate/route-plans.tsx',
-      'modules/operate/dispatch.tsx',
+      'modules/operate/dispatch-stops-pane.tsx',
     ];
     for (const relPath of tableSources) {
       const source = readFileSync(resolve(SRC_DIR, relPath), 'utf8');

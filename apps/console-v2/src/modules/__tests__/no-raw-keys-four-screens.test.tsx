@@ -271,19 +271,19 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
         expect(rail.querySelector('.ladder__value')).toHaveTextContent(
           t('shell.ladder.fields.default_capacity'),
         );
-        expect(rail.querySelector('.insight-card.is-risk .insight-card__meta')).toHaveTextContent(
+        expect(within(rail).getByTestId('dispatch-limits')).toHaveTextContent(
           t('dashboard.scope.tenant'),
         );
-        expect(container.querySelector('.dnd-stop td:nth-child(4)')).toHaveTextContent(
+        expect(container.querySelector('.dnd-stop td:nth-child(5)')).toHaveTextContent(
           t('dispatch.stopKind.delivery'),
         );
       });
       expect(rail).not.toHaveTextContent(rawPolicy);
       expect(rail).not.toHaveTextContent(/internal_driver|partner_fleet|route_run_assignment_status/);
-      expect(container.querySelector('.dnd-stop td:nth-child(4)')).not.toHaveTextContent(/\bdelivery\b/);
+      expect(container.querySelector('.dnd-stop td:nth-child(5)')).not.toHaveTextContent(/\bdelivery\b/);
     });
 
-    it('labels the phone stop card and map preview', async () => {
+    it('labels the phone stop card', async () => {
       vi.stubGlobal('matchMedia', (query: string) => ({
         matches: query === '(max-width: 720px)',
         media: query,
@@ -292,11 +292,9 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
       }));
       window.history.pushState(null, '', '/operate/dispatch?route_stop=rs_44000');
       renderWithProviders(<DispatchModule />, opts);
-      for (const id of ['dispatch-phone-stop-card', 'dispatch-phone-map-preview']) {
-        const card = await screen.findByTestId(id);
-        expect(within(card).getByText(t('dispatch.stopKind.delivery'))).toBeInTheDocument();
-        expect(within(card).queryByText('delivery')).toBeNull();
-      }
+      const card = await screen.findByTestId('dispatch-phone-stop-card');
+      expect(within(card).getByText(t('dispatch.stopKind.delivery'))).toBeInTheDocument();
+      expect(within(card).queryByText('delivery')).toBeNull();
     });
   });
 });

@@ -2,14 +2,12 @@
 //
 // Targets:
 //   1. Module mounts with the 3-pane layout and KPI strip.
-//   2. Header `Reconcile scan-out` and `Confirm departure` use backend-aligned gates.
-//   3. Pane-2 `↻ Reassign` button is disabled when no stops are selected and
-//      enabled (with capability) when ≥1 are selected.
-//   4. Selecting a run + multi-selecting stops + clicking ↻ Reassign opens the
-//      target-run picker (ReferencePicker palette).
-//   5. The insight rail shows the route_assignment_policy LadderViz rows.
-//   6. The COD float card surfaces the static demo limit (no cod_float_policy
-//      backend SSOT exists yet — see CLAIM-B-FIX2 revision).
+//   2. `Check load` and `Confirm departure` use backend-aligned gates.
+//   3. `Move stops` is disabled when no stops are selected and enabled (with
+//      capability) when one or more are.
+//   4. Selecting a stop and pressing `Move stops` opens the target-run panel.
+//   5. Rules and history shows the route_assignment_policy LadderViz rows.
+//   6. Limits shows the cash on the run against its resolved limit.
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { Profiler } from 'react';
@@ -23,12 +21,12 @@ import * as api from '@/lib/api';
 import { ui_get_resource_v1, ui_list_resource_complete } from '@/lib/data-source';
 import { qk } from '@/lib/queries';
 
-function pageActions(container: HTMLElement) {
-  return within(container.querySelector<HTMLElement>('.page-header__actions')!);
+function loadActions(container: HTMLElement) {
+  return within(container.querySelector<HTMLElement>('.dispatch-load-bar')!);
 }
 
-function stopActions() {
-  return within(screen.getByText('Stop sequence').closest<HTMLElement>('.pane__header')!);
+function runActions() {
+  return within(document.querySelector<HTMLElement>('.dispatch-run-head__actions')!);
 }
 
 beforeEach(() => {
@@ -70,7 +68,7 @@ describe('DispatchModule', () => {
     await waitFor(() => {
       expect(map.querySelector('.maplibre-backdrop')).toHaveAttribute('data-policy-status', 'approved');
     });
-    expect(within(map).getByRole('application', { name: 'Active run stop map' })).toBeInTheDocument();
+    expect(within(map).getByRole('application', { name: 'Map of stops on this run' })).toBeInTheDocument();
     expect(map.textContent).toMatch(/OpenStreetMap contributors/);
   });
 
@@ -87,16 +85,14 @@ describe('DispatchModule', () => {
     const reconcileSpy = vi.spyOn(api, 'route_run_scan_out_reconciliation_v1');
     try {
       const { container } = renderWithProviders(<DispatchModule />, { capabilities: ['routes.read'] });
-      const activeRun = await waitFor(() => {
-        const row = container.querySelector<HTMLElement>('.run-row.is-active');
-        expect(row).not.toBeNull();
-        return row!;
+      await waitFor(() => {
+        expect(container.querySelector('.run-row.is-active')).not.toBeNull();
       });
-      const actions = pageActions(container);
-      const reconcile = actions.getByRole('button', { name: /Reconcile scan-out/ });
+      const actions = loadActions(container);
+      const reconcile = actions.getByRole('button', { name: /Check load/ });
       const confirm = actions.getByRole('button', { name: /Confirm departure/ });
-      const assignDriver = within(activeRun).getByRole('button', { name: /Assign driver/i });
-      const reassign = stopActions().getByRole('button', { name: /Reassign/ });
+      const assignDriver = runActions().getByRole('button', { name: /Assign driver/i });
+      const reassign = runActions().getByRole('button', { name: /Move stops/ });
 
       expect(reconcile).toBeDisabled();
       expect(confirm).toBeDisabled();
@@ -117,17 +113,20 @@ describe('DispatchModule', () => {
     await waitFor(() => {
       expect(document.querySelector('.run-row.is-active')).not.toBeNull();
     });
-    const actions = pageActions(container);
-    const reconcile = actions.getByRole('button', { name: /Reconcile scan-out/ });
+    const actions = loadActions(container);
+    const reconcile = actions.getByRole('button', { name: /Check load/ });
     const confirm = actions.getByRole('button', { name: /Confirm departure/ });
     expect(reconcile).not.toBeDisabled();
     expect(confirm).toBeDisabled();
     expect(screen.getAllByText(/Task completion permission required/i).length).toBeGreaterThan(0);
   });
 
-  it('disables `Confirm departure` when tasks.complete exists without routes.write', () => {
+  it('disables `Confirm departure` when tasks.complete exists without routes.write', async () => {
     const { container } = renderWithProviders(<DispatchModule />, { capabilities: ['routes.read', 'tasks.complete'] });
-    const confirm = pageActions(container).getByRole('button', { name: /Confirm departure/ });
+    await waitFor(() => {
+      expect(container.querySelector('.run-row.is-active')).not.toBeNull();
+    });
+    const confirm = loadActions(container).getByRole('button', { name: /Confirm departure/ });
     expect(confirm).toBeDisabled();
     expect(screen.getAllByText(/Route update permission required/i).length).toBeGreaterThan(0);
   });
@@ -149,7 +148,7 @@ describe('DispatchModule', () => {
         expect(document.querySelector('.run-row.is-active')).not.toBeNull();
       });
       const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
-      await user.click(pageActions(container).getByRole('button', { name: /Reconcile scan-out/ }));
+      await user.click(loadActions(container).getByRole('button', { name: /Check load/ }));
       await waitFor(() => {
         const calls = invalidate.mock.calls.map(([arg]) => JSON.stringify(arg));
         expect(calls.some((call) => call.includes('"route_runs"'))).toBe(true);
@@ -307,13 +306,13 @@ describe('DispatchModule', () => {
     }
   });
 
-  it('disables the bulk reassign button until stops are selected', async () => {
+  it('disables Move stops until stops are selected', async () => {
     const user = userEvent.setup();
     renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
     await waitFor(() => {
       expect(document.querySelectorAll('.dnd-stop').length).toBeGreaterThan(0);
     });
-    const reassignBtn = stopActions().getByRole('button', { name: /Reassign/ });
+    const reassignBtn = runActions().getByRole('button', { name: /Move stops/ });
     expect(reassignBtn).toBeDisabled();
 
     // Select one stop.
@@ -321,11 +320,11 @@ describe('DispatchModule', () => {
     expect(firstStopCheckbox).not.toBeNull();
     await user.click(firstStopCheckbox);
     await waitFor(() => {
-      expect(stopActions().getByRole('button', { name: /Reassign · 1/ })).not.toBeDisabled();
+      expect(runActions().getByRole('button', { name: /Move stops · 1/ })).not.toBeDisabled();
     });
   });
 
-  it('opens the target-run ReferencePicker when bulk reassign is invoked', async () => {
+  it('opens the target-run panel with its search focused when Move stops is pressed', async () => {
     const user = userEvent.setup();
     renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
     await waitFor(() => {
@@ -334,18 +333,19 @@ describe('DispatchModule', () => {
     const checkbox = document.querySelector('.dnd-stop input[type="checkbox"]') as HTMLInputElement;
     await user.click(checkbox);
     await waitFor(() => {
-      expect(stopActions().getByRole('button', { name: /Reassign · 1/ })).not.toBeDisabled();
+      expect(runActions().getByRole('button', { name: /Move stops · 1/ })).not.toBeDisabled();
     });
-    await user.click(stopActions().getByRole('button', { name: /Reassign · 1/ }));
-    await waitFor(() => {
-      expect(document.querySelector('.palette')).not.toBeNull();
-    });
+    await user.click(runActions().getByRole('button', { name: /Move stops · 1/ }));
+    const panel = within(await screen.findByTestId('dispatch-move-panel'));
+    expect(panel.getByRole('searchbox', { name: 'Find a run' })).toHaveFocus();
+    expect(panel.getAllByRole('radio').length).toBeGreaterThan(1);
+    expect(panel.getByRole('button', { name: 'Move 1 stop' })).toBeEnabled();
   });
 
-  it('insight rail shows the operator-facing route assignment policy panel with LadderViz', async () => {
+  it('Rules and history shows the operator-facing assignment rules with LadderViz, closed until asked for', async () => {
     renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
     await waitFor(() => {
-      expect(document.body.textContent).toMatch(/Route assignment policy/);
+      expect(document.body.textContent).toMatch(/Assignment rules/);
       expect(document.body.textContent).not.toMatch(/route_assignment_policy/);
       expect(document.body.textContent).not.toMatch(/route_stop_execute|driver_user_id|driver: usr/i);
     });
@@ -353,17 +353,18 @@ describe('DispatchModule', () => {
     await waitFor(() => {
       expect(document.querySelectorAll('.ladder__step').length).toBeGreaterThan(0);
     });
+    expect(screen.getByTestId('dispatch-rules-history')).not.toHaveAttribute('open');
   });
 
-  it('insight rail surfaces an operator-facing COD float card', async () => {
-    // The COD float chip resolves from settings without exposing internal
+  it('shows the cash on the run against its limit', async () => {
+    // The cash limit resolves from settings without exposing internal
     // setting keys in the operator UI.
     renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
     await waitFor(() => {
-      expect(document.body.textContent).toMatch(/COD float/);
+      expect(document.body.textContent).toMatch(/Cash carried/);
     });
     await waitFor(() => {
-      expect(document.body.textContent).toMatch(/COD float limit/);
+      expect(document.body.textContent).toMatch(/Cash limit set by/);
     });
     expect(document.body.textContent).not.toMatch(/static demo limit/);
     expect(document.body.textContent).not.toMatch(/no cod_float_policy SSOT yet/);
@@ -421,7 +422,7 @@ describe('DispatchModule readiness (#689)', () => {
       commits.push({
         ready: document.querySelector('.run-row.is-active') !== null,
         stopsShown: document.querySelector('.dnd-stop') !== null,
-        restricted: /stop details (are )?restricted/i.test(document.body.textContent ?? ''),
+        restricted: /cannot see (its|their) details|stop details hidden/i.test(document.body.textContent ?? ''),
         refresh: !refresh ? 'absent' : refresh.disabled ? 'disabled' : 'enabled',
       });
     };
@@ -430,7 +431,7 @@ describe('DispatchModule readiness (#689)', () => {
         <Profiler id="dispatch" onRender={recordCommit}><DispatchModule /></Profiler>,
         { capabilities: ['all'] },
       );
-      const reconcile = () => pageActions(container).getByRole('button', { name: /Reconcile scan-out/ });
+      const reconcile = () => screen.queryByRole('button', { name: /Check load/ });
 
       // Runs and the directory (with its stop counts) are in; stops are held.
       await waitFor(() => {
@@ -438,7 +439,7 @@ describe('DispatchModule readiness (#689)', () => {
         expect(queryClient.getQueryState(qk.completeList('route_run_directory'))?.status).toBe('success');
       });
       expect(commits.some((c) => c.ready || c.restricted || c.refresh !== 'absent')).toBe(false);
-      expect(reconcile()).toBeDisabled();
+      expect(reconcile()).toBeNull();
 
       // Stops are in; the active-stop task reads are held.
       const beforeStops = commits.length;
@@ -451,7 +452,7 @@ describe('DispatchModule readiness (#689)', () => {
       expect(afterStops.filter((c) => c.ready).every((c) => c.stopsShown)).toBe(true);
       expect(commits.some((c) => c.restricted)).toBe(false);
       expect(commits.some((c) => c.refresh === 'enabled')).toBe(false);
-      expect(reconcile()).not.toBeDisabled();
+      expect(reconcile()).toBeEnabled();
 
       // Active-stop task reads settle; only now may Refresh enable.
       releaseStopTasks();
