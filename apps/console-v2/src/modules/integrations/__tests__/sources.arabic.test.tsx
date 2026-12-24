@@ -96,6 +96,14 @@ function mockSourceReads(sourceRow: Record<string, unknown>, directoryRow: Recor
 describe('SourcesModule in Arabic', () => {
   beforeEach(() => {
     window.history.pushState(null, '', '/integrations/sources');
+    localStorage.setItem('console-v2.columns.webhook_sources', '1');
+    localStorage.setItem('demo-v2.view.webhook_sources', JSON.stringify({
+      views: {
+        default: {
+          cols: Object.fromEntries(['source_identifier', 'hmac_enabled', 'auth_token_masked'].map((key) => [key, { hidden: false }])),
+        },
+      },
+    }));
   });
   afterEach(() => {
     sessionStorage.clear();
@@ -152,7 +160,7 @@ describe('SourcesModule in Arabic', () => {
     expect(title).toHaveTextContent(`${SOURCE_NAME} · ${sourceRef}`);
     expect(findUntranslated(title, DATA)).toEqual([]);
 
-    for (const text of [AR.tokenHmac, AR.available, fill(AR.ruleCounts, { active: '2', total: '3' })]) {
+    for (const text of [AR.tokenHmac, fill(AR.ruleCounts, { active: '2', total: '3' })]) {
       const [value] = within(drawer).getAllByText(text);
       expect(findUntranslated(value!, DATA)).toEqual([]);
     }

@@ -101,6 +101,23 @@ const messages: CatalogShape<typeof English> = {
         unknown: 'غير معروفة',
       },
     },
+    sources: {
+      tabsLabel: 'المصادر حسب الحالة',
+      tabs: { all: 'الكل', live: 'العاملة', problems: 'بها مشكلات', archived: 'المؤرشفة' },
+      emptyTab: 'لا توجد مصادر هنا.',
+      status: 'الحالة',
+      statuses: {
+        archived: 'مؤرشف',
+        disabled: 'متوقف',
+        problems: 'به مشكلات',
+        healthy: 'سليم',
+        idle: 'بلا أحداث',
+      },
+      setup: 'الإعداد',
+      token: 'الرمز',
+      routing: 'التوجيه',
+      activity: 'النشاط',
+    },
   },
 };
 

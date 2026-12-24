@@ -99,6 +99,23 @@ const messages = {
         unknown: 'Unknown',
       },
     },
+    sources: {
+      tabsLabel: 'Sources by status',
+      tabs: { all: 'All', live: 'Live', problems: 'Problems', archived: 'Archived' },
+      emptyTab: 'No sources here.',
+      status: 'Status',
+      statuses: {
+        archived: 'Archived',
+        disabled: 'Switched off',
+        problems: 'Problems',
+        healthy: 'Good',
+        idle: 'No events',
+      },
+      setup: 'Setup',
+      token: 'Token',
+      routing: 'Routing',
+      activity: 'Activity',
+    },
   },
 };
 
