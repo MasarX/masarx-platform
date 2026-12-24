@@ -26,12 +26,19 @@ describe.each([
 ] as const)('shipment communications ($locale)', ({ locale, copy }) => {
   it('shows the preview, sends without pinning it and confirms the actual channel', async () => {
     const user = userEvent.setup();
-    const preview = vi.spyOn(ds, 'previewCommsChannel')
+    const preview = vi
+      .spyOn(ds, 'previewCommsChannel')
       .mockResolvedValueOnce({ channel: 'whatsapp', reason: null })
       .mockResolvedValue({ channel: 'sms', reason: null });
     const enqueue = vi.spyOn(ds, 'enqueue_comms_attempt_v1').mockResolvedValue({
-      ok: true, status: 'queued', channel: 'sms', shipment_id: shipment.id, comms_attempt_id: 'call',
-      template_id: null, correlation_id: 'correlation', settings_resolution_id: 'policy',
+      ok: true,
+      status: 'queued',
+      channel: 'sms',
+      shipment_id: shipment.id,
+      comms_attempt_id: 'call',
+      template_id: null,
+      correlation_id: 'correlation',
+      settings_resolution_id: 'policy',
     });
     renderWithProviders(<CommsTab shipment={shipment} />, { locale, capabilities: ['comms.write'] });
     expect((await screen.findByText(copy.channels.whatsapp)).tagName).toBe('BDI');
@@ -40,9 +47,14 @@ describe.each([
     await user.click(screen.getByRole('button', { name: copy.sendNow }));
     expect(enqueue).toHaveBeenCalledWith({ shipment_id: shipment.id });
     expect(await screen.findByText(copy.channels.sms)).toBeInTheDocument();
-    await waitFor(() => expect(getToasts()).toContainEqual(expect.objectContaining({
-      tone: 'good', message: copy.messageQueuedForDelivery.replace('{channel}', copy.channels.sms),
-    })));
+    await waitFor(() =>
+      expect(getToasts()).toContainEqual(
+        expect.objectContaining({
+          tone: 'good',
+          message: copy.messageQueuedForDelivery.replace('{channel}', copy.channels.sms),
+        }),
+      ),
+    );
   });
 
   it('explains a refusal and disables sending until a fresh preview succeeds', async () => {
@@ -69,7 +81,7 @@ describe.each([
     await user.click(screen.getByRole('button', { name: copy.sendNow }));
     expect(await screen.findByText(copy.noEligibleChannel)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: copy.sendNow })).toBeDisabled();
-    expect(getToasts().some(toast => toast.tone === 'good')).toBe(false);
+    expect(getToasts().some((toast) => toast.tone === 'good')).toBe(false);
   });
 
   it('does not request recipient eligibility without send permission', async () => {
