@@ -52,6 +52,9 @@ const mapRpcErrorToStatus = (code: string): number => {
     case "rate_limited":
       return 429;
     case "changes_closed":
+    case "not_delivered":
+    case "already_submitted":
+    case "no_active_courier":
       return 409;
     case "disabled":
       return 503;
@@ -177,13 +180,17 @@ const createServiceClient = () => {
   });
 };
 
-const pathAction = (pathname: string): "lookup" | "verify" | "session" | "request" | "options" | "" => {
+const pathAction = (
+  pathname: string,
+): "lookup" | "verify" | "session" | "request" | "options" | "feedback" | "contact" | "" => {
   const normalized = pathname.replace(/\/+$/g, "");
   if (normalized.endsWith("/lookup")) return "lookup";
   if (normalized.endsWith("/verify")) return "verify";
   if (normalized.endsWith("/session")) return "session";
   if (normalized.endsWith("/request")) return "request";
   if (normalized.endsWith("/options")) return "options";
+  if (normalized.endsWith("/feedback")) return "feedback";
+  if (normalized.endsWith("/contact")) return "contact";
   return "";
 };
 
@@ -194,6 +201,18 @@ const TRACKING_RPC_BY_ACTION: Record<string, string> = {
   session: "public_tracking_session_v1",
   request: "public_tracking_submit_request_v2",
   options: "public_tracking_delivery_options_v1",
+  feedback: "public_tracking_submit_feedback_v1",
+  contact: "public_tracking_submit_contact_v1",
+};
+// Feedback and contact forward only their own fields; the RPC resolves the shipment, case and courier from the session.
+const rpcInputFields = (action: string, payload: JsonRecord): JsonRecord => {
+  if (action === "feedback") {
+    return { session_token: payload.session_token, rating: payload.rating, comment: payload.comment };
+  }
+  if (action === "contact") {
+    return { session_token: payload.session_token, target: payload.target, subject: payload.subject, message: payload.message };
+  }
+  return payload;
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -327,7 +346,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
   const rpcPayload = {
     p_input: {
-      ...payload,
+      ...rpcInputFields(action, payload),
       ip_hash: ipHash,
       origin: cors.origin || null,
       turnstile_verified: routeRequiresTurnstile(action) ? turnstileVerified : null,

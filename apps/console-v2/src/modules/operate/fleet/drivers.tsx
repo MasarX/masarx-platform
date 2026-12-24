@@ -69,7 +69,8 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { humanizeToken } from '@/lib/display-text';
-import { englishT, fill, useT, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtNumber, useT, useTCount, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
 // every chip tone derives from `lookup_values.metadata.tone` via this resolver.
@@ -403,6 +404,7 @@ type DriverKpiThresholds = {
 // ─── Page-level module ────────────────────────────────────────────────────
 export function DriversModule() {
   const t = useT();
+  const tCount = useTCount();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.FLEET_READ);
   const canCreateDriver = useCapability(CAP.FLEET_WRITE);
@@ -934,7 +936,7 @@ export function DriversModule() {
 
   function openSuspendModal(rows: DriverProfileRow[]) {
     modal.open({
-      title: fill(rows.length === 1 ? t('fleetDrivers.modal.suspendOne') : t('fleetDrivers.modal.suspendOther'), { n: rows.length }),
+      title: tCount('fleetDrivers.modal.suspend', rows.length),
       body: (
         <BulkSuspendBody
           drivers={rows}
@@ -1134,9 +1136,8 @@ export function DriversModule() {
             key="driver-applications"
             className="btn btn--ghost"
             href="/operate/fleet/driver-applications"
-            aria-label={t('fleetDrivers.actions.reviewApplicationsLabel')}
           >
-            {t('fleetDrivers.actions.reviewApplications')}
+            {t('fleetDrivers.actions.reviewApplicationsLabel')}
           </a>,
         ]}
       />
@@ -1145,8 +1146,6 @@ export function DriversModule() {
       <div
         className="kpi-strip"
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(8, minmax(0, 1fr))',
           gap: '12px',
           padding: '8px 0 12px',
         }}
@@ -1700,27 +1699,23 @@ function complianceEventActor(event: DriverComplianceEventRow, t: Translate = en
   return event.actor ?? event.actor_system ?? event.actor_user_id ?? t('fleetDrivers.events.system');
 }
 
-function complianceDetailRows(payload: Record<string, unknown> | undefined, t: Translate = englishT): KvRow[] {
+function complianceDetailRows(payload: Record<string, unknown> | undefined, t: Translate = englishT, tCount: TranslateCount = englishTCount): KvRow[] {
   if (!payload) return [];
   return Object.entries(payload)
     .slice(0, 8)
     .map(([key, value]) => ({
       key,
       label: humanizeToken(key, t('fleet.timeline.detail')),
-      value: complianceDetailValue(value, t),
+      value: complianceDetailValue(value, t, tCount),
     }));
 }
 
-function complianceDetailValue(value: unknown, t: Translate = englishT): string {
+function complianceDetailValue(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (value == null || value === '') return t('fleetDrivers.events.notSet');
   if (typeof value === 'boolean') return value ? t('common.yes') : t('common.no');
   if (typeof value === 'number') return String(value);
   if (typeof value === 'string') return value.replace(/[_-]+/g, ' ');
-  if (Array.isArray(value)) return fill(value.length === 1 ? t('fleetDrivers.events.itemOne') : t('fleetDrivers.events.itemOther'), { n: value.length });
-  if (typeof value === 'object') {
-    const count = Object.keys(value as Record<string, unknown>).length;
-    return fill(count === 1 ? t('fleetDrivers.events.detailOne') : t('fleetDrivers.events.detailOther'), { n: count });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
@@ -2109,6 +2104,7 @@ function ComplianceTab({
   // `driver_compliance_severity` lookup_values. Replaces inline literal
   // `['all', 'info', 'warn', 'critical']` tuple.
   const t = useT();
+  const tCount = useTCount();
   const severityRows = getLookups('driver_compliance_severity');
   const severityValues = severityRows.map((r) => r.value);
   const [filter, setFilter] = useState<string>('all');
@@ -2169,7 +2165,7 @@ function ComplianceTab({
             ]}
           />
           {e.payload && Object.keys(e.payload).length > 0 ? (
-            <KvGrid rows={complianceDetailRows(e.payload, t)} />
+            <KvGrid rows={complianceDetailRows(e.payload, t, tCount)} />
           ) : null}
         </div>
       ),
@@ -2723,6 +2719,7 @@ export function PerformanceTab({
   // wobble data. Production swap: kpi_rollups_daily filtered by driver
   // scope returns the canonical per-day series.
   const t = useT();
+  const fmtNumber = useFmtNumber();
   const sparkSeed = useMemo(() => Array.from({ length: 7 }, () => 0), []);
   const onTimeSpark = useMemo(() => Array.from({ length: 7 }, () => 0), []);
   const notAvailable = t('common.notAvailable');
@@ -2772,7 +2769,7 @@ export function PerformanceTab({
         />
         <KPICard
           label={t('fleetDrivers.performance.rating')}
-          value={customerRating == null ? '—' : customerRating.toFixed(1)}
+          value={customerRating == null ? '—' : fmtNumber(customerRating, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
           tone={
             customerRating == null
               ? 'neutral'

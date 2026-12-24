@@ -22,7 +22,7 @@ function outboxStatus(): string {
   const segments = [
     ["queued", more.outboxQueued],
     ["in-flight", more.outboxInFlight],
-    ["failed", more.outboxFailed],
+    ["failed", more.outboxFailedOther],
   ].flatMap(([status, template]) => {
     const count = entries.filter((entry) => entry.status === status).length;
     return count > 0 ? [template.replace("{count}", String(count))] : [];
@@ -128,7 +128,7 @@ test.describe("FieldOps mobile outbox: Clear dead on the V2 More screen", () => 
     const clearDead = page.getByRole("button", { name: copy.clearDead, exact: true });
     await clearDead.click();
     await expect.poll(() => messages, { message: "Clear dead should ask to confirm first" }).toEqual([
-      `${copy.clearDeadConfirmTitle}\n\n${copy.clearDeadConfirmBody}`,
+      `${copy.clearDeadConfirmTitle}\n\n${copy.clearDeadConfirm}`,
     ]);
     await expect(clearDead, "Clear dead should go once nothing is left to clear").toHaveCount(0);
     await expect(

@@ -34,7 +34,17 @@ const ROUTES = [
 
   for (const [name, route] of ROUTES) {
     await page.goto(`${BASE}${route}`, { waitUntil: 'load' });
-    await page.waitForTimeout(900);
+    await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+    await page
+      .waitForFunction(
+        () => !/Checking session/i.test(document.body?.innerText ?? '') && (document.body?.innerText ?? '').trim().length > 0,
+        { timeout: 5000 },
+      )
+      .catch(() => {});
+    await page.evaluate(async () => {
+      if (document.fonts?.ready) await document.fonts.ready;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
     await page.screenshot({ path: join(OUT, `${name}.png`), fullPage: false });
     process.stdout.write(`✓ ${name}\n`);
   }

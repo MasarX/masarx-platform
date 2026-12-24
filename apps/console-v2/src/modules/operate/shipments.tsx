@@ -1,5 +1,5 @@
 // shipments.tsx — TS/React port of demo-v2/assets/js/modules/op-shipments.js
-// Shipments registry-driven browser + slide-over with 14 related tabs.
+// Shipments registry-driven browser + slide-over with 15 related tabs.
 //
 // Backed by:
 //   • shipments (HASH partitioned by client_id), ui_read_registry.shipments
@@ -8,7 +8,7 @@
 //     ui_execute_shipment_batch_operation_v1 / request_label_reprint /
 //     reserve_delivery_slot_v1
 //
-// Drawer "related rail" tabs: timeline · evidence · boxes · baskets ·
+// Drawer "related rail" tabs: timeline · evidence · feedback · boxes · baskets ·
 // recipient · address · cod · route · tasks · comms · labels · scans ·
 // decisions · audit.
 //
@@ -39,6 +39,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
@@ -68,7 +69,8 @@ import {
   refreshShipmentOperationReadModels,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishT, fill, useFmtList, useI18n, useT, type FmtList, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtList, useI18n, useT, useTCount, type FmtList, type Translate } from '@/lib/i18n';
+import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useHeldRows } from './live-rows';
 import { LiveChip, NewRowsStrip, StaleBanner, StaleLabel, useWritePause } from '@/components/LiveStatus';
@@ -345,6 +347,9 @@ export function resolveShipmentFocus(search: string, hash: string): string | nul
 }
 
 export function isPermissionDeniedError(error: unknown): boolean {
+  // Postgres 42501 and the seed adapter's fail-closed registry gate also arrive as a bare code.
+  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+  if (code === '42501' || code === 'capability_denied') return true;
   const message = error instanceof Error ? error.message : String(error ?? '');
   return /42501|permission denied|requires .*permission|requires .*capability/i.test(message);
 }
@@ -434,7 +439,7 @@ function workflowMutationProofRows(
   return rows.filter((row) => row.value !== t('shipments.workflow.notApplicable'));
 }
 
-function previewSummaryRows(value: Record<string, unknown> | null | undefined, t: Translate = englishT): KvRow[] {
+function previewSummaryRows(value: Record<string, unknown> | null | undefined, t: Translate = englishT, tCount: TranslateCount = englishTCount): KvRow[] {
   const record = value ?? {};
   const importantKeys = [
     'status',
@@ -456,7 +461,7 @@ function previewSummaryRows(value: Record<string, unknown> | null | undefined, t
     rows.push({
       key,
       label: titleCaseKey(key, undefined, t),
-      value: previewSummaryValue(key, record[key], t),
+      value: previewSummaryValue(key, record[key], t, tCount),
     });
   }
   for (const [key, raw] of Object.entries(record)) {
@@ -465,7 +470,7 @@ function previewSummaryRows(value: Record<string, unknown> | null | undefined, t
     rows.push({
       key,
       label: titleCaseKey(key, undefined, t),
-      value: previewSummaryValue(key, raw, t),
+      value: previewSummaryValue(key, raw, t, tCount),
     });
   }
   return rows.length > 0
@@ -473,7 +478,7 @@ function previewSummaryRows(value: Record<string, unknown> | null | undefined, t
     : [{ key: 'result', label: t('shipments.workflow.result'), value: t('shipments.workflow.noVisibleChangesReturned') }];
 }
 
-function previewSummaryValue(key: string, value: unknown, t: Translate = englishT): string {
+function previewSummaryValue(key: string, value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (value == null || value === '') return t('shipments.workflow.notReported');
   if (typeof value === 'boolean') return value ? t('common.yes') : t('common.no');
   if (typeof value === 'number') return String(value);
@@ -483,15 +488,7 @@ function previewSummaryValue(key: string, value: unknown, t: Translate = english
     }
     return titleCaseKey(value, undefined, t);
   }
-  if (Array.isArray(value)) {
-    return fill(value.length === 1 ? t('shipments.workflow.itemCountOne') : t('shipments.workflow.itemCountOther'), {
-      count: value.length,
-    });
-  }
-  if (typeof value === 'object') {
-    const count = Object.keys(value as Record<string, unknown>).length;
-    return fill(count === 1 ? t('shipments.workflow.detailCountOne') : t('shipments.workflow.detailCountOther'), { count });
-  }
+  if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
 
@@ -1406,7 +1403,7 @@ export function ShipmentDrawerFooter({
 }
 
 export function ShipmentsModule() {
-  const { t, fmtCurrency, fmtDateTime, fmtList } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtList, fmtNumber } = useI18n();
   const { scope, currentTenantId } = useIdentity();
   const queryClient = useQueryClient();
   const go = useConsoleNavigator();
@@ -1414,6 +1411,8 @@ export function ShipmentsModule() {
   const canWrite = useCapability(CAP.SHIPMENTS_WRITE);
   const drawer = useDrawer();
   const modal = useModal();
+  // #2306 — timers started from handlers clear when the module unmounts.
+  const scheduleTimeout = useUnmountTimeouts();
 
   const tenantId = scope.tenant?.id ?? currentTenantId() ?? null;
   const urlSource = useUrlSource();
@@ -2171,7 +2170,7 @@ export function ShipmentsModule() {
               ? findVisibleShipmentForFocus(createdShipmentFocus)
               : undefined;
             const drawerTarget = existingTarget ?? createdShipmentReadback ?? undefined;
-            window.setTimeout(() => {
+            scheduleTimeout(() => {
               if (drawerTarget) {
                 openShipmentDrawer(drawerTarget);
                 openedFocusRef.current = `${createdShipmentFocus}:timeline`;
@@ -2827,6 +2826,7 @@ export function ShipmentsModule() {
     // resolves the final policy window and returns the persisted readback.
     function RescheduleForm() {
       const t = useT();
+      const tCount = useTCount();
       const [slotDate, setSlotDate] = useState<string>('');
       const slotsQuery = useListDeliverySlots({ shipment_id: s.id, slot_date: slotDate });
       const reschedule = useShipmentAmendCancel();
@@ -2930,7 +2930,7 @@ export function ShipmentsModule() {
                         {slot.window_start_local}–{slot.window_end_local}
                       </span>
                       <span style={{ marginInlineStart: '6px', color: 'var(--ink-3)' }}>
-                        · {slot.remaining == null ? t('shipments.reschedule.openCapacity') : fill(t('shipments.reschedule.remainingSpots'), { remaining: String(slot.remaining) })}
+                        · {slot.remaining == null ? t('shipments.reschedule.openCapacity') : tCount('shipments.reschedule.remainingSpots', slot.remaining)}
                       </span>
                     </span>
                   );
@@ -3029,6 +3029,7 @@ export function ShipmentsModule() {
 
     function AmendShipmentForm() {
       const t = useT();
+      const tCount = useTCount();
       const serviceOptions = (getLookups('service_type') as Array<{ value: string; label?: string }>).filter(
         (row) => row.value,
       );
@@ -3189,7 +3190,7 @@ export function ShipmentsModule() {
           </div>
           {preview ? (
             <div style={{ marginTop: 12 }}>
-              <KvGrid rows={previewSummaryRows((preview.diff ?? preview) as Record<string, unknown>, t)} />
+              <KvGrid rows={previewSummaryRows((preview.diff ?? preview) as Record<string, unknown>, t, tCount)} />
             </div>
           ) : null}
           {err ? <div style={{ color: 'var(--danger-ink)', fontSize: 11, padding: '8px 4px 0' }}>{err}</div> : null}
@@ -3399,7 +3400,7 @@ export function ShipmentsModule() {
                   payload: {},
                   dryRun: true,
                 })) as { count?: number };
-                pushToast(fill(t('shipments.page.bulkCancelPreviewReadyCount'), { count: String(r.count ?? rows.length) }), 'warn');
+                pushToast(tCount('shipments.page.bulkCancelPreviewReadyCount', r.count ?? rows.length), 'warn');
               },
             },
             {
@@ -3415,7 +3416,7 @@ export function ShipmentsModule() {
                   dryRun: false,
                 })) as { count?: number };
                 await refetchShipmentOperationViews(rows.map((rr) => rr.id));
-                pushToast(fill(t('shipments.page.bulkCancelAppliedToCount'), { count: String(r.count ?? rows.length) }), 'good');
+                pushToast(tCount('shipments.page.bulkCancelAppliedToCount', r.count ?? rows.length), 'good');
               },
             },
             {
@@ -3426,7 +3427,7 @@ export function ShipmentsModule() {
                 try {
                   await Promise.all(rows.map((r) => resort.mutateAsync(r.id)));
                   await refetchShipmentOperationViews(rows.map((r) => r.id));
-                  pushToast(fill(t('shipments.page.resortedCountShipments'), { count: String(rows.length) }), 'good');
+                  pushToast(tCount('shipments.page.resortedCountShipments', rows.length), 'good');
                 } catch (err) {
                   pushToast(t('shipments.page.resortFailedTryAgain'), 'danger');
                 }
@@ -3465,10 +3466,7 @@ export function ShipmentsModule() {
                     { dryRun: false },
                   );
                   pushToast(
-                    fill(
-                      selectedIds.length === 1 ? t('shipments.page.bulkPrintQueuedOne') : t('shipments.page.bulkPrintQueuedOther'),
-                      { count: selectedIds.length },
-                    ),
+                    tCount('shipments.page.bulkPrintQueued', selectedIds.length),
                     'good',
                   );
                 } catch {
@@ -3517,11 +3515,11 @@ export function ShipmentsModule() {
                 const skipped = results.length - queued;
                 if (skipped > 0) {
                   pushToast(
-                    fill(t('shipments.page.queuedLabelReprintsQueuedSkipped'), { queued: String(queued), skipped: String(skipped) }),
+                    fill(tCount('shipments.page.queuedLabelReprintsQueuedSkipped', queued), { skipped: fmtNumber(skipped) }),
                     queued > 0 ? 'warn' : 'danger',
                   );
                 } else {
-                  pushToast(fill(t('shipments.page.queuedLabelReprintsQueued'), { queued: String(queued) }), 'good');
+                  pushToast(tCount('shipments.page.queuedLabelReprintsQueued', queued), 'good');
                 }
               },
             },
@@ -3712,6 +3710,14 @@ export function ShipmentContextPanel({
       },
     },
     {
+      id: 'feedback',
+      label: t('shipments.drawer.feedback'),
+      render: async () => {
+        const { FeedbackTab } = await import('./shipment-feedback-tab');
+        return <FeedbackTab shipment={shipment} />;
+      },
+    },
+    {
       id: 'boxes',
       label: t('shipments.common.boxes'),
       count: directory?.box_actual_count ?? shipment.box_count,
@@ -3854,6 +3860,7 @@ export function ShipmentContextPanel({
 }
 
 function TimelineTab({ shipmentId }: { shipmentId: string }) {
+  const { t, fmtDateTime } = useI18n();
   const { data, isLoading, error } = useShipmentTimeline(shipmentId);
   if (isLoading) return <StateView kind="loading" />;
   if (error) return <StateView kind="error" hint={(error as Error).message} />;
@@ -3871,6 +3878,21 @@ function TimelineTab({ shipmentId }: { shipmentId: string }) {
         const isPending =
           (lookupRow('shipment_timeline_status', row.status ?? '') as { metadata?: { is_pending?: boolean } } | null)
             ?.metadata?.is_pending === true;
+        const { action_kind: actionKind, failure_reason: failureReason, device_queued_at: queuedAt,
+          server_rejected_at: rejectedAt } = asRecord(row.metadata) ?? {};
+        let action = row.action;
+        let detail = row.detail;
+        if (row.event_type === 'fieldops_outbox_discard_accepted'
+          && typeof actionKind === 'string' && typeof failureReason === 'string'
+          && typeof queuedAt === 'string' && typeof rejectedAt === 'string') {
+          action = t('shipments.outboxDiscard.title');
+          detail = fill(t('shipments.outboxDiscard.detail'), {
+            action: t(`shipments.outboxDiscard.actions.${actionKind}`),
+            reason: t(`shipments.outboxDiscard.reasons.${failureReason}`),
+            queued: fmtDateTime(queuedAt),
+            failed: fmtDateTime(rejectedAt),
+          });
+        }
         return (
           <div key={`${row.time}-${i}`} className={`timeline__row ${isPending ? 'is-pending' : ''}`}>
             <span className="timeline__node" />
@@ -3878,8 +3900,8 @@ function TimelineTab({ shipmentId }: { shipmentId: string }) {
               {row.time.split('T')[1]?.slice(0, 5) || row.time}
             </span>
             <div className="timeline__body">
-              <div className="timeline__action">{row.action}</div>
-              <div className="timeline__detail">{row.detail}</div>
+              <div className="timeline__action">{action}</div>
+              <div className="timeline__detail">{detail}</div>
             </div>
           </div>
         );

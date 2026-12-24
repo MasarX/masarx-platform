@@ -61,6 +61,11 @@ export function useToast() {
   return context;
 }
 
+/** The toast API, or null outside a ToastHost, for controls that also render where no host is mounted. */
+export function useOptionalToast() {
+  return React.useContext(ToastContext);
+}
+
 /**
  * Toast host that manages queue, timers, and dismissal.
  */

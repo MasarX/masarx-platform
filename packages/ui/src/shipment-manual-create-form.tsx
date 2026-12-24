@@ -13,7 +13,12 @@ import { Button } from "./button";
 import { Input } from "./input";
 import { Select } from "./select";
 import { useToast } from "./use-toast";
-import { resolveOrganizationDisplayLabel, resolveScopeDisplayLabel } from "./shipment-create-lookup-options";
+import {
+  resolveCanonicalServiceType,
+  resolveOrganizationDisplayLabel,
+  resolveScopeDisplayLabel,
+} from "./shipment-create-lookup-options";
+import { formatResourceValue } from "./resource-utils";
 import { formatUiError, UiMessageError } from "./utils";
 import { createUiTranslator } from "./i18n";
 import { resolveUiRpcTimeoutMs, withTimeout } from "./promise-timeout";
@@ -66,9 +71,6 @@ function buildShipmentDetailHref(returnTo: string, shipmentId: string) {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
-// An example service_type key, not translated copy.
-const SERVICE_TYPE_EXAMPLE = "delivery";
-
 function scopeLabel(scope: UiScope | null | undefined, t: ReturnType<typeof createUiTranslator>) {
   const scopeType = String(scope?.scope_type ?? "").trim().toLowerCase();
   if (scopeType === "client") return t("clientScope");
@@ -111,6 +113,7 @@ export function ShipmentManualCreateForm({
     resolvedCapabilityWrite.length > 0 &&
     hasCapability(capabilitySet, resolvedCapabilityWrite);
   const canResolvePermissions = resolvedCapabilityWrite.length > 0;
+  const permissionsId = React.useId();
 
   const initialClientId = scopeType === "client" ? scopeId : "";
   const initialSenderId = scopeType === "sender" ? scopeId : "";
@@ -205,7 +208,7 @@ export function ShipmentManualCreateForm({
         ...(destinationAddress ? { destinationAddress } : {}),
         clientId: clientId.trim() || null,
         senderId: senderId.trim() || null,
-        serviceType: serviceType.trim(),
+        serviceType: resolveCanonicalServiceType(serviceType),
         serviceOfferingId: serviceOfferingId.trim(),
         trackingNumber: trackingNumber.trim() || null,
         clientReferenceNumber: clientReferenceNumber.trim() || null,
@@ -319,7 +322,26 @@ export function ShipmentManualCreateForm({
     trackingNumber,
   ]);
 
+  const displayOrganization = resolveOrganizationDisplayLabel({
+    organizationId,
+    organizationName,
+    scopeOptions,
+  });
   const displayScope = resolveScopeDisplayLabel(accessScope, scopeOptions);
+  const clientScopeOption = React.useMemo(() => {
+    if (scopeType !== "sender" || !Array.isArray(scopeOptions)) return null;
+    const clientOptions = scopeOptions.filter(
+      (option) => String(option?.scope_type ?? "").trim().toLowerCase() === "client"
+    );
+    return clientOptions.length === 1 ? clientOptions[0] : null;
+  }, [scopeOptions, scopeType]);
+  const displayClientScope =
+    scopeType === "client"
+      ? displayScope
+      : clientScopeOption
+        ? resolveScopeDisplayLabel(clientScopeOption, scopeOptions)
+        : displayScope;
+  const displaySenderScope = displayScope;
   const showClientField = scopeType !== "client" && scopeType !== "sender";
   const showSenderField = scopeType !== "sender";
 
@@ -329,20 +351,26 @@ export function ShipmentManualCreateForm({
         <div>
           <div className="text-xs uppercase tracking-wide text-ui-muted">{t("organization")}</div>
           <div data-testid={`${resolvedTestIdPrefix}-organization`}>
-            {resolveOrganizationDisplayLabel({ organizationId, organizationName }) || t("unavailable")}
+            {displayOrganization ? <bdi>{displayOrganization}</bdi> : t("unavailable")}
           </div>
         </div>
         <div>
           <div className="text-xs uppercase tracking-wide text-ui-muted">{t("sessionScope")}</div>
           <div data-testid={`${resolvedTestIdPrefix}-scope`}>
             {scopeLabel(accessScope, t)}
-            {displayScope ? ` - ${displayScope}` : ""}
+            {displayScope ? (
+              <>
+                {" - "}
+                <bdi>{displayScope}</bdi>
+              </>
+            ) : null}
           </div>
         </div>
       </div>
 
       {!canCreate ? (
         <div
+          id={permissionsId}
           className="rounded-2xl border border-ui-border bg-ui-surface/80 p-3 text-sm text-ui-muted"
           data-testid={`${resolvedTestIdPrefix}-permissions`}
         >
@@ -371,7 +399,7 @@ export function ShipmentManualCreateForm({
               className="rounded-xl border border-ui-border bg-ui-surface/70 px-3 py-2"
               data-testid={`${resolvedTestIdPrefix}-client-scope-id`}
             >
-              {scopeId}
+              {displayClientScope ? <bdi>{displayClientScope}</bdi> : t("unavailable")}
             </div>
           </div>
         )}
@@ -394,7 +422,7 @@ export function ShipmentManualCreateForm({
               className="rounded-xl border border-ui-border bg-ui-surface/70 px-3 py-2"
               data-testid={`${resolvedTestIdPrefix}-sender-scope-id`}
             >
-              {scopeId}
+              {displaySenderScope ? <bdi>{displaySenderScope}</bdi> : t("unavailable")}
             </div>
           </div>
         )}
@@ -406,7 +434,7 @@ export function ShipmentManualCreateForm({
           <Input
             value={serviceType}
             onChange={(event) => setServiceType(event.target.value)}
-            placeholder={SERVICE_TYPE_EXAMPLE}
+            placeholder={t("serviceTypePlaceholder")}
             disabled={submissionLocked}
             data-testid={`${resolvedTestIdPrefix}-service-type`}
           />
@@ -429,7 +457,8 @@ export function ShipmentManualCreateForm({
             </option>
             {(serviceOfferings ?? []).map((offering) => (
               <option key={offering.id} value={offering.id}>
-                {offering.displayName} ({offering.serviceLevelKey})
+                {offering.displayName} (
+                {formatResourceValue(offering.serviceLevelKey, { fieldKey: "service_level" })})
               </option>
             ))}
           </Select>
@@ -549,7 +578,8 @@ export function ShipmentManualCreateForm({
         <Button
           type="button"
           onClick={() => void handleSubmit()}
-          disabled={submitLocked || !organizationId?.trim()}
+          disabled={submitLocked || !canCreate || !organizationId?.trim()}
+          aria-describedby={canCreate ? undefined : permissionsId}
           data-testid={`${resolvedTestIdPrefix}-submit`}
         >
           {pending

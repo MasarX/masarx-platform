@@ -37,7 +37,7 @@ const messages = {
       configured: 'configured',
       passed: 'passed',
       active: 'active',
-      missing_evidence_contract: 'missing_evidence_contract',
+      missing_evidence_contract: 'missing evidence contract',
       missing: 'missing',
       blocked: 'blocked',
       partial: 'partial',

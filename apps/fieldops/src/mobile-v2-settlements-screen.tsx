@@ -11,7 +11,7 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralCategory,
+  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { formatSettlementState } from "./mobile-shell-surface-helpers";
@@ -142,19 +142,12 @@ function formatStatusBatches(
   displayLocale: string,
   copy: FieldOpsStrings["settlements"],
 ): string {
-  const category = selectFieldOpsPluralCategory(displayLocale, count);
-  const template =
-    category === "zero"
-      ? copy.statusBatchesZero
-      : category === "one"
-        ? copy.statusBatchesOne
-        : category === "two"
-          ? copy.statusBatchesTwo
-          : category === "few"
-            ? copy.statusBatchesFew
-            : category === "many"
-              ? copy.statusBatchesMany
-              : copy.statusBatchesOther;
+  const template = selectFieldOpsPluralForm(
+    copy,
+    "statusBatches",
+    displayLocale,
+    count,
+  );
   return formatFieldOpsTemplate(
     template,
     { count: formatMobileV2Number(count, displayLocale) },

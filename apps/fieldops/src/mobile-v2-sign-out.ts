@@ -8,7 +8,7 @@ import { MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY } from "./mobile-v2-driver-shi
 
 /** The app-owned stores the V2 shell clears on sign-out (#986). */
 export interface MobileV2LocalStores {
-  readonly outboxStore: Pick<OutboxStore, "clear">;
+  readonly outboxStore: Pick<OutboxStore, "clear" | "list" | "remove">;
   readonly cacheStore: Pick<KeyValueStore, "clear">;
   /** The app's query cache. The V2 shell's own cache is cleared as well. */
   readonly appQueryClient: { clear: () => void };

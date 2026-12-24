@@ -120,3 +120,133 @@ test('fails closed when the Prettier CLI cannot start for an existing file', () 
   expect(result.stderr).toContain('Cannot find module');
   expect(result.stdout).not.toContain('Skipping existing Prettier drift');
 });
+
+function installDispatcher() {
+  for (const name of ['tasks', 'process', 'diagnostics', 'console-v2-format', 'playwright-terminal',
+    'test-selection-guard', 'shard-completeness']) {
+    const file = `scripts/ci-hosted/${name}.cjs`;
+    write(file, fs.readFileSync(path.join(root, file)));
+  }
+  write('eslint.config.mjs', fs.readFileSync(path.join(root, 'eslint.config.mjs')));
+  for (const name of ['eslint.fieldops.js', 'eslint-plugin-fieldops']) {
+    const file = `config/tooling/${name}`;
+    fs.cpSync(path.join(root, file), path.join(fixture, file), { recursive: true });
+  }
+}
+
+function dispatch(args, cwd = fixture, ci = 'true') {
+  return spawnSync(process.execPath, [path.join(fixture, 'scripts/ci-hosted/tasks.cjs'), 'source', ...args], {
+    cwd, encoding: 'utf8', env: { ...process.env, CI: ci },
+  });
+}
+
+test('diff and app commands share all four Prettier targets and preserve the base exemption', () => {
+  installDispatcher();
+  write(source, unformatted);
+  const base = commit('existing drift');
+  write(source, unformatted.replace('ready', 'done'));
+  const files = { ts: unformatted, tsx: 'export const x=<div/>;', css: 'a{color:red}', json: '{"x":1}' };
+  for (const [ext, text] of Object.entries(files)) write(`apps/console-v2/src/new.${ext}`, text);
+  write('apps/console-v2/src/other.js', unformatted);
+  commit('new files');
+  const result = dispatch(['--base', base, '--head', 'HEAD']);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain(`Skipping existing Prettier drift in ${JSON.stringify(source)}.`);
+  for (const ext of Object.keys(files)) expect(result.stderr).toContain(`new.${ext}`);
+  const args = ['--app', 'console-v2', '--format', '--all'];
+  expect(dispatch([...args, '--write'], path.join(fixture, 'apps/console-v2'), 'false').status).toBe(0);
+  expect(dispatch(args).status).toBe(0);
+  expect(fs.readFileSync(path.join(fixture, 'apps/console-v2/src/other.js'), 'utf8')).toBe(unformatted);
+});
+
+test('changed Next files use root ESLint, respect ignores and exclude other apps', () => {
+  installDispatcher();
+  const bad = "require('node:path');\n";
+  write('apps/console/unchanged.ts', bad);
+  const base = commit('base');
+  for (const app of ['console', 'portal']) {
+    write(`apps/${app}/app/page [id].tsx`, formatted);
+    write(`apps/${app}/.next/generated.ts`, bad);
+  }
+  write('apps/console-v2/src/unlinted.js', bad);
+  write('apps/fieldops/src/unlinted.ts', bad);
+  const clean = commit('clean changes');
+  expect(dispatch(['--base', base, '--head', clean]).status).toBe(0);
+  for (const app of ['console', 'portal']) write(`apps/${app}/app/page [id].tsx`, bad);
+  write(source, unformatted);
+  commit('lint errors');
+  const result = dispatch(['--base', clean, '--head', 'HEAD']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(source);
+  expect(result.stdout).toContain('@typescript-eslint/no-require-imports');
+  for (const app of ['console', 'portal']) expect(result.stdout).toContain(path.join(app, 'app', 'page [id].tsx'));
+  expect(result.stdout).not.toMatch(/generated|unchanged|unlinted/);
+});
+
+test('a root config change lints both apps in full', () => {
+  installDispatcher();
+  for (const app of ['console', 'portal']) write(`apps/${app}/existing.js`, "require('node:path');\n");
+  const base = commit('base');
+  fs.appendFileSync(path.join(fixture, 'eslint.config.mjs'), '\n');
+  commit('config change');
+  const result = dispatch(['--base', base, '--head', 'HEAD']);
+  expect(result.status).toBe(1);
+  for (const app of ['console', 'portal']) expect(result.stdout).toContain(path.join(app, 'existing.js'));
+});
+
+test.each([
+  ['--lint --all --fix', 'disabled in CI'],
+  ['--format --all --write', 'disabled in CI'],
+  ['--lint --all --app other', 'Unknown app'],
+  ['--format --all --app portal', 'Only console-v2'],
+  ['--invalid', 'Unknown option'],
+  ['--base HEAD', 'Expected'],
+  ['--base missing --head HEAD', 'rev-parse'],
+])('rejects %s', (args, reason) => {
+  installDispatcher();
+  const result = dispatch(args.split(' '));
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(reason);
+});
+
+test('rejects undecodable base content before classifying drift', () => {
+  write(source, Buffer.from([0xff]));
+  const base = commit('bad bytes');
+  write(source, formatted);
+  commit('replacement');
+  const result = check(base);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toMatch(/utf-8/i);
+});
+
+test('root and app aliases forward to the same source modes', () => {
+  const command = 'scripts/ci-hosted/tasks.cjs source';
+  const scripts = dir => JSON.parse(fs.readFileSync(path.join(root, dir, 'package.json'))).scripts;
+  const workspace = scripts('.');
+  expect(workspace['lint:source']).toBe(`node ${command} --lint --all`);
+  expect(workspace['format:check']).toBe(`node ${command} --format --all`);
+  expect(workspace.format).toBe(`${workspace['format:check']} --write`);
+  for (const app of ['console', 'portal', 'console-v2']) {
+    const local = scripts(`apps/${app}`);
+    const prefix = `node ../../${command} --app ${app}`;
+    expect(local.lint).toBe(`${prefix} --lint --all`);
+    if (app === 'console-v2') {
+      expect(local['lint:fix']).toBe(`${local.lint} --fix`);
+      expect(local['format:check']).toBe(`${prefix} --format --all`);
+      expect(local.format).toBe(`${local['format:check']} --write`);
+    }
+  }
+});
+
+test('a rename destination is new and a missing literal head path cannot match a glob', () => {
+  const original = 'apps/console-v2/src/old.ts';
+  write(original, unformatted);
+  write(source.replace('[1]', '1'), formatted);
+  const base = commit('existing drift and glob match');
+  write(source, unformatted);
+  fs.unlinkSync(path.join(fixture, original));
+  commit('rename');
+  expect(check(base).stderr).toContain('Code style issues found');
+  fs.unlinkSync(path.join(fixture, source));
+  expect(check(base).stderr).toContain('ENOENT');
+});

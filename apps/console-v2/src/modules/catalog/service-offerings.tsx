@@ -25,6 +25,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { KPICard } from '@/components/KPICard';
@@ -52,6 +53,7 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow } from '@/lib/api';
+import { humanizeToken } from '@/lib/display-text';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { ProductContextSetupForm } from './product-context-setup';
 import type {
@@ -313,10 +315,12 @@ interface EditPriceDraft {
 
 export function ServiceOfferingsModule() {
   const { scope, currentTenantId } = useIdentity();
-  const { fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
+  const { tCount, fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
   const t = useOfferingsT();
   const drawer = useDrawer();
   const modal = useModal();
+  // #2306 — the bulk banner dismiss timer clears when the module unmounts.
+  const scheduleTimeout = useUnmountTimeouts();
   const canRead = useCapability(CAP.SERVICE_OFFERINGS_READ);
   const canWrite = useCapability(CAP.SERVICE_OFFERINGS_WRITE);
   const canWriteBranches = useCapability(CAP.BRANCHES_WRITE);
@@ -630,11 +634,11 @@ export function ServiceOfferingsModule() {
   // literal.
   function scheduleBulkBannerDismiss() {
     if (bulkPendingDismissMs == null) return;
-    setTimeout(() => setBulkPending(null), bulkPendingDismissMs);
+    scheduleTimeout(() => setBulkPending(null), bulkPendingDismissMs);
   }
   async function bulkToggleAvailability() {
     if (!canWrite || offerings.length === 0) return;
-    setBulkPending(fill(t('serviceOfferingsModule.togglingAvailabilityAcross'), { count: String(offerings.length) }));
+    setBulkPending(tCount('catalogServiceOfferings.serviceOfferingsModule.togglingAvailabilityAcross', offerings.length));
     try {
       // Each toggle is its own canonical RPC call (matches backend semantics).
       const results = await Promise.allSettled(
@@ -656,7 +660,7 @@ export function ServiceOfferingsModule() {
           },
         );
       }
-      setBulkPending(fill(t(fail ? 'serviceOfferingsModule.toggledOfferingsWithFailures' : 'serviceOfferingsModule.toggledOfferings'), { ok: String(ok), count: String(offerings.length), fail: String(fail) }));
+      setBulkPending(fill(tCount(`catalogServiceOfferings.serviceOfferingsModule.${fail ? 'toggledOfferingsWithFailures' : 'toggledOfferings'}`, offerings.length), { ok: fmtNumber(ok), fail: fmtNumber(fail) }));
       pushToast(fill(t('serviceOfferingsModule.toggledAvailabilityOkLength'), { ok: String(ok), length: String(offerings.length) }), fail ? 'warn' : 'good');
     } catch (err) {
       pushToast((err as Error).message, 'danger');
@@ -673,7 +677,7 @@ export function ServiceOfferingsModule() {
       pushToast(t('serviceOfferingsModule.noActiveOfferingsTo'), 'info');
       return;
     }
-    setBulkPending(fill(t('serviceOfferingsModule.archivingActiveOfferings'), { count: String(targets.length) }));
+    setBulkPending(tCount('catalogServiceOfferings.serviceOfferingsModule.archivingActiveOfferings', targets.length));
     try {
       const results = await Promise.allSettled(
         targets.map((o) => archiveMut.mutateAsync({ service_offering_id: o.id, reason: 'bulk_archive' })),
@@ -689,7 +693,7 @@ export function ServiceOfferingsModule() {
           (row) => !isOfferingActive(row),
         );
       }
-      setBulkPending(fill(t(fail ? 'serviceOfferingsModule.archivedOfferingsWithFailures' : 'serviceOfferingsModule.archivedOfferings'), { ok: String(ok), count: String(targets.length), fail: String(fail) }));
+      setBulkPending(fill(tCount(`catalogServiceOfferings.serviceOfferingsModule.${fail ? 'archivedOfferingsWithFailures' : 'archivedOfferings'}`, targets.length), { ok: fmtNumber(ok), fail: fmtNumber(fail) }));
       pushToast(fill(t('serviceOfferingsModule.archivedOkLength'), { ok: String(ok), length: String(targets.length) }), fail ? 'warn' : 'good');
     } catch (err) {
       pushToast((err as Error).message, 'danger');
@@ -773,7 +777,7 @@ export function ServiceOfferingsModule() {
                         return (
                           <Chip
                             label={fill(t('serviceOfferingsModule.serviceLevelStatusMissing'), {
-                              status: statusValue ?? 'missing-lifecycle',
+                              status: humanizeToken(statusValue, '—'),
                             })}
                             kind="danger"
                             size="xs"
@@ -1718,7 +1722,7 @@ export function ServiceOfferingsModule() {
                       }
                       kind={dTone}
                       size="xs"
-                      title={fill(t('serviceOfferingsModule.valueCountActiveOfferings'), { value: String(serviceLevelChipTitle(d.level, d.label, t)), count: String(d.count) })}
+                      title={fill(tCount('catalogServiceOfferings.serviceOfferingsModule.valueCountActiveOfferings', d.count), { value: String(serviceLevelChipTitle(d.level, d.label, t)) })}
                     />
                   );
                 })

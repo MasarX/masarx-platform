@@ -26,6 +26,7 @@ import {
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, isConsoleSeedModeEnabled, lookupRow, ui_test_mapping_config_v1 } from '@/lib/api';
+import { humanizeToken } from '@/lib/display-text';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { prettyOperatorJson, redactJsonForOperator, redactSensitiveText } from '@/lib/operator-redaction';
 import type { ChipKind } from '@/components/Chip';
@@ -250,7 +251,7 @@ function MappingEnabledChip({ value }: { value: boolean }) {
   return row ? (
     <Chip label={row.label} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />
   ) : (
-    <Chip label={fill(t('integrationsMapping.mappingEnabledChip.enabledStateMissing'), { state: String(state) })} kind="danger" size="xs" />
+    <Chip label={fill(t('integrationsMapping.mappingEnabledChip.enabledStateMissing'), { state: humanizeToken(state) })} kind="danger" size="xs" />
   );
 }
 
@@ -452,12 +453,12 @@ function MappingTypeChip({ value }: { value: string }) {
   return row ? (
     <Chip label={row.label} kind={row.tone as ChipKind} size="xs" />
   ) : (
-    <Chip label={fill(t('integrationsMapping.mappingTypeChip.mappingTypeMissing'), { value: String(value) })} kind="danger" size="xs" />
+    <Chip label={fill(t('integrationsMapping.mappingTypeChip.mappingTypeMissing'), { value: humanizeToken(value) })} kind="danger" size="xs" />
   );
 }
 
 export function MappingModule() {
-  const { t, fmtList } = useI18n();
+  const { t, tCount, fmtNumber, fmtList } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const go = useConsoleNavigator();
@@ -711,9 +712,15 @@ export function MappingModule() {
 
   function deleteImpactReason(row: MappingConfig): string | undefined {
     const impact = disableImpactFor(row);
-    if (!impact.readbackReady) return 'Usage confirmation is required before this mapping can be removed.';
+    if (!impact.readbackReady) return t('integrationsMapping.mappingModule.deleteNeedsUsageConfirmation');
     if (!impact.impacted) return undefined;
-    return `Remove ${impact.sourceCount} sources, ${impact.ruleUsageCount} rules, and ${impact.apiRouteCount} API routes before deleting this mapping.`;
+    return fill(t('integrationsMapping.mappingModule.deleteBlockedByDependencies'), {
+      dependencies: fmtList([
+        tCount('integrationsMapping.mappingModule.sourceCount', impact.sourceCount),
+        tCount('integrationsMapping.mappingModule.ruleCount', impact.ruleUsageCount),
+        tCount('integrationsMapping.mappingModule.apiRouteCount', impact.apiRouteCount),
+      ]),
+    });
   }
 
   async function disableMappingWithBackendReadback(row: MappingConfig): Promise<void> {
@@ -765,7 +772,10 @@ export function MappingModule() {
               <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.impact')}</span>
               <span className="kvgrid__val mono">
                 {readbackReady
-                  ? fill(t('integrationsMapping.mappingModule.sourcesRulesApiRoutes'), { sourceCount: String(impact.sourceCount), ruleUsageCount: String(impact.ruleUsageCount), apiRouteCount: String(impact.apiRouteCount) })
+                  ? fill(tCount('integrationsMapping.mappingModule.sourcesRulesApiRoutes', impact.sourceCount), {
+                      rules: tCount('integrationsMapping.mappingModule.ruleCount', impact.ruleUsageCount),
+                      apiRoutes: tCount('integrationsMapping.mappingModule.apiRouteCount', impact.apiRouteCount),
+                    })
                   : t('integrationsMapping.mappingModule.pendingConfirmation')}
               </span>
             </div>
@@ -956,13 +966,16 @@ export function MappingModule() {
                 <div className="kvgrid__row">
                   <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.rules')}</span>
                   <span className="kvgrid__val mono">
-                    {fill(t('integrationsMapping.mappingModule.fieldRules'), { value: String(proj.rules_count ?? 0), value2: String(proj.has_rules ? '' : t('integrationsMapping.mappingModule.empty')) })}
+                    {fill(tCount('integrationsMapping.mappingModule.fieldRules', proj.rules_count ?? 0), { value2: proj.has_rules ? '' : t('integrationsMapping.mappingModule.empty') })}
                   </span>
                 </div>
                 <div className="kvgrid__row">
                   <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.usedBy')}</span>
                   <span className="kvgrid__val mono">
-                    {fill(t('integrationsMapping.mappingModule.sourcesRulesApiRoutes2'), { value: String((proj.source_count ?? 0)), value2: String((proj.rule_usage_count ?? 0)), value3: String((proj.api_route_count ?? 0)) })}
+                    {fill(tCount('integrationsMapping.mappingModule.sourcesRulesApiRoutes2', proj.source_count ?? 0), {
+                      rules: tCount('integrationsMapping.mappingModule.ruleCount', proj.rule_usage_count ?? 0),
+                      apiRoutes: tCount('integrationsMapping.mappingModule.apiRouteCount', proj.api_route_count ?? 0),
+                    })}
                   </span>
                 </div>
                 <div className="kvgrid__row">
@@ -985,7 +998,7 @@ export function MappingModule() {
                       if (!row)
                         return (
                           <Chip
-                            label={fill(t('integrationsMapping.mappingModule.mappingUsageStateMissing'), { usageState: String(usageState) })}
+                            label={fill(t('integrationsMapping.mappingModule.mappingUsageStateMissing'), { usageState: humanizeToken(usageState) })}
                             kind="danger"
                             size="xs"
                           />
@@ -1055,7 +1068,7 @@ export function MappingModule() {
                       <Chip
                         size="xs"
                         kind={(source.active_rule_count ?? 0) > 0 ? 'good' : 'neutral'}
-                        label={fill(t('integrationsMapping.mappingModule.rulesActive'), { value: String(source.active_rule_count ?? 0), value2: String(source.rule_count ?? 0) })}
+                        label={fill(tCount('integrationsMapping.mappingModule.rulesActive', source.rule_count ?? 0), { ok: fmtNumber(source.active_rule_count ?? 0) })}
                       />
                     </div>
                   </div>
@@ -1904,13 +1917,13 @@ export function MappingModule() {
         const eligibleRows = rs.filter((row) => !impactById.get(row.id)?.impacted);
         if (skippedUnknown.length > 0) {
           pushToast(
-            fill(t(skippedUnknown.length === 1 ? 'integrationsMapping.mappingModule.skippedMappingWhileUsageOne' : 'integrationsMapping.mappingModule.skippedMappingWhileUsageOther'), { length: String(skippedUnknown.length) }),
+            tCount('integrationsMapping.mappingModule.skippedMappingWhileUsage', skippedUnknown.length),
             'warn',
           );
         }
         if (skippedSourceBound.length > 0) {
           pushToast(
-            fill(t(skippedSourceBound.length === 1 ? 'integrationsMapping.mappingModule.skippedLiveUsedMappingOne' : 'integrationsMapping.mappingModule.skippedLiveUsedMappingOther'), { length: String(skippedSourceBound.length) }),
+            tCount('integrationsMapping.mappingModule.skippedLiveUsedMapping', skippedSourceBound.length),
             'warn',
           );
         }
@@ -1936,7 +1949,7 @@ export function MappingModule() {
           await refetchVisibleMappingRows(disabledIds.map((id) => ({ id, enabled: false })));
           await markRowsEnabledInSeedDiagnostics(disabledIds, false);
           pushToast(
-            fill(t('integrationsMapping.mappingModule.disabledMappings'), { length: String(disabledIds.length), length2: String(eligibleRows.length) }),
+            fill(tCount('integrationsMapping.mappingModule.disabledMappings', eligibleRows.length), { ok: fmtNumber(disabledIds.length) }),
             disabledIds.length === eligibleRows.length && skipped.length === 0 ? 'good' : 'warn',
           );
         } catch (err) {
@@ -1972,7 +1985,7 @@ export function MappingModule() {
           await refetchVisibleMappingRows(enabledIds.map((id) => ({ id, enabled: true })));
           await markRowsEnabledInSeedDiagnostics(enabledIds, true);
           pushToast(
-            fill(t('integrationsMapping.mappingModule.enabledMappings'), { length: String(enabledIds.length), length2: String(rs.length) }),
+            fill(tCount('integrationsMapping.mappingModule.enabledMappings', rs.length), { ok: fmtNumber(enabledIds.length) }),
             enabledIds.length === rs.length ? 'good' : 'warn',
           );
         } catch (err) {
@@ -1991,7 +2004,7 @@ export function MappingModule() {
         a.download = `mapping-configs-${Date.now()}.json`;
         a.click();
         URL.revokeObjectURL(url);
-        pushToast(fill(t('integrationsMapping.mappingModule.exportedMappings'), { length: String(rs.length) }), 'good');
+        pushToast(tCount('integrationsMapping.mappingModule.exportedMappings', rs.length), 'good');
       },
     },
   ];

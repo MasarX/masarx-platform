@@ -2,23 +2,27 @@
 
 This guide explains how to run, interpret, and extend the test suites for the MasarX Delivery Platform.
 
-The repo is cloud-first: most suites run against the Supabase cloud database using `ENV_FILE=path/to/cloud-config` (or an exported `DATABASE_URL`). Replace the sample path with the path to your private cloud configuration file. Local runs are optional and should use the `local:*` commands.
+Follow the [workstation rules](../../AGENTS.md#commands) and use [hosted CI](#hosted-suite-coverage) for automated checks. For the database and load examples, start with a clean job environment and set `DISPOSABLE_ENV_FILE` to an existing file containing only the disposable stack’s generated settings. Inherited connection settings can override file values.
 
-Shell note:
-- PowerShell: `$env:ENV_FILE = "path/to/cloud-config"; <command>`
-- bash/zsh: `ENV_FILE=path/to/cloud-config <command>`
+**Cloud qualification is CI-only.** The workstation checks `npm run test:pgtap` against a cloud database and `npm run verify:cloud:e2e-gate` are retired. See [Delivery’s coverage gaps](../../DELIVERY.md#gaps) for current coverage. A `:cloud` script name does not imply a deployed target.
 
 ---
 
 ## Match verification to the change
 
-Use focused unit tests for code that has no runtime dependency. Use pgTAP for migration, permission and row-level security contracts. Use integration tests to verify the persisted effects of an application or edge request against an isolated database. Run deployment and load checks against an authorized test environment with generated fixtures.
+Use focused unit tests for code that has no runtime dependency. Use pgTAP for migration, permission and row-level security contracts. Use integration tests to verify the persisted effects of an application or edge request against an isolated database. Use the hosted workflows below for deployment smoke checks and load tests.
 
 For intake changes, cover request authentication, acknowledgment behavior, duplicate requests and the redaction of persisted headers and query values. For shipment changes, check the resulting row, workflow status and audit records under the applicable tenant scope. Compare the observed settings and workflow decisions with the scope that was expected to win.
 
 When adding a fixture, generate identifiers at setup and reuse them across requests and assertions. Keep SQL-only tests transactional and explicitly clean up rows created through the API.
 
 For UI changes, use the [verification guide](VERIFICATION.md) to run a journey in the app and capture machine-readable results.
+
+### Wait for observable state
+
+Run `npm run lint:frontend` to check test and fixture waits. Use a retrying assertion, an awaited event, or a virtual clock. Playwright's `waitForTimeout` is forbidden even through an alias. For an intentional JavaScript or TypeScript deadline or bounded poll, give the reported rule a specific `eslint-disable-next-line` reason on the line immediately above the call.
+
+In shell, Python and SQL tests, document the observable condition or diagnostic deadline immediately above the sleep. Use `# observable-polling -- Check adb boot completion within the job timeout.` or `# diagnostic-deadline -- Cancel trace capture at the request deadline.` with a reason specific to the test. SQL uses `--` in place of `#`.
 
 ### Run one test file
 
@@ -30,6 +34,12 @@ npm run test:e2e -- --project=portal tests/e2e/portal-help-flow.spec.ts
 ```
 
 For the Playwright example, follow the [Next.js E2E setup](#nextjs-console-and-portal-e2e). The root config starts the app servers in local mode and uses the configured origins in strict mode.
+
+### Unit and UI Jest isolation
+
+The [shared setup](../../config/tooling/jest.runtime-env-isolation.js) clears runner command and lease paths before module loading and around each test. Use a synthetic environment object for runner fixtures. Mock external requests with a test transport or a fetch spy. Local servers must bind explicitly to `127.0.0.1`, `::1` or `localhost`, and DNS queries resolve only those names. For `resolve*` or `reverse`, use a `Resolver` with only loopback servers. Changing the global DNS servers is blocked. Native fetch refuses automatic redirects, so inspect them with `redirect: "manual"`. Mock fetch in jsdom.
+
+Use a unique directory under `os.tmpdir()` for file fixtures and remove it after the test. Existing checkout fixtures use `.tmp/` and `tests/.tmp/`. `require('fs')` returns the guarded copy, so stub it with `jest.spyOn`; a guard test rejects `jest.requireActual('fs')` and `jest.unmock('fs')`. Run browser launches in the Playwright suite. These guards cover in-process Node APIs and Playwright imports. A subprocess runs its own code and needs its own isolated fixtures. Subprocesses still cannot start a browser binary directly, through a shell or with `fork`, and never receive the host's absolute `GITHUB_*` runner paths or `GITHUB_TOKEN`. The setup also strips inherited `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and `GIT_COMMON_DIR` values from subprocesses. Fixtures can supply their own temporary paths.
 
 ### Replay generated property tests
 
@@ -51,11 +61,29 @@ The [delivery checks](../../DELIVERY.md#checks) describe the ready-PR light gate
 
 The [hosted selector](../../scripts/ci-hosted/changes.cjs) selects light checks, and local impact verification reads the [deploy surface registry](../../config/ci/deploy-surfaces.json). Application tests live by suite in [`tests/`](../../tests). Database contract tests live in [`supabase/tests/pgtap/`](../../supabase/tests/pgtap), and the [pgTAP runner](../../scripts/tests/run-pgtap-cloud.js) implements the root pgTAP command.
 
-The required Lint steps on Unit Jest shard 1 inventory tracked test files, runner configurations and
-npm test commands. It compares the inventory with files selected by the hosted
-runners, the post-DEV browser report and the
-[suite quarantine](../../config/ci/test-suite-quarantine.json). The inventory step
-uses the runners' file-listing mode.
+The [suite inventory](../../scripts/ci-hosted/suite-coverage.cjs) on Unit Jest shard 1 compares tracked
+test files, runner configurations and npm commands with native file listings. For Playwright it checks
+the [nightly schedule](../../.github/workflows/nightly.yml), the [required jobs](../../.github/workflows/nightly-suite.yml)
+and the [shard commands](../../scripts/ci/nightly-suites.sh). Browser specs must appear in a hosted or
+extended Playwright listing before the separate post-DEV report is counted. The Console and Portal
+listings use the same generated operator and sender roles that the nightly job provisions on its
+disposable backend. Listing requires no database.
+
+Every Playwright browser leg in the [hosted workflow](../../.github/workflows/public-ci.yml) runs through the
+[terminal runner](../../scripts/ci-hosted/playwright-terminal.cjs), either directly or through a
+[browser task](../../scripts/ci-hosted/tasks.cjs). It lists the selected case IDs, runs the suite with a JSON
+report and fails unless each selected ID has exactly one passed terminal result. Missing, unexpected,
+duplicate, skipped, retried and interrupted cases all fail. The suite inventory rejects a public-ci step
+or browser task that starts Playwright without this runner. The one exception is the Console V2
+visual task below, which runs its workspace command inside the pinned image.
+
+Console V2 visual comparison runs the [visual config](../../apps/console-v2/playwright.visual.config.ts)
+through `node scripts/ci-hosted/tasks.cjs visual-compare` in the `console-v2-visual` job and in the
+nightly `portal-fieldops-v2` shard. The task runs the workspace `test:visual` command in the
+digest-pinned Playwright image, so every run uses the same Chromium build and fallback fonts. Every
+tracked visual spec must appear in the config's listing. `node scripts/ci-hosted/tasks.cjs visual`
+regenerates the snapshots through the workspace update command, which remains
+[maintenance tooling](../../config/ci/nightly-out-of-scope.json). The manual visual-baselines job runs it.
 
 The first Ui Jest shard shares its locked dependency setup with Typecheck. Each
 runs for its own set of affected inputs. The suite inventory checks that the
@@ -66,9 +94,15 @@ Console V2 seed mode uses the app's fallback fonts so browser tests can run with
 external requests blocked.
 
 Wire new suites into an existing CI job where their dependencies are available.
-For a suite that needs unavailable infrastructure, record its scope, owning lead,
-reason, tracking issue and last active UTC date in the quarantine. CI fails on
-uncovered entries, expired quarantines and selectors that no longer cover a suite.
+The [suite exemption list](../../config/ci/test-suite-quarantine.json) is empty. CI rejects
+uncovered entries, expired exemptions and selectors that no longer cover a suite.
+
+For a [proven flake](../../config/ci/ui-flake-quarantine.json), use a project-specific runner
+`test_id`, an exact file in `spec_pattern`, and a `category`. Supply `flake_proof` as a GitHub Actions
+run URL or an object containing identical full `passed_sha` and `failed_sha` values. Reviewers
+verify the linked run or same-commit evidence. The [evaluator](../../scripts/ops/ci/ui-flake-quarantine.js)
+accepts one `{test_id, file, status}` record per execution. Only `passed` and `failed` are terminal.
+See [Delivery](../../DELIVERY.md#test-policy) for expiry, ownership and runner integration.
 
 The hosted database shards copy the synthetic provider into their disposable
 Edge stack. The outbound queue tests configure an exact reserved HTTPS URL
@@ -195,6 +229,8 @@ shards upload their reports. `ci-gate` lists the results in its job summary and
 fails if the build or shard reports do not prove complete pgTAP and integration
 coverage.
 
+For an exact-commit database proof, manually dispatch [ci](../../.github/workflows/public-ci.yml) on the branch with `suites=pgtap` to run the from-zero replay and all six shards under the `pgTAP dispatch gate` check.
+
 The from-zero build runs the [rollback SQL suite](../../supabase/rollback/tests)
 on disposable copies taken immediately after the corresponding forward
 migrations. The build checks the inverse with pgTAP and verifies each expected
@@ -212,7 +248,7 @@ failure reports the assertion by name and is rejected by the shard runner.
 After replay or a [verified restore in the opt-in benchmark](../../DELIVERY.md#test-policy), each hosted shard uses the `postgres` migration login to create and verify the previous UTC period for each time-partitioned table in one transaction. It does this before running pgTAP or taking the integration snapshot, so both suites can insert fixtures that cross a week or month boundary. [Partition lookback SQL](../../scripts/ci-hosted/partition-lookback.sql)
 
 ```bash
-ENV_FILE=path/to/cloud-config npm run test:pgtap
+ENV_FILE="${DISPOSABLE_ENV_FILE:?}" npm run test:pgtap:local
 ```
 
 Covers (examples):
@@ -224,17 +260,11 @@ Hosted CI replays migrations from zero and checks `PUBLIC EXECUTE` in the Data A
 
 ---
 
-### 3) Integration Tests (Jest, cloud DB)
+### 3) Integration Tests (Jest)
 
-Integration tests exercise workflow orchestration, settings/policies, webhook intake behavior,
-and worker flows against the cloud database.
+Integration tests exercise workflow orchestration, settings, policies, webhook intake and worker flows against a disposable Supabase stack. With the isolated backend settings below, run the Jest suite with `npm run test:integration`.
 
-```bash
-ENV_FILE=path/to/cloud-config npm run test:integration -- --runInBand
-```
-
-Live external calls are guarded by env toggles (for example: `RUN_LIVE_*` flags).
-The cloud integration runner keeps caller-provided `RUN_*` values when loading an environment file, including in override mode. Its child processes inherit the resolved environment.
+The [integration runner](../../scripts/tests/run-integration-cloud.js) preserves caller-provided `RUN_*` values when loading an environment file, including in override mode. Its child processes inherit the resolved environment.
 It reports fixture bootstrap and Edge readiness failures as setup failures before launching Jest. When the selection includes Edge specs, a read-only `api-gateway` request checks the Edge runtime. Setting `EDGE_DEPLOY_SKIP` or `VERIFY_SKIP_EDGE_DEPLOY` then fails setup. To run with Edge deployment skipped, select only non-Edge files with `--runTestsByPath`. A Jest failure ends the run on the first attempt.
 
 The RLS and Data API boundary tests run whenever Jest selects their files. Use an isolated backend.
@@ -256,12 +286,17 @@ request ID, scrubbed response and timestamped Edge Runtime and Kong logs under
 `labelRenderFailure` in `pgtap-diagnostic.json` or `backend-diagnostic.json`. Match the request ID to Kong's
 access row to read the upstream status and response time.
 
-When any hosted integration file fails, the same diagnostic file lists it under `failedSuiteFunctionLogs`
-with the Edge Runtime and Kong logs for that file's run window. Edge rows keep request dispatch and worker
+For failed files in the integration inventory, `failedSuiteFunctionLogs` contains Edge Runtime and Kong logs
+for the Jest start and end times. If these times are missing or identical, as on some teardown failures,
+capture uses the [reporter's](../../scripts/ci-hosted/jest-file-wall.cjs) file interval after validating
+the complete timing inventory. Files without a usable interval are omitted.
+The driver signup test reports policy restoration failures separately from request failures.
+Edge rows keep request dispatch and worker
 boot, retire and termination lines. Kong rows keep `/functions/v1/` routes and the status and timing row for
 requests tagged with `x-masarx-test-request-id`. The capture covers at most the first 5 failed files and keeps
 the last 400 matching lines per service for each file; earlier lines are dropped.
-Before storage, the shared CI sanitizer redacts secrets, tokens and email addresses. The capture then redacts IP
+Before storage, the shared CI sanitizer redacts secrets, tokens and email addresses (also percent-encoded or on
+internationalized domains). The capture then redacts IP
 addresses, URL hosts (including any user name and password) and `host`, `server` and `client` field values.
 Other bare host names, such as `connecting to name:9000`, are kept.
 
@@ -282,7 +317,7 @@ ID to find the structured log and its allowed upstream error code.
 
 ---
 
-### 4) Edge Smoke Tests (cloud)
+### 4) Edge Smoke Tests
 
 Hosted pull request CI runs Lint and Unit Jest for changes confined to the startup and smoke verifiers and their unit tests. Unit Jest covers DEV preflight, DEV smoke responses and staging startup with simulated HTTP responses.
 
@@ -290,22 +325,11 @@ Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `
 
 After a successful DEV Edge upload, the [deploy workflow](../../.github/workflows/deploy.yml) sends each request declared in the [Edge registry](../../config/edge/functions.json) once. It checks the status and a handler-owned JSON field on each safe request. A mismatch fails the database job before dependent app deploys. The job summary records the function, HTTP status, duration and outcome, or the registry's reason for excluding the function. Request and response payloads stay out of the summary and logs.
 
-Smoke tests hit deployed edge endpoints and validate end-to-end wiring
-(secrets, auth, routing, basic RPC behavior).
-
-The full [hosted CI workflow](../../.github/workflows/public-ci.yml) runs `test:edge-smoke`,
+Separately, the full [hosted CI workflow](../../.github/workflows/public-ci.yml) runs `test:edge-smoke`,
 `test:qa:cases`, and both `:cloud` aliases in the existing Database pgTAP job.
-The commands use the disposable loopback Supabase stack, a generated webhook
+The [smoke and QA runner](../../scripts/ci-hosted/integration.cjs) uses the disposable loopback Supabase stack, a generated webhook
 source and renderer credentials, and QA smoke cases replayed from migrations.
 Hosted QA requires enabled cases and fails if any case is skipped or fails.
-
-Set `ENV_FILE` to the deployed test stack configuration for an operator-run Edge smoke check.
-
-```bash
-ENV_FILE=path/to/cloud-config npm run test:edge-smoke
-```
-
-Against a hosted gateway, also set `CONSOLE_WEBHOOK_TESTER_ORIGIN` to the exact deployed Console V2 HTTPS origin. The webhook preflight check fails without it. Loopback runs use a placeholder origin.
 
 ---
 
@@ -319,12 +343,11 @@ and threshold comparisons.
 See [load performance validation](../tests/workflows/load-performance.md)
 for the profile, limits and baseline evidence.
 
-For operator-run scenarios on a dedicated test stack, the load runner uses Docker when available, and can fall back to a local Go toolchain
-build for xk6 when Docker is unavailable.
+For an isolated test stack, run the scenario with the stack’s generated settings in the environment.
 
 ```bash
-ENV_FILE=path/to/cloud-config npm run test:load -- --scenario=partition-performance
-ENV_FILE=path/to/cloud-config npm run test:load -- --scenario=webhook-ingest-http
+ENV_FILE="${DISPOSABLE_ENV_FILE:?}" npm run test:load -- --scenario=partition-performance
+ENV_FILE="${DISPOSABLE_ENV_FILE:?}" npm run test:load -- --scenario=webhook-ingest-http
 ```
 
 Notes:
@@ -368,6 +391,8 @@ The suite uses zero retries and retains traces, screenshots, and video on failur
 
 - Use `E2E_PROJECTS` to select projects. In strict runs (`CI`, `STRICT_E2E_GATE_ENV`, or `E2E_REQUIRE_BASE_URLS`), set an explicit non-loopback, host-root `CONSOLE_BASE_URL` for the `console`, `a11y`, or `shared` projects and `PORTAL_BASE_URL` for the `portal` project.
 - For local runs, the root config starts `dev:console:legacy` and `dev:portal` for selected apps at their default local origins. To start the Next.js console manually, run `npm run dev:console`. Match the configured origin to the host and port where the app is serving.
+- The extended nightly builds the required Next.js workspaces against its disposable Supabase stack before Playwright starts the compiled apps with their workspace `start` scripts. It uses the hosted worker default because the browser cases provision fixtures in the same database. [Nightly runner](../../scripts/ci/nightly-suites.sh)
+- The [nightly browser fixture](../../scripts/ci/nightly-local.cjs) assigns each reader's role at its own scope. Client onboarding supplies a roles array that replaces inherited roles. Before publishing the manifest, the fixture verifies both readers' exact grants and access to the seeded shipment and label. Portal links Labels only with `labels.download`, so the fixture also requests a label job and verifies that the Portal reader can list it; that list is where the reader sees the denied download. A failure reports the step and a safe error category or SQLSTATE.
 - To test a built Next.js app locally, use its `build` and `start` scripts and point Playwright at that server's origin.
 - For a manually started Next.js dev server, add the browser hostname to `NEXT_ALLOWED_DEV_ORIGINS` in the selected environment. Playwright supplies it automatically to the dev servers it starts. [Origin resolution](../../apps/shared/next-dev-origins.js)
 - `E2E_WORKERS` sets the worker count. `E2E_WEB_SERVER_TIMEOUT_MS`, `E2E_TEST_TIMEOUT_MS`, and `E2E_EXPECT_TIMEOUT_MS` configure the startup, test, and assertion timeouts. `E2E_FORCE_CLEAN` replaces existing local app listeners and clears their Next.js caches before startup.
@@ -381,6 +406,8 @@ Tag identity and record fields with `data-evidence-mask`. The helper requires `c
 
 When the asserted element fails the in-view check, the `console-journeys` artifact contains a `*-not-in-view.json` record with the route case, variant, viewport dimensions, element bounds and intersection ratio.
 
+If a hosted Portal shipment-detail checkpoint fails, the `portal-shipment-detail` artifact records the failed and completed checkpoints, navigation status and interruption, and bounded route and record observations in `portal-detail-failure.json`. The journey saves a failure screenshot only while the expected Portal document is open and the mask checks pass. Fixture setup and sign-in run before these checkpoints. [Shipment-detail spec](../../tests/e2e/sender-shipment-detail.spec.ts)
+
 For the protected DEV journeys, pass the verified Console and Portal build SHAs as `E2E_CONSOLE_SERVED_SHA` and `E2E_PORTAL_SERVED_SHA`. The route records keep `servedSha` and `checkoutSha` as separate fields. The pull-request preview fixture runs from the checked-out source and supplies no deployed SHA. [Protected journey binding](https://github.com/MasarX/masarx-platform/issues/1183#issuecomment-7284078239)
 
 Supply the Portal case inputs through the existing `E2E_SWEEP_CREDENTIALS_FILE`. The `sender_user` and `sender_user_other` accounts each need a different `scopeId` and one visible shipment with its `shipment.tracking_number`. The `sender_user_empty` account needs its own scope with an empty list. Each populated case confirms its own reference and checks the other reference is absent. The journey uses accounts and shipments seeded before it starts.
@@ -393,6 +420,10 @@ The deploy surface registry uses the Playwright project, repository-relative spe
 The `landing` project covers `tests/landing-e2e/`. By default it uses one worker and starts `dev:landing` locally with a preferred port of `3333`. Use `LANDING_BASE_URL` to select an existing environment or `LANDING_E2E_PORT` to set the preferred local port. `LANDING_E2E_WORKERS` accepts integers from `1` through `4`. [Landing Playwright config](../../playwright.landing.config.ts)
 
 The hosted browser job uses dedicated loopback configurations for [synthetic Landing E2E](../../scripts/ci-hosted/playwright.landing.config.cjs) and [Console V2 seed-mode axe](../../scripts/ci-hosted/playwright.console-a11y.config.cjs). Qualify full Next.js Console and Portal E2E separately with the origins above.
+
+Each hosted browser step starts its own app server and egress guard from the Playwright configuration. Server startup, Playwright discovery and test execution share the workflow step limit, with 15 seconds reserved for cleanup. Cancellation during discovery stops the listing before any test can launch. The step waits for both processes to stop and checks that both ports can be bound again. The [CI timing sample](../../.github/ci-timings.json) records the basis for the axe deadline.
+
+The [egress guard](../../scripts/ci-hosted/deny-egress.cjs) replies with HTTP 403 to CONNECT requests. If a client resets that connection, the guard closes only that socket and continues to deny external requests. Unexpected socket errors still fail the step.
 
 Landing specs inherit the test timeout from their Playwright config. The hosted log names each test when it starts. Its worker number identifies the named steps that follow.
 The hosted config also bounds idle worker shutdown and the whole suite. On a deadline the log names the active test and its named step when available, or the last test a worker completed. The browser job has a separate process deadline for a Playwright command that cannot shut down.
@@ -415,11 +446,18 @@ answers through that gateway before publishing the connection file. If the probe
 gets an unexpected HTTP status, startup reports the status and discards the
 response body.
 
-The same job starts `label-designer-assets` and `label-renderer` for Console.
+Each signed-in browser shard starts `label-designer-assets` and `label-renderer`.
 The renderer keeps Supabase JWT verification enabled. Each backend run generates
 its own renderer signing key and scoped JWTs and keeps them out of the browser
 connection file. Before publishing that file, startup uses the gateway JWT to
 check that the renderer rejects a request without a signed invocation token.
+If this probe fails, the `label renderer probe` line identifies the phase,
+elapsed milliseconds and HTTP status when available. A timeout can occur
+while awaiting headers, reading JSON or cancelling an unexpected response.
+Before teardown, startup counts observed gateway timeouts, worker boot
+failures and shutdowns, and container exits since the probe began. Missing
+counters mean capture was unavailable. The probe still runs once with a
+five-second deadline, and failure prevents publishing the connection file.
 
 The Console operator label print journey uses the real shipment command and a
 generated operator, shipment and synthetic shipping template bound across
@@ -432,8 +470,15 @@ succeeded job and active shipment label version in PostgreSQL. It retains only
 masked route screenshots and their metadata for desktop and phone in light and
 dark. [Console label print spec](../../tests/e2e/operator-label-print.spec.ts)
 
-The Portal shipment detail case uses this backend in the signed-in browser job
-during full CI, including merge groups and pushes to main. A generated sender
+The same step runs the Console Shipments one-search check in those four
+projects, left to right and right to left. It seeds generated shipments older
+than every other shipment in the operator's fixture tenant, so they sort past the
+first page in any file order, checks that the list has one
+search field, checks on desktop that the first row starts within 900 px, and
+finds a seeded tracking number through the Shipment search.
+[Console Shipments one-search spec](../../tests/e2e/operator-shipments-one-search.spec.ts)
+
+The Portal shipment detail case uses this backend during full CI. A generated sender
 reads the seeded timeline in order and sees a refusal for a shipment belonging
 to another sender in the same tenant. The other sender's tracking reference must
 be absent from the page HTML. The case follows the proof link through the Portal
@@ -458,9 +503,11 @@ the recovery template scoped to that callback and starts pinned Mailpit on
 loopback. It verifies mailbox readiness before adding `CI_INVITE_MAILBOX_URL`
 to the disposable connection file.
 
-In full CI, the [signed-in browser job](../../.github/workflows/signed-in-browser.yml)
+In full CI, the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
 uses the existing Console build and Chromium to run `npm run test:e2e:tenant-invite`.
-The dedicated Playwright configuration starts Console at the callback origin
+The invite step sets `E2E_ALLOW_MUTATIONS=1` and `E2E_MUTATION_ENV=dedicated`
+for the shared generated manager fixture. The dedicated Playwright
+configuration starts Console at the callback origin
 with the disposable Auth endpoint. The browser tests generate accounts at
 runtime, check that mailbox acceptance creates an Auth session while tenant
 access awaits manager confirmation, then verify the recipient's tenant
@@ -471,7 +518,7 @@ traces are disabled. [Mailpit API](https://mailpit.axllent.org/docs/api-v1/)
 
 After startup, the Android Detox job runs `node scripts/ci-hosted/fieldops-fixture.cjs seed`
 to create a synthetic tenant and drivers A and B with separate assigned stops
-and parcels. The signed-in browser job runs
+and parcels. The FieldOps driver journey runs
 `node scripts/ci-hosted/fieldops-fixture.cjs seed browser` to also create a
 dedicated failed-delivery driver and a rider, each with an in-progress route,
 assigned stop and parcels. The browser seed also provisions a supervisor with
@@ -502,12 +549,11 @@ The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
 starts Console and Portal against the disposable backend. Each case generates a
 tenant operator and shipments. The tests check persisted amendments, soft
 cancellations, the expired cancellation guard and audit attribution. The
-specs run in the [full suite](../../DELIVERY.md#checks) in the same hosted job
-as the FieldOps driver journey. Each job runs ten independent Portal
-cancellation cases with fresh fixtures and zero retries. Failure artifacts
-retain the tested commit, screenshots
-and a Playwright action trace with network and credential-bearing fields
-removed for one day.
+specs run in the `console` leg of the [full suite](../../DELIVERY.md#checks).
+Each Portal cancellation case runs once with fresh fixtures and zero retries.
+Failure artifacts retain the tested commit, screenshots and a redacted
+Playwright action trace for one day. The trace omits network and
+credential-bearing fields.
 
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
@@ -580,15 +626,14 @@ route stop, the driver-scoped returns list and the linked audit decision after
 reload. It captures the returned list in English and Arabic on desktop and
 phone in light and dark.
 
-The same hosted job runs [Portal sender tracking](../../tests/e2e/portal-tracking-flow.spec.ts)
-against the disposable backend. Sign-in uses generated sender accounts. The
+The `portal` leg runs [Portal sender tracking](../../tests/e2e/portal-tracking-flow.spec.ts)
+against its disposable backend. Sign-in uses generated sender accounts. The
 test searches by reference, checks the returned shipment and status, and
 verifies another sender's reference returns an empty result. The Portal
 journey artifact contains masked screenshots from the Arabic, right-to-left
 run on desktop and phone in light and dark. A failed signed-in case records its
 checkpoint, completed checks and locator observations, with a masked screenshot
-when Chromium can capture it. The nightly workflow runs this case through the
-hosted job, which provisions the exact sender accounts.
+when Chromium can capture it.
 
 The policy cases observe the V2 shell's real RPC requests in the signed-in
 browser contexts of drivers A and B. The fixture seeds tenant rows for map, scan, POD,
@@ -615,8 +660,8 @@ synthetic data.
 - For a local Console V2 server, use `npm run dev:console:v2 -- --port <leased-port>`. [Local setup](LOCAL_SETUP.md)
 - For Console V2 production-readiness checks, navigate to each target through visible app controls first: sidebar/shell navigation, command palette, breadcrumbs, row actions, drawer actions, or other in-app links. Direct URL entry is a separate deep-link/legacy-redirect assertion and cannot be the only proof that the route is navigable.
 - Treat pgTAP as necessary but not sufficient for Console V2 readiness. Each production-readiness slice also needs frontend route/action tests, Browser-click proof from the operator shell, at least one unbiased frontend lifecycle auditor, and an evidence table covering frontend surface, backend/API/RPC wiring, CRUD/action coverage, Browser status, automated tests, gaps, fixes, and final verdict.
-- Treat Playwright as supporting evidence only for Console V2/Landing readiness. Completion requires Browser/Chrome click proof on a backend-backed runtime (`VITE_USE_SEED=false` with live Supabase credentials or approved cloud/preview/stg), with real API/RPC/data proof and no seed/demo/mock/synthetic rows, in-memory adapters, or toast-only success.
-- Run `npm --prefix apps/console-v2 run test:e2e:console` for seed smoke. It excludes `@live-readiness`. Run `npm --prefix apps/console-v2 run test:e2e:console:live` with `E2E_CONSOLE_LIVE=1`, `VITE_USE_SEED=false`, live Supabase environment values, and observed Supabase RPC traffic for readiness proof. [Console V2 Playwright config](../../apps/console-v2/playwright.e2e.config.ts)
+- Use the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml) for Console V2 `@live-readiness`. The Console job sets `E2E_CONSOLE_LIVE=1` and `VITE_USE_SEED=false` and provisions a disposable backend. Verify the observed RPC traffic and resulting state. The seed smoke command `npm --prefix apps/console-v2 run test:e2e:console` excludes these cases. [Console V2 Playwright config](../../apps/console-v2/playwright.e2e.config.ts)
+- For Console V2 and Landing, Playwright results only support the [deployed UI review](../../DESIGN.md#review-and-sweeps). Confirm browser clicks against a backend-backed runtime with API or RPC evidence and persisted results. Seed, demo, mock or synthetic rows, in-memory adapters and toast messages alone cannot establish production readiness.
 
 #### FieldOps manual checks
 
@@ -641,6 +686,12 @@ For end-of-route cash, sign a cash drop for a synthetic single-currency route an
 ##### Supervisor approvals
 
 For supervisor approvals, use a synthetic tenant account with the active supervisor role, route read access and the tenant permission `fieldops_approvals.decide`. Confirm that a supervisor with route read access alone can read Approvals and has no decision controls. On a pending route change or incident, request clarification with a reason, reload and check that the item remains open with **Clarification requested**. Request clarification a second time and reload to verify the item is still open and both requests were recorded. When the answer arrives, use **Record received answer** and reload to check **Clarification received**. Approve one clarified item and reject another, checking after reload that each has left Approvals and any associated route review task has cleared. Check the labels and feedback in English and Arabic. Verify each receipt against its audit row for the reason or answer, authenticated recorder and server timestamp. Hosted coverage is tracked in [#1704](https://github.com/MasarX/masarx-platform/issues/1704).
+
+##### Cleared dead outbox entries
+
+Use a synthetic driver with an assigned route and a registered device. Trigger a server refusal for a stop action and find the dead entry in the outbox. Try **Clear dead** offline and confirm that the entry stays visible. Reconnect under the same session and clear again. Confirm that the accepted entry disappears, a dead entry without a server rejection stays visible, and unrelated queued actions are untouched.
+
+As a same-tenant operator with shipment and audit log read access, open the shipment timeline. Confirm one discard request with the action, reason, device queue time and server rejection time. Repeat in Arabic. For a rejected departure or other run-only action, use a shipment on that run. Check that an operator from another tenant cannot open the timeline. [pgTAP role matrix](../../supabase/tests/pgtap/0zz_fieldops_dead_outbox_entry_record_2201.sql) · [Outbox unit tests](../../tests/unit/fieldops/mobile-outbox-dead-clear.test.ts)
 
 #### Writing new tests
 

@@ -22,7 +22,7 @@
 //      uncovered the default `ui_list_resource_v1` page-size clip.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithProviders } from '@/test/render';
@@ -138,8 +138,8 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     const newDef = await screen.findByRole('button', { name: /New definition/ });
     await user.click(newDef);
 
-    const categoryInput = await screen.findByPlaceholderText(/dispute_resolution/);
-    await user.type(categoryInput, 'phase_c3_test_category');
+    const categoryInput = await screen.findByPlaceholderText('e.g. disputes');
+    fireEvent.change(categoryInput, { target: { value: 'phase_c3_test_category' } });
     const create = await screen.findByRole('button', { name: 'Create' });
     await user.click(create);
 
@@ -170,10 +170,10 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     const newVal = await screen.findByRole('button', { name: /New value/ });
     await user.click(newVal);
 
-    const valueInput = await screen.findByPlaceholderText(/snake_case/);
-    await user.type(valueInput, 'piloting');
+    const valueInput = await screen.findByPlaceholderText('e.g. damaged');
+    fireEvent.change(valueInput, { target: { value: 'piloting' } });
     const labelInput = await screen.findByPlaceholderText(/Display label/);
-    await user.type(labelInput, 'Piloting');
+    fireEvent.change(labelInput, { target: { value: 'Piloting' } });
     const addBtn = await screen.findByRole('button', { name: /Add value/ });
     await user.click(addBtn);
 
@@ -244,8 +244,8 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
     await user.click(await screen.findByRole('button', { name: /Select service_offering_status/ }));
     await user.click(await screen.findByRole('button', { name: /New value/ }));
-    await user.type(await screen.findByPlaceholderText(/snake_case/), 'readback_pilot');
-    await user.type(await screen.findByPlaceholderText(/Display label/), 'Readback Pilot');
+    fireEvent.change(await screen.findByPlaceholderText('e.g. damaged'), { target: { value: 'readback_pilot' } });
+    fireEvent.change(await screen.findByPlaceholderText(/Display label/), { target: { value: 'Readback Pilot' } });
     await user.click(await screen.findByRole('button', { name: /Add value/ }));
 
     await waitFor(() => {

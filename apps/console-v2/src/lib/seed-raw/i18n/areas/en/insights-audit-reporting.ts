@@ -59,13 +59,20 @@ const messages = {
   },
   insightsReporting: {
     pills: {
-      sourceLabel: 'kpi_rollups_daily',
-      sourceTitle: 'All cards backed by the canonical kpi_definitions + kpi_rollups_daily projection',
-      groupSourceTitle: 'Backed by canonical kpi_definitions + kpi_rollups_daily projection',
+      sourceLabel: 'Daily KPI rollups',
+      sourceTitle: 'All cards backed by the canonical KPI definitions and daily rollups projection',
+      groupSourceTitle: 'Backed by the canonical KPI definitions and daily rollups projection',
       freshness: 'fresh {fresh}/{total}',
       freshnessWithStale: 'fresh {fresh}/{total} · {stale}',
-      freshnessTitle:
-        'v_kpi_rollup_directory: {fresh} fresh (<24h), {withRollup} with rollups, {active} active definitions',
+      freshnessTitle: 'KPI rollup directory: {fresh} fresh (<24h), {withRollup} with rollups, {active}',
+      activeDefinitionCount: {
+        zero: '{count} active definitions',
+        one: '1 active definition',
+        two: '2 active definitions',
+        few: '{count} active definitions',
+        many: '{count} active definitions',
+        other: '{count} active definitions',
+      },
       staleCount: {
         zero: '0 stale',
         one: '1 stale',
@@ -87,7 +94,7 @@ const messages = {
       duration_seconds: '{value}s',
     },
     states: {
-      deniedHint: 'You do not have permission to view reporting projections (insights.read).',
+      deniedHint: 'You do not have permission to view reporting projections.',
       errorHint: 'Could not load dashboard projections.',
       loadingHint: 'Loading projections…',
     },

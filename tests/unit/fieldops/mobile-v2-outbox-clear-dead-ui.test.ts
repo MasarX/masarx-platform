@@ -16,7 +16,7 @@ import { confirmMobileV2ClearDeadOutbox } from "../../../apps/fieldops/src/mobil
 import { resolveFxButtonGeometry } from "../../../apps/fieldops/src/mobile-v2-primitives-styles";
 import { MobileV2SyncQueueScreen } from "../../../apps/fieldops/src/mobile-v2-sync-queue-screen";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
-import { clearDeadOutboxEntries } from "../../../apps/fieldops/src/screens/outbox-screen-helpers";
+import { clearDeadOutboxEntries } from "../../../apps/fieldops/src/mobile-outbox-dead-clear";
 
 jest.mock("react-native", () => jest.requireActual("react-native-web"));
 // The app code must share the renderer's React instance.
@@ -37,6 +37,9 @@ const departure = { routeRunId: route, routeStopId: null, taskId: null, opsSessi
 const departureId = routeDepartureQueueId(context, route);
 const noop = () => undefined;
 const theme = MOBILE_V2_THEMES.hivis;
+
+const device = "55555555-5555-4555-8555-555555555555";
+const accept = jest.fn(async () => ({ status: "accepted", report_id: device }));
 
 function moreProps(overrides: Partial<MobileV2MoreScreenProps>): MobileV2MoreScreenProps {
   return {
@@ -59,7 +62,7 @@ function moreProps(overrides: Partial<MobileV2MoreScreenProps>): MobileV2MoreScr
 }
 
 async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i += 1) await Promise.resolve();
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
 }
 
 afterEach(() => {
@@ -80,13 +83,13 @@ describe("FieldOps V2 Clear dead control (#2200)", () => {
     expect(routeDepartureRequestState(await outbox.get(departureId))).toBe("blocked");
 
     const confirmSpy = jest.spyOn(window, "confirm").mockReturnValue(true);
-    const onFailed = jest.fn();
+    const onRetained = jest.fn();
     const onClearDead = () => confirmMobileV2ClearDeadOutbox({
       copy: EN_STRINGS.outbox,
       confirm: confirmMobileV2Action,
-      clear: () => clearDeadOutboxEntries(store),
+      clear: () => clearDeadOutboxEntries(store, device, accept),
       lock: { current: false },
-      onFailed,
+      onRetained,
     });
     render(React.createElement(MobileV2MoreScreen, moreProps({ onClearDead })));
 
@@ -96,8 +99,8 @@ describe("FieldOps V2 Clear dead control (#2200)", () => {
     fireEvent.click(button);
     await flush();
 
-    expect(confirmSpy).toHaveBeenCalledWith(`${EN_STRINGS.outbox.clearDeadConfirmTitle}\n\n${EN_STRINGS.outbox.clearDeadConfirmBody}`);
-    expect(onFailed).not.toHaveBeenCalled();
+    expect(confirmSpy).toHaveBeenCalledWith(`${EN_STRINGS.outbox.clearDeadConfirmTitle}\n\n${EN_STRINGS.outbox.clearDeadConfirm}`);
+    expect(onRetained).not.toHaveBeenCalled();
     expect(await store.get(departureId)).toBeNull();
     expect(routeDepartureRequestState(await outbox.get(departureId))).toBe("none");
     const requeued = await enqueueRouteDeparture(outbox, context, departure, "Request departure");
@@ -110,9 +113,9 @@ describe("FieldOps V2 Clear dead control (#2200)", () => {
     await enqueueRouteDeparture(outbox, context, departure, "Request departure");
     await outbox.sync(async () => { throw new Error("route_not_ready"); }, { shouldRetry: () => false });
     jest.spyOn(window, "confirm").mockReturnValue(false);
-    const clear = jest.fn(() => clearDeadOutboxEntries(store));
+    const clear = jest.fn(() => clearDeadOutboxEntries(store, device, accept));
     const onClearDead = () => confirmMobileV2ClearDeadOutbox({
-      copy: EN_STRINGS.outbox, confirm: confirmMobileV2Action, clear, lock: { current: false }, onFailed: jest.fn(),
+      copy: EN_STRINGS.outbox, confirm: confirmMobileV2Action, clear, lock: { current: false }, onRetained: jest.fn(),
     });
     render(React.createElement(MobileV2MoreScreen, moreProps({ onClearDead })));
     fireEvent.click(screen.getByRole("button", { name: EN_STRINGS.outbox.clearDead }));

@@ -813,8 +813,8 @@ describe('CodModule (CLAIM-FINANCE-COD — W39 closure)', () => {
       },
     });
 
-    expect(await screen.findByText('26003UXTM')).toBeInTheDocument();
-    expect(screen.getByText('collected')).toBeInTheDocument();
+    const initialRow = (await screen.findByText('26003UXTM')).closest('tr')!;
+    expect(within(initialRow).getByText('Collected')).toBeInTheDocument();
 
     await user.click((await screen.findAllByRole('button', { name: /Row actions/ }))[0]!);
     await user.click(await screen.findByRole('option', { name: /Record cashier count/i }));
@@ -829,7 +829,7 @@ describe('CodModule (CLAIM-FINANCE-COD — W39 closure)', () => {
         tr.textContent?.includes('26003UXTM'),
       ) as HTMLElement | undefined;
       expect(row).toBeTruthy();
-      expect(row!.textContent).toContain('remitted');
+      expect(within(row!).getByText('Remitted')).toBeInTheDocument();
       expect(row!.textContent).toContain('128.75');
     });
     expect(screen.getAllByText('100%').length).toBeGreaterThanOrEqual(1);
@@ -986,8 +986,8 @@ describe('CodModule (CLAIM-FINANCE-COD — W39 closure)', () => {
       },
     });
 
-    expect(await screen.findByText('COD-ADJUST-READBACK')).toBeInTheDocument();
-    expect(screen.getByText('collected')).toBeInTheDocument();
+    const initialRow = (await screen.findByText('COD-ADJUST-READBACK')).closest('tr')!;
+    expect(within(initialRow).getByText('Collected')).toBeInTheDocument();
     expect(screen.getAllByText('240').length).toBeGreaterThanOrEqual(1);
 
     await user.click((await screen.findAllByRole('button', { name: /Row actions/ }))[0]!);
@@ -1006,7 +1006,7 @@ describe('CodModule (CLAIM-FINANCE-COD — W39 closure)', () => {
       expect(row).toBeTruthy();
       expect(row!.textContent).toContain('225');
       expect(row!.textContent).toContain('-15');
-      expect(row!.textContent).toContain('shortfall');
+      expect(within(row!).getByText('Shortfall')).toBeInTheDocument();
     });
     expect(screen.getByText('94%')).toBeInTheDocument();
     expect(window.location.pathname).toBe('/finance/cod');

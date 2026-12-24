@@ -65,13 +65,7 @@ import {
   type MobileV2DriverApplicationStatus,
 } from "../../../apps/fieldops/src/mobile-v2-driver-signup";
 import { MobileV2ThemeProvider } from "../../../apps/fieldops/src/mobile-v2-theme-context";
-import { A11yDiagnosticsPanel } from "../../../apps/fieldops/src/screens/A11yDiagnosticsPanel";
 import { LocationScreen } from "../../../apps/fieldops/src/screens/LocationScreen";
-import {
-  MoreDashboardScreen,
-  type MoreDashboardStats,
-  type MoreDashboardStrings,
-} from "../../../apps/fieldops/src/screens/MoreDashboardScreen";
 import {
   OutboxClearDeadButton,
   OutboxEmptyState,
@@ -140,11 +134,6 @@ function placeholdersOf(template: string): string[] {
   return Array.from(template.matchAll(/\{(\w+)\}/g), (match) => match[1]!).sort();
 }
 
-const PURE_PLACEHOLDER_TEMPLATES = new Set([
-  "a11yDiagnostics.findingItem",
-  "moreDashboard.codWithCurrency",
-]);
-
 const FIELDOPS_ROOT = resolve(__dirname, "../../../apps/fieldops");
 
 function readFieldOpsSource(relativePath: string): string {
@@ -178,8 +167,6 @@ function flattenCatalog(value: unknown, prefix = ""): Array<[string, string]> {
     flattenCatalog(child, prefix ? `${prefix}.${key}` : key),
   );
 }
-
-const ARABIC_INDIC_DIGIT = /[٠-٩]/;
 
 function makeA11yElement(overrides: Partial<A11yElement> = {}): A11yElement {
   return {
@@ -257,8 +244,6 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
       "location",
       "navAccess",
       "a11yAudit",
-      "a11yDiagnostics",
-      "moreDashboard",
       "driverSignupDefaults",
       "shellCutover",
       "reattemptSlots",
@@ -277,21 +262,15 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
 
         const arWithoutPlaceholders = arVal.replace(/\{\w+\}/g, "");
         expect(arWithoutPlaceholders).not.toMatch(/[A-Za-z]{2,}/);
-        if (!PURE_PLACEHOLDER_TEMPLATES.has(`${section}.${key}`)) {
-          expect(arWithoutPlaceholders).toMatch(/\p{Script=Arabic}/u);
-          expect(arVal).not.toBe(enVal);
-        }
+        expect(arWithoutPlaceholders).toMatch(/\p{Script=Arabic}/u);
+        expect(arVal).not.toBe(enVal);
       }
     });
 
     test("reuses existing catalog entries instead of duplicating them", () => {
-      // Removed duplicates: trips.distanceKm / etaMinutes / etaDuration,
-      // pickupsScreen.pickedRatio, detail.address and shell.unavailable own these values.
+      // Removed duplicates: detail.address and shell.unavailable own these values.
       for (const catalog of [EN_STRINGS, AR_STRINGS]) {
         expect(catalog).not.toHaveProperty("shellPolicy");
-        for (const key of ["stopsRatio", "distanceKm", "durationMinutes", "durationHoursMinutes"]) {
-          expect(catalog.moreDashboard).not.toHaveProperty(key);
-        }
         for (const key of [
           "unavailableTitle",
           "unavailableBadge",
@@ -307,7 +286,7 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
       // No key this change adds repeats a value held elsewhere in the catalog.
       // Plural forms of one count share a family. A template with words is
       // compared with placeholder names ignored. A pure
-      // format join such as "{amount} {currency}" or "{index}. {title}" carries its
+      // format join such as "{amount} {currency}" carries its
       // meaning in the placeholder names, so it is compared with them.
       const hasWords = (text: string) => /\p{L}/u.test(text.replace(/\{\w+\}/g, ""));
       const normalize = (text: string) =>
@@ -347,7 +326,6 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
       "src/mobile-v2-preview-screen.tsx",
       "src/mobile-background-location-lifecycle.ts",
       "src/mobile-v2-driver-signup-flow.tsx",
-      "src/screens/MoreDashboardScreen.tsx",
     ];
     const sources = callerFiles.map((file) => [file, readFieldOpsSource(file)] as const);
     // The last argument of each call is the display locale threaded from App.tsx's
@@ -363,7 +341,7 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
       ["extractOperationalContacts", 1],
       ["extractCustomerName", 1],
       ["buildMobileV2DriverApplicationFollowUp", 1],
-      ["runA11yAudit", 1],
+      ["runA11yAudit", 0],
       ["parseMobileV2DriverSignupRoleOptions", 0],
       ["resolveMobileShellMountDecision", 0],
       ["getDefaultMobileAddressPolicy", 0],
@@ -403,7 +381,6 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
       ["App.tsx", "OutboxScreen", 1],
       ["App.tsx", "LocationScreen", 1],
       ["App.tsx", "RouteSurfaceDetailExtensions", 1],
-      ["src/screens/MoreDashboardScreen.tsx", "A11yDiagnosticsPanel", 1],
     ] as const)("%s renders every <%s> with a locale prop", (file, component, expectedElements) => {
       const source = readFieldOpsSource(file);
       const elements = Array.from(source.matchAll(new RegExp(`<${component}\\b[\\s\\S]*?/>`, "g")), (m) => m[0]);
@@ -438,8 +415,6 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
 
     test.each([
       "src/screens/OutboxScreen.tsx",
-      "src/screens/A11yDiagnosticsPanel.tsx",
-      "src/screens/MoreDashboardScreen.tsx",
       "src/screens/LocationScreen.tsx",
     ])("%s never defaults its direction to LTR when the locale is unknown", (file) => {
       const source = readFieldOpsSource(file);
@@ -901,129 +876,6 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
     });
   });
 
-  describe("A11yDiagnosticsPanel.tsx", () => {
-    const sampleFindings: A11yFinding[] = [
-      { id: "1", severity: "critical", criterion: "4.1.2", message: "ملاحظة حرجة", target: null, fix_hint: "" },
-      { id: "2", severity: "major", criterion: "2.5.5", message: "ملاحظة رئيسية ١", target: null, fix_hint: "" },
-      { id: "3", severity: "major", criterion: "1.4.3", message: "ملاحظة رئيسية ٢", target: null, fix_hint: "" },
-      { id: "4", severity: "minor", criterion: "4.1.2", message: "ملاحظة طفيفة", target: null, fix_hint: "" },
-    ];
-
-    test.each([
-      {
-        locale: "en-SA",
-        title: "A11y diagnostics",
-        count: "4 findings",
-        critical: "1",
-        major: "2",
-        minor: "1",
-        criticalLabel: "Critical",
-        majorLabel: "Major",
-        minorLabel: "Minor",
-        refresh: "Refresh audit",
-        refreshA11y: "Refresh accessibility audit",
-        panelA11y: "Accessibility diagnostics panel",
-        firstItemPrefix: "1. ",
-      },
-      {
-        locale: "ar-SA",
-        title: "تشخيص إمكانية الوصول",
-        count: "\u2068٤\u2069 ملاحظات",
-        critical: "١",
-        major: "٢",
-        minor: "١",
-        criticalLabel: "حرج",
-        majorLabel: "رئيسي",
-        minorLabel: "طفيف",
-        refresh: "تحديث الفحص",
-        refreshA11y: "تحديث فحص إمكانية الوصول",
-        panelA11y: "لوحة تشخيص إمكانية الوصول",
-        firstItemPrefix: "\u2068١\u2069. ",
-      },
-      {
-        locale: "ar-AE",
-        title: "تشخيص إمكانية الوصول",
-        count: "\u20684\u2069 ملاحظات",
-        critical: "1",
-        major: "2",
-        minor: "1",
-        criticalLabel: "حرج",
-        majorLabel: "رئيسي",
-        minorLabel: "طفيف",
-        refresh: "تحديث الفحص",
-        refreshA11y: "تحديث فحص إمكانية الوصول",
-        panelA11y: "لوحة تشخيص إمكانية الوصول",
-        firstItemPrefix: "\u20681\u2069. ",
-      },
-      {
-        locale: "ar",
-        title: "تشخيص إمكانية الوصول",
-        count: "\u2068٤\u2069 ملاحظات",
-        critical: "١",
-        major: "٢",
-        minor: "١",
-        criticalLabel: "حرج",
-        majorLabel: "رئيسي",
-        minorLabel: "طفيف",
-        refresh: "تحديث الفحص",
-        refreshA11y: "تحديث فحص إمكانية الوصول",
-        panelA11y: "لوحة تشخيص إمكانية الوصول",
-        firstItemPrefix: "\u2068١\u2069. ",
-      },
-    ])("renders findings and severity counters in $locale", (tc) => {
-      const view = renderIn(
-        tc.locale,
-        React.createElement(A11yDiagnosticsPanel, {
-          findings: sampleFindings,
-          onRefresh: () => undefined,
-          locale: tc.locale,
-        }),
-      );
-
-      expect(view.getByTestId("a11y-diagnostics-panel").getAttribute("aria-label")).toBe(tc.panelA11y);
-      expect(view.getByText(tc.title)).toBeTruthy();
-      expect(view.getByTestId("a11y-diagnostics-finding-count").textContent).toBe(tc.count);
-      expect(view.getByTestId("a11y-diagnostics-severity-critical").textContent).toBe(
-        `${tc.critical}${tc.criticalLabel}`,
-      );
-      expect(view.getByTestId("a11y-diagnostics-severity-major").textContent).toBe(
-        `${tc.major}${tc.majorLabel}`,
-      );
-      expect(view.getByTestId("a11y-diagnostics-severity-minor").textContent).toBe(
-        `${tc.minor}${tc.minorLabel}`,
-      );
-      expect(view.getByTestId("a11y-diagnostics-finding-0").textContent?.startsWith(tc.firstItemPrefix)).toBe(
-        true,
-      );
-      expect(view.getByTestId("a11y-diagnostics-refresh").getAttribute("aria-label")).toBe(tc.refreshA11y);
-      expect(view.getByText(tc.refresh)).toBeTruthy();
-
-      if (resolveLocaleCode(tc.locale) === "ar") {
-        const latin = collectVisibleAndAccessibleText(view.container).filter((text) =>
-          /[A-Za-z]{2,}/.test(text),
-        );
-        expect(latin).toEqual([]);
-      }
-    });
-
-    test("renders clean empty state in en-SA and ar-SA", () => {
-      const enView = renderIn(
-        "en-SA",
-        React.createElement(A11yDiagnosticsPanel, { findings: [], onRefresh: () => undefined, locale: "en-SA" }),
-      );
-      expect(enView.getByTestId("a11y-diagnostics-empty").textContent).toBe("No findings — audit clean.");
-      expect(enView.getByTestId("a11y-diagnostics-finding-count").textContent).toBe("0 findings");
-      cleanup();
-
-      const arView = renderIn(
-        "ar-SA",
-        React.createElement(A11yDiagnosticsPanel, { findings: [], onRefresh: () => undefined, locale: "ar-SA" }),
-      );
-      expect(arView.getByTestId("a11y-diagnostics-empty").textContent).toBe("لا توجد ملاحظات — الفحص سليم.");
-      expect(arView.getByTestId("a11y-diagnostics-finding-count").textContent).toBe("\u2068٠\u2069 ملاحظات");
-    });
-  });
-
   describe("LocationScreen.tsx", () => {
     test.each([
       {
@@ -1099,143 +951,6 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
         React.createElement(LocationScreen, { ...baseProps, capturing: true }),
       );
       expect(busyView.getByText(tc.working)).toBeTruthy();
-    });
-  });
-
-  describe("MoreDashboardScreen.tsx", () => {
-    const sampleStats: MoreDashboardStats = {
-      stopsCompletedToday: 8,
-      stopsTotalToday: 12,
-      codCollectedToday: 125.5,
-      currency: "SAR",
-      distanceKmToday: 14.2,
-      activeShiftMinutes: 135,
-      outboxPending: 3,
-      lastSyncedAt: "10:15",
-    };
-
-    const enDashboardStrings: MoreDashboardStrings = {
-      title: "More",
-      subtitle: "Shift overview",
-      stats_title: "Today",
-      stat_stops_today: "Stops",
-      stat_cod_today: "COD",
-      stat_distance_today: "Distance",
-      stat_shift_duration: "Shift",
-      stat_outbox_pending: "Outbox",
-      stat_last_sync: "Last sync",
-      section_preferences: "Preferences",
-      section_help: "Help",
-      shift_controls: "Shift controls",
-      account: "Account",
-      sign_out: "Sign out",
-      help_center: "Help center",
-      report_issue: "Report issue",
-      app_version: (v: string) => `v${v}`,
-    };
-
-    const arDashboardStrings: MoreDashboardStrings = {
-      title: "المزيد",
-      subtitle: "ملخص الوردية",
-      stats_title: "اليوم",
-      stat_stops_today: "المحطات",
-      stat_cod_today: "الدفع عند الاستلام",
-      stat_distance_today: "المسافة",
-      stat_shift_duration: "مدة الوردية",
-      stat_outbox_pending: "صندوق الصادر",
-      stat_last_sync: "آخر مزامنة",
-      section_preferences: "التفضيلات",
-      section_help: "المساعدة",
-      shift_controls: "التحكم في الوردية",
-      account: "الحساب",
-      sign_out: "تسجيل الخروج",
-      help_center: "مركز المساعدة",
-      report_issue: "الإبلاغ عن مشكلة",
-      app_version: (v: string) => `الإصدار ${v}`,
-    };
-
-    test.each([
-      {
-        locale: "en-SA",
-        strings: enDashboardStrings,
-        stops: "8/12",
-        cod: "125.50 SAR",
-        distance: "14.2 km",
-        shift: "2h 15m",
-        outbox: "3",
-        startShift: "Start shift",
-        endShift: "End shift",
-      },
-      {
-        locale: "ar-SA",
-        strings: arDashboardStrings,
-        stops: "\u2068٨\u2069/\u2068١٢\u2069",
-        cod: "\u2068١٢٥٫٥٠\u2069 \u2068SAR\u2069",
-        distance: "\u2068١٤٫٢\u2069 كم",
-        shift: "\u2068٢\u2069 س \u2068١٥\u2069 د",
-        outbox: "٣",
-        startShift: "بدء الوردية",
-        endShift: "إنهاء الوردية",
-      },
-      {
-        locale: "ar-AE",
-        strings: arDashboardStrings,
-        stops: "\u20688\u2069/\u206812\u2069",
-        cod: "\u2068125.50\u2069 \u2068SAR\u2069",
-        distance: "\u206814.2\u2069 كم",
-        shift: "\u20682\u2069 س \u206815\u2069 د",
-        outbox: "3",
-        startShift: "بدء الوردية",
-        endShift: "إنهاء الوردية",
-      },
-      {
-        locale: "ar",
-        strings: arDashboardStrings,
-        stops: "\u2068٨\u2069/\u2068١٢\u2069",
-        cod: "\u2068١٢٥٫٥٠\u2069 \u2068SAR\u2069",
-        distance: "\u2068١٤٫٢\u2069 كم",
-        shift: "\u2068٢\u2069 س \u2068١٥\u2069 د",
-        outbox: "٣",
-        startShift: "بدء الوردية",
-        endShift: "إنهاء الوردية",
-      },
-    ])("renders localized shift controls and formatted metrics in $locale", (tc) => {
-      const baseProps = {
-        stats: sampleStats,
-        userEmail: "driver@example.invalid",
-        roleLabel: resolveLocaleCode(tc.locale) === "ar" ? "سائق" : "Driver",
-        tenantLabel: null,
-        appVersion: "2.0.0",
-        onStartShift: () => undefined,
-        onEndShift: () => undefined,
-        onSignOut: () => undefined,
-        onOpenSettings: () => undefined,
-        onOpenHelp: () => undefined,
-        onReportIssue: () => undefined,
-        strings: tc.strings,
-      };
-
-      const startView = renderIn(
-        tc.locale,
-        React.createElement(MoreDashboardScreen, { ...baseProps, shiftActive: false }),
-      );
-      expect(startView.getByTestId("more-dashboard-stat-stops").textContent).toContain(tc.stops);
-      expect(startView.getByTestId("more-dashboard-stat-cod").textContent).toContain(tc.cod);
-      expect(startView.getByTestId("more-dashboard-stat-distance").textContent).toContain(tc.distance);
-      expect(startView.getByTestId("more-dashboard-stat-shift").textContent).toContain(tc.shift);
-      expect(startView.getByTestId("more-dashboard-outbox").textContent).toContain(tc.outbox);
-      expect(startView.getByTestId("more-dashboard-action-shift").textContent).toContain(tc.startShift);
-      if (resolveLocaleCode(tc.locale) === "ar" && tc.locale !== "ar-AE") {
-        expect(startView.getByTestId("more-dashboard-stat-stops").textContent).toMatch(ARABIC_INDIC_DIGIT);
-        expect(startView.getByTestId("more-dashboard-stat-stops").textContent).not.toMatch(/[0-9]/);
-      }
-      cleanup();
-
-      const endView = renderIn(
-        tc.locale,
-        React.createElement(MoreDashboardScreen, { ...baseProps, shiftActive: true }),
-      );
-      expect(endView.getByTestId("more-dashboard-action-shift").textContent).toContain(tc.endShift);
     });
   });
 

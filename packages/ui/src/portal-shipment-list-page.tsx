@@ -1,6 +1,5 @@
 import "server-only";
 
-import type { ReactNode } from "react";
 import { createUiServerClient } from "@masarx/api/server";
 import type {
   UiMe,
@@ -11,7 +10,7 @@ import type {
   UiShipmentTimeline,
 } from "@masarx/api";
 import { getPublicConfig } from "@masarx/config";
-import { Badge, type BadgeTone } from "./badge";
+import { Badge } from "./badge";
 import { Button } from "./button";
 import {
   canCreateResource,
@@ -21,7 +20,7 @@ import {
   settleCapabilityRead,
 } from "./capabilities";
 import { ContextNotice } from "./context-notice";
-import { resolveDisplayIdentifier } from "./display-identifiers";
+import { resolveUiDirection } from "./direction-utils";
 import { EmptyState } from "./empty-state";
 import { focusRingClasses } from "./form-classes";
 import { createUiTranslator, resolveRowDisplayText, resolveUiTimeZone } from "./i18n";
@@ -33,8 +32,14 @@ import {
   resolvePaginationDisplay,
   resolvePaginationSettings,
 } from "./pagination-utils";
-import { formatDateTimeRange } from "./pickup-operations-utils";
-import { ResourceDetail } from "./resource-detail";
+import {
+  readCustomerChangeOptions,
+  resolvePortalShipmentSummary,
+  resolveShipmentDeliveryTiming,
+  resolveShipmentStatusDisplay,
+  shipmentText,
+} from "./portal-shipment-summary";
+import { buildDetailSections, renderDetailGrid, ResourceDetail } from "./resource-detail";
 import { ResourceDetailClient } from "./resource-detail-client";
 import { ResourceDetailSkeleton } from "./resource-detail-skeleton";
 import { resolveColumns, type ResourceColumn } from "./resource-page-utils";
@@ -45,20 +50,13 @@ import {
 } from "./resource-query";
 import {
   extractLookupLabelMaps,
-  formatAppDateTime,
-  formatDisplayIdentifierValue,
-  formatIdValue,
   formatReferenceValue,
-  formatResourceValue,
-  resolveRecordDescriptor,
-  resolveRecordLabel,
 } from "./resource-utils";
 import {
   renderShipmentPodAssetSection,
   renderShipmentTimelineSection,
 } from "./shipment-resource-page";
-import { ShipmentStatusStepper } from "./shipment-status-stepper";
-import { resolveStatusIcon } from "./status-icon";
+import { ShipmentSummary } from "./shipment-summary";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./tabs";
 import { buildTestId } from "./test-ids";
 import { buildHref } from "./url";
@@ -87,84 +85,11 @@ function firstValue(value: string | string[] | undefined): string | undefined {
   return value;
 }
 
-function stringValue(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed ? trimmed : null;
-}
-
 function parsePositiveInt(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
   return parsed;
-}
-
-/** A shipment status as badge text, tone and icon, from the shipment_status lookup labels. */
-export function resolveShipmentStatusDisplay(params: {
-  rawStatus: string | null;
-  locale: string;
-  lookupLabels: Record<string, string>;
-  lookupLabelsAr: Record<string, string>;
-  t: ReturnType<typeof createUiTranslator>;
-}): { label: string; tone: BadgeTone; icon: ReactNode } {
-  const { rawStatus, locale, lookupLabels, lookupLabelsAr, t } = params;
-  if (!rawStatus) {
-    return {
-      label: t("statusUnavailable"),
-      tone: "neutral",
-      icon: null,
-    };
-  }
-  const iconMatch = resolveStatusIcon(rawStatus);
-  const label = formatResourceValue(rawStatus, {
-    renderType: "lookup",
-    fieldKey: "status",
-    locale,
-    formatOptions: {
-      lookup_category: "shipment_status",
-      lookup_labels: lookupLabels,
-      lookup_labels_ar: lookupLabelsAr,
-    },
-  });
-
-  return {
-    label,
-    tone: iconMatch?.tone ?? "neutral",
-    icon: iconMatch?.icon ?? null,
-  };
-}
-
-/** The promised window as one formatted range, else the promised date, else the delivery time. */
-export function resolveShipmentDeliveryTiming(
-  item: Record<string, unknown>,
-  locale: string,
-  timeZone?: string | null
-): string | null {
-  const windowStart = stringValue(item.promised_window_start_at);
-  const windowEnd = stringValue(item.promised_window_end_at);
-  if (windowStart || windowEnd) {
-    const formattedWindow = formatDateTimeRange(
-      windowStart,
-      windowEnd,
-      locale,
-      timeZone
-    );
-    if (formattedWindow) return formattedWindow;
-  }
-
-  const promisedDate = formatAppDateTime(
-    item.promised_delivery_date,
-    locale,
-    timeZone,
-    false
-  );
-  if (promisedDate) return promisedDate;
-
-  const deliveredAt = formatAppDateTime(item.delivered_at, locale, timeZone);
-  if (deliveredAt) return deliveredAt;
-
-  return null;
 }
 
 function resolveSearchFilterKey(resource: UiReadResource | undefined): string | null {
@@ -178,8 +103,8 @@ function resolveRowTrackingReference(
   item: Record<string, unknown>,
   idColumn: string
 ): { primary: string; secondaryOrderRef: string | null } {
-  const tracking = stringValue(item.tracking_number);
-  const clientRef = stringValue(item.client_reference_number);
+  const tracking = shipmentText(item.tracking_number);
+  const clientRef = shipmentText(item.client_reference_number);
   const rawId = item[idColumn];
   const fallbackId =
     rawId !== null && rawId !== undefined
@@ -193,6 +118,79 @@ function resolveRowTrackingReference(
       : null;
 
   return { primary, secondaryOrderRef };
+}
+
+const SUMMARY_FIELDS = new Set([
+  "status", "shipment_status", "promised_delivery_date", "promised_window_start_at",
+  "promised_window_end_at", "estimated_delivery_date", "estimated_window_start_at",
+  "estimated_window_end_at", "delivered_at",
+]);
+
+function hasDetailValue(value: unknown) {
+  if (value == null) return false;
+  if (typeof value === "string") return value.trim() !== "" && value.trim() !== "-";
+  return typeof value !== "object" || Object.keys(value).length > 0;
+}
+
+function renderShipmentDetails(
+  detail: Record<string, unknown>,
+  columns: ResourceColumn[],
+  appBasePath: string,
+  locale: string,
+  timeZone: string
+) {
+  const t = createUiTranslator("ui.shipmentSummary", { locale });
+  const tDetail = createUiTranslator("ui.resourceDetail", { locale });
+  const data = Object.fromEntries(
+    Object.entries(detail).filter(([key, value]) => {
+      if (SUMMARY_FIELDS.has(key) || !hasDetailValue(value)) return false;
+      if (key === "cod_currency") return hasDetailValue(detail.cod_amount);
+      // The generic id field resolves to the tracking number, already a field of its own.
+      return key !== "id" || !hasDetailValue(detail.tracking_number);
+    })
+  );
+  const detailColumns = columns.map((column) => {
+    if (column.key === "created_at") {
+      return { ...column, renderType: "datetime", formatOptions: { timeZone } };
+    }
+    if (column.key === "service_type" || column.key === "shipment_type") {
+      return { ...column, formatOptions: { lookup_category: "service_type", ...column.formatOptions } };
+    }
+    return column;
+  });
+  const sections = buildDetailSections(
+    data, detailColumns, tDetail("sections.general"), tDetail("internalIdLabel"),
+    false, appBasePath, locale, timeZone
+  );
+  const entries = sections.flatMap((section) => section.entries);
+  const fields: typeof entries = [];
+  const references: typeof entries = [];
+  for (const entry of entries) {
+    if (!entry.hideDisplayValue && !hasDetailValue(entry.displayValue)) continue;
+    const isReference = entry.key.endsWith("_id") || entry.key === "id" ||
+      entry.key === "tracking_number" || entry.key.endsWith("_reference_number") ||
+      /^(REF|POD)-/i.test(entry.displayValue);
+    const group = isReference ? references : fields;
+    group.push({ ...entry, isolateValue: true });
+  }
+  if (!fields.length && !references.length) return null;
+
+  return (
+    // Closed details can give hidden children a box over the timeline. Mask the disclosure
+    // itself so the mask follows the visible fields and references in both states.
+    <details key={String(detail.id)} className="border-y border-ui-border/70" data-evidence-mask="record-id">
+      <summary className={cn("cursor-pointer py-3 text-sm font-semibold text-ui-ink", focusRingClasses)}>
+        {t("allDetails")}
+      </summary>
+      {fields.length ? renderDetailGrid(fields, tDetail) : null}
+      {references.length ? (
+        <section className="mt-4 pb-3">
+          <h3 className="text-sm font-semibold text-ui-ink">{t("references")}</h3>
+          {renderDetailGrid(references, tDetail)}
+        </section>
+      ) : null}
+    </details>
+  );
 }
 
 export function PortalShipmentListLoading({
@@ -251,6 +249,10 @@ export async function PortalShipmentListPage({
   const toPromise = <T,>(runner: () => Promise<T>) =>
     Promise.resolve().then(runner);
 
+  // The catalog has its own server-side permission check. Only request shipments after checking scope.
+  const statusLookups = ui.listLookupValues
+    ? toPromise(() => ui.listLookupValues("shipment_status")).catch(() => [])
+    : Promise.resolve([]);
   const [registryResult, meResult] = await Promise.allSettled([
     toPromise(() => ui.readRegistry()),
     toPromise(() => ui.me()),
@@ -261,6 +263,7 @@ export async function PortalShipmentListPage({
   let me: UiMe | null = null;
   let list: UiResourceList | null = null;
   let detail: Record<string, unknown> | null = null;
+  let changeOptions: Awaited<ReturnType<typeof readCustomerChangeOptions>> = null;
   let detailError: string | null = null;
   let timeline: UiShipmentTimeline | null = null;
   let timelineError: string | null = null;
@@ -313,42 +316,24 @@ export async function PortalShipmentListPage({
 
   const searchFilterKey = resolveSearchFilterKey(resource);
   const searchQuery =
-    (searchFilterKey ? stringValue(firstValue(searchParams[searchFilterKey])) : null) ??
-    stringValue(firstValue(searchParams.identifier)) ??
-    stringValue(firstValue(searchParams.tracking_number)) ??
+    (searchFilterKey ? shipmentText(firstValue(searchParams[searchFilterKey])) : null) ??
+    shipmentText(firstValue(searchParams.identifier)) ??
+    shipmentText(firstValue(searchParams.tracking_number)) ??
     null;
 
   if (!errorMessage && !deniedMessage && resource) {
     const scopeType = me?.access_scope?.scope_type ?? null;
     const scopeId = me?.access_scope?.scope_id ?? null;
 
-    const [previewResult, lookupResult] = await Promise.allSettled([
-      toPromise(() =>
-        ui.settingsPreview({
-          category: "ui_pagination",
-          scopeType,
-          scopeId,
-        })
-      ),
-      ui.listLookupValues
-        ? toPromise(() => ui.listLookupValues("shipment_status"))
-        : Promise.resolve([]),
-    ]);
-
-    const paginationSettings = resolvePaginationSettings(
-      previewResult.status === "fulfilled" ? previewResult.value?.value : null
-    );
+    const preview = await toPromise(() =>
+      ui.settingsPreview({ category: "ui_pagination", scopeType, scopeId })
+    ).catch(() => null);
+    const paginationSettings = resolvePaginationSettings(preview?.value);
     limit = Math.min(
       paginationSettings.defaultPageSize,
       paginationSettings.maxPageSize
     );
     offset = parsePositiveInt(firstValue(searchParams.offset), (page - 1) * limit);
-
-    if (lookupResult.status === "fulfilled" && Array.isArray(lookupResult.value)) {
-      const maps = extractLookupLabelMaps(lookupResult.value);
-      lookupLabels = maps.lookupLabels;
-      lookupLabelsAr = maps.lookupLabelsAr;
-    }
 
     const filterPayload =
       searchFilterKey && searchQuery
@@ -377,13 +362,15 @@ export async function PortalShipmentListPage({
       );
 
       if (detailId && detailOpen) {
-        const [detailResult, timelineResult, podResult] =
+        const [detailResult, timelineResult, podResult, optionsResult] =
           await Promise.allSettled([
             toPromise(() => ui.getResource("shipments", detailId)),
             toPromise(() => ui.getShipmentTimeline(detailId)),
             toPromise(() => ui.getShipmentPodAssets(detailId)),
+            readCustomerChangeOptions(detailId),
           ]);
 
+        if (optionsResult.status === "fulfilled") changeOptions = optionsResult.value;
         if (detailResult.status === "fulfilled") {
           detail = detailResult.value;
           if (!detail) {
@@ -419,6 +406,13 @@ export async function PortalShipmentListPage({
       isAuthorizationError = isAuthorizationUiError(error);
       capabilityDenial = getCapabilityDenial(error);
       errorMessage = formatUiError(error, t("error.title"));
+    }
+
+    const statusRows = await statusLookups;
+    if (Array.isArray(statusRows)) {
+      const maps = extractLookupLabelMaps(statusRows);
+      lookupLabels = maps.lookupLabels;
+      lookupLabelsAr = maps.lookupLabelsAr;
     }
   }
 
@@ -578,85 +572,7 @@ export async function PortalShipmentListPage({
         : null;
   const showPagination = Boolean(prevPage || nextPage);
 
-  const hasStatusLookups =
-    Object.keys(lookupLabels).length > 0 ||
-    Object.keys(lookupLabelsAr).length > 0;
-  const resolvedDetailColumns = detailId ? resolveColumns(resource, list, locale) : [];
-  const detailColumns: ResourceColumn[] = detailId
-    ? resolvedDetailColumns.map((column): ResourceColumn => {
-        if (column.key === "status" || column.key === "shipment_status") {
-          const existingOptions = column.formatOptions ?? {};
-          return {
-            ...column,
-            formatOptions: {
-              lookup_category: "shipment_status",
-              ...existingOptions,
-              ...(!existingOptions.lookup_labels && Object.keys(lookupLabels).length > 0
-                ? { lookup_labels: lookupLabels }
-                : {}),
-              ...(!existingOptions.lookup_labels_ar && Object.keys(lookupLabelsAr).length > 0
-                ? { lookup_labels_ar: lookupLabelsAr }
-                : {}),
-            },
-          };
-        }
-        if (column.key === "service_type" || column.key === "shipment_type") {
-          const existingOptions = column.formatOptions ?? {};
-          return {
-            ...column,
-            formatOptions: {
-              lookup_category: "service_type",
-              ...existingOptions,
-            },
-          };
-        }
-        return column;
-      })
-    : [];
-  if (
-    detailId &&
-    detail &&
-    hasStatusLookups &&
-    "status" in detail &&
-    !detailColumns.some(
-      (column) => column.key === "status" || column.key === "shipment_status"
-    )
-  ) {
-    detailColumns.push({
-      key: "status",
-      formatOptions: {
-        lookup_category: "shipment_status",
-        ...(Object.keys(lookupLabels).length > 0
-          ? { lookup_labels: lookupLabels }
-          : {}),
-        ...(Object.keys(lookupLabelsAr).length > 0
-          ? { lookup_labels_ar: lookupLabelsAr }
-          : {}),
-      },
-    });
-  }
-  const detailLabel = detail
-    ? resolveRecordLabel(detail) ?? resolveRecordDescriptor(detail)
-    : null;
-  const detailDisplayIdentifier =
-    detail && detailId
-      ? resolveDisplayIdentifier(detail, { fallback: detailId })?.value ?? null
-      : null;
-  const detailReadableId = detailId
-    ? detailDisplayIdentifier
-      ? formatDisplayIdentifierValue(detailDisplayIdentifier)
-      : formatReferenceValue(detailId)
-    : null;
-  const detailTitle = detailId
-    ? detailLabel
-      ? tResourcePage("detail.titleWithLabel", {
-          label: detailLabel,
-          id: detailReadableId ?? formatIdValue(detailId),
-        })
-      : tResourcePage("detail.titleWithId", {
-          id: detailReadableId ?? formatIdValue(detailId),
-        })
-    : tResourcePage("detail.titleDefault");
+  const timeZone = resolveUiTimeZone(me);
 
   const detailNavigation = (() => {
     if (!detailId || items.length === 0) {
@@ -692,57 +608,63 @@ export async function PortalShipmentListPage({
     };
   })();
 
-  const detailBodyContent = detailId ? (
-    <div className="space-y-4">
-      <Tabs defaultValue="details">
-        <TabsList>
-          <TabsTrigger value="details">
-            {tResourcePage("detail.tabs.details")}
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="details">
-          {!detail && !detailError ? (
-            <ResourceDetailSkeleton />
-          ) : (
-            <ResourceDetail
-              appBasePath={appBasePath}
-              locale={locale}
-              timeZone={resolveUiTimeZone(me)}
-              title={detailTitle}
-              data={detail}
-              emptyMessage={detailError ?? tResourcePage("detail.notFound")}
-              columns={detailColumns}
-              testIdPrefix={testIdPrefix}
-            />
-          )}
-          {detail && !detailError && detailOpen ? (
-            <div className="mt-4 space-y-4">
-              <ShipmentStatusStepper
-                status={stringValue(detail.status)}
-                testIdPrefix={testIdPrefix}
-              />
-              {renderShipmentTimelineSection({
-                appBasePath: safeAppBasePath ?? "",
-                canViewTrace,
-                locale: me?.locale ?? locale,
-                timeline,
-                timelineError,
-                timeZone: resolveUiTimeZone(me),
-                testIdPrefix,
-              })}
-              {renderShipmentPodAssetSection({
-                appBasePath: safeAppBasePath ?? "",
-                assets: podAssets,
-                assetsError: podAssetsError,
-                locale: me?.locale ?? locale,
-                timeZone: resolveUiTimeZone(me),
-                testIdPrefix,
-              })}
-            </div>
-          ) : null}
-        </TabsContent>
-      </Tabs>
+  const detailBodyContent = detailId && detail && detailOpen ? (
+    <div
+      className="space-y-4 [overflow-wrap:anywhere]"
+      data-testid={`${testIdPrefix}-detail`}
+      dir={resolveUiDirection(locale)}
+    >
+      <ShipmentSummary
+        reference={resolveRowTrackingReference(detail, idColumn).primary || formatReferenceValue(detailId)}
+        {...resolvePortalShipmentSummary({
+          surface: "detail",
+          row: detail,
+          shipmentId: detailId,
+          appBasePath,
+          locale,
+          timeZone,
+          lookupLabels,
+          lookupLabelsAr,
+          events: timeline?.timeline_events,
+          options: changeOptions,
+        })}
+        locale={locale}
+        testIdPrefix={`${testIdPrefix}-summary`}
+      />
+      {renderShipmentDetails(detail, resolveColumns(resource, list, locale), appBasePath, locale, timeZone)}
+      {renderShipmentTimelineSection({
+        appBasePath: safeAppBasePath ?? "",
+        canViewTrace,
+        locale: me?.locale ?? locale,
+        timeline,
+        timelineError,
+        timeZone,
+        testIdPrefix,
+      })}
+      <div data-evidence-mask={podAssets.length ? "record-id" : undefined}>
+        {renderShipmentPodAssetSection({
+          appBasePath: safeAppBasePath ?? "",
+          assets: podAssets,
+          assetsError: podAssetsError,
+          locale: me?.locale ?? locale,
+          timeZone,
+          testIdPrefix,
+        })}
+      </div>
     </div>
+  ) : detailId ? (
+    <Tabs defaultValue="details" dir={resolveUiDirection(locale)}>
+      <TabsList>
+        <TabsTrigger value="details">{tResourcePage("detail.tabs.details")}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="details">
+        {detailError ? (
+          <ResourceDetail locale={locale} emptyMessage={detailError} />
+        ) : (
+          <ResourceDetailSkeleton />
+        )}
+      </TabsContent>
+    </Tabs>
   ) : null;
 
   const shipmentListContent = (
@@ -766,6 +688,7 @@ export async function PortalShipmentListPage({
               name={searchFilterKey}
               type="search"
               defaultValue={searchQuery ?? ""}
+              data-evidence-mask={searchQuery ? "record-id" : undefined}
               placeholder={t("search.placeholder")}
               className="w-full"
               data-testid={`${testIdPrefix}-search-input`}
@@ -810,7 +733,7 @@ export async function PortalShipmentListPage({
           title={
             searchQuery
               ? t("empty.searchTitle")
-              : tResourcePage("table.empty")
+              : t("empty.title")
           }
           description={
             searchQuery ? t("empty.searchDescription") : t("empty.description")
@@ -865,7 +788,7 @@ export async function PortalShipmentListPage({
               const { primary, secondaryOrderRef } =
                 resolveRowTrackingReference(item, idColumn);
               const statusDisplay = resolveShipmentStatusDisplay({
-                rawStatus: stringValue(item.status),
+                rawStatus: shipmentText(item.status),
                 locale,
                 lookupLabels,
                 lookupLabelsAr,
@@ -874,7 +797,7 @@ export async function PortalShipmentListPage({
               const deliveryTiming = resolveShipmentDeliveryTiming(
                 item,
                 locale,
-                resolveUiTimeZone(me)
+                timeZone
               );
               const isSelected = Boolean(detailId && rowId === detailId);
 
@@ -890,6 +813,7 @@ export async function PortalShipmentListPage({
                   <div
                     className="min-w-0 space-y-1"
                     data-column-key="tracking_number"
+                    data-evidence-mask="record-id"
                   >
                     {rowHref ? (
                       <a
@@ -1042,7 +966,7 @@ export async function PortalShipmentListPage({
     <div className="space-y-4">
       <PageHeader
         title={title}
-        description={t("subtitle")}
+        description={detailOpen ? undefined : t("subtitle")}
         actions={headerActions}
       />
       <div className="space-y-4" data-testid={readyTestId}>
@@ -1050,7 +974,7 @@ export async function PortalShipmentListPage({
           detailId={detailId}
           initialOpen={detailOpen}
           initialLayout={detailLayoutMode}
-          detailTitle={detailTitle}
+          detailTitle={tResourcePage("detail.titleDefault")}
           detailBody={detailBodyContent}
           navigation={detailNavigation}
           listHref={listHref}
