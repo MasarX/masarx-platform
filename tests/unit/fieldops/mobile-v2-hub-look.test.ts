@@ -65,8 +65,8 @@ describe("app bar and route text", () => {
 
 describe("parcels on hold", () => {
   const items = [
-    { id: "h-1", parcel: "PCL-1", reason: "damage" as const, note: "Crushed box", atMs: Date.now() },
-    { id: "h-2", parcel: "PCL-2", reason: "addr" as const, note: "Wrong pin", atMs: Date.now() },
+    { id: "h-1", parcel: "PCL-1", reason: "damage" as const, note: "Crushed box", canDecide: true, atMs: Date.now() },
+    { id: "h-2", parcel: "PCL-2", reason: "addr" as const, note: "Wrong pin", canDecide: true, atMs: Date.now() },
   ];
 
   test("each reason leads with its usual step, and destroying sits behind more", () => {
@@ -107,7 +107,7 @@ test("the load list opens on what is left; loaded stops are one tap away", () =>
 });
 
 test("the counter asks for cash only when some is due and offers no control without a server action", () => {
-  const customer = { id: "c-1", customer: "Customer One", phone: "+966 50 ••• ••18", parcels: 2, codSar: 0, heldDays: 0, priority: "normal" as const };
+  const customer = { id: "c-1", customer: "Customer One", phone: "+966 50 ••• ••18", parcels: 2, codSar: 0, heldDays: 0, priority: "normal" as const, hasReleasePermission: true, canRelease: true };
   const props = { theme, locale: "en-SA", activeId: "c-1", otp: "", onSelect: jest.fn(), onOtpChange: jest.fn(), onRelease: jest.fn() };
   const view = render(React.createElement(MobileV2HubPickupScreen, { ...props, queue: [customer] }));
   expect(screen.queryByText(/Collect/)).toBeNull();
