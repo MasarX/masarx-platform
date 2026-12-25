@@ -278,7 +278,7 @@ describe("FieldOps incident sheet reopen readback (#1963)", () => {
 
     const renderedEn = renderIncidentSheetTexts(latestIncidentSheet()).join("\n");
     expect(renderedEn).toContain("Latest incident saved");
-    expect(renderedEn).toContain("Vehicle collision - Severity: High");
+    expect(renderedEn).toContain("Accident - Severity: High");
     expect(renderedEn).toContain("Side impact at gate 4");
 
     // Closing and reopening refetches fresh state (staleTime: 0).
@@ -418,7 +418,7 @@ describe("FieldOps incident sheet English and Arabic receipt copy (#1963)", () =
     const joined = texts.join("\n");
 
     expect(texts).toContain("Latest incident saved");
-    expect(texts).toContain("Vehicle collision - Severity: High");
+    expect(texts).toContain("Accident - Severity: High");
     expect(texts).toContain(baseIncident.statement);
     expect(joined).toMatch(/Incident \u206811111111\u2069 - decision \u2068aaaaaaaa\u2069 - \u20681:20[\s\u202f]PM\u2069/);
   });
@@ -432,7 +432,7 @@ describe("FieldOps incident sheet English and Arabic receipt copy (#1963)", () =
     const joined = texts.join("\n");
 
     expect(texts).toContain("تم حفظ آخر بلاغ");
-    expect(texts).toContain("تصادم مركبة - الخطورة: مرتفعة");
+    expect(texts).toContain("حادث مروري - الخطورة: مرتفعة");
     expect(texts).toContain("تم حفظ البلاغ، جارٍ التأكيد");
     expect(joined).toContain("البلاغ \u206811111111\u2069 - القرار \u2068aaaaaaaa\u2069 - \u2068١:٢٠ م\u2069");
     expect(joined).not.toContain("Latest incident saved");
@@ -458,7 +458,7 @@ describe("FieldOps incident sheet English and Arabic receipt copy (#1963)", () =
       locale: "en-SA",
       latestIncident: { ...baseIncident, typeId: "breakdown", severity: "med", submittedAt: null },
     })).join("\n");
-    expect(medEn).toContain("Vehicle breakdown - Severity: Medium");
+    expect(medEn).toContain("Vehicle broke down - Severity: Medium");
     expect(medEn).toContain("\u2068Just now\u2069");
 
     const medAr = renderIncidentSheetTexts(makeSheetProps({

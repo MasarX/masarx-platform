@@ -111,7 +111,7 @@ import {
 } from "./mobile-v2-theme-context";
 import { MobileV2TasksScreen, type MobileV2TasksDataState } from "./mobile-v2-tasks-screen";
 import { MobileV2LoginScreen, type MobileV2LoginStep } from "./mobile-v2-login-screen";
-import { isMobileV2RpcAccessDenied, useFieldopsTasksRpc } from "./mobile-v2-rpc-hooks";
+import { isMobileV2RpcAccessDenied, isMobileV2WriteQueued, useFieldopsTasksRpc } from "./mobile-v2-rpc-hooks";
 import { useMobileV2DriverComms } from "./mobile-v2-driver-comms-panel";
 import {
   filterMobileV2TasksByQuery,
@@ -134,12 +134,14 @@ import {
   MobileV2PodScreen,
   type MobileV2PodScanParcel,
 } from "./mobile-v2-pod-screen";
+import { MobileV2DeliveredScreen, type MobileV2DeliveredReceipt } from "./mobile-v2-delivered-screen";
 import {
   buildMobileV2PodCloseoutEvidence,
   buildMobileV2PodFailureEvidence,
 } from "./mobile-v2-pod-closeout-evidence";
 import {
   MOBILE_V2_HANDOVER_MODE_CATEGORY,
+  MOBILE_V2_PREVIEW_HANDOVER_MODES,
   resolveMobileV2PodProofRefusal,
 } from "./mobile-v2-pod-handover";
 import {
@@ -612,6 +614,7 @@ import {
 import {
   createFieldOpsTimeFormatter,
   formatFieldOpsDay,
+  formatFieldOpsSubmittedTime,
   formatFieldOpsList,
   formatFieldOpsRoleSwitched,
   formatFieldOpsTemplate,
@@ -2757,7 +2760,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const submitPodProof = (
     outcome: "delivered" | "failed" | "partial",
     evidence: Record<string, unknown>,
-    onRecorded: () => void,
+    onRecorded: (waitingToSend: boolean) => void,
     expectedProofKeys?: ReadonlyArray<string>,
     expectedPartialParcelCodes?: ReadonlyArray<string>,
   ): void => {
@@ -2773,7 +2776,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       if (isShowcase) {
         // `?v2=preview` showcase — no live client; the design canvas
         // records the outcome optimistically on-device.
-        onRecorded();
+        onRecorded(!online);
       } else {
         // Native shell with a non-persisted stop id — the real stop row
         // never resolved. Surface honest guidance; never fabricate a
@@ -2863,11 +2866,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               });
               return;
             }
-            onRecorded();
+            onRecorded(false);
           }).finally(() => setPodReadbackPending(false));
         },
         onError: (err) => {
           setPodReadbackPending(false);
+          if (isMobileV2WriteQueued(err)) {
+            onRecorded(true);
+            return;
+          }
           // #984, #1757: a known refusal gets its translated recovery text, any
           // other error the translated generic one; a refused mode also
           // reloads the list to choose again.
@@ -2882,6 +2889,19 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       },
     );
   };
+
+  const [delivered, setDelivered] = React.useState<{
+    readonly stopTaskId: string;
+    readonly receipt: MobileV2DeliveredReceipt;
+  } | null>(null);
+  const showDelivered = activeTabId === "mobile-pod" && delivered !== null && delivered.stopTaskId === activeStopTaskId;
+  const nextStopAfterDelivery = showDelivered
+    ? routeRows.find((row) => row.id !== activeStopTaskId && ["current", "pending", "sla"].includes(row.status)) ?? null
+    : null;
+  // The confirmation belongs to this visit; leaving it returns the stop to its own screen.
+  React.useEffect(() => {
+    if (activeTabId !== "mobile-pod") setDelivered(null);
+  }, [activeTabId]);
 
   // Live reads use scoped policy RPCs. The gallery uses its preview defaults.
   const podPolicyQuery = useFieldopsPolicy({
@@ -4846,6 +4866,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const headerStep = (step: number, label: string): string =>
     strings.header.stepSub.replace("{step}", () => headerNumber(step)).replace("{steps}", () => headerNumber(4)).replace("{label}", () => label);
 
+  const podFullScreen = activeTabId === "mobile-pod" && !routeReadDenied && stopDetailRpc.data !== undefined
+    && (showDelivered || !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)));
+
   // After every hook: these states come and go while the shell stays mounted.
   if (drivingLocked) {
     return (
@@ -4906,7 +4929,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       <ScreenShell
         // The POD wizard renders its own per-step app-bar — suppress the
         // shell's bar on that tab so two headers do not stack.
-        hideAppBar={activeTabId === "mobile-pod" && !routeReadDenied && stopDetailRpc.data !== undefined}
+        hideAppBar={podFullScreen}
+        hideTabs={podFullScreen}
         title={
           routeReadDenied ? routeReadAccess.title : accountHeader !== null ? accountHeader.title : hub.screen !== null ? hub.screen.title : activeTabId === "mobile-stop"
             ? // Design ScrStopDetail (flow-route.jsx:318) titles the app
@@ -7150,6 +7174,20 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 });
             }}
           />
+        ) : showDelivered && delivered !== null ? (
+          <MobileV2DeliveredScreen
+            theme={ctx.theme}
+            strings={strings}
+            locale={ctx.locale}
+            receipt={delivered.receipt}
+            next={nextStopAfterDelivery}
+            onGoToNext={() => {
+              if (nextStopAfterDelivery === null) return;
+              setActiveStopId(nextStopAfterDelivery.id.replace(/^stop:/, ""));
+              setActiveTabId("mobile-stop");
+            }}
+            onBackToTasks={() => setActiveTabId("mobile-tasks")}
+          />
         ) : activeTabId === "mobile-pod" && !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)) ? (
           <MobileV2StopDetailStateView
             theme={ctx.theme}
@@ -7165,7 +7203,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             policy={activePodPolicy}
             hasCod={(liveStop.cod?.amount ?? 0) > 0}
             customerName={liveStop.customerName}
-            customerPhone={liveStop.customerPhone}
             onCallCustomer={liveStop.customerPhone ? () => runIntent(() => openMobileV2Call(liveStop.customerPhone), {
               success: strings.pod.callingCustomer,
               missing: strings.pod.noCustomerPhone,
@@ -7191,9 +7228,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             }
             initialArtifacts={activePodCapturedArtifacts}
             submitting={submitProofMutation.isPending || podReadbackPending}
-            handoverModes={handoverModeRows.data}
-            handoverModesLoading={handoverModeRows.isLoading}
-            handoverModesFailed={handoverModeRows.isError}
+            handoverModes={isShowcase ? MOBILE_V2_PREVIEW_HANDOVER_MODES : handoverModeRows.data}
+            handoverModesLoading={!isShowcase && handoverModeRows.isLoading}
             handoverModesOffline={!online}
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
@@ -7228,14 +7264,24 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     tenderedAmount: commitContext.codTenderedAmount,
                   },
                 }),
-                () => {
+                (waitingToSend) => {
                   clearActivePodArtifacts();
-                  setToast({
-                    id: `pod-commit-${Date.now()}`,
-                    message: commitContext.outcome === "partial" ? strings.pod.partialCommitted : strings.pod.proofCommitted,
-                    kind: commitContext.outcome === "partial" ? "warning" : "success",
+                  const cash = liveStop.cod?.amount ?? 0;
+                  setDelivered({
+                    stopTaskId: activeStopTaskId,
+                    receipt: {
+                      customer: liveStop.customerName,
+                      time: formatFieldOpsSubmittedTime(new Date().toISOString(), ctx.locale, props.timeZone ?? null),
+                      parcels: commitContext.outcome === "partial" ? commitContext.scanCodes.length : liveStop.parcels.length,
+                      parcelsExpected: commitContext.outcome === "partial" ? liveStop.parcels.length : null,
+                      cash: commitContext.outcome === "delivered" && cash > 0 && commitContext.methods.includes("cod")
+                        ? livePodCurrency === null
+                          ? formatMobileV2Amount(cash, ctx.locale)
+                          : formatMobileV2CurrencyCompact(cash, livePodCurrency, { locale: ctx.locale })
+                        : null,
+                      waitingToSend,
+                    },
                   });
-                  setActiveTabId("mobile-stop");
                 },
                 commitContext.methods.filter((method) =>
                   liveStop.proofChecklist.some((checkpoint) => checkpoint.key === method),
@@ -7255,10 +7301,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   context: failContext,
                   capturedAt: new Date().toISOString(),
                 }),
-                () => {
+                (waitingToSend) => {
                   setToast({
                     id: `fail-${reason.code}-${Date.now()}`,
-                    message: formatFieldOpsTemplate(strings.pod.deliveryFailedReason, { reason: resolveMobileV2PodFailReasonLabel(reason, strings) }, ctx.locale),
+                    message: waitingToSend ? strings.pod.savedOnPhone : formatFieldOpsTemplate(strings.pod.deliveryFailedReason, { reason: resolveMobileV2PodFailReasonLabel(reason, strings) }, ctx.locale),
                     kind: reason.escalate ? "danger" : "warning",
                   });
                   setPodFailSheetOpen(false);
@@ -7765,6 +7811,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           setIncidentVerifiedReadback(null);
           setIncidentCaptureError(null);
         }}
+        onCall={(phone) =>
+          runIntent(() => openMobileV2Call(phone), {
+            success: formatFieldOpsTemplate(strings.shell.calling, { name: phone }, ctx.locale),
+          })
+        }
         types={activeIncidentTypes}
         typesState={resolveMobileV2IncidentTypesState(
           isStopIncidentSheet

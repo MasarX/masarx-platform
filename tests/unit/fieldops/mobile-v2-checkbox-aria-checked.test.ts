@@ -223,7 +223,7 @@ describe("FieldOps web checkboxes emit aria-checked (#1894)", () => {
       fireEvent.click(screen.getAllByRole("checkbox")[0]);
     });
     await act(async () => {
-      fireEvent.click(screen.getByText("Capture evidence"));
+      fireEvent.click(screen.getByText("Take photo"));
     });
     expect(screen.getAllByRole("checkbox")[0].getAttribute("aria-checked")).toBe("true");
   });

@@ -486,9 +486,8 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         expect(joined).toContain(copy.reasons.other);
         expect(joined).toContain(copy.reinduct);
         expect(joined).toContain(copy.returnToMerchant);
-        expect(joined).toContain(copy.destroy);
         expect(joined).toContain(
-          formatFieldOpsTemplate(copy.minutesOnHold, { minutes: expectedMinutes }, locale),
+          formatFieldOpsTemplate(copy.minutesHeld, { minutes: expectedMinutes }, locale),
         );
         expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
 
@@ -497,6 +496,13 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         } else {
           expect(joined).not.toMatch(/[\u2068\u2069]/);
         }
+        // Every other decision, with Destroy on its own, is in the sheet behind the "more" button.
+        const parcel = buildItems(assertNoLatin)[0]!.parcel;
+        fireEvent.click(screen.getByRole("button", { name: formatFieldOpsTemplate(copy.moreA11y, { parcel }, locale) }));
+        const inSheet = collectVisibleAndAccessibleText().join(" ");
+        expect(inSheet).toContain(copy.destroy);
+        expect(inSheet).toContain(copy.destroyHint);
+        expect(inSheet).toContain(formatFieldOpsTemplate(copy.minutesOnHold, { minutes: expectedMinutes }, locale));
         if (assertLatinDigits) {
           expect(joined).not.toMatch(ARABIC_INDIC);
         }
@@ -583,15 +589,37 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         }),
       );
       const enJoined = collectVisibleAndAccessibleText().join(" ");
-      expect(enJoined).toContain("Returned to merchant hold HLD-1122");
+      expect(enJoined).toContain("Returned to merchant, HLD-1122");
       expect(enJoined).toContain("Decision DEC-5566");
-      expect(enJoined).toContain("Re-induct DLX-784512");
-      expect(enJoined).toContain("Return DLX-784512 to merchant");
-      expect(enJoined).toContain("Destroy DLX-784512");
+      expect(enJoined).toContain("Return to merchant: DLX-784512");
+      fireEvent.click(screen.getByRole("button", { name: "More decisions for DLX-784512" }));
+      const sheet = collectVisibleAndAccessibleText().join(" ");
+      expect(sheet).toContain("Send back to sorting: DLX-784512");
+      expect(sheet).toContain("Destroy parcel DLX-784512");
       expect(enJoined).not.toMatch(/[\u2068\u2069]/);
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test("a reason filter narrows the list, and a decision from the sheet reports the parcel's hold", () => {
+    const onResolve = jest.fn();
+    renderIn("en-SA", React.createElement(MobileV2HoldQueueScreen, { theme, locale: "en-SA", items: buildItems(false), onResolve }));
+    const more = () => screen.getAllByRole("button", { name: /^More decisions for / });
+    const total = more().length;
+    expect(total).toBeGreaterThan(1);
+
+    const damaged = buildItems(false).filter((item) => item.reason === "damage");
+    fireEvent.click(screen.getByRole("button", { name: `Damaged ${damaged.length}` }));
+    expect(more()).toHaveLength(damaged.length);
+
+    fireEvent.click(more()[0]!);
+    fireEvent.click(screen.getByRole("button", { name: `Send back to sorting: ${damaged[0]!.parcel}` }));
+    expect(onResolve).toHaveBeenCalledWith(damaged[0]!.id, "requeue");
+
+    fireEvent.click(more()[0]!);
+    fireEvent.click(screen.getByRole("button", { name: `Destroy parcel ${damaged[0]!.parcel}` }));
+    expect(onResolve).toHaveBeenLastCalledWith(damaged[0]!.id, "destroy");
   });
 });
 

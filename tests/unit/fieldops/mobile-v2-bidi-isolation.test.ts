@@ -181,7 +181,7 @@ describe("FieldOps save-location toast and Arabic catalog messages (#1225)", () 
       "سُجّل طلب للمراجعة المالية: \u2068TEST-FIN-09\u2069",
     );
     expect(AR_STRINGS.detail.recipient("\u2068Test-42 (Area 1)\u2069")).toBe(
-      "المستلم: \u2068Test-42 (Area 1)\u2069",
+      "\u2068Test-42 (Area 1)\u2069",
     );
     // English catalog stays plain without FSI/PDI characters.
     expect(EN_STRINGS.wallet.recorded("TEST-FIN-09")).toBe(
@@ -369,7 +369,7 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         onSubmitFail: noop,
       }),
     );
-    expect(screen.getByText("الخطوة \u2068١\u2069 من \u2068١\u2069 · \u2068Test-42 (Area 1)\u2069")).toBeTruthy();
+    expect(screen.getByText("الخطوة \u2068١\u2069 من \u2068١\u2069، \u2068Test-42 (Area 1)\u2069")).toBeTruthy();
     expect(screen.getByRole("button", { name: "الطرد \u2068١\u2069 \u2068TEST-PCL-908/B\u2069" })).toBeTruthy();
     cleanup();
 
@@ -390,7 +390,7 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         onSubmitFail: noop,
       }),
     );
-    expect(screen.getByText("المستلم: \u2068Test-42 (Area 1)\u2069")).toBeTruthy();
+    expect(screen.getByText("\u2068Test-42 (Area 1)\u2069")).toBeTruthy();
     cleanup();
 
     render(

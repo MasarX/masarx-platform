@@ -96,7 +96,9 @@ test("after a failed list reloads, the chosen mode commits", () => {
 
   view.rerender(pod({ handoverModes: modes, onRetryHandoverModes: onRetry, onCommit }));
   expect(screen.queryByText(strings.handoverUnavailable)).toBeNull();
+  fireEvent.click(screen.getByTestId("mobile-v2-pod-handover"));
   fireEvent.click(screen.getByRole("radio", { name: modes[1].label }));
+  fireEvent.click(screen.getByRole("button", { name: EN_STRINGS.pod.handoverUse }));
   fireEvent.click(screen.getByRole("button", { name: strings.commit }));
   expect(onCommit).toHaveBeenCalledTimes(1);
   expect(onCommit.mock.calls[0][0]).toMatchObject({ outcome: "delivered", methods: ["photo"], handoverMode: "mailroom" });
@@ -116,8 +118,8 @@ test("a failed delivery still submits while the mode list is unavailable", () =>
     onSubmitFail,
   }));
 
-  fireEvent.click(screen.getByRole("radio", { name: reason.label }));
-  fireEvent.click(screen.getByRole("button", { name: strings.submitFail }));
+  fireEvent.click(screen.getByRole("radio", { name: strings.reasonRecipientUnavailable }));
+  fireEvent.click(screen.getByRole("button", { name: strings.submitFail.replace("{reason}", strings.reasonRecipientUnavailable) }));
   expect(onSubmitFail).toHaveBeenCalledTimes(1);
   expect(onSubmitFail.mock.calls[0][0]).toMatchObject({ code: reason.code });
   expect(onCommit).not.toHaveBeenCalled();

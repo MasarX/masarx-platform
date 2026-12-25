@@ -1216,7 +1216,7 @@ export function FxSearchBar(props: {
         }}
       />
       {props.onScan !== undefined ? (
-        <FxButton theme={t} size="sm" icon="scan" onPress={props.onScan} accessibilityLabel={props.scanAccessibilityLabel}>
+        <FxButton theme={t} size="sm" icon="scan" onPress={props.onScan} accessibilityLabel={props.scanAccessibilityLabel} style={{ alignSelf: "center" }}>
           {props.scanLabel}
         </FxButton>
       ) : null}

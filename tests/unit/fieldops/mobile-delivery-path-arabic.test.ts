@@ -74,7 +74,7 @@ describe("FieldOps delivery path catalog", () => {
   test("keeps the English the screens showed before", () => {
     expect(EN_STRINGS.trips.myTrip).toBe("My trip");
     expect(EN_STRINGS.trips.trailerSeal).toBe("Trailer seal");
-    expect(EN_STRINGS.pod.commit).toBe("Commit POD");
+    expect(EN_STRINGS.pod.commit).toBe("Finish delivery");
     expect(EN_STRINGS.pod.reasonParcelDamaged).toBe("Parcel damaged");
     expect(EN_STRINGS.stop.verifiedLocation).toBe("Verified location");
     expect(EN_STRINGS.stop.startDelivery).toBe("Start delivery");
@@ -89,7 +89,7 @@ describe("FieldOps delivery path catalog", () => {
   test("uses the agreed Arabic terms", () => {
     expect(AR_STRINGS.trips.myTrip).toBe("رحلتي");
     expect(AR_STRINGS.trips.trailerSeal).toBe("ختم المقطورة");
-    expect(AR_STRINGS.pod.commit).toBe("اعتماد إثبات التسليم");
+    expect(AR_STRINGS.pod.commit).toBe("إنهاء التسليم");
     expect(AR_STRINGS.pod.reasonParcelDamaged).toBe("الطرد تالف");
     expect(AR_STRINGS.stop.verifiedLocation).toBe("موقع تم التحقق منه");
     expect(AR_STRINGS.stop.startDelivery).toBe("بدء التسليم");

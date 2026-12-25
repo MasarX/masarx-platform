@@ -1,22 +1,14 @@
-// Mobile V2 POD wizard screen — pixel-faithful port of design source
-// flow-pod.jsx ScrPOD. Proof of delivery is a multi-step wizard: an
-// app-bar showing the active step's title + "Step N of M · <customer>",
-// a segmented progress bar (one 4px bar per step, filled up to the
-// current step), one step body, and a sticky-footer primary CTA
-// labelled "Capture & continue" (non-final steps) or "Commit POD"
-// (final step).
-//
-// The wizard step SEQUENCE is data-driven from policy.methods (the
-// design's reqSteps = stop.proofReq) so there is zero hardcoding of
-// the step list. Per-step icon/title/sub copy is static UI metadata.
-// The sticky footer keeps a secondary "Fail" affordance that opens
-// the inline fail-reason flow (filterPodFailReasons / resolvePodSubmitGate).
+// Proof of delivery, one step per screen: a header with the step's title, a
+// progress bar, the step, and one main button. The step list comes from
+// policy.methods, plus the signature step a handover mode may require.
+// "Can't deliver" (mobile-v2-pod-fail-view.tsx) replaces the steps while open.
 
 import * as React from "react";
 import { StatusText } from "./mobile-status-announcement";
 import { formatMobileV2UserError } from "./mobile-display-error";
 import {
   ActivityIndicator,
+  Image,
   LayoutChangeEvent,
   PanResponder,
   Pressable,
@@ -33,10 +25,22 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import Svg, { Path } from "react-native-svg";
 
 import { ContactlessPodQR } from "./components/ContactlessPodQR";
-import { formatFieldOpsList, formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import {
+  formatFieldOpsList,
+  formatFieldOpsTemplate,
+  getStrings,
+  isolateFieldOpsValue,
+  resolveLocaleCode,
+  selectFieldOpsPluralForm,
+  type FieldOpsStrings,
+} from "./i18n";
+import { MOBILE_SCAN_CAMERA_BARCODE_TYPES, normalizeScanBarcode } from "./mobile-shell-scan-input";
+import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { MobileV2PodFailView } from "./mobile-v2-pod-fail-view";
+import { MobileV2PodHandoverCard, MobileV2PodHandoverSheet } from "./mobile-v2-pod-handover-card";
 import { FxIcon } from "./mobile-v2-icon";
 import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
-import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
 import {
   buildMobileV2SignatureArtifactCaptureInput,
   listMissingMobileV2PodArtifactMethods,
@@ -52,19 +56,20 @@ import {
   FxChip,
   FxCol,
   FxIconButton,
-  FxPhotoCapture,
+  FxIconTile,
+  FxListCard,
+  FxListRow,
+  FxNumberPad,
   FxRow,
   FxSectionHead,
 } from "./mobile-v2-primitives";
 import {
   filterPodFailReasons,
-  resolveMobileV2PodFailReasonLabel,
-  resolvePodSubmitGate,
   type MobileV2PodFailReason,
   type MobileV2PodMethod,
   type MobileV2PodPolicy,
 } from "./mobile-v2-pod-policy";
-import { resolveMobileV2HandoverMode, resolveMobileV2PodSteps } from "./mobile-v2-pod-handover";
+import { localizeMobileV2HandoverModes, resolveMobileV2HandoverMode, resolveMobileV2PodSteps } from "./mobile-v2-pod-handover";
 import type { MobileV2LookupValue } from "./mobile-v2-rpc-hooks";
 import {
   MOBILE_V2_FONT_MONO,
@@ -74,19 +79,11 @@ import {
   MOBILE_V2_TYPE_LETTER_SPACING,
   MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
+  MOBILE_V2_THEMES,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
-
-// ---------------------------------------------------------------------------
-// Per-step app-bar title — port of the `meta` map in design ScrPOD. The step
-// SEQUENCE is config-driven (policy.methods); this map is only the static
-// title copy each method renders in the app-bar. The design `meta` map also
-// carries `icon`/`sub` fields, but ScrPOD's render only consumes the title
-// (the app-bar sub-line is the computed "Step N of M · <customer>"), so the
-// faithful port keeps only what ScrPOD actually renders.
-// ---------------------------------------------------------------------------
 
 type PodStringKey = keyof FieldOpsStrings["pod"];
 
@@ -99,7 +96,6 @@ const POD_STEP_TITLE_KEY: Readonly<Record<MobileV2PodMethod, PodStringKey>> = Ob
   cod: "stepCod",
 });
 
-// Same English as formatMobileV2PodArtifactMethodList, but translatable.
 const POD_METHOD_LABEL_KEY: Readonly<Record<MobileV2PodMethod, PodStringKey>> = Object.freeze({
   scan: "methodScan",
   photo: "methodPhoto",
@@ -109,15 +105,8 @@ const POD_METHOD_LABEL_KEY: Readonly<Record<MobileV2PodMethod, PodStringKey>> = 
   cod: "methodCod",
 });
 
-const POD_MISSING_LABEL_KEY: Readonly<Record<"photo" | "note" | "escalate_ack", PodStringKey>> = Object.freeze({
-  photo: "flagPhoto",
-  note: "flagNote",
-  escalate_ack: "missingEscalateAck",
-});
-
 interface PodWizardContext {
   readonly customer: string;
-  readonly phone: string;
   readonly codAmount: number;
   readonly codCurrency: string | null;
 }
@@ -179,8 +168,6 @@ export interface MobileV2PodScreenProps {
   readonly initialArtifacts?: ReadonlyArray<MobileV2PodCapturedArtifact>;
   /** Recipient name shown in the app-bar sub + sig/cod/id step bodies. */
   readonly customerName?: string;
-  /** Recipient phone shown in the OTP step sub-line. */
-  readonly customerPhone?: string;
   /** Dials the customer from the OTP step. */
   readonly onCallCustomer?: () => void;
   /** COD amount due, rendered in the COD step. */
@@ -193,7 +180,6 @@ export interface MobileV2PodScreenProps {
   /** #984: `delivery_handover_mode` lookup rows; the choice renders on the first and final steps. */
   readonly handoverModes?: ReadonlyArray<MobileV2LookupValue>;
   readonly handoverModesLoading?: boolean;
-  readonly handoverModesFailed?: boolean;
   /** #1030: offline with no stored mode list, so a reload cannot help until the device connects. */
   readonly handoverModesOffline?: boolean;
   readonly onRetryHandoverModes?: () => void;
@@ -204,15 +190,10 @@ export interface MobileV2PodScreenProps {
   readonly stopKind?: string;
   /** #985: contactless customer signing state and actions when this delivery is eligible. */
   readonly contactlessSigning?: MobileV2PodContactlessSigningProps | null;
-  /** When set, the fail-reason sheet renders inline at the bottom. */
-  /**
-   * When true the inline fail-reason flow renders. It is entered from the
-   * Stop screen's "Can't deliver" affordance (design ScrPOD is the success
-   * wizard; the fail flow is a separate entry), not from the POD footer.
-   */
+  /** "Can't deliver" is open; it is entered from the stop screen. */
   readonly failSheetOpen: boolean;
   readonly onCloseFailSheet: () => void;
-  /** Fired by the final-step "Commit POD" CTA. */
+  /** Fired by the final-step "Finish delivery" button. */
   readonly onCommit: (context: MobileV2PodCommitContext) => void;
   /** Registers a captured POD artifact through the native shell/backend bridge. */
   readonly onCaptureArtifact?: (
@@ -240,7 +221,6 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
   const strings = getStrings(resolveLocaleCode(props.locale));
   const hasCod = props.hasCod ?? false;
   const customer = props.customerName ?? strings.pod.theRecipient;
-  const phone = props.customerPhone ?? strings.pod.theRecipient;
   const codAmount = props.codAmount ?? 0;
   const scanParcels = React.useMemo(() => {
     const source: ReadonlyArray<MobileV2PodScanParcel> =
@@ -267,14 +247,18 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
   );
   const wizardCtx: PodWizardContext = {
     customer,
-    phone,
     codAmount,
     codCurrency: props.codCurrency === undefined ? policy.codCurrency : props.codCurrency,
   };
 
   // Wizard step sequence is the policy.methods order (config-driven), plus
   // the signature step when the chosen handover mode requires one (#984).
-  const handoverModes = props.handoverModes ?? EMPTY_MOBILE_V2_HANDOVER_MODES;
+  const rawHandoverModes = props.handoverModes ?? EMPTY_MOBILE_V2_HANDOVER_MODES;
+  const handoverModes = React.useMemo(
+    () => localizeMobileV2HandoverModes(rawHandoverModes, strings.pod),
+    [rawHandoverModes, strings],
+  );
+  const [handoverOpen, setHandoverOpen] = React.useState(false);
   const [pickedHandoverMode, setPickedHandoverMode] = React.useState<string | null>(null);
   const handoverMode = resolveMobileV2HandoverMode(handoverModes, pickedHandoverMode);
   const steps = React.useMemo(
@@ -303,11 +287,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     props.locale,
   );
 
-  // Fail-flow state (preserved from the prior screen contract).
   const [hasPhoto, setHasPhoto] = React.useState(false);
-  const [failNoteText, setFailNoteText] = React.useState("");
-  const [escalateAck, setEscalateAck] = React.useState(false);
-  const [activeReasonCode, setActiveReasonCode] = React.useState<string | null>(null);
   const [scannedCodes, setScannedCodes] = React.useState<ReadonlyArray<string>>([]);
   const [otpCode, setOtpCode] = React.useState("");
   const [codTenderedAmount, setCodTenderedAmount] = React.useState(codAmount);
@@ -327,6 +307,9 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     readonly kind: MobileV2PodArtifactKind;
     readonly usage: "pod" | "fail";
   } | null>(null);
+  // Shown back to the driver on this visit only; the saved photo itself lives in storage.
+  const [previews, setPreviews] = React.useState<Partial<Record<MobileV2PodMethod, string>>>({});
+  const [scanning, setScanning] = React.useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = React.useRef<{ takePictureAsync?: (options?: Record<string, unknown>) => Promise<unknown> } | null>(null);
 
@@ -334,12 +317,6 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     () => filterPodFailReasons(policy, { hasCod }),
     [policy, hasCod],
   );
-  const activeReason = visibleReasons.find((r) => r.code === activeReasonCode) ?? null;
-  const hasNote = failNoteText.trim().length > 0;
-  const submitGate = activeReason !== null
-    ? resolvePodSubmitGate(activeReason, { hasPhoto, hasNote, escalateAcknowledged: escalateAck })
-    : null;
-
   React.useEffect(() => {
     setArtifacts(initialArtifacts);
   }, [initialArtifacts, initialArtifactsKey]);
@@ -348,9 +325,8 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     setOtpCode("");
     setCodTenderedAmount(codAmount);
     setHasPhoto(false);
-    setFailNoteText("");
-    setEscalateAck(false);
-    setActiveReasonCode(null);
+    setPreviews({});
+    setScanning(false);
     setPickedHandoverMode(null);
   }, [props.contextKey, codAmount]);
 
@@ -394,21 +370,20 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     }
   }, [props.onCaptureArtifact, replaceArtifact, strings]);
 
+  const allowCamera = React.useCallback(async (): Promise<boolean> => {
+    setCaptureError(null);
+    if (cameraPermission?.granted === true || (await requestCameraPermission()).granted === true) return true;
+    setCaptureError(strings.pod.cameraPermissionRequired);
+    return false;
+  }, [cameraPermission?.granted, requestCameraPermission, strings]);
+
   const openCameraCapture = React.useCallback(async (
     method: MobileV2PodMethod,
     kind: MobileV2PodArtifactKind,
     usage: "pod" | "fail" = "pod",
   ): Promise<void> => {
-    setCaptureError(null);
-    if (cameraPermission?.granted !== true) {
-      const nextPermission = await requestCameraPermission();
-      if (nextPermission.granted !== true) {
-        setCaptureError(strings.pod.cameraPermissionRequired);
-        return;
-      }
-    }
-    setCameraCapture({ method, kind, usage });
-  }, [cameraPermission?.granted, requestCameraPermission, strings]);
+    if (await allowCamera()) setCameraCapture({ method, kind, usage });
+  }, [allowCamera]);
 
   const captureCameraArtifact = React.useCallback(async (): Promise<void> => {
     if (cameraCapture === null || capturingKind !== null) return;
@@ -445,6 +420,8 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       if (!artifact) return;
       if (cameraCapture.usage === "fail") {
         setHasPhoto(true);
+      } else {
+        setPreviews((current) => ({ ...current, [cameraCapture.method]: base64.startsWith("data:") ? base64 : `data:image/jpeg;base64,${base64}` }));
       }
       setCameraCapture(null);
     } catch (error) {
@@ -551,30 +528,63 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       });
       return;
     }
+    setCaptureError(null);
+    setScanning(false);
     setStepIndex((i) => Math.min(stepCount - 1, i + 1));
   };
 
-  const sansSemibold = {
-    fontFamily: MOBILE_V2_FONT_SANS,
-    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-  } as const;
+  const localeCode = resolveLocaleCode(props.locale);
+  const count = (prefix: "scanMore" | "deliverOnly" | "digitsLeft", n: number): string =>
+    selectFieldOpsPluralForm(strings.pod, prefix, localeCode, n)
+      .replace("{count}", () => formatMobileV2Number(n, props.locale));
+  const leftToScan = scanExpectedCodes.length - scannedCodes.length;
+  const partial = scannedCodes.length > 0 && leftToScan > 0;
+  const nextLabel = isFinalStep
+    ? props.submitting === true
+      ? strings.pod.committing
+      : partial ? strings.pod.commitPartial : strings.pod.commit
+    : activeStep === "otp" && otpCode.length < 4
+      ? count("digitsLeft", 4 - otpCode.length)
+      : strings.pod.captureContinue.replace("{step}", () => strings.pod[POD_METHOD_LABEL_KEY[steps[safeIndex + 1] ?? activeStep]]);
+  const nextButton = (
+    <FxButton
+      theme={theme}
+      variant={isFinalStep ? "success" : "primary"}
+      full
+      size="lg"
+      icon={isFinalStep ? "check" : undefined}
+      iconRight={isFinalStep || otpGateHint !== null ? undefined : "chevron-right"}
+      onPress={goNext}
+      disabled={props.submitting === true || capturingKind !== null || stepGateHint !== null || handoverListBlocks}
+    >
+      {nextLabel}
+    </FxButton>
+  );
+  const camera = cameraCapture === null ? null : (
+    <PodCameraCapturePanel
+      theme={t}
+      strings={strings}
+      cameraRef={cameraRef}
+      busy={capturingKind !== null}
+      onCapture={captureCameraArtifact}
+      onCancel={() => setCameraCapture(null)}
+    />
+  );
 
   return (
     <View style={[{ flex: 1, backgroundColor: t.bg }, props.style]}>
-      {/* App-bar — port of ScreenShell FxAppBar. Title is the active step's
-          title; sub is "Step N of M · <customer>". The wizard owns this
-          header because the title changes per step. */}
+      {/* This screen owns its header because the title changes per step. */}
       <View
         style={{
           flexDirection: "row",
           alignItems: "center",
           columnGap: MOBILE_V2_SPACING.xl,
+          minHeight: 64,
           paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-          paddingTop: MOBILE_V2_SPACING.lg,
-          paddingBottom: MOBILE_V2_SPACING["3xl"],
+          paddingVertical: MOBILE_V2_SPACING.md,
           borderBottomColor: t.border,
           borderBottomWidth: 1,
-          backgroundColor: t.bg,
+          backgroundColor: t.surface,
         }}
       >
         {/* #2177: a 44x44 Back in the header's old 28px start slot (a
@@ -588,7 +598,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
           endRoom={MOBILE_V2_SPACING.sm}
           color={t.ink}
           accessibilityLabel={strings.shell.back}
-          onPress={props.onExit}
+          onPress={props.failSheetOpen ? props.onCloseFailSheet : props.onExit}
         />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text
@@ -600,7 +610,7 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            {stepTitle}
+            {props.failSheetOpen ? strings.stop.cantDeliver : stepTitle}
           </Text>
           <Text
             style={{
@@ -610,54 +620,58 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
               fontFamily: MOBILE_V2_FONT_SANS,
             }}
           >
-            {stepSubtitle}
+            {props.failSheetOpen ? customer : stepSubtitle}
           </Text>
         </View>
       </View>
 
+      {props.failSheetOpen ? (
+        <MobileV2PodFailView
+          theme={theme}
+          strings={strings}
+          reasons={visibleReasons}
+          hasPhoto={hasPhoto}
+          onTakePhoto={() => { void openCameraCapture("photo", "photo", "fail"); }}
+          camera={
+            <>
+              {camera}
+              {captureError !== null ? <PodCaptureError theme={t} message={captureError} /> : null}
+            </>
+          }
+          submitting={props.submitting === true}
+          onClose={props.onCloseFailSheet}
+          onSubmit={(reason, input) => props.onSubmitFail(reason, { ...input, photoCaptured: hasPhoto, artifactIds })}
+        />
+      ) : (
+      <>
       <ScrollView
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
-          paddingBottom: 150,
+          flexGrow: 1,
+          paddingHorizontal: MOBILE_V2_SPACING["4xl"],
+          paddingVertical: MOBILE_V2_SPACING["3xl"],
+          rowGap: MOBILE_V2_SPACING["2xl"],
         }}
       >
-        {/* Segmented progress bar — one 4px bar per step, filled up to the
-            current step in theme.accent (design: i<=stepIdx ? accent). */}
-        <View
-          style={{
-            paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-            paddingTop: MOBILE_V2_SPACING["2xl"],
-            paddingBottom: MOBILE_V2_SPACING.lg,
-          }}
-        >
-          <FxRow gap={MOBILE_V2_SPACING.sm}>
-            {steps.map((stepKey, i) => (
-              <View
-                key={stepKey}
-                style={{
-                  flex: 1,
-                  height: 4,
-                  borderRadius: 2,
-                  backgroundColor: i <= safeIndex ? t.accent : t.surfaceAlt,
-                }}
-              />
-            ))}
-          </FxRow>
-        </View>
+        <FxRow gap={MOBILE_V2_SPACING.sm}>
+          {steps.map((stepKey, i) => (
+            <View
+              key={stepKey}
+              style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i <= safeIndex ? t.accent : t.borderStrong }}
+            />
+          ))}
+        </FxRow>
 
-        {/* One step body */}
-        <View style={{ padding: MOBILE_V2_SPACING["4xl"], rowGap: MOBILE_V2_SPACING["2xl"] }}>
-          {/* A non-delivery stop needs no mode, so the "reload to complete the delivery" card would not be true there. */}
+          {/* A non-delivery stop needs no mode, so the "reload to finish the delivery" card would not be true there. */}
           {showHandover && (handoverRequired || handoverModes.length > 0 || handoverModesLoading) ? (
-            <PodHandoverCard
+            <MobileV2PodHandoverCard
               theme={theme}
               strings={strings}
               modes={handoverModes}
               selected={handoverMode}
-              steps={steps}
               loading={handoverModesLoading}
-              failed={props.handoverModesFailed === true}
               offline={props.handoverModesOffline === true}
-              onSelect={setPickedHandoverMode}
+              onOpen={() => setHandoverOpen(true)}
               onRetry={props.onRetryHandoverModes}
             />
           ) : null}
@@ -671,8 +685,10 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
             artifacts={artifacts}
             captureError={captureError}
             capturingKind={capturingKind}
-            cameraCapture={cameraCapture}
-            cameraRef={cameraRef}
+            camera={camera}
+            previews={previews}
+            scanning={scanning}
+            onStopScanning={() => setScanning(false)}
             scanParcels={scanParcels}
             scanExpectedCodes={scanExpectedCodes}
             scannedCodes={scannedCodes}
@@ -694,8 +710,6 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
             codTenderedAmount={codTenderedAmount}
             onCodTenderedAmountChange={setCodTenderedAmount}
             onOpenCameraCapture={openCameraCapture}
-            onCaptureCameraArtifact={captureCameraArtifact}
-            onCancelCameraCapture={() => setCameraCapture(null)}
             onCaptureSignatureArtifact={captureSignatureArtifact}
           />
           {showContactlessSigning && props.contactlessSigning != null ? (
@@ -706,331 +720,77 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
               submitting={props.submitting === true}
             />
           ) : null}
-        </View>
-
-        {/* Fail sheet (inline at bottom of scroll) — preserved fail flow. */}
-        {props.failSheetOpen ? (
-          <View style={{ paddingHorizontal: MOBILE_V2_SPACING["4xl"] }}>
-            <FxCard theme={theme} soft>
-              <FxCol gap={MOBILE_V2_SPACING["2xl"]}>
-                <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
-                  <FxIcon name="alert" size={20} color={t.warning} />
-                  <Text style={{ ...sansSemibold, color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong, flex: 1 }}>
-                    {strings.pod.failReason}
-                  </Text>
-                  {/* #2177: a full 44x44 box in the row, no overhang. */}
-                  <FxIconButton
-                    icon="x"
-                    iconSize={18}
-                    slot={MIN_TOUCH_TARGET_PX}
-                    color={t.muted}
-                    accessibilityLabel={strings.pod.closeFailSheet}
-                    onPress={props.onCloseFailSheet}
-                  />
-                </FxRow>
-
-                <FxCol gap={MOBILE_V2_SPACING.md}>
-                  {visibleReasons.map((r) => {
-                    const active = r.code === activeReasonCode;
-                    const reasonLabel = resolveMobileV2PodFailReasonLabel(r, strings);
-                    return (
-                      <Pressable
-                        key={r.code}
-                        onPress={() => {
-                          setActiveReasonCode(r.code);
-                          // reset gate inputs on reason change
-                          setHasPhoto(false);
-                          setFailNoteText("");
-                          setEscalateAck(false);
-                        }}
-                        accessibilityRole="radio"
-                        accessibilityLabel={reasonLabel}
-                        accessibilityState={{ selected: active }}
-                        style={{
-                          backgroundColor: active ? t.accentSoft : t.surface,
-                          borderColor: active ? t.accent : t.border,
-                          borderWidth: 1,
-                          borderRadius: MOBILE_V2_RADII.card,
-                          padding: MOBILE_V2_SPACING["2xl"],
-                          rowGap: MOBILE_V2_SPACING.sm,
-                        }}
-                      >
-                        <FxRow gap={MOBILE_V2_SPACING.md}>
-                          <Text style={{ ...sansSemibold, color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong, flex: 1 }}>
-                            {reasonLabel}
-                          </Text>
-                          <Text
-                            style={{
-                              fontFamily: MOBILE_V2_FONT_MONO,
-                              color: t.muted,
-                              fontSize: MOBILE_V2_TYPE_SIZES.chip,
-                              letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
-                            }}
-                          >
-                            {r.code}
-                          </Text>
-                        </FxRow>
-                        <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
-                          {r.reattempt ? <FxChip theme={theme} tone="info" dense>{strings.pod.flagReattempt}</FxChip> : null}
-                          {r.photo ? <FxChip theme={theme} tone="warning" dense>{strings.pod.flagPhoto}</FxChip> : null}
-                          {r.note ? <FxChip theme={theme} tone="info" dense>{strings.pod.flagNote}</FxChip> : null}
-                          {r.escalate ? <FxChip theme={theme} tone="danger" dense>{strings.pod.flagEscalate}</FxChip> : null}
-                          {r.codOnly ? <FxChip theme={theme} tone="info" dense>{strings.pod.flagCodOnly}</FxChip> : null}
-                        </FxRow>
-                      </Pressable>
-                    );
-                  })}
-                </FxCol>
-
-                {activeReason !== null ? (
-                  <FxCol gap={MOBILE_V2_SPACING.lg}>
-                    <FxSectionHead theme={theme} label={strings.pod.requiredArtefacts} />
-                    <FxRow gap={MOBILE_V2_SPACING.md} wrap>
-                      {activeReason.photo ? (
-                        <Pressable
-                          onPress={() => { void openCameraCapture("photo", "photo", "fail"); }}
-                          accessibilityRole="checkbox"
-                          accessibilityState={{ checked: hasPhoto }}
-                          aria-checked={hasPhoto}
-                        >
-                          <FxChip theme={theme} tone={hasPhoto ? "success" : "warning"} icon={hasPhoto ? "check" : "camera"}>
-                            {hasPhoto ? strings.pod.photoCaptured : strings.pod.capturePhoto}
-                          </FxChip>
-                        </Pressable>
-                      ) : null}
-                      {activeReason.note ? (
-                        <FxChip theme={theme} tone={hasNote ? "success" : "info"} icon={hasNote ? "check" : "doc"}>
-                          {hasNote ? strings.pod.noteAdded : strings.pod.noteRequired}
-                        </FxChip>
-                      ) : null}
-                      {activeReason.escalate ? (
-                        <Pressable
-                          onPress={() => setEscalateAck((p) => !p)}
-                          accessibilityRole="checkbox"
-                          accessibilityState={{ checked: escalateAck }}
-                          aria-checked={escalateAck}
-                        >
-                          <FxChip theme={theme} tone={escalateAck ? "success" : "danger"} icon={escalateAck ? "check" : "shield"}>
-                            {escalateAck ? strings.pod.escalated : strings.pod.acknowledgeEscalation}
-                          </FxChip>
-                        </Pressable>
-                      ) : null}
-                    </FxRow>
-                    {activeReason.note ? (
-                      <View style={{ rowGap: MOBILE_V2_SPACING.sm }}>
-                        <Text
-                          style={{
-                            color: t.muted,
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            fontSize: MOBILE_V2_TYPE_SIZES.caption,
-                            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                          }}
-                        >
-                          {strings.pod.driverNote}
-                        </Text>
-                        <TextInput
-                          value={failNoteText}
-                          onChangeText={setFailNoteText}
-                          accessibilityLabel={strings.pod.failedNoteLabel}
-                          placeholder={strings.pod.failedNotePlaceholder}
-                          placeholderTextColor={t.muted}
-                          multiline
-                          style={{
-                            minHeight: 88,
-                            borderRadius: MOBILE_V2_RADII.card,
-                            borderWidth: 1,
-                            borderColor: hasNote ? t.success : t.border,
-                            backgroundColor: t.surface,
-                            color: t.ink,
-                            paddingHorizontal: MOBILE_V2_SPACING["2xl"],
-                            paddingVertical: MOBILE_V2_SPACING.xl,
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            fontSize: MOBILE_V2_TYPE_SIZES.body,
-                            textAlignVertical: "top",
-                          }}
-                        />
-                      </View>
-                    ) : null}
-                    {submitGate !== null && !submitGate.canSubmit ? (
-                      <Text
-                        style={{
-                          color: t.warning,
-                          fontFamily: MOBILE_V2_FONT_SANS,
-                          fontSize: MOBILE_V2_TYPE_SIZES.body,
-                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
-                        }}
-                      >
-                        {strings.pod.missing.replace("{items}", () =>
-                          formatFieldOpsList(submitGate.missing.map((item) => strings.pod[POD_MISSING_LABEL_KEY[item]]), strings))}
-                      </Text>
-                    ) : null}
-                  </FxCol>
-                ) : null}
-
-                <FxButton
-                  theme={theme}
-                  variant={submitGate?.canSubmit ? "danger" : "ghost"}
-                  full
-                  size="md"
-                  icon={submitGate?.canSubmit ? "check" : "alert"}
-                  disabled={props.submitting === true || activeReason === null || !submitGate?.canSubmit}
-                  onPress={() => {
-                    if (props.submitting !== true && activeReason !== null && submitGate?.canSubmit) {
-                      props.onSubmitFail(activeReason, {
-                        note: hasNote ? failNoteText.trim() : null,
-                        photoCaptured: hasPhoto,
-                        escalateAcknowledged: escalateAck,
-                        artifactIds,
-                      });
-                    }
-                  }}
-                >
-                  {activeReason === null ? strings.pod.pickReason : submitGate?.canSubmit ? strings.pod.submitFail : strings.pod.completeArtefacts}
-                </FxButton>
-              </FxCol>
-            </FxCard>
-          </View>
-        ) : null}
       </ScrollView>
 
-      {/* Sticky footer — a single full-width CTA on a solid band, matching
-          the design ScrPOD `action`. The fail flow (entered from the Stop
-          screen's "Can't deliver") swaps the CTA for a Cancel control. */}
       <View
         style={{
           paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-          paddingTop: MOBILE_V2_SPACING.lg,
-          paddingBottom: MOBILE_V2_SPACING["3xl"],
+          paddingVertical: MOBILE_V2_SPACING["2xl"],
+          rowGap: MOBILE_V2_SPACING.md,
           borderTopWidth: 1,
           borderTopColor: t.border,
           backgroundColor: t.surface,
         }}
       >
-        {props.failSheetOpen ? (
-          <FxButton
-            theme={theme}
-            variant="ghost"
-            full
-            size="lg"
-            icon="x"
-            onPress={props.onCloseFailSheet}
-          >
-            {strings.pod.cancelBackToDelivery}
-          </FxButton>
-        ) : (
+        {activeStep === "scan" && scanExpectedCodes.length > 0 && leftToScan > 0 ? (
+          <>
+            <FxButton
+              theme={theme}
+              variant={scanning ? "soft" : "primary"}
+              full
+              size="lg"
+              icon={scanning ? "x" : "scan"}
+              onPress={() => {
+                if (scanning) setScanning(false);
+                else void allowCamera().then((allowed) => { if (allowed) setScanning(true); });
+              }}
+            >
+              {scanning
+                ? strings.pod.stopScanning
+                : scannedCodes.length === 0 ? strings.pod.scanMoreZero : count("scanMore", leftToScan)}
+            </FxButton>
+            {partial ? (
+              <FxButton
+                theme={theme}
+                variant="ghost"
+                full
+                size="md"
+                disabled={props.submitting === true || handoverListBlocks || stepGateHint !== null}
+                onPress={goNext}
+              >
+                {isFinalStep ? strings.pod.commitPartial : count("deliverOnly", scannedCodes.length)}
+              </FxButton>
+            ) : null}
+          </>
+        ) : activeStep === "id" && !artifacts.some((artifact) => artifact.method === "id") && cameraCapture === null ? (
           <FxButton
             theme={theme}
             variant="primary"
             full
             size="lg"
-            iconRight={isFinalStep ? "check" : "arrow-right"}
-            onPress={goNext}
-            disabled={props.submitting === true || capturingKind !== null || stepGateHint !== null || handoverListBlocks}
+            icon="scan"
+            disabled={props.submitting === true}
+            onPress={() => { void openCameraCapture("id", "identity"); }}
           >
-            {isFinalStep && props.submitting === true
-              ? strings.pod.committing
-              : isFinalStep
-                ? (scanExpectedCodes.length > 1 && scannedCodes.length > 0 && scannedCodes.length < scanExpectedCodes.length
-                    ? strings.pod.commitPartial
-                    : strings.pod.commit)
-                : strings.pod.captureContinue}
+            {strings.pod.scanId}
           </FxButton>
-        )}
-        {props.failSheetOpen ? null : (
-          <PodArtifactGateMessage
-            theme={theme}
-            message={artifactGateMessage ?? stepGateHint}
-          />
-        )}
+        ) : nextButton}
+        <PodArtifactGateMessage theme={theme} message={artifactGateMessage ?? stepGateHint} />
       </View>
+      </>
+      )}
+      <MobileV2PodHandoverSheet
+        theme={theme}
+        strings={strings}
+        visible={handoverOpen}
+        modes={handoverModes}
+        selected={handoverMode}
+        stepsFor={(mode) => resolveMobileV2PodSteps({ methods: policy.methods, handoverMode: mode, handoverModes })}
+        methodName={(method) => strings.pod[POD_METHOD_LABEL_KEY[method]]}
+        onSelect={setPickedHandoverMode}
+        onClose={() => setHandoverOpen(false)}
+      />
     </View>
-  );
-}
-
-// #984: handover-mode choice. Labels come from the lookup rows; the evidence
-// line lists the steps this mode resolves to.
-function PodHandoverCard(props: {
-  readonly theme: MobileV2Theme;
-  readonly strings: FieldOpsStrings;
-  readonly modes: ReadonlyArray<MobileV2LookupValue>;
-  readonly selected: string | null;
-  readonly steps: ReadonlyArray<MobileV2PodMethod>;
-  readonly loading: boolean;
-  readonly failed: boolean;
-  readonly offline: boolean;
-  readonly onSelect: (value: string) => void;
-  readonly onRetry?: () => void;
-}): React.ReactElement {
-  const t = props.theme;
-  const pod = props.strings.pod;
-  const textStyle = { fontFamily: MOBILE_V2_FONT_SANS, color: t.muted, fontSize: MOBILE_V2_TYPE_SIZES.body } as const;
-  return (
-    <FxCard theme={props.theme}>
-      <FxCol gap={MOBILE_V2_SPACING.lg}>
-        <FxSectionHead theme={props.theme} label={pod.handoverTitle} />
-        {props.loading || props.modes.length === 0 ? (
-          <FxCol gap={MOBILE_V2_SPACING.md}>
-            {/* One status line that stays mounted from loading to failed, so the change is announced once. */}
-            <StatusText style={textStyle} politeness="polite">
-              {props.loading ? pod.handoverLoading : props.offline ? pod.handoverOffline : pod.handoverUnavailable}
-            </StatusText>
-            {!props.loading && props.onRetry !== undefined ? (
-              <FxButton theme={props.theme} variant="ghost" size="md" icon="refresh" onPress={props.onRetry}>
-                {pod.handoverRetry}
-              </FxButton>
-            ) : null}
-          </FxCol>
-        ) : (
-          <View accessibilityRole="radiogroup" accessibilityLabel={pod.handoverA11y} style={{ rowGap: MOBILE_V2_SPACING.md }}>
-            {props.modes.map((mode) => {
-              const active = mode.value === props.selected;
-              return (
-                <Pressable
-                  key={mode.value}
-                  onPress={() => props.onSelect(mode.value)}
-                  accessibilityRole="radio"
-                  accessibilityLabel={mode.label}
-                  accessibilityHint={mode.description}
-                  accessibilityState={{ selected: active, checked: active }}
-                  style={{
-                    minHeight: 48,
-                    justifyContent: "center",
-                    backgroundColor: active ? t.accentSoft : t.surface,
-                    borderColor: active ? t.accent : t.border,
-                    borderWidth: 1,
-                    borderRadius: MOBILE_V2_RADII.card,
-                    padding: MOBILE_V2_SPACING["2xl"],
-                    rowGap: MOBILE_V2_SPACING.sm,
-                  }}
-                >
-                  <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                    <FxIcon name={active ? "check" : "user"} size={18} color={active ? t.accent : t.muted} />
-                    <Text
-                      style={{
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                        color: t.ink,
-                        fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-                        flex: 1,
-                      }}
-                    >
-                      {mode.label}
-                    </Text>
-                  </FxRow>
-                  {mode.description !== undefined ? <Text style={textStyle}>{mode.description}</Text> : null}
-                </Pressable>
-              );
-            })}
-            {props.selected !== null ? (
-              <StatusText style={textStyle} politeness="polite">
-                {pod.handoverRequires.replace("{list}", () =>
-                  formatFieldOpsList(props.steps.map((method) => pod[POD_METHOD_LABEL_KEY[method]]), props.strings))}
-              </StatusText>
-            ) : null}
-          </View>
-        )}
-      </FxCol>
-    </FxCard>
   );
 }
 
@@ -1050,7 +810,19 @@ function PodContactlessSigningCard(props: {
   return (
     <FxCard theme={t} testID="mobile-customer-signing-card">
       <FxCol gap={MOBILE_V2_SPACING.lg}>
-        <FxSectionHead theme={t} label={copy.sectionTitle} />
+        <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
+          <FxIconTile theme={t} icon="grid" tone="info" />
+          <View style={{ flex: 1, minWidth: 0, rowGap: 2 }}>
+            <Text style={{ color: t.ink, fontSize: 15, fontFamily: MOBILE_V2_FONT_SANS, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
+              {copy.sectionTitle}
+            </Text>
+            {signing.received ? null : (
+              <Text style={{ color: t.muted, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}>
+                {hasSigningUrl ? copy.qrReadyHint : copy.hint}
+              </Text>
+            )}
+          </View>
+        </FxRow>
         {signing.received ? (
           <FxRow gap={MOBILE_V2_SPACING.md} align="center">
             <FxIcon name="check" size={18} color={t.success} />
@@ -1070,15 +842,6 @@ function PodContactlessSigningCard(props: {
           </FxRow>
         ) : (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
-            <Text
-              style={{
-                color: t.muted,
-                fontSize: MOBILE_V2_TYPE_SIZES.caption,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-            >
-              {hasSigningUrl ? copy.qrReadyHint : copy.hint}
-            </Text>
             {hasSigningUrl && signing.signingUrl !== null ? (
               <View
                 style={{
@@ -1099,7 +862,7 @@ function PodContactlessSigningCard(props: {
             ) : (
               <FxButton
                 theme={t}
-                variant="outline-accent"
+                variant="soft"
                 full
                 size="md"
                 icon="qr"
@@ -1146,11 +909,6 @@ function PodContactlessSigningCard(props: {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Step bodies — faithful ports of PodScan / PodPhoto / PodSig / PodOtp /
-// PodId / PodCod from design flow-pod.jsx.
-// ---------------------------------------------------------------------------
-
 function PodStepBody(props: {
   readonly step: MobileV2PodMethod;
   readonly theme: MobileV2Theme;
@@ -1160,8 +918,11 @@ function PodStepBody(props: {
   readonly artifacts: ReadonlyArray<MobileV2PodCapturedArtifact>;
   readonly captureError: string | null;
   readonly capturingKind: MobileV2PodArtifactKind | null;
-  readonly cameraCapture: { readonly method: MobileV2PodMethod; readonly kind: MobileV2PodArtifactKind } | null;
-  readonly cameraRef: React.MutableRefObject<{ takePictureAsync?: (options?: Record<string, unknown>) => Promise<unknown> } | null>;
+  /** The open camera with its shutter, or null. */
+  readonly camera: React.ReactNode;
+  readonly previews: Partial<Record<MobileV2PodMethod, string>>;
+  readonly scanning: boolean;
+  readonly onStopScanning: () => void;
   readonly scanParcels: ReadonlyArray<MobileV2PodScanParcel>;
   readonly scanExpectedCodes: ReadonlyArray<string>;
   readonly scannedCodes: ReadonlyArray<string>;
@@ -1174,8 +935,6 @@ function PodStepBody(props: {
   readonly codTenderedAmount: number;
   readonly onCodTenderedAmountChange: (amount: number) => void;
   readonly onOpenCameraCapture: (method: MobileV2PodMethod, kind: MobileV2PodArtifactKind) => Promise<void>;
-  readonly onCaptureCameraArtifact: () => Promise<void>;
-  readonly onCancelCameraCapture: () => void;
   readonly onCaptureSignatureArtifact: (input: {
     readonly strokes: ReadonlyArray<ReadonlyArray<MobileV2SignaturePoint>>;
     readonly width: number;
@@ -1197,6 +956,9 @@ function PodStepBody(props: {
           onToggleScanCode={props.onToggleScanCode}
           onConfirmAllScans={props.onConfirmAllScans}
           onClearScans={props.onClearScans}
+          scanning={props.scanning}
+          onStopScanning={props.onStopScanning}
+          captureError={props.captureError}
         />
       );
     case "photo":
@@ -1206,13 +968,10 @@ function PodStepBody(props: {
           strings={props.strings}
           taken={hasArtifact("photo", "photo")}
           location={props.artifacts.find((artifact) => artifact.method === "photo" && artifact.kind === "photo")?.location ?? null}
-          busy={props.capturingKind === "photo"}
           captureError={props.captureError}
-          cameraOpen={props.cameraCapture?.method === "photo"}
-          cameraRef={props.cameraRef}
+          preview={props.previews.photo}
+          camera={props.camera}
           onOpenCamera={() => props.onOpenCameraCapture("photo", "photo")}
-          onCaptureCameraArtifact={props.onCaptureCameraArtifact}
-          onCancelCameraCapture={props.onCancelCameraCapture}
         />
       );
     case "sig":
@@ -1236,13 +995,10 @@ function PodStepBody(props: {
           strings={props.strings}
           customer={props.ctx.customer}
           captured={hasArtifact("id", "identity")}
-          busy={props.capturingKind === "identity"}
           captureError={props.captureError}
-          cameraOpen={props.cameraCapture?.method === "id"}
-          cameraRef={props.cameraRef}
+          preview={props.previews.id}
+          camera={props.camera}
           onOpenCamera={() => props.onOpenCameraCapture("id", "identity")}
-          onCaptureCameraArtifact={props.onCaptureCameraArtifact}
-          onCancelCameraCapture={props.onCancelCameraCapture}
         />
       );
     case "cod":
@@ -1269,6 +1025,9 @@ function PodStepBody(props: {
           onToggleScanCode={props.onToggleScanCode}
           onConfirmAllScans={props.onConfirmAllScans}
           onClearScans={props.onClearScans}
+          scanning={props.scanning}
+          onStopScanning={props.onStopScanning}
+          captureError={props.captureError}
         />
       );
   }
@@ -1281,7 +1040,7 @@ function PodArtifactGateMessage(props: {
   if (props.message === null) return null;
   const t = props.theme;
   return (
-    <FxRow gap={MOBILE_V2_SPACING.sm} align="center" style={{ marginTop: MOBILE_V2_SPACING.md }}>
+    <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
       <FxIcon name="alert" size={15} color={t.warning} />
       <StatusText
         politeness="assertive"
@@ -1298,7 +1057,57 @@ function PodArtifactGateMessage(props: {
   );
 }
 
-/** PodScan — camera viewfinder card with a match chip + counter. */
+/** A framed picture of what to point the camera at, or the live camera in its place. */
+function PodViewfinder(props: {
+  readonly theme: MobileV2Theme;
+  readonly hint: string;
+  readonly children: React.ReactNode;
+}): React.ReactElement {
+  const t = props.theme;
+  return (
+    <View
+      style={{
+        minHeight: 200,
+        paddingVertical: MOBILE_V2_SPACING["5xl"],
+        alignItems: "center",
+        justifyContent: "center",
+        rowGap: MOBILE_V2_SPACING["2xl"],
+        borderRadius: MOBILE_V2_RADII.card,
+        borderWidth: 1,
+        borderColor: t.border,
+        backgroundColor: t.surfaceAlt,
+      }}
+    >
+      <View
+        aria-hidden
+        style={{
+          paddingVertical: 18,
+          paddingHorizontal: 22,
+          borderRadius: MOBILE_V2_RADII.card,
+          borderWidth: 2,
+          borderColor: t.accent,
+        }}
+      >
+        {props.children}
+      </View>
+      <Text
+        style={{
+          color: t.ink,
+          fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+          fontFamily: MOBILE_V2_FONT_SANS,
+          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+        }}
+      >
+        {props.hint}
+      </Text>
+    </View>
+  );
+}
+
+const BARCODE_BARS = [3, 1, 2, 4, 1, 3, 1, 2, 1, 4, 2, 1, 3, 2, 1, 1, 4, 2, 3, 1, 2, 1, 3, 4, 1, 2, 3, 1];
+// Labels, ID cards and the signature pad are paper, whatever the theme.
+const PAPER = MOBILE_V2_THEMES.light;
+
 function PodScanBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
@@ -1309,214 +1118,185 @@ function PodScanBody(props: {
   readonly onToggleScanCode: (code: string) => void;
   readonly onConfirmAllScans: () => void;
   readonly onClearScans: () => void;
+  readonly scanning: boolean;
+  readonly onStopScanning: () => void;
+  readonly captureError: string | null;
 }): React.ReactElement {
   const t = props.theme;
   const pod = props.strings.pod;
   const expectedCount = props.expectedCodes.length;
   const scannedCount = props.scannedCodes.length;
-  const primaryCode = props.expectedCodes[0] ?? pod.noParcelBarcode;
   const allScanned = expectedCount > 0 && scannedCount >= expectedCount;
   const scannedSet = new Set(props.scannedCodes);
   const partialScanned = scannedCount > 0 && scannedCount < expectedCount;
+  const [wrongCode, setWrongCode] = React.useState<string | null>(null);
+  const { scanning, onStopScanning } = props;
+  React.useEffect(() => {
+    if (allScanned && scanning) onStopScanning();
+  }, [allScanned, scanning, onStopScanning]);
+  const onBarcode = (raw: string): void => {
+    const code = normalizeScanBarcode(raw);
+    if (code === "") return;
+    const match = props.expectedCodes.find((expected) => normalizeScanBarcode(expected) === code);
+    setWrongCode(match === undefined ? code : null);
+    if (match !== undefined && !scannedSet.has(match)) props.onToggleScanCode(match);
+  };
   return (
-    <FxCard theme={t} padding={0} style={{ overflow: "hidden" }}>
-      <View
-        style={{
-          height: 240,
-          backgroundColor: t.chrome,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <View
-          style={{
-            width: 200,
-            height: 120,
-            borderWidth: 2,
-            borderColor: t.accent,
-            borderRadius: 12,
-            justifyContent: "center",
-          }}
-        >
-          <View style={{ height: 2, backgroundColor: t.accent }} />
+    <>
+      {scanning ? (
+        <View style={{ height: 240, borderRadius: MOBILE_V2_RADII.card, overflow: "hidden", backgroundColor: t.chrome }}>
+          <CameraView
+            style={{ flex: 1 }}
+            facing="back"
+            onBarcodeScanned={(result) => onBarcode(String(result.data ?? ""))}
+            barcodeScannerSettings={{ barcodeTypes: MOBILE_SCAN_CAMERA_BARCODE_TYPES }}
+          />
         </View>
-        <View style={{ position: "absolute" }}>
-          <FxIcon name="scan" size={26} color={t.onChrome} />
-        </View>
-        <Text
-          style={{
-            position: "absolute",
-            bottom: 10,
-            color: t.onChrome,
-            fontSize: 11,
-            opacity: 0.8,
-            fontFamily: MOBILE_V2_FONT_MONO,
-          }}
-        >
-          {primaryCode}
-        </Text>
-      </View>
-      <View style={{ padding: 14 }}>
-        <FxRow gap={MOBILE_V2_SPACING.lg}>
-          <FxChip theme={t} tone={allScanned ? "success" : "warning"} dense icon={allScanned ? "check" : "scan"}>
-            {allScanned ? pod.fullMatch : partialScanned ? pod.partialMatch : pod.scanPending}
-          </FxChip>
-          <FxChip theme={t} dense mono>
+      ) : allScanned ? null : (
+        <PodViewfinder theme={t} hint={pod.pointAtLabel}>
+          <View style={{ flexDirection: "row", columnGap: 3, padding: 12, borderRadius: 6, backgroundColor: PAPER.surface }}>
+            {BARCODE_BARS.map((width, index) => (
+              <View key={index} style={{ width, height: 46, backgroundColor: PAPER.ink }} />
+            ))}
+          </View>
+        </PodViewfinder>
+      )}
+      {wrongCode !== null ? (
+        <PodCaptureError theme={t} message={pod.wrongParcel.replace("{code}", () => isolateFieldOpsValue(wrongCode))} />
+      ) : null}
+      {props.captureError !== null ? <PodCaptureError theme={t} message={props.captureError} /> : null}
+      <FxSectionHead
+        theme={t}
+        label={pod.parcels}
+        style={{ paddingVertical: 0 }}
+        right={
+          <FxChip theme={t} tone={allScanned ? "success" : "warning"}>
             {pod.scanCount
               .replace("{scanned}", () => formatMobileV2Number(scannedCount, props.locale))
               .replace("{expected}", () => formatMobileV2Number(expectedCount, props.locale))}
           </FxChip>
-        </FxRow>
-        <View style={{ marginTop: 12, rowGap: 8 }}>
+        }
+      />
+      {props.parcels.length > 0 ? (
+        <FxListCard theme={t}>
           {props.parcels.map((parcel, index) => {
             const scanned = scannedSet.has(parcel.code);
             return (
-              <Pressable
+              <FxListRow
                 key={parcel.code}
-                accessibilityRole="button"
+                theme={t}
+                icon={scanned ? "check" : "package"}
+                tone={scanned ? "success" : "neutral"}
+                title={parcel.code}
+                titleMono
+                sub={scanned ? pod.scanned : pod.notScanned}
                 accessibilityLabel={formatFieldOpsTemplate(
                   pod.parcelA11y,
                   { index: formatMobileV2Number(index + 1, props.locale), code: parcel.code },
                   props.locale,
                 )}
+                accessibilityHint={scanned ? pod.scanned : pod.notScanned}
                 onPress={() => props.onToggleScanCode(parcel.code)}
-                style={{
-                  borderWidth: 1,
-                  borderColor: scanned ? t.success : t.border,
-                  borderRadius: 12,
-                  backgroundColor: scanned ? t.successSoft : t.surfaceAlt,
-                  paddingHorizontal: 12,
-                  paddingVertical: 10,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  columnGap: 10,
-                }}
-              >
-                <FxIcon name={scanned ? "check" : "scan"} size={16} color={scanned ? t.success : t.muted} />
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    flex: 1,
-                    color: t.ink,
-                    fontSize: 12,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                  }}
-                >
-                  {parcel.code}
-                </Text>
-                <FxChip theme={t} tone={scanned ? "success" : "neutral"} dense>
-                  {scanned ? pod.scanned : pod.tapToScan}
-                </FxChip>
-              </Pressable>
+                right={scanned ? undefined : (
+                  <Text style={{ color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
+                    {pod.tapToScan}
+                  </Text>
+                )}
+              />
             );
           })}
-        </View>
-        {partialScanned ? (
-          <Text
-            style={{
-              fontSize: 12,
-              color: t.warning,
-              marginTop: 8,
-              fontFamily: MOBILE_V2_FONT_SANS,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
-            }}
-          >
-            {pod.partialWarning}
-          </Text>
-        ) : null}
-        <FxButton
-          theme={t}
-          variant="primary"
-          full
-          size="md"
-          icon={allScanned ? "check" : "scan"}
-          onPress={props.onConfirmAllScans}
-          disabled={expectedCount === 0 || allScanned}
-          style={{ marginTop: 12 }}
-        >
-          {allScanned ? pod.allScansConfirmed : pod.confirmAllParcels}
-        </FxButton>
-        {scannedCount > 0 && !allScanned ? (
-          <FxButton
-            theme={t}
-            variant="ghost"
-            full
-            size="sm"
-            icon="x"
-            onPress={props.onClearScans}
-            style={{ marginTop: 8 }}
-          >
-            {pod.clearPartialScan}
-          </FxButton>
-        ) : null}
-        <Text
-          style={{
-            fontSize: 12,
-            color: t.muted,
-            marginTop: 8,
-            fontFamily: MOBILE_V2_FONT_SANS,
-          }}
-        >
-          {pod.scanHelp}
+        </FxListCard>
+      ) : null}
+      {partialScanned ? (
+        <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: t.warning, fontFamily: MOBILE_V2_FONT_SANS }}>
+          {pod.partialWarning}
         </Text>
-      </View>
-    </FxCard>
+      ) : null}
+      {expectedCount > 0 ? (
+        <FxRow gap={MOBILE_V2_SPACING.lg} wrap>
+          {allScanned ? null : (
+            <FxButton theme={t} variant="ghost" size="sm" icon="check" onPress={props.onConfirmAllScans}>
+              {pod.confirmAllParcels}
+            </FxButton>
+          )}
+          {scannedCount > 0 ? (
+            <FxButton theme={t} variant="ghost" size="sm" icon="undo" onPress={props.onClearScans}>
+              {pod.clearPartialScan}
+            </FxButton>
+          ) : null}
+        </FxRow>
+      ) : null}
+    </>
   );
 }
 
-/** PodPhoto — tap-to-capture parcel photo tile + status chips. */
 function PodPhotoBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
   readonly taken: boolean;
   /** Where the registered photo was taken; null when the device gave no position. */
   readonly location: MobileV2PodArtifactLocation | null;
-  readonly busy: boolean;
   readonly captureError: string | null;
-  readonly cameraOpen: boolean;
-  readonly cameraRef: React.MutableRefObject<{ takePictureAsync?: (options?: Record<string, unknown>) => Promise<unknown> } | null>;
+  readonly preview: string | undefined;
+  readonly camera: React.ReactNode;
   readonly onOpenCamera: () => void;
-  readonly onCaptureCameraArtifact: () => Promise<void>;
-  readonly onCancelCameraCapture: () => void;
 }): React.ReactElement {
   const t = props.theme;
+  const pod = props.strings.pod;
   return (
-    <View style={{ rowGap: 10 }}>
-      <FxPhotoCapture
-        theme={t}
-        taken={props.taken}
-        onCapture={props.onOpenCamera}
-        height={240}
-        label={props.strings.pod.photoTileLabel}
-        accessibilityLabel={props.taken ? props.strings.pod.photoRetakeA11y : props.strings.pod.capturePhotoA11y}
-      />
-      {props.cameraOpen ? (
-        <PodCameraCapturePanel
-          theme={t}
-          strings={props.strings}
-          cameraRef={props.cameraRef}
-          busy={props.busy}
-          onCapture={props.onCaptureCameraArtifact}
-          onCancel={props.onCancelCameraCapture}
-        />
+    <>
+      {props.camera ?? (
+        <Pressable
+          onPress={props.onOpenCamera}
+          accessibilityRole="button"
+          accessibilityLabel={props.taken ? pod.photoRetakeA11y : pod.capturePhotoA11y}
+          style={{
+            height: 300,
+            alignItems: "center",
+            justifyContent: "center",
+            rowGap: MOBILE_V2_SPACING.lg,
+            borderRadius: MOBILE_V2_RADII.card,
+            borderWidth: 1,
+            borderColor: t.borderStrong,
+            backgroundColor: t.surfaceAlt,
+            overflow: "hidden",
+          }}
+        >
+          {props.preview !== undefined ? (
+            <Image source={{ uri: props.preview }} resizeMode="cover" style={StyleSheet.absoluteFill} />
+          ) : (
+            <>
+              <FxIcon name={props.taken ? "check" : "camera"} size={40} color={props.taken ? t.success : t.ink} />
+              <Text
+                style={{
+                  color: t.ink,
+                  fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+                  fontFamily: MOBILE_V2_FONT_SANS,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                }}
+              >
+                {props.taken ? pod.registered : pod.photoTileLabel}
+              </Text>
+            </>
+          )}
+        </Pressable>
+      )}
+      {props.taken ? (
+        <FxRow gap={MOBILE_V2_SPACING.md} wrap>
+          <FxChip theme={t} tone="success" icon="check">{pod.registered}</FxChip>
+          {props.location != null ? <FxChip theme={t} tone="info" icon="pin">{pod.geoTagged}</FxChip> : null}
+        </FxRow>
       ) : null}
-      <FxRow gap={MOBILE_V2_SPACING.lg} wrap>
-        {props.location != null ? (
-          <FxChip theme={t} tone="info" dense icon="pin">
-            {props.strings.pod.geoTagged}
-          </FxChip>
-        ) : null}
-        {props.taken ? (
-          <FxChip theme={t} tone="success" dense icon="check">
-            {props.strings.pod.registered}
-          </FxChip>
-        ) : null}
-      </FxRow>
+      {props.taken && props.camera === null ? (
+        <FxButton theme={t} variant="ghost" full size="md" icon="camera" onPress={props.onOpenCamera}>
+          {pod.takeAgain}
+        </FxButton>
+      ) : null}
       {props.captureError !== null ? <PodCaptureError theme={t} message={props.captureError} /> : null}
-      <Text style={{ fontSize: 12, color: t.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-        {props.strings.pod.photoHelp}
+      <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: t.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
+        {pod.photoHelp}
       </Text>
-    </View>
+    </>
   );
 }
 
@@ -1531,7 +1311,7 @@ function PodCameraCapturePanel(props: {
   const t = props.theme;
   return (
     <FxCard theme={t} padding={0} style={{ overflow: "hidden" }}>
-      <View style={{ height: 220, backgroundColor: t.chrome }}>
+      <View style={{ height: 260, backgroundColor: t.chrome }}>
         <CameraView
           ref={props.cameraRef as unknown as React.Ref<CameraView>}
           style={{ flex: 1 }}
@@ -1606,6 +1386,7 @@ function PodSigBody(props: {
 }): React.ReactElement {
   const t = props.theme;
   const [strokes, setStrokes] = React.useState<ReadonlyArray<ReadonlyArray<MobileV2SignaturePoint>>>([]);
+  const [savedStrokes, setSavedStrokes] = React.useState<typeof strokes | null>(null);
   const [activeStroke, setActiveStroke] = React.useState<ReadonlyArray<MobileV2SignaturePoint>>([]);
   const [layout, setLayout] = React.useState({ width: 320, height: 200 });
   const allStrokes = activeStroke.length > 0 ? [...strokes, activeStroke] : strokes;
@@ -1661,13 +1442,21 @@ function PodSigBody(props: {
     if (width > 0 && height > 0) setLayout({ width, height });
   };
   return (
-    <View style={{ rowGap: 10 }}>
+    <View style={{ rowGap: MOBILE_V2_SPACING["2xl"] }}>
+      <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
+        <Text style={{ flex: 1, color: t.ink, fontSize: 17, fontFamily: MOBILE_V2_FONT_SANS, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
+          {isolateFieldOpsValue(props.customer)}
+        </Text>
+        <FxButton theme={t} variant="ghost" size="sm" icon="undo" onPress={clear} disabled={props.busy}>
+          {props.strings.pod.clear}
+        </FxButton>
+      </FxRow>
       <FxCard theme={t} padding={0} style={{ overflow: "hidden" }}>
         <View
           onLayout={onLayout}
           style={{
-            height: 200,
-            backgroundColor: t.surface,
+            height: 250,
+            backgroundColor: PAPER.surface,
             alignItems: "center",
             justifyContent: "center",
           }}
@@ -1687,7 +1476,7 @@ function PodSigBody(props: {
                     key={`${index}-${stroke.length}`}
                     d={d}
                     fill="none"
-                    stroke={t.ink}
+                    stroke={PAPER.ink}
                     strokeWidth={3}
                     strokeLinecap="round"
                     strokeLinejoin="round"
@@ -1697,11 +1486,11 @@ function PodSigBody(props: {
             </Svg>
           ) : (
             <FxCol gap={6} style={{ alignItems: "center" }}>
-              <FxIcon name="sig" size={32} color={t.mutedSoft} />
+              <FxIcon name="sig" size={32} color={PAPER.muted} />
               <Text
                 style={{
-                  fontSize: 12,
-                  color: t.muted,
+                  fontSize: MOBILE_V2_TYPE_SIZES.body,
+                  color: PAPER.muted,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
@@ -1712,33 +1501,31 @@ function PodSigBody(props: {
           )}
         </View>
       </FxCard>
-      <FxRow justify="space-between">
-        <FxChip theme={t} dense>
-          {formatFieldOpsTemplate(props.strings.pod.recipientChip, { name: props.customer }, props.strings.listFormat.locale)}
-        </FxChip>
-        <FxButton theme={t} variant="ghost" size="sm" icon="x" onPress={clear} disabled={props.busy}>
-          {props.strings.pod.clear}
-        </FxButton>
-      </FxRow>
-      <FxRow gap={MOBILE_V2_SPACING.md} wrap>
+      {props.captured ? (
+        <FxRow>
+          <FxChip theme={t} tone="success" icon="check">{props.strings.pod.signatureRegistered}</FxChip>
+        </FxRow>
+      ) : null}
+      {signed && !(props.captured && savedStrokes === strokes) ? (
         <FxButton
           theme={t}
-          variant="primary"
+          variant="soft"
+          full
           size="md"
-          icon={props.captured ? "check" : "sig"}
-          disabled={!signed || props.busy}
+          icon="check"
+          disabled={props.busy}
           onPress={() => {
             void props.onCaptureSignatureArtifact({
               strokes: allStrokes,
               width: layout.width,
               height: layout.height,
-            });
+            }).then(() => setSavedStrokes(strokes), () => undefined);
           }}
         >
-          {props.busy ? props.strings.pod.registering : props.captured ? props.strings.pod.signatureRegistered : props.strings.pod.registerSignature}
+          {props.busy ? props.strings.pod.registering : props.strings.pod.registerSignature}
         </FxButton>
-        {props.busy ? <PodBusyIndicator theme={t} label={props.strings.pod.registering} /> : null}
-      </FxRow>
+      ) : null}
+      {props.busy ? <PodBusyIndicator theme={t} label={props.strings.pod.registering} /> : null}
       {props.captureError !== null ? <PodCaptureError theme={t} message={props.captureError} /> : null}
     </View>
   );
@@ -1763,31 +1550,24 @@ function PodOtpBody(props: {
     props.onChangeCode(next.replace(/\D/g, "").slice(0, 4));
   };
   return (
-    <FxCard theme={t}>
-      <Text
-        style={{
-          fontSize: 13,
-          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-          color: t.ink,
-          marginBottom: 10,
-          fontFamily: MOBILE_V2_FONT_SANS,
-        }}
-      >
+    <>
+      <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong, color: t.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
         {props.strings.pod.otpPrompt}
       </Text>
-      <View style={{ alignSelf: "center", padding: 4 }}>
+      <View>
         {/* The boxes only mirror the input's value, so screen readers skip them. */}
         <View aria-hidden>
-          <FxRow gap={MOBILE_V2_SPACING.xl} justify="center">
+          {/* A code reads left to right in both locales. */}
+          <View {...({ dir: "ltr" } as object)} style={{ flexDirection: "row", direction: "ltr", columnGap: MOBILE_V2_SPACING.xl }}>
             {[0, 1, 2, 3].map((i) => (
               <View
                 key={i}
                 style={{
-                  width: 54,
-                  height: 64,
-                  borderRadius: 12,
-                  borderWidth: 1,
-                  borderColor: code.length === i ? t.accent : t.border,
+                  flex: 1,
+                  height: 72,
+                  borderRadius: MOBILE_V2_RADII.button,
+                  borderWidth: 2,
+                  borderColor: code.length === i ? t.accent : t.borderStrong,
                   backgroundColor: t.surfaceAlt,
                   alignItems: "center",
                   justifyContent: "center",
@@ -1795,7 +1575,7 @@ function PodOtpBody(props: {
               >
                 <Text
                   style={{
-                    fontSize: 24,
+                    fontSize: 28,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     fontFamily: MOBILE_V2_FONT_MONO,
                     color: t.ink,
@@ -1805,7 +1585,7 @@ function PodOtpBody(props: {
                 </Text>
               </View>
             ))}
-          </FxRow>
+          </View>
         </View>
         <TextInput
           value={code}
@@ -1819,6 +1599,8 @@ function PodOtpBody(props: {
           autoComplete="sms-otp"
           maxLength={4}
           caretHidden
+          // The keypad below types the code, so the phone's keyboard stays closed.
+          showSoftInputOnFocus={false}
           // The input covers the boxes and paints nothing itself; the boxes show the digits.
           style={[StyleSheet.absoluteFill, { color: "transparent", backgroundColor: "transparent", borderWidth: 0 }]}
         />
@@ -1830,104 +1612,118 @@ function PodOtpBody(props: {
           />
         ) : null}
       </View>
-      <FxRow justify="space-between" style={{ marginTop: 14 }}>
-        <FxButton theme={t} variant="ghost" size="sm" onPress={() => setCode("")}>
-          {props.strings.pod.clear}
-        </FxButton>
+      <FxRow gap={MOBILE_V2_SPACING.lg}>
         {props.onCallCustomer !== undefined ? (
-          <FxButton theme={t} variant="ghost" size="sm" icon="phone" onPress={props.onCallCustomer}>
+          <FxButton theme={t} variant="soft" size="md" icon="phone" onPress={props.onCallCustomer} style={{ flex: 1 }}>
             {props.strings.pod.callCustomer}
           </FxButton>
         ) : null}
+        <FxButton theme={t} variant="ghost" size="md" onPress={() => setCode("")} style={{ flex: 1 }}>
+          {props.strings.pod.clear}
+        </FxButton>
       </FxRow>
-    </FxCard>
+      <View {...({ dir: "ltr" } as object)} style={{ marginTop: "auto", direction: "ltr", flexDirection: "row", flexWrap: "wrap", gap: MOBILE_V2_SPACING.md }}>
+        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "del"].map((key) =>
+          key === "" ? <View key="gap" style={{ flexBasis: "30%", flexGrow: 1 }} /> : (
+            <Pressable
+              key={key}
+              onPress={() => setCode(key === "del" ? code.slice(0, -1) : code + key)}
+              accessibilityRole="button"
+              accessibilityLabel={key === "del"
+                ? props.strings.fxControls.deleteDigit
+                : props.strings.fxControls.enterDigit.replace("{digit}", key)}
+              style={{
+                flexBasis: "30%",
+                flexGrow: 1,
+                minHeight: 56,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: MOBILE_V2_RADII.button,
+                borderWidth: 1,
+                borderColor: t.borderStrong,
+                backgroundColor: t.surface,
+              }}
+            >
+              {key === "del" ? <FxIcon name="backspace" size={22} color={t.ink} /> : (
+                <NativeText style={{ color: t.ink, fontSize: 24, fontFamily: MOBILE_V2_FONT_MONO, fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium }}>
+                  {key}
+                </NativeText>
+              )}
+            </Pressable>
+          ))}
+      </View>
+    </>
   );
 }
 
-/** PodId — national-ID match card with the scan action. The server requires a registered ID photo. */
+/** The server requires a registered ID photo, so there is no "checked by eye" shortcut. */
 function PodIdBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
   readonly customer: string;
   readonly captured: boolean;
-  readonly busy: boolean;
   readonly captureError: string | null;
-  readonly cameraOpen: boolean;
-  readonly cameraRef: React.MutableRefObject<{ takePictureAsync?: (options?: Record<string, unknown>) => Promise<unknown> } | null>;
+  readonly preview: string | undefined;
+  readonly camera: React.ReactNode;
   readonly onOpenCamera: () => void;
-  readonly onCaptureCameraArtifact: () => Promise<void>;
-  readonly onCancelCameraCapture: () => void;
 }): React.ReactElement {
   const t = props.theme;
+  const pod = props.strings.pod;
+  const line = (width: number): React.ReactElement => (
+    <View style={{ width, height: 6, borderRadius: 3, backgroundColor: PAPER.mutedSoft }} />
+  );
   return (
-    <FxCard theme={t}>
-      <FxRow gap={MOBILE_V2_SPACING["2xl"]}>
-        <View
-          style={{
-            width: 60,
-            height: 60,
-            borderRadius: 12,
-            backgroundColor: t.accentSoft,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <FxIcon name="id" size={26} color={t.accent} />
-        </View>
-        <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-          <Text
-            style={{
-              fontSize: 14,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-              color: t.ink,
-              fontFamily: MOBILE_V2_FONT_SANS,
-            }}
-          >
-            {props.strings.pod.idMatch}
-          </Text>
-          <Text style={{ fontSize: 12, color: t.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-            {props.strings.pod.idMustMatch}{" "}
-            <Text style={{ color: t.ink, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}>
-              {props.customer}
+    <>
+      <FxCard theme={t}>
+        <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
+          <FxIconTile theme={t} icon="id" tone="accent" />
+          <View style={{ flex: 1, minWidth: 0, rowGap: 2 }}>
+            <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: t.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
+              {pod.idMustMatch}
             </Text>
-          </Text>
-        </FxCol>
-      </FxRow>
-      {props.cameraOpen ? (
-        <View style={{ marginTop: 12 }}>
-          <PodCameraCapturePanel
-            theme={t}
-            strings={props.strings}
-            cameraRef={props.cameraRef}
-            busy={props.busy}
-            onCapture={props.onCaptureCameraArtifact}
-            onCancel={props.onCancelCameraCapture}
-          />
-        </View>
+            <Text style={{ fontSize: 18, color: t.ink, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, fontFamily: MOBILE_V2_FONT_SANS }}>
+              {isolateFieldOpsValue(props.customer)}
+            </Text>
+          </View>
+        </FxRow>
+      </FxCard>
+      {props.camera ?? (props.preview !== undefined ? (
+        <Image
+          source={{ uri: props.preview }}
+          resizeMode="cover"
+          style={{ height: 240, borderRadius: MOBILE_V2_RADII.card }}
+        />
+      ) : props.captured ? null : (
+        <PodViewfinder theme={t} hint={pod.pointAtId}>
+          <View style={{ width: 200, height: 116, borderRadius: 8, overflow: "hidden", backgroundColor: PAPER.surfaceAlt }}>
+            <View style={{ height: 20, backgroundColor: PAPER.success }} />
+            <View style={{ flexDirection: "row", columnGap: 14, padding: 14 }}>
+              <View style={{ width: 50, height: 62, borderRadius: 4, alignItems: "center", justifyContent: "center", backgroundColor: PAPER.borderStrong }}>
+                <FxIcon name="user" size={30} color={PAPER.muted} />
+              </View>
+              <View style={{ rowGap: 10, paddingTop: 6 }}>{line(96)}{line(72)}{line(86)}</View>
+            </View>
+          </View>
+        </PodViewfinder>
+      ))}
+      {props.captured ? (
+        <>
+          <FxRow>
+            <FxChip theme={t} tone="success" icon="check">{pod.idRegistered}</FxChip>
+          </FxRow>
+          {props.camera === null ? (
+            <FxButton theme={t} variant="ghost" full size="md" icon="camera" onPress={props.onOpenCamera}>
+              {pod.takeAgain}
+            </FxButton>
+          ) : null}
+        </>
       ) : null}
-      <FxCol gap={MOBILE_V2_SPACING.lg} style={{ marginTop: 12 }}>
-        <FxButton
-          theme={t}
-          variant="primary"
-          full
-          icon={props.captured ? "check" : "camera"}
-          size="md"
-          disabled={props.busy}
-          onPress={props.onOpenCamera}
-        >
-          {props.captured ? props.strings.pod.idRegistered : props.strings.pod.scanId}
-        </FxButton>
-      </FxCol>
-      {props.captureError !== null ? (
-        <View style={{ marginTop: 10 }}>
-          <PodCaptureError theme={t} message={props.captureError} />
-        </View>
-      ) : null}
-    </FxCard>
+      {props.captureError !== null ? <PodCaptureError theme={t} message={props.captureError} /> : null}
+    </>
   );
 }
 
-/** PodCod — amount due hero + tendered presets + change-to-give readout. */
+/** The amount, a few likely notes, and the change. */
 function PodCodBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
@@ -1938,76 +1734,114 @@ function PodCodBody(props: {
   readonly onTenderedChange: (amount: number) => void;
 }): React.ReactElement {
   const t = props.theme;
-  const amount = props.amount;
-  const tendered = props.tendered;
+  const pod = props.strings.pod;
+  const { amount, tendered } = props;
+  const [draft, setDraft] = React.useState<string | null>(null);
   const change = tendered - amount;
-  const presets: ReadonlyArray<number> = [amount, amount + 10, amount + 50, amount + 100, amount + 500];
+  const presets = [...new Set([amount, ...[50, 100, 500].map((note) => Math.ceil(amount / note) * note)])]
+    .filter((value) => value > 0)
+    .slice(0, 3);
   const money = (n: number): string => props.currency === null
     ? formatMobileV2Amount(n, props.locale)
     : formatMobileV2CurrencyCompact(n, props.currency, { locale: props.locale });
-  const labelStyle = {
-    fontSize: 11,
-    color: t.muted,
+  const amountStyle = {
+    color: t.ink,
+    fontFamily: MOBILE_V2_FONT_MONO,
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-    letterSpacing: 0.6,
-    textTransform: "uppercase" as const,
-    fontFamily: MOBILE_V2_FONT_SANS,
-  };
+  } as const;
+  const draftAmount = Number(draft ?? 0);
   return (
-    <FxCard theme={t}>
-      <Text style={labelStyle}>
-        {props.strings.pod.amountDue}
-        {props.currency === null ? ` · ${props.strings.eor.cashUnassigned}` : null}
-      </Text>
-      <Text
-        style={{
-          fontSize: 36,
-          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-          fontFamily: MOBILE_V2_FONT_MONO,
-          letterSpacing: -1,
-          marginTop: 4,
-          color: t.ink,
-        }}
-      >
-        {money(amount)}
-      </Text>
-      {props.currency === null ? (
-        <Text style={{ color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}>
-          {props.strings.pod.currencyRecovery}
-        </Text>
-      ) : null}
-      <View style={{ height: 1, backgroundColor: t.border, marginVertical: 14 }} />
-      <Text style={[labelStyle, { marginBottom: 6 }]}>{props.strings.pod.tendered}</Text>
-      <FxRow gap={MOBILE_V2_SPACING.md} wrap>
-        {presets.map((v, i) => (
-          <Pressable
-            key={`${v}-${i}`}
-            onPress={() => props.onTenderedChange(v)}
-            accessibilityRole="button"
-            accessibilityLabel={props.strings.pod.tenderedA11y.replace("{amount}", () => money(v))}
-            accessibilityState={{ selected: tendered === v }}
+    <>
+      <FxCard theme={t} style={{ borderColor: t.accent }}>
+        <FxSectionHead theme={t} label={pod.amountDue} style={{ paddingTop: 0 }} />
+        <Text style={{ ...amountStyle, fontSize: 38, letterSpacing: -1 }}>{money(amount)}</Text>
+        {props.currency === null ? (
+          <View style={{ marginTop: MOBILE_V2_SPACING.md, rowGap: 2 }}>
+            <Text style={{ color: t.warning, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
+              {props.strings.eor.cashUnassigned}
+            </Text>
+            <Text style={{ color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}>
+              {pod.currencyRecovery}
+            </Text>
+          </View>
+        ) : null}
+      </FxCard>
+      <FxCard theme={t}>
+        <FxSectionHead theme={t} label={pod.tendered} style={{ paddingTop: 0 }} />
+        <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
+          <Text style={{ ...amountStyle, flex: 1, fontSize: 28 }}>{money(tendered)}</Text>
+          <FxButton theme={t} variant="ghost" size="sm" icon="edit" onPress={() => setDraft("0")}>
+            {pod.editAmount}
+          </FxButton>
+        </FxRow>
+        <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.lg }}>
+          {presets.map((value) => {
+            const on = tendered === value;
+            return (
+              <Pressable
+                key={value}
+                onPress={() => props.onTenderedChange(value)}
+                accessibilityRole="button"
+                accessibilityLabel={pod.tenderedA11y.replace("{amount}", () => money(value))}
+                accessibilityState={{ selected: on }}
+                style={{
+                  flex: 1,
+                  minHeight: MIN_TOUCH_TARGET_PX,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: MOBILE_V2_RADII.button,
+                  borderWidth: 1,
+                  borderColor: on ? t.accent : t.borderStrong,
+                  backgroundColor: on ? t.accent : t.surfaceAlt,
+                }}
+              >
+                <Text numberOfLines={1} style={{ ...amountStyle, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong, color: on ? t.accentInk : t.ink }}>
+                  {money(value)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </FxRow>
+      </FxCard>
+      <FxCard theme={t}>
+        <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
+          <Text style={{ flex: 1, fontSize: 16, color: t.ink, fontFamily: MOBILE_V2_FONT_SANS, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
+            {pod.changeToGive}
+          </Text>
+          <Text style={{ ...amountStyle, fontSize: 24, color: change > 0 ? t.success : t.ink }}>{money(change)}</Text>
+        </FxRow>
+      </FxCard>
+      <MobileV2BottomSheet
+        theme={t}
+        visible={draft !== null}
+        onClose={() => setDraft(null)}
+        title={pod.amountTitle}
+        subtitle={`${pod.amountDue}: ${isolateFieldOpsValue(money(amount))}`}
+        primary={
+          <FxButton
+            theme={t}
+            variant="primary"
+            full
+            size="lg"
+            disabled={draftAmount < amount}
+            onPress={() => {
+              props.onTenderedChange(draftAmount);
+              setDraft(null);
+            }}
           >
-            <FxChip theme={t} tone={tendered === v ? "accent" : "neutral"} mono>
-              {money(v)}
-            </FxChip>
-          </Pressable>
-        ))}
-      </FxRow>
-      <FxRow justify="space-between" style={{ marginTop: 14 }}>
-        <Text style={{ fontSize: 12, color: t.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-          {props.strings.pod.changeToGive}
-        </Text>
-        <Text
-          style={{
-            fontSize: 18,
-            fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-            fontFamily: MOBILE_V2_FONT_MONO,
-            color: change > 0 ? t.warning : t.success,
-          }}
-        >
-          {money(change)}
-        </Text>
-      </FxRow>
-    </FxCard>
+            {draftAmount < amount ? pod.amountTooLow : pod.useAmount.replace("{amount}", () => isolateFieldOpsValue(money(draftAmount)))}
+          </FxButton>
+        }
+      >
+        <View style={{ paddingVertical: MOBILE_V2_SPACING["2xl"] }}>
+          <FxNumberPad
+            theme={t}
+            value={draft ?? "0"}
+            onChange={setDraft}
+            suffix={props.currency === null ? "" : resolveMobileV2CurrencySymbol(props.currency)}
+          />
+        </View>
+      </MobileV2BottomSheet>
+    </>
   );
 }

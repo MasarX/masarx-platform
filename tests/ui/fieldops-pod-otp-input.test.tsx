@@ -63,7 +63,8 @@ test.each([
   expect(screen.getByTestId("pod-otp-focus-ring")).toBeInTheDocument();
 
   fireEvent.change(input, { target: { value: "4a27" } });
-  for (const digit of ["4", "2", "7"]) expect(screen.getByText(digit)).toBeInTheDocument();
+  // Once in its box, once on the keypad.
+  for (const digit of ["4", "2", "7"]) expect(screen.getAllByText(digit)).toHaveLength(2);
 
   act(() => input.blur());
   expect(screen.queryByTestId("pod-otp-focus-ring")).toBeNull();

@@ -593,7 +593,7 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
     test("showcase renders the fixture types", () => {
       const view = renderPicker(undefined);
       expect(view.props).toMatchObject({ isLoading: false, isError: false });
-      expect(collectText(view.props.children)).toContain(MOBILE_V2_PREVIEW_INCIDENT_TYPES[0].label);
+      expect(collectElements(view.props.children).map((el) => el.props.title)).toContain(EN_STRINGS.incident.types.collision);
     });
   });
 

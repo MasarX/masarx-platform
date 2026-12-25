@@ -1325,7 +1325,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
           </FxButton>
         ) : (
           <FxRow gap={MOBILE_V2_SPACING.lg}>
-          <FxButton theme={theme} variant="ghost" icon="alert" size="lg" onPress={props.onFail} style={{ flexGrow: 1, flexBasis: 140 }}>
+          <FxButton theme={theme} variant="ghost" size="lg" onPress={props.onFail} style={{ flexGrow: 1, flexBasis: 140 }}>
             {strings.stop.cantDeliver}
           </FxButton>
           <FxButton

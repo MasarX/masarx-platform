@@ -105,7 +105,7 @@ test("Arabic proof of delivery renders the scan and handover controls in RTL", (
       onCommit={noop}
       onSubmitFail={noop}
     />,
-    "مسح الرمز الشريطي للطرد",
+    "مسح الطرود",
   );
-  expect(screen.getByRole("radiogroup", { name: "طريقة التسليم" })).toBeInTheDocument();
+  expect(screen.getByTestId("mobile-v2-pod-handover")).toBeInTheDocument();
 });

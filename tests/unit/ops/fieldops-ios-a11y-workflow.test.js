@@ -174,7 +174,7 @@ describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
     expect(swiftTest).toContain('mobile-v2-more-device-registration-refusal');
     expect(swiftTest).toContain('mobile-v2-stop-scan-reasons-error');
     expect(swiftTest).toContain('mobile-v2-stop-scan-status');
-    expect(swiftTest).toContain('Camera permission is required to capture POD evidence.');
+    expect(swiftTest).toContain('Allow the camera first, then try again.');
   });
 
   test('keeps the iOS accessibility harness strictly CI-only and unreachable in EAS or profile builds', () => {

@@ -864,6 +864,8 @@ export interface ScreenShellProps {
    * shell does not stack a second header above it.
    */
   readonly hideAppBar?: boolean;
+  /** For a step-by-step screen with its own main button, such as the delivery steps. */
+  readonly hideTabs?: boolean;
 
   readonly online?: boolean;
   readonly syncing?: boolean;
@@ -917,7 +919,7 @@ export function ScreenShell(props: ScreenShellProps): React.ReactElement {
           <ToastHost theme={ctx.theme} toast={props.toast} onDismiss={props.onDismissToast} />
         ) : null}
       </View>
-      {props.tabs !== undefined ? (
+      {props.tabs !== undefined && props.hideTabs !== true ? (
         <BottomTabs
           theme={ctx.theme}
           visibleSections={props.tabs.visibleSections}

@@ -335,7 +335,7 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     expect(g.width / 2 - g.startGrowth).toBe(POD_BACK_GLYPH_CENTRE_PX);
   });
 
-  test.each(LOCALES)("%s: the POD fail-sheet close is a full 44x44 box in its row", (locale, strings) => {
+  test.each(LOCALES)("%s: the way back from the can't-deliver screen is a 44x44 box", (locale, strings) => {
     render(React.createElement(MobileV2PodScreen, {
       theme,
       locale,
@@ -346,9 +346,8 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
       onExit: () => undefined,
       onSubmitFail: () => undefined,
     }));
-    const { g } = rendered(strings.pod.closeFailSheet);
-    expectTapBox(g, MIN_TOUCH_TARGET_PX);
-    expectWithin(g, 0, 0);
+    const { g } = rendered(strings.shell.back);
+    expectTapBox(g, POD_BACK_SLOT_PX);
   });
 
   test.each(LOCALES)("%s: the Stop detail call, WhatsApp and parcel scan buttons are 44x44 boxes", (locale, strings) => {

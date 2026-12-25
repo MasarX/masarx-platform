@@ -170,8 +170,8 @@ describe("FieldOps fixed-form count messages pick a CLDR category (#1270)", () =
       strings.lookupScreen.metaPair
         .replace("{primary}", render(strings, "loaderScan", "stickyPending", locale, pending))
         .replace("{secondary}", render(strings, "loaderScan", "stickyActions", locale, actions));
-    expect(sticky(AR_STRINGS, "ar", 2, 11)).toBe("معلّقتان · 11 إجراءً مفعّلًا");
-    expect(sticky(EN_STRINGS, "en", 2, 1)).toBe("2 pending · 1 action enabled");
+    expect(sticky(AR_STRINGS, "ar", 2, 11)).toBe("معلّقتان، 11 إجراءً مفعّلًا");
+    expect(sticky(EN_STRINGS, "en", 2, 1)).toBe("2 pending, 1 action enabled");
   });
 
   test("the sync banner names each category with FieldOps digits", () => {

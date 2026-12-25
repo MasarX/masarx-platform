@@ -1,10 +1,6 @@
-// Mobile V2 Hold Queue screen — pixel-faithful port of design source
-// flow-network-extras.jsx ScrHold. Exceptions awaiting a decision. Each
-// row card: tone-coded icon, mono parcel id + reason chip, free-form
-// note, "Nm on hold" mono ribbon, and action footer (Re-induct / Return
-// to merchant / Destroy). Reason metadata is data-driven (parsed from
-// row.reason against a resolved registry) so new reasons can be added
-// by config without UI changes.
+// Mobile V2 Hold Queue screen: parcels waiting for a decision. Each card shows
+// why the parcel is held, how long, and the usual decision for that reason; the
+// "more" button opens a sheet with every decision.
 
 import * as React from "react";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
@@ -17,7 +13,8 @@ import {
   resolveLocaleCode,
   type FieldOpsStrings,
 } from "./i18n";
-import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { FxButton, FxCard, FxChip, FxChipButton, FxCol, FxIconButton, FxIconTile, FxListCard, FxListRow, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -25,7 +22,9 @@ import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
+  MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
+  MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
@@ -75,26 +74,9 @@ interface ReasonMeta {
 const REASON_REGISTRY: Readonly<Record<MobileV2HoldReason, ReasonMeta>> = Object.freeze({
   addr: Object.freeze({ icon: "pin", tone: "warning" }),
   damage: Object.freeze({ icon: "alert", tone: "danger" }),
-  wrong_route: Object.freeze({ icon: "route", tone: "warning" }),
+  wrong_route: Object.freeze({ icon: "sort-bay", tone: "warning" }),
   other: Object.freeze({ icon: "flag", tone: "neutral" }),
 });
-
-function resolveSoftColors(theme: MobileV2Theme, tone: FxChipTone): { bg: string; fg: string } {
-  switch (tone) {
-    case "danger":
-      return { bg: theme.dangerSoft, fg: theme.danger };
-    case "warning":
-      return { bg: theme.warningSoft, fg: theme.warning };
-    case "success":
-      return { bg: theme.successSoft, fg: theme.success };
-    case "info":
-      return { bg: theme.infoSoft, fg: theme.info };
-    case "accent":
-      return { bg: theme.accentSoft, fg: theme.accent };
-    default:
-      return { bg: theme.surfaceAlt, fg: theme.muted };
-  }
-}
 
 function formatDecisionAction(
   action: MobileV2HoldDecisionSummary["action"],
@@ -138,13 +120,34 @@ export function MobileV2HoldQueueScreen(
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).holdQueueScreen;
   const writingDirection = resolveDirectionForLocale(locale);
+  const [reasonFilter, setReasonFilter] = React.useState<MobileV2HoldReason | null>(null);
+  const [moreId, setMoreId] = React.useState<string | null>(null);
+
+  const holdReason = (h: MobileV2HoldItem): MobileV2HoldReason =>
+    Object.hasOwn(REASON_REGISTRY, h.reason) ? h.reason : "other";
+  const reasons = (Object.keys(REASON_REGISTRY) as MobileV2HoldReason[]).filter((reason) => items.some((h) => holdReason(h) === reason));
+  // The filter clears itself once its last parcel is decided.
+  const activeReason = reasonFilter !== null && reasons.length > 1 && reasons.includes(reasonFilter) ? reasonFilter : null;
+  const more = items.find((h) => h.id === moreId) ?? null;
+  const heldFor = (h: MobileV2HoldItem, template: string): string =>
+    formatFieldOpsTemplate(template, { minutes: formatMobileV2Number(minutesSinceMs(h.atMs), displayLocale) }, displayLocale);
+  /** The two reversible decisions, the usual one for this hold reason first. */
+  const decisionsFor = (h: MobileV2HoldItem) => {
+    const sorting = { action: "requeue", icon: "sort-bay", label: copy.reinduct, hint: copy.reinductHint, a11y: copy.reinductA11y } as const;
+    const merchant = { action: "rto", icon: "undo", label: copy.returnToMerchant, hint: copy.returnToMerchantHint, a11y: copy.returnToMerchantA11y } as const;
+    return h.reason === "damage" ? ([merchant, sorting] as const) : ([sorting, merchant] as const);
+  };
+  const decide = (id: string, action: MobileV2HoldAction): void => {
+    setMoreId(null);
+    props.onResolve(id, action);
+  };
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
       <ScrollView
         contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["3xl"],
-          rowGap: MOBILE_V2_SPACING.md,
+          padding: MOBILE_V2_SPACING["4xl"],
+          rowGap: MOBILE_V2_SPACING["2xl"],
           paddingBottom: 96,
         }}
       >
@@ -237,132 +240,85 @@ export function MobileV2HoldQueueScreen(
             </Text>
           </FxCard>
         ) : null}
+        {reasons.length > 1 ? (
+          <FxRow gap={MOBILE_V2_SPACING.lg} wrap>
+            {([null, ...reasons] as const).map((reason) => {
+              const count = reason === null ? items.length : items.filter((h) => holdReason(h) === reason).length;
+              const label = `${reason === null ? copy.all : resolveReasonLabel(reason, copy)} ${formatMobileV2Number(count, displayLocale)}`;
+              return (
+                <FxChipButton
+                  key={reason ?? "all"}
+                  theme={theme}
+                  selectable
+                  active={activeReason === reason}
+                  onPress={() => setReasonFilter(reason)}
+                  label={label}
+                  accessibilityLabel={label}
+                />
+              );
+            })}
+          </FxRow>
+        ) : null}
         {items.length > 0 ? (
-          items.map((h) => {
-            const meta = REASON_REGISTRY[h.reason] ?? REASON_REGISTRY.other;
-            const reasonLabel = resolveReasonLabel(h.reason, copy);
-            const colors = resolveSoftColors(theme, meta.tone);
+          items.filter((h) => activeReason === null || holdReason(h) === activeReason).map((h) => {
+            const meta = REASON_REGISTRY[holdReason(h)];
+            const [main] = decisionsFor(h);
             return (
-              <FxCard key={h.id} theme={theme} padding={0}>
-                {/* Body */}
-                <FxRow
-                  gap={MOBILE_V2_SPACING.md}
-                  align="flex-start"
-                  style={{ paddingHorizontal: 14, paddingVertical: 12 }}
-                >
-                  <View
-                    style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 10,
-                      backgroundColor: colors.bg,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <FxIcon name={meta.icon} size={18} color={colors.fg} />
-                  </View>
-                  <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <FxRow gap={MOBILE_V2_SPACING.sm} align="center" wrap>
+              <FxCard key={h.id} theme={theme}>
+                <FxCol gap={MOBILE_V2_SPACING.xl}>
+                  <FxRow gap={MOBILE_V2_SPACING.xl} align="center">
+                    <FxIconTile theme={theme} icon={meta.icon} tone={meta.tone} />
+                    <FxCol gap={MOBILE_V2_SPACING.sm} style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
                       <FxLtrText
                         style={{
-                          fontSize: 11,
-                          color: theme.muted,
+                          fontSize: 15,
+                          color: theme.ink,
                           fontFamily: MOBILE_V2_FONT_MONO,
-                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                         }}
                       >
                         {h.parcel}
                       </FxLtrText>
-                      <FxChip theme={theme} tone={meta.tone} dense>
-                        {reasonLabel}
+                      <FxChip theme={theme} tone={meta.tone}>
+                        {resolveReasonLabel(h.reason, copy)}
                       </FxChip>
-                    </FxRow>
-                    <Text
-                      style={{
-                        fontSize: 12.5,
-                        color: theme.ink,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                        marginTop: 2,
-                        writingDirection,
-                      }}
-                    >
-                      {h.note}
+                    </FxCol>
+                    <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
+                      {heldFor(h, copy.minutesHeld)}
                     </Text>
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        color: theme.muted,
-                        fontFamily: MOBILE_V2_FONT_MONO,
-                        marginTop: 2,
-                        writingDirection,
-                      }}
+                  </FxRow>
+                  <Text
+                    style={{
+                      fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+                      color: theme.ink,
+                      fontFamily: MOBILE_V2_FONT_SANS,
+                      writingDirection,
+                    }}
+                  >
+                    {h.note}
+                  </Text>
+                  <FxRow gap={MOBILE_V2_SPACING.lg}>
+                    <FxButton
+                      theme={theme}
+                      variant="soft"
+                      icon={main.icon}
+                      onPress={() => props.onResolve(h.id, main.action)}
+                      accessibilityLabel={formatFieldOpsTemplate(main.a11y, { parcel: h.parcel }, displayLocale)}
+                      style={{ flex: 1 }}
                     >
-                      {formatFieldOpsTemplate(
-                        copy.minutesOnHold,
-                        { minutes: formatMobileV2Number(minutesSinceMs(h.atMs), displayLocale) },
-                        displayLocale,
-                      )}
-                    </Text>
-                  </FxCol>
-                </FxRow>
-                {/* Footer actions */}
-                <FxRow
-                  gap={MOBILE_V2_SPACING.sm}
-                  align="center"
-                  wrap
-                  style={{
-                    paddingHorizontal: 14,
-                    paddingVertical: 10,
-                    backgroundColor: theme.surfaceAlt,
-                    borderTopColor: theme.border,
-                    borderTopWidth: 1,
-                  }}
-                >
-                  <FxButton
-                    theme={theme}
-                    variant="soft"
-                    size="sm"
-                    icon="route"
-                    onPress={() => props.onResolve(h.id, "requeue")}
-                    accessibilityLabel={formatFieldOpsTemplate(
-                      copy.reinductA11y,
-                      { parcel: h.parcel },
-                      displayLocale,
-                    )}
-                  >
-                    {copy.reinduct}
-                  </FxButton>
-                  <FxButton
-                    theme={theme}
-                    variant="soft"
-                    size="sm"
-                    icon="arrow-left"
-                    onPress={() => props.onResolve(h.id, "rto")}
-                    accessibilityLabel={formatFieldOpsTemplate(
-                      copy.returnToMerchantA11y,
-                      { parcel: h.parcel },
-                      displayLocale,
-                    )}
-                  >
-                    {copy.returnToMerchant}
-                  </FxButton>
-                  <View style={{ flex: 1 }} />
-                  <FxButton
-                    theme={theme}
-                    variant="ghost"
-                    size="sm"
-                    icon="x"
-                    onPress={() => props.onResolve(h.id, "destroy")}
-                    accessibilityLabel={formatFieldOpsTemplate(
-                      copy.destroyA11y,
-                      { parcel: h.parcel },
-                      displayLocale,
-                    )}
-                  >
-                    {copy.destroy}
-                  </FxButton>
-                </FxRow>
+                      {main.label}
+                    </FxButton>
+                    <FxIconButton
+                      icon="more"
+                      iconSize={20}
+                      slot={46}
+                      tile={{ backgroundColor: theme.surfaceAlt, borderColor: theme.borderStrong, borderRadius: MOBILE_V2_RADII.button }}
+                      color={theme.ink}
+                      accessibilityLabel={formatFieldOpsTemplate(copy.moreA11y, { parcel: h.parcel }, displayLocale)}
+                      onPress={() => setMoreId(h.id)}
+                    />
+                  </FxRow>
+                </FxCol>
               </FxCard>
             );
           })
@@ -407,6 +363,45 @@ export function MobileV2HoldQueueScreen(
           </FxCard>
         )}
       </ScrollView>
+      {more !== null ? (
+        <MobileV2BottomSheet
+          theme={theme}
+          visible
+          onClose={() => setMoreId(null)}
+          title={more.parcel}
+          subtitle={`${resolveReasonLabel(more.reason, copy)}${locale === "ar" ? "، " : ", "}${heldFor(more, copy.minutesOnHold)}`}
+        >
+          <FxCol gap={MOBILE_V2_SPACING["3xl"]}>
+            <FxListCard theme={theme}>
+              {decisionsFor(more).map((d) => (
+                <FxListRow
+                  key={d.action}
+                  theme={theme}
+                  icon={d.icon}
+                  title={d.label}
+                  sub={d.hint}
+                  chevron
+                  accessibilityLabel={formatFieldOpsTemplate(d.a11y, { parcel: more.parcel }, displayLocale)}
+                  onPress={() => decide(more.id, d.action)}
+                />
+              ))}
+            </FxListCard>
+            <FxListCard theme={theme}>
+              <FxListRow
+                theme={theme}
+                icon="x"
+                tone="danger"
+                title={copy.destroy}
+                titleTone="danger"
+                sub={copy.destroyHint}
+                chevron
+                accessibilityLabel={formatFieldOpsTemplate(copy.destroyA11y, { parcel: more.parcel }, displayLocale)}
+                onPress={() => decide(more.id, "destroy")}
+              />
+            </FxListCard>
+          </FxCol>
+        </MobileV2BottomSheet>
+      ) : null}
     </View>
   );
 }
