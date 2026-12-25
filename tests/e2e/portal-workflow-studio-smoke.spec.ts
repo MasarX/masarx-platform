@@ -9,13 +9,7 @@ import {
   flattenNavigationSections,
   normalizeNavHref,
 } from "./utils/role-matrix";
-import {
-  createWorkflowTemplateDraftViaUi,
-  ensureWorkflowTemplateFlowHasStep,
-  keyboardZoomWorkflowTemplateFlowCanvas,
-  toggleWorkflowTemplateFlowStepEnabledAndVerifyPersistence,
-  wheelZoomWorkflowTemplateFlowCanvas,
-} from "./utils/workflow-studio";
+import { createWorkflowTemplateDraftViaUi } from "./utils/workflow-studio";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
@@ -151,228 +145,42 @@ test.describe("portal workflow studio smoke", () => {
         await flowTab.click({ timeout: 20_000 });
       }
 
-      const paletteSearch = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-palette-search"]'
-      );
-      await expect(paletteSearch).toBeVisible({ timeout: 20_000 });
+      const flow = page.getByTestId("portal-workflow-template-studio-steps-flow");
+      const list = page.getByTestId("portal-workflow-template-studio-steps-list");
+      await expect(list).toBeVisible({ timeout: 20_000 });
 
-      const paletteList = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-palette-list"]'
-      );
-      await expect(paletteList).toBeVisible({ timeout: 20_000 });
+      // A new workflow is empty, so the first step comes from the same button as every other.
+      const cards = page.locator('[data-testid^="portal-workflow-template-studio-steps-flow-step-card-"]');
+      const before = await cards.count();
+      await page.getByTestId("portal-workflow-template-studio-steps-list-add").click({ timeout: 20_000 });
+      const library = page.getByTestId("portal-workflow-template-studio-steps-list-add-dialog");
+      await expect(library.getByRole("listitem").first()).toBeVisible({ timeout: 20_000 });
+      await library.getByRole("listitem").first().getByRole("button").click({ timeout: 20_000 });
+      await expect(library).toBeHidden({ timeout: 30_000 });
+      await expect(flow).toBeVisible({ timeout: 20_000 });
+      await expect(cards).toHaveCount(before + 1, { timeout: 20_000 });
 
-      const firstPaletteItem = paletteList
-        .locator(
-          '[data-testid^="portal-workflow-template-studio-steps-flow-palette-item-"]'
-        )
-        .first();
+      // A change to a step is still there after a reload.
+      await cards.first().click({ timeout: 20_000 });
+      const panel = page.getByTestId("portal-workflow-template-studio-steps-list-panel");
+      const enabled = panel.getByRole("checkbox").first();
+      await expect(enabled).toBeChecked({ timeout: 20_000 });
+      await enabled.setChecked(false);
+      await panel.getByTestId("portal-workflow-template-studio-steps-list-save").click({ timeout: 20_000 });
+      await expect(panel.getByTestId("portal-workflow-template-studio-steps-list-save")).toBeDisabled({ timeout: 20_000 });
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(cards.first()).toBeVisible({ timeout: 60_000 });
+      await cards.first().click({ timeout: 20_000 });
+      await expect(panel.getByRole("checkbox").first()).not.toBeChecked({ timeout: 20_000 });
 
-      await expect(firstPaletteItem).toBeVisible({ timeout: 20_000 });
-
-      await ensureWorkflowTemplateFlowHasStep({ page, testIdPrefix: "portal" });
-      await toggleWorkflowTemplateFlowStepEnabledAndVerifyPersistence({
-        page,
-        testIdPrefix: "portal",
-      });
-
-      const connectFrom = page
-        .locator(
-          '[data-testid^="portal-workflow-template-studio-steps-flow-connect-from-"]'
-        )
-        .first();
-      await expect(connectFrom).toBeVisible({ timeout: 20_000 });
-
-      const zoomValue = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-zoom-value"]'
-      );
-      await expect(zoomValue).toBeVisible({ timeout: 20_000 });
-      await expect(zoomValue).toHaveText("100%");
-
-      const wheelZoomed = await wheelZoomWorkflowTemplateFlowCanvas({
-        page,
-        testIdPrefix: "portal",
-        deltaY: -120,
-      });
-      if (wheelZoomed) {
-        await expect(zoomValue).toHaveText("110%");
-        await wheelZoomWorkflowTemplateFlowCanvas({
-          page,
-          testIdPrefix: "portal",
-          deltaY: 120,
-        });
-        await expect(zoomValue).toHaveText("100%");
-      }
-
-      await keyboardZoomWorkflowTemplateFlowCanvas({ page, key: "=", ctrlKey: true });
-      await expect(zoomValue).toHaveText("110%");
-      await keyboardZoomWorkflowTemplateFlowCanvas({ page, key: "0", ctrlKey: true });
-      await expect(zoomValue).toHaveText("100%");
-
-      const zoomOut = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-zoom-out"]'
-      );
-      if (await zoomOut.isVisible()) {
-        await zoomOut.click({ timeout: 20_000 });
-        await expect(zoomValue).toHaveText("90%");
-
-        if (await zoomValue.isEnabled()) {
-          await zoomValue.click({ timeout: 20_000 });
-          await expect(zoomValue).toHaveText("100%");
-        }
-      }
-
-      const disconnectButton = page
-        .locator(
-          '[data-testid^="portal-workflow-template-studio-steps-flow-step-clear-next-"]'
-        )
-        .first();
-      if (await disconnectButton.isVisible()) {
-        const disconnectTestId = await disconnectButton.getAttribute("data-testid");
-        if (disconnectTestId) {
-          await disconnectButton.click({ timeout: 20_000 });
-          const confirmDialog = page.locator(
-            `[data-testid="${disconnectTestId}-confirm-dialog"]`
-          );
-          await expect(confirmDialog).toBeVisible({ timeout: 20_000 });
-          await page.keyboard.press("Escape");
-          await expect(confirmDialog).toBeHidden({ timeout: 20_000 });
-        }
-      }
-
-      const triggersOpen = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-triggers-card-open"]'
-      );
-      if (await triggersOpen.isVisible()) {
-        await triggersOpen.click({ timeout: 20_000 });
-        const triggersDrawer = page.locator(
-          '[data-testid="portal-workflow-template-studio-steps-flow-triggers-card-drawer"]'
-        );
-        await expect(triggersDrawer).toBeVisible({ timeout: 20_000 });
-
-        const workflowRunTriggersPanel = triggersDrawer.locator(
-          '[data-testid="portal-workflow-template-studio-steps-flow-triggers-card-workflow-runs"]'
-        );
-        if (await workflowRunTriggersPanel.isVisible()) {
-          await expect(
-            workflowRunTriggersPanel.locator(
-              '[data-testid="portal-workflow-template-studio-steps-flow-triggers-card-workflow-runs-incoming"]'
-            )
-          ).toBeVisible({ timeout: 20_000 });
-          await expect(
-            workflowRunTriggersPanel.locator(
-              '[data-testid="portal-workflow-template-studio-steps-flow-triggers-card-workflow-runs-outgoing"]'
-            )
-          ).toBeVisible({ timeout: 20_000 });
-        }
-        await page.keyboard.press("Escape");
-      }
-
-      const runPreviewSelect = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-run-preview-select"]'
-      );
-      if (await runPreviewSelect.isVisible()) {
-        if (await runPreviewSelect.isEnabled()) {
-          const values = await runPreviewSelect
-            .locator("option")
-            .evaluateAll((options) =>
-              options.map((option) => option.getAttribute("value") || "")
-            );
-          const selected = values.find((value) => value.trim().length > 0);
-          if (selected) {
-            await runPreviewSelect.selectOption(selected);
-          }
-        }
-
-        const runInspectorOpen = page.locator(
-          '[data-testid="portal-workflow-template-studio-steps-flow-run-preview-inspect"]'
-        );
-        if (await runInspectorOpen.isVisible()) {
-          await runInspectorOpen.click({ timeout: 20_000 });
-          const runInspectorDrawer = page.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-drawer"]'
-          );
-          await expect(runInspectorDrawer).toBeVisible({ timeout: 20_000 });
-
-          await expect(
-            runInspectorDrawer.locator(
-              '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-provenance"]'
-            )
-          ).toBeVisible({ timeout: 30_000 });
-
-          const logsPanel = runInspectorDrawer.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs"]'
-          );
-          await logsPanel.scrollIntoViewIfNeeded();
-          await expect(logsPanel).toBeVisible({ timeout: 30_000 });
-
-          const logsTabSimple = runInspectorDrawer.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-tab-simple"]'
-          );
-          const logsTabAdvanced = runInspectorDrawer.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-tab-advanced"]'
-          );
-          await expect(logsTabSimple).toBeVisible({ timeout: 30_000 });
-          await expect(logsTabAdvanced).toBeVisible({ timeout: 30_000 });
-
-          await logsTabSimple.click({ timeout: 20_000 });
-          const logsSimpleEmpty = runInspectorDrawer.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-simple-empty"]'
-          );
-          const logsSimpleStep = runInspectorDrawer
-            .locator(
-              '[data-testid^="portal-workflow-template-studio-steps-flow-run-inspector-logs-simple-step-"]'
-            )
-            .first();
-          await expect(logsSimpleEmpty.or(logsSimpleStep)).toBeVisible({ timeout: 30_000 });
-
-          await logsTabAdvanced.click({ timeout: 20_000 });
-          await expect(
-            runInspectorDrawer.locator(
-              '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-advanced"]'
-            )
-          ).toBeVisible({ timeout: 30_000 });
-          await expect(
-            runInspectorDrawer.locator(
-              '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-filter-search"]'
-            )
-          ).toBeVisible({ timeout: 30_000 });
-          await expect(
-            runInspectorDrawer.locator(
-              '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-action-copy-json"]'
-            )
-          ).toBeVisible({ timeout: 30_000 });
-
-          await page.keyboard.press("Escape");
-        }
-      }
-
-      await page.goto(
-        `${basePath}/workflows/templates/${encodeURIComponent(templateId)}#workflow-triggers`,
-        { waitUntil: "domcontentloaded", timeout: 60_000 }
-      );
-      await expect(
-        page.locator(
-          '[data-testid="portal-workflow-template-studio-ready"], [data-testid="portal-workflow-template-studio-error"]'
-        )
-      ).toBeVisible({ timeout: 20_000 });
-      await expect(
-        page.locator('[data-testid="portal-workflow-template-studio-triggers-ready"]')
-      ).toBeVisible({ timeout: 20_000 });
-
-      const workflowRunTriggersPanel = page.locator(
-        '[data-testid="portal-workflow-template-studio-triggers-workflow-runs"]'
-      );
-      await expect(workflowRunTriggersPanel).toBeVisible({ timeout: 20_000 });
-      const incomingRuns = workflowRunTriggersPanel.locator(
-        '[data-testid="portal-workflow-template-studio-triggers-workflow-runs-incoming"]'
-      );
-      const outgoingRuns = workflowRunTriggersPanel.locator(
-        '[data-testid="portal-workflow-template-studio-triggers-workflow-runs-outgoing"]'
-      );
-      await expect.poll(async () => await incomingRuns.count()).toBeGreaterThan(0);
-      await expect.poll(async () => await outgoingRuns.count()).toBeGreaterThan(0);
-      await expect(incomingRuns.first()).toBeVisible({ timeout: 20_000 });
-      await expect(outgoingRuns.first()).toBeVisible({ timeout: 20_000 });
+      // The top of the flow opens what starts the workflow.
+      await page.getByTestId("portal-workflow-template-studio-steps-flow-starts").click({ timeout: 20_000 });
+      await expect(page.getByTestId("portal-workflow-template-studio-triggers-ready")).toBeVisible({ timeout: 20_000 });
+      await page.getByTestId("portal-workflow-template-studio-triggers-schedules-new").click({ timeout: 20_000 });
+      const editor = page.getByTestId("portal-workflow-template-studio-triggers-schedules-editor-modal");
+      await expect(editor).toBeVisible({ timeout: 20_000 });
+      await page.keyboard.press("Escape");
+      await expect(editor).toBeHidden({ timeout: 20_000 });
     });
   });
 });

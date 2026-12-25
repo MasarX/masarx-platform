@@ -21,7 +21,11 @@ import { parseInput } from "../../apps/portal/app/workflows/_parts/run-dialog";
 import { StatusDialog } from "../../apps/portal/app/workflows/_parts/status-dialog";
 import { TemplateCreate } from "../../apps/portal/app/workflows/_parts/template-create";
 import { TemplateList } from "../../apps/portal/app/workflows/_parts/template-list";
-import { stepPatch, readStep, TemplateSteps } from "../../apps/portal/app/workflows/_parts/template-steps";
+import { readCondition, writeCondition } from "../../apps/portal/app/workflows/_parts/conditions";
+import { StartsWhen } from "../../apps/portal/app/workflows/_parts/starts-when";
+import { readStep, stepPatch } from "../../apps/portal/app/workflows/_parts/step-form";
+import { TemplateSteps } from "../../apps/portal/app/workflows/_parts/template-steps";
+import { readSchedule, writeSchedule } from "../../apps/portal/app/workflows/_parts/trigger-model";
 import { tookParts } from "../../apps/portal/app/workflows/_parts/took";
 import { mergeTrace } from "../../apps/portal/app/workflows/_parts/trace-events";
 
@@ -110,8 +114,8 @@ describe("steps", () => {
 
   it("saves a new order in one call", async () => {
     const reorderResource = jest.fn().mockResolvedValue({});
-    ui({ reorderResource });
-    show(<TemplateSteps templateId="t" steps={[step("a"), step("b")]} editable onMore={jest.fn()} />);
+    ui({ reorderResource, listResource: jest.fn().mockResolvedValue({ items: [] }) });
+    show(<TemplateSteps templateId="t" steps={[step("a"), step("b")]} editable />);
     fireEvent.click(screen.getAllByRole("listitem")[0]!.querySelector("button")!);
     fireEvent.click(screen.getByRole("button", { name: "Move down" }));
     fireEvent.click(await screen.findByText("Save order", { selector: "button, button *" }));
@@ -119,10 +123,72 @@ describe("steps", () => {
   });
 
   it("offers no changes when the workflow cannot be edited", () => {
-    show(<TemplateSteps templateId="t" steps={[step("a")]} editable={false} onMore={jest.fn()} />);
+    ui({ listResource: jest.fn().mockResolvedValue({ items: [] }) });
+    show(<TemplateSteps templateId="t" steps={[step("a")]} editable={false} />);
     fireEvent.click(screen.getAllByRole("listitem")[0]!.querySelector("button")!);
     expect(screen.queryByRole("button", { name: "Add step" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove step" })).toBeNull();
+  });
+});
+
+describe("conditions", () => {
+  const stored = { and: [{ "==": [{ var: "shipment.status" }, "failed"] }, { ">": [{ var: "cod.amount" }, 500] }, { in: [{ var: "zone" }, ["1", 2]] }, { "!!": [{ var: "client.name" }] }] };
+
+  it("turns a stored condition into rules and back without changing it", () => {
+    expect(readCondition(stored)?.rules.map((rule) => rule.operator)).toEqual(["is", "more", "oneOf", "filled"]);
+    expect(writeCondition(readCondition(stored)!)).toEqual(stored);
+    const row = step("a", { condition_jsonlogic: stored });
+    expect(stepPatch(row, readStep(row))).toEqual({});
+  });
+
+  it("keeps what the rules cannot say as code, and refuses an unfinished rule", () => {
+    const nested = { or: [{ and: [{ "==": [{ var: "a" }, 1] }] }, { "==": [{ var: "b" }, 2] }] };
+    expect(readCondition(nested)).toBeNull();
+    const row = step("a", { condition_jsonlogic: nested });
+    expect(stepPatch(row, readStep(row))).toEqual({});
+    expect(stepPatch(row, { ...readStep(row), conditionCode: "{" })).toBeNull();
+    const plain = step("b");
+    const rule = { field: "cod.amount", operator: "is" as const, value: "" };
+    expect(stepPatch(plain, { ...readStep(plain), condition: { match: "all", rules: [rule] } })).toBeNull();
+    expect(stepPatch(plain, { ...readStep(plain), condition: { match: "all", rules: [{ ...rule, value: "12" }] } })).toEqual({ condition_jsonlogic: { "==": [{ var: "cod.amount" }, 12] } });
+  });
+
+  it("removes a setting that was emptied", () => {
+    const row = step("a", { metadata: { max_retries: 3, action: "stop" } });
+    expect(stepPatch(row, { ...readStep(row), settings: { max_retries: "", action: "stop" } })).toEqual({ metadata: { action: "stop" } });
+  });
+});
+
+describe("schedules", () => {
+  it("reads every stored shape and says which field is wrong", () => {
+    expect(readSchedule({ type: "interval", every_seconds: 7200 }, "UTC")).toMatchObject({ kind: "interval", every: "2", unit: "hours" });
+    const weekly = readSchedule({ type: "weekly", weekday: 2, hour: 7, minute: 5, timezone: "Asia/Riyadh" }, "UTC");
+    expect(writeSchedule(weekly)).toEqual({ schedule: { type: "weekly", days_of_week: [2], at_time: "07:05", timezone: "Asia/Riyadh" } });
+    expect(writeSchedule({ ...weekly, days: [] })).toEqual({ wrong: "days" });
+    expect(writeSchedule({ ...weekly, kind: "interval", every: "0" })).toEqual({ wrong: "every" });
+  });
+
+  const source = (data: Record<string, unknown>[] = []) => ({ data, isPending: false, error: null, refetch: jest.fn() });
+  const starts = (rows: Record<string, unknown>[], capabilities?: string[]) =>
+    show(<StartsWhen templateId="t" active guide={null} schedules={source(rows)} incoming={source()} outgoing={source()} messages={source()} messagesBlocked />, { capabilities });
+
+  it("turns a schedule off, and runs it straight away", async () => {
+    const updateResource = jest.fn().mockResolvedValue({});
+    const runWorkflowScheduleTrigger = jest.fn().mockResolvedValue({ workflow_run_id: "r1" });
+    ui({ updateResource, runWorkflowScheduleTrigger, listResource: jest.fn().mockResolvedValue({ items: [] }) });
+    starts([{ id: "s", enabled: true, schedule: { type: "daily", at_time: "09:00", timezone: "UTC" } }]);
+    fireEvent.click(screen.getByRole("button", { name: /Every day at 9:00/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/portal/workflows/runs/r1"));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(updateResource).toHaveBeenCalledWith({ resource: "workflow_schedule_triggers", id: "s", patch: { enabled: false } }));
+  });
+
+  it("shows a reader the schedules without anything to change", () => {
+    ui({ listResource: jest.fn().mockResolvedValue({ items: [] }) });
+    starts([{ id: "s", enabled: true, schedule: { type: "daily", at_time: "09:00" } }], ["workflow_runs.read"]);
+    fireEvent.click(screen.getByRole("button", { name: /Every day/ }));
+    for (const name of ["Edit", "Run now", "Remove", "On a schedule"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 });
 

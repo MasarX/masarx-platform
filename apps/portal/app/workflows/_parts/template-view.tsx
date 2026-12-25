@@ -1,17 +1,15 @@
 "use client";
 
 import * as React from "react";
-import dynamic from "next/dynamic";
-import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
-import { formatUiError, Tabs, TabsContent, TabsList, TabsTrigger } from "@masarx/ui/client";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@masarx/ui/client";
 import { listAllResources } from "../../../../../packages/ui/src/resource-list-utils";
 import { resolveWorkflowScheduleTemplateGuide } from "../../../../../packages/ui/src/workflow-schedule-template-guide";
 import { ActionButton, ActionLink, Blank, Card, Chip, Facts, Notice, PageHead, Screen, Technical } from "../../_kit";
 import { useFormat, usePortal } from "../../_kit/client";
-import { Failed, linkClasses, Loading, NotAllowed } from "./bits";
+import { Failed, Loading, NotAllowed } from "./bits";
 import { text, useWorkflows, type Rec } from "./data";
 import { WorkflowLinks } from "./duplicates";
 import { useWorkflowNames } from "./names";
@@ -19,26 +17,13 @@ import { RunDialog } from "./run-dialog";
 import { RunTable } from "./run-list";
 import { StatusDialog, STATUSES, type TemplateStatus } from "./status-dialog";
 import { useTemplateWords } from "./template-list";
+import { StartsWhen, useStartWords } from "./starts-when";
 import { TemplateSteps } from "./template-steps";
 
 const PREFIX = "portal-workflow-template-studio";
-const FlowBuilder = dynamic(
-  () => import("../../../../../packages/ui/src/workflow-template-steps-builder").then((module) => module.WorkflowTemplateStepsBuilder),
-  { ssr: false, loading: () => <Loading /> }
-);
-const SchedulePanel = dynamic(
-  () => import("../../../../../packages/ui/src/workflow-schedule-triggers-panel").then((module) => module.WorkflowScheduleTriggersPanel),
-  { ssr: false, loading: () => <Loading /> }
-);
-const AfterRunPanel = dynamic(
-  () => import("../../../../../packages/ui/src/workflow-run-triggers-panel").then((module) => module.WorkflowRunTriggersPanel),
-  { ssr: false, loading: () => <Loading /> }
-);
-
 const TABS = ["steps", "flow", "starts", "runs", "duplicates"] as const;
 type Tab = (typeof TABS)[number];
 const HASHES: Record<Tab, string> = { steps: "", flow: "#flow", starts: "#workflow-triggers", runs: "#runs", duplicates: "#workflow-overlaps" };
-const REORDER = { capability: "workflow_runs.write", order_column: "sequence_order", group_column: "workflow_template_id" };
 
 /** The open tab is in the address, because the flow view and older links point at these hashes. */
 function useHashTab(): [Tab, (tab: Tab) => void] {
@@ -74,7 +59,6 @@ export function TemplateView({ templateId }: { templateId: string }) {
   const [tab, setTab] = useHashTab();
   const [testing, setTesting] = React.useState(false);
   const [change, setChange] = React.useState<TemplateStatus | null>(null);
-  const [focusStep, setFocusStep] = React.useState<string | null>(null);
   const allowed = can("workflow_runs.read");
   const webhookBlocked = !can("webhooks.read") || !can("settings.read");
 
@@ -103,21 +87,7 @@ export function TemplateView({ templateId }: { templateId: string }) {
   );
   const webhooks = useRows("webhook_sources", templateId, starts && !webhookBlocked, () => loadWebhooks(templateId));
 
-  // The flow view opens a step from its card; the card exists only once the view has drawn.
-  React.useEffect(() => {
-    if (tab !== "flow" || !focusStep) return;
-    let tries = 0;
-    const timer = window.setInterval(() => {
-      const card = document.querySelector<HTMLElement>(`[data-testid="${PREFIX}-steps-flow-step-card-${CSS.escape(focusStep)}"]`);
-      tries += 1;
-      if (card) card.click();
-      if (card || tries > 40) {
-        window.clearInterval(timer);
-        setFocusStep(null);
-      }
-    }, 150);
-    return () => window.clearInterval(timer);
-  }, [tab, focusStep]);
+  const startWords = useStartWords();
 
   if (!allowed) return <NotAllowed title={list("title")} testId={`${PREFIX}-blocked`} />;
   const back = { href: href("/workflows/templates"), label: list("title") };
@@ -154,8 +124,11 @@ export function TemplateView({ templateId }: { templateId: string }) {
   const copyHref = href(`/workflows/templates/new?clone=${encodeURIComponent(templateId)}`);
   const checksum = text(row.steps_checksum);
   const same = checksum ? (workflows.data ?? []).filter((entry) => entry.id !== templateId && entry.steps_checksum === checksum) : [];
-  const problem = (query: { error: unknown }) => (query.error ? formatUiError(query.error, t("failed")) : null);
-  const guide = resolveWorkflowScheduleTemplateGuide(steps.data ?? []);
+  const startLines = [
+    ...(schedules.data ?? []).map((entry) => ({ kind: "schedule" as const, id: "", row: entry })),
+    ...(incoming.data ?? []).map((entry) => ({ kind: "after" as const, id: "", row: entry })),
+    ...(webhooks.data ?? []).map((entry) => ({ kind: "message" as const, id: "", row: entry })),
+  ].filter((entry) => entry.kind === "message" || entry.row.enabled === true).map(startWords.sentence);
 
   return (
     <Screen data-testid={`${PREFIX}-ready`}>
@@ -165,9 +138,6 @@ export function TemplateView({ templateId }: { templateId: string }) {
         status={<Chip tone={state.tone}>{`${state.label} · ${list("versionShort", { version: Number(row.version ?? 1) })}`}</Chip>}
         actions={
           <>
-            {can("automation_marketplace.publish") ? (
-              <ActionLink kind="quiet" href={href(`/automation/marketplace/publish?asset_kind=workflow_template&source_id=${encodeURIComponent(templateId)}`)}>{t("share")}</ActionLink>
-            ) : null}
             {write ? <ActionLink kind="line" href={copyHref}>{list("copy")}</ActionLink> : null}
             {write ? <ActionButton onClick={() => setTesting(true)} data-testid={`${PREFIX}-actions-test-run`}>{t("test")}</ActionButton> : null}
             {canSwitch || canArchive ? (
@@ -211,101 +181,32 @@ export function TemplateView({ templateId }: { templateId: string }) {
           ) : steps.error ? (
             <Card><Failed error={steps.error} message={t("stepsFailed")} onRetry={() => void steps.refetch()} testId={`${PREFIX}-steps-error`} /></Card>
           ) : (
-            <div data-testid={`${PREFIX}-steps-ready`}>
-              <TabsContent value="steps">
-                <Card flush>
-                  <TemplateSteps
-                    templateId={templateId}
-                    steps={steps.data}
-                    editable={editable}
-                    onMore={(id) => {
-                      setFocusStep(id);
-                      setTab("flow");
-                    }}
-                  />
-                </Card>
-              </TabsContent>
-              <TabsContent value="flow">
-                <FlowBuilder
-                  resourceKey="workflow_template_steps"
-                  workflowTemplateId={templateId}
-                  templateStatus={text(row.status)}
-                  templateWritable={editable}
+            <TabsContent value={tab} data-testid={`${PREFIX}-steps-ready`}>
+              <Card flush className="overflow-hidden">
+                <TemplateSteps
+                  templateId={templateId}
                   steps={steps.data}
                   runs={runs.data ?? []}
-                  appBasePath={portal.basePath}
-                  triggers={(webhooks.data ?? []).map((source) => ({ ...source, webhook_source_id: source.id }))}
-                  workflowTemplates={workflows.data ?? []}
-                  incomingRunTriggers={incoming.data ?? []}
-                  outgoingRunTriggers={outgoing.data ?? []}
-                  workflowTemplatesError={problem(workflows)}
-                  workflowRunTriggersError={problem(incoming) ?? problem(outgoing)}
-                  scheduleTriggers={schedules.data ?? []}
-                  scheduleTriggersTotal={schedules.data?.length ?? null}
-                  scheduleTriggersError={problem(schedules)}
-                  scheduleTemplateGuide={guide}
-                  webhookTriggersDeniedReason={webhookBlocked ? (can("webhooks.read") ? "settings.read" : "webhooks.read") : null}
-                  webhookTriggersError={problem(webhooks)}
-                  triggersHref={HASHES.starts}
-                  overlapCount={same.length}
-                  overlapsHref={HASHES.duplicates}
-                  idKey="id"
-                  layout="flow"
-                  reorder={REORDER}
-                  capabilities={portal.capabilities}
-                  capabilityWrite="workflow_runs.write"
-                  testIdPrefix={`${PREFIX}-steps-flow`}
+                  starts={startLines}
+                  view={tab === "flow" ? "flow" : "list"}
+                  editable={editable}
+                  onOpenStarts={() => setTab("starts")}
                 />
-              </TabsContent>
-            </div>
+              </Card>
+            </TabsContent>
           )
         ) : null}
-        <TabsContent value="starts" className="flex flex-col gap-4">
-          {schedules.isPending || incoming.isPending || outgoing.isPending ? (
-            <Card><Loading /></Card>
-          ) : (
-            <div data-testid={`${PREFIX}-triggers-ready`} className="flex flex-col gap-4">
-              <Card>
-                {schedules.error ? (
-                  <Failed error={schedules.error} message={t("startsFailed")} onRetry={() => void schedules.refetch()} />
-                ) : (
-                  <SchedulePanel
-                    workflowTemplateId={templateId}
-                    triggers={schedules.data}
-                    triggersTotal={schedules.data.length}
-                    appBasePath={portal.basePath}
-                    templateStatus={text(row.status)}
-                    scheduleTemplateGuide={guide}
-                    capabilities={portal.capabilities}
-                    testIdPrefix={`${PREFIX}-triggers-schedules`}
-                  />
-                )}
-              </Card>
-              <Card>
-                {incoming.error || outgoing.error ? (
-                  <Failed
-                    error={incoming.error ?? outgoing.error}
-                    message={t("startsFailed")}
-                    onRetry={() => {
-                      void incoming.refetch();
-                      void outgoing.refetch();
-                    }}
-                  />
-                ) : (
-                  <AfterRunPanel
-                    workflowTemplateId={templateId}
-                    incomingTriggers={incoming.data}
-                    outgoingTriggers={outgoing.data}
-                    workflowTemplates={workflows.data ?? []}
-                    appBasePath={portal.basePath}
-                    capabilities={portal.capabilities}
-                    testIdPrefix={`${PREFIX}-triggers-workflow-runs`}
-                  />
-                )}
-              </Card>
-              <Webhooks blocked={webhookBlocked} query={webhooks} />
-            </div>
-          )}
+        <TabsContent value="starts">
+          <StartsWhen
+            templateId={templateId}
+            active={active}
+            guide={resolveWorkflowScheduleTemplateGuide(steps.data ?? [])}
+            schedules={schedules}
+            incoming={incoming}
+            outgoing={outgoing}
+            messages={webhooks}
+            messagesBlocked={webhookBlocked}
+          />
         </TabsContent>
         <TabsContent value="runs">
           <RunTable
@@ -378,45 +279,4 @@ async function loadWebhooks(templateId: string): Promise<{ items: Rec[] }> {
     })
   );
   return { items: items.filter((source): source is Rec => source !== null) };
-}
-
-function Webhooks({ blocked, query }: { blocked: boolean; query: { data?: Rec[]; isPending: boolean; error: unknown; refetch: () => unknown } }) {
-  const t = useTranslations("portal.templates.detail.webhooks");
-  const { href } = usePortal();
-  return (
-    <Card
-      title={t("title")}
-      actions={
-        blocked ? null : (
-          <>
-            <ActionLink kind="quiet" size="sm" href={href("/resources/webhook_sources")}>{t("all")}</ActionLink>
-            <ActionLink kind="quiet" size="sm" href={href("/settings/request?category=webhook_ingest_policy&scope_type=global")}>{t("default")}</ActionLink>
-          </>
-        )
-      }
-    >
-      {blocked ? (
-        <p className="text-ui-muted">{t("notAllowed")}</p>
-      ) : query.isPending ? (
-        <Loading rows={2} />
-      ) : query.error ? (
-        <Failed error={query.error} message={t("failed")} onRetry={() => void query.refetch()} />
-      ) : query.data?.length ? (
-        <ul className="divide-y divide-ui-border/70">
-          {query.data.map((source) => {
-            const id = encodeURIComponent(text(source.id));
-            return (
-              <li key={id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
-                <span className="min-w-0 flex-1 basis-40 font-medium"><bdi>{text(source.name) || text(source.source_identifier)}</bdi></span>
-                <Link className={linkClasses} href={href(`/resources/webhook_sources?id=${id}`)}>{t("open")}</Link>
-                <Link className={linkClasses} href={href(`/settings/request?category=webhook_ingest_policy&scope_type=source&scope_id=${id}`)}>{t("change")}</Link>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="text-ui-muted">{t("none")}</p>
-      )}
-    </Card>
-  );
 }
