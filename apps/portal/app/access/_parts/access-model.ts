@@ -59,9 +59,11 @@ const AREAS: Record<string, string[]> = {
     "api_routes",
     "provider_auth",
     "token_rotation",
+    "client_updates",
   ],
   settings: [
     "access_policy",
+    "client_team",
     "settings",
     "users",
     "organizations",

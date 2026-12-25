@@ -30,6 +30,7 @@ import * as enSettings from "../messages/areas/en/settings.json";
 import * as enMapping from "../messages/areas/en/mapping.json";
 import * as enDesigner from "../messages/areas/en/designer.json";
 import * as enTrace from "../messages/areas/en/trace.json";
+import * as enAccount from "../messages/areas/en/account.json";
 import * as arKit from "../messages/areas/ar/kit.json";
 import * as arFrame from "../messages/areas/ar/frame.json";
 import * as arHome from "../messages/areas/ar/home.json";
@@ -57,6 +58,7 @@ import * as arSettings from "../messages/areas/ar/settings.json";
 import * as arMapping from "../messages/areas/ar/mapping.json";
 import * as arDesigner from "../messages/areas/ar/designer.json";
 import * as arTrace from "../messages/areas/ar/trace.json";
+import * as arAccount from "../messages/areas/ar/account.json";
 
 export type AppLocale = SupportedLocale;
 
@@ -97,6 +99,7 @@ const enAreas = areaMessages({
   mapping: enMapping,
   designer: enDesigner,
   trace: enTrace,
+  account: enAccount,
 });
 
 const arAreas = areaMessages({
@@ -127,6 +130,7 @@ const arAreas = areaMessages({
   mapping: arMapping,
   designer: arDesigner,
   trace: arTrace,
+  account: arAccount,
 });
 
 /** The shared sign-in form, in the Portal's words. */

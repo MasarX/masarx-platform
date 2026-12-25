@@ -89,6 +89,7 @@ BEGIN
   RETURN NEXT ok(v_policy->'auth' IS NULL AND NOT v_policy->'headers' ? 'x-api-key', 'a new address never receives the operator sign-in');
   RETURN NEXT is(jsonb_build_array(v_result->'url', v_result->'status_mode', v_result->'internal_changes', v_result->'operator_sign_in'),
     '["https://other.example.test/b", "blocklist", true, false]'::jsonb, 'the saved settings read back');
+  RETURN NEXT ok(v_result->'status_options' ?& ARRAY['delivered', 'in_transit'], 'the statuses to choose from come with them');
   PERFORM pg_temp.act_as(v_staff);
   RETURN NEXT throws_ok(format('SELECT public.client_updates_save_v1(%L)', jsonb_build_object('client_id', v_client, 'enabled', FALSE)),
     '42501', 'client_updates:not_allowed', 'operators keep the settings form and its approval');

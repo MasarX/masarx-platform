@@ -184,7 +184,9 @@
       "webhooks": "Outgoing webhooks",
       "workflow_runs": "Workflow runs",
       "workflows": "Workflows",
-      "zones": "Zones"
+      "zones": "Zones",
+      "client_team": "Your team",
+      "client_updates": "Status updates to your system"
     },
     "actions": {
       "read": "view",

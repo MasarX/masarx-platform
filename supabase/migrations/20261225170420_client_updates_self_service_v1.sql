@@ -163,6 +163,9 @@ BEGIN
     'url', v_policy->>'url',
     'status_mode', COALESCE(NULLIF(v_policy#>>'{filter,mode}', ''), 'all'),
     'statuses', COALESCE(v_policy#>'{filter,statuses}', '[]'::jsonb),
+    'status_options', (SELECT COALESCE(jsonb_agg(lv.value ORDER BY lv.sort_order, lv.value), '[]'::jsonb)
+      FROM public.lookup_values lv JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
+     WHERE ld.category = 'shipment_status' AND lv.status = 'active' AND lv.organization_id IS NULL),
     'internal_changes', v_policy->'internal_changes' IS NOT DISTINCT FROM 'true'::jsonb,
     -- Whether the operator added a sign-in, never which one.
     'operator_sign_in', jsonb_typeof(v_policy->'auth') IS NOT DISTINCT FROM 'object',
