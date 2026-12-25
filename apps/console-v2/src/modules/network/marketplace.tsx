@@ -58,9 +58,7 @@ import { StateView } from '@/components/StateView';
 import {
   useResourceList,
   useResolveSettings,
-  useAwardMarketplaceOffer,
   useRespondMarketplaceAward,
-  useCreateMarketplaceRequest,
   useCreateSettlementBatch,
   useOpenMarketplaceDispute,
   useRefreshMarketplaceReputation,
@@ -77,6 +75,12 @@ import { readFocusParam, readUrlParam, useUrlSource } from '@/lib/url-params';
 import { DATE_ONLY, NetworkChip, TrendLine, ViewTabs, useNetworkLabel, useOpenFocusedRow } from './_network-labels';
 import { ContractRoom } from './_marketplace-contracts/contract-room';
 import { SettlementsTab } from './_marketplace-contracts/settlements-tab';
+import { PartnersTab } from './_marketplace/partners-tab';
+import { PoolsTab } from './_marketplace/pools-tab';
+import { ProviderTab } from './_marketplace/provider-tab';
+import { LIVE_OFFER, OPEN, toneOf } from './_marketplace/records';
+import { RequestCreateDialog } from './_marketplace/request-create';
+import { AwardFromList, RequestWorkspace } from './_marketplace/request-workspace';
 
 // ────────── Domain row shapes ──────────
 //
@@ -184,7 +188,7 @@ function laneOf(
  *  instead of "0 SAR"). */
 function priceOf(o: OfferRow | undefined | null): number | null {
   if (!o) return null;
-  const v = o.pricing?.['price'];
+  const v = o.pricing?.['amount'] ?? o.pricing?.['price'];
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   if (typeof v === 'string') {
     const n = Number(v);
@@ -220,6 +224,7 @@ function currencyOf(o: OfferRow | undefined | null, tenantCurrencyIso: string | 
 interface AwardRow extends Record<string, unknown> {
   id: string;                    // → marketplace_awards.id
   offer_id: string;              // → marketplace_awards.offer_id
+  requester_organization_id?: string;
   /** Canonical supplier_participant_profile_id. */
   supplier_participant_profile_id?: string;
   /** @deprecated FE alias for canonical supplier_participant_profile_id.
@@ -774,7 +779,18 @@ function actionNotAllowed(category: string, status: string | undefined, action: 
   return Array.isArray(allowed) && !allowed.includes(action);
 }
 
-const TABS = ['offers', 'awards', 'contracts', 'settlements', 'requests', 'reputation', 'events'] as const;
+const TABS = [
+  'offers',
+  'awards',
+  'contracts',
+  'settlements',
+  'requests',
+  'pools',
+  'provider',
+  'partners',
+  'reputation',
+  'events',
+] as const;
 type TabId = (typeof TABS)[number];
 
 // Catalog keys for the tab labels; resolved with `t` at render.
@@ -784,6 +800,9 @@ const TAB_LABEL_KEYS: Record<TabId, string> = {
   contracts: 'marketplace.tabs.contracts',
   settlements: 'marketplaceContracts.settlements.tab',
   requests: 'marketplace.tabs.requests',
+  pools: 'marketplaceRequests.tabs.pools',
+  provider: 'marketplaceRequests.tabs.provider',
+  partners: 'marketplaceRequests.tabs.partners',
   reputation: 'marketplace.tabs.reputation',
   events: 'marketplace.tabs.events',
 };
@@ -840,6 +859,8 @@ export function MarketplaceModule() {
   const urlSource = useUrlSource();
   const urlTab = readUrlParam('tab', urlSource);
   const focusId = readFocusParam(urlSource);
+  const [awarding, setAwarding] = useState<OfferRow | null>(null);
+  const [creatingFor, setCreatingFor] = useState<string[] | null>(null);
   const [appliedUrlTab, setAppliedUrlTab] = useState<string | null>(null);
   if (urlTab !== appliedUrlTab) {
     setAppliedUrlTab(urlTab);
@@ -1164,13 +1185,13 @@ export function MarketplaceModule() {
   }, []);
 
   const openRequests = useMemo(
-    () => requests.filter((r) => openRequestStatusValues.has(String(r.status ?? ''))).length,
+    () => requests.filter((r) => OPEN.includes(String(r.status)) || openRequestStatusValues.has(String(r.status ?? ''))).length,
     [requests, openRequestStatusValues]
   );
   const pendingAwards = useMemo(
     () =>
       offers.filter((o) =>
-        pendingAwardOfferStatusValues.has(String(o.status ?? '')),
+        LIVE_OFFER.includes(String(o.status)) || pendingAwardOfferStatusValues.has(String(o.status ?? '')),
       ).length,
     [offers, pendingAwardOfferStatusValues]
   );
@@ -1213,22 +1234,10 @@ export function MarketplaceModule() {
   // Each hook invalidates the relevant resource list on success — toast UX
   // stays in the module so the hook layer remains platform-agnostic.
   // Audit ref: __audit__/CROSSWALK/NETWORK.md §1.4 / §2.2.
-  const awardMut = useAwardMarketplaceOffer();
   const respondAwardMut = useRespondMarketplaceAward();
-  const createRequestMut = useCreateMarketplaceRequest();
   const createSettlementBatchMut = useCreateSettlementBatch();
   const openDisputeMut = useOpenMarketplaceDispute();
   const refreshReputationMut = useRefreshMarketplaceReputation();
-
-  const onAwardOffer = useCallback(
-    (offer: OfferRow) => {
-      awardMut
-        .mutateAsync({ offer_id: offer.id })
-        .then(() => pushToast(fill(t('marketplace.toast.awarded'), { offer: offer.id, participant: partnerName(offerParticipantIdOf(offer)) }), 'good'))
-        .catch(() => pushToast(t('marketplace.toast.awardFailed'), 'danger'));
-    },
-    [awardMut, partnerName, t],
-  );
 
   // Cancel-award: backend canonical action is `marketplace_award_respond_v1` with
   // response='cancel'. The award_id is the cancel target, not the offer.
@@ -1315,70 +1324,6 @@ export function MarketplaceModule() {
       .catch(() => pushToast(t('marketplace.toast.reputationRefreshFailed'), 'danger'));
   }, [refreshReputationMut, t]);
 
-  // ── Award flow: prompt for terms inside a small modal ─────────────────
-  function openAwardModal(offer: OfferRow) {
-    // W18-3 — lane/price/currency resolved via canonical terms/pricing jsonb.
-    // W19-1 — participant_id and valid_until resolved via canonical column
-    // shadows (fall back to FE aliases when seed/legacy rows lack them).
-    const requestPayload = payloadOf(requestById.get(offer.request_id));
-    const offerLane = laneOf(offer, typeof requestPayload.lane === 'string' ? requestPayload.lane : undefined);
-    const offerPrice = priceOf(offer);
-    const offerCurrency = currencyOf(offer, tenantCurrencyIso);
-    const offerParticipantId = offerParticipantIdOf(offer);
-    const offerValidUntil = validUntilOf(offer);
-    const body: ReactNode = (
-      <div style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <KvGrid
-          rows={[
-            { key: 'offer_id', label: t('marketplace.field.offerNo'), value: offer.id, mono: true },
-            {
-              key: 'participant_id',
-              label: t('marketplace.field.bidder'),
-              value: partnerName(offerParticipantId),
-            },
-            { key: 'lane', label: t('marketplace.field.lane'), value: offerLane || '—' },
-            {
-              key: 'price',
-              label: t('marketplace.field.price'),
-              value: offerPrice == null ? '—' : fmtCurrency(offerPrice, offerCurrency),
-            },
-            {
-              key: 'valid_until',
-              label: t('marketplace.field.validUntil'),
-              value: offerValidUntil ? fmtDateTime(offerValidUntil) : '—',
-            },
-          ]}
-        />
-        <p
-          className="state__hint"
-          style={{ margin: 0, fontSize: 11, lineHeight: 1.4 }}
-        >
-          {t('marketplace.award.hint')}
-        </p>
-      </div>
-    );
-
-    modal.open({
-      title: fill(t('marketplace.award.title'), { id: offer.id }),
-      body,
-      footer: (
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <Button label={t('common.cancel')} kind="ghost" onClick={() => modal.close()} />
-          <Button
-            label={t('marketplace.action.confirmAward')}
-            iconName="check"
-            kind="primary"
-            capability={CAP.MARKETPLACE_WRITE}
-            onClick={() => {
-              onAwardOffer(offer);
-              modal.close();
-            }}
-          />
-        </div>
-      ),
-    });
-  }
-
   function openCancelAwardModal(award: AwardRow) {
     let reason = '';
     // W19-1 — participant id resolved via canonical
@@ -1430,101 +1375,6 @@ export function MarketplaceModule() {
             capability={CAP.MARKETPLACE_WRITE}
             onClick={() => {
               onCancelAward(award, reason || 'no reason supplied');
-              modal.close();
-            }}
-          />
-        </div>
-      ),
-    });
-  }
-
-  function openNewRequestModal() {
-    // W19-1 — kind key resolved via `kindKeyOf` (canonical `kind_key` →
-    // FE alias `key` → `id`). Default falls back to a known seed key when
-    // the catalog is empty so the modal always renders something selectable.
-    let kindKey = kindKeyOf(requestKinds[0]) || 'same_day_capacity';
-    let lane = '';
-
-    const body: ReactNode = (
-      <div style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <p
-          className="state__hint"
-          style={{ margin: 0, fontSize: 12, lineHeight: 1.4 }}
-        >
-          {t('marketplace.newRequest.hint')}
-        </p>
-        <label
-          style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11 }}
-        >
-          <span style={{ color: 'var(--ink-2)' }}>{t('marketplace.field.kind')}</span>
-          <select
-            data-testid="new-request-kind"
-            defaultValue={kindKey}
-            onChange={(e) => {
-              kindKey = e.currentTarget.value;
-            }}
-            style={{
-              padding: '8px 10px',
-              border: '1px solid var(--line)',
-              borderRadius: 4,
-              background: 'var(--paper)',
-              color: 'var(--ink)',
-              fontSize: 12,
-            }}
-          >
-            {requestKinds.map((k) => {
-              const value = kindKeyOf(k);
-              return (
-                <option key={value} value={value}>
-                  {requestKindLabel(value)}
-                </option>
-              );
-            })}
-          </select>
-        </label>
-        <label
-          style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11 }}
-        >
-          <span style={{ color: 'var(--ink-2)' }}>{t('marketplace.field.lane')}</span>
-          <input
-            data-testid="new-request-lane"
-            placeholder={t('marketplace.newRequest.lanePlaceholder')}
-            onChange={(e) => {
-              lane = e.currentTarget.value;
-            }}
-            style={{
-              padding: '8px 10px',
-              border: '1px solid var(--line)',
-              borderRadius: 4,
-              background: 'var(--paper)',
-              color: 'var(--ink)',
-              fontSize: 12,
-              fontFamily: 'inherit',
-            }}
-          />
-        </label>
-      </div>
-    );
-
-    modal.open({
-      title: t('marketplace.newRequest.title'),
-      body,
-      footer: (
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <Button label={t('common.cancel')} kind="ghost" onClick={() => modal.close()} />
-          <Button
-            label={t('marketplace.action.createRequest')}
-            iconName="plus"
-            kind="primary"
-            capability={CAP.MARKETPLACE_WRITE}
-            onClick={() => {
-              createRequestMut
-                .mutateAsync({
-                  request_kind_key: kindKey,
-                  request_details: { lane: lane || 'unspecified' },
-                })
-                .then(() => pushToast(fill(t('marketplace.toast.requestOpened'), { kind: requestKindLabel(kindKey) }), 'good'))
-                .catch(() => pushToast(t('marketplace.toast.requestFailed'), 'danger'));
               modal.close();
             }}
           />
@@ -1787,16 +1637,18 @@ export function MarketplaceModule() {
               )}`);
             }}
           />
+          {canAward(o) ? (
           <Button
             label={t('marketplace.action.awardOffer')}
             iconName="check"
             kind="primary"
-            capability={CAP.MARKETPLACE_WRITE}
+            capability={CAP.MARKETPLACE_AWARDS_WRITE}
             onClick={() => {
               drawer.close();
-              openAwardModal(o);
+              setAwarding(o);
             }}
           />
+          ) : null}
         </div>
       </div>
     );
@@ -1901,7 +1753,7 @@ export function MarketplaceModule() {
           {(() => {
             const statusRow = a.status ? lookupRow('marketplace_award_status', a.status) : null;
             const allowedActions = (statusRow?.metadata?.['allowed_actions'] as string[] | undefined) ?? [];
-            return allowedActions.includes('cancel');
+            return allowedActions.includes('cancel') && !(tenantId && a.requester_organization_id === tenantId);
           })() ? (
             <Button
               label={t('marketplace.action.cancelAward')}
@@ -2083,164 +1935,36 @@ export function MarketplaceModule() {
     });
   }
 
-  function openRequestDrawer(r: RequestRow) {
-    const items = itemsByRequest.get(r.id) ?? [];
-    const bidHistory = offersByRequest.get(r.id) ?? [];
-    // W19-1 — kind / opened-at / payload resolved through canonical column
-    // shadows (`request_kind_key` / `published_at` / `request_details`);
-    // fall back to FE aliases for legacy seed rows.
-    const requestKind = requestKindKeyOf(r);
-    const requestOpenedAt = openedAtOf(r);
-    const requestPayload = payloadOf(r);
+  // The server only takes an award from the company that asked, on an offer still waiting.
+  function canAward(offer: OfferRow): boolean {
+    const requester = requestById.get(offer.request_id)?.requester_organization_id;
+    const waiting = [...LIVE_OFFER, ...pendingAwardOfferStatusValues].includes(String(offer.status));
+    return waiting && (!requester || !tenantId || requester === tenantId);
+  }
 
-    const kvRows: KvRow[] = [
-      { key: 'id', label: t('marketplace.field.requestNo'), value: r.id, mono: true },
-      {
-        key: 'request_kind',
-        label: t('marketplace.field.kind'),
-        value: requestKind ? requestKindLabel(requestKind) : '—',
-      },
-      {
-        key: 'lane',
-        label: t('marketplace.field.lane'),
-        value: (typeof requestPayload.lane === 'string' ? requestPayload.lane : undefined) ?? '—',
-      },
-      // W17-2 — `opener` resolved from canonical request_details jsonb.
-      { key: 'opener', label: t('marketplace.field.openedBy'), value: openerOf(r) || '—' },
-      {
-        key: 'opened_at',
-        label: t('marketplace.field.opened'),
-        value: requestOpenedAt ? fmtDateTime(requestOpenedAt) : '—',
-      },
-      { key: 'status', label: t('marketplace.field.status'), value: label('marketplace_request_status', r.status) },
-      {
-        key: 'response_count',
-        label: t('marketplace.field.bidsReceived'),
-        // W13-1 — derive bid count from canonical offers list (no row-level
-        // alias on RequestRow). `bidHistory` is already filtered by request_id.
-        value: fmtNumber(bidHistory.length),
-        mono: true,
-      },
-    ];
-
-    // W18-3 — `qty` resolved from canonical payload jsonb; column key stays
-    // `qty` so existing view-saved sorts/filters keep working.
-    const itemColumns: Array<DataTableColumn<RequestItemRow>> = [
-      {
-        key: 'item_kind',
-        label: t('marketplace.field.itemKind'),
-        sortable: true,
-        render: (raw) => label('marketplace_item_kind', String(raw ?? '')),
-      },
-      {
-        key: 'qty',
-        label: t('marketplace.field.qty'),
-        mono: true,
-        align: 'right',
-        sortable: true,
-        type: 'number',
-        render: (_raw, row) => <span>{fmtNumber(qtyOf(row as RequestItemRow))}</span>,
-      },
-    ];
-
-    // W18-3 — price/currency resolved from canonical pricing jsonb. The
-    // column key stays `price` so view-saved sorts/filters keep stable; the
-    // render function reads `pricing.price` + `pricing.currency` and falls
-    // back to "—" when no offer pricing is set.
-    const bidColumns: Array<DataTableColumn<OfferRow>> = [
-      { key: 'id', label: t('marketplace.field.offerNo'), mono: true, sortable: true },
-      {
-        key: 'participant_id',
-        label: t('marketplace.field.bidder'),
-        sortable: true,
-        searchText: (row) => partnerName(offerParticipantIdOf(row)),
-        render: (_raw, row) => <bdi>{partnerName(offerParticipantIdOf(row))}</bdi>,
-      },
-      {
-        key: 'price',
-        label: t('marketplace.field.price'),
-        align: 'right',
-        sortable: true,
-        type: 'number',
-        mono: true,
-        render: (_raw, row) => {
-          const o = row as OfferRow;
-          const p = priceOf(o);
-          if (p == null) return <span>—</span>;
-          return <bdi>{fmtCurrency(p, currencyOf(o, tenantCurrencyIso))}</bdi>;
-        },
-      },
-      {
-        key: 'valid_until',
-        label: t('marketplace.field.validUntil'),
-        sortable: true,
-        render: (_raw, row) => dateCell(validUntilOf(row), true),
-      },
-      {
-        key: 'status',
-        label: t('marketplace.field.status'),
-        sortable: true,
-        render: (raw) => {
-          const v = raw == null ? null : String(raw);
-          return <NetworkChip category="marketplace_offer_status" value={v} />;
-        },
-      },
-    ];
-
-    const body: ReactNode = (
-      <div>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            margin: '0 14px 8px',
-            flexWrap: 'wrap',
-          }}
-        >
-          <ScopePill scopeType="tenant" scopeId={tenantId} />
-          {r.status ? (
-            <NetworkChip category="marketplace_request_status" value={r.status} />
-          ) : null}
-          {requestKind ? <Chip label={requestKindLabel(requestKind)} kind="info" size="xs" /> : null}
-        </div>
-        <KvGrid rows={kvRows} />
-
-        <div className="section-eyebrow">{t('marketplace.section.items')}</div>
-        {items.length === 0 ? (
-          <StateView kind="empty" hint={t('marketplace.state.noRequestItems')} />
-        ) : (
-          <DataTable<RequestItemRow>
-            columns={itemColumns}
-            rows={items}
-            viewKey={`request_items_${r.id}`}
-            entityKind="marketplace_request_item"
-            allowSelection={false}
-          />
-        )}
-
-        <div className="section-eyebrow">{t('marketplace.section.bidHistory')}</div>
-        {bidHistory.length === 0 ? (
-          <StateView kind="empty" hint={t('marketplace.state.noBids')} />
-        ) : (
-          <DataTable<OfferRow>
-            columns={bidColumns}
-            rows={bidHistory}
-            viewKey={`request_bids_${r.id}`}
-            entityKind="marketplace_offer"
-            allowSelection={false}
-          />
-        )}
-      </div>
-    );
-
+  function openRequest(requestId: string, title: string) {
+    const items = (itemsByRequest.get(requestId) ?? []).map((item) => ({
+      id: item.id,
+      label: label('marketplace_item_kind', String(item.item_kind ?? '')),
+      quantity: qtyOf(item),
+    }));
     drawer.open({
-      title: fill(t('marketplace.drawer.request'), { id: r.id }),
+      title: title || t('marketplaceRequests.columns.request'),
       size: 'lg',
-      deepLink: `/network/marketplace?tab=requests&focus=${encodeURIComponent(r.id)}`,
-      body,
+      deepLink: `/network/marketplace?tab=requests&focus=${encodeURIComponent(requestId)}`,
+      body: (
+        <RequestWorkspace
+          key={requestId}
+          requestId={requestId}
+          organizationId={tenantId}
+          currency={tenantCurrencyIso}
+          items={items}
+        />
+      ),
     });
   }
+  const openRequestDrawer = (r: RequestRow) =>
+    openRequest(r.id, String(r.title ?? payloadOf(r).lane ?? '') || requestKindLabel(requestKindKeyOf(r)));
 
   function openReputationDrawer(participantId: string) {
     const history = reputationByParticipant.get(participantId) ?? [];
@@ -2682,7 +2406,13 @@ export function MarketplaceModule() {
     label: t('marketplace.field.status'),
     sortable: true,
     filterable: true,
-    render: (_raw, row) => <NetworkChip category={category} value={row.status} />,
+    render: (_raw, row) => (
+      <NetworkChip
+        category={category}
+        value={row.status}
+        tone={lookupRow(category, String(row.status ?? ''))?.tone ? undefined : toneOf(row.status)}
+      />
+    ),
   });
 
   const dateCell = (value: unknown, dateOnly = false) =>
@@ -2869,6 +2599,7 @@ export function MarketplaceModule() {
     const lane = payloadOf(request).lane;
     return {
       ...request,
+      title: String(request.title ?? '') || (typeof lane === 'string' ? lane : ''),
       kind_label: requestKindLabel(requestKindKeyOf(request)),
       lane: typeof lane === 'string' ? lane : '',
       opener: openerOf(request),
@@ -2881,6 +2612,13 @@ export function MarketplaceModule() {
   type RequestView = (typeof requestRows)[number];
   const requestColumns: Array<DataTableColumn<RequestView>> = [
     { key: 'id', label: t('marketplace.field.requestNo'), mono: true, sortable: true },
+    {
+      key: 'title',
+      label: t('marketplaceRequests.create.name'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => <bdi>{raw ? String(raw) : '—'}</bdi>,
+    },
     {
       key: 'kind_label',
       label: t('marketplace.field.kind'),
@@ -3142,15 +2880,15 @@ export function MarketplaceModule() {
             label={t('marketplace.action.newRequest')}
             iconName="plus"
             kind="primary"
-            capability={CAP.MARKETPLACE_WRITE}
-            onClick={openNewRequestModal}
+            capability={CAP.MARKETPLACE_REQUESTS_WRITE}
+            onClick={() => setCreatingFor([])}
           />,
           <Button
             key="refresh-reputation"
             label={t('marketplace.action.refreshReputation')}
             iconName="refresh"
             kind="ghost"
-            capability={CAP.MARKETPLACE_WRITE}
+            capability={CAP.MARKETPLACE_PARTICIPANTS_WRITE}
             onClick={onRefreshReputation}
           />,
         ]}
@@ -3239,8 +2977,9 @@ export function MarketplaceModule() {
                   label: t('marketplace.action.awardOffer'),
                   icon: 'check',
                   kind: 'primary',
-                  capability: CAP.MARKETPLACE_WRITE,
-                  onClick: (row) => openAwardModal(row),
+                  capability: CAP.MARKETPLACE_AWARDS_WRITE,
+                  hidden: (row) => !canAward(row),
+                  onClick: (row) => setAwarding(row),
                 },
               ]}
             />
@@ -3263,7 +3002,9 @@ export function MarketplaceModule() {
                   icon: 'close',
                   kind: 'danger',
                   capability: CAP.MARKETPLACE_WRITE,
+                  // Only the partner can turn an award down; the server has no way for the requester to take it back.
                   hidden: (row) =>
+                    (tenantId != null && row.requester_organization_id === tenantId) ||
                     actionNotAllowed('marketplace_award_status', row.status, 'cancel'),
                   onClick: (row) => openCancelAwardModal(row),
                 },
@@ -3329,6 +3070,19 @@ export function MarketplaceModule() {
             />
           ) : null}
 
+          {activeTab === 'pools' ? <PoolsTab organizationId={tenantId} onOpenRequest={openRequest} /> : null}
+          {activeTab === 'provider' ? (
+            <ProviderTab
+              organizationId={tenantId}
+              organizationName={scope.tenant?.label ?? ''}
+              currency={tenantCurrencyIso}
+              onOpenRequest={openRequest}
+            />
+          ) : null}
+          {activeTab === 'partners' ? (
+            <PartnersTab organizationId={tenantId} onRequest={(partner) => setCreatingFor([partner])} />
+          ) : null}
+
           {activeTab === 'reputation' ? (
             <DataTable<ReputationRow>
               columns={reputationColumns}
@@ -3365,6 +3119,25 @@ export function MarketplaceModule() {
 
       {drawer.node}
       {modal.node}
+      {awarding ? (
+        <AwardFromList
+          requestId={awarding.request_id}
+          offerId={awarding.id}
+          currency={tenantCurrencyIso}
+          onClose={() => setAwarding(null)}
+        />
+      ) : null}
+      {creatingFor ? (
+        <RequestCreateDialog
+          organizationId={tenantId}
+          pool={creatingFor}
+          onClose={() => setCreatingFor(null)}
+          onCreated={(id, title) => {
+            setActiveTab('requests');
+            openRequest(id, title);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

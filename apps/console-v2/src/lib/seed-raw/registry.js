@@ -4068,7 +4068,13 @@ export const capabilities = [
   // marketplace.write is added here so award/cancel/activate/renegotiate/
   // terminate/refresh-reputation actions can be policy-gated.
   'marketplace.read', 'marketplace.write',
-  'marketplace_contracts.read', 'marketplace_contracts.write', 'marketplace_work_packages.read',
+  // The server checks these on each marketplace function.
+  'marketplace_requests.read', 'marketplace_requests.write',
+  'marketplace_offers.read', 'marketplace_offers.write',
+  'marketplace_awards.write', 'marketplace_contracts.write',
+  'marketplace_work_packages.write',
+  'marketplace_participants.read', 'marketplace_participants.write',
+  'marketplace_contracts.read', 'marketplace_work_packages.read',
   'marketplace_disputes.read', 'marketplace_disputes.write',
   'labels.read', 'labels.write', 'labels.download',
   'label_design.read', 'label_design.write',

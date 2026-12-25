@@ -118,16 +118,33 @@ const capabilityLabelsEn = {
     read: "marketplace read",
     write: "marketplace write",
   },
-  marketplace_contracts: {
-    read: "marketplace contracts",
-    write: "marketplace contract changes",
+  marketplace_requests: {
+    read: "marketplace requests read",
+    write: "marketplace requests write",
   },
-  marketplace_disputes: {
-    read: "marketplace disputes",
-    write: "marketplace dispute changes",
+  marketplace_offers: {
+    read: "marketplace offers read",
+    write: "marketplace offers write",
+  },
+  marketplace_awards: {
+    read: "marketplace awards read",
+    write: "marketplace awards write",
+  },
+  marketplace_contracts: {
+    read: "marketplace contracts read",
+    write: "marketplace contracts write",
   },
   marketplace_work_packages: {
-    read: "marketplace work",
+    read: "marketplace work read",
+    write: "marketplace work write",
+  },
+  marketplace_participants: {
+    read: "marketplace partners read",
+    write: "marketplace partners write",
+  },
+  marketplace_disputes: {
+    read: "marketplace disputes read",
+    write: "marketplace disputes write",
   },
   marketplace_participant_requests: {
     read: "partner application",

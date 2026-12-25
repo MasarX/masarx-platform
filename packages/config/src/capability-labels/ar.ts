@@ -119,16 +119,33 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     read: "قراءة السوق",
     write: "تحديث السوق",
   },
+  marketplace_requests: {
+    read: "قراءة طلبات السوق",
+    write: "تحديث طلبات السوق",
+  },
+  marketplace_offers: {
+    read: "قراءة عروض السوق",
+    write: "تحديث عروض السوق",
+  },
+  marketplace_awards: {
+    read: "قراءة ترسيات السوق",
+    write: "تحديث ترسيات السوق",
+  },
   marketplace_contracts: {
-    read: "عقود السوق",
+    read: "قراءة عقود السوق",
     write: "تحديث عقود السوق",
   },
-  marketplace_disputes: {
-    read: "نزاعات السوق",
-    write: "تحديث نزاعات السوق",
-  },
   marketplace_work_packages: {
-    read: "أعمال السوق",
+    read: "قراءة أعمال السوق",
+    write: "تحديث أعمال السوق",
+  },
+  marketplace_participants: {
+    read: "قراءة شركاء السوق",
+    write: "تحديث شركاء السوق",
+  },
+  marketplace_disputes: {
+    read: "قراءة نزاعات السوق",
+    write: "تحديث نزاعات السوق",
   },
   marketplace_participant_requests: {
     read: "طلبات الشركاء",
