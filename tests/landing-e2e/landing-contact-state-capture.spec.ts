@@ -9,7 +9,7 @@ import {
   LANDING_CONTACT_ROUTE,
   patchRuntimeConfig,
   routePayload,
-  routePayloadWithDelay,
+  holdRoutePayload,
 } from "./helpers";
 
 const evidenceGroup = "landing-contact-interaction-states";
@@ -58,7 +58,12 @@ test.describe("landing contact interaction capture", () => {
     await captureFullPageIfEnabled(page, resolveEvidencePath, evidenceGroup, "landing-contact-validation.png");
 
     // Submitting/in-flight state.
-    activeContactResponse = routePayloadWithDelay({ ok: true }, 200, 650);
+    const submission = holdRoutePayload({ ok: true });
+    let submissionCalls = 0;
+    activeContactResponse = async (route) => {
+      submissionCalls += 1;
+      await submission.respond(route);
+    };
     await goTo();
     await setContactInputs(formLocator);
 
@@ -66,9 +71,13 @@ test.describe("landing contact interaction capture", () => {
       response.url().includes(LANDING_CONTACT_ENDPOINT_MOCK)
     );
     await submitButton.click();
+    await expect.poll(() => submissionCalls).toBe(1);
     await expect(statusLocator).toContainText("Sending...");
     await captureFullPageIfEnabled(page, resolveEvidencePath, evidenceGroup, "landing-contact-submitting.png");
+    submission.release();
     await submitResponse;
+    await expect(statusLocator).toHaveText("Your request is under review.");
+    expect(submissionCalls).toBe(1);
 
     // Success state.
     activeContactResponse = routePayload({ ok: true }, 200);

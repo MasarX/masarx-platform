@@ -3,10 +3,40 @@ import {
   formatDisplayIdentifierValue,
   formatIdValue,
   formatReferenceValue,
+  formatResourceSearchValue,
   formatResourceValue,
   isHumanizableMachineValue,
   resolveRecordDescriptor,
 } from "../../packages/ui/src/resource-utils";
+
+describe("table value formatting", () => {
+  it("leaves the locale unread for plain groups and searchable text and numbers", () => {
+    const readLocale = jest.fn(() => "en");
+    const meta = (renderType?: string) => ({
+      renderType,
+      get locale() {
+        return readLocale();
+      },
+    });
+    expect(formatResourceValue("in_transit", meta())).toBe("in_transit");
+    expect(formatResourceSearchValue("Customer 42", meta())).toBe("Customer 42");
+    expect(formatResourceSearchValue(42, meta("number"))).toBe("42");
+    expect(readLocale).not.toHaveBeenCalled();
+  });
+
+  it("keeps catalog labels in display and search across locale changes", () => {
+    for (const format of [formatResourceValue, formatResourceSearchValue]) {
+      expect(format("return_to_origin", {
+        fieldKey: "shipment_status",
+        locale: "en",
+      })).toBe("Return to origin");
+      expect(format("return_to_origin", {
+        formatOptions: { lookup_category: "shipment_status" },
+        locale: "ar",
+      })).toBe("إرجاع إلى المصدر");
+    }
+  });
+});
 
 describe("formatResourceValue", () => {
   it("formats id render type using short id", () => {

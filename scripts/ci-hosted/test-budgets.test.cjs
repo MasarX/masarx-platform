@@ -397,10 +397,10 @@ test('the live repository seed resolves completely against the checked-out tree'
   const rows = JSON.parse(seed);
   assert.equal(validateBudgets(seed, null, '2026-12-17'), rows.length);
 
-  const ids = new Set(rows.map(entry => entry.test));
-  assert.equal(ids.has('tests/e2e/fieldops-e2e-detox/jest.detox.config.js:19 :: testTimeout'), true);
-  assert.equal(ids.has('config/tooling/jest.config.js:14 :: testTimeout'), true);
-  assert.equal(ids.has('config/tooling/jest.bootstrap.js:9 :: jest.setTimeout'), true);
+  // These runner limits now sit at their caps and need no exception.
+  for (const file of ['tests/e2e/fieldops-e2e-detox/jest.detox.config.js', 'config/tooling/jest.config.js', 'config/tooling/jest.bootstrap.js']) {
+    assert.equal(rows.some(entry => entry.test.startsWith(file + ':')), false, file);
+  }
   assert.equal(
     rows.some(entry => entry.test.startsWith('tests/unit/fieldops/mobile-v2-scan-policy-guard.test.tsx')),
     false,

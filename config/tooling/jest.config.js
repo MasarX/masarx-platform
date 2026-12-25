@@ -11,7 +11,7 @@ module.exports = {
   modulePathIgnorePatterns: WORKTREE_TEMP_IGNORE_PATTERNS,
   watchPathIgnorePatterns: WORKTREE_TEMP_IGNORE_PATTERNS,
   verbose: true,
-  testTimeout: 90000, // allow external API calls
+  testTimeout: 60000,
   setupFilesAfterEnv: ['<rootDir>/config/tooling/jest.bootstrap.js'],
   reporters: ['default', '<rootDir>/config/tooling/jest.qa.reporter.js'],
   collectCoverageFrom: [
@@ -20,3 +20,8 @@ module.exports = {
     '!**/node_modules/**'
   ]
 };
+
+// Reject direct opt-ins before Jest can initialize the database-backed QA reporter.
+if (process.env.PRINT_STAGE || process.env.RUN_SHIPMENTS_PRINT_BENCHMARK_TEST === 'true') {
+  require('../../scripts/ci-hosted/shipment-print.cjs').checkedEnvironment(process.env, process.argv.slice(2), 'jest');
+}

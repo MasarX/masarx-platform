@@ -93,3 +93,70 @@ test('a browser skip cannot authorize itself', () => {
   const source = 'test.skip(true, "not applicable")';
   expect(() => checkSource(file, source, { conditional: true })).toThrow('Unreviewed skip');
 });
+
+test.each(['--retry=1', '--retry.count 2', '"--retries=2"', '--retries "$COUNT"', '--retries',
+  '--repeatEach=2', '--repeat-each 0', '--repeat-each=1 --repeat-each=3', '--repeats=-1',
+  '--retry=0 --retry=1', '-R2', '-R 1'])('rejects extra or unknown attempts via %s', option => {
+  expect(() => checkCommand('npm run test -- ' + option)).toThrow(/attempt/);
+});
+
+test('accepts explicit first-attempt defaults, sharding and tracing', () => {
+  checkCommand('vitest run --retry=0 --shard=1/2');
+  checkCommand('playwright test --retries 0 --repeat-each=1 --trace=on-first-retry');
+  checkCommand('detox test -R 0');
+});
+
+test('Jest refuses retries through aliases, chains and helpers before a passing test can hide them', () => {
+  const alias = jest;
+  const { retryTimes: retry } = require('@jest/globals').jest;
+  const register = (runner, count) => runner['retry' + 'Times'](count);
+  expect(() => alias.retryTimes(0)).not.toThrow();
+  expect(() => alias.retryTimes(1)).toThrow(/Jest retry/);
+  expect(() => jest.useRealTimers().retryTimes(2)).toThrow(/Jest retry/);
+  expect(() => register(alias, 1)).toThrow(/Jest retry/);
+  expect(() => retry(2)).toThrow(/Jest retry/);
+});
+
+test('Jest rejects a single passing identity with extra invocations', () => {
+  const reasons = invocations => evaluate({ wasInterrupted: false, testResults: [{
+    name: '/' + file, status: 'passed', assertionResults: [{ fullName: 'one', status: 'passed', invocations }],
+  }] }, new Set(), 0, '/').reasons;
+  expect(reasons(1)).not.toContain('RETRIED_TEST_IDS');
+  for (const count of [2, 0, null, '1']) expect(reasons(count)).toContain('RETRIED_TEST_IDS');
+});
+
+test('native Vitest discovery follows global, imported and forwarded registrations', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'vitest-options-'));
+  try {
+    const config = path.join(dir, 'vitest.config.mjs');
+    const helper = path.join(dir, 'register.mjs');
+    const discovery = require.resolve('../../../scripts/ci-hosted/vitest-discovery.cjs');
+    const collect = () => require('node:child_process').execFileSync(process.execPath, ['-e',
+      `require(${JSON.stringify(discovery)}).discover({ shard: { index: 1, count: 1 } })
+        .then(rows => console.log(rows.length));`], {
+      cwd: dir, encoding: 'utf8', timeout: 5000, stdio: 'pipe',
+      env: { ...process.env, NODE_PATH: path.dirname(path.dirname(require.resolve('vitest/package.json'))) },
+    });
+    fs.writeFileSync(config, 'export default { test: { globals: true, allowOnly: false, retry: 0 } };');
+    fs.writeFileSync(path.join(dir, 'one.test.mjs'), `
+      import { register } from './register.mjs';
+      const { it: alias } = await import('vitest');
+      register(globalThis.it, alias, () => {});
+    `);
+    fs.writeFileSync(helper, 'export const register = (run, alias, fn) => run("one", { retry: 0, repeats: 0 }, fn);');
+    expect(collect().trim()).toBe('1');
+    for (const body of [
+      'run("one", { retry: 1 }, fn)',
+      'alias("one", { repeats: 2 }, fn)',
+      'const options = { ["re" + "try"]: 1 }; const example = fn ? run : alias; example("one", options, fn)',
+      'describe("group", { retry: 1 }, () => alias("one", fn))',
+    ]) {
+      fs.writeFileSync(helper, 'export function register(run, alias, fn) { ' + body + ' }');
+      expect(collect).toThrow(/Vitest attempt/);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -195,12 +195,27 @@ function summarizeReceipt({ run_id, deleted, leaves, oldest, newest, cutoff }) {
   return `rewritten_leaves=${leaves} deleted=${deleted} oldest=${oldest} newest=${newest} cutoff=${cutoff} run_id=${run_id}`;
 }
 
+// The bounded sets in dev-database-purge-scope.sql, in the order of its completeness check.
+const scopeInputs = ['fixture_events', 'tenant_children', 'fixture_senders', 'identity_history',
+  'scope_relations', 'subject_events', 'young_scopes'];
+
+// Print only known input names and sizes within the bound, never other stop fields.
+function scopeLimitText({ scope_rows: limit, inputs }) {
+  if (!positive(limit) || !inputs || typeof inputs !== 'object' || Array.isArray(inputs)
+    || Object.keys(inputs).length !== scopeInputs.length
+    || !scopeInputs.every(name => isBytes(inputs[name]) && inputs[name] <= limit + 1)) return ' inputs=unreadable';
+  const exceeded = scopeInputs.filter(name => inputs[name] > limit);
+  return ` scope_rows=${limit} exceeded=${exceeded.join(',') || 'none'}`
+    + ` rows=${scopeInputs.map(name => `${name}:${inputs[name]}`).join(',')}`;
+}
+
 function summarizePurge(lines) {
   const stops = lines.filter(line => line.section === 'stop');
   const stopMessage = stop => `stopped: ${stop.reason}${stop.free_bytes === undefined ? '' : ` free_bytes=${stop.free_bytes}`}`
     + (stop.reserve_bytes === undefined ? '' : ` reserve_bytes=${stop.reserve_bytes} wal_used_bytes=${stop.wal_used_bytes}`)
     + (stop.next_wal_bytes === undefined ? '' : ` next_wal_bytes=${stop.next_wal_bytes}`)
-    + (stop.run_id === undefined ? '' : ` run_id=${stop.run_id}`);
+    + (stop.run_id === undefined ? '' : ` run_id=${stop.run_id}`)
+    + (stop.reason === 'fixture-scope-limit' ? scopeLimitText(stop) : '');
   if (stops.length && !lines.some(line => line.section === 'preview')) {
     return { stopped: true, text: stops.map(stopMessage).join('\n') };
   }

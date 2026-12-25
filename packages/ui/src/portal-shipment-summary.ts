@@ -57,15 +57,16 @@ function buildCustomerActions(
     if (state.allowed === true) {
       if (href) actions.push({ key: operation, label, href });
     } else if (
-      state.reason === "shipment_status_not_allowed" &&
-      Array.isArray(state.allowed_statuses) &&
-      state.allowed_statuses.length > 0
+      state.reason === "shipment_route_frozen" ||
+      (state.reason === "shipment_status_not_allowed" &&
+        Array.isArray(state.allowed_statuses) &&
+        state.allowed_statuses.length > 0)
     ) {
       actions.push({
         key: operation,
         label,
         blocked: {
-          reason: t("blocked.status", { status: statusLabel }),
+          reason: state.reason === "shipment_route_frozen" ? t("blocked.routeFrozen") : t("blocked.status", { status: statusLabel }),
           nextStep: t(surface === "detail" ? "blocked.detailNext" : "blocked.statusNext"),
         },
       });

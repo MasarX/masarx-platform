@@ -366,7 +366,11 @@ export function AmendCancelModule() {
       const res = await amend.mutateAsync(args);
       return { skipped: false as const, res: res as typeof preview };
     });
-    const formatPreviewError = useLatestCallback(() => t('amendCancel.drawer.previewError'));
+    const formatPreviewError = useLatestCallback((cause: unknown) =>
+      // The server names the closed route; every other refusal keeps the general text.
+      cause instanceof Error && cause.message === 'shipment_route_frozen'
+        ? t('shipments.policy.routeFrozen')
+        : t('amendCancel.drawer.previewError'));
 
     // Checks the change without applying it, when the panel opens and again on
     // "Check again". The newest check wins; a closed panel takes no result.
@@ -379,8 +383,8 @@ export function AmendCancelModule() {
       try {
         const result = await runDryRun(task);
         if (mine === checkRef.current && !result.skipped) setPreview(result.res);
-      } catch {
-        if (mine === checkRef.current) setError(formatPreviewError());
+      } catch (cause) {
+        if (mine === checkRef.current) setError(formatPreviewError(cause));
       }
     });
     useEffect(() => {

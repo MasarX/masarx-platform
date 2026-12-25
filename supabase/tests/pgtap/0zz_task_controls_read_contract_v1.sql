@@ -1,7 +1,7 @@
 BEGIN;
 SET search_path TO public,pgtap,extensions,pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(84);
+SELECT plan(88);
 
 SELECT ok(EXISTS (
  SELECT 1 FROM pg_rewrite r JOIN pg_depend d ON d.classid='pg_rewrite'::regclass AND d.objid=r.oid
@@ -46,6 +46,7 @@ DECLARE
  type_key TEXT:='controls_'||replace(gen_random_uuid()::text,'-','');
  type_id UUID:=gen_random_uuid(); other_type UUID:=gen_random_uuid();
  own_id UUID:=gen_random_uuid(); second_id UUID:=gen_random_uuid(); foreign_id UUID:=gen_random_uuid();
+ review_type UUID; review_id UUID:=gen_random_uuid();
  branch_id UUID:=gen_random_uuid(); route_id UUID:=gen_random_uuid();
  filters JSONB; listed JSONB; metrics JSONB; registry JSONB; task_resource JSONB;
  filter_sql TEXT; count_plan JSONB; page_plan JSONB; search_ids UUID[];
@@ -213,6 +214,30 @@ BEGIN
  EXECUTE 'SET LOCAL ROLE authenticated';
  RETURN NEXT is((SELECT planned_at FROM api.tasks_controls_v1 WHERE id=own_id),statement_timestamp()+interval '30 minutes','exact owned stop window supplies planned time');
  RETURN NEXT is((SELECT stop_kind FROM api.tasks_controls_v1 WHERE id=own_id),'delivery','authorized route stop exposes its exact delivery kind');
+ EXECUTE 'SET LOCAL ROLE postgres';
+ SELECT id INTO review_type FROM public.task_types WHERE organization_id=org AND key='dispatch_exception_review';
+ IF review_type IS NULL THEN
+   review_type:=gen_random_uuid();
+   INSERT INTO public.task_types(id,organization_id,key,name,enabled,default_priority,default_queue_key)
+   VALUES(review_type,org,'dispatch_exception_review','Exception review',true,50,'ndr_review');
+ END IF;
+ INSERT INTO public.tasks(id,organization_id,task_type_id,status,priority,client_id,sender_id,resource_type,resource_id,metadata)
+ VALUES(review_id,org,review_type,'open',50,client_one,sender_one,'shipment',shipment_id,
+   '{"subject":"Recipient unavailable","dispatch_exception_reason":"no_answer","allowed_ndr_actions":["reattempt"],"evidence_required":true,"internal_secret":"hidden"}');
+ UPDATE public.tasks SET metadata=metadata||'{"subject":"Not an exception","evidence_required":true}' WHERE id=second_id;
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ listed:=api.ui_get_resource_v1('tasks',review_id);
+ RETURN NEXT is(jsonb_build_object('subject',listed->'subject','dispatch_exception_reason',listed->'dispatch_exception_reason',
+     'allowed_actions',listed->'allowed_actions','evidence_required',listed->'evidence_required'),
+   '{"subject":"Recipient unavailable","dispatch_exception_reason":"no_answer","allowed_actions":["reattempt"],"evidence_required":true}'::jsonb,
+   'exception review read exposes the fields needed to resolve it');
+ RETURN NEXT ok(NOT (listed ? 'metadata') AND listed::text NOT LIKE '%internal_secret%','exception review read hides the rest of its metadata');
+ listed:=api.ui_get_resource_v1('tasks',second_id);
+ RETURN NEXT ok(listed->>'id'=second_id::text AND listed->>'subject' IS NULL AND listed->>'evidence_required' IS NULL,
+   'other task types do not expose exception review fields');
+ listed:=api.ui_list_resource_v1('tasks',jsonb_build_object('task_type_key',type_key),50,0,NULL);
+ RETURN NEXT is((SELECT jsonb_agg(item->>'task_type_key') FROM jsonb_array_elements(listed->'items') item),
+   jsonb_build_array(type_key,type_key),'task type filter excludes exception reviews');
  RETURN NEXT is(api.ui_get_resource_v1('tasks',own_id)->>'stop_kind','delivery','authorized task detail exposes the same route-stop kind');
  RETURN NEXT is((api.ui_resource_metrics_v1('tasks',jsonb_build_object('task_type_key',type_key),ARRAY['urgency_now'])#>>'{columns,urgency_now,sum}')::int,1,'stop urgency reaches elevated metrics reader');
  EXECUTE 'SET LOCAL ROLE postgres';

@@ -9,6 +9,22 @@ const root = path.resolve(__dirname, '../..');
 const FROZEN_CONFIG = 'project_id = "frozen-edge"\n';
 const enabled = registry.functions.filter(entry => entry.enabled === true).map(entry => entry.name);
 
+function nodeImportsFor(bundle) {
+  // Inlining npm code (e.g. Postgres.js) loses its package-scoped Node globals.
+  // Only free references need bindings, even when minified code shadows a name.
+  const source = bundle.toString('utf8');
+  if (!/\b(?:Buffer|process|clearImmediate|setImmediate)\b/.test(source)) return '';
+  const { parser } = require('typescript-eslint');
+  const { scopeManager } = parser.parseForESLint(source, { sourceType: 'module', lib: [] });
+  const free = new Set(scopeManager.globalScope.through.map(ref => ref.identifier.name));
+  const timers = ['clearImmediate', 'setImmediate'].filter(name => free.has(name));
+  let imports = '';
+  if (free.has('Buffer')) imports += 'import { Buffer } from "node:buffer";\n';
+  if (free.has('process')) imports += 'import process from "node:process";\n';
+  if (timers.length) imports += `import { ${timers.join(', ')} } from "node:timers";\n`;
+  return imports;
+}
+
 function runDeno(name, args, cwd, cache) {
   const result = spawnSync('deno', args, {
     cwd,
@@ -65,14 +81,9 @@ function verify(
       if (workdir) {
         const output = path.join(workdir, entry);
         let bundle = fs.readFileSync(output);
-        if (name === 'label-renderer') {
-          // The inlined Postgres.js Node entry loses its npm-scoped globals.
-          const nodeImports = Buffer.from(
-            'import { Buffer } from "node:buffer";\n' +
-            'import process from "node:process";\n' +
-            'import { clearImmediate, setImmediate } from "node:timers";\n',
-          );
-          bundle = Buffer.concat([nodeImports, bundle]);
+        const nodeImports = nodeImportsFor(bundle);
+        if (nodeImports) {
+          bundle = Buffer.concat([Buffer.from(nodeImports), bundle]);
           fs.writeFileSync(output, bundle);
         }
         const sizeBytes = bundle.length;

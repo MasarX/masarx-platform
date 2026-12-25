@@ -5,8 +5,6 @@ const { attachPoolErrorGuard } = require('../../scripts/utils/pg-pool-guard');
 loadEnv();
 attachPoolErrorGuard();
 
-// Keep long-running integration tests reasonable
-jest.setTimeout(Number(process.env.JEST_TIMEOUT || 90000));
 
-// Do not retry failing Jest tests; surface failures deterministically on the first attempt.
+require('../../scripts/ci-hosted/test-selection-guard.cjs').guardJestRetries(globalThis);
 

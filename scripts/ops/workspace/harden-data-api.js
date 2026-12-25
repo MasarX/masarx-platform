@@ -73,6 +73,10 @@ function dedupeProbeCandidates(candidates = []) {
 function isRetryableMgmtApiError(err) {
   const status = Number(err?.status || 0);
   if ([401, 403, 408, 409, 425, 429, 500, 502, 503, 504].includes(status)) return true;
+  return isTransientNetworkError(err);
+}
+
+function isTransientNetworkError(err) {
   const msg = String(err?.message || '').toLowerCase();
   return (
     msg.includes('timed out') ||
@@ -261,7 +265,7 @@ async function probeInvalidSchema({ baseUrl, apiKey, bearerToken, schema }) {
   return { status: res.status, body: json };
 }
 
-async function probeGraphqlDisabled({ baseUrl, apiKey, bearerToken }) {
+async function probeGraphqlDisabled({ baseUrl, apiKey, bearerToken, intervalMs }) {
   const headers = {
     apikey: apiKey,
     'content-type': 'application/json',
@@ -269,12 +273,38 @@ async function probeGraphqlDisabled({ baseUrl, apiKey, bearerToken }) {
   if (String(bearerToken || '').trim()) {
     headers.Authorization = `Bearer ${bearerToken}`;
   }
-  const res = await fetch(`${baseUrl}/graphql/v1`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ query: 'query { __schema { queryType { name } } }' }),
-  });
-  return { status: res.status };
+  for (let attempt = 1; ; attempt += 1) {
+    let status;
+    let body;
+    try {
+      const res = await fetch(`${baseUrl}/graphql/v1`, {
+        method: 'POST',
+        headers,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({ query: 'query { __schema { queryType { name } } }' }),
+      });
+      status = res.status;
+      if (status === 406) body = await res.json();
+    } catch (err) {
+      if (err instanceof SyntaxError) {
+        throw new Error('GraphQL check failed: invalid JSON in refusal (status=406).');
+      }
+      const transient = err?.name === 'TimeoutError' || isTransientNetworkError(err);
+      if (!transient || attempt === 2) {
+        throw new Error(`GraphQL check failed: request or response read failed (attempt=${attempt}).`);
+      }
+      console.warn(`[harden-data-api] GraphQL network failure (attempt=${attempt}). Retrying in ${intervalMs}ms.`);
+      await sleep(intervalMs);
+      continue;
+    }
+
+    if (status === 406 && body?.code === 'PGRST106' && body.message === 'Invalid schema: graphql_public') return;
+    if (status === 200) {
+      throw new Error('GraphQL endpoint is still enabled (status=200). Ensure graphql_public is not exposed in Supabase API settings.');
+    }
+    throw new Error(`GraphQL check failed: expected graphql_public schema refusal (status=${status}).`);
+  }
 }
 
 function buildLegacyProbeCandidates({ anonKey, serviceKey } = {}) {
@@ -645,19 +675,12 @@ async function main() {
     });
   }
 
-  // Sanity check: GraphQL endpoint should not be 200 (disabled when graphql_public is not exposed).
-  try {
-    const gql = await probeGraphqlDisabled({
-      baseUrl,
-      apiKey: probeAuth.apiKey,
-      bearerToken: probeAuth.bearerToken,
-    });
-    if (gql.status === 200) {
-      die('GraphQL endpoint is still enabled (status=200). Ensure graphql_public is not exposed in Supabase API settings.');
-    }
-  } catch (e) {
-    // If the endpoint is unreachable or returns non-JSON, we treat as "disabled enough" for our boundary.
-  }
+  await probeGraphqlDisabled({
+    baseUrl,
+    apiKey: probeAuth.apiKey,
+    bearerToken: probeAuth.bearerToken,
+    intervalMs,
+  });
 
   console.log('[harden-data-api] OK.');
   emitTrace(trace, 'info', {
@@ -680,6 +703,7 @@ module.exports = {
   isMissingPostgrestConfigError,
   isSchemaRejectionProbe,
   postgrestConfigMatches,
+  probeGraphqlDisabled,
   probeInvalidSchema,
   isRetryableMgmtApiError,
   isTransientPropagationFailure,

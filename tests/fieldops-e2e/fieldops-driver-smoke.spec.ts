@@ -850,9 +850,8 @@ test.describe('supervisor approvals', () => {
 
   test('persist clarification and approval in the supervisor queue', { tag: [hosted, '@proof'] }, async ({ page }, info) => {
     const { drivers, supervisor, organizationId } = fixture();
-    const { routeRunId, controlRouteRunId, controlOrganizationId } = supervisor;
+    const { routeRunId } = supervisor;
     const evidence: CaseEvidence = { drivers, rpcs: [] };
-    const itemId = `run:${routeRunId}`;
     const reference = `RUN-${routeRunId.slice(0, 8)}`;
     const clarificationReason = 'Confirm the scheduled departure time.';
     const approvalReason = 'The scheduled departure time is confirmed.';
@@ -863,19 +862,6 @@ test.describe('supervisor approvals', () => {
     const tasksRead = supervisorRead(tasksReadRpc);
     const roleRead = rpc('auth_get_active_role_v1');
 
-    async function assertReads(queue: Response, tasks: Response, state: 'pending' | 'clarify' | 'approve') {
-      expect(queue.status(), 'supervisor queue read').toBe(200);
-      expect(await queue.json()).toMatchObject({
-        can_decide: true,
-        active_id: state === 'approve' ? null : itemId,
-        queue: state === 'approve' ? [] : [{ id: itemId, kind: 'route_change', ref: reference,
-          reviewState: state === 'clarify' ? 'clarify' : null }],
-      });
-      expect(tasks.status(), 'supervisor tasks read').toBe(200);
-      const entries: DriverTask[] = await tasks.json();
-      expect(entries.map(task => task.task_id)).toEqual(state === 'approve' ? [] : [itemId]);
-    }
-
     async function openApprovals(locale: LocaleCode) {
       const tab = locale === 'ar' ? 'رئيسية المشرف' : 'Supervisor Home';
       const copy = (locale === 'ar' ? AR_STRINGS : EN_STRINGS).supervisorQueue;
@@ -883,7 +869,7 @@ test.describe('supervisor approvals', () => {
       await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
     }
 
-    async function reloadApprovals(locale: LocaleCode, state: 'pending' | 'clarify' | 'approve') {
+    async function reloadApprovals(locale: LocaleCode, state: SupervisorState, runId = routeRunId) {
       // Wait for the new document so the submit-triggered refetch cannot satisfy these reads.
       const navigation = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
       const [role, queue, tasks] = await Promise.all([
@@ -896,20 +882,20 @@ test.describe('supervisor approvals', () => {
       expect(await role.json()).toMatchObject({
         active_role: 'supervisor', assigned_roles: ['supervisor'], organization_id: organizationId,
       });
-      await assertReads(queue, tasks, state);
+      await assertSupervisorReads(queue, tasks, state, runId);
       await openApprovals(locale);
     }
 
-    async function decide(locale: LocaleCode, action: 'clarify' | 'approve', note: string): Promise<string> {
+    async function decide(locale: LocaleCode, action: SupervisorAction, note: string, runId = routeRunId): Promise<string> {
       const copy = (locale === 'ar' ? AR_STRINGS : EN_STRINGS).supervisorQueue;
       await page.getByRole('button', { name: copy.actions[action], exact: true }).click();
       const save = page.getByRole('button', { name: copy.save, exact: true });
       await expect(save).toBeDisabled();
-      await page.getByRole('textbox', { name: copy.reason, exact: true }).fill(note);
+      await page.getByRole('textbox', { name: action === 'answer' ? copy.answer.prompt : copy.reason, exact: true }).fill(note);
       const [response] = await Promise.all([page.waitForResponse(rpc(supervisorDecisionRpc)), save.click()]);
       expect(response.status(), `${action} decision write`).toBe(200);
       const receipt = await response.json();
-      expect(receipt).toMatchObject({ item_id: itemId, action, decision_log_id: expect.stringMatching(opaqueId) });
+      expect(receipt).toMatchObject({ item_id: `run:${runId}`, action, decision_log_id: expect.stringMatching(opaqueId) });
       await expect(page.getByText(copy.outcomes[action], { exact: true })).toBeVisible();
       return receipt.decision_log_id;
     }
@@ -980,37 +966,51 @@ test.describe('supervisor approvals', () => {
       await expect(page.getByText(AR_STRINGS.supervisorQueue.empty, { exact: true })).toBeVisible();
 
       const db = disposableDatabase();
-      const runIds = [routeRunId, controlRouteRunId];
       await db.connect();
       try {
-        const { rows: audit } = await db.query(
-          `SELECT id, organization_id, resource_id, decision_outcome, decision_reason,
-                  decision_inputs->>'actor_user_id' AS actor_user_id
-             FROM public.decision_log
-            WHERE resource_id = ANY($1::uuid[]) AND resource_type = 'route_run'
-              AND decision_category = 'fieldops_supervisor_decision'
-            ORDER BY decision_outcome`,
-          [runIds],
-        );
-        const subject = { organization_id: organizationId, resource_id: routeRunId, actor_user_id: supervisor.id };
-        expect(audit).toEqual([
-          { ...subject, id: approvalId, decision_outcome: 'approve', decision_reason: approvalReason },
-          { ...subject, id: clarificationId, decision_outcome: 'clarify', decision_reason: clarificationReason },
-        ]);
-        const { rows: state } = await db.query(
-          `SELECT r.id, r.organization_id, r.status, d.action, d.decision_log_id
-             FROM public.route_runs r LEFT JOIN public.fieldops_supervisor_decisions d
-               ON d.organization_id = r.organization_id AND d.resource_id = r.id AND d.resource_type = 'route_run'
-            WHERE r.id = ANY($1::uuid[])
-            ORDER BY array_position($1::uuid[], r.id)`,
-          [runIds],
-        );
-        expect(state).toEqual([
-          { id: routeRunId, organization_id: organizationId, status: 'pending_review',
-            action: 'approve', decision_log_id: approvalId },
-          { id: controlRouteRunId, organization_id: controlOrganizationId, status: 'pending_review',
-            action: null, decision_log_id: null },
-        ]);
+        // Seed only after proving approval emptied the queue. Both runs must remain independently auditable.
+        const rejectRunId: string = await withFixtureAdminContext(db, async (admin: Client) => {
+          const { rows } = await admin.query(
+            `INSERT INTO public.route_runs (id, organization_id, status)
+             VALUES (gen_random_uuid(), $1, 'pending_review') RETURNING id`,
+            [organizationId],
+          );
+          return rows[0].id;
+        });
+        const rejectReference = `RUN-${rejectRunId.slice(0, 8)}`;
+        await reloadApprovals('ar', 'pending', rejectRunId);
+        await expect(page.getByText(rejectReference, { exact: true })).toBeVisible();
+
+        const decisions: SupervisorDecision[] = [
+          { runId: routeRunId, id: clarificationId, action: 'clarify', reason: clarificationReason },
+          { runId: routeRunId, id: approvalId, action: 'approve', reason: approvalReason },
+        ];
+        for (const [action, reason] of [
+          ['clarify', 'Confirm the revised arrival time.'],
+          ['clarify', 'Confirm the receiving window as well.'],
+          ['answer', 'Arrival is scheduled after the receiving window.'],
+        ] as const) {
+          const id = await decide('ar', action, reason, rejectRunId);
+          decisions.push({ runId: rejectRunId, id, action, reason });
+          await reloadApprovals('ar', action, rejectRunId);
+          const { rows } = await db.query(
+            `SELECT action, decision_log_id FROM public.fieldops_supervisor_decisions
+              WHERE organization_id = $1 AND resource_type = 'route_run' AND resource_id = $2`,
+            [organizationId, rejectRunId],
+          );
+          expect(rows).toEqual([{ action, decision_log_id: id }]);
+          await expect(page.getByText(rejectReference, { exact: true })).toBeVisible();
+          await expect(page.getByText(AR_STRINGS.supervisorQueue.reviewStates[action], { exact: true }).first()).toBeVisible();
+        }
+        const rejectionReason = 'The revised arrival misses the receiving window.';
+        const rejectionId = await decide('ar', 'reject', rejectionReason, rejectRunId);
+        decisions.push({ runId: rejectRunId, id: rejectionId, action: 'reject', reason: rejectionReason });
+        await reloadApprovals('ar', 'reject', rejectRunId);
+        await expect(page.getByText(rejectReference, { exact: true })).toHaveCount(0);
+        await expect(page.getByText(AR_STRINGS.supervisorQueue.empty, { exact: true })).toBeVisible();
+
+        evidence.proofReadback = await assertSupervisorHistory(db, organizationId, supervisor, decisions,
+          approvalId, rejectRunId, rejectionId);
       } finally {
         await db.end();
       }
@@ -2684,4 +2684,63 @@ async function expectPreShiftHeader(page: Page, db: Client, routeRunId: string, 
   expect(header).toContain(routeCode);
   await expect(page.getByText(header, { exact: true })).toBeVisible();
   await expect(page.getByText(routeRunId, { exact: false })).toHaveCount(0);
+}
+
+type SupervisorAction = keyof typeof EN_STRINGS.supervisorQueue.actions;
+type SupervisorState = 'pending' | SupervisorAction;
+type SupervisorDecision = { runId: string; id: string; action: SupervisorAction; reason: string };
+
+async function assertSupervisorReads(queue: Response, tasks: Response, state: SupervisorState, runId: string) {
+  const itemId = `run:${runId}`;
+  const reference = `RUN-${runId.slice(0, 8)}`;
+  const closed = state === 'approve' || state === 'reject';
+  expect(queue.status(), 'supervisor queue read').toBe(200);
+  expect(await queue.json()).toMatchObject({
+    can_decide: true,
+    active_id: closed ? null : itemId,
+    queue: closed ? [] : [{ id: itemId, kind: 'route_change', ref: reference,
+      reviewState: state === 'pending' ? null : state }],
+  });
+  expect(tasks.status(), 'supervisor tasks read').toBe(200);
+  const entries: DriverTask[] = await tasks.json();
+  expect(entries.map(task => task.task_id)).toEqual(closed ? [] : [itemId]);
+}
+
+async function assertSupervisorHistory(
+  db: Client, organizationId: string, supervisor: Supervisor, decisions: SupervisorDecision[],
+  approvalId: string, rejectRunId: string, rejectionId: string,
+) {
+  const { routeRunId, controlRouteRunId, controlOrganizationId } = supervisor;
+  const runIds = [routeRunId, rejectRunId, controlRouteRunId];
+  expect(new Set(decisions.map(decision => decision.id)).size).toBe(6);
+  const { rows: audit } = await db.query(
+    `SELECT id, organization_id, resource_id, decision_outcome, decision_reason, timestamp AS recorded_at,
+            decision_inputs->>'actor_user_id' AS actor_user_id
+       FROM public.decision_log
+      WHERE resource_id = ANY($1::uuid[]) AND resource_type = 'route_run'
+        AND decision_category = 'fieldops_supervisor_decision'
+      ORDER BY timestamp`,
+    [runIds],
+  );
+  expect(audit).toEqual(decisions.map(({ runId, id, action, reason }) => ({
+    id, organization_id: organizationId, resource_id: runId, actor_user_id: supervisor.id,
+    decision_outcome: action, decision_reason: reason, recorded_at: expect.any(Date),
+  })));
+  const { rows: state } = await db.query(
+    `SELECT r.id, r.organization_id, r.status, d.action, d.decision_log_id
+       FROM public.route_runs r LEFT JOIN public.fieldops_supervisor_decisions d
+         ON d.organization_id = r.organization_id AND d.resource_id = r.id AND d.resource_type = 'route_run'
+      WHERE r.id = ANY($1::uuid[])
+      ORDER BY array_position($1::uuid[], r.id)`,
+    [runIds],
+  );
+  expect(state).toEqual([
+    { id: routeRunId, organization_id: organizationId, status: 'pending_review',
+      action: 'approve', decision_log_id: approvalId },
+    { id: rejectRunId, organization_id: organizationId, status: 'pending_review',
+      action: 'reject', decision_log_id: rejectionId },
+    { id: controlRouteRunId, organization_id: controlOrganizationId, status: 'pending_review',
+      action: null, decision_log_id: null },
+  ]);
+  return { route_run_id: state[1].id, decision_log_id: state[1].decision_log_id };
 }

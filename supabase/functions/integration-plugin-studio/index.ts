@@ -11,6 +11,7 @@ import {
   logStructured,
   parseRequestBody,
   readEnv,
+  recordFailureDiagnostic,
   resolveCorrelationId,
   resolveSupabaseUrl,
   resolveTraceContext,
@@ -1495,6 +1496,26 @@ const persistOperationReport = async (
   return asRecord(data);
 };
 
+const persistFailureOperationReport = async (
+  userClient: ReturnType<typeof createClient>,
+  correlationId: string,
+  report: JsonRecord,
+): Promise<{ persisted: boolean; report: JsonRecord | null }> => {
+  const outcome = await recordFailureDiagnostic({
+    service: SERVICE_NAME,
+    correlationId,
+    recordKind: "plugin_studio_operation_report",
+    write: () => userClient.rpc("ui_create_mapping_operation_report_v1", {
+      p_report: report,
+    }),
+    logger: logStructured,
+  });
+  return {
+    persisted: outcome.persisted,
+    report: outcome.persisted ? asRecord(outcome.data) : null,
+  };
+};
+
 const assertCapability = async (
   userClient: ReturnType<typeof createClient>,
   capabilityKey: string,
@@ -1728,9 +1749,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const supabaseUrl = resolveSupabaseUrl(SUPABASE_URL);
   const userClient = createUserClient(supabaseUrl, token);
   const studioResponse = async (
-    status: number, payload: JsonRecord, responseOrigin: string | null,
+    status: number, rawPayload: JsonRecord, responseOrigin: string | null,
     responseCorrelationId: string, responseTrace: { traceparent?: string; tracestate?: string | null },
+    extra?: JsonRecord,
   ): Promise<Response> => {
+    const payload = extra ? { ...rawPayload, ...extra } : rawPayload;
     try {
       const projected = await projectStudioPayload(userClient, payload);
       return jsonResponse(status, projected, responseOrigin, responseCorrelationId, responseTrace);
@@ -1754,6 +1777,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const organizationId = maybeUuid(body.organization_id);
   let completedReview: JsonRecord | null = null;
+  let completedNormalizedContract: NormalizedContract | null = null;
 
   try {
     if (endpoint === "test_status") {
@@ -1892,6 +1916,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         userClient, body, artifact, organizationId, normalizedContract, mappingSuggestion,
       );
       completedReview = review;
+      completedNormalizedContract = normalizedContract;
 
       if (endpoint === "preview") {
         return studioResponse(
@@ -1917,8 +1942,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
 
       if (artifact === "tabular_import" && !directAllowed) {
-        const report = await persistOperationReport(
+        const { persisted: reportPersisted, report } = await persistFailureOperationReport(
           userClient,
+          correlationId,
           buildOperationReportPayload({
             artifact,
             saveMode: "direct",
@@ -1930,7 +1956,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             normalizedContract,
             errorMessage: "Direct save requires mappings.write for tabular_import.",
           }),
-        ).catch(() => null);
+        );
 
         return studioResponse(
           400,
@@ -1940,6 +1966,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             artifact,
             review,
             report,
+            report_persisted: reportPersisted,
             error: {
               code: "mapping_studio.save.capability_denied",
               message: "Direct save requires mappings.write for tabular_import.",
@@ -1953,8 +1980,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
 
       if (!recommendedSaveMode) {
-        const report = await persistOperationReport(
+        const { persisted: reportPersisted, report } = await persistFailureOperationReport(
           userClient,
+          correlationId,
           buildOperationReportPayload({
             artifact,
             saveMode: "direct",
@@ -1966,7 +1994,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             normalizedContract,
             errorMessage: "No eligible save mode is available for this user and artifact.",
           }),
-        ).catch(() => null);
+        );
 
         return studioResponse(
           403,
@@ -1976,6 +2004,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             artifact,
             review,
             report,
+            report_persisted: reportPersisted,
             error: {
               code: "mapping_studio.save.no_mode",
               message: "No eligible save mode is available for this user and artifact.",
@@ -1991,8 +2020,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const reviewSummary = asRecord((review as JsonRecord).review_summary);
       const blockingCount = Number(reviewSummary?.blocking_count ?? 0) || 0;
       if (blockingCount > 0) {
-        const report = await persistOperationReport(
+        const { persisted: reportPersisted, report } = await persistFailureOperationReport(
           userClient,
+          correlationId,
           buildOperationReportPayload({
             artifact,
             saveMode: recommendedSaveMode as "direct" | "draft",
@@ -2004,7 +2034,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             normalizedContract,
             errorMessage: "Submit blocked by review diagnostics.",
           }),
-        ).catch(() => null);
+        );
 
         return studioResponse(
           400,
@@ -2014,6 +2044,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             artifact,
             review,
             report,
+            report_persisted: reportPersisted,
             error: {
               code: "mapping_studio.review.blocked",
               message: "Submit blocked by review diagnostics.",
@@ -2161,35 +2192,30 @@ Deno.serve(async (req: Request): Promise<Response> => {
       error: "Studio request failed",
     });
 
+    let reportPersisted: boolean | null = null;
     if (artifact && completedReview && endpoint !== "test_request" && endpoint !== "test_status") {
-      try {
-        const normalizedContract = artifact === "tabular_import"
-          ? null
-          : (asRecord(body.normalized_contract)
-            ? (body.normalized_contract as NormalizedContract)
-            : normalizeContract(body));
-        await persistOperationReport(
-          userClient,
-          buildOperationReportPayload({
-            artifact,
-            saveMode: (asString(body.save_mode).toLowerCase() === "draft" ? "draft" : "direct"),
-            status: "failed",
-            organizationId,
-            correlationId,
-            review: completedReview,
-            result: null,
-            normalizedContract,
-            errorMessage: message,
-          }),
-        );
-      } catch (_persistError) {
-        // Best effort only; report persistence must never hide the original failure.
-      }
+      const reportOutcome = await persistFailureOperationReport(
+        userClient,
+        correlationId,
+        buildOperationReportPayload({
+          artifact,
+          saveMode: (asString(body.save_mode).toLowerCase() === "draft" ? "draft" : "direct"),
+          status: "failed",
+          organizationId,
+          correlationId,
+          review: completedReview,
+          result: null,
+          normalizedContract: completedNormalizedContract,
+          errorMessage: message,
+        }),
+      );
+      reportPersisted = reportOutcome.persisted;
     }
 
     return studioResponse(status, buildErrorEnvelope({ status, code, message,
       correlationId, traceId: trace.trace_id ?? null,
       details: getHttpErrorDetails(error, { endpoint }),
-    }), origin, correlationId, trace);
+    }), origin, correlationId, trace,
+      reportPersisted === null ? undefined : { report_persisted: reportPersisted });
   }
 });

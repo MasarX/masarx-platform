@@ -229,6 +229,7 @@ test('hosted nightly partitions extended suites exactly 1-to-1 across the 2 shar
     'FieldOps PWA',
     'Seed Console V2 live-readiness fixture',
     'Console V2 backend E2E',
+    'Verify Console V2 exception event',
     'Console V2 visual',
   ]);
   expect(shardSummaries['portal-fieldops-v2']).toContain('portal portal-smoke.spec.ts:7 passed\n');

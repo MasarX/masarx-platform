@@ -9,6 +9,8 @@ const path = require('node:path');
 const { fileURLToPath, URL } = require('node:url');
 const { promisify } = require('node:util');
 
+require('../../scripts/ci-hosted/test-selection-guard.cjs').guardJestRetries(globalThis);
+
 function deny(operation) {
   throw new Error(`Jest isolation: blocked ${operation}`);
 }

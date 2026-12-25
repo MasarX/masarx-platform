@@ -158,6 +158,8 @@ const messages = {
       ms2: '{ms}ms',
       completed: 'Completed',
       needsAttention: 'Needs attention',
+      unclassifiedFailure: 'Unclassified failure',
+      failedWithHttpStatus: 'Needs attention · HTTP {status}',
       requestAndResponseSummary: 'Request and response summary',
       summaryTabs: 'Summary tabs',
       request: 'Request',

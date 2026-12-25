@@ -52,6 +52,9 @@ module.exports = {
       boxShadow: {
         soft: "var(--ui-shadow-soft)"
       },
+      transitionDuration: {
+        DEFAULT: "var(--ui-dur-base)"
+      },
       keyframes: {
         "fade-in": {
           "0%": { opacity: "0" },
@@ -91,15 +94,16 @@ module.exports = {
         }
       },
       animation: {
-        "fade-in": "fade-in 220ms ease-out",
-        "fade-up": "fade-up 240ms ease-out",
-        "slide-up": "slide-up 240ms ease-out",
-        "slide-down": "slide-down 200ms ease-in forwards",
-        "scale-in": "scale-in 200ms ease-out",
+        "fade-in": "fade-in var(--ui-dur-base) ease-out",
+        "drawer-fade-in": "fade-in var(--ui-dur-drawer) ease-out",
+        "fade-up": "fade-up var(--ui-dur-base) ease-out",
+        "slide-up": "slide-up var(--ui-dur-drawer) ease-out",
+        "slide-down": "slide-down var(--ui-dur-drawer) ease-in forwards",
+        "scale-in": "scale-in var(--ui-dur-base) ease-out",
         "pulse-dot": "pulse-dot 1.5s ease-in-out infinite",
         "shimmer": "shimmer 2s ease-in-out infinite",
-        "slide-in-right": "slide-in-right 200ms ease-out",
-        "slide-out-right": "slide-out-right 150ms ease-in forwards"
+        "slide-in-right": "slide-in-right var(--ui-dur-drawer) ease-out",
+        "slide-out-right": "slide-out-right var(--ui-dur-drawer) ease-in forwards"
       }
     }
   }

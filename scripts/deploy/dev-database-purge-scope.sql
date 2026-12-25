@@ -251,6 +251,17 @@ SELECT (SELECT count(*) FROM fixture_events) <= :scope_rows
   AND (SELECT count(*) FROM scope_relations) <= :scope_rows
   AND (SELECT count(*) FROM subject_events) <= :scope_rows
   AND (SELECT count(*) FROM young_scopes) <= :scope_rows AS scope_complete,
+  -- Name the same seven sets for the refusal, never their rows. Each set stops at
+  -- one row past the limit, so a larger size only shows that the limit was reached.
+  jsonb_build_object('section', 'stop', 'reason', 'fixture-scope-limit', 'scope_rows', :scope_rows,
+    'inputs', jsonb_build_object(
+      'fixture_events', (SELECT count(*) FROM fixture_events),
+      'tenant_children', (SELECT count(*) FROM tenant_children),
+      'fixture_senders', (SELECT count(*) FROM fixture_senders),
+      'identity_history', (SELECT count(*) FROM identity_history),
+      'scope_relations', (SELECT count(*) FROM scope_relations),
+      'subject_events', (SELECT count(*) FROM subject_events),
+      'young_scopes', (SELECT count(*) FROM young_scopes))) AS scope_limit_stop,
   NOT EXISTS (SELECT 1 FROM fixture_events WHERE id IS NULL OR id = :'unowned'::uuid)
   AND NOT EXISTS (SELECT 1 FROM tenant_children WHERE id IS NULL OR id::uuid = :'unowned'::uuid)
   AND NOT EXISTS (SELECT 1 FROM fixture_senders WHERE id IS NULL OR id::uuid = :'unowned'::uuid)
@@ -492,7 +503,7 @@ SELECT (SELECT count(*) FROM fixture_events) <= :scope_rows
 \gset
 \if :scope_complete
 \else
-\echo '{"section":"stop","reason":"fixture-scope-limit"}'
+\echo :scope_limit_stop
 ROLLBACK;
 DO $$ BEGIN RAISE EXCEPTION 'DEV purge refused'; END $$;
 \endif

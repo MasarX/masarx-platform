@@ -308,6 +308,26 @@ describe('integrations helpers EN/AR localization', () => {
       ok: false,
       message: 'لم يُنفَّذ أي تشغيل بعد',
     });
+
+    const missingFailureClass = [{ name: 'parse_payload', ok: false, ms: 4 }];
+    expect(buildHelperEnvelope(missingFailureClass, 4, 'auto').body).toMatchObject({
+      accepted: false,
+      status: null,
+      failure_classification: 'unclassified',
+      message: 'Unclassified failure',
+    });
+    expect(buildHelperEnvelope(missingFailureClass, 4, 'auto', arT).body).toMatchObject({
+      accepted: false,
+      status: null,
+      failure_classification: 'unclassified',
+      message: 'فشل غير مصنّف',
+    });
+    expect(buildTesterEnvelope(missingFailureClass, 4, 'auto', arT).body).toMatchObject({
+      accepted: false,
+      status: null,
+      failure_classification: 'unclassified',
+      message: 'فشل غير مصنّف',
+    });
   });
 
   it.each(REPLAY_TOAST_CASES)(

@@ -79,6 +79,8 @@ assert.equal(cookieDiagnostic.includes('synthetic-cookie') || cookieDiagnostic.i
 // Email forms (#2215): an underscore in the local part, a percent-encoded @ and internationalized or punycode domains
 // are redacted whole.
 const mailbox = ['synthetic', 'driver'].join('.');
+const encodedMailbox = encodeURIComponent(encodeURIComponent(`${mailbox}@example.invalid`));
+assert.equal(sanitize(`?email=${encodedMailbox}&page=2`, []), '?email=[REDACTED_EMAIL]&page=2');
 for (const email of [`${['synthetic', 'driver'].join('_')}@example.invalid`, `${mailbox}%40example.invalid`, `${mailbox}%40example.invalid`.toUpperCase(), `${mailbox}@bücher.example`,
   `${mailbox}@пример.испытание`, `${mailbox}@example.xn--80akhbyknj4f`, `${mailbox}@xn--bcher-kva.example`]) {
   assert.equal(sanitize(`GET /functions/v1/synthetic?email=${email}&page=2 for ${email}.`, []),
@@ -94,6 +96,7 @@ const overlapCases = [
   ['opaque suffix', `${mailbox}@example.invalid/${'x'.repeat(25)}A4`],
   ['overlapping domains', `a@bücher.example@${emailDomain}`],
   ['encoded overlap', `a%40bücher.example%40${emailDomain}`],
+  ['mixed encoding', `a%40bücher.example%2540${emailDomain}`],
   ['local punctuation', `first!last@${emailDomain}`],
   ['Unicode mailbox', `سائق.${mailbox}@${emailDomain}`],
 ];
@@ -168,6 +171,9 @@ try {
 // runner cannot fail a linear rule. The secret at the end of each line must still be redacted.
 const tail = ['synthetic', 'tail', 'value'].join('-');
 const sqlCases = [
+  ['quoted assignment', `password = 'a''b''${tail}'`],
+  ['assignment in quoted text', `EXECUTE 'SELECT example(password => ''a''''${tail}'')'`],
+  ['single-quoted statement', `set_config('application_name', 'text with crypt(''${tail}'')', false)`],
   ['dollar-quoted text', `set_config('application_name', $text$crypt('${tail}')$text$, false)`],
   ['double-quoted identifier', `set_config("crypt('${tail}')", 'setting', false)`],
   ['nested calls in quoted text', `set_config('application_name', set_config('application_name', $text$crypt('${tail}')$text$, false), false)`],
@@ -187,6 +193,7 @@ const tags = (prefix, length) => Array.from({ length: Math.ceil(length / 6) }, (
 const longLines = [
   ['credential name', length => `${fill('a.', length)} token=${tail}`],
   ['credential names', length => `${fill('key.', length)} token=${tail}`],
+  ['quoted assignment', length => `password = '${fill("a''b", length)}${tail}'`],
   ['URL userinfo', length => `http://${fill(':a', length)} https://user:${tail}@example.invalid/`],
   ['JWT', length => `${fill('eyJ-', length)} ${jwt}`, jwt],
   ['query parameter', length => `${fill('?a', length)} https://example.invalid/?signature=${tail}`],
@@ -199,6 +206,7 @@ const longLines = [
   ['call dollar tags', length => `SELECT crypt(${tags('', length)}\nSELECT crypt('${tail}');`],
   ['repeated dollar tags', length => `SELECT crypt(${fill('$tag$value$tag$, ', length)} '${tail}');`],
   ['mailbox and domain runs', length => `a@${fill('a.1', length)} ${fill('a%40', length)} token=${tail}`],
+  ['encoded separators', length => `${fill('a%2540', length)}${encodedMailbox}`, mailbox],
 ];
 const fastest = line => Math.min(...[0, 1, 2].map(() => {
   const started = process.hrtime.bigint();

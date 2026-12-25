@@ -215,6 +215,7 @@ export async function ShipmentAmendCancelPage({
       const actionOptions = normalizeOptions(recordValue(optionsData));
       const operationState = actionOptions.operations?.[operation as keyof NonNullable<ShipmentAmendCancelOptions["operations"]>];
       if (operationState?.allowed !== true) {
+        if (operationState?.reason === "shipment_route_frozen") revalidatePath(baseHref);
         return {
           status: "error",
           message: isShipmentOperation(operation)
@@ -280,6 +281,10 @@ export async function ShipmentAmendCancelPage({
       const payload = recordValue(data);
       const responseError = recordValue(payload?.error);
       if (payload?.ok === false || responseError) {
+        if (responseError?.code === "shipment_route_frozen") {
+          revalidatePath(baseHref);
+          return { status: "error", message: t("blockedRouteFrozen") };
+        }
         return {
           status: "error",
           message: formatUiError(responseError, t("amendCancelFailedMessage")),

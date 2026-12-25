@@ -123,6 +123,33 @@ test('the signed-in workflow runs tenant invitations using the shared backend, b
   }, () => require('../../../playwright.tenant-invite.config.ts'));
 });
 
+test('Portal tracking opens on a fresh sender page and waits for the seeded card', () => {
+  const spec = read('tests/e2e/portal-tracking-flow.spec.ts');
+  const steps = [
+    'await strictPortalSenderSignIn(context, "rows")',
+    'new URL(route, signInPage.url())',
+    'await signInPage.close()',
+    'const page = await context.newPage()',
+    'page.goto(target.href,',
+    'input.fill(reference)',
+    'submit.click()',
+    'expect(card.getByText(reference, { exact: true })).toBeVisible()',
+    'expect(cardStatus).toHaveText(PENDING_AR)',
+  ];
+  let cursor = 0;
+  for (const step of steps) {
+    const index = spec.indexOf(step, cursor);
+    expect({ step, found: index >= cursor }).toEqual({ step, found: true });
+    cursor = index + step.length;
+  }
+});
+
+test('Portal shipment list assertions reach Playwright without a blanket catch', () => {
+  const spec = read('tests/e2e/portal-signed-in-coverage.spec.ts');
+  expect(spec).toContain('await expect(content).toBeVisible()');
+  expect(spec).not.toMatch(/\bcatch\s*[({]|ROUTE_ASSERTION_FAILED/);
+});
+
 test('uploads masked Portal evidence and the checkpoint trace after a browser failure', () => {
   const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
   const upload = workflow.jobs.fieldops.steps.find((step) => step.name === 'Upload Portal sender journey evidence');
@@ -185,9 +212,67 @@ test('the signed-in workflow selects Console V2 live readiness and uploads its r
   expect(readiness.env.E2E_CONSOLE_LIVE).toBe('1');
   expect(readiness.run).toContain('node scripts/ci-hosted/console-v2-readiness-fixture.cjs');
   expect(readiness.run).toContain('test -c scripts/ci-hosted/playwright.console-live.config.cjs');
+  expect(readiness.run).toMatch(/unset [^\n]*DATABASE_URL[^\n]*SUPABASE_SERVICE_ROLE_KEY[\s\S]*playwright\.console-live\.config\.cjs\s+node scripts\/ci-hosted\/console-v2-readiness-fixture\.cjs verify-exception\s*$/);
+  const map = steps.find((step) => step.name === 'Upload Console V2 tracking map screenshots');
+  expect(map.if).toContain("steps.console_readiness.outcome == 'success'");
+  const { projects } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');
+  expect(map.with.path.trim().split('\n')).toEqual(projects.map(({ name }) =>
+    '${{ runner.temp }}/console-v2-readiness-results/*/tracking-map-' + name + '.png',
+  ));
+  expect(map.with['include-hidden-files']).toBe(false);
+  expect(map['continue-on-error']).toBe(true);
+  expect(steps[steps.indexOf(map) + 1]).toMatchObject({
+    if: "always() && steps." + map.id + ".outcome == 'failure'", run: 'exit 1',
+  });
+  expect(map.with['if-no-files-found']).toBe('error');
+  expect(map.with['retention-days']).toBe(1);
   const upload = steps.find((step) => step.name === 'Upload Console V2 readiness results');
   expect(upload.if).toContain("steps.console_readiness.outcome == 'failure'");
   expect(upload.with.path).toBe('${{ runner.temp }}/console-v2-readiness.json');
+});
+
+test('readback requires the exact event from the Events tab and both saved resolution fields', async () => {
+  const { randomUUID } = require('node:crypto');
+  const { mkdtempSync, writeFileSync, rmSync } = require('node:fs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'exception-event-'));
+  const manifest = path.join(dir, 'manifest.json');
+  const event = {
+    id: randomUUID(), task_id: randomUUID(), actor_user_id: randomUUID(), event_type: 'status_changed',
+    to_status: 'completed', action: 'reattempt', notes: 'Confirmed delivery',
+  };
+  const db = { connect: jest.fn(), query: jest.fn(), end: jest.fn() };
+  jest.doMock('pg', () => ({ Client: jest.fn(() => db) }));
+  try {
+    writeFileSync(manifest, JSON.stringify({
+      dispatch: { operator: { id: event.actor_user_id } }, exception: { id: event.task_id, notes: event.notes },
+    }));
+    await jest.isolateModulesAsync(async () => {
+      const { verifyExceptionEvent } = require('../../../scripts/ci-hosted/console-v2-readiness-fixture.cjs');
+      const verify = () => verifyExceptionEvent({}, manifest);
+      await expect(verify()).rejects.toMatchObject({ code: 'ENOENT' });
+      for (const invalid of [event.id + 'x', 'z'.repeat(36)]) {
+        writeFileSync(manifest + '.event-id', invalid);
+        await expect(verify()).rejects.toMatchObject({ code: 'ERR_ASSERTION' });
+        expect(existsSync(manifest + '.event-id')).toBe(false);
+      }
+      expect(db.connect).not.toHaveBeenCalled();
+      writeFileSync(manifest + '.event-id', event.id);
+      db.query.mockResolvedValueOnce({ rows: [event] });
+      await verify();
+      expect(existsSync(manifest + '.event-id')).toBe(false);
+      expect(db.query).toHaveBeenCalledWith(expect.stringContaining('WHERE id = $1 AND task_id = $2'), [event.id, event.task_id]);
+      for (const rows of [[], ...Object.keys(event).map(key => [{ ...event, [key]: 'different' }])]) {
+        writeFileSync(manifest + '.event-id', event.id);
+        db.query.mockResolvedValueOnce({ rows });
+        await expect(verify()).rejects.toMatchObject({ code: 'ERR_ASSERTION' });
+      }
+      expect(existsSync(manifest + '.event-id')).toBe(false);
+      expect(db.end).toHaveBeenCalledTimes(db.connect.mock.calls.length);
+    });
+  } finally {
+    jest.dontMock('pg');
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('includes the signed-in journey and both Android lanes in the full CI gate', () => {

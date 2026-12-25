@@ -313,8 +313,8 @@ if (require.main === module) {
   else if (process.argv[2] === 'env') {
     const values = stackEnvironment(JSON.parse(fs.readFileSync(0, 'utf8')));
     for (const [key, value] of Object.entries(values)) console.log(key + '=' + value);
-  } else if (['console-readiness', 'browser-accounts'].includes(process.argv[2])) {
-    const { seedReadinessFixture, reportFixtureFailure } = require('../ci-hosted/console-v2-readiness-fixture.cjs');
+  } else if (['console-readiness', 'verify-exception', 'browser-accounts'].includes(process.argv[2])) {
+    const { seedReadinessFixture, verifyExceptionEvent, reportFixtureFailure } = require('../ci-hosted/console-v2-readiness-fixture.cjs');
     const manifest = process.argv[3];
     if (!manifest || path.dirname(manifest) !== process.env.NIGHTLY_JOB) {
       throw new Error('Browser auth manifest must be inside the nightly job directory');
@@ -326,7 +326,10 @@ if (require.main === module) {
         console.error(error.message);
         process.exitCode = 1;
       });
-    } else seedReadinessFixture(stackEnvironment(status), manifest).catch(reportFixtureFailure);
+    } else {
+      const operation = process.argv[2] === 'verify-exception' ? verifyExceptionEvent : seedReadinessFixture;
+      operation(stackEnvironment(status), manifest).catch(reportFixtureFailure);
+    }
   } else if (process.argv[2] === 'wait') {
     waitForWeb(process.argv[3]).catch(error => { console.error(error.message); process.exitCode = 1; });
   } else throw new Error('Unknown nightly fixture command');

@@ -52,6 +52,9 @@
   --ui-radius-control: 10px;
   --ui-radius-panel: 18px;
   --ui-layout-max-width: 100%;
+  --ui-dur-fast: 100ms;
+  --ui-dur-base: 160ms;
+  --ui-dur-drawer: 220ms;
 }
 
 :root[data-theme="dark"] {

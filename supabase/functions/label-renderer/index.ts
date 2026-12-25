@@ -85,6 +85,8 @@ interface LeaseRequest {
 interface LabelJob {
   id: string;
   organization_id: string;
+  last_attempt_at?: string;
+  lease_expires_at?: string;
   client_id: string | null;
   shipment_id: string | null;
   shipment_box_id: string | null;
@@ -3034,9 +3036,9 @@ const buildFallbackPdf = async (
 
 const completeProcessedLabelJobs = async (
   client: ReturnType<typeof ensureSupabase>,
+  leasedJobs: LabelJob[],
   results: LabelJobProcessResult[],
 ) => {
-  if (results.length === 0) return;
   const payload = results.map((result) => ({
     job_id: result.job_id,
     status: result.status === "ok" ? "succeeded" : "failed",
@@ -3046,11 +3048,37 @@ const completeProcessedLabelJobs = async (
       result.metadata && typeof result.metadata === "object" ? result.metadata : {},
     error_reason: result.status === "ok" ? null : result.error ?? "label_render_failed",
   }));
-  const { error } = await client.rpc("complete_label_jobs", {
-    p_results: payload,
-  });
-  if (error) {
-    throw error;
+  const attempts = results.some((result) => result.status === "failed") ? 2 : 1;
+  // Older databases reject the envelope. Never downgrade a guarded write to a legacy array.
+  const p_results = attempts === 1 ? payload : {
+    leased_results_v1: payload.map((result, index) => {
+      const job = leasedJobs[index];
+      return {
+        ...result,
+        expected_lease: job.id === result.job_id ? {
+          attempts: job.attempts,
+          last_attempt_at: job.last_attempt_at,
+          lease_expires_at: job.lease_expires_at,
+        } : null,
+      };
+    }),
+  };
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      if (attempt > 1) await sleep(100);
+      const { error } = await client.rpc("complete_label_jobs", { p_results });
+      if (error) throw error;
+      return null;
+    } catch (error) {
+      if (attempts === 1) throw error;
+      const retry = attempt < attempts;
+      for (const result of results) {
+        logRenderer(retry ? "warn" : "error", retry ? "complete_label_jobs_retry" : "complete_label_jobs_failed", {
+          job_id: result.job_id, attempt, stage: "complete_label_jobs", error,
+        });
+      }
+      if (!retry) return rendererInternalErrorBody(error);
+    }
   }
 };
 
@@ -3066,7 +3094,6 @@ type LabelJobProcessResult = {
 
 type ProcessLabelJobOptions = {
   onPdfBytes?: (filePath: string, bytes: Uint8Array) => void;
-  completeInDb?: boolean;
 };
 
 type RenderAndUploadResult = LabelJobProcessResult;
@@ -3348,9 +3375,7 @@ const processLabelJob = async (
   typedJob: LabelJob,
   correlationId: string,
   integration: IntegrationContext,
-  options: ProcessLabelJobOptions = {},
 ): Promise<LabelJobProcessResult> => {
-  const completeInDb = options.completeInDb !== false;
   const startedAt = performance.now();
   try {
     const composeStart = performance.now();
@@ -3371,16 +3396,6 @@ const processLabelJob = async (
         ...failure,
         timings: { compose_ms: composeMs, total_ms: totalMs },
       };
-      if (completeInDb) {
-        await completeProcessedLabelJobs(client, [{
-          status: "failed",
-          job_id: typedJob.id,
-          file_url: null,
-          file_size_bytes: null,
-          metadata: errorMetadata,
-          ...failure,
-        }]);
-      }
       return {
         status: "failed",
         job_id: typedJob.id,
@@ -3398,7 +3413,6 @@ const processLabelJob = async (
       integration,
       composedPayload,
       composeMs,
-      options,
     );
 
     const metadata = (renderResult.metadata && typeof renderResult.metadata === "object")
@@ -3406,16 +3420,6 @@ const processLabelJob = async (
       : { correlation_id: correlationId, stage: "render_upload", error: renderResult.error ?? "label_render_failed" };
 
     if (renderResult.status === "ok") {
-      if (completeInDb) {
-        await completeProcessedLabelJobs(client, [{
-          status: "ok",
-          job_id: typedJob.id,
-          file_url: renderResult.file_url,
-          file_size_bytes: renderResult.file_size_bytes,
-          metadata,
-          error: null,
-        }]);
-      }
       return {
         status: "ok",
         job_id: typedJob.id,
@@ -3427,16 +3431,6 @@ const processLabelJob = async (
     }
 
     const errorReason = renderResult.error ?? "label_render_failed";
-    if (completeInDb) {
-      await completeProcessedLabelJobs(client, [{
-        status: "failed",
-        job_id: typedJob.id,
-        file_url: null,
-        file_size_bytes: null,
-        metadata,
-        error: errorReason,
-      }]);
-    }
     return {
       status: "failed",
       job_id: typedJob.id,
@@ -3448,20 +3442,6 @@ const processLabelJob = async (
     };
   } catch (err) {
     const failure = rendererFailure("label_render_failed", err);
-    if (completeInDb) {
-      try {
-        await completeProcessedLabelJobs(client, [{
-          status: "failed",
-          job_id: typedJob.id,
-          file_url: null,
-          file_size_bytes: null,
-          metadata: { stage: "unhandled", ...failure },
-          ...failure,
-        }]);
-      } catch (_err) {
-        // ignore
-      }
-    }
     return {
       status: "failed",
       job_id: typedJob.id,
@@ -6159,11 +6139,32 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     await assertLabelBucketAvailable();
 
-    if (leasedJobs.length === 1 && maxJobs === 1) {
-      const result = await processLabelJob(client, leasedJobs[0], correlationId, integration, {
-        completeInDb: false,
-      });
-      await completeProcessedLabelJobs(client, [result]);
+    const jobsStart = performance.now();
+    const results = await mapWithConcurrency(leasedJobs, jobConcurrency, (job) =>
+      processLabelJob(client, job, correlationId, integration)
+    );
+    const completionError = await completeProcessedLabelJobs(client, leasedJobs, results);
+    const single = leasedJobs.length === 1 && maxJobs === 1;
+    if (completionError) {
+      const jobs = results.map((result) => ({
+        job_id: result.job_id,
+        status: result.status,
+        reason: result.error,
+        error_class: result.error_class,
+        state_persisted: false,
+      }));
+      return withCors(new Response(JSON.stringify({
+        ...completionError,
+        ...(single ? jobs[0] : { status: "failed", mode: "worker", jobs }),
+        state_persisted: false,
+        counts: { state_not_persisted: jobs.length },
+      }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      }), corsHeaders);
+    }
+    if (single) {
+      const result = results[0];
       if (result.status === "ok") {
         return withCors(new Response(JSON.stringify({
           status: "ok",
@@ -6178,6 +6179,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
       return withCors(new Response(JSON.stringify({
         status: "failed",
+        state_persisted: true,
         job_id: result.job_id,
         reason: result.error ?? "label_render_failed",
         error_class: result.error_class,
@@ -6187,13 +6189,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }), corsHeaders);
     }
 
-    const jobsStart = performance.now();
-    const results = await mapWithConcurrency(leasedJobs, jobConcurrency, async (job) => {
-      return await processLabelJob(client, job, correlationId, integration, {
-        completeInDb: false,
-      });
-    });
-    await completeProcessedLabelJobs(client, results);
     const jobsMs = performance.now() - jobsStart;
     const totalMs = performance.now() - overallStart;
 
@@ -6223,13 +6218,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
         leased: leasedJobs.length,
         ok: okCount,
         failed: failedCount,
+        state_not_persisted: 0,
       },
       timings: {
         lease_ms: leaseMs,
         jobs_ms: jobsMs,
         total_ms: totalMs,
       },
-      jobs: results,
+      jobs: results.map((result) => ({ ...result, state_persisted: true })),
     }), {
       status: 200,
       headers: { "content-type": "application/json" },

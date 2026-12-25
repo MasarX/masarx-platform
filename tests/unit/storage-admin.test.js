@@ -161,6 +161,20 @@ describe('storage-admin helper', () => {
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 
+  test('signed PDF verification returns the bytes used to measure the response', async () => {
+    const { verifySignedUrl } = require('../integration/workflows/helpers/label-print-helpers');
+    const bytes = Uint8Array.of(37, 80, 68, 70, 0, 255);
+    global.fetch.mockResolvedValueOnce(makeResponse(200, bytes, { 'content-type': 'application/pdf' }));
+
+    const signed = await verifySignedUrl('https://example.test/labels/bundle.pdf');
+
+    expect(signed.status).toBe(200);
+    expect(signed.contentType).toBe('application/pdf');
+    expect(signed.contentLength).toBe(bytes.byteLength);
+    expect(new Uint8Array(signed.bytes)).toEqual(bytes);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
   test('signed URL helper reads the retained body after storage consumes the response', async () => {
     const { generateSignedUrl } = require('../integration/workflows/helpers/label-print-helpers');
     const previous = process.env.SUPABASE_URL;

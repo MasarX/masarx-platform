@@ -54,6 +54,15 @@ describe('ExceptionsModule · NDR recommendation + task_events wiring', () => {
     expect(firstArgs?.dispatch_exception_reason).toBeTruthy();
   });
 
+  it('recommends from the narrow fields of a live task row that carries no metadata', async () => {
+    const row = { ...exceptionTaskRows[0], metadata: undefined, dispatch_exception_reason: 'cod_discrepancy' };
+    LIST_TASKS_SPY.mockResolvedValue([row]);
+    renderWithProviders(<ExceptionsModule />, { identity: exceptionReturnOperatorIdentity });
+    await waitFor(() => {
+      expect(NDR_SPY.mock.calls[0]?.[0]).toMatchObject({ dispatch_exception_reason: 'cod_discrepancy' });
+    });
+  });
+
   it('renders a Recommended chip for at least one row', async () => {
     renderWithProviders(<ExceptionsModule />, {
       locale: 'en',

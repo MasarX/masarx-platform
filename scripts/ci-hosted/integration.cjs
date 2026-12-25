@@ -3,13 +3,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomBytes, randomUUID } = require('node:crypto');
-const { setTimeout: delay } = require('node:timers/promises');
 const { validWall, jestWalls } = require('./file-cost.cjs');
+const { retriedJestCases } = require('./test-selection-guard.cjs');
 const { shardOption } = require('./jest.cjs');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const { environmentSecrets } = require('./diagnostics.cjs');
-const { RESET_CRON_LAUNCHES } = require('./cron-pause.cjs');
+const { RESET_CRON_LAUNCHES, pollUntil } = require('./cron-pause.cjs');
 const { weightedShards } = require('./shard-completeness.cjs');
+const { integrationArgs } = require('./shipment-print.cjs');
 const timing = require('./integration-timings.json');
 const inventoryRoot = 'tests/integration';
 const exceptionFile = 'config/ci/hosted-integration-exceptions.json';
@@ -168,16 +169,14 @@ function integrationCoverage(shards, inventory, entries, today = new Date().toIS
   return { ok: expected.size > 0 && errors.length === 0, expected: expected.size, seen: seen.size, ran, skipped, knownFailures, errors };
 }
 
-async function restoreIntegrationDatabase(admin, wait = delay) {
+async function restoreIntegrationDatabase(admin, wait) {
   const reloaded = await admin('ALTER SYSTEM RESET autovacuum', RESET_CRON_LAUNCHES, 'SELECT pg_reload_conf()');
   if (reloaded.trim() !== 't') throw new Error('Could not reload the integration database configuration');
-  for (let attempt = 0; attempt < 20; attempt++) {
+  return pollUntil(async () => {
     const settings = JSON.parse(await admin(`SELECT json_build_object(
       'autovacuum', current_setting('autovacuum'), 'cron', current_setting('cron.launch_active_jobs'))`));
-    if (settings.autovacuum === 'on' && settings.cron === 'on') return settings;
-    if (attempt < 19) await wait(250);
-  }
-  throw new Error('Integration database did not restore autovacuum and pg_cron launches');
+    return settings.autovacuum === 'on' && settings.cron === 'on' && settings;
+  }, 'Integration database did not restore autovacuum and pg_cron launches', wait);
 }
 
 function integrationShardFiles(shard, inventory = integrationInventory()) {
@@ -232,8 +231,8 @@ async function runHostedQa(env, withDatabase, checked, remaining, log = console.
   }
 }
 
-async function runIntegration(selected, env, checked, remaining, raw) {
-  const testEnv = {
+async function runIntegration(selected, env, checked, remaining, raw, printEnv) {
+  const testEnv = printEnv ? { ...printEnv, PRINT_STAGE: 'runner' } : {
     ...env,
     NEXT_PUBLIC_SUPABASE_URL: env.SUPABASE_URL,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY,
@@ -270,9 +269,7 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     else if (activeSuite === match[2]) activeSuite = null;
   };
   try {
-    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', '--json', '--outputFile=' + raw,
-      '--reporters=' + require.resolve('./jest-file-wall.cjs'), '--reporters=default',
-      '--reporters=<rootDir>/config/tooling/jest.qa.reporter.js', '--runTestsByPath', ...selected],
+    await checked(process.execPath, ['scripts/tests/run-integration-cloud.js', ...integrationArgs(selected, raw)],
       testEnv, remaining(), { onLine, active: () => ({ file: activeSuite, phase }) });
   } catch (error) {
     if (error.failure?.timeout || error.failure?.signal) {
@@ -289,6 +286,7 @@ async function runIntegration(selected, env, checked, remaining, raw) {
     if (report.wasInterrupted !== false || !Array.isArray(report.testResults) || !report.testResults.length) {
       throw new Error('Integration Jest reported no complete results');
     }
+    if (retriedJestCases(report)) throw new Error('Invalid integration Jest attempt count');
     const walls = jestWalls(report);
     const files = report.testResults.map(suite => ({
       file: path.relative(process.cwd(), suite.name).split(path.sep).join('/'),
