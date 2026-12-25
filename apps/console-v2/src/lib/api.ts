@@ -387,6 +387,7 @@ export interface ShipmentAmendCancelOptions extends Record<string, unknown> {
     reschedule?: ShipmentOperationGuardState;
     address?: ShipmentOperationGuardState;
     cancel?: ShipmentOperationGuardState;
+    return?: ShipmentOperationGuardState;
   };
 }
 export const shipment_amend_cancel_options_v1 = (shipmentId: string): Promise<ShipmentAmendCancelOptions> =>

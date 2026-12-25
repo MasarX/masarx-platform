@@ -111,8 +111,6 @@ const messages = {
       someEvidenceStreamsAreHidden: 'Some evidence streams are hidden by permission, but available proof is still shown.',
       someEvidenceStreamsAreUnavailable: 'Some evidence streams are unavailable: {message}',
       artifacts: 'Artifacts',
-      copyId: 'Copy ID',
-      artifactIdCopied: 'Artifact ID copied',
       noProofEvidenceRowsFound: 'No proof evidence rows found.',
       notCaptured: 'Not captured',
       noArtifactBundle: 'No artifact bundle',

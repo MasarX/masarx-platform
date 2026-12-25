@@ -113,8 +113,6 @@ const messages: CatalogShape<typeof English> = {
       someEvidenceStreamsAreHidden: 'بعض مصادر الأدلة مخفية بسبب الصلاحيات، لكن الإثبات المتاح ما زال معروضًا.',
       someEvidenceStreamsAreUnavailable: 'بعض مصادر الأدلة غير متاحة: {message}',
       artifacts: 'الملفات',
-      copyId: 'نسخ المعرّف',
-      artifactIdCopied: 'تم نسخ معرّف الملف',
       noProofEvidenceRowsFound: 'لم يُعثر على صفوف أدلة إثبات.',
       notCaptured: 'لم يُلتقط',
       noArtifactBundle: 'لا توجد حزمة ملفات',
