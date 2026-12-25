@@ -65,8 +65,11 @@ test('@live-readiness · Resolve a delivery exception and reopen its completion 
   await expect(row).toBeVisible();
   await row.click();
   const drawer = page.getByRole('dialog');
-  await drawer.getByTitle('reattempt', { exact: true }).click();
-  await drawer.getByLabel(/Notes/).fill(notes);
+  // Reattempt is the only action this task allows, so it is the only choice.
+  const choice = drawer.getByRole('group', { name: 'Decide', exact: true }).getByRole('button');
+  await choice.click();
+  await expect(choice).toHaveAttribute('aria-pressed', 'true');
+  await drawer.getByLabel(/^Note/).fill(notes);
   const [response] = await Promise.all([
     waitForLiveRpc(page, rpc),
     drawer.getByRole('button', { name: /^Apply / }).click(),
