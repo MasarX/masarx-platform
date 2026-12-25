@@ -6,10 +6,14 @@
 --
 -- It runs at the end of the transaction, after shipment_set_recipient_v1 has written its own action.
 --
--- Effective grants: none on the trigger function for PUBLIC, anon or authenticated.
+-- Effective grants: none on the trigger function for PUBLIC, anon or authenticated. ui_rpc_executor gets EXECUTE,
+-- as on every trigger of a table that ui_update_resource_v1 writes, and its sealed plan receipt gains that entry.
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
+
+CREATE TEMP TABLE executor_plan_before ON COMMIT DROP AS
+SELECT to_jsonb(p) AS entry FROM public.ui_rpc_executor_privilege_plan_v1() AS p;
 
 CREATE OR REPLACE FUNCTION public.shipment_recipient_change_history_v1()
 RETURNS trigger
@@ -70,6 +74,7 @@ COMMENT ON FUNCTION public.shipment_recipient_change_history_v1()
   IS 'Trigger: records a recipient_update shipment action and ends old tracking sessions when shipments.recipient_id changes outside shipment_set_recipient_v1.';
 
 REVOKE ALL ON FUNCTION public.shipment_recipient_change_history_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.shipment_recipient_change_history_v1() TO ui_rpc_executor;
 
 DROP TRIGGER IF EXISTS trg_shipments_recipient_change_history_v1 ON public.shipments;
 CREATE CONSTRAINT TRIGGER trg_shipments_recipient_change_history_v1
@@ -78,5 +83,54 @@ CREATE CONSTRAINT TRIGGER trg_shipments_recipient_change_history_v1
   FOR EACH ROW
   WHEN (OLD.recipient_id IS DISTINCT FROM NEW.recipient_id)
   EXECUTE FUNCTION public.shipment_recipient_change_history_v1();
+
+-- Extend the sealed executor receipt with only this trigger function.
+DO $receipt$
+DECLARE
+  prior_seal text;
+  prior_before jsonb;
+  prior_after jsonb;
+  added jsonb := jsonb_build_array(jsonb_build_object(
+    'object_kind', 'function', 'object_id', 'public.shipment_recipient_change_history_v1()'::regprocedure::oid,
+    'privilege', 'EXECUTE', 'column_name', NULL));
+  plan_delta jsonb;
+  digest text;
+BEGIN
+  LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
+  prior_seal := obj_description('public.marketplace_review_readback_state_v1'::regclass, 'pg_class');
+  SELECT encode(pg_catalog.sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO digest FROM public.marketplace_review_readback_state_v1;
+  IF prior_seal IS DISTINCT FROM 'marketplace_review_readback_state_v1:sha256:' || digest THEN
+    RAISE EXCEPTION 'Executor plan receipt integrity mismatch';
+  END IF;
+
+  SELECT jsonb_agg(entry) INTO plan_delta FROM (
+    SELECT to_jsonb(p) AS entry FROM public.ui_rpc_executor_privilege_plan_v1() AS p
+    EXCEPT SELECT entry FROM executor_plan_before
+  ) delta;
+  IF plan_delta IS DISTINCT FROM added OR EXISTS (
+    SELECT entry FROM executor_plan_before
+    EXCEPT SELECT to_jsonb(p) FROM public.ui_rpc_executor_privilege_plan_v1() AS p
+  ) THEN
+    RAISE EXCEPTION 'Unexpected executor plan delta for shipment recipient history';
+  END IF;
+
+  SELECT value INTO STRICT prior_before FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before';
+  SELECT value INTO STRICT prior_after FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';
+  INSERT INTO public.marketplace_review_readback_state_v1(key, value) VALUES (
+    'shipment_recipient_change_history_extension_v1',
+    jsonb_build_object('predecessor_seal', prior_seal, 'plan_before', prior_before, 'plan_after', prior_after, 'added', added)
+  );
+  UPDATE public.marketplace_review_readback_state_v1 SET value = (
+    SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name')
+    FROM jsonb_array_elements(value || added) AS plan(entry)
+  ) WHERE key IN ('plan_before', 'plan_after');
+  SELECT encode(pg_catalog.sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO digest FROM public.marketplace_review_readback_state_v1;
+  EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
+    'marketplace_review_readback_state_v1:sha256:' || digest);
+END;
+$receipt$;
 
 COMMIT;
