@@ -203,12 +203,12 @@ describe("MobileV2SortationScreen localization (#302)", () => {
   ];
 
   test.each([
-    ["en-SA", EN_STRINGS.sortationScreen, "ltr", false, false, "42", "90%", "18/20", "30/60", "50"],
-    ["ar-SA", AR_STRINGS.sortationScreen, "rtl", true, false, "٤٢", "٩٠%", "١٨/٢٠", "٣٠/٦٠", "٥٠"],
-    ["ar-AE", AR_STRINGS.sortationScreen, "rtl", true, true, "42", "90%", "18/20", "30/60", "50"],
+    ["en-SA", EN_STRINGS.sortationScreen, "ltr", false, false, "90%", "18/20", "50"],
+    ["ar-SA", AR_STRINGS.sortationScreen, "rtl", true, false, "٩٠%", "١٨/٢٠", "٥٠"],
+    ["ar-AE", AR_STRINGS.sortationScreen, "rtl", true, true, "90%", "18/20", "50"],
   ] as const)(
     "renders populated sortation screen with localized labels, numerals, ratios, and direction in %s",
-    (locale, copy, dir, assertNoLatin, assertLatinDigits, inductedDigits, pctLabel, bayRatio, capRatio, capPctDigits) => {
+    (locale, copy, dir, assertNoLatin, assertLatinDigits, pctLabel, bayRatio, capPctDigits) => {
       const view = renderIn(
         locale,
         React.createElement(MobileV2SortationScreen, {
@@ -216,11 +216,6 @@ describe("MobileV2SortationScreen localization (#302)", () => {
           locale,
           bays: buildBays(assertNoLatin),
           recent: buildRecent(assertNoLatin),
-          inductedThisSession: 42,
-          throughputPerHour: 120,
-          minutesElapsed: 21,
-          query: "",
-          onQueryChange: jest.fn(),
           onScanInduct: jest.fn(),
           onOpenBay: jest.fn(),
         }),
@@ -228,42 +223,21 @@ describe("MobileV2SortationScreen localization (#302)", () => {
 
       const nodes = collectVisibleAndAccessibleText();
       const joined = nodes.join(" ");
-      expect(nodes).toContain(copy.inductedThisSession);
-      expect(nodes).toContain(copy.capacity);
+      expect(nodes).toContain(copy.lastScan);
       expect(nodes).toContain(copy.scanParcelAutoRoute);
       expect(nodes).toContain(copy.sortBays);
-      expect(nodes).toContain(copy.recentInductions);
       expect(nodes).toContain(copy.interHub);
       expect(nodes).toContain(copy.review);
-      expect(nodes).toContain(inductedDigits);
       expect(nodes).toContain(pctLabel);
       expect(nodes).toContain(bayRatio);
-      expect(nodes).toContain(capRatio);
-      expect(nodes).toContain(
-        formatFieldOpsTemplate(
-          copy.throughputElapsed,
-          {
-            rate: formatMobileV2Number(120, locale),
-            minutes: formatMobileV2Number(21, locale),
-          },
-          locale,
-        ),
-      );
       expect(nodes).toContain(
         formatFieldOpsTemplate(copy.percentFull, { pct: capPctDigits }, locale),
-      );
-      expect(nodes).toContain(
-        formatFieldOpsTemplate(
-          copy.recentSessionCount,
-          { count: formatMobileV2Number(1, locale) },
-          locale,
-        ),
       );
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
 
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
-        expect(nodes).not.toContain(EN_STRINGS.sortationScreen.inductedThisSession);
+        expect(nodes).not.toContain(EN_STRINGS.sortationScreen.lastScan);
         expect(nodes).not.toContain(EN_STRINGS.sortationScreen.sortBays);
       } else {
         expect(joined).not.toMatch(/[\u2068\u2069]/);
@@ -286,11 +260,6 @@ describe("MobileV2SortationScreen localization (#302)", () => {
         locale,
         bays: [],
         recent: [],
-        inductedThisSession: 0,
-        throughputPerHour: 0,
-        minutesElapsed: 0,
-        query: "",
-        onQueryChange: jest.fn(),
         onScanInduct: jest.fn(),
         onOpenBay: jest.fn(),
       }),
@@ -330,11 +299,6 @@ describe("MobileV2SortationScreen localization (#302)", () => {
             at: "12:04",
           },
         ],
-        inductedThisSession: 5,
-        throughputPerHour: 60,
-        minutesElapsed: 5,
-        query: "",
-        onQueryChange: jest.fn(),
         onScanInduct: jest.fn(),
         onOpenBay: jest.fn(),
       }),

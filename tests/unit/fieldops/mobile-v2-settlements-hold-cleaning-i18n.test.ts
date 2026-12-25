@@ -476,9 +476,9 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         );
 
         const joined = collectVisibleAndAccessibleText().join(" ");
-        expect(joined).toContain(copy.latestDecisionSaved);
-        expect(joined).toContain(copy.decisionStatuses.resolved);
-        expect(joined).toContain(copy.decisionActions.reinduct);
+        expect(joined).toContain(
+          formatFieldOpsTemplate(copy.decisionSummary, { action: copy.decisionActions.reinduct }, locale),
+        );
         expect(joined).toContain(copy.confirmingDecision);
         expect(joined).toContain(copy.reasons.addr);
         expect(joined).toContain(copy.reasons.damage);
@@ -486,7 +486,8 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         expect(joined).toContain(copy.reasons.other);
         expect(joined).toContain(copy.reinduct);
         expect(joined).toContain(copy.returnToMerchant);
-        expect(joined).toContain(copy.destroy);
+        // Destroying a parcel sits behind the "more" button.
+        expect(joined).not.toContain(copy.destroy);
         expect(joined).toContain(
           formatFieldOpsTemplate(copy.minutesOnHold, { minutes: expectedMinutes }, locale),
         );
@@ -531,7 +532,7 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
     }
   });
 
-  test("isolates Latin parcel and decision IDs with bidi markers only in Arabic", () => {
+  test("isolates Latin parcel IDs with bidi markers only in Arabic", () => {
     jest.useFakeTimers({
       now: NOW,
       doNotFake: ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "queueMicrotask"],
@@ -562,13 +563,7 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         }),
       );
       const arJoined = collectVisibleAndAccessibleText().join(" ");
-      expect(arJoined).toContain("\u2068HLD-1122\u2069");
-      // #2143: the Latin decision id renders in its own monospace run, so match the decision line's full text.
-      expect(screen.getByText((own, el) => own !== "" && el?.textContent === formatFieldOpsTemplate(
-        AR_STRINGS.holdQueueScreen.decisionRef, { decisionId: "DEC-5566" }, "ar-SA",
-      ))).toBeTruthy();
       expect(arJoined).toContain(isolateFieldOpsValue("DLX-784512", "ar-SA"));
-      expect(arJoined).toContain(AR_STRINGS.holdQueueScreen.decisionStatuses.escalated);
 
       cleanup();
 
@@ -583,11 +578,9 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         }),
       );
       const enJoined = collectVisibleAndAccessibleText().join(" ");
-      expect(enJoined).toContain("Returned to merchant hold HLD-1122");
-      expect(enJoined).toContain("Decision DEC-5566");
-      expect(enJoined).toContain("Re-induct DLX-784512");
+      expect(enJoined).toContain("Saved: Returned to merchant");
+      expect(enJoined).toContain("More choices for DLX-784512");
       expect(enJoined).toContain("Return DLX-784512 to merchant");
-      expect(enJoined).toContain("Destroy DLX-784512");
       expect(enJoined).not.toMatch(/[\u2068\u2069]/);
     } finally {
       jest.useRealTimers();

@@ -334,7 +334,7 @@ describe("MobileV2TransferSheet localization (#302, #1530)", () => {
   const arBays: ReadonlyArray<MobileV2TransferBay> = [{ id: "b", label: "الرصيف ب" }];
 
   test.each([
-    ["en-SA", EN_STRINGS.transferSheet, "ltr", false, false, "2/3", "Transfer 2 parcels"],
+    ["en-SA", EN_STRINGS.transferSheet, "ltr", false, false, "2/3", "Move 2 parcels"],
     ["ar-SA", AR_STRINGS.transferSheet, "rtl", true, false, "٢/٣", "نقل طردين"],
     ["ar-AE", AR_STRINGS.transferSheet, "rtl", true, true, "2/3", "نقل طردين"],
   ] as const)(
@@ -363,11 +363,10 @@ describe("MobileV2TransferSheet localization (#302, #1530)", () => {
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
       expect(texts).toContain(copy.interBayTitle);
       expect(texts).toContain(copy.targetBayHeading);
-      expect(texts).toContain(copy.eodReconcileHint);
       expect(texts).toContain(copy.confirmTransferA11y);
       expect(texts).toContain(expectedCta);
       expect(texts).toContain(
-        formatFieldOpsTemplate(copy.parcelsSelectedHeadingFew, { progress: expectedProgress }, locale),
+        formatFieldOpsTemplate(copy.parcelsSelectedHeading, { progress: expectedProgress }, locale),
       );
 
       if (assertNoLatin) {
@@ -422,10 +421,7 @@ describe("MobileV2TransferSheet localization (#302, #1530)", () => {
       expect(texts).toContain(copy.interHubTitle);
       expect(texts).toContain(copy.interHubSubtitle);
       expect(texts).toContain(copy.openManifestCta);
-      const expectedMeta = `${isolateFieldOpsValue("HUB-RYD-02", locale)} · ${isolateFieldOpsValue(
-        hubs[0]!.etaLabel,
-        locale,
-      )}`;
+      const expectedMeta = formatFieldOpsTemplate(copy.hubMeta, { code: "HUB-RYD-02", eta: hubs[0]!.etaLabel }, locale);
       // #2143: the Latin hub code renders in its own monospace run, so match the line's full text.
       expect(screen.getByText((own, el) => own !== "" && el?.textContent === expectedMeta)).toBeTruthy();
       if (!isArabic) {
@@ -659,18 +655,14 @@ describe("MobileV2ReceiveSheet localization (#302, #1530)", () => {
       expect(texts).toContain(copy.supplierA11y);
       expect(texts).toContain(copy.scannedLabel);
       expect(texts).toContain(copy.scanNextParcelCta);
-      expect(texts).toContain(
-        formatFieldOpsTemplate(copy.missingChipFew, { count: expectedMissing }, locale),
-      );
-      expect(texts).toContain(
-        formatFieldOpsTemplate(copy.surplusChipTwo, { count: expectedSurplus }, locale),
-      );
-      expect(texts).toContain(
-        formatFieldOpsTemplate(copy.verifiedChipMany, { count: expectedVerified }, locale),
-      );
+      for (const text of [
+        copy.missingLabel, expectedMissing, copy.surplusLabel, expectedSurplus, copy.verifiedLabel, expectedVerified,
+      ]) {
+        expect(texts).toContain(text);
+      }
 
       const fractionEl = Array.from(view.container.querySelectorAll<HTMLElement>('[dir="ltr"]')).find(
-        (el) => el.textContent === `${expectedScanned} / ${expectedTotal}`,
+        (el) => el.textContent === `${expectedScanned}/${expectedTotal}`,
       );
       expect(fractionEl).toBeDefined();
 

@@ -263,8 +263,9 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
     expect(
       screen.getByLabelText(AR_STRINGS.tripNav.mapTitle.replace("{destination}", "\u2068Test Point-09\u2069")),
     ).toBeTruthy();
-    for (const value of ["11:15", "\u2068TEST-V1\u2069", "\u2068SEAL-9\u2069"]) {
-      expect(screen.getByText(value)).toBeTruthy();
+    expect(screen.getByText("11:15")).toBeTruthy();
+    for (const value of ["TEST-V1", "SEAL-9"]) {
+      expect(screen.getByText(value).closest("[dir]")?.getAttribute("dir")).toBe("ltr");
     }
     expect(screen.getByText(AR_STRINGS.trips.distanceKm.replace("{distance}", "\u2068١٢\u2069"))).toBeTruthy();
   });

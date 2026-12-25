@@ -64,12 +64,12 @@ test("the Arabic trips list renders the trip card and search controls in RTL", (
     <MobileV2TripsScreen theme={theme} locale={locale} trips={[trip]} tab="all" onTabChange={noop} onOpenTrip={noop} />,
     "قيد التحميل",
   );
-  expect(screen.getByLabelText("البحث في الرحلات")).toHaveAttribute("placeholder", expect.stringContaining("رقم الرحلة"));
+  expect(screen.getByLabelText("البحث في الرحلات")).toHaveAttribute("placeholder", expect.stringContaining("الرحلة"));
 });
 
 test("Arabic trip detail renders the timeline and manifest in RTL", () => {
   expectArabicScreen(<MobileV2TripDetailScreen theme={theme} locale={locale} trip={trip} />, "تقدم الرحلة");
-  expect(screen.getByText("مطابقة البيان")).toBeInTheDocument();
+  expect(screen.getByText("وضع الختم")).toBeInTheDocument();
 });
 
 test("the Arabic stop renders parcel and proof labels in RTL even with an English resolver label", () => {

@@ -175,7 +175,7 @@ test("reassign sheet · pick driver → Send to dispatch closes sheet", async ({
     .click();
 
   const send = page
-    .getByRole("button", { name: /Send reassignment to dispatch/i })
+    .getByRole("button", { name: /Send the request to dispatch/i })
     .first();
   await expect(send).toBeEnabled();
   await shot(page, "reassign-ready");
