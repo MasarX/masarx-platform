@@ -2,6 +2,7 @@
 // recipient, COD, route, tasks and comms), so the shipments page chunk stays small.
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/Button';
+import { Chip } from '@/components/Chip';
 import { DataTable } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
@@ -21,7 +22,12 @@ import { fill, useI18n, useT } from '@/lib/i18n';
 import * as api from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { routeRunDepartureConfirmedAt } from './dispatch-model';
+import {
+  routeRunDepartureConfirmedAt,
+  routeStopResult,
+  routeStopResultTone,
+  type RouteStopRow,
+} from './dispatch-model';
 import { compactReference, firstText } from './shipment-display';
 import {
   basketDirectZoneLabel,
@@ -497,13 +503,21 @@ export function RecipientTab({ shipment }: { shipment: Shipment }) {
         canWrite
           ? async (key, value) => {
               try {
+                // The server replaces communication_preferences as a whole, so send it only with what is stored.
+                // The live recipients read does not carry it; the field is then left alone.
+                const preferences = recipient.communication_preferences;
                 await updateRecipient.mutateAsync({
                   recipient_id: recipientId as string,
                   [key]: value === '—' ? null : value,
-                  communication_preferences: {
-                    source: 'console_v2.shipments_drawer.recipient_tab',
-                    shipment_id: shipment.id,
-                  },
+                  ...(preferences === undefined
+                    ? {}
+                    : {
+                        communication_preferences: {
+                          ...(preferences as Record<string, unknown> | null),
+                          source: 'console_v2.shipments_drawer.recipient_tab',
+                          shipment_id: shipment.id,
+                        },
+                      }),
                 });
                 pushToast(fill(t('shipments.recipient.recipientKeyUpdated'), { key: String(key) }), 'good');
               } catch {
@@ -671,6 +685,19 @@ export function RouteTab({ shipment }: { shipment: Shipment }) {
   const stopWindow = [windowStart, windowEnd].some((value) => value?.includes('T'))
     ? fmtTimeRange(windowStart, windowEnd)
     : [windowStart, windowEnd].filter(Boolean).join('–') || '—';
+  // The server's closeout read-back says how the stop ended; an open stop reads like its task.
+  const closeout = (stop.metadata as { closeout?: { state?: unknown } } | null | undefined)?.closeout;
+  const stopState = firstText(closeout?.state, stop.status)?.toLowerCase() ?? '';
+  const stopResult = routeStopResult(stop as Pick<RouteStopRow, 'metadata'>, { status: stopState });
+  const stopStatus: Pick<KvRow, 'value' | 'lookup'> = stopResult
+    ? {
+        value: (
+          <Chip size="xs" kind={routeStopResultTone(stopResult)} label={t(`dispatch.stops.result.${stopResult}`)} />
+        ),
+      }
+    : stopState === 'unknown'
+      ? { value: t('lookupLabel.unknown') }
+      : { value: stopState, lookup: 'task_status' };
   const rows: KvRow[] = [
     { key: 'run_id', label: t('shipments.route.run'), value: run?.run_id ?? '—', mono: true, editable: false },
     { key: 'driver', label: t('shipments.route.driver'), value: run?.driver ?? '—', editable: false },
@@ -679,7 +706,7 @@ export function RouteTab({ shipment }: { shipment: Shipment }) {
     { key: 'sequence_order', label: t('shipments.route.stop'), value: String(stop.sequence_order ?? ''), mono: true, editable: false },
     { key: 'window', label: t('shipments.route.window'), value: stopWindow, mono: true, editable: false },
     { key: 'sla_tone', label: t('shipments.route.sla'), value: stop.sla_tone, lookup: stop.sla_tone ? 'stop_sla_tone' : undefined, editable: false },
-    { key: 'status', label: t('shipments.common.status'), value: stop.status, editable: false },
+    { key: 'status', label: t('shipments.common.status'), ...stopStatus, editable: false },
   ];
   return (
     <div>
