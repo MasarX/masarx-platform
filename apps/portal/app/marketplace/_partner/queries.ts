@@ -42,14 +42,13 @@ export async function loadCompanyNames(ids: string[], own: { id: string; name: s
   if (own?.name) names.set(own.id, own.name);
   const missing = () => ids.filter((id) => !names.has(id));
   if (missing().length) {
+    const known = await createUiClient().marketplaceOrganizationNames(missing()).catch(() => null);
+    for (const [id, name] of Object.entries(record(known))) if (text(name)) names.set(id, text(name));
+  }
+  // A company that posted to everyone is not a partner yet; approved ones are still listed by name.
+  if (missing().length) {
     const partners = await optional(can("marketplace_participants.read"), () => listByIds("marketplace_participants", "organization_id", missing()));
     for (const partner of partners ?? []) names.set(text(partner.organization_id), text(partner.display_name) || text(partner.legal_name));
-  }
-  if (missing().length) {
-    const pools = await optional(can("marketplace_requests.read"), () => accepted(createUiClient().marketplacePrivatePoolsWorkspace()));
-    for (const row of records(record(pools).private_pools)) {
-      if (row.requester_organization_name) names.set(text(row.requester_organization_id), text(row.requester_organization_name));
-    }
   }
   return names;
 }

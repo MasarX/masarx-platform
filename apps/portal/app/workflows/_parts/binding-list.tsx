@@ -22,6 +22,8 @@ export type BindingData = {
   scopeName: string | null;
   bindings: Rec[] | null;
   bindingsError: ReadError;
+  /** Every event MasarX knows, set up here or not. Left out when it cannot be read. */
+  events: Rec[];
 };
 
 type Change = { kind: "own" | "default"; row: Row };
@@ -100,6 +102,25 @@ export function BindingList({ data }: { data: BindingData }) {
         empty={t("none")}
         testId={`${PREFIX}-bindings-table`}
       />
+      {data.events.length ? (
+        <Technical label={t("events.title")}>
+          <ul data-testid={`${PREFIX}-events`}>
+            {data.events.map((event) => {
+              const open = event.configurability_status === "workflow_configurable";
+              const count = Number(event.registered_stage_count) || 0;
+              return (
+                <li key={text(event.binding_key)} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-ui-border/70 py-3 first:border-t-0">
+                  <div className="min-w-0 flex-1 basis-52">
+                    <div className="font-medium">{names.event(event.binding_key)}</div>
+                    <div className="text-[13px] text-ui-subtle">{t("events.count", { count })}</div>
+                  </div>
+                  <Chip tone={open ? "success" : "neutral"}>{t(open ? "events.open" : "events.fixed")}</Chip>
+                </li>
+              );
+            })}
+          </ul>
+        </Technical>
+      ) : null}
       <Technical label={kit("technical")}>
         <Facts
           items={[

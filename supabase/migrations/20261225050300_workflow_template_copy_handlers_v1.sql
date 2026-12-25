@@ -1,4 +1,4 @@
--- A copied workflow keeps the handler of each step.
+-- A copied workflow keeps the handler of each step and its settings, and only a workflow the caller can read is copied.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
@@ -13,7 +13,7 @@ DECLARE
   v_scope_type TEXT := public.current_user_scope_type();
   v_scope_id UUID := public.current_user_scope_id();
   v_template_id UUID;
-  v_clone_exists BOOLEAN := false;
+  v_metadata JSONB := '{}'::jsonb;
 BEGIN
   IF p_name IS NULL OR btrim(p_name) = '' THEN
     RAISE EXCEPTION 'ui_create_workflow_template_v1 requires name';
@@ -27,13 +27,13 @@ BEGIN
   PERFORM public.assert_capability_v1('workflow_runs.write', v_scope_type, v_scope_id);
 
   IF p_clone_from IS NOT NULL THEN
-    SELECT TRUE
-      INTO v_clone_exists
+    SELECT COALESCE(wt.metadata, '{}'::jsonb) || jsonb_build_object('source_template_id', wt.id::text)
+      INTO v_metadata
       FROM public.workflow_templates wt
      WHERE wt.id = p_clone_from
-     LIMIT 1;
+       AND (public.is_platform_user() OR public.workflow_template_scope_allowed(wt.scope_type, wt.scope_id));
 
-    IF v_clone_exists IS DISTINCT FROM TRUE THEN
+    IF NOT FOUND THEN
       RAISE EXCEPTION 'ui_create_workflow_template_v1 clone template not found';
     END IF;
   END IF;
@@ -45,7 +45,8 @@ BEGIN
     version,
     scope_type,
     scope_id,
-    created_by
+    created_by,
+    metadata
   )
   VALUES (
     btrim(p_name),
@@ -54,7 +55,8 @@ BEGIN
     1,
     v_scope_type,
     v_scope_id,
-    auth.uid()
+    auth.uid(),
+    v_metadata
   )
   RETURNING id INTO v_template_id;
 

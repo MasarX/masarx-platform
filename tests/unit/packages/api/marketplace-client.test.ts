@@ -428,4 +428,17 @@ describe("attachMarketplaceClient", () => {
       },
     ]);
   });
+
+  it("sends the last seen change, the retry key and company ids when given", async () => {
+    const rpc = jest.fn(async () => ({}));
+    const client = attachMarketplaceClient(rpc as never);
+    await client.marketplacePrivatePoolUpsert({ requestId: "request-2", privatePool: ["a"], expectedUpdatedAt: "2026-12-25T00:00:00Z" });
+    await client.marketplaceOpenDispute({ contractId: "contract-1", title: "Late", idempotencyKey: "key-1" });
+    await client.marketplaceOrganizationNames(["org-1"]);
+    expect(rpc.mock.calls).toEqual([
+      ["marketplace_private_pool_upsert_v1", { p_request_id: "request-2", p_private_pool: ["a"], p_metadata: {}, p_expected_updated_at: "2026-12-25T00:00:00Z" }],
+      ["marketplace_dispute_open_v1", { p_contract_id: "contract-1", p_work_package_id: null, p_title: "Late", p_description: null, p_category: "general", p_metadata: {}, p_idempotency_key: "key-1" }],
+      ["marketplace_organization_names_v1", { p_organization_ids: ["org-1"] }],
+    ]);
+  });
 });

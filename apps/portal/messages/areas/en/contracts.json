@@ -271,6 +271,10 @@
     "offer_not_found": "This offer is no longer available. Reload the page.",
     "availability_not_found": "This entry is no longer available. Reload the page.",
     "invalid_time_window": "The end must be after the start.",
-    "contract_or_work_package_required": "This contract is no longer available."
+    "contract_or_work_package_required": "This contract is no longer available.",
+    "request_not_cancellable": "This request was already awarded or closed, so it cannot be cancelled.",
+    "request_changed": "Someone else changed this list just now. Reload the page and try again.",
+    "award_not_pending": "This award was already answered or is no longer open. Reload the page.",
+    "idempotency_key_reused": "This was already sent with other details. Close this window and start again."
   }
 }

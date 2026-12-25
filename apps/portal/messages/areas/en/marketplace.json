@@ -382,7 +382,9 @@
     "public_release_disabled": "Your organization does not allow public requests. Choose another option.",
     "invalid_private_pool": "One of the partners is not valid. Choose the partners again.",
     "curated_network_release_blocked": "Your organization does not allow showing requests to all partners. Choose a private pool.",
-    "public_release_blocked": "Your organization does not allow public requests. Choose another option."
+    "public_release_blocked": "Your organization does not allow public requests. Choose another option.",
+    "request_not_cancellable": "This request was already awarded or closed. Reload the page to see where it stands.",
+    "request_changed": "Someone else changed this request while you were looking at it. Close this window and check it again."
   },
   "discard": {
     "title": "Discard this draft?",

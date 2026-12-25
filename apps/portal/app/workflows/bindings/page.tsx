@@ -15,7 +15,10 @@ export default portalPage<PageProps>(async ({ me }, { searchParams }) => {
   const scopeType = asked === "platform" ? "global" : asked;
   const scopeId = first(searchParams.scope_id) ?? own?.scope_id ?? null;
   const client = createServerClient({ allowCookieSet: false });
-  const bindings = await client.rpc("ui_list_workflow_bindings_v1", { p_scope_type: scopeType, p_scope_id: scopeId });
+  const [bindings, events] = await Promise.all([
+    client.rpc("ui_list_workflow_bindings_v1", { p_scope_type: scopeType, p_scope_id: scopeId }),
+    client.from("workflow_business_action_inventory_v1").select("binding_key, configurability_status, registered_stage_count").order("binding_key"),
+  ]);
   const result = (bindings.data ?? {}) as Record<string, unknown>;
   const data: BindingData = {
     scopeType,
@@ -23,6 +26,7 @@ export default portalPage<PageProps>(async ({ me }, { searchParams }) => {
     scopeId: scopeId ?? (scopeType === "tenant" && typeof result.scope_id === "string" ? result.scope_id : null),
     scopeName: scopeType === own?.scope_type && scopeId === (own?.scope_id ?? null) ? (own?.scope_label ?? me?.org?.name ?? null) : null,
     bindings: bindings.error ? null : rows(result.items),
+    events: rows(events.data),
     bindingsError: bindings.error ? { message: bindings.error.message, code: bindings.error.code } : null,
   };
   return <BindingList data={data} />;

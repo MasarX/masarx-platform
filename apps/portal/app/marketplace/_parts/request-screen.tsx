@@ -114,7 +114,11 @@ function Workspace({
   const words = useWords();
   const queries = useQueryClient();
   const { fieldTitle } = useCatalog();
-  const { load, name } = useNames("marketplace_participants");
+  const { load, name: listed } = useNames("marketplace_participants");
+  // The workspace names the companies on both sides; the partner list only names approved partners.
+  const name = (organizationId: unknown) =>
+    str(rec(data.organization_names)[str(organizationId)]) ||
+    listed(organizationId);
   const [dialog, setDialog] = React.useState<Dialog>(null);
   const [done, setDone] = React.useState("");
   const [tab, setTab] = React.useState<Tab>("offers");
@@ -701,6 +705,7 @@ function Workspace({
           posting={dialog.mode === "post"}
           kindKey={kindKey}
           current={{ visibility, partners: pool }}
+          updatedAt={str(request.updated_at)}
           onClose={() => setDialog(null)}
           onChanged={refresh}
           onDone={() =>
@@ -793,6 +798,7 @@ function AudienceDialog({
   posting,
   kindKey,
   current,
+  updatedAt,
   onClose,
   onChanged,
   onDone,
@@ -801,6 +807,7 @@ function AudienceDialog({
   posting: boolean;
   kindKey: string;
   current: Audience;
+  updatedAt: string;
   onClose: () => void;
   onChanged: () => void;
   onDone: () => void;
@@ -809,6 +816,7 @@ function AudienceDialog({
   const words = useWords();
   const allowed = useAllowedVisibility(kindKey);
   const [value, setValue] = React.useState(current);
+  const [seen] = React.useState(updatedAt);
   const [tried, setTried] = React.useState(false);
   const missing = value.visibility === "private_pool" && !value.partners.length;
   const save = useMutation({
@@ -825,6 +833,8 @@ function AudienceDialog({
           await ui.marketplacePrivatePoolUpsert({
             requestId: id,
             privatePool: value.partners,
+            // A list someone else changed after this window opened is not overwritten.
+            expectedUpdatedAt: seen || null,
             metadata,
           }),
         );

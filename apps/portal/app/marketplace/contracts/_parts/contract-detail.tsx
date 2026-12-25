@@ -25,7 +25,7 @@ const PAYMENT_TONES: Record<PaymentState, Tone> = {
 /** Terms with a line of their own; anything else the two sides agreed is listed after them. */
 const KNOWN_TERMS = new Set(["service_level", "proof_requirements", "amount", "currency", "rate_basis", "notes"]);
 
-type Dialog = { kind: "approve" | "reverse"; work: Json } | { kind: "dispute" };
+type Dialog = { kind: "approve" | "reverse"; work: Json } | { kind: "dispute"; key: string };
 
 export function ContractDetail({ contractId }: { contractId: string }) {
   const t = useTranslations("portal.contracts");
@@ -184,7 +184,7 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
         title={<bdi>{name}</bdi>}
         back={back}
         status={<Chip tone={status.tone}>{status.label}</Chip>}
-        actions={mayDispute && contract.status !== "pending_acceptance" ? <ActionButton icon="flag" onClick={() => open({ kind: "dispute" })} data-testid={`${TEST_ID}-dispute-open`}>{t("dispute.open")}</ActionButton> : null}
+        actions={mayDispute && contract.status !== "pending_acceptance" ? <ActionButton icon="flag" onClick={() => open({ kind: "dispute", key: crypto.randomUUID() })} data-testid={`${TEST_ID}-dispute-open`}>{t("dispute.open")}</ActionButton> : null}
       />
       <DoneNotice message={done} onClose={() => setDone("")} testId={`${TEST_ID}-done`} />
       {contract.status === "pending_acceptance" ? (
@@ -358,6 +358,8 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
                   title: text(form.get("title")) || null,
                   description: text(form.get("description")) || null,
                   category: text(form.get("category")) || "general",
+                  // Trying again after a lost answer must not open a second dispute.
+                  idempotencyKey: dialog.key,
                   metadata: { source: "portal.marketplace.contract_room.dispute" },
                 })),
               t("dispute.done")
