@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
-import { TanStackRouterVite } from '@tanstack/router-vite-plugin';
+import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import { visualizer } from 'rollup-plugin-visualizer';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -93,7 +93,7 @@ export default defineConfig(({ command, mode }) => {
             }),
         },
       },
-      TanStackRouterVite({
+      tanstackRouter({
         routesDirectory: './src/routes',
         generatedRouteTree: './src/routeTree.gen.ts',
         autoCodeSplitting: true,
