@@ -26,10 +26,20 @@ export type ConsoleAuthStatus =
   | 'unauthenticated'
   | 'error';
 
+/** A staff member's time-limited visit to one organization. */
+export interface IdentitySupportSession {
+  id: string;
+  organization_id: string;
+  organization_name: string;
+  expires_at: string;
+  allow_changes: boolean;
+}
+
 export interface ConsoleIdentitySnapshot {
   user: User;
   scope: Scope;
   capabilities: Capability[];
+  supportSession: IdentitySupportSession | null;
 }
 
 export interface UiMePayload {
@@ -39,6 +49,7 @@ export interface UiMePayload {
   capabilities?: unknown;
   roles?: unknown;
   role_keys?: unknown;
+  support_session?: Record<string, unknown> | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -115,6 +126,20 @@ function buildScope(args: {
   return scope;
 }
 
+function readSupportSession(value: unknown): IdentitySupportSession | null {
+  const row = asRecord(value);
+  const id = nullableString(row.id);
+  const expiresAt = nullableString(row.expires_at);
+  if (!id || !expiresAt) return null;
+  return {
+    id,
+    organization_id: asString(row.organization_id),
+    organization_name: asString(row.organization_name),
+    expires_at: expiresAt,
+    allow_changes: row.allow_changes === true,
+  };
+}
+
 export function normalizeUiMePayload(
   payload: UiMePayload,
   locale: Locale = readConsoleLocale(),
@@ -162,6 +187,7 @@ export function normalizeUiMePayload(
   return {
     user,
     capabilities,
+    supportSession: readSupportSession(payload.support_session),
     scope: buildScope({
       accessScopeType,
       accessScopeId,

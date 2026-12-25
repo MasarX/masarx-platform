@@ -201,6 +201,8 @@ export const navigation = {
           capabilities: ['organizations.read', 'tenant_signup_requests.read'],
           required_scope_type: 'platform',
         },
+        { key: 'platform-tenants', label: 'Tenants', icon: 'layers', route: '/platform/tenants', capability: 'organizations.read', required_scope_type: 'platform' },
+        { key: 'platform-account', label: 'Account', icon: 'database', route: '/platform/account', capability: 'organizations.read', required_scope_type: 'tenant' },
         { key: 'onboarding-readiness', label: 'Onboarding readiness', icon: 'check', route: '/platform/onboarding-readiness', capability: 'settings.read' },
         { key: 'mobile-policy', label: 'Mobile policies', icon: 'shield', route: '/platform/mobile-policy', capability: 'settings.write' },
         { key: 'labels', label: 'Label Designer & templates', icon: 'file', route: '/platform/labels', capability: 'labels.read' },

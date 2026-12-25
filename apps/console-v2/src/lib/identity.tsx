@@ -27,6 +27,7 @@ import {
   hydrateConsoleIdentity,
   type ConsoleAuthStatus,
   type ConsoleIdentitySnapshot,
+  type IdentitySupportSession,
 } from './auth';
 import { isMfaRequired } from '@masarx/ui/auth-assurance';
 import { hasWildcardCapability } from './capabilities';
@@ -44,6 +45,8 @@ import {
 interface IdentityCtx extends CurrentUserContext {
   authStatus: ConsoleAuthStatus;
   authError: string | null;
+  /** Set while staff work inside one organization on a time-limited support visit. */
+  supportSession: IdentitySupportSession | null;
   isAuthenticated: boolean;
   isAuthLoading: boolean;
   refreshSession: () => Promise<void>;
@@ -174,6 +177,7 @@ export interface IdentityProviderMockValue {
   capabilities?: Capability[];
   authStatus?: ConsoleAuthStatus;
   authError?: string | null;
+  supportSession?: IdentitySupportSession | null;
   refreshSession?: () => Promise<void>;
 }
 
@@ -335,6 +339,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         capabilities: caps,
         authStatus,
         authError: mockValue.authError ?? null,
+        supportSession: mockValue.supportSession ?? null,
         isAuthenticated: authStatus === 'authenticated',
         isAuthLoading: authStatus === 'loading',
         refreshSession: mockValue.refreshSession ?? (async () => {}),
@@ -369,6 +374,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         capabilities,
         authStatus: liveIdentity.authStatus,
         authError: liveIdentity.authError,
+        supportSession: snapshot?.supportSession ?? null,
         isAuthenticated: liveIdentity.authStatus === 'authenticated',
         isAuthLoading: liveIdentity.authStatus === 'loading',
         refreshSession,
@@ -407,6 +413,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       capabilities,
       authStatus: 'authenticated',
       authError: null,
+      supportSession: null,
       isAuthenticated: true,
       isAuthLoading: false,
       refreshSession: async () => {

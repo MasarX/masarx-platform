@@ -2599,3 +2599,75 @@ button.activity-row:hover { background: var(--paper-2); }
     min-block-size: 44px;
   }
 }
+
+/* ---------- Tenants and Account pages ---------- */
+.tenant-sections {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  max-width: 860px;
+}
+.tenant-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tenant-card__title {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+.tenant-note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.tenant-error {
+  margin: 0 0 8px;
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+.tenant-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.tenant-actions--end {
+  justify-content: flex-end;
+  margin: 14px 0 0;
+}
+.tenant-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.tenant-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tenant-list > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tenant-list > li:last-child {
+  border-bottom: none;
+}
+.tenant-list__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  /* Isolated Latin names keep the page edge in Arabic. */
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

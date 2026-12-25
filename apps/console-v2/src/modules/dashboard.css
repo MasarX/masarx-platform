@@ -1,4 +1,51 @@
 /* dashboard.css: Home. Widgets fill every row; edit controls are large enough to tap. */
+.start-card {
+  margin: var(--s-3) var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--paper);
+}
+.start-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+.start-card__head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.start-card__head > span {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.start-card__head .btn {
+  margin-inline-start: auto;
+}
+.start-card__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin: var(--s-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.start-card__steps li > a,
+.start-card__steps li > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-block-size: 36px;
+  padding-inline: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+}
+.start-card__steps .is-done > span {
+  color: var(--ink-3);
+  border-style: dashed;
+}
+
 .dash-work {
   padding: var(--s-3) var(--s-4);
   background: var(--paper-2);

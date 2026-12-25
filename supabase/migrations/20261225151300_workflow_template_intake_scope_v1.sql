@@ -2610,6 +2610,7 @@ CREATE OR REPLACE FUNCTION public.run_domain_events_worker()
  SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 DECLARE
+    v_paused text[] := public.paused_organization_ids_v1();
     v_throttle RECORD;
     v_context UUID;
     v_processed INT := 0;
@@ -2634,6 +2635,7 @@ BEGIN
         SELECT *
         FROM public.domain_events
         WHERE status = 'pending'
+          AND (v_paused IS NULL OR organization_id::text = ANY (v_paused) IS NOT TRUE)
         ORDER BY created_at ASC
         LIMIT v_throttle.batch_size
         FOR UPDATE SKIP LOCKED

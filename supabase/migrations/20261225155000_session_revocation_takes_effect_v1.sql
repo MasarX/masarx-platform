@@ -68,6 +68,10 @@ BEGIN
   IF NOT request_guard.privileged_session_allowed_v1() THEN
     RAISE EXCEPTION 'mfa_required' USING ERRCODE = 'PT403';
   END IF;
+  IF NOT request_guard.support_session_allows_v1(
+       COALESCE(current_setting('request.method', true), ''), COALESCE(current_setting('request.path', true), '')) THEN
+    RAISE EXCEPTION 'support_access_view_only' USING ERRCODE = 'PT403';
+  END IF;
 END;
 $function$;
 REVOKE EXECUTE ON FUNCTION request_guard.enforce_privileged_session_v1() FROM PUBLIC;
