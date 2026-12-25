@@ -150,6 +150,7 @@ export const CAP = Object.freeze({
   PROVIDER_AUTH_READ: 'provider_auth.read',
   WEBHOOKS_READ: 'webhooks.read',
   WEBHOOKS_WRITE: 'webhooks.write',
+  TOKEN_ROTATION_READ: 'token_rotation.read',
   MAPPINGS_READ: 'mappings.read',
   MAPPINGS_WRITE: 'mappings.write',
   IMPORTS_READ: 'imports.read',

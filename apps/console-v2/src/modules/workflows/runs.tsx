@@ -24,7 +24,7 @@
 //       ui_list_resource_v1 (see __audit__/CROSSWALK/WORKFLOWS.md §"Important
 //       gaps (P1)" — `recent_workflow_events` mock-only resolution).
 
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CAP } from '@/lib/capabilities';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
@@ -44,6 +44,7 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 import {
+  useResource,
   useResourceList,
   useReplayWorkflowRun,
   useCancelWorkflowRun,
@@ -54,6 +55,7 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { workflowRunTraceSearch } from './_runs/trace-search';
+import { humanizeToken } from '@/lib/display-text';
 import { fill, useI18n, useTCount, type Translate } from '@/lib/i18n';
 import { useFmtDuration } from './_shared/format';
 import { useWorkflowWord, workflowEventLabel, type WorkflowWord } from './_shared/words';
@@ -65,6 +67,9 @@ import {
   StepsWithoutResult,
   useWorkflowRunsT,
 } from './_runs/run-parts';
+import { RunEvents } from './_runs/run-events';
+import { RunOutput } from './_runs/run-output';
+import { workflowName } from './_shared/workflow-names';
 import type { ScheduleTypeOption, WorkflowRunTrigger, WorkflowStatusOption } from './_runs/composers';
 
 // The trigger and schedule forms open in a dialog, so they load on demand.
@@ -358,7 +363,7 @@ function workflowRunDisplayId(id: string): string {
 
 function workflowRunAbortDisabledReason(status: string, t: Translate, word: WorkflowWord): string {
   return fill(t('runsModule.cannotCancel'), {
-    status: statusTone('workflow_run_status', status, word).label ?? status,
+    status: statusTone('workflow_run_status', status, word).label ?? t('runsModule.statusLabelIsNot'),
   });
 }
 
@@ -389,8 +394,8 @@ function parseRouteQuery(): Record<string, string> {
   );
 }
 
-type RunDrawerTab = 'steps' | 'input' | 'output';
-const RUN_DRAWER_TABS: RunDrawerTab[] = ['steps', 'input', 'output'];
+type RunDrawerTab = 'steps' | 'input' | 'output' | 'file' | 'events';
+const RUN_DRAWER_TABS: RunDrawerTab[] = ['steps', 'input', 'output', 'file', 'events'];
 
 interface RunDrawerBodyProps {
   run: WorkflowRun;
@@ -1011,6 +1016,10 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
               </div>
             )}
           </>
+        ) : tab === 'file' ? (
+          <RunOutput runId={run.id} />
+        ) : tab === 'events' ? (
+          <RunEvents runId={run.id} />
         ) : selectedStep ? (
           <StepData step={selectedStep} side={tab} />
         ) : (
@@ -1081,9 +1090,7 @@ const RUNS_TABS: Array<{ key: RunsTab }> = [{ key: 'runs' }, { key: 'triggers' }
 // `metadata.thresholds` (interval bucketing constants 3600 / 60).
 // Replaces the inline `type === 'interval' / 'daily' / 'weekly'`
 // switch and the magic 3600/60 second-bucket constants. Missing
-// canonical row → renders the raw `type` value (loud surface; the
-// operator sees the un-mapped key string instead of a fabricated
-// summary).
+// canonical row → the saved summary, or the type in words.
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 function useScheduleSummary(): (
@@ -1099,7 +1106,7 @@ function useScheduleSummary(): (
     const type = String(schedule?.type ?? '');
     const lookup = lookupRow('workflow_schedule_type', type);
     const template = lookup?.metadata?.summary_template;
-    if (!schedule || !template) return saved || type || '—';
+    if (!schedule || !template) return saved || (type && humanizeToken(type)) || '—';
     if (template === 'cron') return String(schedule.cron ?? '—');
     if (template === 'every') {
       const seconds = Number(schedule.interval_seconds ?? 0);
@@ -1141,32 +1148,21 @@ function titleFromToken(value: string | undefined): string | undefined {
   return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ');
 }
 
-function workflowTemplateOperatorLabel(value: unknown): string {
-  const raw = String(value ?? '').trim();
-  if (!raw) return '—';
-  const canonicalName = raw.split('__tenant__')[0] ?? raw;
-  if (canonicalName.startsWith('workflow_binding.')) {
-    const [, binding, stage] = canonicalName.split('.');
-    const bindingLabel = titleFromToken(binding);
-    const stageLabel = titleFromToken(stage);
-    if (bindingLabel && stageLabel) return `${bindingLabel} - ${stageLabel}`;
-    return bindingLabel ?? stageLabel ?? raw;
-  }
-  return raw;
+type NameOf = (value: unknown) => string;
+
+function normalizeWorkflowTemplate(row: WorkflowTemplate, nameOf: NameOf): WorkflowTemplate {
+  return { ...row, name: nameOf(row.name) };
 }
 
-function normalizeWorkflowTemplate(row: WorkflowTemplate): WorkflowTemplate {
-  return { ...row, name: workflowTemplateOperatorLabel(row.name) };
-}
-
-function normalizeWorkflowRun(row: WorkflowRun, templatesById: Map<string, WorkflowTemplate>): WorkflowRun {
+function normalizeWorkflowRun(
+  row: WorkflowRun,
+  templatesById: Map<string, WorkflowTemplate>,
+  nameOf: NameOf,
+): WorkflowRun {
   const template = templatesById.get(row.template_id);
   return {
     ...row,
-    template_name: workflowTemplateOperatorLabel(
-      // Without a name, the saved code reads as words.
-      row.template_name ?? template?.name ?? titleFromToken(row.template_id),
-    ),
+    template_name: nameOf(row.template_name ?? template?.name ?? row.template_id),
   };
 }
 
@@ -1185,6 +1181,8 @@ function workflowRunStatusOptions(word: WorkflowWord): WorkflowStatusOption[] {
 
 export function RunsModule() {
   const word = useWorkflowWord();
+  const { t: tAll, locale } = useI18n();
+  const nameOf = useCallback<NameOf>((value) => workflowName(value, tAll, locale), [tAll, locale]);
   const t = useWorkflowRunsT();
   const tCount = useTCount();
   const fmtDuration = useFmtDuration();
@@ -1229,8 +1227,8 @@ export function RunsModule() {
   const activeScopeId = identity.currentScopeId();
   const activeTenantId = identity.currentTenantId();
   const allTemplates = useMemo(
-    () => (templatesQuery.data?.rows ?? []).map((row) => normalizeWorkflowTemplate(row)),
-    [templatesQuery.data],
+    () => (templatesQuery.data?.rows ?? []).map((row) => normalizeWorkflowTemplate(row, nameOf)),
+    [templatesQuery.data, nameOf],
   );
   const templates = useMemo(
     () => allTemplates.filter((template) => {
@@ -1251,8 +1249,8 @@ export function RunsModule() {
     return m;
   }, [templates]);
   const allRuns = useMemo(
-    () => rawRuns.map((row) => normalizeWorkflowRun(row, tplById)),
-    [rawRuns, tplById],
+    () => rawRuns.map((row) => normalizeWorkflowRun(row, tplById, nameOf)),
+    [rawRuns, tplById, nameOf],
   );
   const activeTriggerRows = useMemo(
     () => (triggersQuery.data?.rows ?? []).filter((row) => isWorkflowRunTriggerActive(row)),
@@ -1400,7 +1398,7 @@ export function RunsModule() {
         workflowTemplateId: result.workflow_template_id ?? row.workflow_template_id ?? null,
         workflowRunId: result.workflow_run_id ?? null,
         status: String(result.status ?? '') || null,
-        templateLabel: workflowTemplateOperatorLabel(row.template_name || row.workflow_template_id),
+        templateLabel: nameOf(row.template_name || row.workflow_template_id),
         lastRunAt: result.status === 'preflight_failed'
           ? null
           : String(result.last_run_at ?? row.last_run_at ?? '') || null,
@@ -1445,7 +1443,7 @@ export function RunsModule() {
         workflowTemplateId: result.workflow_template_id ?? row.workflow_template_id ?? null,
         workflowTemplateStepId: result.workflow_template_step_id ?? null,
         status: String(result.status ?? '') || null,
-        templateLabel: workflowTemplateOperatorLabel(row.template_name || row.workflow_template_id),
+        templateLabel: nameOf(row.template_name || row.workflow_template_id),
         operationName: result.operation_name ?? null,
         taskTypeKey: result.task_type_key ?? null,
         queueKey: result.queue_key ?? null,
@@ -1472,12 +1470,12 @@ export function RunsModule() {
     row: WorkflowRunTrigger,
     action: WorkflowRunTriggerLifecycleReadback['action'],
   ): WorkflowRunTriggerLifecycleReadback {
-    const sourceLabel = workflowTemplateOperatorLabel(
+    const sourceLabel = nameOf(
       row.source_template_name
         || tplById.get(row.source_workflow_template_id)?.name
         || row.source_workflow_template_id,
     );
-    const targetLabel = workflowTemplateOperatorLabel(
+    const targetLabel = nameOf(
       row.target_template_name
         || tplById.get(row.target_workflow_template_id)?.name
         || row.target_workflow_template_id,
@@ -1539,7 +1537,7 @@ export function RunsModule() {
       fill(t('runsModule.workflowTrigger'), {
         action: t(`triggerAction.${action}`),
         value: String(
-          workflowTemplateOperatorLabel(
+          nameOf(
             readbackRow.source_template_name || readbackRow.source_workflow_template_id,
           ),
         ),
@@ -1598,8 +1596,8 @@ export function RunsModule() {
 
   function confirmDeleteRunTrigger(row: WorkflowRunTrigger) {
     if (!canWrite) return;
-    const sourceLabel = workflowTemplateOperatorLabel(row.source_template_name || row.source_workflow_template_id);
-    const targetLabel = workflowTemplateOperatorLabel(row.target_template_name || row.target_workflow_template_id);
+    const sourceLabel = nameOf(row.source_template_name || row.source_workflow_template_id);
+    const targetLabel = nameOf(row.target_template_name || row.target_workflow_template_id);
     modal.open({
       title: t('runsModule.deleteWorkflowTrigger'),
       body: (
@@ -1704,12 +1702,12 @@ export function RunsModule() {
               if (!readbackRow) {
                 throw new Error('Created workflow trigger was not visible in the refreshed Triggers list');
               }
-              const sourceLabel = workflowTemplateOperatorLabel(
+              const sourceLabel = nameOf(
                 readbackRow.source_template_name
                   || tplById.get(readbackRow.source_workflow_template_id)?.name
                   || readbackRow.source_workflow_template_id,
               );
-              const targetLabel = workflowTemplateOperatorLabel(
+              const targetLabel = nameOf(
                 readbackRow.target_template_name
                   || tplById.get(readbackRow.target_workflow_template_id)?.name
                   || readbackRow.target_workflow_template_id,
@@ -1794,7 +1792,7 @@ export function RunsModule() {
               setScheduleCreateReadback({
                 scheduleId: readbackRow.id,
                 workflowTemplateId: readbackRow.workflow_template_id ?? null,
-                templateLabel: workflowTemplateOperatorLabel(
+                templateLabel: nameOf(
                   readbackRow.template_name || readbackRow.workflow_template_id,
                 ),
                 scheduleLabel: scheduleSummary(readbackRow),
@@ -1812,7 +1810,7 @@ export function RunsModule() {
               setTriggerLifecycleReadback(null);
               modal.close();
               setActiveTab('schedules');
-              pushToast(fill(t('runsModule.scheduleCreated'), { value: String(workflowTemplateOperatorLabel(readbackRow.template_name || readbackRow.workflow_template_id)) }), 'good');
+              pushToast(fill(t('runsModule.scheduleCreated'), { value: String(nameOf(readbackRow.template_name || readbackRow.workflow_template_id)) }), 'good');
             }}
           />
         </Suspense>
@@ -1826,7 +1824,7 @@ export function RunsModule() {
     // v_workflow_run_directory) when available; fall back to legacy seed
     // shape otherwise.
     const directoryRow = directoryByRunId.get(run.id);
-    const titleTemplateName = workflowTemplateOperatorLabel(
+    const titleTemplateName = nameOf(
       directoryRow?.template_name ?? tpl?.name ?? run.template_name,
     );
     drawer.open({
@@ -1862,6 +1860,21 @@ export function RunsModule() {
     const entry = setTimeout(() => openRunDrawerStable(r), drawerOpenDelayMs);
     return () => clearTimeout(entry);
   }, [hashQ.focus, allRuns, drawerOpenDelayMs, openRunDrawerStable]);
+
+  // A link can name a run older than the loaded list; read that one run.
+  const unlistedRunId =
+    canRead && hashQ.focus && runsQuery.isSuccess && !allRuns.some((run) => run.id === hashQ.focus)
+      ? hashQ.focus
+      : undefined;
+  const unlistedRun = useResource<WorkflowRun>('workflow_run_directory', unlistedRunId);
+  const { data: unlistedRow, isFetched: unlistedRead } = unlistedRun;
+  const openUnlistedRun = useLatestCallback((row: WorkflowRun | null | undefined) => {
+    if (row) openRunDrawer(normalizeWorkflowRun(row, tplById, nameOf));
+    else pushToast(tAll('workflowGaps.run.notFound'), 'warn');
+  });
+  useEffect(() => {
+    if (unlistedRunId && unlistedRead) openUnlistedRun(unlistedRow);
+  }, [unlistedRunId, unlistedRead, unlistedRow, openUnlistedRun]);
 
   const COLUMNS: Array<DataTableColumn<WorkflowRun>> = [
     { key: 'run_id', label: t('runsModule.run'), mono: true, sortable: true, filterable: true },
@@ -2104,7 +2117,7 @@ export function RunsModule() {
               filterByTemplate(tplId);
             }}
           >
-            {workflowTemplateOperatorLabel(raw ?? tplId)}
+            {nameOf(raw ?? tplId)}
           </button>
         );
       },
@@ -2114,7 +2127,7 @@ export function RunsModule() {
       label: t('runsModule.targetTemplate'),
       sortable: true,
       filterable: true,
-      render: (raw, row) => workflowTemplateOperatorLabel(raw ?? row?.target_workflow_template_id),
+      render: (raw, row) => nameOf(raw ?? row?.target_workflow_template_id),
     },
     {
       key: 'source_statuses',
@@ -2186,7 +2199,7 @@ export function RunsModule() {
               filterByTemplate(tplId);
             }}
           >
-            {workflowTemplateOperatorLabel(raw ?? tplId)}
+            {nameOf(raw ?? tplId)}
           </button>
         );
       },
@@ -2327,7 +2340,7 @@ export function RunsModule() {
     filterBanner = (
       <div className="wf-runs-filter-banner">
         <span>{t('runsModule.filteredByTemplate')}</span>
-        <Chip label={tpl?.name || workflowTemplateOperatorLabel(hashQ.template)} kind="info" />
+        <Chip label={tpl?.name || nameOf(hashQ.template)} kind="info" />
         <button
           type="button"
           className="btn btn--sm btn--ghost"
@@ -2767,7 +2780,7 @@ export function RunsModule() {
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.taskType')}</span>
                     <div>
                       {scheduleTaskRepairReadback.taskTypeKey
-                        ? workflowTemplateOperatorLabel(scheduleTaskRepairReadback.taskTypeKey)
+                        ? (word('operation', scheduleTaskRepairReadback.taskTypeKey) ?? humanizeToken(scheduleTaskRepairReadback.taskTypeKey))
                         : t('runsModule.taskRoutingSaved')}
                     </div>
                   </div>
@@ -2775,7 +2788,7 @@ export function RunsModule() {
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.queue')}</span>
                     <div>
                       {scheduleTaskRepairReadback.queueKey
-                        ? workflowTemplateOperatorLabel(scheduleTaskRepairReadback.queueKey)
+                        ? (word('operation', scheduleTaskRepairReadback.queueKey) ?? humanizeToken(scheduleTaskRepairReadback.queueKey))
                         : t('runsModule.defaultRouting')}
                     </div>
                   </div>
@@ -2790,7 +2803,7 @@ export function RunsModule() {
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.operation')}</span>
                     <div>
                       {scheduleTaskRepairReadback.operationName
-                        ? workflowTemplateOperatorLabel(scheduleTaskRepairReadback.operationName)
+                        ? (word('operation', scheduleTaskRepairReadback.operationName) ?? humanizeToken(scheduleTaskRepairReadback.operationName))
                         : t('runsModule.repairApplied')}
                     </div>
                   </div>

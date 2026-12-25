@@ -13,6 +13,7 @@ export * from './exception-queues.js';
 export * from './marketplace.js';
 export * from './integrations.js';
 export * from './intake.js';
+export * from './workflow-gaps.js';
 export * from './mobile.js';
 export * from './labels.js';
 export * from './warehouse.js';

@@ -370,3 +370,28 @@ describe('Next.js Console route inventory', () => {
     }
   });
 });
+
+describe('old pages whose address names what to open', () => {
+  it('opens the run an old run page showed, keeping its id as written', () => {
+    expect(resolveLegacyConsoleLocation('/console/workflows/runs/Run-7A/', '')).toEqual({
+      to: '/workflows/runs',
+      search: '?focus=Run-7A',
+    });
+    expect(resolveLegacyConsoleLocation('/observability/workflow-runs/run-8', '?from=trace')).toEqual({
+      to: '/workflows/runs',
+      search: '?from=trace&focus=run-8',
+    });
+    expect(resolveLegacyConsoleLocation('/security/token-rotation', '')).toEqual({
+      to: '/platform/access',
+      search: '?tab=token-changes',
+    });
+  });
+
+  it('sends the same pages from the old host', () => {
+    const destination = (source: string) =>
+      hostRedirects.find((redirect) => redirect.source === source)?.destination.replace(legacyOrigin, '');
+    expect(destination('/workflows/runs/:run_id')).toBe('/workflows/runs?focus=:run_id');
+    expect(destination('/observability/workflow-runs/:run_id')).toBe('/workflows/runs?focus=:run_id');
+    expect(destination('/security/token-rotation')).toBe('/platform/access?tab=token-changes');
+  });
+});

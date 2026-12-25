@@ -19,6 +19,8 @@ const messages: CatalogShape<typeof English> = {
       noReason: 'لم يُحفظ أي سبب.',
     },
     steps: {
+      file: 'الملف',
+      events: 'الأحداث',
       input: 'البيانات الواردة',
       output: 'البيانات الصادرة',
       tabs: 'تفاصيل التشغيل',
