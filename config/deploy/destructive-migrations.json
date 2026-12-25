@@ -51,8 +51,8 @@
     "file": "20261205160248_route_stop_state_readback_v1.sql",
     "sha256": "5560aef4a377bd651afbca189e8d8138f5051bb6afb8125a13f9a3002801af33",
     "issue": 1790,
-    "actor": "",
-    "approvedAt": "",
+    "actor": "mohammedaltoyan",
+    "approvedAt": "2026-12-25T06:30:10Z",
     "reason": "Renames public.resolve_fieldops_tasks_v1(TEXT, JSONB) to resolve_fieldops_tasks_base_v1 and creates a wrapper with the original name and signature in the same transaction. Drops no table or column and deletes no rows."
   }
 ]
