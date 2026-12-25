@@ -16,7 +16,8 @@ const request: source.StopHandoverRequest = {
   reason: 'Flat tire',
   created_at: '2026-12-25T08:00:00.000Z',
 };
-const show = () => renderWithProviders(<RunDriverRequests runId="run_1" driverLabelForId={() => 'someone'} />);
+const show = () =>
+  renderWithProviders(<RunDriverRequests runId="run_1" driverLabelForId={() => 'someone'} />);
 
 describe('stops a driver asked to hand over', () => {
   beforeEach(() => vi.restoreAllMocks());

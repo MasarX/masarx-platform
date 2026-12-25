@@ -258,7 +258,8 @@ export function RunDriverRequests({
           {requests.map((request) => (
             <li key={request.id}>
               <bdi className="mono">
-                {request.tracking_number ?? shipmentShortLabel(request.shipment_id ?? request.route_stop_id, t)}
+                {request.tracking_number ??
+                  shipmentShortLabel(request.shipment_id ?? request.route_stop_id, t)}
               </bdi>
               {request.target_driver_user_id ? (
                 <span>

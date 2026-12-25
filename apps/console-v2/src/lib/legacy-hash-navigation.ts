@@ -28,9 +28,10 @@ export function resolveLegacyHashNavigation(hash: string): ConsoleNavigationTarg
   const fragment = withoutHash.indexOf('#');
   const anchor = fragment === -1 ? '' : withoutHash.slice(fragment + 1);
   const { path, search } = splitPathAndSearch(fragment === -1 ? withoutHash : withoutHash.slice(0, fragment));
-  const target = Object.hasOwn(ROUTE_TITLES, path) || RECORDS_PATH.test(path)
-    ? { to: path as RoutePath, search }
-    : resolveLegacyConsoleLocation(path, search);
+  const target =
+    Object.hasOwn(ROUTE_TITLES, path) || RECORDS_PATH.test(path)
+      ? { to: path as RoutePath, search }
+      : resolveLegacyConsoleLocation(path, search);
   if (!target) return null;
   return {
     to: target.to,

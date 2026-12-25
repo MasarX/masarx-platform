@@ -14,7 +14,7 @@ SELECT results_eq(
      WHERE item -> 'menu_scopes' IS DISTINCT FROM '[]'::jsonb GROUP BY section_id ORDER BY min(ctid)$$,
   $$VALUES
     ('home', 'Home'),
-    ('shipments', 'Shipments, Track, Labels, Cash on delivery'),
+    ('shipments', 'Shipments, Track, Labels, Money'),
     ('operations', 'Routes, Exceptions, Pickups, Delivery changes, Transfers'),
     ('marketplace', 'Requests, Provider work, Contracts, Settlements, Work packages, Private pools, Network'),
     ('workflows', 'Reviews, Runs, Templates'),
