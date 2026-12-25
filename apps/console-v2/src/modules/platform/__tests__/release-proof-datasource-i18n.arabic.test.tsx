@@ -132,8 +132,7 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
   it('renders English copy byte-identically and isolates technical tokens in <bdi>', async () => {
     renderWithProviders(<ReleaseProofModule />, {
       locale: 'en',
-      capabilities: ['settings.read'],
-      user: { access_scope_type: 'platform' },
+      identity: { capabilities: ['settings.read'], user: { access_scope_type: 'platform' } },
     });
 
     const part = (await screen.findAllByText('Backend (DB + Edge)'))[0]!;
@@ -197,8 +196,7 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
 
     const { container } = renderWithProviders(<ReleaseProofModule />, {
       locale: 'ar',
-      capabilities: ['settings.read'],
-      user: { access_scope_type: 'platform' },
+      identity: { capabilities: ['settings.read'], user: { access_scope_type: 'platform' } },
     });
 
     fireEvent.click(await screen.findByText('لوحة التحكم (المرحلة التجريبية)'));
@@ -247,8 +245,7 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
 
     const emptyView = renderWithProviders(<ReleaseProofModule />, {
       locale: 'ar',
-      capabilities: ['settings.read'],
-      user: { access_scope_type: 'platform' },
+      identity: { capabilities: ['settings.read'], user: { access_scope_type: 'platform' } },
     });
     expect(await screen.findByText(ar.platformReleaseProof.page.emptyText)).toBeInTheDocument();
     expect(findUntranslated(emptyView.container)).toEqual([]);
@@ -264,8 +261,7 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
 
     const errorView = renderWithProviders(<ReleaseProofModule />, {
       locale: 'ar',
-      capabilities: ['settings.read'],
-      user: { access_scope_type: 'platform' },
+      identity: { capabilities: ['settings.read'], user: { access_scope_type: 'platform' } },
     });
     expect(await screen.findByText(ar.platformReleaseProof.page.errorTitle)).toBeInTheDocument();
     const rpcBdi = screen.getByText('ui_list_resource_v1');
@@ -278,8 +274,7 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
 
     const deniedView = renderWithProviders(<ReleaseProofModule />, {
       locale: 'ar',
-      capabilities: [],
-      user: { access_scope_type: 'platform' },
+      identity: { capabilities: [], user: { access_scope_type: 'platform' } },
     });
     expect(await screen.findByText(ar.platformReleaseProof.page.deniedHint)).toBeInTheDocument();
     expect(findUntranslated(deniedView.container)).toEqual([]);
@@ -288,8 +283,7 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
   it('tells an organization that only MasarX staff can open the page, and reads nothing', async () => {
     const list = vi.spyOn(api, 'ui_list_resource_v1');
     renderWithProviders(<ReleaseProofModule />, {
-      capabilities: ['settings.read'],
-      user: { access_scope_type: 'tenant' },
+      identity: { capabilities: ['settings.read'], user: { access_scope_type: 'tenant' } },
     });
     expect(await screen.findByText('Only MasarX staff can open this page.')).toBeInTheDocument();
     expect(list).not.toHaveBeenCalled();
