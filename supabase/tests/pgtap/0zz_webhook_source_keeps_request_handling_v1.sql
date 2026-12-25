@@ -85,6 +85,30 @@ SELECT pg_temp.save('a1');
 SELECT is((pg_temp.policy('{workflow}')::jsonb)->'templates_by_intent', (SELECT workflow->'templates_by_intent' FROM before), 'a missing workflow goes back to the default');
 SELECT is(pg_temp.policy('{validation,idempotency,header}'), 'X-Request-Id', 'without touching the rest');
 
+-- A workflow of the organization's own that creates shipments.
+INSERT INTO public.workflow_templates (id, name, scope_type, scope_id, status, version) VALUES
+  ('5a170630-0a00-4000-8000-000000000051', 'source_keeps_own_create', 'tenant', '5a170630-0a00-4000-8000-000000000001', 'active', 1),
+  ('5a170630-0a00-4000-8000-000000000052', 'source_keeps_far_create', 'tenant', '5a170630-0a00-4000-8000-000000000002', 'active', 1),
+  ('5a170630-0a00-4000-8000-000000000053', 'source_keeps_no_create', 'tenant', '5a170630-0a00-4000-8000-000000000001', 'active', 1);
+INSERT INTO public.workflow_template_steps (workflow_template_id, sequence_order, operation_name, handler_key, transition_condition)
+SELECT ('5a170630-0a00-4000-8000-0000000000' || n)::uuid, 1, h, h, 'always' FROM (VALUES ('51', 'shipment_create'), ('52', 'shipment_create'), ('53', 'workflow_control')) v(n, h);
+-- Chooses a workflow the way the Request handling form stores it.
+CREATE FUNCTION pg_temp.choose(p_template text) RETURNS void LANGUAGE sql AS $f$
+  SELECT public.upsert_settings_value_v1('webhook_ingest_policy', 'source', s.scope_id, jsonb_set(jsonb_set(s.cached_value,
+    '{workflow,templates_by_intent,shipment.create}', jsonb_build_object('template_id', p_template)), '{workflow,template_id}', to_jsonb(p_template)), 'pgtap', 1, 'choice')
+    FROM public.settings s WHERE s.category = 'webhook_ingest_policy' AND s.scope_type = 'source'
+     AND s.scope_id = (SELECT id FROM public.webhook_sources WHERE source_identifier = 'source-keeps');
+$f$;
+SELECT pg_temp.choose('5a170630-0a00-4000-8000-000000000051');
+SELECT is(pg_temp.save('a1', '{"name":"Own workflow"}')->>'error', NULL, 'a source with its own workflow is saved');
+SELECT is(pg_temp.policy(p), '5a170630-0a00-4000-8000-000000000051', 'and keeps it at ' || p)
+FROM unnest(ARRAY['{workflow,template_id}', '{workflow,templates_by_intent,shipment.create,template_id}']) p;
+SELECT pg_temp.choose('5a170630-0a00-4000-8000-000000000052');
+SELECT pg_temp.save('a1');
+SELECT is((pg_temp.policy('{workflow}')::jsonb)->'templates_by_intent', (SELECT workflow->'templates_by_intent' FROM before), 'a workflow of another organization is not kept');
+SELECT pg_temp.choose('5a170630-0a00-4000-8000-000000000053');
+SELECT is((pg_temp.policy('{workflow}')::jsonb)->'templates_by_intent', (SELECT workflow->'templates_by_intent' FROM before), 'one that makes no shipment is replaced when it is chosen, not by saving the source');
+
 -- Who may save did not change.
 SELECT ok(pg_temp.save(who, '{"name":"Taken"}') ? 'error', who || ' cannot save the source') FROM unnest(ARRAY['a3', 'c1', 'c2', 'b1', 'anon']) who;
 SELECT is((SELECT name FROM public.webhook_sources WHERE source_identifier = 'source-keeps'), 'Store', 'a refused save changes nothing');

@@ -4,7 +4,9 @@
 -- "Idempotency-Key" and "event.id" back over what a person had chosen under Request handling, and the same for the
 -- workflow of a create request. Both functions that rebuild the policy now keep those parts when the source already
 -- has a policy of its own. A source without one still gets the defaults, a missing or retired workflow is still
--- replaced, and cancel and reschedule requests still use the built-in workflows.
+-- replaced, and cancel and reschedule requests still use the built-in workflows. So is one the source may not use
+-- (workflow_template_available_v1) and one that does not create shipments: normalize_settings_value_v1 checks that on
+-- every save of this policy (workflow_template_supports_shipment_intent_v1), the Request handling form included.
 --
 -- Bodies start from the live definitions of 20261130203609 and 202606042055. No signature changes.
 -- Effective grants: ensure_webhook_source_plugin_binding_v1 is for service_role, as before.
@@ -19,6 +21,9 @@ AS $function$
 DECLARE
   v_own jsonb;
   v_policy jsonb := p_policy;
+  v_source public.webhook_sources%ROWTYPE;
+  v_entry uuid;
+  v_followup uuid;
 BEGIN
   SELECT public.normalize_webhook_policy_workflow_v1(s.cached_value) INTO v_own
     FROM public.settings s
@@ -34,13 +39,16 @@ BEGIN
   IF jsonb_typeof(v_own#>'{validation,idempotency}') = 'object' THEN
     v_policy := jsonb_set(v_policy, '{validation,idempotency}', v_own#>'{validation,idempotency}');
   END IF;
-  IF p_intent = 'shipment.create'
-     AND v_own#>>'{workflow,intent}' = p_intent
-     AND public.resolve_active_workflow_template_ref_v1(COALESCE(
-       NULLIF(v_own#>>'{workflow,template_id}', ''), v_own#>>'{workflow,template_name}')) IS NOT NULL
-     AND public.resolve_active_workflow_template_ref_v1(COALESCE(
-       NULLIF(v_own#>>ARRAY['workflow', 'templates_by_intent', p_intent, 'template_id'], ''),
-       v_own#>>ARRAY['workflow', 'templates_by_intent', p_intent, 'template_name'])) IS NOT NULL THEN
+  IF p_intent = 'shipment.create' AND v_own#>>'{workflow,intent}' = p_intent THEN
+    SELECT * INTO v_source FROM public.webhook_sources ws WHERE ws.id = p_webhook_source_id;
+    v_entry := public.resolve_active_workflow_template_ref_v1(COALESCE(
+      NULLIF(v_own#>>'{workflow,template_id}', ''), v_own#>>'{workflow,template_name}'));
+    v_followup := public.resolve_active_workflow_template_ref_v1(COALESCE(
+      NULLIF(v_own#>>ARRAY['workflow', 'templates_by_intent', p_intent, 'template_id'], ''),
+      v_own#>>ARRAY['workflow', 'templates_by_intent', p_intent, 'template_name']));
+  END IF;
+  IF public.workflow_template_available_v1(v_entry, v_source.organization_id, NULL, v_source.sender_id)
+     AND public.workflow_template_available_v1(v_followup, v_source.organization_id, NULL, v_source.sender_id) THEN
     v_policy := jsonb_set(v_policy, '{workflow}',
       v_own->'workflow' || jsonb_build_object('notes', v_policy#>'{workflow,notes}'));
   END IF;
