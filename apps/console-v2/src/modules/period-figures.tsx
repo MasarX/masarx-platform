@@ -13,22 +13,26 @@ const FIGURES = [
   'runs_on_the_road_now',
 ];
 
+/** `range` names the period on each card, for a page that has no period picker. */
 export function PeriodFigureCards({ figures, range }: { figures: PeriodFigure[]; range?: string }) {
   const { t, fmtNumber } = useI18n();
   return FIGURES.flatMap((key) => {
     const figure = figures.find((row) => row.key === key);
     if (!figure) return [];
-    const before =
+    const delta =
       figure.previous == null
         ? t('dashboard.figure.now')
-        : fill(t('dashboard.figure.before'), { count: fmtNumber(figure.previous) });
+        : fill(t(range ? 'dashboard.figure.was' : 'dashboard.figure.before'), {
+            range: range ?? '',
+            count: fmtNumber(figure.previous),
+          });
     return [
       <KPICard
         key={key}
         label={t(`dashboard.figure.${key}`)}
         value={fmtNumber(figure.value)}
         tone={key === 'delivery_problems' && figure.value > 0 ? 'warn' : 'neutral'}
-        delta={range && figure.previous != null ? `${range} · ${before}` : before}
+        delta={delta}
       />,
     ];
   });

@@ -19,7 +19,8 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Shipment file import, Portal roles | `shipments.create` also accepts a file of shipments. Client and sender come from the session. Columns for status, tracking number, owner and record ids are ignored, and rows only add shipments. A caller reaches only the runs it prepared; another person's run, saved tenant mappings and every other import resource are denied. | [Portal import pgTAP][portal-import] |
 | Sender scope | The signed-in sender sees its shipments and their linked recipients, origin and destination addresses and shipment actions. The fixture excludes another sender's linked rows. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 | Shipment recipient | `shipment_set_recipient_v1` needs `shipments.write` and the caller's shipment scope, plus `recipients.write` to create a recipient. It refuses `anon`, recipients of another tenant or client, recipients a sender cannot see, and shipments locked for amendment. | [Shipment recipient pgTAP][shipment-recipient] |
-| Pickup window | `pickup_request_reschedule_v1` needs `shipments.write` in the tenant of the request, as creating a pickup request does. It refuses `anon`, client and sender users, another tenant, requests that are no longer open, and requests in a wave that has started. | [Pickup reschedule pgTAP][pickup-reschedule] |
+| Pickup window | `pickup_request_reschedule_v1` needs `shipments.write` in the tenant of the request, as creating a pickup request does. A failed request opens again and its open rescheduling task is completed. It refuses `anon`, client and sender users, another tenant, requests that are no longer open, and requests in a wave that has started. | [Pickup reschedule pgTAP][pickup-reschedule] |
+| Home figures | `ui_dashboard_period_figures_v1` counts one tenant's records over a period. It needs a tenant or platform user, and leaves out shipments without `shipments.read`, exceptions without `tasks.read` and runs the caller cannot list. It refuses `anon`, client and sender users and another tenant. | [Home figures pgTAP][home-figures] |
 | FieldOps writes | Rescheduling a stop needs the run's assigned driver with `tasks.read` and `tasks.complete`, or `routes.write` with both. A damage hold needs the assigned driver with `tasks.complete`, or `hold.write`, and a parcel of the tenant. A hold decision needs `hold.write`. The hold queue needs `hold.read` or `hold.write`; without them a user sees only the holds they reported. An incident may only name a stop of the tenant. Client and sender users are refused. | [FieldOps write access pgTAP][fieldops-write] |
 
 ## Operational data and privileged callers
@@ -75,6 +76,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [fieldops-write]: ../../supabase/tests/pgtap/0zz_fieldops_write_access_rules_v1.sql
 [geocoding-role]: ../../supabase/tests/pgtap/044a_geocoding_direct_role_access.sql
 [graphql]: ../../tests/integration/security/graphql-api-boundary.test.js
+[home-figures]: ../../supabase/tests/pgtap/0zz_dashboard_period_figures_v1.sql
 [import-bucket]: ../../supabase/migrations/202603091150_tabular_import_runtime_tables_v1.sql
 [inbox-view]: ../../supabase/tests/pgtap/zzw27_v_webhook_inbox_directory.sql
 [label-sender]: ../../tests/integration/label/label-renderer-bundle-sender-scope.test.js

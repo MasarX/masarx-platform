@@ -2,10 +2,14 @@
 --
 -- pickup_request_reschedule_v1 now opens it again: the status a wave gives when an open wave still holds the
 -- request, else the status of a new request. Both come from pickup_policy. Other statuses stay as they are.
+-- It also completes the open follow-up task that asked for a new window (pickup_policy failure.followup).
 -- The signature does not change. The reply, the shipment action and the decision gain previous_status.
 --
--- Effective grants stay: authenticated and service_role on public and api pickup_request_reschedule_v1; none
--- for PUBLIC or anon.
+-- pickup_failures_list_v1 kept a request for as long as it had any follow-up task, finished ones included.
+-- It now keeps failed requests and those with an open follow-up task.
+--
+-- Effective grants stay: authenticated and service_role on public and api pickup_request_reschedule_v1 and
+-- on api pickup_failures_list_v1; none for PUBLIC or anon.
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
@@ -35,6 +39,7 @@ DECLARE
   v_wave_ids UUID[] := '{}';
   v_changed BOOLEAN;
   v_status TEXT;
+  v_task_id UUID;
   v_reply JSONB;
   v_correlation_id UUID := gen_random_uuid();
   v_action_id UUID;
@@ -201,6 +206,26 @@ BEGIN
            version = s.version + 1
      WHERE s.id = v_id AND s.client_id = v_shipment.client_id;
   END IF;
+  -- The follow-up that asked for a new window is done.
+  FOR v_task_id IN
+    SELECT t.id
+      FROM public.tasks t
+     WHERE t.organization_id = v_shipment.organization_id
+       AND lower(t.resource_type) = 'shipment'
+       AND t.resource_id = v_id
+       AND t.task_type_key = v_policy.value #>> '{failure,followup,reschedule_task_type_key}'
+       AND lower(t.status) NOT IN ('completed', 'canceled', 'cancelled')
+     ORDER BY t.id
+  LOOP
+    PERFORM public.transition_task_system_v1(
+      p_task_id := v_task_id,
+      p_to_status := 'completed',
+      p_status_reason := 'pickup_rescheduled',
+      p_payload := jsonb_build_object('actor_user_id', v_user_id, 'window_start_at', v_start, 'window_end_at', v_end),
+      p_actor_system := 'public.pickup_request_reschedule_v1',
+      p_idempotency_key := v_key
+    );
+  END LOOP;
   -- The driver app shows the window of the stop.
   UPDATE public.route_stops rs
      SET planned_window_start_at = v_start,
@@ -272,5 +297,141 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.pickup_request_reschedule_v1(JSONB) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.pickup_request_reschedule_v1(JSONB) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION api.pickup_failures_list_v1(
+  p_shipment_ids UUID[] DEFAULT NULL,
+  p_client_id UUID DEFAULT NULL,
+  p_sender_id UUID DEFAULT NULL,
+  p_status TEXT DEFAULT NULL,
+  p_limit INT DEFAULT 25,
+  p_offset INT DEFAULT 0
+)
+RETURNS TABLE (
+  organization_id UUID,
+  client_id UUID,
+  sender_id UUID,
+  shipment_id UUID,
+  tracking_number TEXT,
+  status TEXT,
+  failed_at TIMESTAMPTZ,
+  failure_reason TEXT,
+  failure_action_data JSONB,
+  followup_tasks JSONB,
+  pickup_request JSONB
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $$
+  WITH scope_context AS (
+    SELECT * FROM api.pickup_read_scope_v1()
+  ),
+  scoped_shipments AS (
+    SELECT
+      s.organization_id,
+      s.client_id,
+      s.sender_id,
+      s.id AS shipment_id,
+      s.tracking_number,
+      s.status,
+      s.metadata
+    FROM public.shipments s
+    CROSS JOIN scope_context ctx
+    WHERE lower(COALESCE(s.service_type, '')) = 'pickup'
+      AND (
+        ctx.is_service_request
+        OR ctx.is_platform
+        OR (
+          ctx.scope_type = 'tenant'
+          AND ctx.organization_id IS NOT NULL
+          AND s.organization_id = ctx.organization_id
+        )
+        OR (
+          ctx.scope_type = 'client'
+          AND ctx.client_id IS NOT NULL
+          AND s.client_id = ctx.client_id
+        )
+        OR (
+          ctx.scope_type = 'sender'
+          AND ctx.sender_id IS NOT NULL
+          AND s.sender_id = ctx.sender_id
+        )
+      )
+      AND (
+        COALESCE(array_length(p_shipment_ids, 1), 0) = 0
+        OR s.id = ANY(p_shipment_ids)
+      )
+      AND (p_client_id IS NULL OR s.client_id = p_client_id)
+      AND (p_sender_id IS NULL OR s.sender_id = p_sender_id)
+      AND (
+        NULLIF(btrim(COALESCE(p_status, '')), '') IS NULL
+        OR lower(COALESCE(s.status, '')) = lower(p_status)
+      )
+  ),
+  followup_tasks AS (
+    SELECT
+      t.organization_id,
+      t.resource_id AS shipment_id,
+      jsonb_agg(
+        jsonb_strip_nulls(jsonb_build_object(
+          'task_id', t.id,
+          'task_type_key', tt.key,
+          'status', t.status,
+          'queue_key', t.queue_key,
+          'priority', t.priority,
+          'created_at', t.created_at
+        ))
+        ORDER BY t.created_at DESC
+      ) AS tasks
+    FROM public.tasks t
+    JOIN public.task_types tt
+      ON tt.id = t.task_type_id
+    JOIN scoped_shipments ss
+      ON ss.shipment_id = t.resource_id
+     AND ss.organization_id = t.organization_id
+    WHERE lower(COALESCE(t.resource_type, '')) = 'shipment'
+      AND lower(COALESCE(tt.key, '')) IN ('dispatch_reschedule_pickup', 'dispatch_pickup_escalation_review')
+    GROUP BY t.organization_id, t.resource_id
+  ),
+  latest_exception AS (
+    SELECT DISTINCT ON (sa.shipment_id)
+      sa.shipment_id,
+      sa.timestamp AS failed_at,
+      COALESCE(sa.action_data #>> '{task_event_payload,status_reason}', sa.action_data->>'status_reason') AS failure_reason,
+      sa.action_data AS failure_action_data
+    FROM public.shipment_actions sa
+    JOIN scoped_shipments ss
+      ON ss.shipment_id = sa.shipment_id
+    WHERE lower(COALESCE(sa.action_category, '')) = 'exception'
+    ORDER BY sa.shipment_id, sa.timestamp DESC, sa.created_at DESC
+  )
+  SELECT
+    ss.organization_id,
+    ss.client_id,
+    ss.sender_id,
+    ss.shipment_id,
+    ss.tracking_number,
+    ss.status,
+    le.failed_at,
+    le.failure_reason,
+    le.failure_action_data,
+    ft.tasks AS followup_tasks,
+    ss.metadata -> 'pickup_request' AS pickup_request
+  FROM scoped_shipments ss
+  LEFT JOIN latest_exception le
+    ON le.shipment_id = ss.shipment_id
+  LEFT JOIN followup_tasks ft
+    ON ft.organization_id = ss.organization_id
+   AND ft.shipment_id = ss.shipment_id
+  WHERE lower(COALESCE(ss.status, '')) = 'pickup_failed'
+     OR jsonb_path_exists(ft.tasks, '$[*] ? (@.status != "completed" && @.status != "canceled" && @.status != "cancelled")')
+  ORDER BY le.failed_at DESC NULLS LAST, ss.shipment_id DESC
+  LIMIT LEAST(GREATEST(COALESCE(p_limit, 25), 1), 100)
+  OFFSET GREATEST(COALESCE(p_offset, 0), 0);
+$$;
+
+REVOKE ALL ON FUNCTION api.pickup_failures_list_v1(UUID[], UUID, UUID, TEXT, INT, INT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION api.pickup_failures_list_v1(UUID[], UUID, UUID, TEXT, INT, INT) TO authenticated, service_role;
 
 COMMIT;

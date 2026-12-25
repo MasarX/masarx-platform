@@ -35,6 +35,7 @@ const messages = {
       out_for_delivery_now: 'Out for delivery',
       runs_on_the_road_now: 'Runs on the road',
       before: '{count} in the period before',
+      was: '{range} · was {count}',
       now: 'Now',
     },
     refresh: {

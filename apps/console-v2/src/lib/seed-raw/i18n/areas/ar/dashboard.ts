@@ -36,6 +36,7 @@ const messages: CatalogShape<typeof English> = {
       out_for_delivery_now: 'قيد التوصيل',
       runs_on_the_road_now: 'رحلات على الطريق',
       before: '{count} في الفترة السابقة',
+      was: '{range} · سابقًا {count}',
       now: 'الآن',
     },
     refresh: {
