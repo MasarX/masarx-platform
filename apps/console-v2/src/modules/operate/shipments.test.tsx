@@ -54,8 +54,7 @@ describe('ShipmentsModule', () => {
 
   it('mounts the page header and the canonical registry table', async () => {
     renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
-    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
-    expect(screen.getByText('Shipment data')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Shipments' })).toBeInTheDocument();
     expect(await findShipmentDataRow()).toBeInTheDocument();
   });
 

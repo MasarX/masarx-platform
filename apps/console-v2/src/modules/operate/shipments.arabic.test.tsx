@@ -23,8 +23,7 @@ describe('ShipmentsModule in Arabic', () => {
   it('renders the page header and header actions in Arabic', () => {
     renderWithProviders(<ShipmentsModule />, { locale: 'ar', capabilities: ['all'] });
     const heading = screen.getByRole('heading', { level: 1 });
-    expect(heading.textContent).toContain(ar.shipments.page.titlePlain);
-    expect(screen.getByText(ar.shipments.page.shipmentData)).toBeInTheDocument();
+    expect(heading.textContent?.trim()).toBe('الشحنات');
     expect(screen.getByRole('button', { name: new RegExp(ar.shipments.page.createShipment) })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: new RegExp(ar.shipments.page.importShipments) })).toBeInTheDocument();
     expect(findUntranslated(document.querySelector('.page-header__title-block')!)).toEqual([]);
@@ -53,8 +52,16 @@ describe('ShipmentsModule in Arabic', () => {
     expect(footer.textContent).toContain(ar.shipments.common.amend);
   });
 
+  it('shows statuses and services in Arabic', async () => {
+    renderWithProviders(<ShipmentsModule />, { locale: 'ar', capabilities: ['all'] });
+    await waitFor(() => expect(document.querySelector('tr[aria-label] .shipment-service')).not.toBeNull());
+    const cells = document.querySelectorAll('tr[aria-label] .chip, tr[aria-label] .shipment-service');
+    expect(cells.length).toBeGreaterThan(1);
+    expect([...cells].flatMap((cell) => findUntranslated(cell))).toEqual([]);
+  });
+
   it('keeps English defaults for helpers called outside React', () => {
-    expect(englishT('shipments.page.titlePlain')).toBe('operations workbench');
+    expect(englishT('shipments.page.createShipment')).toBe('Create shipment');
     expect(compactReferenceToken('cor_9817')).toBe('Reference #9817');
     const arabic = getConsoleCatalog('ar');
     expect(compactReferenceToken('cor_9817', undefined, (key) => translateCatalog(arabic, key)))

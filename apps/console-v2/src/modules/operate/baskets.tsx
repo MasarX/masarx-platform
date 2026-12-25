@@ -10,10 +10,10 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type React
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
-import { KPICard } from '@/components/KPICard';
 import { DataTable, type DataTableColumn, type DataTableAction } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
+import { Stepper } from '@/components/Stepper';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { useCapability, useIdentity } from '@/lib/identity';
@@ -35,6 +35,8 @@ import { getLookups, lookupRow } from '@/lib/api';
 import { pushToast } from '@/components/toastStore';
 import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { FigureFilters, LoadBar, LookupChip, PhoneRow, type Figure } from './queue-ui';
+import { usePhoneRows } from './use-phone-rows';
 
 interface BasketRow extends Record<string, unknown> {
   id: string;
@@ -134,7 +136,35 @@ function capacityText(row: BasketRow, t: Translate = englishT): string {
 
 function basketDisplayLabel(row: BasketRow, zone?: ZoneRow | null, t: Translate = englishT): string {
   const zoneLabel = zone?.name ?? t('baskets.values.unzoned');
-  return `${basketTypeLabel(row.basket_type)} - ${zoneLabel} - ${capacityText(row, t)}`;
+  return `${basketTypeLabel(row.basket_type)} - ${zoneLabel}`;
+}
+
+function isFull(row: BasketRow): boolean {
+  const capacity = Number(row.capacity_count ?? 0);
+  return capacity > 0 && Number(row.current_count ?? 0) >= capacity;
+}
+
+function BasketLoad({ row }: { row: BasketRow }) {
+  const { t } = useI18n();
+  const text = capacityText(row, t);
+  // A basket without a limit has nothing to fill, so it shows its count alone.
+  if (row.capacity_count == null) return <bdi className="mono">{text}</bdi>;
+  return (
+    <LoadBar
+      value={Number(row.current_count ?? 0)}
+      max={Number(row.capacity_count)}
+      text={text}
+      tone={isFull(row) ? 'warn' : undefined}
+    />
+  );
+}
+
+/** The normal path of a basket. Expired and other exceptions are not steps on it. */
+function basketSteps(): Array<{ id: string; label: string }> {
+  return getLookups('basket_state')
+    .filter((entry) => entry.metadata?.is_exception !== true)
+    .sort((a, b) => Number(a.rank ?? 0) - Number(b.rank ?? 0))
+    .map((entry) => ({ id: String(entry.value), label: String(entry.label ?? entry.value) }));
 }
 
 function zoneOptionLabel(zone: ZoneRow, t: Translate = englishT): string {
@@ -830,8 +860,7 @@ function BasketDrawerContent({
     { key: 'summary', label: t('baskets.fields.basket'), value: basketDisplayLabel(row, zone, t), editable: false },
     { key: 'zone_id', label: t('baskets.fields.zone'), value: zone?.name ?? t('baskets.values.unzoned'), editable: false },
     { key: 'basket_type', label: t('baskets.fields.type'), value: basketTypeLabel(row.basket_type), editable: false },
-    { key: 'state', label: t('baskets.fields.state'), value: stateLabel(row.state), editable: false },
-    { key: 'load', label: t('baskets.fields.load'), value: capacityText(row, t), mono: true, editable: false },
+    { key: 'load', label: t('baskets.fields.load'), value: <BasketLoad row={row} />, editable: false },
     { key: 'expires_at', label: t('baskets.fields.expires'), value: formatBasketDateTime(row.expires_at, fmtDateTime), editable: false },
     { key: 'version', label: t('baskets.fields.version'), value: row.version ?? '-', mono: true, editable: false },
     { key: 'updated_at', label: t('baskets.fields.updated'), value: formatBasketDateTime(row.updated_at, fmtDateTime), editable: false },
@@ -850,8 +879,9 @@ function BasketDrawerContent({
 
   return (
     <div data-testid="baskets-drawer">
-      <div className="section-eyebrow">{t('baskets.drawer.profile')}</div>
-      <KvGrid rows={kvRows} />
+      {stateMeta(row.state).is_exception === true
+        ? <LookupChip category="basket_state" value={row.state} />
+        : <Stepper stages={basketSteps()} current={row.state} className="basket-steps" />}
 
       {isLoading ? (
         <StateView kind="loading" />
@@ -910,9 +940,21 @@ function BasketDrawerContent({
           />
         </>
       )}
+
+      <div className="section-eyebrow" style={{ marginTop: 12 }}>{t('baskets.drawer.profile')}</div>
+      <KvGrid rows={kvRows} />
     </div>
   );
 }
+
+type BasketFigure = 'total' | 'open' | 'ready' | 'full' | 'expired';
+const BASKET_FIGURES: Record<BasketFigure, (row: BasketRow) => boolean> = {
+  total: () => true,
+  open: (row) => stateMeta(row.state).is_open === true,
+  ready: (row) => stateMeta(row.state).is_ready === true,
+  full: isFull,
+  expired: (row) => stateMeta(row.state).is_exception === true,
+};
 
 export function BasketsModule() {
   const fieldId = useId();
@@ -941,8 +983,18 @@ export function BasketsModule() {
   const basketPolicyQuery = useResolveSettings('basket_policy', tenantSettingsScope);
   const proposeBasketPolicyMutation = useProposeSettingsChange();
 
-  const rows = useMemo(() => basketsQuery.data?.rows ?? [], [basketsQuery.data]);
+  const phone = usePhoneRows();
+  const [figure, setFigure] = useState<BasketFigure>('total');
   const zones = useMemo(() => zonesQuery.data?.rows ?? [], [zonesQuery.data]);
+  const zoneById = useMemo(() => new Map(zones.map((zone) => [zone.id, zone])), [zones]);
+  const rows = useMemo(
+    // The name is part of the row so the table can sort, search and export it.
+    () => (basketsQuery.data?.rows ?? []).map((row) => ({
+      ...row,
+      basket_label: basketDisplayLabel(row, row.zone_id ? zoneById.get(row.zone_id) : null, t),
+    })),
+    [basketsQuery.data, zoneById, t],
+  );
   const urlSource = useUrlSource();
   const searchParams = new URLSearchParams(urlSource.search ?? '');
   const legacyFocus = readLegacyResourceFocus(searchParams, '/operate/baskets');
@@ -967,23 +1019,25 @@ export function BasketsModule() {
     [basketPolicyQuery.data],
   );
 
-  const zoneById = useMemo(() => {
-    const map = new Map<string, ZoneRow>();
-    for (const zone of zones) map.set(zone.id, zone);
-    return map;
-  }, [zones]);
-
   const columns = useMemo<DataTableColumn<BasketRow>[]>(() => [
     {
       key: 'basket_label',
       label: t('baskets.fields.basket'),
       sortable: true,
       filterable: true,
-      render: (_raw, row) => {
-        const zone = row.zone_id ? zoneById.get(row.zone_id) : null;
-        // The label joins lookup and zone names, which are record data.
-        return <bdi>{basketDisplayLabel(row, zone, t)}</bdi>;
-      },
+      // The label joins lookup and zone names, which are record data.
+      render: (raw, row) => phone ? (
+        <PhoneRow
+          title={<bdi>{String(raw)}</bdi>}
+          sub={<BasketLoad row={row} />}
+          side={
+            <>
+              <LookupChip category="basket_state" value={row.state} />
+              {row.expires_at ? <bdi>{formatBasketDateTime(row.expires_at, fmtDateTime)}</bdi> : null}
+            </>
+          }
+        />
+      ) : <bdi>{String(raw)}</bdi>,
     },
     {
       key: 'zone_id',
@@ -1002,9 +1056,9 @@ export function BasketsModule() {
     {
       key: 'current_count',
       label: t('baskets.fields.load'),
-      align: 'right',
+      type: 'number',
       sortable: true,
-      render: (_raw, row) => <bdi className="mono">{capacityText(row, t)}</bdi>,
+      render: (_raw, row) => <BasketLoad row={row} />,
     },
     {
       key: 'expires_at',
@@ -1014,25 +1068,21 @@ export function BasketsModule() {
     },
     { key: 'version', label: t('baskets.fields.version'), mono: true, align: 'right', sortable: true },
     { key: 'updated_at', label: t('baskets.fields.updated'), format: 'datetime', sortable: true },
-  ], [zoneById, t, fmtDateTime]);
+  ], [zoneById, t, fmtDateTime, phone]);
 
-  const kpis = useMemo(() => {
-    const total = rows.length;
-    const open = rows.filter((row) => stateMeta(row.state).is_open === true).length;
-    const ready = rows.filter((row) => stateMeta(row.state).is_ready === true).length;
-    const atCapacity = rows.filter((row) => {
-      const capacity = Number(row.capacity_count ?? 0);
-      return capacity > 0 && Number(row.current_count ?? 0) >= capacity;
-    }).length;
-    const exceptions = rows.filter((row) => stateMeta(row.state).is_exception === true).length;
+  const figures = useMemo<Array<Figure<BasketFigure>>>(() => {
+    const count = (id: BasketFigure) => rows.filter(BASKET_FIGURES[id]).length;
+    const full = count('full');
+    const expired = count('expired');
     return [
-      { key: 'total', label: t('baskets.kpi.total'), value: total, tone: 'neutral' as const },
-      { key: 'open', label: t('common.open'), value: open, tone: 'info' as const },
-      { key: 'ready', label: t('baskets.kpi.ready'), value: ready, tone: 'good' as const },
-      { key: 'capacity', label: t('baskets.kpi.atCapacity'), value: atCapacity, tone: atCapacity > 0 ? 'warn' as const : 'neutral' as const },
-      { key: 'expired', label: t('baskets.kpi.expired'), value: exceptions, tone: exceptions > 0 ? 'danger' as const : 'neutral' as const },
+      { id: 'total', label: t('baskets.kpi.total'), value: rows.length },
+      { id: 'open', label: t('common.open'), value: count('open') },
+      { id: 'ready', label: t('baskets.kpi.ready'), value: count('ready') },
+      { id: 'full', label: t('baskets.kpi.atCapacity'), value: full, tone: full > 0 ? 'warn' : 'neutral' },
+      { id: 'expired', label: t('baskets.kpi.expired'), value: expired, tone: expired > 0 ? 'danger' : 'neutral' },
     ];
   }, [rows, t]);
+  const shownRows = useMemo(() => rows.filter(BASKET_FIGURES[figure]), [rows, figure]);
 
   const openBasketDrawerStable = useLatestCallback(openBasketDrawer);
 
@@ -1144,7 +1194,12 @@ export function BasketsModule() {
   function openBasketDrawer(row: BasketRow) {
     const zone = row.zone_id ? zoneById.get(row.zone_id) : null;
     drawer.open({
-      title: basketDisplayLabel(row, zone, t),
+      title: (
+        <span className="drawer-title">
+          <bdi>{basketDisplayLabel(row, zone, t)}</bdi>
+          <LookupChip category="basket_state" value={row.state} />
+        </span>
+      ),
       size: 'lg',
       body: (
         <BasketDrawerContent
@@ -1159,7 +1214,7 @@ export function BasketsModule() {
                     client_reference_number: shipment.client_reference_number,
                   }
                 : null,
-            });
+            }, t);
           }}
           onResortShipment={async (item) => {
             await resortShipmentMutation.mutateAsync(item.shipment_id);
@@ -1259,7 +1314,6 @@ export function BasketsModule() {
         <PageHeader
           eyebrow={t('nav.operate')}
           titleAccent={t('baskets.header.accent')}
-          titlePlain={t('baskets.header.plain')}
           pills={[
             <span key="cap" className="chip chip--xs">{t('baskets.pills.accessRequired')}</span>,
           ] as ReactNode[]}
@@ -1274,27 +1328,12 @@ export function BasketsModule() {
   }
 
   return (
-    <div className="page" data-testid="baskets-page">
+    <div className="page queue-list" data-testid="baskets-page">
       <PageHeader
         moduleKey="baskets"
         eyebrow={t('nav.operate')}
         titleAccent={t('baskets.header.accent')}
-        titlePlain={t('baskets.header.plain')}
-        pills={[
-          <span key="baskets" className="chip chip--xs">{t('baskets.pills.tenantSortGroups')}</span>,
-          <span key="items" className="chip chip--xs">{t('baskets.pills.shipmentMembership')}</span>,
-          <span key="transitions" className="chip chip--xs">{t('baskets.pills.transitionHistory')}</span>,
-          <span key="caps" className="chip chip--xs">{t('baskets.pills.policyControlled')}</span>,
-        ] as ReactNode[]}
         actions={[
-          <Button
-            key="create"
-            label={t('baskets.actions.newBasket')}
-            iconName="plus"
-            kind="primary"
-            capability={CAP.BASKETS_WRITE}
-            onClick={openCreateBasketModal}
-          />,
           <Button
             key="policy"
             label={t('baskets.actions.policy')}
@@ -1303,14 +1342,25 @@ export function BasketsModule() {
             capability={CAP.BASKETS_WRITE}
             onClick={openBasketPolicyModal}
           />,
+          <Button
+            key="create"
+            label={t('baskets.actions.newBasket')}
+            iconName="plus"
+            kind="primary"
+            capability={CAP.BASKETS_WRITE}
+            onClick={openCreateBasketModal}
+          />,
         ]}
       />
 
-      <div className="kpi-strip" data-testid="baskets-kpi-strip">
-        {kpis.map((kpi) => (
-          <KPICard key={kpi.key} label={kpi.label} value={kpi.value} tone={kpi.tone} />
-        ))}
-      </div>
+      <FigureFilters<BasketFigure>
+        testId="baskets-kpi-strip"
+        label={t('baskets.kpi.label')}
+        figures={figures}
+        active={figure}
+        allId="total"
+        onChange={setFigure}
+      />
 
       {basketsQuery.isLoading ? (
         <StateView kind="loading" />
@@ -1325,7 +1375,7 @@ export function BasketsModule() {
       ) : (
         <DataTable<BasketRow>
           columns={columns}
-          rows={rows}
+          rows={shownRows}
           viewKey="baskets"
           entityKind={t('baskets.entity.baskets')}
           onRowClick={openBasketDrawer}

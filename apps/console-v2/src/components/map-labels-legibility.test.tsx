@@ -33,8 +33,17 @@ function crowdedMap() {
   const list = api.ui_list_resource_v1;
   vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (key, opts) => {
     if (key === 'hubs') return { rows: [], total: 0, page: 0, page_size: 100 };
+    if (key === 'shipments') {
+      const rows = Array.from({ length: 6 }, (_, i) => ({
+        id: String(i),
+        tracking_number: `SHP-${i}`,
+        status: 'pending',
+        destination_address_id: 'same',
+      }));
+      return { rows, total: rows.length, page: 0, page_size: 100 };
+    }
     if (key === 'geocodes') {
-      const rows = Array.from({ length: 6 }, (_, i) => ({ id: String(i), lat: 24.69, lng: 46.69 }));
+      const rows = [{ id: 'geocode', address_id: 'same', lat: 24.69, lng: 46.69 }];
       return { rows, total: rows.length, page: 0, page_size: 100 };
     }
     if (key === 'canonical_districts') {
@@ -146,7 +155,7 @@ describe('Map label legibility', () => {
       expect(delta(label, count!, 'x') >= 36 || delta(label, count!, 'y') >= 20).toBe(true);
     }
     const legend = container.querySelector('div.tracking-map__legend');
-    expect(legend).toHaveTextContent(locale === 'ar' ? /التجميع/ : /Clustering/);
+    expect(legend).toHaveTextContent(locale === 'ar' ? /دائرة واحدة/ : /one circle/);
     expect(legend?.closest('svg')).toBeNull();
     expect(legend?.parentElement).toBe(screen.getByRole('link', { name: /OpenStreetMap/ }).parentElement);
     const styles = css('modules.css');
@@ -162,7 +171,7 @@ describe('Map label legibility', () => {
     sizePlot(960, 540);
     crowdedMap();
     const { container } = renderWithProviders(<TrackingMapModule />, { locale: 'en', capabilities: ['all'] });
-    const legend = await screen.findByText(/Clustering: .*grid/);
+    const legend = await screen.findByText(/show as one circle/);
     expect(legend).toHaveAttribute('font-family', 'var(--font-mono)');
     await waitFor(() => expect(legend).toHaveAttribute('x', '480'));
     expect(container.querySelector('.tracking-map__plot [role="button"] text')).toHaveAttribute(

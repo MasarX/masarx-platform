@@ -38,10 +38,30 @@ describe('BasketsModule', () => {
       expect(kpiValues.get('Ready')).toBe('1');
       expect(kpiValues.get('Expired')).toBe('1');
     });
-    expect(await screen.findByText(/Zone-Based Basket - Riyadh North - 3\/50/i)).toBeInTheDocument();
-    expect(screen.getByText(/Hub Pickup Basket - Unzoned - 1\/100/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Zone-Based Basket - Riyadh North$/i)).toBeInTheDocument();
+    expect(screen.getByText(/Hub Pickup Basket - Unzoned$/i)).toBeInTheDocument();
+    // The load has its own column and is no longer part of the name.
+    expect(screen.getByText('3/50')).toBeInTheDocument();
+    expect(screen.getByText('1/100')).toBeInTheDocument();
     expect(screen.queryByText(/bsk_/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Jan 1, 1970/i)).not.toBeInTheDocument();
+  });
+
+  it('filters the list by a headline figure and shows every basket again', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<BasketsModule />, { capabilities: ['all'] });
+    await screen.findByText('3/50');
+    const rowCount = () => document.querySelectorAll('.dt__table tbody tr').length;
+    expect(rowCount()).toBe(5);
+
+    const expired = screen.getByRole('button', { name: /Expired/ });
+    await user.click(expired);
+    expect(expired).toHaveAttribute('aria-pressed', 'true');
+    expect(rowCount()).toBe(1);
+    expect(screen.getByText(/- Diplomatic Quarter$/)).toBeInTheDocument();
+
+    await user.click(expired);
+    expect(rowCount()).toBe(5);
   });
 
   it('scopes basket roster, zone picker, and basket policy reads to the active tenant', async () => {
@@ -84,15 +104,15 @@ describe('BasketsModule', () => {
     const user = userEvent.setup();
     renderWithProviders(<BasketsModule />, { capabilities: ['all'] });
 
-    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North - 3\/50/i);
+    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North$/i);
     await user.click(basketCell.closest('tr')!);
 
     const drawer = await screen.findByTestId('baskets-drawer');
-    expect(await within(drawer).findByText(/^Basket items$/i)).toBeInTheDocument();
-    expect(within(drawer).getByText(/^Transition history$/i)).toBeInTheDocument();
+    expect(await within(drawer).findByText(/^Shipments$/i)).toBeInTheDocument();
+    expect(within(drawer).getByText(/^History$/i)).toBeInTheDocument();
     expect(within(drawer).getAllByText(/^Shipment$/i).length).toBeGreaterThan(0);
     expect(
-      screen.getByText(/Items are sorted by basket policy; shipment sorting remains workflow-controlled/i),
+      screen.getByText(/The sorting rules decide which shipments go in this basket/i),
     ).toBeInTheDocument();
   });
 
@@ -102,7 +122,7 @@ describe('BasketsModule', () => {
     const getSpy = vi.spyOn(ds, 'ui_get_resource_v1');
     renderWithProviders(<BasketsModule />, { capabilities: ['all'] });
 
-    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North - 3\/50/i);
+    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North$/i);
     await user.click(basketCell.closest('tr')!);
     const drawer = await screen.findByTestId('baskets-drawer');
     expect(await within(drawer).findByText('SHP-9381200')).toBeInTheDocument();
@@ -151,7 +171,7 @@ describe('BasketsModule', () => {
 
     renderWithProviders(<BasketsModule />, { capabilities: ['all'] });
 
-    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North - 3\/50/i);
+    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North$/i);
     await user.click(basketCell.closest('tr')!);
     const shipmentCell = await screen.findByText('SHP-9381200');
     await user.click(shipmentCell.closest('tr')!);
@@ -175,12 +195,12 @@ describe('BasketsModule', () => {
     const { queryClient } = renderWithProviders(<BasketsModule />, { capabilities: ['all'] });
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
-    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North - 3\/50/i);
+    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North$/i);
     await user.click(basketCell.closest('tr')!);
     const shipmentCell = await screen.findByText('SHP-9381200');
     const shipmentRow = shipmentCell.closest('tr')!;
     await user.click(within(shipmentRow).getByLabelText('Row actions'));
-    await user.click(await screen.findByRole('option', { name: /^Reapply basket policy/i }));
+    await user.click(await screen.findByRole('option', { name: /^Sort this shipment again/i }));
 
     await waitFor(() => expect(spy).toHaveBeenCalledWith('shp_9381200'));
     await waitFor(() => {
@@ -191,7 +211,7 @@ describe('BasketsModule', () => {
       expect(calls.some((call) => call.includes('"basket_transitions"'))).toBe(true);
     });
     await waitFor(() => {
-      expect(getToasts().map((toast) => toast.message)).toContain('Basket policy reapplied to SHP-9381200');
+      expect(getToasts().map((toast) => toast.message)).toContain('SHP-9381200 was sorted again');
     });
   });
 
@@ -235,7 +255,8 @@ describe('BasketsModule', () => {
     renderWithProviders(<BasketsModule />, { capabilities: ['all'] });
 
     const drawer = await screen.findByTestId('baskets-drawer');
-    expect(within(drawer).getByText('Zone-Based Basket - Unzoned - 0/50')).toBeInTheDocument();
+    expect(within(drawer).getByText('Zone-Based Basket - Unzoned')).toBeInTheDocument();
+    expect(within(drawer).getByText('0/50')).toBeInTheDocument();
     expect(within(drawer).getByText(/^Ready$/i)).toBeInTheDocument();
     expect(within(drawer).queryByText('2026-05-05T08:00:00Z')).not.toBeInTheDocument();
     expect(getSpy).toHaveBeenCalledWith('baskets', 'bsk_off_page');
@@ -248,7 +269,8 @@ describe('BasketsModule', () => {
 
     const drawer = await screen.findByTestId('baskets-drawer');
     expect(await within(drawer).findByText('SHP-9381200')).toBeInTheDocument();
-    expect(within(drawer).getByText(/Zone-Based Basket.*3\/50/i)).toBeInTheDocument();
+    expect(within(drawer).getByText('Zone-Based Basket - Riyadh North')).toBeInTheDocument();
+    expect(within(drawer).getByText('3/50')).toBeInTheDocument();
   });
 
   it.each([
@@ -280,7 +302,8 @@ describe('BasketsModule', () => {
     renderWithProviders(<BasketsModule />, { capabilities: ['all'] });
 
     const drawer = await screen.findByTestId('baskets-drawer');
-    expect(within(drawer).getByText(/Riyadh North.*3\/50/i)).toBeInTheDocument();
+    expect(within(drawer).getByText('Zone-Based Basket - Riyadh North')).toBeInTheDocument();
+    expect(within(drawer).getByText('3/50')).toBeInTheDocument();
     expect(getSpy).toHaveBeenCalledWith(resource, legacyId);
   });
 
@@ -298,14 +321,14 @@ describe('BasketsModule', () => {
     const { queryClient } = renderWithProviders(<BasketsModule />, { capabilities: ['all'] });
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
-    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North - 3\/50/i);
+    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North$/i);
     await user.click(basketCell.closest('tr')!);
     await screen.findByTestId('baskets-drawer');
 
-    await user.click(await screen.findByRole('button', { name: /^Transition state$/i }));
+    await user.click(await screen.findByRole('button', { name: /^Change state$/i }));
     await screen.findByTestId('basket-transition-modal');
     await user.selectOptions(screen.getByLabelText('Next state'), 'ready');
-    await user.click(screen.getByRole('button', { name: /^Apply transition$/i }));
+    await user.click(screen.getByRole('button', { name: /^Save state$/i }));
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
     expect(spy).toHaveBeenCalledWith(
@@ -333,13 +356,13 @@ describe('BasketsModule', () => {
     const { queryClient } = renderWithProviders(<BasketsModule />, { capabilities: ['all'] });
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
-    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North - 3\/50/i);
+    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North$/i);
     await user.click(basketCell.closest('tr')!);
     await screen.findByTestId('baskets-drawer');
     await user.click(await screen.findByRole('button', { name: /^Edit basket$/i }));
 
     const modal = await screen.findByTestId('basket-edit-modal');
-    expect(within(modal).getByText(/shipment membership stays on the shipment resort workflow/i)).toBeInTheDocument();
+    expect(within(modal).getByText(/To move a shipment, sort it again/i)).toBeInTheDocument();
     const capacity = within(modal).getByLabelText('Basket capacity');
     await user.clear(capacity);
     await user.type(capacity, '60');
@@ -418,7 +441,7 @@ describe('BasketsModule', () => {
     expect(within(createModal).getByText('Unnamed zone')).toBeInTheDocument();
 
     await user.click(within(createModal).getByRole('button', { name: /^Cancel$/i }));
-    const basketCell = await screen.findByText(/Zone-Based Basket - Unzoned - 3\/50/i);
+    const basketCell = await screen.findByText('3/50');
     await user.click(basketCell.closest('tr')!);
     await screen.findByTestId('baskets-drawer');
     await user.click(await screen.findByRole('button', { name: /^Edit basket$/i }));
@@ -441,7 +464,7 @@ describe('BasketsModule', () => {
     renderWithProviders(<BasketsModule />, { capabilities: ['all'] });
 
     await screen.findByTestId('baskets-page');
-    await user.click(await screen.findByRole('button', { name: /^Basket policy$/i }));
+    await user.click(await screen.findByRole('button', { name: /^Sorting rules$/i }));
 
     const modal = await screen.findByTestId('basket-policy-modal');
     expect(within(modal).queryByLabelText(/Basket policy JSON/i)).not.toBeInTheDocument();
@@ -494,14 +517,14 @@ describe('BasketsModule', () => {
     });
 
     await screen.findByTestId('baskets-page');
-    const policyButton = await screen.findByRole('button', { name: /^Basket policy$/i });
+    const policyButton = await screen.findByRole('button', { name: /^Sorting rules$/i });
     expect(policyButton).toBeEnabled();
     expect(within(policyButton).queryByText(/Settings Write permission required/i)).not.toBeInTheDocument();
 
     await user.click(policyButton);
     const modal = await screen.findByTestId('basket-policy-modal');
     const previewButton = within(modal).getByRole('button', { name: /^Preview$/i });
-    const submitButton = within(modal).getByRole('button', { name: /^Submit policy$/i });
+    const submitButton = within(modal).getByRole('button', { name: /^Submit rules$/i });
 
     expect(previewButton).toBeEnabled();
     expect(submitButton).toBeEnabled();
@@ -555,7 +578,7 @@ describe('BasketsModule', () => {
     });
 
     await screen.findByTestId('baskets-page');
-    const policyButton = (await screen.findByText(/^Basket policy$/i)).closest('button');
+    const policyButton = (await screen.findByText(/^Sorting rules$/i)).closest('button');
 
     expect(policyButton).toBeTruthy();
     expect(policyButton).toBeDisabled();
@@ -577,10 +600,10 @@ describe('BasketsModule', () => {
 
     renderWithProviders(<BasketsModule />, { capabilities: ['baskets.read'] });
 
-    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North - 3\/50/i);
+    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North$/i);
     await user.click(basketCell.closest('tr')!);
     await screen.findByTestId('baskets-drawer');
-    const transitionButton = await screen.findByRole('button', { name: /Transition state/i });
+    const transitionButton = await screen.findByRole('button', { name: /Change state/i });
 
     expect(transitionButton).toBeDisabled();
     expect(

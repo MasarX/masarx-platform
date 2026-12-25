@@ -317,7 +317,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
     try {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       await user.click(await screen.findByRole('button', { name: /Create shipment/ }));
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
       fireEvent.change(within(modal).getByPlaceholderText('e.g. EXAMPLEMARKET-99281'), {
         target: { value: 'CREATE-READBACK-001' },
@@ -414,7 +414,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
     try {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       await user.click(await screen.findByRole('button', { name: /Create shipment/ }));
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
       fireEvent.change(within(modal).getByPlaceholderText('e.g. EXAMPLEMARKET-99281'), {
         target: { value: 'READBACK-MISSING-DIRECTORY-001' },
@@ -639,7 +639,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       const headerBtn = await screen.findByRole('button', { name: /Create shipment/ });
       await user.click(headerBtn);
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
       fireEvent.change(within(modal).getByLabelText('Client reference'), {
         target: { value: 'DUPLICATE-CLIENT-REF-001' },
