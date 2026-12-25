@@ -63,6 +63,21 @@
     "cancelled": "Cancelled",
     "return_to_origin": "Returning to you",
     "returned": "Returned",
-    "on_hold": "On hold"
+    "on_hold": "On hold",
+    "pickup_requested": "Pickup requested",
+    "pickup_scheduled": "Pickup booked",
+    "pickup_failed": "Pickup failed",
+    "confirmed": "Confirmed",
+    "processing": "Being prepared",
+    "scheduled": "Scheduled",
+    "dispatched": "Dispatched",
+    "in_warehouse": "In the warehouse",
+    "delivery_attempted": "Delivery attempted",
+    "rescheduled": "New date set",
+    "hold_at_branch": "Held at the branch",
+    "returned_to_branch": "Returned to the branch",
+    "returned_to_sender": "Returned to the sender",
+    "lost": "Lost",
+    "draft": "Draft"
   }
 }

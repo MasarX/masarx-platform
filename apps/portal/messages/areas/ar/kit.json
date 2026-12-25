@@ -63,6 +63,21 @@
     "cancelled": "ملغاة",
     "return_to_origin": "في طريق العودة إليك",
     "returned": "أُعيدت",
-    "on_hold": "موقوفة"
+    "on_hold": "موقوفة",
+    "pickup_requested": "طُلب الاستلام",
+    "pickup_scheduled": "حُجز موعد الاستلام",
+    "pickup_failed": "تعذّر الاستلام",
+    "confirmed": "مؤكدة",
+    "processing": "قيد التجهيز",
+    "scheduled": "مجدولة",
+    "dispatched": "أُرسلت",
+    "in_warehouse": "في المستودع",
+    "delivery_attempted": "جرت محاولة تسليم",
+    "rescheduled": "حُدد موعد جديد",
+    "hold_at_branch": "محتجزة في الفرع",
+    "returned_to_branch": "أُعيدت إلى الفرع",
+    "returned_to_sender": "أُعيدت إلى المرسل",
+    "lost": "مفقودة",
+    "draft": "مسودة"
   }
 }

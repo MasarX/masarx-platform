@@ -56,6 +56,8 @@ export type WorkbenchView<R> = {
   filters?: Record<string, string | string[]>;
   /** Lists already in memory. */
   match?: (row: R) => boolean;
+  /** How many rows the view holds, when known. */
+  count?: number | null;
 };
 
 export type WorkbenchFilter = {
@@ -96,6 +98,7 @@ export type WorkbenchProps<R extends Row> = {
   panel?: (row: R) => React.ReactNode;
   /** Where a row goes when there is no panel, and always on a phone. */
   href?: (row: R) => string;
+  /** Actions on ticked rows. Pass an empty list to allow ticking for export only. */
   bulk?: { label: string; icon: IconName; run: (rows: R[]) => void }[];
   empty?: React.ReactNode;
   emptyAction?: React.ReactNode;
@@ -157,6 +160,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   const [selected, setSelected] = React.useState<string[]>([]);
   const [naming, setNaming] = React.useState<string | null>(null);
   const [search, setSearch] = React.useState("");
+  const selectable = props.bulk !== undefined;
   const server = isResource(source) ? source : null;
   const memory = isResource(source) ? null : source;
   const pageSize = server?.pageSize ?? 50;
@@ -317,11 +321,12 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
       <span className="min-w-0 truncate">{text}</span>
     </DropdownItem>
   );
-  const menu = (icon: IconName, name: string, count: number, children: React.ReactNode) => (
+  const menu = (icon: IconName, name: string, count: number, children: React.ReactNode, compact = false) => (
     <Dropdown>
       <DropdownTrigger asChild>
         <button
           type="button"
+          title={compact ? name : undefined}
           className={cn(
             buttonClasses("quiet", "sm"),
             "font-medium",
@@ -329,7 +334,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
           )}
         >
           <Icon name={icon} size={15} />
-          {name}
+          <span className={compact ? "max-2xl:sr-only" : undefined}>{name}</span>
           {count > 0 ? <span className="font-mono text-xs">{count}</span> : null}
         </button>
       </DropdownTrigger>
@@ -412,7 +417,8 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
                     : [...hidden, column.key],
                 })
               )
-            )
+            ),
+            true
           )}
       {phone
         ? null
@@ -422,12 +428,13 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
             0,
             (Object.keys(DENSITY) as (keyof typeof DENSITY)[]).map((key) =>
               option(key, t(key), density === key, () => setPrefs({ density: key }))
-            )
+            ),
+            true
           )}
     </>
   );
 
-  const tab = (key: string, text: string, on: boolean, pick: () => void, extra?: React.ReactNode) => (
+  const tab = (key: string, text: React.ReactNode, on: boolean, pick: () => void, extra?: React.ReactNode) => (
     <span
       key={key}
       className={cn(
@@ -451,8 +458,17 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     builtIn.length > 1 || saved.length > 0 || canSave ? (
       <div role="group" aria-label={t("views")} className="flex overflow-x-auto border-b border-ui-border px-2">
         {builtIn.map((entry) =>
-          tab(entry.key, entry.label, !activeSaved && entry.key === view?.key, () =>
-            change({ view: entry.key, filters: {}, q: "", sort: null })
+          tab(
+            entry.key,
+            typeof entry.count === "number" ? (
+              <>
+                {entry.label} <bdi className="ms-1 font-mono text-xs font-normal text-ui-subtle">{entry.count}</bdi>
+              </>
+            ) : (
+              entry.label
+            ),
+            !activeSaved && entry.key === view?.key,
+            () => change({ view: entry.key, filters: {}, q: "", sort: null })
           )
         )}
         {saved.map((entry) =>
@@ -553,13 +569,13 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     return <bdi>{content}</bdi>;
   };
 
-  const span = visible.length + (bulk.length ? 1 : 0);
+  const span = visible.length + (selectable ? 1 : 0);
   const table = (
     <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={label}>
       <table className="w-full border-collapse text-start">
         <thead>
           <tr className="border-b border-ui-border bg-ui-highlight/60 text-xs text-ui-subtle">
-            {bulk.length ? (
+            {selectable ? (
               <th scope="col" className="w-10 ps-4 text-start">
                 <input
                   type="checkbox"
@@ -623,7 +639,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
                     state.open === key || selected.includes(key) ? "bg-ui-accent-soft/60" : "hover:bg-ui-highlight/50"
                   )}
                 >
-                  {bulk.length ? (
+                  {selectable ? (
                     <td className={cn("ps-4", edge)}>
                       <input
                         type="checkbox"
@@ -646,7 +662,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
                           DENSITY[density],
                           column.mono && "whitespace-nowrap font-mono text-[13px] tabular-nums",
                           column.align === "end" && "text-end",
-                          index === 0 && !bulk.length && edge
+                          index === 0 && !selectable && edge
                         )}
                       >
                         {index === 0 ? firstCell(row, content) : <bdi>{content}</bdi>}
@@ -772,6 +788,10 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
               {action.label}
             </button>
           ))}
+          <button type="button" onClick={exportRows} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg px-3 font-medium hover:underline md:min-h-[34px]">
+            <Icon name="download" size={15} />
+            {t("export")}
+          </button>
           <button type="button" onClick={() => setSelected([])} className="min-h-[44px] rounded-lg border border-current px-3 font-medium md:min-h-[34px]">
             {t("clearSelection")}
           </button>
