@@ -8,6 +8,9 @@ export type AckMode = (typeof ACK_MODES)[number];
 export const FIXED_INTENTS = ['shipment.delete', 'shipment.reschedule'];
 export const CREATE_INTENT = 'shipment.create';
 
+// The request header that names a repeated delivery when the policy names none.
+const DEFAULT_ID_HEADER = 'Idempotency-Key';
+
 export interface IntakePolicyForm {
   ackMode: AckMode;
   idHeader: string;
@@ -31,7 +34,7 @@ export function readIntakePolicy(value: RuleRecord): IntakePolicyForm {
   return {
     ackMode: asRecord(value.ack).mode === 'synchronous_success' ? 'synchronous_success' : 'accepted_async',
     // What intake uses when the policy leaves these out.
-    idHeader: asText(idempotency.header) || 'Idempotency-Key',
+    idHeader: asText(idempotency.header) || DEFAULT_ID_HEADER,
     idPath: asText(idempotency.body_path) || 'event.id',
     defaultWorkflow: workflowRef(workflow),
     workflows: {

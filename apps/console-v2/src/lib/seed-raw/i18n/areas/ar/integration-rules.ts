@@ -64,7 +64,7 @@ const messages: CatalogShape<typeof English> = {
       addTitle: 'إضافة قاعدة حدث',
       editTitle: 'قاعدة الحدث',
       code: 'رمز الحدث',
-      codeHint: 'مثل shipment.created',
+      codeHint: 'الرمز كما يظهر في قائمة الأحداث.',
       badCode: 'استخدم أحرفًا إنجليزية صغيرة وأرقامًا ونقاطًا وشرطات.',
       duplicate: 'لهذا الحدث قاعدة بالفعل.',
       empty: 'لا يوجد حدث يبدأ سير عمل بعد.',

@@ -61,7 +61,7 @@ const messages = {
       addTitle: 'Add event rule',
       editTitle: 'Event rule',
       code: 'Event code',
-      codeHint: 'For example shipment.created',
+      codeHint: 'The code as it appears in the Events list.',
       badCode: 'Use small letters, numbers, dots, dashes and underscores.',
       duplicate: 'This event already has a rule.',
       empty: 'No event starts a workflow yet.',

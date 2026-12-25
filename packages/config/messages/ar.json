@@ -1219,7 +1219,9 @@
           "tenant_integrations_approver": "معتمد تكاملات المستأجر",
           "fieldops_money_driver": "سائق التحصيل النقدي",
           "super_admin": "المسؤول العام",
-          "supervisor": "مشرف"
+          "supervisor": "مشرف",
+          "client_admin": "مسؤول العميل",
+          "sender_user": "مستخدم المرسل"
         }
       },
       "media": {

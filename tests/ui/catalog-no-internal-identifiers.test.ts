@@ -48,8 +48,6 @@ const ALLOWED: Record<string, string> = {
     "Developer setup notice, shown only when a build has no environment configuration; it lists the environment variable names to set.",
   "app.configMissing.optional":
     "Developer setup notice, shown only when a build has no environment configuration; it lists the environment variable names to set.",
-  "integrationRules.events.codeHint": "Example for the event code that the person types into this field.",
-  "platformOrganizationSettings.domainsPlaceholder": "Example of a web domain in the field where the person types one.",
 };
 
 // JavaScript `\w` is ASCII, so an identifier next to Arabic letters is still found.

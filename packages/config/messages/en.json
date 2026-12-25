@@ -1252,7 +1252,9 @@
           "tenant_integrations_approver": "Tenant Integrations Approver",
           "fieldops_money_driver": "FieldOps Money Driver",
           "super_admin": "Super Admin",
-          "supervisor": "Supervisor"
+          "supervisor": "Supervisor",
+          "client_admin": "Client Admin",
+          "sender_user": "Sender User"
         }
       },
       "media": {

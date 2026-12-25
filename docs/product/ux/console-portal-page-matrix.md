@@ -159,6 +159,9 @@ Sources:
 | Payout statement | `/money/payouts/:id` | loading, error, denied, not found | One statement with its lines from `client_statement_get_v1`; it prints. |
 | Money: invoices | `/money/invoices` | loading, empty, error, denied | Issued invoices from `client_invoices_list_v1` (`client_invoices.read`). Drafts stay hidden. |
 | Invoice | `/money/invoices/:id` | loading, error, denied, not found | One invoice with its items and sums from `client_invoice_get_v1`; it prints. |
+| My account | `/account` | loading, error, saved | Own name, phone and sign-in details from `my_account_v1`; `my_account_update_v1` saves them. |
+| Team | `/account/team` | loading, empty, error, denied | A client admin invites, changes the role of, stops and restarts the client's own users through `client_team_*_v1` (`client_team.manage`). |
+| Status updates | `/account/updates` | loading, empty, error, denied | A client admin sets the address that receives status updates, its signing key and tests it, and retries deliveries through `client_updates_*_v1` (`client_updates.manage`). |
 | What's new | `/releases` | loading, empty, error | Published versions and what changed, through `list_releases_v1`. The server shows only the areas clients and senders use, and leaves out changes behind a feature flag that is off for the reader. |
 | Mapping | `/integrations/mappings` | loading, empty, error, denied | Portal list of saved connections (`mapping_config_directory`) with links to a new connection, past operation reports, and setup. |
 | New mapping | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Portal steps (source, match fields, check, turn on) over the shared mapping studio contract, for runtime mappings and governed drafts. |
