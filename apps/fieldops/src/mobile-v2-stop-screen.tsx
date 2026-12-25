@@ -550,7 +550,7 @@ function StopStat({
 }
 
 export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactElement {
-  const { theme, stop } = props;
+  const { theme, stop, onProofPress, onParcelPress } = props;
   const localeCode = resolveLocaleCode(props.locale);
   const displayLocale = props.locale ?? localeCode;
   const writingDirection = resolveDirectionForLocale(localeCode);
@@ -648,7 +648,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
         key={c.key}
         {...row}
         accessibilityLabel={proofA11y}
-        onPress={() => props.onProofPress?.(c.key)}
+        onPress={() => onProofPress?.(c.key)}
       />
     );
   };
@@ -1079,7 +1079,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                   {...row}
                   selected={selected}
                   accessibilityLabel={parcelA11y}
-                  onPress={() => props.onParcelPress?.(p.id)}
+                  onPress={() => onParcelPress?.(p.id)}
                 />
               );
             })}
