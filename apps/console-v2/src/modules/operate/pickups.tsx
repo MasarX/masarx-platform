@@ -60,7 +60,7 @@ import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 import { createPickupWaveStrict, type CreatePickupWaveResult } from './pickup-commands';
 import { CreatePickupRequestBody, type PickupRequestReadback } from './pickup-request-form';
 import { LookupChip, PhoneRow, QueueTabs } from './queue-ui';
-import { usePhoneRows } from './use-phone-rows';
+import { usePhone } from '@/lib/usePhone';
 
 type TabId = 'requests' | 'waves' | 'failures';
 
@@ -392,7 +392,7 @@ function RequestsTab({
   const tCount = useTCount();
   const go = useConsoleNavigator();
   const [waveReadback, setWaveReadback] = useState<PickupWaveReadback | null>(null);
-  const phone = usePhoneRows();
+  const phone = usePhone();
   const { fmtDateTime } = useI18n();
   const clientLabel = usePartyLabel('clients', t('pickups.columns.unnamedClient'));
   const senderLabel = usePartyLabel('senders', t('pickups.columns.unnamedSender'));
@@ -401,6 +401,7 @@ function RequestsTab({
       // W17-3: column keys aligned to canonical pickup_requests_list_v1 columns.
       {
         key: 'shipment_id',
+        phone: 'row',
         label: t('pickups.columns.request'),
         mono: true,
         sortable: true,
@@ -889,7 +890,7 @@ function WavesTab({
   );
   const [assignTarget, setAssignTarget] = useState<AssignTarget | null>(null);
   const [assignmentReadback, setAssignmentReadback] = useState<PickupWaveReadback | null>(null);
-  const phone = usePhoneRows();
+  const phone = usePhone();
 
   const columns: Array<DataTableColumn<PickupWaveRow>> = useMemo(
     () => [
@@ -898,6 +899,7 @@ function WavesTab({
       // route_run_id (uuid) — surfaced in the Wave column with mono formatting.
       {
         key: 'route_run_id',
+        phone: 'row',
         label: t('pickups.columns.wave'),
         mono: true,
         sortable: true,
@@ -1118,13 +1120,14 @@ function FailuresTab({
   const t = useT();
   const tCount = useTCount();
   const [retryReadback, setRetryReadback] = useState<PickupRetryReadback | null>(null);
-  const phone = usePhoneRows();
+  const phone = usePhone();
   const { fmtDateTime } = useI18n();
   const columns: Array<DataTableColumn<PickupFailureRow>> = useMemo(
     () => [
       // W17-3: column keys aligned to canonical pickup_failures_list_v1 columns.
       {
         key: 'shipment_id',
+        phone: 'row',
         label: t('pickups.columns.request'),
         mono: true,
         sortable: true,

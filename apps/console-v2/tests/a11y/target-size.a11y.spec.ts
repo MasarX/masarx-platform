@@ -26,6 +26,6 @@ test('target size: table row actions', async ({ page }) => {
 
 test('target size: dashboard widget edit actions', async ({ page }) => {
   await page.goto('/', { waitUntil: 'load', timeout: 45_000 });
-  await page.getByTitle('Toggle edit mode').click();
+  await page.getByRole('button', { name: 'Customize', exact: true }).click();
   await expectTargets(page.locator('.dash-widget__edit-actions .icon-btn'), 'widget edit action');
 });
