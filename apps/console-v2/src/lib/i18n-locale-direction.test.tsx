@@ -42,10 +42,7 @@ describe('RTL overrides (#164)', () => {
 
   it('landing tracking timeline uses inline-start edges', () => {
     const css = readFileSync(resolve(TEST_DIR, '../../../../docs/marketing/landing-v2/app.css'), 'utf8');
-    const timeline =
-      css.match(
-        /\.track-timeline-item,\s*\.track-timeline-empty\s*\{[^}]*\}|\.track-timeline-item::before\s*\{[^}]*\}/g,
-      ) ?? [];
+    const timeline = css.match(/\.track-timeline-item(?:::before)?\s*\{[^}]*\}/g) ?? [];
     expect(timeline).toHaveLength(2);
     for (const rule of timeline) expect(rule).not.toMatch(PHYSICAL_EDGE);
   });
