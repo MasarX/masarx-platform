@@ -190,7 +190,7 @@ function DocCard(props: DocCardProps): React.ReactElement {
         <FxRow gap={MOBILE_V2_SPACING.lg} style={{ marginTop: 12 }}>
           <FxButton
             theme={theme}
-            variant="chrome"
+            variant="primary"
             size="sm"
             icon="scan"
             onPress={props.onScan}
@@ -500,7 +500,7 @@ export function MobileV2KycDocsScreen(
       >
         <FxButton
           theme={theme}
-          variant={allDone ? "chrome" : "soft"}
+          variant={allDone ? "primary" : "soft"}
           full
           size="lg"
           iconRight="arrow-right"
