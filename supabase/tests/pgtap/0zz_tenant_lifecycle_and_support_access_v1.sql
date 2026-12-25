@@ -189,7 +189,7 @@ BEGIN
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'users without a session are not affected');
   PERFORM set_config('request.method', '', true), set_config('request.path', '', true);
   PERFORM pg_temp.act_as(staff);
-  RETURN NEXT throws_ok(format('INSERT INTO storage.objects (bucket_id, name) VALUES (''label-render-assets'', %L)', acme || '/designer/a.png'),
+  RETURN NEXT throws_ok(format('INSERT INTO storage.objects (bucket_id, name, owner) VALUES (''fieldops-evidence'', %L, %L)', acme || '/support/a.png', staff),
     '42501', NULL, 'a view-only visit stores no file');
 
   -- The customer sees the visit and can end it.
@@ -206,7 +206,7 @@ BEGIN
 
   PERFORM api.support_access_start_v1(jsonb_build_object('organization_id', acme, 'reason', 'Case 13', 'minutes', 5, 'allow_changes', true));
   RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/rpc/ui_execute_command_v1'), 'a session opened with changes may change');
-  RETURN NEXT lives_ok(format('INSERT INTO storage.objects (bucket_id, name) VALUES (''label-render-assets'', %L)', acme || '/designer/b.png'),
+  RETURN NEXT lives_ok(format('INSERT INTO storage.objects (bucket_id, name, owner) VALUES (''fieldops-evidence'', %L, %L)', acme || '/support/b.png', staff),
     'and may store a file');
   RESET ROLE;
   UPDATE public.tenant_support_sessions SET expires_at = now() - interval '1 second' WHERE staff_user_id = staff AND ended_at IS NULL;
