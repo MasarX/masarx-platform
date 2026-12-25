@@ -46,6 +46,8 @@ export interface MobileV2SyncEntry {
   readonly atMs: number;
   readonly status: MobileV2SyncEntryStatus;
   readonly retryCount: number;
+  /** Server refusal the queue explains in the user's language (#2186). */
+  readonly refusal?: "route_load_not_planned";
 }
 
 export interface MobileV2SyncQueueScreenProps {
@@ -56,6 +58,10 @@ export interface MobileV2SyncQueueScreenProps {
   readonly lastSyncMs: number | null;
   readonly onToggleConnectivity?: () => void;
   readonly onFlushNow?: () => void;
+  /** #2200: set while the outbox holds non-retriable entries; shows "Clear dead", which confirms before clearing. */
+  readonly onClearDead?: () => void;
+  /** #2200: true while a clear runs. */
+  readonly clearingDead?: boolean;
   readonly locale?: string;
   readonly timeZone: string | null;
   readonly style?: StyleProp<ViewStyle>;
@@ -120,6 +126,7 @@ export function MobileV2SyncQueueScreen(
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).outbox;
+  const refusalCopy = getStrings(locale).actionFeedback;
   const timeFormatter = React.useMemo(
     () => createFieldOpsTimeFormatter(displayLocale, props.timeZone),
     [displayLocale, props.timeZone],
@@ -154,6 +161,9 @@ export function MobileV2SyncQueueScreen(
         leading={<AkTile theme={theme} size={36} icon={meta.icon} />}
         title={copy.writeKinds[meta.labelKey]}
         sub={metaParts.join(" · ")}
+        below={entry.refusal === "route_load_not_planned"
+          ? <Text style={text.sub}>{refusalCopy.routeLoadClosedDetail}</Text>
+          : undefined}
         right={(
           <FxChip theme={theme} tone={STATUS_TONE[entry.status] ?? "neutral"}>
             {resolveEntryStatusLabel(entry.status, copy)}
@@ -196,6 +206,21 @@ export function MobileV2SyncQueueScreen(
         {sent.length > 0 ? <AkLabel theme={theme} dir={direction}>{copy.sentHeading}</AkLabel> : null}
         {sent.length > 0 ? <AkGroup theme={theme}>{sent.map(renderEntry)}</AkGroup> : null}
         {waiting.length > 0 ? <AkNote theme={theme} dir={direction}>{copy.refusedHint}</AkNote> : null}
+        {props.onClearDead !== undefined ? (
+          <FxButton
+            theme={theme}
+            variant="outline-danger"
+            size="md"
+            full
+            icon="x"
+            onPress={props.onClearDead}
+            disabled={props.clearingDead === true}
+            accessibilityLabel={copy.clearDead}
+            testID="mobile-v2-sync-queue-clear-dead"
+          >
+            {copy.clearDead}
+          </FxButton>
+        ) : null}
       </ScrollView>
       <AkFooter theme={theme}>
         <FxButton

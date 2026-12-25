@@ -120,6 +120,21 @@ BEGIN
     (v_org, 'fieldops-evidence', v_front, 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2'),
     (v_org, 'fieldops-evidence', v_clean, 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2');
 
+  -- Identity documents need the caller's own registered photo (20261225107600).
+  INSERT INTO public.artifacts (
+    organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system, metadata
+  )
+  SELECT v_org, 'fieldops-evidence', doc.path, 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2',
+         jsonb_build_object('artifact_kind', 'identity') || doc.kind
+    FROM (VALUES
+      (v_org || '/kyc/id.jpg', '{"doc_key":"idDoc"}'::jsonb),
+      (v_org || '/kyc/lic.jpg', '{"doc_key":"licenseDoc"}'::jsonb),
+      (v_org || '/kyc/ist.jpg', '{"document_type":"istimara"}'::jsonb)
+    ) AS doc(path, kind);
+  INSERT INTO storage.objects (bucket_id, name, owner)
+  SELECT 'fieldops-evidence', v_org || '/kyc/' || file_name, v_driver
+    FROM unnest(ARRAY['id.jpg', 'lic.jpg', 'ist.jpg']) AS file_name;
+
   -- Signed out, no role, and someone else's shift.
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM set_config('request.jwt.claim.sub', '', TRUE);
@@ -152,9 +167,9 @@ BEGIN
     '22023', NULL, 'ticks alone do not clear the gate without onboarding readiness'
   );
 
-  PERFORM public.submit_fieldops_kyc_doc_v1('idDoc', 'kyc/id.jpg', gen_random_uuid());
-  PERFORM public.submit_fieldops_kyc_doc_v1('licenseDoc', 'kyc/lic.jpg', gen_random_uuid());
-  PERFORM public.submit_fieldops_kyc_vehicle_v1('KSA-1234', 'VIN12345678', '2026', 'Hiace', 'kyc/ist.jpg', gen_random_uuid());
+  PERFORM public.submit_fieldops_kyc_doc_v1('idDoc', v_org || '/kyc/id.jpg', gen_random_uuid());
+  PERFORM public.submit_fieldops_kyc_doc_v1('licenseDoc', v_org || '/kyc/lic.jpg', gen_random_uuid());
+  PERFORM public.submit_fieldops_kyc_vehicle_v1('KSA-1234', 'VIN12345678', '2026', 'Hiace', v_org || '/kyc/ist.jpg', gen_random_uuid());
   PERFORM api.submit_fieldops_vehicle_photos_v1(jsonb_build_object('front', v_front), gen_random_uuid());
   PERFORM api.record_fieldops_cleaning_check_v1(ARRAY['cabin'], v_clean, gen_random_uuid());
 

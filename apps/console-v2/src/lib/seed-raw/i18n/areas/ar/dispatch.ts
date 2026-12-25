@@ -196,6 +196,7 @@ const messages: CatalogShape<typeof English> = {
       scannerUnavailable: 'لا يوجد ما يمكن فتحه لهذا الرمز',
       scannerNotActionable: 'لا يمكن استخدام هذا الرمز في هذه الرحلة',
       loadScanFailed: 'تعذّر تسجيل مسح التحميل. حاول مرة أخرى.',
+      loadScanRouteNotPlanned: 'رُفض مسح التحميل: لم يعد هذا المسار في حالة التخطيط. سجّل طرداً مفقوداً أو اختلافاً مع ذكر السبب بدلاً من ذلك.',
       unexpectedFailed: 'تعذّر تسجيل المسح غير المتوقع. حاول مرة أخرى.',
       dropProof: 'أفلت ملف إثبات بصيغة صورة أو PDF',
       closeoutSaving: 'جارٍ حفظ المحطة بالفعل',

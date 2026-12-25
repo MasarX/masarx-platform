@@ -490,6 +490,20 @@ const messages = {
       savedKey: 'Saved · {key}',
       shipmentSummaryCouldNotBe: 'Shipment summary could not be updated. Try again.',
     },
+    outboxDiscard: {
+      title: 'FieldOps discard accepted',
+      detail: '{action} · {reason}. Queued on device {queued}. Rejected by server {failed}.',
+      actions: {
+        delivery_proof: 'Delivery proof',
+        parcel_scan: 'Parcel scan',
+        route_departure: 'Route departure',
+        route_load: 'Route load',
+        stop_incident: 'Stop incident',
+        task_completion: 'Task completion',
+        task_exception: 'Task exception',
+      },
+      reasons: { permission: 'Permission denied', conflict: 'Conflict', rejected: 'Server refused the action', processing_error: 'Server error while processing' },
+    },
     boxes: {
       weightKg: 'Weight (kg)',
       fragile: 'Fragile',

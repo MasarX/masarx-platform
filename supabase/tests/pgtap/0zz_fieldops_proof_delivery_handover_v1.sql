@@ -76,6 +76,13 @@ BEGIN
   WHERE r.organization_id = org_id AND r.key = 'driver'
   ON CONFLICT DO NOTHING;
 
+  PERFORM public.provision_rbac_roles_from_templates_v1(other_org_id, ARRAY['driver'], other_driver_id);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+  SELECT other_org_id, other_driver_id, r.id, other_driver_id
+  FROM public.rbac_roles r
+  WHERE r.organization_id = other_org_id AND r.key = 'driver'
+  ON CONFLICT DO NOTHING;
+
   INSERT INTO public.branches (id, organization_id, name, code, branch_type, timezone, is_active)
   VALUES (branch_id, org_id, 'Branch fixture', 'proof-' || left(branch_id::text, 8), 'primary', 'Asia/Riyadh', true);
   INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status, planned_date, planned_start_at)
