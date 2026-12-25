@@ -227,7 +227,8 @@ function Waiting() {
   const t = useTranslations("portal.home");
   const kit = useTranslations("portal.kit.list");
   const format = useFormat();
-  const { can, href, scopeType } = usePortal();
+  const { can, href, scopeType, timeZone } = usePortal();
+  const today = new Date().toLocaleDateString("en-CA", { timeZone });
   const work = workFor(scopeType, can);
   const results = useQueries({
     queries: work.map((entry) => ({
@@ -236,7 +237,7 @@ function Waiting() {
         (
           await createUiClient().resourceMetrics(
             entry.resource,
-            countFilters(entry),
+            countFilters(entry, today),
             ["id"],
           )
         ).total,
