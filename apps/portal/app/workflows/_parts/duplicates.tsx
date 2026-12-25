@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Blank, Card, Chip, Field, fieldClasses, PageHead, Screen, ActionButton } from "../../_kit";
+import { Blank, Card, Chip, fieldClasses, Icon, Screen, ActionButton } from "../../_kit";
 import { useFormat, usePortal } from "../../_kit/client";
 import { Failed, linkClasses, Loading, NotAllowed, WorkflowSections } from "./bits";
 import { text, useWorkflows, type Rec } from "./data";
@@ -40,27 +40,41 @@ export function DuplicateList({ q: initial }: { q: string }) {
 
   return (
     <Screen data-testid={`${PREFIX}-${workflows.error ? "error" : "ready"}`}>
-      <PageHead title={t("title")} />
       <WorkflowSections current="duplicates" />
       {workflows.error ? (
         <Card><Failed error={workflows.error} message={t("failed")} onRetry={() => void workflows.refetch()} /></Card>
       ) : workflows.isPending ? (
         <Card><Loading /></Card>
       ) : all.length ? (
-        <>
-          <Field label={t("search")} htmlFor="duplicate-search" className="md:max-w-sm">
-            <input type="search" className={fieldClasses} value={q} onChange={(event) => setQ(event.target.value)} />
-          </Field>
-          <p role="status" className="text-ui-subtle">{t("count", { count: groups.length })}</p>
-          {groups.map((group) => (
-            <Card key={text(group[0]!.steps_checksum)} title={t("same", { count: group.length })}>
-              <WorkflowLinks rows={group} />
-            </Card>
-          ))}
-          {groups.length ? null : (
-            <Card><Blank action={<ActionButton onClick={() => setQ("")}>{t("showAll")}</ActionButton>}>{t("noMatch")}</Blank></Card>
+        <Card>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="search"
+              className={`${fieldClasses} md:max-w-sm`}
+              value={q}
+              placeholder={t("search")}
+              aria-label={t("search")}
+              onChange={(event) => setQ(event.target.value)}
+            />
+            <p role="status" className="text-ui-subtle md:ms-auto">{t("count", { count: groups.length })}</p>
+          </div>
+          {groups.length ? (
+            <div className="mt-2 divide-y divide-ui-border/70">
+              {groups.map((group) => (
+                <details key={text(group[0]!.steps_checksum)} className="group" open={needle ? true : undefined}>
+                  <summary className="flex min-h-[52px] cursor-pointer list-none items-center gap-3 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent">
+                    <Icon name="chevronDown" className="shrink-0 text-ui-subtle transition-transform group-open:rotate-180" />
+                    <span className="min-w-0 flex-1 break-words font-medium"><bdi>{names.workflow(group[0]!.name)}</bdi></span>
+                    <span className="text-[13px] text-ui-subtle">{t("same", { count: group.length })}</span>
+                  </summary>
+                  <div className="pb-2 ps-7"><WorkflowLinks rows={group} /></div>
+                </details>
+              ))}
+            </div>
+          ) : (
+            <Blank action={<ActionButton onClick={() => setQ("")}>{t("showAll")}</ActionButton>}>{t("noMatch")}</Blank>
           )}
-        </>
+        </Card>
       ) : (
         <Card><Blank>{t("none")}</Blank></Card>
       )}

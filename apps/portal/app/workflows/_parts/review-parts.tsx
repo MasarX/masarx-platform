@@ -41,6 +41,9 @@ export function useReviewWords() {
   }, [t]);
 }
 
+const isOwnRequest = (error: unknown) =>
+  /cannot resolve your own request/i.test(text((error as { message?: unknown } | null)?.message));
+
 /** What the reviewer needs to decide. */
 export function ReviewFacts({ task, userId }: { task: Rec; userId: string | null }) {
   const t = useTranslations("portal.reviews");
@@ -135,7 +138,8 @@ export function DecisionDialog({ tasks, outcome, onClose, testIdPrefix }: {
     ]);
     setBusy(false);
     if (errors.length) {
-      const detail = formatUiError(errors[0], t("failed"));
+      // Trying again never helps with a request of your own, so say who can decide instead.
+      const detail = isOwnRequest(errors[0]) ? t("own") : formatUiError(errors[0], t("failed"));
       setProblem(tasks.length > 1 ? t("someFailed", { failed: errors.length, total: tasks.length, detail }) : detail);
       return;
     }

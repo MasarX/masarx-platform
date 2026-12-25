@@ -94,6 +94,8 @@
     "title": {
       "approved": "{count, plural, one {Approve this?} other {Approve # reviews?}}",
       "rejected": "{count, plural, one {Reject this?} other {Reject # reviews?}}"
-    }
+    },
+    "own": "You asked for this yourself, so someone else has to decide it.",
+    "already": "These are already decided."
   }
 }

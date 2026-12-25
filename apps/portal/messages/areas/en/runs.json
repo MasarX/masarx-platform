@@ -105,5 +105,6 @@
     "started": "Run started",
     "failed": "We could not start the run. Try again."
   },
-  "tries": "{count, plural, one {# try} other {# tries}}"
+  "tries": "{count, plural, one {# try} other {# tries}}",
+  "noReason": "This run failed, but none of its steps says why. Technical details have the reference for support."
 }

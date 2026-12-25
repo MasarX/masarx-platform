@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
 import { formatUiError, useToast } from "@masarx/ui/client";
-import { ActionButton, ActionLink, Chip, Facts, Notice, PageHead, Screen, Technical } from "../../_kit";
+import { ActionButton, ActionLink, Chip, Facts, Notice, Screen, Technical } from "../../_kit";
 import { usePortal, Workbench, type Row } from "../../_kit/client";
 import { ActionError, Dialog, NotAllowed, WorkflowSections } from "./bits";
 import { text, type Rec } from "./data";
@@ -47,11 +47,8 @@ export function BindingList({ data }: { data: BindingData }) {
 
   return (
     <Screen data-testid={`${PREFIX}-${data.bindingsError ? "error" : "ready"}`}>
-      <PageHead
-        title={t("title")}
-        sub={data.scopeName ? <span data-testid={`${PREFIX}-scope-summary`}><bdi>{data.scopeName}</bdi></span> : undefined}
-      />
       <WorkflowSections current="bindings" />
+      {data.scopeName ? <p className="text-ui-muted" data-testid={`${PREFIX}-scope-summary`}>{t("appliesTo", { name: data.scopeName })}</p> : null}
       <Workbench
         id="workflow-bindings"
         label={t("title")}

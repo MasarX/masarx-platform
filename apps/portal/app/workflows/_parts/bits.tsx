@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { cn, formatUiError, Modal, ModalContent, ModalTitle } from "@masarx/ui/client";
-import { ActionButton, Blank, Card, Notice, PageHead, Screen } from "../../_kit";
+import { ActionButton, ActionLink, Blank, Card, Notice, PageHead, Screen } from "../../_kit";
 import { usePortal } from "../../_kit/client";
 
 export const linkClasses =
@@ -79,11 +79,17 @@ const SECTIONS = [
   ["duplicates", "/workflows/overlaps"],
 ] as const;
 
-/** Templates, when they start, and duplicates are three views of the same thing, each with its own address. */
+/** Templates, when they start, and duplicates are three views of the same thing, each with its own address. The head stays the same so nothing jumps. */
 export function WorkflowSections({ current }: { current: (typeof SECTIONS)[number][0] }) {
   const t = useTranslations("portal.templates.sections");
-  const { href } = usePortal();
+  const words = useTranslations("portal.templates");
+  const { can, href } = usePortal();
   return (
+    <>
+    <PageHead
+      title={words("title")}
+      actions={can("workflow_runs.write") ? <ActionLink kind="main" icon="plus" href={href("/workflows/templates/new")}>{words("new")}</ActionLink> : null}
+    />
     <nav aria-label={t("label")} className="flex gap-1 overflow-x-auto border-b border-ui-border">
       {SECTIONS.map(([key, path]) => (
         <Link
@@ -99,5 +105,6 @@ export function WorkflowSections({ current }: { current: (typeof SECTIONS)[numbe
         </Link>
       ))}
     </nav>
+    </>
   );
 }

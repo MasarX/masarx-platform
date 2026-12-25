@@ -99,6 +99,7 @@ export function RunView({ runId }: { runId: string }) {
           </>
         }
       />
+      {failed && stepsQuery.isSuccess && !steps.some(isWorkflowRunLogStepIssue) ? <Notice tone="warning">{t("noReason")}</Notice> : null}
       <Split
         main={
           <>

@@ -68,7 +68,7 @@
     "none": "No two workflows have the same steps.",
     "failed": "We could not load the workflows.",
     "count": "{count, plural, one {# group} other {# groups}}",
-    "same": "{count, plural, one {# workflow with the same steps} other {# workflows with the same steps}}"
+    "same": "{count, plural, one {# workflow} other {# workflows}}"
   },
   "bindings": {
     "title": "When workflows run",
@@ -113,7 +113,8 @@
         "done": "The default workflow is back",
         "failed": "We could not go back to the default. Nothing changed. Refresh the page and try again."
       }
-    }
+    },
+    "appliesTo": "For {name}"
   },
   "detail": {
     "one": "Workflow",
