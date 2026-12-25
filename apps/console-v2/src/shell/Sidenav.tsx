@@ -1,12 +1,12 @@
 // Sidenav.tsx — primary side navigation. Two render modes:
 //   pinned   → 240px column with section labels + every item visible inline.
-//   collapsed → 52px rail of domain icons; hovering an icon opens a flyout
+//   collapsed → 76px rail of domain icons with their names; hovering an icon opens a flyout
 //               panel beside it (rendered by SidenavFlyout, mounted by AppShell).
 // Pin state is owned by AppShell and persisted to localStorage there.
-import { useCallback, type CSSProperties, type MouseEvent } from 'react';
+import { useCallback, type CSSProperties, type FocusEvent, type MouseEvent } from 'react';
 import { useLocation } from '@tanstack/react-router';
 import { Icon } from '@/components/Icon';
-import { useT } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import {
@@ -17,7 +17,9 @@ import {
   groupBadgeTone,
   loadNavigation,
   matchRoute,
+  navGroupLabel,
   navItemAccessLabel,
+  navItemLabel,
 } from './navigation';
 
 export interface SidenavProps {
@@ -30,6 +32,8 @@ export interface SidenavProps {
    * shell can render a flyout for that group. AppShell owns the flyout DOM.
    */
   onHoverGroup?: (group: NavSection | null, anchorRect: DOMRect | null) => void;
+  /** In collapsed mode, keyboard focus moved from a domain icon to something other than its flyout. */
+  onFocusLeave?: () => void;
   /** In collapsed mode, clicking a domain icon pins that domain flyout open. */
   onOpenGroup?: (group: NavSection, anchorRect: DOMRect) => void;
 }
@@ -46,11 +50,11 @@ function NavItemLink({
   onClick?: () => void;
 }) {
   const navigateTo = useConsoleNavigator();
-  const t = useT();
+  const { t, locale } = useI18n();
   const className = ['nav-item', active ? 'is-active' : '', allowed ? '' : 'is-locked']
     .filter(Boolean)
     .join(' ');
-  const title = !allowed ? navItemAccessLabel(item, t) : item.label;
+  const title = !allowed ? navItemAccessLabel(item, t) : navItemLabel(item, locale, t);
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!allowed) {
       e.preventDefault();
@@ -74,7 +78,7 @@ function NavItemLink({
       <span className="nav-item__icon">
         <Icon name={item.iconName} size={14} />
       </span>
-      <span className="nav-item__label">{item.label}</span>
+      <span className="nav-item__label">{navItemLabel(item, locale, t)}</span>
       {item.badge ? (
         <span className={`nav-item__badge ${item.badgeKind ?? ''}`.trim()}>{item.badge}</span>
       ) : null}
@@ -82,12 +86,12 @@ function NavItemLink({
   );
 }
 
-export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: SidenavProps) {
+export function Sidenav({ pinned, onTogglePin, onHoverGroup, onFocusLeave, onOpenGroup }: SidenavProps) {
   const location = useLocation();
   const identity = useIdentity();
   const navigation = loadNavigation();
   const currentRoute = location.pathname || '/';
-  const t = useT();
+  const { t, locale } = useI18n();
 
   const handleGroupHover = useCallback(
     (group: NavSection, target: HTMLElement | null) => {
@@ -101,6 +105,16 @@ export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: Side
     if (pinned) return;
     onHoverGroup?.(null, null);
   }, [pinned, onHoverGroup]);
+
+  // Once focus is in the page, the panel must not stay over the focused control for the close delay.
+  const handleGroupBlur = useCallback(
+    (e: FocusEvent<HTMLButtonElement>) => {
+      const next = e.relatedTarget;
+      if (next && !next.closest('.sidenav-flyout')) onFocusLeave?.();
+      else handleGroupLeave();
+    },
+    [handleGroupLeave, onFocusLeave]
+  );
 
   return (
     <nav id="primary-nav" className="sidenav" role="navigation" aria-label={t('shell.sidenav.label')}>
@@ -122,7 +136,7 @@ export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: Side
           if (pinned) {
             return (
               <div key={group.id} className="nav-group">
-                <div className="nav-group__label">{group.label}</div>
+                <div className="nav-group__label">{navGroupLabel(group, locale, t)}</div>
                 {group.items.map((item) => {
                   const allowed = canAccessNavItem(item, identity);
                   const active = matchRoute(item.routePath, currentRoute);
@@ -143,20 +157,21 @@ export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: Side
               key={group.id}
               type="button"
               className={`nav-domain ${groupActive ? 'is-active' : ''}`.trim()}
-              aria-label={group.label}
-              title={group.label}
+              aria-label={navGroupLabel(group, locale, t)}
+              title={navGroupLabel(group, locale, t)}
               onMouseEnter={(e) => handleGroupHover(group, e.currentTarget)}
               onFocus={(e) => handleGroupHover(group, e.currentTarget)}
               onMouseLeave={handleGroupLeave}
-              onBlur={handleGroupLeave}
+              onBlur={handleGroupBlur}
               onClick={(e) => {
                 if (pinned) return;
                 onOpenGroup?.(group, e.currentTarget.getBoundingClientRect());
               }}
             >
               <span aria-hidden="true">
-                <Icon name={DOMAIN_ICONS[group.id] ?? 'list'} size={16} />
+                <Icon name={DOMAIN_ICONS[group.id] ?? 'list'} size={19} />
               </span>
+              <span className="nav-domain__label">{navGroupLabel(group, locale, t)}</span>
               {tone ? <span className="nav-domain__badge-dot" data-tone={tone} /> : null}
             </button>
           );
@@ -176,6 +191,8 @@ export interface SidenavFlyoutProps {
   anchorRect: DOMRect | null;
   onMouseEnter: () => void;
   onMouseLeave?: () => void;
+  /** Keyboard focus left the panel for another control. */
+  onFocusLeave?: () => void;
   onItemPick?: () => void;
 }
 
@@ -184,12 +201,13 @@ export function SidenavFlyout({
   anchorRect,
   onMouseEnter,
   onMouseLeave,
+  onFocusLeave,
   onItemPick,
 }: SidenavFlyoutProps) {
   const location = useLocation();
   const navigateTo = useConsoleNavigator();
   const identity = useIdentity();
-  const t = useT();
+  const { t, locale } = useI18n();
   if (!group || !anchorRect) return null;
   const currentRoute = location.pathname || '/';
   const viewportHeight = typeof window === 'undefined' ? 720 : window.innerHeight;
@@ -211,8 +229,15 @@ export function SidenavFlyout({
       style={style}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      // Focus inside keeps the panel open, so its close delay never removes the focused link.
+      onFocus={onMouseEnter}
+      onBlur={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget)) return;
+        if (e.relatedTarget) onFocusLeave?.();
+        else onMouseLeave?.();
+      }}
     >
-      <div className="sidenav-flyout__title">{group.label}</div>
+      <div className="sidenav-flyout__title">{navGroupLabel(group, locale, t)}</div>
       {group.items.map((item) => {
         const allowed = canAccessNavItem(item, identity);
         const active = matchRoute(item.routePath, currentRoute);
@@ -228,7 +253,7 @@ export function SidenavFlyout({
             key={item.key}
             href={item.routePath}
             className={className}
-            title={!allowed ? navItemAccessLabel(item, t) : item.label}
+            title={!allowed ? navItemAccessLabel(item, t) : navItemLabel(item, locale, t)}
             aria-disabled={!allowed ? 'true' : undefined}
             onClick={(e: MouseEvent<HTMLAnchorElement>) => {
               if (!allowed) {
@@ -244,7 +269,7 @@ export function SidenavFlyout({
             <span className="nav-item__icon">
               <Icon name={item.iconName} size={14} />
             </span>
-            <span className="nav-item__label">{item.label}</span>
+            <span className="nav-item__label">{navItemLabel(item, locale, t)}</span>
             {item.badge ? (
               <span className={`nav-item__badge ${item.badgeKind ?? ''}`.trim()}>{item.badge}</span>
             ) : null}

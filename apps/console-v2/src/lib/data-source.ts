@@ -55,7 +55,7 @@
 // precisely typed; the runtime `seed` reference is permissive (`any`) so
 // existing call sites continue to compile unchanged.
 import { seed as seedNamespace, SEED_MODE_ENABLED } from './seed-loader';
-import { fill, readConsoleLocale, translateAdapterMessage } from './i18n-catalog';
+import { fill, getConsoleCatalog, readConsoleLocale, translateAdapterMessage } from './i18n-catalog';
 import { getSupabaseClient } from './supabase';
 import { hostedInviteRedirect } from './hosted-redirect';
 import { formatRunDisplayId } from './run-display-id';
@@ -430,7 +430,33 @@ export function getSettingsCategories(): unknown {
   });
   return seed.settings_category_registry ?? [];
 }
+const lookupArabicRows = new WeakMap<LookupOptionRow[], LookupOptionRow[]>();
+
+/**
+ * The rows with Arabic labels while the console is in Arabic. The lookup reads return one label,
+ * in English: an Arabic label set on the row (`metadata.label_ar`) wins, then the catalog's.
+ * A label neither knows, such as one an admin renamed, stays as stored.
+ */
+function localizedLookups(category: string, rows: LookupOptionRow[]): LookupOptionRow[] {
+  const catalog = readConsoleLocale() === 'ar' ? getConsoleCatalog('ar') : undefined;
+  if (!catalog) return rows;
+  const cached = lookupArabicRows.get(rows);
+  if (cached) return cached;
+  const labels = objectRecord(catalog.lookupLabel);
+  const localized = rows.map((row) => {
+    const key = String(row.label ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const label = [row.metadata?.label_ar, labels[`${category}__${key}`], labels[key]]
+      .find((value) => typeof value === 'string' && value.trim());
+    return label ? { ...row, label: String(label) } : row;
+  });
+  lookupArabicRows.set(rows, localized);
+  return localized;
+}
+
 export function getLookups(category: string): LookupOptionRow[] {
+  return localizedLookups(category, storedLookups(category));
+}
+function storedLookups(category: string): LookupOptionRow[] {
   const seedRows = (seed.lookups?.[category] ?? []) as LookupOptionRow[];
   const liveRows = liveMetadataCache.lookups[category];
   if (liveRows && liveRows.length > 0) return liveRows;
@@ -445,7 +471,7 @@ export async function getLookupsLive(category: string): Promise<LookupOptionRow[
   if (shouldFailClosedLiveMetadata()) return [];
   const rows = (await loadLiveLookupRows(category)) ?? [];
   liveMetadataCache.lookups[category] = rows;
-  return rows;
+  return localizedLookups(category, rows);
 }
 export function lookupRow(category: string, value: string): LookupOptionRow | null {
   const normalized = String(value ?? '');
@@ -7230,6 +7256,48 @@ export async function shipment_amend_cancel_v1(
 }
 
 export const shipment_amend_cancel_options_v1 = /* @__PURE__ */ lazyAdapter(loadShipmentsAdapter, adapter => adapter.shipment_amend_cancel_options_v1);
+
+/** Links exactly one of an existing recipient or a new one. */
+export type ShipmentSetRecipientArgs = {
+  shipment_id: string;
+  reason: string;
+  idempotency_key: string;
+} & (
+  | { recipient_id: string }
+  | {
+      new_recipient: {
+        name: string;
+        phone_number: string;
+        email?: string;
+        preferred_language?: string;
+      };
+    }
+);
+export interface ShipmentSetRecipientResult extends Record<string, unknown> {
+  ok: true;
+  changed: boolean;
+  already_processed: boolean;
+  recipient_created: boolean;
+  shipment: {
+    id: string;
+    recipient_id: string;
+    recipient: {
+      id: string;
+      name: string;
+      phone_number: string;
+      email?: string | null;
+      preferred_language?: string | null;
+    } | null;
+  };
+}
+/** A rejection the operator can act on: `code` is the server's error code. */
+export interface ShipmentSetRecipientError extends Error {
+  code: string;
+  recipient_id?: string;
+  shipment_status?: string;
+}
+
+export const shipment_set_recipient_v1 = /* @__PURE__ */ lazyAdapter(loadShipmentsAdapter, adapter => adapter.shipment_set_recipient_v1);
 export interface ShipmentResortResult extends Record<string, unknown> {
   ok: true;
   status?: string;
@@ -7733,6 +7801,25 @@ export const pickup_failures_list_v1 = /* @__PURE__ */ lazyAdapter(loadDispatchA
 
 export const create_pickup_request_v1 = /* @__PURE__ */ lazyAdapter(loadDispatchAdapter, adapter => adapter.create_pickup_request_v1);
 
+/** pickup_request_id is the shipment id of the request; the window is two instants. */
+export interface PickupRescheduleInput {
+  pickup_request_id: string;
+  window_start_at: string;
+  window_end_at: string;
+  reason: string;
+  idempotency_key?: string;
+  dry_run?: boolean;
+}
+export interface PickupRescheduleResult {
+  ok: boolean;
+  changed?: boolean;
+  window_start_at?: string;
+  window_end_at?: string;
+  /** Waves whose stop moves with the request. */
+  route_run_ids?: string[];
+  error?: { code?: string };
+}
+export const pickup_request_reschedule_v1 = /* @__PURE__ */ lazyAdapter(loadDispatchAdapter, adapter => adapter.pickup_request_reschedule_v1);
 export const create_pickup_wave_v1 = /* @__PURE__ */ lazyAdapter(loadDispatchAdapter, adapter => adapter.create_pickup_wave_v1);
 export const assign_pickup_wave_v1 = /* @__PURE__ */ lazyAdapter(loadDispatchAdapter, adapter => adapter.assign_pickup_wave_v1);
 
@@ -10425,13 +10512,14 @@ export function delay(ms: number): Promise<void> {
 // client_id, requested_window_start_at, box_count, status, ...`. The seed row
 // shape adopts the canonical column names; FE display joins (sender label,
 // client label) are deferred to G1 paired registry projection — for the
-// synthetic adapter these are surfaced as text identifiers.
+// synthetic adapter these are surfaced as text identifiers. Every row points at a
+// row of `seed.shipments`, so opening it shows that shipment.
 export function pickupRequestsSeed(): Record<string, unknown>[] {
   return [
-    { id: 'pr_881', shipment_id: 'PR-2026-0481', sender_id: 'Exampleparcel JED Warehouse', client_id: 'Exampleparcel KSA', requested_window_start_at: '2026-04-25T14:00:00Z', box_count: 22, status: 'pending' },
-    { id: 'pr_880', shipment_id: 'PR-2026-0480', sender_id: 'Examplemart RUH DC', client_id: 'Examplemart KSA', requested_window_start_at: '2026-04-25T15:30:00Z', box_count: 14, status: 'assigned' },
-    { id: 'pr_879', shipment_id: 'PR-2026-0479', sender_id: 'Exampleoutlet Main Branch', client_id: 'Exampleoutlet', requested_window_start_at: '2026-04-25T11:00:00Z', box_count: 8, status: 'completed' },
-    { id: 'pr_878', shipment_id: 'PR-2026-0478', sender_id: 'Exampleparcel RUH Warehouse', client_id: 'Exampleparcel KSA', requested_window_start_at: '2026-04-25T16:00:00Z', box_count: 31, status: 'pending' },
+    { id: 'pr_881', shipment_id: 'shp_9381200', tracking_number: 'SHP-9381200', sender_id: 'Exampleparcel JED Warehouse', client_id: 'Exampleparcel KSA', requested_window_start_at: '2026-04-25T14:00:00Z', box_count: 22, status: 'pending' },
+    { id: 'pr_880', shipment_id: 'shp_9381201', tracking_number: 'SHP-9381201', sender_id: 'Examplemart RUH DC', client_id: 'Examplemart KSA', requested_window_start_at: '2026-04-25T15:30:00Z', box_count: 14, status: 'assigned' },
+    { id: 'pr_879', shipment_id: 'shp_9381202', tracking_number: 'SHP-9381202', sender_id: 'Exampleoutlet Main Branch', client_id: 'Exampleoutlet', requested_window_start_at: '2026-04-25T11:00:00Z', box_count: 8, status: 'completed' },
+    { id: 'pr_878', shipment_id: 'shp_9381208', tracking_number: 'SHP-9381208', sender_id: 'Exampleparcel RUH Warehouse', client_id: 'Exampleparcel KSA', requested_window_start_at: '2026-04-25T16:00:00Z', box_count: 31, status: 'pending' },
   ];
 }
 // W17-3: `api.pickup_waves_list_v1` (line 215-348) returns `branch_id,
@@ -10442,9 +10530,9 @@ export function pickupRequestsSeed(): Record<string, unknown>[] {
 // (branch name, driver name) are deferred to G1 paired registry projection.
 export function pickupWavesSeed(): Record<string, unknown>[] {
   return [
-    { id: 'pwv_221', route_run_id: '00000000-0000-4000-8000-000000000221', branch_id: 'RUH-N', driver_user_id: 'Khalid Al-Otaibi', pickup_stop_count: 4, total_box_count: 67, status: 'in_progress' },
-    { id: 'pwv_220', route_run_id: '00000000-0000-4000-8000-000000000220', branch_id: 'RUH-S', driver_user_id: 'Tariq Al-Mutairi', pickup_stop_count: 3, total_box_count: 38, status: 'completed' },
-    { id: 'pwv_219', route_run_id: '00000000-0000-4000-8000-000000000219', branch_id: 'JED-N', driver_user_id: '', pickup_stop_count: 5, total_box_count: 88, status: 'planned' },
+    { id: 'pwv_221', route_run_id: '22100000-0000-4000-8000-000000000221', branch_id: 'RUH-N', driver_user_id: 'Khalid Al-Otaibi', pickup_stop_count: 4, total_box_count: 67, status: 'in_progress' },
+    { id: 'pwv_220', route_run_id: '22000000-0000-4000-8000-000000000220', branch_id: 'RUH-S', driver_user_id: 'Tariq Al-Mutairi', pickup_stop_count: 3, total_box_count: 38, status: 'completed' },
+    { id: 'pwv_219', route_run_id: '21900000-0000-4000-8000-000000000219', branch_id: 'JED-N', driver_user_id: '', pickup_stop_count: 5, total_box_count: 88, status: 'planned' },
   ];
 }
 // W17-3: `api.pickup_failures_list_v1` (line 350-…) returns `shipment_id,
@@ -10454,9 +10542,9 @@ export function pickupWavesSeed(): Record<string, unknown>[] {
 // column; resolved via `pickup_policy` ladder).
 export function pickupFailuresSeed(): Record<string, unknown>[] {
   return [
-    { id: 'pf_71', shipment_id: 'PR-2026-0476', failure_reason: 'Sender not ready', failed_at: '2026-04-25T12:30:00Z' },
-    { id: 'pf_70', shipment_id: 'PR-2026-0475', failure_reason: 'Out of zone', failed_at: '2026-04-25T11:15:00Z' },
-    { id: 'pf_69', shipment_id: 'PR-2026-0474', failure_reason: 'Driver no-show', failed_at: '2026-04-25T09:00:00Z' },
+    { id: 'pf_71', shipment_id: 'shp_9381216', tracking_number: 'SHP-9381216', failure_reason: 'Sender not ready', failed_at: '2026-04-25T12:30:00Z' },
+    { id: 'pf_70', shipment_id: 'shp_9381209', tracking_number: 'SHP-9381209', failure_reason: 'Out of zone', failed_at: '2026-04-25T11:15:00Z' },
+    { id: 'pf_69', shipment_id: 'shp_9381217', tracking_number: 'SHP-9381217', failure_reason: 'Driver no-show', failed_at: '2026-04-25T09:00:00Z' },
   ];
 }
 
@@ -10487,7 +10575,7 @@ export const api = {
   // Tasks
   listTasks, transition_task_v1, resolve_manual_review_task_v1, ui_request_warehouse_scan_correction_v1,
   // Shipments
-  ui_create_shipment_v1, shipment_amend_cancel_options_v1, shipment_amend_cancel_v1, ui_execute_shipment_resort_v1, ui_execute_shipment_update_geocode_v1, ui_execute_shipment_batch_operation_v1,
+  ui_create_shipment_v1, shipment_amend_cancel_options_v1, shipment_amend_cancel_v1, shipment_set_recipient_v1, ui_execute_shipment_resort_v1, ui_execute_shipment_update_geocode_v1, ui_execute_shipment_batch_operation_v1,
   // Baskets
   ui_update_basket_state_v1, basket_create_v1, basket_update_v1,
   // Route plans/runs
@@ -10498,7 +10586,7 @@ export const api = {
   ui_confirm_route_run_departure_v1, route_run_scan_out_reconciliation_v1,
   // Pickups
   pickup_requests_list_v1, pickup_waves_list_v1, pickup_failures_list_v1,
-  create_pickup_request_v1, create_pickup_wave_v1, assign_pickup_wave_v1,
+  create_pickup_request_v1, pickup_request_reschedule_v1, create_pickup_wave_v1, assign_pickup_wave_v1,
   // NDR
   ui_execute_dispatch_exception_resolution_v1,
   // Returned to branch

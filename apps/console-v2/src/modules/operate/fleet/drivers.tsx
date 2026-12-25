@@ -35,7 +35,6 @@ import { CAP } from "@/lib/capabilities";
 import { Button } from '@/components/Button';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { Chip, type ChipKind } from '@/components/Chip';
-import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
@@ -49,6 +48,10 @@ import {
 import { TimelineLog, type TimelineEvent, type TimelineTone } from '@/components/TimelineLog';
 import { Sparkline } from '@/components/Sparkline';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { FigureFilters, LookupChip, PhoneRow, type Figure } from '../queue-ui';
+import { usePhone } from '@/lib/usePhone';
+import { DriverHoursCell } from './driver-hours';
+import './fleet.css';
 import {
   useResourceList,
   useResource,
@@ -69,7 +72,7 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { humanizeToken } from '@/lib/display-text';
-import { englishT, englishTCount, fill, useFmtNumber, useT, useTCount, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
@@ -296,18 +299,18 @@ function resourceKeys(...values: Array<string | null | undefined>): string[] {
   );
 }
 
-function driverDisplayName(driver: DriverProfileRow): string {
+function driverDisplayName(driver: DriverProfileRow, t: Translate): string {
   return (
     driver.user_full_name ??
     driver.name ??
     driver.user_email ??
     driver.driver_code ??
-    driver.id
+    t('dispatch.driverFallback')
   );
 }
 
-function driverInitials(driver: DriverProfileRow): string {
-  const label = driverDisplayName(driver);
+function driverInitials(driver: DriverProfileRow, t: Translate): string {
+  const label = driverDisplayName(driver, t);
   const parts = label
     .split(/[\s.@_-]+/)
     .map((part) => part.trim())
@@ -402,6 +405,8 @@ type DriverKpiThresholds = {
 };
 
 // ─── Page-level module ────────────────────────────────────────────────────
+type DriverFigure = 'total' | 'active' | 'onShift' | 'onBreak' | 'inactive' | 'suspended' | 'docsExpiring' | 'outOfService';
+
 export function DriversModule() {
   const t = useT();
   const tCount = useTCount();
@@ -410,6 +415,8 @@ export function DriversModule() {
   const canCreateDriver = useCapability(CAP.FLEET_WRITE);
   const drawer = useDrawer();
   const modal = useModal();
+  const phone = usePhone();
+  const [figure, setFigure] = useState<DriverFigure>('total');
   const [focusedDriverId, setFocusedDriverId] = useState<string | null>(null);
   const [focusedDriverTab, setFocusedDriverTab] = useState<TabId>('profile');
   const orgId = scope.tenant?.id ?? currentTenantId() ?? null;
@@ -477,8 +484,8 @@ export function DriversModule() {
     () =>
       ((driversQ.data?.rows ?? []) as DriverProfileRow[]).map((driver) => ({
         ...driver,
-        name: driverDisplayName(driver),
-        initials: driver.initials ?? driverInitials(driver),
+        name: driverDisplayName(driver, t),
+        initials: driver.initials ?? driverInitials(driver, t),
         license_number: driver.license_number ?? '—',
         license_class: driver.license_class ?? '—',
         license_expires_at: driver.license_expires_at ?? null,
@@ -490,7 +497,7 @@ export function DriversModule() {
         compliance_score:
           typeof driver.compliance_score === 'number' ? driver.compliance_score : null,
       })),
-    [driversQ.data?.rows],
+    [driversQ.data?.rows, t],
   );
   const driverRelationFilters = useMemo(
     () =>
@@ -636,7 +643,8 @@ export function DriversModule() {
   // public.driver_hours_of_service.segment_type projection. Active counts
   // include drivers in any hours_of_service_state except 'off_duty'.
   const now = useMemo(() => new Date(), []);
-  const kpis = useMemo(() => {
+  // One test per figure, so the number and the rows it filters to always agree.
+  const figureTests = useMemo<Record<DriverFigure, (d: DriverProfileRow) => boolean>>(() => {
     // W29 — prefer canonical SSOT booleans from v_driver_directory
     // (is_active / is_suspended / is_inactive / has_expiring_documents).
     // W71-Operate (Cycle F-R-11) closure — status text fallback resolves
@@ -646,51 +654,36 @@ export function DriversModule() {
     // `driver_hours_of_service_state.metadata.counts_for_on_road|is_on_break`
     // instead of inline `'driving'|'on_duty'|'on_break'` literal compares.
     // AGENTS.md §2 (ZERO HARDCODING) + §6 (row-driven by configuration).
-    const isActiveStatus = (d: typeof drivers[number]) =>
+    const isActiveStatus = (d: DriverProfileRow) =>
       d.is_active ?? lookupRow('driver_status', d.status ?? '')?.metadata?.is_active === true;
-    const isInactiveStatus = (d: typeof drivers[number]) =>
+    const isInactiveStatus = (d: DriverProfileRow) =>
       d.is_inactive ?? lookupRow('driver_status', d.status ?? '')?.metadata?.is_inactive === true;
-    const isSuspendedStatus = (d: typeof drivers[number]) =>
+    const isSuspendedStatus = (d: DriverProfileRow) =>
       d.is_suspended ?? lookupRow('driver_status', d.status ?? '')?.metadata?.is_suspended === true;
-    const total = drivers.length;
-    const active = drivers.filter(isActiveStatus).length;
-    const inactive = drivers.filter(isInactiveStatus).length;
-    const onShift = drivers.filter(
-      (d) =>
-        isActiveStatus(d) &&
-        lookupRow('driver_hours_of_service_state', d.hours_of_service_state ?? '')?.metadata?.counts_for_on_road === true,
-    ).length;
-    const onBreak = drivers.filter(
-      (d) =>
-        isActiveStatus(d) &&
-        lookupRow('driver_hours_of_service_state', d.hours_of_service_state ?? '')?.metadata?.is_on_break === true,
-    ).length;
-    const suspended = drivers.filter(isSuspendedStatus).length;
-    const outOfService = drivers.filter(
-      (d) =>
+    const dutyMeta = (d: DriverProfileRow) =>
+      lookupRow('driver_hours_of_service_state', d.hours_of_service_state ?? '')?.metadata;
+    return {
+      total: () => true,
+      active: isActiveStatus,
+      onShift: (d) => isActiveStatus(d) && dutyMeta(d)?.counts_for_on_road === true,
+      onBreak: (d) => isActiveStatus(d) && dutyMeta(d)?.is_on_break === true,
+      inactive: isInactiveStatus,
+      suspended: isSuspendedStatus,
+      docsExpiring: (d) => {
+        // Prefer the canonical projection counter; fall back to client-side
+        // computation across the documents map for seed compatibility.
+        if (typeof d.expiring_document_count === 'number') return d.expiring_document_count > 0;
+        if (docsExpiringDays == null) return false;
+        const days = daysBetween(worstExpiryByDriver.get(d.id) ?? null, now);
+        return days != null && days <= docsExpiringDays;
+      },
+      outOfService: (d) =>
         isSuspendedStatus(d) ||
-        (
-          scoreOosThreshold != null &&
+        (scoreOosThreshold != null &&
           typeof d.compliance_score === 'number' &&
-          d.compliance_score < scoreOosThreshold
-        ),
-    ).length;
-
-    let docExpiringCount = 0;
-    for (const d of drivers) {
-      // Prefer the canonical projection counter; fall back to client-side
-      // computation across the documents map for seed compatibility.
-      if (typeof d.expiring_document_count === 'number') {
-        if (d.expiring_document_count > 0) docExpiringCount += 1;
-        continue;
-      }
-      if (docsExpiringDays == null) continue;
-      const worst = worstExpiryByDriver.get(d.id);
-      const days = daysBetween(worst ?? null, now);
-      if (days != null && days <= docsExpiringDays) docExpiringCount += 1;
-    }
-    return { total, active, inactive, onShift, onBreak, suspended, outOfService, docExpiringCount };
-  }, [drivers, worstExpiryByDriver, now, scoreOosThreshold, docsExpiringDays]);
+          d.compliance_score < scoreOosThreshold),
+    };
+  }, [worstExpiryByDriver, now, scoreOosThreshold, docsExpiringDays]);
 
   // Rows decorated with derived display fields the columns expect.
   const decoratedRows = useMemo(
@@ -709,41 +702,35 @@ export function DriversModule() {
       })),
     [drivers, vehicleLabelById, branchLabelById, worstExpiryByDriver, t],
   );
+  const shownRows = useMemo(() => decoratedRows.filter(figureTests[figure]), [decoratedRows, figureTests, figure]);
 
   // ── Columns ──
   const columns: Array<DataTableColumn<DriverProfileRow & { current_vehicle_label: string; current_branch_label: string; worst_expiry_at: string | null }>> = useMemo(
     () => [
       {
         key: 'name',
+        phone: 'row',
         label: t('fleet.driver'),
         sortable: true,
         filterable: true,
-        render: (raw, row) => (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <span
-              aria-hidden
-              style={{
-                width: 24,
-                height: 24,
-                borderRadius: '50%',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: 'var(--paper-2)',
-                border: '1px solid var(--line)',
-                fontSize: 10,
-                fontWeight: 600,
-                color: 'var(--ink-2)',
-              }}
-            >
-              {row.initials}
-            </span>
-            <span
-              style={{ color: 'inherit' }}
-              title={t('fleetDrivers.columns.openDriverProfile')}
-            >
-              {String(raw)}
-            </span>
+        render: (raw, row) => phone ? (
+          <PhoneRow
+            title={<bdi>{String(raw)}</bdi>}
+            sub={
+              <>
+                <bdi>{hubs.find((hub) => hub.id === row.current_branch_id)?.name ?? row.current_branch_label}</bdi>
+                {row.current_vehicle_id ? <> · <bdi>{row.current_vehicle_label.split(' · ')[0]}</bdi></> : null}
+              </>
+            }
+            side={<LookupChip category="driver_status" value={row.status} />}
+            note={row.worst_expiry_at
+              ? <ExpiryChip expiresAt={row.worst_expiry_at} prefix={t('fleet.documents')} size="xs" />
+              : null}
+          />
+        ) : (
+          <span className="driver-name">
+            <span aria-hidden className="driver-initials">{row.initials}</span>
+            <span title={t('fleetDrivers.columns.openDriverProfile')}>{String(raw)}</span>
           </span>
         ),
       },
@@ -780,14 +767,8 @@ export function DriversModule() {
       {
         key: 'hours_of_service_state',
         label: t('fleetDrivers.columns.hos'),
-        align: 'center',
         sortable: true,
-        render: (_raw, row) => (
-          <CompactHosCell
-            driverId={row.id}
-            fallback={row.hours_of_service_state}
-          />
-        ),
+        render: (_raw, row) => <DriverHoursCell driverId={row.id} state={row.hours_of_service_state} />,
       },
       {
         key: 'compliance_score',
@@ -831,7 +812,7 @@ export function DriversModule() {
         ),
       },
     ],
-    [complianceScoreBands, t],
+    [complianceScoreBands, t, phone, hubs],
   );
 
   function openDriverDrawer(
@@ -851,10 +832,18 @@ export function DriversModule() {
       snapshot?.assignments ?? assignments.filter((a) => assignmentBelongsToDriver(a, d));
     drawer.open({
       title: (
-        <span>
-          <span>{d.name}</span>
-          {' · '}
-          <span className="mono" style={{ color: 'var(--ink-3)' }}>{d.driver_code ?? d.license_number}</span>
+        <span className="drawer-title">
+          <bdi>{d.name}</bdi>
+          <LookupChip category="driver_status" value={d.status} />
+          <small>
+            <bdi className="mono">{d.driver_code ?? d.license_number}</bdi>
+            {d.current_branch_id && branchLabelById.has(d.current_branch_id)
+              ? <> · <bdi>{branchLabelById.get(d.current_branch_id)}</bdi></>
+              : null}
+            {d.current_vehicle_id && vehicleLabelById.has(d.current_vehicle_id)
+              ? <> · <bdi>{vehicleLabelById.get(d.current_vehicle_id)}</bdi></>
+              : null}
+          </small>
         </span>
       ),
       size: 'xl',
@@ -1039,7 +1028,6 @@ export function DriversModule() {
         <PageHeader
           eyebrow={t('fleet.eyebrow')}
           titleAccent={t('fleet.drivers')}
-          titlePlain={t('fleetDrivers.header.plain')}
         />
         <StateView
           kind="denied"
@@ -1082,7 +1070,6 @@ export function DriversModule() {
         <PageHeader
           eyebrow={t('fleet.eyebrow')}
           titleAccent={t('fleet.drivers')}
-          titlePlain={t('fleetDrivers.header.plainShort')}
         />
         <StateView
           kind="error"
@@ -1093,35 +1080,49 @@ export function DriversModule() {
     );
   }
 
+  const count = (id: DriverFigure) => drivers.filter(figureTests[id]).length;
+  const suspendedCount = count('suspended');
+  const docsExpiringCount = count('docsExpiring');
+  const outOfServiceCount = count('outOfService');
+  const figures: Array<Figure<DriverFigure>> = [
+    { id: 'total', label: t('fleetDrivers.kpi.total'), value: drivers.length },
+    { id: 'active', label: t('fleet.active'), value: count('active') },
+    { id: 'onShift', label: t('fleet.onShift'), value: count('onShift') },
+    { id: 'onBreak', label: t('fleetDrivers.kpi.onBreak'), value: count('onBreak') },
+    { id: 'inactive', label: t('fleetDrivers.kpi.inactive'), value: count('inactive') },
+    { id: 'suspended', label: t('fleetDrivers.kpi.suspended'), value: suspendedCount, tone: suspendedCount > 0 ? 'danger' : 'neutral' },
+    {
+      id: 'docsExpiring',
+      label: t('fleetDrivers.kpi.docsExpiring'),
+      value: docsExpiringCount,
+      tone: docsExpiringCount === 0 ? 'neutral' : docsExpiringCount <= docsExpiringWarnCount ? 'warn' : 'danger',
+      hint: fill(t('fleetDrivers.kpi.docsExpiringDelta'), { n: docsExpiringDays }),
+    },
+    {
+      id: 'outOfService',
+      label: t('fleet.outOfService'),
+      value: outOfServiceCount,
+      tone: outOfServiceCount > 0 ? 'danger' : 'neutral',
+      hint: fill(t('fleetDrivers.kpi.outOfServiceDelta'), { n: scoreOosThreshold }),
+    },
+  ];
+
   return (
-    <div className="page">
+    <div className="page queue-list">
       <PageHeader
         eyebrow={t('fleet.eyebrow')}
         titleAccent={t('fleet.drivers')}
-        titlePlain={t('fleetDrivers.header.plain')}
-        pills={[
-          // W56-C closure — `scopeType="tenant"` is the canonical resource-tier
-          // literal (driver_profiles scope via current_user_org_id()).
-          // `scopeId` is identity-derived. See shipments.tsx top-of-file SSOT note.
-          <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-          <Chip
-            key="src"
-            size="xs"
-            label={
-              <span>{t('fleetDrivers.pills.directory')}</span>
-            }
-          />,
-          <Chip
-            key="policy"
-            size="xs"
-            label={<span>{t('fleetDrivers.pills.policy')}</span>}
-            kind="info"
-          />,
-        ]}
         // Direct operator creation now routes through create_driver_v1 for
         // existing tenant users; marketplace applications remain available
         // for reviewed onboarding intake.
         actions={[
+          <a
+            key="driver-applications"
+            className="btn btn--ghost"
+            href="/operate/fleet/driver-applications"
+          >
+            {t('fleetDrivers.actions.reviewApplicationsLabel')}
+          </a>,
           <Button
             key="new-driver"
             label={t('fleetDrivers.actions.newDriver')}
@@ -1132,48 +1133,22 @@ export function DriversModule() {
             title={usersQ.isLoading ? t('fleetDrivers.actions.usersLoading') : undefined}
             onClick={openCreateDriverModal}
           />,
-          <a
-            key="driver-applications"
-            className="btn btn--ghost"
-            href="/operate/fleet/driver-applications"
-          >
-            {t('fleetDrivers.actions.reviewApplicationsLabel')}
-          </a>,
         ]}
       />
 
-      {/* ── KPI strip ───────────────────────────────────────────────────── */}
-      <div
-        className="kpi-strip"
-        style={{
-          gap: '12px',
-          padding: '8px 0 12px',
-        }}
-      >
-        <KPICard label={t('fleetDrivers.kpi.total')} value={kpis.total} tone="neutral" />
-        <KPICard label={t('fleet.active')} value={kpis.active} tone="good" />
-        <KPICard label={t('fleet.onShift')} value={kpis.onShift} tone="good" />
-        <KPICard label={t('fleetDrivers.kpi.onBreak')} value={kpis.onBreak} tone="info" />
-        <KPICard label={t('fleetDrivers.kpi.inactive')} value={kpis.inactive} tone="neutral" />
-        <KPICard label={t('fleetDrivers.kpi.suspended')} value={kpis.suspended} tone="danger" />
-        <KPICard
-          label={t('fleetDrivers.kpi.docsExpiring')}
-          value={kpis.docExpiringCount}
-          tone={kpis.docExpiringCount === 0 ? 'good' : kpis.docExpiringCount <= docsExpiringWarnCount ? 'warn' : 'danger'}
-          delta={fill(t('fleetDrivers.kpi.docsExpiringDelta'), { n: docsExpiringDays })}
-        />
-        <KPICard
-          label={t('fleet.outOfService')}
-          value={kpis.outOfService}
-          tone={kpis.outOfService === 0 ? 'good' : 'danger'}
-          delta={fill(t('fleetDrivers.kpi.outOfServiceDelta'), { n: scoreOosThreshold })}
-        />
-      </div>
+      <FigureFilters<DriverFigure>
+        testId="drivers-kpi-strip"
+        label={t('fleetDrivers.kpi.label')}
+        figures={figures}
+        active={figure}
+        allId="total"
+        onChange={setFigure}
+      />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <DataTable<DriverProfileRow & { current_vehicle_label: string; current_branch_label: string; worst_expiry_at: string | null }>
           columns={columns}
-          rows={decoratedRows}
+          rows={shownRows}
           viewKey="fleet_drivers"
           entityKind="driver"
           onRowClick={(r) => openDriverDrawer(r as unknown as DriverProfileRow)}
@@ -1238,40 +1213,6 @@ export function DriversModule() {
   );
 }
 
-// ─── Compact HOS cell (in-table, today only) ─────────────────────────────
-function CompactHosCell({ driverId, fallback }: { driverId: string; fallback: string }) {
-  const t = useT();
-  const hosQ = useDriverHoursOfService(driverId);
-  const data = hosQ.data ?? null;
-  // AGENTS.md §2/§3: HOS limits + warn-threshold resolve strictly from
-  // canonical `driver_safety_policy.{hos_limits.daily, hos_warn_pct}` —
-  // no in-component fallback (W59 Cycle E2 P2-2 closure).
-  const policy = useResolveSettings('driver_safety_policy', undefined);
-  const policyValue = policy.data?.value as
-    | { hos_limits?: { daily?: { driving: number; on_duty: number } }; hos_warn_pct?: number }
-    | undefined;
-  const dailyLimits = policyValue?.hos_limits?.daily;
-  const warnPct = policyValue?.hos_warn_pct;
-  if (!data || data.today.length === 0 || policy.isLoading) {
-    return <span className="mono" style={{ color: 'var(--ink-3)' }}>{fallback}</span>;
-  }
-  if (!dailyLimits) {
-    return <span className="mono" style={{ color: 'var(--danger)' }}>{t('fleetDrivers.hos.dailyLimitsMissing')}</span>;
-  }
-  if (typeof warnPct !== 'number') {
-    return <span className="mono" style={{ color: 'var(--danger)' }}>{t('fleetDrivers.hos.warnMissing')}</span>;
-  }
-  return (
-    <HoursOfServiceMeter
-      segments={data.today}
-      limits={dailyLimits}
-      warnPct={warnPct}
-      showLabels={false}
-      className="primitive-hos--compact"
-    />
-  );
-}
-
 // ─── Drawer body (6 tabs) ────────────────────────────────────────────────
 type TabId = 'profile' | 'documents' | 'compliance' | 'hos' | 'vehicle_history' | 'performance';
 const TABS: ReadonlyArray<{ id: TabId; labelKey: string }> = [
@@ -1324,13 +1265,13 @@ function DriverDrawerBody({
     };
     return {
       ...displayMerged,
-      name: driverDisplayName(displayMerged),
-      initials: backend.initials ?? driver.initials ?? driverInitials(displayMerged),
+      name: driverDisplayName(displayMerged, t),
+      initials: backend.initials ?? driver.initials ?? driverInitials(displayMerged, t),
       license_number: backend.license_number ?? driver.license_number ?? '—',
       license_class: backend.license_class ?? driver.license_class ?? '—',
       license_expires_at: backend.license_expires_at ?? driver.license_expires_at ?? null,
     };
-  }, [driver, driverQ.data]);
+  }, [driver, driverQ.data, t]);
   const handleChanged = async () => {
     await Promise.all([
       driverQ.refetch(),
@@ -1340,6 +1281,7 @@ function DriverDrawerBody({
 
   return (
     <div>
+      <DriverSummary driver={currentDriver} kpiThresholds={kpiThresholds} />
       <div className="tabs" role="tablist" aria-label={t('fleetDrivers.tabs.ariaLabel')}>
         {TABS.map((tabDef) => (
           <button
@@ -1362,7 +1304,6 @@ function DriverDrawerBody({
             driver={currentDriver}
             vehicleLabelById={vehicleLabelById}
             branchLabelById={branchLabelById}
-            kpiThresholds={kpiThresholds}
           />
         ) : null}
         {tab === 'documents' ? (
@@ -1396,16 +1337,48 @@ function DriverDrawerBody({
 }
 
 // ─── Profile tab ─────────────────────────────────────────────────────────
+function DriverSummary({ driver, kpiThresholds }: { driver: DriverProfileRow; kpiThresholds: DriverKpiThresholds }) {
+  const t = useT();
+  const fmtNumber = useFmtNumber();
+  const today = metricValue(driver.deliveries_today);
+  const onTime = metricValue(driver.on_time_pct);
+  const rating = metricValue(driver.customer_rating);
+  const score = metricValue(driver.compliance_score);
+  const tone = score == null ? null : complianceTone(score, kpiThresholds.compliance_score_bands);
+  return (
+    <dl className="driver-summary">
+      <div>
+        <dt>{t('fleetDrivers.performance.today')}</dt>
+        <dd>{today == null ? '—' : fmtNumber(today)}</dd>
+      </div>
+      <div>
+        <dt>{t('fleetDrivers.performance.onTime')}</dt>
+        <dd>{onTime == null ? '—' : `${Math.round(onTime * 100)}%`}</dd>
+      </div>
+      <div>
+        <dt>{t('fleetDrivers.performance.rating')}</dt>
+        <dd>{rating == null ? '—' : fmtNumber(rating, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</dd>
+      </div>
+      <div>
+        <dt>{t('fleetDrivers.profile.complianceScore')}</dt>
+        <dd>
+          {score == null
+            ? t('fleetDrivers.score.notScored')
+            : <Chip size="xs" className="mono" kind={tone ?? 'danger'} label={tone ? String(score) : fill(t('fleetDrivers.score.missing'), { value: score })} />}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
 function ProfileTab({
   driver,
   vehicleLabelById,
   branchLabelById,
-  kpiThresholds,
 }: {
   driver: DriverProfileRow;
   vehicleLabelById: Map<string, string>;
   branchLabelById: Map<string, string>;
-  kpiThresholds: DriverKpiThresholds;
 }) {
   const t = useT();
   const rows: KvRow[] = [
@@ -1416,6 +1389,7 @@ function ProfileTab({
       value: driver.user_email ?? driver.driver_code ?? driver.name,
       mono: true,
     },
+    { key: 'driver_code', label: t('fleetDrivers.create.driverCode'), value: driver.driver_code, mono: true },
     { key: 'license_number', label: t('fleetDrivers.columns.licenseNumber'), value: driver.license_number, mono: true },
     { key: 'license_class', label: t('fleetDrivers.profile.licenseClass'), value: driver.license_class },
     {
@@ -1460,73 +1434,6 @@ function ProfileTab({
 
   return (
     <div>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-          padding: '0 14px 12px',
-          borderBottom: '1px solid var(--line)',
-          marginBottom: 12,
-        }}
-      >
-        <div
-          aria-hidden
-          style={{
-            width: 56,
-            height: 56,
-            borderRadius: '50%',
-            background:
-              'linear-gradient(135deg, var(--ink-3) 0%, var(--paper-2) 80%)',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 18,
-            fontWeight: 600,
-            color: 'var(--ink)',
-            border: '1px solid var(--line)',
-          }}
-        >
-          {driver.initials}
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.25 }}>{driver.name}</div>
-          <div style={{ fontSize: 12, color: 'var(--ink-3)' }} className="mono">
-            {driver.driver_code ?? driver.license_number}
-          </div>
-        </div>
-        {(() => {
-          // Strict canonical resolver — driver_kpi_thresholds.compliance_score_bands
-          // is the SSOT. Page-level guard ensures bands exist; defensive
-          // (missing) marker if resolver returns null.
-          if (typeof driver.compliance_score !== 'number') {
-            return (
-              <Chip
-                label={t('fleetDrivers.score.notScored')}
-                kind="neutral"
-                size="xs"
-                className="mono"
-              />
-            );
-          }
-          const tone = complianceTone(
-            driver.compliance_score,
-            kpiThresholds.compliance_score_bands,
-          );
-          return (
-            <Chip
-              label={
-                tone
-                  ? fill(t('fleetDrivers.score.label'), { score: driver.compliance_score })
-                  : fill(t('fleetDrivers.score.labelMissing'), { score: driver.compliance_score })
-              }
-              kind={tone ?? 'danger'}
-              size="xs"
-              className="mono"
-            />
-          );
-        })()}
-      </div>
       <KvGrid rows={rows} />
     </div>
   );
@@ -2103,7 +2010,7 @@ function ComplianceTab({
   // W54-C — severity filter values resolved strictly from canonical
   // `driver_compliance_severity` lookup_values. Replaces inline literal
   // `['all', 'info', 'warn', 'critical']` tuple.
-  const t = useT();
+  const { t, fmtDateTime } = useI18n();
   const tCount = useTCount();
   const severityRows = getLookups('driver_compliance_severity');
   const severityValues = severityRows.map((r) => r.value);
@@ -2161,7 +2068,7 @@ function ComplianceTab({
               { key: 'event_type', label: t('fleetDrivers.complianceTab.event'), value: eventLabel },
               { key: 'severity', label: t('fleetDrivers.events.severity'), value: severityLabel },
               { key: 'actor', label: t('fleet.timeline.actor'), value: actor, mono: true },
-              { key: 'occurred_at', label: t('fleet.timeline.when'), value: complianceEventOccurredAt(e), mono: true },
+              { key: 'occurred_at', label: t('fleet.timeline.when'), value: fmtDateTime(complianceEventOccurredAt(e)), mono: true },
             ]}
           />
           {e.payload && Object.keys(e.payload).length > 0 ? (
@@ -2450,7 +2357,7 @@ function describeEvent(e: DriverComplianceEventRow, t: Translate = englishT): st
 // ─── Hours of Service tab ───────────────────────────────────────────────
 function HoursOfServiceTab({ driver, onChanged }: { driver: DriverProfileRow; onChanged: () => Promise<unknown> | void }) {
   // CLAIM-FLEET-DRIVERS / Phase C6 — canonical record_hours_of_service_segment_v1.
-  const t = useT();
+  const { t, fmtDateTime } = useI18n();
   const recordHosMutation = useRecordHoursOfServiceSegment();
   // AGENTS.md §2/§3: HOS limits + warn-threshold resolve strictly from
   // canonical `driver_safety_policy.{hos_limits.{daily,weekly}, hos_warn_pct}`
@@ -2499,11 +2406,13 @@ function HoursOfServiceTab({ driver, onChanged }: { driver: DriverProfileRow; on
       {
         key: 'active_segment_started_at',
         label: t('fleetDrivers.hos.activeSegmentStarted'),
-        value: driver.hos_active_segment_started_at ?? t('fleetDrivers.hos.noActiveStart'),
+        value: driver.hos_active_segment_started_at
+          ? fmtDateTime(String(driver.hos_active_segment_started_at))
+          : t('fleetDrivers.hos.noActiveStart'),
         mono: true,
       },
     ],
-    [activeDutyStatus, driver.hos_active_segment_started_at, todaySegmentCount, t],
+    [activeDutyStatus, driver.hos_active_segment_started_at, todaySegmentCount, t, fmtDateTime],
   );
 
   // Build a 7-day rollup chart by extrapolating from week totals as 7 evenly
@@ -2649,7 +2558,7 @@ function VehicleHistoryTab({
     () =>
       assignments.map((a) => ({
         ...a,
-        vehicle_label: vehicleLabelById.get(a.vehicle_id) ?? a.vehicle_id,
+        vehicle_label: vehicleLabelById.get(a.vehicle_id) ?? t('fleetDrivers.assignedVehicle'),
         duration_label: durationDaysLabel(a.started_at, a.ended_at, t),
         is_active: a.ended_at == null,
       })),

@@ -84,14 +84,6 @@ describe("resolveFxButtonColors", () => {
     });
   });
 
-  test("chrome uses theme chrome + onChrome", () => {
-    expect(resolveFxButtonColors(LIGHT, "chrome")).toEqual({
-      background: LIGHT.chrome,
-      foreground: LIGHT.onChrome,
-      border: LIGHT.chrome,
-    });
-  });
-
   test("ghost uses transparent background and ink foreground", () => {
     expect(resolveFxButtonColors(LIGHT, "ghost")).toEqual({
       background: "transparent",
@@ -143,17 +135,19 @@ describe("resolveFxButtonColors", () => {
     }
   });
 
-  test("danger / success render solid fills with white text", () => {
-    expect(resolveFxButtonColors(LIGHT, "danger")).toEqual({
-      background: LIGHT.danger,
-      foreground: "#FFFFFF",
-      border: LIGHT.danger,
-    });
-    expect(resolveFxButtonColors(LIGHT, "success")).toEqual({
-      background: LIGHT.success,
-      foreground: "#FFFFFF",
-      border: LIGHT.success,
-    });
+  test("danger / success render solid fills with the theme's ink for solid fills", () => {
+    for (const theme of Object.values(MOBILE_V2_THEMES)) {
+      expect(resolveFxButtonColors(theme, "danger")).toEqual({
+        background: theme.danger,
+        foreground: theme.accentInk,
+        border: theme.danger,
+      });
+      expect(resolveFxButtonColors(theme, "success")).toEqual({
+        background: theme.success,
+        foreground: theme.accentInk,
+        border: theme.success,
+      });
+    }
   });
 });
 

@@ -2,19 +2,19 @@
 // pickups surface. The existing `pickups.test.tsx` covers Create wave +
 // Assign driver; this file adds per-RPC assertions for the remaining
 // lifecycle actions: Failures-tab "Retry now" (create_pickup_wave_v1) and
-// Reschedule pickup (shipment_amend_cancel_v1 op=reschedule), plus
+// Reschedule pickup (pickup_request_reschedule_v1), plus
 // negative capability gating.
 //
 // Asserted behavior:
 //   1. mount + capability gate.
 //   2. happy path — clicking the action fires the canonical RPC with the
 //      expected payload shape (organization_id + shipment_ids for
-//      create_pickup_wave_v1, op=reschedule + payload for amend).
+//      create_pickup_wave_v1, pickup_request_id + window for reschedule).
 //   3. failure mode — module does not crash when the RPC rejects
 //      (Retry now path catches the error inline via try in onClick).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { PickupsModule } from '@/modules/operate/pickups';
@@ -134,7 +134,7 @@ describe('PickupsModule · failure + reschedule lifecycle (OPERATIONS reaudit D2
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const readback = await screen.findByLabelText('Pickup retry status');
     expect(readback).toHaveTextContent('Confirmation saved and pickup queues refreshed');
-    expect(readback).toHaveTextContent('pwv_retry_test');
+    expect(readback).toHaveTextContent('wave · RUN-PWV-RETRY-TEST');
     expect(readback).toHaveTextContent('Retry failed pickup');
     expect(readback).toHaveTextContent('Pickup orchestration');
     expect(readback).not.toHaveTextContent(/Backend readback|backend readback|RPC|Source|create_pickup_wave_v1|failure_retry/);
@@ -201,7 +201,7 @@ describe('PickupsModule · failure + reschedule lifecycle (OPERATIONS reaudit D2
     await user.click(bulkBtn);
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const readback = await screen.findByLabelText('Pickup retry status');
-    expect(readback).toHaveTextContent('pwv_bulk_test');
+    expect(readback).toHaveTextContent('wave · RUN-PWV-BULK-TEST');
     expect(readback).toHaveTextContent('Bulk retry failed pickups');
     expect(readback).not.toHaveTextContent(/Backend readback|backend readback|RPC|Source|create_pickup_wave_v1|failure_bulk_retry/);
     const payload = spy.mock.calls[0]?.[0] as Record<string, unknown> | undefined;
@@ -210,55 +210,26 @@ describe('PickupsModule · failure + reschedule lifecycle (OPERATIONS reaudit D2
     expect(((payload as { shipment_ids: string[] }).shipment_ids).length).toBeGreaterThan(0);
   });
 
-  it('Reschedule pickup fires shipment_amend_cancel_v1 with op=reschedule + window payload', async () => {
+  it('Reschedule pickup sends the request, the window and the reason to pickup_request_reschedule_v1', async () => {
     const user = userEvent.setup();
-    const spy = vi
-      .spyOn(api, 'shipment_amend_cancel_v1')
-      .mockResolvedValue({ ok: true, status: 'completed', workflow_run_id: 'wfr_resched' } as never);
+    const amend = vi.spyOn(api, 'shipment_amend_cancel_v1');
+    const spy = vi.spyOn(api, 'pickup_request_reschedule_v1').mockResolvedValue({ ok: true, changed: true });
     await mountAndWait();
-    // Requests tab is the default. Open the first row's overflow palette.
-    await waitFor(() => {
-      expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
+    const row = (await screen.findByText('SHP-9381200')).closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: /Row actions/i }));
+    await user.click(await screen.findByText('Reschedule pickup', { selector: '.palette__item-label' }));
+    await user.type(await screen.findByLabelText('Reason'), 'Sender asked');
+    await user.click(screen.getByRole('button', { name: 'Apply reschedule' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    expect(spy.mock.calls[0]![0]).toEqual({
+      pickup_request_id: 'shp_9381200',
+      window_start_at: expect.stringMatching(/T.*Z$/),
+      window_end_at: expect.stringMatching(/T.*Z$/),
+      reason: 'Sender asked',
+      idempotency_key: expect.any(String),
     });
-    const overflowButtons = screen.getAllByRole('button', { name: /Row actions/i });
-    if (!overflowButtons[0]) throw new Error('No row-actions overflow button');
-    await user.click(overflowButtons[0]);
-    await waitFor(() => {
-      expect(document.querySelectorAll('.palette__item').length).toBeGreaterThan(0);
-    });
-    const labels = Array.from(
-      document.querySelectorAll('.palette__item .palette__item-label'),
-    ) as HTMLElement[];
-    const item = labels.find((el) => /Reschedule pickup/i.test(el.textContent ?? ''));
-    if (!item) throw new Error('Reschedule pickup palette item not found');
-    await user.click(item);
-    // Modal opens with the reschedule form. Click the primary "Reschedule"
-    // button to submit (defaults are pre-populated).
-    await waitFor(() => {
-      expect(screen.getByText(/Preview or apply a pickup reschedule/i)).toBeInTheDocument();
-    });
-    // The footer renders Preview + "Apply reschedule" buttons. Click the
-    // primary "Apply reschedule" to fire the non-dryRun call.
-    const submitBtn = await waitFor(() => {
-      const btn = Array.from(document.querySelectorAll('button')).find((b) => {
-        const span = b.querySelector('span');
-        return /^Apply reschedule$/.test((span?.textContent ?? b.textContent ?? '').trim());
-      });
-      expect(btn).toBeTruthy();
-      return btn as HTMLElement;
-    });
-    await user.click(submitBtn);
-    await waitFor(() => expect(spy).toHaveBeenCalled());
-    const callArgs = spy.mock.calls[spy.mock.calls.length - 1] as
-      | [string, string, Record<string, unknown>, { dryRun?: boolean }?]
-      | undefined;
-    if (!callArgs) throw new Error('amend spy not called');
-    const [shipmentId, op, payload, opts] = callArgs;
-    expect(typeof shipmentId).toBe('string');
-    expect(shipmentId.length).toBeGreaterThan(0);
-    expect(op).toBe('reschedule');
-    expect(payload).toBeDefined();
-    expect(!!opts?.dryRun).toBe(false);
+    expect(amend).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByLabelText('Reason')).not.toBeInTheDocument());
   });
 
   it('Failures tab "Retry now" treats `{ ok:false }` as failure and does not show fake success', async () => {

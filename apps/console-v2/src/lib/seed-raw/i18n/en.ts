@@ -30,6 +30,7 @@ export const en = {
       system: 'Theme: system (click to cycle)',
       light: 'Theme: light (click to cycle)',
       dark: 'Theme: dark (click to cycle)',
+      hivis: 'Theme: high visibility (click to cycle)',
     },
   },
   nav: {
@@ -63,17 +64,17 @@ export const en = {
     },
   },
   modules: {
-    dashboard: { eyebrow: 'Home', accent: 'Operations', plain: 'command center' },
+    dashboard: { eyebrow: '', accent: 'Home', plain: '' },
     routePlans: { eyebrow: 'Operate', accent: 'Route', plain: 'plans' },
     dispatch: { eyebrow: 'Operate', accent: 'Dispatch', plain: 'canvas' },
     shipments: { eyebrow: 'Operate', accent: 'Shipments', plain: '— canonical registry' },
     amendCancel: { eyebrow: 'Operate', accent: 'Amend', plain: '& cancel' },
-    exceptions: { eyebrow: 'Operate', accent: 'Exceptions', plain: 'queue (NDR)' },
+    exceptions: { eyebrow: 'Operate', accent: 'Exceptions', plain: '' },
     returnedToBranch: { eyebrow: 'Operate', accent: 'Returned', plain: 'to branch' },
     pickups: {
       eyebrow: 'Operate',
       accent: 'Pickups',
-      plain: '— first-mile orchestration',
+      plain: '',
       invalidWindowTime: 'Enter a valid local start and end time.',
     },
     trackingMap: { eyebrow: 'Operate', accent: 'Tracking', plain: 'map' },

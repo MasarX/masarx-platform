@@ -32,7 +32,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
     // `findByText` so the assertion polls until the canonical reads land
     // and the composer body (gated on `seedRows !== null`) renders.
     expect(
-      await screen.findByText(/approved shipment creation workflow/i),
+      await screen.findByText('Sender and service'),
     ).toBeInTheDocument();
     expect(document.body.textContent ?? '').not.toMatch(/start_workflow_run|progress_workflow_run/i);
   });
@@ -97,7 +97,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
 
     const btn = await screen.findByRole('button', { name: /Create shipment/ });
     await user.click(btn);
-    await screen.findByText(/approved shipment creation workflow/i);
+    await screen.findByText('Sender and service');
     await waitFor(() => {
       expect(listSpy).toHaveBeenCalledWith(
         'clients',
@@ -223,7 +223,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       });
 
       await user.click(await screen.findByRole('button', { name: /Create shipment/ }));
-      expect(await screen.findByText(/approved shipment creation workflow/i)).toBeInTheDocument();
+      expect(await screen.findByText('Sender and service')).toBeInTheDocument();
       expect(document.querySelector('.modal')).not.toBeNull();
     } finally {
       listSpy.mockRestore();
@@ -271,7 +271,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
         expect(window.location.pathname).toBe('/operate/shipments');
         expect(window.location.search).toBe('');
       });
-      expect(await screen.findByText(/approved shipment creation workflow/i)).toBeInTheDocument();
+      expect(await screen.findByText('Sender and service')).toBeInTheDocument();
       expect(document.querySelector('.modal')).not.toBeNull();
     } finally {
       listSpy.mockRestore();
@@ -358,7 +358,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
     try {
       const headerBtn = await screen.findByRole('button', { name: /Create shipment/ });
       await user.click(headerBtn);
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
       const refInput = within(modal).getByPlaceholderText('e.g. EXAMPLEMARKET-99281');
       fireEvent.change(refInput, { target: { value: 'SWIFT-TENANT-ORDER-001' } });

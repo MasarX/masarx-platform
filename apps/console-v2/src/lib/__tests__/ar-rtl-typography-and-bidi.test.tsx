@@ -144,7 +144,7 @@ describe('Arabic home and exceptions copy', () => {
   it('titles the exceptions queue in Arabic without the English acronym', () => {
     renderWithProviders(<PageHeader moduleKey="exceptions" />, { locale: 'ar' });
     const title = screen.getByRole('heading', { level: 1 });
-    expect(title.textContent).toBe('الاستثناءات وتعذّر التسليم');
+    expect(title).toHaveTextContent(/^الاستثناءات$/);
     expect(title.textContent).not.toMatch(/[A-Za-z]/);
   });
 });

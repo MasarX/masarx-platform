@@ -1,4 +1,4 @@
-import type { Page, Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
 export const LANDING_CONTACT_ENDPOINT_MOCK = "/__landing-contact";
 export const LANDING_TENANT_SIGNUP_ENDPOINT_MOCK = "/__tenant-signup";
@@ -309,4 +309,15 @@ export async function readSelectOptions(
       disabled: option.disabled,
     })),
   );
+}
+
+type TrackingChange = "reschedule" | "location" | "option" | "contact";
+
+// Each delivery change sits in a closed <details> row; open it the way a customer does.
+export async function openTrackingChange(page: Page, name: TrackingChange) {
+  const panel = page.locator(name === "reschedule" || name === "location"
+    ? `[data-track-change="${name}"]`
+    : `[data-track-${name}]`);
+  if (!(await panel.evaluate((el: HTMLDetailsElement) => el.open))) await panel.locator("summary").click();
+  await expect(panel).toHaveAttribute("open", "");
 }

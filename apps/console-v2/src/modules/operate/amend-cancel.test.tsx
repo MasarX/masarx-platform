@@ -52,7 +52,7 @@ describe('AmendCancelModule (CLAIM C)', () => {
 
     renderWithProviders(<AmendCancelModule />, { capabilities: [] });
 
-    expect(await screen.findByText(/You do not have permission to view the amend & cancel queue/i)).toBeInTheDocument();
+    expect(await screen.findByText(/You do not have permission to view change requests/i)).toBeInTheDocument();
     await waitFor(() => {
       expect(listTasksSpy).not.toHaveBeenCalled();
     });
@@ -62,13 +62,13 @@ describe('AmendCancelModule (CLAIM C)', () => {
     await mountAndWait();
     // i18n catalog supplies "Amend / & cancel" — the module's titlePlain prop
     // is a fallback. We just confirm the page mounted with the accent word.
-    expect(screen.getByRole('heading', { name: /Amend.*cancel.*review queue/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Amend.*cancel$/i })).toBeInTheDocument();
   });
 
   it('keeps backend implementation names out of the visible review queue copy', async () => {
     await mountAndWait();
     const allText = document.body.textContent ?? '';
-    expect(allText).toMatch(/Workflow-backed review queue/);
+    expect(allText).toMatch(/Change requests/);
     expect(allText).not.toMatch(
       /shipment_amend_cancel_v1|transition_task_v1|progress_workflow_run|start_workflow_run|shipment_operation_policy|tasks\.metadata/i,
     );
@@ -93,7 +93,7 @@ describe('AmendCancelModule (CLAIM C)', () => {
 
   it('Pre-flight policy button is wired (not a hardcoded toast)', async () => {
     await mountAndWait();
-    expect(screen.getByRole('button', { name: /Pre-flight policy/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Change rules/i })).toBeInTheDocument();
   });
 
   it('opens the focused amend request from the route query parameter', async () => {
@@ -137,7 +137,7 @@ describe('AmendCancelModule (CLAIM C)', () => {
     expect(requestedBackendOperation('amend_cod')).toBe('modify');
     expect(canUseBatchForRequests([base])).toMatchObject({
       ok: false,
-      reason: 'Selected amend requests need individual workflow review.',
+      reason: 'Review these requests one at a time.',
     });
     expect(canUseBatchForRequests([
       { ...base, id: 'tsk_2', metadata: { requested_op: 'cancel', requested_payload: { reason: 'duplicate' } } },
@@ -167,7 +167,7 @@ describe('AmendCancelModule (CLAIM C)', () => {
     expect(shipmentFocusPath(missingShipment)).toBeNull();
     expect(canUseBatchForRequests([missingShipment])).toMatchObject({
       ok: false,
-      reason: 'Some selected requests are missing operation or shipment details.',
+      reason: 'Some of these requests are missing the change or the shipment.',
     });
   });
 });

@@ -223,7 +223,6 @@
     "exceljs": "^4.4.0",
     "jszip": "3.10.2",
     "leaflet": "^1.9.4",
-    "lottie-web": "^5.12.2",
     "postgres": "3.4.9",
     "react-day-picker": "^10.0.2"
   },
@@ -311,8 +310,7 @@
     "vite": "7.3.8",
     "minimatch@>=10": "11.0.21",
     "glob@>=13 <14": "13.0.7",
-    "glob@>=14": "14.0.9",
-    "stream-json": "3.9.1"
+    "glob@>=14": "14.0.9"
   },
   "packageManager": "npm@11.19.1",
   "engines": {

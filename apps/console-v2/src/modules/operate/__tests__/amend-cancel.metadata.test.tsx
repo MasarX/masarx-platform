@@ -56,7 +56,7 @@ describe('AmendCancelModule · canonical metadata reads (CLAIM-OPERATIONS-WIRING
     // Seeded TSK-3001 carries metadata.requested_by = 'recipient'.
     const cells = Array.from(document.querySelectorAll('.dt__table tbody td'));
     const text = cells.map((c) => (c.textContent ?? '').trim()).join('|');
-    expect(text).toMatch(/recipient/);
+    expect(text).toMatch(/\|Recipient\|/);
   });
 
   it('Apply forwards metadata.requested_payload to shipment_amend_cancel_v1', async () => {
@@ -79,7 +79,7 @@ describe('AmendCancelModule · canonical metadata reads (CLAIM-OPERATIONS-WIRING
     // Click the apply action in the footer.
     const footer = document.querySelector('.drawer__footer')!;
     const applyBtn = Array.from(footer.querySelectorAll('button')).find((b) =>
-      /Apply change/.test(b.textContent ?? ''),
+      /Approve change/.test(b.textContent ?? ''),
     );
     expect(applyBtn).toBeTruthy();
     await user.click(applyBtn as HTMLElement);

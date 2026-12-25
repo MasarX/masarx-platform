@@ -2,6 +2,7 @@
 // recipient, COD, route, tasks and comms), so the shipments page chunk stays small.
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/Button';
+import { Chip } from '@/components/Chip';
 import { DataTable } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
@@ -11,6 +12,7 @@ import {
   useResourceListsByFilters,
   useResourceRowsByIds,
   useShipmentAmendCancel,
+  useShipmentOperationOptions,
   useResolveSettings,
   useTransitionTask,
   useEnqueueCommsAttempt,
@@ -21,6 +23,13 @@ import { fill, useI18n, useT } from '@/lib/i18n';
 import * as api from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
+import {
+  routeRunDepartureConfirmedAt,
+  routeStopResult,
+  routeStopResultTone,
+  type RouteStopRow,
+} from './dispatch-model';
+import { RecipientForm, recipientLockedText } from './recipient-form';
 import { compactReference, firstText } from './shipment-display';
 import {
   basketDirectZoneLabel,
@@ -438,15 +447,22 @@ export function BasketsTab({ shipmentId }: { shipmentId: string }) {
 
 export function RecipientTab({ shipment }: { shipment: Shipment }) {
   const t = useT();
-  const recipientId = (shipment as { recipient_id?: string }).recipient_id;
-  // Keep recipient edits inside the shipment drawer for operator flow, but write
-  // to the customer SSOT through recipient_update_v1. Shipment modify only owns
-  // shipment fields; recipient profile fields live on public.recipients.
+  const recipientId = shipment.recipient_id;
+  const [formOpen, setFormOpen] = useState(false);
+  const [saved, setSaved] = useState<api.ShipmentSetRecipientResult | null>(null);
+  const canChange = useCapability(CAP.SHIPMENTS_WRITE);
+  // The server checks the status policy again on save; a failed read here does not block the form.
+  const optionsQuery = useShipmentOperationOptions(canChange ? shipment.id : undefined);
+  const lock = optionsQuery.data?.operations?.modify;
+  const locked = lock != null && lock.allowed !== true;
+  const blockedReason = !canChange
+    ? t('shipments.recipient.noShipmentPermission')
+    : locked
+      ? recipientLockedText(lock.reason?.endsWith('status_not_allowed') ? lock.status : null, t)
+      : null;
   // W56-B-2 closure (F6) — recipient lookup migrated from `api.seed.recipients()`
   // to an id-scoped canonical registry read so the shipment drawer does not
   // load the global recipient table just to render one shipment.
-  const updateRecipient = useRecipientUpdate();
-  const canWrite = useCapability(CAP.RECIPIENTS_WRITE);
   const recipientsQuery = useResourceRowsByIds<Record<string, unknown>>(
     'recipients',
     recipientId ? [recipientId] : [],
@@ -458,17 +474,87 @@ export function RecipientTab({ shipment }: { shipment: Shipment }) {
     const rows = recipientsQuery.data?.rows ?? [];
     return rows.find((r) => r.id === recipientId) ?? null;
   }, [recipientsQuery.isLoading, recipientsQuery.data, recipientId]);
-  if (recipientsQuery.isError) {
-    return (
-      <StateView
-        kind="error"
-        title={t('shipments.recipient.recipientUnavailable')}
-        hint={(recipientsQuery.error as Error).message}
+  const savedRecipient = saved?.shipment.recipient;
+  // One button for both cases, in one place, so focus returns to it after a recipient is added.
+  const head = (
+    <div
+      className={recipientId ? 'shipment-recipient__head' : 'shipment-panel__note'}
+      role={recipientId ? undefined : 'note'}
+    >
+      {recipientId ? null : <strong>{t('shipments.recipient.noRecipientOnThisShipment')}</strong>}
+      {recipientId ? null : <p>{t('shipments.recipient.missingRecipientEffect')}</p>}
+      <Button
+        label={t(recipientId ? 'shipments.recipient.change' : 'shipments.recipient.add')}
+        disabled={blockedReason != null || optionsQuery.isLoading}
+        onClick={() => {
+          setSaved(null);
+          setFormOpen(true);
+        }}
       />
+      {blockedReason ? <p className="shipment-recipient__reason">{blockedReason}</p> : null}
+    </div>
+  );
+  return (
+    <div className="shipment-recipient">
+      {head}
+      <div role="status" className="shipment-recipient__saved">
+        {saved && !saved.changed && !saved.already_processed ? (
+          t('shipments.recipient.nothingChanged')
+        ) : savedRecipient ? (
+          <>
+            {t('shipments.recipient.savedAs')} <bdi>{savedRecipient.name}</bdi>{' '}
+            <bdi className="mono">{savedRecipient.phone_number}</bdi>
+          </>
+        ) : null}
+      </div>
+      {recipientId ? (
+        <RecipientDetails
+          shipmentId={shipment.id}
+          recipientId={recipientId}
+          recipient={recipient}
+          error={recipientsQuery.error}
+        />
+      ) : null}
+      {formOpen ? (
+        <RecipientForm
+          shipment={shipment}
+          currentRecipientName={recipient?.name as string | undefined}
+          onSaved={(result) => {
+            setSaved(result);
+            setFormOpen(false);
+          }}
+          onClose={() => setFormOpen(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function RecipientDetails({
+  shipmentId,
+  recipientId,
+  recipient,
+  error,
+}: {
+  shipmentId: string;
+  recipientId: string;
+  /** Undefined while loading, null when it cannot be read. */
+  recipient: Record<string, unknown> | null | undefined;
+  error: Error | null;
+}) {
+  const t = useT();
+  // Keep recipient edits inside the shipment drawer for operator flow, but write
+  // to the customer SSOT through recipient_update_v1. Shipment modify only owns
+  // shipment fields; recipient profile fields live on public.recipients.
+  const updateRecipient = useRecipientUpdate();
+  const canWrite = useCapability(CAP.RECIPIENTS_WRITE);
+  if (error) {
+    return (
+      <StateView kind="error" title={t('shipments.recipient.recipientUnavailable')} hint={error.message} />
     );
   }
   if (recipient === undefined) return <StateView kind="loading" />;
-  if (!recipient) return <div className="state__hint">{t('shipments.recipient.noRecipientOnThisShipment')}</div>;
+  if (!recipient) return <StateView kind="empty" title={t('shipments.recipient.recipientUnavailable')} />;
   const rows: KvRow[] = [
     { key: 'name', label: t('shipments.recipient.name'), value: recipient.name, editable: true },
     { key: 'phone_number', label: t('shipments.recipient.phone'), value: recipient.phone_number, mono: true, editable: true },
@@ -486,13 +572,21 @@ export function RecipientTab({ shipment }: { shipment: Shipment }) {
         canWrite
           ? async (key, value) => {
               try {
+                // The server replaces communication_preferences as a whole, so send it only with what is stored.
+                // The live recipients read does not carry it; the field is then left alone.
+                const preferences = recipient.communication_preferences;
                 await updateRecipient.mutateAsync({
-                  recipient_id: recipientId as string,
+                  recipient_id: recipientId,
                   [key]: value === '—' ? null : value,
-                  communication_preferences: {
-                    source: 'console_v2.shipments_drawer.recipient_tab',
-                    shipment_id: shipment.id,
-                  },
+                  ...(preferences === undefined
+                    ? {}
+                    : {
+                        communication_preferences: {
+                          ...(preferences as Record<string, unknown> | null),
+                          source: 'console_v2.shipments_drawer.recipient_tab',
+                          shipment_id: shipmentId,
+                        },
+                      }),
                 });
                 pushToast(fill(t('shipments.recipient.recipientKeyUpdated'), { key: String(key) }), 'good');
               } catch {
@@ -583,7 +677,7 @@ export function CodTab({ shipment }: { shipment: Shipment }) {
 }
 
 export function RouteTab({ shipment }: { shipment: Shipment }) {
-  const t = useT();
+  const { t, fmtDateTime, fmtTimeRange } = useI18n();
   const go = useConsoleNavigator();
   // W13-5 — closes OPERATIONS D3 §4 (RouteTab.onEdit orphan-toast). Per the
   // deferred decision doc (`__audit__/DECISIONS/SHIPMENTS-DRAWER-CELL-EDITS.md`
@@ -651,14 +745,37 @@ export function RouteTab({ shipment }: { shipment: Shipment }) {
   if (!stop) return <div className="state__hint">{t('shipments.route.notYetOnARoute')}</div>;
   const routeRunId = typeof stop.route_run_id === 'string' ? stop.route_run_id : '';
   const run = (runs.data?.rows ?? []).find((rr) => rr.id === routeRunId);
+  // Departure is recorded on the run only; the shipment's own status does not change with it.
+  const departedAt = routeRunDepartureConfirmedAt(run);
+  const windowText = (value: unknown) => (typeof value === 'string' && value ? value : null);
+  const windowStart = windowText(stop.planned_window_start_at ?? stop.window_start);
+  const windowEnd = windowText(stop.planned_window_end_at ?? stop.window_end);
+  // Older rows carry plain clock times, which are already readable.
+  const stopWindow = [windowStart, windowEnd].some((value) => value?.includes('T'))
+    ? fmtTimeRange(windowStart, windowEnd)
+    : [windowStart, windowEnd].filter(Boolean).join('–') || '—';
+  // The server's closeout read-back says how the stop ended; an open stop reads like its task.
+  const closeout = (stop.metadata as { closeout?: { state?: unknown } } | null | undefined)?.closeout;
+  const stopState = firstText(closeout?.state, stop.status)?.toLowerCase() ?? '';
+  const stopResult = routeStopResult(stop as Pick<RouteStopRow, 'metadata'>, { status: stopState });
+  const stopStatus: Pick<KvRow, 'value' | 'lookup'> = stopResult
+    ? {
+        value: (
+          <Chip size="xs" kind={routeStopResultTone(stopResult)} label={t(`dispatch.stops.result.${stopResult}`)} />
+        ),
+      }
+    : stopState === 'unknown'
+      ? { value: t('lookupLabel.unknown') }
+      : { value: stopState, lookup: 'task_status' };
   const rows: KvRow[] = [
     { key: 'run_id', label: t('shipments.route.run'), value: run?.run_id ?? '—', mono: true, editable: false },
     { key: 'driver', label: t('shipments.route.driver'), value: run?.driver ?? '—', editable: false },
     { key: 'vehicle', label: t('shipments.route.vehicle'), value: run?.vehicle ?? '—', mono: true, editable: false },
+    ...(departedAt ? [{ key: 'departed_at', label: t('dispatch.gate.confirmed'), value: fmtDateTime(departedAt), editable: false }] : []),
     { key: 'sequence_order', label: t('shipments.route.stop'), value: String(stop.sequence_order ?? ''), mono: true, editable: false },
-    { key: 'window', label: t('shipments.route.window'), value: `${stop.window_start ?? ''}–${stop.window_end ?? ''}`, mono: true, editable: false },
-    { key: 'sla_tone', label: t('shipments.route.sla'), value: stop.sla_tone, editable: false },
-    { key: 'status', label: t('shipments.common.status'), value: stop.status, editable: false },
+    { key: 'window', label: t('shipments.route.window'), value: stopWindow, mono: true, editable: false },
+    { key: 'sla_tone', label: t('shipments.route.sla'), value: stop.sla_tone, lookup: stop.sla_tone ? 'stop_sla_tone' : undefined, editable: false },
+    { key: 'status', label: t('shipments.common.status'), ...stopStatus, editable: false },
   ];
   return (
     <div>

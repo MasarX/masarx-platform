@@ -6524,6 +6524,45 @@ describe('data-source live backend substrate', () => {
     );
   });
 
+  it('sends a recipient change to the server and passes its error code back', async () => {
+    const recipient = {
+      id: '00000000-0000-4000-8000-000000000042',
+      name: 'Test Recipient',
+      phone_number: '+12025550123',
+    };
+    mocks.rpc
+      .mockResolvedValueOnce({
+        data: { ok: true, changed: true, shipment: { recipient_id: recipient.id, recipient } },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          ok: false,
+          error: { code: 'recipient_phone_exists', recipient_id: recipient.id },
+          lock_state: { status: 'pending' },
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: { ok: true }, error: null });
+    const ds = await import('../data-source');
+    const args = {
+      shipment_id: '00000000-0000-4000-8000-000000000020',
+      recipient_id: recipient.id,
+      reason: 'Wrong contact',
+      idempotency_key: 'key-1',
+    };
+    await expect(ds.shipment_set_recipient_v1(args)).resolves.toMatchObject({ shipment: { recipient } });
+    expect(mocks.rpc).toHaveBeenCalledWith('shipment_set_recipient_v1', {
+      p_input: { ...args, surface: 'console' },
+    });
+    await expect(ds.shipment_set_recipient_v1(args)).rejects.toMatchObject({
+      code: 'recipient_phone_exists',
+      recipient_id: recipient.id,
+      shipment_status: 'pending',
+    });
+    await expect(ds.shipment_set_recipient_v1(args)).rejects.toThrow('did not return the linked recipient');
+  });
+
   it('fails closed when live shipment mutation returns no workflow-backed outcome', async () => {
     mocks.rpc
       .mockResolvedValueOnce({ data: {}, error: null })

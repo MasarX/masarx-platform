@@ -39,14 +39,14 @@ test('target size: .btn--sm meets 24x24px at desktop and phone widths without ch
     for (const box of smallBoxes) {
       expect(box.width, `${variant.id} .btn--sm width`).toBeGreaterThanOrEqual(MIN_TARGET_PX);
       expect(box.height, `${variant.id} .btn--sm height`).toBeGreaterThanOrEqual(MIN_TARGET_PX);
-      expect(box.minHeight, `${variant.id} .btn--sm min-height`).toBe('24px');
-      expect(box.minWidth, `${variant.id} .btn--sm min-width`).toBe('24px');
+      expect(parseFloat(box.minHeight), `${variant.id} .btn--sm min-height`).toBeGreaterThanOrEqual(MIN_TARGET_PX);
+      expect(parseFloat(box.minWidth), `${variant.id} .btn--sm min-width`).toBeGreaterThanOrEqual(MIN_TARGET_PX);
       expect(box.paddingTop, `${variant.id} .btn--sm padding-top`).toBe('3px');
       expect(box.paddingBottom, `${variant.id} .btn--sm padding-bottom`).toBe('3px');
-      expect(box.fontSize, `${variant.id} .btn--sm font-size`).toBe('11px');
+      expect(box.fontSize, `${variant.id} .btn--sm font-size`).toBe('11.5px');
     }
 
-    const defaultButtons = page.locator('.dash-toolbar .btn:not(.btn--sm)');
+    const defaultButtons = page.locator('.page-header__actions .btn:not(.btn--sm)');
     await expect(defaultButtons.first()).toBeVisible();
     const defaultBoxes = await defaultButtons.evaluateAll((nodes) =>
       nodes.map((node) => {
@@ -66,7 +66,7 @@ test('target size: .btn--sm meets 24x24px at desktop and phone widths without ch
     for (const box of defaultBoxes) {
       expect(box.paddingTop, `${variant.id} default .btn padding-top`).toBe('5px');
       expect(box.paddingBottom, `${variant.id} default .btn padding-bottom`).toBe('5px');
-      expect(box.fontSize, `${variant.id} default .btn font-size`).toBe('11.5px');
+      expect(box.fontSize, `${variant.id} default .btn font-size`).toBe('12px');
       expect(box.height, `${variant.id} default .btn height`).toBeGreaterThanOrEqual(MIN_TARGET_PX);
     }
   }

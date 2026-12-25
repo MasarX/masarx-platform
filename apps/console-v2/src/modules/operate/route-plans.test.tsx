@@ -258,3 +258,52 @@ describe('RoutePlansModule', () => {
     }
   });
 });
+
+describe('Route plan steps and lists', () => {
+  async function openPlan(index: number) {
+    const user = userEvent.setup();
+    renderWithProviders(<RoutePlansModule />, { capabilities: ['all'] });
+    await waitFor(() => expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(index));
+    await user.click(document.querySelectorAll('.dt__table tbody tr')[index] as Element);
+    await waitFor(() => expect(document.querySelector('.drawer__footer')).not.toBeNull());
+    return user;
+  }
+
+  it.each([
+    [0, 'Solve', 'Step 1 of 6: Draft. Next: Solve.'],
+    [1, 'Freeze', 'Step 2 of 6: Solved. Next: Freeze.'],
+  ])('offers only the next step as the filled button (plan %i: %s)', async (index, label, sentence) => {
+    await openPlan(index);
+    const filled = [...document.querySelectorAll('.drawer__footer .btn--primary')];
+    expect(filled.map((button) => button.textContent)).toEqual([label]);
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+    expect(document.querySelectorAll('.plan-actions__more button')).toHaveLength(3);
+  });
+
+  it('shows the result of every check and lets it run again', async () => {
+    const validate = vi.spyOn(ds, 'route_plan_validate_constraints_v1').mockResolvedValue({
+      items: [
+        { name: 'Vehicle type fit', status: 'pass', passed: 5, failed: 0 },
+        { name: 'Hub cutoff', status: 'warn', passed: 4, failed: 1, detail: 'Run 3 returns late' },
+      ],
+      fail_count: 1,
+    } as never);
+    const user = await openPlan(0);
+    await user.click(screen.getByRole('button', { name: 'Run validation' }));
+    const checks = screen.getByRole('region', { name: 'Validate constraints' });
+    const rows = await within(checks).findAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent(/Pass.*Vehicle type fit.*5 pass · 0 fail/);
+    expect(rows[1]).toHaveTextContent(/Warn.*Hub cutoff.*Run 3 returns late.*4 pass · 1 fail/);
+    await user.click(within(checks).getByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(validate).toHaveBeenCalledTimes(2));
+  });
+
+  it('list tabs count and filter the plans', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<RoutePlansModule />, { capabilities: ['all'] });
+    await user.click(await screen.findByRole('tab', { name: 'Applied 0' }));
+    expect(document.querySelectorAll('.dt__table tbody tr')).toHaveLength(0);
+    await user.click(screen.getByRole('tab', { name: 'Open 2' }));
+    expect(document.querySelectorAll('.dt__table tbody tr')).toHaveLength(2);
+  });
+});

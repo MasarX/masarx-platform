@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { installDispatchLifecycleMocks } from './dispatch.lifecycle.fixtures';
+import { installDispatchLifecycleMocks, openFirstStopMenu } from './dispatch.lifecycle.fixtures';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 import { DispatchModule, buildRouteStopCloseoutPayload, fieldopsReassignRequestsForRun, parseProofGeostamp, routeStopCodPreview, routeRunDepartureConfirmedAt, routeRunAssignmentIsVisibleInDispatch, routeRunDispatchGateFingerprint, routeStopReassignOwnerTargetForRun, routeStopCloseoutActionMatches, routeStopCloseoutDisabledReason, routeStopLoadScanStatus, routeStopPodProofRequirements, sanitizeLast4 } from '@/modules/operate/dispatch';
@@ -238,7 +238,7 @@ describe('DispatchModule lifecycle wiring', () => {
     expect(routeStopCloseoutDisabledReason({
       task: { id: 'tsk_route_stop_44000' },
       departureConfirmedAt: null,
-    })).toMatch(/Confirm route departure/i);
+    })).toMatch(/Confirm departure before closing stops/i);
     expect(routeStopCloseoutDisabledReason({
       task: { id: 'tsk_route_stop_44000' },
       departureConfirmedAt: '2026-05-07T09:00:00.000Z',
@@ -266,7 +266,7 @@ describe('DispatchModule lifecycle wiring', () => {
       otpRequired: false,
       identityRequired: true,
       minArtifactCount: 2,
-      label: 'POD policy requires photo proof, signature proof, recipient identity, 2 proof artifacts for full delivery.',
+      label: 'Full delivery needs photo proof, signature proof, recipient identity, 2 proof artifacts.',
     });
   });
 
@@ -336,15 +336,15 @@ describe('DispatchModule lifecycle wiring', () => {
 
   it('derives visible stop-level load scan status for operators', () => {
     expect(routeStopLoadScanStatus({ load_scan_count: 0 })).toMatchObject({
-      label: 'Missing',
+      label: 'Not scanned',
       tone: 'neutral',
     });
     expect(routeStopLoadScanStatus({ load_scan_count: 1, last_load_scanned_at: '2026-05-07T10:00:00.000Z' })).toMatchObject({
-      label: 'Scanned',
+      label: 'Loaded',
       tone: 'good',
     });
     expect(routeStopLoadScanStatus({ load_scan_count: 2, load_scan_status: 'duplicate' })).toMatchObject({
-      label: 'Duplicate x2',
+      label: 'Scanned 2 times',
       tone: 'warn',
     });
   });
@@ -442,9 +442,11 @@ describe('DispatchModule lifecycle wiring', () => {
     try {
       renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
 
-      const closeoutButtons = await screen.findAllByRole('button', { name: /Close stop/i });
-      expect(closeoutButtons[0]).toBeDisabled();
-      expect(closeoutButtons[0]).toHaveAttribute('title', expect.stringMatching(/Confirm route departure/i));
+      const closeStop = (await openFirstStopMenu()).getByRole('menuitem', { name: /Close stop/i });
+      expect(closeStop).toHaveAttribute('aria-disabled', 'true');
+      expect(closeStop).toHaveTextContent(/Confirm departure before closing stops/i);
+      fireEvent.click(closeStop);
+      expect(screen.queryByTestId('route-stop-closeout-modal')).not.toBeInTheDocument();
     } finally {
       listSpy.mockRestore();
     }
@@ -511,9 +513,9 @@ describe('DispatchModule lifecycle wiring', () => {
 
   it('keeps cross-tenant dispatch lifecycle actions inspectable but not mutable', async () => {
     const user = userEvent.setup();
-    const runReason = "Switch to this route run's tenant before changing dispatch lifecycle.";
-    const stopReason = "Switch to this route stop's tenant before changing dispatch lifecycle.";
-    const bulkStopReason = "Switch to each selected route stop's tenant before changing dispatch lifecycle.";
+    const runReason = 'Switch to the organization that owns this run before changing it.';
+    const stopReason = 'Switch to the organization that owns this stop before changing it.';
+    const bulkStopReason = 'Switch to the organization that owns the selected stops before moving them.';
     const realComplete = ds.ui_list_resource_complete;
     vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realComplete(resource, opts);
@@ -552,7 +554,7 @@ describe('DispatchModule lifecycle wiring', () => {
       },
     });
 
-    const reconcile = await screen.findByRole('button', { name: /Reconcile scan-out/i });
+    const reconcile = await screen.findByRole('button', { name: /Check load/i });
     const confirm = screen.getByRole('button', { name: /Confirm departure/i });
     await waitFor(() => {
       expect(reconcile).toBeDisabled();
@@ -575,14 +577,16 @@ describe('DispatchModule lifecycle wiring', () => {
     expect(scanButtons[0]).toHaveAttribute('title', stopReason);
     await user.click(scanButtons[0]).catch(() => undefined);
 
-    const closeButtons = await screen.findAllByRole('button', { name: /^Close stop$/i });
-    expect(closeButtons.length).toBeGreaterThan(0);
-    expect(closeButtons[0]).toBeDisabled();
-    expect(closeButtons[0]).toHaveAttribute('title', stopReason);
-    await user.click(closeButtons[0]).catch(() => undefined);
+    const menu = await openFirstStopMenu();
+    for (const name of [/Close stop/i, /Move to another run/i]) {
+      const item = menu.getByRole('menuitem', { name });
+      expect(item).toHaveAttribute('aria-disabled', 'true');
+      expect(item).toHaveTextContent(stopReason);
+      fireEvent.click(item);
+    }
 
     await user.click(screen.getAllByLabelText(/Select stop/i)[0]!);
-    const reassign = screen.getByRole('button', { name: /Reassign/i });
+    const reassign = screen.getByRole('button', { name: /Move stops/i });
     expect(reassign).toBeDisabled();
     expect(reassign).toHaveAttribute('title', bulkStopReason);
     await user.click(reassign).catch(() => undefined);
@@ -632,21 +636,22 @@ describe('DispatchModule lifecycle wiring', () => {
     expect(scanButtons.every((button) => button.hasAttribute('disabled'))).toBe(true);
     fireEvent.click(scanButtons[0]!);
 
-    const closeButtons = screen.queryAllByRole('button', { name: /^Close stop$/i });
-    expect(closeButtons.every((button) => button.hasAttribute('disabled'))).toBe(true);
-    if (closeButtons[0]) {
-      fireEvent.click(closeButtons[0]);
+    const menu = await openFirstStopMenu();
+    for (const name of [/Close stop/i, /Move to another run/i]) {
+      const item = menu.getByRole('menuitem', { name });
+      expect(item).toHaveAttribute('aria-disabled', 'true');
+      expect(item).toHaveTextContent(/permission required/i);
+      fireEvent.click(item);
     }
 
     fireEvent.click(screen.getAllByLabelText(/Select stop/i)[0]!);
-    const reassign = screen.getByRole('button', { name: /Reassign/i });
+    const reassign = screen.getByRole('button', { name: /Move stops/i });
     expect(reassign).toBeDisabled();
     expect(screen.getAllByText(/Route update permission required/i).length).toBeGreaterThan(0);
     fireEvent.click(reassign);
-    const moveSelected = screen.getByRole('button', { name: /Move selected/i });
-    expect(moveSelected).toBeDisabled();
-    expect(moveSelected).toHaveAttribute('title', expect.stringMatching(/Routes Write permission required/i));
-    fireEvent.click(moveSelected);
+    expect(reassign).toHaveAttribute('title', expect.stringMatching(/Routes Write permission required/i));
+    expect(screen.queryByTestId('dispatch-move-panel')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Move here/i })).not.toBeInTheDocument();
 
     expect(confirmSpy).not.toHaveBeenCalled();
     expect(assignSpy).not.toHaveBeenCalled();
@@ -685,14 +690,14 @@ describe('DispatchModule lifecycle wiring', () => {
     renderWithProviders(<DispatchModule />, { capabilities: ['routes.read', 'shipments.read'] });
 
     expect(
-      await screen.findByText('2 stops are listed for this run; stop details are restricted for this route context.'),
+      await screen.findByText('This run has 2 stops, but you cannot see their details.'),
     ).toBeInTheDocument();
     expect(screen.queryByText('No stops on this run.')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Reassign/i })).toBeDisabled();
-    const reconcile = screen.getByRole('button', { name: /Reconcile scan-out/i });
+    expect(screen.getByRole('button', { name: /Move stops/i })).toBeDisabled();
+    const reconcile = screen.getByRole('button', { name: /Check load/i });
     expect(reconcile).toBeDisabled();
-    expect(reconcile).toHaveAttribute('title', 'Stop details are restricted for this route context.');
-    expect(reconcile).toHaveTextContent(/Stop details restricted/i);
+    expect(reconcile).toHaveAttribute('title', 'You cannot see the stop details of this run.');
+    expect(reconcile).toHaveTextContent(/Stop details hidden/i);
     fireEvent.click(reconcile);
     expect(reconcileSpy).not.toHaveBeenCalled();
   });

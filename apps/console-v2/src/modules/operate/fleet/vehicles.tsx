@@ -28,14 +28,11 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
-import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { ReferencePicker } from '@/components/ReferencePicker';
-import { KPICard } from '@/components/KPICard';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
-import { CapacityGauge } from '@/components/CapacityGauge';
 import {
   MaintenanceCalendar,
   type MaintenanceWindow,
@@ -43,6 +40,11 @@ import {
 } from '@/components/MaintenanceCalendar';
 import { TimelineLog, type TimelineEvent, type TimelineTone } from '@/components/TimelineLog';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { FigureFilters, LookupChip, PhoneRow, type Figure } from '../queue-ui';
+import { usePhone } from '@/lib/usePhone';
+import { FuelCell } from './vehicle-fuel';
+import { fuelReading, fuelState, type FuelBands } from './fuel-state';
+import './fleet.css';
 import {
   useResourceList,
   useResource,
@@ -73,6 +75,7 @@ import {
   ui_list_resource_complete,
 } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
+import { dateInputValueInZone, zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { englishT, englishTCount, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
@@ -334,13 +337,19 @@ interface BranchChoiceRow extends Record<string, unknown> {
 }
 
 // ─── Page-level module ────────────────────────────────────────────────────
+type VehicleFigure = 'total' | 'onShift' | 'inMaintenance' | 'lowFuel' | 'oos';
+
 export function VehiclesModule() {
-  const t = useT();
+  const { t, fmtNumber } = useI18n();
+  const phone = usePhone();
+  const [figure, setFigure] = useState<VehicleFigure>('total');
   const tCount = useTCount();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.FLEET_READ);
   const drawer = useDrawer();
   const modal = useModal();
+  const fuelPolicy = useResolveSettings('vehicle_kpi_thresholds', undefined);
+  const fuelBands = fuelPolicy.data?.value as FuelBands | undefined;
   const orgId = scope.tenant?.id ?? currentTenantId() ?? null;
   const tenantListOpts = useMemo(
     () => (orgId ? { filter: { organization_id: orgId } } : undefined),
@@ -512,32 +521,19 @@ export function VehiclesModule() {
   // fall back to canonical metadata for raw-status inputs. The on-shift
   // counter uses metadata directly (no projection boolean exists).
   // AGENTS.md §2 (ZERO HARDCODING) + §6 (row-driven by configuration).
-  const kpis = useMemo(() => {
-    const total = scopedVehicles.length;
-    const onShift = scopedVehicles.filter(
-      (v) => lookupRow('vehicle_status', v.status)?.metadata?.is_on_shift === true,
-    ).length;
-    const inMaintenance = scopedVehicles.filter(
-      (v) => (
-        v.is_in_maintenance
-        ?? lookupRow('vehicle_status', v.status)?.metadata?.is_in_maintenance
-      ) === true,
-    ).length;
-    // W35b — canonical OOS predicate. `vehicle_status` lookup gained
-    // `'oos'` (rank 25) via `supabase/migrations/202604280020_mark_vehicle_oos_v1.sql:20`
-    // and the canonical RPC writes `'oos'`. The legacy FE-only `'out_of_service'`
-    // value never appeared in the canonical lookup, so this filter previously
-    // evaluated to 0 against canonical wire data. Closes REAUDIT3 P1-1.
-    // W74 closure: row-driven via `vehicle_status.metadata.is_oos` with
-    // projection boolean (`v_vehicle_directory.is_oos`) preferred.
-    const oos = scopedVehicles.filter(
-      (v) => (
-        v.is_oos
-        ?? lookupRow('vehicle_status', v.status)?.metadata?.is_oos
-      ) === true,
-    ).length;
-    return { total, onShift, inMaintenance, oos };
-  }, [scopedVehicles]);
+  //
+  // One test per figure, so the number and the rows it filters to always agree.
+  const figureTests = useMemo<Record<VehicleFigure, (v: VehicleRow) => boolean>>(() => {
+    const meta = (v: VehicleRow) => lookupRow('vehicle_status', v.status)?.metadata;
+    return {
+      total: () => true,
+      onShift: (v) => meta(v)?.is_on_shift === true,
+      inMaintenance: (v) => (v.is_in_maintenance ?? meta(v)?.is_in_maintenance) === true,
+      lowFuel: (v) => fuelState(fuelReading(v), fuelBands) === 'low',
+      // The canonical lookup value is 'oos'; the projection boolean wins when it is present.
+      oos: (v) => (v.is_oos ?? meta(v)?.is_oos) === true,
+    };
+  }, [fuelBands]);
 
   // Decorate rows with derived display fields the columns expect. W29 —
   // prefer pre-resolved labels from the v_vehicle_directory projection
@@ -563,10 +559,37 @@ export function VehiclesModule() {
       })),
     [scopedVehicles, driverNameById, branchLabelById, t],
   );
+  const shownRows = useMemo(() => decoratedRows.filter(figureTests[figure]), [decoratedRows, figureTests, figure]);
 
   const columns: Array<DataTableColumn<VehicleRow>> = useMemo(
     () => [
-      { key: 'plate', label: t('fleetVehicles.field.plate'), mono: true, sortable: true, filterable: true },
+      {
+        key: 'plate',
+        phone: 'row',
+        label: t('fleetVehicles.field.plate'),
+        mono: true,
+        sortable: true,
+        filterable: true,
+        ...(phone ? {
+          render: (raw: unknown, row: VehicleRow) => (
+            <PhoneRow
+              title={<bdi className="mono">{String(raw)}</bdi>}
+              sub={
+                <>
+                  <bdi>{row.type_name}</bdi>
+                  {row.current_driver_user_id ? <> · <bdi>{String(row.current_driver_label ?? '')}</bdi></> : null}
+                </>
+              }
+              side={
+                <>
+                  <LookupChip category="vehicle_status" value={row.status} />
+                  <FuelCell value={fuelReading(row)} bands={fuelBands} />
+                </>
+              }
+            />
+          ),
+        } : {}),
+      },
       { key: 'vin', label: t('fleetVehicles.field.vin'), mono: true, filterable: true, width: '180px' },
       { key: 'type_name', label: t('fleet.type'), sortable: true, filterable: true },
       { key: 'current_driver_label', label: t('fleet.driver'), filterable: true, sortable: true },
@@ -575,9 +598,8 @@ export function VehiclesModule() {
       {
         key: 'fuel_level',
         label: t('fleetVehicles.field.fuel'),
-        align: 'right',
         sortable: true,
-        render: (raw) => <FuelGauge value={typeof raw === 'number' ? raw : 0} />,
+        render: (_raw, row) => <FuelCell value={fuelReading(row)} bands={fuelBands} />,
       },
       { key: 'odometer_km', label: t('fleetVehicles.field.odometer'), align: 'right', mono: true, sortable: true, type: 'number' },
       {
@@ -587,17 +609,20 @@ export function VehiclesModule() {
         render: (raw) => <RelativeTime iso={typeof raw === 'string' ? raw : null} />,
       },
     ],
-    [t],
+    [t, phone, fuelBands],
   );
 
   function openVehicleDrawer(v: VehicleRow) {
     const plateLabel = vehiclePlateLabel(v);
     drawer.open({
       title: (
-        <span>
-          <span className="mono">{plateLabel}</span>
-          {' · '}
-          <span>{v.type_name}</span>
+        <span className="drawer-title">
+          <bdi className="mono">{plateLabel}</bdi>
+          <LookupChip category="vehicle_status" value={v.status} />
+          <small>
+            <bdi>{v.type_name}</bdi>
+            {v.current_driver_user_id && v.current_driver_label ? <> · <bdi>{String(v.current_driver_label)}</bdi></> : null}
+          </small>
         </span>
       ),
       size: 'xl',
@@ -646,7 +671,6 @@ export function VehiclesModule() {
         <PageHeader
           eyebrow={t('fleet.eyebrow')}
           titleAccent={t('fleetVehicles.header.accent')}
-          titlePlain={t('fleetVehicles.header.plain')}
         />
         <StateView
           kind="denied"
@@ -664,7 +688,6 @@ export function VehiclesModule() {
         <PageHeader
           eyebrow={t('fleet.eyebrow')}
           titleAccent={t('fleetVehicles.header.accent')}
-          titlePlain={t('fleetVehicles.header.plain')}
         />
         <StateView
           kind="error"
@@ -678,17 +701,46 @@ export function VehiclesModule() {
     );
   }
 
+  const count = (id: VehicleFigure) => scopedVehicles.filter(figureTests[id]).length;
+  const total = scopedVehicles.length;
+  const onShift = count('onShift');
+  const inMaintenance = count('inMaintenance');
+  const lowFuel = count('lowFuel');
+  const oos = count('oos');
+  const percent = (value: number) => fmtNumber(value, { style: 'percent', maximumFractionDigits: 0 });
+  const figures: Array<Figure<VehicleFigure>> = [
+    { id: 'total', label: t('fleetVehicles.kpi.total'), value: total },
+    {
+      id: 'onShift',
+      label: t('fleet.onShift'),
+      value: onShift,
+      hint: total > 0 ? fill(t('fleetVehicles.kpi.inUse'), { percent: percent(onShift / total) }) : undefined,
+    },
+    {
+      id: 'inMaintenance',
+      label: t('fleetVehicles.kpi.inMaintenance'),
+      value: inMaintenance,
+      tone: inMaintenance > 0 ? 'warn' : 'neutral',
+    },
+    // Without the policy there is no agreed "low", so the figure is left out.
+    ...(typeof fuelBands?.fuel_level_danger === 'number'
+      ? [{
+          id: 'lowFuel' as const,
+          label: t('fleetVehicles.kpi.lowFuel'),
+          value: lowFuel,
+          tone: lowFuel > 0 ? 'danger' as const : 'neutral' as const,
+          hint: fill(t('fleetVehicles.kpi.lowFuelHint'), { percent: percent(fuelBands.fuel_level_danger) }),
+        }]
+      : []),
+    { id: 'oos', label: t('fleet.outOfService'), value: oos, tone: oos > 0 ? 'danger' : 'neutral' },
+  ];
+
   return (
-    <div className="page">
+    <div className="page queue-list">
       <PageHeader
         eyebrow={t('fleet.eyebrow')}
         titleAccent={t('fleetVehicles.header.accent')}
-        titlePlain={t('fleetVehicles.header.plain')}
         pills={[
-          // W56-C closure — `scopeType="tenant"` is the canonical resource-tier
-          // literal (vehicles scope via current_user_org_id()). `scopeId` is
-          // identity-derived. See shipments.tsx top-of-file SSOT note.
-          <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
           ...(branchScopeId
             ? [
                 <Chip
@@ -699,7 +751,6 @@ export function VehiclesModule() {
                 />,
               ]
             : []),
-          <Chip key="src" size="xs" label={<span>{t('fleetVehicles.scope.policy')}</span>} />,
         ]}
         actions={[
           <Button
@@ -714,45 +765,19 @@ export function VehiclesModule() {
         ]}
       />
 
-      {/* ── KPI strip ───────────────────────────────────────────────────── */}
-      <div
-        className="kpi-strip"
-        style={{
-          gap: '12px',
-          padding: '8px 0 12px',
-        }}
-      >
-        <KPICard label={t('fleetVehicles.kpi.total')} value={kpis.total} tone="neutral" />
-        <KPICard label={t('fleet.onShift')} value={kpis.onShift} tone="good" />
-        <KPICard label={t('fleetVehicles.kpi.inMaintenance')} value={kpis.inMaintenance} tone="warn" />
-        <KPICard label={t('fleet.outOfService')} value={kpis.oos} tone="danger" />
-        <div
-          className="card"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '12px',
-            padding: '8px 14px',
-          }}
-          aria-label={t('fleetVehicles.utilisation.aria')}
-        >
-          <CapacityGauge
-            used={kpis.onShift}
-            total={kpis.total || 1}
-            size="sm"
-            label={t('fleetVehicles.utilisation.label')}
-          />
-          <div style={{ fontSize: '11px', lineHeight: 1.45, color: 'var(--ink-3)' }}>
-            <div>{t('fleetVehicles.utilisation.ready')}</div>
-            <div>{fill(t('fleetVehicles.utilisation.activeOfTotal'), { active: kpis.onShift, total: kpis.total })}</div>
-          </div>
-        </div>
-      </div>
+      <FigureFilters<VehicleFigure>
+        testId="vehicles-kpi-strip"
+        label={t('fleetVehicles.kpi.label')}
+        figures={figures}
+        active={figure}
+        allId="total"
+        onChange={setFigure}
+      />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <DataTable<VehicleRow>
           columns={columns}
-          rows={decoratedRows}
+          rows={shownRows}
           viewKey="fleet_vehicles"
           entityKind="vehicle"
           onRowClick={openVehicleDrawer}
@@ -893,6 +918,7 @@ function VehicleDrawerBody({
 
   return (
     <div>
+      <VehicleSummary vehicle={currentVehicle} />
       <div className="tabs" role="tablist" aria-label={t('fleetVehicles.tabs.aria')}>
         {TABS.map((tabDef) => (
           <button
@@ -954,6 +980,27 @@ function VehicleDrawerBody({
   );
 }
 
+function VehicleSummary({ vehicle }: { vehicle: VehicleRow }) {
+  const { t, fmtNumber } = useI18n();
+  const fuelPolicy = useResolveSettings('vehicle_kpi_thresholds', undefined);
+  return (
+    <dl className="driver-summary vehicle-summary">
+      <div>
+        <dt>{t('fleetVehicles.field.fuel')}</dt>
+        <dd><FuelCell value={fuelReading(vehicle)} bands={fuelPolicy.data?.value as FuelBands | undefined} /></dd>
+      </div>
+      <div>
+        <dt>{t('fleetVehicles.field.odometer')}</dt>
+        <dd>{vehicle.odometer_km == null ? '—' : fmtNumber(Number(vehicle.odometer_km))}</dd>
+      </div>
+      <div>
+        <dt>{t('fleetVehicles.field.lastPing')}</dt>
+        <dd className="driver-summary__text"><RelativeTime iso={vehicle.last_telemetry_at ?? null} /></dd>
+      </div>
+    </dl>
+  );
+}
+
 // ─── Profile tab ─────────────────────────────────────────────────────────
 function ProfileTab({
   vehicle,
@@ -995,7 +1042,7 @@ function ProfileTab({
     {
       key: 'fuel_level',
       label: t('fleetVehicles.field.fuelLevel'),
-      value: `${Math.round(vehicle.fuel_level * 100)}%`,
+      value: fuelPercent(vehicle),
       mono: true,
     },
     { key: 'odometer', label: t('fleetVehicles.field.odometer'), value: fmtNumber(Number(vehicle.odometer_km ?? 0)), mono: true },
@@ -1407,7 +1454,7 @@ function AssignmentsTab({
           items: drivers as unknown as Array<Record<string, unknown>>,
           display: (r) => {
             const d = r as DriverRow;
-            return d.user_full_name ?? d.name ?? d.user_id ?? d.id;
+            return d.user_full_name ?? d.name ?? t('dispatch.driverFallback');
           },
           value: (r) => {
             const d = r as DriverRow;
@@ -1455,7 +1502,8 @@ function MaintenanceTab({
   // FLEET REAUDIT D2 (W9-4) — wire the two orphan hooks consumed here. Both
   // gate on `fleet.write` server-side per Phase B2 migrations
   // (202604280035 complete / 202604280040 cancel).
-  const t = useT();
+  const { t, fmtDateTime } = useI18n();
+  const maintenanceDay = (iso: string) => fmtDateTime(iso, { month: 'short', day: 'numeric', year: 'numeric' });
   const completeMutation = useCompleteMaintenance();
   const cancelMutation = useCancelMaintenance();
   const [backendReadbackRows, setBackendReadbackRows] = useState<MaintWindowRow[]>([]);
@@ -1671,7 +1719,7 @@ function MaintenanceTab({
                 style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 12px' }}
               >
                 <span className="mono" style={{ fontSize: '11px', flex: 1 }}>
-                  {`${titleCase(m.scheduled_kind)} · ${m.planned_start.slice(0, 10)} → ${m.planned_end.slice(0, 10)} · ${m.status}`}
+                  {`${lookupRow('vehicle_maintenance_kind', m.scheduled_kind)?.label ?? titleCase(m.scheduled_kind)} · ${maintenanceDay(m.planned_start)} → ${maintenanceDay(m.planned_end)} · ${lookupRow('maintenance_window_status', m.status)?.label ?? titleCase(m.status)}`}
                 </span>
                 <Button
                   label={t('fleetVehicles.maint.markComplete')}
@@ -1722,7 +1770,7 @@ function ScheduleMaintenanceForm({
   // W54-C — defaults resolved strictly from canonical
   // `vehicle_maintenance_default_window` settings policy. Replaces inline
   // `+86_400_000` / `'08:00'` / `'10:00'` literals.
-  const t = useT();
+  const { t, timeZone } = useI18n();
   const maintWindowPolicy = useResolveSettings('vehicle_maintenance_default_window', undefined);
   const maintWindowValue = maintWindowPolicy.data?.value as
     | { default_offset_hours?: number; default_window_start?: string; default_window_end?: string }
@@ -1746,7 +1794,7 @@ function ScheduleMaintenanceForm({
   const defaultDate = offsetHours != null
     ? new Date(today.getTime() + offsetHours * 3_600_000)
     : today;
-  const [date, setDate] = useState(defaultDate.toISOString().slice(0, 10));
+  const [date, setDate] = useState(dateInputValueInZone(defaultDate, timeZone));
   const [start, setStart] = useState(defaultWindowStart);
   const [end, setEnd] = useState(defaultWindowEnd);
   // Once the policy resolves, sync state with the canonical defaults if the
@@ -1758,12 +1806,12 @@ function ScheduleMaintenanceForm({
       seededRef.current = true;
       if (maintWindowValue.default_offset_hours != null) {
         const d = new Date(Date.now() + maintWindowValue.default_offset_hours * 3_600_000);
-        setDate(d.toISOString().slice(0, 10));
+        setDate(dateInputValueInZone(d, timeZone));
       }
       if (defaultWindowStart) setStart(defaultWindowStart);
       if (defaultWindowEnd) setEnd(defaultWindowEnd);
     }
-  }, [defaultWindowEnd, defaultWindowStart, maintWindowValue]);
+  }, [defaultWindowEnd, defaultWindowStart, maintWindowValue, timeZone]);
   // W54-C — kind options resolved from canonical
   // `vehicle_maintenance_kind` lookup. First row (rank-ordered,
   // `is_default: true`) is the FE default.
@@ -1781,13 +1829,20 @@ function ScheduleMaintenanceForm({
   const scheduleMutation = useScheduleMaintenance();
 
   async function submit() {
+    // The form takes wall-clock times in the tenant's zone; the server stores instants.
+    const windowStartAt = zonedDateTimeInputToUtc(`${date}T${start}`, timeZone);
+    const windowEndAt = zonedDateTimeInputToUtc(`${date}T${end}`, timeZone);
+    if (!windowStartAt || !windowEndAt) {
+      pushToast(t('modules.pickups.invalidWindowTime'), 'danger');
+      return;
+    }
     setSubmitting(true);
     try {
       const result = await scheduleMutation.mutateAsync({
         organization_id: orgId,
         vehicle_id: vehicle.id,
-        window_start_at: `${date}T${start}:00Z`,
-        window_end_at: `${date}T${end}:00Z`,
+        window_start_at: windowStartAt,
+        window_end_at: windowEndAt,
         reason: kind,
       });
       const windowId = mutationResultId(result, [
@@ -2530,7 +2585,7 @@ function TelemetryTab({
           rows={[
             { key: 'last_telemetry', label: t('fleetVehicles.field.lastTelemetry'), value: vehicle.last_telemetry_at ?? '-', mono: true },
             { key: 'last_event', label: t('fleetVehicles.telemetry.lastEvent'), value: vehicle.last_event_at ?? '-', mono: true },
-            { key: 'fuel_level', label: t('fleetVehicles.field.fuelLevel'), value: `${Math.round((vehicle.fuel_level ?? 0) * 100)}%`, mono: true },
+            { key: 'fuel_level', label: t('fleetVehicles.field.fuelLevel'), value: fuelPercent(vehicle), mono: true },
             { key: 'odometer', label: t('fleetVehicles.field.odometer'), value: fmtNumber(Number(vehicle.odometer_km ?? 0)), mono: true },
             { key: 'event_count_24h', label: t('fleetVehicles.telemetry.events24h'), value: vehicle.event_count_24h ?? 0, mono: true },
           ]}
@@ -2694,49 +2749,9 @@ function RecordTelemetryBody({
   );
 }
 
-function FuelGauge({ value }: { value: number }) {
-  const policy = useResolveSettings('vehicle_kpi_thresholds', undefined);
-  const bands = policy.data?.value as
-    | { fuel_level_warn?: number; fuel_level_danger?: number }
-    | undefined;
-  const pct = Math.max(0, Math.min(1, value));
-  const tone: ChipKind = bands == null
-    ? 'neutral'
-    : (bands.fuel_level_danger != null && pct < bands.fuel_level_danger)
-      ? 'danger'
-      : (bands.fuel_level_warn != null && pct < bands.fuel_level_warn)
-        ? 'warn'
-        : 'good';
-  return (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: '90px' }}>
-      <div
-        aria-hidden="true"
-        style={{
-          flex: 1,
-          height: '6px',
-          borderRadius: '3px',
-          background: 'var(--paper-3)',
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            width: `${Math.round(pct * 100)}%`,
-            height: '100%',
-            background:
-              tone === 'danger'
-                ? 'var(--danger, #d83a52)'
-                : tone === 'warn'
-                  ? 'var(--warn, #d6a23a)'
-                  : 'var(--good, #2a9d72)',
-          }}
-        />
-      </div>
-      <span className="mono" style={{ fontSize: '11px', minWidth: '34px', textAlign: 'right' }}>
-        {Math.round(pct * 100)}%
-      </span>
-    </div>
-  );
+function fuelPercent(vehicle: VehicleRow): string {
+  const reading = fuelReading(vehicle);
+  return reading == null ? '—' : `${Math.round(reading * 100)}%`;
 }
 
 function RelativeTime({ iso }: { iso: string | null }) {

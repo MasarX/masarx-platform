@@ -45,14 +45,12 @@ import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
-import { RelatedRail, type RelatedTab } from '@/components/RelatedRail';
 import { StateView } from '@/components/StateView';
 import { DeferredView } from '@/components/DeferredView';
 import { useDrawer, useModal, type UseDrawerHandle } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import {
   useResource,
-  useCompleteResourceList,
   useResourceList,
   useResourceListsByFilters,
   useShipmentTimeline,
@@ -64,12 +62,12 @@ import {
   useRequeueShipmentGeocode,
   useListDeliverySlots,
   useResolveSettings,
-  useCreateShipment,
   qk,
   refreshShipmentOperationReadModels,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishT, englishTCount, fill, useFmtList, useI18n, useT, useTCount, type FmtList, type Translate } from '@/lib/i18n';
+import { dateInputValueInZone, isCalendarDate } from '@/lib/date-input';
+import { DISPLAY_TIME_ZONE, englishT, englishTCount, fill, useFmtList, useI18n, useT, useTCount, type FmtList, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useHeldRows } from './live-rows';
@@ -83,11 +81,9 @@ import { normalizeShipmentTimelineRows } from '@/lib/shipment-timeline';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { defaultLabelReprintReason } from '@/lib/label-reprint';
-import { e164PhoneError, isE164PhoneNumber, normalizePhoneForMatch } from '@/lib/phone';
-import { todayDateInputValue } from '@/lib/date-input';
-import { sanitizeOperatorMessage } from '@/components/operatorMessages';
-import { reportError } from '@/lib/telemetry';
 import type { ListResult } from '@/types/domain';
+import { ServiceTypeText, ShipmentOverview, ShipmentSections, type ShipmentSection } from './shipment-panel';
+import type { CreatedShipment } from './shipment-create';
 import { asRecord, compactReference, compactReferenceToken, firstText } from './shipment-display';
 import { isLowRating, LOW_RATINGS_VIEW, LowRatingsBar, RatingChip, useShipmentRatings } from './shipment-ratings';
 import { supportCaseFollowUpHref } from '@/lib/support-case-prefill';
@@ -98,7 +94,12 @@ const AddressTabLazy = lazy(() =>
   import('./shipments-address-tab').then((module) => ({ default: module.AddressTab })),
 );
 
+const CreateShipmentDialog = lazy(() =>
+  import('./shipment-create').then((module) => ({ default: module.CreateShipmentDialog })),
+);
 const loadShipmentHistory = () => import('./shipment-history');
+const loadShipmentTabs = () => import('./shipment-tabs');
+const loadFeedbackTab = () => import('./shipment-feedback-tab');
 
 // Wave 6 schema-drift remediation (OPERATIONS Section 1):
 // - `risk_flag` REMOVED — fictional column on `public.shipments`. Risk is
@@ -311,7 +312,7 @@ const SHIPMENT_LIST_COLUMN_BLUEPRINT: Array<Omit<DataTableColumn<Shipment>, 'lab
   { key: 'client_label', labelKey: 'shipments.list.columnClient', sortable: true, filterable: true },
   { key: 'recipient_label', labelKey: 'shipments.list.columnRecipient', sortable: true, filterable: true },
   { key: 'destination_city', labelKey: 'shipments.list.columnDestination', sortable: true, filterable: true },
-  { key: 'service_type', labelKey: 'shipments.list.columnService', lookup: 'service_type', editable: true, sortable: true, filterable: true },
+  { key: 'service_type', labelKey: 'shipments.list.columnService', lookup: 'service_type', editable: true, sortable: true, filterable: true, render: (raw) => <ServiceTypeText value={raw} /> },
   { key: 'status', labelKey: 'shipments.list.columnStatus', lookup: 'shipment_status', editable: true, sortable: true, filterable: true },
   { key: 'promised_delivery_date', labelKey: 'shipments.list.columnPromised', format: 'datetime', sortable: true, filterable: true },
   { key: 'cod_amount', labelKey: 'shipments.common.cod', type: 'number', align: 'right', format: 'currency', editable: true, sortable: true, filterable: true },
@@ -319,13 +320,6 @@ const SHIPMENT_LIST_COLUMN_BLUEPRINT: Array<Omit<DataTableColumn<Shipment>, 'lab
   { key: 'active_task_count', labelKey: 'shipments.list.columnTasks', type: 'number', align: 'right', sortable: true, filterable: true },
   { key: 'last_scan_at', labelKey: 'shipments.list.columnLastScan', format: 'datetime', sortable: true, filterable: true },
 ];
-
-const RECIPIENT_LANGUAGE_LOOKUP_CATEGORY = 'language_code';
-
-function lookupDefaultValue(category: string): string | null {
-  const list = (getLookups(category) ?? []) as Array<{ value: string; is_default?: boolean }>;
-  return list.find((r) => r.is_default)?.value ?? null;
-}
 
 export function resolveShipmentListColumns(
   registryColumns: Array<DataTableColumn<Shipment>> | undefined,
@@ -354,20 +348,6 @@ export function isPermissionDeniedError(error: unknown): boolean {
   if (code === '42501' || code === 'capability_denied') return true;
   const message = error instanceof Error ? error.message : String(error ?? '');
   return /42501|permission denied|requires .*permission|requires .*capability/i.test(message);
-}
-
-function operatorShipmentCreateErrorMessage(error: unknown, t: Translate = englishT): string {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  if (/shipment_status_not_allowed|status/i.test(message)) {
-    return t('shipments.create.shipmentCreationIsBlockedBy');
-  }
-  if (/address amendment failed|geocode|address/i.test(message)) {
-    return t('shipments.create.addressVerificationFailedCheckThe');
-  }
-  return sanitizeOperatorMessage(
-    message,
-    t('shipments.create.shipmentCouldNotBeCreated'),
-  );
 }
 
 export function titleCaseKey(raw: unknown, fallback?: string, t: Translate = englishT): string {
@@ -878,6 +858,7 @@ export function resolveShipmentTaskTarget(row: Record<string, unknown>): string 
  */
 export function isShipmentRisk(
   s: { status?: string; promised_delivery_date?: string } & Record<string, unknown>,
+  timeZone: string = DISPLAY_TIME_ZONE,
 ): boolean {
   // W71-Operate (Cycle F-R-11) closure — risk derivation resolves through
   // canonical `shipment_status` metadata flags (`is_at_risk_eligible` /
@@ -891,6 +872,10 @@ export function isShipmentRisk(
   if (statusMeta.is_at_risk_eligible === true) return true;
   if (statusMeta.requires_promised_check === true && s.promised_delivery_date) {
     // OFD past promised date is at-risk.
+    if (isCalendarDate(s.promised_delivery_date)) {
+      // A bare date is late once its whole day has passed where the operator works.
+      return s.promised_delivery_date < dateInputValueInZone(new Date(), timeZone);
+    }
     const promised = new Date(s.promised_delivery_date).getTime();
     if (!Number.isNaN(promised) && promised < Date.now()) return true;
   }
@@ -1138,6 +1123,13 @@ function shipmentLabelJobStatus(row: ShipmentLabelJobRow | null | undefined): st
   return value || 'unknown';
 }
 
+function shipmentLabelJobStatusLabel(row: ShipmentLabelJobRow | null | undefined, t: Translate): string {
+  const status = shipmentLabelJobStatus(row);
+  if (status === 'unknown') return t('lookupLabel.unknown');
+  const known = lookupRow('label_job_status', status) ?? lookupRow('label_render_job_status', status);
+  return known?.label ?? humanizeToken(status);
+}
+
 function shipmentLabelJobNeedsLiveRefresh(row: ShipmentLabelJobRow | null | undefined): boolean {
   const status = shipmentLabelJobStatus(row).toLowerCase();
   return Boolean(status) && !LABEL_JOB_TERMINAL_STATUSES.has(status);
@@ -1354,7 +1346,7 @@ export function ShipmentDrawerFooter({
   );
 
   return (
-    <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+    <div className="shipment-panel-footer">
       <Button
         label={t('common.resort')}
         iconName="rotate"
@@ -1368,24 +1360,14 @@ export function ShipmentDrawerFooter({
         }}
       />
       <RefreshRoutingButton shipment={shipment} />
-      <Button
-        label={t('shipments.footer.reschedule')}
-        iconName="history"
-        kind="ghost"
-        capability={CAP.SHIPMENTS_WRITE}
-        disabled={Boolean(rescheduleDisabledReason)}
-        title={rescheduleDisabledReason ?? t('shipments.footer.openDeliverySlotPolicyOptions')}
-        onClick={onOpenReschedule}
-      />
       <ShipmentFooterReprintLabelButton
         shipment={shipment}
         onOpenLabels={onOpenLabels}
       />
-      <div style={{ flex: 1 }} />
+      <div className="shipment-panel-footer__spacer" />
       <Button
         label={t('shipments.common.previewCancel')}
         iconName="close"
-        kind="danger"
         capability={CAP.SHIPMENTS_WRITE}
         disabled={Boolean(cancelDisabledReason)}
         title={cancelDisabledReason ?? t('shipments.footer.previewCancelThroughShipmentPolicy')}
@@ -1394,18 +1376,26 @@ export function ShipmentDrawerFooter({
       <Button
         label={t('shipments.common.amend')}
         iconName="edit"
-        kind="primary"
         capability={CAP.SHIPMENTS_WRITE}
         disabled={Boolean(amendDisabledReason)}
         title={amendDisabledReason ?? t('shipments.footer.openAllowedAmendmentWorkflow')}
         onClick={onOpenAmend}
+      />
+      <Button
+        label={t('shipments.footer.reschedule')}
+        iconName="history"
+        kind="primary"
+        capability={CAP.SHIPMENTS_WRITE}
+        disabled={Boolean(rescheduleDisabledReason)}
+        title={rescheduleDisabledReason ?? t('shipments.footer.openDeliverySlotPolicyOptions')}
+        onClick={onOpenReschedule}
       />
     </div>
   );
 }
 
 export function ShipmentsModule() {
-  const { t, tCount, fmtCurrency, fmtDateTime, fmtList, fmtNumber } = useI18n();
+  const { t, tCount, fmtList, fmtNumber, timeZone } = useI18n();
   const { scope, currentTenantId } = useIdentity();
   const queryClient = useQueryClient();
   const go = useConsoleNavigator();
@@ -1415,6 +1405,7 @@ export function ShipmentsModule() {
   const canOpenCase = useCapability(CAP.SUPPORT_WRITE) && canReadCases;
   const drawer = useDrawer();
   const modal = useModal();
+  const [createOpen, setCreateOpen] = useState(false);
   // #2306 — timers started from handlers clear when the module unmounts.
   const scheduleTimeout = useUnmountTimeouts();
 
@@ -1667,1007 +1658,18 @@ export function ShipmentsModule() {
   function openCreateShipmentModal() {
     clearFocusedShipmentContext();
     if (drawer.isOpen) drawer.close();
+    setCreateOpen(true);
+  }
 
-    function NewShipmentForm() {
-      const t = useT();
-      // AGENTS.md §2/§3: tenant currency for new shipment COD draft
-      // resolves strictly from canonical `tenant_currency.iso_code`
-      // (W30/G1). NO 'SAR' literal default.
-      const tenantCurrencyPolicy = useResolveSettings('tenant_currency', undefined);
-      const tenantCurrencyIso =
-        (tenantCurrencyPolicy.data?.value as { iso_code?: string } | undefined)?.iso_code ?? '';
-      const phoneCountryPolicy = useResolveSettings(
-        'tenant_phone_country_code',
-        tenantId ? { organization_id: tenantId } : undefined,
-      );
-      const phoneCountryValue = phoneCountryPolicy.data?.value as
-        | { e164_prefix?: string }
-        | undefined;
-      const recipientPhonePlaceholder = phoneCountryValue?.e164_prefix
-        ? `${phoneCountryValue.e164_prefix}5XXXXXXXX`
-        : '+E.164';
-      // Canonical UI shipment creation RPC. Manual intake sends one backend
-      // envelope so recipient, shipment, destination address, and label
-      // queueing stay one workflow-backed operator action.
-      const createShipment = useCreateShipment();
-      const defaultRecipientLanguage = lookupDefaultValue(RECIPIENT_LANGUAGE_LOOKUP_CATEGORY) ?? '';
-      const defaultRecipientChannel = lookupDefaultValue('communication_channel') ?? '';
-      const recipientLanguageOptions = useMemo(
-        () => (getLookups(RECIPIENT_LANGUAGE_LOOKUP_CATEGORY) ?? []) as Array<{ value: string; label: string }>,
-        [],
-      );
-      const recipientChannelOptions = useMemo(
-        () => (getLookups('communication_channel') ?? []) as Array<{ value: string; label: string }>,
-        [],
-      );
-      const [formState, setFormState] = useState({
-        client_id: '',
-        sender_id: '',
-        recipient_id: '',
-        // service_offering_id holds the selected catalog row. The backend
-        // resolves the shipment service type from the selected offering and
-        // row-driven policy, so the composer does not submit a literal default.
-        service_offering_id: '',
-        cod_amount: 0,
-        cod_currency: tenantCurrencyIso,
-        client_reference_number: '',
-        promised_delivery_date: todayDateInputValue(),
-      });
-      const [codAmountText, setCodAmountText] = useState('0');
-      const [recipientMode, setRecipientMode] = useState<'existing' | 'new'>('existing');
-      const [recipientDraft, setRecipientDraft] = useState({
-        name: '',
-        phone_number: '',
-        email: '',
-        external_id: '',
-        preferred_language: defaultRecipientLanguage,
-        preferred_comm_channel: defaultRecipientChannel,
-        quiet_hours_start: '',
-        quiet_hours_end: '',
-      });
-      const [recipientSearch, setRecipientSearch] = useState('');
-      const [addressDraft, setAddressDraft] = useState({
-        line1: '',
-        line2: '',
-        district: '',
-        city: '',
-        postal_code: '',
-        country: '',
-        sa_short_code: '',
-        latitude: '',
-        longitude: '',
-        building_number: '',
-        additional_directions: '',
-      });
-      const clientFilter = useMemo(() => {
-        const filter: Record<string, string> = {};
-        if (tenantId) filter.organization_id = tenantId;
-        if (clientParam) filter.id = clientParam;
-        return Object.keys(filter).length ? { filter } : undefined;
-      }, [tenantId, clientParam]);
-      const senderFilter = useMemo(() => {
-        const filter: Record<string, string> = {};
-        if (tenantId) filter.organization_id_resolved = tenantId;
-        if (clientParam) filter.client_id = clientParam;
-        if (senderParam) filter.sender_id = senderParam;
-        return Object.keys(filter).length ? { filter } : undefined;
-      }, [tenantId, clientParam, senderParam]);
-      const recipientFilter = useMemo(() => {
-        const filter: Record<string, string> = {};
-        if (tenantId) filter.organization_id = tenantId;
-        if (clientParam) filter.client_id = clientParam;
-        return Object.keys(filter).length ? { filter } : undefined;
-      }, [tenantId, clientParam]);
-      const offeringFilter = useMemo(
-        () => (tenantId ? { filter: { organization_id: tenantId } } : undefined),
-        [tenantId],
-      );
-      // CLAIM-CATALOG-OFFERINGS (Wave 2, Phase B). The service offering select used
-      // to be a hardcoded ['standard','express','same_day'] tuple. It now reads
-      // from the canonical service offering directory projection so live
-      // backends expose the active/listable status without app-side joins or a
-      // brittle dependency on a separately hydrated lookup cache.
-      const offeringsQuery = useCompleteResourceList<{
-        id: string;
-        is_active: boolean;
-        service_level_id?: string | null;
-        level_name?: string | null;
-        branch_name?: string | null;
-        display_name?: string | null;
-        base_price?: number | null;
-        currency?: string | null;
-        is_active_window?: boolean | null;
-        is_archived?: boolean | null;
-        is_draft?: boolean | null;
-        metadata?: {
-          display?: { name?: string; status?: string };
-          base_price?: number;
-          currency?: string;
-        };
-      }>('service_offering_directory', offeringFilter);
-      const offeringRows = (offeringsQuery.data?.rows ?? []).filter((o) => {
-        if (!o.is_active) return false;
-        if (o.is_active_window === false) return false;
-        if (o.is_archived || o.is_draft) return false;
-        return true;
-      });
-      // W56-B-2 closure (F6) — `api.seed.{clients,senders,recipients}()`
-      // migrated to canonical `useResourceList<T>('<resource_key>')`. The
-      // registry entries already exist (clients/senders/recipients) so the
-      // production cutover remains a single getSupabaseClient() branch flip
-      // in `ui_list_resource_v1`.
-      const clientsQuery = useCompleteResourceList<{ id: string; name: string }>('clients', clientFilter);
-      const sendersQuery = useCompleteResourceList<{
-        id: string;
-        name: string;
-        sender_id?: string;
-        client_id?: string | null;
-        status?: string | null;
-      }>(
-        senderFilter ? 'sender_summary' : 'senders',
-        senderFilter,
-      );
-      const recipientsQuery = useCompleteResourceList<{
-        id: string;
-        name: string;
-        client_id?: string | null;
-        phone_number?: string | null;
-        phone?: string | null;
-        external_id?: string | null;
-      }>('recipients', recipientFilter);
-      const seedRows = useMemo<{
-        clients: Array<{ id: string; name: string }>;
-        senders: Array<{ id: string; name: string; client_id?: string | null; status?: string | null }>;
-        recipients: Array<{
-          id: string;
-          name: string;
-          client_id?: string | null;
-          phone_number?: string | null;
-          phone?: string | null;
-          external_id?: string | null;
-        }>;
-      } | null>(() => {
-        if (
-          clientsQuery.isLoading ||
-          sendersQuery.isLoading ||
-          recipientsQuery.isLoading
-        ) {
-          return null;
-        }
-        return {
-          clients: clientsQuery.data?.rows ?? [],
-          senders: (sendersQuery.data?.rows ?? []).map((sender) => ({
-            ...sender,
-            id: sender.sender_id ?? sender.id,
-          })),
-          recipients: recipientsQuery.data?.rows ?? [],
-        };
-      }, [
-        clientsQuery.isLoading,
-        clientsQuery.data,
-        sendersQuery.isLoading,
-        sendersQuery.data,
-        recipientsQuery.isLoading,
-        recipientsQuery.data,
-      ]);
-      const shipmentDefaultsError =
-        offeringsQuery.error ??
-        clientsQuery.error ??
-        sendersQuery.error ??
-        recipientsQuery.error;
-      const [err, setErr] = useState<string>('');
-      const [dryRunPreview, setDryRunPreview] = useState<Record<string, unknown> | null>(null);
-      const [submitting, setSubmitting] = useState<boolean>(false);
-      const selectedClientId = formState.client_id || clientParam || '';
-      const activeSenderStatus = lookupDefaultValue('sender_status');
-      const newRecipientReady =
-        recipientDraft.name.trim().length > 0 &&
-        recipientDraft.phone_number.trim().length > 0;
-      const availableSenders = useMemo(() => {
-        const rows = seedRows?.senders ?? [];
-        const clientRows =
-          !selectedClientId || !rows.some((sender) => sender.client_id)
-            ? rows
-            : rows.filter((sender) => sender.client_id === selectedClientId);
-        if (!activeSenderStatus) return clientRows;
-        const activeValue = activeSenderStatus.toLowerCase();
-        return clientRows.filter((sender) => {
-          if (sender.status == null || sender.status === '') return true;
-          return String(sender.status).toLowerCase() === activeValue;
-        });
-      }, [activeSenderStatus, seedRows, selectedClientId]);
-      const availableRecipients = useMemo(() => {
-        const rows = seedRows?.recipients ?? [];
-        if (!selectedClientId) return rows;
-        if (!rows.some((recipient) => recipient.client_id)) return rows;
-        return rows.filter((recipient) => recipient.client_id === selectedClientId);
-      }, [seedRows, selectedClientId]);
-      const duplicateRecipient = useMemo(() => {
-        if (recipientMode !== 'new') return null;
-        const phone = normalizePhoneForMatch(recipientDraft.phone_number);
-        const externalId = recipientDraft.external_id.trim().toLowerCase();
-        if (!phone && !externalId) return null;
-        return availableRecipients.find((recipient) => {
-          const recipientPhone = normalizePhoneForMatch(recipient.phone_number ?? recipient.phone ?? '');
-          const recipientExternalId = String(recipient.external_id ?? '').trim().toLowerCase();
-          return Boolean(
-            (phone && recipientPhone && recipientPhone === phone) ||
-            (externalId && recipientExternalId && recipientExternalId === externalId),
-          );
-        }) ?? null;
-      }, [
-        availableRecipients,
-        recipientDraft.external_id,
-        recipientDraft.phone_number,
-        recipientMode,
-      ]);
-      const visibleRecipientOptions = useMemo(() => {
-        const needle = recipientSearch.trim().toLowerCase();
-        if (!needle) return availableRecipients;
-        return availableRecipients.filter((recipient) =>
-          [
-            recipient.name,
-            recipient.phone_number,
-            recipient.phone,
-            recipient.external_id,
-          ].some((value) => String(value ?? '').toLowerCase().includes(needle)),
-        );
-      }, [availableRecipients, recipientSearch]);
-      const recipientOptions = useMemo(() => {
-        if (!formState.recipient_id) return visibleRecipientOptions;
-        if (visibleRecipientOptions.some((recipient) => recipient.id === formState.recipient_id)) {
-          return visibleRecipientOptions;
-        }
-        const selected = availableRecipients.find((recipient) => recipient.id === formState.recipient_id);
-        return selected ? [selected, ...visibleRecipientOptions] : visibleRecipientOptions;
-      }, [availableRecipients, formState.recipient_id, visibleRecipientOptions]);
-      const recipientReady = recipientMode === 'new'
-        ? newRecipientReady
-        : !!formState.recipient_id;
-
-      function selectExistingRecipient(recipientId: string) {
-        setDryRunPreview(null);
-        setRecipientMode('existing');
-        setFormState((prev) => ({ ...prev, recipient_id: recipientId }));
-        setRecipientSearch('');
-        setErr('');
+  function openCreatedShipment({ focus, readback, reused }: CreatedShipment) {
+    const target = (reused ? findVisibleShipmentForFocus(focus) : undefined) ?? readback ?? undefined;
+    scheduleTimeout(() => {
+      if (target) {
+        openShipmentDrawer(target);
+        openedFocusRef.current = `${focus}:timeline`;
       }
-
-      // Default the picker selection to the first available row once the
-      // canonical reads resolve. Row-driven defaults — no hardcoded fallback
-      // tenant ids; if any list resolves empty the form must surface the
-      // gap upstream rather than masking it.
-      useEffect(() => {
-        if (!seedRows) return;
-        setFormState((s) => {
-          const client_id =
-            s.client_id && seedRows.clients.some((client) => client.id === s.client_id)
-              ? s.client_id
-              : seedRows.clients[0]?.id || '';
-          const sender_id =
-            s.sender_id && availableSenders.some((sender) => sender.id === s.sender_id)
-              ? s.sender_id
-              : availableSenders[0]?.id || '';
-          const recipient_id =
-            s.recipient_id && availableRecipients.some((recipient) => recipient.id === s.recipient_id)
-              ? s.recipient_id
-              : availableRecipients[0]?.id || '';
-          if (s.client_id === client_id && s.sender_id === sender_id && s.recipient_id === recipient_id) {
-            return s;
-          }
-          return { ...s, client_id, sender_id, recipient_id };
-        });
-      }, [seedRows, availableSenders, availableRecipients]);
-
-      useEffect(() => {
-        if (!seedRows) return;
-        if (availableRecipients.length === 0) {
-          setRecipientMode('new');
-        }
-      }, [seedRows, availableRecipients.length]);
-
-      // Pick the first active offering once the catalog resolves so the form
-      // never submits an empty offering reference. Row-driven default — no
-      // hardcoded fallback. If the catalog is empty the select stays empty
-      // and the operator must address that upstream.
-      useEffect(() => {
-        if (!formState.service_offering_id && offeringRows.length > 0) {
-          const first = offeringRows[0];
-          if (first) setFormState((s) => ({ ...s, service_offering_id: first.id }));
-        }
-      }, [offeringRows, formState.service_offering_id]);
-
-      function update<K extends keyof typeof formState>(key: K, value: (typeof formState)[K]) {
-        setErr('');
-        setDryRunPreview(null);
-        setFormState((prev) => ({ ...prev, [key]: value }));
-      }
-
-      function updateRecipientDraft<K extends keyof typeof recipientDraft>(
-        key: K,
-        value: (typeof recipientDraft)[K],
-      ) {
-        setErr('');
-        setDryRunPreview(null);
-        setRecipientDraft((prev) => ({ ...prev, [key]: value }));
-      }
-
-      function updateAddressDraft<K extends keyof typeof addressDraft>(
-        key: K,
-        value: (typeof addressDraft)[K],
-      ) {
-        setErr('');
-        setDryRunPreview(null);
-        setAddressDraft((prev) => ({ ...prev, [key]: value }));
-      }
-
-      function updateCodAmount(value: string) {
-        setErr('');
-        setDryRunPreview(null);
-        setCodAmountText(value);
-        const parsed = value.trim() ? Number(value) : 0;
-        if (Number.isFinite(parsed)) {
-          setFormState((prev) => ({ ...prev, cod_amount: parsed }));
-        }
-      }
-
-      function updateClient(client_id: string) {
-        setErr('');
-        setDryRunPreview(null);
-        setRecipientSearch('');
-        setFormState((prev) => ({
-          ...prev,
-          client_id,
-          sender_id: '',
-          recipient_id: '',
-        }));
-      }
-
-      async function submit(dryRun: boolean) {
-        setErr('');
-        setDryRunPreview(null);
-        if (!formState.client_id) {
-          setErr(t('shipments.create.clientIsRequired'));
-          return;
-        }
-        if (!formState.sender_id) {
-          setErr(availableSenders.length === 0 ? t('shipments.create.noActiveSenderIsAvailable') : t('shipments.create.senderIsRequired'));
-          return;
-        }
-        if (!availableSenders.some((sender) => sender.id === formState.sender_id)) {
-          setErr(t('shipments.create.senderMustBelongToThe'));
-          return;
-        }
-        if (!formState.recipient_id) {
-          if (recipientMode !== 'new') {
-            setErr(t('shipments.create.recipientIsRequired'));
-            return;
-          }
-        }
-        if (recipientMode === 'existing') {
-          if (!availableRecipients.some((recipient) => recipient.id === formState.recipient_id)) {
-            setErr(t('shipments.create.recipientMustBelongToThe'));
-            return;
-          }
-        } else {
-          if (!recipientDraft.name.trim()) {
-            setErr(t('shipments.create.recipientNameIsRequired'));
-            return;
-          }
-          if (!recipientDraft.phone_number.trim()) {
-            setErr(t('shipments.create.recipientPhoneIsRequired'));
-            return;
-          }
-          if (!isE164PhoneNumber(recipientDraft.phone_number)) {
-            setErr(e164PhoneError(t('shipments.create.recipientPhone')));
-            return;
-          }
-          if (duplicateRecipient) {
-            setErr(fill(t('shipments.create.recipientAlreadyExistsForThis'), { name: String(duplicateRecipient.name) }));
-            return;
-          }
-        }
-        if (!formState.service_offering_id) {
-          setErr(t('shipments.create.serviceOfferingIsRequired'));
-          return;
-        }
-        if (!formState.client_reference_number) {
-          setErr(t('shipments.create.clientReferenceIsRequired'));
-          return;
-        }
-        if (!formState.promised_delivery_date) {
-          setErr(t('shipments.create.promisedDateIsRequired'));
-          return;
-        }
-        const codAmount = codAmountText.trim() ? Number(codAmountText) : 0;
-        if (!Number.isFinite(codAmount) || codAmount < 0) {
-          setErr(t('shipments.create.codAmountMustBeZero'));
-          return;
-        }
-        if (!addressDraft.line1.trim()) {
-          setErr(t('shipments.create.addressLineIsRequired'));
-          return;
-        }
-        if (!addressDraft.city.trim()) {
-          setErr(t('shipments.create.addressCityIsRequired'));
-          return;
-        }
-        const latitudeText = addressDraft.latitude.trim();
-        const longitudeText = addressDraft.longitude.trim();
-        const hasLatitude = latitudeText.length > 0;
-        const hasLongitude = longitudeText.length > 0;
-        const latitude = hasLatitude ? Number(latitudeText) : null;
-        const longitude = hasLongitude ? Number(longitudeText) : null;
-        if (hasLatitude !== hasLongitude) {
-          setErr(t('shipments.create.latitudeAndLongitudeMustBe'));
-          return;
-        }
-        if (
-          (hasLatitude && (!Number.isFinite(latitude) || latitude == null || latitude < -90 || latitude > 90)) ||
-          (hasLongitude && (!Number.isFinite(longitude) || longitude == null || longitude < -180 || longitude > 180))
-        ) {
-          setErr(t('shipments.create.coordinatesMustBeValidLatitude'));
-          return;
-        }
-        const shortNationalAddress = addressDraft.sa_short_code.trim().toUpperCase();
-        const destinationAddress = {
-          line1: addressDraft.line1.trim(),
-          ...(addressDraft.line2.trim() ? { line2: addressDraft.line2.trim() } : {}),
-          ...(addressDraft.district.trim() ? { district: addressDraft.district.trim() } : {}),
-          city: addressDraft.city.trim(),
-          ...(addressDraft.postal_code.trim() ? { postal_code: addressDraft.postal_code.trim() } : {}),
-          ...(addressDraft.country.trim() ? { country: addressDraft.country.trim() } : {}),
-          ...(shortNationalAddress ? { sa_short_code: shortNationalAddress } : {}),
-          ...(latitude != null && longitude != null
-            ? {
-                latitude,
-                longitude,
-                coordinates: { latitude, longitude },
-              }
-            : {}),
-          ...(addressDraft.building_number.trim() ? { building_number: addressDraft.building_number.trim() } : {}),
-          ...(addressDraft.additional_directions.trim()
-            ? { additional_directions: addressDraft.additional_directions.trim() }
-            : {}),
-        };
-        const newRecipient = recipientMode === 'new'
-          ? {
-              name: recipientDraft.name.trim(),
-              phone_number: recipientDraft.phone_number.trim(),
-              ...(recipientDraft.email.trim() ? { email: recipientDraft.email.trim() } : {}),
-              ...(recipientDraft.external_id.trim() ? { external_id: recipientDraft.external_id.trim() } : {}),
-              ...(recipientDraft.preferred_language
-                ? { preferred_language: recipientDraft.preferred_language }
-                : {}),
-              ...(recipientDraft.preferred_comm_channel
-                ? { preferred_comm_channel: recipientDraft.preferred_comm_channel }
-                : {}),
-              ...(recipientDraft.quiet_hours_start
-                ? { quiet_hours_start: recipientDraft.quiet_hours_start }
-                : {}),
-              ...(recipientDraft.quiet_hours_end
-                ? { quiet_hours_end: recipientDraft.quiet_hours_end }
-                : {}),
-              communication_preferences: {
-                source: 'console_v2.shipment_create_inline_recipient',
-              },
-            }
-          : null;
-        setSubmitting(true);
-        try {
-          const result = await createShipment.mutateAsync({
-            organization_id: tenantId,
-            client_id: formState.client_id,
-            sender_id: formState.sender_id,
-            recipient_id: recipientMode === 'existing' ? formState.recipient_id : undefined,
-            new_recipient: newRecipient,
-            destination_address: destinationAddress,
-            service_offering_id: formState.service_offering_id,
-            client_reference_number: formState.client_reference_number,
-            cod_amount: codAmount,
-            cod_currency: formState.cod_currency,
-            promised_delivery_date: formState.promised_delivery_date,
-            dry_run: dryRun,
-          });
-          if (dryRun) {
-            setDryRunPreview(result as Record<string, unknown>);
-            pushToast(t('shipments.create.shipmentRecipientAddressAndLabel'), 'info');
-            return;
-          }
-          if (!result.shipment_id) {
-            throw new Error('Shipment creation did not return a shipment id.');
-          }
-          const createdShipmentFocus =
-            result.shipment_id ?? result.tracking_number ?? formState.client_reference_number;
-          const createOperation = String(result.operation ?? '').toLowerCase();
-          const reusedExistingShipment =
-            result.status === 'manual_shipment_intake_reused' || createOperation.startsWith('reused');
-          const createdShipmentReadback = await requireCreatedShipmentVisibleReadback(createdShipmentFocus);
-          modal.close();
-          pushToast(
-            [
-              reusedExistingShipment
-                ? t('shipments.create.existingShipmentOpened')
-                : recipientMode === 'new' ? t('shipments.create.recipientShipmentAndAddressCreated') : t('shipments.create.shipmentAndAddressCreated'),
-              reusedExistingShipment
-                ? createOperation === 'reused_client_reference' ? t('shipments.create.duplicateClientReference') : t('shipments.create.duplicateReference')
-                : result.label_job_id ? t('shipments.create.labelQueued') : null,
-              result.tracking_number ?? formState.client_reference_number,
-            ].filter(Boolean).join(' · '),
-            'good',
-          );
-          if (createdShipmentFocus) {
-            const existingTarget = reusedExistingShipment
-              ? findVisibleShipmentForFocus(createdShipmentFocus)
-              : undefined;
-            const drawerTarget = existingTarget ?? createdShipmentReadback ?? undefined;
-            scheduleTimeout(() => {
-              if (drawerTarget) {
-                openShipmentDrawer(drawerTarget);
-                openedFocusRef.current = `${createdShipmentFocus}:timeline`;
-              }
-              go(`/operate/shipments?focus=${encodeURIComponent(createdShipmentFocus)}`);
-            }, 0);
-          }
-        } catch (error) {
-          const err = error instanceof Error ? error : new Error(String(error ?? 'Shipment creation failed'));
-          reportError(err, {
-            surface: 'operate.shipments.create',
-            operation: 'manual_shipment_final_create',
-            organization_id: tenantId,
-            client_id: formState.client_id,
-            sender_id: formState.sender_id,
-            service_offering_id: formState.service_offering_id,
-            recipient_mode: recipientMode,
-            has_destination_address: true,
-            dry_run: false,
-          });
-          setErr(operatorShipmentCreateErrorMessage(err, t));
-        } finally {
-          setSubmitting(false);
-        }
-      }
-
-      if (shipmentDefaultsError) {
-        return (
-          <StateView
-            kind="error"
-            title={t('shipments.create.shipmentDefaultsUnavailable')}
-            hint={(shipmentDefaultsError as Error).message}
-          />
-        );
-      }
-
-      if (!seedRows) {
-        return <StateView kind="loading" hint={t('shipments.create.loadingShipmentDefaults')} />;
-      }
-
-      return (
-        <>
-          <p className="state__hint">
-            {t('shipments.create.submittedThroughTheApprovedShipment')}
-          </p>
-          <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '8px', alignItems: 'center', padding: '0 4px' }}>
-            <label className="mono" htmlFor="shipment-create-client">{t('shipments.common.client')}</label>
-            <select id="shipment-create-client" className="dt-inline-input" value={formState.client_id} onChange={(e) => updateClient(e.target.value)}>
-              {seedRows.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-            <label className="mono" htmlFor="shipment-create-sender">{t('shipments.common.sender')}</label>
-            <select id="shipment-create-sender" className="dt-inline-input" value={formState.sender_id} onChange={(e) => update('sender_id', e.target.value)}>
-              {availableSenders.length === 0 ? (
-                <option value="" disabled>{t('shipments.create.noActiveSenderConfigured')}</option>
-              ) : (
-                availableSenders.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)
-              )}
-            </select>
-            {availableSenders.length === 0 ? (
-              <>
-                <div />
-                <div style={{ color: 'var(--warn-ink)', fontSize: 12 }}>
-                  {t('shipments.create.reactivateOrCreateASender')}
-                </div>
-              </>
-            ) : null}
-            <label
-              className="mono"
-              htmlFor={recipientMode === 'existing' ? 'shipment-create-recipient' : 'shipment-new-recipient-name'}
-            >
-              {t('shipments.common.recipient')}
-            </label>
-            <div style={{ display: 'grid', gap: '8px' }}>
-              <div role="group" aria-label={t('shipments.create.recipientMode')} style={{ display: 'flex', gap: 6 }}>
-                <Button
-                  label={t('shipments.create.existing')}
-                  kind={recipientMode === 'existing' ? 'primary' : 'ghost'}
-                  size="sm"
-                  onClick={() => {
-                    setErr('');
-                    setDryRunPreview(null);
-                    setRecipientMode('existing');
-                  }}
-                  disabled={availableRecipients.length === 0}
-                />
-                <Button
-                  label={t('shipments.create.newRecipient')}
-                  kind={recipientMode === 'new' ? 'primary' : 'ghost'}
-                  size="sm"
-                  capability={CAP.RECIPIENTS_WRITE}
-                  onClick={() => {
-                    setErr('');
-                    setDryRunPreview(null);
-                    setRecipientMode('new');
-                  }}
-                />
-              </div>
-              {recipientMode === 'existing' ? (
-                <div style={{ display: 'grid', gap: '6px' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '72px 1fr', gap: '6px', alignItems: 'center' }}>
-                    <label className="mono" htmlFor="shipment-create-recipient-search">{t('shipments.create.find')}</label>
-                    <input
-                      id="shipment-create-recipient-search"
-                      aria-label={t('shipments.create.findRecipient')}
-                      className="dt-inline-input"
-                      placeholder={t('shipments.create.namePhoneOrExternalId')}
-                      value={recipientSearch}
-                      onChange={(e) => {
-                        setErr('');
-                        setDryRunPreview(null);
-                        setRecipientSearch(e.target.value);
-                      }}
-                    />
-                  </div>
-                  <select
-                    id="shipment-create-recipient"
-                    className="dt-inline-input"
-                    value={formState.recipient_id}
-                    onChange={(e) => update('recipient_id', e.target.value)}
-                  >
-                    {recipientOptions.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {[r.name, r.phone_number ?? r.phone, r.external_id].filter(Boolean).join(' · ')}
-                      </option>
-                    ))}
-                  </select>
-                  {recipientSearch.trim() && visibleRecipientOptions.length === 0 ? (
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        gap: 8,
-                        color: 'var(--ink-2)',
-                        fontSize: 12,
-                      }}
-                    >
-                      <span>{t('shipments.create.noMatchingRecipientForThis')}</span>
-                      <Button
-                        label={t('shipments.create.createNew')}
-                        kind="ghost"
-                        size="sm"
-                        capability={CAP.RECIPIENTS_WRITE}
-                        onClick={() => {
-                          setErr('');
-                          setDryRunPreview(null);
-                          setRecipientMode('new');
-                        }}
-                      />
-                    </div>
-                  ) : null}
-                </div>
-              ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '8px', alignItems: 'center' }}>
-                  <label className="mono" htmlFor="shipment-new-recipient-name">{t('shipments.create.recipientName')}</label>
-                  <input
-                    id="shipment-new-recipient-name"
-                    className="dt-inline-input"
-                    value={recipientDraft.name}
-                    onChange={(e) => updateRecipientDraft('name', e.target.value)}
-                  />
-                  <label className="mono" htmlFor="shipment-new-recipient-phone">{t('shipments.create.recipientPhone')}</label>
-                  <input
-                    id="shipment-new-recipient-phone"
-                    className="dt-inline-input"
-                    placeholder={recipientPhonePlaceholder}
-                    value={recipientDraft.phone_number}
-                    onChange={(e) => updateRecipientDraft('phone_number', e.target.value)}
-                  />
-                  <label className="mono" htmlFor="shipment-new-recipient-email">{t('shipments.create.recipientEmail')}</label>
-                  <input
-                    id="shipment-new-recipient-email"
-                    className="dt-inline-input"
-                    value={recipientDraft.email}
-                    onChange={(e) => updateRecipientDraft('email', e.target.value)}
-                  />
-                  <label className="mono" htmlFor="shipment-new-recipient-external">{t('shipments.create.recipientExternalId')}</label>
-                  <input
-                    id="shipment-new-recipient-external"
-                    className="dt-inline-input"
-                    value={recipientDraft.external_id}
-                    onChange={(e) => updateRecipientDraft('external_id', e.target.value)}
-                  />
-                  <label className="mono" htmlFor="shipment-new-recipient-lang">{t('shipments.common.language')}</label>
-                  <select
-                    id="shipment-new-recipient-lang"
-                    className="dt-inline-input"
-                    value={recipientDraft.preferred_language}
-                    onChange={(e) => updateRecipientDraft('preferred_language', e.target.value)}
-                  >
-                    {recipientLanguageOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>{opt.label}</option>
-                    ))}
-                  </select>
-                  <label className="mono" htmlFor="shipment-new-recipient-channel">{t('shipments.common.channel')}</label>
-                  <select
-                    id="shipment-new-recipient-channel"
-                    className="dt-inline-input"
-                    value={recipientDraft.preferred_comm_channel}
-                    onChange={(e) => updateRecipientDraft('preferred_comm_channel', e.target.value)}
-                  >
-                    {recipientChannelOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>{opt.label}</option>
-                    ))}
-                  </select>
-                  <label className="mono" htmlFor="shipment-new-recipient-quiet-from">{t('shipments.common.quietFrom')}</label>
-                  <input
-                    id="shipment-new-recipient-quiet-from"
-                    className="dt-inline-input"
-                    type="time"
-                    placeholder="22:00"
-                    value={recipientDraft.quiet_hours_start}
-                    onChange={(e) => updateRecipientDraft('quiet_hours_start', e.target.value)}
-                  />
-                  <label className="mono" htmlFor="shipment-new-recipient-quiet-to">{t('shipments.common.quietTo')}</label>
-                  <input
-                    id="shipment-new-recipient-quiet-to"
-                    className="dt-inline-input"
-                    type="time"
-                    placeholder="08:00"
-                    value={recipientDraft.quiet_hours_end}
-                    onChange={(e) => updateRecipientDraft('quiet_hours_end', e.target.value)}
-                  />
-                  {duplicateRecipient ? (
-                    <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 8, color: 'var(--warn-ink)', fontSize: 12 }}>
-                      <span>{t('shipments.create.existingRecipientMatch')} {duplicateRecipient.name}</span>
-                      <Button
-                        label={t('shipments.create.useExisting')}
-                        kind="ghost"
-                        size="sm"
-                        onClick={() => selectExistingRecipient(duplicateRecipient.id)}
-                      />
-                    </div>
-                  ) : null}
-                </div>
-              )}
-            </div>
-            <label className="mono" htmlFor="shipment-create-service-offering">{t('shipments.create.serviceOffering')}</label>
-            <select
-              id="shipment-create-service-offering"
-              className="dt-inline-input"
-              data-testid="shipments-create-service-type"
-              value={formState.service_offering_id}
-              onChange={(e) => update('service_offering_id', e.target.value)}
-            >
-              {offeringRows.length === 0 ? (
-                <option value="" disabled>
-                  {offeringsQuery.isLoading
-                    ? t('shipments.create.loadingOfferings')
-                    : t('shipments.create.noActiveServiceOfferingsConfigured')}
-                </option>
-              ) : (
-                offeringRows.map((o) => {
-                    const display = (
-                      o.display_name
-                      ?? o.metadata?.display?.name
-                      ?? [o.level_name, o.branch_name].filter(Boolean).join(' · ')
-                    ) || t('shipments.create.serviceOfferingDisplayPending');
-                    const price = o.base_price ?? o.metadata?.base_price;
-                    const ccy = o.currency ?? o.metadata?.currency ?? tenantCurrencyIso ?? '—';
-                  return (
-                    <option key={o.id} value={o.id}>
-                      {price != null ? `${display} · ${price} ${ccy}` : display}
-                    </option>
-                  );
-                })
-              )}
-            </select>
-            <label className="mono" htmlFor="shipment-create-client-reference">{t('shipments.common.clientReference')}</label>
-            <input
-              id="shipment-create-client-reference"
-              className="dt-inline-input"
-              type="text"
-              placeholder={t('shipments.create.eGExamplemarket99281')}
-              value={formState.client_reference_number}
-              onChange={(e) => update('client_reference_number', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-cod-amount">{fill(t('shipments.create.codAmountWithCurrency'), { currency: tenantCurrencyIso || '—' })}</label>
-            <input
-              id="shipment-create-cod-amount"
-              className="dt-inline-input"
-              type="text"
-              inputMode="decimal"
-              pattern="[0-9]*[.]?[0-9]*"
-              value={codAmountText}
-              onChange={(e) => updateCodAmount(e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-promised-date">{t('shipments.create.promisedDate')}</label>
-            <input
-              id="shipment-create-promised-date"
-              className="dt-inline-input"
-              type="date"
-              value={formState.promised_delivery_date}
-              onInput={(e) => update('promised_delivery_date', e.currentTarget.value)}
-              onChange={(e) => update('promised_delivery_date', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-line1">{t('shipments.create.addressLine')}</label>
-            <input
-              id="shipment-create-address-line1"
-              className="dt-inline-input"
-              placeholder={t('shipments.create.buildingStreetLandmark')}
-              value={addressDraft.line1}
-              onChange={(e) => updateAddressDraft('line1', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-line2">{t('shipments.create.addressLine2')}</label>
-            <input
-              id="shipment-create-address-line2"
-              className="dt-inline-input"
-              placeholder={t('shipments.create.apartmentFloorSuite')}
-              value={addressDraft.line2}
-              onChange={(e) => updateAddressDraft('line2', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-district">{t('shipments.common.district')}</label>
-            <input
-              id="shipment-create-address-district"
-              className="dt-inline-input"
-              value={addressDraft.district}
-              onChange={(e) => updateAddressDraft('district', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-city">{t('shipments.common.city')}</label>
-            <input
-              id="shipment-create-address-city"
-              className="dt-inline-input"
-              value={addressDraft.city}
-              onChange={(e) => updateAddressDraft('city', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-postal">{t('shipments.create.postalCode')}</label>
-            <input
-              id="shipment-create-address-postal"
-              className="dt-inline-input"
-              value={addressDraft.postal_code}
-              onChange={(e) => updateAddressDraft('postal_code', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-country">{t('shipments.common.country')}</label>
-            <input
-              id="shipment-create-address-country"
-              className="dt-inline-input"
-              placeholder={t('shipments.create.policyDefaultWhenBlank')}
-              value={addressDraft.country}
-              onChange={(e) => updateAddressDraft('country', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-short-code">{t('shipments.create.saudiShortNationalAddress')}</label>
-            <input
-              id="shipment-create-address-short-code"
-              className="dt-inline-input"
-              placeholder={t('shipments.create.eGRnqa7082')}
-              value={addressDraft.sa_short_code}
-              onChange={(e) => updateAddressDraft('sa_short_code', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-latitude">{t('shipments.create.latitude')}</label>
-            <input
-              id="shipment-create-address-latitude"
-              className="dt-inline-input"
-              type="text"
-              inputMode="decimal"
-              value={addressDraft.latitude}
-              onChange={(e) => updateAddressDraft('latitude', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-longitude">{t('shipments.create.longitude')}</label>
-            <input
-              id="shipment-create-address-longitude"
-              className="dt-inline-input"
-              type="text"
-              inputMode="decimal"
-              value={addressDraft.longitude}
-              onChange={(e) => updateAddressDraft('longitude', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-building">{t('shipments.create.buildingNo')}</label>
-            <input
-              id="shipment-create-address-building"
-              className="dt-inline-input"
-              value={addressDraft.building_number}
-              onChange={(e) => updateAddressDraft('building_number', e.target.value)}
-            />
-            <label className="mono" htmlFor="shipment-create-address-notes">{t('shipments.create.deliveryNotes')}</label>
-            <input
-              id="shipment-create-address-notes"
-              className="dt-inline-input"
-              value={addressDraft.additional_directions}
-              onChange={(e) => updateAddressDraft('additional_directions', e.target.value)}
-            />
-          </div>
-          <div style={{ color: 'var(--danger-ink)', fontSize: '11px', padding: '0 14px', minHeight: '14px' }}>{err}</div>
-          {dryRunPreview ? (
-            <div
-              data-testid="shipment-create-preview-status"
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 8,
-                padding: '10px 12px',
-                marginTop: 12,
-                background: 'var(--paper-2)',
-                display: 'grid',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <strong style={{ fontSize: 12 }}>{t('common.preview')}</strong>
-                <Chip kind="info" label={t('shipments.create.noShipmentCreatedYet')} />
-              </div>
-              <KvGrid rows={[
-                {
-                  key: 'status',
-                  label: t('shipments.common.status'),
-                  value: String(dryRunPreview.status ?? dryRunPreview.workflow_status ?? t('shipments.create.previewedStatus')),
-                },
-                {
-                  key: 'workflow_run',
-                  label: t('shipments.common.workflow'),
-                  value: dryRunPreview.workflow_run_id ? t('shipments.common.ready') : t('shipments.common.pending'),
-                },
-                {
-                  key: 'correlation',
-                  label: t('shipments.common.activity'),
-                  value: dryRunPreview.correlation_id ? t('shipments.create.prepared') : t('shipments.common.pending'),
-                },
-                {
-                  key: 'recipient_mode',
-                  label: t('shipments.create.recipientMode'),
-                  value: recipientMode === 'new' ? t('shipments.create.inlineNewRecipient') : t('shipments.create.existingRecipient'),
-                },
-                {
-                  key: 'label_job',
-                  label: t('shipments.create.label'),
-                  value: dryRunPreview.label_job_id ? t('shipments.create.readyAfterCreation') : t('shipments.create.notQueuedInPreview'),
-                },
-              ]} />
-            </div>
-          ) : null}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
-            <Button
-              label={t('common.cancel', 'Cancel')}
-              kind="ghost"
-              onClick={() => modal.close()}
-              disabled={submitting}
-            />
-            <Button
-              label={t('shipments.create.previewCreation')}
-              kind="ghost"
-              capabilities={recipientMode === 'new'
-                ? [CAP.SHIPMENTS_WRITE, CAP.RECIPIENTS_WRITE]
-                : [CAP.SHIPMENTS_WRITE]}
-              onClick={() => submit(true)}
-              disabled={submitting}
-            />
-            <Button
-              label={submitting ? t('shipments.create.creating') : t('common.create')}
-              kind="primary"
-              capabilities={recipientMode === 'new'
-                ? [CAP.SHIPMENTS_WRITE, CAP.RECIPIENTS_WRITE]
-                : [CAP.SHIPMENTS_WRITE]}
-              onClick={() => submit(false)}
-              disabled={
-                submitting ||
-                !formState.client_id ||
-                !formState.sender_id ||
-                !recipientReady ||
-                !formState.service_offering_id
-              }
-            />
-          </div>
-        </>
-      );
-    }
-
-    modal.open({ title: t('shipments.create.newShipment'), body: <NewShipmentForm /> });
+      go(`/operate/shipments?focus=${encodeURIComponent(focus)}`);
+    }, 0);
   }
 
   function openCancelPreviewModal(s: Shipment) {
@@ -2810,7 +1812,7 @@ export function ShipmentsModule() {
 
   function openShipmentDrawer(s: Shipment, initialTab = 'timeline') {
     drawer.open({
-      title: `${s.tracking_number} · ${s.service_type}`,
+      title: s.tracking_number,
       size: 'xl',
       deepLink: `/operate/shipments?focus=${encodeURIComponent(s.id)}`,
       onClose: () => {
@@ -3308,7 +2310,6 @@ export function ShipmentsModule() {
       scopeType={scope.client?.id ? 'client' : 'tenant'}
       scopeId={scope.client?.id ?? scope.tenant?.id}
     />,
-    <Chip key="reg" size="xs" label={t('shipments.page.shipmentData')} />,
   ];
 
   if (!canRead) {
@@ -3318,7 +2319,7 @@ export function ShipmentsModule() {
           moduleKey="shipments"
           eyebrow={t('modules.shipments.eyebrow')}
           titleAccent={t('modules.shipments.accent')}
-          titlePlain={t('shipments.page.titlePlain')}
+          titlePlain=""
         />
         <StateView
           kind="denied"
@@ -3335,7 +2336,7 @@ export function ShipmentsModule() {
         moduleKey="shipments"
         eyebrow={t('modules.shipments.eyebrow')}
         titleAccent={t('modules.shipments.accent')}
-        titlePlain={t('shipments.page.titlePlain')}
+        titlePlain=""
         pills={pills}
         actions={[
           <Button
@@ -3418,7 +2419,7 @@ export function ShipmentsModule() {
           ]}
           onRowClick={openShipmentDrawer}
           getRowClass={(r) =>
-            [isShipmentRisk(r) ? 'is-risk' : '', heldShipments.updated.has(r.id) ? 'is-updated' : ''].filter(Boolean).join(' ') ||
+            [isShipmentRisk(r, timeZone) ? 'is-risk' : '', heldShipments.updated.has(r.id) ? 'is-updated' : ''].filter(Boolean).join(' ') ||
             undefined
           }
           rowDeepLink={(r) => `/operate/shipments?focus=${encodeURIComponent(r.id)}`}
@@ -3630,6 +2631,18 @@ export function ShipmentsModule() {
 
       {drawer.node}
       {modal.node}
+      {createOpen ? (
+        <Suspense fallback={null}>
+          <CreateShipmentDialog
+            tenantId={tenantId}
+            clientParam={clientParam}
+            senderParam={senderParam}
+            requireVisibleReadback={requireCreatedShipmentVisibleReadback}
+            onCreated={openCreatedShipment}
+            onClose={() => setCreateOpen(false)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
@@ -3685,14 +2698,14 @@ export function ShipmentContextPanel({
   initialTab = 'timeline',
   directoryOverride = null,
 }: ShipmentContextPanelProps) {
-  const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, fmtCurrency, fmtDateTime, timeZone } = useI18n();
   const canWrite = useCapability(CAP.SHIPMENTS_WRITE);
   const amend = useShipmentAmendCancel();
   const shipmentQuery = useResource<Shipment>('shipments', shipmentId);
   const directoryQuery = useResourceList<ShipmentDirectoryRow>(
     'shipment_directory',
     { filter: { id: shipmentId }, page_size: 1 },
-    { enabled: Boolean(shipmentId) && !directoryOverride },
+    { enabled: Boolean(shipmentId) },
   );
   const labelJobsBadgeQuery = useResourceList<ShipmentLabelJobRow>(
     'label_jobs',
@@ -3732,16 +2745,17 @@ export function ShipmentContextPanel({
   // Shared shipment drawer body for every operator surface that references a
   // shipment. This keeps related data in the current workflow instead of
   // forcing raw table pages or route jumps.
-  const directory = directoryOverride ?? directoryQuery.data?.rows?.[0] ?? null;
+  // The list row passed in fills the panel at once; the panel's own read replaces it, since the
+  // passed row stays as it was when the panel opened and would keep showing a replaced recipient.
+  const directory = directoryQuery.data?.rows?.[0] ?? directoryOverride ?? null;
+  // Judged only once the directory row is in, so a loading panel never raises a false warning.
+  const missingRecipient = !shipment.recipient_id && directory != null && !directory.recipient_label;
   const destinationLabel = directory?.destination_city ?? shipment.destination_city;
   const queuedLabelJobCount = labelJobsBadgeQuery.data?.total ?? labelJobsBadgeQuery.data?.rows?.length ?? 0;
   const labelBadgeCount = Math.max(directory?.label_count ?? 0, queuedLabelJobCount);
-  const summaryRows: KvRow[] = [
-    { key: 'tracking_number', label: t('shipments.drawer.tracking'), value: shipment.tracking_number, mono: true, editable: false },
-    { key: 'client_reference_number', label: t('shipments.drawer.clientRef'), value: shipment.client_reference_number, mono: true, capability: CAP.SHIPMENTS_WRITE },
-    { key: 'carrier_reference_number', label: t('shipments.drawer.carrierRef'), value: shipment.carrier_reference_number, mono: true, capability: CAP.SHIPMENTS_WRITE },
+  const factRows: KvRow[] = [
     { key: 'status', label: t('shipments.common.status'), value: shipment.status, lookup: 'shipment_status', capability: CAP.SHIPMENTS_WRITE },
-    { key: 'service_type', label: t('shipments.common.service'), value: shipment.service_type, lookup: 'service_type', capability: CAP.SHIPMENTS_WRITE },
+    { key: 'promised_delivery_date', label: t('shipments.common.promised'), value: fmtDateTime(shipment.promised_delivery_date ?? ''), editable: false },
     {
       key: 'cod_amount',
       label: t('shipments.common.cod'),
@@ -3749,64 +2763,27 @@ export function ShipmentContextPanel({
       mono: true,
       editable: false,
     },
-    { key: 'cod_currency', label: t('shipments.common.currency'), value: shipment.cod_currency, lookup: 'currency', editable: false },
-    { key: 'promised_delivery_date', label: t('shipments.common.promised'), value: fmtDateTime(shipment.promised_delivery_date ?? ''), editable: false },
+    ...(directory?.recipient_label
+      ? [{ key: 'recipient_label', label: t('shipments.common.recipient'), value: directory.recipient_label, editable: false }]
+      : []),
     { key: 'destination_city', label: t('shipments.common.destination'), value: destinationLabel, editable: false },
+  ];
+  const detailRows: KvRow[] = [
+    { key: 'tracking_number', label: t('shipments.drawer.tracking'), value: shipment.tracking_number, mono: true, editable: false },
+    { key: 'client_reference_number', label: t('shipments.drawer.clientRef'), value: shipment.client_reference_number, mono: true, capability: CAP.SHIPMENTS_WRITE },
+    { key: 'carrier_reference_number', label: t('shipments.drawer.carrierRef'), value: shipment.carrier_reference_number, mono: true, capability: CAP.SHIPMENTS_WRITE },
     ...(directory?.client_label
       ? [{ key: 'client_label', label: t('shipments.common.client'), value: directory.client_label, editable: false }]
       : []),
     ...(directory?.sender_label
       ? [{ key: 'sender_label', label: t('shipments.common.sender'), value: directory.sender_label, editable: false }]
       : []),
-    ...(directory?.recipient_label
-      ? [{ key: 'recipient_label', label: t('shipments.common.recipient'), value: directory.recipient_label, editable: false }]
-      : []),
+    { key: 'service_type', label: t('shipments.common.service'), value: shipment.service_type, lookup: 'service_type', capability: CAP.SHIPMENTS_WRITE },
+    { key: 'cod_currency', label: t('shipments.common.currency'), value: shipment.cod_currency, lookup: 'currency', editable: false },
   ];
 
-  const tabs: RelatedTab[] = [
+  const sections: ShipmentSection[] = [
     { id: 'timeline', label: t('shipments.drawer.timeline'), render: () => <TimelineTab shipmentId={shipment.id} /> },
-    {
-      id: 'evidence',
-      label: t('shipments.drawer.evidence'),
-      render: async () => {
-        const { EvidenceTab } = await import('./shipment-tabs');
-        return <EvidenceTab shipment={shipment} />;
-      },
-    },
-    {
-      id: 'feedback',
-      label: t('shipments.drawer.feedback'),
-      render: async () => {
-        const { FeedbackTab } = await import('./shipment-feedback-tab');
-        return <FeedbackTab shipment={shipment} />;
-      },
-    },
-    {
-      id: 'boxes',
-      label: t('shipments.common.boxes'),
-      count: directory?.box_actual_count ?? shipment.box_count,
-      render: async () => {
-        const { BoxesTab } = await import('./shipment-tabs');
-        return <BoxesTab shipmentId={shipment.id} />;
-      },
-    },
-    {
-      id: 'baskets',
-      label: t('shipments.drawer.baskets'),
-      render: async () => {
-        const { BasketsTab } = await import('./shipment-tabs');
-        return <BasketsTab shipmentId={shipment.id} />;
-      },
-    },
-    {
-      id: 'recipient',
-      label: t('shipments.common.recipient'),
-      count: 1,
-      render: async () => {
-        const { RecipientTab } = await import('./shipment-tabs');
-        return <RecipientTab shipment={shipment} />;
-      },
-    },
     {
       id: 'address',
       label: t('shipments.drawer.address'),
@@ -3818,45 +2795,53 @@ export function ShipmentContextPanel({
       ),
     },
     {
+      id: 'route',
+      label: t('shipments.drawer.route'),
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ RouteTab }) => <RouteTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
+    {
+      id: 'boxes',
+      label: t('shipments.common.boxes'),
+      count: directory?.box_actual_count ?? shipment.box_count,
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ BoxesTab }) => <BoxesTab shipmentId={shipment.id} />}
+        </DeferredView>
+      ),
+    },
+    {
       id: 'cod',
       label: t('shipments.common.cod'),
       count: shipment.cod_amount ? 1 : 0,
-      render: async () => {
-        const { CodTab } = await import('./shipment-tabs');
-        return <CodTab shipment={shipment} />;
-      },
-    },
-    {
-      id: 'route',
-      label: t('shipments.drawer.route'),
-      render: async () => {
-        const { RouteTab } = await import('./shipment-tabs');
-        return <RouteTab shipment={shipment} />;
-      },
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ CodTab }) => <CodTab shipment={shipment} />}
+        </DeferredView>
+      ),
     },
     {
       id: 'tasks',
       label: t('shipments.common.tasks'),
       count: directory?.active_task_count,
-      render: async () => {
-        const { TasksTab } = await import('./shipment-tabs');
-        return <TasksTab shipment={shipment} />;
-      },
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ TasksTab }) => <TasksTab shipment={shipment} />}
+        </DeferredView>
+      ),
     },
     {
       id: 'comms',
       label: t('shipments.drawer.comms'),
       count: directory?.comms_attempt_count,
-      render: async () => {
-        const { CommsTab } = await import('./shipment-tabs');
-        return <CommsTab shipment={shipment} />;
-      },
-    },
-    {
-      id: 'labels',
-      label: t('shipments.drawer.labels'),
-      count: labelBadgeCount,
-      render: () => <LabelsTab shipment={shipment} />,
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ CommsTab }) => <CommsTab shipment={shipment} />}
+        </DeferredView>
+      ),
     },
     {
       id: 'scans',
@@ -3869,8 +2854,50 @@ export function ShipmentContextPanel({
       ),
     },
     {
+      id: 'evidence',
+      label: t('shipments.drawer.evidence'),
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ EvidenceTab }) => <EvidenceTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
+    {
+      id: 'recipient',
+      label: t('shipments.common.recipient'),
+      count: missingRecipient ? 0 : 1,
+      more: true,
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ RecipientTab }) => <RecipientTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
+    {
+      id: 'baskets',
+      label: t('shipments.drawer.baskets'),
+      more: true,
+      render: () => (
+        <DeferredView load={loadShipmentTabs}>
+          {({ BasketsTab }) => <BasketsTab shipmentId={shipment.id} />}
+        </DeferredView>
+      ),
+    },
+    { id: 'labels', label: t('shipments.drawer.labels'), count: labelBadgeCount, more: true, render: () => <LabelsTab shipment={shipment} /> },
+    {
+      id: 'feedback',
+      label: t('shipments.drawer.feedback'),
+      more: true,
+      render: () => (
+        <DeferredView load={loadFeedbackTab}>
+          {({ FeedbackTab }) => <FeedbackTab shipment={shipment} />}
+        </DeferredView>
+      ),
+    },
+    {
       id: 'decisions',
       label: t('shipments.drawer.decisions'),
+      more: true,
       render: () => (
         <DeferredView load={loadShipmentHistory}>
           {({ DecisionsTab }) => <DecisionsTab shipment={shipment} />}
@@ -3880,6 +2907,7 @@ export function ShipmentContextPanel({
     {
       id: 'audit',
       label: t('shipments.drawer.audit'),
+      more: true,
       render: () => (
         <DeferredView load={loadShipmentHistory}>
           {({ AuditTab }) => <AuditTab shipment={shipment} />}
@@ -3888,42 +2916,51 @@ export function ShipmentContextPanel({
     },
   ];
 
-  const summary: ReactNode = (
-    <div className="rail-body" style={{ paddingBottom: 0 }}>
-      <h4 className="eyebrow">{t('shipments.drawer.shipment')}</h4>
-      <KvGrid
-        rows={summaryRows}
-        onEdit={
-          canWrite
-            ? async (key, value) => {
-                try {
-                  if (!SHIPMENT_SUMMARY_EDIT_KEYS.has(key)) {
-                    throw new Error(`Shipment summary field ${key} is read-only`);
-                  }
-                  const next = normalizeShipmentSummaryEditValue(value);
-                  await amend.mutateAsync({
-                    shipmentId: shipment.id,
-                    op: 'amend_field',
-                    payload: { [key]: next },
-                    dryRun: false,
-                  });
-                  const readback = await api.ui_get_resource_v1<Shipment>('shipments', shipment.id);
-                  assertShipmentSummaryReadback(readback, key, next);
-                  pushToast(fill(t('shipments.drawer.savedKey'), { key: String(key) }), 'good');
-                } catch {
-                  pushToast(t('shipments.drawer.shipmentSummaryCouldNotBe'), 'danger');
-                }
-              }
-            : undefined
+  const onEdit = canWrite
+    ? async (key: string, value: unknown) => {
+        try {
+          if (!SHIPMENT_SUMMARY_EDIT_KEYS.has(key)) {
+            throw new Error(`Shipment summary field ${key} is read-only`);
+          }
+          const next = normalizeShipmentSummaryEditValue(value);
+          await amend.mutateAsync({
+            shipmentId: shipment.id,
+            op: 'amend_field',
+            payload: { [key]: next },
+            dryRun: false,
+          });
+          const readback = await api.ui_get_resource_v1<Shipment>('shipments', shipment.id);
+          assertShipmentSummaryReadback(readback, key, next);
+          pushToast(fill(t('shipments.drawer.savedKey'), { key: String(key) }), 'good');
+        } catch {
+          pushToast(t('shipments.drawer.shipmentSummaryCouldNotBe'), 'danger');
         }
-      />
-    </div>
-  );
+      }
+    : undefined;
 
-  return <RelatedRail key={`${shipment.id}:${initialTab}`} summary={summary} tabs={tabs} defaultTab={initialTab} />;
+  return (
+    <ShipmentSections
+      key={`${shipment.id}:${initialTab}`}
+      sections={sections}
+      initialSection={initialTab}
+      overview={(openSection) => (
+        <ShipmentOverview
+          shipmentId={shipment.id}
+          facts={factRows}
+          details={detailRows}
+          atRisk={isShipmentRisk(shipment, timeZone)}
+          openTaskCount={directory?.active_task_count ?? 0}
+          onEdit={onEdit}
+          onOpenTasks={() => openSection('tasks')}
+          onOpenMissingRecipient={missingRecipient ? () => openSection('recipient') : undefined}
+        />
+      )}
+    />
+  );
 }
 
 function TimelineTab({ shipmentId }: { shipmentId: string }) {
+  const { fmtDateTime } = useI18n();
   const { data, isLoading, error } = useShipmentTimeline(shipmentId);
   if (isLoading) return <StateView kind="loading" />;
   if (error) return <StateView kind="error" hint={(error as Error).message} />;
@@ -3944,8 +2981,8 @@ function TimelineTab({ shipmentId }: { shipmentId: string }) {
         return (
           <div key={`${row.time}-${i}`} className={`timeline__row ${isPending ? 'is-pending' : ''}`}>
             <span className="timeline__node" />
-            <span className="timeline__time mono">
-              {row.time.split('T')[1]?.slice(0, 5) || row.time}
+            <span className="timeline__time">
+              {fmtDateTime(row.time, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
             </span>
             <div className="timeline__body">
               <div className="timeline__action">{row.action}</div>
@@ -4092,7 +3129,7 @@ function LabelsTab({ shipment }: { shipment: Shipment }) {
       : t('shipments.labels.activeLabelReady')
     : t('shipments.labels.noActiveLabel');
   const latestJobChip = latestLabelJob
-    ? fill(t('shipments.labels.latestJobLatestlabeljob'), { latestLabelJob: String(humanizeToken(shipmentLabelJobStatus(latestLabelJob))) })
+    ? fill(t('shipments.labels.latestJobLatestlabeljob'), { latestLabelJob: shipmentLabelJobStatusLabel(latestLabelJob, t) })
     : t('shipments.labels.noLabelJob');
 
   const openLabelArtifact = async (
@@ -4356,7 +3393,7 @@ function LabelsTab({ shipment }: { shipment: Shipment }) {
         <DataTable
           columns={[
             { key: 'id', label: t('shipments.labels.job'), render: () => t('shipments.labels.labelJob') },
-            { key: 'status', label: t('shipments.common.status'), render: (_raw, row) => humanizeToken(shipmentLabelJobStatus(row)) },
+            { key: 'status', label: t('shipments.common.status'), render: (_raw, row) => shipmentLabelJobStatusLabel(row, t) },
             { key: 'purpose', label: t('shipments.labels.purpose'), render: (_raw, row) => humanizeToken(shipmentLabelJobPurpose(row)) },
             { key: 'target_type', label: t('shipments.labels.target'), render: (raw) => humanizeToken(raw) },
             { key: 'queued_at', label: t('shipments.labels.queued'), render: (_raw, row) => {

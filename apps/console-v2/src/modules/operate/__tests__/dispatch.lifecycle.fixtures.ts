@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import * as api from '@/lib/api';
 import * as ds from '@/lib/data-source';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
@@ -28,9 +28,16 @@ export function expectInvalidatedCompleteResource(
 }
 
 export async function findScanOutResultDrawerClose(resultText: RegExp | string) {
-  const drawer = await screen.findByRole('dialog', { name: /Scan-out reconciliation/i }, { timeout: 5000 });
+  const drawer = await screen.findByRole('dialog', { name: /Load check/i }, { timeout: 5000 });
   expect(await within(drawer).findByText(resultText, {}, { timeout: 5000 })).toBeInTheDocument();
   return within(drawer).getByRole('button', { name: /^Close$/i });
+}
+
+/** Opens the menu of the first stop in the table and returns its items. */
+export async function openFirstStopMenu() {
+  const [trigger] = await screen.findAllByRole('button', { name: /More actions for stop/i });
+  fireEvent.click(trigger!);
+  return within(screen.getByRole('menu'));
 }
 
 export const SHIPMENT_CONTEXT_ID = 'shp_9381201';

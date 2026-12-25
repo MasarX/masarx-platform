@@ -4,7 +4,7 @@
 // `exportSelectionCsv`).
 //
 // Behavior parity targets (what makes this Notion-class):
-//   1. Single-row toolbar: view chip + tab strip + search + icon actions
+//   1. Single-row toolbar: saved views as tabs with counts + search + icon actions
 //      (filter / sort / group / columns / density / export / save) +
 //      filtered-count.
 //   2. Multi-view stash in localStorage (key `demo-v2.view.{viewKey}`),
@@ -43,6 +43,7 @@ import {
 } from 'react';
 import * as api from '@/lib/api';
 import { fill, useI18n, useT } from '@/lib/i18n';
+import { usePhone } from '@/lib/usePhone';
 import { Icon } from '@/components/Icon';
 import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
@@ -90,6 +91,9 @@ export interface DataTableReference<TItem = Record<string, unknown>> {
   section?: string;
 }
 
+/** Where a column goes in the two-line phone row: see `phoneSlots`. `row` means the column draws the whole row itself. */
+export type PhoneSlot = 'name' | 'status' | 'detail' | 'more' | 'row';
+
 export interface DataTableColumn<T = Record<string, unknown>> {
   key: string;
   label: string;
@@ -104,6 +108,8 @@ export interface DataTableColumn<T = Record<string, unknown>> {
   format?: DataTableColumnFormat;
   width?: string;
   hidden?: boolean;
+  // Overrides the place `phoneSlots` picks for this column on a phone.
+  phone?: PhoneSlot;
   // Optional renderer override per column. The built-in formatters /
   // formatters[col.key] precedence match the demo behavior.
   render?: (raw: unknown, row: T) => ReactNode;
@@ -461,7 +467,30 @@ type PaletteItem = CanonicalPaletteItem;
 // ---------- Component ----------
 
 const ROW_H = 30;
+const PHONE_ROW_H = 58;
 const VIRTUALIZE_THRESHOLD = 100;
+
+/**
+ * A phone row has two lines. The first column is the name, the first status or state column sits
+ * beside it, and the next three columns that read without a heading make the second line. The rest
+ * is in the panel the row opens. A column's `phone` wins over this order.
+ */
+export function phoneSlots(
+  cols: ReadonlyArray<Pick<DataTableColumn, 'key' | 'type' | 'align' | 'format' | 'phone'>>
+): Map<string, PhoneSlot> {
+  const slots = new Map<string, PhoneSlot>();
+  for (const c of cols) if (c.phone) slots.set(c.key, c.phone);
+  const taken = (slot: PhoneSlot) => [...slots.values()].filter((s) => s === slot).length;
+  for (const c of cols) {
+    if (slots.has(c.key)) continue;
+    const bareNumber = (c.type === 'number' || c.align === 'right') && c.format !== 'currency';
+    if (!taken('name')) slots.set(c.key, 'name');
+    else if (!taken('status') && /(^|[._])(status|state)$/.test(c.key)) slots.set(c.key, 'status');
+    else if (taken('detail') < 3 && !bareNumber) slots.set(c.key, 'detail');
+    else slots.set(c.key, 'more');
+  }
+  return slots;
+}
 
 export function DataTable<T extends Record<string, unknown> = Record<string, unknown>>(
   props: DataTableProps<T>
@@ -491,6 +520,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // The default view keeps its stored English seed name; show it in the active language.
   const viewName = (id: string, v: { name?: string }) => (id === 'default' ? t('shell.table.defaultView') : v.name || id);
   const { hasCapability } = useIdentity();
+  // Only a table whose rows open a panel gets phone rows, so nothing they leave out is out of reach.
+  const phone = usePhone() && typeof onRowClick === 'function';
+  const rowHeight = phone ? PHONE_ROW_H : ROW_H;
 
   function requiredCapabilities(action: { capability?: string; capabilities?: string[] }): string[] {
     return Array.from(new Set([action.capability, ...(action.capabilities ?? [])].filter(Boolean) as string[]));
@@ -678,6 +710,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const visibleColumns = useCallback((): Array<DataTableColumn<T>> => {
     return columns.filter((c) => !c.hidden).map(resolveColumn);
   }, [columns, resolveColumn]);
+  const phoneRows = phone && !visibleColumns().some((c) => c.phone === 'row');
+  // The phone layout changes `display`, which can drop the table's meaning for screen readers.
+  const role = (name: string) => (phoneRows ? name : undefined);
 
   const rowKeyOf = useCallback((r: T, i: number): string => {
     const id = (r as { id?: unknown }).id ?? (r as { _key?: unknown })._key;
@@ -689,7 +724,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const searchTextColumns = cols0.some((c) => c.searchText) ? latestColumnByKey : null;
 
   const applyFilters = useCallback(
-    (input: T[]): T[] => {
+    (input: T[], active: typeof filters = filters, query: string = searchQuery): T[] => {
       // Lower-cased substring match on the raw cell, or on the column's shown
       // label (`searchText`, read from the latest column so it follows the locale).
       const cellMatches = (row: T, key: string, needle: string): boolean => {
@@ -698,7 +733,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         return Boolean(shown) && String(shown).toLowerCase().includes(needle);
       };
       let out = input;
-      for (const [k, f] of Object.entries(filters)) {
+      for (const [k, f] of Object.entries(active)) {
         if (!f || f.value == null || f.value === '') continue;
         const v = f.value;
         out = out.filter((r) => {
@@ -719,8 +754,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           return true;
         });
       }
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
+      if (query) {
+        const q = query.toLowerCase();
         const keys =
           searchKeys ||
           columns.filter((c) => !c.lookup).map((c) => c.key);
@@ -753,6 +788,18 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const processed = useMemo<T[]>(
     () => applySort(applyFilters(rows)),
     [applySort, applyFilters, rows]
+  );
+
+  // Rows each saved view shows before search. Memoized: the toolbar renders again on every scroll.
+  const viewCounts = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(getViews()).map(([id, v]) => [
+          id,
+          applyFilters(rows, id === activeViewId ? filters : v.filters ?? {}, '').length,
+        ])
+      ),
+    [getViews, applyFilters, rows, activeViewId, filters]
   );
 
   const displayReferenceForRow = useCallback((row: T): string | null => {
@@ -1283,7 +1330,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     return raw == null ? '—' : String(raw);
   }
 
-  function renderCell(c: DataTableColumn<T>, r: T, ri: number): ReactNode {
+  function renderCell(c: DataTableColumn<T>, r: T, ri: number, slot?: PhoneSlot): ReactNode {
     const isEditableCell = !!(c.editable && onCellEdit);
     const isEditing =
       editing && editing.rowKey === rowKeyOf(r, ri) && editing.colKey === c.key;
@@ -1300,6 +1347,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       return (
         <td
           key={c.key}
+          role={role('cell')}
+          data-phone={slot}
           className={cls || undefined}
           onDoubleClick={(e) => e.stopPropagation()}
         >
@@ -1319,6 +1368,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     return (
       <td
         key={c.key}
+        role={role('cell')}
+        data-phone={slot}
         className={cls || undefined}
         title={isEditableCell ? t('shell.table.doubleClickEdit') : undefined}
         onDoubleClick={
@@ -1409,8 +1460,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   const filterCount = Object.keys(filters).length;
   const views = getViews();
-  const view = getActiveView();
-  const inlineViews = Object.entries(views).slice(0, 4);
+  // The first four views, plus the active one when it comes later in the list.
+  const viewTabs = Object.entries(views).filter(([id], i) => i < 4 || id === activeViewId);
+
 
   function renderToolbar(): ReactNode {
     const ibtn = (
@@ -1418,6 +1470,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       title: string,
       active: boolean,
       onClick: () => void,
+      name: string,
       badge?: number | string | null
     ) => (
       <button
@@ -1428,39 +1481,40 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         onClick={onClick}
       >
         <span>
-          <Icon name={iconName} size={13} />
+          <Icon name={iconName} size={14} />
         </span>
+        {/* Shown when the toolbar is wide; the full name is always the accessible name. */}
+        <span className="dt-tb-icon__name" aria-hidden="true">{name}</span>
         {badge ? <span className="dt-tb-icon__badge mono">{String(badge)}</span> : null}
       </button>
     );
 
     return (
       <div className="dt-toolbar">
-        <button
-          type="button"
-          className="dt-tb-view"
-          onClick={openViewMenu}
-          title={t('shell.table.switchViews')}
-        >
-          <span className="mono" style={{ fontWeight: 600 }}>
-            {viewName(activeViewId, view)}
-          </span>
-          <span className="dt-tb-view__count">· {Object.keys(views).length}</span>
-          <span style={{ fontSize: '8px', opacity: 0.6 }}>▾</span>
-        </button>
-        {inlineViews.map(([id, v]) =>
-          id === activeViewId ? null : (
+        {viewTabs.map(([id, v]) => {
+          const active = id === activeViewId;
+          return (
             <button
               key={id}
               type="button"
-              className="dt-tb-view-tab"
-              onClick={() => applyView(id)}
-              title={fill(t('shell.table.switchTo'), { name: viewName(id, v) })}
+              className={`dt-tb-view-tab ${active ? 'is-active' : ''}`.trim()}
+              aria-pressed={active}
+              onClick={active ? undefined : () => applyView(id)}
+              title={active ? undefined : fill(t('shell.table.switchTo'), { name: viewName(id, v) })}
             >
-              {viewName(id, v)}
+              {viewName(id, v)} <span className="dt-tb-view__count">{viewCounts[id] ?? ''}</span>
             </button>
-          )
-        )}
+          );
+        })}
+        <button
+          type="button"
+          className="dt-tb-icon dt-tb-views"
+          onClick={openViewMenu}
+          title={t('shell.table.switchViews')}
+          aria-label={t('shell.table.switchViews')}
+        >
+          <Icon name="chevD" size={14} />
+        </button>
         <div className="dt-tb-search">
           <span>
             <Icon name="search" size={12} />
@@ -1478,35 +1532,40 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           filterCount ? tCount('shell.table.filters', filterCount) : t('shell.table.filter'),
           filterCount > 0,
           openFilterMenu,
+          t('shell.table.filter'),
           filterCount || null
         )}
         {ibtn(
-          'list',
+          'sort',
           sort ? fill(t('shell.table.sortActive'), { key: sort, dir: sortDir === 'asc' ? '↑' : '↓' }) : t('shell.table.sort'),
           !!sort,
-          openSortMenu
+          openSortMenu,
+          t('shell.table.sort')
         )}
         {ibtn(
           'layers',
           groupBy ? fill(t('shell.table.groupBy'), { label: groupBy }) : t('shell.table.group'),
           !!groupBy,
-          openGroupMenu
+          openGroupMenu,
+          t('shell.table.group')
         )}
         {ibtn(
-          'grid',
+          'columns',
           fill(t('shell.table.columnsCount'), { shown: visibleColumns().length, total: columns.length }),
           false,
-          openColumnsMenu
+          openColumnsMenu,
+          t('shell.table.columns')
         )}
         {ibtn(
-          'settings',
+          'density',
           fill(t('shell.table.densityActive'), { density: density ? t(`shell.density.${density}`, density) : t('shell.density.inheritShort') }),
           !!density,
-          openDensityMenu
+          openDensityMenu,
+          t('shell.table.density')
         )}
         <span className="dt-tb-divider" />
-        {ibtn('download', t('shell.table.exportCsv'), false, exportCsv)}
-        {ibtn('refresh', t('shell.table.saveView'), false, saveCurrentToView)}
+        {ibtn('download', t('shell.table.exportCsv'), false, exportCsv, t('shell.table.export'))}
+        {ibtn('save', t('shell.table.saveView'), false, saveCurrentToView, t('shell.table.save'))}
         <span className="dt-tb-count mono">
           {processed.length}/{rows.length}
         </span>
@@ -1635,12 +1694,13 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   function renderHeader(): ReactNode {
     const cols = visibleColumns();
+    const slots = phoneRows ? phoneSlots(cols) : null;
     const allChecked = selected.size > 0 && selected.size === processed.length;
     return (
-      <thead>
-        <tr>
+      <thead role={role('rowgroup')}>
+        <tr role={role('row')} className={phoneRows ? 'dt-prow' : undefined}>
           {allowSelection ? (
-            <th className="dt-checkbox">
+            <th role={role('columnheader')} className="dt-checkbox">
               <input
                 type="checkbox"
                 aria-label={t('shell.table.selectAll')}
@@ -1660,6 +1720,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           {cols.map((c) => (
             <th
               key={c.key}
+              role={role('columnheader')}
+              data-phone={slots?.get(c.key)}
               className={c.align === 'right' ? 'cell-num' : undefined}
               style={c.width ? { width: c.width } : undefined}
               title={c.editable ? fill(t('shell.table.editableColumn'), { label: c.label }) : c.label}
@@ -1688,7 +1750,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
             </th>
           ))}
           {allRowActions.length ? (
-            <th className="dt-th-actions">
+            <th role={role('columnheader')} className="dt-th-actions">
               <span className="sr-only">{t('shell.table.rowActions')}</span>
             </th>
           ) : null}
@@ -1701,7 +1763,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   function renderRow(r: T, i: number, cols: Array<DataTableColumn<T>>): ReactNode {
     const k = rowKeyOf(r, i);
-    const trClass = [getRowClass?.(r) || '', selected.has(k) ? 'is-selected' : '']
+    const slots = phoneRows ? phoneSlots(cols) : null;
+    const trClass = [phoneRows ? 'dt-prow' : '', getRowClass?.(r) || '', selected.has(k) ? 'is-selected' : '']
       .filter(Boolean)
       .join(' ');
     const canOpenRow = typeof onRowClick === 'function';
@@ -1709,6 +1772,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     return (
       <tr
         key={k}
+        role={role('row')}
         className={trClass || undefined}
         tabIndex={canOpenRow ? 0 : undefined}
         aria-label={canOpenRow ? fill(t('shell.table.openRow'), { kind: entityKind ?? t('shell.table.record'), id: rowLabel }) : undefined}
@@ -1739,7 +1803,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         }
       >
         {allowSelection ? (
-          <td className="dt-checkbox">
+          <td role={role('cell')} className="dt-checkbox">
             <input
               type="checkbox"
               aria-label={t('shell.table.selectRow')}
@@ -1756,9 +1820,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
             />
           </td>
         ) : null}
-        {cols.map((c) => renderCell(c, r, i))}
+        {cols.map((c) => renderCell(c, r, i, slots?.get(c.key)))}
         {allRowActions.length ? (
-          <td className="dt-row-actions">
+          <td role={role('cell')} className="dt-row-actions">
             <button
               type="button"
               className="icon-btn"
@@ -1818,10 +1882,11 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         tbodyChildren.push(
           <tr
             key={`group-${String(key)}`}
+            role={role('row')}
             className="dt-group-row"
             data-group-key={String(key)}
           >
-            <td colSpan={colCount}>
+            <td role={role('cell')} colSpan={colCount}>
               <button
                 type="button"
                 className="dt-group-toggle"
@@ -1910,20 +1975,20 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           group.forEach((r) => tbodyChildren.push(renderRow(r, processed.indexOf(r), cols)));
         }
       }
-      return <tbody>{tbodyChildren}</tbody>;
+      return <tbody role={role('rowgroup')}>{tbodyChildren}</tbody>;
     }
 
     // Virtualized window
     if (virtualize && processed.length >= VIRTUALIZE_THRESHOLD) {
       const viewportH = wrapRef.current?.clientHeight || 600;
-      const visibleCount = Math.ceil(viewportH / ROW_H) + 16;
-      const start = Math.max(0, Math.floor(scrollTop / ROW_H) - 8);
+      const visibleCount = Math.ceil(viewportH / rowHeight) + 16;
+      const start = Math.max(0, Math.floor(scrollTop / rowHeight) - 8);
       const end = Math.min(processed.length, start + visibleCount);
-      const padTop = start * ROW_H;
-      const padBot = (processed.length - end) * ROW_H;
+      const padTop = start * rowHeight;
+      const padBot = (processed.length - end) * rowHeight;
       const win = processed.slice(start, end);
       return (
-        <tbody>
+        <tbody role={role('rowgroup')}>
           {padTop > 0 ? (
             <tr aria-hidden="true">
               <td
@@ -1945,7 +2010,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       );
     }
 
-    return <tbody>{processed.map((r, i) => renderRow(r, i, cols))}</tbody>;
+    return <tbody role={role('rowgroup')}>{processed.map((r, i) => renderRow(r, i, cols))}</tbody>;
   }
 
   // ---------- Top-level render ----------
@@ -1964,8 +2029,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       {renderToolbar()}
       {renderFilterRow()}
       {renderBulkBar()}
-      <div ref={tableHostRef} className="dt" tabIndex={0}>
-        <table className="dt__table">
+      <div ref={tableHostRef} className={phoneRows ? 'dt dt--rows' : 'dt'} tabIndex={0}>
+        <table role={role('table')} className="dt__table">
           {renderHeader()}
           {renderBody()}
         </table>
