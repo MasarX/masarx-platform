@@ -7,7 +7,7 @@ import { createUiClient } from "@masarx/api";
 import { formatUiError } from "@masarx/ui/client";
 import type { Tone } from "../../_kit";
 import { intlLocale, useFormat, usePortal } from "../../_kit/client";
-import { MarketplaceError, rec, recs, str, type Rec } from "./records";
+import { isUuid, MarketplaceError, rec, recs, str, type Rec } from "./records";
 
 const TONES: Record<string, Tone> = {
   negotiation: "info",
@@ -260,6 +260,7 @@ export const workspaceKey = (id: string) => ["marketplace-request", id];
 export function useWorkspace(id: string) {
   return useQuery({
     queryKey: workspaceKey(id),
+    enabled: isUuid(id),
     queryFn: async () =>
       (await createUiClient().marketplaceRequestWorkspace({
         requestId: id,
