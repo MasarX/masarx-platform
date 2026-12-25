@@ -73,6 +73,12 @@ import { getLookups, lookupRow } from '@/lib/api';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readFocusParam, readUrlParam, useUrlSource } from '@/lib/url-params';
 import { DATE_ONLY, NetworkChip, TrendLine, ViewTabs, useNetworkLabel, useOpenFocusedRow } from './_network-labels';
+import { RUNNING_CONTRACT } from '@/lib/marketplace-contracts-queries';
+import {
+  ChangeContractDialog,
+  EndContractDialog,
+  WithdrawAwardDialog,
+} from './_marketplace-contracts/contract-actions';
 import { ContractRoom } from './_marketplace-contracts/contract-room';
 import { SettlementsTab } from './_marketplace-contracts/settlements-tab';
 import { PartnersTab } from './_marketplace/partners-tab';
@@ -324,6 +330,8 @@ function termsSummaryOf(a: AwardRow | undefined | null): string {
 interface ContractRow extends Record<string, unknown> {
   id: string;                    // → marketplace_contracts.id
   award_id?: string;             // → marketplace_contracts.award_id
+  requester_organization_id?: string;
+  supplier_organization_id?: string;
   /** Canonical supplier_participant_profile_id. */
   supplier_participant_profile_id?: string;
   /** @deprecated FE alias for canonical supplier_participant_profile_id.
@@ -773,6 +781,9 @@ const PARTNER_COLUMN_KEYS = { participant_id: 'partner_name', status: 'status_la
 const REQUEST_COLUMN_KEYS = { request_kind: 'kind_label', status: 'status_label' };
 const EVENT_COLUMN_KEYS = { participant_id: 'partner_name', event_type: 'event_label' };
 
+/** Awards that have their answer: there is nothing left to turn down. */
+const ANSWERED_AWARD = ['accepted', 'materialized', 'rejected', 'revoked', 'cancelled', 'expired', 'completed'];
+
 /** Hides an action only when the status row lists its actions and this is not one of them. */
 function actionNotAllowed(category: string, status: string | undefined, action: string): boolean {
   const allowed = status ? lookupRow(category, status)?.metadata?.['allowed_actions'] : undefined;
@@ -860,6 +871,11 @@ export function MarketplaceModule() {
   const urlTab = readUrlParam('tab', urlSource);
   const focusId = readFocusParam(urlSource);
   const [awarding, setAwarding] = useState<OfferRow | null>(null);
+  const [lifecycle, setLifecycle] = useState<{
+    kind: 'award' | 'change' | 'end';
+    id: string;
+    name?: string;
+  } | null>(null);
   const [creatingFor, setCreatingFor] = useState<string[] | null>(null);
   const [appliedUrlTab, setAppliedUrlTab] = useState<string | null>(null);
   if (urlTab !== appliedUrlTab) {
@@ -1260,61 +1276,6 @@ export function MarketplaceModule() {
   );
 
 
-  // Contract-side actions (Activate / Renegotiate / Terminate) are not in the
-  // canonical Phase B4 RPC contract — backend ladder action `marketplace.award`
-  // is the closest analogue (drives award response). Until canonical contract
-  // RPCs ship, use respond_v1 which mutates award lifecycle state visibly.
-  const onActivateContract = useCallback(
-    (c: ContractRow) => {
-      // Activate => mark related award accepted; if the contract has no linked
-      // award we still log the intent.
-      const awardId = (c.award_id as string | undefined) ?? c.id;
-      respondAwardMut
-        // E2 closure (P1 #6) — `response: 'accept'` is RPC-canonical
-        // (backend `marketplace_award_respond_v1` schema).
-        .mutateAsync({ award_id: awardId, response: 'accept' })
-        .then(() => pushToast(fill(t('marketplace.toast.activated'), { id: contractNoOf(c) || c.id }), 'good'))
-        .catch(() => pushToast(t('marketplace.toast.activationFailed'), 'danger'));
-    },
-    [respondAwardMut, t],
-  );
-
-  const onRenegotiateContract = useCallback(
-    (c: ContractRow) => {
-      // Renegotiate is a draft-side action; reuse award_respond as the canonical
-      // mutation seam (response='reject' opens negotiation flow).
-      const awardId = (c.award_id as string | undefined) ?? c.id;
-      respondAwardMut
-        // E2 closure (P1 #6) — `response: 'reject'` + `reason: 'renegotiate_terms'`
-        // are RPC-canonical (backend `marketplace_award_respond_v1` schema).
-        .mutateAsync({
-          award_id: awardId,
-          response: 'reject',
-          reason: 'renegotiate_terms',
-        })
-        .then(() => pushToast(fill(t('marketplace.toast.renegotiated'), { id: contractNoOf(c) || c.id }), 'info'))
-        .catch(() => pushToast(t('marketplace.toast.renegotiationFailed'), 'danger'));
-    },
-    [respondAwardMut, t],
-  );
-
-  const onTerminateContract = useCallback(
-    (c: ContractRow) => {
-      const awardId = (c.award_id as string | undefined) ?? c.id;
-      respondAwardMut
-        // E2 closure (P1 #6) — `response: 'cancel'` + `reason: 'contract_terminated'`
-        // are RPC-canonical (backend `marketplace_award_respond_v1` schema).
-        .mutateAsync({
-          award_id: awardId,
-          response: 'cancel',
-          reason: 'contract_terminated',
-        })
-        .then(() => pushToast(fill(t('marketplace.toast.terminated'), { id: contractNoOf(c) || c.id }), 'danger'))
-        .catch(() => pushToast(t('marketplace.toast.terminationFailed'), 'danger'));
-    },
-    [respondAwardMut, t],
-  );
-
   // Refresh reputation: canonical signature is (participant_profile_id UUID).
   // Pass null to refresh the full set; backend treats null as "all visible".
   const onRefreshReputation = useCallback(() => {
@@ -1323,6 +1284,15 @@ export function MarketplaceModule() {
       .then(() => pushToast(t('marketplace.toast.reputationRefreshed'), 'good'))
       .catch(() => pushToast(t('marketplace.toast.reputationRefreshFailed'), 'danger'));
   }, [refreshReputationMut, t]);
+
+  /** The requester takes an award back while the partner has not answered. */
+  const canTakeBack = (award: AwardRow) =>
+    award.status === 'pending_acceptance' && tenantId != null && award.requester_organization_id === tenantId;
+  /** The contract runs and this organization is one of its two sides. */
+  const runsForUs = (contract: ContractRow) =>
+    RUNNING_CONTRACT.includes(contract.status ?? '') &&
+    tenantId != null &&
+    [contract.requester_organization_id, contract.supplier_organization_id].includes(tenantId);
 
   function openCancelAwardModal(award: AwardRow) {
     let reason = '';
@@ -1766,6 +1736,18 @@ export function MarketplaceModule() {
               }}
             />
           ) : null}
+          {canTakeBack(a) ? (
+            <Button
+              label={t('marketplaceContracts.withdrawAward.open')}
+              iconName="close"
+              kind="danger"
+              capability={CAP.MARKETPLACE_AWARDS_WRITE}
+              onClick={() => {
+                drawer.close();
+                setLifecycle({ kind: 'award', id: a.id, name: partnerName(awardParticipantId) });
+              }}
+            />
+          ) : null}
         </div>
       </div>
     );
@@ -1880,49 +1862,6 @@ export function MarketplaceModule() {
             disabled={openDisputeMut.isPending}
             onClick={() => openContractDisputeModal(c)}
           />
-          {/* E2 closure (P1 #1) — Activate / Renegotiate / Terminate button
-            visibility derives from canonical
-            `marketplace_contract_status.metadata.allowed_actions`. The literal
-            `=== 'draft'` enum compare is replaced with metadata membership.
-            Missing canonical row → button hidden (fail-closed). */}
-          {(() => {
-            const statusRow = c.status ? lookupRow('marketplace_contract_status', c.status) : null;
-            const allowedActions = (statusRow?.metadata?.['allowed_actions'] as string[] | undefined) ?? [];
-            const showActivate = allowedActions.includes('activate');
-            const showRenegotiate = allowedActions.includes('renegotiate');
-            const showTerminate = allowedActions.includes('terminate');
-            return (
-              <>
-                {showActivate ? (
-                  <Button
-                    label={t('marketplace.action.activate')}
-                    iconName="check"
-                    kind="primary"
-                    capability={CAP.MARKETPLACE_WRITE}
-                    onClick={() => onActivateContract(c)}
-                  />
-                ) : null}
-                {showRenegotiate ? (
-                  <Button
-                    label={t('marketplace.action.renegotiate')}
-                    iconName="edit"
-                    kind="ghost"
-                    capability={CAP.MARKETPLACE_WRITE}
-                    onClick={() => onRenegotiateContract(c)}
-                  />
-                ) : null}
-                {showTerminate ? (
-                  <Button
-                    label={t('marketplace.action.terminate')}
-                    iconName="close"
-                    kind="danger"
-                    capability={CAP.MARKETPLACE_WRITE}
-                    onClick={() => onTerminateContract(c)}
-                  />
-                ) : null}
-              </>
-            );
-          })()}
         </div>
       </div>
     );
@@ -3002,11 +2941,21 @@ export function MarketplaceModule() {
                   icon: 'close',
                   kind: 'danger',
                   capability: CAP.MARKETPLACE_WRITE,
-                  // Only the partner can turn an award down; the server has no way for the requester to take it back.
+                  // Only the partner can turn an award down.
                   hidden: (row) =>
                     (tenantId != null && row.requester_organization_id === tenantId) ||
+                    ANSWERED_AWARD.includes(row.status ?? '') ||
                     actionNotAllowed('marketplace_award_status', row.status, 'cancel'),
                   onClick: (row) => openCancelAwardModal(row),
+                },
+                {
+                  label: t('marketplaceContracts.withdrawAward.open'),
+                  icon: 'close',
+                  kind: 'danger',
+                  capability: CAP.MARKETPLACE_AWARDS_WRITE,
+                  hidden: (row) => !canTakeBack(row),
+                  onClick: (row) =>
+                    setLifecycle({ kind: 'award', id: row.id, name: partnerName(awardParticipantIdOf(row)) }),
                 },
               ]}
             />
@@ -3024,31 +2973,21 @@ export function MarketplaceModule() {
                 `/network/marketplace?tab=contracts&focus=${encodeURIComponent(r.id)}`
               }
               rowActions={[
+                // A partner's answer starts a contract, so there is nothing to start by hand.
                 {
-                  label: t('marketplace.action.activate'),
-                  icon: 'check',
-                  kind: 'primary',
-                  capability: CAP.MARKETPLACE_WRITE,
-                  hidden: (row) =>
-                    actionNotAllowed('marketplace_contract_status', row.status, 'activate'),
-                  onClick: (row) => onActivateContract(row),
-                },
-                {
-                  label: t('marketplace.action.renegotiate'),
+                  label: t('marketplaceContracts.change.open'),
                   icon: 'edit',
-                  capability: CAP.MARKETPLACE_WRITE,
-                  hidden: (row) =>
-                    actionNotAllowed('marketplace_contract_status', row.status, 'renegotiate'),
-                  onClick: (row) => onRenegotiateContract(row),
+                  capability: CAP.MARKETPLACE_CONTRACTS_WRITE,
+                  hidden: (row) => !runsForUs(row),
+                  onClick: (row) => setLifecycle({ kind: 'change', id: row.id }),
                 },
                 {
-                  label: t('marketplace.action.terminate'),
+                  label: t('marketplaceContracts.end.open'),
                   icon: 'close',
                   kind: 'danger',
-                  capability: CAP.MARKETPLACE_WRITE,
-                  hidden: (row) =>
-                    actionNotAllowed('marketplace_contract_status', row.status, 'terminate'),
-                  onClick: (row) => onTerminateContract(row),
+                  capability: CAP.MARKETPLACE_CONTRACTS_WRITE,
+                  hidden: (row) => !runsForUs(row),
+                  onClick: (row) => setLifecycle({ kind: 'end', id: row.id }),
                 },
               ]}
             />
@@ -3119,6 +3058,15 @@ export function MarketplaceModule() {
 
       {drawer.node}
       {modal.node}
+      {lifecycle?.kind === 'award' ? (
+        <WithdrawAwardDialog awardId={lifecycle.id} name={lifecycle.name} onClose={() => setLifecycle(null)} />
+      ) : null}
+      {lifecycle?.kind === 'change' ? (
+        <ChangeContractDialog contractId={lifecycle.id} onClose={() => setLifecycle(null)} />
+      ) : null}
+      {lifecycle?.kind === 'end' ? (
+        <EndContractDialog contractId={lifecycle.id} onClose={() => setLifecycle(null)} />
+      ) : null}
       {awarding ? (
         <AwardFromList
           requestId={awarding.request_id}

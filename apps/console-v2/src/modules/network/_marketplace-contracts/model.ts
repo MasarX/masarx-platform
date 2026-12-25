@@ -55,7 +55,7 @@ export const reversalOf = (work: Json): Json => record(record(work.metadata).set
 export function paymentState(work: Json, contract: Json, disputes: Json[]): PaymentState {
   const status = text(work.status);
   if (status === 'settled') return 'paid';
-  if (text(reversalOf(work).reversed_at)) return 'reversed';
+  if (text(work.settlement_reversed_at) || text(reversalOf(work).reversed_at)) return 'reversed';
   if (status !== 'completed') return 'waiting';
   if (disputes.some(isOpenDispute)) return 'disputed';
   return text(contract.settlement_mode_key) === 'auto_recorded_internal' ? 'ready' : 'manual';
@@ -111,7 +111,10 @@ export function milestonesOf(room: Json, workName: (work: Json) => string): Mile
     { key: 'awarded', at: text(award.created_at) },
     { key: 'accepted', at: text(award.accepted_at) },
     { key: 'activated', at: text(contract.activated_at) },
-    { key: 'cancelled', at: text(contract.cancelled_at) },
+    {
+      key: text(contract.status) === 'terminated' ? 'ended' : 'cancelled',
+      at: text(contract.cancelled_at),
+    },
     ...packages.flatMap((entry) => {
       const work = packages.length > 1 ? workName(entry) : undefined;
       return [

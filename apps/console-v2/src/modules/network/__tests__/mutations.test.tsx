@@ -14,6 +14,7 @@ import { renderWithProviders } from '@/test/render';
 import * as apiMod from '@/lib/api';
 import { BranchesModule } from '../branches';
 import { ZonesModule } from '../zones';
+import * as contractsMod from '@/lib/data-source/marketplace-contracts';
 import { MarketplaceModule } from '../marketplace';
 
 beforeEach(() => {
@@ -131,32 +132,31 @@ describe('MarketplaceModule · Phase C2 mutation wiring', () => {
     expect(args?.participant_profile_id).toBeNull();
   });
 
-  it('Activate / Renegotiate / Terminate contract route through marketplace_award_respond_v1', async () => {
+  it('asks for a change and ends a contract on the contract itself, never through the award answer', async () => {
     const user = userEvent.setup();
     const respondSpy = vi.spyOn(apiMod, 'marketplace_award_respond_v1');
+    const endSpy = vi.spyOn(contractsMod, 'marketplace_contract_terminate_v1');
     renderWithProviders(<MarketplaceModule />, {
-      capabilities: ['marketplace.read', 'marketplace.write'],
+      capabilities: ['marketplace.read', 'marketplace_contracts.read', 'marketplace_contracts.write'],
     });
 
-    // Wait for the tab bar to render (contracts tab is initially hidden until
-    // the marketplace_contracts query resolves; W18-2 unified the legacy
-    // `marketplace_contracts_v2` alias onto the canonical key).
-    const tabContracts = await screen.findByTestId('marketplace-tab-contracts');
-    await user.click(tabContracts);
+    await user.click(await screen.findByTestId('marketplace-tab-contracts'));
+    const row = (await screen.findByText('CTR-2026-Q2-NQL-014')).closest('tr') as HTMLElement;
+    await user.click(within(row).getByRole('button', { name: /Row actions/ }));
+    expect(await screen.findByRole('option', { name: /Ask for a change/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Activate|Renegotiate|Terminate/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: /End contract/ }));
 
-    const kebabs = await screen.findAllByRole('button', { name: /Row actions/ });
-    await user.click(kebabs[0]!);
-    const renegotiateOpt = await screen.findByRole('option', { name: /Renegotiate/ });
-    await user.click(renegotiateOpt);
-
-    await waitFor(() => {
-      expect(respondSpy).toHaveBeenCalled();
-    });
-    const args = respondSpy.mock.calls[0]?.[0] as
-      | { response?: string; award_id?: string }
-      | undefined;
-    expect(['accept', 'reject', 'cancel']).toContain(args?.response);
-    expect(args?.award_id).toBeTruthy();
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'End contract' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Write a reason.');
+    expect(endSpy).not.toHaveBeenCalled();
+    await user.type(within(dialog).getByRole('textbox', { name: /Reason/ }), 'No vans left');
+    await user.click(within(dialog).getByRole('button', { name: 'End contract' }));
+    await waitFor(() =>
+      expect(endSpy.mock.calls[0]?.[0]).toEqual({ contract_id: 'mctr_702', reason: 'No vans left' }),
+    );
+    expect(respondSpy).not.toHaveBeenCalled();
   });
 });
 

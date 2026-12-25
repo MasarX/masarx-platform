@@ -38,9 +38,9 @@ describe('MarketplaceModule', () => {
     expect(await screen.findByTestId('marketplace-tab-contracts')).toHaveAttribute('aria-selected', 'true');
     const table = await screen.findByRole('table');
     await user.click(await within(table).findByText('CTR-2026-Q2-SMS-007'));
-    // An expired contract has nothing left to renegotiate or end.
+    // An expired contract has nothing left to change or end.
     expect(await screen.findByRole('button', { name: 'Open dispute' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Terminate' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /End contract|Ask for a change/ })).not.toBeInTheDocument();
   });
 
   it.each([

@@ -105,12 +105,11 @@ export function SettlementsTab() {
       const room = roomById.get(contractId);
       const loaded = room && records(room.work_packages).find((candidate) => candidate.id === id);
       const recorded = batches.get(id) ?? [];
-      const reversal = recorded.find(isReversedBatch);
       const state: PaymentState = loaded
         ? paymentState(loaded, record(room.contract), records(room.disputes))
         : text(entry.status) === 'settled'
           ? 'paid'
-          : reversal
+          : text(entry.settlement_reversed_at) || recorded.some(isReversedBatch)
             ? 'reversed'
             : 'done';
       const amount = loaded ? workAmount(loaded, room) : null;
@@ -118,7 +117,8 @@ export function SettlementsTab() {
         .map((batch) => text(batch.created_at))
         .sort()
         .at(-1);
-      const at = latest || text(entry.completed_at) || text(entry.created_at);
+      const at =
+        latest || text(entry.settlement_reversed_at) || text(entry.completed_at) || text(entry.created_at);
       const title =
         text(record(loaded?.summary).title) ||
         text(requests.get(text(entry.request_id))?.title) ||
@@ -167,7 +167,7 @@ export function SettlementsTab() {
     );
   }
   if (loading) return <StateView kind="loading" />;
-  // Titles and the reversal date come from the other two lists; the work list alone decides what is here.
+  // Titles and the settlement date come from the other two lists; the work list alone decides what is here.
   if (workQuery.isError) {
     return (
       <StateView

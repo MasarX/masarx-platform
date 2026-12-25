@@ -71,6 +71,10 @@ export function historyOf(workspace: Rec): HistoryEntry[] {
     add(award.created_at, 'awarded', award.supplier_organization_id, award.award_reason);
     add(award.accepted_at, 'accepted', award.supplier_organization_id);
     add(award.rejected_at, 'rejected', award.supplier_organization_id);
+    if (award.status === 'revoked') {
+      const { withdrawn_at: at, withdraw_reason: reason } = rec(award.metadata);
+      add(at, 'awardWithdrawn', award.supplier_organization_id, reason);
+    }
   }
   for (const work of recs(workspace.work_packages)) {
     add(work.materialized_at, 'workStarted', work.supplier_organization_id);
