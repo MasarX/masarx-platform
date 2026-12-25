@@ -18,6 +18,7 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { dateTimeInputValueInZone, zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { readLegacyResourceFocus } from '@/lib/legacy-routes';
 import { useUrlSource } from '@/lib/url-params';
 import {
@@ -701,11 +702,14 @@ function BasketEditForm({
   onClose: () => void;
   onSubmit: (args: { basket_id: string; patch: Record<string, unknown> }) => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, timeZone } = useI18n();
   const [zoneId, setZoneId] = useState(row.zone_id ?? '');
   const [basketType, setBasketType] = useState(row.basket_type ?? '');
   const [capacity, setCapacity] = useState(row.capacity_count == null ? '' : String(row.capacity_count));
-  const [expiresAt, setExpiresAt] = useState(row.expires_at ?? '');
+  // Shown and typed in the tenant's zone. Null until edited, so an untouched expiry is never sent back.
+  const storedExpiry = row.expires_at ? dateTimeInputValueInZone(new Date(row.expires_at), timeZone) : '';
+  const [typedExpiry, setTypedExpiry] = useState<string | null>(null);
+  const expiresAt = typedExpiry ?? storedExpiry;
   const [notice, setNotice] = useState<string | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -721,8 +725,14 @@ function BasketEditForm({
       const capacityValue = parseOptionalPositiveInteger(t('baskets.fields.capacity'), capacity, t);
       if (capacityValue !== (row.capacity_count ?? null)) patch.capacity_count = capacityValue;
 
-      const expiresValue = expiresAt.trim() || null;
-      if (expiresValue !== (row.expires_at ?? null)) patch.expires_at = expiresValue;
+      if (expiresAt !== storedExpiry) {
+        const expiresValue = expiresAt ? zonedDateTimeInputToUtc(expiresAt, timeZone) : null;
+        if (expiresAt && !expiresValue) {
+          setNotice(t('baskets.edit.invalidExpiry'));
+          return;
+        }
+        patch.expires_at = expiresValue;
+      }
 
       if (Object.keys(patch).length === 0) {
         setNotice(t('baskets.edit.noChanges'));
@@ -788,9 +798,9 @@ function BasketEditForm({
           id="basket-edit-expiry"
           className="dt-inline-input"
           aria-label={t('baskets.aria.expiresAt')}
-          placeholder="2026-05-05T12:00:00Z"
+          type="datetime-local"
           value={expiresAt}
-          onChange={(event) => setExpiresAt(event.target.value)}
+          onChange={(event) => setTypedExpiry(event.target.value)}
         />
       </div>
       <p className="state__hint" style={{ marginTop: 8 }}>

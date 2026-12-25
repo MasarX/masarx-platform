@@ -18,6 +18,8 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Shipment create, Portal roles | `sender_user` and `client_admin` hold `shipments.create`. It adds a shipment in the caller's own client or sender scope with recipient, address and cash on delivery. Another sender, another client, another tenant, an inactive sender and a tenant-scoped holder are denied. It gives no edit, amend, cancel, status change or delete. Recipient details entered for a sender are kept separate from other senders' entries for the same phone number. | [Portal sender create pgTAP][portal-create] |
 | Shipment file import, Portal roles | `shipments.create` also accepts a file of shipments. Client and sender come from the session. Columns for status, tracking number, owner and record ids are ignored, and rows only add shipments. A caller reaches only the runs it prepared; another person's run, saved tenant mappings and every other import resource are denied. | [Portal import pgTAP][portal-import] |
 | Sender scope | The signed-in sender sees its shipments and their linked recipients, origin and destination addresses and shipment actions. The fixture excludes another sender's linked rows. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
+| Shipment recipient | `shipment_set_recipient_v1` needs `shipments.write` and the caller's shipment scope, plus `recipients.write` to create a recipient. It refuses `anon`, recipients of another tenant or client, recipients a sender cannot see, and shipments locked for amendment. | [Shipment recipient pgTAP][shipment-recipient] |
+| Pickup window | `pickup_request_reschedule_v1` needs `shipments.write` in the tenant of the request, as creating a pickup request does. It refuses `anon`, client and sender users, another tenant, requests that are no longer open, and requests in a wave that has started. | [Pickup reschedule pgTAP][pickup-reschedule] |
 
 ## Operational data and privileged callers
 
@@ -77,6 +79,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [manual-resolve]: ../../supabase/tests/pgtap/0zd_manual_review_resolve_capability.sql
 [manual-rls]: ../../tests/integration/rls-manual-review.test.js
 [ops-rls]: ../../tests/integration/security/rls-coverage.test.js
+[pickup-reschedule]: ../../supabase/tests/pgtap/0zz_pickup_request_reschedule_v1.sql
 [portal-create]: ../../supabase/tests/pgtap/0zz_portal_sender_shipment_create_v1.sql
 [portal-import]: ../../supabase/tests/pgtap/0zz_portal_shipment_import_permission.sql
 [postgrest]: ../../tests/integration/security/api-schema-boundary.test.js
@@ -90,6 +93,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [sender-change-request]: ../../supabase/tests/pgtap/0zz_shipment_change_request_sender_v1.sql
 [sensitive-rls]: ../../tests/integration/rls-sensitive-configs.test.js
 [shipment-acl]: ../../supabase/tests/pgtap/rls_shipments.sql
+[shipment-recipient]: ../../supabase/tests/pgtap/0zz_shipment_set_recipient_v1.sql
 [shipment-rls]: ../../tests/integration/rls-policies.test.js
 [storage-keys]: ../../supabase/tests/pgtap/0zz_canonical_storage_keys_v1.sql
 [storage-policies]: ../../supabase/tests/pgtap/014_storage_policies.sql

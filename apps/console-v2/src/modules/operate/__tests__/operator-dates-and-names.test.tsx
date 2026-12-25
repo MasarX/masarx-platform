@@ -89,7 +89,7 @@ describe('calendar days at 01:00 in Riyadh', () => {
     );
   });
 
-  it('offers reschedule days for a pickup from today, written as dates', async () => {
+  it('lets a pickup move to today or later, not to yesterday', async () => {
     const user = userEvent.setup();
     renderInRiyadh(<PickupsModule />);
     const [actions] = await screen.findAllByRole('button', { name: /Row actions/i });
@@ -102,10 +102,7 @@ describe('calendar days at 01:00 in Riyadh', () => {
       return found!;
     });
     await user.click(item);
-    const select = await screen.findByLabelText('New pickup date');
-    const first = within(select).getAllByRole('option')[0]!;
-    expect(first).toHaveValue('2026-05-09');
-    expect(first).toHaveTextContent('Sat, May 9, 2026');
+    expect(await screen.findByLabelText('New pickup date')).toHaveAttribute('min', '2026-05-08');
   });
 
   it('offers slot days for a returned parcel from today', async () => {

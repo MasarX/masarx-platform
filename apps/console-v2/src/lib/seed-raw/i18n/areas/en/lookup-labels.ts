@@ -241,6 +241,9 @@ const messages = {
     missing: 'Missing',
     registration: 'Registration',
     historical: 'Historical',
+    queued: 'Queued',
+    rendering: 'Rendering',
+    succeeded: 'Succeeded',
   },
 };
 

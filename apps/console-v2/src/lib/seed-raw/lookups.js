@@ -1983,6 +1983,15 @@ export const lookups = {
     { value: 'revoked', label: 'Revoked', tone: 'neutral', rank: 40 },
   ],
 
+  // label_job_status — public.label_jobs.status itself, per
+  // 202601211800_lookup_contracts_domain_enums.sql.
+  label_job_status: [
+    { value: 'pending',     label: 'Pending',     tone: 'info',   rank: 10, is_default: true },
+    { value: 'in_progress', label: 'In progress', tone: 'warn',   rank: 20 },
+    { value: 'succeeded',   label: 'Succeeded',   tone: 'good',   rank: 30 },
+    { value: 'failed',      label: 'Failed',      tone: 'danger', rank: 40 },
+  ],
+
   // label_render_job_status — operator-facing filter labels used by
   // platform/labels.tsx print-queue chips. Each row carries the backend
   // label_jobs.status values it matches so the UI stays lookup-driven while
@@ -2460,6 +2469,7 @@ export const lookup_definitions = [
   // (supabase/migrations/202605020800_w50_console_v2_status_filter_lookup_seeds.sql).
   { category: 'mobile_attestation_status', owner_role: 'engineering', approval_policy: 'tier_1', is_mutable: false, description: 'Mobile device attestation lifecycle (trusted/pending/failed/revoked).' },
   { category: 'label_render_job_status', owner_role: 'engineering', approval_policy: 'tier_1', is_mutable: false, description: 'Label render job pipeline state (queued/rendering/completed/failed).' },
+  { category: 'label_job_status', owner_role: 'engineering', approval_policy: 'tier_1', is_mutable: false, description: 'Label job lifecycle status.' },
   { category: 'label_type', owner_role: 'operations', approval_policy: 'tier_2', is_mutable: true, description: 'Label design and label_jobs target taxonomy consumed by Console V2 label design publishing.' },
   { category: 'label_reprint_reason', owner_role: 'operations', approval_policy: 'tier_1', is_mutable: false, description: 'Label reprint reason taxonomy consumed by Console V2 label reprint flows.' },
   { category: 'kpi_group', owner_role: 'product', approval_policy: 'tier_1', is_mutable: false, description: 'KPI grouping taxonomy mirroring kpi_definitions.definition.group (operations/marketplace/integrations/workflows).' },
