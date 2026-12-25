@@ -295,7 +295,7 @@ const signIn: OrganizationSettingEditor = {
             dir="ltr"
             rows={4}
             spellCheck={false}
-            placeholder="example.com"
+            placeholder={t('platformOrganizationSettings.domainsPlaceholder')}
             value={draft.domains}
             onChange={(event) => onChange({ domains: event.target.value })}
           />
