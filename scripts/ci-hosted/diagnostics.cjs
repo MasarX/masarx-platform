@@ -30,12 +30,15 @@ function redactEmailsAndOpaqueValues(text) {
 
   // Keep query delimiters outside the mailbox. Each domain scan stops before the next @ or %,
   // and each mailbox run is marked once, even when it contains many encoded separators.
+  const encodedAt = /%(?:25)*40/g;
   for (const match of text.matchAll(/[\p{L}\p{M}\p{N}_.!#$%'*+^`{|}~-]+/gu)) {
     const run = match[0];
     const end = match.index + run.length;
     let until = 0;
-    for (let at = run.indexOf('%40', 1); at >= 0; at = run.indexOf('%40', at + 3)) {
-      emailDomain.lastIndex = match.index + at + 3;
+    // Each further encoding of the percent sign inserts another 25. Keep offsets in the original text.
+    encodedAt.lastIndex = 1;
+    while (encodedAt.test(run)) {
+      emailDomain.lastIndex = match.index + encodedAt.lastIndex;
       if (emailDomain.test(text)) until = emailDomain.lastIndex;
     }
     if (text[end] === '@') {
@@ -232,12 +235,28 @@ function redactSqlArguments(text) {
   return clean + text.slice(cursor);
 }
 
+function redactSql(text) {
+  return redactSqlArguments(redactRolePasswords(text).replace(bindParameters, '$1[REDACTED]'));
+}
+
+function redactAssignments(text) {
+  return text.replace(/(?<![\w.-])(?=[\w.-]*?(?:key|token|password|passwd|secret|credential|authorization|cookie|session(?:_?id)?|sid|jwt|(?:db|database)_?url|connection_?string|dsn))([\w.-]+["']?\s*(?:=>|[:=|│])\s*)(?:\[REDACTED(?:_[A-Z]+)?\]|"(?:\\.|[^"\\])*"|'(?:\\.|''|[^'\\])*'|[^\s,;|│\[\]{}()]+)/gi, '$1[REDACTED]');
+}
+
 function environmentSecrets(env = process.env) {
   return Object.entries(env).filter(([key, value]) => credentialName.test(key) && typeof value === 'string' && value.length >= 8).map(([, value]) => value);
 }
 function sanitize(value, secrets = environmentSecrets()) {
   let text = String(value ?? '').replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
-  text = redactSqlArguments(redactRolePasswords(text).replace(bindParameters, '$1[REDACTED]'));
+  // Check disjoint bodies once, without recursion. Leave the closing quote available as
+  // another start when a stray quote or empty literal precedes a quoted statement.
+  if (text.includes("''")) {
+    text = text.replace(/'([^']*''(?:''|[^'])*)(?=')/g, (literal, body) => {
+      const statement = body.replaceAll("''", "'");
+      return redactAssignments(redactSql(statement)) === statement ? literal : "'[REDACTED]";
+    });
+  }
+  text = redactSql(text);
   for (const secret of [...secrets].filter(Boolean).sort((a, b) => b.length - a.length)) text = text.split(secret).join('[REDACTED]');
   // A JWT or credential name could start at many places inside one run of name characters. Each rule
   // starts only at the run's first place (a lookbehind), finds its start with a lookahead that cannot backtrack and
@@ -247,8 +266,8 @@ function sanitize(value, secrets = environmentSecrets()) {
     .replace(/\bhttps?:\/\/[^\s/@][^\s/@:]*:[^\s/@]+@[^\s<>"'`]+/gi, '[REDACTED_CONNECTION]')
     .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9_+/=.-]+/gi, '[REDACTED_AUTH]')
     .replace(/(?<![\w-])(?=([\w-]*?)\beyJ)\1eyJ[\w-]*\.[\w-]+\.[\w-]+/g, '$1[REDACTED_JWT]')
-    .replace(/\b(?:sb_(?:secret|publishable)_|gh[pousr]_|github_pat_|sk[-_](?:live_|test_|proj-)?)[A-Za-z0-9_-]+/g, '[REDACTED_TOKEN]')
-    .replace(/(?<![\w.-])(?=[\w.-]*?(?:key|token|password|passwd|secret|credential|authorization|cookie|session(?:_?id)?|sid|jwt|(?:db|database)_?url|connection_?string|dsn))([\w.-]+["']?\s*(?:=>|[:=|│])\s*)(?:\[REDACTED(?:_[A-Z]+)?\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;|│\[\]{}()]+)/gi, '$1[REDACTED]')
+    .replace(/\b(?:sb_(?:secret|publishable)_|gh[pousr]_|github_pat_|sk[-_](?:live_|test_|proj-)?)[A-Za-z0-9_-]+/g, '[REDACTED_TOKEN]');
+  text = redactAssignments(text)
     .replace(/([?&](?:[^=\s&?]*(?:key|token|password|secret|credential|signature|sig))=)[^\s&#"']+/gi, '$1[REDACTED]');
   return redactEmailsAndOpaqueValues(text);
 }
