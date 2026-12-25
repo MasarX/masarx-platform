@@ -162,3 +162,11 @@ describe("resolveMobileV2NavigationTargetId", () => {
     ).toBe("mobile-settlements");
   });
 });
+
+test.each([
+  ["the vehicle and safety checks", "mobile-pre-shift-checklist"],
+  ["the cleaning check", "mobile-cleaning"],
+  ["the vehicle photos", "mobile-kyc-vehicle-photos"],
+])("a driver sent to %s from the pre-shift screen stays there", (_name, tabId) => {
+  expect(resolveMobileV2ActiveTabOrDefault(tabId, [item("mobile-tasks", true), item("mobile-pre-shift")])).toBe(tabId);
+});

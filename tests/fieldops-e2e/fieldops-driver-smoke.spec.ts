@@ -495,8 +495,10 @@ test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] 
     throw error;
   }
   await phase(info, 'today-isolation', async () => {
-    const card = page.getByRole('button', { name: 'Continue to stop 1' });
-    await expect(card.getByText(driver.trackingNumber, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', {
+      name: EN_STRINGS.today.continueA11y.replace('{seq}', '1'), exact: true,
+    })).toBeVisible();
+    await expect(page.getByText(driver.trackingNumber, { exact: true })).toBeVisible();
     await expect(page.getByText(other.trackingNumber, { exact: true })).toHaveCount(0);
   }, evidence);
 });
@@ -1337,7 +1339,7 @@ test('a returned stop and its audit record persist after reload', { tag: hosted 
         evidence.proof = result;
 
         // Finish the current page's returns read before matching the reload's RPC.
-        await expect(page.getByText('Latest return saved', { exact: true })).toBeVisible();
+        await expect(page.getByText(EN_STRINGS.returnsScreen.latestReturnSaved, { exact: true })).toBeVisible();
 
         mkdirSync(artifactDir(), { recursive: true });
         for (const locale of ['en', 'ar'] as const) {
@@ -1395,7 +1397,8 @@ async function openProofStop(page: Page, driver: Driver) {
 async function visibleProof(page: Page, checklist: ProofCheckpoint[], complete: boolean) {
   for (const item of checklist) {
     const status = item.status === 'done' ? EN_STRINGS.home.counter_done : EN_STRINGS.home.counter_pending;
-    const name = `${item.label}, ${status}`;
+    const label = Object.entries(EN_STRINGS.stop.proofItem).find(([key]) => key === item.key)?.[1] ?? item.label;
+    const name = `${label}, ${status}`;
     if (complete) {
       if (item.status === 'done') {
         await expect(page.locator(`[aria-label=${JSON.stringify(name)}]`)).toBeVisible();
@@ -2179,13 +2182,14 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
     && response.request().postDataJSON().p_events?.some((event: { event_type?: string }) => event.event_type === 'mobile_boot');
   const openOutbox = async () => {
     await page.getByRole('button', { name: AR_STRINGS.shell.openMenu, exact: true }).click();
-    await page.getByRole('link', { name: copy.title, exact: true }).click();
+    // The menu shows the name the server's navigation gives this screen.
+    await page.getByRole('link', { name: 'صندوق الصادر', exact: true }).click();
     await expect(sync).toBeVisible();
   };
   const assertOutbox = async (pending: boolean) => {
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
-    const count = pending ? 'نشطة واحدة' : header.outboxQueued.replace('{count}', '٠');
+    const count = pending ? header.outboxActiveOne : header.outboxQueued.replace('{count}', '٠');
     await expect(page.getByText(header.outboxSub.replace('{outbox}', count)
       .replace('{network}', header.online), { exact: true })).toBeVisible();
     await expect(page.getByLabel(copy.connectivityStatusA11y.replace('{status}', copy.connectivity.online), {
@@ -2417,9 +2421,10 @@ test.describe('Arabic COD closeout', () => {
       const reconRead = routeRead(reconciliationReadRpc);
       const menu = page.getByRole('button', { name: shell.openMenu, exact: true });
       const appBar = page.getByRole('heading').filter({ has: menu });
-      const open = async (title: string) => {
+      // The menu shows the name the server's navigation gives each screen.
+      const open = async (title: string, menuName = title) => {
         await menu.click();
-        await page.getByRole('link', { name: title, exact: true }).click();
+        await page.getByRole('link', { name: menuName, exact: true }).click();
         await expect(appBar.getByText(title, { exact: true })).toBeVisible();
       };
       const decisions = `FROM public.decision_log WHERE organization_id = $1
@@ -2508,14 +2513,14 @@ test.describe('Arabic COD closeout', () => {
             expect(await responseRow(initialCash)).toMatchObject({ ...collected, latest_drop: null });
 
             const assertLedger = async () => {
-              await open(titles.codLedger);
+              await open(titles.codLedger, 'سجل الدفع عند الاستلام');
               const collectedMetric = page.getByText(codLedger.collected, { exact: true }).locator('..');
               await expect(collectedMetric.getByText(localizedAmount, { exact: true })).toBeVisible();
               const stop = page.getByText(driver.trackingNumber, { exact: true }).locator('../..');
               await expect(stop.getByText(compactAmount, { exact: true })).toBeVisible();
             };
             await assertLedger();
-            await open(titles.cashDrop);
+            await open(titles.cashDrop, 'إيداع النقد');
             await expect(page.getByText(safeLocation, { exact: true })).toBeVisible();
             await expect(page.getByRole('button', { name: cashDrop.submit, exact: true })).toBeDisabled();
             await page.getByRole('button', { name: cashDrop.resetToExpected, exact: true }).click();
@@ -2618,7 +2623,7 @@ test.describe('Arabic COD closeout', () => {
               await assertLedger();
               await expect(page.getByText(codLedgerCard.handoffSaved, { exact: true })).toBeVisible();
               await capture('cod-ledger');
-              await open(titles.cashDrop);
+              await open(titles.cashDrop, 'إيداع النقد');
               await expect(page.getByText(cashDrop.latestSaved, { exact: true })).toBeVisible();
               await expect(page.getByText(cashDrop.savedAmountAndState
                 .replace('{amount}', isolatedAmount).replace('{state}', codLedgerCard.handoffStates.balanced),
