@@ -762,4 +762,48 @@ $function$;
 REVOKE ALL ON FUNCTION public.compute_fieldops_wallet_summary_v1(uuid, uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.compute_fieldops_wallet_summary_v1(uuid, uuid, text) TO service_role;
 
+-- The sealed list of what ui_rpc_executor may do names the shipment trigger function granted above.
+DO $receipt$
+DECLARE
+  v_seal text := obj_description('public.marketplace_review_readback_state_v1'::regclass, 'pg_class');
+  v_digest text;
+  v_before jsonb;
+  v_after jsonb;
+  v_added jsonb;
+BEGIN
+  LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO v_digest FROM public.marketplace_review_readback_state_v1;
+  IF v_digest IS NULL OR v_seal IS DISTINCT FROM 'marketplace_review_readback_state_v1:sha256:' || v_digest THEN
+    RAISE EXCEPTION 'Privilege receipt integrity mismatch';
+  END IF;
+  SELECT value INTO STRICT v_before FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before';
+  SELECT value INTO STRICT v_after FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';
+  SELECT jsonb_agg(jsonb_build_object('object_kind', 'function', 'object_id', signature::regprocedure::oid,
+      'privilege', 'EXECUTE', 'column_name', NULL) ORDER BY signature::regprocedure::oid)
+    INTO v_added
+    FROM unnest(ARRAY['public.driver_work_from_shipment_v1()']) signature;
+
+  INSERT INTO public.marketplace_review_readback_state_v1(key, value)
+  VALUES ('driver_earnings_v1', jsonb_build_object('predecessor_seal', v_seal,
+    'plan_before', v_before, 'plan_after', v_after, 'added', v_added));
+  UPDATE public.marketplace_review_readback_state_v1 SET value = (
+    SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name')
+    FROM jsonb_array_elements(value || v_added) entry
+  ) WHERE key IN ('plan_before', 'plan_after');
+
+  IF (SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
+        FROM public.ui_rpc_executor_privilege_plan_v1() p)
+     IS DISTINCT FROM (SELECT value FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after') THEN
+    RAISE EXCEPTION 'Unexpected privilege change for driver earnings';
+  END IF;
+
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO v_digest FROM public.marketplace_review_readback_state_v1;
+  EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
+    'marketplace_review_readback_state_v1:sha256:' || v_digest);
+END;
+$receipt$;
+
 COMMIT;
