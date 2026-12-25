@@ -66,7 +66,7 @@ const BASELINE_CHUNK_BUDGETS = {
   'bwip-js-': 890,
   'dispatch-': 90,
   'label-canvas-': 332,
-  'maplibre-gl-': 1050,
+  'maplibre-gl-': 1054, // Emitted size of maplibre-gl 6.22.0.
   'pdf-preview-': 430,
   'shipments-': 113,
   'supabase-auth-client-': 63_104 / 1024, // Exact emitted size from the hosted live build for #629.
