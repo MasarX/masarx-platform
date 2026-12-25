@@ -620,18 +620,6 @@ export function useShipmentSetRecipient() {
 // (CommsTab "Send now" orphan-toast). Invalidates the shipment-scoped
 // `comms_attempts` registry so the drawer's Comms tab re-reads after enqueue
 // and reflects the new `queued` row.
-export function useEnqueueCommsAttempt() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: api.enqueue_comms_attempt_v1,
-    onSettled: (_data, _error, vars) => qc.invalidateQueries({ queryKey: qk.commsChannel(vars.shipment_id) }),
-    onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: ['list', 'comms_attempts'] });
-      if (vars.shipment_id) qc.invalidateQueries({ queryKey: qk.resource('shipments', vars.shipment_id) });
-    },
-  });
-}
-
 export function useShipmentBatchOp() {
   const qc = useQueryClient();
   return useMutation({

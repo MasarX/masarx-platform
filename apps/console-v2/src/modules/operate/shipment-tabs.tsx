@@ -1,7 +1,7 @@
 // Shipment drawer tabs that load only when an operator opens them (evidence, boxes, baskets,
 // recipient, COD, route, tasks and comms), so the shipments page chunk stays small.
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { DataTable } from '@/components/DataTable';
@@ -17,7 +17,6 @@ import {
   useShipmentOperationOptions,
   useResolveSettings,
   useTransitionTask,
-  useEnqueueCommsAttempt,
   useRecipientUpdate,
 } from '@/lib/queries';
 import { useCapability } from '@/lib/identity';
@@ -889,6 +888,18 @@ export function TasksTab({ shipment }: { shipment: Shipment }) {
       ]}
     />
   );
+}
+
+function useEnqueueCommsAttempt() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.enqueue_comms_attempt_v1,
+    onSettled: (_data, _error, vars) => qc.invalidateQueries({ queryKey: qk.commsChannel(vars.shipment_id) }),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ['list', 'comms_attempts'] });
+      if (vars.shipment_id) qc.invalidateQueries({ queryKey: qk.resource('shipments', vars.shipment_id) });
+    },
+  });
 }
 
 export function CommsTab({ shipment }: { shipment: Shipment }) {
