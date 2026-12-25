@@ -261,13 +261,13 @@
       "pull_request_p95_minutes": 0.55
     },
     "unit": {
-      "measured_at": "2026-12-25",
-      "runs": 68,
+      "measured_at": "2026-12-14",
+      "runs": 25,
       "status": "sampled",
-      "p95_minutes": 11.85,
-      "max_minutes": 11.95,
-      "pull_request_p95_minutes": 11.85,
-      "reason": "Sampled across 68 first-attempt pull request single-shard (1/1) runs of the full suite, including Lint, from 2026-12-24 23:00 UTC. Two of them (runs 51688394298 and 51690080583) were stopped by the 7-minute Run subject limit, so their durations are lower bounds. The slowest job took 717 seconds against a 12-minute job limit.",
+      "p95_minutes": 7.766667,
+      "max_minutes": 7.85,
+      "pull_request_p95_minutes": 5.533333,
+      "reason": "Sampled across 25 first-attempt merge-group single-shard (1/1) runs with Lint and 16 non-draft PR two-shard runs.",
       "pre_lint_unit_sample": {
         "runs": 25,
         "p95_minutes": 4.4,
@@ -615,7 +615,7 @@
           "step_p95_seconds": {
             "Run subject": 418
           },
-          "basis": "Nearest-rank p95 across the same 68 pull request runs, measured directly on the single Unit Jest shard. Runs that tested only affected files and runs with a failing test are left out. Two runs cut off at 420 and 421 seconds are included as lower bounds."
+          "basis": "Nearest-rank p95 across 68 first-attempt pull request runs since 2026-12-24 23:00 UTC, measured directly on the single Unit Jest shard. Runs that tested only affected files and runs with a failing test are left out. Two runs cut off by the 7-minute step limit (51688394298 at 420 seconds, 51690080583 at 421 seconds) are included as lower bounds."
         },
         "pull_request": {
           "runs": 16,
