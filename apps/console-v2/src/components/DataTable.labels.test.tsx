@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 import * as api from '@/lib/api';
+import { Chip } from './Chip';
 import { DataTable } from './DataTable';
 
 const LABELS = {
@@ -59,5 +60,61 @@ describe('DataTable group and sort names', () => {
   it.each(['en', 'ar'] as const)('uses the text a rendered column shows in %s', (locale) => {
     const { container } = renderWithProviders(table(locale, 'area_key'), { locale });
     expect(heads(container)).toEqual([LABELS[locale].area + AREA[locale]]);
+  });
+});
+
+describe('DataTable row names', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const ID = '3f0c9a52-7d1e-4b86-9c55-0a1b2c3d4e5f';
+  const rowLabel = (root: HTMLElement) => root.querySelector('tbody tr')?.getAttribute('aria-label');
+  const open = (
+    locale: 'en' | 'ar',
+    row: Record<string, unknown>,
+    entityKind: string,
+    columns: Parameters<typeof DataTable>[0]['columns'],
+  ) =>
+    renderWithProviders(<DataTable columns={columns} rows={[row]} entityKind={entityKind} onRowClick={() => {}} />, {
+      locale,
+    }).container;
+
+  it.each([
+    ['en', 'shipment', 'Open shipment AWB-1'],
+    ['ar', 'shipment', 'فتح الشحنة AWB-1'],
+    ['en', 'users', 'Open user AWB-1'],
+    ['en', 'import_jobs', 'Open AWB-1'],
+    ['ar', 'import_jobs', 'فتح AWB-1'],
+  ] as const)('names a row in %s for %s', (locale, kind, label) => {
+    expect(rowLabel(open(locale, { id: ID, awb: 'AWB-1' }, kind, [{ key: 'awb', label: 'AWB' }]))).toBe(label);
+  });
+
+  it.each([
+    ['en', 'Open Card payment'],
+    ['ar', 'فتح دفع بالبطاقة'],
+  ] as const)('falls back to the first text the row shows in %s', (locale, label) => {
+    const shown = locale === 'ar' ? 'دفع بالبطاقة' : 'Card payment';
+    const columns = [
+      { key: 'id', label: 'ID' },
+      { key: 'note', label: 'Note' },
+      { key: 'kind', label: 'Kind', render: () => <span><Chip label={shown} /></span> },
+      { key: 'status', label: 'Status' },
+    ];
+    expect(rowLabel(open(locale, { id: ID, note: null, kind: 'card_payment', status: 'x' }, 'finance_event', columns))).toBe(label);
+  });
+
+  it.each([
+    ['en', 'Open In transit'],
+    ['ar', /^فتح [\u0600-\u06FF ]+$/],
+  ] as const)('reads a lookup cell by its label in %s', (locale, label) => {
+    vi.spyOn(api, 'getLookups').mockReturnValue([{ value: 'in_transit', label: 'In transit' }] as ReturnType<typeof api.getLookups>);
+    const columns = [{ key: 'status', label: 'Status', lookup: 'shipment_status' }];
+    expect(rowLabel(open(locale, { id: ID, status: 'in_transit' }, 'finance_event', columns))).toMatch(label);
+  });
+
+  it.each([
+    ['en', 'Open record'],
+    ['ar', 'فتح السجل'],
+  ] as const)('never reads out an id when the row shows no words in %s', (locale, label) => {
+    expect(rowLabel(open(locale, { id: ID }, 'finance_event', [{ key: 'id', label: 'ID' }]))).toBe(label);
   });
 });

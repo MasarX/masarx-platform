@@ -756,7 +756,7 @@ test('Story 11 - Users invite - tenant operator is created through backend-backe
     timeout: 10_000,
   });
   await expect(page).toHaveURL(/\/platform\/users/);
-  const invitedRow = page.getByRole('row', { name: new RegExp(`Open users ${email}`) });
+  const invitedRow = page.getByRole('row', { name: new RegExp(`Open user ${email}`) });
   await expect(invitedRow).toContainText(email, { timeout: 10_000 });
   await expect(invitedRow).toContainText(/Invited/i);
   const drawer = page.getByTestId('users-drawer');

@@ -32,6 +32,7 @@
 // and renders the overlay nodes inside its wrapper.
 
 import {
+  isValidElement,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -369,6 +370,39 @@ function getLookupRow(category: string, value: unknown): LookupEntry | null {
   } catch {
     return null;
   }
+}
+
+// Keys that hold a name people use, in order; the first one a row fills names it.
+const ROW_NAME_KEYS = [
+  'tracking_number',
+  'tracking',
+  'awb',
+  'client_reference_number',
+  'reference_number',
+  'reference',
+  'display_name',
+  'provider_name',
+  'name',
+  'title',
+  'email',
+];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function firstFilled(row: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+// The words in rendered cell content; a Chip and similar components carry theirs in `label`.
+function nodeText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join('');
+  if (!isValidElement<{ children?: ReactNode; label?: ReactNode }>(node)) return '';
+  return nodeText(node.props.children ?? node.props.label);
 }
 
 function isInteractiveRowTarget(target: HTMLElement): boolean {
@@ -765,34 +799,11 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     [applySort, applyFilters, rows]
   );
 
-  const displayReferenceForRow = useCallback((row: T): string | null => {
-    const source = row as Record<string, unknown>;
-    const keys = [
-      'tracking_number',
-      'tracking',
-      'awb',
-      'client_reference_number',
-      'reference_number',
-      'reference',
-      'display_name',
-      'provider_name',
-      'name',
-      'title',
-      'email',
-      'slug',
-      'code',
-      'key',
-      'label',
-      'provider_id',
-      'operation_name',
-    ];
-    for (const key of keys) {
-      const value = source[key];
-      if (typeof value === 'string' && value.trim()) return value.trim();
-      if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-    }
-    return null;
-  }, []);
+  const displayReferenceForRow = useCallback(
+    (row: T): string | null =>
+      firstFilled(row, [...ROW_NAME_KEYS, 'slug', 'code', 'key', 'label', 'provider_id', 'operation_name']),
+    []
+  );
 
   // ---------- Universal default actions (must be appended after caller's) ----------
 
@@ -1712,19 +1723,39 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   // ---------- Render: a single row ----------
 
+  // The row's own name, else the first text it shows, for screen readers; never an internal id it does not show.
+  function rowName(r: T, cols: Array<DataTableColumn<T>>): string | null {
+    const own = firstFilled(r, ROW_NAME_KEYS);
+    if (own) return own;
+    for (const c of cols) {
+      const row = c.lookup && !c.render && !formatters[c.key] ? getLookupRow(c.lookup, r[c.key]) : null;
+      const shown = row
+        ? localizedLookupLabel(c.lookup!, row, locale)
+        : c.searchText?.(r) || nodeText(renderCellContent(c, r));
+      const text = shown.replace(/\s+/g, ' ').trim();
+      if (/[\p{L}\p{N}]/u.test(text) && !UUID.test(text)) return text;
+    }
+    return null;
+  }
+
+  function openRowLabel(r: T, cols: Array<DataTableColumn<T>>): string {
+    const name = rowName(r, cols) ?? t('shell.table.record');
+    const kind = entityKind ? t(`shell.table.entity.${entityKind}`, '') : '';
+    return kind ? fill(t('shell.table.openRow'), { kind, id: name }) : fill(t('shell.table.openNamed'), { name });
+  }
+
   function renderRow(r: T, i: number, cols: Array<DataTableColumn<T>>): ReactNode {
     const k = rowKeyOf(r, i);
     const trClass = [getRowClass?.(r) || '', selected.has(k) ? 'is-selected' : '']
       .filter(Boolean)
       .join(' ');
     const canOpenRow = typeof onRowClick === 'function';
-    const rowLabel = displayReferenceForRow(r) ?? k;
     return (
       <tr
         key={k}
         className={trClass || undefined}
         tabIndex={canOpenRow ? 0 : undefined}
-        aria-label={canOpenRow ? fill(t('shell.table.openRow'), { kind: entityKind ?? t('shell.table.record'), id: rowLabel }) : undefined}
+        aria-label={canOpenRow ? openRowLabel(r, cols) : undefined}
         onClick={(e) => {
           // Mirror the demo guard: don't trigger row-click on form/action interactions.
           const target = e.target as HTMLElement;
