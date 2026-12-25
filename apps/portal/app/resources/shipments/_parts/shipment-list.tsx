@@ -26,6 +26,7 @@ import { saveShipmentLabels } from "./label-files";
 import {
   detailSearch,
   isLate,
+  lateRules,
   shipmentList,
   SHIPMENT_VIEW_KEYS,
   viewFilters,
@@ -206,6 +207,7 @@ export function ShipmentList() {
             filters: viewFilters(view),
             count: counts[view] ?? (arrived && !counts.loading ? undefined : null),
           })),
+          { key: "late", label: t("views.late"), rules: lateRules(today) },
         ]}
         filters={[
           {
