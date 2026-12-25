@@ -67,8 +67,13 @@ SELECT is((SELECT metadata FROM public.support_cases WHERE subject = 'forged'), 
   'a client case keeps only the tracking number of its linked shipment');
 SELECT results_eq($$SELECT priority, sla_minutes, sla_due_at::text, request_source FROM public.support_cases WHERE subject = 'forged'$$,
   $$VALUES ('medium', NULL::int, NULL::text, NULL::text)$$, 'a client sets neither priority, deadline nor request source');
-SELECT is(public.create_support_case_v1(jsonb_build_object('client_id', pg_temp.id('client'), 'subject', 'forged', 'idempotency_key', 'pct-1'))->>'support_case_id',
-  (SELECT value->>'support_case_id' FROM seen WHERE step = 'client_case'), 'a repeated client request returns the same case');
+CREATE FUNCTION pg_temp.again(p_patch jsonb DEFAULT '{}') RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT public.create_support_case_v1(jsonb_build_object('client_id', pg_temp.id('client'), 'subject', 'same request', 'priority', 'medium', 'channel', 'in_app',
+    'resource_type', 'shipment', 'resource_id', (SELECT id FROM public.shipments WHERE tracking_number = 'PCSOWN1'), 'idempotency_key', 'pct-2') || p_patch) $f$;
+INSERT INTO seen SELECT 'again', pg_temp.again();
+SELECT is(pg_temp.again()->>'support_case_id', (SELECT value->>'support_case_id' FROM seen WHERE step = 'again'), 'a repeated client request returns the same case');
+SELECT throws_ok(format('SELECT pg_temp.again(%L)', patch), '23505', 'create_support_case_v1: idempotency_key_conflict', 'the same key is refused with ' || patch)
+  FROM unnest(ARRAY['{"subject":"other"}', '{"resource_type":null,"resource_id":null}', '{"channel":"email"}']) patch;
 SELECT lives_ok($$SELECT public.send_support_message_v1(jsonb_build_object('support_case_id', (SELECT id FROM public.support_cases WHERE subject = 'case client'),
   'direction', 'inbound', 'channel', 'in_app', 'body', 'client words', 'metadata', jsonb_build_object('request_outcome', 'applied')))$$, 'a client answers on its case');
 SELECT is((SELECT metadata FROM public.support_messages WHERE body = 'client words'), '{}'::jsonb, 'message metadata from a client is dropped');
@@ -85,6 +90,9 @@ SELECT throws_ok(format('SELECT public.%I(%L::jsonb)', fn, jsonb_build_object('s
 SELECT throws_ok(format('SELECT public.%I(%L::jsonb)', fn, jsonb_build_object('support_case_ids', jsonb_build_array(gen_random_uuid()), 'assigned_to', pg_temp.id('u_client'))),
   '42501', NULL, 'a client cannot run ' || fn) FROM unnest(ARRAY['bulk_resolve_support_cases_v1', 'bulk_assign_support_cases_v1']) fn;
 SELECT throws_ok($$INSERT INTO public.support_cases (organization_id, client_id, status, priority) VALUES (pg_temp.id('org'), pg_temp.id('client'), 'open', 'medium')$$, '42501', NULL, 'a client cannot insert a case directly');
+SELECT throws_ok(format('SELECT api.tabular_import_prepare_v1(%L::jsonb)', jsonb_build_object('resource_key', 'support_cases', 'scope_context', jsonb_build_object('client_id', pg_temp.id('client')))), '42501', 'tabular import: support imports are for staff', 'a client cannot import cases');
+SELECT throws_ok($$SELECT api.tabular_import_prepare_v1('{"resource_key":"support_messages"}')$$, '42501', 'tabular import: support imports are for staff', 'nor messages');
+SELECT lives_ok(format('SELECT api.tabular_import_prepare_v1(%L::jsonb)', jsonb_build_object('resource_key', 'shipments', 'scope_context', jsonb_build_object('client_id', pg_temp.id('client')))), 'while its own shipment import still opens');
 SELECT is((api.ui_list_resource_v1('support_users')->>'total')::int, 0, 'a client sees no staff in the support people list');
 RESET ROLE;
 
@@ -127,6 +135,7 @@ RESET ROLE;
 SELECT pg_temp.act(pg_temp.id('u_ops'));
 SET LOCAL ROLE authenticated;
 SELECT lives_ok($$SELECT public.create_support_case_v1(jsonb_build_object('client_id', pg_temp.id('client'), 'subject', 'staff case', 'priority', 'high', 'sla_minutes', 30, 'metadata', jsonb_build_object('source', 'phone')))$$, 'staff still set priority, deadline and metadata');
+SELECT lives_ok($$SELECT api.tabular_import_prepare_v1('{"resource_key":"support_cases"}')$$, 'and still import cases');
 SELECT results_eq($$SELECT priority, sla_minutes, request_source FROM public.support_cases WHERE subject = 'staff case'$$, $$VALUES ('high', 30, 'phone')$$, 'and they are kept');
 RESET ROLE;
 SET LOCAL ROLE anon;

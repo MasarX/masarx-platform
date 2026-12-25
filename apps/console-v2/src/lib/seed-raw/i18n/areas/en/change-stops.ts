@@ -21,6 +21,7 @@ const messages = {
       shipment_return_already_open: 'This shipment already has an open return.',
       shipment_return_already_completed: 'This shipment has already been returned.',
       operation_not_finished: 'The change has not finished. The request is still open; try again soon.',
+      request_closed: 'This request was closed without a decision, so it can no longer be decided.',
     },
   },
 };

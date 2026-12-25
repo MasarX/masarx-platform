@@ -152,7 +152,11 @@
       "address_required": "Enter the street and the city.",
       "reference_in_use": "This client reference is already on another shipment. Use a different one.",
       "pickup_request_disabled": "Your delivery company does not take pickup requests here.",
-      "invalid_request": "Something here is not accepted. Check it and try again."
+      "invalid_request": "Something here is not accepted. Check it and try again.",
+      "idempotency_key_conflict": "This request was already sent with other details. Refresh the list to see the pickup.",
+      "window_too_long": "This time range is too long. Choose an earlier end.",
+      "account_inactive": "This account is suspended, so it cannot ask for or move pickups. Ask your delivery company.",
+      "sender_inactive": "This sender is suspended. Choose another sender."
     }
   },
   "move": {
@@ -180,7 +184,9 @@
       "notice_too_short": "This is too soon. Choose a later time.",
       "too_far_ahead": "This is too far ahead. Choose an earlier day.",
       "window_required": "Choose when the pickup can start and end.",
-      "pickup_reschedule_disabled": "Your delivery company does not let you change pickup times here. Ask them."
+      "pickup_reschedule_disabled": "Your delivery company does not let you change pickup times here. Ask them.",
+      "window_too_long": "This time range is too long. Choose an earlier end.",
+      "account_inactive": "This account is suspended, so it cannot ask for or move pickups. Ask your delivery company."
     }
   }
 }

@@ -63,6 +63,11 @@ SELECT is(pg_temp.ask(patch) #>> '{error,code}', code, code) FROM (VALUES
   (jsonb_build_object('window_start_at', now() - interval '1 hour'), 'window_in_past'),
   (jsonb_build_object('window_start_at', now() + interval '20 minutes'), 'notice_too_short'),
   (jsonb_build_object('window_start_at', now() + interval '90 days', 'window_end_at', now() + interval '91 days'), 'too_far_ahead'),
+  ('{"window_end_at":"9999-12-31T00:00:00Z"}', 'too_far_ahead'),
+  (jsonb_build_object('window_start_at', now() + interval '29 days 23 hours', 'window_end_at', now() + interval '30 days 1 hour'), 'too_far_ahead'),
+  (jsonb_build_object('window_end_at', now() + interval '3 days'), 'window_too_long'),
+  ('{"idempotency_key":"same-key","client_reference_number":"PCP-REF","box_count":4}', 'idempotency_key_conflict'),
+  ('{"idempotency_key":"same-key","client_reference_number":"PCP-REF","origin_address":{"line1":"Street 2","city":"Riyadh"}}', 'idempotency_key_conflict'),
   ('{"box_count":0}', 'box_count_invalid'), ('{"box_count":"x"}', 'invalid_request'), ('{"idempotency_key":""}', 'idempotency_key_required'),
   ('{"origin_address":{"line1":"Street"}}', 'address_required')) v(patch, code);
 SELECT throws_ok(format('SELECT pg_temp.ask(%L::jsonb)', jsonb_build_object('sender_id', pg_temp.id('sibling'))), '42501', 'portal_pickup: sender_denied', 'a sender cannot ask for a sibling');
@@ -73,6 +78,7 @@ SELECT is(pg_temp.move(pg_temp.ship('sender'), '{"idempotency_key":"move-1","rea
 SELECT is(pg_temp.move(pg_temp.ship('sender'), '{"reason":" "}') #>> '{error,code}', 'reason_required', 'a move needs a reason');
 SELECT is(pg_temp.move(pg_temp.ship('sender'), jsonb_build_object('window_start_at', now() + interval '10 minutes')) #>> '{error,code}', 'notice_too_short', 'the notice applies to a move');
 SELECT is(pg_temp.move(gen_random_uuid()) #>> '{error,code}', 'pickup_request_not_found', 'a missing pickup is not found');
+SELECT is(pg_temp.move(pg_temp.ship('sender'), '{"window_end_at":"9999-12-31T00:00:00Z"}') #>> '{error,code}', 'too_far_ahead', 'the end of a move is limited');
 RESET ROLE;
 SELECT results_eq($$SELECT organization_id, client_id, sender_id, tracking_number = 'FORGED', metadata->>'source', metadata ? 'status', box_count FROM public.shipments WHERE id = pg_temp.ship('sender')$$,
   $$SELECT pg_temp.id('org'), pg_temp.id('client'), pg_temp.id('sender'), FALSE, 'portal', FALSE, 3$$, 'scope comes from the session, and other fields are ignored');
@@ -114,6 +120,29 @@ SET LOCAL ROLE anon;
 SELECT throws_ok($$SELECT public.portal_pickup_request_v1('{}')$$, '42501', NULL, 'anon cannot ask');
 SELECT throws_ok($$SELECT public.portal_pickup_reschedule_v1('{}')$$, '42501', NULL, 'anon cannot move');
 RESET ROLE;
+
+-- Suspended sender, then suspended client.
+UPDATE public.senders SET status = 'suspended' WHERE id = pg_temp.id('sender');
+SELECT pg_temp.act(pg_temp.id('u_sender'));
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.ask() #>> '{error,code}', 'account_inactive', 'a suspended sender asks for no pickup');
+SELECT is(pg_temp.move(pg_temp.ship('sender')) #>> '{error,code}', 'account_inactive', 'and moves none');
+RESET ROLE;
+SELECT pg_temp.act(pg_temp.id('u_client'));
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.ask(jsonb_build_object('sender_id', pg_temp.id('sender'))) #>> '{error,code}', 'sender_inactive', 'its client cannot ask for it either');
+SELECT is(pg_temp.ask()->>'ok', 'true', 'but still asks for itself');
+RESET ROLE;
+UPDATE public.senders SET status = 'active' WHERE id = pg_temp.id('sender');
+UPDATE public.clients SET status = 'suspended' WHERE id = pg_temp.id('client');
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.ask() #>> '{error,code}', 'account_inactive', 'a suspended client asks for no pickup');
+RESET ROLE;
+SELECT pg_temp.act(pg_temp.id('u_sender'));
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.ask() #>> '{error,code}', 'account_inactive', 'nor does a sender of a suspended client');
+RESET ROLE;
+UPDATE public.clients SET status = 'active' WHERE id = pg_temp.id('client');
 
 -- A pickup that is done, and the tenant policy off.
 UPDATE public.shipments SET status = 'in_transit' WHERE id = pg_temp.ship('client');

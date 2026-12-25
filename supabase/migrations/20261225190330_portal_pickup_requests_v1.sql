@@ -6,7 +6,7 @@ BEGIN;
 SET LOCAL search_path TO public, workflow_handlers, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
--- 1) Policy: portal.request_enabled, reschedule_enabled, min_notice_minutes, max_days_ahead.
+-- 1) Policy: portal.request_enabled, reschedule_enabled, min_notice_minutes, max_days_ahead, max_window_minutes.
 CREATE OR REPLACE FUNCTION public.pickup_policy_default_v1()
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -64,7 +64,8 @@ BEGIN
       'request_enabled', TRUE,
       'reschedule_enabled', TRUE,
       'min_notice_minutes', 60,
-      'max_days_ahead', 30
+      'max_days_ahead', 30,
+      'max_window_minutes', 1440
     )
   );
 END;
@@ -100,7 +101,8 @@ $policy$;
 CREATE OR REPLACE FUNCTION public.portal_pickup_scope_v1(
   OUT organization_id uuid,
   OUT client_id uuid,
-  OUT sender_id uuid
+  OUT sender_id uuid,
+  OUT is_active boolean
 )
  LANGUAGE plpgsql
  STABLE
@@ -114,11 +116,11 @@ BEGIN
     RAISE EXCEPTION 'portal_pickup: authentication_required' USING ERRCODE = '42501';
   END IF;
   IF v_scope = 'client' THEN
-    SELECT c.id INTO client_id
+    SELECT c.id, c.status = 'active' INTO client_id, is_active
       FROM public.clients c
      WHERE c.id = public.current_user_client_id() AND c.organization_id = public.current_user_org_id();
   ELSIF v_scope = 'sender' THEN
-    SELECT s.client_id, s.id INTO client_id, sender_id
+    SELECT s.client_id, s.id, c.status = 'active' AND s.status = 'active' INTO client_id, sender_id, is_active
       FROM public.senders s
       JOIN public.clients c ON c.id = s.client_id
      WHERE s.id = public.current_user_sender_id() AND c.organization_id = public.current_user_org_id();
@@ -146,6 +148,7 @@ AS $function$
            'reschedule_enabled', bool_and(public.public_tracking_bool_v1(policy.value, ARRAY['portal','reschedule_enabled'], TRUE)),
            'min_notice_minutes', max(public.public_tracking_int_v1(policy.value, ARRAY['portal','min_notice_minutes'], 60, 0, 43200)),
            'max_days_ahead', min(public.public_tracking_int_v1(policy.value, ARRAY['portal','max_days_ahead'], 30, 1, 365)),
+           'max_window_minutes', min(public.public_tracking_int_v1(policy.value, ARRAY['portal','max_window_minutes'], 1440, 15, 10080)),
            'settings_version_ids', jsonb_agg(DISTINCT policy.settings_version_id) FILTER (WHERE policy.settings_version_id IS NOT NULL)
          )
     FROM (VALUES
@@ -169,8 +172,10 @@ AS $function$
     WHEN p_start < workflow_now() THEN 'window_in_past'
     WHEN p_start < workflow_now() + make_interval(mins => (p_policy->>'min_notice_minutes')::int)
       THEN 'notice_too_short'
-    WHEN p_start > workflow_now() + make_interval(days => (p_policy->>'max_days_ahead')::int)
+    WHEN p_end > workflow_now() + make_interval(days => (p_policy->>'max_days_ahead')::int)
       THEN 'too_far_ahead'
+    WHEN p_end - p_start > make_interval(mins => (p_policy->>'max_window_minutes')::int)
+      THEN 'window_too_long'
   END;
 $function$;
 REVOKE ALL ON FUNCTION public.portal_pickup_window_refusal_v1(jsonb, timestamptz, timestamptz) FROM PUBLIC, anon, authenticated, service_role;
@@ -194,6 +199,7 @@ DECLARE
   v_boxes INT;
   v_reference TEXT;
   v_address JSONB;
+  v_request_hash TEXT;
   v_refusal TEXT;
   v_claims TEXT;
   v_claim_role TEXT;
@@ -225,6 +231,15 @@ BEGIN
     RAISE EXCEPTION 'portal_pickup: sender_denied' USING ERRCODE = '42501';
   END IF;
 
+  -- The same rule as a shipment import: a suspended client or sender creates no new work.
+  IF v_scope.is_active IS NOT TRUE THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'account_inactive'));
+  ELSIF v_sender_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.senders s WHERE s.id = v_sender_id AND s.client_id = v_scope.client_id AND s.status = 'active'
+  ) THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'sender_inactive'));
+  END IF;
+
   IF v_key IS NULL THEN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'idempotency_key_required'));
   ELSIF v_boxes NOT BETWEEN 1 AND 10000 THEN
@@ -245,15 +260,20 @@ BEGIN
   -- One key belongs to one client or sender, so the same key from somebody else is a new request.
   v_key := 'portal-pickup:' || encode(digest(
     v_scope.client_id::text || ':' || COALESCE(v_scope.sender_id::text, 'client') || ':' || v_key, 'sha256'), 'hex');
+  v_request_hash := encode(digest(jsonb_build_array(
+    v_sender_id, extract(epoch FROM v_start), extract(epoch FROM v_end), v_boxes, v_reference, v_address
+  )::text, 'sha256'), 'hex');
   PERFORM pg_advisory_xact_lock(hashtextextended(v_key, 0));
-  SELECT s.id, s.tracking_number, s.status INTO v_shipment
+  SELECT s.id, s.tracking_number, s.status, s.metadata #>> '{pickup_request,request_hash}' AS request_hash INTO v_shipment
     FROM public.shipments s
    WHERE s.organization_id = v_scope.organization_id
      AND s.client_id = v_scope.client_id
      AND s.service_type = 'pickup'
      AND s.metadata #>> '{pickup_request,idempotency_key}' = v_key
    LIMIT 1;
-  IF v_shipment.id IS NOT NULL THEN
+  IF v_shipment.id IS NOT NULL AND v_shipment.request_hash IS DISTINCT FROM v_request_hash THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'idempotency_key_conflict'));
+  ELSIF v_shipment.id IS NOT NULL THEN
     RETURN jsonb_build_object('ok', TRUE, 'created', FALSE, 'already_processed', TRUE,
       'shipment_id', v_shipment.id, 'tracking_number', v_shipment.tracking_number, 'status', v_shipment.status);
   END IF;
@@ -283,7 +303,7 @@ BEGIN
     'client_reference_number', v_reference,
     'origin_address', v_address,
     'idempotency_key', v_key,
-    'metadata', jsonb_build_object('source', 'portal')
+    'metadata', jsonb_build_object('source', 'portal', 'pickup_request', jsonb_build_object('request_hash', v_request_hash))
   )));
   PERFORM set_config('request.jwt.claims', COALESCE(v_claims, ''), TRUE);
   PERFORM set_config('request.jwt.claim.role', COALESCE(v_claim_role, ''), TRUE);
@@ -342,6 +362,9 @@ DECLARE
   v_result JSONB;
 BEGIN
   SELECT * INTO v_scope FROM public.portal_pickup_scope_v1();
+  IF v_scope.is_active IS NOT TRUE THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'account_inactive'));
+  END IF;
 
   BEGIN
     v_id := NULLIF(v_input->>'pickup_request_id', '')::uuid;

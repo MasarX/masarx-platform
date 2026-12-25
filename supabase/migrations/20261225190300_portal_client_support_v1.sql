@@ -54,6 +54,7 @@ DECLARE
   v_idempotency_key TEXT;
   v_existing_id UUID;
   v_existing_scope TEXT;
+  v_request_hash TEXT;
   v_case_id UUID;
   v_correlation_id UUID := gen_random_uuid();
   v_resolution RECORD;
@@ -177,6 +178,11 @@ BEGIN
   END IF;
   v_idempotency_key := NULLIF(btrim(COALESCE(v_args->>'idempotency_key', '')), '');
 
+  -- What was asked, before the operator-only fields of a client or sender are dropped below.
+  v_request_hash := encode(digest(jsonb_build_array(
+    v_client_id, v_sender_id, v_resource_type, v_resource_id, v_subject, v_channel, v_priority, v_sla_minutes, v_metadata
+  )::text, 'sha256'), 'hex');
+
   -- Metadata drives workflow fields (request source and type, review task, requester channel), and
   -- the deadline and priority are the operator's. A client or sender sets none of them: the case
   -- keeps only the tracking number of the shipment that was authorised above.
@@ -242,6 +248,15 @@ BEGIN
     IF v_existing_id IS NOT NULL AND v_existing_scope IS NULL THEN
       RAISE EXCEPTION 'create_support_case_v1: support_case_scope_denied' USING ERRCODE = '42501';
     END IF;
+    -- The same key with other content is a different request. Cases saved before the hash was kept have none.
+    IF v_existing_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM public.support_case_events e
+       WHERE e.support_case_id = v_existing_id
+         AND e.event_type = 'support_case.created'
+         AND e.payload->>'request_hash' <> v_request_hash
+    ) THEN
+      RAISE EXCEPTION 'create_support_case_v1: idempotency_key_conflict' USING ERRCODE = '23505';
+    END IF;
     IF v_existing_id IS NOT NULL THEN
       RETURN jsonb_build_object(
         'ok', TRUE,
@@ -282,7 +297,7 @@ BEGIN
       'priority', v_priority,
       'channel', v_channel,
       'sla_minutes', v_sla_minutes
-    ),
+    ) || CASE WHEN v_idempotency_key IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('request_hash', v_request_hash) END,
     v_idempotency_key, 1,
     v_settings_resolution_id
   );
@@ -553,7 +568,31 @@ $function$;
 REVOKE ALL ON FUNCTION public.send_support_message_v1(jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.send_support_message_v1(jsonb) TO authenticated, service_role;
 
--- 4) The bulk actions belong to staff, so a client or sender is refused before any case is looked at.
+-- 4) File imports write cases and messages as the service, with any column. support.write opened them to staff only
+-- while clients and senders lacked it, so they are refused here. Their own shipment import is unchanged.
+CREATE OR REPLACE FUNCTION public.tabular_import_permission_v1(p_resource_key text, p_capability text, p_organization_id uuid)
+ RETURNS TABLE(capability text, scope_type text, scope_id uuid)
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_create_only BOOLEAN := public.shipment_import_create_only_v1(p_resource_key);
+BEGIN
+  IF p_capability LIKE 'support.%'
+     AND NOT public.request_role_is_service_v1()
+     AND public.current_user_scope_type() IN ('client', 'sender') THEN
+    RAISE EXCEPTION 'tabular import: support imports are for staff' USING ERRCODE = '42501';
+  END IF;
+  RETURN QUERY SELECT
+    CASE WHEN v_create_only AND p_capability = 'shipments.write' THEN 'shipments.create' ELSE p_capability END,
+    CASE WHEN v_create_only THEN public.current_user_scope_type() ELSE 'tenant' END,
+    CASE WHEN v_create_only THEN public.current_user_scope_id() ELSE p_organization_id END;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.tabular_import_permission_v1(text, text, uuid) FROM PUBLIC, anon, authenticated, service_role;
+
+-- 5) The bulk actions belong to staff, so a client or sender is refused before any case is looked at.
 CREATE OR REPLACE FUNCTION public.bulk_resolve_support_cases_v1(p_args jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql

@@ -85,7 +85,8 @@
       "slot_unavailable": "That day is no longer open. The change was not applied.",
       "shipment_write_required": "You can reject this request, but only someone who may change shipments can apply it.",
       "moved_on": "The shipment has moved on, so this can no longer be applied.",
-      "return_exists": "This shipment already has a return."
+      "return_exists": "This shipment already has a return.",
+      "request_closed": "This request was closed without a decision, so it can no longer be decided."
     },
     "applyErrors": {
       "zone_unmapped": "The last attempt did not work: the address is outside the delivery zones.",
