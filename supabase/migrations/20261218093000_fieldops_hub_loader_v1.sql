@@ -155,7 +155,8 @@ AS $$
       ON s.id = o.shipment_id AND s.client_id = o.client_id AND s.organization_id = o.organization_id
     WHERE o.organization_id = p_organization_id AND o.closed_at IS NULL
       AND o.created_at >= now() - INTERVAL '30 days'
-      AND s.status NOT IN ('delivered', 'cancelled')
+      -- A parcel scanned in after its delivery (a return) is still in the bay.
+      AND NOT COALESCE(s.status IN ('delivered', 'cancelled') AND s.status_updated_at > o.created_at, FALSE)
   ) ranked ON ranked.id = i.id
   WHERE (p_branch_ids IS NULL OR i.branch_id IS NULL OR i.branch_id = ANY(p_branch_ids))
     AND ranked.position > (

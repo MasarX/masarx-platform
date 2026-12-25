@@ -263,7 +263,7 @@ BEGIN
     '42501', NULL, 'a driver cannot scan parcels into a bay');
 
   EXECUTE 'SET LOCAL ROLE postgres';
-  UPDATE public.shipments SET status = 'delivered' WHERE id = ship_x;
+  UPDATE public.shipments SET status = 'delivered', status_updated_at = now() + INTERVAL '1 hour' WHERE id = ship_x;
   EXECUTE 'SET LOCAL ROLE authenticated';
   PERFORM pg_temp.act_as(loader_one, org_a);
   RETURN NEXT is(pg_temp.bay('B')->>'count', '0', 'a delivered parcel is no longer in its bay');
