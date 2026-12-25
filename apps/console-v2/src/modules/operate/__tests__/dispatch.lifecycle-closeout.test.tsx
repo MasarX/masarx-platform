@@ -505,7 +505,10 @@ describe('DispatchModule lifecycle wiring', () => {
     });
     expect(window.location.pathname).toBe('/operate/dispatch');
     expect(window.location.search).toBe('');
-    expect(await within(drawer).findByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
+    expect(await within(drawer).findByRole('tab', { name: 'Timeline' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     await expectShipmentContextRead(drawer, shipmentReadSpy);
     expect(document.querySelector('.pane')).not.toBeNull();
   });

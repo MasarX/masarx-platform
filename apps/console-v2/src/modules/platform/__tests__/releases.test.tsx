@@ -59,7 +59,10 @@ describe('ReleasesModule', () => {
 
   it('keeps publishing away from an organization user who can edit flags', async () => {
     const original = identity.useIdentity;
-    vi.spyOn(identity, 'useIdentity').mockImplementation(() => ({ ...original(), isPlatformUser: () => false }));
+    vi.spyOn(identity, 'useIdentity').mockImplementation(() => ({
+      ...original(),
+      isPlatformUser: () => false,
+    }));
     renderWithProviders(<ReleasesModule />, WRITE);
     await screen.findByTestId('release-rel_1_4_0');
     expect(screen.queryByRole('button', { name: 'New release' })).not.toBeInTheDocument();
@@ -69,8 +72,12 @@ describe('ReleasesModule', () => {
   it('publishes only once both languages are written', async () => {
     asPlatformStaff();
     const user = userEvent.setup();
-    const save = vi.spyOn(api, 'save_release_v1').mockResolvedValue({ ok: true, release_id: 'rel_new', updated_at: '2026-05-01T00:00:00Z' });
-    const status = vi.spyOn(api, 'set_release_status_v1').mockResolvedValue({ ok: true, release_id: 'rel_new' });
+    const save = vi
+      .spyOn(api, 'save_release_v1')
+      .mockResolvedValue({ ok: true, release_id: 'rel_new', updated_at: '2026-05-01T00:00:00Z' });
+    const status = vi
+      .spyOn(api, 'set_release_status_v1')
+      .mockResolvedValue({ ok: true, release_id: 'rel_new' });
     renderWithProviders(<ReleasesModule />, WRITE);
     await user.click(await screen.findByRole('button', { name: 'New release' }));
 
@@ -91,7 +98,9 @@ describe('ReleasesModule', () => {
       expect.objectContaining({
         version: '1.6.0',
         title_ar: 'الملصقات',
-        changes: [expect.objectContaining({ kind: 'new', area: 'console', title: 'New label size', flag_key: null })],
+        changes: [
+          expect.objectContaining({ kind: 'new', area: 'console', title: 'New label size', flag_key: null }),
+        ],
       }),
     );
   });
@@ -99,7 +108,9 @@ describe('ReleasesModule', () => {
   it('sends the version it opened, so a newer edit is not overwritten', async () => {
     asPlatformStaff();
     const user = userEvent.setup();
-    const save = vi.spyOn(api, 'save_release_v1').mockResolvedValue({ ok: true, release_id: 'rel_1_5_0', updated_at: 'later' });
+    const save = vi
+      .spyOn(api, 'save_release_v1')
+      .mockResolvedValue({ ok: true, release_id: 'rel_1_5_0', updated_at: 'later' });
     renderWithProviders(<ReleasesModule />, WRITE);
     await user.click(await screen.findByRole('tab', { name: 'Manage' }));
     await user.click(await screen.findByText('Pickup waves'));

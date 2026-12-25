@@ -30,7 +30,10 @@ it('closes with a message when the palette cannot load, then loads on the next o
 
   rerender(node(true));
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-  expect(pushToast).toHaveBeenCalledWith('This section could not load. Try again or reload the page.', 'danger');
+  expect(pushToast).toHaveBeenCalledWith(
+    'This section could not load. Try again or reload the page.',
+    'danger',
+  );
   expect(screen.queryByRole('dialog')).toBeNull();
 
   palette.fail = false;

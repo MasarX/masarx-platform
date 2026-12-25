@@ -10,20 +10,32 @@ type ListFilter = Record<string, unknown>;
 type FilterListOpts = Omit<api.ListOpts, 'filter'>;
 
 function chunksOf<V>(values: V[], size: number): V[][] {
-  return Array.from({ length: Math.ceil(values.length / size) }, (_, i) => values.slice(i * size, (i + 1) * size));
+  return Array.from({ length: Math.ceil(values.length / size) }, (_, i) =>
+    values.slice(i * size, (i + 1) * size),
+  );
 }
 
 export async function readRowsByIds<T>(resource: string, ids: string[]): Promise<T[]> {
   const readEach = (some: string[]) => Promise.all(some.map((id) => api.ui_get_resource_v1<T>(resource, id)));
-  const found = ids.length > 1 && ids.every((id) => RECORD_ID.test(id))
-    ? (await Promise.all(chunksOf(ids, IDS_PER_READ).map(async (some) => {
-        // One more than asked for, so a full answer is never mistaken for a cut one.
-        const list = await api.ui_list_resource_v1<T>(resource, { filter: { id: some }, page_size: some.length + 1 });
-        if (list.total > list.rows.length) return readEach(some);
-        const byId = new Map(list.rows.map((row) => [String((row as ListFilter).id).toLowerCase(), row]));
-        return some.map((id) => byId.get(id.toLowerCase()) ?? null);
-      }))).flat()
-    : await readEach(ids);
+  const found =
+    ids.length > 1 && ids.every((id) => RECORD_ID.test(id))
+      ? (
+          await Promise.all(
+            chunksOf(ids, IDS_PER_READ).map(async (some) => {
+              // One more than asked for, so a full answer is never mistaken for a cut one.
+              const list = await api.ui_list_resource_v1<T>(resource, {
+                filter: { id: some },
+                page_size: some.length + 1,
+              });
+              if (list.total > list.rows.length) return readEach(some);
+              const byId = new Map(
+                list.rows.map((row) => [String((row as ListFilter).id).toLowerCase(), row]),
+              );
+              return some.map((id) => byId.get(id.toLowerCase()) ?? null);
+            }),
+          )
+        ).flat()
+      : await readEach(ids);
   return found.filter((row) => row != null) as T[];
 }
 
@@ -36,7 +48,9 @@ async function readJoinedFilter<T>(
   opts: FilterListOpts | undefined,
 ): Promise<T[]> {
   if (values.length === 1) {
-    return (await api.ui_list_resource_complete<T>(resource, { ...opts, filter: { ...base, [key]: values[0] } })).rows;
+    return (
+      await api.ui_list_resource_complete<T>(resource, { ...opts, filter: { ...base, [key]: values[0] } })
+    ).rows;
   }
   const list = await api.ui_list_resource_v1<T>(resource, {
     ...opts,
@@ -46,9 +60,14 @@ async function readJoinedFilter<T>(
   if (list.total > list.rows.length) {
     // More rows than one page: read fewer records at a time. Paging a joined read instead could
     // drop rows, because the sort key alone does not fix the order of equal rows.
-    const parts = Math.min(values.length, Math.max(2, Math.ceil((2 * list.total) / Math.max(1, list.rows.length))));
+    const parts = Math.min(
+      values.length,
+      Math.max(2, Math.ceil((2 * list.total) / Math.max(1, list.rows.length))),
+    );
     const smaller = chunksOf(values, Math.ceil(values.length / parts));
-    return (await Promise.all(smaller.map((some) => readJoinedFilter<T>(resource, base, key, some, opts)))).flat();
+    return (
+      await Promise.all(smaller.map((some) => readJoinedFilter<T>(resource, base, key, some, opts)))
+    ).flat();
   }
   const place = new Map(values.map((value, index) => [value.toLowerCase(), index]));
   const placeOf = (row: T) => place.get(String((row as ListFilter)[key]).toLowerCase()) ?? values.length;
@@ -85,9 +104,13 @@ export async function readRowsByFilters<T>(
     const values = new Set([value as string]);
     joined.set(group, { base, key, values });
     reads.push(async () =>
-      (await Promise.all(
-        chunksOf([...values], IDS_PER_READ).map((some) => readJoinedFilter<T>(resource, base, key, some, opts)),
-      )).flat(),
+      (
+        await Promise.all(
+          chunksOf([...values], IDS_PER_READ).map((some) =>
+            readJoinedFilter<T>(resource, base, key, some, opts),
+          ),
+        )
+      ).flat(),
     );
   }
   return Promise.all(reads.map((read) => read()));

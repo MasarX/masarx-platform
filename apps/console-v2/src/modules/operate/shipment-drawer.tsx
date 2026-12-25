@@ -22,15 +22,16 @@ export function openShipmentContextDrawer(
   drawer.open({
     title: t('shipments.drawer.shipmentContext'),
     size: 'xl',
-    deepLink: options.deepLink === false
-      ? undefined
-      : `/operate/shipments?focus=${encodeURIComponent(shipmentId)}`,
+    deepLink:
+      options.deepLink === false ? undefined : `/operate/shipments?focus=${encodeURIComponent(shipmentId)}`,
     body: (
       <DeferredView load={loadShipmentPanel}>
         {({ ShipmentContextPanel }) => (
           <ShipmentContextPanel
             shipmentId={shipmentId}
-            fallbackShipment={options.fallbackShipment ? ({ ...options.fallbackShipment, id: shipmentId } as Shipment) : null}
+            fallbackShipment={
+              options.fallbackShipment ? ({ ...options.fallbackShipment, id: shipmentId } as Shipment) : null
+            }
             initialTab={options.initialTab ?? 'timeline'}
           />
         )}

@@ -18,7 +18,8 @@ function failureKey(error: unknown): string {
   const { code, name } = (error ?? {}) as { code?: unknown; name?: unknown };
   if (code === 'weak_password') return 'weak';
   if (code === 'same_password') return 'same';
-  if (code === 'session_not_found' || code === 'session_expired' || name === 'AuthSessionMissingError') return 'expired';
+  if (code === 'session_not_found' || code === 'session_expired' || name === 'AuthSessionMissingError')
+    return 'expired';
   return classifySignInError(error) === 'network' ? 'network' : 'failed';
 }
 
@@ -113,7 +114,13 @@ export function SetPassword({ email }: { email: string }) {
     <main
       className="page"
       data-testid="set-password"
-      style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: 'var(--paper-2)' }}
+      style={{
+        minHeight: '100vh',
+        display: 'grid',
+        placeItems: 'center',
+        padding: 24,
+        background: 'var(--paper-2)',
+      }}
     >
       <section
         style={{
@@ -125,7 +132,11 @@ export function SetPassword({ email }: { email: string }) {
           boxShadow: 'var(--shadow-soft)',
         }}
       >
-        <h1 ref={headingRef} tabIndex={-1} style={{ margin: 0, fontSize: 24, lineHeight: 1.2, outline: 'none' }}>
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          style={{ margin: 0, fontSize: 24, lineHeight: 1.2, outline: 'none' }}
+        >
           {text(step === 'done' ? 'doneTitle' : 'title')}
         </h1>
         <p style={{ margin: '8px 0 20px', color: 'var(--ink-2)' }}>
@@ -137,8 +148,16 @@ export function SetPassword({ email }: { email: string }) {
         </p>
         {step === 'done' ? (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Button label={text('openConsole')} kind="primary" onClick={() => window.location.assign(CONSOLE_LOGIN_PATH)} />
-            <Button label={text('openPortal')} kind="ghost" onClick={() => window.location.assign(PORTAL_HREF)} />
+            <Button
+              label={text('openConsole')}
+              kind="primary"
+              onClick={() => window.location.assign(CONSOLE_LOGIN_PATH)}
+            />
+            <Button
+              label={text('openPortal')}
+              kind="ghost"
+              onClick={() => window.location.assign(PORTAL_HREF)}
+            />
           </div>
         ) : (
           <form noValidate onSubmit={handleSubmit}>

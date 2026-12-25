@@ -29,10 +29,7 @@ interface QuickLink {
   onPick?: () => void;
 }
 
-function buildQuickLinks(opts: {
-  onOpenShortcuts?: () => void;
-  t: (path: string) => string;
-}): QuickLink[] {
+function buildQuickLinks(opts: { onOpenShortcuts?: () => void; t: (path: string) => string }): QuickLink[] {
   const { t } = opts;
   // Only surface quick links whose target actually exists today. The
   // /platform/* routes below are real (see src/routes/platform/*.tsx) so the
@@ -85,9 +82,12 @@ function scopeLabel(args: {
   // Plain-language summary of the user's effective scope tier. Mirrors the
   // backend SSOT order (platform → tenant → client → sender).
   if (args.scopeType === 'platform') return t('shell.userMenu.scopePlatform');
-  if (args.scopeType === 'tenant') return fill(t('shell.userMenu.scopeTenant'), { name: args.tenantLabel ?? '—' });
-  if (args.scopeType === 'client') return fill(t('shell.userMenu.scopeClient'), { name: args.clientLabel ?? '—' });
-  if (args.scopeType === 'sender') return fill(t('shell.userMenu.scopeSender'), { name: args.senderLabel ?? '—' });
+  if (args.scopeType === 'tenant')
+    return fill(t('shell.userMenu.scopeTenant'), { name: args.tenantLabel ?? '—' });
+  if (args.scopeType === 'client')
+    return fill(t('shell.userMenu.scopeClient'), { name: args.clientLabel ?? '—' });
+  if (args.scopeType === 'sender')
+    return fill(t('shell.userMenu.scopeSender'), { name: args.senderLabel ?? '—' });
   return args.scopeType;
 }
 
@@ -104,7 +104,10 @@ export function UserMenuContent({ onClose, onOpenShortcuts }: Omit<UserMenuDrawe
   const senderLabel = scope?.sender?.label;
 
   const initials = initialsOf(user?.name ?? '', user?.initials);
-  const roleLabel = resolveUiRoleLabel(user?.role, { locale, lookupRows: api.getLookups(ROLE_LOOKUP_CATEGORY) });
+  const roleLabel = resolveUiRoleLabel(user?.role, {
+    locale,
+    lookupRows: api.getLookups(ROLE_LOOKUP_CATEGORY),
+  });
   const scopeText = scopeLabel({
     scopeType: identity.currentScopeType(),
     tenantLabel,
@@ -117,9 +120,24 @@ export function UserMenuContent({ onClose, onOpenShortcuts }: Omit<UserMenuDrawe
 
   // The top bar hides these three on phones, so the drawer is where they live there.
   const displayRows = [
-    { key: 'theme', label: t('shell.userMenu.theme'), value: t(`shell.userMenu.themeValue.${theme}`), onPick: cycleTheme },
-    { key: 'density', label: t('shell.userMenu.density'), value: t(`shell.density.${density}`, density), onPick: cycleDensity },
-    { key: 'language', label: t('shell.userMenu.language'), value: t('shell.userMenu.languageValue'), onPick: toggleLocale },
+    {
+      key: 'theme',
+      label: t('shell.userMenu.theme'),
+      value: t(`shell.userMenu.themeValue.${theme}`),
+      onPick: cycleTheme,
+    },
+    {
+      key: 'density',
+      label: t('shell.userMenu.density'),
+      value: t(`shell.density.${density}`, density),
+      onPick: cycleDensity,
+    },
+    {
+      key: 'language',
+      label: t('shell.userMenu.language'),
+      value: t('shell.userMenu.languageValue'),
+      onPick: toggleLocale,
+    },
   ];
 
   const [endingOthers, setEndingOthers] = useState(false);
@@ -149,7 +167,10 @@ export function UserMenuContent({ onClose, onOpenShortcuts }: Omit<UserMenuDrawe
         await signOutConsole();
         pushToast(t('shell.userMenu.signedOut'), 'good');
       } catch (e) {
-        pushToast(fill(t('shell.userMenu.signOutFailed'), { reason: (e as Error).message ?? t('shell.unknown') }), 'danger');
+        pushToast(
+          fill(t('shell.userMenu.signOutFailed'), { reason: (e as Error).message ?? t('shell.unknown') }),
+          'danger',
+        );
         return;
       }
       onClose();
@@ -274,9 +295,7 @@ export function UserMenuContent({ onClose, onOpenShortcuts }: Omit<UserMenuDrawe
               }}
             >
               <span style={{ fontWeight: 500 }}>{link.label}</span>
-              {link.hint ? (
-                <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>{link.hint}</span>
-              ) : null}
+              {link.hint ? <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>{link.hint}</span> : null}
             </button>
           </li>
         ))}
@@ -324,7 +343,9 @@ export function UserMenuContent({ onClose, onOpenShortcuts }: Omit<UserMenuDrawe
           {getSupabaseClient() ? (
             <div style={{ padding: '8px 0' }}>
               <Button
-                label={endingOthers ? t('shell.userMenu.signingOutOthers') : t('shell.userMenu.signOutOthers')}
+                label={
+                  endingOthers ? t('shell.userMenu.signingOutOthers') : t('shell.userMenu.signOutOthers')
+                }
                 iconName="lock"
                 kind="ghost"
                 size="sm"

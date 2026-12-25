@@ -22,7 +22,8 @@ const messages = {
       confirmHint: 'This link signs you in as {email}. Continue only if this is your account.',
       confirmAction: 'Sign in',
       confirmCancel: 'Cancel',
-      linkExpired: 'This link has expired or was already used. Ask your administrator for a new one, or sign in again.',
+      linkExpired:
+        'This link has expired or was already used. Ask your administrator for a new one, or sign in again.',
     },
     setPassword: {
       title: 'Set a new password',

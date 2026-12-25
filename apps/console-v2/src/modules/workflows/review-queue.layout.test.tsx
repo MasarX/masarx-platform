@@ -76,7 +76,8 @@ describe('Review queue layout', () => {
       await mount();
       await user.click(screen.getByRole('button', { name: /^All/ }));
       await act(() => vi.advanceTimersByTimeAsync(2000));
-      const drawn = () => vi.mocked(apiMod.lookupRow).mock.calls.filter(([category]) => category === 'task_priority').length;
+      const drawn = () =>
+        vi.mocked(apiMod.lookupRow).mock.calls.filter(([category]) => category === 'task_priority').length;
       const before = drawn();
       expect(before).toBeGreaterThan(0);
       expect(row('TSK-TICK')).toHaveTextContent('3m left');

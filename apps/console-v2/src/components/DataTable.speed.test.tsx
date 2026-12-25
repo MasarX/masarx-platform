@@ -12,7 +12,11 @@ interface Row extends Record<string, unknown> {
 }
 
 const makeRows = (count: number): Row[] =>
-  Array.from({ length: count }, (_, i) => ({ id: `r${i}`, awb: `AWB-${i}`, status: i % 2 ? 'open' : 'closed' }));
+  Array.from({ length: count }, (_, i) => ({
+    id: `r${i}`,
+    awb: `AWB-${i}`,
+    status: i % 2 ? 'open' : 'closed',
+  }));
 
 const drawn = vi.fn();
 const COLS: Array<DataTableColumn<Row>> = [
@@ -102,7 +106,9 @@ describe('DataTable speed', () => {
       const [, tick] = useState(0);
       return (
         <>
-          <button type="button" onClick={() => tick((n) => n + 1)}>tick</button>
+          <button type="button" onClick={() => tick((n) => n + 1)}>
+            tick
+          </button>
           <DataTable<Row> columns={columns} rows={rows} />
         </>
       );

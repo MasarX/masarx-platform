@@ -62,23 +62,37 @@ describe('lib/supabase - a session ended by someone else', () => {
 
   it('keeps a newer session when an old request is refused late', async () => {
     const old = tokens();
-    answer({ '/auth/v1/user': () => json(200, { id: 'u1' }), '/rest/v1/': () => json(401, { code: 'PT401' }) });
+    answer({
+      '/auth/v1/user': () => json(200, { id: 'u1' }),
+      '/rest/v1/': () => json(401, { code: 'PT401' }),
+    });
     const client = getSupabaseClient()!;
-    await client.auth.setSession({ ...tokens(), access_token: old.access_token.replace(/[^.]+$/, part('new')) });
+    await client.auth.setSession({
+      ...tokens(),
+      access_token: old.access_token.replace(/[^.]+$/, part('new')),
+    });
 
     await client.rpc('ui_me_v1').setHeader('Authorization', `Bearer ${old.access_token}`);
 
     // eslint-disable-next-line no-restricted-syntax -- Give a wrong late sign-out time to run before asserting that none happened.
-    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
     expect((await client.auth.getSession()).data.session).not.toBeNull();
   });
 
   it('opens the session a recovery email link carries', async () => {
     answer({ '/auth/v1/user': () => json(200, { id: 'u1', email: 'sara@example.test' }) });
-    window.history.replaceState(null, '', `/auth/callback#${new URLSearchParams({ ...tokens(), type: 'recovery' })}`);
+    window.history.replaceState(
+      null,
+      '',
+      `/auth/callback#${new URLSearchParams({ ...tokens(), type: 'recovery' })}`,
+    );
 
     const link = await readConsoleAuthLink();
     expect(link?.email).toBe('sara@example.test');
-    await expect(completeConsoleAuthCallback(link!)).resolves.toMatchObject({ user: { email: 'sara@example.test' } });
+    await expect(completeConsoleAuthCallback(link!)).resolves.toMatchObject({
+      user: { email: 'sara@example.test' },
+    });
   });
 });
