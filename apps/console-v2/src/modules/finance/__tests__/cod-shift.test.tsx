@@ -73,7 +73,9 @@ function renderCod(capabilities: string[], locale?: 'ar') {
 async function openedByShift(labels: { menu: string; option: string }) {
   const user = userEvent.setup();
   await screen.findByText('TRK-WAIT');
-  expect(screen.getByRole('button', { name: new RegExp(`${labels.menu}.*${labels.option}`) })).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: new RegExp(`${labels.menu}.*${labels.option}`) }),
+  ).toBeInTheDocument();
   return user;
 }
 const EN = { menu: 'Group', option: 'Shift' };
