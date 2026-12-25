@@ -82,11 +82,11 @@ export interface MobileV2WalletScreenProps {
   /** Organization time zone (`me.timezone`) for withdrawal timestamps; UTC when null/omitted. */
   readonly timeZone?: string | null;
   /**
-   * ISO currency code. Defaults to "SAR". Per AGENTS.md zero-hardcoding,
-   * the currency symbol is resolved via formatMobileV2CurrencyCompact
+   * ISO currency code of the wallet amounts; amounts show without a currency
+   * when it is null or omitted. The currency symbol is resolved via formatMobileV2CurrencyCompact
    * keyed by this code.
    */
-  readonly currency?: string;
+  readonly currency?: string | null;
   /**
    * Currency display mode for in-screen value suffixes.
    *
@@ -178,7 +178,7 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
 
   const todayIndex = resolveTodayWeekdayIndex(displayLocale, timeZone);
   const latestWithdrawal = props.latestWithdrawal ?? null;
-  const currency = props.currency ?? "SAR";
+  const currency = props.currency ?? "";
   const currencyDisplay = props.currencyDisplay ?? "symbol";
   const currencySuffix =
     currencyDisplay === "code"

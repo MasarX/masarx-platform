@@ -1945,6 +1945,7 @@ export const EN_STRINGS = {
     statDelivered: "Delivered",
     statFailed: "Failed",
     statCod: "Cash, {currency}",
+    statCodNoCurrency: "Cash",
     statOnTime: "On time",
     personalDetailsHeading: "My details",
     mobileLabel: "Mobile",

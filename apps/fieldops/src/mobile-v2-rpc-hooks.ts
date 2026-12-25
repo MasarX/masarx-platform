@@ -210,7 +210,7 @@ export interface MobileV2RiderTodayEnvelope {
   readonly tripsCompleted: number;
   readonly rating: number;
   readonly shiftDuration: string;
-  readonly currency: string;
+  readonly currency: string | null;
   readonly active: MobileV2RiderTicket | null;
   readonly upcoming: ReadonlyArray<MobileV2RiderTicket>;
 }
@@ -3005,7 +3005,7 @@ export const EMPTY_FIELDOPS_SETTLEMENTS_ENVELOPE: MobileV2SettlementLedgerEnvelo
     collectedAmount: 0,
     remittedAmount: 0,
     varianceAmount: 0,
-    currency: "SAR",
+    currency: null,
   }),
   readback: Object.freeze({
     source: "resolve_fieldops_settlements_v1",
@@ -3032,7 +3032,7 @@ function parseSettlementRow(row: unknown): MobileV2SettlementLedgerRow | null {
   const kind = asNonEmpty(r.kind) ?? "settlement";
   const scopeType = asNonEmpty(r.scope_type ?? r.scopeType) ?? "driver_shift";
   const status = asNonEmpty(r.status) ?? "open";
-  const currency = asNonEmpty(r.currency) ?? "SAR";
+  const currency = asNonEmpty(r.currency);
   const expectedAmount = asFiniteNumber(r.expected_amount ?? r.expectedAmount) ?? 0;
   const collectedAmount = asFiniteNumber(r.collected_amount ?? r.collectedAmount) ?? 0;
   const remittedAmount = asFiniteNumber(r.remitted_amount ?? r.remittedAmount) ?? 0;
@@ -3065,8 +3065,8 @@ function parseSettlementSummary(
   const r = asRecord(value);
   const currency =
     asNonEmpty(r?.currency) ??
-    rows.find((row) => row.currency.trim().length > 0)?.currency ??
-    EMPTY_FIELDOPS_SETTLEMENTS_ENVELOPE.summary.currency;
+    rows.find((row) => row.currency !== null)?.currency ??
+    null;
   return Object.freeze({
     count: Math.max(
       0,
@@ -3471,9 +3471,8 @@ export function useFieldopsLoaderTodayRpc(
 //     renders its honest "No active ticket. Stand by…" empty state.
 //     Business records are never substituted from the fixture behind a
 //     live resolver response.
-// `currency` is a locale formatting label (the ﷼ symbol source), not a
-// business record — it keeps a defensible non-empty fallback so the
-// earnings figure still renders a currency unit.
+// `currency` stays null when the resolver sends none; the shell then uses
+// the organization's configured currency (`useFieldopsTenantCurrency`).
 // ---------------------------------------------------------------------------
 
 export interface UseFieldopsRiderTodayOptions {
@@ -3485,13 +3484,11 @@ export interface UseFieldopsRiderTodayOptions {
  *
  * `raw` is the resolver's JSON response. Every gig/business field is
  * read honestly: a missing/NULL field degrades to a neutral empty/zero
- * value, NEVER to fixture business data. `fallback` supplies only the
- * locale currency label (cosmetic). Exported for direct unit testing of
+ * value, NEVER to fixture business data. Exported for direct unit testing of
  * the E5 honest-degrade contract without a react-query harness.
  */
 export function mapFieldopsRiderTodayEnvelope(
   raw: unknown,
-  fallback: MobileV2RiderTodayEnvelope,
 ): MobileV2RiderTodayEnvelope {
   const r =
     raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -3507,8 +3504,7 @@ export function mapFieldopsRiderTodayEnvelope(
     tripsCompleted: typeof r.trips_completed === "number" ? r.trips_completed : 0,
     rating: typeof r.rating === "number" ? r.rating : 0,
     shiftDuration: typeof r.shift_duration === "string" ? r.shift_duration : "",
-    // Cosmetic locale label: keep a defensible non-empty fallback.
-    currency: typeof r.currency === "string" ? r.currency : fallback.currency,
+    currency: asNonEmpty(r.currency),
     // `active: null` is a legitimate "no live ticket" state — preserve
     // it verbatim. Only an actual ticket object passes through.
     active:
@@ -3525,8 +3521,7 @@ export function mapFieldopsRiderTodayEnvelope(
 
 /**
  * #600: the rider Today state before or without a live ticket. It holds
- * no fixture data; its currency is the app default label ("SAR", as in
- * the rider screen), used only when the resolver sends none.
+ * no fixture data and no currency.
  */
 export const MOBILE_V2_EMPTY_RIDER_TODAY: MobileV2RiderTodayEnvelope = Object.freeze({
   greetingName: "",
@@ -3536,22 +3531,20 @@ export const MOBILE_V2_EMPTY_RIDER_TODAY: MobileV2RiderTodayEnvelope = Object.fr
   tripsCompleted: 0,
   rating: 0,
   shiftDuration: "",
-  currency: "SAR",
+  currency: null,
   active: null,
   upcoming: Object.freeze([]),
 });
 
 /**
  * #600: the live read path. A non-object payload is malformed (an error
- * state); a resolver envelope maps honestly. `fallback` supplies only the
- * cosmetic currency label, as in `mapFieldopsRiderTodayEnvelope`.
+ * state); a resolver envelope maps honestly.
  */
 export function readFieldopsRiderTodayPayload(
   raw: unknown,
-  fallback: MobileV2RiderTodayEnvelope,
 ): MobileV2RiderTodayEnvelope {
   if (asRecord(raw) === null) throw mobileV2MalformedPayload("resolve_fieldops_rider_today_v1");
-  return mapFieldopsRiderTodayEnvelope(raw, fallback);
+  return mapFieldopsRiderTodayEnvelope(raw);
 }
 
 export function useFieldopsRiderTodayRpc(
@@ -3567,7 +3560,7 @@ export function useFieldopsRiderTodayRpc(
         supabase,
         name: "resolve_fieldops_rider_today_v1",
         params: { p_active_role: ctx.activeRole, p_context: ctx.policyContext ?? {} },
-      }), MOBILE_V2_EMPTY_RIDER_TODAY)),
+      }))),
   });
 }
 
@@ -5627,6 +5620,38 @@ export function useFieldopsPolicy<T>(
         requireResolved: options.requireResolved,
       }),
   });
+}
+
+/** The `tenant_currency` setting's ISO code; null when it is missing or malformed. */
+export function parseTenantCurrency(value: unknown): string | null {
+  const code = asNonEmpty(asRecord(value)?.iso_code)?.trim().toUpperCase() ?? "";
+  return /^[A-Z]{3}$/.test(code) ? code : null;
+}
+
+/**
+ * The signed-in organization's configured currency (`tenant_currency`: platform default with a
+ * per-organization override), for amounts whose record names none. Null while loading, when the
+ * role may not read the setting, and in preview mode; callers then show no currency.
+ *
+ * The RPC resolves the caller's own organization from an empty context, and rejects the
+ * `user_id` that `policyContext` carries.
+ */
+export function useFieldopsTenantCurrency(options: { readonly enabled: boolean }): string | null {
+  const ctx = useMobileV2Rpc();
+  const query = useQuery<string | null, Error>({
+    queryKey: ["mobile-v2", "tenant-currency", ...fieldopsPolicyScope(ctx)],
+    enabled: options.enabled && !isPreviewMode(ctx.supabase),
+    queryFn: async () => {
+      const row = asRecord(firstFieldopsPolicyRow(await callRpc({
+        supabase: ctx.supabase,
+        schema: "api",
+        name: "resolve_console_settings_v1",
+        params: { p_category: "tenant_currency", p_context: {} },
+      })));
+      return parseTenantCurrency(row?.value);
+    },
+  });
+  return query.data ?? null;
 }
 
 // ---------------------------------------------------------------------------

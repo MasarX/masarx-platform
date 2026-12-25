@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
 import { ActionButton, ActionLink, Blank, Card, Chip, Field, fieldClasses, Notice, PageHead, Screen, Split } from "../../../_kit";
-import { useFormat, usePortal } from "../../../_kit/client";
+import { useFormat, usePortal, useSettingText } from "../../../_kit/client";
 import { loadCompanyNames, unique } from "../../_partner/queries";
 import {
   accepted, agreedPrice, FINISHABLE_WORK, isOpenRequest, isolate, isoToWallTime, joinFacts, parseAmount, record, records, splitList, text, wallTimeToIso, type Json,
@@ -370,16 +370,20 @@ function OfferDialog({ request, offer, title, onClose, send }: { request: Json; 
   const currencies = useChoices("currency");
   const services = useChoices("service_level");
   const bases = useChoices("marketplace_rate_basis");
-  const loading = currencies.isPending || services.isPending || bases.isPending;
+  const ownCurrency = useSettingText("tenant_currency", "iso_code");
+  const loading = ownCurrency.isPending || currencies.isPending || services.isPending || bases.isPending;
   const terms = record(offer?.terms);
   const pricing = record(offer?.pricing);
   const pick = (name: string, label: string, choices: typeof currencies, current: string, required: boolean, freeText: React.InputHTMLAttributes<HTMLInputElement>) => {
     const rows = choices.data ?? [];
     const known = !current || rows.some((row) => row.value === current);
+    // A price must never get a currency nobody chose, so that list starts empty when nothing sets it.
+    const initial = current || rows.find((row) => row.is_default)?.value || (name === "currency" ? "" : rows[0]?.value);
     return (
       <Field label={label} htmlFor={`offer-${name}`} optional={required ? undefined : t("optional")}>
         {rows.length ? (
-          <select name={name} required={required} defaultValue={current || rows.find((row) => row.is_default)?.value || rows[0]?.value} className={fieldClasses}>
+          <select name={name} required={required} defaultValue={initial} className={fieldClasses}>
+            {initial ? null : <option value="">{t("offer.choose")}</option>}
             {known ? null : <option value={current}>{word(current)}</option>}
             {rows.map((row) => <option key={row.value} value={row.value}>{word(row.value) === row.value.replace(/[_-]+/g, " ") ? row.label : word(row.value)}</option>)}
           </select>
@@ -425,7 +429,7 @@ function OfferDialog({ request, offer, title, onClose, send }: { request: Json; 
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t("offer.price")} htmlFor="offer-amount"><input name="amount" required inputMode="decimal" autoComplete="off" defaultValue={pricing.amount === undefined ? "" : String(pricing.amount)} className={fieldClasses} /></Field>
-        {pick("currency", t("offer.currency"), currencies, text(pricing.currency) || text(record(request.request_details).currency) || (currencies.data?.length ? "" : "SAR"), true, { maxLength: 3, autoCapitalize: "characters" })}
+        {pick("currency", t("offer.currency"), currencies, text(pricing.currency) || text(record(request.request_details).currency) || ownCurrency.value, true, { maxLength: 3, autoCapitalize: "characters" })}
         {pick("basis", t("offer.basis"), bases, text(pricing.rate_basis), Boolean(bases.data?.length), { placeholder: t("offer.basisExample") })}
         {pick("service", t("offer.service"), services, text(terms.service_level), Boolean(services.data?.length), {})}
       </div>

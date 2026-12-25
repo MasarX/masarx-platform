@@ -1970,6 +1970,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     statDelivered: "تم التسليم",
     statFailed: "متعذّرة",
     statCod: "نقد، {currency}",
+    statCodNoCurrency: "نقد",
     statOnTime: "في الموعد",
     personalDetailsHeading: "بياناتي",
     mobileLabel: "الجوال",

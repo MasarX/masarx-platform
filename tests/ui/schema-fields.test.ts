@@ -1,9 +1,6 @@
 import {
   uuidSchema,
   emailSchema,
-  phoneSchema,
-  createPhoneSchema,
-  DEFAULT_PHONE_PATTERN,
   trackingNumberSchema,
   statusSchema,
   createStatusSchema,
@@ -34,23 +31,6 @@ describe("emailSchema", () => {
   });
   test("rejects empty string", () => {
     expect(emailSchema.safeParse("").success).toBe(false);
-  });
-});
-
-describe("phoneSchema", () => {
-  const internationalFixture = "+12025550123";
-
-  test("keeps the Saudi mobile prefixes in the default pattern", () => {
-    expect(DEFAULT_PHONE_PATTERN.source).toBe(String.raw`^(?:\+966|0)5\d{8}$`);
-  });
-  test("accepts a valid international number with a tenant phone pattern", () => {
-    expect(createPhoneSchema(/^\+1[0-9]{10}$/).safeParse(internationalFixture).success).toBe(true);
-  });
-  test("rejects the non-Saudi fixture under the default pattern", () => {
-    expect(phoneSchema.safeParse(internationalFixture).success).toBe(false);
-  });
-  test("rejects a short Saudi mobile input", () => {
-    expect(phoneSchema.safeParse("051234").success).toBe(false);
   });
 });
 

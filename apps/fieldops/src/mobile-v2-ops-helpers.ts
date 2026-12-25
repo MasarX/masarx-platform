@@ -316,6 +316,13 @@ export function totalMobileV2CodByCurrency(
 
 export const MOBILE_V2_LEGACY_CASH_DROP_CURRENCY = "SAR";
 
+/**
+ * `resolve_fieldops_wallet_v1` and `request_fieldops_wallet_withdraw_v1` total only the
+ * driver's SAR ledger entries and return no currency. This names that server contract; it is
+ * not a default. Labelling the figure with the organization's currency would misstate it.
+ */
+export const MOBILE_V2_WALLET_LEDGER_CURRENCY = "SAR";
+
 interface MobileV2CodHandover {
   readonly amount: number;
   readonly currency: string;

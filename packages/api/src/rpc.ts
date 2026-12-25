@@ -16,6 +16,16 @@ export async function listUiLookupValues(rpc: ReturnType<typeof createRpc>, cate
   return (await rpc<UiLookupValue[] | null>("list_lookup_values_v1", { p_category: category })) ?? [];
 }
 
+/**
+ * The value in force for one settings category in the signed-in organization; null when nothing is set.
+ * The server resolves it and refuses people whose role may not read that category.
+ */
+export async function readUiSettingValue(rpc: ReturnType<typeof createRpc>, category: string) {
+  const rows = await rpc<{ value: unknown }[] | null>("resolve_console_settings_v1", { p_category: category, p_context: {} });
+  const value = rows?.[0]?.value;
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
 const DEFAULT_RPC_RETRIES = 2;
 const DEFAULT_RPC_MIN_DELAY_MS = 150;
 const DEFAULT_RPC_MAX_DELAY_MS = 1200;
