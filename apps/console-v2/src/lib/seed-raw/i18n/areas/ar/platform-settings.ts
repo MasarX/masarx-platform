@@ -57,6 +57,8 @@ const messages: CatalogShape<typeof English> = {
       route_allow_partial_publish: 'السماح بالنشر الجزئي',
       route_solver_timeout_seconds: 'الحد الزمني للتخطيط',
       webhook_ingest_policy: 'استقبال الويب هوك',
+      domain_event_policy: 'قواعد الأحداث',
+      client_webhook_policy: 'تحديثات الحالة للعميل',
       provider_credential_policy: 'بيانات اعتماد المزودين',
       marketing_demo_intake_policy: 'طلبات العرض التجريبي',
       marketing_landing_clients_policy: 'العملاء في الموقع',

@@ -55,6 +55,8 @@ const messages = {
       route_allow_partial_publish: 'Allow partial publish',
       route_solver_timeout_seconds: 'Planning time limit',
       webhook_ingest_policy: 'Webhook intake',
+      domain_event_policy: 'Event rules',
+      client_webhook_policy: 'Client status updates',
       provider_credential_policy: 'Provider credentials',
       marketing_demo_intake_policy: 'Demo requests',
       marketing_landing_clients_policy: 'Clients on the website',

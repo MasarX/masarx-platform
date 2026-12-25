@@ -109,7 +109,13 @@ export const settings_versions = [
   { id: 'sv_180', category: 'marketing_demo_intake_policy', scope_type: 'global', scope_id: 'global', value: { rate_limit_per_min_per_ip: 100, dedupe_window_h: 24, allowed_origins: ['nzxmhryhtqlzoshjkyozkpup.example.invalid', 'hguxuguuvhxjwymmxhlmkwwp.example.invalid'], turnstile_required: true, routing_task_queue: 'sales_lead_intake' }, version: 2, status: 'active' },
 
   // webhook_ingest_policy
-  { id: 'sv_190', category: 'webhook_ingest_policy', scope_type: 'global', scope_id: 'global', value: { hmac_required: true, dedupe_window_h: 24 }, version: 1, status: 'active' },
+  { id: 'sv_190', category: 'webhook_ingest_policy', scope_type: 'global', scope_id: 'global', value: { version: 1, ack: { mode: 'accepted_async' }, validation: { idempotency: { header: 'Idempotency-Key', body_path: 'event.id' } }, workflow: { template_id: 'tpl_intake_exampleparcel', template_name: 'Exampleparcel KSA inbound intake' } }, version: 1, status: 'active' },
+
+  // domain_event_policy: the workflow each recorded event starts
+  { id: 'sv_191', category: 'domain_event_policy', scope_type: 'global', scope_id: 'global', value: { events: { 'route_stop.finalized': { workflow_template_id: 'tpl_ndr_resolution' }, 'shipment.created': { workflow_template_id: 'tpl_route_publish' } } }, version: 1, status: 'active' },
+
+  // client_webhook_policy: partner status updates passed on to a client, off by default
+  { id: 'sv_192', category: 'client_webhook_policy', scope_type: 'global', scope_id: 'global', value: { version: 1, enabled: false, method: 'POST', headers: { 'content-type': 'application/json' }, payload: { mode: 'passthrough_raw' }, filter: { mode: 'all', statuses: [] } }, version: 1, status: 'active' },
 
   // task_sla_policy
   { id: 'sv_200', category: 'task_sla_policy', scope_type: 'global', scope_id: 'global', value: { default_sla_minutes: 60, escalate_after_minutes: 120 }, version: 1, status: 'active' },
