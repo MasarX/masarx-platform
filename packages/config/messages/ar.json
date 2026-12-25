@@ -22,6 +22,7 @@
       "runtimeAuthConfig": "معرّف إعداد مصادقة التشغيل",
       "expires_at": "انتهاء الصلاحية الحالي",
       "oauthReauthRequired": "يلزم إعادة التفويض. ابدأ تفويض OAuth مجدداً لإعادة ربط هذا الاتصال.",
+      "oauthUnchanged": "لم يُجدَّد الدخول. الاتصال ما زال يعمل، فأعد المحاولة لاحقًا.",
       "cancel": "إلغاء",
       "startOauth": "تفويض اتصال OAuth",
       "refreshOauth": "تجديد اتصال OAuth",

@@ -338,6 +338,14 @@ describe('provider sign-in', () => {
   });
 
   it.each([
+    ['unchanged', true],
+    ['reauth_required', false],
+  ])('tells a sign-in that ended the connection from one that did not: %s', async (status, stillWorks) => {
+    live.invoke.mockResolvedValue({ data: { ok: false, connection_id: 'n1', status }, error: null });
+    expect(await marketplace.renewSignIn('n1')).toEqual({ connectionId: 'n1', connected: false, stillWorks });
+  });
+
+  it.each([
     ['oauth_not_configured', 'signInNotSetUp'],
     ['oauth_attempt_unconfirmed', 'signInExpired'],
     ['connection_not_authorized', 'denied'],

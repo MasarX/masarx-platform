@@ -186,6 +186,8 @@ const messages = {
       renewed: 'Sign-in renewed',
       connected: 'Connected',
       signInAgain: 'The provider did not give access. Sign in again.',
+      signInKept: 'The sign-in did not finish. The connection still works as before.',
+      renewLater: 'The sign-in was not renewed. The connection still works; try again later.',
       signInFailed: 'The sign-in did not finish',
       finishing: 'Finishing the sign-in',
       backToConnections: 'Back to connections',

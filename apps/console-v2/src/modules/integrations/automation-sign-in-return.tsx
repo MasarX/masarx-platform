@@ -39,7 +39,9 @@ export function AutomationSignInReturn() {
       t(
         result.connected
           ? 'automationMarketplace.connection.connected'
-          : 'automationMarketplace.connection.signInAgain',
+          : result.stillWorks
+            ? 'automationMarketplace.connection.signInKept'
+            : 'automationMarketplace.connection.signInAgain',
       ),
       result.connected ? 'good' : 'warn',
     );

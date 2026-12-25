@@ -105,6 +105,8 @@ function tokensFrom(value: unknown, refreshToken?: string) {
   };
 }
 
+class GrantEnded extends Error {}
+
 async function requestTokens(endpoint: string, parameters: Record<string, string>) {
   const response = await executeBoundedEgress({
     url: endpoint, method: "POST", body: new URLSearchParams(parameters).toString(), timeoutMs: 10_000,
@@ -116,7 +118,10 @@ async function requestTokens(endpoint: string, parameters: Record<string, string
     guardedFetch: DIRECT_EGRESS ? undefined : guardedFetch, resolveDns: network.resolveDns, allowDevDirectEgress: DIRECT_EGRESS,
   });
   const contentType = String(record(response.headers)["content-type"] ?? "").split(";")[0].trim().toLowerCase();
-  if (response.status < 200 || response.status >= 300 || !/^application\/(?:json|[\w.+-]+\+json)$/.test(contentType)) throw new Error();
+  if (!/^application\/(?:json|[\w.+-]+\+json)$/.test(contentType)) throw new Error();
+  // The one answer that proves a stored grant is over (RFC 6749, 5.2). Everything else may pass on the next try.
+  if ([400, 401].includes(response.status) && record(response.body).error === "invalid_grant") throw new GrantEnded();
+  if (response.status < 200 || response.status >= 300) throw new Error();
   return response.body;
 }
 
@@ -147,8 +152,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const token = extractToken(req, { prefer: "authorization", allowWebhookHeader: false, allowQueryParam: false });
   if (!token) return fail(401, "missing_authorization");
-  // Check the whole setup before an attempt starts: a claimed attempt that cannot reach the
-  // provider would mark a working connection as needing a new sign-in.
+  // Check the whole setup before an attempt starts, so none is used up without reaching the provider.
   try {
     if (!URL_BASE || !ANON_KEY || !SERVICE_KEY) throw new Error();
     if (!DIRECT_EGRESS) resolveGuardedProxyConfiguration(PROXY);
@@ -227,9 +231,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
       p_oauth_metadata: { refresh_status: status }, p_status: status, p_expires_at: expiresAt, p_status_reason: reason,
     });
     if (result.ok !== true) throw new Error();
+    return result.connection_status;
   };
   // The attempt is claimed, so the exchange runs once and is never retried.
   let tokens: ReturnType<typeof tokensFrom> | null = null;
+  let reason: string | null = null;
+  let after: unknown;
   try {
     if (denied) throw new Error();
     const parameters: Record<string, string> = { client_id: binding.client_id };
@@ -241,12 +248,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
       Object.assign(parameters, { grant_type: "refresh_token", refresh_token: claim.refresh_token });
     }
     tokens = tokensFrom(await requestTokens(binding.token_url, parameters), action === "refresh" ? String(claim.refresh_token) : undefined);
-  } catch { tokens = null; }
+  } catch (error) {
+    reason = denied ? "authorization_denied" : action === "refresh" && error instanceof GrantEnded ? "invalid_grant" : "token_exchange_failed";
+  }
   try {
-    await finish(tokens?.secret ?? null, tokens?.expiresAt ?? null, tokens ? null : denied ? "authorization_denied" : "token_exchange_failed");
+    after = await finish(tokens?.secret ?? null, tokens?.expiresAt ?? null, reason);
   } catch { return fail(409, "oauth_completion_unconfirmed"); }
   return reply(200, {
     ok: Boolean(tokens), connection_id: connectionId,
-    status: !tokens ? "reauth_required" : action === "refresh" ? "refreshed" : "connected",
+    // "unchanged": the connection worked before and still does.
+    status: !tokens ? after === "ready" ? "unchanged" : "reauth_required" : action === "refresh" ? "refreshed" : "connected",
   });
 });

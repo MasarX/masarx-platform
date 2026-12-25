@@ -681,13 +681,16 @@ export interface ProviderReturn {
 export interface SignInResult {
   connectionId: string;
   connected: boolean;
+  /** Not connected this time, but the connection worked before and still does. */
+  stillWorks?: boolean;
 }
 
 function signInResult(result: Row): SignInResult {
   const connectionId = text(result.connection_id);
-  if (!connectionId || (result.ok !== true && result.status !== 'reauth_required'))
+  if (!connectionId || (result.ok !== true && !['reauth_required', 'unchanged'].includes(text(result.status))))
     throw new MarketplaceError('unconfirmed');
-  return { connectionId, connected: result.ok === true };
+  if (result.ok === true) return { connectionId, connected: true };
+  return { connectionId, connected: false, stillWorks: result.status === 'unchanged' };
 }
 
 export async function finishSignIn({ state, code }: ProviderReturn): Promise<SignInResult> {

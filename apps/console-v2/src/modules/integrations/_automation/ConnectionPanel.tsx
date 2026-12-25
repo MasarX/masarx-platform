@@ -379,12 +379,14 @@ export function ConnectionPanel({
                 capability={manage}
                 disabled={setUp.data !== true || connection.status !== 'ready' || pending}
                 onClick={() =>
-                  renew.run(connection.id, ({ connected }) =>
+                  renew.run(connection.id, ({ connected, stillWorks }) =>
                     pushToast(
                       t(
                         connected
                           ? 'automationMarketplace.connection.renewed'
-                          : 'automationMarketplace.connection.signInAgain',
+                          : stillWorks
+                            ? 'automationMarketplace.connection.renewLater'
+                            : 'automationMarketplace.connection.signInAgain',
                       ),
                       connected ? 'good' : 'warn',
                     ),

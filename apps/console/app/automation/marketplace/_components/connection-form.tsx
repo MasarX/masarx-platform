@@ -76,6 +76,7 @@ export function AutomationMarketplaceConnectionForm(props: Props) {
         check(); setPersisted({ id: connectionId, status: row.status, runtime_auth_config_id: row.runtime_auth_config_id, expires_at: row.expires_at, last_tested_at: row.last_tested_at, last_rotated_at: row.last_rotated_at, revoked_at: row.revoked_at }); router.refresh();
         throw Object.assign(new Error("reauthorization_required"), { code: "oauth_reauth_required" });
       }
+      if (kind === "refresh" && response.status === 409 && result && typeof result === "object" && "connection_id" in result && result.connection_id === connectionId && "status" in result && result.status === "unchanged") throw Object.assign(new Error("sign_in_unchanged"), { code: "oauth_unchanged" });
       if (!response.ok || !result || typeof result !== "object" || !("ok" in result) || result.ok !== true) throw new Error();
       if (kind === "start") {
         const url = new URL("authorization_url" in result ? text(result.authorization_url) : "");
