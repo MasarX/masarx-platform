@@ -10,22 +10,37 @@ export function intlLocale(locale: string) {
   return locale.startsWith("ar") ? "ar-SA-u-ca-gregory-nu-latn" : locale;
 }
 
+/** The name people use for a zone, such as "Saudi Arabia Time". */
+export function timeZoneName(timeZone: string, locale: string) {
+  return (
+    new Intl.DateTimeFormat(intlLocale(locale), { timeZone, timeZoneName: "shortGeneric" }).formatToParts().find((part) => part.type === "timeZoneName")?.value ??
+    timeZone
+  );
+}
+
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 const TimeZoneContext = React.createContext<string>("UTC");
 export const TimeZoneProvider = TimeZoneContext.Provider;
+/** The person's own zone, when it is not the organization's. */
+const DisplayTimeZoneContext = React.createContext<string | null>(null);
+export const DisplayTimeZoneProvider = DisplayTimeZoneContext.Provider;
 
-/** Dates, times, amounts and counts in the person's language and the organization's time zone. Empty input gives "". */
+/**
+ * Dates, times, amounts and counts in the person's language. Empty input gives "". Anything with a clock time is in
+ * the person's zone. A date alone is a day of the organization, so days and statement periods never shift.
+ */
 export function useFormat() {
   const locale = intlLocale(useLocale());
   const timeZone = React.useContext(TimeZoneContext);
+  const displayTimeZone = React.useContext(DisplayTimeZoneContext) ?? timeZone;
   return React.useMemo(() => {
     const format = (value: unknown, options: Intl.DateTimeFormatOptions) => {
       if (value === null || value === undefined || value === "") return "";
       const dateOnly = typeof value === "string" && DATE_ONLY.test(value);
       const date = new Date(value as string);
       if (Number.isNaN(date.getTime())) return "";
-      return new Intl.DateTimeFormat(locale, { ...options, timeZone: dateOnly ? "UTC" : timeZone }).format(date);
+      return new Intl.DateTimeFormat(locale, { ...options, timeZone: dateOnly ? "UTC" : options.hour ? displayTimeZone : timeZone }).format(date);
     };
     return {
       date: (value: unknown) => format(value, { day: "numeric", month: "short", year: "numeric" }),
@@ -37,7 +52,7 @@ export function useFormat() {
         const from = new Date(start ? String(start) : NaN);
         const to = new Date(end ? String(end) : NaN);
         if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return "";
-        return new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone }).formatRange(from, to);
+        return new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: displayTimeZone }).formatRange(from, to);
       },
       number: (value: unknown) => {
         const amount = Number(value);
@@ -51,7 +66,7 @@ export function useFormat() {
         return new Intl.NumberFormat(locale, { style: "currency", currency: code.toUpperCase(), currencyDisplay: "code", minimumFractionDigits: Number.isInteger(amount) ? 0 : undefined }).format(amount);
       },
     };
-  }, [locale, timeZone]);
+  }, [locale, timeZone, displayTimeZone]);
 }
 
 /** Words and tone for a shipment status; an unknown status is shown as readable words, never hidden. */

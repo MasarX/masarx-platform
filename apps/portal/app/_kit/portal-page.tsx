@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 import { resolveCapabilitySet } from "@masarx/ui";
 import { normalizeUiScope } from "@masarx/api";
-import { resolveUiTimeZone } from "../../../../packages/ui/src/i18n";
+import { resolveUiDisplayTimeZone, resolveUiTimeZone } from "../../../../packages/ui/src/i18n";
 import type { AppViewContextWithConfig, DefaultPageProps } from "../../../shared/app-layout";
 import { withPortalConfig } from "../app-context";
 import { PortalContextProvider } from "./portal-context";
-import { TimeZoneProvider } from "./format";
+import { DisplayTimeZoneProvider, TimeZoneProvider } from "./format";
 
 /** A signed-in Portal page. Client parts read the person, scope, time zone and base path with `usePortal`. */
 export function portalPage<P = DefaultPageProps>(
@@ -21,11 +21,13 @@ export function portalPage<P = DefaultPageProps>(
       scopeId: me?.access_scope?.scope_id ?? null,
     });
     const timeZone = resolveUiTimeZone(me);
+    const displayTimeZone = resolveUiDisplayTimeZone(me);
     return (
       <PortalContextProvider
         value={{
           basePath: context.safeBasePath ?? "",
           timeZone,
+          displayTimeZone,
           userId: me?.user?.id ?? context.sessionUserId,
           organization: me?.org ? { id: me.org.id, name: me.org.name ?? null } : null,
           scopeType: scope.scopeType ?? null,
@@ -33,7 +35,9 @@ export function portalPage<P = DefaultPageProps>(
           capabilities: [...resolveCapabilitySet(me?.capabilities ?? [])],
         }}
       >
-        <TimeZoneProvider value={timeZone}>{await render(context, props)}</TimeZoneProvider>
+        <TimeZoneProvider value={timeZone}>
+          <DisplayTimeZoneProvider value={displayTimeZone}>{await render(context, props)}</DisplayTimeZoneProvider>
+        </TimeZoneProvider>
       </PortalContextProvider>
     );
   }, options);

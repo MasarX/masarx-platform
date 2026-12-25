@@ -42,9 +42,15 @@ export function InvoicePage({ id }: { id: string }) {
     >
       {(row) => {
         const lines = (Array.isArray(row.lines) ? row.lines : []).map(record);
+        // Zero tax may only mean that nobody entered it, so nothing is claimed about it.
+        const taxed = Number(row.tax_total) > 0;
         const sums = [
-          ["subtotal", row.subtotal],
-          ["tax", row.tax_total],
+          ...(taxed
+            ? ([
+                ["subtotal", row.subtotal],
+                ["tax", row.tax_total],
+              ] as const)
+            : []),
           ["total", row.total],
           ["paid", row.amount_paid],
           ["due", row.amount_due],
@@ -55,7 +61,15 @@ export function InvoicePage({ id }: { id: string }) {
               <Facts
                 items={[
                   { label: t("from"), value: text(row.issuer_name) },
+                  {
+                    label: words("sellerVat"),
+                    value: text(row.seller_tax_number),
+                  },
                   { label: t("to"), value: text(row.client_name) },
+                  {
+                    label: words("buyerVat"),
+                    value: text(row.buyer_tax_number),
+                  },
                   {
                     label: words("columns.sender"),
                     value: text(row.sender_name),

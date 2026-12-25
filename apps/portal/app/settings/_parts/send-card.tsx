@@ -14,6 +14,7 @@ import {
   Technical,
 } from "../../_kit";
 import { usePortal } from "../../_kit/client";
+import { TypedTimeNote } from "../../_kit/typed-time-note";
 import { momentInZone, type RequestResult } from "./request";
 
 /** Why, from when, and the one button that sends a change for approval. Used by access and settings changes. */
@@ -113,6 +114,7 @@ export function SendCard({
             data-testid={startTestId}
           />
         </Field>
+        <TypedTimeNote />
         <input
           type="hidden"
           name="effective_from"

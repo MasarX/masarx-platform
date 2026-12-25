@@ -10,6 +10,8 @@
 // for older rows.
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
+import { dateTimeInputValueInZone, zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
@@ -274,15 +276,13 @@ function providerAccountRouteOptions(rows: ApiGatewayRouteRow[]): ProviderAccoun
     });
 }
 
-function toDatetimeLocal(value?: string | null): string {
-  if (!value) return '';
-  const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return '';
-  return new Date(timestamp).toISOString().slice(0, 16);
+function toDatetimeLocal(value: string | null | undefined, timeZone: string): string {
+  const timestamp = Date.parse(value ?? '');
+  return Number.isFinite(timestamp) ? dateTimeInputValueInZone(new Date(timestamp), timeZone) : '';
 }
 
 export function CredentialsModule() {
-  const { t, tCount, fmtDateTime, fmtList, fmtNumber } = useI18n();
+  const { t, tCount, fmtDateTime, fmtList, fmtNumber, timeZone } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const { scope } = useIdentity();
@@ -482,7 +482,12 @@ export function CredentialsModule() {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       const credentialsText = String(data.get('credentials') ?? '').trim();
-      const expiresAt = String(data.get('expires_at') ?? '').trim();
+      const typedExpiry = String(data.get('expires_at') ?? '').trim();
+      const expiresAt = typedExpiry ? zonedDateTimeInputToUtc(typedExpiry, timeZone) : null;
+      if (typedExpiry && !expiresAt) {
+        pushToast(t('personalTime.invalid'), 'danger');
+        return;
+      }
       let credentials: Record<string, unknown> | undefined;
 
       if (credentialsText) {
@@ -509,7 +514,7 @@ export function CredentialsModule() {
           provider_id: String(data.get('provider_id') ?? defaultProviderId),
           auth_type: String(data.get('auth_type') ?? defaultAuthType),
           ...(credentials ? { credentials } : {}),
-          ...(expiresAt || !row ? { expires_at: expiresAt ? new Date(expiresAt).toISOString() : null } : {}),
+          ...(expiresAt || !row ? { expires_at: expiresAt } : {}),
         });
         pushToast(row ? t('integrationsCredentials.credentialsModule.credentialUpdated') : t('integrationsCredentials.credentialsModule.credentialCreated'), 'good');
         modal.close();
@@ -553,7 +558,8 @@ export function CredentialsModule() {
           </label>
           <label className="field">
             <span className="field__label">{t('integrationsCredentials.credentialsModule.expiresAt')}</span>
-            <input name="expires_at" type="datetime-local" defaultValue={toDatetimeLocal(row?.expires_at)} />
+            <input name="expires_at" type="datetime-local" defaultValue={toDatetimeLocal(row?.expires_at, timeZone)} />
+            <OrganizationTimeNote />
           </label>
         </form>
       ),
@@ -589,7 +595,12 @@ export function CredentialsModule() {
         selectedProviderAccountRoute;
       const companyId = String(data.get('company_id') ?? '').trim();
       const credentialsText = String(data.get('credentials') ?? '').trim();
-      const expiresAt = String(data.get('expires_at') ?? '').trim();
+      const typedExpiry = String(data.get('expires_at') ?? '').trim();
+      const expiresAt = typedExpiry ? zonedDateTimeInputToUtc(typedExpiry, timeZone) : null;
+      if (typedExpiry && !expiresAt) {
+        pushToast(t('personalTime.invalid'), 'danger');
+        return;
+      }
       const reason = String(data.get('reason') ?? '').trim();
       let credentials: Record<string, unknown>;
 
@@ -634,7 +645,7 @@ export function CredentialsModule() {
           company_id: companyId,
           auth_type: selectedRoute.authType ?? 'basic_auth',
           credentials,
-          ...(expiresAt ? { expires_at: new Date(expiresAt).toISOString() } : {}),
+          ...(expiresAt ? { expires_at: expiresAt } : {}),
           reason: reason || 'Console V2 delivery API account binding',
         });
         pushToast(t('integrationsCredentials.credentialsModule.deliveryApiAccountBound'), 'good');
@@ -680,6 +691,7 @@ export function CredentialsModule() {
           <label className="field">
             <span className="field__label">{t('integrationsCredentials.credentialsModule.expiresAt')}</span>
             <input name="expires_at" type="datetime-local" />
+            <OrganizationTimeNote />
           </label>
           <label className="field">
             <span className="field__label">{t('integrationsCredentials.credentialsModule.changeReason')}</span>
@@ -784,7 +796,12 @@ export function CredentialsModule() {
       const data = new FormData(event.currentTarget);
       const credentialsText = String(data.get('credentials') ?? '').trim();
       const vaultId = String(data.get('credentials_vault_id') ?? '').trim();
-      const expiresAt = String(data.get('expires_at') ?? '').trim();
+      const typedExpiry = String(data.get('expires_at') ?? '').trim();
+      const expiresAt = typedExpiry ? zonedDateTimeInputToUtc(typedExpiry, timeZone) : null;
+      if (typedExpiry && !expiresAt) {
+        pushToast(t('personalTime.invalid'), 'danger');
+        return;
+      }
       const reason = String(data.get('reason') ?? '').trim();
       let credentials: Record<string, unknown> | undefined;
 
@@ -813,7 +830,7 @@ export function CredentialsModule() {
           auth_type: row.auth_type,
           ...(credentials ? { credentials } : {}),
           ...(vaultId ? { credentials_vault_id: vaultId } : {}),
-          ...(expiresAt ? { expires_at: new Date(expiresAt).toISOString() } : {}),
+          ...(expiresAt ? { expires_at: expiresAt } : {}),
           ...(reason ? { reason } : {}),
         });
         pushToast(fill(t('integrationsCredentials.credentialsModule.rotatedCredential'), { id: providerNameOf(row) }), 'good');
@@ -841,7 +858,8 @@ export function CredentialsModule() {
           </label>
           <label className="field">
             <span className="field__label">{t('integrationsCredentials.credentialsModule.expiresAt')}</span>
-            <input name="expires_at" type="datetime-local" defaultValue={toDatetimeLocal(row.expires_at)} />
+            <input name="expires_at" type="datetime-local" defaultValue={toDatetimeLocal(row.expires_at, timeZone)} />
+            <OrganizationTimeNote />
           </label>
           <label className="field">
             <span className="field__label">{t('integrationsCredentials.credentialsModule.rotationReason')}</span>

@@ -1,5 +1,6 @@
 // record-edit.tsx: the edit form of a record's side panel. Sends only the fields that changed.
 import { useId, useState, type FormEvent } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
 import { Button } from '@/components/Button';
 import { isTechnicalOperatorMessage } from '@/components/operatorMessages';
 import { pushToast } from '@/components/toastStore';
@@ -151,6 +152,7 @@ export function RecordEdit({
                 {errors[field.key]}
               </span>
             ) : null}
+            {field.edit?.type === 'datetime' ? <OrganizationTimeNote /> : null}
           </div>
         );
       })}

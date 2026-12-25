@@ -15,6 +15,7 @@ import { ActionButton, Field, fieldClasses, Notice } from "../../../_kit";
 import { usePortal, type Row } from "../../../_kit/client";
 import { record, text } from "../../../resources/_parts/resource-spec";
 import { fromZonedInput, toZonedInput } from "../../../resources/_parts/zoned";
+import { TypedTimeNote } from "../../../_kit/typed-time-note";
 
 type Result = { ok?: boolean; error?: { code?: string } } | null;
 
@@ -138,6 +139,7 @@ export function MovePickup({
               />
             </Field>
           </div>
+          <TypedTimeNote />
           <Field
             htmlFor="move-reason"
             label={t("reason")}

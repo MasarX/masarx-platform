@@ -1135,6 +1135,7 @@ DECLARE
   v_target_org_id UUID := p_organization_id;
   v_target_client_id UUID;
   v_policy JSONB;
+  v_own_policy JSONB;
   v_role_keys TEXT[];
   v_actor_caps TEXT[];
   v_pattern TEXT;
@@ -1184,6 +1185,11 @@ BEGIN
       SELECT 1 FROM jsonb_array_elements(v_policy->'roles') r WHERE r->>'key' = k)) THEN
     RAISE EXCEPTION 'tenant_user_invite:unknown_capability_role' USING ERRCODE = '42501';
   END IF;
+  -- What an operator took away from a client also counts when the new person works for one of its senders.
+  IF p_actor.access_scope_type IN ('client', 'sender') THEN
+    SELECT policy INTO v_own_policy
+      FROM public.resolve_access_control_policy_v1(p_actor.access_scope_type, p_actor.access_scope_id, FALSE) LIMIT 1;
+  END IF;
   v_actor_caps := public.resolve_capabilities_v1(v_policy,
     public.resolve_role_keys_v1(v_policy, p_actor.id, p_actor.user_type));
   -- User types and RBAC roles can each contribute capabilities.
@@ -1211,11 +1217,16 @@ BEGIN
     FOREACH v_cap IN ARRAY v_expanded LOOP
       -- Self-service rights that work only for a client or sender account are not held by the staff who invite
       -- that account. The scope check above has already confined the account to a client the inviter may reach.
-      CONTINUE WHEN (p_scope_type IN ('client', 'sender') AND v_cap IN ('shipments.create', 'customer_shipment_changes.request',
+      -- A client or sender account can hold them, so such an inviter needs each one like any other right.
+      CONTINUE WHEN p_actor.access_scope_type IN ('platform', 'tenant') AND (
+        (p_scope_type IN ('client', 'sender') AND v_cap IN ('shipments.create', 'customer_shipment_changes.request',
           'pickups.request', 'client_statements.read', 'client_invoices.read'))
-        OR (p_scope_type = 'client' AND v_cap IN ('client_team.manage', 'client_updates.manage', 'client_api_keys.manage'));
+        OR (p_scope_type = 'client' AND v_cap IN ('client_team.manage', 'client_updates.manage', 'client_api_keys.manage')));
       IF NOT COALESCE((SELECT allowed FROM public.access_eval_capability_v1(
-        v_policy, v_cap, v_scope_type, v_scope_id, p_actor.id, p_actor.user_type)), FALSE) THEN
+        v_policy, v_cap, v_scope_type, v_scope_id, p_actor.id, p_actor.user_type)), FALSE)
+        OR (p_actor.access_scope_type IN ('client', 'sender') AND NOT COALESCE((SELECT allowed
+          FROM public.access_eval_capability_v1(v_own_policy, v_cap, p_actor.access_scope_type, p_actor.access_scope_id,
+            p_actor.id, p_actor.user_type)), FALSE)) THEN
         RAISE EXCEPTION 'tenant_user_invite:capability_escalation' USING ERRCODE = '42501';
       END IF;
     END LOOP;

@@ -1,5 +1,6 @@
 // The organization's own work as a marketplace partner: awards to answer, requests to offer on, work and free time.
 import { useState, type ReactNode } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
 import { Button } from '@/components/Button';
 import { DataTable, type DataTableAction, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
@@ -243,6 +244,7 @@ function AvailabilityDialog({ row, onClose }: { row: Rec; onClose: () => void })
     >
       {field(t('marketplaceRequests.availability.starts'), errors.starts, starts, setStarts, true)}
       {field(t('marketplaceRequests.availability.ends'), errors.ends, ends, setEnds, true)}
+      <OrganizationTimeNote />
       <Field label={t('marketplaceRequests.columns.status')}>
         <select value={status} onChange={(event) => setStatus(event.target.value)}>
           {['available', 'unavailable', 'reserved'].map((code) => (

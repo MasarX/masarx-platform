@@ -17,6 +17,7 @@ import {
 } from "../../_kit";
 import { AccountHead } from "./account-head";
 import { PhoneCode } from "./phone-code";
+import { MyTimeZone } from "./my-time-zone";
 import { useRefusal } from "./refusal";
 
 type Account = {
@@ -73,6 +74,7 @@ export function MyAccount() {
           <LoadingRows rows={4} />
         </Card>
       )}
+      {account.data ? <MyTimeZone /> : null}
     </Screen>
   );
 }

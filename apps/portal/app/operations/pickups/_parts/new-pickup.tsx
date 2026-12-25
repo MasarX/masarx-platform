@@ -9,6 +9,7 @@ import { ActionButton, Field, fieldClasses, Notice } from "../../../_kit";
 import { usePortal, useSettingText, type Row } from "../../../_kit/client";
 import { text } from "../../../resources/_parts/resource-spec";
 import { fromZonedInput, toZonedInput } from "../../../resources/_parts/zoned";
+import { TypedTimeNote } from "../../../_kit/typed-time-note";
 
 const ADDRESS = ["line1", "line2", "building_number", "district", "city", "province", "postal_code", "country", "additional_directions"] as const;
 const EMPTY = {
@@ -246,6 +247,7 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
               })}
               {input("end", { needed: true, type: "datetime-local", min: form.start || undefined })}
             </div>
+            <TypedTimeNote />
           </section>
           <section className="flex flex-col gap-4" aria-labelledby="pickup-what">
             <h3 id="pickup-what" className={heading}>{t("what")}</h3>

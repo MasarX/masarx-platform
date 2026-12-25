@@ -1,5 +1,6 @@
 // new-task.tsx: the form that adds a task by hand.
 import { useId, useState, type FormEvent } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
 import { Button } from '@/components/Button';
 import { Drawer } from '@/components/Drawer';
 import { StateView } from '@/components/StateView';
@@ -164,6 +165,7 @@ export function NewTaskDrawer({
           <span id={`${id}-due-hint`} className="field__hint">
             {t('manualTasks.dueHint')}
           </span>
+          <OrganizationTimeNote />
         </div>
         <div className="field">
           <label htmlFor={`${id}-assignee`} className="field__label">

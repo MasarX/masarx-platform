@@ -1,5 +1,6 @@
 // pickup-reschedule-form.tsx: move the window of a pickup request, with a preview of the change.
 import { useId, useRef, useState, type FormEvent } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
 import { Button } from '@/components/Button';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
@@ -75,6 +76,8 @@ export function PickupRescheduleForm({
   function show(instant: string | null | undefined) {
     return instant
       ? fmtDateTime(instant, {
+          // The same zone as the times typed below it.
+          timeZone,
           weekday: 'short',
           day: 'numeric',
           month: 'short',
@@ -190,6 +193,7 @@ export function PickupRescheduleForm({
           />
         </div>
       </div>
+      <OrganizationTimeNote />
       <div className="field">
         <label htmlFor={`${fieldId}-reason`} className="field__label">
           {t('pickups.reschedule.reason')}

@@ -146,6 +146,8 @@ describe("a client's own money", () => {
         amount_due: 100,
         issuer_name: "Example Carrier",
         client_name: "Example Client",
+        seller_tax_number: "300000000000003",
+        buyer_tax_number: null,
         due_at: "2026-12-01",
         lines: [
           {
@@ -173,8 +175,39 @@ describe("a client's own money", () => {
       p_invoice_id: RECORD,
     });
     expect(document.body.textContent).not.toMatch(/cod_fee|overdue|MISSING/);
+    expect(screen.getByText("300000000000003")).toBeInTheDocument();
+    expect(screen.getByText("الضريبة")).toBeInTheDocument();
+    // A number nobody recorded has no line, not an empty one.
+    expect(screen.queryByText("الرقم الضريبي للمشتري")).toBeNull();
     await userEvent.setup().click(screen.getByTestId("portal-money-print"));
     expect(print).toHaveBeenCalledTimes(1);
+  });
+
+  it("says nothing about tax when none is recorded", async () => {
+    mockedClient.mockReturnValue({
+      rpc: jest.fn().mockResolvedValue({
+        ok: true,
+        invoice: {
+          invoice_number: "INV-8",
+          state: "due",
+          currency: "SAR",
+          subtotal: 0,
+          tax_total: 0,
+          total: 115,
+          amount_paid: 0,
+          amount_due: 115,
+          lines: [],
+        },
+      }),
+    });
+    await renderPortal(<InvoicePage id={RECORD} />, {
+      scopeType: "client",
+      capabilities: MONEY,
+    });
+    expect(await screen.findByText("Total")).toBeInTheDocument();
+    expect(screen.queryByText("Tax")).toBeNull();
+    expect(screen.queryByText("Subtotal")).toBeNull();
+    expect(screen.queryByText(/VAT number/)).toBeNull();
   });
 
   it("does not show a payout statement of someone else, and never writes a missing amount as zero", async () => {
