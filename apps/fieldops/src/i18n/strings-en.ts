@@ -996,8 +996,8 @@ export const EN_STRINGS = {
       other: "Saved change",
     },
     entryStatuses: {
-      queued: "Not sent yet",
-      pending: "Not sent yet",
+      queued: "To send",
+      pending: "To send",
       syncing: "Sending",
       retrying: "Trying again",
       sent: "Sent",

@@ -371,7 +371,8 @@ export function AkSegments(props: {
             accessibilityLabel={segment.accessibilityLabel ?? segment.label}
             accessibilityState={{ selected: active }}
             style={{
-              flex: 1,
+              flexGrow: 1,
+              flexShrink: 1,
               minWidth: 0,
               minHeight: MIN_TOUCH_TARGET_PX,
               borderRadius: 9,

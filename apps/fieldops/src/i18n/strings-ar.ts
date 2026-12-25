@@ -1021,8 +1021,8 @@ export const AR_STRINGS: FieldOpsStrings = {
       other: "تغيير محفوظ",
     },
     entryStatuses: {
-      queued: "بانتظار الإرسال",
-      pending: "بانتظار الإرسال",
+      queued: "بانتظار",
+      pending: "بانتظار",
       syncing: "جارٍ الإرسال",
       retrying: "إعادة المحاولة",
       sent: "أُرسلت",
