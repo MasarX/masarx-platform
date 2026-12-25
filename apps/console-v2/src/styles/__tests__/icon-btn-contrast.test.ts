@@ -6,6 +6,10 @@ import { describe, expect, it } from 'vitest';
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const TOKENS_CSS = readFileSync(resolve(TEST_DIR, '../tokens.css'), 'utf8');
+const SHARED_TOKENS_CSS = readFileSync(
+  resolve(TEST_DIR, '../../../../../packages/ui/src/tokens.css'),
+  'utf8',
+);
 const SHELL_CSS = readFileSync(resolve(TEST_DIR, '../shell.css'), 'utf8');
 
 type LinearRgb = readonly [number, number, number];
@@ -38,49 +42,28 @@ function ruleToken(body: string, property: string, label: string): string {
   return match![1];
 }
 
-function extractTokenMap(css: string, theme: ThemeName): Map<string, string> {
-  const block = extractRuleBlock(css, `:root[data-theme="${theme}"]`);
+// Console V2 colours alias the shared --ui-* tokens, so the map holds both files for one theme (#1692).
+function extractTokenMap(theme: ThemeName): Map<string, string> {
+  const blocks = [extractRuleBlock(SHARED_TOKENS_CSS, ':root')];
+  if (theme === 'dark') blocks.push(extractRuleBlock(SHARED_TOKENS_CSS, ':root[data-theme="dark"]'));
   const tokens = new Map<string, string>();
-  for (const match of block.matchAll(/(--[a-zA-Z0-9_-]+)\s*:\s*([^;]+);/g)) {
-    tokens.set(match[1], match[2].trim());
+  for (const block of [...blocks, stripCssComments(TOKENS_CSS)]) {
+    for (const match of block.matchAll(/(--[a-zA-Z0-9_-]+)\s*:\s*([^;]+);/g)) {
+      tokens.set(match[1], match[2].trim());
+    }
   }
   return tokens;
 }
 
-function resolveOklch(tokens: Map<string, string>, tokenName: string): [number, number, number] {
-  let raw = tokens.get(tokenName);
-  expect(raw, `missing token ${tokenName}`).toBeTruthy();
-  while (raw?.startsWith('var(')) {
-    const ref = raw.match(/^var\(\s*(--[a-zA-Z0-9_-]+)\s*\)$/)?.[1];
-    expect(ref, `invalid token reference ${raw}`).toBeTruthy();
-    raw = tokens.get(ref!);
-  }
-  const match = raw!.match(/^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/);
-  expect(match, `expected oklch() for ${tokenName}, got "${raw}"`).not.toBeNull();
-  return [Number(match![1]), Number(match![2]), Number(match![3])];
-}
-
-function clamp01(value: number): number {
-  return Math.min(1, Math.max(0, value));
-}
-
-function oklchToLinearRgb(l: number, c: number, hDeg: number): LinearRgb {
-  const hRad = (hDeg * Math.PI) / 180;
-  const a = c * Math.cos(hRad);
-  const b = c * Math.sin(hRad);
-
-  const lPrime = l + 0.3963377774 * a + 0.2158037573 * b;
-  const mPrime = l - 0.1055613458 * a - 0.0638541728 * b;
-  const sPrime = l - 0.0894841775 * a - 1.291485548 * b;
-
-  const lCubed = lPrime * lPrime * lPrime;
-  const mCubed = mPrime * mPrime * mPrime;
-  const sCubed = sPrime * sPrime * sPrime;
-
+function resolveLinearRgb(tokens: Map<string, string>, tokenName: string): LinearRgb {
+  const alias = tokens.get(tokenName)?.match(/^rgb\(var\((--ui-[a-z-]+)\)\)$/)?.[1];
+  expect(alias, `expected ${tokenName} to alias a shared token`).toBeTruthy();
+  const channels = tokens.get(alias!)?.match(/^(\d+) (\d+) (\d+)$/);
+  expect(channels, `expected RGB channels for ${alias}`).toBeTruthy();
   return [
-    clamp01(4.0767416621 * lCubed - 3.3077115913 * mCubed + 0.2309699292 * sCubed),
-    clamp01(-1.2684380046 * lCubed + 2.6097574011 * mCubed - 0.3413193965 * sCubed),
-    clamp01(-0.0041960863 * lCubed - 0.7034186147 * mCubed + 1.707614701 * sCubed),
+    srgbToLinear(+channels![1] / 255),
+    srgbToLinear(+channels![2] / 255),
+    srgbToLinear(+channels![3] / 255),
   ];
 }
 
@@ -106,8 +89,8 @@ function relativeLuminance([r, g, b]: LinearRgb): number {
 }
 
 function contrastRatio(tokens: Map<string, string>, fg: string, bg: string, opacity = 1): number {
-  const fgRgb = oklchToLinearRgb(...resolveOklch(tokens, fg));
-  const bgRgb = oklchToLinearRgb(...resolveOklch(tokens, bg));
+  const fgRgb = resolveLinearRgb(tokens, fg);
+  const bgRgb = resolveLinearRgb(tokens, bg);
   const effectiveFg = compositeOver(fgRgb, bgRgb, opacity);
   const l1 = relativeLuminance(effectiveFg);
   const l2 = relativeLuminance(bgRgb);
@@ -116,8 +99,8 @@ function contrastRatio(tokens: Map<string, string>, fg: string, bg: string, opac
 
 describe('Console V2 .icon-btn surface contrast (#2461)', () => {
   const tokenMaps: Record<ThemeName, Map<string, string>> = {
-    light: extractTokenMap(TOKENS_CSS, 'light'),
-    dark: extractTokenMap(TOKENS_CSS, 'dark'),
+    light: extractTokenMap('light'),
+    dark: extractTokenMap('dark'),
   };
 
   it('uses paper-surface ink and hover tokens on base .icon-btn instead of --chrome-ink', () => {

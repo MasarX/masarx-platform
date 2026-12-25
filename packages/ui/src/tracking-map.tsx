@@ -125,8 +125,10 @@ function TrackingMapScene({ pins, policy, labels }: TrackingMapProps & {
                 geometry: { type: "Point", coordinates: [pin.longitude, pin.latitude] },
               })),
             } });
+            // MapLibre paint cannot read CSS variables, so the shared accent is resolved here.
+            const accent = getComputedStyle(document.documentElement).getPropertyValue("--ui-accent").trim();
             map.addLayer({ id: "tracking-points", type: "circle", source: "tracking-pins",
-              paint: { "circle-radius": 7, "circle-color": "#2563eb",
+              paint: { "circle-radius": 7, "circle-color": accent ? `rgb(${accent.split(/\s+/).join(",")})` : "#0b6442",
                 "circle-stroke-width": 2, "circle-stroke-color": "#ffffff" } });
             togglePin.current = (pin) => {
               if (disposed || failed || !map.loaded()) return;
