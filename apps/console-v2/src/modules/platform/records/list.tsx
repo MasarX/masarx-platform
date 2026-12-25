@@ -7,6 +7,7 @@ import { csvCell, downloadCsv, phoneSlots } from '@/components/DataTable';
 import { Icon } from '@/components/Icon';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
+import { reportSavedView, savedViewItems, savedViewNote } from '@/components/savedViewMenu';
 import { pushToast } from '@/components/toastStore';
 import { usePalette } from '@/hooks/useOverlay';
 import { getReadRegistry } from '@/lib/api';
@@ -23,6 +24,7 @@ import {
   type RecordSort,
   type SharedView,
 } from '@/lib/records-queries';
+import { useSavedViews, type SavedListView } from '@/lib/saved-views-queries';
 import { pushUrlParam, readUrlParam, useUrlSource } from '@/lib/url-params';
 import { usePhone } from '@/lib/usePhone';
 import { FilterForm, canFilter, filterText } from './filter-bar';
@@ -89,14 +91,32 @@ export function RecordsListModule({ resourceKey }: { resourceKey: string }) {
 function readFilters(stored: string | null): RecordFilter[] {
   if (!stored) return [];
   try {
-    const parsed: unknown = JSON.parse(stored);
-    return (Array.isArray(parsed) ? parsed : []).filter((entry): entry is RecordFilter => {
-      const filter = objectRecord(entry);
-      return Array.isArray(filter.rules) || (typeof filter.key === 'string' && typeof filter.op === 'string');
-    });
+    return onlyFilters(JSON.parse(stored));
   } catch {
     return [];
   }
+}
+
+function onlyFilters(value: unknown): RecordFilter[] {
+  return (Array.isArray(value) ? value : []).filter((entry): entry is RecordFilter => {
+    const filter = objectRecord(entry);
+    return Array.isArray(filter.rules) || (typeof filter.key === 'string' && typeof filter.op === 'string');
+  });
+}
+
+/** A saved view in the shape the list already uses for the views from settings. */
+function toListView(saved: SavedListView): SharedView {
+  const config = objectRecord(saved.config);
+  const sort = objectRecord(config.sort);
+  const list = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+  return {
+    id: saved.id,
+    label: saved.name,
+    filters: onlyFilters(config.filters),
+    sort: typeof sort.key === 'string' ? { key: sort.key, dir: sort.dir === 'desc' ? 'desc' : 'asc' } : null,
+    hidden: list(config.hidden),
+    order: list(config.order),
+  };
 }
 
 const preferencesKey = (resource: string) => `console-v2.records.${resource}`;
@@ -133,6 +153,17 @@ function RecordsList({ resource }: { resource: RecordResource }) {
   const [isFiltering, setIsFiltering] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const views = useSharedViews(resource.key, hasCapability(CAP.SETTINGS_READ));
+  const saved = useSavedViews(`records.${resource.key}`);
+  const savedViews = saved.data?.views ?? [];
+  const activeSaved = savedViews.find((entry) => entry.id === view?.id);
+
+  // Opens the list with the view this person chose, once, unless a link already narrows it.
+  const [hasOpened, setHasOpened] = useState(false);
+  if (saved.data && !hasOpened) {
+    setHasOpened(true);
+    const first = savedViews.find((entry) => entry.id === saved.data?.default_view_id);
+    if (first && !storedFilters && !view) pickView(toListView(first));
+  }
 
   useEffect(() => {
     try {
@@ -217,6 +248,51 @@ function RecordsList({ resource }: { resource: RecordResource }) {
             setHidden(isShown ? [...hidden, field.key] : hidden.filter((key) => key !== field.key)),
         };
       }),
+    });
+  }
+
+  /** The list as it is now. The filters of the open view and the ones added since become one set. */
+  function currentConfig(): Record<string, unknown> {
+    return { filters: [...(view?.filters ?? []), ...filters], sort, hidden, order };
+  }
+
+  async function saveView(own: SavedListView | undefined) {
+    const name =
+      own?.name ??
+      window
+        .prompt(t('shell.table.nameView'), fill(t('shell.table.newViewName'), { n: savedViews.length + 1 }))
+        ?.trim();
+    if (!name) return;
+    const result = await reportSavedView(
+      t,
+      saved.save(own ? { view_id: own.id, config: currentConfig() } : { name, config: currentConfig() }),
+      fill(t(own ? 'shell.table.savedToView' : 'savedViews.created'), { name }),
+    );
+    if (!result) return;
+    setView(toListView(result));
+    if (filters.length) setFilters([]);
+  }
+
+  function openViews() {
+    palette.open({
+      placeholder: t('shell.table.viewsMenu'),
+      items: [
+        ...savedViews.map((entry) => ({
+          key: entry.id,
+          label: entry.name,
+          meta: savedViewNote(t, entry, saved.data?.default_view_id === entry.id),
+          section: t('shell.table.section.views'),
+          onPick: () => pickView(toListView(entry)),
+        })),
+        {
+          key: '__new__',
+          label: t('shell.table.createView'),
+          meta: '',
+          section: t('shell.table.section.manage'),
+          onPick: () => void saveView(undefined),
+        },
+        ...savedViewItems(t, saved, activeSaved, () => pickView(null)),
+      ],
     });
   }
 
@@ -333,7 +409,7 @@ function RecordsList({ resource }: { resource: RecordResource }) {
       />
       <div className="dt-wrap" data-density={preferences.density ?? undefined}>
         <div className="dt-toolbar">
-          {[null, ...(views.data ?? [])].map((entry) => (
+          {[null, ...(views.data ?? []), ...savedViews.map(toListView)].map((entry) => (
             <button
               key={entry?.id ?? ''}
               type="button"
@@ -344,6 +420,17 @@ function RecordsList({ resource }: { resource: RecordResource }) {
               {entry ? <bdi>{entry.label}</bdi> : t('common.all')}
             </button>
           ))}
+          {saved.data ? (
+            <button
+              type="button"
+              className="dt-tb-icon dt-tb-views"
+              title={t('shell.table.switchViews')}
+              aria-label={t('shell.table.switchViews')}
+              onClick={openViews}
+            >
+              <Icon name="chevD" size={14} />
+            </button>
+          ) : null}
           {searchFields.length ? (
             <div className="dt-tb-search">
               <Icon name="search" size={12} />
@@ -372,6 +459,13 @@ function RecordsList({ resource }: { resource: RecordResource }) {
           {tool('download', t('shell.table.export'), () => void exportCsv(), {
             disabled: isExporting || !total,
           })}
+          {saved.data
+            ? tool(
+                'save',
+                t('shell.table.save'),
+                () => void saveView(activeSaved?.is_own ? activeSaved : undefined),
+              )
+            : null}
         </div>
         {isFiltering ? (
           <FilterForm

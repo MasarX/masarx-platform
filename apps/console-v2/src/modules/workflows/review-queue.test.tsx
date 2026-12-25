@@ -2,7 +2,7 @@
 // real provider stack and exercise:
 //   - Mount renders filters + at least one task.
 //   - Search box filters the list.
-//   - Saved view persists to LocalStorage and reappears as a chip.
+//   - Saved view is kept with the person's list views and reappears as a chip.
 //   - Row-driven action buttons render exactly the kinds in `task.allowed_actions`.
 //   - Snooze keyboard shortcut flips the active task to status="snoozed" with a
 //     persisted `snooze_until` ISO (asserted in the detail-pane scope, not in
@@ -16,6 +16,7 @@ import { ReviewQueueModule } from './review-queue';
 import * as apiMod from '@/lib/api';
 import { qk } from '@/lib/queries';
 import * as toastStore from '@/components/toastStore';
+import { listSavedViews } from '@/lib/data-source/saved-views';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
 
 vi.mock('@/lib/supabase', () => ({
@@ -24,6 +25,7 @@ vi.mock('@/lib/supabase', () => ({
 
 beforeEach(() => {
   window.localStorage.removeItem('console-v2.review-queue.views');
+  window.localStorage.removeItem('console-v2.saved-views');
   document.body.style.pointerEvents = '';
   window.history.pushState(null, '', '/workflows/review-queue');
 });
@@ -156,7 +158,7 @@ describe('ReviewQueueModule', () => {
     });
   });
 
-  it('persists a saved view to localStorage', async () => {
+  it('keeps a saved view with the list views of this person', async () => {
     const user = userEvent.setup();
     await mountAndWait();
     await user.click(screen.getByRole('button', { name: /^All/i }));
@@ -170,11 +172,8 @@ describe('ReviewQueueModule', () => {
     await waitFor(() => {
       expect(screen.getByText(/Active SHP/i)).toBeInTheDocument();
     });
-    // LocalStorage updated.
-    const raw = window.localStorage.getItem('console-v2.review-queue.views');
-    expect(raw).toBeTruthy();
-    const parsed = JSON.parse(raw!);
-    expect(parsed[0].label).toBe('Active SHP');
+    const { views } = await listSavedViews('console:review_queue');
+    expect(views).toMatchObject([{ name: 'Active SHP', config: { filter: 'all', search: 'shp', sort: 'sla_due' } }]);
   });
 
   it('shows the decision-evidence chip in the detail pane', async () => {

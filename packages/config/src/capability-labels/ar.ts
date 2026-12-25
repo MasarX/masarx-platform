@@ -197,6 +197,7 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
   },
   settings: {
     read: "الوصول إلى الإعدادات",
+    request: "طلب تغيير الإعدادات",
     write: "تحديث الإعدادات",
   },
   settlements: {
@@ -228,7 +229,9 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     review: "مراجعة طلبات تسجيل المستأجرين",
   },
   token_rotation: {
+    approve: "الموافقة على تغيير الرموز",
     read: "سجل تغيير الرموز",
+    request: "طلب تغيير الرموز",
   },
   user_devices: {
     read: "الوصول إلى الأجهزة",

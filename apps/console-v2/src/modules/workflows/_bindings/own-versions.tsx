@@ -6,6 +6,7 @@ import { DataTable, type DataTableAction, type DataTableColumn } from '@/compone
 import { Drawer } from '@/components/Drawer';
 import { Modal } from '@/components/Modal';
 import { StateView } from '@/components/StateView';
+import { UseDefaultSetting } from '@/components/UseDefaultSetting';
 import { pushToast } from '@/components/toastStore';
 import { CAP } from '@/lib/capabilities';
 import type { StageBindingChange, WorkflowStageBinding } from '@/lib/data-source/workflow-gaps';
@@ -39,6 +40,11 @@ export function OwnVersions({ onOpenTemplate }: { onOpenTemplate: (templateId: s
   const [openId, setOpenId] = useState<string | null>(null);
   const [change, setChange] = useState<{ kind: StageBindingChange; row: VersionRow } | null>(null);
   const locked = scope.scopeType === 'global';
+  const level = scope.scopeType as 'tenant' | 'client' | 'sender';
+  const hasOwnChoices =
+    !locked &&
+    Boolean(scope.scopeId) &&
+    (list.data ?? []).some((row) => row.is_overridden_at_requested_scope);
 
   const rows = useMemo<VersionRow[]>(
     () =>
@@ -113,6 +119,17 @@ export function OwnVersions({ onOpenTemplate }: { onOpenTemplate: (templateId: s
             ? fill(text('about'), { name: scope.name })
             : text('aboutHere')}
       </p>
+      {hasOwnChoices ? (
+        <div style={{ padding: '0 16px 10px' }}>
+          <UseDefaultSetting
+            override={{ category: 'workflow_binding_policy', scopeType: level, scopeId: scope.scopeId! }}
+            label={t('settingsOverrides.allWorkflows')}
+            effect={t('settingsOverrides.workflows')}
+            capability={CAP.SYSTEM_WRITE}
+            needsApproval
+          />
+        </div>
+      ) : null}
       <DataTable<VersionRow>
         columns={columns}
         rows={rows}

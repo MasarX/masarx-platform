@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button } from '@/components/Button';
 import { RuleLoadState, RuleSaveBar, RuleSource, toastRuleResult } from '@/components/RuleParts';
 import { StateView } from '@/components/StateView';
+import { UseDefaultSetting } from '@/components/UseDefaultSetting';
 import { getLookups } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import {
@@ -34,10 +35,12 @@ interface CredentialRow extends Record<string, unknown> {
 type Setting = ReturnType<typeof useRuleSetting>;
 
 function UpdatesForm({
+  clientId,
   setting,
   onDone,
   onOpenHistory,
 }: {
+  clientId: string;
   setting: Setting;
   onDone: () => void;
   onOpenHistory: () => void;
@@ -64,6 +67,17 @@ function UpdatesForm({
     <div style={{ textAlign: 'start' }} data-testid="client-updates-form">
       <p style={{ marginBottom: 12 }}>{t(`${ROOT}.note`)}</p>
       <RuleSource setting={setting} inheritedHint={t(`${ROOT}.inheritedHint`)} />
+      {setting.isOwn && setting.ready ? (
+        <div style={{ marginBottom: 12 }}>
+          <UseDefaultSetting
+            override={{ category: 'client_webhook_policy', scopeType: 'client', scopeId: clientId }}
+            effect={t('settingsOverrides.clientUpdates')}
+            capability={CAP.SETTINGS_REQUEST}
+            needsApproval={setting.needsApproval}
+            onDone={onDone}
+          />
+        </div>
+      ) : null}
       <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
         <input
           type="checkbox"
@@ -212,5 +226,5 @@ export function ClientStatusUpdates({
   const setting = useRuleSetting('client_webhook_policy', 'client', clientId, canRead);
   if (!canRead) return <StateView kind="denied" capability={CAP.SETTINGS_READ} />;
   if (!setting.query.isSuccess) return <RuleLoadState setting={setting} />;
-  return <UpdatesForm setting={setting} onDone={onDone} onOpenHistory={onOpenHistory} />;
+  return <UpdatesForm clientId={clientId} setting={setting} onDone={onDone} onOpenHistory={onOpenHistory} />;
 }

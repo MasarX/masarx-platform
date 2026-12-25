@@ -139,4 +139,15 @@ describe('client status updates', () => {
     await screen.findByTestId('client-updates-form');
     expect(findUntranslated(container, ['https', 'API'])).toEqual([]);
   });
+
+  it('goes back to the default only for a client with its own setting', async () => {
+    localStorage.clear();
+    const { unmount } = renderWithProviders(panel(), { capabilities: [...WRITE, 'settings.request'] });
+    await screen.findByTestId('client-updates-form');
+    expect(screen.queryByRole('button', { name: 'Use the default' })).not.toBeInTheDocument();
+    unmount();
+    own = true;
+    renderWithProviders(panel(), { capabilities: [...WRITE, 'settings.request'] });
+    expect(await screen.findByRole('button', { name: 'Use the default' })).toBeEnabled();
+  });
 });

@@ -314,6 +314,30 @@ export type UiTableView = {
   page_size?: number | null;
 };
 
+/** A list view a person saved. Its config belongs to the list that wrote it. */
+export type UiSavedView = {
+  id: string;
+  name: string;
+  config: Record<string, unknown>;
+  is_shared: boolean;
+  is_own: boolean;
+  owner_name?: string | null;
+};
+
+export type UiSavedViews = {
+  views: UiSavedView[];
+  default_view_id: string | null;
+  can_share: boolean;
+};
+
+/** Fields left out keep what the view has. Without view_id a new view is made. */
+export type UiSavedViewChange = {
+  view_id?: string;
+  name?: string;
+  config?: Record<string, unknown>;
+  shared?: boolean;
+};
+
 export type UiTableViews = {
   resource: string;
   views?: Record<string, UiTableView> | null;

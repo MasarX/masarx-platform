@@ -196,6 +196,7 @@ const capabilityLabelsEn = {
   },
   settings: {
     read: "settings access",
+    request: "settings change request",
     write: "settings write",
   },
   settlements: {
@@ -227,7 +228,9 @@ const capabilityLabelsEn = {
     review: "tenant signup review",
   },
   token_rotation: {
+    approve: "token change approval",
     read: "token change history",
+    request: "token change request",
   },
   user_devices: {
     read: "device access",

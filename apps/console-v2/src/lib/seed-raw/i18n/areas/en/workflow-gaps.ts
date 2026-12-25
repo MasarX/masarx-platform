@@ -98,7 +98,7 @@ const messages = {
       tab: 'Token changes',
       title: 'Token changes',
       about:
-        'A token changes as soon as it is asked for, so there is nothing to approve. The new token is shown once, on the source page.',
+        'Ask for a token to be changed, and a colleague approves it. The new token is shown once, on the source page.',
       change: 'Change a token',
       source: 'Source',
       otherSource: 'A webhook source',

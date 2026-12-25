@@ -172,4 +172,24 @@ describe('BusinessActions', () => {
     renderWithProviders(<BusinessActions />, { locale: 'ar', capabilities: ['all'] });
     expect(findUntranslated(await screen.findByTestId('workflow-business-actions'))).toEqual([]);
   });
+
+  it('asks to remove every choice of this organization', async () => {
+    serve([[row(true)]], { outcome: 'requested' });
+    renderWithProviders(<OwnVersions onOpenTemplate={vi.fn()} />, {
+      identity: { capabilities: ['workflows.write', 'system.write'], ...scope },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove all own choices here' }));
+    await userEvent.type(await screen.findByLabelText('Reason'), 'Start again');
+    await userEvent.click(screen.getByRole('button', { name: 'Send for approval' }));
+    await vi.waitFor(() =>
+      expect(liveRpc).toHaveBeenCalledWith('remove_settings_override_v1', {
+        p_args: {
+          category: 'workflow_binding_policy',
+          scope_type: 'tenant',
+          scope_id: ORG,
+          reason: 'Start again',
+        },
+      }),
+    );
+  });
 });

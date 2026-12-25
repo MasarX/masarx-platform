@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/lib/api';
 import * as records from '@/lib/data-source/records';
+import * as savedViews from '@/lib/data-source/saved-views';
 import { RecordsIndexModule } from '@/modules/platform/records/index-page';
 import { RecordsListModule } from '@/modules/platform/records/list';
 import { FIELD_NAMES, RESOURCE_NAMES_AR } from '@/modules/platform/records/words';
@@ -83,6 +84,38 @@ describe('records list', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Remove filter/ }));
     await waitFor(() => expect(window.location.search).toBe(''));
+  });
+
+  it('saves the filters, sort and columns as a view, and opens with the chosen one', async () => {
+    const save = vi.spyOn(savedViews, 'saveListView');
+    vi.spyOn(window, 'prompt').mockReturnValue('Verified');
+    visit(`?f=${encodeURIComponent(JSON.stringify([{ key: 'status', op: 'eq', value: 'verified' }]))}`);
+    const first = renderWithProviders(<RecordsListModule resourceKey={DOCS} />, { capabilities: ['all'] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    const tab = await screen.findByRole('button', { name: 'Verified', pressed: true });
+    expect(save).toHaveBeenCalledWith(`console:records.${DOCS}`, {
+      name: 'Verified',
+      config: expect.objectContaining({
+        filters: [{ key: 'status', op: 'eq', value: 'verified' }],
+      }) as unknown,
+    });
+    expect(window.location.search).toBe('');
+    expect(tab).toBeInTheDocument();
+    first.unmount();
+
+    const { views } = await savedViews.listSavedViews(`console:records.${DOCS}`);
+    await savedViews.setDefaultListView(`console:records.${DOCS}`, views[0]!.id);
+    const list = vi.spyOn(records, 'listRecords');
+    renderWithProviders(<RecordsListModule resourceKey={DOCS} />, { capabilities: ['all'] });
+    expect(await screen.findByRole('button', { name: 'Verified', pressed: true })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(list).toHaveBeenCalledWith(
+        DOCS,
+        expect.objectContaining({
+          filters: expect.arrayContaining([{ key: 'status', op: 'eq', value: 'verified' }]) as unknown,
+        }),
+      ),
+    );
   });
 
   it('shows a refusal, a missing list and a failed read as themselves', async () => {
