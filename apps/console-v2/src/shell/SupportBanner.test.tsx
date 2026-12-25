@@ -14,6 +14,7 @@ const visit = (ms: number) => ({
   organization_id: 'org_1',
   organization_name: 'Najd Couriers',
   expires_at: new Date(Date.now() + ms).toISOString(),
+  allow_changes: false,
 });
 
 beforeEach(() => {
@@ -38,6 +39,7 @@ describe('SupportBanner', () => {
       identity: { supportSession: visit(3_600_000), refreshSession },
     });
     expect(screen.getByTestId('support-banner')).toHaveTextContent('Support access to Najd Couriers until');
+    expect(screen.getByTestId('support-banner')).toHaveTextContent('View only');
     await userEvent.click(screen.getByRole('button', { name: 'End' }));
     await waitFor(() => expect(refreshSession).toHaveBeenCalledTimes(1));
     expect(end.mock.calls[0]?.[0]).toBe('sup_1');

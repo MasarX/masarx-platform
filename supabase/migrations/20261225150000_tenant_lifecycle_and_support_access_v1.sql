@@ -464,6 +464,14 @@ $function$;
 REVOKE ALL ON FUNCTION request_guard.support_session_allows_v1(text, text) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION request_guard.support_session_allows_v1(text, text) TO authenticated;
 
+-- Files are written without a function call, so the same rule applies to them here.
+CREATE POLICY support_view_only_insert ON storage.objects AS RESTRICTIVE FOR INSERT TO authenticated
+  WITH CHECK ((SELECT request_guard.support_session_allows_v1('POST', '/storage')));
+CREATE POLICY support_view_only_update ON storage.objects AS RESTRICTIVE FOR UPDATE TO authenticated
+  USING ((SELECT request_guard.support_session_allows_v1('POST', '/storage')));
+CREATE POLICY support_view_only_delete ON storage.objects AS RESTRICTIVE FOR DELETE TO authenticated
+  USING ((SELECT request_guard.support_session_allows_v1('POST', '/storage')));
+
 CREATE OR REPLACE FUNCTION request_guard.enforce_privileged_session_v1()
  RETURNS void
  LANGUAGE plpgsql
@@ -668,7 +676,8 @@ AS $function$
   LEFT JOIN exceptions e ON e.organization_id = o.id
   LEFT JOIN webhooks w ON w.organization_id = o.id
   LEFT JOIN runs r ON r.organization_id = o.id::text
-  WHERE p_organization_id IS NULL OR o.id = p_organization_id
+  -- The all-zero organization owns shared records. It is not a tenant.
+  WHERE o.id <> '00000000-0000-0000-0000-000000000000' AND (p_organization_id IS NULL OR o.id = p_organization_id)
   ORDER BY lower(o.name), o.id;
 $function$;
 REVOKE ALL ON FUNCTION public.platform_tenant_rows_v1(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
@@ -732,6 +741,7 @@ BEGIN
         ORDER BY d.timestamp DESC LIMIT 100
       ) h), '[]'::jsonb),
     'sessions', public.support_sessions_json_v1(p_organization_id, v_can_write),
+    'support_session_max_minutes', public.tenant_lifecycle_policy_v1('support_session_max_minutes'),
     'admins', COALESCE((
       SELECT jsonb_agg(jsonb_build_object('name', a.full_name, 'email', a.email) ORDER BY a.full_name)
       FROM (
@@ -779,7 +789,7 @@ BEGIN
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM public.organizations o LEFT JOIN public.organization_lifecycle l ON l.organization_id = o.id
-    WHERE o.id = v_org AND COALESCE(l.status, 'active') NOT IN ('closed', 'erased')
+    WHERE o.id = v_org AND o.id <> '00000000-0000-0000-0000-000000000000' AND COALESCE(l.status, 'active') NOT IN ('closed', 'erased')
   ) THEN
     RAISE EXCEPTION 'tenant_not_available' USING ERRCODE = 'P0002';
   END IF;
@@ -1006,7 +1016,8 @@ BEGIN
   END IF;
 
   -- The organization row serializes changes, also before a lifecycle row exists.
-  SELECT o.name INTO v_name FROM public.organizations o WHERE o.id = v_org FOR UPDATE;
+  SELECT o.name INTO v_name FROM public.organizations o
+  WHERE o.id = v_org AND o.id <> '00000000-0000-0000-0000-000000000000' FOR UPDATE;
   IF v_name IS NULL THEN
     RAISE EXCEPTION 'tenant_not_found' USING ERRCODE = 'P0002';
   END IF;

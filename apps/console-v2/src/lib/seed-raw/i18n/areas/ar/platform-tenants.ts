@@ -34,6 +34,7 @@ const messages: CatalogShape<typeof English> = {
       reason: 'السبب',
       started: 'البداية',
       ends: 'النهاية',
+      access: 'الصلاحية',
     },
     status: {
       active: 'نشط',
@@ -43,6 +44,7 @@ const messages: CatalogShape<typeof English> = {
       erased: 'محذوف البيانات',
     },
     health: { good: 'جيدة', attention: 'تحتاج إلى انتباه', blocked: 'متوقّفة' },
+    access: { view: 'عرض فقط', changes: 'يمكن إجراء تغييرات' },
     session: { active: 'نشط', ended: 'منتهٍ', expired: 'انتهى وقته' },
     panel: {
       usage: 'الاستخدام',
@@ -75,7 +77,8 @@ const messages: CatalogShape<typeof English> = {
       schedule_closure: 'يستمر عمل المستأجر حتى تاريخ الإغلاق ليتمكّن من تصدير بياناته.',
       cancel_closure: 'يبقى المستأجر مفتوحًا.',
       close: 'ينتهي الوصول الآن. تبقى البيانات محفوظة حتى تمحوها.',
-      erase: 'تُزال البيانات الشخصية نهائيًا ولا يمكن استعادتها. تبقى الشحنات والسجلات المالية وسجلات التدقيق.',
+      erase:
+        'تُزال البيانات الشخصية نهائيًا ولا يمكن استعادتها. تبقى الشحنات وصور التسليم والسجلات المالية وسجلات التدقيق.',
       support_access: 'سترى هذا المستأجر فقط حتى انتهاء الوقت. يمكن للمستأجر رؤية هذه الزيارة.',
     },
     form: {
@@ -89,6 +92,9 @@ const messages: CatalogShape<typeof English> = {
         many: '{count} دقيقة',
         other: '{count} دقيقة',
       },
+      allowChanges: 'السماح بإجراء تغييرات',
+      erasing: 'جارٍ المحو. قد يستغرق ذلك عدة دقائق، فأبقِ هذه الصفحة مفتوحة.',
+      eraseFailed: 'توقّف المحو قبل اكتماله. حاول مرة أخرى للمتابعة.',
       confirmName: 'اكتب {name} للتأكيد',
       cancel: 'إلغاء',
       failed: 'لم تنجح العملية ولم يتغيّر شيء. حاول مرة أخرى.',

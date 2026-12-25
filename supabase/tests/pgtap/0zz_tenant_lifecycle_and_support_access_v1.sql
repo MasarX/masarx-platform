@@ -131,6 +131,8 @@ BEGIN
   RETURN NEXT ok(NOT public.organization_access_open_v1(acme), 'a billing update does not lift the suspension');
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(staff);
+  RETURN NEXT throws_ok(format(change, jsonb_build_object('organization_id', '00000000-0000-0000-0000-000000000000', 'action', 'suspend', 'reason', 'x')),
+    'P0002', 'tenant_not_found', 'the shared organization is not a tenant');
   RETURN NEXT is(api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'reactivate', 'reason', 'Paid')) ->> 'lifecycle_status',
     'active', 'staff reactivate it');
   RETURN NEXT ok(jsonb_path_query_array(api.ui_platform_tenant_detail_v1(acme), '$.history[*].action') @> '["reactivate", "suspend"]'::jsonb, 'both changes are in the history');
@@ -170,6 +172,9 @@ BEGIN
   PERFORM pg_temp.act_as(admin);
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'users without a session are not affected');
   PERFORM set_config('request.method', '', true), set_config('request.path', '', true);
+  PERFORM pg_temp.act_as(staff);
+  RETURN NEXT throws_ok(format('INSERT INTO storage.objects (bucket_id, name) VALUES (''label-render-assets'', %L)', acme || '/designer/a.png'),
+    '42501', NULL, 'a view-only visit stores no file');
 
   -- The customer sees the visit and can end it.
   PERFORM pg_temp.act_as(driver);
@@ -185,6 +190,8 @@ BEGIN
 
   PERFORM api.support_access_start_v1(jsonb_build_object('organization_id', acme, 'reason', 'Case 13', 'minutes', 5, 'allow_changes', true));
   RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/rpc/ui_execute_command_v1'), 'a session opened with changes may change');
+  RETURN NEXT lives_ok(format('INSERT INTO storage.objects (bucket_id, name) VALUES (''label-render-assets'', %L)', acme || '/designer/b.png'),
+    'and may store a file');
   RESET ROLE;
   UPDATE public.tenant_support_sessions SET expires_at = now() - interval '1 second' WHERE staff_user_id = staff AND ended_at IS NULL;
   SET LOCAL ROLE authenticated;

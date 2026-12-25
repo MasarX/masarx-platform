@@ -48,6 +48,8 @@ export function SupportBanner() {
           name: <bdi key="name">{supportSession.organization_name}</bdi>,
           time: <bdi key="time">{fmtTime(supportSession.expires_at, HOUR_MINUTE)}</bdi>,
         })}
+        {' · '}
+        {t(`platformTenants.access.${supportSession.allow_changes ? 'changes' : 'view'}`)}
       </span>
       <Button
         label={t('supportBanner.end')}

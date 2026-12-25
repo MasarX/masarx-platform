@@ -44,7 +44,12 @@ export function useTenantAccount(organizationId: string, enabled: boolean) {
 export function useTenantLifecycleChange() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: tenants.tenant_lifecycle_change_v1,
+    mutationFn: async (args: tenants.TenantLifecycleArgs) => {
+      // The server erases a few seconds at a time, so that no single request runs out of time.
+      let result = await tenants.tenant_lifecycle_change_v1(args);
+      while (!result.done) result = await tenants.tenant_lifecycle_change_v1(args);
+      return result;
+    },
     onSuccess: () => refreshTenants(client),
   });
 }

@@ -31,6 +31,7 @@ export interface IdentitySupportSession {
   organization_id: string;
   organization_name: string;
   expires_at: string;
+  allow_changes: boolean;
 }
 
 export interface ConsoleIdentitySnapshot {
@@ -134,6 +135,7 @@ function readSupportSession(value: unknown): IdentitySupportSession | null {
     organization_id: asString(row.organization_id),
     organization_name: asString(row.organization_name),
     expires_at: expiresAt,
+    allow_changes: row.allow_changes === true,
   };
 }
 

@@ -113,7 +113,48 @@ describe('TenantsModule', () => {
       organization_id: 'org_seed_paused',
       reason: 'Check a webhook',
       minutes: 15,
+      allow_changes: false,
     });
+  });
+
+  it('opens a visit that may make changes only when asked', async () => {
+    const start = vi.spyOn(tenants, 'support_access_start_v1');
+    renderWithProviders(<TenantsModule />, { identity: staff });
+    const { user, panel } = await openTenant('Najd Couriers');
+    await user.click(within(panel).getByRole('button', { name: 'Open as support' }));
+    const form = await screen.findByTestId('tenant-form-support_access');
+    await user.click(within(form).getByLabelText('Allow changes'));
+    await user.type(within(form).getByLabelText('Reason'), 'Fix a mapping');
+    await user.click(within(form).getByRole('button', { name: 'Open as support' }));
+    await waitFor(() => expect(start.mock.calls[0]?.[0]).toMatchObject({ allow_changes: true }));
+  });
+
+  it('keeps calling until the erasure is finished', async () => {
+    await tenants.tenant_lifecycle_change_v1({
+      organization_id: 'org_seed_paused',
+      action: 'close',
+      reason: 'x',
+    });
+    const step = {
+      ok: true,
+      organization_id: 'org_seed_paused',
+      action: 'erase' as const,
+      closure_scheduled_for: null,
+    };
+    const change = vi
+      .spyOn(tenants, 'tenant_lifecycle_change_v1')
+      .mockResolvedValueOnce({ ...step, lifecycle_status: 'closed', done: false })
+      .mockResolvedValueOnce({ ...step, lifecycle_status: 'closed', done: false })
+      .mockResolvedValueOnce({ ...step, lifecycle_status: 'erased', done: true });
+    renderWithProviders(<TenantsModule />, { identity: staff });
+    const { user, panel } = await openTenant('Najd Couriers');
+    await user.click(within(panel).getByRole('button', { name: 'Erase personal data' }));
+    const form = await screen.findByTestId('tenant-form-erase');
+    await user.type(within(form).getByLabelText('Reason'), 'Requested');
+    await user.type(within(form).getByLabelText('Type Najd Couriers to confirm'), 'Najd Couriers');
+    await user.click(within(form).getByRole('button', { name: 'Erase personal data' }));
+    await waitFor(() => expect(screen.queryByTestId('tenant-form-erase')).toBeNull());
+    expect(change).toHaveBeenCalledTimes(3);
   });
 
   it('ends an active visit from the support tab', async () => {
@@ -121,6 +162,7 @@ describe('TenantsModule', () => {
       organization_id: 'org_seed_paused',
       reason: 'Check',
       minutes: 30,
+      allow_changes: false,
     });
     renderWithProviders(<TenantsModule />, { identity: staff });
     await userEvent.click(await screen.findByTestId('tenants-tab-support'));

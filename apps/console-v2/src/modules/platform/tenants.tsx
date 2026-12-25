@@ -10,7 +10,13 @@ import { pushToast } from '@/components/toastStore';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import { catalogLabel } from '@/lib/decision-labels';
-import type { SupportSession, TenantAction, TenantHealth, TenantRow } from '@/lib/data-source/tenants';
+import type {
+  SupportSession,
+  TenantAction,
+  TenantDetail,
+  TenantHealth,
+  TenantRow,
+} from '@/lib/data-source/tenants';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { useCapability, useIdentity } from '@/lib/identity';
 import {
@@ -49,7 +55,7 @@ const ACTIONS: readonly PanelAction[] = [
   'erase',
 ];
 const NEEDS_NAME: ReadonlySet<PanelAction> = new Set(['close', 'erase']);
-const DURATIONS = [15, 30, 60, 120, 240] as const;
+const DURATIONS = [15, 30, 60, 120, 240];
 
 const GROUPS: Record<Group, { tone: KPITone; has: (row: TenantRow) => boolean }> = {
   total: { tone: 'neutral', has: () => true },
@@ -144,6 +150,14 @@ function sessionColumns(t: Translate, when: (value: string) => string): DataTabl
       searchText: (row) => t(`platformTenants.session.${row.status}`),
       render: (_raw, row) => <SessionStatusChip status={row.status} />,
     },
+    {
+      key: 'allow_changes',
+      label: label('access'),
+      sortable: true,
+      filterable: true,
+      searchText: (row) => t(`platformTenants.access.${row.allow_changes ? 'changes' : 'view'}`),
+      render: (raw) => t(`platformTenants.access.${raw ? 'changes' : 'view'}`),
+    },
     { key: 'started_at', label: label('started'), format: 'datetime', sortable: true },
     {
       key: 'expires_at',
@@ -159,9 +173,20 @@ function sessionColumns(t: Translate, when: (value: string) => string): DataTabl
   ];
 }
 
-function SupportForm({ tenant, onClose }: { tenant: TenantRow; onClose: () => void }) {
+function SupportForm({
+  tenant,
+  maxMinutes,
+  onClose,
+}: {
+  tenant: TenantRow;
+  maxMinutes: number;
+  onClose: () => void;
+}) {
   const { t, tCount } = useI18n();
-  const [minutes, setMinutes] = useState(60);
+  // The policy's own limit is always offered, also when it lies between two steps.
+  const durations = [...DURATIONS.filter((value) => value < maxMinutes), maxMinutes];
+  const [minutes, setMinutes] = useState(Math.min(60, maxMinutes));
+  const [allowChanges, setAllowChanges] = useState(false);
   const start = useSupportAccessStart();
   const refreshScope = useScopeRefresh();
   const go = useConsoleNavigator();
@@ -170,26 +195,36 @@ function SupportForm({ tenant, onClose }: { tenant: TenantRow; onClose: () => vo
       action="support_access"
       explain={t('platformTenants.explain.support_access')}
       extra={
-        <div className="field">
-          <label className="field__label" htmlFor="support-minutes">
-            {t('platformTenants.form.duration')}
+        <>
+          <div className="field">
+            <label className="field__label" htmlFor="support-minutes">
+              {t('platformTenants.form.duration')}
+            </label>
+            <select
+              id="support-minutes"
+              value={minutes}
+              onChange={(event) => setMinutes(Number(event.target.value))}
+            >
+              {durations.map((value) => (
+                <option key={value} value={value}>
+                  {tCount('platformTenants.form.minutes', value)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <label className="tenant-check">
+            <input
+              type="checkbox"
+              checked={allowChanges}
+              onChange={(event) => setAllowChanges(event.target.checked)}
+            />
+            {t('platformTenants.form.allowChanges')}
           </label>
-          <select
-            id="support-minutes"
-            value={minutes}
-            onChange={(event) => setMinutes(Number(event.target.value))}
-          >
-            {DURATIONS.map((value) => (
-              <option key={value} value={value}>
-                {tCount('platformTenants.form.minutes', value)}
-              </option>
-            ))}
-          </select>
-        </div>
+        </>
       }
       onCancel={onClose}
       onSubmit={async (reason) => {
-        await start.mutateAsync({ organization_id: tenant.id, reason, minutes });
+        await start.mutateAsync({ organization_id: tenant.id, reason, minutes, allow_changes: allowChanges });
         onClose();
         await refreshScope();
         go('/');
@@ -213,6 +248,8 @@ function LifecycleForm({
     <ReasonForm
       action={action}
       explain={t(`platformTenants.explain.${action}`)}
+      pendingText={action === 'erase' ? t('platformTenants.form.erasing') : undefined}
+      failedText={action === 'erase' ? t('platformTenants.form.eraseFailed') : undefined}
       confirmName={NEEDS_NAME.has(action) ? tenant.name : undefined}
       onCancel={onClose}
       onSubmit={async (reason, confirmName) => {
@@ -234,7 +271,7 @@ function TenantPanel({
   onAction,
 }: {
   id: string;
-  onAction: (action: PanelAction, tenant: TenantRow) => void;
+  onAction: (action: PanelAction, detail: TenantDetail) => void;
 }) {
   const { t, fmtNumber, fmtDateTime } = useI18n();
   const detail = usePlatformTenantDetail(id);
@@ -279,7 +316,7 @@ function TenantPanel({
                   ? 'danger'
                   : undefined
             }
-            onClick={() => onAction(action, tenant)}
+            onClick={() => onAction(action, detail.data)}
           />
         ))}
       </div>
@@ -391,13 +428,13 @@ export function TenantsModule() {
   );
   const shown = useMemo(() => rows.filter(GROUPS[group].has), [rows, group]);
 
-  const openAction = (action: PanelAction, tenant: TenantRow) => {
+  const openAction = (action: PanelAction, { tenant, support_session_max_minutes }: TenantDetail) => {
     const onClose = () => modal.close();
     modal.open({
       title: `${t(`platformTenants.action.${action}`)} · ${tenant.name}`,
       body:
         action === 'support_access' ? (
-          <SupportForm tenant={tenant} onClose={onClose} />
+          <SupportForm tenant={tenant} maxMinutes={support_session_max_minutes} onClose={onClose} />
         ) : (
           <LifecycleForm tenant={tenant} action={action} onClose={onClose} />
         ),

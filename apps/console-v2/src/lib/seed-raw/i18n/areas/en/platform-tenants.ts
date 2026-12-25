@@ -32,6 +32,7 @@ const messages = {
       reason: 'Reason',
       started: 'Started',
       ends: 'Ends',
+      access: 'Access',
     },
     status: {
       active: 'Active',
@@ -41,6 +42,7 @@ const messages = {
       erased: 'Erased',
     },
     health: { good: 'Good', attention: 'Needs attention', blocked: 'Blocked' },
+    access: { view: 'View only', changes: 'Can make changes' },
     session: { active: 'Active', ended: 'Ended', expired: 'Expired' },
     panel: {
       usage: 'Usage',
@@ -74,7 +76,7 @@ const messages = {
       cancel_closure: 'The tenant stays open.',
       close: 'Access ends now. Data is kept until you erase it.',
       erase:
-        'Personal data is removed permanently and cannot be restored. Shipments, financial and audit records are kept.',
+        'Personal data is removed permanently and cannot be restored. Shipments, delivery photos, financial and audit records are kept.',
       support_access: 'You will see only this tenant until the time ends. The tenant can see this visit.',
     },
     form: {
@@ -88,6 +90,9 @@ const messages = {
         many: '{count} minutes',
         other: '{count} minutes',
       },
+      allowChanges: 'Allow changes',
+      erasing: 'Erasing. This can take several minutes, so keep this page open.',
+      eraseFailed: 'The erasure stopped before the end. Try again to continue it.',
       confirmName: 'Type {name} to confirm',
       cancel: 'Cancel',
       failed: 'That did not work. Nothing was changed. Try again.',

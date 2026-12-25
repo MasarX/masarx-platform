@@ -35,6 +35,8 @@ export interface SupportSession extends Record<string, unknown> {
   organization_name: string;
   staff_name: string | null;
   reason: string;
+  /** False for a visit that may only look. */
+  allow_changes: boolean;
   started_at: string;
   expires_at: string;
   ended_at: string | null;
@@ -56,6 +58,7 @@ export interface TenantDetail {
   allowed_actions: string[];
   history: TenantHistoryEntry[];
   sessions: SupportSession[];
+  support_session_max_minutes: number;
   admins: Array<{ name: string | null; email: string | null }>;
 }
 
@@ -81,6 +84,8 @@ export interface TenantLifecycleResult {
   action: TenantAction;
   lifecycle_status: TenantStatus;
   closure_scheduled_for: string | null;
+  /** False while an erasure still has work left; call again to continue. */
+  done: boolean;
 }
 
 export interface ExportPage {
@@ -173,6 +178,7 @@ function buildSeed(): SeedState {
             organization_name: second.name,
             staff_name: SEED_USER,
             reason: 'Webhook deliveries failing',
+            allow_changes: false,
             started_at: ago(2 * DAY),
             expires_at: ago(2 * DAY - 3_600_000),
             ended_at: ago(2 * DAY - 1_800_000),
@@ -285,6 +291,7 @@ export function ui_platform_tenant_detail_v1(organizationId: string): Promise<Te
       allowed_actions: tenant.is_own_organization ? [] : SEED_ACTIONS[tenant.lifecycle_status],
       history: demo().history[organizationId] ?? [],
       sessions: seedSessions(organizationId),
+      support_session_max_minutes: 240,
       admins: [{ name: 'Demo Admin', email: 'admin@example.test' }],
     };
   });
@@ -313,6 +320,7 @@ export function tenant_lifecycle_change_v1(args: TenantLifecycleArgs): Promise<T
       action: args.action,
       lifecycle_status: tenant.lifecycle_status,
       closure_scheduled_for: tenant.closure_scheduled_for,
+      done: true,
     };
   });
 }
@@ -321,6 +329,7 @@ export function support_access_start_v1(args: {
   organization_id: string;
   reason: string;
   minutes: number;
+  allow_changes: boolean;
 }): Promise<{ ok: boolean; session: SupportSession }> {
   return callOrSeed('support_access_start_v1', { p_args: args }, () => {
     const session: SupportSession = {
@@ -329,6 +338,7 @@ export function support_access_start_v1(args: {
       organization_name: seedTenant(args.organization_id).name,
       staff_name: SEED_USER,
       reason: args.reason,
+      allow_changes: args.allow_changes,
       started_at: new Date().toISOString(),
       expires_at: ahead(args.minutes * 60_000),
       ended_at: null,

@@ -80,7 +80,7 @@ export function EndSessionButton({ session }: { session: SupportSession }) {
 
 /** Support visits as a short list, for a side panel or a page section. */
 export function SessionList({ sessions, emptyText }: { sessions: SupportSession[]; emptyText: string }) {
-  const { fmtDateTime } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   if (sessions.length === 0) return <p className="tenant-note">{emptyText}</p>;
   return (
     <ul className="tenant-list">
@@ -92,6 +92,8 @@ export function SessionList({ sessions, emptyText }: { sessions: SupportSession[
               <bdi>{session.staff_name ?? '—'}</bdi>
               {' · '}
               <bdi>{fmtDateTime(session.started_at)}</bdi>
+              {' · '}
+              {t(`platformTenants.access.${session.allow_changes ? 'changes' : 'view'}`)}
             </span>
           </div>
           <SessionStatusChip status={session.status} />
@@ -111,6 +113,9 @@ export interface ReasonFormProps {
   /** The exact name the person must type before the button works. */
   confirmName?: string;
   extra?: ReactNode;
+  /** Shown while the work runs, when it takes long. */
+  pendingText?: string;
+  failedText?: string;
   onCancel: () => void;
   onSubmit: (reason: string, typedName: string | undefined) => Promise<void>;
 }
@@ -122,6 +127,8 @@ export function ReasonForm({
   submitLabel,
   confirmName,
   extra,
+  pendingText,
+  failedText,
   onCancel,
   onSubmit,
 }: ReasonFormProps) {
@@ -179,9 +186,10 @@ export function ReasonForm({
       )}
       {failed ? (
         <p role="alert" className="tenant-error">
-          {t('platformTenants.form.failed')}
+          {failedText ?? t('platformTenants.form.failed')}
         </p>
       ) : null}
+      {pending && pendingText ? <p role="status">{pendingText}</p> : null}
       <div className="tenant-actions tenant-actions--end">
         <Button label={t('platformTenants.form.cancel')} kind="ghost" disabled={pending} onClick={onCancel} />
         <Button
