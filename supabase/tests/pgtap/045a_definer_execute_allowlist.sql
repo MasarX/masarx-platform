@@ -1145,6 +1145,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_start_route_plan_apply_workflow_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_start_tabular_import_run_v1(uuid,jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_start_workflow_run_v1(uuid,jsonb,boolean)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.ui_support_contacts_v1()', '{authenticated}', 'reviewed: Portal Support page; own scope only, three contact values', 'postgres'),
   ('public.ui_table_views_v1(text,text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_tabular_import_profiles_v1(text)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_tabular_import_profiles_v1(text,jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
