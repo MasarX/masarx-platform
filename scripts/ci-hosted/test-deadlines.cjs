@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { git, targetBase } = require('./target-policy.cjs');
 const { bounded } = require('./process.cjs');
-const { checkSource } = require('./test-selection-guard.cjs');
+const { checkCommand, checkSource } = require('./test-selection-guard.cjs');
 
 function measuredLimit(sample, today) {
   const { cap, checkSample } = require('./workflow-timeout-limits.cjs');
@@ -54,6 +54,13 @@ function checkOverrides(file, source, ceiling, previous = '') {
     prior.splice(index, 1);
     if (!Number.isNaN(value)) bounded(value, 2 ** 31 - 1, file);
   }
+}
+
+function checkDetoxAttempts(config, command) {
+  for (const { testRunner } of [config, ...Object.values(config.configurations)]) {
+    assert(testRunner?.retries === undefined || testRunner.retries === 0, 'Invalid Detox attempt count');
+  }
+  checkCommand(command);
 }
 
 function checkDeadlines(files) {
@@ -156,4 +163,4 @@ function checkConfig(file, text, vitest) {
   assert(count, 'Missing runner configuration in ' + file);
 }
 
-module.exports = { bounded, measuredLimit, runnerDeadline, checkConfig, checkOverrides, checkDeadlines };
+module.exports = { checkDetoxAttempts, bounded, measuredLimit, runnerDeadline, checkConfig, checkOverrides, checkDeadlines };

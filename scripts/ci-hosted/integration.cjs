@@ -5,6 +5,7 @@ const path = require('node:path');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { validWall, jestWalls } = require('./file-cost.cjs');
+const { retriedJestCases } = require('./test-selection-guard.cjs');
 const { shardOption } = require('./jest.cjs');
 const { pgtapDeadline } = require('./pgtap.cjs');
 const { environmentSecrets } = require('./diagnostics.cjs');
@@ -288,6 +289,7 @@ async function runIntegration(selected, env, checked, remaining, raw, printEnv) 
     if (report.wasInterrupted !== false || !Array.isArray(report.testResults) || !report.testResults.length) {
       throw new Error('Integration Jest reported no complete results');
     }
+    if (retriedJestCases(report)) throw new Error('Invalid integration Jest attempt count');
     const walls = jestWalls(report);
     const files = report.testResults.map(suite => ({
       file: path.relative(process.cwd(), suite.name).split(path.sep).join('/'),
