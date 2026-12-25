@@ -1,7 +1,8 @@
 -- FieldOps writes follow the access rules their screens already read.
 -- Stop actions use the allowed_actions of the stop readback, hold decisions use
--- hold.write, and inductions use the loader rule. A replayed idempotency key
--- still returns its stored result first, so queued offline writes settle.
+-- hold.write, and the hold queue uses hold.read or hold.write. A replayed
+-- idempotency key still returns its stored result first, so queued offline
+-- writes settle.
 -- Signatures and return shapes do not change.
 
 CREATE FUNCTION public.fieldops_stop_action_allowed_v1(p_stop_id UUID, p_action TEXT)
@@ -17,18 +18,18 @@ AS $$
   );
 $$;
 
-CREATE FUNCTION public.fieldops_can_write_holds_v1(p_organization_id UUID)
+CREATE FUNCTION public.fieldops_hold_access_v1(p_permission TEXT, p_organization_id UUID)
 RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $$
-  -- hold.write comes from an RBAC role (loaders) or from the access policy.
+  -- Hold access comes from an RBAC role (loaders) or from the access policy.
   SELECT public.current_user_scope_type() IS NOT DISTINCT FROM 'tenant'
     AND public.current_user_org_id() IS NOT DISTINCT FROM p_organization_id
     AND (
-      public.user_has_permission_v1('hold.write', p_organization_id)
-      OR public.user_has_capability_v1('hold.write', 'tenant', p_organization_id)
+      public.user_has_permission_v1(p_permission, p_organization_id)
+      OR public.user_has_capability_v1(p_permission, 'tenant', p_organization_id)
     );
 $$;
 
@@ -48,7 +49,7 @@ AS $$
   )
   SELECT EXISTS (SELECT 1 FROM parcel)
     AND (
-      public.fieldops_can_write_holds_v1(p_organization_id)
+      public.fieldops_hold_access_v1('hold.write', p_organization_id)
       OR EXISTS (
         SELECT 1 FROM parcel
         JOIN public.route_stops rs
@@ -60,7 +61,7 @@ $$;
 
 -- Internal helpers: only the SECURITY DEFINER writes below call them.
 REVOKE ALL ON FUNCTION public.fieldops_stop_action_allowed_v1(UUID, TEXT) FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.fieldops_can_write_holds_v1(UUID) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.fieldops_hold_access_v1(TEXT, UUID) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.fieldops_parcel_hold_allowed_v1(UUID, UUID) FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.submit_fieldops_reschedule_v1(p_stop_id uuid, p_window_start timestamp with time zone, p_window_end timestamp with time zone, p_note text, p_idempotency_key uuid)
@@ -320,7 +321,7 @@ BEGIN
     );
   END IF;
 
-  IF NOT public.fieldops_can_write_holds_v1(v_org) THEN
+  IF NOT public.fieldops_hold_access_v1('hold.write', v_org) THEN
     RAISE EXCEPTION 'submit_fieldops_hold_decision_v1 requires hold.write' USING ERRCODE = '42501';
   END IF;
 
@@ -475,104 +476,63 @@ BEGIN
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.induct_fieldops_parcel_v1(p_bay text, p_tracking_number text, p_idempotency_key uuid)
+CREATE OR REPLACE FUNCTION public.resolve_fieldops_hold_v1(p_active_role text DEFAULT 'loader'::text, p_context jsonb DEFAULT '{}'::jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
- SECURITY DEFINER
+ STABLE SECURITY DEFINER
  SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 DECLARE
-  v_user_id  UUID := auth.uid();
-  v_org      UUID;
-  v_bay      TEXT := NULLIF(btrim(COALESCE(p_bay, '')), '');
-  v_tracking TEXT := NULLIF(btrim(COALESCE(p_tracking_number, '')), '');
-  v_shipment_id UUID;
-  v_client_id   UUID;
-  v_existing UUID;
-  v_decision_id UUID;
-  v_induction_id UUID := gen_random_uuid();
+  v_user_id UUID := auth.uid();
+  v_org UUID;
+  v_rows JSONB;
+  v_reads_queue BOOLEAN;
 BEGIN
   IF v_user_id IS NULL THEN
-    RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires authenticated user' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'resolve_fieldops_hold_v1 requires authenticated user'
+      USING ERRCODE = '42501';
   END IF;
   v_org := public.current_user_org_id();
   IF v_org IS NULL THEN
-    RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires organization context' USING ERRCODE = '42501';
-  END IF;
-  IF p_idempotency_key IS NULL THEN
-    RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires idempotency_key' USING ERRCODE = '22023';
-  END IF;
-  IF v_bay IS NULL THEN
-    RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires bay' USING ERRCODE = '22023';
-  END IF;
-  IF v_tracking IS NULL THEN
-    RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires tracking_number' USING ERRCODE = '22023';
+    RETURN '[]'::jsonb;
   END IF;
 
-  v_existing := public.fieldops_v2_existing_decision_v1(v_org, 'fieldops_induction', p_idempotency_key);
-  IF v_existing IS NOT NULL THEN
-    RETURN jsonb_build_object(
-      'decision_log_id', v_existing,
-      'ok', TRUE,
-      'state', 'replayed',
-      'tracking_number', v_tracking,
-      'bay', v_bay
-    );
-  END IF;
+  -- Without queue access a caller still sees the holds they reported.
+  v_reads_queue := public.fieldops_hold_access_v1('hold.read', v_org) OR public.fieldops_hold_access_v1('hold.write', v_org);
 
-  -- Same rule as the loader home: the active role is a held loader role with tasks.read.
-  PERFORM public.fieldops_route_read_role_v1('loader', v_org, 'tasks');
+  SELECT COALESCE(
+           jsonb_agg(
+             jsonb_build_object(
+               'id', h.id,
+               'hold_id', h.id,
+               'parcel', h.parcel_id::text,
+               'parcel_id', h.parcel_id,
+               'reason', 'damage',
+               'severity_id', h.severity_id,
+               'status', h.status,
+               'state', h.status,
+               'note', h.note,
+               'photo_storage_path', h.photo_storage_path,
+               'decision_log_id', h.decision_log_id,
+               'atMs', floor(extract(epoch from h.created_at) * 1000)::bigint,
+               'submitted_at', h.created_at
+             )
+             ORDER BY h.created_at DESC, h.id DESC
+           ),
+           '[]'::jsonb
+         )
+    INTO v_rows
+    FROM (
+      SELECT *
+      FROM public.shipment_holds
+      WHERE organization_id = v_org
+        AND status = 'open'
+        AND (v_reads_queue OR reported_by_user_id = v_user_id)
+      ORDER BY created_at DESC, id DESC
+      LIMIT 50
+    ) h;
 
-  -- Resolve shipment in caller org.
-  SELECT s.id, s.client_id
-    INTO v_shipment_id, v_client_id
-    FROM public.shipments s
-   WHERE s.organization_id = v_org
-     AND s.tracking_number = v_tracking
-   ORDER BY s.updated_at DESC NULLS LAST
-   LIMIT 1;
-
-  IF v_shipment_id IS NULL THEN
-    RAISE EXCEPTION 'induct_fieldops_parcel_v1: tracking_number % not found in tenant', v_tracking USING ERRCODE = 'P0001';
-  END IF;
-
-  v_decision_id := public.log_decision(
-    p_organization_id     := v_org,
-    p_decision_category   := 'fieldops_induction',
-    p_resource_type       := 'shipment',
-    p_resource_id         := v_shipment_id,
-    p_decision_point      := 'induct_parcel',
-    p_decision_outcome    := 'inducted',
-    p_performed_by_system := 'fieldops_mobile_v2',
-    p_correlation_id      := p_idempotency_key,
-    p_decision_inputs     := jsonb_strip_nulls(jsonb_build_object(
-                               'bay',             v_bay,
-                               'tracking_number', v_tracking,
-                               'shipment_id',     v_shipment_id,
-                               'client_id',       v_client_id,
-                               'actor_user_id',   v_user_id
-                             )),
-    p_decision_reason     := NULL,
-    p_settings_resolution_id := NULL
-  );
-
-  INSERT INTO public.fieldops_v2_inductions (
-    id, organization_id, client_id, shipment_id, bay,
-    tracking_number, inducted_by_user_id, decision_log_id, metadata
-  ) VALUES (
-    v_induction_id, v_org, v_client_id, v_shipment_id, v_bay,
-    v_tracking, v_user_id, v_decision_id,
-    jsonb_build_object('correlation_id', p_idempotency_key)
-  );
-
-  RETURN jsonb_build_object(
-    'decision_log_id', v_decision_id,
-    'ok', TRUE,
-    'state', 'inducted',
-    'induction_id', v_induction_id,
-    'shipment_id', v_shipment_id,
-    'bay', v_bay
-  );
+  RETURN v_rows;
 END;
 $function$;
 
@@ -584,8 +544,8 @@ REVOKE ALL ON FUNCTION public.submit_fieldops_hold_decision_v1(UUID, TEXT, TEXT,
 GRANT EXECUTE ON FUNCTION public.submit_fieldops_hold_decision_v1(UUID, TEXT, TEXT, UUID) TO authenticated, service_role;
 REVOKE ALL ON FUNCTION public.submit_fieldops_incident_v1(TEXT, UUID, TEXT, TEXT, TEXT, UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.submit_fieldops_incident_v1(TEXT, UUID, TEXT, TEXT, TEXT, UUID) TO authenticated, service_role;
-REVOKE ALL ON FUNCTION public.induct_fieldops_parcel_v1(TEXT, TEXT, UUID) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.induct_fieldops_parcel_v1(TEXT, TEXT, UUID) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.resolve_fieldops_hold_v1(TEXT, JSONB) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolve_fieldops_hold_v1(TEXT, JSONB) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.submit_fieldops_reschedule_v1(UUID, TIMESTAMPTZ, TIMESTAMPTZ, TEXT, UUID) IS
   'Mobile V2 stop-reschedule write. Allowed when the stop readback offers reschedule_stop to the caller. Idempotent on p_idempotency_key.';

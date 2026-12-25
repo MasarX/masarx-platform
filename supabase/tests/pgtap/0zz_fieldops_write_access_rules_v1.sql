@@ -7,8 +7,7 @@ CREATE TEMP TABLE ids AS
 SELECT key, gen_random_uuid() AS id
 FROM unnest(ARRAY[
   'org', 'foreign_org', 'client', 'branch', 'run', 'stop', 'shipment', 'box', 'unplanned_shipment',
-  'hold', 'driver', 'other_driver', 'dispatcher', 'supervisor', 'loader', 'no_role_loader',
-  'client_user', 'foreign_driver', 'driver_key'
+  'hold', 'driver', 'other_driver', 'dispatcher', 'supervisor', 'loader', 'client_user', 'foreign_driver', 'driver_key'
 ]) AS key;
 GRANT SELECT ON ids TO authenticated;
 
@@ -38,11 +37,6 @@ CREATE FUNCTION pg_temp.incident(p_stop UUID) RETURNS TEXT LANGUAGE sql AS $$
   SELECT format('SELECT api.submit_fieldops_incident_v1(%L, %L, %L, %L, NULL, gen_random_uuid())',
     'collision', p_stop, 'low', 'Scratched bumper')
 $$;
-CREATE FUNCTION pg_temp.induct() RETURNS TEXT LANGUAGE sql AS $$
-  SELECT format('SELECT api.induct_fieldops_parcel_v1(%L, %L, gen_random_uuid())', 'B-01',
-    'PGTWA' || upper(left(pg_temp.i('shipment')::text, 8)))
-$$;
-
 DO $fixture$
 DECLARE
   org UUID := pg_temp.i('org');
@@ -58,7 +52,7 @@ BEGIN
     'active', CASE key WHEN 'client_user' THEN 'client' ELSE 'tenant' END,
     CASE key WHEN 'client_user' THEN pg_temp.i('client') END
   FROM ids
-  WHERE key IN ('driver', 'other_driver', 'dispatcher', 'supervisor', 'loader', 'no_role_loader', 'client_user', 'foreign_driver');
+  WHERE key IN ('driver', 'other_driver', 'dispatcher', 'supervisor', 'loader', 'client_user', 'foreign_driver');
   INSERT INTO public.branches (id, organization_id, name, code, timezone)
   VALUES (pg_temp.i('branch'), org, 'Fixture branch', 'pgt-' || left(pg_temp.i('branch')::text, 8), 'UTC');
 
@@ -121,6 +115,14 @@ SELECT pg_temp.act_as('loader');
 SELECT lives_ok(pg_temp.damage(pg_temp.i('unplanned_shipment')), 'A loader with hold.write can hold a parcel before it is planned');
 SELECT throws_ok(pg_temp.damage(gen_random_uuid()), '42501', NULL, 'A parcel that is not in the tenant is refused');
 
+-- Hold queue: the fixture hold and one above came from the loader, two above from the driver.
+SELECT pg_temp.act_as('driver');
+SELECT is(jsonb_array_length(api.resolve_fieldops_hold_v1()), 2, 'A driver sees only the holds they reported');
+SELECT pg_temp.act_as('client_user');
+SELECT is(api.resolve_fieldops_hold_v1(), '[]'::jsonb, 'A client user sees no holds');
+SELECT pg_temp.act_as('loader');
+SELECT is(jsonb_array_length(api.resolve_fieldops_hold_v1()), 4, 'A loader with hold access sees the whole queue');
+
 -- Hold decision
 SELECT pg_temp.act_as('driver');
 SELECT throws_ok(pg_temp.decide(), '42501', NULL, 'A driver without hold.write cannot decide a hold');
@@ -139,14 +141,6 @@ SELECT throws_ok(pg_temp.incident(NULL), '42501', NULL, 'A client user cannot fi
 SELECT pg_temp.act_as('driver');
 SELECT lives_ok(pg_temp.incident(pg_temp.i('stop')), 'A driver can report an incident on their stop');
 
--- Induction
-SELECT pg_temp.act_as('driver');
-SELECT throws_ok(pg_temp.induct(), '42501', NULL, 'A driver cannot induct a parcel');
-SELECT pg_temp.act_as('no_role_loader');
-SELECT throws_ok(pg_temp.induct(), '42501', NULL, 'Induction needs an active loader role');
-SELECT pg_temp.act_as('loader');
-SELECT lives_ok(pg_temp.induct(), 'An active loader can induct a parcel');
-
 -- A queued write that already succeeded settles after the run is reassigned; a new one is refused.
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claim.role', 'service_role', true),
@@ -159,7 +153,7 @@ SELECT throws_ok(pg_temp.reschedule(), '42501', NULL, 'The former driver cannot 
 
 SELECT ok(
   NOT has_function_privilege('authenticated', 'public.fieldops_stop_action_allowed_v1(uuid,text)', 'EXECUTE')
-  AND NOT has_function_privilege('authenticated', 'public.fieldops_can_write_holds_v1(uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.fieldops_hold_access_v1(text,uuid)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.fieldops_parcel_hold_allowed_v1(uuid,uuid)', 'EXECUTE'),
   'The access helpers are not callable by clients');
 
