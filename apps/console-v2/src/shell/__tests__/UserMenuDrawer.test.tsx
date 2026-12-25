@@ -469,3 +469,23 @@ describe('shell/UserMenuDrawer — quick links', () => {
     expect(screen.queryByTestId('user-menu-link-shortcuts')).toBeNull();
   });
 });
+
+describe('UserMenuDrawer display settings', () => {
+  it('changes theme, density and language without closing the drawer', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    renderWithProviders(<UserMenuDrawer open onClose={onClose} />, { locale: 'en', theme: 'dark' });
+
+    await user.click(await screen.findByRole('button', { name: 'Theme Dark' }));
+    expect(screen.getByRole('button', { name: 'Theme High visibility' })).toBeInTheDocument();
+
+    const density = screen.getByTestId('user-menu-display-density');
+    const before = density.textContent;
+    await user.click(density);
+    expect(density.textContent).not.toBe(before);
+
+    await user.click(screen.getByRole('button', { name: 'Language English' }));
+    expect(screen.getByRole('button', { name: 'اللغة العربية' })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

@@ -56,7 +56,8 @@
   const LEGACY_THEME_STORAGE_KEY = 'masarx_theme';
   const colorSchemeQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const knownMotions = new Set(['on', 'off']);
-  const knownThemes = new Set(['light', 'dark']);
+  // The web apps share this stored choice. High visibility ('hivis') shows as dark here and is kept.
+  const knownThemes = new Set(['light', 'dark', 'hivis']);
   const knownLangs = new Set(['en', 'ar']);
 
   function normalizeBasePath(value) {
@@ -631,7 +632,7 @@
   }
 
   function applyTheme(next) {
-    root.dataset.theme = next;
+    root.dataset.theme = next === 'hivis' ? 'dark' : next;
 
     labelThemeToggle(root.lang || 'en');
 

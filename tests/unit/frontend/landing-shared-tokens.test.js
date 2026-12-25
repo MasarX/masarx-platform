@@ -5,15 +5,16 @@ const {
   sharedUiTokenCss,
 } = require("../../../scripts/frontend/landing-shared-tokens");
 
-// The landing build prepends the shared --ui-* tokens; its own Live map palette sits on top (DESIGN.md section 2).
+// #162 slice 3: landing colour names alias the shared tokens in both themes,
+// so the landing and tracking pages follow the one palette (#1692).
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
 const appCss = fs.readFileSync(path.join(repoRoot, "docs/marketing/landing-v2/app.css"), "utf8");
 // The token rules sit at the top of app.css, before the first element rule.
 const tokenCss = readSharedUiTokenCss(repoRoot) + appCss.slice(0, appCss.indexOf("\n* {"));
 
-const LIVE_MAP = {
+const ALIASES = {
   light: { "--bg": "#EEF4F0", "--text": "#0A1F16", "--brand": "#FFD91A", "--surface-strong": "#FFFFFF" },
-  dark: { "--bg": "#051D13", "--text": "#EAFAF1", "--brand": "#FFD91A", "--surface-strong": "#0B3222" },
+  dark: { "--bg": "#07160F", "--text": "#EAFAF1", "--brand": "#FFD91A", "--surface-strong": "#0E2219" },
 };
 
 function themeProps(theme) {
@@ -41,16 +42,17 @@ function resolveHex(props, name) {
 describe("landing shared tokens", () => {
   test("the build copies only the shared --ui-* tokens for both themes", () => {
     const css = readSharedUiTokenCss(repoRoot);
-    expect(css).toMatch(/^:root \{\n {2}--ui-paper: 250 251 254;/);
-    expect(css).toContain(':root[data-theme="dark"] {\n  --ui-paper: 11 17 33;');
+    expect(css).toMatch(/^:root \{\n {2}--ui-paper: 238 244 240;/);
+    expect(css).toContain(':root[data-theme="dark"] {\n  --ui-paper: 7 22 15;');
     expect(css).not.toMatch(/color-scheme|--font-|--app-font-/);
     expect(() => sharedUiTokenCss(".x { --ui-paper: 1 2 3; }")).toThrow(/no ":root" block/);
   });
 
   for (const theme of ["light", "dark"]) {
-    test(`${theme} palette resolves to the Live map colours`, () => {
+    test(`${theme} aliases resolve to the shared token values`, () => {
       const props = themeProps(theme);
-      for (const [name, shipped] of Object.entries(LIVE_MAP[theme])) {
+      for (const [name, shipped] of Object.entries(ALIASES[theme])) {
+        expect([name, props[name]]).toEqual([name, expect.stringMatching(/^rgb\(var\(--ui-[a-z-]+\)\)$/)]);
         expect([name, resolveHex(props, name)]).toEqual([name, shipped]);
       }
     });
