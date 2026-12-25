@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { completeConsoleAuthCallback } from '../auth';
+import { completeConsoleAuthCallback, readConsoleAuthLink } from '../auth';
 import { __resetSupabaseClientForTests, getSupabaseClient } from '../supabase';
 
 // The real auth client on purpose: what these tests prove is its behaviour.
@@ -68,6 +68,7 @@ describe('lib/supabase - a session ended by someone else', () => {
 
     await client.rpc('ui_me_v1').setHeader('Authorization', `Bearer ${old.access_token}`);
 
+    // eslint-disable-next-line no-restricted-syntax -- Give a wrong late sign-out time to run before asserting that none happened.
     await new Promise((resolve) => { setTimeout(resolve, 50); });
     expect((await client.auth.getSession()).data.session).not.toBeNull();
   });
@@ -76,6 +77,8 @@ describe('lib/supabase - a session ended by someone else', () => {
     answer({ '/auth/v1/user': () => json(200, { id: 'u1', email: 'sara@example.test' }) });
     window.history.replaceState(null, '', `/auth/callback#${new URLSearchParams({ ...tokens(), type: 'recovery' })}`);
 
-    await expect(completeConsoleAuthCallback()).resolves.toMatchObject({ user: { email: 'sara@example.test' } });
+    const link = await readConsoleAuthLink();
+    expect(link?.email).toBe('sara@example.test');
+    await expect(completeConsoleAuthCallback(link!)).resolves.toMatchObject({ user: { email: 'sara@example.test' } });
   });
 });
