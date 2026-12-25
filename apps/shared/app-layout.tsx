@@ -431,7 +431,7 @@ export function createRootLayout({
           <Messages locale={context.locale} {...(MessagesProvider ? {} : { messages: context.messages })}>
             <ThemeProvider dir={context.isRtl ? "rtl" : "ltr"}>
               <QueryProvider
-                userId={sessionUserId}
+                userId={viewContext.me?.user?.id ?? viewContext.sessionUserId}
                 organizationId={viewContext.me?.org?.id ?? null}
               >
                 <ToastHost>

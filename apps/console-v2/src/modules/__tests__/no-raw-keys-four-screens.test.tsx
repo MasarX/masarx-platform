@@ -239,7 +239,6 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
         fallback={run}
         runs={[run]}
         activeRun={run}
-        stops={stops}
         activeStops={stops}
         activeBasketItems={[]}
         activeShipmentCodById={new Map()}
