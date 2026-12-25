@@ -25,8 +25,7 @@ function drain(mode, reads, { push = 'exit 0', receipt = explained } = {}) {
     chmodSync(at(path), 0o755);
   };
   try {
-    for (const file of ['scripts/deploy/drain-pg-net.sh', 'scripts/deploy/linked-target.sh',
-      'scripts/deploy/push-migrations-before.sh', 'scripts/deploy/supabase-db-push.sh',
+    for (const file of ['scripts/deploy/drain-pg-net.sh', 'scripts/deploy/supabase-db-push.sh',
       'scripts/deploy/supabase-db-push-retry-check.cjs', 'scripts/utils/supabase-pooler.js',
       'config/certs/supabase-prod-ca-2021.crt']) {
       mkdirSync(dirname(at(file)), { recursive: true });
@@ -109,8 +108,7 @@ test('drain gives up when receipts stay', () => {
 
 test('the DEV deploy checks before recording an attempt and drains before the full push', () => {
   const order = ['bash scripts/deploy/drain-pg-net.sh check', 'bash scripts/deploy/prepare-executor-plan.sh',
-    'bash scripts/deploy/drain-pg-net.sh drain "$cli" "$deploy_temp/db-push.log"',
-    'bash scripts/deploy/apply-partition-policies.sh "$cli" "$deploy_temp/db-push.log"', '"$cli" db push --linked --yes']
+    'bash scripts/deploy/drain-pg-net.sh drain "$cli" "$deploy_temp/db-push.log"',  '"$cli" db push --linked --yes']
     .map(command => deploy.indexOf(command));
   expect(order[0]).toBeGreaterThan(deploy.indexOf('"$cli" link'));
   expect(order).toEqual([...order].sort((a, b) => a - b));

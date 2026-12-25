@@ -25,11 +25,21 @@ retirement=(supabase/migrations/*_retire_pg_net_extension_v1.sql)
 [[ ${#retirement[@]} == 1 && -n "${SUPABASE_DB_PASSWORD:-}" ]] || refuse 'could not find its migration or target.'
 version=${retirement[0]##*/}
 version=${version%%_*}
-. scripts/deploy/linked-target.sh
+pooler="$(node scripts/utils/supabase-pooler.js linked)" || refuse 'could not verify the linked target.'
+ca_file=config/certs/supabase-prod-ca-2021.crt
+printf '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  %s\n' "$ca_file" |
+  sha256sum --check --status 2>/dev/null || refuse 'could not verify the database CA.'
+
+target_psql() {
+  PGHOST="$pooler" PGPORT=5432 PGDATABASE=postgres PGUSER="postgres.$SUPABASE_PROJECT_REF" \
+    PGPASSWORD="$SUPABASE_DB_PASSWORD" PGSSLMODE=verify-full PGSSLROOTCERT="$ca_file" \
+    PGGSSENCMODE=disable PGCONNECT_TIMEOUT=8 \
+    timeout 60s psql -X -w -A -q -t -v ON_ERROR_STOP=1 -v "retirement=$version" 2>/dev/null
+}
 
 # Prints "none" when there is nothing to drain, otherwise "<clear> <counts>".
 read_status() {
-  target_psql -v "retirement=$version" <<'SQL'
+  target_psql <<'SQL'
 BEGIN READ ONLY;
 SELECT to_regclass('supabase_migrations.schema_migrations') IS NOT NULL
   AND to_regclass('net._http_response') IS NOT NULL AS legacy \gset
@@ -65,7 +75,22 @@ SQL
   exit 0
 fi
 
-bash scripts/deploy/push-migrations-before.sh "$version" "$cli" "$output"
+export NO_COLOR=1
+held="$(mktemp -d)"
+restore() {
+  local files=("$held"/*.sql)
+  (( ${#files[@]} == 0 )) || mv "${files[@]}" supabase/migrations/
+}
+# The next push reads its own errors from the shared log, so hand over only this push's progress.
+trap 'grep "^Applying migration " "$held/push.log" >> "$output" || true
+  rm -f "$held/push.log"; restore; rmdir "$held"' EXIT
+for file in supabase/migrations/*.sql; do
+  prefix=${file##*/}
+  [[ "${prefix%%_*}" < "$version" ]] || mv "$file" "$held/"
+done
+"$cli" db push --linked --yes 2>&1 | tee "$held/push.log" ||
+  bash scripts/deploy/supabase-db-push.sh "$cli" "$held/push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$held/push.log"
+restore
 
 # A request can still be in flight when its writer stops. Its timeout is 10 seconds, so require
 # two clear reads that are further apart than that.

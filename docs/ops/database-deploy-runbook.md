@@ -11,7 +11,7 @@ Use [Deploy dev](../../.github/workflows/deploy.yml) for the dry run and [Nightl
 
 A target that has not applied the pg_net retirement keeps one wake receipt a minute, and the retirement refuses to run while any remain. For DEV, `scripts/deploy/drain-pg-net.sh` stops the deploy before the push if an outbound job still waits for a legacy result. Otherwise it applies the migrations before the retirement, waits for the last request, expires the receipts with the existing retention job and lets the full push continue.
 
-Partition retention moves old partitions away, and weekly partitions never get the executor policy. Two pending migrations expect the partitions of a new database. For DEV, the same drain removes the moved partitions from the webhook follow-up receipt before the retirement and stops on any other difference. `scripts/deploy/apply-partition-policies.sh` then adds empty stand-ins for the partition policies that `20261225025500` alters, applies that migration and removes the stand-ins.
+Partition retention also moves old partitions away without updating the webhook follow-up receipt, which the retirement compares with the current plan. The same script removes the moved partitions from that receipt before the retirement. Any other difference stops the deploy before the push.
 
 Before unlocking a DEV apply after a failure, run the `DEV executor plan diagnostic` workflow on `main` with the `pending-preconditions` mode. It is read-only and prints names, counts and hashes of what the pending migrations depend on. Compare it with the same report from a new database at the same applied revision.
 
