@@ -524,7 +524,7 @@ test('capture the signed-in driver shell', { tag: hosted }, async ({ page }, inf
     await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
     await tasksTab(page).click();
     const tablist = page.getByRole('tablist');
-    const background = dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)';
+    const background = dark ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)';
     await expect(tablist).toHaveCSS('background-color', background);
     const tracking = page.getByText(driver.trackingNumber, { exact: true });
     await expect(tracking.first()).toBeVisible();
@@ -807,7 +807,7 @@ test.describe('warehouse loader', () => {
           const themeLabel = strings.more.themeA11y.replace('{theme}', strings.more.themeNames[theme]);
           await page.getByRole('button', { name: themeLabel, exact: true }).click();
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
-            theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+            theme === 'dark' ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)');
           for (const [size, dimensions] of [
             ['desktop', viewport], ['phone', { width: 390, height: 844 }],
           ] as const) {
@@ -941,7 +941,7 @@ test.describe('supervisor approvals', () => {
           await reloadApprovals(locale, 'clarify');
           await expect(page.getByRole('button', { name: copy.actions.answer, exact: true })).toBeEnabled();
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
-            theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+            theme === 'dark' ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)');
           for (const project of info.config.projects.filter(project => project.use.colorScheme === theme)) {
             const { viewport } = project.use;
             if (!viewport) throw new Error(`Missing capture viewport for ${project.name}`);
@@ -1122,7 +1122,7 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
             pass_id: result.pass_id, decision_log_id: result.decision_log_id,
           },
         });
-        await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+        await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)');
         await openReadiness(locale);
         await expectPreShiftHeader(page, db, driver.routeRunId, locale);
         await expect(attestation(locale)).toBeChecked();
@@ -1325,7 +1325,7 @@ test('a returned stop and its audit record persist after reload', { tag: hosted 
           expect(state.returned).toContainEqual(expect.objectContaining({
             id: returnedId, stop_id: driver.routeStopId, customer, parcels: driver.parcels.length,
           }));
-          await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+          await expect(page.getByRole('tablist')).toHaveCSS('background-color', dark ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)');
           await openReturns(locale);
           const row = page.getByText(new RegExp('^' + (locale === 'ar' ? '\u2068' + returnedId + '\u2069' : returnedId)));
           await expect(row).toBeVisible();
@@ -1634,7 +1634,7 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
             const strings = locale === 'ar' ? AR_STRINGS : EN_STRINGS;
             await page.getByRole('tab', { name: locale === 'ar' ? 'المسار' : 'Route', exact: true }).click();
             await expect(page.getByRole('tablist')).toHaveCSS(
-              'background-color', colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)',
+              'background-color', colorScheme === 'dark' ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)',
             );
             const stopName = strings.route.stopA11y
               .replace('{seq}', locale === 'ar' ? '\u2068١\u2069' : '1')
@@ -1787,7 +1787,7 @@ test.describe('rider pickup', () => {
           await openPickups(strings.shell.openMenu, label);
           await page.getByRole('button', { name: strings.pickupsScreen.tabDoneA11y, exact: true }).click();
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
-            theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+            theme === 'dark' ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)');
           await expect(
             row(rider.routeStopId, strings).getByText(strings.pickupsScreen.statusPickedUp, { exact: true }),
           ).toBeVisible();
@@ -1891,7 +1891,7 @@ test.describe('rider delivery proof', () => {
             .replace('{customer}', language === 'ar' ? `\u2068${rider.trackingNumber}\u2069` : rider.trackingNumber);
           await readStop(page, rider, page.getByRole('button', { name: label, exact: true }));
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
-            theme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+            theme === 'dark' ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)');
           for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
             await page.setViewportSize(dimensions);
             const complete = page.getByRole('button', { name: strings.stop.deliveryCompleted, exact: true });
@@ -2110,7 +2110,7 @@ test('a driver incident persists and reopens with an Arabic receipt', { tag: [ho
       await page.reload();
       await more.click();
       await expect(page.getByRole('tablist')).toHaveCSS('background-color',
-        colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+        colorScheme === 'dark' ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)');
       const [reopened] = await Promise.all([page.waitForResponse(rpc(incidentReadbackRpc)), report.click()]);
       expect(reopened.ok(), 'latest incident read succeeded after reload').toBe(true);
       expect(await reopened.json()).toMatchObject({
@@ -2315,7 +2315,7 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
           await openOutbox();
           await assertOutbox(false);
           await expect(page.getByRole('tablist')).toHaveCSS('background-color',
-            colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+            colorScheme === 'dark' ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)');
           await page.screenshot({
             path: join(artifactDir(), project.name + '-outbox-replay-ar.png'), animations: 'disabled',
           });
@@ -2577,7 +2577,7 @@ test.describe('Arabic COD closeout', () => {
                 await expect(page.locator('html')).toHaveAttribute('lang', locale);
                 await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
                 await expect(page.getByRole('tablist')).toHaveCSS('background-color',
-                  colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)');
+                  colorScheme === 'dark' ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)');
                 const identifiers = [driver.trackingNumber, routeStopId, `RT-${routeRunId.slice(0, 8)}`,
                   drop.decision_log_id.slice(0, 8), currency];
                 const copy = identifiers.reduce((value, token) => value.replaceAll(token, ''), await page.locator('body').innerText());
