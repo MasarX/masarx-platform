@@ -590,7 +590,7 @@ test('Story 09 · Bank recon — Try match fires bank_recon_match_v1', async ({ 
 
   // Open-items drawer → select the explicit statement line + settlement target
   // required by the production flow, then "Try match" fires the canonical RPC.
-  const statementSelect = page.getByLabel('Statement line');
+  const statementSelect = page.getByLabel('Statement line', { exact: true });
   const settlementTargetSelect = page.getByLabel('Reconciliation target');
   await expect(statementSelect).toBeVisible({ timeout: 12_000 });
   await statementSelect.selectOption({ index: 1 });

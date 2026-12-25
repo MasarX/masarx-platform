@@ -842,8 +842,8 @@ a.btn:hover { text-decoration: none; }
   cursor: pointer;
   font-family: var(--font-mono);
   font-size: 12px;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -852,7 +852,7 @@ a.btn:hover { text-decoration: none; }
   flex: none;
 }
 .dt-group-toggle:hover { background: var(--paper); color: var(--ink); }
-.dt-group-check { margin: 0; flex: none; }
+.dt-group-check { margin: 4px; flex: none; }
 .dt-group-name {
   display: inline-flex;
   align-items: center;
