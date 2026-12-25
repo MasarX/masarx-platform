@@ -26,7 +26,7 @@ import { readCondition, writeCondition } from "../../apps/portal/app/workflows/_
 import { StartsWhen } from "../../apps/portal/app/workflows/_parts/starts-when";
 import { readStep, stepPatch } from "../../apps/portal/app/workflows/_parts/step-form";
 import { TemplateSteps } from "../../apps/portal/app/workflows/_parts/template-steps";
-import { readSchedule, writeSchedule } from "../../apps/portal/app/workflows/_parts/trigger-model";
+import { readSchedule, writeSchedule, zoneChoices, zoneLabel } from "../../apps/portal/app/workflows/_parts/trigger-model";
 import { tookParts } from "../../apps/portal/app/workflows/_parts/took";
 import { mergeTrace } from "../../apps/portal/app/workflows/_parts/trace-events";
 
@@ -40,7 +40,7 @@ function show(node: React.ReactNode, { locale = "en" as "en" | "ar", capabilitie
     <NextIntlClientProvider locale={locale} messages={messages(locale)} timeZone="UTC">
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ToastHost>
-          <PortalContextProvider value={{ basePath: "/portal", timeZone: "UTC", organization: null, scopeType: "tenant", scopeId: null, capabilities }}>
+          <PortalContextProvider value={{ basePath: "/portal", userId: "user-1", timeZone: "UTC", organization: null, scopeType: "tenant", scopeId: null, capabilities }}>
             {node}
           </PortalContextProvider>
         </ToastHost>
@@ -167,6 +167,16 @@ describe("schedules", () => {
     expect(writeSchedule(weekly)).toEqual({ schedule: { type: "weekly", days_of_week: [2], at_time: "07:05", timezone: "Asia/Riyadh" } });
     expect(writeSchedule({ ...weekly, days: [] })).toEqual({ wrong: "days" });
     expect(writeSchedule({ ...weekly, kind: "interval", every: "0" })).toEqual({ wrong: "every" });
+  });
+
+  it("offers every time zone, the organization's first, with a name in both languages", () => {
+    const zones = zoneChoices("Africa/Algiers", "Europe/Paris");
+    expect(zones.slice(0, 3)).toEqual(["Africa/Algiers", "Europe/Paris", "UTC"]);
+    expect(new Set(zones).size).toBe(zones.length);
+    expect(zones).toContain("America/New_York");
+    expect(zoneLabel("Europe/Paris", "en")).toMatch(/^France Time · .*Europe\/Paris/);
+    expect(zoneLabel("Europe/Paris", "ar")).toMatch(/^توقيت فرنسا · /);
+    expect(zoneLabel("Not/AZone", "en")).toBe("Not/AZone");
   });
 
   const source = (data: Record<string, unknown>[] = []) => ({ data, isPending: false, error: null, refetch: jest.fn() });

@@ -1,6 +1,6 @@
 -- pgTAP: Console V2 onboarding readiness Mobile V2 tenant defaults.
 -- Proves Mobile V2 policy categories are part of tenant readiness and are
--- materialized for existing tenants through canonical settings defaults.
+-- in force for existing tenants, own or inherited.
 
 SET search_path TO public, pgtap, extensions, pg_temp;
 
@@ -71,15 +71,9 @@ SELECT ok(
         ('mobile_tasks_policy')
     ) AS required(category)
     WHERE o.id <> '00000000-0000-0000-0000-000000000000'::uuid
-      AND NOT EXISTS (
-        SELECT 1
-        FROM public.settings s
-        WHERE s.category = required.category
-          AND s.scope_type = 'tenant'
-          AND s.scope_id = o.id
-      )
+      AND public.resolve_settings(required.category, 'tenant', o.id) IS NULL
   ),
-  'all existing organizations have tenant materialized Mobile V2 defaults'
+  'Mobile V2 defaults are in force for all existing organizations'
 );
 
 SELECT is(
@@ -89,7 +83,7 @@ SELECT is(
     current_setting('test.first_tenant_id')::uuid
   )->>'currency',
   'SAR',
-  'first tenant mobile_cash_policy resolves from tenant materialized settings'
+  'first tenant mobile_cash_policy resolves the platform default'
 );
 
 SELECT ok(
@@ -110,7 +104,7 @@ SELECT is(
     current_setting('test.first_tenant_id')::uuid
   )->>'v2_enabled',
   'false',
-  'materialized tenant defaults keep Mobile V2 off without explicit opt-in'
+  'tenant defaults keep Mobile V2 off without explicit opt-in'
 );
 
 SELECT is(
@@ -118,7 +112,7 @@ SELECT is(
     'mobile_shell_policy', 'tenant', current_setting('test.first_tenant_id')::uuid
   )->>'rollout_cohort',
   NULL::text,
-  'materialized tenant defaults do not assign a rollout cohort'
+  'tenant defaults do not assign a rollout cohort'
 );
 
 SELECT is(

@@ -31,7 +31,9 @@ SELECT columns_are(
     'assignment_id', 'assignment_status', 'assignment_mode',
     'assignment_version', 'assignment_assigned_at',
     'assignment_driver_user_id', 'assignment_vehicle_id',
-    'partner_payload', 'partner_name', 'is_partner_run'
+    'partner_payload', 'partner_name', 'is_partner_run',
+    -- Progress of a route that is not finished
+    'loaded_stop_count', 'closed_stop_count'
   ],
   'v_route_run_directory exposes FE-projection columns'
 );

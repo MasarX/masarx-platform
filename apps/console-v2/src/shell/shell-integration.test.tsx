@@ -21,7 +21,7 @@ const APP_SHELL_SRC = readFileSync(path.join(here, 'AppShell.tsx'), 'utf8');
 const TOPBAR_SRC = readFileSync(path.join(here, 'Topbar.tsx'), 'utf8');
 const NOTIFICATIONS_SRC = readFileSync(path.join(here, 'notifications.ts'), 'utf8');
 const SIDENAV_SRC = readFileSync(path.join(here, 'Sidenav.tsx'), 'utf8');
-const USER_MENU_DRAWER_SRC = readFileSync(path.join(here, 'UserMenuDrawer.tsx'), 'utf8');
+const USER_MENU_CONTENT_SRC = readFileSync(path.join(here, 'UserMenuContent.tsx'), 'utf8');
 
 describe('shell integration - identity provider module identity', () => {
   it('App imports IdentityProvider through the same alias used by shell consumers', () => {
@@ -81,7 +81,7 @@ describe('shell integration — AppShell + UserMenuDrawer (E1)', () => {
   // suite is skipped.
   it('AppShell imports UserMenuDrawer', () => {
     expect(APP_SHELL_SRC).toMatch(
-      /import\s+\{\s*UserMenuDrawer\s*\}\s+from\s+['"]\.\/UserMenuDrawer['"]/,
+      /import\s+\{\s*UserMenuDrawer\b[^}]*\}\s+from\s+['"]\.\/UserMenuDrawer['"]/,
     );
   });
 
@@ -98,10 +98,10 @@ describe('shell integration — AppShell + UserMenuDrawer (E1)', () => {
     expect(APP_SHELL_SRC).toMatch(/<UserMenuDrawer[\s\S]*?onOpenShortcuts=\{onOpenShortcuts\}/);
   });
 
-  it('UserMenuDrawer uses operator-safe Access control copy', () => {
-    expect(USER_MENU_DRAWER_SRC).toMatch(/label:\s*['"]Access control['"]/);
-    expect(USER_MENU_DRAWER_SRC).toMatch(/hint:\s*['"]Scope policy and roles['"]/);
-    expect(USER_MENU_DRAWER_SRC).not.toMatch(/Access & roles|RBAC policy/);
+  it('user menu uses operator-safe Access control copy', () => {
+    expect(USER_MENU_CONTENT_SRC).toMatch(/label:\s*['"]Access control['"]/);
+    expect(USER_MENU_CONTENT_SRC).toMatch(/hint:\s*['"]Scope policy and roles['"]/);
+    expect(USER_MENU_CONTENT_SRC).not.toMatch(/Access & roles|RBAC policy/);
   });
 });
 

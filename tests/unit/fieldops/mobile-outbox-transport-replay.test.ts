@@ -13,6 +13,7 @@ import {
   newIdempotencyKey,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import { createWebOutboxStore } from "../../../apps/fieldops/src/mobile-web-store";
+import { createMemorySqlite } from "./sqlite-memory-db";
 
 const ACTOR_ID = "4d1fbd36-6b6e-4c35-acc4-5e3ad9043830";
 const ORG_ID = "22222222-2222-4222-8222-222222222222";
@@ -199,6 +200,68 @@ describe("FieldOps outbox transport replay (#994)", () => {
     expect(second).toMatchObject({ attempted: 0, succeeded: 0, failed: 0, dead: 0 });
     expect(edgeCalls).toHaveLength(1);
     expect(rpcCalls).toHaveLength(0);
+  });
+
+  describe("two drivers on one phone", () => {
+    const DRIVER_B = "5e2f1b1c-0000-4000-8000-0000000000b0";
+    let memory: ReturnType<typeof createMemorySqlite>;
+    let signedIn: string | null;
+
+    beforeEach(() => {
+      memory = createMemorySqlite();
+      signedIn = ACTOR_ID;
+      jest.resetModules();
+      jest.doMock("expo-sqlite", memory.expoSqlite, { virtual: true });
+    });
+    afterEach(() => {
+      memory.db.close();
+      jest.dontMock("expo-sqlite");
+      jest.resetModules();
+    });
+
+    async function openOutbox(userId: string) {
+      const { createSqliteOutboxStore } = require("@masarx/mobile-core/sqlite") as typeof import("@masarx/mobile-core/sqlite");
+      const store = createSqliteOutboxStore({
+        owner: {
+          userId,
+          organizationId: ORG_ID,
+          assertCurrent: async () => { if (signedIn !== userId) throw new Error("Identity changed"); },
+        },
+      });
+      const outbox = createOutbox(store);
+      await outbox.init();
+      return { store, outbox };
+    }
+
+    test("scans queued by the first driver are never sent for the second, and go out when the first returns", async () => {
+      const a = await openOutbox(ACTOR_ID);
+      await a.outbox.enqueue({ id: "scan-a", rpc: "record_scan_event_v1", args: { p_scan: { code: "one" } } });
+
+      signedIn = DRIVER_B; // The first session ended without the sign-out button.
+      const b = await openOutbox(DRIVER_B);
+      const { client, rpcCalls } = makeTransportClient();
+      expect(await b.outbox.countPending()).toBe(0);
+      expect(await drainMobileV2Outbox({ supabase: client, outbox: b.outbox, force: true })).toMatchObject({ attempted: 0 });
+      await expect(drainMobileV2Outbox({ supabase: client, outbox: a.outbox, force: true })).rejects.toThrow("Identity changed");
+      expect(rpcCalls).toEqual([]);
+
+      signedIn = ACTOR_ID;
+      expect(await drainMobileV2Outbox({ supabase: client, outbox: (await openOutbox(ACTOR_ID)).outbox })).toMatchObject({ succeeded: 1 });
+      expect(rpcCalls).toEqual([{ schema: "api", name: "record_scan_event_v1", params: { p_scan: { code: "one" } } }]);
+    });
+
+    test("a session change in the middle of a drain stops it and keeps the unsent scans queued", async () => {
+      const a = await openOutbox(ACTOR_ID);
+      for (const id of ["scan-1", "scan-2", "scan-3"]) {
+        await a.outbox.enqueue({ id, rpc: "record_scan_event_v1", args: { p_scan: { code: id } } });
+      }
+      const { client, rpcCalls } = makeTransportClient({
+        rpcImpl: async () => { signedIn = DRIVER_B; return { data: { ok: true }, error: null }; },
+      });
+      await expect(drainMobileV2Outbox({ supabase: client, outbox: a.outbox })).rejects.toThrow("Identity changed");
+      expect(rpcCalls).toHaveLength(1);
+      expect((await a.store.list()).map(({ status }) => status)).toEqual(["queued", "queued"]);
+    });
   });
 
   test("mixed V2 outbox queue routes Edge Function entries to functions.invoke and RPC entries to schema('api').rpc", async () => {

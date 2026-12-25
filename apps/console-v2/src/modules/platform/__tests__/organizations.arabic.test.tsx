@@ -15,9 +15,8 @@ import { tenant_signup_requests as seedTenantSignupRequests } from '@/lib/seed-r
 // @ts-expect-error - seed-raw/*.js has no declaration file by design.
 import { lookups as seedLookups } from '@/lib/seed-raw/lookups.js';
 
-// Copy moved into the catalog: each Arabic sentence is Latin-free (JSON is a format name) and keeps the English placeholders.
+// Copy moved into the catalog: each Arabic sentence is Latin-free and keeps the English placeholders.
 const MOVED_KEYS = {
-  orgProfileForm: ['organizationDefaultsMustBe', 'currentDefaults'],
   signupDrawerBody: [
     'campaignSource', 'campaign', 'channel', 'referrer', 'source', 'intakeLocale', 'ipAddress', 'browser',
     'notProvided', 'yes', 'no', 'organizationReady',
@@ -119,7 +118,7 @@ describe('OrganizationsModule in Arabic', () => {
         const path = `platformOrganizations.${group}.${key}`;
         const arabic = String(lookup(ar, path));
         expect(arabic, path).toMatch(/[؀-ۿ]/);
-        expect(arabic.replace(/\{\w+\}/g, '').replace(/\bJSON\b/g, ''), path).not.toMatch(/[A-Za-z]{2,}/);
+        expect(arabic.replace(/\{\w+\}/g, ''), path).not.toMatch(/[A-Za-z]{2,}/);
         expect(placeholders(arabic), path).toEqual(placeholders(String(lookup(en, path))));
       }
     }

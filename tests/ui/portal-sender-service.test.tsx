@@ -29,7 +29,7 @@ const SHIPMENT = "4d1fbd36-6b6e-4c35-acc4-5e3ad9043830";
 async function show(node: React.ReactElement, { capabilities = ["*"], scopeType = null as string | null, locale = "en" as "en" | "ar" } = {}) {
   const messages = (await loadMessages(locale)) as Record<string, unknown>;
   return renderWithIntl(
-    <PortalContextProvider value={{ basePath: "", timeZone: "Asia/Riyadh", organization: null, scopeType, scopeId: null, capabilities }}>
+    <PortalContextProvider value={{ basePath: "", userId: "user-1", timeZone: "Asia/Riyadh", organization: null, scopeType, scopeId: null, capabilities }}>
       <TimeZoneProvider value="Asia/Riyadh">{node}</TimeZoneProvider>
     </PortalContextProvider>,
     { locale, messages }

@@ -3,6 +3,7 @@
 const path = require('path');
 const { loadEnv } = require('../../utils/load-env');
 const { resolveDatabaseUrlWithFallback } = require('../../utils/resolve-db-url');
+const { pgConnectionOptions } = require('../../utils/pg-tls');
 const { upsertSettings } = require('../../utils/settings-upsert');
 const { getProjectAuthConfig } = require('../workspace/supabase-api');
 const {
@@ -238,7 +239,7 @@ async function mirrorAuthEmailAuditToDb({
   });
 
   const Pool = poolCtor || getPgPoolCtor();
-  const pool = new Pool({ connectionString: dbResolution.dsn });
+  const pool = new Pool(pgConnectionOptions(dbResolution.dsn));
   const db = await pool.connect();
   try {
     await db.query('BEGIN');

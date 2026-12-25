@@ -43,7 +43,7 @@ import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import { decisionScopeName } from '@/lib/decision-labels';
 import { humanizeToken, isInternalId } from '@/lib/display-text';
 import { compactReference, compactReferenceToken } from './shipment-display';

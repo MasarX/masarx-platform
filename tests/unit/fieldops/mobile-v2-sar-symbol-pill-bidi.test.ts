@@ -94,14 +94,11 @@ describe("#2063: SAR currency display never emits missing-glyph U+FDFC", () => {
     },
   );
 
-  test("FxNumberPad default suffix uses font-safe SAR and never U+FDFC", () => {
-    const { container } = render(
-      React.createElement(FxNumberPad, {
-        theme,
-        value: "1240",
-        onChange: jest.fn(),
-      }),
-    );
+  test("FxNumberPad shows the given suffix, never U+FDFC, and no currency by default", () => {
+    const pad = { theme, value: "1240", onChange: jest.fn() };
+    const { container, rerender } = render(React.createElement(FxNumberPad, pad));
+    expect(container.textContent).not.toContain("SAR");
+    rerender(React.createElement(FxNumberPad, { ...pad, suffix: resolveMobileV2CurrencySymbol("SAR") }));
     const text = container.textContent ?? "";
     expect(text).toContain("SAR");
     expect(text).not.toContain(U_FDFC);

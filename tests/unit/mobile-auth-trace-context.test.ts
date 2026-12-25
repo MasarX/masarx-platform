@@ -256,6 +256,27 @@ describe("mobile trace context instrumentation", () => {
   });
 });
 
+describe("a mobile session ended elsewhere", () => {
+  test.each([
+    ["PT401", "same", 1], ["PT401", "newer", 0], ["PGRST301", "same", 0],
+  ])("a 401 with code %s while the %s session is active signs out %i time(s)", async (code, active, signOuts) => {
+    const originalFetch = global.fetch;
+    const getSession = jest.fn(async () => ({ data: { session: { access_token: active } } }));
+    const signOut = jest.fn(async () => ({ error: null }));
+    global.fetch = jest.fn(async () => new Response(JSON.stringify({ code }), { status: 401 }));
+    createClientMock.mockReset().mockReturnValue({ auth: { getSession, signOut } });
+    try {
+      createMobileClient({ supabaseUrl: "https://rpc-proof.invalid", supabaseAnonKey: "anon", storage: createMemoryStorage() });
+      const response = await createClientMock.mock.calls[0][2].global.fetch("https://rpc-proof.invalid/rest/v1/rpc/action", { headers: { authorization: "Bearer same" } });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(signOut.mock.calls).toEqual(signOuts ? [[{ scope: "local" }]] : []);
+      await expect(response.json()).resolves.toEqual({ code });
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+});
+
 describe("mobile outbox transport executor", () => {
   function setup(error: unknown = null) {
     const client = { rpc: jest.fn().mockResolvedValue({ data: { rpc: true }, error: null }),

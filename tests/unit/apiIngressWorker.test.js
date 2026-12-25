@@ -158,6 +158,25 @@ describe('api-ingress-worker resolveIngress', () => {
     expect(upstreamRequest.headers.get('x-masarx-auth-source')).toBe('query');
   });
 
+  test.each([
+    ['a header token', { 'x-webhook-token': 'headerTok' }, '/v1/webhook?token=leaked&x=1'],
+    ['a path token', {}, '/t/pathTok/v1/webhook?x=1&token=leaked'],
+    ['an empty query token', { 'x-webhook-token': 'headerTok' }, '/v1/webhook?token=&x=1'],
+  ])('never forwards the query token next to %s', (_label, headers, target) => {
+    const req = new Request('https://worker.example.invalid' + target, { method: 'GET', headers });
+    const { response, upstreamRequest } = resolveIngress(req, { ...baseEnv(), ALLOW_QUERY_TOKEN: '1' });
+
+    expect(response).toBeUndefined();
+    expect(upstreamRequest.url).toBe('https://upstream.example/functions/v1/webhook-receiver?x=1');
+    expect(upstreamRequest.headers.get('x-webhook-token')).not.toBe('leaked');
+  });
+
+  test.each(['/t/%E0%A4%A/v1/webhook', '/v1/webhook/%zz'])('answers 400 to the malformed path %s', async target => {
+    const response = await workerFetch(new Request('https://worker.example.invalid' + target, { method: 'GET' }), baseEnv());
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: 'Malformed URL.' });
+  });
+
   test('fails closed when no rewrite rule matches', async () => {
     const env = baseEnv();
     const req = new Request('https://vomhkplympywspxymnstltsw.example.invalid/nope', { method: 'GET' });

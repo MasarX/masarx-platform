@@ -18,6 +18,7 @@ import {
 import {
   drainMobileV2Outbox,
   type MobileV2OutboxDrainBundle,
+  type MobileV2OutboxEntryView,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 
 type RecordedCall = {
@@ -89,8 +90,9 @@ function createMemoryOutbox() {
       const requeued: Array<{ rpc: string; args: Record<string, unknown> }> = [];
       for (const entry of batch) {
         try {
-          await executor(entry.rpc, entry.args);
+          const value = await executor(entry.rpc, entry.args);
           succeeded += 1;
+          await options?.onSucceeded?.(entry as MobileV2OutboxEntryView, value);
         } catch {
           failed += 1;
           requeued.push(entry);
@@ -132,6 +134,7 @@ describe("FieldOps V2 reconnect outbox drainer honors mobile_sync_policy (#990)"
     readonly policyResponse: () => PolicyResponse;
     readonly initialOnline: boolean;
     readonly queueCount?: number;
+    readonly queueEventLog?: boolean;
   }) {
     const { installJsdomForHooks } = require("./jsdom-hook-env") as typeof import("./jsdom-hook-env");
     const restoreGlobals = installJsdomForHooks();
@@ -149,6 +152,9 @@ describe("FieldOps V2 reconnect outbox drainer honors mobile_sync_policy (#990)"
       const client = makeClient(params.policyResponse);
       const outbox = createMemoryOutbox();
       const count = params.queueCount ?? 1;
+      if (params.queueEventLog === true) {
+        await outbox.enqueue({ rpc: "ui_log_events_v1", args: { p_events: [], p_app: "mobile" } });
+      }
       for (let idx = 1; idx <= count; idx += 1) {
         await outbox.enqueue({
           rpc: "submit_fieldops_proof_v1",
@@ -158,6 +164,7 @@ describe("FieldOps V2 reconnect outbox drainer honors mobile_sync_policy (#990)"
 
       const readSyncPolicy = jest.fn(() => readPolicyRuntime(client, POLICY_CONTEXT));
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const invalidate = jest.spyOn(queryClient, "invalidateQueries");
       const wrapper = ({ children }: { readonly children: import("react").ReactNode }) =>
         ReactRuntime.createElement(
           QueryClientProvider,
@@ -182,6 +189,7 @@ describe("FieldOps V2 reconnect outbox drainer honors mobile_sync_policy (#990)"
       return {
         client,
         outbox,
+        invalidatedKeys: () => invalidate.mock.calls.map(([filters]) => filters?.queryKey),
         readSyncPolicy,
         debugSpy,
         waitFor,
@@ -199,6 +207,21 @@ describe("FieldOps V2 reconnect outbox drainer honors mobile_sync_policy (#990)"
       throw error;
     }
   }
+
+  test.each([
+    ["an event log alone refreshes only the queue state", 0,
+      [["mobile-v2", "native-shell", "outbox-count"], ["mobile-v2", "native-shell", "outbox-entries"]]],
+    ["a driver write sent beside an event log refreshes every screen", 1, [["mobile-v2"]]],
+  ])("%s", async (_name, queueCount, keys) => {
+    const harness = await mountDrainerHarness({
+      initialOnline: true, queueCount, queueEventLog: true, policyResponse: () => ({ data: [], error: null }),
+    });
+    try {
+      await harness.waitFor(() => expect(harness.invalidatedKeys()).toEqual(keys));
+    } finally {
+      harness.cleanup();
+    }
+  });
 
   test("drains queued work on reconnect using resolved batch size and retry parameters when automatic sync is enabled", async () => {
     const harness = await mountDrainerHarness({

@@ -38,6 +38,10 @@ const router = createRouter({
   defaultErrorComponent: RouteError,
 });
 
+// The screen's code downloads while the language catalog and the session load. A failure here is
+// silent: the router loads the same code again when it renders the route.
+if (typeof window !== 'undefined') void router.preloadRoute({ to: window.location.pathname as never });
+
 declare module '@tanstack/react-router' {
   interface Register {
     router: typeof router;

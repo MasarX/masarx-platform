@@ -42,7 +42,7 @@ export interface MobileV2PodPolicy {
   readonly version: number;
   readonly methods: ReadonlyArray<MobileV2PodMethod>;
   readonly failReasons: ReadonlyArray<MobileV2PodFailReason>;
-  readonly codCurrency: string;
+  readonly codCurrency: string | null;
 }
 
 export interface MobileV2PodProofCheckpointLike {
@@ -118,7 +118,7 @@ export const MOBILE_V2_POD_DEFAULT_POLICY: MobileV2PodPolicy = Object.freeze({
       codOnly: true,
     }),
   ]),
-  codCurrency: "SAR",
+  codCurrency: null,
 });
 
 const DEFAULT_FAIL_REASON_LABEL_KEYS: Readonly<Record<string, keyof FieldOpsStrings["pod"]>> = Object.freeze({

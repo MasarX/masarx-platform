@@ -6,25 +6,6 @@ export const uuidSchema = z.string().uuid();
 /** Standard email address. */
 export const emailSchema = z.string().email();
 
-/** Default SA phone pattern -- override via createPhoneSchema(pattern). */
-export const DEFAULT_PHONE_PATTERN = /^(?:\+966|0)5\d{8}$/;
-
-/** Saudi Arabia phone number (05XXXXXXXX or +9665XXXXXXXX). */
-export const phoneSchema = z
-  .string()
-  .regex(
-    DEFAULT_PHONE_PATTERN,
-    "Phone must be a valid SA number (05XXXXXXXX or +9665XXXXXXXX)"
-  );
-
-/**
- * Create a phone schema with a custom regex pattern.
- * Use when tenants have non-SA phone formats or mixed-country requirements.
- */
-export function createPhoneSchema(pattern: RegExp, message?: string) {
-  return z.string().regex(pattern, message ?? "Invalid phone number");
-}
-
 /** Default tracking number pattern -- override via createTrackingNumberSchema(pattern). */
 export const DEFAULT_TRACKING_PATTERN = /^[A-Z]{2,3}-\d{4}-\d{5}$/;
 

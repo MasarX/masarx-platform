@@ -1,9 +1,6 @@
 export {
   uuidSchema,
   emailSchema,
-  phoneSchema,
-  createPhoneSchema,
-  DEFAULT_PHONE_PATTERN,
   trackingNumberSchema,
   createTrackingNumberSchema,
   DEFAULT_TRACKING_PATTERN,

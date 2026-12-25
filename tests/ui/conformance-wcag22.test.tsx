@@ -50,7 +50,7 @@ async function renderPortalTracking(trackingNumber = "") {
     getShipmentTimeline: jest.fn().mockResolvedValue({ timeline_events: [] }),
   });
   const view = renderWithIntl(
-    <PortalContextProvider value={{ basePath: "/portal", timeZone: "Asia/Riyadh", organization: null, scopeType: "sender", scopeId: null, capabilities: ["shipments.read"] }}>
+    <PortalContextProvider value={{ basePath: "/portal", userId: "user-1", timeZone: "Asia/Riyadh", organization: null, scopeType: "sender", scopeId: null, capabilities: ["shipments.read"] }}>
       <TimeZoneProvider value="Asia/Riyadh">
         <TrackShipments lookup={{ resource: "shipments", filterKey: "identifier" }} initial={trackingNumber} signedIn handoff={null} />
       </TimeZoneProvider>

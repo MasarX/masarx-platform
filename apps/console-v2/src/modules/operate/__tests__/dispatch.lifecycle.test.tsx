@@ -466,7 +466,9 @@ describe('DispatchModule lifecycle wiring', () => {
 
       const closeStop = (await openFirstStopMenu()).getByRole('menuitem', { name: /Close stop/i });
       expect(closeStop).toHaveAttribute('aria-disabled', 'true');
-      expect(closeStop).toHaveTextContent(/Confirm departure before closing stops/i);
+      await waitFor(() =>
+        expect(closeStop).toHaveTextContent(/Confirm departure before closing stops/i),
+      );
       fireEvent.click(closeStop);
       expect(screen.queryByTestId('route-stop-closeout-modal')).not.toBeInTheDocument();
     } finally {

@@ -19,14 +19,15 @@ describe('DispatchModule lifecycle wiring', () => {
     let reassignedStopIds: string[] = [];
     const realComplete = ds.ui_list_resource_complete;
     vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
-      const result = await realComplete(resource, opts);
-      if (resource !== 'route_stops') return result;
-      return {
-        ...result,
-        rows: result.rows.map((row) =>
+      if (resource !== 'route_stops') return realComplete(resource, opts);
+      const result = await realComplete(resource);
+      const runId = opts?.filter?.route_run_id;
+      const rows = result.rows
+        .map((row) =>
           reassignedStopIds.includes(String(row.id)) ? { ...row, route_run_id: targetRunId } : row,
-        ),
-      };
+        )
+        .filter((row) => !runId || row.route_run_id === runId);
+      return { ...result, rows, total: rows.length };
     });
     const reassignSpy = vi
       .spyOn(ds, 'ui_execute_route_stop_reassign_v1')

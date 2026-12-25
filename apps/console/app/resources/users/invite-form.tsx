@@ -50,7 +50,7 @@ export function TenantUserInviteForm({ endpoint, options, targetUserId }: {
         body: JSON.stringify(intent.current) });
       const body = await result.json();
       if (!result.ok) {
-        setMessage(t("failed"));
+        setMessage(t(body.code === "email_domain_not_allowed" ? "emailDomainNotAllowed" : "failed"));
       } else if (body.ok === true && body.code === "invite_request_recorded"
           && body.request_id === intent.current.request_id) {
         setMessage(t("sent"));

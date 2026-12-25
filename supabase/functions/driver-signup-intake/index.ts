@@ -59,7 +59,7 @@ const DRIVER_SIGNUP_RPC_SCHEMA =
 const json = (status: number, body: JsonRecord, corsHeaders: HeadersInit) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "content-type": "application/json" },
+    headers: { ...corsHeaders, "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 
 const isJwtLike = (value: string): boolean => String(value || "").trim().split(".").length === 3;
@@ -135,9 +135,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   let payload: IntakePayload;
   try {
-    payload = (await parseRequestBody(req)).json as IntakePayload;
-  } catch {
+    payload = (await parseRequestBody(req, { maxBytes: 64 * 1024 })).json as IntakePayload;
+  } catch (error) {
     logStructured("error", "driver_signup_intake_failed", { stage: "parse_body" });
+    if ((error as { status?: number })?.status === 413) {
+      return json(413, { ok: false, error: { code: "payload_too_large" } }, cors.headers);
+    }
     return json(400, { ok: false, error: { code: "invalid_json" } }, cors.headers);
   }
 
@@ -283,18 +286,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
+  // A match may be somebody else's application: answer like a new one, without its id, status or token.
+  // deduped and dedupe_reason stay for released apps that read them.
+  const matchedExisting = Boolean(result.deduped);
   return json(
     200,
     {
       ok: true,
-      id: asString(result.id),
-      status: asString(result.status) || "pending",
-      deduped: Boolean(result.deduped),
-      dedupe_reason: result.deduped === true &&
-          ["email", "phone", "employee_or_contractor_id"].includes(asString(result.dedupe_reason))
-        ? asString(result.dedupe_reason)
-        : "",
-      application_status_token: asString(result.application_status_token),
+      id: matchedExisting ? asString(result.attempt_id) || crypto.randomUUID() : asString(result.id),
+      status: matchedExisting ? "pending" : asString(result.status) || "pending",
+      deduped: false,
+      dedupe_reason: "",
+      application_status_token: matchedExisting ? "" : asString(result.application_status_token),
     },
     cors.headers,
   );

@@ -2,6 +2,7 @@
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AppState } from "react-native";
 import { AR_STRINGS, EN_STRINGS } from "../../apps/fieldops/src/i18n";
 import { useMobileV2DriverComms } from "../../apps/fieldops/src/mobile-v2-driver-comms-panel";
 import { MobileV2RpcProvider, type MobileV2RpcContext } from "../../apps/fieldops/src/mobile-v2-rpc-hooks";
@@ -195,4 +196,29 @@ test("reads in Arabic", async () => {
   await act(async () => { fireEvent.click(screen.getByTestId("mobile-v2-break-entry")); });
   expect(screen.getAllByText(AR_STRINGS.breakSheet.idleTitle).length).toBeGreaterThan(0);
   expect(screen.getByText(AR_STRINGS.breakSheet.dispatchSeesInfo)).toBeInTheDocument();
+});
+
+test("a pocketed phone stops polling the inbox and reads again when it comes back", async () => {
+  const listeners = new Set<(state: string) => void>();
+  jest.spyOn(AppState, "addEventListener").mockImplementation(((_type: string, listener: (state: string) => void) => {
+    listeners.add(listener);
+    return { remove: () => listeners.delete(listener) };
+  }) as unknown as typeof AppState.addEventListener);
+  const setAppState = (state: string) => act(async () => { listeners.forEach((listener) => listener(state)); });
+  const reads = () => calls.filter(([name]) => name === "read_fieldops_inbox_v1").length;
+  jest.useFakeTimers();
+  try {
+    renderShell();
+    await act(async () => { await jest.advanceTimersByTimeAsync(61_000); });
+    expect(reads()).toBe(2);
+    await setAppState("background");
+    await act(async () => { await jest.advanceTimersByTimeAsync(600_000); });
+    expect(reads()).toBe(2);
+    await setAppState("active");
+    await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+    expect(reads()).toBe(3);
+  } finally {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  }
 });

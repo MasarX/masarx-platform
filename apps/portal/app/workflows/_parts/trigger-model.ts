@@ -63,5 +63,16 @@ export function writeSchedule(form: ScheduleForm): { schedule: Rec } | { wrong: 
     : { wrong: "days" };
 }
 
-export const ZONES = ["Asia/Riyadh", "Asia/Dubai", "Asia/Kuwait", "Asia/Qatar", "Asia/Bahrain", "Asia/Muscat", "Asia/Baghdad", "Asia/Amman", "Asia/Beirut", "Africa/Cairo", "Europe/London", "UTC"];
+/** Every time zone this browser knows: the organization's first, then the one already saved. */
+export const zoneChoices = (organization: string, saved: string) => [...new Set([organization, saved, "UTC", ...Intl.supportedValuesOf("timeZone")])];
 export const zoneKey = (zone: string) => zone.replace(/\W+/g, "_").toLowerCase();
+
+/** A zone without a name of its own in the messages, such as "France Time · Europe/Paris". */
+export function zoneLabel(zone: string, locale: string) {
+  try {
+    const name = new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName: "shortGeneric" }).formatToParts().find((part) => part.type === "timeZoneName")?.value;
+    return name ? `${name} · \u2066${zone}\u2069` : zone;
+  } catch {
+    return zone;
+  }
+}

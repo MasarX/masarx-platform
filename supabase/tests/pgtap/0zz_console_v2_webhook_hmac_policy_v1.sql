@@ -6,7 +6,7 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
-SELECT plan(47);
+SELECT plan(77);
 
 SELECT has_function(
   'public',
@@ -864,7 +864,7 @@ SELECT ok(position(marker IN definition.prosrc) > 0, description)
   FROM pg_proc AS definition
  CROSS JOIN (VALUES
    ('jsonb_build_object(''followup_workflow_run_id'', v_followup_run_id)', 'the intake publishes the follow-up run to the entry workflow'),
-   ('hmac(convert_to(coalesce(p_raw_body', 'the verifier signs raw UTF-8 bytes'),
+   ('hmac(convert_to(v_signed_content, ''UTF8'')', 'the verifier signs raw UTF-8 bytes'),
    ('replace(encode(v_computed, ''base64'')', 'the verifier normalizes wrapped base64'),
    ('{hmac,provided_signature_present}', 'the verifier keeps redacted signature presence evidence'),
    ('IF v_policy_scope_type = ''source'' THEN', 'follow-up selection stays source-scoped')
@@ -902,6 +902,191 @@ SELECT is(
     WHERE ah.webhook_inbox_id = (SELECT (result->>'webhook_id')::uuid FROM _webhook_hmac_valid)),
   (SELECT count FROM _webhook_hmac_valid_ack_count),
   'refusals for a known idempotency key add no acknowledgement to the stored delivery'
+);
+
+-- ----------------------------------------------------------------------------
+-- Signed timestamp: required, fresh, part of the signed content, accepted once
+-- ----------------------------------------------------------------------------
+
+UPDATE public.provider_auth_configs SET expires_at = now() + interval '180 days'
+ WHERE id = 'c8f1d8f3-1e7f-4fb5-9f75-79f369473b42'::uuid;
+
+CREATE FUNCTION pg_temp.source_id() RETURNS uuid LANGUAGE sql AS $$
+  SELECT id FROM public.webhook_sources WHERE source_identifier = 'console-v2-webhook-hmac-source'
+$$;
+
+CREATE FUNCTION pg_temp.save_source(p_args jsonb) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT public.ui_upsert_webhook_source_v1(jsonb_build_object(
+    'source_id', pg_temp.source_id(),
+    'hmac_enabled', true,
+    'hmac_auth_config_id', 'c8f1d8f3-1e7f-4fb5-9f75-79f369473b42',
+    'hmac_header', 'x-signature'
+  ) || p_args)
+$$;
+
+-- p_signed is the signed content. By default it is "<timestamp>.<raw body>".
+CREATE FUNCTION pg_temp.send(p_event text, p_key text, p_timestamp text, p_signed text DEFAULT NULL)
+RETURNS jsonb LANGUAGE sql AS $$
+  WITH delivery AS (
+    SELECT jsonb_build_object('event', jsonb_build_object('type', 'shipment.created'),
+      'shipment', jsonb_build_object('external_id', p_event))::text AS raw_body
+  )
+  SELECT public.workflow_intake_webhook_core_v1(
+    (SELECT result->>'auth_token' FROM _webhook_hmac_source_result),
+    jsonb_strip_nulls(jsonb_build_object(
+      'x-signature', encode(hmac(convert_to(COALESCE(p_signed, p_timestamp || '.' || raw_body, raw_body), 'UTF8'),
+        convert_to('console-v2-hmac-secret', 'UTF8'), 'sha256'), 'hex'),
+      'X-Timestamp', p_timestamp,
+      'idempotency-key', p_key
+    )),
+    raw_body, raw_body::jsonb
+  ) FROM delivery
+$$;
+
+CREATE FUNCTION pg_temp.unix_time(p_offset interval DEFAULT '0') RETURNS text LANGUAGE sql AS $$
+  SELECT floor(extract(epoch FROM clock_timestamp() + p_offset))::bigint::text
+$$;
+
+SELECT is(
+  pg_temp.send('ts-off', 'ts-off', NULL)->>'ack_outcome', 'ack_sent',
+  'a policy without a timestamp header keeps signing the body alone'
+);
+SELECT is(
+  pg_temp.send('ts-off', 'ts-off-2', NULL)->>'ack_outcome', 'ack_sent',
+  'and keeps accepting the same body under another idempotency key'
+);
+
+SELECT is(
+  pg_temp.save_source('{"hmac_timestamp_header":"X-Timestamp","hmac_tolerance_seconds":120}'::jsonb)->'hmac_policy'->>'hmac_timestamp_header',
+  'x-timestamp',
+  'the source editor RPC stores the timestamp header'
+);
+SELECT is(
+  (SELECT jsonb_build_array(hmac_enabled, hmac_header, hmac_timestamp_header, hmac_tolerance_seconds)
+     FROM public.v_webhook_source_directory WHERE id = pg_temp.source_id()),
+  '[true, "x-signature", "x-timestamp", 120]'::jsonb,
+  'the source directory reads both settings back'
+);
+SELECT is(
+  (SELECT jsonb_build_array(r->'hmac_auth_config_id', r->'hmac_timestamp_header', r->'hmac_tolerance_seconds')
+     FROM public.ui_get_resource_v1('webhook_source_directory', pg_temp.source_id()) r),
+  '["c8f1d8f3-1e7f-4fb5-9f75-79f369473b42", "x-timestamp", 120]'::jsonb,
+  'the Console read returns the signing profile and both timestamp settings'
+);
+SELECT is(
+  (SELECT count(*) FROM public.settings s JOIN public.settings_versions sv ON sv.id = s.settings_version_id
+     CROSS JOIN LATERAL jsonb_path_query(sv.value, '$.resources[*]') r
+    WHERE s.category = 'ui_read_registry' AND r->>'key' = 'webhook_source_directory'
+      AND NOT r->'select' ?& ARRAY['hmac_auth_config_id', 'hmac_timestamp_header', 'hmac_tolerance_seconds']),
+  0::bigint,
+  'every scope copy of the read registry lists them'
+);
+SELECT lives_ok($$ SELECT pg_temp.save_source('{}'::jsonb) $$, 'an editor that omits the settings can still save');
+SELECT is(
+  (SELECT policy#>>'{validation,hmac,timestamp_header}' FROM public.resolve_webhook_ingest_policy(pg_temp.source_id())),
+  'x-timestamp',
+  'and leaves the timestamp header in place'
+);
+SELECT throws_ok(
+  $$ SELECT pg_temp.save_source('{"hmac_timestamp_header":"x-signature"}'::jsonb) $$, '22023', NULL,
+  'the timestamp header cannot be the signature header'
+);
+SELECT throws_ok(
+  $$ SELECT pg_temp.save_source('{"hmac_timestamp_header":"x-timestamp","hmac_tolerance_seconds":0}'::jsonb) $$, '22023', NULL,
+  'the tolerance must be positive'
+);
+
+SELECT is(
+  pg_temp.send('ts-missing', 'ts-missing', NULL)->>'response_reason', 'Missing timestamp header x-timestamp',
+  'a delivery without the timestamp header is rejected'
+);
+SELECT is(
+  pg_temp.send('ts-format', 'ts-format', 'yesterday')->>'response_reason', 'Invalid timestamp header x-timestamp',
+  'a timestamp that is not Unix time is rejected'
+);
+SELECT is(
+  pg_temp.send('ts-old', 'ts-old', pg_temp.unix_time('-10 minutes'))->>'response_reason', 'HMAC timestamp outside tolerance',
+  'a correctly signed but old delivery is rejected'
+);
+SELECT is(
+  pg_temp.send('ts-future', 'ts-future', pg_temp.unix_time('10 minutes'))->>'response_reason', 'HMAC timestamp outside tolerance',
+  'a timestamp too far ahead is rejected'
+);
+SELECT is(
+  pg_temp.send('ts-unsigned', 'ts-unsigned', pg_temp.unix_time(),
+    '{"event": {"type": "shipment.created"}, "shipment": {"external_id": "ts-unsigned"}}')->>'response_reason',
+  'HMAC signature mismatch',
+  'the timestamp must be part of the signed content'
+);
+SELECT is(
+  pg_temp.send('ts-millis', 'ts-millis', pg_temp.unix_time() || '000')->>'ack_outcome', 'ack_sent',
+  'a millisecond timestamp is accepted'
+);
+
+CREATE TEMP TABLE _signed_ts AS SELECT pg_temp.unix_time() AS value;
+CREATE TEMP TABLE _signed_first AS SELECT pg_temp.send('ts-good', 'ts-good', value) AS result FROM _signed_ts;
+SELECT is((SELECT result->>'ack_outcome' FROM _signed_first), 'ack_sent', 'a fresh signed delivery is accepted');
+SELECT is(
+  (SELECT pg_temp.send('ts-good', 'ts-good', value)->>'ack_outcome' FROM _signed_ts), 'ack_replayed',
+  'a retry with its own idempotency key gets the stored acknowledgement'
+);
+CREATE TEMP TABLE _inbox_before AS SELECT count(*) AS n FROM public.webhook_inbox;
+SELECT is(
+  (SELECT jsonb_build_array(r->'status', r->'response_reason', r->'webhook_id')
+     FROM (SELECT pg_temp.send('ts-good', 'ts-good-attacker', value) AS r FROM _signed_ts) AS replay),
+  '[409, "webhook_signature_replayed", null]'::jsonb,
+  'the same signed content under another idempotency key is refused'
+);
+SELECT is((SELECT count(*) FROM public.webhook_inbox), (SELECT n FROM _inbox_before),
+  'the refused replay stores no delivery');
+
+SELECT is(
+  pg_temp.save_source('{"hmac_timestamp_header":null}'::jsonb)->>'ok', 'true',
+  'the timestamp check can be turned off'
+);
+SELECT is(
+  pg_temp.send('ts-off-again', 'ts-off-again', NULL)->>'ack_outcome', 'ack_sent',
+  'and the source signs the body alone again'
+);
+
+SELECT is(
+  pg_temp.save_source('{"hmac_enabled":false}'::jsonb)->'hmac_policy'->>'hmac_enabled', 'false',
+  'the source editor RPC turns HMAC off'
+);
+SELECT is(
+  (SELECT hmac_enabled FROM public.v_webhook_source_directory WHERE id = pg_temp.source_id()), false,
+  'the source directory reads HMAC back as off'
+);
+SELECT is(
+  pg_temp.send('hmac-off', 'hmac-off', NULL, 'not the signed content')->>'ack_outcome', 'ack_sent',
+  'and the receiver stops checking the signature'
+);
+
+-- ----------------------------------------------------------------------------
+-- The hourly limit shown on the source also applies to webhook intake
+-- ----------------------------------------------------------------------------
+
+UPDATE public.webhook_sources SET rate_limit_per_hour = 1 WHERE id = pg_temp.source_id();
+DELETE FROM public.api_gateway_rate_limits WHERE source_id = pg_temp.source_id();
+SELECT is(pg_temp.send('limit-1', 'limit-1', NULL)->>'ack_outcome', 'ack_sent', 'a delivery within the limit is accepted');
+CREATE TEMP TABLE _limit_before AS
+SELECT (SELECT count(*) FROM public.webhook_inbox) AS inbox, (SELECT count(*) FROM public.decision_log) AS decisions;
+CREATE TEMP TABLE _limited AS SELECT pg_temp.send('limit-2', 'limit-2', NULL) AS result;
+SELECT is(
+  (SELECT jsonb_build_array(result->'status', result->'body', result->'response_reason') FROM _limited),
+  '[429, {"error": "rate_limited"}, "rate_limited"]'::jsonb,
+  'a delivery over the hourly limit is rejected'
+);
+SELECT ok(
+  (SELECT (result #>> '{headers,retry-after}')::int BETWEEN 1 AND 3600 FROM _limited),
+  'the rejection says when to retry'
+);
+SELECT is(pg_temp.send('limit-3', 'limit-3', NULL)->>'status', '429', 'later deliveries stay rejected');
+SELECT is(
+  (SELECT jsonb_build_array((SELECT count(*) FROM public.webhook_inbox) - inbox,
+                            (SELECT count(*) FROM public.decision_log) - decisions) FROM _limit_before),
+  '[0, 1]'::jsonb,
+  'rejected deliveries store nothing except one decision for the window'
 );
 
 SELECT * FROM finish();

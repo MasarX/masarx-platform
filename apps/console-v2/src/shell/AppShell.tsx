@@ -13,9 +13,11 @@ import { Topbar } from './Topbar';
 import { Sidenav, SidenavFlyout } from './Sidenav';
 import { Statusbar } from './Statusbar';
 import { NotifsPanel } from './NotifsPanel';
-import { UserMenuDrawer } from './UserMenuDrawer';
+import { UserMenuDrawer, preloadUserMenu } from './UserMenuDrawer';
+import { preloadPalette } from '@/components/DeferredPalette';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { AppGuard } from './AppGuard';
+import { SupportBanner } from './SupportBanner';
 import { LegacyRecordDrawer } from './LegacyRecordDrawer';
 import { isConsoleAuthRoute } from '@/lib/auth';
 import { resolveLegacyHashNavigation } from '@/lib/legacy-hash-navigation';
@@ -213,6 +215,21 @@ export function AppShell({
       root.style.removeProperty('--topbar-h');
     };
   }, [isPhone]);
+
+  // Load the closed overlays once the page is quiet, so a first open is immediate and offline-safe.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const preload = () => {
+      void Promise.allSettled([preloadPalette(), preloadUserMenu()]);
+    };
+    // Safari has no requestIdleCallback.
+    if (!window.requestIdleCallback) {
+      const timer = window.setTimeout(preload, 2_000);
+      return () => window.clearTimeout(timer);
+    }
+    const handle = window.requestIdleCallback(preload, { timeout: 5_000 });
+    return () => window.cancelIdleCallback(handle);
+  }, [isAuthenticated]);
 
   // Persist pin states.
   useEffect(() => {
@@ -517,6 +534,7 @@ export function AppShell({
 
         {/* Busy while a read with no data yet is in flight, so assistive tech waits for the loaded screen. */}
         <main ref={mainRef} id="main" className="main" tabIndex={-1} aria-live="polite" aria-busy={firstLoads > 0}>
+          <SupportBanner />
           <div className="main__inner">
             {api.isScreenHidden(pathname) ? (
               <StateView

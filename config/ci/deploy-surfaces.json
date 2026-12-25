@@ -1919,7 +1919,9 @@
           "CONSOLE_V2_STG_ORIGIN",
           "CONSOLE_V2_LEGACY_REDIRECTS"
         ],
-        "prod": []
+        "prod": [
+          "CONSOLE_V2_PROD_ORIGIN"
+        ]
       },
       "preview": {
         "topologies_supported": [

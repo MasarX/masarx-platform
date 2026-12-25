@@ -2,6 +2,7 @@ import { resolveAppBasePath } from "../../apps/shared/app-base-path";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server.node";
 import { within } from "@testing-library/react";
+import { DefaultAppFrame } from "../../apps/shared/app-default-frame";
 import { createAppContext, createConfigGuardedPage, createRootLayout } from "../../apps/shared/app-layout";
 import { createUiServerClient } from "@masarx/api/server";
 
@@ -65,7 +66,7 @@ describe("actual shared layout UiMe scope rendering", () => {
       access_scope: { scope_type: scopeType, scope_id: scopeId, scope_label: null },
       capabilities: [], settings_resolution_id: null,
     }, navigation: { app: null, sections: [] } });
-    const Layout = createRootLayout({ appKey: "console", appBasePath: "", loadMessages: async () => ({}) });
+    const Layout = createRootLayout({ frame: DefaultAppFrame, appKey: "console", appBasePath: "", loadMessages: async () => ({}) });
     const markup = renderToStaticMarkup(await Layout({ children: <main>Page content</main> }));
     // Parse the real rendered document; no JSX/source-string inspection or synthetic scope component.
     const parsed = new DOMParser().parseFromString(markup, "text/html");

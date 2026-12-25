@@ -11,7 +11,7 @@ This matrix maps each workflow handler to its primary use cases, inputs/outputs,
 | `geocode_cache` | Geocode cache read/write | `action`, optional `geocode` | Context patch, no job | `tests/integration/geocoding.workflow.test.js` | Geocoding runbook |
 | `geo_coordinate` | Provided coordinate validation | `validate_bounds` | Context patch, no job | `tests/integration/geocoding.workflow.test.js` | Geocoding runbook |
 | `geo_normalize` | Normalize address | context-derived | Context patch, no job | `tests/integration/geocoding.workflow.test.js` | Geocoding runbook |
-| `provider_dispatch` | Build provider-specific overrides | provider policy | `override_url` in step metadata | `tests/integration/geocoding.workflow.test.js` | Geocoding runbook |
+| `provider_dispatch` | Build provider-specific overrides | provider policy | `override_url` in step metadata; credentials need the origin of the operation template | `tests/integration/geocoding.workflow.test.js` | Geocoding runbook |
 | `geo_decision` | Choose success/fallback/manual | thresholds + attempts | Decision + context patch | `tests/integration/geocoding.workflow.test.js` | Geocoding runbook |
 | `geocode_manual_review_enqueue` | Queue manual review | reason + address | Task row | `tests/integration/geocoding.workflow.test.js` | Geocoding runbook |
 

@@ -524,6 +524,24 @@
   min-width: 0;
 }
 
+/* Staff are inside one organization: stays above the page while it scrolls. */
+.support-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 16px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  border-bottom: 1px solid var(--line);
+}
+.support-banner__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
 /* ---------- Notifications panel (right slide-out, pinnable) ---------- */
 .notifs-panel {
   position: fixed;

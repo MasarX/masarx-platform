@@ -226,6 +226,11 @@ export const applySettingsValue = (
   opts?: { justification?: string },
 ): Promise<ApplySettingsValueResult> =>
   ds.applySettingsValue(category, scope, value, opts);
+export type OrganizationSettingRow = ds.OrganizationSettingRow;
+export const readOrganizationSettings = (categories: string[]): Promise<OrganizationSettingRow[]> =>
+  ds.readOrganizationSettings(categories);
+export const resetOrganizationSetting = (category: string, reason?: string): Promise<void> =>
+  ds.resetOrganizationSetting(category, reason);
 export type MobilePolicyResolution = MobilePolicyResolutionResult;
 export const resolveMobilePolicy = (category: string, scope?: unknown): Promise<MobilePolicyResolution | null> =>
   ds.resolveMobilePolicy(category, scope as Record<string, unknown> | undefined);
@@ -951,20 +956,13 @@ export const ui_execute_user_device_revoke_v1 = (
 
 // ---------- Identity / sessions (Phase E2) ----------
 //
-// Backend SSOT: `public.revoke_session_v1(p_args jsonb)` per
-// supabase/migrations/202604280212_revoke_session_v1.sql:21. The RPC writes a
-// revocation INTENT row to `public.revocation_audit` (status='pending') and
-// emits `domain_events.session.revocation_requested`; the actual
-// `auth.sessions` termination is performed by an out-of-band edge worker via
-// Supabase Admin API `auth.admin.signOut(user_id)`.
-//
-// Capability: `users.manage`. Cross-tenant targets are rejected at the RPC
-// unless the caller is a platform user.
+// Backend SSOT: `public.revoke_session_v1(p_args jsonb)`. It ends the session before it answers. Another person's
+// session needs `users.manage` in that person's organization; own sessions need no capability.
 export interface RevokeSessionArgs extends Record<string, unknown> {
   /** UUID of the user whose session is being revoked. Required. */
   target_user_id: string;
-  /** Optional canonical session id (auth.sessions.id). When omitted the worker
-   *  signs the user out across all sessions. */
+  /** Optional canonical session id (auth.sessions.id). When omitted all
+   *  sessions of the user end. */
   session_id?: string | null;
   /** Required free-text rationale persisted in revocation audit/readback. */
   reason: string;
@@ -973,7 +971,9 @@ export interface RevokeSessionResult extends Record<string, unknown> {
   ok: true;
   revocation_audit_id: string;
   target_user_id: string;
-  status: 'pending';
+  status: 'completed';
+  /** 0 when the session was already over. */
+  sessions_ended?: number;
   correlation_id: string;
   settings_resolution_id?: string;
 }
@@ -1039,7 +1039,6 @@ export const reactivate_user_v1 = (args: ReactivateUserArgs): Promise<Record<str
 
 export interface ForcePasswordResetArgs extends Record<string, unknown> {
   target_user_id: string;
-  email?: string;
   reason: string;
 }
 export const force_password_reset_v1 = (
@@ -1514,22 +1513,18 @@ export interface TenantSignupConsoleRequestArgs extends Record<string, unknown> 
 export const tenant_signup_console_request_v1 = (
   args: TenantSignupConsoleRequestArgs,
 ): Promise<Record<string, unknown>> => ds.tenant_signup_console_request_v1(args);
-export interface OrganizationProfileUpdateArgs extends Record<string, unknown> {
-  organization_id: string;
-  name?: string;
-  timezone?: string;
-  locale?: string;
-  logo_url?: string;
-  primary_color?: string;
-  secondary_color?: string;
-  file_name?: string;
-  file_base64?: string;
-  content_type?: string;
-  default_settings_patch?: Record<string, unknown>;
-}
+export type {
+  DataSourceOrganizationProfile as OrganizationProfile,
+  DataSourceOrganizationProfileUpdateArgs as OrganizationProfileUpdateArgs,
+} from './data-source';
+export const ui_read_organization_profile_v1 = (
+  organizationId: string,
+): Promise<ds.DataSourceOrganizationProfile> => ds.ui_read_organization_profile_v1(organizationId);
+export const ui_get_organization_logo_url_v1 = (organizationId: string): Promise<string> =>
+  ds.ui_get_organization_logo_url_v1(organizationId);
 export const ui_update_organization_profile_v1 = (
-  args: OrganizationProfileUpdateArgs,
-): Promise<Record<string, unknown>> => ds.ui_update_organization_profile_v1(args);
+  args: ds.DataSourceOrganizationProfileUpdateArgs,
+): Promise<ds.DataSourceOrganizationProfile> => ds.ui_update_organization_profile_v1(args);
 export const ui_list_tenant_invitable_roles_v1 = (
   args: { organization_id?: string | null } = {},
 ): Promise<ListResult<Record<string, unknown>>> => ds.ui_list_tenant_invitable_roles_v1(args);
@@ -2473,6 +2468,8 @@ export interface UpsertWebhookSourceArgs extends Record<string, unknown> {
   hmac_header?: string | null;
   hmac_algorithm?: string | null;
   hmac_signature_encoding?: string | null;
+  hmac_timestamp_header?: string | null;
+  hmac_tolerance_seconds?: number | null;
 }
 export interface ArchiveWebhookSourceArgs extends Record<string, unknown> {
   source_id: string;
@@ -3341,6 +3338,7 @@ export const api = {
   list_releases_v1, save_release_v1, set_release_status_v1, mark_releases_seen_v1,
   request_capability_grant_v1, ui_review_capability_grant_request_v1, tenant_signup_review_apply_v1,
   tenant_signup_console_request_v1,
+  ui_read_organization_profile_v1, ui_get_organization_logo_url_v1,
   ui_update_organization_profile_v1, ui_list_tenant_invitable_roles_v1, tenant_user_invite_v1,
   // Phase B6 — CUSTOMERS
   recipient_create_v1, recipient_update_v1, recipient_delete_v1,

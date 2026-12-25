@@ -509,11 +509,11 @@ SELECT source_id, organization_id, sender_id, mapping_id, 'unbound-shipment', 'U
 FROM _unbound_shipment_request;
 
 SELECT ok(
-  (SELECT policy.scope_type = 'sender' AND
+  (SELECT policy.scope_type = 'global' AND
     public.resolve_webhook_followup_template_id_v1(policy.policy, 'shipment.create') IS NOT NULL
    FROM _unbound_shipment_request request
    CROSS JOIN LATERAL public.resolve_webhook_ingest_policy(request.source_id) policy),
-  'sender onboarding supplies a template candidate for the unbound source'
+  'the inherited platform policy supplies a template candidate for the unbound source'
 );
 
 -- currval is session-local and detects allocations from a cached sequence range.
@@ -530,13 +530,13 @@ SELECT is((SELECT (result->>'status')::int FROM _unbound_shipment_result), 202,
   'an unbound shipment source is acknowledged');
 
 SELECT is((SELECT result->>'followup_workflow_run_id' FROM _unbound_shipment_result), NULL::text,
-  'the sender default does not return a follow-up run');
+  'the inherited default does not return a follow-up run');
 
 SELECT is(
   (SELECT inbox.policy_scope_type FROM public.webhook_inbox inbox
     JOIN _unbound_shipment_result r ON inbox.id = (r.result->>'webhook_id')::uuid),
-  'sender',
-  'the inbox records the sender policy used for acknowledgement'
+  'global',
+  'the inbox records the platform policy used for acknowledgement'
 );
 
 SELECT results_eq(

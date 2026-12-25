@@ -10,7 +10,8 @@ const common = [
   'SUPABASE_ANON_KEY', 'EDGE_ENVIRONMENT', 'EDGE_REQUIRE_DB_JWT', 'EDGE_ALLOW_SERVICE_ROLE_FALLBACK',
 ];
 const serviceRole = 'SUPABASE_SERVICE_ROLE_KEY';
-const marketingFallbacks = {
+const settingFallbacks = {
+  CONSOLE_V2_ORIGIN: 'CONSOLE_WEBHOOK_TESTER_ORIGIN',
   DRIVER_SIGNUP_CORS_ALLOW_ORIGINS: 'MARKETING_CORS_ALLOW_ORIGINS',
   DRIVER_SIGNUP_IP_HASH_SALT: 'MARKETING_IP_HASH_SALT',
   DRIVER_SIGNUP_TURNSTILE_SECRET_KEY: 'MARKETING_TURNSTILE_SECRET_KEY',
@@ -47,12 +48,13 @@ const workerKeys = {
   'public-shipment-tracking': [serviceRole, 'PUBLIC_TRACKING_CORS_ALLOW_ORIGINS',
     'PUBLIC_TRACKING_IP_HASH_SALT', 'PUBLIC_TRACKING_TURNSTILE_SECRET_KEY'],
   'resource-import-studio': [serviceRole],
-  'tenant-signup-console-request': [serviceRole],
+  'tenant-signup-console-request': [],
   'tenant-signup-intake': [serviceRole, 'TENANT_SIGNUP_CORS_ALLOW_ORIGINS', 'TENANT_SIGNUP_IP_HASH_SALT',
     'TENANT_SIGNUP_TURNSTILE_SECRET_KEY'],
   'tenant-signup-review': [serviceRole],
-  'tenant-user-invite': [serviceRole],
+  'tenant-user-invite': [serviceRole, 'CONSOLE_V2_ORIGIN'],
   'ui-resource-download': [serviceRole],
+  'user-password-reset': [serviceRole],
   'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN'],
 };
 
@@ -86,7 +88,7 @@ function workerEnv(name, env) {
   return [...common, ...workerKeys[name]]
     .map(key => {
       const explicit = env[key];
-      const fallback = marketingFallbacks[key];
+      const fallback = settingFallbacks[key];
       return [key, fallback && !explicit?.trim() ? env[fallback] : explicit];
     })
     .filter(([, value]) => value !== undefined);

@@ -162,6 +162,15 @@ describe("tenant user invite route (fake provider only)", () => {
     expect(JSON.stringify(resetPasswordForEmail.mock.calls)).not.toContain(placeholderPassword);
   });
 
+  test("says when the organization does not allow the email domain, before any email", async () => {
+    userRpc.mockResolvedValue({ data: null, error: { code: "42501", message: "organization_sign_in:email_domain_not_allowed" } });
+    const result = await POST(request());
+    expect(result.status).toBe(403);
+    expect((await result.json()).code).toBe("email_domain_not_allowed");
+    expect(createUser).not.toHaveBeenCalled();
+    expect(resetPasswordForEmail).not.toHaveBeenCalled();
+  });
+
   test("never exposes global Auth identity or unexpected RPC fields", async () => {
     finalRpc.mockResolvedValue({ error: null, data: { request_id: requestId, provider_state: "accepted",
       membership_state: "applied", user_id: targetId, auth_user_id: targetId, private_detail: "private" } });

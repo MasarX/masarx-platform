@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-10-17T20:06:43.692Z",
+  "generatedAt": "2026-12-25T07:48:32.340Z",
   "measurement": "uncompressed-route-referenced-js-css",
   "description": "Deduplicated raw bytes of route-referenced JS/CSS and shared runtime, including deferred references; not compressed transfer bytes or actual first-load requests. Modern App Router graphs exclude nomodule-only polyfills.",
   "apps": {
@@ -301,237 +301,252 @@
     },
     "portal": {
       "root": "apps/portal",
-      "defaultMaxBytes": 3097967,
+      "defaultMaxBytes": 2465470,
       "routes": [
         {
           "route": "/",
           "maxBytes": 1817658,
-          "currentBytes": 1652416
+          "currentBytes": 1773481
         },
         {
           "route": "/access",
           "maxBytes": 1817658,
-          "currentBytes": 1652416
+          "currentBytes": 1763667
         },
         {
           "route": "/access-policy",
           "maxBytes": 1817658,
-          "currentBytes": 1652416
+          "currentBytes": 1772696
         },
         {
           "route": "/access-policy/request",
           "maxBytes": 1828722,
-          "currentBytes": 1662474
+          "currentBytes": 1780287
         },
         {
           "route": "/commands",
           "maxBytes": 1821350,
-          "currentBytes": 1655772
+          "currentBytes": 1760231
         },
         {
           "route": "/help",
           "maxBytes": 1817658,
-          "currentBytes": 1652416
+          "currentBytes": 1755953
         },
         {
           "route": "/imports/new",
-          "maxBytes": 2814878,
-          "currentBytes": 2558980
+          "maxBytes": 2241336,
+          "currentBytes": 2037578
         },
         {
           "route": "/integrations/mappings",
           "maxBytes": 1817658,
-          "currentBytes": 1652416
+          "currentBytes": 1754580
         },
         {
           "route": "/integrations/mappings/new",
-          "maxBytes": 2814878,
-          "currentBytes": 2558980
+          "maxBytes": 2200783,
+          "currentBytes": 2000711
+        },
+        {
+          "route": "/labels",
+          "maxBytes": 1935641,
+          "currentBytes": 1759673
         },
         {
           "route": "/labels/designer",
           "maxBytes": 1862627,
-          "currentBytes": 1693297
+          "currentBytes": 1823081
         },
         {
           "route": "/marketplace/contracts",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 1940146,
+          "currentBytes": 1763769
         },
         {
           "route": "/marketplace/contracts/[id]",
           "maxBytes": 1820211,
-          "currentBytes": 1654737
+          "currentBytes": 1777063
         },
         {
           "route": "/marketplace/network",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 1944416,
+          "currentBytes": 1767650
         },
         {
           "route": "/marketplace/private-pools",
           "maxBytes": 1817658,
-          "currentBytes": 1652416
+          "currentBytes": 1767837
         },
         {
           "route": "/marketplace/provider",
           "maxBytes": 1820211,
-          "currentBytes": 1654737
+          "currentBytes": 1779839
         },
         {
           "route": "/marketplace/requests",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 1952508,
+          "currentBytes": 1775007
         },
         {
           "route": "/marketplace/requests/[id]",
           "maxBytes": 1820211,
-          "currentBytes": 1654737
+          "currentBytes": 1819181
         },
         {
           "route": "/marketplace/requests/new",
           "maxBytes": 1831546,
-          "currentBytes": 1665041
+          "currentBytes": 1804422
         },
         {
           "route": "/marketplace/settlements",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 1940705,
+          "currentBytes": 1764277
         },
         {
           "route": "/marketplace/work-packages",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 1944332,
+          "currentBytes": 1767574
         },
         {
           "route": "/observability/trace/[correlation_id]",
-          "maxBytes": 1991771,
-          "currentBytes": 1810700
+          "maxBytes": 1942628,
+          "currentBytes": 1766025
         },
         {
           "route": "/operations/customer-shipment-changes",
-          "maxBytes": 2084980,
-          "currentBytes": 1895436
+          "maxBytes": 1942913,
+          "currentBytes": 1766284
         },
         {
           "route": "/operations/exceptions",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 2001941,
+          "currentBytes": 1819946
         },
         {
           "route": "/operations/exceptions/[resource]",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 2001941,
+          "currentBytes": 1819946
         },
         {
           "route": "/operations/pickups/failures",
           "maxBytes": 1817658,
-          "currentBytes": 1652416
+          "currentBytes": 1800636
         },
         {
           "route": "/operations/pickups/requests",
           "maxBytes": 1820627,
-          "currentBytes": 1655115
+          "currentBytes": 1800636
         },
         {
           "route": "/operations/pickups/waves",
           "maxBytes": 1820627,
-          "currentBytes": 1655115
+          "currentBytes": 1800636
         },
         {
           "route": "/operations/routes",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 2001941,
+          "currentBytes": 1819946
         },
         {
           "route": "/operations/routes/[resource]",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 2001941,
+          "currentBytes": 1819946
         },
         {
           "route": "/operations/shipment-amend-cancel",
           "maxBytes": 1831096,
-          "currentBytes": 1664632
+          "currentBytes": 1760152
         },
         {
           "route": "/resources/[resource]",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 2001941,
+          "currentBytes": 1819946
         },
         {
           "route": "/resources/shipments",
-          "maxBytes": 2082169,
-          "currentBytes": 1892880
+          "maxBytes": 1963008,
+          "currentBytes": 1784552
+        },
+        {
+          "route": "/resources/shipments/change",
+          "maxBytes": 1935882,
+          "currentBytes": 1759892
         },
         {
           "route": "/resources/shipments/new",
           "maxBytes": 1828854,
-          "currentBytes": 1662594
+          "currentBytes": 1786210
         },
         {
           "route": "/resources/warehouse_transfers",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 2001941,
+          "currentBytes": 1819946
         },
         {
           "route": "/resources/warehouse_transfers/new",
           "maxBytes": 1827508,
-          "currentBytes": 1661370
+          "currentBytes": 1766442
         },
         {
           "route": "/settings/readiness",
           "maxBytes": 1817658,
-          "currentBytes": 1652416
+          "currentBytes": 1756130
         },
         {
           "route": "/settings/request",
           "maxBytes": 1827802,
-          "currentBytes": 1661638
+          "currentBytes": 1782989
         },
         {
           "route": "/tracking",
-          "maxBytes": 2082169,
-          "currentBytes": 1892880
+          "maxBytes": 1936564,
+          "currentBytes": 1760512
         },
         {
           "route": "/workflows/bindings",
           "maxBytes": 1817658,
-          "currentBytes": 1652416
+          "currentBytes": 1764704
         },
         {
           "route": "/workflows/overlaps",
           "maxBytes": 1817658,
-          "currentBytes": 1652416
+          "currentBytes": 1762914
         },
         {
           "route": "/workflows/queue",
-          "maxBytes": 2083610,
-          "currentBytes": 1894190
+          "maxBytes": 1941743,
+          "currentBytes": 1765220
         },
         {
           "route": "/workflows/queue/[task_id]",
-          "maxBytes": 2083610,
-          "currentBytes": 1894190
+          "maxBytes": 1939428,
+          "currentBytes": 1763116
+        },
+        {
+          "route": "/workflows/runs",
+          "maxBytes": 1947477,
+          "currentBytes": 1770433
         },
         {
           "route": "/workflows/runs/[run_id]",
-          "maxBytes": 2029793,
-          "currentBytes": 1845266
+          "maxBytes": 1955410,
+          "currentBytes": 1777645
         },
         {
           "route": "/workflows/templates",
-          "maxBytes": 2080388,
-          "currentBytes": 1891261
+          "maxBytes": 1935466,
+          "currentBytes": 1759514
         },
         {
           "route": "/workflows/templates/[template_id]",
-          "maxBytes": 2816333,
-          "currentBytes": 2560302
+          "maxBytes": 2040543,
+          "currentBytes": 1855039
         },
         {
           "route": "/workflows/templates/new",
           "maxBytes": 1824081,
-          "currentBytes": 1658255
+          "currentBytes": 1760864
         }
       ]
     }

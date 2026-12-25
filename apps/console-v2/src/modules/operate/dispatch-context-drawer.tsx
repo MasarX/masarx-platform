@@ -2,7 +2,7 @@
 // Extracted from dispatch.tsx (mirroring zones-drawer.tsx) so the Dispatch entry chunk
 // stays well under its bundle-size budget when the phone layout is added (#466).
 
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
@@ -10,7 +10,7 @@ import { StateView } from '@/components/StateView';
 import { assignmentLabel, stopKindLabel } from '@/lib/decision-labels';
 import { CAP } from '@/lib/capabilities';
 import { fill, NUMERIC_DATE_TIME, useI18n, type Translate } from '@/lib/i18n';
-import { useResource } from '@/lib/queries';
+import { useResource, useResourceRowsByIds } from '@/lib/queries';
 import type {
   BasketItemLookupRow,
   BasketLookupRow,
@@ -21,6 +21,7 @@ import type {
   ShipmentCodLookupRow,
   VehicleLookupRow,
 } from './dispatch';
+import { useRunStops } from './dispatch-run-stops';
 
 export type DispatchContextArea = 'route' | 'basket' | 'driver' | 'vehicle';
 
@@ -31,7 +32,6 @@ export interface DispatchContextDrawerProps {
   fallback: RouteRunRow | BasketLookupRow | DriverLookupRow | VehicleLookupRow;
   capability: string;
   runs: RouteRunRow[];
-  stops: RouteStopRow[];
   activeRun: RouteRunRow | undefined;
   activeStops: RouteStopRow[];
   activeBasketItems: BasketItemLookupRow[];
@@ -87,7 +87,6 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
     fallback,
     capability,
     runs,
-    stops,
     activeRun,
     activeStops,
     activeBasketItems,
@@ -105,6 +104,19 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
 
   const { t, fmtDateTime, fmtNumber } = useI18n();
   const query = useResource<Record<string, unknown>>(resource, id);
+  const ownerKey = area === 'driver' ? 'driver_user_id' : area === 'vehicle' ? 'vehicle_id' : null;
+  const linkedRun = !ownerKey
+    ? undefined
+    : activeRun?.[ownerKey] === id
+      ? activeRun
+      : runs.find((run) => run[ownerKey] === id);
+  const linkedRunId = area === 'route' ? id : linkedRun?.id;
+  const runStops = useRunStops(useMemo(() => (linkedRunId ? [linkedRunId] : []), [linkedRunId]));
+  const linkedShipmentsQuery = useResourceRowsByIds<ShipmentCodLookupRow>(
+    'shipments',
+    runStops.stops.map((stop) => stop.shipment_id),
+  );
+  const linkedShipmentById = new Map((linkedShipmentsQuery.data?.rows ?? []).map((row) => [row.id, row]));
 
   function formatContextDate(value: unknown): string {
     if (!value) return '—';
@@ -122,7 +134,8 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
           .slice()
           .sort((a, b) => a.sequence_order - b.sequence_order)
           .map((stop) => {
-            const shipment = activeShipmentCodById.get(stop.shipment_id);
+            const shipment =
+              linkedShipmentById.get(stop.shipment_id) ?? activeShipmentCodById.get(stop.shipment_id);
             const scan = stopLoadScanStatus(stop);
             return (
               <div
@@ -191,13 +204,12 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
   }
 
   let rows: KvRow[] = [];
-  let linkedStops: RouteStopRow[] = [];
-  let routeRunId: string | undefined;
+  let linkedStops = runStops.stops;
+  const linkedStopCount = runStops.isLoading ? '—' : linkedStops.length;
 
   if (area === 'route') {
     const run = row as RouteRunRow;
     const assignment = assignmentByRunId.get(id);
-    linkedStops = stops.filter((stop) => stop.route_run_id === id);
     const confirmedAt = departureConfirmedAt(run);
     rows = [
       { key: 'route', label: t('dispatch.kv.route'), value: routeRunLabel(id), mono: true },
@@ -210,7 +222,7 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
       },
       { key: 'driver', label: t('dispatch.kv.driver'), value: driverDisplayName(run.driver_user_id) },
       { key: 'vehicle', label: t('dispatch.kv.vehicle'), value: vehicleDisplayLabel(run.vehicle_id) },
-      { key: 'stops', label: t('dispatch.kv.stops'), value: linkedStops.length, mono: true },
+      { key: 'stops', label: t('dispatch.kv.stops'), value: linkedStopCount, mono: true },
       {
         key: 'cod_total',
         label: t('dispatch.kv.codOnRun'),
@@ -280,10 +292,6 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
     ];
   } else if (area === 'driver') {
     const driver = row as DriverLookupRow;
-    const runForDriver =
-      activeRun?.driver_user_id === id ? activeRun : runs.find((run) => run.driver_user_id === id);
-    linkedStops = runForDriver ? stops.filter((stop) => stop.route_run_id === runForDriver.id) : [];
-    routeRunId = runForDriver?.id;
     rows = [
       { key: 'name', label: t('dispatch.kv.driver'), value: driver.name ?? driverDisplayName(driver.id) },
       {
@@ -303,21 +311,17 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
       {
         key: 'route',
         label: t('dispatch.kv.route'),
-        value: runForDriver ? routeRunLabel(runForDriver.id) : t('dispatch.context.noRoute'),
+        value: linkedRun ? routeRunLabel(linkedRun.id) : t('dispatch.context.noRoute'),
       },
       {
         key: 'vehicle',
         label: t('dispatch.kv.vehicle'),
-        value: runForDriver ? vehicleDisplayLabel(runForDriver.vehicle_id) : '—',
+        value: linkedRun ? vehicleDisplayLabel(linkedRun.vehicle_id) : '—',
       },
-      { key: 'stops', label: t('dispatch.kv.assignedStops'), value: linkedStops.length, mono: true },
+      { key: 'stops', label: t('dispatch.kv.assignedStops'), value: linkedStopCount, mono: true },
     ];
   } else {
     const vehicle = row as VehicleLookupRow;
-    const runForVehicle =
-      activeRun?.vehicle_id === id ? activeRun : runs.find((run) => run.vehicle_id === id);
-    linkedStops = runForVehicle ? stops.filter((stop) => stop.route_run_id === runForVehicle.id) : [];
-    routeRunId = runForVehicle?.id;
     rows = [
       { key: 'vehicle', label: t('dispatch.kv.vehicle'), value: vehicleDisplayLabel(vehicle.id) },
       {
@@ -341,14 +345,14 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
       {
         key: 'route',
         label: t('dispatch.kv.route'),
-        value: runForVehicle ? routeRunLabel(runForVehicle.id) : t('dispatch.context.noRoute'),
+        value: linkedRun ? routeRunLabel(linkedRun.id) : t('dispatch.context.noRoute'),
       },
       {
         key: 'driver',
         label: t('dispatch.kv.driver'),
-        value: runForVehicle ? driverDisplayName(runForVehicle.driver_user_id) : '—',
+        value: linkedRun ? driverDisplayName(linkedRun.driver_user_id) : '—',
       },
-      { key: 'stops', label: t('dispatch.kv.routeStops'), value: linkedStops.length, mono: true },
+      { key: 'stops', label: t('dispatch.kv.routeStops'), value: linkedStopCount, mono: true },
     ];
   }
 
@@ -358,21 +362,27 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
         {t(`dispatch.context.${area}.intro`)}
       </p>
       <KvGrid rows={rows} />
-      {routeRunId ? (
+      {ownerKey && linkedRunId ? (
         <Button
           type="button"
           kind="ghost"
           iconName="route"
           label={t('dispatch.context.inspectRoute')}
           capability={CAP.ROUTES_READ}
-          onClick={() => onOpenRouteContext(routeRunId)}
+          onClick={() => onOpenRouteContext(linkedRunId)}
         />
       ) : null}
       <div>
         <h3 className="state__title" style={{ margin: '0 0 8px' }}>
           {t(`dispatch.context.${area}.shipments`)}
         </h3>
-        {linkedShipmentButtons(linkedStops, t(`dispatch.context.${area}.empty`))}
+        {runStops.isLoading ? (
+          <StateView kind="loading" />
+        ) : runStops.error ? (
+          <StateView kind="error" hint={readErrorMessage(runStops.error, t)} />
+        ) : (
+          linkedShipmentButtons(linkedStops, t(`dispatch.context.${area}.empty`))
+        )}
       </div>
     </div>
   );

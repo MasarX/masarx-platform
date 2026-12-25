@@ -73,7 +73,8 @@ import { SlaClock } from './sla-clock';
 import { useStackedScroll } from './use-stacked-scroll';
 import { getLookups } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
-import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
+import type { Shipment } from '@/modules/operate/shipments';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 import {
   publicTrackingContactInfo,

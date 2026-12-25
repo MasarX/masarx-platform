@@ -18,6 +18,7 @@ import {
   extractTaskCardSnapshot,
   formatCodAmountLabel,
   formatMoneyLabel,
+  formatSettlementAmount,
 } from "../../../apps/fieldops/src/mobile-shell-surface-helpers";
 
 const ADDRESS_POLICY: MobileAddressPolicy = {
@@ -182,8 +183,8 @@ describe("mobile shell surface helpers", () => {
       ["0", "SAR", "SAR\u00a00.00 COD"],
       [100, "USD", "USD\u00a0100.00 COD"],
       ["100", "USD", "USD\u00a0100.00 COD"],
-      [12.5, null, "SAR\u00a012.50 COD"],
-      [12.5, undefined, "SAR\u00a012.50 COD"],
+      [12.5, null, "12.5 COD"],
+      [12.5, undefined, "12.5 COD"],
       [null, "SAR", null],
       [undefined, "SAR", null],
       [Number.NaN, "SAR", null],
@@ -208,8 +209,8 @@ describe("mobile shell surface helpers", () => {
     [175.5, "SAR", "SAR\u00a0175.50"],
     [99.75, "SAR", "SAR\u00a099.75"],
     [1.234, "USD", "USD\u00a01.23"],
-    [0, null, "SAR\u00a00.00"],
-    [12, undefined, "SAR\u00a012.00"],
+    [0, null, "0"],
+    [12, undefined, "12"],
     [null, "SAR", null],
     [Number.NaN, "SAR", null],
     [Number.POSITIVE_INFINITY, "SAR", null],
@@ -365,7 +366,9 @@ describe("mobile shell surface helpers", () => {
     expect(settlement.expected).toBe(120);
     expect(settlement.counted).toBe(100);
     expect(settlement.variance).toBe(-20);
-    expect(settlement.currency).toBe("SAR");
+    expect(settlement.currency).toBeNull();
+    expect(formatSettlementAmount(settlement.currency, 120, "en")).toBe("120");
+    expect(formatSettlementAmount("AED", 120, "en")).toBe("AED 120");
   });
 
   test("extractSettlementSnapshot reads metadata fields", () => {

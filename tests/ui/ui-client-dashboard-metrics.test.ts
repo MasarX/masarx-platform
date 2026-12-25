@@ -51,4 +51,12 @@ describe("createUiClientFromSupabase dashboardMetrics", () => {
       p_category: "approval_status",
     });
   });
+
+  test("reads the setting in force for the signed-in organization, or null when none is set", async () => {
+    const client = { rpc: jest.fn().mockResolvedValueOnce({ data: [{ value: { iso_code: "AED" } }], error: null }).mockResolvedValue({ data: [], error: null }) };
+    const ui = createUiClientFromSupabase(client as never);
+    await expect(ui.settingValue("tenant_currency")).resolves.toEqual({ iso_code: "AED" });
+    expect(client.rpc).toHaveBeenCalledWith("resolve_console_settings_v1", { p_category: "tenant_currency", p_context: {} });
+    await expect(ui.settingValue("tenant_currency")).resolves.toBeNull();
+  });
 });

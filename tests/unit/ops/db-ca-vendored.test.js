@@ -2,6 +2,7 @@ const { createHash } = require('node:crypto');
 const { readFileSync, readdirSync } = require('node:fs');
 const path = require('node:path');
 const yaml = require('yaml');
+const { pgConnectionOptions } = require('../../../scripts/utils/pg-tls');
 
 const root = path.resolve(__dirname, '../../..');
 const certificatePath = 'config/certs/supabase-prod-ca-2021.crt';
@@ -17,6 +18,11 @@ test('workflows and scripts have no reference to the public database CA download
       .map(entry => path.relative(root, path.join(entry.parentPath, entry.name))),
   );
   expect(downloads).toEqual([]);
+});
+
+test('Node database clients trust the committed database CA', () => {
+  const { ssl } = pgConnectionOptions('postgresql://db.example.test/postgres');
+  expect(createHash('sha256').update(ssl.ca.at(-1)).digest('hex')).toBe(certificateSha256);
 });
 
 test('committed Supabase database CA matches the pinned SHA-256', () => {

@@ -1,6 +1,7 @@
 // imports-list.ts: one list of imports. Import jobs (API and by hand) and file runs
 // come from two reads; here they become the same kind of row. Also the plain names
 // for stored codes and the errors file.
+import { toCsvRow } from '@masarx/ui/csv';
 import { lookupRow } from '@/lib/api';
 import { catalogLabel } from '@/lib/decision-labels';
 import { humanizeToken } from '@/lib/display-text';
@@ -203,18 +204,12 @@ export function jobErrorRows(summary: unknown): ImportErrorRow[] {
     }));
 }
 
-function csvCell(raw: string): string {
-  // Text from an uploaded file must not run as a formula when the errors file is opened.
-  const text = /^\s*[=+\-@]|^[\t\r\n]/.test(raw) ? `'${raw}` : raw;
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
 /**
  * The same row numbers and problems the panel shows. The rows themselves hold names, phones and
  * addresses that the panel does not show, so they stay out of the file.
  */
 export function importErrorsCsv(errors: ImportErrorRow[], labels: { row: string; problem: string }): string {
   return [[labels.row, labels.problem], ...errors.map((entry) => [entry.row, entry.problem])]
-    .map((cells) => cells.map(csvCell).join(','))
+    .map(toCsvRow)
     .join('\n');
 }

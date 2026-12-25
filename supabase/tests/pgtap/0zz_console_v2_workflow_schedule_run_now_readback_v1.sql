@@ -43,8 +43,8 @@ BEGIN
     'Template used for schedule Run-now readback pgTAP coverage.',
     1,
     'active',
-    'tenant',
-    v_org,
+    'client',
+    v_client,
     'pgTAP fixture workflow template'
   );
 
@@ -55,8 +55,8 @@ BEGIN
     'Template used for schedule Run-now task payload preflight pgTAP coverage.',
     1,
     'active',
-    'tenant',
-    v_org,
+    'client',
+    v_client,
     'pgTAP fixture workflow template with dynamic task payload requirement'
   );
 

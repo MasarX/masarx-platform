@@ -14,6 +14,7 @@ import {
   type DurationFormatPolicy,
 } from './views';
 
+
 vi.mock('@/lib/supabase', () => ({
   getSupabaseClient: () => null,
 }));
@@ -37,30 +38,32 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+const KEY = 'test-owner-views';
+
 describe('views: saved-view persistence', () => {
   it('starts empty', () => {
-    expect(listSavedViews()).toEqual([]);
+    expect(listSavedViews(KEY)).toEqual([]);
   });
   it('saves and retrieves a view', () => {
-    const v = saveView('My queue', 'queue', '');
-    const all = listSavedViews();
+    const v = saveView(KEY, 'My queue', 'queue', '');
+    const all = listSavedViews(KEY);
     expect(all).toHaveLength(1);
     expect(all[0]?.id).toBe(v.id);
     expect(all[0]?.label).toBe('My queue');
     expect(all[0]?.filter).toBe('queue');
   });
   it('caps at 12 entries', () => {
-    for (let i = 0; i < 15; i++) saveView(`v-${i}`, 'all', '');
-    expect(listSavedViews()).toHaveLength(12);
+    for (let i = 0; i < 15; i++) saveView(KEY, `v-${i}`, 'all', '');
+    expect(listSavedViews(KEY)).toHaveLength(12);
   });
   it('deletes a view', () => {
-    const v = saveView('X', 'mine', '');
-    deleteView(v.id);
-    expect(listSavedViews()).toEqual([]);
+    const v = saveView(KEY, 'X', 'mine', '');
+    deleteView(KEY, v.id);
+    expect(listSavedViews(KEY)).toEqual([]);
   });
   it('survives malformed storage', () => {
-    window.localStorage.setItem('console-v2.review-queue.views', '{not json}');
-    expect(listSavedViews()).toEqual([]);
+    window.localStorage.setItem(KEY, '{not json}');
+    expect(listSavedViews(KEY)).toEqual([]);
   });
 });
 

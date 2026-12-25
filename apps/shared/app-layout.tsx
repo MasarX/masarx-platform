@@ -4,12 +4,8 @@ import type { Metadata } from "next";
 import type { AbstractIntlMessages } from "next-intl";
 import { NextIntlClientProvider, createTranslator } from "next-intl";
 import {
-  AppShell,
   AuthGate,
-  ContextStrip,
-  NavigationNext,
   PageContainer,
-  SkipLink,
   hasCapability,
   resolveCapabilitySet,
   localizeNavigation,
@@ -20,13 +16,11 @@ import {
   QueryProvider,
   ThemeProvider,
   UiNavigationProvider,
-  ThemeToggle,
   ToastHost,
-} from "@masarx/ui/client";
+} from "./app-providers";
 import { createUiServerClient } from "@masarx/api/server";
 import {
   normalizeNavigation,
-  normalizeUiScope,
   type UiMe,
   type UiNavigation,
 } from "@masarx/api";
@@ -350,8 +344,10 @@ type RootLayoutParams = {
   loadMessages: LoadMessages;
   testIdPrefix?: string;
   authMode?: AppAuthMode;
-  frame?: AppFrame;
+  frame: AppFrame;
   gate?: AppGate;
+  /** Loads the client text itself. Without one, all of it travels inside every page. */
+  messagesProvider?: React.ComponentType<{ locale: string; children: React.ReactNode }>;
 };
 
 export function createRootLayout({
@@ -362,7 +358,10 @@ export function createRootLayout({
   authMode = "required",
   frame: Frame,
   gate: Gate = AuthGate,
+  messagesProvider: MessagesProvider,
 }: RootLayoutParams) {
+  const Messages: React.ComponentType<{ locale: string; messages?: AbstractIntlMessages; children: React.ReactNode }> =
+    MessagesProvider ?? NextIntlClientProvider;
   return async function RootLayout({
     children,
   }: {
@@ -391,80 +390,7 @@ export function createRootLayout({
       );
     }
     const viewContext = context as AppViewContextWithConfig;
-    const contextDetails = [];
-    if (viewContext.me?.user?.id) {
-      contextDetails.push({
-        labelKey: "details.userId",
-        value: viewContext.me.user.id,
-        copyValue: viewContext.me.user.id,
-        monospace: true,
-      });
-    }
-    if (viewContext.me?.org?.id) {
-      contextDetails.push({
-        labelKey: "details.orgId",
-        value: viewContext.me.org.id,
-        copyValue: viewContext.me.org.id,
-        monospace: true,
-      });
-    }
-    if (viewContext.me?.access_scope?.scope_type) {
-      const rawScopeType = viewContext.me.access_scope.scope_type;
-      const normalizedScopeType =
-        normalizeUiScope({
-          scopeType: rawScopeType,
-          scopeId: viewContext.me.access_scope?.scope_id ?? null,
-        }).scopeType ?? rawScopeType;
-      const scopeTypeDetailValue =
-        rawScopeType && normalizedScopeType && rawScopeType !== normalizedScopeType
-          ? `${normalizedScopeType} (raw: ${rawScopeType})`
-          : normalizedScopeType;
-      contextDetails.push({
-        labelKey: "details.scopeType",
-        value: scopeTypeDetailValue,
-      });
-    }
-    if (viewContext.me?.access_scope?.scope_id) {
-      contextDetails.push({
-        labelKey: "details.scopeId",
-        value: viewContext.me.access_scope.scope_id,
-        copyValue: viewContext.me.access_scope.scope_id,
-        monospace: true,
-      });
-    }
-    if (viewContext.me?.settings_resolution_id) {
-      contextDetails.push({
-        labelKey: "details.settingsResolutionId",
-        value: viewContext.me.settings_resolution_id,
-        copyValue: viewContext.me.settings_resolution_id,
-        monospace: true,
-      });
-    }
-
-    const capabilities = Array.isArray(viewContext.me?.capabilities)
-      ? viewContext.me.capabilities
-      : [];
-    const capabilitySet = resolveCapabilitySet(capabilities);
-    const isSuperAdmin = viewContext.me?.user?.user_type === "super_admin";
     const navBasePath = viewContext.safeBasePath ?? undefined;
-
-    const accessScope = viewContext.me?.access_scope ?? null;
-    const normalizedScope = normalizeUiScope({
-      scopeType: accessScope?.scope_type ?? null,
-      scopeId: accessScope?.scope_id ?? null,
-    });
-    const normalizedScopeLabel =
-      accessScope?.scope_label ?? normalizedScope.scopeId ?? null;
-    const normalizedScopeDisplay = normalizedScope.scopeType
-      ? normalizedScope.scopeType === "global" && !normalizedScopeLabel
-        ? normalizedScope.scopeType
-        : [normalizedScope.scopeType, normalizedScopeLabel]
-            .filter(Boolean)
-            .join(" ")
-      : null;
-    const scopeSwitcherMode = isSuperAdmin ? "details" : "inline";
-    const userLabel = viewContext.me?.user?.email ?? viewContext.me?.user?.id ?? null;
-    const sessionUserId = viewContext.me?.user?.id ?? viewContext.sessionUserId ?? null;
     const page = (
       <Gate
         appLabel={viewContext.config.appName}
@@ -502,106 +428,24 @@ export function createRootLayout({
         className={appFontClassName}
       >
         <body>
-          <NextIntlClientProvider
-            locale={context.locale}
-            messages={context.messages}
-          >
+          <Messages locale={context.locale} {...(MessagesProvider ? {} : { messages: context.messages })}>
             <ThemeProvider dir={context.isRtl ? "rtl" : "ltr"}>
-              <QueryProvider>
+              <QueryProvider
+                userId={viewContext.me?.user?.id ?? viewContext.sessionUserId}
+                organizationId={viewContext.me?.org?.id ?? null}
+              >
                 <ToastHost>
                   <UiTelemetryReporter appBasePath={viewContext.safeBasePath ?? ""} />
                   <UiNavigationProvider
                     sections={viewContext.navigation.sections}
                     basePath={navBasePath}
                   >
-                    {Frame ? (
-                      <Frame context={viewContext}>{page}</Frame>
-                    ) : viewContext.hasSession ? (
-                      <AppShell
-                        appName={viewContext.config.appName}
-                        appKey={appKey}
-                        userId={sessionUserId}
-                        layout={viewContext.uiDefaults.layout.mode}
-                        layoutMaxWidth={viewContext.uiDefaults.layout.maxWidth}
-                        accountMenu={{
-                          label: viewContext.me?.user?.email ?? null,
-                          content: (
-                            <ContextStrip
-                              organizationId={viewContext.me?.org?.id ?? null}
-                              userId={sessionUserId}
-                              userLabel={userLabel}
-                              orgLabel={viewContext.me?.org?.name ?? viewContext.me?.org?.id ?? null}
-                              scopeLabel={normalizedScopeDisplay}
-                              scopeType={normalizedScope.scopeType ?? null}
-                              scopeId={normalizedScope.scopeId ?? null}
-                              scopeSwitcherMode={scopeSwitcherMode}
-                              scopeRequestHref={viewContext.scopeRequestHref}
-                              scopeRequestId={viewContext.scopeRequestId}
-                              capabilityCount={capabilitySet.has("*") ? "*" : capabilitySet.size}
-                              settingsResolutionId={viewContext.me?.settings_resolution_id ?? null}
-                              details={contextDetails}
-                              signOutHref={viewContext.signOutHref}
-                              signOutRequestId={viewContext.signOutRequestId}
-                            />
-                          ),
-                        }}
-                        sidebar={
-                          <ErrorBoundary
-                            fallback={
-                              <div className="rounded-xl border border-ui-border bg-ui-surface/70 p-4">
-                                <ErrorReload />
-                              </div>
-                            }
-                          >
-                            <div className="space-y-4">
-                              <NavigationNext
-                                organizationId={viewContext.me?.org?.id ?? null}
-                                appKey={appKey}
-                                basePath={navBasePath}
-                                userId={sessionUserId}
-                                sections={viewContext.navigation.sections}
-                                capabilities={viewContext.me?.capabilities ?? null}
-                                scopeType={viewContext.me?.access_scope?.scope_type ?? null}
-                                scopeId={viewContext.me?.access_scope?.scope_id ?? null}
-                              />
-                              <ThemeToggle />
-                            </div>
-                          </ErrorBoundary>
-                        }
-                      >
-                        {page}
-                      </AppShell>
-                    ) : (
-                      // Signed out: brand, theme and the page only; no navigation, search or layout controls.
-                      <div
-                        className="min-h-screen bg-ui-paper text-ui-ink"
-                        style={{ "--ui-layout-max-width": viewContext.uiDefaults.layout.maxWidth } as React.CSSProperties}
-                        data-testid={`${testIdPrefix}-signed-out-frame`}
-                      >
-                        <SkipLink locale={context.locale} messages={context.messages} />
-                        <header className="border-b border-ui-border/70">
-                          <PageContainer
-                            maxWidth="layout"
-                            className="flex items-center justify-between gap-3 px-4 py-3"
-                          >
-                            <div className="text-sm font-semibold text-ui-ink">
-                              {viewContext.config.appName}
-                            </div>
-                            <ThemeToggle className="w-44" />
-                          </PageContainer>
-                        </header>
-                        <main id="main-content" tabIndex={-1}>
-                          <PageContainer maxWidth="layout" className="px-4 py-6 lg:py-10">
-                            {page}
-                          </PageContainer>
-                        </main>
-                      </div>
-                    )}
+                    <Frame context={viewContext}>{page}</Frame>
                   </UiNavigationProvider>
                 </ToastHost>
               </QueryProvider>
             </ThemeProvider>
-          </NextIntlClientProvider>
+          </Messages>
         </body>
       </html>
     );

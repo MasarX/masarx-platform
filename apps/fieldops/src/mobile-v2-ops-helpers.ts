@@ -316,6 +316,12 @@ export function totalMobileV2CodByCurrency(
 
 export const MOBILE_V2_LEGACY_CASH_DROP_CURRENCY = "SAR";
 
+/**
+ * The wallet names the currency of its amounts (`wallet.currency`). A server without that field
+ * totals only SAR ledger entries, so this names that older contract; it is not a default.
+ */
+export const MOBILE_V2_LEGACY_WALLET_CURRENCY = "SAR";
+
 interface MobileV2CodHandover {
   readonly amount: number;
   readonly currency: string;

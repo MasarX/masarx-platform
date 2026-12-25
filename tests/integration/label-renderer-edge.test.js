@@ -180,7 +180,7 @@ describe('Label renderer edge function', () => {
         );
       }
 
-      // Child onboarding materializes the currently effective tenant label design.
+      // The client inherits the tenant label design.
       await adminClient.query(
         `INSERT INTO clients (id, organization_id, name, slug, sla_tier, status)
          VALUES ($1::uuid, $2::uuid, 'Edge Label Client', $3, 'standard', 'active')`,

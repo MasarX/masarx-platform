@@ -715,7 +715,7 @@ jobs:
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
           SUPABASE_PROJECT_REF: ${{ inputs.mode != 'dry-run' && vars.SUPABASE_PROJECT_REF || '' }}
           API_GATEWAY_CORS_ALLOW_ORIGINS: ${{ vars.API_GATEWAY_CORS_ALLOW_ORIGINS }}
-          CONSOLE_WEBHOOK_TESTER_ORIGIN: ${{ (env.DEPLOY_ENV == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (env.DEPLOY_ENV == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || '' }}
+          CONSOLE_WEBHOOK_TESTER_ORIGIN: ${{ (env.DEPLOY_ENV == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (env.DEPLOY_ENV == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || (env.DEPLOY_ENV == 'prod' && vars.CONSOLE_V2_PROD_ORIGIN) || '' }}
           LABEL_RENDERER_CORS_ALLOW_ORIGINS: ${{ vars.LABEL_RENDERER_CORS_ALLOW_ORIGINS }}
           LANDING_CORS_ALLOW_ORIGINS: ${{ vars.LANDING_CORS_ALLOW_ORIGINS }}
           PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ${{ vars.PUBLIC_TRACKING_CORS_ALLOW_ORIGINS }}
@@ -1169,7 +1169,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           NEXT_PUBLIC_APP_BASE_PATH: '/'
           CONSOLE_V2_LEGACY_REDIRECTS: ${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}
-          CONSOLE_V2_ORIGIN: ${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || '' }}
+          CONSOLE_V2_ORIGIN: ${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (inputs.environment == 'prod' && vars.CONSOLE_V2_PROD_ORIGIN) || '' }}
         run: |
           node scripts/ops/vercel/validate-build.js public-key
           node <<'NODE'

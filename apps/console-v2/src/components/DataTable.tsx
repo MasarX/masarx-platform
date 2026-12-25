@@ -7,7 +7,7 @@
 //   1. Single-row toolbar: saved views as tabs with counts + search + icon actions
 //      (filter / sort / group / columns / density / export / save) +
 //      filtered-count.
-//   2. Multi-view stash in localStorage (key `demo-v2.view.{viewKey}`),
+//   2. Multi-view stash in localStorage (one key per person, organization and `viewKey`),
 //      identical schema to the demo: { activeViewId, views: { [id]: { … } } }.
 //   3. Inline cell editing on dbl-click for text/number/date/boolean and
 //      via reference picker for `lookup` / `reference` columns.
@@ -33,7 +33,9 @@
 
 import {
   isValidElement,
+  memo,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -42,6 +44,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { toCsvRow } from '@masarx/ui/csv';
 import * as api from '@/lib/api';
 import { fill, useI18n, useT } from '@/lib/i18n';
 import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
@@ -67,7 +70,7 @@ import {
   useDrawer as useDrawerImpl,
   usePalette as usePaletteImpl,
 } from '@/hooks/useOverlay';
-import { useIdentity } from '@/lib/identity';
+import { useIdentity, useSavedViewKey } from '@/lib/identity';
 import type { PaletteItem as CanonicalPaletteItem } from '@/components/Palette';
 import { pushToast } from '@/components/toastStore';
 
@@ -215,10 +218,6 @@ type GroupAggMode = 'count' | 'sum' | 'avg';
 
 // ---------- LocalStorage stash helpers (port of loadStash/saveStash) ----------
 
-function viewStorageKey(key?: string): string {
-  return `demo-v2.view.${key ?? ''}`;
-}
-
 export function migrateViewStashColumnKeys(
   stash: ViewStash,
   legacyColumnKeyMap?: Record<string, string>
@@ -301,14 +300,14 @@ export function migrateViewStashColumnKeys(
 
 // `defaultView` seeds the default view only while nothing is stored; a stored view always wins.
 function loadStash(
-  key?: string,
+  key: string | null,
   legacyColumnKeyMap?: Record<string, string>,
   defaultView?: ViewSnapshot
 ): ViewStash {
   const initial: ViewStash = { views: { default: { name: 'Default', ...defaultView } }, activeViewId: 'default' };
   if (!key) return initial;
   try {
-    const raw = JSON.parse(localStorage.getItem(viewStorageKey(key)) || 'null');
+    const raw = JSON.parse(localStorage.getItem(key) || 'null');
     if (raw?.views) {
       const { stash, changed } = migrateViewStashColumnKeys(raw as ViewStash, legacyColumnKeyMap);
       if (changed) saveStash(key, stash);
@@ -330,10 +329,10 @@ function loadStash(
   return initial;
 }
 
-function saveStash(key: string | undefined, value: ViewStash): void {
+function saveStash(key: string | null, value: ViewStash): void {
   if (!key) return;
   try {
-    localStorage.setItem(viewStorageKey(key), JSON.stringify(value));
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
     /* ignore */
   }
@@ -472,15 +471,6 @@ function ChipFromLookup({ category, value }: { category: string; value: unknown 
 
 // ---------- CSV export helpers (port of exportSelectionCsv + table exportCsv) ----------
 
-function csvCell(v: unknown): string {
-  if (v == null) return '';
-  const s = String(v);
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
 function downloadCsv(filename: string, csv: string): void {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -500,8 +490,8 @@ function exportSelectionCsv<T extends Record<string, unknown>>(
 ): void {
   if (!rows.length) return;
   const visible = cols.filter((c) => !c.hidden);
-  const head = visible.map((c) => c.label).join(',');
-  const lines = rows.map((r) => visible.map((c) => csvCell(r[c.key])).join(','));
+  const head = toCsvRow(visible.map((c) => c.label));
+  const lines = rows.map((r) => toCsvRow(visible.map((c) => r[c.key])));
   const csv = [head, ...lines].join('\n');
   downloadCsv(`selection-${Date.now()}.csv`, csv);
   pushToast(tCount('shell.table.exported', rows.length), 'good');
@@ -541,10 +531,27 @@ export function phoneSlots(
 }
 
 const DOUBLE_CLICK_MS = 250;
+// Rows kept ready above the view, and how many rows a scroll passes before the next ones are drawn.
+const OVERSCAN = 8;
+const SCROLL_STEP = 4;
+
+/** Draws a row again only when one of `inputs` changes. `inputs` lists all that `render` reads. */
+const TableRow = memo(
+  function TableRow({ render }: { inputs: readonly unknown[]; render: () => ReactNode }) {
+    return render();
+  },
+  (prev, next) => prev.inputs.every((input, i) => Object.is(input, next.inputs[i])),
+);
 
 export function DataTable<T extends Record<string, unknown> = Record<string, unknown>>(
   props: DataTableProps<T>
 ) {
+  // A new owner starts a new table, so one person's filters are never stored under another's key.
+  const owner = useSavedViewKey('owner');
+  return <OwnedDataTable key={owner} {...props} />;
+}
+
+function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps<T>) {
   const {
     columns: cols0,
     rows: rows0,
@@ -567,10 +574,12 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     rowDeepLink,
   } = props;
 
-  const { dir: textDirection, locale, fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
+  const i18n = useI18n();
+  const { dir: textDirection, locale, fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = i18n;
   // The default view keeps its stored English seed name; show it in the active language.
   const viewName = (id: string, v: { name?: string }) => (id === 'default' ? t('shell.table.defaultView') : v.name || id);
   const { hasCapability } = useIdentity();
+  const storageKey = useSavedViewKey(viewKey);
   // Only a table whose rows open a panel gets phone rows, so nothing they leave out is out of reach.
   const phone = usePhone() && typeof onRowClick === 'function';
   const rowHeight = phone ? PHONE_ROW_H : ROW_H;
@@ -592,8 +601,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // Callers pass `defaultView` inline, so keep the first one: a new object each render must not reload the stash.
   const [firstDefaultView] = useState(defaultView);
   const initialStash = useMemo<ViewStash>(
-    () => loadStash(viewKey, legacyColumnKeyMap, firstDefaultView),
-    [viewKey, legacyColumnKeyMap, firstDefaultView]
+    () => loadStash(storageKey, legacyColumnKeyMap, firstDefaultView),
+    [storageKey, legacyColumnKeyMap, firstDefaultView]
   );
   const initialActiveViewId = initialStash.activeViewId || 'default';
   const initialView: ViewSnapshot =
@@ -623,9 +632,11 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     initialView.groupAggMode ?? 'count'
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
+  // The box follows every key at once; the rows follow when the browser has time.
+  const deferredQuery = useDeferredValue(searchQuery);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
-  const [scrollTop, setScrollTop] = useState<number>(0);
+  const [windowStart, setWindowStart] = useState<number>(0);
 
   // Inline-edit state. `editing` keys the cell currently in input mode.
   const [editing, setEditing] = useState<{ rowKey: string; colKey: string } | null>(null);
@@ -657,8 +668,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   // ---------- Persist current state to active view ----------
   const persist = useCallback(() => {
-    if (!viewKey) return;
-    const cur = loadStash(viewKey, legacyColumnKeyMap);
+    if (!storageKey) return;
+    const cur = loadStash(storageKey, legacyColumnKeyMap);
     cur.activeViewId = activeViewId;
     cur.views = cur.views || { default: { name: 'Default' } };
     cur.views[activeViewId] = {
@@ -671,8 +682,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       groupAggMode,
       cols: Object.fromEntries(columns.map((c) => [c.key, { hidden: !!c.hidden }])),
     };
-    saveStash(viewKey, cur);
-  }, [viewKey, legacyColumnKeyMap, activeViewId, sort, sortDir, filters, groupBy, density, groupAggMode, columns]);
+    saveStash(storageKey, cur);
+  }, [storageKey, legacyColumnKeyMap, activeViewId, sort, sortDir, filters, groupBy, density, groupAggMode, columns]);
 
   // Auto-persist on any tracked piece of state changing.
   useEffect(() => {
@@ -681,8 +692,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   // ---------- View management helpers ----------
   const getViews = useCallback((): Record<string, ViewSnapshot> => {
-    return loadStash(viewKey, legacyColumnKeyMap, firstDefaultView).views || { default: { name: 'Default' } };
-  }, [viewKey, legacyColumnKeyMap, firstDefaultView]);
+    return loadStash(storageKey, legacyColumnKeyMap, firstDefaultView).views || { default: { name: 'Default' } };
+  }, [storageKey, legacyColumnKeyMap, firstDefaultView]);
 
   const getActiveView = useCallback((): ViewSnapshot => {
     return getViews()[activeViewId] || { name: 'Default' };
@@ -707,7 +718,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const createView = useCallback(
     (name: string) => {
       const id = 'v_' + Date.now();
-      const cur = loadStash(viewKey, legacyColumnKeyMap);
+      const cur = loadStash(storageKey, legacyColumnKeyMap);
       cur.views = cur.views || { default: { name: 'Default' } };
       cur.views[id] = {
         name,
@@ -720,50 +731,52 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         cols: Object.fromEntries(columns.map((c) => [c.key, { hidden: !!c.hidden }])),
       };
       cur.activeViewId = id;
-      saveStash(viewKey, cur);
+      saveStash(storageKey, cur);
       setActiveViewId(id);
     },
-    [viewKey, legacyColumnKeyMap, sort, sortDir, filters, groupBy, density, groupAggMode, columns]
+    [storageKey, legacyColumnKeyMap, sort, sortDir, filters, groupBy, density, groupAggMode, columns]
   );
 
   const renameView = useCallback(
     (viewId: string, name: string) => {
-      const cur = loadStash(viewKey, legacyColumnKeyMap);
+      const cur = loadStash(storageKey, legacyColumnKeyMap);
       if (cur.views?.[viewId]) {
         cur.views[viewId].name = name;
-        saveStash(viewKey, cur);
+        saveStash(storageKey, cur);
         // Force re-render: bump active id assignment to itself triggers persistence cycle.
         setActiveViewId((prev) => prev);
       }
     },
-    [viewKey, legacyColumnKeyMap]
+    [storageKey, legacyColumnKeyMap]
   );
 
   const deleteView = useCallback(
     (viewId: string) => {
       if (viewId === 'default') return;
-      const cur = loadStash(viewKey, legacyColumnKeyMap);
+      const cur = loadStash(storageKey, legacyColumnKeyMap);
       if (!cur.views) return;
       delete cur.views[viewId];
       if (activeViewId === viewId) {
         cur.activeViewId = 'default';
-        saveStash(viewKey, cur);
+        saveStash(storageKey, cur);
         applyView('default');
       } else {
-        saveStash(viewKey, cur);
+        saveStash(storageKey, cur);
         // Force re-render of view chip / tab strip.
         setActiveViewId((prev) => prev);
       }
     },
-    [viewKey, legacyColumnKeyMap, activeViewId, applyView]
+    [storageKey, legacyColumnKeyMap, activeViewId, applyView]
   );
 
   // ---------- Derived data ----------
 
-  const visibleColumns = useCallback((): Array<DataTableColumn<T>> => {
-    return columns.filter((c) => !c.hidden).map(resolveColumn);
-  }, [columns, resolveColumn]);
-  const phoneRows = phone && !visibleColumns().some((c) => c.phone === 'row');
+  const visibleColumns = useMemo<Array<DataTableColumn<T>>>(
+    () => columns.filter((c) => !c.hidden).map(resolveColumn),
+    [columns, resolveColumn],
+  );
+  const phoneRows = phone && !visibleColumns.some((c) => c.phone === 'row');
+  const slots = useMemo(() => (phoneRows ? phoneSlots(visibleColumns) : null), [phoneRows, visibleColumns]);
   // The phone layout changes `display`, which can drop the table's meaning for screen readers.
   const role = (name: string) => (phoneRows ? name : undefined);
 
@@ -777,7 +790,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const searchTextColumns = cols0.some((c) => c.searchText) ? latestColumnByKey : null;
 
   const applyFilters = useCallback(
-    (input: T[], active: typeof filters = filters, query: string = searchQuery): T[] => {
+    (input: T[], active: Record<string, FilterValue>, query: string): T[] => {
       // Lower-cased substring match on the raw cell, or on the column's shown
       // label (`searchText`, read from the latest column so it follows the locale).
       const cellMatches = (row: T, key: string, needle: string): boolean => {
@@ -816,7 +829,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       }
       return out;
     },
-    [filters, searchQuery, searchKeys, columns, searchTextColumns]
+    [searchKeys, columns, searchTextColumns]
   );
 
   const applySort = useCallback(
@@ -839,9 +852,12 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   );
 
   const processed = useMemo<T[]>(
-    () => applySort(applyFilters(rows)),
-    [applySort, applyFilters, rows]
+    () => applySort(applyFilters(rows, filters, deferredQuery)),
+    [applySort, applyFilters, rows, filters, deferredQuery]
   );
+  // Grouping looks up every row's place; searching the list for each one is slow on long lists.
+  const placeOf = useMemo(() => new Map(processed.map((r, i) => [r, i])), [processed]);
+  const keyOf = (r: T) => rowKeyOf(r, placeOf.get(r) ?? -1);
 
   // Rows each saved view shows before search. Memoized: the toolbar renders again on every scroll.
   const viewCounts = useMemo(
@@ -1194,7 +1210,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         onPick: () => {
           setSelected((prev) => {
             const next = new Set(prev);
-            group.forEach((r) => next.add(rowKeyOf(r, processed.indexOf(r))));
+            group.forEach((r) => next.add(keyOf(r)));
             return next;
           });
         },
@@ -1206,7 +1222,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         onPick: () => {
           setSelected((prev) => {
             const next = new Set(prev);
-            group.forEach((r) => next.delete(rowKeyOf(r, processed.indexOf(r))));
+            group.forEach((r) => next.delete(keyOf(r)));
             return next;
           });
         },
@@ -1318,7 +1334,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       commitEdit(row, col, !(row as Record<string, unknown>)[col.key]);
       return;
     }
-    setEditing({ rowKey: rowKeyOf(row, processed.indexOf(row)), colKey: col.key });
+    setEditing({ rowKey: keyOf(row), colKey: col.key });
   }
 
   // ---------- Cell rendering ----------
@@ -1460,10 +1476,10 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // ---------- CSV (full table) ----------
 
   function exportCsv() {
-    const cols = visibleColumns();
-    const head = cols.map((c) => c.label).join(',');
+    const cols = visibleColumns;
+    const head = toCsvRow(cols.map((c) => c.label));
     const lines = processed.map((r) =>
-      cols.map((c) => csvCell((r as Record<string, unknown>)[c.key])).join(',')
+      toCsvRow(cols.map((c) => (r as Record<string, unknown>)[c.key]))
     );
     const csv = [head, ...lines].join('\n');
     downloadCsv(`${viewKey || 'table'}-${Date.now()}.csv`, csv);
@@ -1486,14 +1502,15 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       if (!ticking) {
         ticking = true;
         requestAnimationFrame(() => {
-          setScrollTop(host.scrollTop);
+          const top = Math.floor(host.scrollTop / rowHeight / SCROLL_STEP) * SCROLL_STEP;
+          setWindowStart(Math.max(0, top - OVERSCAN));
           ticking = false;
         });
       }
     };
     host.addEventListener('scroll', onScroll);
     return () => host.removeEventListener('scroll', onScroll);
-  }, [virtualize, rows.length]);
+  }, [virtualize, rows.length, rowHeight]);
 
   // ---------- Render: toolbar ----------
 
@@ -1594,7 +1611,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         )}
         {ibtn(
           'columns',
-          fill(t('shell.table.columnsCount'), { shown: visibleColumns().length, total: columns.length }),
+          fill(t('shell.table.columnsCount'), { shown: visibleColumns.length, total: columns.length }),
           false,
           openColumnsMenu,
           t('shell.table.columns')
@@ -1681,13 +1698,13 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   function renderBulkBar(): ReactNode {
     const count = selected.size;
     if (!count) return null;
+    const sel = processed.filter((r, idx) => selected.has(rowKeyOf(r, idx)));
     return (
       <div className="dt-bulkbar">
         <span className="mono" style={{ fontWeight: 600 }}>{fill(t('shell.table.selected'), { n: count })}</span>
         <div style={{ flex: 1 }} />
         {allBulkActions.map((a, i) => {
           const missing = requiredCapabilities(a).filter((capability) => !hasCapability(capability));
-          const sel = processed.filter((r, idx) => selected.has(rowKeyOf(r, idx)));
           const disabledByAction = typeof a.disabled === 'function' ? a.disabled(sel) : Boolean(a.disabled);
           const actionDisabledReason = typeof a.disabledReason === 'function' ? a.disabledReason(sel) : a.disabledReason;
           const allowed = missing.length === 0;
@@ -1735,8 +1752,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // ---------- Render: header ----------
 
   function renderHeader(): ReactNode {
-    const cols = visibleColumns();
-    const slots = phoneRows ? phoneSlots(cols) : null;
+    const cols = visibleColumns;
     const allChecked = selected.size > 0 && selected.size === processed.length;
     return (
       <thead role={role('rowgroup')}>
@@ -1826,14 +1842,21 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   function renderRow(r: T, i: number, cols: Array<DataTableColumn<T>>): ReactNode {
     const k = rowKeyOf(r, i);
-    const slots = phoneRows ? phoneSlots(cols) : null;
+    // `props` is a new object whenever the caller renders, so renderers that read anything outside
+    // the row stay current. Selecting, searching, sorting and scrolling keep the same `props`.
+    const inputs = [
+      props, r, k, cols, phoneRows, selected.has(k), editing?.rowKey === k ? editing.colKey : null, i18n, hasCapability,
+    ];
+    return <TableRow key={k} inputs={inputs} render={() => drawRow(r, i, k, cols)} />;
+  }
+
+  function drawRow(r: T, i: number, k: string, cols: Array<DataTableColumn<T>>): ReactNode {
     const trClass = [phoneRows ? 'dt-prow' : '', getRowClass?.(r) || '', selected.has(k) ? 'is-selected' : '']
       .filter(Boolean)
       .join(' ');
     const canOpenRow = typeof onRowClick === 'function';
     return (
       <tr
-        key={k}
         role={role('row')}
         className={trClass || undefined}
         tabIndex={canOpenRow ? 0 : undefined}
@@ -1916,7 +1939,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // ---------- Render: body (with grouping + virtualization) ----------
 
   function renderBody(): ReactNode {
-    const cols = visibleColumns();
+    const cols = visibleColumns;
     const colCount = cols.length + (allowSelection ? 1 : 0) + (allRowActions.length ? 1 : 0);
 
     // The empty state renders beside the table, not in a cell (see the top-level render).
@@ -1930,9 +1953,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       const tbodyChildren: ReactNode[] = [];
       for (const [key, group] of groups) {
         const collapsed = collapsedGroups.has(String(key));
-        const allSelectedInGroup = group.every((r) =>
-          selected.has(rowKeyOf(r, processed.indexOf(r)))
-        );
+        const allSelectedInGroup = group.every((r) => selected.has(keyOf(r)));
         let aggLabel = `${group.length}`;
         if (groupAggMode !== 'count' && numericCols.length) {
           const c = numericCols[0]!;
@@ -1988,13 +2009,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
                       setSelected((prev) => {
                         const next = new Set(prev);
                         if (e.target.checked) {
-                          group.forEach((r) =>
-                            next.add(rowKeyOf(r, processed.indexOf(r)))
-                          );
+                          group.forEach((r) => next.add(keyOf(r)));
                         } else {
-                          group.forEach((r) =>
-                            next.delete(rowKeyOf(r, processed.indexOf(r)))
-                          );
+                          group.forEach((r) => next.delete(keyOf(r)));
                         }
                         return next;
                       });
@@ -2047,7 +2064,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           </tr>
         );
         if (!collapsed) {
-          group.forEach((r) => tbodyChildren.push(renderRow(r, processed.indexOf(r), cols)));
+          group.forEach((r) => tbodyChildren.push(renderRow(r, placeOf.get(r) ?? -1, cols)));
         }
       }
       return <tbody role={role('rowgroup')}>{tbodyChildren}</tbody>;
@@ -2056,8 +2073,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     // Virtualized window
     if (virtualize && processed.length >= VIRTUALIZE_THRESHOLD) {
       const viewportH = wrapRef.current?.clientHeight || 600;
-      const visibleCount = Math.ceil(viewportH / rowHeight) + 16;
-      const start = Math.max(0, Math.floor(scrollTop / rowHeight) - 8);
+      const visibleCount = Math.ceil(viewportH / rowHeight) + 2 * OVERSCAN + SCROLL_STEP;
+      // A filter can leave fewer rows than were scrolled past.
+      const start = Math.min(windowStart, Math.max(0, processed.length - visibleCount));
       const end = Math.min(processed.length, start + visibleCount);
       const padTop = start * rowHeight;
       const padBot = (processed.length - end) * rowHeight;

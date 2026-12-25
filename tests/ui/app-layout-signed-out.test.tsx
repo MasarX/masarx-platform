@@ -1,6 +1,7 @@
 // #428: with no session the shared root layout shows a minimal frame (brand, theme and the page) with no app chrome.
 import { renderToStaticMarkup } from "react-dom/server.node";
 import { within } from "@testing-library/react";
+import { DefaultAppFrame } from "../../apps/shared/app-default-frame";
 import { createRootLayout, type AppAuthMode, type AppKey, type LoadMessages } from "../../apps/shared/app-layout";
 import { loadMessages as loadConsoleMessages } from "../../apps/console/i18n/index";
 import { loadMessages as loadPortalMessages } from "../../apps/portal/i18n/index";
@@ -69,7 +70,7 @@ async function renderLayout(
   authMode: AppAuthMode,
   loadMessages: LoadMessages = async () => ({}),
 ) {
-  const Layout = createRootLayout({ appKey, appBasePath: "", loadMessages, authMode });
+  const Layout = createRootLayout({ frame: DefaultAppFrame, appKey, appBasePath: "", loadMessages, authMode });
   const markup = renderToStaticMarkup(await Layout({ children: <p>Page content</p> }));
   const parsed = new DOMParser().parseFromString(markup, "text/html");
   const container = document.createElement("div");

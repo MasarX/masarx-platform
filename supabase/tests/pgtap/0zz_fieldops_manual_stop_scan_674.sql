@@ -128,10 +128,8 @@ BEGIN
   ) AS r(value, label, status, effective_from, effective_until)
   WHERE ld.category = 'stop_scan_manual_entry_reason';
 
-  -- Client onboarding seeds a policy that takes precedence over the tenant default.
-  SELECT s.cached_value INTO STRICT policy
-  FROM public.settings s
-  WHERE s.category = 'scan_policy' AND s.scope_type = 'client' AND s.scope_id = client_id;
+  -- Start from the policy the client inherits.
+  policy := public.resolve_settings('scan_policy', 'client', client_id);
   policy := policy || jsonb_build_object(
     'version', 3,
     'accepted_scan_types', (policy->'accepted_scan_types') || '["stop_parcel"]'::jsonb,

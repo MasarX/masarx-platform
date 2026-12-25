@@ -65,7 +65,7 @@ function loadHandler(name, { env = {}, createResult = {}, approvalResult = {}, p
   const errorLogs = [];
   const sandbox = vm.createContext({
     Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder,
-    AbortController, performance, crypto: webcrypto, setTimeout, clearTimeout, btoa, atob,
+    AbortController, AbortSignal, performance, crypto: webcrypto, setTimeout, clearTimeout, btoa, atob,
     console: { log() {}, warn() {}, error(line) { errorLogs.push(line); } },
     Deno: { env: { get: key => environment[key] }, serve: fn => { handler = fn; } },
     fetch: async (url, options = {}) => {
@@ -115,6 +115,26 @@ function request(name, { origin = HOSTED, base = 'https://edge.example.test', me
   });
 }
 
+describe('request body limit', () => {
+  const marketingJwt = ['e30', Buffer.from(JSON.stringify({ role: 'edge_marketing_role' })).toString('base64url'), 'fixture'].join('.');
+  test.each([
+    ...facades.map(([name, origins]) => [name, 65, { [origins]: HOSTED }]),
+    ['tenant-signup-review', 17, {}],
+    ['marketplace-participant-review', 17, {}],
+    ['tenant-signup-console-request', 17, {}],
+    ['tenant-user-invite', 17, {}],
+  ])('%s answers 413 to a %i KB body before any database or network call', async (name, kilobytes, env) => {
+    const app = loadHandler(name, { env: { MARKETING_DB_JWT: marketingJwt, ...env } });
+    const response = await app.handler(request(name, {
+      headers: { authorization: 'Bearer fixture.user.jwt' },
+      body: { notes: 'x'.repeat(kilobytes * 1024) },
+    }));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'payload_too_large' } });
+    expect(app.calls).toEqual([]);
+  });
+});
+
 describe('driver public entry routing', () => {
   test.each([null, [], 'scalar', false, {ok:false}, {ok:true}, {ok:true,organization_id:'bad',organization_slug:'owned'}])('rejects malformed or denied entry %j', async entryResult => {
     const app=loadHandler('driver-signup-intake',{entryResult});
@@ -151,16 +171,14 @@ describe('driver public entry routing', () => {
 });
 
 describe('driver status sanitized failure diagnostics', () => {
+  const ATTEMPT = '0b0e7f5e-52ef-4f3a-9d0f-3f0f3f6c2a11';
   test.each([
-    [true, 'email', 'email'],
-    [true, 'phone', 'phone'],
-    [true, 'employee_or_contractor_id', 'employee_or_contractor_id'],
-    [true, 'PRIVATE_customer_contact', ''],
-    [true, null, ''],
-    [true, { email: 'PRIVATE_customer_contact' }, ''],
-    [false, 'email', ''],
-    ['true', 'email', ''],
-  ])('driver intake returns only canonical deduplication classifications (%s,%s) (case %#)', async (deduped, reason, expected) => {
+    [true, 'email', 'rejected'],
+    [true, 'phone', 'approved'],
+    [true, 'employee_or_contractor_id', 'pending'],
+    [true, 'PRIVATE_customer_contact', 'pending'],
+    ['true', 'email', 'pending'],
+  ])('driver intake answers a match like a new application (%s,%s,%s)', async (deduped, reason, status) => {
     const app = loadHandler('driver-signup-intake', { env: {
       DRIVER_SIGNUP_CORS_ALLOW_ORIGINS: HOSTED,
       DRIVER_SIGNUP_IP_HASH_SALT: 'fixture-driver-salt',
@@ -170,20 +188,29 @@ describe('driver status sanitized failure diagnostics', () => {
     app.serviceClient.rpc = async (name, input) => {
       if (name !== 'marketplace_participant_request_create_v1') return originalRpc(name, input);
       createCalls.push(input);
-      return { data: { ok: true, id: ID, status: 'pending', deduped,
+      return { data: { ok: true, id: ID, status, deduped, attempt_id: ATTEMPT,
         dedupe_reason: reason, application_status_token: 'fixture-status-token' }, error: null };
     };
     const response = await app.handler(request('driver-signup-intake'));
     expect(response.status).toBe(200);
     expect(response.headers.get('access-control-allow-origin')).toBe(HOSTED);
-    const body = await response.json();
-    expect(body).toEqual({ ok: true, id: ID, status: 'pending', deduped: Boolean(deduped),
-      dedupe_reason: expected, application_status_token: 'fixture-status-token' });
+    expect(await response.json()).toEqual({ ok: true, id: ATTEMPT, status: 'pending', deduped: false,
+      dedupe_reason: '', application_status_token: '' });
     expect(createCalls).toHaveLength(1);
     expect(createCalls[0]).toMatchObject({ p_requested_participant_type_key: 'freelancer_driver',
       p_requested_organization_id: ID, p_requested_by_user_id: null, p_turnstile_verified: false });
     expect(createCalls[0].p_ip_hash).toMatch(/^[a-f0-9]{64}$/);
-    expect(JSON.stringify(body)).not.toContain('PRIVATE_customer_contact');
+  });
+
+  test('driver intake returns the id and status token of a new application', async () => {
+    const app = loadHandler('driver-signup-intake');
+    const originalRpc = app.serviceClient.rpc;
+    app.serviceClient.rpc = async (name, input) => name !== 'marketplace_participant_request_create_v1'
+      ? originalRpc(name, input)
+      : { data: { ok: true, id: ID, status: 'pending', application_status_token: 'fixture-status-token' }, error: null };
+    const response = await app.handler(request('driver-signup-intake'));
+    expect(await response.json()).toEqual({ ok: true, id: ID, status: 'pending', deduped: false,
+      dedupe_reason: '', application_status_token: 'fixture-status-token' });
   });
 
   test.each([
@@ -262,6 +289,8 @@ describe.each(facades)('%s browser-only CORS entrypoint', (name, envKey) => {
     const response = await app.handler(request(name));
     expect(response.status).toBe(200);
     expect(response.headers.get('access-control-allow-origin')).toBe(HOSTED);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     expect((await response.json()).ok).toBe(true);
     if (name === 'marketing-lead-intake') {
       const call = app.calls.find(call => call.kind === 'fetch');
@@ -304,6 +333,23 @@ describe('local fallback authority and tenant response contract', () => {
     const response = await app.handler(request('tenant-signup-intake'));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ status, queue_status: status, auto_approve_applied: applied });
+  });
+});
+
+describe('tenant signup matches', () => {
+  const ATTEMPT = '0b0e7f5e-52ef-4f3a-9d0f-3f0f3f6c2a11';
+  test.each(['pending', 'approved', 'rejected'])('a match with a request that is %s reads like a new one', async (status) => {
+    const app = loadHandler('tenant-signup-intake', { createResult: { status, deduped: true, attempt_id: ATTEMPT } });
+    const response = await app.handler(request('tenant-signup-intake'));
+    const fresh = await loadHandler('tenant-signup-intake', { createResult: { status: 'pending', id: ATTEMPT } })
+      .handler(request('tenant-signup-intake'));
+    expect(await response.json()).toEqual(await fresh.json());
+  });
+  test('a match still gets a reference while the database is on the prior release', async () => {
+    const app = loadHandler('tenant-signup-intake', { createResult: { status: 'pending', deduped: true } });
+    const body = await (await app.handler(request('tenant-signup-intake'))).json();
+    expect(body.request_id).toMatch(/^[a-f0-9-]{36}$/);
+    expect(body.request_id).not.toBe(ID);
   });
 });
 

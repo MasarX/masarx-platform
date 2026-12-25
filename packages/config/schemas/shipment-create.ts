@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { emailSchema, optionalString, phoneSchema, requiredString } from "./fields";
+import { emailSchema, optionalString, requiredString } from "./fields";
 
 /** Address sub-schema shared by destination and origin. */
 const addressSchema = z.object({
@@ -15,7 +15,7 @@ const addressSchema = z.object({
 /** Recipient sub-schema. */
 const recipientSchema = z.object({
   name: z.string().optional(),
-  phoneNumber: phoneSchema.or(z.literal("")).optional(),
+  phoneNumber: optionalString,
   email: emailSchema.or(z.literal("")).optional(),
   preferredLanguage: optionalString,
 });

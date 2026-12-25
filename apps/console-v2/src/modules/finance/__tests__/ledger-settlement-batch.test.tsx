@@ -5,6 +5,7 @@ import { renderWithProviders } from '@/test/render';
 import * as api from '@/lib/api';
 import { seed } from '@/lib/seed-loader';
 import { LedgerModule } from '../ledger';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const realListResource = api.ui_list_resource_v1;
 const realCompleteList = api.ui_list_resource_complete;
@@ -86,7 +87,7 @@ function visibleAccountOrder(): string[] {
 }
 
 beforeEach(() => {
-  localStorage.removeItem('demo-v2.view.finance_events_ledger');
+  localStorage.removeItem(ownViewKey('finance_events_ledger'));
   window.history.pushState(null, '', '/');
 
   vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {

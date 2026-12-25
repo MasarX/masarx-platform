@@ -68,6 +68,7 @@ name: Console V2 Auth stack proof
       - 'scripts/utils/load-env.js'
       - 'scripts/utils/pg-candidates.js'
       - 'scripts/utils/pg-hostaddr.js'
+      - 'scripts/utils/pg-tls.js'
       - 'scripts/utils/supabase-pooler.js'
       - 'scripts/utils/webhook-ingest-policy.js'
       - 'supabase/config.toml'
