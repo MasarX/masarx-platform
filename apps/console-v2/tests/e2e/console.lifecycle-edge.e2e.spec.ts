@@ -37,7 +37,7 @@ test('Lifecycle edge - Tenant signup reject path uses canonical review seam', as
 });
 
 test('Lifecycle edge - Basket UI rejects invalid local inputs before RPC submission', async ({ page }) => {
-  await gotoSurfaceBySidebar(page, /Basket policy/i, '/operate/baskets');
+  await gotoSurfaceBySidebar(page, /Baskets/i, '/operate/baskets');
 
   await page.locator('button', { hasText: /^New basket$/ }).click();
   const createModal = page.locator('[data-testid="basket-create-modal"]');

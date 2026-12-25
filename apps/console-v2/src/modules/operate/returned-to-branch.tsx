@@ -35,7 +35,8 @@ import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
 import { useResolveSettings } from '@/lib/queries';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
-import { englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
+import { calendarDateInstant, dateInputValueInZone } from '@/lib/date-input';
+import { DISPLAY_TIME_ZONE, englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { recommendationLabel, returnReasonLabel, serviceLabel } from './recovery-labels';
 import './returned-to-branch.css';
 
@@ -62,24 +63,24 @@ function defaultRescheduleOffsets(value: unknown): number[] {
     : [];
 }
 
-function slotDateFromOffset(offsetDays: number, now = new Date()): string {
-  return new Date(now.getTime() + DAY_MS * offsetDays).toISOString().slice(0, 10);
+function slotDateFromOffset(offsetDays: number, timeZone: string, now = new Date()): string {
+  return dateInputValueInZone(new Date(now.getTime() + DAY_MS * offsetDays), timeZone);
 }
 
-function defaultSlotDate(value: unknown): string {
+function defaultSlotDate(value: unknown, timeZone: string): string {
   const offset = defaultRescheduleOffsets(value)[0];
-  return typeof offset === 'number' ? slotDateFromOffset(offset) : '';
+  return typeof offset === 'number' ? slotDateFromOffset(offset, timeZone) : '';
 }
 
 function reschedulePayload(slotDate: string, source: string): Record<string, string> {
   return { slot_date: slotDate, source };
 }
 
-/** Whole calendar days, on this device's calendar, since the branch scanned the parcel back in. */
-export function daysAtBranch(capturedAt: string | null | undefined, now = new Date()): number | null {
+/** Whole calendar days in `timeZone` since the branch scanned the parcel back in. */
+export function daysAtBranch(capturedAt: string | null | undefined, now = new Date(), timeZone = DISPLAY_TIME_ZONE): number | null {
   const captured = capturedAt ? new Date(capturedAt) : null;
   if (!captured || Number.isNaN(captured.getTime())) return null;
-  const midnight = (value: Date) => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
+  const midnight = (value: Date) => Date.parse(dateInputValueInZone(value, timeZone));
   return Math.max(0, Math.round((midnight(now) - midnight(captured)) / DAY_MS));
 }
 
@@ -130,7 +131,7 @@ interface ReturnActionReadback {
 }
 
 export function ReturnedToBranchModule() {
-  const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
+  const { t, tCount, fmtNumber, fmtDateTime, timeZone } = useI18n();
   const { scope } = useIdentity();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
   const { data, isLoading, refetch } = useReturnToBranch();
@@ -145,10 +146,10 @@ export function ReturnedToBranchModule() {
   const rows = (data ?? []) as ReturnedRow[];
 
   async function resolveNextSlotDate(): Promise<string> {
-    const loaded = defaultSlotDate(slotPolicy.data?.value);
+    const loaded = defaultSlotDate(slotPolicy.data?.value, timeZone);
     if (loaded) return loaded;
     const refreshed = await slotPolicy.refetch();
-    return defaultSlotDate(refreshed.data?.value);
+    return defaultSlotDate(refreshed.data?.value, timeZone);
   }
 
   const columns: Array<DataTableColumn<ReturnedRow>> = useMemo(
@@ -170,7 +171,7 @@ export function ReturnedToBranchModule() {
         label: t('returnedToBranch.columns.atBranch'),
         sortable: true,
         render: (raw) => {
-          const days = daysAtBranch(raw as string | null | undefined);
+          const days = daysAtBranch(raw as string | null | undefined, new Date(), timeZone);
           if (days == null) return <span className="state__hint">-</span>;
           return (
             <span title={fmtDateTime(raw as string)}>
@@ -600,10 +601,12 @@ function RescheduleBody({
   // W54-C — reschedule offsets resolved strictly from canonical
   // `delivery_slot_policy.default_reschedule_offsets`. Replaces inline
   // ±1/2/3 day offset literals.
-  const t = useT();
+  const { t, timeZone, fmtDateTime } = useI18n();
+  const slotDayLabel = (iso: string) =>
+    fmtDateTime(calendarDateInstant(iso), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
   const slotPolicy = useResolveSettings('delivery_slot_policy', undefined);
   const offsets = defaultRescheduleOffsets(slotPolicy.data?.value);
-  const dateOpts = offsets.map((offset) => slotDateFromOffset(offset));
+  const dateOpts = offsets.map((offset) => slotDateFromOffset(offset, timeZone));
   const [pickedDate, setPickedDate] = useState<string>('');
   const effectivePickedDate = pickedDate || dateOpts[0] || '';
   // W54-C — strict no-fallback: surface a loud StateView when the
@@ -638,7 +641,7 @@ function RescheduleBody({
         <label htmlFor={`${fieldId}-to`} className="field__label">{t('returnedToBranch.reschedule.to')}</label>
         <select id={`${fieldId}-to`} value={effectivePickedDate} onChange={(e) => setPickedDate(e.target.value)}>
           {dateOpts.map((iso) => (
-            <option key={iso} value={iso}>{iso}</option>
+            <option key={iso} value={iso}>{slotDayLabel(iso)}</option>
           ))}
         </select>
       </div>
@@ -660,7 +663,7 @@ function RescheduleBody({
               {
                 onSuccess: async (result) => {
                   await onApplied?.(result);
-                  pushToast(fill(t('returnedToBranch.reschedule.done'), { tracking: shipment.tracking_number, date: effectivePickedDate }), 'good');
+                  pushToast(fill(t('returnedToBranch.reschedule.done'), { tracking: shipment.tracking_number, date: slotDayLabel(effectivePickedDate) }), 'good');
                   onDone();
                 },
                 onError: (err) => {

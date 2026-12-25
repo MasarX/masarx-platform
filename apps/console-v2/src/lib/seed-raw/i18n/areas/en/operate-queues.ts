@@ -106,6 +106,7 @@ const messages = {
       applied: 'Applied',
       recorded: 'Recorded',
       updated: 'Updated',
+      teamMember: 'Team member',
     },
     detail: {
       taskId: 'Task ID',
@@ -192,7 +193,7 @@ const messages = {
     },
     snapshot: {
       noShipment: 'No shipment linked.',
-      notFound: 'Shipment {id} was not found.',
+      notFound: 'This shipment was not found.',
       tracking: 'Tracking',
       status: 'Status',
       service: 'Service',
@@ -239,6 +240,8 @@ const messages = {
     },
     columns: {
       request: 'Request',
+      unnamedSender: 'Unnamed sender',
+      unnamedClient: 'Unnamed client',
       sender: 'Pickup from',
       client: 'Client',
       expected: 'Expected',
@@ -345,9 +348,9 @@ const messages = {
     waves: {
       label: 'wave · {id}',
       unassignedHub: 'Unassigned hub',
-      branchFallback: 'Branch {id}',
+      unnamedHub: 'Unnamed hub',
       unassigned: 'Unassigned',
-      driverFallback: 'Driver {id}',
+      unnamedDriver: 'Unnamed driver',
       summary: 'Wave summary',
       routeRun: 'Route run',
       reviewHint: 'Review pickup wave stops, assigned driver, and route status before dispatch.',

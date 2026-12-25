@@ -583,7 +583,7 @@ export function CodTab({ shipment }: { shipment: Shipment }) {
 }
 
 export function RouteTab({ shipment }: { shipment: Shipment }) {
-  const t = useT();
+  const { t, fmtTimeRange } = useI18n();
   const go = useConsoleNavigator();
   // W13-5 — closes OPERATIONS D3 §4 (RouteTab.onEdit orphan-toast). Per the
   // deferred decision doc (`__audit__/DECISIONS/SHIPMENTS-DRAWER-CELL-EDITS.md`
@@ -651,13 +651,20 @@ export function RouteTab({ shipment }: { shipment: Shipment }) {
   if (!stop) return <div className="state__hint">{t('shipments.route.notYetOnARoute')}</div>;
   const routeRunId = typeof stop.route_run_id === 'string' ? stop.route_run_id : '';
   const run = (runs.data?.rows ?? []).find((rr) => rr.id === routeRunId);
+  const windowText = (value: unknown) => (typeof value === 'string' && value ? value : null);
+  const windowStart = windowText(stop.planned_window_start_at ?? stop.window_start);
+  const windowEnd = windowText(stop.planned_window_end_at ?? stop.window_end);
+  // Older rows carry plain clock times, which are already readable.
+  const stopWindow = [windowStart, windowEnd].some((value) => value?.includes('T'))
+    ? fmtTimeRange(windowStart, windowEnd)
+    : [windowStart, windowEnd].filter(Boolean).join('–') || '—';
   const rows: KvRow[] = [
     { key: 'run_id', label: t('shipments.route.run'), value: run?.run_id ?? '—', mono: true, editable: false },
     { key: 'driver', label: t('shipments.route.driver'), value: run?.driver ?? '—', editable: false },
     { key: 'vehicle', label: t('shipments.route.vehicle'), value: run?.vehicle ?? '—', mono: true, editable: false },
     { key: 'sequence_order', label: t('shipments.route.stop'), value: String(stop.sequence_order ?? ''), mono: true, editable: false },
-    { key: 'window', label: t('shipments.route.window'), value: `${stop.window_start ?? ''}–${stop.window_end ?? ''}`, mono: true, editable: false },
-    { key: 'sla_tone', label: t('shipments.route.sla'), value: stop.sla_tone, editable: false },
+    { key: 'window', label: t('shipments.route.window'), value: stopWindow, mono: true, editable: false },
+    { key: 'sla_tone', label: t('shipments.route.sla'), value: stop.sla_tone, lookup: stop.sla_tone ? 'stop_sla_tone' : undefined, editable: false },
     { key: 'status', label: t('shipments.common.status'), value: stop.status, editable: false },
   ];
   return (

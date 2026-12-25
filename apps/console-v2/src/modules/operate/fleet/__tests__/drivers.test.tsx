@@ -916,7 +916,8 @@ describe('DriversModule (CLAIM-FLEET-DRIVERS)', () => {
       expect(strip).toContain('Driving');
       expect(strip).toContain("Today's segments");
       expect(strip).toContain('6');
-      expect(strip).toContain('2026-05-21T09:46:32.059Z');
+      expect(strip).toMatch(/May 2[01], 2026, \d+:46/);
+      expect(strip).not.toContain('2026-05-21T09:46:32.059Z');
     });
   });
 

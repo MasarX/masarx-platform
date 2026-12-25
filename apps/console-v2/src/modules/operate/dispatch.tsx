@@ -72,6 +72,7 @@ import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { HOUR_MINUTE, fill, useFmtList, useI18n } from '@/lib/i18n';
 import { assignmentLabel, stopKindLabel } from '@/lib/decision-labels';
+import { humanizeToken } from '@/lib/display-text';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
 import {
@@ -91,6 +92,7 @@ import {
   dispatchReadErrorMessage,
   type DispatchRefreshSnapshot,
   dispatchRunDriverLabel,
+  shipmentShortLabel,
   type DispatchRunView,
   type DispatchStopView,
   dispatchText,
@@ -532,15 +534,15 @@ export function DispatchModule() {
     (uid: string | null | undefined): string => {
       if (!uid) return '—';
       const d = driverByUserId.get(uid);
-      return d?.name ?? `Driver ${uid}`;
+      return d?.name ?? t('dispatch.driverFallback');
     },
-    [driverByUserId],
+    [driverByUserId, t],
   );
   const vehicleDisplayLabel = useCallback(
     (vid: string | null | undefined): string => {
       if (!vid) return '—';
       const v = vehicleById.get(vid);
-      return v?.plate_number ?? v?.plate ?? v?.code ?? fill(t('dispatch.vehicleFallback'), { id: vid });
+      return v?.plate_number ?? v?.plate ?? v?.code ?? t('dispatch.vehicleFallback');
     },
     [vehicleById, t],
   );
@@ -713,7 +715,7 @@ export function DispatchModule() {
         id: stop.id,
         kind: 'shipment',
         kindLabel: t('dispatch.scanner.kindShipment'),
-        label: ship?.tracking_number ?? String(stop.shipment_id).slice(0, 14),
+        label: ship?.tracking_number ?? shipmentShortLabel(stop.shipment_id, t),
         description: fill(t('dispatch.scanner.stopDescription'), {
           seq: fmtNumber(stop.sequence_order),
           kind: stopKindLabel(stop.stop_kind, t),
@@ -777,7 +779,7 @@ export function DispatchModule() {
         id: `driver:${assignedDriver.id}`,
         kind: 'driver',
         kindLabel: t('dispatch.scanner.kindDriver'),
-        label: assignedDriver.name ?? assignedDriver.id,
+        label: driverDisplayName(assignedDriver.id),
         description: runForDriver
           ? fill(t('dispatch.scanner.assignedTo'), { route: routeRunLabel(runForDriver.id) })
           : t('dispatch.scanner.driverProfile'),
@@ -1181,7 +1183,9 @@ export function DispatchModule() {
   const waitForRunAssignmentVisibleInDispatch = useCallback(async (runId: string, driverId: string) => {
     let lastSnapshot: DispatchRefreshSnapshot | null = null;
     const selectedDriver = drivers.find((driver) => driver.id === driverId) ?? null;
-    const expectedDriverLabel = String(selectedDriver?.name ?? driverDisplayName(driverId)).trim();
+    // Two unnamed drivers read the same on screen, so this check falls back to the id.
+    const nameOrId = (id: string | null | undefined) => driverByUserId.get(id ?? '')?.name ?? id ?? '';
+    const expectedDriverLabel = String(selectedDriver?.name ?? driverId).trim();
     const expectedVehicleId = nonBlankText(selectedDriver?.vehicle_id);
     for (let attempt = 0; attempt < 6; attempt += 1) {
       lastSnapshot = await refreshDispatchFromCanonical({ throwOnError: true });
@@ -1198,7 +1202,7 @@ export function DispatchModule() {
       const directoryRun = lastSnapshot.runDirectory.find((row) => row.id === runId);
       const refreshedRun = lastSnapshot.runs.find((run) => run.id === runId);
       const renderedRunRowDriverVisible =
-        dispatchRunDriverLabel(directoryRun, refreshedRun, driverDisplayName) === expectedDriverLabel;
+        dispatchRunDriverLabel(directoryRun, refreshedRun, nameOrId) === expectedDriverLabel;
       const assignedVehicleVisible = !expectedVehicleId || (
         lastSnapshot.runAssignments.some((assignment) =>
           assignment.route_run_id === runId &&
@@ -1227,7 +1231,7 @@ export function DispatchModule() {
     const latestStopCount = lastSnapshot?.stops.filter((stop) => stop.route_run_id === runId).length ?? 0;
     const stopHint = latestStopCount ? ' and a route-stop task row' : '';
     throw new Error(`Driver assignment read-back did not expose the selected driver and vehicle${stopHint} in Dispatch`);
-  }, [driverDisplayName, drivers, refreshDispatchFromCanonical]);
+  }, [driverByUserId, drivers, refreshDispatchFromCanonical]);
 
   const waitForAlternateCapacityVisibleInDispatch = useCallback(async (runId: string) => {
     let lastSnapshot: DispatchRefreshSnapshot | null = null;
@@ -1360,7 +1364,7 @@ export function DispatchModule() {
       pushToast(
         fill(t('dispatch.toast.driverAssigned'), {
           run: routeRunLabel(runId),
-          driver: selectedDriver?.name ?? driverId.slice(0, 8),
+          driver: driverDisplayName(driverId),
         }),
         'good',
       );
@@ -1642,7 +1646,7 @@ export function DispatchModule() {
       return;
     }
     openContextDrawer(
-      fill(t('dispatch.context.basketTitle'), { label: basket.label ?? basket.code ?? basket.id }),
+      fill(t('dispatch.context.basketTitle'), { label: basket.label ?? basket.code ?? t('dispatch.basketFallback') }),
       'basket',
       'baskets',
       basketId,
@@ -1658,7 +1662,7 @@ export function DispatchModule() {
       return;
     }
     openContextDrawer(
-      fill(t('dispatch.context.driverTitle'), { label: driver.name ?? driver.id }),
+      fill(t('dispatch.context.driverTitle'), { label: driverDisplayName(driver.id) }),
       'driver',
       'drivers',
       driverId,
@@ -1833,7 +1837,7 @@ export function DispatchModule() {
       return {
         stop,
         task,
-        shipmentLabel: shipment?.tracking_number ?? String(stop.shipment_id).slice(0, 14),
+        shipmentLabel: shipment?.tracking_number ?? shipmentShortLabel(stop.shipment_id, t),
         recipient: nonBlankText(contact?.recipient_label) ?? null,
         city: nonBlankText(contact?.destination_city) ?? null,
         cod: typeof shipment?.cod_amount === 'number' ? shipment.cod_amount : null,
@@ -2056,8 +2060,7 @@ export function DispatchModule() {
         title={
           capacity.disabledReason ??
           fill(t('dispatch.runs.capacityRequest'), {
-            demand: capacity.request.demandClass ?? t('dispatch.runs.alternate'),
-            id: capacity.request.marketplaceRequestId,
+            demand: capacity.request.demandClass ? humanizeToken(capacity.request.demandClass) : t('dispatch.runs.alternate'),
           })
         }
         pausedReasonId={writePause.reasonId}
@@ -2408,9 +2411,12 @@ export function DispatchModule() {
           source={{
             kind: 'reference',
             items: assignableDrivers as unknown as Array<Record<string, unknown>>,
-            display: (d) => (d as { name: string }).name,
+            display: (d) => driverDisplayName((d as { id: string }).id),
             value: (d) => (d as { id: string }).id,
-            sub: (d) => (d as unknown as DriverLookupRow).driver_code ?? (d as { id: string }).id,
+            sub: (d) => {
+              const driver = d as unknown as DriverLookupRow;
+              return driver.driver_code || driver.phone || '';
+            },
             section: t('dispatch.insight.driversSection'),
           }}
           onClose={() => setAssignDriverRunId(null)}

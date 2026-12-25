@@ -72,7 +72,7 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { humanizeToken } from '@/lib/display-text';
-import { englishT, englishTCount, fill, useFmtNumber, useT, useTCount, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
@@ -2009,7 +2009,7 @@ function ComplianceTab({
   // W54-C — severity filter values resolved strictly from canonical
   // `driver_compliance_severity` lookup_values. Replaces inline literal
   // `['all', 'info', 'warn', 'critical']` tuple.
-  const t = useT();
+  const { t, fmtDateTime } = useI18n();
   const tCount = useTCount();
   const severityRows = getLookups('driver_compliance_severity');
   const severityValues = severityRows.map((r) => r.value);
@@ -2067,7 +2067,7 @@ function ComplianceTab({
               { key: 'event_type', label: t('fleetDrivers.complianceTab.event'), value: eventLabel },
               { key: 'severity', label: t('fleetDrivers.events.severity'), value: severityLabel },
               { key: 'actor', label: t('fleet.timeline.actor'), value: actor, mono: true },
-              { key: 'occurred_at', label: t('fleet.timeline.when'), value: complianceEventOccurredAt(e), mono: true },
+              { key: 'occurred_at', label: t('fleet.timeline.when'), value: fmtDateTime(complianceEventOccurredAt(e)), mono: true },
             ]}
           />
           {e.payload && Object.keys(e.payload).length > 0 ? (
@@ -2356,7 +2356,7 @@ function describeEvent(e: DriverComplianceEventRow, t: Translate = englishT): st
 // ─── Hours of Service tab ───────────────────────────────────────────────
 function HoursOfServiceTab({ driver, onChanged }: { driver: DriverProfileRow; onChanged: () => Promise<unknown> | void }) {
   // CLAIM-FLEET-DRIVERS / Phase C6 — canonical record_hours_of_service_segment_v1.
-  const t = useT();
+  const { t, fmtDateTime } = useI18n();
   const recordHosMutation = useRecordHoursOfServiceSegment();
   // AGENTS.md §2/§3: HOS limits + warn-threshold resolve strictly from
   // canonical `driver_safety_policy.{hos_limits.{daily,weekly}, hos_warn_pct}`
@@ -2405,11 +2405,13 @@ function HoursOfServiceTab({ driver, onChanged }: { driver: DriverProfileRow; on
       {
         key: 'active_segment_started_at',
         label: t('fleetDrivers.hos.activeSegmentStarted'),
-        value: driver.hos_active_segment_started_at ?? t('fleetDrivers.hos.noActiveStart'),
+        value: driver.hos_active_segment_started_at
+          ? fmtDateTime(String(driver.hos_active_segment_started_at))
+          : t('fleetDrivers.hos.noActiveStart'),
         mono: true,
       },
     ],
-    [activeDutyStatus, driver.hos_active_segment_started_at, todaySegmentCount, t],
+    [activeDutyStatus, driver.hos_active_segment_started_at, todaySegmentCount, t, fmtDateTime],
   );
 
   // Build a 7-day rollup chart by extrapolating from week totals as 7 evenly
@@ -2555,7 +2557,7 @@ function VehicleHistoryTab({
     () =>
       assignments.map((a) => ({
         ...a,
-        vehicle_label: vehicleLabelById.get(a.vehicle_id) ?? a.vehicle_id,
+        vehicle_label: vehicleLabelById.get(a.vehicle_id) ?? t('fleetDrivers.assignedVehicle'),
         duration_label: durationDaysLabel(a.started_at, a.ended_at, t),
         is_active: a.ended_at == null,
       })),

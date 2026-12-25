@@ -10425,13 +10425,14 @@ export function delay(ms: number): Promise<void> {
 // client_id, requested_window_start_at, box_count, status, ...`. The seed row
 // shape adopts the canonical column names; FE display joins (sender label,
 // client label) are deferred to G1 paired registry projection — for the
-// synthetic adapter these are surfaced as text identifiers.
+// synthetic adapter these are surfaced as text identifiers. Every row points at a
+// row of `seed.shipments`, so opening it shows that shipment.
 export function pickupRequestsSeed(): Record<string, unknown>[] {
   return [
-    { id: 'pr_881', shipment_id: 'PR-2026-0481', sender_id: 'Exampleparcel JED Warehouse', client_id: 'Exampleparcel KSA', requested_window_start_at: '2026-04-25T14:00:00Z', box_count: 22, status: 'pending' },
-    { id: 'pr_880', shipment_id: 'PR-2026-0480', sender_id: 'Examplemart RUH DC', client_id: 'Examplemart KSA', requested_window_start_at: '2026-04-25T15:30:00Z', box_count: 14, status: 'assigned' },
-    { id: 'pr_879', shipment_id: 'PR-2026-0479', sender_id: 'Exampleoutlet Main Branch', client_id: 'Exampleoutlet', requested_window_start_at: '2026-04-25T11:00:00Z', box_count: 8, status: 'completed' },
-    { id: 'pr_878', shipment_id: 'PR-2026-0478', sender_id: 'Exampleparcel RUH Warehouse', client_id: 'Exampleparcel KSA', requested_window_start_at: '2026-04-25T16:00:00Z', box_count: 31, status: 'pending' },
+    { id: 'pr_881', shipment_id: 'shp_9381200', tracking_number: 'SHP-9381200', sender_id: 'Exampleparcel JED Warehouse', client_id: 'Exampleparcel KSA', requested_window_start_at: '2026-04-25T14:00:00Z', box_count: 22, status: 'pending' },
+    { id: 'pr_880', shipment_id: 'shp_9381201', tracking_number: 'SHP-9381201', sender_id: 'Examplemart RUH DC', client_id: 'Examplemart KSA', requested_window_start_at: '2026-04-25T15:30:00Z', box_count: 14, status: 'assigned' },
+    { id: 'pr_879', shipment_id: 'shp_9381202', tracking_number: 'SHP-9381202', sender_id: 'Exampleoutlet Main Branch', client_id: 'Exampleoutlet', requested_window_start_at: '2026-04-25T11:00:00Z', box_count: 8, status: 'completed' },
+    { id: 'pr_878', shipment_id: 'shp_9381208', tracking_number: 'SHP-9381208', sender_id: 'Exampleparcel RUH Warehouse', client_id: 'Exampleparcel KSA', requested_window_start_at: '2026-04-25T16:00:00Z', box_count: 31, status: 'pending' },
   ];
 }
 // W17-3: `api.pickup_waves_list_v1` (line 215-348) returns `branch_id,
@@ -10454,9 +10455,9 @@ export function pickupWavesSeed(): Record<string, unknown>[] {
 // column; resolved via `pickup_policy` ladder).
 export function pickupFailuresSeed(): Record<string, unknown>[] {
   return [
-    { id: 'pf_71', shipment_id: 'PR-2026-0476', failure_reason: 'Sender not ready', failed_at: '2026-04-25T12:30:00Z' },
-    { id: 'pf_70', shipment_id: 'PR-2026-0475', failure_reason: 'Out of zone', failed_at: '2026-04-25T11:15:00Z' },
-    { id: 'pf_69', shipment_id: 'PR-2026-0474', failure_reason: 'Driver no-show', failed_at: '2026-04-25T09:00:00Z' },
+    { id: 'pf_71', shipment_id: 'shp_9381216', tracking_number: 'SHP-9381216', failure_reason: 'Sender not ready', failed_at: '2026-04-25T12:30:00Z' },
+    { id: 'pf_70', shipment_id: 'shp_9381209', tracking_number: 'SHP-9381209', failure_reason: 'Out of zone', failed_at: '2026-04-25T11:15:00Z' },
+    { id: 'pf_69', shipment_id: 'shp_9381217', tracking_number: 'SHP-9381217', failure_reason: 'Driver no-show', failed_at: '2026-04-25T09:00:00Z' },
   ];
 }
 

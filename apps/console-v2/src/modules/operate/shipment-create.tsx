@@ -10,7 +10,7 @@ import type { MapBounds } from '@/components/OpenStreetMapTileLayer';
 import { pushToast } from '@/components/toastStore';
 import { getLookups } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
-import { todayDateInputValue } from '@/lib/date-input';
+import { dateInputValueInZone } from '@/lib/date-input';
 import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
 import { e164PhoneError, isE164PhoneNumber, normalizePhoneForMatch } from '@/lib/phone';
 import { useCompleteResourceList, useCreateShipment, useResolveSettings } from '@/lib/queries';
@@ -111,7 +111,7 @@ export function CreateShipmentDialog({
   onCreated,
   onClose,
 }: CreateShipmentDialogProps) {
-  const { t, fmtNumber } = useI18n();
+  const { t, fmtNumber, timeZone } = useI18n();
   // AGENTS.md §2/§3: tenant currency for new shipment COD draft
   // resolves strictly from canonical `tenant_currency.iso_code`
   // (W30/G1). NO 'SAR' literal default.
@@ -157,7 +157,7 @@ export function CreateShipmentDialog({
     cod_amount: 0,
     cod_currency: tenantCurrencyIso,
     client_reference_number: '',
-    promised_delivery_date: todayDateInputValue(),
+    promised_delivery_date: dateInputValueInZone(new Date(), timeZone),
   });
   const [codAmountText, setCodAmountText] = useState('0');
   const [recipientMode, setRecipientMode] = useState<'existing' | 'new'>('existing');
