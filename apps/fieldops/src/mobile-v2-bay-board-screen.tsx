@@ -57,7 +57,7 @@ export function MobileV2BayBoardScreen(
   const shown = filter === "all" ? bays : bays.filter((b) => b.status === filter);
   const pill = (key: typeof filter) => ({
     key,
-    label: fill(copy[key], { count: num(key === "all" ? bays.length : bays.filter((b) => b.status === key).length) }),
+    label: fill(key === "all" ? strings.trips.tabAll : copy[key], { count: num(key === "all" ? bays.length : bays.filter((b) => b.status === key).length) }),
     active: filter === key,
     onPress: () => setFilter(key),
   });

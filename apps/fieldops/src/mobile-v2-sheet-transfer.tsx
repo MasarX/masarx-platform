@@ -161,10 +161,7 @@ export function MobileV2TransferSheet(
         ) : (
           <>
             <HkLabel theme={theme}>
-              {fill(
-                selectFieldOpsPluralForm(copy, "parcelsSelectedHeading", locale, props.parcels.length),
-                { progress: `${num(chosen)}/${num(props.parcels.length)}` },
-              )}
+              {fill(copy.parcelsSelectedHeading, { progress: `${num(chosen)}/${num(props.parcels.length)}` })}
             </HkLabel>
             {props.parcels.length === 0 ? null : (
               <HkList theme={theme}>

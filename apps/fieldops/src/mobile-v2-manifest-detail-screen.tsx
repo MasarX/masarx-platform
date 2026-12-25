@@ -134,7 +134,7 @@ export function MobileV2ManifestDetailScreen(
                     { parcelId: code },
                   )}
                 >
-                  {canUndo ? strings.loaderScan.undo : strings.loaderManifestScreen.markMissing}
+                  {canUndo ? strings.loaderScan.undo : strings.receiveSheet.missingLabel}
                 </FxButton>
               )}
             />

@@ -31,6 +31,7 @@ import {
 import { isMobileV2LoaderReadbackScanEntry } from "./mobile-v2-loader-readback";
 import { normalizeMobileV2LoaderBarcodeInput } from "./mobile-v2-loader-scan-input";
 import { buildMobileV2LoaderSubmitControlState } from "./mobile-v2-loader-submit-control";
+import { formatMobileV2WallClock } from "./mobile-v2-ops-helpers";
 import { FxButton, FxChip } from "./mobile-v2-primitives";
 import { resolveFieldOpsInputStyle } from "./mobile-v2-text";
 import { MOBILE_V2_RADII, type MobileV2Theme } from "./mobile-v2-themes";
@@ -51,7 +52,6 @@ export interface MobileV2LoaderScanScreenProps {
   readonly onChangeMode: (mode: MobileV2LoaderScanMode) => void;
   readonly activeActionKey: string;
   readonly onChangeActionKey: (key: string) => void;
-  readonly contextLabels: { readonly route?: string; readonly bay?: string };
   readonly recentScans: ReadonlyArray<MobileV2LoaderScanEntry>;
   readonly onUndoLast?: () => void;
   readonly onSimulateScan: () => void;
@@ -285,7 +285,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
               ? <FxChip theme={theme} tone="success" dense>{copy.confirmed}</FxChip>
               : undefined}
             sub={entry.status === "duplicate" ? copy.duplicate : entry.status === "error" ? copy.failedScan : actionName(entry.action)}
-            right={<Text style={text.sub}>{entry.time}</Text>}
+            right={<Text style={text.sub}>{formatMobileV2WallClock(entry.time, locale)}</Text>}
           />
         ))}
       </HkList>

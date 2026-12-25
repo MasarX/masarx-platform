@@ -193,9 +193,9 @@ async function openTab(path: string) {
 test("each quick action opens its own screen and back returns to the loader home", async () => {
   const { sent } = await mount();
   for (const [tile, heading, read] of [
-    [/^Manifest/, "Manifest", "resolve_fieldops_loader_manifest_v1"],
-    [/^Bay board/, "Bay board", "resolve_fieldops_sortation_v1"],
-    [/^Inbound dock/, "Inbound dock", "resolve_fieldops_inbound_dock_v1"],
+    [/^Load list/, "Load list", "resolve_fieldops_loader_manifest_v1"],
+    [/^Bays/, "Bays", "resolve_fieldops_sortation_v1"],
+    [/^Arrivals/, "Arrivals", "resolve_fieldops_inbound_dock_v1"],
   ] as const) {
     await press(tile);
     await title(heading);
@@ -218,22 +218,22 @@ test("a scan started from a bay goes into that bay, and back returns to it", asy
   const { sent } = await mount({
     induct_fieldops_parcel_v1: { ...DECISION, state: "inducted", bay: "B" },
   });
-  await press(/^Bay board/);
+  await press(/^Bays/);
   await press(/Open bay B/);
-  await title("Bay B");
+  await title(/^Bay B/);
   expect(await screen.findByText("PCL-1")).toBeTruthy();
-  expect(screen.getByText("3 min ago")).toBeTruthy();
-  await press("Continue induction");
-  expect(await screen.findByText("Bay B")).toBeTruthy();
+  expect(screen.getByText("3 min")).toBeTruthy();
+  await press("Scan into bay B");
+  expect(await screen.findByText(/Bay B/)).toBeTruthy();
   const input = await screen.findByRole("textbox");
   fireEvent.change(input, { target: { value: "PCL-77" } });
   fireEvent.keyDown(input, { key: "Enter" });
   await screen.findByText("PCL-77");
-  await press("Submit scans");
+  await press("Save 1 scan");
   await waitFor(() => expect(sent("induct_fieldops_parcel_v1")).toHaveLength(1));
   expect(sent("induct_fieldops_parcel_v1")[0]).toMatchObject({ p_bay: "B", p_tracking_number: "PCL-77" });
   await press("Shell back");
-  await title("Bay B");
+  await title(/^Bay B/);
 });
 
 test("sealing a bay asks first and keeps the same key when the answer was lost", async () => {
@@ -244,14 +244,14 @@ test("sealing a bay asks first and keeps the same key when the answer was lost",
       return { data: { ...DECISION, state: "sealed" }, error: null };
     },
   });
-  await press(/^Bay board/);
+  await press(/^Bays/);
   await press(/Open bay B/);
-  await press("Seal bay B");
+  await press("Close and seal bay B");
   expect(sent("seal_fieldops_bay_v1")).toHaveLength(0);
   expect(await screen.findByText(/This cannot be undone/)).toBeTruthy();
-  await press("Seal bay");
+  await press("Close and seal bay");
   await screen.findByText("Nothing was saved. Try again.");
-  await press("Seal bay");
+  await press("Close and seal bay");
   await screen.findByText("Bay B is closed and sealed");
   const [first, second] = sent("seal_fieldops_bay_v1");
   expect(first).toMatchObject({ p_bay: "B" });
@@ -264,14 +264,14 @@ test("parcels move only to another open bay, and a stale bay is reported", async
   const { sent } = await mount({
     move_fieldops_bay_parcels_v1: () => ({ data: null, error: { code: "P0001", message: "bay changed" } }),
   });
-  await press(/^Bay board/);
+  await press(/^Bays/);
   await press(/Open bay B/);
   await press("Move parcels to another bay");
-  expect(screen.queryByRole("button", { name: /Select target bay Bay M/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: /Select target bay Bay B/ })).toBeNull();
-  fireEvent.click(await screen.findByLabelText("Toggle parcel PCL-1"));
-  fireEvent.click(await screen.findByLabelText("Select target bay Bay A"));
-  await press("Confirm transfer");
+  expect(screen.queryByRole("button", { name: /Move to Bay M/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Move to Bay B/ })).toBeNull();
+  fireEvent.click(await screen.findByLabelText("Choose parcel PCL-1"));
+  fireEvent.click(await screen.findByLabelText("Move to Bay A"));
+  await press("Move the chosen parcels");
   await screen.findByText("This changed while you were working. Check the list and try again.");
   expect(sent("move_fieldops_bay_parcels_v1")).toEqual([
     { p_induction_ids: ["ind-1"], p_target_bay: "A", p_idempotency_key: expect.any(String) },
@@ -280,8 +280,10 @@ test("parcels move only to another open bay, and a stale bay is reported", async
 
 test("the load list marks a parcel missing and opens the scanner for loading", async () => {
   const { sent } = await mount();
-  await press(/^Manifest/);
-  expect(await screen.findByText("RT-1 · Stop 2")).toBeTruthy();
+  await press(/^Load list/);
+  expect(await screen.findByText("Stop 2")).toBeTruthy();
+  await press("Stop 1, show parcels");
+  expect(await screen.findByText("PCL-1")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Mark PCL-1 missing" })).toBeNull();
   await press("Mark PCL-2 missing");
   await waitFor(() => expect(sent("mark_fieldops_load_parcel_v1")).toEqual([{
@@ -289,9 +291,9 @@ test("the load list marks a parcel missing and opens the scanner for loading", a
   }]));
   await waitFor(() => expect(sent("resolve_fieldops_loader_manifest_v1").length).toBe(2));
   await press("Scan next, 1 left");
-  await title("Loader · Scan");
+  await title("Scan");
   await press("Shell back");
-  await title("Manifest");
+  await title("Load list");
 });
 
 test("receiving a truck checks its seal, then finishes with the server's counts", async () => {
@@ -301,9 +303,9 @@ test("receiving a truck checks its seal, then finishes with the server's counts"
     { ...DECISION, state: "reconciled", expected: 5, received: 3, missing: 2 },
   ];
   const { sent } = await mount({ receive_fieldops_inbound_trip_v1: () => ({ data: steps.shift(), error: null }) });
-  await press(/^Inbound dock/);
-  await press(/TRIP-ROAD/);
-  await screen.findByText("This truck has not arrived yet");
+  await press(/^Arrivals/);
+  expect(await screen.findByText("TRIP-ROAD")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /TRIP-ROAD/ })).toBeNull();
   await press(/TRIP-ARRIVED/);
   const seal = await screen.findByLabelText("Seal number on the truck");
   expect((await screen.findByRole("button", { name: "Check seal and receive" })).getAttribute("aria-disabled")).toBe("true");
@@ -323,10 +325,10 @@ test("receiving a truck checks its seal, then finishes with the server's counts"
 
 test("the day count shows the server's numbers and sends them", async () => {
   const { sent } = await mount();
-  await press(/^End of day count/);
+  await press(/^End of day/);
   const row = await screen.findByText("Loaded out");
   expect(row).toBeTruthy();
-  expect(screen.getByText(/Differences: 1/)).toBeTruthy();
+  expect(screen.getByText("1 difference")).toBeTruthy();
   await press("Send end of day count");
   await screen.findByText("Count sent. Differences: 1");
   expect(sent("submit_fieldops_loader_day_count_v1")).toEqual([{ p_idempotency_key: expect.any(String) }]);
@@ -334,7 +336,7 @@ test("the day count shows the server's numbers and sends them", async () => {
 
 test("someone without a warehouse is told so instead of seeing sample data", async () => {
   await mount({ resolve_fieldops_loader_manifest_v1: () => ({ data: null, error: { code: "42501", message: "denied" } }) });
-  await press(/^Manifest/);
+  await press(/^Load list/);
   await screen.findByText("Only a loader working at this warehouse can do this.");
   expect(screen.queryByText("P-22841")).toBeNull();
 });
@@ -342,9 +344,9 @@ test("someone without a warehouse is told so instead of seeing sample data", asy
 test("trip detail opens the trip's own parcels, where one can be marked missing or reported", async () => {
   const { sent } = await mount();
   await openTab("trips");
-  fireEvent.click(await screen.findByText("Hub One → Hub Two"));
+  fireEvent.click(await screen.findByRole("button", { name: "Open trip trip-1" }));
   await press("See all parcels");
-  await title("Manifest");
+  await title("Parcels on this trip");
   expect(await screen.findByText("PCL-9")).toBeTruthy();
   // The scanner loads the person's own route, which this trip is not.
   expect(screen.queryByRole("button", { name: "Scan parcel" })).toBeNull();
@@ -353,7 +355,7 @@ test("trip detail opens the trip's own parcels, where one can be marked missing 
   expect(sent("ui_record_route_load_action_v1")[0]).toMatchObject({ p_input: {
     route_run_id: "trip-1", actor_user_id: USER, organization_id: ORG, action: "mark_missing", route_stop_id: "stop-9", shipment_box_id: "box-9",
   } });
-  await press("Report manifest discrepancy");
+  await press("Report a difference");
   fireEvent.change(await screen.findByRole("textbox"), { target: { value: "One box is open" } });
   await press("Send report");
   await screen.findByText("Report sent");

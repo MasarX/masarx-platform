@@ -290,9 +290,7 @@ describe("resolveMobileV2DamageHoldCtaTone", () => {
 
 describe("resolveMobileV2ReceiveSubtitle", () => {
   test("falls back to manifest-ID format when subtitle omitted", () => {
-    expect(resolveMobileV2ReceiveSubtitle({ manifestId: "WB-RYD-7740" })).toBe(
-      "Line-haul · manifest WB-RYD-7740",
-    );
+    expect(resolveMobileV2ReceiveSubtitle({ manifestId: "WB-RYD-7740" })).toBe("Trip WB-RYD-7740");
   });
 
   test("returns caller subtitle verbatim when provided (initial-state alias)", () => {
@@ -307,7 +305,7 @@ describe("resolveMobileV2ReceiveSubtitle", () => {
   test("treats empty subtitle string as omitted and falls back", () => {
     expect(
       resolveMobileV2ReceiveSubtitle({ subtitle: "", manifestId: "WB-RYD-9999" }),
-    ).toBe("Line-haul · manifest WB-RYD-9999");
+    ).toBe("Trip WB-RYD-9999");
   });
 
   test("returns whitespace-only subtitle verbatim (caller is responsible for trimming)", () => {

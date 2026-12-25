@@ -8,7 +8,6 @@ import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import {
   HkBar,
   HkBody,
-  HkCard,
   HkFacts,
   HkFigure,
   HkLabel,
@@ -128,8 +127,7 @@ export function MobileV2ReceiveSheet(
             {props.countNote !== undefined ? (
               <HkNote theme={theme} tone="neutral" icon="info">{props.countNote}</HkNote>
             ) : (
-              <HkCard theme={theme}>
-                <HkFigure theme={theme} label={copy.scannedLabel} value={num(props.scannedCount)} total={num(props.expectedCount)} />
+              <HkFigure theme={theme} label={copy.scannedLabel} value={num(props.scannedCount)} total={num(props.expectedCount)}>
                 <HkBar theme={theme} pct={props.expectedCount > 0 ? (props.scannedCount / props.expectedCount) * 100 : 0} />
                 <HkFacts
                   theme={theme}
@@ -141,7 +139,7 @@ export function MobileV2ReceiveSheet(
                       : [{ label: copy.surplusLabel, value: num(props.surplusCount), tone: props.surplusCount > 0 ? "danger" as const : undefined }]),
                   ]}
                 />
-              </HkCard>
+              </HkFigure>
             )}
             <FxButton theme={theme} variant="primary" size="lg" full icon="scan" onPress={props.onScanParcel}>
               {copy.scanNextParcelCta}

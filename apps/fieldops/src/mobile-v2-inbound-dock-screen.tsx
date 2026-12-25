@@ -61,7 +61,7 @@ function dockStep(
 ): { readonly status: string; readonly action: string } {
   const stage: string = truck.stage;
   if (stage === "arrived") {
-    return { status: strings.inboundDockScreen.arrived, action: strings.receiveSheet.checkSealCta };
+    return { status: strings.trips.stage.arrived, action: strings.receiveSheet.checkSealCta };
   }
   if (stage === "gate-out") {
     return { status: strings.inboundDockScreen.unloading, action: strings.inboundDockScreen.stageCta["gate-out"] };
@@ -74,16 +74,18 @@ export function MobileV2InboundDockScreen(
   props: MobileV2InboundDockScreenProps,
 ): React.ReactElement {
   const { theme, trucks } = props;
-  const { locale, strings, num, fill } = useHkLocale(props.locale);
+  const { locale, strings, num, fill, pair } = useHkLocale(props.locale);
   const copy = strings.inboundDockScreen;
   const text = hkText(theme);
   const atDock = trucks.filter((t) => t.stage !== "in-transit");
   const onTheWay = trucks.filter((t) => t.stage === "in-transit");
+  const known = (value: string): boolean => value !== "" && value !== "—";
   const planned = (t: MobileV2InboundTruck): string =>
-    fill(copy.driverPlannedArrive, {
-      driver: t.driver,
-      time: t.plannedArrive === "" ? "—" : formatMobileV2WallClock(t.plannedArrive, locale),
-    });
+    pair(
+      known(t.driver) ? t.driver : "",
+      known(t.plannedArrive) ? fill(copy.planned, { time: formatMobileV2WallClock(t.plannedArrive, locale) }) : "",
+    );
+  const code = (t: MobileV2InboundTruck): string => t.code ?? t.id;
 
   if (trucks.length === 0) {
     return (
@@ -103,19 +105,19 @@ export function MobileV2InboundDockScreen(
               <HkTile theme={theme} icon="truck" tone="accent" size={46} />
               <View style={{ flex: 1, minWidth: 0, rowGap: 2, alignItems: "flex-start" }}>
                 <Text style={text.heading}>{t.leg}</Text>
-                <FxLtrText style={text.code}>{t.code ?? t.id}</FxLtrText>
+                {t.leg === code(t) ? null : <FxLtrText style={text.code}>{code(t)}</FxLtrText>}
               </View>
               <FxChip theme={theme} tone="success" dense>{step.status}</FxChip>
             </View>
             <HkFacts
               theme={theme}
               items={[
-                { label: copy.truck, value: t.vehicle },
-                { label: copy.parcels, value: num(t.totalParcels) },
-                ...(t.sealNo === null ? [] : [{ label: copy.seal, value: t.sealNo }]),
+                ...(known(t.vehicle) ? [{ label: copy.truck, value: t.vehicle }] : []),
+                { label: strings.trips.parcels, value: num(t.totalParcels) },
+                ...(t.sealNo === null ? [] : [{ label: strings.trips.seal, value: t.sealNo }]),
               ]}
             />
-            <Text style={text.sub}>{planned(t)}</Text>
+            {planned(t) === "" ? null : <Text style={text.sub}>{planned(t)}</Text>}
             {step.action === "" ? null : (
               <FxButton
                 theme={theme}
@@ -124,7 +126,7 @@ export function MobileV2InboundDockScreen(
                 full
                 icon={t.stage === "arrived" ? "lock" : "package"}
                 onPress={() => props.onSelectTruck?.(t.id)}
-                accessibilityLabel={fill(copy.truckCardA11y, { id: t.code ?? t.id, action: step.action })}
+                accessibilityLabel={fill(copy.truckCardA11y, { id: code(t), action: step.action })}
               >
                 {step.action}
               </FxButton>
@@ -134,7 +136,7 @@ export function MobileV2InboundDockScreen(
       })}
       {onTheWay.length === 0 ? null : (
         <>
-          <HkLabel theme={theme}>{copy.onTheWay}</HkLabel>
+          <HkLabel theme={theme}>{strings.route.stopStatuses.enroute}</HkLabel>
           <HkList theme={theme}>
             {onTheWay.map((t) => (
               <HkRow
@@ -142,9 +144,9 @@ export function MobileV2InboundDockScreen(
                 theme={theme}
                 lead={<HkTile theme={theme} icon="truck" />}
                 title={t.leg}
-                sub={t.code ?? t.id}
+                sub={t.leg === code(t) ? undefined : code(t)}
                 subCode
-                below={<Text style={text.sub}>{planned(t)}</Text>}
+                below={planned(t) === "" ? undefined : <Text style={text.sub}>{planned(t)}</Text>}
                 right={(
                   <Text style={{ ...text.title, fontSize: 13, color: t.etaMin !== null && t.etaMin < 0 ? theme.warning : theme.ink }}>
                     {t.etaMin === null

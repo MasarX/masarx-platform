@@ -166,7 +166,7 @@ export function MobileV2HubPickupScreen(
               ? <HkTile theme={theme} icon="check" tone="success" size={36} />
               : <HkTile theme={theme} text={num(1)} size={36} solid />}
             title={copy.verifyRecipientHeading}
-            sub={codeReady ? copy.verifyDone : fill(copy.verifyHint, { digits, phone: active.phone })}
+            sub={codeReady ? copy.verifyDone : fill(copy.verifyHint, { digits })}
             below={(
               <TextInput
                 value={otp}

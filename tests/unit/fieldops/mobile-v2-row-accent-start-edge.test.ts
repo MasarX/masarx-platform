@@ -131,11 +131,11 @@ function supervisorSelectedRow(locale: Locale): HTMLElement {
       supervisorName: "Supervisor 1",
       queue: [{ id: "item-1", kind: "incident", driver: "Driver 7", ref: "REF-971", atMs: Date.now(), detail: "Synthetic detail" }],
       activeId: "item-1",
-      forceLayout: "stack",
+      forceLayout: "split",
     }),
   );
   // The queue row comes before any detail content in document order.
-  const [row] = within(container).getAllByLabelText("Incident review from Driver 7");
+  const [row] = within(container).getAllByRole("button");
   return row!;
 }
 

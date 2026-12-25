@@ -116,6 +116,7 @@ export function MobileV2HoldQueueScreen(
         {reasons.length < 2 ? null : (
           <HkPills
             theme={theme}
+            scroll
             items={[
               {
                 key: "all",

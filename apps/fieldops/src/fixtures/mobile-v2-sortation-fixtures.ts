@@ -16,9 +16,9 @@ export const MOBILE_V2_PREVIEW_SORTATION_BAYS: ReadonlyArray<MobileV2SortationBa
 ]);
 
 export const MOBILE_V2_PREVIEW_SORTATION_RECENT: ReadonlyArray<MobileV2SortationInduction> = Object.freeze([
-  Object.freeze({ id: "ind-1", parcel: "PCL-440112", bay: "A", dest: "Al Olaya · 7821", at: "11:42" }),
-  Object.freeze({ id: "ind-2", parcel: "PCL-440113", bay: "C", dest: "Al Wurud · 226", at: "11:41" }),
-  Object.freeze({ id: "ind-3", parcel: "PCL-440114", bay: "TX", dest: "Jeddah · trip TRIP-9912", at: "11:41" }),
+  Object.freeze({ id: "ind-1", parcel: "PCL-440112", bay: "A", dest: "Al Olaya 7821", at: "11:42" }),
+  Object.freeze({ id: "ind-2", parcel: "PCL-440113", bay: "C", dest: "Al Wurud 226", at: "11:41" }),
+  Object.freeze({ id: "ind-3", parcel: "PCL-440114", bay: "TX", dest: "Jeddah, TRIP-9912", at: "11:41" }),
   Object.freeze({ id: "ind-4", parcel: "PCL-440115", bay: "?", dest: "Address not resolved", at: "11:40" }),
 ]);
 

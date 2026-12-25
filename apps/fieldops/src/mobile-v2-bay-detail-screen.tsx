@@ -52,14 +52,14 @@ export interface MobileV2BayDetailScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function formatAge(ageMs: number, displayLocale: string, copy: FieldOpsStrings["bayDetailScreen"]): string {
+function formatAge(ageMs: number, displayLocale: string, strings: FieldOpsStrings): string {
   const seconds = Math.max(0, Math.round(ageMs / 1000));
   const [template, key, value] =
     seconds < 60
-      ? [copy.ageSeconds, "seconds", seconds] as const
+      ? [strings.bayDetailScreen.ageSeconds, "seconds", seconds] as const
       : seconds < 3600
-        ? [copy.ageMinutes, "minutes", Math.floor(seconds / 60)] as const
-        : [copy.ageHours, "hours", Math.floor(seconds / 3600)] as const;
+        ? [strings.holdQueueScreen.minutesOnHold, "minutes", Math.floor(seconds / 60)] as const
+        : [strings.holdQueueScreen.hoursOnHold, "hours", Math.floor(seconds / 3600)] as const;
   return formatFieldOpsTemplate(template, { [key]: formatMobileV2Number(value, displayLocale) }, displayLocale);
 }
 
@@ -123,7 +123,7 @@ export function MobileV2BayDetailScreen(
             title={r.parcel}
             code
             sub={r.dest}
-            right={<Text style={hkText(theme).sub}>{formatAge(r.ageMs, locale, copy)}</Text>}
+            right={<Text style={hkText(theme).sub}>{formatAge(r.ageMs, locale, strings)}</Text>}
           />
         ))}
       </HkList>

@@ -39,7 +39,7 @@ test("loader Enter clears the native input and keeps focus for the next label wi
   const onSubmit = jest.fn();
   render(React.createElement(MobileV2LoaderScanScreen, {
     theme, policy: MOBILE_V2_LOADER_DEFAULT_POLICY, mode: "bulk", activeActionKey: "sort",
-    onChangeMode: noop, onChangeActionKey: noop, contextLabels: {}, recentScans: [],
+    onChangeMode: noop, onChangeActionKey: noop, recentScans: [],
     onSimulateScan: noop, onBarcodeEntry, onSubmit,
   }));
   const input = screen.getByTestId("mobile-v2-loader-barcode-input") as HTMLInputElement;

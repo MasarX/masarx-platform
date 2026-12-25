@@ -39,16 +39,14 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 
-const BaseText = createFieldOpsText(NativeText);
+const Text = createFieldOpsText(NativeText);
 const HkDirection = React.createContext<"ltr" | "rtl" | null>(null);
 
 /** Text that follows the screen's direction even when it starts with a code or a Latin name. */
 export function HkText(props: TextProps): React.ReactElement {
   const writingDirection = React.useContext(HkDirection);
-  return <BaseText {...props} style={writingDirection === null ? props.style : [{ writingDirection }, props.style]} />;
+  return <Text {...props} style={writingDirection === null ? props.style : [{ writingDirection }, props.style]} />;
 }
-const Text = HkText;
-
 /** Short facts on one line of the app bar, in the screen's order. */
 export function joinHkFacts(facts: ReadonlyArray<string>, locale: string): string {
   const code = resolveLocaleCode(locale);
@@ -208,12 +206,12 @@ export function HkLabel(props: {
 }): React.ReactElement {
   const label = hkText(props.theme).label;
   const text = (
-    <Text
+    <HkText
       accessibilityRole="header"
       style={props.tone === undefined ? label : { ...label, color: hkSoft(props.theme, props.tone).ink }}
     >
       {props.children}
-    </Text>
+    </HkText>
   );
   if (props.right === undefined) return <View style={{ alignItems: "flex-start" }}>{text}</View>;
   return (
@@ -365,14 +363,14 @@ export function HkRow(props: HkRowProps): React.ReactElement {
           {props.code === true ? (
             <FxLtrText style={{ ...text.value, color: titleColor }}>{props.title}</FxLtrText>
           ) : (
-            <Text style={{ ...text.title, color: titleColor }}>{props.title}</Text>
+            <HkText style={{ ...text.title, color: titleColor }}>{props.title}</HkText>
           )}
           {props.badge}
         </View>
         {props.sub === undefined || props.sub === "" ? null : props.subCode === true ? (
           <FxLtrText style={text.code}>{props.sub}</FxLtrText>
         ) : (
-          <Text style={text.sub}>{props.sub}</Text>
+          <HkText style={text.sub}>{props.sub}</HkText>
         )}
         {props.below}
       </View>
@@ -482,8 +480,8 @@ export function HkFacts(props: {
         const style = item.tone === undefined ? text.value : { ...text.value, color: hkSoft(props.theme, item.tone).ink };
         return (
           <View key={item.label} style={{ rowGap: 3, alignItems: "flex-start", maxWidth: "100%" }}>
-            <Text style={text.label}>{item.label}</Text>
-            {item.prose === true ? <Text style={style}>{item.value}</Text> : <FxLtrText style={style}>{item.value}</FxLtrText>}
+            <HkText style={text.label}>{item.label}</HkText>
+            {item.prose === true ? <HkText style={style}>{item.value}</HkText> : <FxLtrText style={style}>{item.value}</FxLtrText>}
           </View>
         );
       })}
@@ -509,14 +507,14 @@ export function HkFigure(props: {
     <HkCard theme={props.theme}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", columnGap: 10 }}>
         <View style={{ flex: 1, minWidth: 0, rowGap: 5, alignItems: "flex-start" }}>
-          <Text style={text.label}>{props.label}</Text>
-          {props.prose === true ? <Text style={big}>{props.value}</Text> : (
+          <HkText style={text.label}>{props.label}</HkText>
+          {props.prose === true ? <HkText style={big}>{props.value}</HkText> : (
             <FxLtrText style={big}>
               {props.value}
-              {props.total === undefined ? null : <Text style={{ color: props.theme.mutedSoft }}>/{props.total}</Text>}
+              {props.total === undefined ? null : <HkText style={{ color: props.theme.mutedSoft }}>/{props.total}</HkText>}
             </FxLtrText>
           )}
-          {props.sub === undefined ? null : <Text style={text.sub}>{props.sub}</Text>}
+          {props.sub === undefined ? null : <HkText style={text.sub}>{props.sub}</HkText>}
         </View>
         {props.right}
       </View>
@@ -553,10 +551,12 @@ export function HkPills(props: {
   readonly theme: MobileV2Theme;
   readonly items: ReadonlyArray<HkPill>;
   readonly role?: "button" | "radio";
+  /** One line that scrolls sideways instead of wrapping. */
+  readonly scroll?: boolean;
 }): React.ReactElement {
   const { theme } = props;
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+  const pills = (
+    <>
       {props.items.map((item) => {
         const color = item.active ? theme.accent : theme.ink;
         return (
@@ -580,11 +580,16 @@ export function HkPills(props: {
             }}
           >
             {item.icon !== undefined ? <FxIcon name={item.icon} size={16} color={color} /> : null}
-            <Text style={{ ...hkText(theme).title, fontSize: 13, lineHeight: 18, color }}>{item.label}</Text>
+            <HkText style={{ ...hkText(theme).title, fontSize: 13, lineHeight: 18, color }}>{item.label}</HkText>
           </Pressable>
         );
       })}
-    </View>
+    </>
+  );
+  return props.scroll === true ? (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ columnGap: 8 }}>{pills}</ScrollView>
+  ) : (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{pills}</View>
   );
 }
 
@@ -635,9 +640,9 @@ export function HkSegments(props: {
             }}
           >
             {item.icon !== undefined ? <FxIcon name={item.icon} size={16} color={color} /> : null}
-            <Text style={{ ...hkText(theme).title, fontSize: 13, lineHeight: 18, color, flexShrink: 1, textAlign: "center" }}>
+            <HkText style={{ ...hkText(theme).title, fontSize: 13, lineHeight: 18, color, flexShrink: 1, textAlign: "center" }}>
               {item.label}
-            </Text>
+            </HkText>
           </Pressable>
         );
       })}
@@ -720,7 +725,7 @@ export function HkSearch(props: {
           }}
         >
           <FxIcon name={action.icon ?? "scan"} size={18} color={theme.accentInk} />
-          <Text style={{ ...hkText(theme).title, fontSize: 14, color: theme.accentInk }}>{action.label}</Text>
+          <HkText style={{ ...hkText(theme).title, fontSize: 14, color: theme.accentInk }}>{action.label}</HkText>
         </Pressable>
       )}
     </View>
@@ -748,7 +753,7 @@ export function HkNote(props: {
     >
       <FxIcon name={props.icon ?? "alert"} size={18} color={tone.ink} />
       <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-        <Text style={{ ...hkText(props.theme).sub, color: tone.ink }}>{props.children}</Text>
+        <HkText style={{ ...hkText(props.theme).sub, color: tone.ink }}>{props.children}</HkText>
       </View>
     </View>
   );
@@ -764,8 +769,8 @@ export function HkEmpty(props: {
   return (
     <View style={{ alignItems: "center", paddingVertical: 40, paddingHorizontal: 16, rowGap: 8 }}>
       <HkTile theme={props.theme} icon={props.icon ?? "check"} size={48} />
-      <Text style={{ ...text.title, textAlign: "center" }}>{props.title}</Text>
-      {props.body === undefined ? null : <Text style={{ ...text.sub, textAlign: "center" }}>{props.body}</Text>}
+      <HkText style={{ ...text.title, textAlign: "center" }}>{props.title}</HkText>
+      {props.body === undefined ? null : <HkText style={{ ...text.sub, textAlign: "center" }}>{props.body}</HkText>}
     </View>
   );
 }

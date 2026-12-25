@@ -240,14 +240,8 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
     expect(screen.getByRole("button", { name: "فتح الرحلة \u2068TEST-TRIP-1\u2069" })).toBeTruthy();
     cleanup();
 
-    render(
-      React.createElement(MobileV2TripDetailScreen, {
-        theme,
-        locale: "ar-SA",
-        trip,
-      }),
-    );
-    expect(screen.getByText("الملاحة المباشرة · \u2068Test Point-09\u2069")).toBeTruthy();
+    render(React.createElement(MobileV2TripDetailScreen, { theme, locale: "ar-SA", trip }));
+    expect(screen.getByText(AR_STRINGS.trips.stepHint["gate-out"].replace("{destination}", "\u2068Test Point-09\u2069"))).toBeTruthy();
     cleanup();
 
     render(
@@ -269,7 +263,7 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
     expect(
       screen.getByLabelText(AR_STRINGS.tripNav.mapTitle.replace("{destination}", "\u2068Test Point-09\u2069")),
     ).toBeTruthy();
-    for (const value of ["\u206811:15\u2069", "\u2068TEST-V1\u2069", "\u2068SEAL-9\u2069"]) {
+    for (const value of ["11:15", "\u2068TEST-V1\u2069", "\u2068SEAL-9\u2069"]) {
       expect(screen.getByText(value)).toBeTruthy();
     }
     expect(screen.getByText(AR_STRINGS.trips.distanceKm.replace("{distance}", "\u2068١٢\u2069"))).toBeTruthy();

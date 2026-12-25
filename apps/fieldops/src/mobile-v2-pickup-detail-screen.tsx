@@ -100,8 +100,8 @@ export function MobileV2PickupDetailScreen(
         </FxButton>
       ) : (
         <>
-          {remaining > 0 && canScan ? (
-            <FxButton theme={theme} variant="primary" full size="lg" icon="scan" onPress={props.onScanParcel}>
+          {remaining > 0 ? (
+            <FxButton theme={theme} variant="primary" full size="lg" icon="scan" disabled={!canScan} onPress={props.onScanParcel}>
               {fill(selectFieldOpsPluralForm(copy, "continueScanning", locale, remaining), { n: num(remaining) })}
             </FxButton>
           ) : null}

@@ -190,10 +190,9 @@ const copy = [
     retryFailed: "Retry failed. Select Retry to load scan settings.",
     offline: "Reconnect to the internet, then select Retry.",
     offlineRetryFailed: "Still offline. Retry failed.",
-    scan: { stop: "Scan parcel", pickup: "Scan parcel barcode" },
-    manual: "Add manually",
+    scan: { stop: "Scan parcel", pickup: "Scan next, 7 left" },
+    manual: "Type code",
     pickupNotAllowed: "Scanning is not allowed for this pickup.",
-    continueScanning: "Continue scanning · 7 left",
   },
   {
     language: "ar-SA",
@@ -204,10 +203,9 @@ const copy = [
     retryFailed: "تعذّرت إعادة المحاولة. اختر «إعادة المحاولة» لتحميل إعدادات المسح.",
     offline: "أعد الاتصال بالإنترنت ثم اختر «إعادة المحاولة».",
     offlineRetryFailed: "لا يزال الاتصال مقطوعًا. تعذّرت إعادة المحاولة.",
-    scan: { stop: "مسح الطرد", pickup: "مسح باركود الطرد" },
-    manual: "إضافة يدويًا",
+    scan: { stop: "مسح الطرد", pickup: "امسح التالي، بقي \u2068٧\u2069" },
+    manual: "كتابة الرمز",
     pickupNotAllowed: "المسح غير مسموح به لهذا الاستلام.",
-    continueScanning: "متابعة المسح · ٧ متبقية",
   },
 ] as const;
 
@@ -400,7 +398,7 @@ export function scanPolicyRecovery(labels: Labels) {
     expect(screen.queryByText(labels.unavailable)).toBeNull();
     if (surface === "pickup") {
       expect(screen.getByText(labels.pickupNotAllowed)).toBeTruthy();
-      const next = screen.getByRole("button", { name: labels.continueScanning });
+      const next = screen.getByRole("button", { name: labels.scan.pickup });
       expect(next.getAttribute("aria-disabled")).toBe("true");
       fireEvent.click(next);
       expectRoute(surface, "none");

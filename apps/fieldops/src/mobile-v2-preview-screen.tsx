@@ -6772,21 +6772,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             onChangeMode={setLoaderMode}
             activeActionKey={loaderActionKey}
             onChangeActionKey={setLoaderActionKey}
-            // E6: bay + route are honest loader-context labels. The
-            // resolver returns them NULL until a loader-wave source
-            // table ships, so the loader hook degrades them to empty
-            // strings in production (only the `?v2=preview` showcase
-            // carries the fixture's demo bay/route). An empty label is
-            // passed through as `undefined` so the scan screen renders
-            // its honest "—" placeholder rather than a blank "Bay ".
-            contextLabels={{
-              route:
-                liveLoaderToday.routeLabel.length > 0
-                  ? liveLoaderToday.routeLabel
-                  : undefined,
-              bay:
-                hub.scanBay ?? (liveLoaderToday.bay.length > 0 ? liveLoaderToday.bay : undefined),
-            }}
             recentScans={loaderScans}
             onSimulateScan={() => {
               // F4 fix: simulated scans synthesize a tracking number, so

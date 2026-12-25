@@ -4,7 +4,7 @@
 import * as React from "react";
 import { type StyleProp, type ViewStyle } from "react-native";
 
-import { formatFieldOpsTemplate, type FieldOpsStrings } from "./i18n";
+import { formatFieldOpsTemplate, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 import {
   HkEmpty,
   HkLabel,
@@ -158,7 +158,7 @@ export function MobileV2LoaderManifestScreen(
       style={props.style}
       footer={props.onScanNext === undefined || left === 0 ? undefined : (
         <FxButton theme={theme} variant="primary" full size="lg" icon="scan" onPress={props.onScanNext}>
-          {fill(copy.scanNext, { count: num(left) })}
+          {fill(selectFieldOpsPluralForm(strings.pickupDetail, "continueScanning", locale, left), { n: num(left) })}
         </FxButton>
       )}
     >
@@ -229,7 +229,7 @@ export function MobileV2LoaderManifestScreen(
                             { parcelId: p.code ?? p.id },
                           )}
                         >
-                          {p.missing === true ? strings.loaderScan.undo : copy.markMissing}
+                          {p.missing === true ? strings.loaderScan.undo : strings.receiveSheet.missingLabel}
                         </FxButton>
                   )}
                 />

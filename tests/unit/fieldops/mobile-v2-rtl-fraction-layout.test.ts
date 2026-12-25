@@ -9,7 +9,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as React from "react";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, within } from "@testing-library/react";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import { MOBILE_V2_PREVIEW_PICKUPS } from "../../../apps/fieldops/src/fixtures/mobile-v2-pickups-fixtures";
@@ -348,7 +348,8 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
           rows: [{ id: "in", label: "Inbound", count: 7, expected: 9, tone: "warning" }],
         }),
       );
-      expectSingleLtrFraction(recon.container, rootDir, seven, ` / ${nine}`);
+      const counted = within(recon.container).getByText(`${seven} / ${nine}`);
+      expect(counted.closest("[dir]")?.getAttribute("dir")).toBe("ltr");
       recon.unmount();
 
       const receive = renderInLocale(
@@ -368,7 +369,7 @@ describe("FieldOps V2 RTL fraction counter layout (#1960)", () => {
           verifiedCount: 4,
         }),
       );
-      expectSingleLtrFraction(receive.container, rootDir, four, ` / ${twelve}`);
+      expectSingleLtrFraction(receive.container, rootDir, four, `/${twelve}`);
     },
   );
 

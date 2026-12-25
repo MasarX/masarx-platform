@@ -56,15 +56,15 @@ describe("FieldOps count texts pick a plural form from the catalogs (#2222)", ()
 
   test("loader scan confirmation", () => {
     expect(EN_COUNTS.map((count) => scanToast(EN_STRINGS, "en", count))).toEqual(
-      ["Load confirmed - 1 scan", "Load confirmed - 2 scans"]);
-    const action = `تم تأكيد الإجراء: ${ISOLATE("تحميل")} - `;
+      ["Load: 1 scan saved", "Load: 2 scans saved"]);
+    const action = `${ISOLATE("تحميل")}: `;
     expect(AR_COUNTS.map((count) => scanToast(AR_STRINGS, "ar-AE", count))).toEqual([
-      `${action}${ISOLATE("0")} عمليات مسح`,
-      `${action}عملية مسح واحدة`,
-      `${action}عمليتا مسح`,
-      `${action}${ISOLATE("3")} عمليات مسح`,
-      `${action}${ISOLATE("11")} عملية مسح`,
-      `${action}${ISOLATE("100")} عملية مسح`,
+      `${action}حُفظت ${ISOLATE("0")} عمليات مسح`,
+      `${action}حُفظت عملية مسح واحدة`,
+      `${action}حُفظت عمليتا مسح`,
+      `${action}حُفظت ${ISOLATE("3")} عمليات مسح`,
+      `${action}حُفظت ${ISOLATE("11")} عملية مسح`,
+      `${action}حُفظت ${ISOLATE("100")} عملية مسح`,
     ]);
   });
 

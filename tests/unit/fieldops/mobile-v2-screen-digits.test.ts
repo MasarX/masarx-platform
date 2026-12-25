@@ -235,7 +235,7 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
   })],
   ["loader scan (recent scans)", (locale) => React.createElement(MobileV2LoaderScanScreen, {
     theme, locale, policy: MOBILE_V2_LOADER_DEFAULT_POLICY, mode: "single", onChangeMode: noop,
-    activeActionKey: MOBILE_V2_LOADER_DEFAULT_POLICY.actions[0]!.key, onChangeActionKey: noop, contextLabels: {},
+    activeActionKey: MOBILE_V2_LOADER_DEFAULT_POLICY.actions[0]!.key, onChangeActionKey: noop,
     recentScans: Array.from({ length: 47 }, (_, i) => ({ id: `scan-${i}`, code: `TEST-${i}`, action: "load", mode: "single" as const, status: "ok" as const, time: "10:30" })),
     onSimulateScan: noop, onSubmit: noop,
   })],
