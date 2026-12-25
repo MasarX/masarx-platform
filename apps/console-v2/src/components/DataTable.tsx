@@ -44,6 +44,7 @@ import {
 } from 'react';
 import * as api from '@/lib/api';
 import { fill, useI18n, useT } from '@/lib/i18n';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { usePhone } from '@/lib/usePhone';
 import { Icon } from '@/components/Icon';
 import { Chip } from '@/components/Chip';
@@ -1289,8 +1290,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     }
   }
 
-  const rowClickTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(rowClickTimer.current), []);
+  // The latest row click; a waiting row opens only while its own click is still the latest.
+  const latestRowClick = useRef(0);
+  const scheduleTimeout = useUnmountTimeouts();
 
   function startInlineEdit(col: DataTableColumn<T>, row: T) {
     if (!col.editable || !onCellEdit) return;
@@ -1402,7 +1404,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           isEditableCell
             ? (e) => {
                 e.stopPropagation();
-                window.clearTimeout(rowClickTimer.current);
+                latestRowClick.current += 1;
                 startInlineEdit(c, r);
               }
             : undefined
@@ -1830,10 +1832,15 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           // Mirror the demo guard: don't trigger row-click on form/action interactions.
           const target = e.target as HTMLElement;
           if (isInteractiveRowTarget(target)) return;
-          window.clearTimeout(rowClickTimer.current);
+          latestRowClick.current += 1;
           // A double-click edits these cells, so wait for it before the row opens over the table.
           if (!phoneRows && target.closest('td.is-editable')) {
-            if (e.detail < 2) rowClickTimer.current = window.setTimeout(() => onRowClick?.(r), DOUBLE_CLICK_MS);
+            const click = latestRowClick.current;
+            if (e.detail < 2) {
+              scheduleTimeout(() => {
+                if (latestRowClick.current === click) onRowClick?.(r);
+              }, DOUBLE_CLICK_MS);
+            }
             return;
           }
           onRowClick?.(r);
