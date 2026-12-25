@@ -1,17 +1,6 @@
-import { OnboardingReadinessPage } from "../../_components/onboarding-readiness-page";
-import { withPortalConfig } from "../../app-context";
+import { portalPage } from "../../_kit/portal-page";
+import { SetupPage } from "../../settings/_parts/setup-page";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
+type PageProps = { searchParams: Record<string, string | string[] | undefined> };
 
-export default withPortalConfig<PageProps>(({ appKey, appBasePath }, { searchParams }) => (
-  <OnboardingReadinessPage
-    appKey={appKey}
-    appBasePath={appBasePath}
-    searchParams={searchParams}
-    baseHref={`${appBasePath}/onboarding/readiness`}
-    testIdPrefix="portal-onboarding-readiness"
-    visibility="client_safe"
-  />
-));
+export default portalPage<PageProps>(({ me }, { searchParams }) => <SetupPage me={me} searchParams={searchParams} />);
