@@ -410,10 +410,11 @@ describe('BindingsModule', () => {
       await mountAndWait();
       const dispatchesTab = await screen.findByTestId('wf-bindings-tab-dispatches');
       await user.click(dispatchesTab);
-      // Seeded dispatches mention the canonical binding_key shape e.g. webhook.shipment.created.default.
+      // The saved code webhook.shipment.created.default reads as words.
       await waitFor(() =>
-        expect(screen.getAllByText(/webhook\.shipment\.created\.default/).length).toBeGreaterThan(0),
+        expect(screen.getAllByTitle('webhook.shipment.created.default')[0]).toHaveTextContent(/\S+: each time$/),
       );
+      expect(screen.queryByText(/webhook\.shipment\.created\.default/)).not.toBeInTheDocument();
       // Clean URL deep-link is updated so the tab survives reload.
       expect(window.location.search).toContain('tab=dispatches');
     });
@@ -535,7 +536,7 @@ describe('BindingsModule', () => {
       expect(src).toContain('seedDiagnosticsEnabled');
       expect(src).not.toContain('(offline preview)');
       expect(src).toMatch(/if \(seedDiagnosticsEnabled\)[\s\S]*patchBinding\(row\.id, patch\)/);
-      expect(src).toMatch(/pushToast\(`\$\{label\} failed/);
+      expect(src).toMatch(/pushToast\(fill\(t\('workflowGaps\.saveFailedShort'\)/);
     });
   });
 });

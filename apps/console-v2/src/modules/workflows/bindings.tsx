@@ -87,6 +87,9 @@ import {
   valueSamples,
 } from './_bindings/condition-model';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { BusinessActions } from './_bindings/business-actions';
+import { OwnVersions } from './_bindings/own-versions';
+import { businessStageName, workflowName } from './_shared/workflow-names';
 
 // ---------- Domain types (UI-shaped) ----------
 //
@@ -805,10 +808,15 @@ function EventTesterBody({ bindings, events }: EventTesterBodyProps) {
 // switch between live bindings and the workflow_binding_dispatches ledger
 // without leaving /workflows/bindings. Active tab is persisted in the hash so
 // deep links survive page reloads.
-type BindingsTab = 'bindings' | 'dispatches';
+type BindingsTab = 'bindings' | 'versions' | 'actions' | 'dispatches';
 
 // Tab names and labels come from workflowBindings.tabs.<key>.
-const BINDINGS_TABS: Array<{ key: BindingsTab }> = [{ key: 'bindings' }, { key: 'dispatches' }];
+const BINDINGS_TABS: Array<{ key: BindingsTab }> = [
+  { key: 'bindings' },
+  { key: 'versions' },
+  { key: 'actions' },
+  { key: 'dispatches' },
+];
 
 function bindingsRouteQuery(): Record<string, string> {
   const q = window.location.search.slice(1) || window.location.hash.split('?')[1] || '';
@@ -855,24 +863,14 @@ interface WorkflowBindingMutationReadback {
 }
 
 function bindingsHashTab(): BindingsTab {
-  const v = bindingsRouteQuery().tab ?? '';
-  return v === 'dispatches' ? 'dispatches' : 'bindings';
-}
-
-function workflowBindingLabel(value: unknown, fallback = 'Workflow option'): string {
-  const token = String(value ?? '').trim();
-  if (!token) return fallback;
-  return token
-    .replace(/[._/-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (match) => match.toUpperCase());
+  const v = bindingsRouteQuery().tab;
+  return BINDINGS_TABS.find((entry) => entry.key === v)?.key ?? 'bindings';
 }
 
 function workflowBindingStatusLabel(value: unknown, t: Translate, word: WorkflowWord): string {
   const token = String(value ?? '').trim();
   if (!token) return t('workflowBindings.bindingsModule.notReported');
-  return word('workflow_binding_status', token) ?? workflowBindingLabel(token);
+  return word('workflow_binding_status', token) ?? humanizeToken(token);
 }
 
 function readWorkflowBindingStatus(row: WorkflowBinding | WorkflowBindingDirectoryRow | null | undefined): string | null {
@@ -948,7 +946,7 @@ function DispatchOutcomeChip({ outcome }: { outcome: string }) {
   if (!row) {
     return (
       <Chip
-        label={fill(t('workflowBindings.dispatchOutcomeChip.missingDispatchOutcome'), { value: String(workflowBindingLabel(outcome)) })}
+        label={fill(t('workflowBindings.dispatchOutcomeChip.missingDispatchOutcome'), { value: humanizeToken(outcome, '—') })}
         kind="danger"
         size="xs"
       />
@@ -956,7 +954,7 @@ function DispatchOutcomeChip({ outcome }: { outcome: string }) {
   }
   return (
     <Chip
-      label={word('workflow_binding_dispatch_outcome', outcome) ?? outcome}
+      label={word('workflow_binding_dispatch_outcome', outcome) ?? humanizeToken(outcome)}
       kind={(row.tone as ChipKind | undefined) ?? 'neutral'}
       size="xs"
     />
@@ -978,13 +976,13 @@ function BindingStatusChip({ status }: { status: string }) {
       />
     );
   }
-  return <Chip label={word('workflow_binding_status', status) ?? status} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />;
+  return <Chip label={word('workflow_binding_status', status) ?? humanizeToken(status)} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />;
 }
 
 export function BindingsModule() {
   const word = useWorkflowWord();
   const fieldId = useId();
-  const { t, tCount, fmtNumber } = useI18n();
+  const { t, tCount, fmtNumber, locale } = useI18n();
   const navigate = useNavigate();
   const go = useConsoleNavigator();
   const drawer = useDrawer();
@@ -1080,7 +1078,11 @@ export function BindingsModule() {
   const simulateDispatch = useSimulateBindingDispatch();
   const seedDiagnosticsEnabled = isConsoleSeedModeEnabled();
 
-  const templates = useMemo(() => templatesQuery.data?.rows ?? [], [templatesQuery.data]);
+  const templates = useMemo(
+    () =>
+      (templatesQuery.data?.rows ?? []).map((row) => ({ ...row, name: workflowName(row.name, t, locale) })),
+    [templatesQuery.data, t, locale],
+  );
   const rawBindings = useMemo(() => bindingsQuery.data?.rows ?? [], [bindingsQuery.data]);
   const events = useMemo(() => eventsQuery.data?.rows ?? [], [eventsQuery.data]);
 
@@ -1130,14 +1132,14 @@ export function BindingsModule() {
         directoryRow?.default_template_name ?? tplById.get(merged.template_id)?.name;
       return {
         ...merged,
-        template_name: projectedName || merged.template_id,
+        template_name: workflowName(projectedName || merged.template_id, t, locale),
         condition_summary: conditionWords(merged.condition, t),
         status: merged.status || defaultBindingStatus,
         area: areaLabel(merged.event),
         recent_events: events.filter((e) => e.event === merged.event).length,
       };
     });
-  }, [rawBindings, overrides, tplById, directoryByBindingKey, defaultBindingStatus, events, t]);
+  }, [rawBindings, overrides, tplById, directoryByBindingKey, defaultBindingStatus, events, t, locale]);
 
   function patchBinding(id: string, patch: Partial<DecoratedBinding>) {
     setOverrides((prev) => ({
@@ -1322,7 +1324,7 @@ export function BindingsModule() {
         pushToast(fill(t('workflowBindings.bindingsModule.previewCouldNotBe'), { label: String(label), message: String(message) }), 'warn');
         return false;
       }
-      pushToast(`${label} failed · ${message}`, 'danger');
+      pushToast(fill(t('workflowGaps.saveFailedShort'), { action: label }), 'danger');
       return false;
     }
   }
@@ -1631,7 +1633,7 @@ export function BindingsModule() {
                   fill(t('workflowBindings.bindingsModule.bindingCreated'), {
                     event: workflowEventLabel(event, word),
                     stage: String(stage),
-                    value: String(tplById.get(template_id)?.name || template_id),
+                    value: String(tplById.get(template_id)?.name || workflowName(template_id, t, locale)),
                     finalPriority: String(finalPriority),
                   }),
                   'good',
@@ -1700,7 +1702,7 @@ export function BindingsModule() {
                     r,
                     {
                       template_id: pickedId,
-                      template_name: tpl?.name || pickedId,
+                      template_name: tpl?.name || workflowName(pickedId, t, locale),
                     },
                     `${t('workflowBindings.rules.reassigned')} · ${workflowEventLabel(r.event, word)}`,
                   ),
@@ -1749,6 +1751,8 @@ export function BindingsModule() {
       sortable: true,
       filterable: true,
       hidden: true,
+      searchText: (row) => businessStageName(row.stage_key || 'default', t, locale),
+      render: (raw) => businessStageName(raw || 'default', t, locale),
     },
     { key: 'area', label: t('workflowBindings.rules.area'), filterable: true, hidden: true },
     {
@@ -2014,7 +2018,7 @@ export function BindingsModule() {
           titlePlain={t('workflowBindings.rules.titlePlain')}
           pills={[]}
         />
-        <StateView kind="error" hint={String(bindingsQuery.error)} />
+        <StateView kind="error" onRetry={() => void bindingsQuery.refetch()} />
       </div>
     );
   }
@@ -2031,7 +2035,9 @@ export function BindingsModule() {
         const count =
           entry.key === 'bindings'
             ? decoratedBindings.length
-            : (dispatchesQuery.data?.rows ?? []).length;
+            : entry.key === 'dispatches'
+              ? dispatchesQuery.data?.rows.length
+              : undefined;
         return (
           <button
             key={entry.key}
@@ -2044,9 +2050,11 @@ export function BindingsModule() {
             onClick={() => switchTab(entry.key)}
           >
             {t(`workflowBindings.tabs.${entry.key}.label`)}{' '}
-            <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '11px' }}>
-              · {count}
-            </span>
+            {count === undefined ? null : (
+              <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '11px' }}>
+                · {fmtNumber(count)}
+              </span>
+            )}
           </button>
         );
       })}
@@ -2054,6 +2062,11 @@ export function BindingsModule() {
   );
 
   // W11-6 columns for the dispatches ledger.
+  const dispatchName = (row: WorkflowBindingDispatch) =>
+    fill(t('workflowGaps.eventStage'), {
+      event: workflowEventLabel(row.event, word),
+      stage: businessStageName(row.stage_key || 'default', t, locale),
+    });
   const DISPATCH_COLUMNS: Array<DataTableColumn<WorkflowBindingDispatch>> = [
     {
       key: 'created_at',
@@ -2064,11 +2077,19 @@ export function BindingsModule() {
     {
       key: 'binding_key',
       label: t('workflowBindings.bindingsModule.binding2'),
-      mono: true,
       sortable: true,
       filterable: true,
+      searchText: dispatchName,
+      render: (raw, row) => <span title={String(raw ?? '')}>{row ? dispatchName(row) : '—'}</span>,
     },
-    { key: 'stage_key', label: t('workflowBindings.bindingsModule.stage'), filterable: true, hidden: true },
+    {
+      key: 'stage_key',
+      label: t('workflowBindings.bindingsModule.stage'),
+      filterable: true,
+      hidden: true,
+      searchText: (row) => businessStageName(row.stage_key || 'default', t, locale),
+      render: (raw) => businessStageName(raw || 'default', t, locale),
+    },
     {
       key: 'event',
       label: t('workflowBindings.bindingsModule.event'),
@@ -2082,6 +2103,8 @@ export function BindingsModule() {
       label: t('workflowBindings.bindingsModule.template'),
       sortable: true,
       filterable: true,
+      searchText: (row) => workflowName(row.template_name, t, locale),
+      render: (raw) => workflowName(raw, t, locale),
     },
     {
       key: 'workflow_run_id',
@@ -2155,11 +2178,15 @@ export function BindingsModule() {
         titlePlain={t('workflowBindings.rules.titlePlain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-          <span key="src" className="chip chip--xs mono">
-            {activeTab === 'bindings'
-              ? t('workflowBindings.bindingsModule.bindingPolicySettingsLadder')
-              : t('workflowBindings.bindingsModule.dispatchOutcomes')}
-          </span>,
+          ...(activeTab === 'bindings' || activeTab === 'dispatches'
+            ? [
+                <span key="src" className="chip chip--xs mono">
+                  {activeTab === 'bindings'
+                    ? t('workflowBindings.bindingsModule.bindingPolicySettingsLadder')
+                    : t('workflowBindings.bindingsModule.dispatchOutcomes')}
+                </span>,
+              ]
+            : []),
         ]}
         actions={[
           <Button
@@ -2270,7 +2297,7 @@ export function BindingsModule() {
               </div>
               <div>
                 <div className="field__label">{t('workflowBindings.bindingsModule.stage')}</div>
-                <div>{humanizeToken(mutationReadback.stageKey)}</div>
+                <div>{businessStageName(mutationReadback.stageKey, t, locale)}</div>
               </div>
               <div>
                 <div className="field__label">{t('workflowBindings.bindingsModule.status')}</div>
@@ -2288,8 +2315,6 @@ export function BindingsModule() {
                   {tplById.get(
                     mutationReadback.confirmedTemplateId ?? mutationReadback.expectedTemplateId ?? '',
                   )?.name ??
-                    mutationReadback.confirmedTemplateId ??
-                    mutationReadback.expectedTemplateId ??
                     t('workflowBindings.bindingsModule.notReported')}
                 </div>
               </div>
@@ -2362,11 +2387,19 @@ export function BindingsModule() {
           />
         </section>
       ) : null}
+      {activeTab === 'versions' ? (
+        <OwnVersions
+          onOpenTemplate={(templateId) =>
+            go(`/workflows/templates?template=${encodeURIComponent(templateId)}`)
+          }
+        />
+      ) : null}
+      {activeTab === 'actions' ? <BusinessActions /> : null}
       {activeTab === 'dispatches' ? (
         dispatchesQuery.isLoading ? (
           <StateView kind="loading" />
         ) : dispatchesQuery.error ? (
-          <StateView kind="error" hint={String(dispatchesQuery.error)} />
+          <StateView kind="error" onRetry={() => void dispatchesQuery.refetch()} />
         ) : (
           <DataTable<WorkflowBindingDispatch>
             columns={DISPATCH_COLUMNS}

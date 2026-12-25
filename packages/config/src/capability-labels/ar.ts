@@ -188,6 +188,9 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     read: "طلبات تسجيل المستأجرين",
     review: "مراجعة طلبات تسجيل المستأجرين",
   },
+  token_rotation: {
+    read: "سجل تغيير الرموز",
+  },
   user_devices: {
     read: "الوصول إلى الأجهزة",
     write: "إلغاء الأجهزة",

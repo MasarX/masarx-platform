@@ -190,7 +190,18 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/workflows/templates/new': '/workflows/templates',
 } as const satisfies Record<string, LegacyRedirectPath>;
 
-type LegacyPageRedirect = { to: LegacyRedirectPath; resource?: LegacyConsoleResource };
+/** What an old page's address still says once it opens on the new page. */
+const LEGACY_PAGE_SEARCH: Partial<Record<keyof typeof LEGACY_CONSOLE_PAGE_REDIRECTS, readonly [key: string, value: string]>> = {
+  '/observability/workflow-runs/:run_id': ['focus', ':run_id'],
+  '/security/token-rotation': ['tab', 'token-changes'],
+  '/workflows/runs/:run_id': ['focus', ':run_id'],
+};
+
+type LegacyPageRedirect = {
+  to: LegacyRedirectPath;
+  resource?: LegacyConsoleResource;
+  search?: readonly [key: string, value: string];
+};
 
 const exactPageRedirects = new Map<string, LegacyPageRedirect>();
 const parameterizedRedirects: [string, LegacyPageRedirect][] = [];
@@ -207,8 +218,9 @@ for (const resource of Object.keys(LEGACY_RESOURCE_REDIRECTS) as LegacyConsoleRe
 }
 
 for (const [source, to] of Object.entries(LEGACY_CONSOLE_PAGE_REDIRECTS)) {
-  if (source.includes('/:')) parameterizedRedirects.push([source, { to }]);
-  else exactPageRedirects.set(source, { to });
+  const redirect = { to, search: LEGACY_PAGE_SEARCH[source as keyof typeof LEGACY_CONSOLE_PAGE_REDIRECTS] };
+  if (source.includes('/:')) parameterizedRedirects.push([source, redirect]);
+  else exactPageRedirects.set(source, redirect);
 }
 
 const routePatterns = parameterizedRedirects.map(([source, redirect]) => [source.split('/'), redirect] as const);
@@ -237,10 +249,26 @@ export function resolveLegacyConsoleRoute(path: string): LegacyRedirectPath | nu
   return matchLegacyConsoleRoute(path)?.to ?? null;
 }
 
+function lastPathPart(path: string): string {
+  const part = trimTrailingSlashes(path.trim()).split('/').pop() ?? '';
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 export function resolveLegacyConsoleLocation(path: string, search: string) {
   const redirect = matchLegacyConsoleRoute(path);
   if (!redirect) return null;
   const { to, resource } = redirect;
+  if (!resource && redirect.search) {
+    const [key, value] = redirect.search;
+    const params = new URLSearchParams(search);
+    // Every address in the list ends with its id; matching lowercases the path, so read it from the original.
+    params.set(key, value.startsWith(':') ? lastPathPart(path) : value);
+    return { to, search: `?${params}` };
+  }
   if (!resource) return { to, search };
 
   const params = new URLSearchParams(search);
@@ -298,7 +326,7 @@ export function buildLegacyConsoleHostRedirects(configuredOrigin = '') {
     // Next forwards the original query to the V2 route that interprets record IDs.
     const target = redirect.resource
       ? `/console${RESOURCE_PAGE_PATTERN.replace(':resource', redirect.resource)}`
-      : redirect.to;
+      : `${redirect.to}${redirect.search ? `?${redirect.search.join('=')}` : ''}`;
 
     return {
       source,

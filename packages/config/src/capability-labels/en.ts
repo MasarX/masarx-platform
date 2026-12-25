@@ -187,6 +187,9 @@ const capabilityLabelsEn = {
     read: "tenant signup",
     review: "tenant signup review",
   },
+  token_rotation: {
+    read: "token change history",
+  },
   user_devices: {
     read: "device access",
     write: "device revocation",

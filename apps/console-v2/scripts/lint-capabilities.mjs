@@ -298,7 +298,6 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'tasks.complete',            // action-scoped gate used by mobile and RPCs
   'trips.read',                // mobile-only (Field Ops app)
   'token_rotation.approve',    // platform/security-admin only
-  'token_rotation.read',
   'token_rotation.request',
   'usage.read',                // SaaS metering — internal
   'user_devices.read',         // FE uses devices.write surface alias
