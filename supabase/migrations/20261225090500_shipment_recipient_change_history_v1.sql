@@ -76,7 +76,6 @@ COMMENT ON FUNCTION public.shipment_recipient_change_history_v1()
 REVOKE ALL ON FUNCTION public.shipment_recipient_change_history_v1() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.shipment_recipient_change_history_v1() TO ui_rpc_executor;
 
-DROP TRIGGER IF EXISTS trg_shipments_recipient_change_history_v1 ON public.shipments;
 CREATE CONSTRAINT TRIGGER trg_shipments_recipient_change_history_v1
   AFTER UPDATE OF recipient_id ON public.shipments
   DEFERRABLE INITIALLY DEFERRED
