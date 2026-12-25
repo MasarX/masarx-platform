@@ -1,24 +1,15 @@
-// Mobile V2 Trip Nav screen: where a line-haul driver is going, what is known
-// about the arrival, and the way out to the phone's own maps app. The app has
-// no turn-by-turn data, so it never shows directions of its own.
+// Driving a trip: where the truck is going, when it should arrive, and the
+// handoff to the phone's maps app. The map shows only when both hubs have a
+// known position.
 
 import * as React from "react";
-import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { View, type StyleProp, type ViewStyle } from "react-native";
 
 import { MobileV2FxMap } from "./mobile-v2-fx-map";
-import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
-import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
-import { formatMobileV2Eta, formatMobileV2Number } from "./mobile-v2-ops-helpers";
-import { formatFieldOpsTemplate, getStrings, isolateFieldOpsValue, resolveLocaleCode } from "./i18n";
-
-const Text = createFieldOpsText(NativeText);
+import { HkFacts, HkFigure, HkPair, HkScreen, HkCard, HkText as Text, hkText, useHkLocale } from "./mobile-v2-hub-kit";
+import { formatMobileV2Eta } from "./mobile-v2-ops-helpers";
+import { FxButton } from "./mobile-v2-primitives";
+import type { MobileV2Theme } from "./mobile-v2-themes";
 
 export interface MobileV2TripNavPlace {
   readonly name: string;
@@ -62,117 +53,78 @@ export function MobileV2TripNavScreen(
   props: MobileV2TripNavScreenProps,
 ): React.ReactElement {
   const { theme, trip } = props;
-  const strings = getStrings(resolveLocaleCode(props.locale));
+  const { locale, strings, num, fill } = useHkLocale(props.locale);
   const s = strings.tripNav;
+  const text = hkText(theme);
   const mapStops = hasPlace(trip.origin) && hasPlace(trip.dest)
     ? [
         { id: "origin", seq: 1, latitude: trip.origin.latitude, longitude: trip.origin.longitude },
         { id: "dest", seq: 2, active: true, latitude: trip.dest.latitude, longitude: trip.dest.longitude },
       ]
     : null;
-  const facts: ReadonlyArray<{ readonly label: string; readonly value: string }> = [
-    { label: s.plannedArrival, value: trip.plannedArrive === null ? s.notSet : isolateFieldOpsValue(trip.plannedArrive, props.locale) },
-    ...(trip.distanceKm === null
-      ? []
-      : [{
-          label: strings.trips.distance,
-          value: formatFieldOpsTemplate(strings.trips.distanceKm, { distance: formatMobileV2Number(trip.distanceKm, props.locale) }, props.locale),
-        }]),
-    { label: strings.trips.vehicle, value: trip.vehicle === null ? s.notSet : isolateFieldOpsValue(trip.vehicle, props.locale) },
-    { label: strings.trips.sealNumber, value: trip.sealNo === null ? strings.trips.notSealed : isolateFieldOpsValue(trip.sealNo, props.locale) },
+  const distance = trip.distanceKm === null ? null : fill(strings.trips.distanceKm, { distance: num(trip.distanceKm) });
+  const report = props.onReportIncident === undefined ? null : (
+    <FxButton theme={theme} variant="soft" size="lg" icon="alert" full onPress={props.onReportIncident}>
+      {s.reportIncident}
+    </FxButton>
+  );
+  const arrived = props.onArrived === undefined ? null : (
+    <FxButton theme={theme} variant="success" size="lg" icon="pin" full onPress={props.onArrived} disabled={props.isArriving === true}>
+      {s.arrived}
+    </FxButton>
+  );
+  const directions = props.onOpenDirections === undefined ? null : (
+    <FxButton theme={theme} variant={arrived === null ? "primary" : "soft"} size="lg" icon="navigate" full onPress={props.onOpenDirections}>
+      {s.openDirections}
+    </FxButton>
+  );
+  const facts = [
+    ...(trip.plannedArrive === null ? [] : [{ label: s.plannedArrival, value: trip.plannedArrive, prose: true }]),
+    ...(trip.vehicle === null ? [] : [{ label: strings.trips.vehicle, value: trip.vehicle }]),
+    ...(trip.sealNo === null ? [] : [{ label: strings.trips.seal, value: trip.sealNo }]),
   ];
   return (
-    <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      <ScrollView contentContainerStyle={{ padding: MOBILE_V2_SPACING["3xl"], rowGap: MOBILE_V2_SPACING["2xl"] }}>
-        {mapStops !== null ? (
-          <View
-            accessible
-            accessibilityRole="image"
-            accessibilityLabel={formatFieldOpsTemplate(s.mapTitle, { destination: trip.dest.name }, props.locale)}
-            style={{ height: 200, borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: theme.border }}
-          >
-            <MobileV2FxMap theme={theme} locale={props.locale} mini stops={mapStops} />
-          </View>
-        ) : null}
-        <FxCard theme={theme} padding={16}>
-          <FxCol gap={MOBILE_V2_SPACING.sm}>
-            <Text style={{ fontSize: 12, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-              {s.destination}
-            </Text>
-            <Text
-              accessibilityRole="header"
-              style={{ fontSize: 20, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS }}
-            >
-              {trip.dest.name}
-            </Text>
-            {trip.etaMin !== null ? (
-              <FxCol gap={2} style={{ marginTop: MOBILE_V2_SPACING.md }}>
-                <Text style={{ fontSize: 12, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-                  {s.arrivesIn}
-                </Text>
-                <Text style={{ fontSize: 28, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.ink, fontFamily: MOBILE_V2_FONT_MONO }}>
-                  {formatMobileV2Eta(trip.etaMin, props.locale, { showLate: true })}
-                </Text>
-              </FxCol>
-            ) : null}
-          </FxCol>
-        </FxCard>
-        <FxCard theme={theme} padding={0}>
-          {facts.map((fact, index) => (
-            <FxRow
-              key={fact.label}
-              justify="space-between"
-              align="center"
-              gap={MOBILE_V2_SPACING.lg}
-              style={{
-                paddingHorizontal: 16,
-                paddingVertical: 12,
-                borderTopWidth: index === 0 ? 0 : 1,
-                borderTopColor: theme.border,
-              }}
-            >
-              <Text style={{ fontSize: 13, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-                {fact.label}
-              </Text>
-              <Text style={{ flexShrink: 1, fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS }}>
-                {fact.value}
-              </Text>
-            </FxRow>
-          ))}
-        </FxCard>
-      </ScrollView>
-
-      <FxCol
-        gap={MOBILE_V2_SPACING.md}
-        style={{
-          padding: MOBILE_V2_SPACING["3xl"],
-          backgroundColor: theme.surface,
-          borderTopWidth: 1,
-          borderTopColor: theme.border,
-        }}
-      >
-        {props.onOpenDirections !== undefined ? (
-          <FxButton theme={theme} variant="soft" size="lg" icon="navigate" full onPress={props.onOpenDirections} accessibilityLabel={s.openDirections}>
-            {s.openDirections}
-          </FxButton>
-        ) : null}
-        <FxRow gap={MOBILE_V2_SPACING.md} align="stretch">
-          {props.onReportIncident !== undefined ? (
-            <View style={{ flex: 1 }}>
-              <FxButton theme={theme} variant="ghost" size="lg" icon="alert" full onPress={props.onReportIncident} accessibilityLabel={s.reportIncident}>
-                {s.reportIncident}
-              </FxButton>
-            </View>
-          ) : null}
-          {props.onArrived !== undefined ? (
-            <View style={{ flex: 1 }}>
-              <FxButton theme={theme} variant="primary" size="lg" icon="pin" full onPress={props.onArrived} disabled={props.isArriving === true} accessibilityLabel={s.arrived}>
-                {s.arrived}
-              </FxButton>
-            </View>
-          ) : null}
-        </FxRow>
-      </FxCol>
-    </View>
+    <HkScreen
+      theme={theme}
+      locale={props.locale}
+      style={props.style}
+      footer={directions === null && report === null && arrived === null ? undefined : (
+        <>
+          {arrived === null ? null : directions}
+          {(arrived ?? directions) === null ? report : <HkPair side={report} main={arrived ?? directions} />}
+        </>
+      )}
+    >
+      {trip.etaMin === null ? (
+        <HkCard theme={theme}>
+          <Text accessibilityRole="header" style={text.heading}>{trip.dest.name}</Text>
+          {distance === null ? null : <Text style={text.sub}>{distance}</Text>}
+          <HkFacts theme={theme} items={facts} />
+        </HkCard>
+      ) : (
+        <HkFigure
+          theme={theme}
+          label={s.arrivesIn}
+          value={formatMobileV2Eta(trip.etaMin, locale, { showLate: true })}
+          prose
+          sub={trip.dest.name}
+          right={distance === null ? undefined : (
+            <HkFacts theme={theme} items={[{ label: strings.trips.distance, value: distance, prose: true }]} />
+          )}
+        >
+          <HkFacts theme={theme} items={facts} />
+        </HkFigure>
+      )}
+      {mapStops !== null ? (
+        <View
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel={fill(s.mapTitle, { destination: trip.dest.name })}
+          style={{ height: 320, borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: theme.borderStrong }}
+        >
+          <MobileV2FxMap theme={theme} locale={props.locale} mini stops={mapStops} />
+        </View>
+      ) : null}
+    </HkScreen>
   );
 }

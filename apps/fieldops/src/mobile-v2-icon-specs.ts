@@ -105,6 +105,17 @@ export const MOBILE_V2_ICON_NAMES = [
   "lang",
   "lock",
   "megaphone",
+  "sliders",
+  "grid",
+  "cloud-off",
+  "upload",
+  "more",
+  "undo",
+  "backspace",
+  "building",
+  "edit",
+  "cup",
+  "sort-bay",
 ] as const;
 
 export type MobileV2IconName = (typeof MOBILE_V2_ICON_NAMES)[number];
@@ -114,6 +125,8 @@ export const MOBILE_V2_ICON_MIRRORS_RTL: ReadonlySet<MobileV2IconName> = new Set
   "arrow-left",
   "arrow-right",
   "chevron-right",
+  "undo",
+  "backspace",
 ]);
 
 export type MobileV2IconShape =
@@ -326,6 +339,17 @@ export const MOBILE_V2_ICONS: Readonly<Record<MobileV2IconName, MobileV2IconSpec
     PATH("M4 9v6h3l9 4V5L7 9H4z"),
     PATH("M18 9a3 3 0 010 6"),
   ],
+  sliders: [PATH("M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4M14 4v4M6 10v4M12 16v4")],
+  grid: [PATH("M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z")],
+  "cloud-off": [PATH("M18 10h-1.3A7 7 0 103 15.5M2 2l20 20M22.6 16.9A5 5 0 0018 10")],
+  upload: [PATH("M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12")],
+  more: [PATH("M5 12h.01M12 12h.01M19 12h.01")],
+  undo: [PATH("M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3")],
+  backspace: [PATH("M21 5H9l-7 7 7 7h12zM17 9l-6 6M11 9l6 6")],
+  building: [PATH("M3 21h18M5 21V7l8-4 8 4v14M9 9h.01M13 9h.01M9 13h.01M13 13h.01M9 17h.01M13 17h.01")],
+  edit: [PATH("M4 20l1-5L16 4l4 4L9 19zM13 7l4 4")],
+  cup: [PATH("M4 8h13v6a5 5 0 01-5 5H9a5 5 0 01-5-5zM17 9h2a2 2 0 010 5h-2M8 2v3M12 2v3")],
+  "sort-bay": [PATH("M12 3v7M12 10l-6 6M12 10l6 6M4 20h4M10 20h4M16 20h4")],
 });
 
 /**

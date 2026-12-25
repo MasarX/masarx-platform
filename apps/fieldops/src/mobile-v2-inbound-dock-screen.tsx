@@ -1,48 +1,30 @@
-// Mobile V2 Inbound Dock screen — pixel-faithful port of design source
-// flow-network-extras.jsx ScrInbound. Loader-side dock receiving view:
-// chrome hero (dock label + arrivals today + hint), then per-truck cards
-// with truck-icon disk, trip id mono, tone-coded stage chip, leg title,
-// vehicle/parcels/seal line, right-aligned ETA, and footer row with
-// driver/planned-arrive + tone-coded CTA hint ("Seal verify · gate-out",
-// "Wait for arrival", "Induct manifest").
-//
-// The stage chip and CTA come from the catalog by stage key; a row's own
-// `stageLabel` is shown only for a stage the catalog does not know (logged).
-// The screen does not embed business literals — list items + dock label are
-// pure props.
+// Trucks coming to this hub: the ones at the dock with the next step, then the
+// ones still on the road.
 
 import * as React from "react";
-import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { View, type StyleProp, type ViewStyle } from "react-native";
 
-import {
-  formatFieldOpsTemplate,
-  getStrings,
-  resolveDirectionForLocale,
-  resolveLocaleCode,
-  selectFieldOpsPluralForm,
-  type FieldOpsStrings,
-} from "./i18n";
+import type { FieldOpsStrings } from "./i18n";
 import { reportUncataloguedLabel } from "./mobile-debug";
-import { FxIcon } from "./mobile-v2-icon";
+import {
+  HkCard,
+  HkEmpty,
+  HkFacts,
+  HkLabel,
+  HkList,
+  HkRow,
+  HkScreen,
+  HkTile,
+  HkText as Text,
+  hkText,
+  useHkLocale,
+} from "./mobile-v2-hub-kit";
 import {
   formatMobileV2Eta,
-  formatMobileV2Number,
-  formatMobileV2ParcelCount,
   formatMobileV2WallClock,
 } from "./mobile-v2-ops-helpers";
-import { FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
-import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_RADII,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
-
-const Text = createFieldOpsText(NativeText);
+import { FxButton, FxChip, FxLtrText } from "./mobile-v2-primitives";
+import type { MobileV2Theme } from "./mobile-v2-themes";
 
 export type MobileV2InboundStage = "in-transit" | "arrived" | "gate-out";
 
@@ -73,321 +55,110 @@ export interface MobileV2InboundDockScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-const STAGE_TONE: Readonly<Record<MobileV2InboundStage, "info" | "warning" | "success">> = Object.freeze({
-  "in-transit": "info",
-  arrived: "warning",
-  "gate-out": "success",
-});
-
-// Stage chip text by stage key; the row's own text only for an unknown stage.
-function stageChipLabel(truck: MobileV2InboundTruck, strings: FieldOpsStrings): string {
-  const label: string | undefined = strings.trips.stage[truck.stage];
-  if (label !== undefined) return label;
-  reportUncataloguedLabel("inbound_dock_stage", truck.stage);
-  return truck.stageLabel;
-}
-
-// Next-step CTA by stage key; "arrived" reuses the receive sheet's action.
-function stageCtaLabel(stage: MobileV2InboundStage, strings: FieldOpsStrings): string {
-  const stageKey: string = stage;
-  switch (stage) {
-    case "in-transit":
-      return strings.inboundDockScreen.stageCta["in-transit"];
-    case "arrived":
-      return strings.receiveSheet.checkSealCta;
-    case "gate-out":
-      return strings.inboundDockScreen.stageCta["gate-out"];
-    default:
-      reportUncataloguedLabel("inbound_dock_stage_cta", stageKey);
-      return "";
+function dockStep(
+  truck: MobileV2InboundTruck,
+  strings: FieldOpsStrings,
+): { readonly status: string; readonly action: string } {
+  const stage: string = truck.stage;
+  if (stage === "arrived") {
+    return { status: strings.inboundDockScreen.arrived, action: strings.receiveSheet.checkSealCta };
   }
-}
-
-function formatTodayArrivals(
-  count: number,
-  displayLocale: string,
-  copy: FieldOpsStrings["inboundDockScreen"],
-): string {
-  const template = selectFieldOpsPluralForm(
-    copy,
-    "todayArrivals",
-    displayLocale,
-    count,
-  );
-  return formatFieldOpsTemplate(
-    template,
-    { count: formatMobileV2Number(count, displayLocale) },
-    displayLocale,
-  );
+  if (stage === "gate-out") {
+    return { status: strings.inboundDockScreen.unloading, action: strings.inboundDockScreen.stageCta["gate-out"] };
+  }
+  reportUncataloguedLabel("inbound_dock_stage", stage);
+  return { status: truck.stageLabel, action: "" };
 }
 
 export function MobileV2InboundDockScreen(
   props: MobileV2InboundDockScreenProps,
 ): React.ReactElement {
   const { theme, trucks } = props;
-  const themeCtx = useOptionalMobileV2Theme();
-  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
-  const locale = resolveLocaleCode(displayLocale);
-  const strings = getStrings(locale);
+  const { locale, strings, num, fill } = useHkLocale(props.locale);
   const copy = strings.inboundDockScreen;
-  const writingDirection = resolveDirectionForLocale(locale);
+  const text = hkText(theme);
+  const atDock = trucks.filter((t) => t.stage !== "in-transit");
+  const onTheWay = trucks.filter((t) => t.stage === "in-transit");
+  const planned = (t: MobileV2InboundTruck): string =>
+    fill(copy.driverPlannedArrive, {
+      driver: t.driver,
+      time: t.plannedArrive === "" ? "—" : formatMobileV2WallClock(t.plannedArrive, locale),
+    });
+
+  if (trucks.length === 0) {
+    return (
+      <HkScreen theme={theme} locale={props.locale} style={props.style}>
+        <HkEmpty theme={theme} icon="truck" title={copy.emptyTitle} body={copy.emptyBody} />
+      </HkScreen>
+    );
+  }
   return (
-    <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      <ScrollView
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["4xl"],
-          rowGap: MOBILE_V2_SPACING["3xl"],
-          paddingBottom: 96,
-        }}
-      >
-        {/* Chrome hero */}
-        <View
-          style={{
-            backgroundColor: theme.chrome,
-            borderRadius: MOBILE_V2_RADII.card,
-            padding: MOBILE_V2_SPACING["3xl"],
-          }}
-        >
-          <FxCol gap={4}>
-            <Text
-              style={{
-                fontSize: 11,
-                color: theme.onChrome,
-                opacity: 0.7,
-                letterSpacing: 0.6,
-                textTransform: "uppercase",
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {props.dockLabel}
-            </Text>
-            <Text
-              style={{
-                fontSize: 24,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                color: theme.onChrome,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {formatTodayArrivals(trucks.length, displayLocale, copy)}
-            </Text>
-            <Text
-              style={{
-                fontSize: 12,
-                color: theme.onChrome,
-                opacity: 0.7,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {copy.heroHint}
-            </Text>
-          </FxCol>
-        </View>
-
-        {/* Truck cards */}
-        <FxCol gap={MOBILE_V2_SPACING.xl}>
-          {trucks.map((tr) => {
-            const stageTone = STAGE_TONE[tr.stage];
-            const stageCta = stageCtaLabel(tr.stage, strings);
-            const stageLabel = stageChipLabel(tr, strings);
-            return (
-              <Pressable
-                key={tr.id}
-                onPress={() => props.onSelectTruck?.(tr.id)}
-                accessibilityRole="button"
-                accessibilityLabel={formatFieldOpsTemplate(
-                  copy.truckCardA11y,
-                  { id: tr.code ?? tr.id, action: stageCta },
-                  displayLocale,
-                )}
+    <HkScreen theme={theme} locale={props.locale} style={props.style}>
+      {atDock.length === 0 ? null : <HkLabel theme={theme}>{copy.atDock}</HkLabel>}
+      {atDock.map((t) => {
+        const step = dockStep(t, strings);
+        return (
+          <HkCard key={t.id} theme={theme} accent>
+            <View style={{ flexDirection: "row", alignItems: "center", columnGap: 12 }}>
+              <HkTile theme={theme} icon="truck" tone="accent" size={46} />
+              <View style={{ flex: 1, minWidth: 0, rowGap: 2, alignItems: "flex-start" }}>
+                <Text style={text.heading}>{t.leg}</Text>
+                <FxLtrText style={text.code}>{t.code ?? t.id}</FxLtrText>
+              </View>
+              <FxChip theme={theme} tone="success" dense>{step.status}</FxChip>
+            </View>
+            <HkFacts
+              theme={theme}
+              items={[
+                { label: copy.truck, value: t.vehicle },
+                { label: copy.parcels, value: num(t.totalParcels) },
+                ...(t.sealNo === null ? [] : [{ label: copy.seal, value: t.sealNo }]),
+              ]}
+            />
+            <Text style={text.sub}>{planned(t)}</Text>
+            {step.action === "" ? null : (
+              <FxButton
+                theme={theme}
+                variant="primary"
+                size="lg"
+                full
+                icon={t.stage === "arrived" ? "lock" : "package"}
+                onPress={() => props.onSelectTruck?.(t.id)}
+                accessibilityLabel={fill(copy.truckCardA11y, { id: t.code ?? t.id, action: step.action })}
               >
-                <FxCard theme={theme} padding={0}>
-                  {/* Body — design source FxRow uses the default center
-                      cross-axis alignment, so the truck-icon disk and the
-                      ETA column sit centered against the multi-line middle
-                      content (not pinned to the top). */}
-                  <View style={{ paddingHorizontal: 14, paddingVertical: 12 }}>
-                    <FxRow gap={MOBILE_V2_SPACING["2xl"]}>
-                      <View
-                        style={{
-                          width: 42,
-                          height: 42,
-                          borderRadius: 11,
-                          backgroundColor: theme.surfaceAlt,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <FxIcon name="truck" size={20} color={theme.muted} />
-                      </View>
-                      <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                        <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                          <FxLtrText
-                            style={{
-                              fontSize: 11,
-                              color: theme.muted,
-                              fontFamily: MOBILE_V2_FONT_MONO,
-                              fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                            }}
-                            numberOfLines={1}
-                          >
-                            {tr.code ?? tr.id}
-                          </FxLtrText>
-                          <FxChip theme={theme} tone={stageTone} dense>
-                            {stageLabel}
-                          </FxChip>
-                        </FxRow>
-                        <Text
-                          style={{
-                            fontSize: 13.5,
-                            fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                            marginTop: 2,
-                            color: theme.ink,
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            writingDirection,
-                          }}
-                          numberOfLines={2}
-                        >
-                          {tr.leg}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            color: theme.muted,
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            writingDirection,
-                          }}
-                          // Design canvas ScrInbound wraps the
-                          // vehicle/parcels/seal line to a second
-                          // visual line at narrow card widths (e.g.
-                          // "TR-8821 · 412 parcels · seal SEAL-44102"
-                          // breaks before the seal id). Allow up to 2
-                          // lines instead of truncating with ellipsis
-                          // so impl mirrors design wrap behavior.
-                          numberOfLines={2}
-                        >
-                          {formatFieldOpsTemplate(
-                            copy.truckMeta,
-                            {
-                              vehicle: tr.vehicle,
-                              parcels: formatMobileV2ParcelCount(tr.totalParcels, displayLocale),
-                              seal: tr.sealNo ?? strings.stop.parcelStatus.pending,
-                            },
-                            displayLocale,
-                          )}
-                        </Text>
-                      </FxCol>
-                      <FxCol gap={2} style={{ alignItems: "flex-end" }}>
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            color: theme.muted,
-                            fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                            letterSpacing: 0.6,
-                            textTransform: "uppercase",
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            writingDirection,
-                          }}
-                        >
-                          {strings.trips.eta}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 13,
-                            fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                            color: theme.ink,
-                            fontFamily: MOBILE_V2_FONT_MONO,
-                            writingDirection,
-                          }}
-                        >
-                          {tr.etaMin === null ? "—" : formatMobileV2Eta(tr.etaMin, displayLocale, { showLate: true })}
-                        </Text>
-                      </FxCol>
-                    </FxRow>
-                  </View>
-
-                  {/* Footer hint row */}
-                  <View
-                    style={{
-                      paddingHorizontal: 14,
-                      paddingVertical: 8,
-                      backgroundColor: theme.surfaceAlt,
-                      borderTopColor: theme.border,
-                      borderTopWidth: 1,
-                      borderBottomLeftRadius: MOBILE_V2_RADII.card - 1,
-                      borderBottomRightRadius: MOBILE_V2_RADII.card - 1,
-                    }}
-                  >
-                    <FxRow justify="space-between" align="center">
-                      <Text
-                        style={{
-                          fontSize: 11,
-                          color: theme.muted,
-                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                          fontFamily: MOBILE_V2_FONT_SANS,
-                          flex: 1,
-                          minWidth: 0,
-                          writingDirection,
-                        }}
-                        numberOfLines={1}
-                      >
-                        {formatFieldOpsTemplate(
-                          copy.driverPlannedArrive,
-                          { driver: tr.driver, time: tr.plannedArrive === "" ? "—" : formatMobileV2WallClock(tr.plannedArrive, displayLocale) },
-                          displayLocale,
-                        )}
-                      </Text>
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          color: theme.accent,
-                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                          fontFamily: MOBILE_V2_FONT_SANS,
-                          writingDirection,
-                        }}
-                      >
-                        {formatFieldOpsTemplate(copy.ctaWithArrow, { cta: stageCta }, displayLocale)}
-                      </Text>
-                    </FxRow>
-                  </View>
-                </FxCard>
-              </Pressable>
-            );
-          })}
-
-          {trucks.length === 0 ? (
-            <FxCard theme={theme} padding={20}>
-              <FxCol gap={MOBILE_V2_SPACING.sm} style={{ alignItems: "center" }}>
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                >
-                  {copy.emptyTitle}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                >
-                  {copy.emptyBody}
-                </Text>
-              </FxCol>
-            </FxCard>
-          ) : null}
-        </FxCol>
-      </ScrollView>
-    </View>
+                {step.action}
+              </FxButton>
+            )}
+          </HkCard>
+        );
+      })}
+      {onTheWay.length === 0 ? null : (
+        <>
+          <HkLabel theme={theme}>{copy.onTheWay}</HkLabel>
+          <HkList theme={theme}>
+            {onTheWay.map((t) => (
+              <HkRow
+                key={t.id}
+                theme={theme}
+                lead={<HkTile theme={theme} icon="truck" />}
+                title={t.leg}
+                sub={t.code ?? t.id}
+                subCode
+                below={<Text style={text.sub}>{planned(t)}</Text>}
+                right={(
+                  <Text style={{ ...text.title, fontSize: 13, color: t.etaMin !== null && t.etaMin < 0 ? theme.warning : theme.ink }}>
+                    {t.etaMin === null
+                      ? strings.trips.stage["in-transit"]
+                      : t.etaMin > 0
+                        ? fill(copy.arrivesIn, { time: formatMobileV2Eta(t.etaMin, locale) })
+                        : formatMobileV2Eta(t.etaMin, locale, { showLate: true })}
+                  </Text>
+                )}
+              />
+            ))}
+          </HkList>
+        </>
+      )}
+    </HkScreen>
   );
 }

@@ -1,27 +1,24 @@
-// Mobile V2 Rider Today screen — pixel-faithful port of design source
-// flow-extras.jsx ScrRiderToday. Bike rider home: chrome hero (earnings
-// today + trip count + rating + shift duration), active ticket card
-// with pickup→drop vertical timeline, navigate + comm action row, and
-// "Up next" queue list. All values arrive as props (no synthetic data).
+// Rider home: earnings today, the order being delivered and what comes next.
 
 import * as React from "react";
-import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { View, type StyleProp, type ViewStyle } from "react-native";
 
-import { getStrings, resolveLocaleCode } from "./i18n";
-import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow, FxSectionHead } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
-import type { MobileV2IconName } from "./mobile-v2-icon-specs";
-import { formatMobileV2CurrencyCompact, formatMobileV2Number, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
+import { selectFieldOpsPluralForm } from "./i18n";
 import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
-
-const Text = createFieldOpsText(NativeText);
+  HkCard,
+  HkLabel,
+  HkList,
+  HkRow,
+  HkScreen,
+  HkTile,
+  HkText as Text,
+  hkText,
+  useHkLocale,
+} from "./mobile-v2-hub-kit";
+import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { formatMobileV2CurrencyCompact, formatMobileV2Eta, resolveMobileV2CurrencySymbol } from "./mobile-v2-ops-helpers";
+import { FxButton, FxChip, FxLtrText } from "./mobile-v2-primitives";
+import type { MobileV2Theme } from "./mobile-v2-themes";
 
 export type MobileV2RiderTicketKind = "food" | "pharmacy" | "parcel";
 export type MobileV2RiderTicketStatus = "active" | "queued";
@@ -57,19 +54,6 @@ export interface MobileV2RiderTodayScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-// Design `ScrRiderToday` (flow-extras.jsx:932) stacks sections as direct
-// siblings inside a single `<div style={{padding:16}}>` with NO inter-section
-// gap — all section spacing comes from the design `FxSectionHead`'s own
-// `padding:'14px 16px 6px'` (_kit.jsx:367). The impl `FxSectionHead`
-// primitive carries only a small symmetric `paddingVertical`, so the screen
-// re-applies the full design inset locally and drops the ScrollView rowGap
-// (was rowGap:14 + the primitive's pad → cumulative +4/+16/+20/+32 dY drift).
-const SECTION_HEAD_INSET = {
-  paddingTop: MOBILE_V2_SPACING["3xl"],
-  paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-  paddingBottom: MOBILE_V2_SPACING.md,
-} as const;
-
 function resolveKindIcon(kind: MobileV2RiderTicketKind): MobileV2IconName {
   switch (kind) {
     case "food":
@@ -82,372 +66,124 @@ function resolveKindIcon(kind: MobileV2RiderTicketKind): MobileV2IconName {
   }
 }
 
+function OrderPoint(props: {
+  readonly theme: MobileV2Theme;
+  readonly place: string;
+  readonly note: string;
+  readonly drop?: boolean;
+}): React.ReactElement {
+  const text = hkText(props.theme);
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", columnGap: 12 }}>
+      <View
+        style={{
+          width: 12,
+          height: 12,
+          flexShrink: 0,
+          borderRadius: props.drop === true ? 3 : 6,
+          backgroundColor: props.drop === true ? props.theme.accent : props.theme.success,
+        }}
+      />
+      <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
+        <Text style={text.title}>{props.place}</Text>
+      </View>
+      <Text style={text.sub}>{props.note}</Text>
+    </View>
+  );
+}
+
 export function MobileV2RiderTodayScreen(
   props: MobileV2RiderTodayScreenProps,
 ): React.ReactElement {
   const { theme, active, upcoming } = props;
-  const t = getStrings(resolveLocaleCode(props.locale)).riderToday;
+  const { locale, strings, num, fill } = useHkLocale(props.locale);
+  const t = strings.riderToday;
+  const text = hkText(theme);
   const currency = props.currency ?? "SAR";
-  // Currency symbol resolved through the centralized formatter (SAR → ﷼)
-  // — the canonical FieldOps Mobile V2 design symbol. No per-screen
-  // currency-word override; production cutover keeps it row-driven via
-  // `mobile_wallet_locale_policy`.
-  const currencyLabel = resolveMobileV2CurrencySymbol(currency);
+  const symbol = resolveMobileV2CurrencySymbol(currency);
+  const shift = /^(\d+)h (\d+)m$/.exec(props.shiftDuration);
+  const shiftTime = shift === null ? props.shiftDuration : formatMobileV2Eta(Number(shift[1]) * 60 + Number(shift[2]), locale);
+  const kind = (ticket: MobileV2RiderTicket): string => t.kind[ticket.kind] ?? ticket.kind;
 
   return (
-    <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      {/* No rowGap: section spacing is owned by each FxSectionHead's inset
-          (SECTION_HEAD_INSET) to mirror the design's sibling-stacked layout
-          inside a single `padding:16` container. */}
-      <ScrollView
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["4xl"],
-          paddingBottom: 96,
-        }}
-      >
-        {/* In-body header strip stripped — the gallery / host ScreenShell now
-            renders the title ("Hello, <name>") and subtitle (Bike · employeeId
-            · online/offline) via FxAppBar. The online-indicator chip used to
-            live here:
-
-              <FxChip
-                theme={theme}
-                tone={props.online ? "success" : "neutral"}
-                icon={props.online ? "check" : "wifi-off"}
-                dense
-              >
-                {props.online ? "Online" : "Offline"}
-              </FxChip>
-
-            The host should re-surface that via the AppBar `right` prop. */}
-
-        {/* Earnings chrome hero */}
-        <View
-          style={{
-            backgroundColor: theme.chrome,
-            borderRadius: 14,
-            padding: 14,
-          }}
-        >
-          <FxRow justify="space-between" align="flex-start">
-            <FxCol gap={MOBILE_V2_SPACING.xs} style={{ flex: 1, minWidth: 0 }}>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.onChrome,
-                  opacity: 0.6,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                {t.earningsToday}
-              </Text>
-              {/* Single LTR-pinned run: value then currency symbol. A
-                  two-Text FxRow whose trailing child is the strong-RTL
-                  rial sign ﷼ (U+FDFC) resolves RTL and renders symbol-first.
-                  Collapsing to one FxLtrText with nested styled spans keeps
-                  the design's value-then-symbol order on web and native. */}
-              <FxLtrText
-                style={{
-                  fontSize: 32,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  color: theme.onChrome,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  letterSpacing: -0.5,
-                }}
-              >
-                {formatMobileV2Number(props.earningsToday, props.locale)}
-                <Text
-                  style={{
-                    fontSize: 14,
-                    color: theme.onChrome,
-                    opacity: 0.6,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.regular,
-                    letterSpacing: 0,
-                  }}
-                >
-                  {`  ${currencyLabel}`}
-                </Text>
-              </FxLtrText>
-              <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.md }}>
-                <FxChip theme={theme} dense mono>
-                  {t.trips.replace("{count}", formatMobileV2Number(props.tripsCompleted, props.locale))}
-                </FxChip>
-                <FxChip theme={theme} tone="info" dense mono icon="star">
-                  {`${formatMobileV2Number(props.rating, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}★`}
-                </FxChip>
-              </FxRow>
-            </FxCol>
-            <FxCol gap={MOBILE_V2_SPACING.sm} style={{ alignItems: "flex-end" }}>
-              <FxIcon name="bike" size={28} color={theme.onChrome} />
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.onChrome,
-                  opacity: 0.7,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                }}
-              >
-                {props.shiftDuration}
-              </Text>
-            </FxCol>
-          </FxRow>
-        </View>
-
-        {/* Active ticket — Express chip uses canonical `bolt` icon per
-            design canvas s-rider-today (flow-extras.jsx:952). Impl
-            previously fell back to `sparkle`; catalog entry for
-            `bolt` added 2026-05-13 in `mobile-v2-icon-specs.ts`. */}
-        <FxSectionHead
-          theme={theme}
-          label={t.activeTicket}
-          style={SECTION_HEAD_INSET}
-          right={
-            <FxChip theme={theme} tone="accent" icon="bolt" dense>
-              {t.express}
+    <HkScreen theme={theme} locale={props.locale} style={props.style}>
+      <HkCard theme={theme}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", columnGap: 10 }}>
+          <View style={{ flex: 1, minWidth: 0, rowGap: 5, alignItems: "flex-start" }}>
+            <Text style={text.label}>{t.earningsToday}</Text>
+            {/* One left-to-right run keeps the amount before the currency sign. */}
+            <FxLtrText style={{ ...text.value, fontSize: 32, lineHeight: 40 }}>
+              {num(props.earningsToday)}
+              <Text style={{ color: theme.muted, fontSize: 16 }}>{` ${symbol}`}</Text>
+            </FxLtrText>
+            {props.shiftDuration === "" ? null : (
+              <Text style={text.sub}>{fill(t.onlineFor, { time: shiftTime })}</Text>
+            )}
+          </View>
+          <View style={{ rowGap: 6, alignItems: "flex-end" }}>
+            <FxChip theme={theme} dense>
+              {fill(selectFieldOpsPluralForm(t, "tripCount", locale, props.tripsCompleted), { count: num(props.tripsCompleted) })}
             </FxChip>
-          }
-        />
-        {active !== null ? (
-          <FxCard theme={theme} accent>
-            <FxRow justify="space-between" align="flex-start">
-              <FxCol gap={3} style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.accent,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    letterSpacing: 0.6,
-                    textTransform: "uppercase",
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {active.id} · {t.kind[active.kind] ?? active.kind}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 16,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {active.vendor}
-                </Text>
-              </FxCol>
-              {/* Pin the payout run LTR so the `+` sign and amount stay
-                  before the strong-RTL rial sign ﷼ (U+FDFC) on web and native. */}
-              <FxLtrText
-                style={{
-                  fontSize: 18,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  color: theme.success,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                }}
-              >
-                {`+${formatMobileV2Number(active.payout, props.locale)} ${currencyLabel}`}
-              </FxLtrText>
-            </FxRow>
+            {props.rating > 0 ? (
+              <FxChip theme={theme} tone="info" dense icon="star">
+                {num(Math.round(props.rating * 10) / 10)}
+              </FxChip>
+            ) : null}
+          </View>
+        </View>
+      </HkCard>
 
-            {/* Pickup → drop vertical timeline */}
-            <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="flex-start" style={{ marginTop: MOBILE_V2_SPACING["3xl"] }}>
-              <FxCol gap={MOBILE_V2_SPACING.sm} style={{ alignItems: "center", paddingTop: 4 }}>
-                <View
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: 5,
-                    backgroundColor: theme.success,
-                  }}
-                />
-                <View
-                  style={{
-                    width: 2,
-                    minHeight: 30,
-                    flex: 1,
-                    backgroundColor: theme.border,
-                  }}
-                />
-                <View
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: 2,
-                    backgroundColor: theme.danger,
-                  }}
-                />
-              </FxCol>
-              <FxCol gap={MOBILE_V2_SPACING["3xl"]} style={{ flex: 1 }}>
-                <FxCol gap={2}>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      letterSpacing: 0.6,
-                      textTransform: "uppercase",
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {t.pickupEta}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {active.pickup}
-                  </Text>
-                </FxCol>
-                <FxCol gap={2}>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      letterSpacing: 0.6,
-                      textTransform: "uppercase",
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {t.dropEta.replace("{minutes}", formatMobileV2Number(active.etaMin, props.locale))}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {active.drop}
-                  </Text>
-                  {active.cod > 0 ? (
-                    <FxChip theme={theme} tone="accent" dense icon="cash" mono>
-                      {t.collect.replace("{amount}", () => formatMobileV2CurrencyCompact(active.cod, currency, { locale: props.locale }))}
-                    </FxChip>
-                  ) : null}
-                </FxCol>
-              </FxCol>
-            </FxRow>
+      {active === null ? (
+        <HkList theme={theme}>
+          <HkRow theme={theme} lead={<HkTile theme={theme} icon="bike" />} title={t.noActive} sub={t.noActiveBody} />
+        </HkList>
+      ) : (
+        <HkCard theme={theme} accent>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", columnGap: 10 }}>
+            <Text style={{ ...text.label, color: theme.accent, flexShrink: 1 }}>{fill(t.activeTicket, { kind: kind(active) })}</Text>
+            <FxLtrText style={{ ...text.value, fontSize: 18, lineHeight: 24, color: theme.success }}>
+              {`+${num(active.payout)} ${symbol}`}
+            </FxLtrText>
+          </View>
+          <View style={{ rowGap: 2, alignItems: "flex-start" }}>
+            <Text style={{ ...text.heading, fontSize: 19, lineHeight: 26 }}>{active.vendor}</Text>
+            <FxLtrText style={text.code}>{active.id}</FxLtrText>
+          </View>
+          <OrderPoint theme={theme} place={active.pickup} note={t.pickupEta} />
+          <OrderPoint theme={theme} place={active.drop} note={fill(t.dropEta, { minutes: num(active.etaMin) })} drop />
+          {active.cod > 0 ? (
+            <FxChip theme={theme} tone="warning" icon="cash">
+              {fill(t.collect, { amount: formatMobileV2CurrencyCompact(active.cod, currency, { locale }) })}
+            </FxChip>
+          ) : null}
+          <FxButton theme={theme} variant="primary" size="lg" full icon="navigate" onPress={props.onNavigatePickup}>
+            {t.navigatePickup}
+          </FxButton>
+        </HkCard>
+      )}
 
-            <FxRow gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING["2xl"] }}>
-              <FxButton
+      {upcoming.length === 0 ? null : (
+        <>
+          <HkLabel theme={theme}>{t.upNext}</HkLabel>
+          <HkList theme={theme}>
+            {upcoming.map((ticket) => (
+              <HkRow
+                key={ticket.id}
                 theme={theme}
-                variant="primary"
-                size="md"
-                full
-                icon="navigate"
-                onPress={props.onNavigatePickup}
-                accessibilityLabel={t.navigatePickup}
-                style={{ flex: 1 }}
-              >
-                {t.navigatePickup}
-              </FxButton>
-            </FxRow>
-          </FxCard>
-        ) : (
-          <FxCard theme={theme} padding={20}>
-            <Text
-              style={{
-                fontSize: 13,
-                color: theme.muted,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                textAlign: "center",
-              }}
-            >
-              {t.noActive}
-            </Text>
-          </FxCard>
-        )}
-
-        {/* Up next */}
-        <FxSectionHead
-          theme={theme}
-          label={t.upNext}
-          style={SECTION_HEAD_INSET}
-        />
-        <FxCol gap={MOBILE_V2_SPACING.md}>
-          {upcoming.map((tk) => (
-            <View
-              key={tk.id}
-              style={{
-                backgroundColor: theme.surface,
-                borderColor: theme.border,
-                borderWidth: 1,
-                borderRadius: 12,
-                paddingVertical: MOBILE_V2_SPACING.xl,
-                paddingHorizontal: MOBILE_V2_SPACING["2xl"],
-              }}
-            >
-              <FxRow gap={MOBILE_V2_SPACING.xl} align="center">
-                <View
-                  style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: 8,
-                    backgroundColor: theme.accentSoft,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <FxIcon name={resolveKindIcon(tk.kind)} size={13} color={theme.accent} />
-                </View>
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 12.5,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                    numberOfLines={1}
-                  >
-                    {tk.vendor}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                    numberOfLines={1}
-                  >
-                    {tk.pickup} → {tk.drop}
-                  </Text>
-                </FxCol>
-                <FxCol gap={2} style={{ alignItems: "flex-end" }}>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      color: theme.success,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                    }}
-                  >
-                    +{formatMobileV2Number(tk.payout, props.locale)}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                    }}
-                  >
-                    {t.etaApprox.replace("{minutes}", formatMobileV2Number(tk.etaMin, props.locale))}
-                  </Text>
-                </FxCol>
-              </FxRow>
-            </View>
-          ))}
-        </FxCol>
-      </ScrollView>
-    </View>
+                lead={<HkTile theme={theme} icon={resolveKindIcon(ticket.kind)} tone="accent" />}
+                title={ticket.vendor}
+                sub={fill(t.route, { pickup: ticket.pickup, drop: ticket.drop })}
+                right={(
+                  <View style={{ alignItems: "flex-end", rowGap: 2 }}>
+                    <FxLtrText style={{ ...text.value, color: theme.success }}>{`+${num(ticket.payout)}`}</FxLtrText>
+                    <Text style={text.sub}>{fill(t.etaApprox, { minutes: num(ticket.etaMin) })}</Text>
+                  </View>
+                )}
+              />
+            ))}
+          </HkList>
+        </>
+      )}
+    </HkScreen>
   );
 }
