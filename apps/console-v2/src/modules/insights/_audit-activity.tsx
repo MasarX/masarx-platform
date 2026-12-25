@@ -12,9 +12,9 @@ import { exportAuditEvents, verifyAuditTrail, type AuditEvent, type AuditTrailCh
 import { CAP } from '@/lib/capabilities';
 import { fill, useI18n } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
-import { useAuditEventOptions, useAuditEvents } from '@/lib/queries';
 import { AuditEntry } from './_audit-entry';
 import { useActivityFilters, type ActivityFilters } from './_audit-filters';
+import { useAuditEventOptions, useAuditEvents } from './_audit-queries';
 import { auditCsv, useAuditWords } from './_audit-words';
 import { CodeValue } from './_cells';
 import { usePersonName } from './_people';
