@@ -128,24 +128,46 @@ function isResource<R>(source: ResourceSource | RowsSource<R>): source is Resour
   return "resource" in source;
 }
 
+const PREFS_CHANGED = "masarx:list-prefs";
+/** Used when the browser blocks storage, so a choice still lasts for the visit. */
+const unsavedPrefs = new Map<string, string>();
+
+function readStoredPrefs(key: string): string | null {
+  const unsaved = unsavedPrefs.get(key);
+  if (unsaved !== undefined) return unsaved;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function subscribeToPrefs(notify: () => void) {
+  window.addEventListener("storage", notify);
+  window.addEventListener(PREFS_CHANGED, notify);
+  return () => {
+    window.removeEventListener("storage", notify);
+    window.removeEventListener(PREFS_CHANGED, notify);
+  };
+}
+
 function usePrefs(id: string): [ListPrefs, (patch: Partial<ListPrefs>) => void] {
   const storageKey = `masarx.portal.list.${id}`;
-  const [prefs, setPrefs] = React.useState<ListPrefs>({});
-  React.useEffect(() => {
-    try {
-      setPrefs(parsePrefs(window.localStorage.getItem(storageKey)));
-    } catch {
-      // Storage can be blocked; the list still works with its defaults.
-    }
-  }, [storageKey]);
+  const raw = React.useSyncExternalStore(
+    subscribeToPrefs,
+    () => readStoredPrefs(storageKey),
+    () => null
+  );
+  const prefs = React.useMemo(() => parsePrefs(raw), [raw]);
   const update = (patch: Partial<ListPrefs>) => {
-    const next = { ...prefs, ...patch };
-    setPrefs(next);
+    const next = JSON.stringify({ ...prefs, ...patch });
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(next));
+      window.localStorage.setItem(storageKey, next);
+      unsavedPrefs.delete(storageKey);
     } catch {
-      // Same as above.
+      unsavedPrefs.set(storageKey, next);
     }
+    window.dispatchEvent(new Event(PREFS_CHANGED));
   };
   return [prefs, update];
 }
