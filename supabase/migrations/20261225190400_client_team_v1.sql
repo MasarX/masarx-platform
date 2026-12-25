@@ -502,6 +502,10 @@ BEGIN
   END IF;
 
   IF v_existing.id IS NOT NULL AND v_existing.organization_id IS DISTINCT FROM v_target_org_id THEN
+    -- Only a platform account learns that the address is in use elsewhere.
+    IF v_actor.access_scope_type IS DISTINCT FROM 'platform' THEN
+      RAISE EXCEPTION 'tenant_user_invite:email_unavailable' USING ERRCODE = '23505';
+    END IF;
     RAISE EXCEPTION 'tenant_user_invite_apply_v1 email % already belongs to another organization', v_email
       USING ERRCODE = '23505';
   END IF;
@@ -513,6 +517,9 @@ BEGIN
      LIMIT 1;
 
     IF v_existing.id IS NOT NULL AND v_existing.organization_id IS DISTINCT FROM v_target_org_id THEN
+      IF v_actor.access_scope_type IS DISTINCT FROM 'platform' THEN
+        RAISE EXCEPTION 'tenant_user_invite:email_unavailable' USING ERRCODE = '23505';
+      END IF;
       RAISE EXCEPTION 'tenant_user_invite_apply_v1 auth user % already belongs to another organization', v_auth_user_id
         USING ERRCODE = '23505';
     END IF;

@@ -1002,11 +1002,7 @@ BEGIN
   SELECT ts.id, ts.organization_id, ts.client_id, ts.sender_id, ts.shipment_id, ts.expires_at
     INTO v_session
     FROM public.tracking_sessions ts
-   WHERE ts.status = 'active'
-     AND (ts.expires_at IS NULL OR ts.expires_at > workflow_now())
-     AND ts.token_hash = crypt(v_token, ts.token_hash)
-   ORDER BY ts.created_at DESC
-   LIMIT 1;
+   WHERE ts.id = public.tracking_session_id_v1(v_token);
 
   IF NOT FOUND THEN
     PERFORM public.public_tracking_log_event_v1('session', v_ip_hash, NULL, 'invalid_session');

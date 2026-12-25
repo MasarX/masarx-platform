@@ -346,6 +346,12 @@ DECLARE
   v_avg_total NUMERIC(18,2) := NULL;
   v_offer_count INTEGER := 0;
 BEGIN
+  IF NOT public.request_role_is_service_v1()
+     AND NOT public.user_has_resource_capability_v1('marketplace_offers', 'read') THEN
+    RAISE EXCEPTION 'marketplace_pricing_suggestion_v1 requires marketplace_offers.read'
+      USING ERRCODE = '42501';
+  END IF;
+
   WITH priced AS (
     SELECT
       o.supplier_organization_id,
@@ -363,11 +369,11 @@ BEGIN
   ), comparable AS (
     SELECT
       p.*,
-      (SELECT count(DISTINCT q.supplier_organization_id)
+      (SELECT count(DISTINCT q.supplier_organization_id) >= 3 AND count(*) >= 5
          FROM priced q
         WHERE q.currency = p.currency
           AND q.rate_basis IS NOT DISTINCT FROM p.rate_basis
-          AND q.amount ~ '^[0-9]{1,14}([.][0-9]+)?$') AS suppliers
+          AND q.amount ~ '^[0-9]{1,14}([.][0-9]+)?$') AS enough
       FROM priced p
      WHERE p.amount ~ '^[0-9]{1,14}([.][0-9]+)?$'
        AND (v_currency IS NULL OR p.currency = v_currency)
@@ -375,8 +381,8 @@ BEGIN
   SELECT c.currency, c.rate_basis, avg(c.amount::numeric), count(*)
     INTO v_currency, v_rate_basis, v_avg_total, v_offer_count
     FROM comparable c
-   -- With fewer than three suppliers an average would tell one company another one's price.
-   WHERE c.own OR c.suppliers >= 3
+   -- An average of fewer than five offers or three suppliers would tell one company another one's price.
+   WHERE c.own OR c.enough
    GROUP BY c.currency, c.rate_basis
    ORDER BY count(*) DESC, c.currency, c.rate_basis NULLS LAST
    LIMIT 1;

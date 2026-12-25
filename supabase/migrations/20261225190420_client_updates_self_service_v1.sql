@@ -452,7 +452,11 @@ BEGIN
       -- Resolver errors can contain request data. Persist only stable category codes.
       v_error := CASE
         WHEN v_credential_expired THEN 'credential_expired'
-        WHEN SQLERRM IN ('outbound_url_invalid', 'label_renderer_configuration_changed') THEN SQLERRM
+        WHEN SQLERRM IN (
+          'outbound_url_invalid', 'label_renderer_configuration_changed',
+          'outbound_provider_outside_organization', 'outbound_credential_not_allowed',
+          'outbound_credential_origin_mismatch'
+        ) THEN SQLERRM
         ELSE 'outbound_spec_resolution_failed'
       END;
       UPDATE public.outbound_calls oc

@@ -30,7 +30,7 @@ DECLARE
   v_offer public.marketplace_offers%ROWTYPE;
   v_request public.marketplace_requests%ROWTYPE;
   v_amount NUMERIC := NULL;
-  v_currency TEXT := 'SAR';
+  v_currency TEXT;
   v_requester_finance UUID;
   v_supplier_finance UUID;
   v_requester_finance_at TIMESTAMPTZ;
@@ -100,7 +100,14 @@ BEGIN
     NULLIF(v_award.award_terms->>'currency', ''),
     NULLIF(v_contract.terms->>'currency', ''),
     NULLIF(v_request.request_details->>'currency', ''),
-    'SAR'
+    (SELECT fe.currency
+       FROM public.finance_events fe
+      WHERE fe.organization_id = v_contract.requester_organization_id
+        AND fe.subject_type = 'marketplace_contract'
+        AND fe.subject_id = v_contract.id
+        AND fe.idempotency_key = format('marketplace:%s:requester:settlement', v_wp.id)
+      LIMIT 1),
+    public.organization_currency_v1(v_contract.requester_organization_id)
   );
 
   IF v_amount IS NULL OR v_amount <= 0 THEN

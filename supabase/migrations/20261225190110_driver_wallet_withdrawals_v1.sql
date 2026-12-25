@@ -107,14 +107,14 @@ REVOKE ALL ON FUNCTION public.compute_driver_wallet_summary_v1(uuid, uuid, text)
 GRANT EXECUTE ON FUNCTION public.compute_driver_wallet_summary_v1(uuid, uuid, text) TO service_role;
 
 -- V2 shows whole riyals. Round down, so the app never offers more than the wallet holds.
-CREATE OR REPLACE FUNCTION public.compute_fieldops_wallet_summary_v1(p_organization_id uuid, p_user_id uuid, p_currency text DEFAULT 'SAR'::text)
+CREATE OR REPLACE FUNCTION public.compute_fieldops_wallet_summary_v1(p_organization_id uuid, p_user_id uuid, p_currency text DEFAULT NULL::text)
 RETURNS jsonb
 LANGUAGE plpgsql
 STABLE SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp
 AS $function$
 DECLARE
-  v_currency TEXT := upper(NULLIF(btrim(COALESCE(p_currency, 'SAR')), ''));
+  v_currency TEXT := COALESCE(upper(NULLIF(btrim(p_currency), '')), public.shipment_create_currency_v1(p_organization_id));
   v_wallet JSONB;
   v_week_to_date NUMERIC := 0;
   v_breakdown JSONB := '[]'::jsonb;
@@ -168,6 +168,7 @@ BEGIN
     ) row;
 
   RETURN jsonb_build_object(
+    'currency', v_currency,
     'ledger_balance_sar', trunc((v_wallet->>'balance')::numeric)::int,
     'pending_withdrawal_sar', round((v_wallet->>'reserved_withdrawal')::numeric)::int,
     'available_sar', trunc((v_wallet->>'available')::numeric)::int,
@@ -193,6 +194,7 @@ DECLARE
   v_existing_request_id UUID;
   v_decision_id UUID;
   v_request_id UUID := gen_random_uuid();
+  v_currency TEXT;
   v_available_sar INT := 0;
   v_task_id UUID;
 BEGIN
@@ -213,8 +215,9 @@ BEGIN
     RAISE EXCEPTION 'request_fieldops_wallet_withdraw_v1: amount_sar must be > 0' USING ERRCODE = '22023';
   END IF;
 
+  v_currency := public.shipment_create_currency_v1(v_org);
   -- The same lock as ui_request_driver_wallet_withdrawal_v1 and the finance decision: one wallet, one writer.
-  PERFORM pg_advisory_xact_lock(hashtextextended(v_org::text || ':' || v_user_id::text || ':SAR', 0));
+  PERFORM pg_advisory_xact_lock(hashtextextended(v_org::text || ':' || v_user_id::text || ':' || v_currency, 0));
   PERFORM pg_advisory_xact_lock(hashtextextended(
     v_org::text || ':fieldops_wallet_withdraw:' || p_idempotency_key::text, 0
   ));
@@ -239,7 +242,7 @@ BEGIN
     );
   END IF;
 
-  v_available_sar := COALESCE((public.compute_fieldops_wallet_summary_v1(v_org, v_user_id, 'SAR')->>'available_sar')::int, 0);
+  v_available_sar := COALESCE((public.compute_fieldops_wallet_summary_v1(v_org, v_user_id, v_currency)->>'available_sar')::int, 0);
   IF p_amount_sar > v_available_sar THEN
     RAISE EXCEPTION 'request_fieldops_wallet_withdraw_v1: amount_sar % exceeds available balance %', p_amount_sar, v_available_sar
       USING ERRCODE = '22023';
@@ -256,6 +259,7 @@ BEGIN
     p_correlation_id      := p_idempotency_key,
     p_decision_inputs     := jsonb_strip_nulls(jsonb_build_object(
                                'amount_sar',           p_amount_sar,
+                               'currency',             v_currency,
                                'available_sar_before', v_available_sar,
                                'actor_user_id',        v_user_id
                              )),
@@ -270,7 +274,7 @@ BEGIN
     'actor_system', 'fieldops_mobile_v2',
     'context', jsonb_build_object('organization_id', v_org),
     'metadata', jsonb_build_object(
-      'requested_amount', p_amount_sar, 'currency', 'SAR', 'requested_by_user_id', v_user_id,
+      'requested_amount', p_amount_sar, 'currency', v_currency, 'requested_by_user_id', v_user_id,
       'request_only', TRUE, 'request_id', v_request_id, 'decision_log_id', v_decision_id)));
   -- The key may already belong to a request from the other wallet screen.
   IF NOT EXISTS (SELECT 1 FROM public.tasks t WHERE t.id = v_task_id
@@ -322,7 +326,7 @@ BEGIN
     );
   END IF;
 
-  v_wallet_summary := public.compute_fieldops_wallet_summary_v1(v_org, v_user_id, 'SAR');
+  v_wallet_summary := public.compute_fieldops_wallet_summary_v1(v_org, v_user_id);
 
   -- The finance task holds the outcome; the decision log only holds the first answer.
   SELECT jsonb_strip_nulls(jsonb_build_object(
@@ -333,6 +337,7 @@ BEGIN
            'request_id', COALESCE(t.metadata->>'request_id', t.id::text),
            'state', public.driver_withdrawal_state_v1(t),
            'amount_sar', round((t.metadata->>'requested_amount')::numeric)::int,
+           'currency', upper(t.metadata->>'currency'),
            'requested_at', t.created_at,
            'reason', CASE WHEN public.driver_withdrawal_state_v1(t) = 'rejected' THEN t.status_reason END,
            'payment_reference', t.metadata->>'payment_reference'
@@ -344,13 +349,14 @@ BEGIN
      AND tt.key = 'wallet_withdrawal_request'
      AND t.resource_type = 'user'
      AND t.resource_id = v_user_id
-     AND upper(t.metadata->>'currency') = 'SAR'
+     AND upper(t.metadata->>'currency') = v_wallet_summary->>'currency'
      AND COALESCE(t.metadata->>'requested_amount', '') ~ '^[0-9]+([.][0-9]+)?$'
    ORDER BY t.created_at DESC, t.id DESC
    LIMIT 1;
 
   RETURN jsonb_build_object(
     'wallet', jsonb_build_object(
+      'currency', v_wallet_summary->>'currency',
       'balance_sar', COALESCE((v_wallet_summary->>'available_sar')::int, 0),
       'week_to_date_sar', COALESCE((v_wallet_summary->>'week_to_date_sar')::int, 0),
       'posts_to_bank_label', 'Posts to bank Monday'

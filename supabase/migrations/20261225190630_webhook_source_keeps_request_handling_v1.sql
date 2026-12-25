@@ -182,12 +182,16 @@ BEGIN
   END;
 
   v_entry_template_id := public.resolve_active_workflow_template_ref_v1(v_entry_template_ref);
-  IF v_entry_template_id IS NULL THEN
+  IF v_entry_template_id IS NULL
+     OR NOT public.workflow_template_available_v1(
+       v_entry_template_id, v_source.organization_id, NULL, v_source.sender_id) THEN
     RAISE EXCEPTION 'repair_integration_plugin_webhook_policy_v1 could not resolve entry workflow template %', v_entry_template_ref;
   END IF;
 
   v_followup_template_id := public.resolve_active_workflow_template_ref_v1(v_followup_template_ref);
-  IF v_followup_template_id IS NULL THEN
+  IF v_followup_template_id IS NULL
+     OR NOT public.workflow_template_available_v1(
+       v_followup_template_id, v_source.organization_id, NULL, v_source.sender_id) THEN
     RAISE EXCEPTION 'repair_integration_plugin_webhook_policy_v1 could not resolve follow-up workflow template %', v_followup_template_ref;
   END IF;
 
@@ -434,12 +438,16 @@ BEGIN
       END;
 
       v_entry_template_id := public.resolve_active_workflow_template_ref_v1(v_entry_template_ref);
-      IF v_entry_template_id IS NULL THEN
+      IF v_entry_template_id IS NULL
+         OR NOT public.workflow_template_available_v1(
+           v_entry_template_id, v_source.organization_id, NULL, v_source.sender_id) THEN
         RETURN jsonb_build_object('ok', FALSE, 'reason', 'entry_workflow_template_not_found', 'template_ref', v_entry_template_ref);
       END IF;
 
       v_followup_template_id := public.resolve_active_workflow_template_ref_v1(v_followup_template_ref);
-      IF v_followup_template_id IS NULL THEN
+      IF v_followup_template_id IS NULL
+         OR NOT public.workflow_template_available_v1(
+           v_followup_template_id, v_source.organization_id, NULL, v_source.sender_id) THEN
         RETURN jsonb_build_object('ok', FALSE, 'reason', 'followup_workflow_template_not_found', 'template_ref', v_followup_template_ref);
       END IF;
 
