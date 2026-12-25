@@ -499,6 +499,8 @@ const messages: CatalogShape<typeof English> = {
     recipient: {
       recipientUnavailable: 'المستلم غير متاح',
       noRecipientOnThisShipment: 'لا يوجد مستلم لهذه الشحنة.',
+      missingRecipientEffect: 'لا يستطيع العميل فتح صفحة التتبع، ولا يجد السائق رقمًا للاتصال به.',
+      missingRecipientAction: 'لا يمكن إضافة مستلم من هنا. إذا لم تُستلم الشحنة من المرسل بعد، فألغِها وأنشئ شحنة جديدة تتضمن بيانات المستلم ومرجع عميل مختلفًا.',
       name: 'الاسم',
       phone: 'الهاتف',
       email: 'البريد الإلكتروني',

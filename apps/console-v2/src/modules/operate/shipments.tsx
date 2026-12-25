@@ -2728,6 +2728,8 @@ export function ShipmentContextPanel({
   // shipment. This keeps related data in the current workflow instead of
   // forcing raw table pages or route jumps.
   const directory = directoryOverride ?? directoryQuery.data?.rows?.[0] ?? null;
+  // Judged only once the directory row is in, so a loading panel never raises a false warning.
+  const missingRecipient = !shipment.recipient_id && directory != null && !directory.recipient_label;
   const destinationLabel = directory?.destination_city ?? shipment.destination_city;
   const queuedLabelJobCount = labelJobsBadgeQuery.data?.total ?? labelJobsBadgeQuery.data?.rows?.length ?? 0;
   const labelBadgeCount = Math.max(directory?.label_count ?? 0, queuedLabelJobCount);
@@ -2843,7 +2845,7 @@ export function ShipmentContextPanel({
     {
       id: 'recipient',
       label: t('shipments.common.recipient'),
-      count: 1,
+      count: missingRecipient ? 0 : 1,
       more: true,
       render: () => (
         <DeferredView load={loadShipmentTabs}>
@@ -2930,6 +2932,7 @@ export function ShipmentContextPanel({
           openTaskCount={directory?.active_task_count ?? 0}
           onEdit={onEdit}
           onOpenTasks={() => openSection('tasks')}
+          onOpenMissingRecipient={missingRecipient ? () => openSection('recipient') : undefined}
         />
       )}
     />

@@ -469,7 +469,17 @@ export function RecipientTab({ shipment }: { shipment: Shipment }) {
     );
   }
   if (recipient === undefined) return <StateView kind="loading" />;
-  if (!recipient) return <div className="state__hint">{t('shipments.recipient.noRecipientOnThisShipment')}</div>;
+  if (!recipientId) {
+    // No server function links a recipient to an existing shipment, so the note names what works today.
+    return (
+      <div className="shipment-panel__note" role="note">
+        <strong>{t('shipments.recipient.noRecipientOnThisShipment')}</strong>
+        <p>{t('shipments.recipient.missingRecipientEffect')}</p>
+        <p>{t('shipments.recipient.missingRecipientAction')}</p>
+      </div>
+    );
+  }
+  if (!recipient) return <StateView kind="empty" title={t('shipments.recipient.recipientUnavailable')} />;
   const rows: KvRow[] = [
     { key: 'name', label: t('shipments.recipient.name'), value: recipient.name, editable: true },
     { key: 'phone_number', label: t('shipments.recipient.phone'), value: recipient.phone_number, mono: true, editable: true },
