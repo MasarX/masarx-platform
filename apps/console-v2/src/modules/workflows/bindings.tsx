@@ -1789,6 +1789,7 @@ export function BindingsModule() {
       sortable: true,
       filterable: true,
       editable: true,
+      lookup: 'workflow_binding_status',
       render: (raw) => <BindingStatusChip status={String(raw ?? '')} />,
     },
   ];

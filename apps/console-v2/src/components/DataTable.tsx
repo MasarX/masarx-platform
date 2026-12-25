@@ -534,6 +534,8 @@ export function phoneSlots(
   return slots;
 }
 
+const DOUBLE_CLICK_MS = 250;
+
 export function DataTable<T extends Record<string, unknown> = Record<string, unknown>>(
   props: DataTableProps<T>
 ) {
@@ -1287,6 +1289,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     }
   }
 
+  const rowClickTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(rowClickTimer.current), []);
+
   function startInlineEdit(col: DataTableColumn<T>, row: T) {
     if (!col.editable || !onCellEdit) return;
     if (col.lookup) {
@@ -1397,6 +1402,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           isEditableCell
             ? (e) => {
                 e.stopPropagation();
+                window.clearTimeout(rowClickTimer.current);
                 startInlineEdit(c, r);
               }
             : undefined
@@ -1824,6 +1830,12 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           // Mirror the demo guard: don't trigger row-click on form/action interactions.
           const target = e.target as HTMLElement;
           if (isInteractiveRowTarget(target)) return;
+          window.clearTimeout(rowClickTimer.current);
+          // A double-click edits these cells, so wait for it before the row opens over the table.
+          if (!phoneRows && target.closest('td.is-editable')) {
+            if (e.detail < 2) rowClickTimer.current = window.setTimeout(() => onRowClick?.(r), DOUBLE_CLICK_MS);
+            return;
+          }
           onRowClick?.(r);
         }}
         onKeyDown={
