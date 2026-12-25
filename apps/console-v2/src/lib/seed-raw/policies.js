@@ -208,6 +208,10 @@ export const settings_versions = [
   // via the standard ladder (tenant scope row).
   { id: 'sv_380', category: 'tenant_phone_country_code', scope_type: 'global', scope_id: 'global', value: { iso_code: 'SA', e164_prefix: '+966' }, version: 1, status: 'active' },
 
+  { id: 'sv_381', category: 'organization_sign_in_policy', scope_type: 'global', scope_id: 'global', value: { allowed_email_domains: [] }, version: 1, status: 'active' },
+  { id: 'sv_382', category: 'shipment_created_notification_policy', scope_type: 'global', scope_id: 'global', value: { version: 1, enabled: true, channel: 'sms', priority: 80, max_retries: 3, message_template: 'Your shipment {{tracking_number}} is ready. Track it here: {{tracking_link}}' }, version: 1, status: 'active' },
+  { id: 'sv_383', category: 'comms_scheduling_policy', scope_type: 'global', scope_id: 'global', value: { version: 1, templates: {}, default_timezone: 'UTC' }, version: 1, status: 'active' },
+
   // ─── W30 (G7) KPI threshold policies ─────────────────────────────
   // Canonical thresholds for chip tone selection across operate/workflows
   // /platform/insights surfaces. Each surface reads its category via

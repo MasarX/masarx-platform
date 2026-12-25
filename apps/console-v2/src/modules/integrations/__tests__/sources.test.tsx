@@ -25,6 +25,7 @@ import { SourcesModule } from '@/modules/integrations/sources';
 import * as apiMod from '@/lib/api';
 import { consumeExternalIntakeSourceToken } from '@/lib/external-intake-token-handoff';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const SOURCE_ROWS: Array<Record<string, unknown>> = [
   {
@@ -208,8 +209,7 @@ function showEveryColumn(): void {
     'source_identifier', 'provider_type', 'mapping_config_id', 'enabled', 'lifecycle_state',
     'hmac_enabled', 'auth_token_masked', 'is_healthy', 'event_count_24h',
   ];
-  localStorage.setItem('console-v2.columns.webhook_sources', '1');
-  localStorage.setItem('demo-v2.view.webhook_sources', JSON.stringify({
+  localStorage.setItem(ownViewKey('webhook_sources'), JSON.stringify({
     activeViewId: 'default',
     views: { default: { name: 'Default', cols: Object.fromEntries(keys.map((key) => [key, { hidden: false }])) } },
   }));
@@ -595,7 +595,7 @@ describe('SourcesModule', () => {
 
       await user.click(await screen.findByRole('button', { name: /New intake source/ }));
       await waitFor(() => {
-        expect(screen.getByRole('spinbutton')).toHaveValue(1234);
+        expect(screen.getByRole('spinbutton', { name: /rate limit/i })).toHaveValue(1234);
       });
       fireEvent.change(screen.getByLabelText(/Intake source display name/i), { target: { value: 'First tenant API' } });
       fireEvent.change(screen.getByLabelText(/Intake source reference/i), { target: { value: 'first-tenant-api' } });
@@ -1652,6 +1652,8 @@ describe('SourcesModule', () => {
         hmac_enabled: true,
         hmac_auth_config_id: 'pac_hmac_ksa',
         hmac_header: 'x-msx-signature',
+        hmac_timestamp_header: 'x-timestamp',
+        hmac_tolerance_seconds: 120,
       }];
       return {
         ok: true,
@@ -1668,6 +1670,13 @@ describe('SourcesModule', () => {
     await user.selectOptions(screen.getByLabelText(/Intake source HMAC validation/i), 'hmac');
     await user.selectOptions(screen.getByLabelText(/Intake source HMAC credential/i), 'pac_hmac_ksa');
     await user.type(screen.getByLabelText(/Intake source HMAC signature header/i), 'x-msx-signature');
+    expect(screen.getByLabelText(/Timestamp tolerance/i)).toBeDisabled();
+    await user.type(screen.getByLabelText(/^Timestamp header/i), 'X-Timestamp');
+    fireEvent.change(screen.getByLabelText(/Timestamp tolerance/i), { target: { value: '0' } });
+    await user.click(screen.getByRole('button', { name: /^Create$/i }));
+    expect(await screen.findByText('Enter a timestamp tolerance from 1 to 86400 seconds.')).toBeInTheDocument();
+    expect(upsertSpy).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/Timestamp tolerance/i), { target: { value: '120' } });
     await user.click(screen.getByRole('button', { name: /^Create$/i }));
 
     await waitFor(() => {
@@ -1682,6 +1691,8 @@ describe('SourcesModule', () => {
       hmac_enabled: true,
       hmac_auth_config_id: 'pac_hmac_ksa',
       hmac_header: 'x-msx-signature',
+      hmac_timestamp_header: 'X-Timestamp',
+      hmac_tolerance_seconds: 120,
     }));
     expect(getSpy).toHaveBeenCalledWith('webhook_sources', 'whs_hmac_readback');
     expect(getSpy).toHaveBeenCalledWith('webhook_source_directory', 'whs_hmac_readback');

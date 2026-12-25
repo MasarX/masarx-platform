@@ -70,9 +70,12 @@ const CANONICAL_VISIBLE_LINKS = [
   { label: 'API request intake', routePath: '/insights/api-gateway', iconName: 'gauge' },
   { label: 'Support cases', routePath: '/support/cases', iconName: 'message' },
   { label: 'Organizations & requests', routePath: '/platform/organizations', iconName: 'building' },
+  { label: 'Tenants', routePath: '/platform/tenants', iconName: 'layers' },
   { label: 'Users', routePath: '/platform/users', iconName: 'user' },
   { label: 'Access control', routePath: '/platform/access', iconName: 'shield' },
   { label: 'Configuration', routePath: '/platform/config', iconName: 'settings' },
+  { label: 'Plan & billing', routePath: '/platform/subscription', iconName: 'wallet' },
+  { label: 'Plans & subscriptions', routePath: '/platform/plans', iconName: 'layers' },
   { label: 'Onboarding readiness', routePath: '/platform/onboarding-readiness', iconName: 'check' },
   { label: 'Mobile policies', routePath: '/platform/mobile-policy', iconName: 'shield' },
   { label: 'Label Designer & templates', routePath: '/platform/labels', iconName: 'file' },
@@ -84,6 +87,7 @@ const CANONICAL_VISIBLE_LINKS = [
   { label: 'All records', routePath: '/platform/records', iconName: 'database' },
   { label: 'Alerts', routePath: '/platform/alerts', iconName: 'bell' },
   { label: 'Feature flags', routePath: '/platform/feature-flags', iconName: 'flag' },
+  { label: 'Releases', routePath: '/platform/releases', iconName: 'history' },
 ] as const;
 
 const RAW_TABLE_LABELS = [
@@ -138,6 +142,8 @@ const PLATFORM_CLICK_TARGETS = [
   { label: 'Users', routePath: '/platform/users' },
   { label: 'Access control', routePath: '/platform/access' },
   { label: 'Configuration', routePath: '/platform/config' },
+  { label: 'Plan & billing', routePath: '/platform/subscription' },
+  { label: 'Plans & subscriptions', routePath: '/platform/plans' },
   { label: 'Onboarding readiness', routePath: '/platform/onboarding-readiness' },
   { label: 'Mobile policies', routePath: '/platform/mobile-policy' },
   { label: 'Label Designer & templates', routePath: '/platform/labels' },
@@ -149,6 +155,7 @@ const PLATFORM_CLICK_TARGETS = [
   { label: 'All records', routePath: '/platform/records' },
   { label: 'Alerts', routePath: '/platform/alerts' },
   { label: 'Feature flags', routePath: '/platform/feature-flags' },
+  { label: 'Releases', routePath: '/platform/releases' },
 ] as const;
 
 function escapeRegExp(value: string): string {

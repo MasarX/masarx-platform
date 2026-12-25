@@ -131,7 +131,6 @@ export interface DispatchRefreshSnapshot {
   runDirectory: RouteRunDirectoryRow[];
   runAssignments: RouteRunAssignmentRow[];
   runAssignmentEvents: RouteRunAssignmentEventRow[];
-  routeStopTasks: RouteStopTaskRow[];
   activeRouteStopTasks: RouteStopTaskRow[];
 }
 
@@ -319,6 +318,10 @@ export interface RouteRunDirectoryRow extends Record<string, unknown> {
   driver_label?: string | null;
   vehicle_label?: string | null;
   stop_count?: number;
+  /** Stops scanned onto the run. Missing or null when the reader cannot see the run's stops. */
+  loaded_stop_count?: number | null;
+  /** Stops with a result. Missing or null when the reader cannot see the run's stops. */
+  closed_stop_count?: number | null;
   cod_total?: number;
   assignment_id?: string | null;
   assignment_status?: string | null;

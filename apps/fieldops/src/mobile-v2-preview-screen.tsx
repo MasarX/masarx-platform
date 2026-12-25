@@ -518,6 +518,7 @@ import {
   useFieldopsReturnsRpc,
   useFieldopsRouteRpc,
   useFieldopsSettlementsRpc,
+  useFieldopsTenantCurrency,
   useFieldopsSignCashDropMutation,
   useFieldopsSortationRpc,
   useFieldopsStopDetailRpc,
@@ -771,7 +772,7 @@ const EMPTY_MOBILE_V2_RETURNS: MobileV2ReturnsEnvelope = Object.freeze({
 });
 const EMPTY_MOBILE_V2_HUB_PICKUP: ReadonlyArray<MobileV2HubPickupQueueItem> = Object.freeze([]);
 const EMPTY_MOBILE_V2_HOLD: ReadonlyArray<MobileV2HoldItem> = Object.freeze([]);
-// #600: no fixture data; the currency is the app default label.
+// #600: no fixture data.
 const EMPTY_MOBILE_V2_RIDER_TODAY: MobileV2RiderTodayEnvelope = MOBILE_V2_EMPTY_RIDER_TODAY;
 const EMPTY_MOBILE_V2_SUPERVISOR_QUEUE: MobileV2SupervisorQueueEnvelope = Object.freeze({
   supervisorName: "",
@@ -1873,6 +1874,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   // `mobile-today` / route wiring.
   const loaderTodayRpc = useFieldopsLoaderTodayRpc({ fallback: MOBILE_V2_PREVIEW_LOADER_TODAY });
   const liveLoaderToday = loaderTodayRpc.data ?? buildNeutralFieldopsLoaderTodayEnvelope(MOBILE_V2_PREVIEW_LOADER_TODAY);
+  // Amounts keep their own currency; these screens can hold one without.
+  const tenantCurrency = useFieldopsTenantCurrency({
+    enabled: activeTabId === "mobile-hub-pickup" || activeTabId === "mobile-settlements" ||
+      activeTabId === "mobile-rider-today",
+  });
   const riderTodayRpc = useFieldopsRiderTodayRpc({ fallback: MOBILE_V2_PREVIEW_RIDER_TODAY });
   const liveRiderToday = riderTodayRpc.data ?? EMPTY_MOBILE_V2_RIDER_TODAY;
   const supervisorQueueRpc = useFieldopsSupervisorQueueRpc({
@@ -1904,7 +1910,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         }
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const walletAmount = (amount: number) =>
-    formatMobileV2CurrencyCompact(amount, "SAR", { locale: ctx.locale, exact: true });
+    formatMobileV2CurrencyCompact(amount, liveWallet.wallet.currency ?? null, { locale: ctx.locale, exact: true });
   const ledgerCurrencyUnrecorded = ledgerHasOnlyUnrecordedStops ||
     (liveHasUnrecordedCash && !liveCodLedgerMixed && liveCodLedgerCurrency === null);
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
@@ -5148,7 +5154,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                           ? selectFieldOpsPluralForm(strings.header, "settlements", ctx.locale, liveSettlements.summary.count)
                               .replace("{count}", () => headerNumber(liveSettlements.summary.count))
                               .replace("{amount}", () => formatMobileV2Amount(liveSettlements.summary.varianceAmount, ctx.locale))
-                              .replace("{currency}", () => liveSettlements.summary.currency)
+                              .replace("{currency}", () => liveSettlements.summary.currency ?? tenantCurrency ?? "")
                         : activeTabId === "mobile-eor"
                           // EOR route labels are resolver-driven. Empty
                           // labels render the live summary alone instead of
@@ -5594,7 +5600,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               shiftDuration={liveRiderToday.shiftDuration}
               active={liveRiderToday.active}
               upcoming={liveRiderToday.upcoming}
-              currency={liveRiderToday.currency}
+              currency={liveRiderToday.currency ?? tenantCurrency}
               onNavigatePickup={() =>
                 // Real maps intent to the active ticket's pickup.
                 runIntent(
@@ -5801,6 +5807,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               locale={ctx.locale}
               timeZone={props.timeZone}
               data={liveSettlements}
+              currency={tenantCurrency}
               refreshing={settlementsRpc.isFetching}
               onRefresh={() => { void settlementsRpc.refetch(); }}
             />
@@ -6056,6 +6063,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 theme={ctx.theme}
                 locale={ctx.locale}
                 queue={remainingQueue}
+                currency={tenantCurrency}
                 activeId={activeId}
                 otp={hubPickupOtp}
                 onSelect={(id) => {
@@ -6270,6 +6278,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           <MobileV2WalletScreen
             theme={ctx.theme}
             wallet={liveWallet.wallet}
+            currency={liveWallet.wallet.currency}
             week={liveWallet.week}
             breakdown={liveWallet.breakdown}
             latestWithdrawal={liveWallet.latestWithdrawal ?? null}

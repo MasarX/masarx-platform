@@ -150,7 +150,6 @@ describe('FeatureFlagsModule', () => {
     await user.click(within(tabs).getByTestId('ff-tab-targeting'));
     await waitFor(() => {
       expect(screen.getByTestId('ff-targeting-scopes')).toBeInTheDocument();
-      expect(screen.getByTestId('ff-targeting-scope-global')).toBeInTheDocument();
       expect(screen.getByTestId('ff-targeting-scope-tenant')).toBeInTheDocument();
       expect(screen.getByTestId('ff-targeting-scope-client')).toBeInTheDocument();
       expect(screen.getByTestId('ff-targeting-scope-sender')).toBeInTheDocument();
@@ -392,6 +391,48 @@ describe('FeatureFlagsModule', () => {
       }),
     );
     spy.mockRestore();
+  });
+
+  it('turns a flag on for a chosen tenant, and ties a page to it', async () => {
+    const user = userEvent.setup();
+    const spy = vi.spyOn(api, 'update_feature_flag_v1').mockResolvedValue({ ok: true, feature_flag_id: 'ff_route_solver_optaplanner' });
+    renderWithProviders(<FeatureFlagsModule />, { capabilities: ['feature_flags.read', 'feature_flags.write'] });
+    await user.click(await screen.findByText('route_solver_optaplanner'));
+    await user.click(await screen.findByTestId('ff-tab-targeting'));
+
+    const add = await screen.findByTestId('ff-targeting-add-tenant');
+    await waitFor(() => expect(add).toBeEnabled());
+    await user.click(add);
+    await user.click((await screen.findAllByRole('option'))[0]!);
+    await user.click(screen.getByTestId('ff-screens-add'));
+    await user.click(await screen.findByRole('option', { name: /Service offerings/ }));
+    await user.click(screen.getByRole('button', { name: /Save who gets it/ }));
+
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.calls[0]?.[0]).toEqual({
+      feature_flag_id: 'ff_route_solver_optaplanner',
+      targeting: {
+        scopes: [{ scope_type: 'tenant', scope_id: expect.any(String), enabled: true, rollout_pct: 100 }],
+        screens: ['/catalog/service-offerings'],
+      },
+    });
+  });
+
+  it('turns a feature on and shows the share the server saved', async () => {
+    const user = userEvent.setup();
+    const spy = vi.spyOn(api, 'toggle_feature_flag_v1').mockResolvedValue({
+      ok: true,
+      feature_flag_id: 'ff_route_solver_optaplanner',
+      enabled: true,
+      rollout_percentage: 100,
+    });
+    renderWithProviders(<FeatureFlagsModule />, { capabilities: ['feature_flags.read', 'feature_flags.write'] });
+    await user.click(await screen.findByText('route_solver_optaplanner'));
+    expect(screen.getByText(/This feature is off for everyone/)).toBeInTheDocument();
+    await user.click(screen.getByTestId('ff-toggle'));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ feature_flag_id: 'ff_route_solver_optaplanner', enabled: true }));
+    await waitFor(() => expect(screen.getByTestId('ff-toggle')).toHaveTextContent('Turn off'));
+    expect(screen.getByTestId('ff-rollout-value')).toHaveTextContent('100%');
   });
 
   it('opens the New flag modal with the form fields', async () => {

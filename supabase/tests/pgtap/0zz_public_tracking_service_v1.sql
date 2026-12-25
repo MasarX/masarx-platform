@@ -4,7 +4,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(90);
+SELECT plan(112);
 
 SELECT ok(to_regclass('public.public_tracking_access_events') IS NOT NULL, 'public_tracking_access_events table exists');
 SELECT ok((SELECT rowsecurity FROM pg_tables WHERE schemaname='public' AND tablename='public_tracking_access_events'), 'RLS enabled on public_tracking_access_events');
@@ -181,6 +181,10 @@ DECLARE
   v_review_session_token TEXT;
   v_internal_message UUID := gen_random_uuid();
   v_session_after_note JSONB;
+  v_result JSONB;
+  v_token TEXT;
+  v_case_count INT;
+  v_accepted INT := 0;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
 
@@ -901,6 +905,114 @@ BEGIN
       AND oc.context->>'support_case_id' = v_request_reject->>'support_case_id'
       AND oc.body->>'stage' = 'rejected'
   ), 'review rejection enqueues requester rejected notification');
+
+  -- Request limits: every answer after the session resolves is one logged request.
+  RETURN NEXT is(
+    (SELECT count(*)::int FROM public.public_tracking_access_events
+      WHERE action_name = 'request' AND ip_hash = 'hash-request-1' AND outcome = 'accepted' AND shipment_id = v_ship_ok),
+    1, 'an accepted change request is logged and so counts toward the address limit');
+  SELECT count(*) INTO v_case_count FROM public.support_cases
+   WHERE resource_id = v_ship_ok AND request_source = 'public_tracking';
+  FOR i IN 1..8 LOOP
+    v_result := public.public_tracking_submit_request_v2(jsonb_build_object(
+      'session_token', v_session_token, 'ip_hash', 'hash-request-spread-' || i, 'request_type', 'location_change',
+      'payload', jsonb_build_object(
+        'address_text', 'Building ' || i, 'short_national_address', 'RAHA1234',
+        'map_pin', jsonb_build_object('lat', 24.7061, 'lng', 46.6818))));
+    IF v_result->>'submitted' = 'true' THEN v_accepted := v_accepted + 1; END IF;
+  END LOOP;
+  RETURN NEXT is(v_case_count + v_accepted, 5, 'one shipment takes at most 5 new requests an hour from all addresses');
+  RETURN NEXT is(v_result #>> '{error,code}', 'rate_limited', 'a request over the shipment limit answers rate_limited');
+  RETURN NEXT is(
+    (SELECT count(*)::int FROM public.support_cases WHERE resource_id = v_ship_ok AND request_source = 'public_tracking'),
+    5, 'a request over the shipment limit opens no support case');
+  v_result := public.public_tracking_submit_request_v2(jsonb_build_object(
+    'session_token', v_session_token, 'ip_hash', 'hash-request-again', 'request_type', 'location_change',
+    'payload', jsonb_build_object(
+      'address_text', 'Building 1', 'short_national_address', 'RAHA1234',
+      'map_pin', jsonb_build_object('lat', 24.7061, 'lng', 46.6818))));
+  RETURN NEXT ok(v_result ? 'ok' AND v_result #>> '{error,code}' IS DISTINCT FROM 'invalid_request', 'a repeated request still gets an answer at the limit');
+  RETURN NEXT is(
+    (SELECT count(*)::int FROM public.public_tracking_access_events WHERE action_name = 'request' AND ip_hash = 'hash-request-again'),
+    1, 'a repeated request is logged once');
+  FOR i IN 1..10 LOOP
+    PERFORM public.public_tracking_submit_request_v2(jsonb_build_object(
+      'session_token', v_session_token, 'ip_hash', 'hash-request-same', 'request_type', 'location_change', 'payload', '{}'::jsonb));
+  END LOOP;
+  RETURN NEXT is(
+    public.public_tracking_submit_request_v2(jsonb_build_object(
+      'session_token', v_session_token, 'ip_hash', 'hash-request-same', 'request_type', 'location_change', 'payload', '{}'::jsonb)) #>> '{error,code}',
+    'rate_limited', 'the eleventh request of one address answers rate_limited');
+  v_result := public.public_tracking_submit_request_v2(jsonb_build_object(
+    'session_token', v_review_session_token, 'ip_hash', 'hash-request-long', 'request_type', 'location_change',
+    'payload', jsonb_build_object(
+      'address_text', 'Gate 3', 'short_national_address', 'RAHA1234', 'notes', repeat('n', 1001),
+      'map_pin', jsonb_build_object('lat', 24.7061, 'lng', 46.6818))));
+  RETURN NEXT is(v_result #>> '{error,code}', 'invalid_request', 'notes longer than 1,000 characters are refused');
+  RETURN NEXT is(
+    (SELECT outcome FROM public.public_tracking_access_events WHERE action_name = 'request' AND ip_hash = 'hash-request-long'),
+    'invalid_request', 'a refused request is logged with its outcome');
+
+  -- The calls above hold one lock per action and address until the transaction ends.
+  RETURN NEXT ok(EXISTS (
+    SELECT 1 FROM pg_locks
+    WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted AND objsubid = 1
+      AND ((classid::bigint << 32) | objid::bigint) = hashtextextended('public_request:tracking:request:hash-request-same', 0)
+  ), 'the limit check holds a lock per action and address');
+
+  -- Phone check: failures count per reference across addresses.
+  FOR i IN 1..10 LOOP
+    v_result := public.public_tracking_verify_v1(jsonb_build_object(
+      'reference', 'PGTAP-SVC-ORDER-001', 'phone_last3', '999', 'ip_hash', 'hash-guess-' || i));
+  END LOOP;
+  RETURN NEXT is(v_result #>> '{error,code}', 'verification_failed', 'the tenth wrong guess still answers verification_failed');
+  v_result := public.public_tracking_verify_v1(jsonb_build_object(
+    'reference', 'pgtap-svc-order-001', 'phone_last3', '123', 'ip_hash', 'hash-guess-11'));
+  RETURN NEXT is(v_result, '{"ok": false, "error": {"code": "rate_limited"}}'::jsonb,
+    'after ten wrong guesses a new address is refused even with the right digits');
+  RETURN NEXT is(
+    (SELECT count(*)::int FROM public.public_tracking_access_events
+      WHERE action_name = 'verify' AND outcome = 'verification_failed'
+        AND reference_hash = encode(digest('PGTAP-SVC-ORDER-001', 'sha256'), 'hex')),
+    10, 'a refused check does not extend the lock');
+  RETURN NEXT is(public.public_tracking_verify_v1(jsonb_build_object(
+      'reference', 'PGTAP-SVC-ORDER-001', 'phone_last3', '123', 'ip_hash', 'hash-verify-1'))->>'ok',
+    'true', 'an address that opened the shipment before is not locked out');
+  RETURN NEXT is(public.public_tracking_verify_v1(jsonb_build_object(
+      'reference', 'PGTAP-SVC-ORDER-002', 'phone_last3', '123', 'ip_hash', 'hash-guess-11'))->>'ok',
+    'true', 'other references stay open');
+  UPDATE public.public_tracking_access_events SET created_at = created_at - interval '61 minutes'
+   WHERE action_name = 'verify' AND outcome = 'verification_failed';
+  RETURN NEXT is(public.public_tracking_verify_v1(jsonb_build_object(
+      'reference', 'PGTAP-SVC-ORDER-001', 'phone_last3', '123', 'ip_hash', 'hash-guess-12'))->>'ok',
+    'true', 'the lock ends an hour after the failures');
+
+  -- The configured number of digits decides.
+  PERFORM public.upsert_settings_value_v1(
+    'public_tracking_policy', 'global', NULL,
+    jsonb_set(public.public_tracking_policy_v1('{}'::jsonb), '{lookup,verification_phone_digits}', '4'),
+    1, 'pgtap four verification digits');
+  RETURN NEXT is(public.public_tracking_lookup_v1(jsonb_build_object(
+      'reference', 'PGTAP-SVC-ORDER-001', 'ip_hash', 'hash-digits')) #>> '{verification,phone_digits}', '4', 'lookup asks for four digits');
+  RETURN NEXT is(public.public_tracking_verify_v1(jsonb_build_object(
+      'reference', 'PGTAP-SVC-ORDER-001', 'phone_last3', '123', 'ip_hash', 'hash-digits')) #>> '{error,code}',
+    'verification_failed', 'three digits are not enough when four are configured');
+  RETURN NEXT is(public.public_tracking_verify_v1(jsonb_build_object(
+      'reference', 'PGTAP-SVC-ORDER-001', 'phone_last3', '9123', 'ip_hash', 'hash-digits')) #>> '{error,code}',
+    'verification_failed', 'a wrong fourth digit fails');
+  v_result := public.public_tracking_verify_v1(jsonb_build_object(
+    'reference', 'PGTAP-SVC-ORDER-001', 'phone_last3', '1123', 'ip_hash', 'hash-digits'));
+  RETURN NEXT is(v_result->>'ok', 'true', 'four right digits open the shipment');
+
+  -- Sessions from before token_digest keep working.
+  v_token := v_result->>'session_token';
+  UPDATE public.tracking_sessions SET token_digest = NULL
+   WHERE token_digest = encode(digest(v_token, 'sha256'), 'hex');
+  RETURN NEXT is(public.public_tracking_session_v1(jsonb_build_object('session_token', v_token, 'ip_hash', 'hash-legacy'))->>'ok',
+    'true', 'a session without a digest is still found');
+  RETURN NEXT is(public.public_tracking_session_v1(jsonb_build_object(
+      'session_token', left(v_token, 6) || repeat('0', 42), 'ip_hash', 'hash-legacy')) #>> '{error,code}',
+    'invalid_session', 'a matching hint alone opens nothing');
 END;
 $$;
 

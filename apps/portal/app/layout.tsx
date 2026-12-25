@@ -11,6 +11,7 @@ import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n/index";
 import { PortalFrame } from "./_frame/portal-frame";
 import { PortalGate } from "./_frame/gate";
+import { PortalMessages } from "./_frame/messages";
 import { readLocale } from "./_frame/read-locale";
 import { PATH_HEADER, titleKey } from "./_frame/titles";
 import "@masarx/ui/fonts";
@@ -38,6 +39,7 @@ const RootLayout = createRootLayout({
   authMode: "optional",
   frame: PortalFrame,
   gate: PortalGate,
+  messagesProvider: PortalMessages,
 });
 
 export default RootLayout;

@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { DeferredView } from '@/components/DeferredView';
+import { pollWhileVisible } from '@/hooks/pollWhileVisible';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import {
   useArchiveLabelDesignDraft,
@@ -1638,13 +1639,11 @@ export function LabelsModule() {
         refresh.directory(),
       ]);
     };
-    const intervalId = window.setInterval(() => {
-      void reconcile();
-    }, LABEL_JOB_LIVE_REFRESH_MS);
+    const stopPolling = pollWhileVisible(() => void reconcile(), LABEL_JOB_LIVE_REFRESH_MS);
     void reconcile();
     return () => {
       disposed = true;
-      window.clearInterval(intervalId);
+      stopPolling();
     };
   }, [hasActiveLabelJobWork]);
 

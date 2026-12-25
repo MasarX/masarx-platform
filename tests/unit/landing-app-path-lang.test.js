@@ -102,6 +102,31 @@ describe('landing app language routing', () => {
   });
 
 
+  test.each([['en', 4, 'Enter the last 4 digits'], ['ar', 6, 'أدخل آخر 6 أرقام'], ['en', undefined, 'Enter the last 3 digits']])(
+    'asks for the phone digits the server announces (%s, %s)', async (lang, digits, text) => {
+      const answer = '123456'.slice(0, digits || 3);
+      const fetchMock = jest.fn(async (url) => ({
+        ok: true,
+        text: async () => JSON.stringify(String(url).endsWith('/lookup')
+          ? { ok: true, step: 'verify', verification: { phone_digits: digits } }
+          : { ok: false, error: { code: 'verification_failed' } }),
+      }));
+      loadLandingApp({ url: `http://localhost/${lang === 'ar' ? 'ar/' : ''}track/`, runtime: { trackingEndpoint: '/tracking', turnstileSiteKey: '' },
+        fetchImpl: fetchMock, extraHtml: '<main data-public-tracking-page>'
+          + '<section data-track-stage="lookup"><form data-track-lookup-form><input name="reference" value="MX-1"><button type="submit">Lookup</button></form></section>'
+          + '<section data-track-stage="verify" hidden><p data-i18n="track_verify_subtitle"></p><form data-track-verify-form><span data-i18n="track_verify_label"></span>'
+          + '<input name="phone_last3" minlength="3" maxlength="3" pattern="[0-9]{3}" required><button type="submit">Verify</button></form></section></main>' });
+      document.querySelector('[data-track-lookup-form]').dispatchEvent(new Event('submit', { cancelable: true }));
+      const input = document.querySelector('[name="phone_last3"]');
+      await waitFor(() => expect(document.querySelector('[data-track-stage="verify"]').hidden).toBe(false));
+      expect(document.querySelector('[data-i18n="track_verify_subtitle"]').textContent).toContain(text);
+      expect([input.minLength, input.maxLength, input.pattern]).toEqual([answer.length, answer.length, `[0-9]{${answer.length}}`]);
+      input.value = answer;
+      document.querySelector('[data-track-verify-form]').dispatchEvent(new Event('submit', { cancelable: true }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body).phone_last3).toBe(answer);
+    });
+
   test.each(['request_id', 'id', 'reference', 'request_reference', 'public_reference'])('preserves direct and nested receipt alias %s without exposing token', async (key) => {
     for (const nested of [false, true]) {
       const reference = { [key]: 'actual-reference', application_status_token: 'not-a-reference' };
@@ -483,6 +508,35 @@ describe('landing app language routing', () => {
       document.querySelectorAll('script[data-turnstile-api]').forEach((script) => script.remove());
     }
   });
+
+  test('home loads the Turnstile API once, when a form comes near the screen', () => {
+    document.querySelectorAll('script[data-turnstile-api]').forEach((script) => script.remove());
+    let notify;
+    const observed = [];
+    window.IntersectionObserver = class {
+      constructor(callback) { notify = callback; }
+      observe(el) { observed.push(el); }
+      disconnect() {}
+    };
+    try {
+      loadLandingApp({
+        url: 'http://localhost/',
+        runtime: { turnstileSiteKey: '1x00000000000000000000AA' },
+        extraHtml: '<form data-contact-form><input name="email" /><div data-turnstile></div></form>',
+      });
+      const form = document.querySelector('[data-contact-form]');
+      expect(observed).toEqual([form]);
+      notify([{ isIntersecting: false }]);
+      expect(document.querySelector('script[data-turnstile-api]')).toBeNull();
+      notify([{ isIntersecting: true }]);
+      form.querySelector('input').dispatchEvent(new Event('focusin', { bubbles: true }));
+      expect(document.querySelectorAll('script[data-turnstile-api]')).toHaveLength(1);
+    } finally {
+      delete window.IntersectionObserver;
+      document.querySelectorAll('script[data-turnstile-api]').forEach((script) => script.remove());
+    }
+  });
+
   test('capture spec targets the current V2 organization field only', () => {
     const captureSource = fs.readFileSync(
       path.resolve(__dirname, '..', 'landing-e2e', 'landing-contact-state-capture.spec.ts'),

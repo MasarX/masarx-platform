@@ -47,7 +47,7 @@ export interface MobileV2SettlementLedgerRow {
   readonly collectedAmount: number;
   readonly remittedAmount: number;
   readonly varianceAmount: number;
-  readonly currency: string;
+  readonly currency: string | null;
   /** The server's own words for the window, when it has any. */
   readonly windowLabel: string | null;
   readonly windowStart?: string | null;
@@ -61,7 +61,7 @@ export interface MobileV2SettlementLedgerSummary {
   readonly collectedAmount: number;
   readonly remittedAmount: number;
   readonly varianceAmount: number;
-  readonly currency: string;
+  readonly currency: string | null;
 }
 
 export interface MobileV2SettlementLedgerReadback {
@@ -84,7 +84,7 @@ export const EMPTY_MOBILE_V2_SETTLEMENT_LEDGER: MobileV2SettlementLedgerEnvelope
     collectedAmount: 0,
     remittedAmount: 0,
     varianceAmount: 0,
-    currency: "SAR",
+    currency: null,
   }),
   readback: Object.freeze({
     source: "resolve_fieldops_settlements_v1",
@@ -96,6 +96,8 @@ export const EMPTY_MOBILE_V2_SETTLEMENT_LEDGER: MobileV2SettlementLedgerEnvelope
 export interface MobileV2SettlementsScreenProps {
   readonly theme: MobileV2Theme;
   readonly data: MobileV2SettlementLedgerEnvelope;
+  /** The organization's currency for amounts that record none; null when unknown. */
+  readonly currency?: string | null;
   readonly locale?: string;
   readonly timeZone?: string | null;
   readonly refreshing?: boolean;
@@ -152,7 +154,7 @@ function formatSettlementWindow(
 
 function formatSettlementAmount(
   value: number,
-  currency: string,
+  currency: string | null,
   locale?: string,
   signed = false,
 ): string {
@@ -188,7 +190,8 @@ export function MobileV2SettlementsScreen(
   props: MobileV2SettlementsScreenProps,
 ): React.ReactElement {
   const { theme, data } = props;
-  const currency = data.summary.currency;
+  const configuredCurrency = props.currency ?? null;
+  const currency = data.summary.currency ?? configuredCurrency;
   const themeCtx = useOptionalMobileV2Theme();
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
   const locale = resolveLocaleCode(displayLocale);
@@ -297,13 +300,13 @@ export function MobileV2SettlementsScreen(
                     </FxChip>
                   </FxRow>
                   <FxRow gap={18} align="flex-start" wrap>
-                    <AmountColumn theme={theme} label={copy.collectedLabel} value={row.collectedAmount} currency={row.currency} locale={displayLocale} writingDirection={writingDirection} />
-                    <AmountColumn theme={theme} label={copy.remittedLabel} value={row.remittedAmount} currency={row.currency} locale={displayLocale} writingDirection={writingDirection} />
+                    <AmountColumn theme={theme} label={copy.collectedLabel} value={row.collectedAmount} currency={row.currency ?? configuredCurrency} locale={displayLocale} writingDirection={writingDirection} />
+                    <AmountColumn theme={theme} label={copy.remittedLabel} value={row.remittedAmount} currency={row.currency ?? configuredCurrency} locale={displayLocale} writingDirection={writingDirection} />
                     <AmountColumn
                       theme={theme}
                       label={copy.varianceLabel}
                       value={row.varianceAmount}
-                      currency={row.currency}
+                      currency={row.currency ?? configuredCurrency}
                       locale={displayLocale}
                       writingDirection={writingDirection}
                       tone={row.varianceAmount === 0 ? "success" : "warning"}
@@ -313,7 +316,7 @@ export function MobileV2SettlementsScreen(
                   <FxCol gap={2}>
                     <Text style={text.sub}>
                       {copy.expectedLabel}{" "}
-                      <FxLtrText>{formatSettlementAmount(row.expectedAmount, row.currency, displayLocale)}</FxLtrText>
+                      <FxLtrText>{formatSettlementAmount(row.expectedAmount, row.currency ?? configuredCurrency, displayLocale)}</FxLtrText>
                     </Text>
                     <Text style={text.sub}>
                       {formatFieldOpsTemplate(
@@ -351,7 +354,7 @@ function AmountColumn(props: {
   readonly theme: MobileV2Theme;
   readonly label: string;
   readonly value: number;
-  readonly currency: string;
+  readonly currency: string | null;
   readonly locale?: string;
   readonly writingDirection: "ltr" | "rtl";
   readonly tone?: "success" | "warning";

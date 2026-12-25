@@ -162,15 +162,14 @@ BEGIN
   RETURN NEXT ok(
     EXISTS (
       SELECT 1
-      FROM public.settings s
-      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s.cached_value->'resources', '[]'::jsonb)) AS item(value)
-      WHERE s.category = 'ui_read_registry'
-        AND s.scope_type IN ('tenant', 'client', 'sender')
-        AND item.value->>'key' IN ('warehouse_transfers', 'handling_units', 'scan_events')
-      GROUP BY s.id
+      FROM public.organizations o
+      CROSS JOIN LATERAL jsonb_array_elements(
+        COALESCE(public.resolve_settings('ui_read_registry', 'tenant', o.id)->'resources', '[]'::jsonb)) AS item(value)
+      WHERE item.value->>'key' IN ('warehouse_transfers', 'handling_units', 'scan_events')
+      GROUP BY o.id
       HAVING COUNT(DISTINCT item.value->>'key') = 3
     ),
-    'scoped ui_read_registry rows include Batch 3 resources'
+    'the ui_read_registry in force for an organization includes Batch 3 resources'
   );
   RETURN NEXT ok(
     EXISTS (
@@ -258,12 +257,11 @@ BEGIN
   RETURN NEXT ok(
     EXISTS (
       SELECT 1
-      FROM public.settings s
-      WHERE s.category = 'ui_navigation'
-        AND s.scope_type IN ('tenant', 'client', 'sender')
-        AND EXISTS (
+      FROM public.organizations o
+      CROSS JOIN LATERAL (SELECT public.resolve_settings('ui_navigation', 'tenant', o.id) AS value) AS nav
+      WHERE EXISTS (
           SELECT 1
-          FROM jsonb_array_elements(COALESCE(s.cached_value#>'{apps,console,sections}', '[]'::jsonb)) AS section(value)
+          FROM jsonb_array_elements(COALESCE(nav.value#>'{apps,console,sections}', '[]'::jsonb)) AS section(value)
           CROSS JOIN LATERAL jsonb_array_elements(COALESCE(section.value->'items', '[]'::jsonb)) AS item(value)
           WHERE section.value->>'id' = 'operations'
             AND item.value->>'resource' IN ('warehouse_transfers', 'handling_units', 'scan_events')
@@ -272,7 +270,7 @@ BEGIN
         )
         AND EXISTS (
           SELECT 1
-          FROM jsonb_array_elements(COALESCE(s.cached_value#>'{apps,portal,sections}', '[]'::jsonb)) AS section(value)
+          FROM jsonb_array_elements(COALESCE(nav.value#>'{apps,portal,sections}', '[]'::jsonb)) AS section(value)
           CROSS JOIN LATERAL jsonb_array_elements(COALESCE(section.value->'items', '[]'::jsonb)) AS item(value)
           WHERE section.value->>'id' = 'operations'
             AND item.value->>'resource' IN ('warehouse_transfers', 'handling_units', 'scan_events')
@@ -280,7 +278,7 @@ BEGIN
           HAVING COUNT(DISTINCT item.value->>'resource') = 3
         )
     ),
-    'scoped ui_navigation rows expose Batch 3 resources in console and portal operations'
+    'the ui_navigation in force for an organization exposes Batch 3 resources in console and portal operations'
   );
 
   RETURN;

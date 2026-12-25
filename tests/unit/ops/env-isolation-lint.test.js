@@ -131,7 +131,7 @@ describe('env-isolation-lint', () => {
     expect(prod.kind).toBe('deploy');
     expect(prod.requireReviewers).toBe(true);
     expect(prod.allowedSecretsRaw).toEqual([]);
-    expect(prod.allowedVarsRaw).toEqual([]);
+    expect(prod.allowedVarsRaw).toEqual(['CONSOLE_V2_PROD_ORIGIN']);
 
     const devImages = map.get('dev-container-images');
     expect(devImages.kind).toBe('utility');

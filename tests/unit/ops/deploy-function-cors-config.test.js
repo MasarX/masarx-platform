@@ -39,7 +39,7 @@ test('binds each hosted function CORS input from GitHub variables and validates 
     expect(deploy.env[key]).toBe('${{ vars.' + key + ' }}');
   }
   expect(deploy.env.CONSOLE_WEBHOOK_TESTER_ORIGIN).toBe(
-    "${{ (env.DEPLOY_ENV == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (env.DEPLOY_ENV == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || '' }}",
+    "${{ (env.DEPLOY_ENV == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (env.DEPLOY_ENV == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || (env.DEPLOY_ENV == 'prod' && vars.CONSOLE_V2_PROD_ORIGIN) || '' }}",
   );
   expect(deploy.run).toContain('export EDGE_SECRET_FILE="$secret_file"');
   expect(deploy.run).toContain('set -euo pipefail');
@@ -59,6 +59,7 @@ test('appends the primary allowlists to the existing env file and logs counts on
   expect(result.contents).toBe(existing + [
     `API_GATEWAY_CORS_ALLOW_ORIGINS=${variables.API_GATEWAY_CORS_ALLOW_ORIGINS}`,
     `CONSOLE_WEBHOOK_TESTER_ORIGIN=${variables.CONSOLE_WEBHOOK_TESTER_ORIGIN}`,
+    `CONSOLE_V2_ORIGIN=${variables.CONSOLE_WEBHOOK_TESTER_ORIGIN}`,
     `LABEL_RENDERER_CORS_ALLOW_ORIGINS=${variables.LABEL_RENDERER_CORS_ALLOW_ORIGINS}`,
     `MARKETING_CORS_ALLOW_ORIGINS=${variables.LANDING_CORS_ALLOW_ORIGINS}`,
     `TENANT_SIGNUP_CORS_ALLOW_ORIGINS=${variables.LANDING_CORS_ALLOW_ORIGINS}`,
@@ -72,13 +73,20 @@ test('appends the primary allowlists to the existing env file and logs counts on
 });
 
 test('leaves the webhook origin unset for environments without Console V2', () => {
-  const result = runWriter({ CONSOLE_WEBHOOK_TESTER_ORIGIN: '' });
+  const result = runWriter({ DEPLOY_ENV: 'dev', CONSOLE_WEBHOOK_TESTER_ORIGIN: '' });
   expect(result.status).toBe(0);
   expect(result.stderr).toBe('');
   expect(result.contents.startsWith(existing)).toBe(true);
-  expect(result.contents).not.toContain('CONSOLE_WEBHOOK_TESTER_ORIGIN');
+  expect(result.contents).not.toMatch(/CONSOLE_(WEBHOOK_TESTER|V2)_ORIGIN/);
   expect(result.contents.split('\n').filter(line => line.includes('=') && !line.split('=')[1])).toEqual([]);
   expect(result.stdout).toContain('CONSOLE_WEBHOOK_TESTER_ORIGIN: 0 origin(s)');
+});
+
+test('stops a production deploy that has no Console V2 origin', () => {
+  const result = runWriter({ DEPLOY_ENV: 'prod', CONSOLE_WEBHOOK_TESTER_ORIGIN: '' });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('Set the CONSOLE_WEBHOOK_TESTER_ORIGIN environment variable');
+  expect(result.contents).toBe(existing);
 });
 
 test.each(['*', 'https://one.example.test,https://two.example.test'])(

@@ -411,6 +411,18 @@ export async function listResolutionLog(filters: LogFilter = {}): Promise<Record
   return rows;
 }
 
+function assertAuditRead(): void {
+  if (!hasCapability(CAP.AUDIT_LOG_READ)) {
+    const err = new Error(`Capability denied: ${CAP.AUDIT_LOG_READ}`) as Error & {
+      code?: string;
+      capability?: string;
+    };
+    err.code = 'capability_denied';
+    err.capability = CAP.AUDIT_LOG_READ;
+    throw err;
+  }
+}
+
 export async function listAuditLog(filters: { limit?: number } = {}): Promise<Record<string, unknown>[]> {
   const pageSize = filters.limit ?? 50;
   const live = await liveRpc<Record<string, unknown>>('ui_list_resource_v1', {
@@ -433,19 +445,164 @@ export async function listAuditLog(filters: { limit?: number } = {}): Promise<Re
     });
   }
 
-  if (!hasCapability(CAP.AUDIT_LOG_READ)) {
-    const err = new Error(`Capability denied: ${CAP.AUDIT_LOG_READ}`) as Error & {
-      code?: string;
-      capability?: string;
-    };
-    err.code = 'capability_denied';
-    err.capability = CAP.AUDIT_LOG_READ;
-    throw err;
-  }
+  assertAuditRead();
   await sleep(30);
   let rows = [...((seed.audit_log as Record<string, unknown>[]) ?? [])];
   if (filters.limit) rows = rows.slice(0, filters.limit);
   return rows;
+}
+
+// ----------- Audit trail -----------
+export interface AuditEvent extends Record<string, unknown> {
+  id: string;
+  organization_id: string;
+  created_at: string;
+  category: string;
+  action: string;
+  outcome: 'success' | 'failure' | 'denied';
+  /** `platform` is MasarX staff; tenants see that without a name. */
+  actor_type: 'user' | 'platform' | 'service' | 'system';
+  actor_user_id: string | null;
+  actor_name: string | null;
+  source_app: string | null;
+  resource_type: string;
+  resource_id: string | null;
+  resource_label: string | null;
+  reason: string | null;
+  changes: Record<string, unknown> | null;
+  metadata: Record<string, unknown>;
+  correlation_id: string | null;
+  /** The entry's number in its organization's chain; null for up to a minute after it was written. */
+  seq: number | null;
+  hash: string | null;
+}
+export interface AuditEventFilters {
+  from?: string;
+  to?: string;
+  category?: string;
+  action?: string;
+  actor_user_id?: string;
+  outcome?: string;
+  resource_type?: string;
+  resource_id?: string;
+  q?: string;
+}
+export interface AuditCursor {
+  created_at: string;
+  id: string;
+}
+export interface AuditEventPage {
+  rows: AuditEvent[];
+  next_cursor: AuditCursor | null;
+}
+export interface AuditEventOptions {
+  categories: string[];
+  actions: string[];
+  actors: Array<{ id: string; name: string | null }>;
+}
+export interface AuditTrailCheck {
+  intact: boolean;
+  checked: number;
+  pending: number;
+  first_problem_seq: number | null;
+  last_seq: number | null;
+  last_hash: string | null;
+}
+
+function seededAuditEvents(filters: AuditEventFilters): AuditEvent[] {
+  assertAuditRead();
+  const q = filters.q?.toLowerCase();
+  return ((seed.audit_events as AuditEvent[]) ?? []).filter(
+    (row) =>
+      (!filters.from || row.created_at >= filters.from) &&
+      (!filters.to || row.created_at < filters.to) &&
+      (['category', 'action', 'actor_user_id', 'outcome', 'resource_type', 'resource_id'] as const).every(
+        (key) => !filters[key] || row[key] === filters[key],
+      ) &&
+      (!q ||
+        [row.action, row.actor_name, row.resource_label, row.resource_id, row.reason].some((text) =>
+          text?.toLowerCase().includes(q),
+        )),
+  );
+}
+
+export async function listAuditEvents(
+  filters: AuditEventFilters,
+  cursor?: AuditCursor | null,
+  organizationId?: string | null,
+): Promise<AuditEventPage> {
+  const live = await liveRpc<AuditEventPage>('ui_list_audit_events_v1', {
+    p_filters: filters,
+    p_limit: 100,
+    p_cursor: cursor ?? null,
+    p_organization_id: organizationId || null,
+  });
+  if (live) {
+    if (!Array.isArray(live.data?.rows)) throw new Error('ui_list_audit_events_v1 returned no rows');
+    return { rows: live.data.rows, next_cursor: live.data.next_cursor ?? null };
+  }
+  await sleep(20);
+  return { rows: seededAuditEvents(filters), next_cursor: null };
+}
+
+export async function auditEventOptions(organizationId?: string | null): Promise<AuditEventOptions> {
+  const live = await liveRpc<AuditEventOptions>('ui_audit_event_options_v1', {
+    p_organization_id: organizationId || null,
+  });
+  if (live) {
+    if (!Array.isArray(live.data?.actions)) throw new Error('ui_audit_event_options_v1 returned no options');
+    return live.data;
+  }
+  await sleep(20);
+  const rows = seededAuditEvents({});
+  return {
+    categories: [...new Set(rows.map((row) => row.category))],
+    actions: [...new Set(rows.map((row) => row.action))],
+    actors: [
+      ...new Map(
+        rows.flatMap((row) =>
+          row.actor_user_id ? [[row.actor_user_id, { id: row.actor_user_id, name: row.actor_name }] as const] : [],
+        ),
+      ).values(),
+    ],
+  };
+}
+
+/** Up to 10,000 entries. The server records the export in the trail. */
+export async function exportAuditEvents(
+  filters: AuditEventFilters,
+  organizationId?: string | null,
+): Promise<{ rows: AuditEvent[]; truncated: boolean }> {
+  const live = await liveRpc<{ rows: AuditEvent[]; truncated: boolean }>('ui_export_audit_events_v1', {
+    p_filters: filters,
+    p_organization_id: organizationId || null,
+  });
+  if (live) {
+    if (!Array.isArray(live.data?.rows)) throw new Error('ui_export_audit_events_v1 returned no rows');
+    return live.data;
+  }
+  await sleep(20);
+  return { rows: seededAuditEvents(filters), truncated: false };
+}
+
+export async function verifyAuditTrail(organizationId?: string | null): Promise<AuditTrailCheck> {
+  const live = await liveRpc<AuditTrailCheck>('ui_verify_audit_trail_v1', {
+    p_organization_id: organizationId || null,
+  });
+  if (live) {
+    if (typeof live.data?.intact !== 'boolean') throw new Error('ui_verify_audit_trail_v1 returned no result');
+    return live.data;
+  }
+  await sleep(20);
+  const rows = seededAuditEvents({});
+  return {
+    intact: true,
+    checked: rows.length,
+    pending: 0,
+    first_problem_seq: null,
+    last_seq: rows.length,
+    last_hash: rows[0]?.hash ?? null,
+  };
 }
 
 export async function listUiEventLog(filters: { limit?: number } = {}): Promise<Record<string, unknown>[]> {

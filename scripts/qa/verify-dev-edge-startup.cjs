@@ -32,6 +32,7 @@ const expectedStatus = {
   'contactless-pod-intake': [403],
   'tenant-signup-console-request': [204],
   'tenant-user-invite': [204],
+  'user-password-reset': [204],
   'integration-plugin-studio': [204],
   'integration-connection-oauth': [204],
 };

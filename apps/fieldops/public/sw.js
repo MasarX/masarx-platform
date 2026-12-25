@@ -43,6 +43,38 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
+// The build names a file after a hash of its content, with one exception: a script the
+// shell page loads can change under the same name, because its hash leaves out the names
+// of the chunks it loads later. Only the files that cannot change skip the network.
+async function isImmutable(url, cache) {
+  if (!/[.-][0-9a-f]{32}\.[a-z0-9]+$/.test(url.pathname)) return false;
+  if (!url.pathname.endsWith(".js")) return true;
+  const shell = await cache.match(SHELL);
+  return Boolean(shell) && !(await shell.text()).includes(url.pathname);
+}
+
+// A host may answer a missing file with its HTML page, which must never stand in for an asset.
+function isUsable(response, isShell) {
+  return Boolean(response) && (isShell || !response.headers.get("content-type")?.includes("text/html"));
+}
+
+async function readCache(key, isShell) {
+  const cached = await (await caches.open(CACHE)).match(key);
+  return isUsable(cached, isShell) ? cached : undefined;
+}
+
+async function readNetwork(request, key, isShell) {
+  const response = await fetch(request);
+  if (response.ok && isUsable(response, isShell)) {
+    // Storage denial/quota must never discard a good online response.
+    try {
+      const cache = await caches.open(CACHE);
+      await cache.put(key, response.clone());
+    } catch { /* Offline caching is optional when the network succeeded. */ }
+  }
+  return response;
+}
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== ROOT.origin || url.search) return;
@@ -51,22 +83,18 @@ self.addEventListener("fetch", (event) => {
   if (!isShell && !isStaticAsset(url)) return;
   event.respondWith((async () => {
     const key = isShell ? SHELL : event.request;
-    let response;
+    if (!isShell) {
+      try {
+        const cached = await readCache(key, isShell);
+        if (cached && await isImmutable(url, await caches.open(CACHE))) return cached;
+      } catch { /* Without the cache the network still answers. */ }
+    }
     try {
-      response = await fetch(event.request);
+      return await readNetwork(event.request, key, isShell);
     } catch (error) {
-      const cache = await caches.open(CACHE);
-      const cached = await cache.match(key);
+      const cached = await readCache(key, isShell);
       if (cached) return cached;
       throw error;
     }
-    if (response.ok) {
-      // Storage denial/quota must never discard a good online response.
-      try {
-        const cache = await caches.open(CACHE);
-        await cache.put(key, response.clone());
-      } catch { /* Offline caching is optional when the network succeeded. */ }
-    }
-    return response;
   })());
 });

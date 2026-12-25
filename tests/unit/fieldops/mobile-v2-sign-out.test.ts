@@ -15,6 +15,8 @@ import { runFieldOpsLocalSignOut, STORAGE_KEYS } from "../../../apps/fieldops/sr
 import { MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY } from "../../../apps/fieldops/src/mobile-v2-driver-shift";
 import { MOBILE_V2_SIGN_OUT_INCOMPLETE, signOutMobileV2 } from "../../../apps/fieldops/src/mobile-v2-sign-out";
 
+import { createMemorySqlite } from "./sqlite-memory-db";
+
 const THEME_KEY = "synthetic_theme_pref_v1";
 
 function device(options: { clearCacheFails?: boolean; signOutError?: unknown } = {}) {
@@ -66,6 +68,40 @@ describe("FieldOps V2 sign-out (#986)", () => {
     expect([...d.values.keys()]).toEqual([THEME_KEY]);
     expect(d.shellQueryClient.clear).toHaveBeenCalledTimes(1);
     expect(d.appQueryClient.clear).toHaveBeenCalledTimes(1);
+  });
+
+  test("clears only the signed-in driver's native work and keeps another driver's unsent scans", async () => {
+    const memory = createMemorySqlite();
+    jest.doMock("expo-sqlite", memory.expoSqlite, { virtual: true });
+    try {
+      const { createSqliteKeyValueStore, createSqliteOutboxStore } =
+        require("@masarx/mobile-core/sqlite") as typeof import("@masarx/mobile-core/sqlite");
+      const open = async (userId: string) => {
+        const owner = { userId, organizationId: "org-synthetic" };
+        const outboxStore = createSqliteOutboxStore({ owner });
+        const cacheStore = createSqliteKeyValueStore({ owner });
+        await outboxStore.init();
+        await cacheStore.init();
+        return { outboxStore, cacheStore };
+      };
+      const first = await open("driver-a");
+      await first.outboxStore.enqueue({ id: "scan-a", rpc: "scan", args: {} });
+      const second = await open("driver-b");
+      await second.outboxStore.enqueue({ id: "scan-b", rpc: "scan", args: {} });
+      await second.cacheStore.set("shipment", "b");
+
+      const d = device();
+      await signOutMobileV2({
+        auth: d.auth, storage: { getItem: async () => null, setItem: async () => undefined, removeItem: async () => undefined },
+        stores: { ...second, appQueryClient: d.appQueryClient }, shellQueryClient: d.shellQueryClient,
+      });
+      expect(await second.outboxStore.list()).toEqual([]);
+      expect(await second.cacheStore.get("shipment")).toBeNull();
+      expect(await first.outboxStore.list()).toMatchObject([{ id: "scan-a", status: "queued" }]);
+    } finally {
+      memory.db.close();
+      jest.dontMock("expo-sqlite");
+    }
   });
 
   test("keeps the session and device state when local data cannot be cleared", async () => {

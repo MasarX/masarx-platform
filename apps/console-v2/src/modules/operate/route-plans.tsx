@@ -55,7 +55,8 @@ import { humanizeToken } from '@/lib/display-text';
 import { compactReferenceToken } from './shipment-display';
 import { englishT, englishTCount, fill, useI18n, type Translate } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
-import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
+import type { Shipment } from '@/modules/operate/shipments';
 // W54-C — strict canonical lookup resolver (NO inline status→stage map).
 import { getLookups, lookupRow, ui_list_resource_v1 } from '@/lib/api';
 import { rpc } from '@/lib/supabase';

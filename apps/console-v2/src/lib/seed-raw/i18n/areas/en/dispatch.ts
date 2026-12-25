@@ -807,7 +807,6 @@ const messages = {
       clusteringDisabled: 'Grouping turned off. The change is waiting for review.',
       clusteringFailed: 'Could not change pin grouping. Try again.',
       zoomUnavailable: 'Zoom settings are missing. Ask an admin to complete the map settings.',
-      openFailed: 'Could not open the shipment. Try again.',
     },
     policy: {
       title: 'Map settings',

@@ -29,6 +29,13 @@ vi.stubEnv('VITE_USE_SEED', 'true');
 vi.stubEnv('VITE_SUPABASE_URL', '');
 vi.stubEnv('VITE_SUPABASE_ANON_KEY', '');
 
+// The palette loads on first open in the app. Tests get it at once, so a click can be followed by a
+// read of its rows; DeferredPalette.test.tsx covers the loading itself.
+vi.mock('../components/DeferredPalette', async () => {
+  const { Palette } = await import('../components/Palette');
+  return { DeferredPalette: Palette, preloadPalette: async () => {} };
+});
+
 // Every isolated file starts with both catalogs available for synchronous renders.
 const catalogs = inject('consoleCatalogs');
 if (catalogs) {

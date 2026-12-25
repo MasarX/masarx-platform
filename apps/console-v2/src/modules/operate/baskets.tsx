@@ -35,7 +35,7 @@ import {
 import { getLookups, lookupRow } from '@/lib/api';
 import { pushToast } from '@/components/toastStore';
 import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import { FigureFilters, LoadBar, LookupChip, PhoneRow, type Figure } from './queue-ui';
 import { usePhone } from '@/lib/usePhone';
 

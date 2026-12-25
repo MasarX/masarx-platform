@@ -159,6 +159,7 @@ Sources:
 | Payout statement | `/money/payouts/:id` | loading, error, denied, not found | One statement with its lines from `client_statement_get_v1`; it prints. |
 | Money: invoices | `/money/invoices` | loading, empty, error, denied | Issued invoices from `client_invoices_list_v1` (`client_invoices.read`). Drafts stay hidden. |
 | Invoice | `/money/invoices/:id` | loading, error, denied, not found | One invoice with its items and sums from `client_invoice_get_v1`; it prints. |
+| What's new | `/releases` | loading, empty, error | Published versions and what changed, through `list_releases_v1`. The server shows only the areas clients and senders use, and leaves out changes behind a feature flag that is off for the reader. |
 | Mapping | `/integrations/mappings` | loading, empty, error, denied | Portal list of saved connections (`mapping_config_directory`) with links to a new connection, past operation reports, and setup. |
 | New mapping | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Portal steps (source, match fields, check, turn on) over the shared mapping studio contract, for runtime mappings and governed drafts. |
 | Universal import | `/imports/new` | loading, error, denied, submitted, stale | Senders and client admins upload shipments: choose a file, fix rows, create, download failed rows. Staff import any allowed table with a matching step, saved profiles, and import reports. The run id stays in the address (`run`), so a reload returns to the same upload. |

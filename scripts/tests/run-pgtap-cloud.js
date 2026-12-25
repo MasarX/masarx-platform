@@ -16,12 +16,7 @@ const { Client } = require('pg');
 const { loadEnv } = require('../utils/load-env');
 const { createQaLogger } = require('../qa/qa-log');
 const { buildDbConnectionCandidates } = require('../utils/pg-candidates');
-
-function normalizeDatabaseUrlForLibpq(dsn) {
-  // libpq/psql rejects non-standard sslmode values (e.g. sslmode=no-verify).
-  // Keep DATABASE_URL as-is for Node pg clients, but translate for psql runs.
-  return String(dsn || '').replace(/sslmode=no-verify/gi, 'sslmode=require');
-}
+const { libpqConnectionUrl, pgConnectionOptions } = require('../utils/pg-tls');
 
 // Allow CI / operators to tune how long we wait for the
 // cloud database to accept connections. Defaults to 60s.
@@ -235,7 +230,7 @@ async function resolveDatabaseUrlCandidates(env = process.env, options = {}) {
 
   const addCandidate = (name, dsn) => {
     const normalizedName = String(name || '').trim();
-    const normalizedDsn = normalizeDatabaseUrlForLibpq(dsn);
+    const normalizedDsn = String(dsn || '').trim() && libpqConnectionUrl(dsn);
     if (!normalizedName || !normalizedDsn || seen.has(normalizedDsn)) return;
     seen.add(normalizedDsn);
     out.push({ name: normalizedName, dsn: normalizedDsn });
@@ -305,13 +300,6 @@ function waitForDatabaseReadyWithFallback(candidates, maxSeconds = 60) {
     // eslint-disable-next-line no-restricted-syntax -- Pace failed psql readiness probes until the database startup deadline.
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   }
-}
-
-function shouldUseSslForPg(env = process.env) {
-  const mode = String(env.PGSSLMODE || '').trim().toLowerCase();
-  if (mode === 'disable') return false;
-  if (['require', 'verify-ca', 'verify-full'].includes(mode)) return true;
-  return true;
 }
 
 function sanitizeErrorMessage(error) {
@@ -411,13 +399,11 @@ async function withPgClientRuntimeErrorCapture(client, callback) {
 
 async function probeDatabaseCandidateWithPg(candidate, options = {}) {
   const timeoutMs = Number(options.connectionTimeoutMs) || 10000;
-  const sslEnabled = options.sslEnabled === undefined ? shouldUseSslForPg() : Boolean(options.sslEnabled);
   const queryText = String(options.queryText || 'select 1 as ok');
 
   const client = new Client({
-    connectionString: candidate.dsn,
+    ...pgConnectionOptions(candidate.dsn),
     connectionTimeoutMillis: timeoutMs,
-    ssl: sslEnabled ? { rejectUnauthorized: false } : undefined,
   });
   await withPgClientRuntimeErrorCapture(client, async () => {
     try {
@@ -819,7 +805,7 @@ async function withFullLocalQualification(candidates, run, options = {}) {
 }
 
 async function probeFullLocalCapabilities(dsn) {
-  const client = new Client({ connectionString: dsn, connectionTimeoutMillis: 10000, statement_timeout: 10000 });
+  const client = new Client({ ...pgConnectionOptions(dsn), connectionTimeoutMillis: 10000, statement_timeout: 10000 });
   try {
     await client.connect();
     const { rows } = await client.query(`
@@ -942,9 +928,8 @@ async function runSuite(dbCandidates, fullLocal = false, env = process.env, repo
       );
     }
     const clientConfig = {
-      connectionString: dbReadyCandidate.dsn,
+      ...pgConnectionOptions(dbReadyCandidate.dsn),
       connectionTimeoutMillis: 10000,
-      ssl: shouldUseSslForPg() ? { rejectUnauthorized: false } : undefined,
     };
 
     // Bootstrap using a dedicated session.

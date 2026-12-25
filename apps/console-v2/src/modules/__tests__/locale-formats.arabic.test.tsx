@@ -17,6 +17,7 @@ import {
   exceptionReturnOperatorIdentity,
   exceptionTaskRows,
 } from '@/modules/operate/__tests__/exceptions-return.fixtures';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 type Locale = 'en' | 'ar';
 const LOCALES: Locale[] = ['ar', 'en'];
@@ -86,7 +87,7 @@ describe.each(LOCALES)('Exceptions SLA due time (%s)', (locale) => {
 
 describe.each(LOCALES)('COD KPI percentages and row age (%s)', (locale) => {
   beforeEach(() => {
-    localStorage.removeItem('demo-v2.view.cod');
+    localStorage.removeItem(ownViewKey('cod'));
     const realCompleteList = api.ui_list_resource_complete;
     vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       if (resource === 'settlement_batches' || resource === 'workflow_run_directory') return { rows: [], total: 0 };

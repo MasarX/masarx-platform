@@ -258,7 +258,7 @@ describe('Label rendering end-to-end', () => {
     expect(decisionRows[0].decision_inputs.template_id).toBe(snapshot.template_id);
   });
 
-  it('falls back when tenant template configuration is incomplete', async () => {
+  it('refuses a label when the inherited tenant template does not exist', async () => {
     const { orgId, shipmentId, boxId } = await seedShipmentWithBox();
 
     const invalidConfig = {
@@ -286,23 +286,9 @@ describe('Label rendering end-to-end', () => {
       local: true,
     });
 
-    const { rows: fallbackRows } = await client.query(
+    await expect(client.query(
       `SELECT request_label_generation($1::uuid, 'shipping', NULL, 'label-e2e-invalid', $2::uuid, 'primary') AS job_id`,
       [shipmentId, boxId]
-    );
-    const fallbackJobId = fallbackRows[0].job_id;
-    expect(fallbackJobId).toBeTruthy();
-
-    const { rows: fallbackJobRows } = await client.query(
-      `SELECT template_snapshot
-         FROM label_jobs
-        WHERE id = $1::uuid`,
-      [fallbackJobId]
-    );
-    expect(fallbackJobRows).toHaveLength(1);
-    expect(fallbackJobRows[0].template_snapshot).toBeTruthy();
-    if (fallbackJobRows[0].template_snapshot?.template_key) {
-      expect(fallbackJobRows[0].template_snapshot.template_key).not.toBe('invalid_template');
-    }
+    )).rejects.toThrow(/Template invalid_template .* not found/);
   });
 });

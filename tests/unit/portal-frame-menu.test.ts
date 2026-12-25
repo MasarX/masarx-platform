@@ -65,6 +65,7 @@ test.each([
   ["/nowhere", true, "notFound"],
   ["/resources/shipments", false, "signIn"],
   ["/help", false, "support"],
+  ["/releases", true, "releases"],
 ])("browser title of %s, signed in %s, is %s", (path, signedIn, expected) => {
   expect(titleKey(path, signedIn)).toBe(expected);
 });

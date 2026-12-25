@@ -71,6 +71,7 @@ vi.mock('@tanstack/react-router', async () => {
 
 import { renderWithProviders } from '@/test/render';
 import * as api from '@/lib/api';
+import { getToasts } from '@/components/toastStore';
 import { UserMenuDrawer } from '../UserMenuDrawer';
 
 beforeEach(() => {
@@ -102,7 +103,7 @@ describe('shell/UserMenuDrawer — visibility', () => {
     expect(screen.queryByTestId('user-menu-drawer')).toBeNull();
   });
 
-  it('renders body when open=true', () => {
+  it('renders body when open=true', async () => {
     renderWithProviders(
       <UserMenuDrawer open onClose={() => {}} />,
       {
@@ -112,12 +113,12 @@ describe('shell/UserMenuDrawer — visibility', () => {
         },
       },
     );
-    expect(screen.getByTestId('user-menu-drawer')).toBeInTheDocument();
+    expect(await screen.findByTestId('user-menu-drawer')).toBeInTheDocument();
   });
 });
 
 describe('shell/UserMenuDrawer — profile summary', () => {
-  it('renders the user name + email + role chip + scope tier from useIdentity()', () => {
+  it('renders the user name + email + role chip + scope tier from useIdentity()', async () => {
     renderWithProviders(
       <UserMenuDrawer open onClose={() => {}} />,
       {
@@ -134,7 +135,7 @@ describe('shell/UserMenuDrawer — profile summary', () => {
       },
     );
 
-    expect(screen.getByTestId('user-menu-name')).toHaveTextContent('Rashed Al-Otaibi');
+    expect(await screen.findByTestId('user-menu-name')).toHaveTextContent('Rashed Al-Otaibi');
     expect(screen.getByTestId('user-menu-email')).toHaveTextContent(
       'rashed@rashed-logistics.example',
     );
@@ -145,7 +146,7 @@ describe('shell/UserMenuDrawer — profile summary', () => {
     expect(screen.getByTestId('user-menu-scope')).toHaveTextContent(/Platform/);
   });
 
-  it('falls back gracefully when email is absent (still renders name + scope)', () => {
+  it('falls back gracefully when email is absent (still renders name + scope)', async () => {
     renderWithProviders(
       <UserMenuDrawer open onClose={() => {}} />,
       {
@@ -164,7 +165,7 @@ describe('shell/UserMenuDrawer — profile summary', () => {
         },
       },
     );
-    expect(screen.getByTestId('user-menu-name')).toHaveTextContent('No-Email User');
+    expect(await screen.findByTestId('user-menu-name')).toHaveTextContent('No-Email User');
     expect(screen.queryByTestId('user-menu-email')).toBeNull();
     expect(screen.getByTestId('user-menu-scope')).toHaveTextContent('Tenant · Tenant X');
   });
@@ -236,7 +237,7 @@ describe('shell/UserMenuDrawer — current-user sessions', () => {
           ? {
               ...row,
               revocation_audit_id: 'rva_account_non_current',
-              revocation_status: 'pending',
+              revocation_status: 'completed',
               revocation_reason: args.reason,
               revocation_requested_at: new Date().toISOString(),
               revocation_correlation_id: 'corr_account_non_current',
@@ -245,7 +246,7 @@ describe('shell/UserMenuDrawer — current-user sessions', () => {
       );
       return {
         ok: true,
-        status: 'pending',
+        status: 'completed',
         revocation_audit_id: 'rva_account_non_current',
         session_id: sessionId,
         target_user_id: 'usr_account_revoke',
@@ -280,10 +281,10 @@ describe('shell/UserMenuDrawer — current-user sessions', () => {
     });
     await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
     const updatedRow = await screen.findByTestId(`sessions-list-item-${sessionId}`);
-    expect(updatedRow).toHaveTextContent('revoke pending');
+    expect(updatedRow).toHaveTextContent('revoke completed');
     expect(within(updatedRow).getByTestId(`sessions-list-revocation-${sessionId}`))
       .toHaveTextContent('Account drawer security review');
-    expect(screen.getByTestId('user-menu-drawer')).toBeInTheDocument();
+    expect(await screen.findByTestId('user-menu-drawer')).toBeInTheDocument();
   });
 });
 
@@ -328,7 +329,7 @@ describe('shell/UserMenuDrawer — sign-out (live mode)', () => {
       },
     );
 
-    await user.click(screen.getByLabelText('Sign out'));
+    await user.click(await screen.findByLabelText('Sign out'));
     await waitFor(() => expect(supabaseMocks.signOutConsole).toHaveBeenCalledTimes(1));
     expect(onClose).toHaveBeenCalled();
     expect(assignFn).toHaveBeenCalledWith('/login');
@@ -352,11 +353,33 @@ describe('shell/UserMenuDrawer — sign-out (live mode)', () => {
       },
     );
 
-    await user.click(screen.getByLabelText('Sign out'));
+    await user.click(await screen.findByLabelText('Sign out'));
     await waitFor(() => expect(supabaseMocks.signOutConsole).toHaveBeenCalled());
     // Drawer stays open + no redirect when sign-out fails.
     expect(onClose).not.toHaveBeenCalled();
     expect(assignFn).not.toHaveBeenCalled();
+  });
+});
+
+describe('shell/UserMenuDrawer — sign out other sessions', () => {
+  it.each([
+    ['success', null, 'Your other sessions are ended. You stay signed in here.', 'good'],
+    ['failure', { message: 'offline' }, 'Your other sessions could not be ended. Try again.', 'danger'],
+  ])('ends only the other sessions and reports %s', async (_label, error, message, tone) => {
+    supabaseMocks.client = { auth: { signOut: supabaseMocks.signOut } };
+    supabaseMocks.signOut.mockImplementation(async () => ({ error }));
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    renderWithProviders(<UserMenuDrawer open onClose={onClose} />, {
+      identity: { user: { id: 'usr_live', name: 'Live User' }, capabilities: [] },
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Sign out other sessions' }));
+
+    expect(supabaseMocks.signOut).toHaveBeenCalledWith({ scope: 'others' });
+    await waitFor(() => expect(getToasts().at(-1)).toMatchObject({ message, tone }));
+    expect(supabaseMocks.signOutConsole).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 
@@ -376,7 +399,7 @@ describe('shell/UserMenuDrawer — sign-out (in-memory mode)', () => {
       },
     );
 
-    await user.click(screen.getByLabelText('Sign out'));
+    await user.click(await screen.findByLabelText('Sign out'));
     // No supabase call must have happened.
     expect(supabaseMocks.signOut).not.toHaveBeenCalled();
     // Drawer closes — the in-memory branch resolves without throwing.
@@ -421,7 +444,7 @@ describe('shell/UserMenuDrawer — escape + close', () => {
 });
 
 describe('shell/UserMenuDrawer — quick links', () => {
-  it('Settings link navigates to /platform/config and closes the drawer', async () => {
+  it('Settings link navigates to /platform/organization-settings and closes the drawer', async () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     renderWithProviders(
@@ -433,8 +456,8 @@ describe('shell/UserMenuDrawer — quick links', () => {
         },
       },
     );
-    await user.click(screen.getByTestId('user-menu-link-settings'));
-    expect(routerMocks.navigate).toHaveBeenCalledWith({ to: '/platform/config' });
+    await user.click(await screen.findByTestId('user-menu-link-settings'));
+    expect(routerMocks.navigate).toHaveBeenCalledWith({ to: '/platform/organization-settings' });
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -451,12 +474,12 @@ describe('shell/UserMenuDrawer — quick links', () => {
         },
       },
     );
-    await user.click(screen.getByTestId('user-menu-link-shortcuts'));
+    await user.click(await screen.findByTestId('user-menu-link-shortcuts'));
     expect(onOpenShortcuts).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('omits the shortcuts link entirely when no opener is provided', () => {
+  it('omits the shortcuts link entirely when no opener is provided', async () => {
     renderWithProviders(
       <UserMenuDrawer open onClose={() => {}} />,
       {
@@ -466,6 +489,7 @@ describe('shell/UserMenuDrawer — quick links', () => {
         },
       },
     );
+    expect(await screen.findByTestId('user-menu-link-settings')).toBeInTheDocument();
     expect(screen.queryByTestId('user-menu-link-shortcuts')).toBeNull();
   });
 });

@@ -19,6 +19,8 @@ vi.mock('./auth', () => ({
   hydrateConsoleIdentity: authMocks.hydrateConsoleIdentity,
 }));
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { liveMetadataCache } from './data-source';
 import { IdentityProvider, useIdentity } from './identity';
 
 const snapshot = {
@@ -36,8 +38,14 @@ const snapshot = {
   capabilities: ['shipments.read'],
 };
 
+const queryClient = new QueryClient();
+
 function wrapper({ children }: { children: React.ReactNode }) {
-  return <IdentityProvider>{children}</IdentityProvider>;
+  return (
+    <QueryClientProvider client={queryClient}>
+      <IdentityProvider>{children}</IdentityProvider>
+    </QueryClientProvider>
+  );
 }
 
 function installClient(session: unknown) {
@@ -227,5 +235,66 @@ describe('lib/identity - Supabase live auth hydration', () => {
     expect(result.current.authStatus).toBe('unauthenticated');
     expect(result.current.user.id).toBe('');
     expect(result.current.hasCapability('shipments.read')).toBe(false);
+  });
+
+  describe('cached rows of the previous user', () => {
+    const sessionOf = (id: string) => ({ access_token: `tok-${id}`, user: { id } });
+    const identityOf = (id: string) => ({ ...snapshot, user: { ...snapshot.user, id } });
+
+    async function signedInAs(id: string) {
+      installClient(sessionOf(id));
+      authMocks.hydrateConsoleIdentity.mockResolvedValue(identityOf(id));
+      const queryClient = new QueryClient();
+      const hook = renderHook(() => useIdentity(), {
+        wrapper: ({ children }: { children: React.ReactNode }) => (
+          <QueryClientProvider client={queryClient}><IdentityProvider>{children}</IdentityProvider></QueryClientProvider>
+        ),
+      });
+      await waitFor(() => expect(hook.result.current.authStatus).toBe('authenticated'));
+      queryClient.setQueryData(['list', 'shipments'], ['row of A']);
+      liveMetadataCache.lookups = { status: [] };
+      liveMetadataCache.driverHoursOfService = { drv: null };
+      return { ...hook, queryClient };
+    }
+
+    function expectCleared(queryClient: QueryClient) {
+      expect(queryClient.getQueryData(['list', 'shipments'])).toBeUndefined();
+      expect(liveMetadataCache.lookups).toEqual({});
+      expect(liveMetadataCache.driverHoursOfService).toEqual({});
+    }
+
+    it('are dropped when the session ends in any tab', async () => {
+      const { queryClient } = await signedInAs('user-a');
+      act(() => authMocks.callback?.('SIGNED_OUT', null));
+      expectCleared(queryClient);
+    });
+
+    it('are dropped when another tab signs in as someone else', async () => {
+      const { queryClient, result } = await signedInAs('user-a');
+      authMocks.getSession.mockResolvedValue({ data: { session: sessionOf('user-b') }, error: null });
+      authMocks.hydrateConsoleIdentity.mockResolvedValue(identityOf('user-b'));
+      act(() => authMocks.callback?.('SIGNED_IN', sessionOf('user-b')));
+      expectCleared(queryClient);
+      await waitFor(() => expect(result.current.user.id).toBe('user-b'));
+    });
+
+    it('are kept when the same user refreshes the session', async () => {
+      const { queryClient, result } = await signedInAs('user-a');
+      act(() => authMocks.callback?.('TOKEN_REFRESHED', sessionOf('user-a')));
+      await waitFor(() => expect(result.current.authStatus).toBe('authenticated'));
+      expect(queryClient.getQueryData(['list', 'shipments'])).toEqual(['row of A']);
+    });
+
+    it('do not come back from an identity read that was running at sign-out', async () => {
+      const { result } = await signedInAs('user-a');
+      let finish: (value: unknown) => void = () => {};
+      authMocks.hydrateConsoleIdentity.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+      const calls = authMocks.hydrateConsoleIdentity.mock.calls.length;
+      act(() => authMocks.callback?.('TOKEN_REFRESHED', sessionOf('user-a')));
+      await waitFor(() => expect(authMocks.hydrateConsoleIdentity.mock.calls.length).toBe(calls + 1));
+      act(() => authMocks.callback?.('SIGNED_OUT', null));
+      await act(async () => finish(identityOf('user-a')));
+      expect(result.current.authStatus).toBe('unauthenticated');
+    });
   });
 });

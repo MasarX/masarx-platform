@@ -17,6 +17,10 @@ export interface MobileV2RescheduleReadback {
   readonly submittedAt: string;
 }
 
+// Must match the server: `resolve_fieldops_stop_detail_v1` prints the stop `window` as a bare
+// HH:MM in this fixed zone, without naming it. The new window starts from that time and the
+// saved one is confirmed against it, so another zone here would book the wrong hour and reject
+// good saves. Use the organization's zone once the resolver does.
 const DEFAULT_TIME_ZONE = "Asia/Riyadh";
 
 export const MOBILE_V2_RESCHEDULE_DEFAULT_POLICY: MobileV2ReschedulePolicy = Object.freeze({

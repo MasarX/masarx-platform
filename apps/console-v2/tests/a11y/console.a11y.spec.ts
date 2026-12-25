@@ -66,8 +66,13 @@ const ROUTES: Array<[string, string]> = [
   // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C) — LaunchDarkly/Unleash/GrowthBook
   // parity feature-flag management surface (feature_flags table).
   ['Platform Feature Flags', '/platform/feature-flags'],
+  ['Platform Releases', '/platform/releases'],
+  ['Plan and billing', '/platform/subscription'],
+  ['Plans and subscriptions', '/platform/plans'],
   ['Onboarding Readiness', '/platform/onboarding-readiness'],
   ['Release Proof', '/platform/release-proof'],
+  ['Tenants', '/platform/tenants'],
+  ['Account', '/platform/account'],
   // CLAIM-SUPPORT-CASES (Wave 3, Phase C) — Zendesk / Front / Linear-triage
   // parity 3-pane surface (queue / thread / customer profile + KPI strip).
   ['Support Cases', '/support/cases'],
@@ -78,6 +83,7 @@ const ROUTES: Array<[string, string]> = [
   // (Grant/Revoke role + Suspend/Reactivate + Force password reset + Revoke
   // session). Mirrors public.users + user_sessions_v + user_capability_eval_v1.
   ['Platform Users', '/platform/users'],
+  ['Organization settings', '/platform/organization-settings'],
 ];
 
 for (const [name, route] of ROUTES) {

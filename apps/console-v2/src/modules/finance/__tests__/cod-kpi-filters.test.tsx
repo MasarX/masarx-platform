@@ -9,6 +9,7 @@ import { findUntranslated } from '@/test/helpers/untranslated';
 import * as api from '@/lib/api';
 import ar from '@/lib/seed-raw/i18n/areas/ar/finance';
 import { CodModule } from '../cod';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const OLD = '2026-05-15T05:26:47.233Z';
 
@@ -39,7 +40,7 @@ function codRow(
 }
 
 beforeEach(() => {
-  localStorage.removeItem('demo-v2.view.cod');
+  localStorage.removeItem(ownViewKey('cod'));
   window.history.replaceState(null, '', '/finance/cod');
   const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   const realCompleteList = api.ui_list_resource_complete;

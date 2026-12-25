@@ -11,6 +11,7 @@
 //   current_user_org_id()       | currentTenantId()  (active tenant lens)
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -19,15 +20,18 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import * as ds from './data-source';
 import {
   getConsoleAuthClient,
   hydrateConsoleIdentity,
   type ConsoleAuthStatus,
   type ConsoleIdentitySnapshot,
+  type IdentitySupportSession,
 } from './auth';
 import { isMfaRequired } from '@masarx/ui/auth-assurance';
 import { hasWildcardCapability } from './capabilities';
+import { removeUnownedSavedViews, savedViewKey } from './saved-view-key';
 import {
   assertValidUserAccessScope,
   type AccessScopeType,
@@ -41,6 +45,8 @@ import {
 interface IdentityCtx extends CurrentUserContext {
   authStatus: ConsoleAuthStatus;
   authError: string | null;
+  /** Set while staff work inside one organization on a time-limited support visit. */
+  supportSession: IdentitySupportSession | null;
   isAuthenticated: boolean;
   isAuthLoading: boolean;
   refreshSession: () => Promise<void>;
@@ -171,6 +177,7 @@ export interface IdentityProviderMockValue {
   capabilities?: Capability[];
   authStatus?: ConsoleAuthStatus;
   authError?: string | null;
+  supportSession?: IdentitySupportSession | null;
   refreshSession?: () => Promise<void>;
 }
 
@@ -193,6 +200,43 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
     snapshot: null,
   }));
   const [liveScopeOverride, setLiveScopeOverride] = useState<Scope | null>(null);
+  const queryClient = useQueryClient();
+  /** Whose rows the caches hold: user id and effective organization id. */
+  const cacheOwner = useRef<string | null>(null);
+  const [cacheEpoch, setCacheEpoch] = useState(0);
+  const sessionUserId = useRef<string | null>(null);
+  const authGeneration = useRef(0);
+
+  /**
+   * Call before showing an identity. Another person or organization starts with empty caches and
+   * freshly mounted screens; a token refresh for the same ones changes nothing.
+   */
+  const claimCaches = useCallback(
+    (owner: { userId: Id; organizationId: Id } | null) => {
+      const next = owner && JSON.stringify([owner.userId, owner.organizationId]);
+      const previous = cacheOwner.current;
+      if (previous === next) return;
+      cacheOwner.current = next;
+      if (previous === null) return;
+      void queryClient.cancelQueries();
+      queryClient.clear();
+      ds.resetConsoleLiveMetadata();
+      setCacheEpoch((epoch) => epoch + 1);
+    },
+    [queryClient],
+  );
+
+  /** Drops the current identity and any refresh still running for it. */
+  const dropIdentity = useCallback(
+    (authStatus: 'unauthenticated' | 'loading') => {
+      authGeneration.current += 1;
+      refreshSessionInFlight.current = null;
+      claimCaches(null);
+      setLiveScopeOverride(null);
+      setLiveIdentity({ authStatus, authError: null, snapshot: null });
+    },
+    [claimCaches],
+  );
 
   const refreshSession = useCallback(async () => {
     if (refreshSessionInFlight.current) {
@@ -210,28 +254,34 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       authError: null,
     }));
 
+    const generation = authGeneration.current;
     const run = (async () => {
       try {
         const { data, error } = await client.auth.getSession();
+        if (generation !== authGeneration.current) return;
         if (error) throw error;
+        // The first session can be read before the auth client reports it.
+        sessionUserId.current ??= data.session?.user?.id ?? null;
         if (!data.session) {
           clearPersistedActiveTenantScopes();
-          setLiveScopeOverride(null);
-          setLiveIdentity({
-            authStatus: 'unauthenticated',
-            authError: null,
-            snapshot: null,
-          });
+          dropIdentity('unauthenticated');
           return;
         }
         const snapshot = await hydrateConsoleIdentity();
-        setLiveScopeOverride(readPersistedActiveTenantScope(snapshot.user));
+        if (generation !== authGeneration.current) return;
+        const scopeOverride = readPersistedActiveTenantScope(snapshot.user);
+        claimCaches({
+          userId: snapshot.user.id,
+          organizationId: scopeOverride?.tenant?.id ?? snapshot.user.organization_id,
+        });
+        setLiveScopeOverride(scopeOverride);
         setLiveIdentity({
           authStatus: 'authenticated',
           authError: null,
           snapshot,
         });
       } catch (error) {
+        if (generation !== authGeneration.current) return;
         const needsMfa = isMfaRequired(error);
         setLiveScopeOverride(null);
         setLiveIdentity({
@@ -249,7 +299,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         refreshSessionInFlight.current = null;
       }
     }
-  }, [bump]);
+  }, [bump, claimCaches, dropIdentity]);
 
   const value = useMemo<IdentityCtx>(() => {
     if (mockValue) {
@@ -289,6 +339,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         capabilities: caps,
         authStatus,
         authError: mockValue.authError ?? null,
+        supportSession: mockValue.supportSession ?? null,
         isAuthenticated: authStatus === 'authenticated',
         isAuthLoading: authStatus === 'loading',
         refreshSession: mockValue.refreshSession ?? (async () => {}),
@@ -323,6 +374,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         capabilities,
         authStatus: liveIdentity.authStatus,
         authError: liveIdentity.authError,
+        supportSession: snapshot?.supportSession ?? null,
         isAuthenticated: liveIdentity.authStatus === 'authenticated',
         isAuthLoading: liveIdentity.authStatus === 'loading',
         refreshSession,
@@ -334,11 +386,13 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         },
         setRole: () => {},
         switchScope: (next) => {
-          setLiveScopeOverride((prev) => {
-            const merged = { ...(prev ?? baseScope), ...next };
-            persistActiveTenantScope(user, merged);
-            return merged;
+          const merged = { ...(liveScopeOverride ?? baseScope), ...next };
+          persistActiveTenantScope(user, merged);
+          claimCaches({
+            userId: user.id,
+            organizationId: merged.tenant?.id ?? user.organization_id,
           });
+          setLiveScopeOverride(merged);
         },
         isPlatformUser: () => user.access_scope_type === 'platform',
         isTenantUser: () => user.access_scope_type === 'tenant',
@@ -359,6 +413,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       capabilities,
       authStatus: 'authenticated',
       authError: null,
+      supportSession: null,
       isAuthenticated: true,
       isAuthLoading: false,
       refreshSession: async () => {
@@ -381,7 +436,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       currentScopeId: () => user.access_scope_id ?? null,
       currentTenantId: () => user.organization_id ?? '',
     };
-  }, [tick, bump, mockValue, liveIdentity, liveScopeOverride, refreshSession]);
+  }, [tick, bump, mockValue, liveIdentity, liveScopeOverride, refreshSession, claimCaches]);
 
   useEffect(() => {
     if (mockValue) return undefined;
@@ -392,29 +447,43 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
     const { data } = client.auth.onAuthStateChange((_event, session) => {
       if (_event === 'SIGNED_OUT' || !session) {
         clearPersistedActiveTenantScopes();
-        setLiveScopeOverride(null);
-        setLiveIdentity({
-          authStatus: 'unauthenticated',
-          authError: null,
-          snapshot: null,
-        });
+        sessionUserId.current = null;
+        dropIdentity('unauthenticated');
         return;
       }
+      const nextUserId = session.user?.id ?? null;
+      const previousUserId = sessionUserId.current;
+      sessionUserId.current = nextUserId;
+      // Another tab signed someone else in: requests already carry the new token.
+      if (previousUserId && nextUserId !== previousUserId) dropIdentity('loading');
       void refreshSession();
     });
 
     return () => {
       data.subscription.unsubscribe();
     };
-  }, [mockValue, refreshSession]);
+  }, [mockValue, refreshSession, dropIdentity]);
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  // Views saved before keys named their owner could belong to anyone, so they are deleted, not moved.
+  useEffect(removeUnownedSavedViews, []);
+
+  return (
+    <Ctx.Provider value={value}>
+      <Fragment key={cacheEpoch}>{children}</Fragment>
+    </Ctx.Provider>
+  );
 }
 
 export function useIdentity() {
   const ctx = useContext(Ctx);
   if (!ctx) throw new Error('useIdentity outside IdentityProvider');
   return ctx;
+}
+
+/** Browser storage key for this person's saved view of a list in the organization now open. */
+export function useSavedViewKey(viewId: string | undefined): string | null {
+  const { user, currentTenantId } = useIdentity();
+  return savedViewKey(user.id, currentTenantId(), viewId);
 }
 
 export function useCapability(cap: Capability | null | undefined) {

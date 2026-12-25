@@ -199,6 +199,14 @@ const capabilityLabelsEn = {
     read: "routes read",
     write: "route update",
   },
+  saas_billing: {
+    read: "plan and billing",
+    write: "plan and billing changes",
+  },
+  saas_plans: {
+    read: "MasarX plans",
+    write: "MasarX plan changes",
+  },
   senders: {
     read: "sender access",
     write: "sender update",

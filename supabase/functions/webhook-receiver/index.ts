@@ -75,6 +75,9 @@ const WEBHOOK_RPC_TIMEOUT_MS =
     ? WEBHOOK_RPC_TIMEOUT_MS_RAW
     : 10000;
 
+// One event or a batch of events as JSON. Files travel as links, not inline.
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
 if (!SUPABASE_URL) {
   logStructured("error", "edge.config.missing_env", {
     service: SERVICE_NAME,
@@ -338,10 +341,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
     let rawBody = "";
     let payload: JsonRecord = {};
     try {
-      const parsedBody = await parseRequestBody(req);
+      const parsedBody = await parseRequestBody(req, { maxBytes: MAX_BODY_BYTES });
       rawBody = parsedBody.raw;
       payload = parsedBody.json as JsonRecord;
     } catch (error) {
+      if ((error as { status?: number })?.status === 413) {
+        return jsonResponse(
+          413,
+          { error: "Request body too large", code: "payload_too_large", max_bytes: MAX_BODY_BYTES },
+          "edge.request.payload_too_large",
+          "warn",
+        );
+      }
       const message = error instanceof Error ? error.message : "Invalid JSON payload";
       if (!message.startsWith("Invalid JSON payload")) throw error;
       return jsonResponse(

@@ -262,7 +262,7 @@ export const en = {
     submitting: 'Signing in',
     sendLink: 'Send email link',
     sendingLink: 'Sending link',
-    linkSent: 'Email sign-in link sent.',
+    linkSent: 'If this email has an account, a sign-in link is on its way. Check your inbox.',
     emailInvalid: 'Enter a valid email address.',
     reasonEmail: 'Enter your email address to sign in or get an email link.',
     reasonPassword: 'Enter your password to sign in, or send an email link instead.',

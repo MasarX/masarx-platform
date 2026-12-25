@@ -349,16 +349,8 @@ describe('lib/seed-loader — live-mode adapter behavior', () => {
       .mockResolvedValueOnce({
         data: {
           ok: true,
-          organization_id: '00000000-0000-4000-8000-000000000201',
-          updated_at: '2026-05-08T09:10:00.000Z',
-          changed_fields: ['name', 'logo_url'],
-          result: {
-            organization_id: '00000000-0000-4000-8000-000000000201',
-            name: 'Rashed Logistics Group',
-            branding: {
-              logo_url: 'https://assets.example/logo.svg',
-            },
-          },
+          profile: { id: '00000000-0000-4000-8000-000000000201', name: 'Rashed Logistics Group' },
+          logo: null,
         },
         error: null,
       })
@@ -387,15 +379,6 @@ describe('lib/seed-loader — live-mode adapter behavior', () => {
         error: null,
       });
     const apiRpcMock = apiReadbackRpcMock({
-      organizations: {
-        id: '00000000-0000-4000-8000-000000000201',
-        name: 'Rashed Logistics Group',
-        default_settings: {
-          branding: {
-            logo_url: 'https://assets.example/logo.svg',
-          },
-        },
-      },
       users: {
         id: '00000000-0000-4000-8000-000000000202',
         access_scope_type: 'tenant',
@@ -456,7 +439,6 @@ describe('lib/seed-loader — live-mode adapter behavior', () => {
     await ds.ui_update_organization_profile_v1({
       organization_id: '00000000-0000-4000-8000-000000000201',
       name: 'Rashed Logistics Group',
-      logo_url: 'https://assets.example/logo.svg',
     });
     await ds.tenant_user_invite_v1({
       organization_id: '00000000-0000-4000-8000-000000000201',
@@ -474,9 +456,9 @@ describe('lib/seed-loader — live-mode adapter behavior', () => {
 
     expect(invokeMock).toHaveBeenNthCalledWith(1, 'organization-profile', {
       body: {
+        action: 'save',
         organization_id: '00000000-0000-4000-8000-000000000201',
         name: 'Rashed Logistics Group',
-        logo_url: 'https://assets.example/logo.svg',
       },
     });
     expect(invokeMock).toHaveBeenNthCalledWith(2, 'tenant-user-invite', {

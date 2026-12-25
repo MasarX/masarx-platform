@@ -4,8 +4,8 @@
 //   1. Mounts and renders rows for the supplied user_id (own-sessions tab).
 //   2. With no userId, renders every session in scope (admin tab).
 //   3. Capability gate: caller without `users.read` sees the denied state.
-//      Caller with `users.read` but without `users.manage` sees a capability
-//      lock instead of a Revoke button.
+//      Caller with `users.read` but without `users.manage` can revoke only
+//      their own sessions and sees a capability lock on other people's.
 //   4. Happy revoke: clicking Revoke fires `revoke_session_v1` with the
 //      canonical `{target_user_id, session_id}` payload, and the same row
 //      updates with revocation readback on the next list refetch.
@@ -60,6 +60,7 @@ function mockSessionList(rows: apiMod.UserSessionRow[] = DEFAULT_SESSION_ROWS) {
 afterEach(() => {
   vi.restoreAllMocks();
   clearToasts();
+  localStorage.clear();
 });
 
 describe('components/SessionsList — render contract', () => {
@@ -116,12 +117,12 @@ describe('components/SessionsList — capability gating', () => {
 
   it('hides the Revoke button when the caller has users.read but not users.manage', async () => {
     mockSessionList();
-    renderWithProviders(<SessionsList userId={TEST_USER_ID} />, {
+    renderWithProviders(<SessionsList userId={OTHER_USER_ID} />, {
       capabilities: ['users.read'],
     });
     await waitFor(() => {
       expect(
-        screen.getByTestId('sessions-list-item-ssn_8a3c1f04-0001-4000-8000-000000000001'),
+        screen.getByTestId('sessions-list-item-ssn_8a3c1f04-0003-4000-8000-000000000004'),
       ).toBeInTheDocument();
     });
     // No Revoke button anywhere.
@@ -129,6 +130,14 @@ describe('components/SessionsList — capability gating', () => {
     // Lock chip surfaces the missing manage permission instead.
     expect(screen.getAllByText('User Management permission required').length).toBeGreaterThan(0);
     expect(screen.queryByText('users.manage')).toBeNull();
+  });
+
+  it('lets people revoke their own session without users.manage', async () => {
+    mockSessionList();
+    renderWithProviders(<SessionsList userId={TEST_USER_ID} />, {
+      identity: { user: { id: TEST_USER_ID, name: 'Rashed' }, capabilities: ['users.read'] },
+    });
+    expect(await screen.findByRole('button', { name: /^Revoke session/ })).toBeEnabled();
   });
 });
 
@@ -155,7 +164,8 @@ describe('components/SessionsList — revoke flow', () => {
       ok: true,
       revocation_audit_id: 'rva_test',
       target_user_id: TEST_USER_ID,
-      status: 'pending',
+      status: 'completed',
+      sessions_ended: 1,
       correlation_id: 'corr_test',
     });
   });
@@ -165,7 +175,7 @@ describe('components/SessionsList — revoke flow', () => {
     clearToasts();
   });
 
-  it('clicking Revoke fires revoke_session_v1 and refreshes pending revocation readback without remount', async () => {
+  it('clicking Revoke fires revoke_session_v1 and shows the ended session as revoked without remount', async () => {
     const user = userEvent.setup();
     const sessionId = 'ssn_8a3c1f04-0003-4000-8000-000000000004';
     let sessionRows: apiMod.UserSessionRow[] = [
@@ -191,7 +201,8 @@ describe('components/SessionsList — revoke flow', () => {
         row.id === sessionId
           ? {
               ...row,
-              revocation_status: 'pending',
+              revocation_status: 'completed',
+      sessions_ended: 1,
               revocation_reason: payload.reason,
               revocation_requested_at: new Date().toISOString(),
             }
@@ -201,7 +212,8 @@ describe('components/SessionsList — revoke flow', () => {
         ok: true,
         revocation_audit_id: 'rva_test',
         target_user_id: OTHER_USER_ID,
-        status: 'pending',
+        status: 'completed',
+      sessions_ended: 1,
         correlation_id: 'corr_test',
       };
     });
@@ -233,12 +245,28 @@ describe('components/SessionsList — revoke flow', () => {
     // A canonical revoke must also carry an audit reason for decision_log.
     expect(args?.reason).toBe('Security rotation');
     await waitFor(() => {
-      expect(screen.getByTestId(`sessions-list-revocation-${sessionId}`)).toHaveTextContent('Revoke pending');
+      expect(screen.getByTestId(`sessions-list-revocation-${sessionId}`)).toHaveTextContent('Revoke completed');
     });
     expect(screen.getByTestId(`sessions-list-revocation-${sessionId}`)).toHaveTextContent(
       /Security rotation/i,
     );
-    expect(screen.getByRole('button', { name: 'Revoke pending' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Revoked' })).toBeDisabled();
+    expect(getToasts().at(-1)).toMatchObject({ message: 'Session ended. That device is signed out.', tone: 'good' });
+  });
+
+  it('says so in Arabic when the session had already ended', async () => {
+    mockSessionList();
+    revokeSpy.mockResolvedValue({ ok: true, status: 'completed', sessions_ended: 0 });
+    const user = userEvent.setup();
+    renderWithProviders(<SessionsList userId={OTHER_USER_ID} />, {
+      capabilities: ['users.read', 'users.manage'],
+      locale: 'ar',
+    });
+    await user.click(await screen.findByRole('button', { name: /^إلغاء الجلسة/ }));
+    const form = await screen.findByTestId(/^sessions-list-revoke-form-/);
+    await user.type(within(form).getByRole('textbox'), 'Security rotation');
+    await user.click(within(form).getAllByRole('button').at(-1)!);
+    await waitFor(() => expect(getToasts().at(-1)?.message).toBe('كانت تلك الجلسة منتهية بالفعل.'));
   });
 
   it('surfaces a danger toast when revoke_session_v1 rejects (failure mode)', async () => {
@@ -304,7 +332,8 @@ describe('components/SessionsList — revoke flow', () => {
           ? {
               ...row,
               revocation_audit_id: 'rva_post_write_error',
-              revocation_status: 'pending',
+              revocation_status: 'completed',
+      sessions_ended: 1,
               revocation_reason: payload.reason,
               revocation_requested_at: new Date().toISOString(),
             }
@@ -324,7 +353,7 @@ describe('components/SessionsList — revoke flow', () => {
 
     await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
     const updatedRow = await screen.findByTestId(`sessions-list-item-${sessionId}`);
-    expect(updatedRow).toHaveTextContent('revoke pending');
+    expect(updatedRow).toHaveTextContent('revoke completed');
     expect(within(updatedRow).getByTestId(`sessions-list-revocation-${sessionId}`))
       .toHaveTextContent('Security rotation');
     expect(screen.queryByTestId(`sessions-list-revoke-form-${sessionId}`)).toBeNull();

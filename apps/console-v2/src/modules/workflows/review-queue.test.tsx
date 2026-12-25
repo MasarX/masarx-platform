@@ -18,13 +18,14 @@ import { qk } from '@/lib/queries';
 import * as toastStore from '@/components/toastStore';
 import { listSavedViews } from '@/lib/data-source/saved-views';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 vi.mock('@/lib/supabase', () => ({
   getSupabaseClient: () => null,
 }));
 
 beforeEach(() => {
-  window.localStorage.removeItem('console-v2.review-queue.views');
+  window.localStorage.removeItem(ownViewKey('review-queue'));
   window.localStorage.removeItem('console-v2.saved-views');
   document.body.style.pointerEvents = '';
   window.history.pushState(null, '', '/workflows/review-queue');

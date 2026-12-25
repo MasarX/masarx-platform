@@ -1539,6 +1539,10 @@ BEGIN
   ------------------------------------------------------------------------
   -- 5) request_fieldops_wallet_withdraw_v1 — happy + idempotency + invalid.
   ------------------------------------------------------------------------
+  -- The wallet counts the organization's currency; section above removed the platform default.
+  PERFORM public.upsert_settings_value_v1(
+    'tenant_currency', 'global', NULL, '{"iso_code":"SAR"}'::jsonb, 1, 'pgTAP wallet currency'
+  );
   PERFORM *
     FROM public.record_finance_event_v1(jsonb_build_object(
       'organization_id', v_org,

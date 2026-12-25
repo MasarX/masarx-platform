@@ -200,6 +200,23 @@ describe.each(locales)('$name marketplace provider and contracts', ({ locale, ca
     empty.unmount();
   }));
 
+  test('an offer starts in the currency the organization set, or in none', () => inLocale(locale, async () => {
+    client.marketplaceProviderWorkboard.mockResolvedValue(workboard);
+    const settingValue = jest.fn().mockResolvedValueOnce({ iso_code: 'AED' }).mockRejectedValueOnce(new Error('denied'));
+    Object.assign(client, { settingValue });
+    try {
+      for (const currency of ['AED', '']) {
+        actionForms.length = 0;
+        render(await MarketplaceProviderWorkboardPage(workboardProps)).unmount();
+        const pricing = formById('pw-offer-request-1').fields.find((field) => field.name === 'pricing_json');
+        expect(JSON.parse(String(pricing?.defaultValue))).toEqual({ amount: 0, currency });
+      }
+      expect(settingValue).toHaveBeenCalledWith('tenant_currency');
+    } finally {
+      Reflect.deleteProperty(client, 'settingValue');
+    }
+  }));
+
   test('provider workboard action messages come from the catalog', () => inLocale(locale, async () => {
     client.marketplaceProviderWorkboard.mockResolvedValue(workboard);
     client.listLookupValues.mockImplementation(async (category: string) => lookups[category] ?? []);

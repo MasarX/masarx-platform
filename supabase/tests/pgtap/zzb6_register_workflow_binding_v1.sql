@@ -110,17 +110,17 @@ SELECT ok(
   'register_workflow_binding_v1 mirrors the binding into workflow_binding_registry'
 );
 
--- 5) Console stage readback: stage/template/enabled state is available before any dispatch
+-- 5) The shared stage registry knows the stage, without the tenant's template
 SELECT ok(
   EXISTS (
     SELECT 1
     FROM public.workflow_binding_stage_registry
     WHERE binding_key = 'b6_test_binding'
       AND stage_key = 'pre_dispatch'
-      AND workflow_template_id = current_setting('test.b6_wb_reg_tpl')::uuid
+      AND workflow_template_id IS NULL
       AND is_enabled
   ),
-  'register_workflow_binding_v1 mirrors stage template and enabled state into workflow_binding_stage_registry'
+  'register_workflow_binding_v1 adds the stage to the shared registry without the tenant template'
 );
 
 -- 6) Settings-ladder condition readback: condition is durable in workflow_binding_policy
@@ -138,19 +138,20 @@ SELECT is(
   'register_workflow_binding_v1 persists binding condition in workflow_binding_policy'
 );
 
--- 7) Console stage readback: stage condition mirror is available without dispatch
+-- 7) The shared stage registry does not carry the tenant's condition
 SELECT is(
   (
-    SELECT condition->>'sender'
+    SELECT condition
     FROM public.workflow_binding_stage_registry
     WHERE binding_key = 'b6_test_binding'
       AND stage_key = 'pre_dispatch'
   ),
-  'b6_pg_tap_condition',
-  'register_workflow_binding_v1 mirrors condition into workflow_binding_stage_registry'
+  '{}'::jsonb,
+  'register_workflow_binding_v1 keeps the tenant condition out of the shared registry'
 );
 
 -- 8) Browser-facing view readback: same registered binding can render without reload
+SELECT set_config('request.jwt.claim.sub', current_setting('test.b6_wb_reg_ops'), true);
 SELECT ok(
   EXISTS (
     SELECT 1

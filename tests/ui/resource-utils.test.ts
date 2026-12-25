@@ -39,6 +39,11 @@ describe("table value formatting", () => {
 });
 
 describe("formatResourceValue", () => {
+  test("shows money with the column's currency, and never makes one up", () => {
+    expect(formatResourceValue(12.5, { renderType: "currency", locale: "en", formatOptions: { currency: "KWD" } })).toMatch(/KWD/);
+    expect(formatResourceValue(12.5, { renderType: "currency", locale: "en" })).toBe("12.5");
+    expect(formatResourceValue(12.5, { renderType: "currency", locale: "en", formatOptions: { style: "currency" } })).toBe("12.5");
+  });
   it("formats id render type using short id", () => {
     const value = "1234567890abcdef";
     expect(formatResourceValue(value, { renderType: "id" })).toBe(

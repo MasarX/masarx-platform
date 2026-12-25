@@ -5,6 +5,7 @@ const path = require('path');
 const { Client } = require('pg');
 const { loadEnv } = require('../../utils/load-env');
 const { resolveDatabaseUrlWithFallback } = require('../../utils/resolve-db-url');
+const { pgConnectionOptions } = require('../../utils/pg-tls');
 const {
   evaluateOperatorAccounts,
   normalizeRequiredAccount: normalizeCoreAccount,
@@ -93,7 +94,7 @@ async function runAudit(options = {}) {
     .filter((entry) => entry.enabled);
 
   const dbResolution = await resolveDatabaseUrl();
-  const client = new Client({ connectionString: dbResolution.dsn });
+  const client = new Client(pgConnectionOptions(dbResolution.dsn));
   await client.connect();
   try {
     const result = await evaluateOperatorAccounts(client, {

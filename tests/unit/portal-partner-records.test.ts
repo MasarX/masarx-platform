@@ -25,9 +25,10 @@ describe("Portal partner records", () => {
     for (const bad of ["", "abc", "-5", "1e9", null]) expect(parseAmount(bad)).toBeNull();
   });
 
-  test("the agreed price uses the offer first and always has a currency", () => {
+  test("the agreed price uses the offer first and never makes up a currency", () => {
     expect(agreedPrice({ offer: { pricing: { amount: "980", currency: "AED", rate_basis: "day" } }, contract: { terms: { amount: 1 } } })).toEqual({ amount: 980, currency: "AED", basis: "day" });
-    expect(agreedPrice({ contract: { terms: { amount: 40 } } })).toEqual({ amount: 40, currency: "SAR", basis: "" });
+    expect(agreedPrice({ contract: { terms: { amount: 40 } } })).toEqual({ amount: 40, currency: "", basis: "" });
+    expect(agreedPrice({ offer: { pricing: { amount: 40 } }, request: { request_details: { currency: "KWD" } } })).toMatchObject({ currency: "KWD" });
     expect(agreedPrice({ offer: { pricing: {} } })).toBeNull();
   });
 

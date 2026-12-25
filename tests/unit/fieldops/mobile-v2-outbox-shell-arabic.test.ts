@@ -70,6 +70,7 @@ let activeLocale = "en-SA";
 let bodyOverrides: BodyOverrides | undefined;
 
 const mockNative = () => ({
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) },
   Platform: { OS: "android", Version: 35 },
   Pressable: "Pressable",
   ScrollView: "ScrollView",

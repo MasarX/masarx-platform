@@ -129,7 +129,7 @@ async function seed(db, values, stage, browser) {
   await upsertPolicy(db, 'mobile_shell_policy', 'tenant', organizationId, { version: 1, v2_enabled: true }, 1);
   stage('seed generated tenant policy rows');
   const { rows: [scan] } = await db.query(
-    "SELECT cached_value FROM public.settings WHERE category = 'scan_policy' AND scope_type = 'sender' AND scope_id = $1",
+    "SELECT public.resolve_settings('scan_policy', 'sender', $1::uuid) AS cached_value",
     [senderId],
   );
   const scanPolicy = {

@@ -23,6 +23,11 @@ describe("Mobile V2 reschedule policy", () => {
     });
   });
 
+  // resolve_fieldops_stop_detail_v1 prints the stop window in this fixed zone.
+  test("reads a stop window in the zone the server prints it in", () => {
+    expect(MOBILE_V2_RESCHEDULE_DEFAULT_POLICY.timeZone).toBe("Asia/Riyadh");
+  });
+
   test("uses backend-provided timezone when present", () => {
     const policy = parseMobileV2ReschedulePolicy({
       version: 1,

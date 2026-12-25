@@ -8,10 +8,11 @@ import * as api from '@/lib/api';
 import { englishT } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/finance';
 import { CodModule } from './cod';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 // Same data seams as the trunk cod.test.tsx setup.
 beforeEach(() => {
-  localStorage.removeItem('demo-v2.view.cod');
+  localStorage.removeItem(ownViewKey('cod'));
   const realCompleteList = api.ui_list_resource_complete;
   vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
     if (resource === 'settlement_batches') return { rows: [], total: 0 };

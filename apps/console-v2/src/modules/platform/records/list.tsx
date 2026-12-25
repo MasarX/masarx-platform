@@ -3,7 +3,8 @@
 import { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
-import { csvCell, downloadCsv, phoneSlots } from '@/components/DataTable';
+import { toCsvRow } from '@masarx/ui/csv';
+import { downloadCsv, phoneSlots } from '@/components/DataTable';
 import { Icon } from '@/components/Icon';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
@@ -327,11 +328,11 @@ function RecordsList({ resource }: { resource: RecordResource }) {
       const result = await exportRecords(resource.key, { filters: applied, sort });
       const lines = result.rows.map((row) => {
         const safe = objectRecord(redactJsonForOperator(row));
-        return columns.map((field) => csvCell(csvValue(safe[field.key]))).join(',');
+        return toCsvRow(columns.map((field) => csvValue(safe[field.key])));
       });
       downloadCsv(
         `${resource.key}.csv`,
-        [columns.map((field) => csvCell(field.label)).join(','), ...lines].join('\n'),
+        [toCsvRow(columns.map((field) => field.label)), ...lines].join('\n'),
       );
       const count = fmtNumber(result.rows.length);
       pushToast(

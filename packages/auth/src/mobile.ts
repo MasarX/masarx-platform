@@ -129,7 +129,8 @@ function safeHeaders(input?: HeadersInit) {
 function createMobileFetch(
   onRequestFailure?: (context: MobileRequestFailureContext) => void,
   getTraceContext: () => MobileTraceContext = createTraceContext,
-  onRequestTrace?: (event: MobileRequestTraceEvent) => void
+  onRequestTrace?: (event: MobileRequestTraceEvent) => void,
+  onSessionRevoked?: (bearer: string | null) => void
 ) {
   return async (input: Request | URL | string, init: RequestInit = {}) => {
     const traceContext = getTraceContext();
@@ -191,13 +192,17 @@ function createMobileFetch(
         traceparent: traceContext.traceparent,
       });
     }
+    if (response.status === 401 && onSessionRevoked && /\/rest\/v1\//.test(requestUrl)) {
+      const body = (await response.clone().json().catch(() => null)) as { code?: unknown } | null;
+      if (body?.code === "PT401") onSessionRevoked(new Headers(init.headers).get("authorization"));
+    }
 
     return response;
   };
 }
 
 export function createMobileClient(params: MobileClientParams) {
-  return createClient(params.supabaseUrl, params.supabaseAnonKey, {
+  const client: SupabaseClient<any, any, any, any, any> = createClient(params.supabaseUrl, params.supabaseAnonKey, {
     db: { schema: params.schema ?? "api" },
     auth: {
       storage: params.storage,
@@ -206,9 +211,17 @@ export function createMobileClient(params: MobileClientParams) {
       detectSessionInUrl: false,
     },
     global: {
-      fetch: createMobileFetch(params.onRequestFailure, params.getTraceContext, params.onRequestTrace),
+      // The audit trail names the app from this header.
+      headers: { "x-client-info": "fieldops" },
+      // The session was ended elsewhere. auth-js would keep it until the access token expires, so sign this device
+      // out, unless it has moved on to another session since the request was sent.
+      fetch: createMobileFetch(params.onRequestFailure, params.getTraceContext, params.onRequestTrace,
+        (bearer) => void client.auth.getSession().then(async ({ data }) => {
+          if (bearer === `Bearer ${data.session?.access_token}`) await client.auth.signOut({ scope: "local" });
+        }).catch(() => undefined)),
     },
   });
+  return client;
 }
 
 export function createSupabaseExecutor(

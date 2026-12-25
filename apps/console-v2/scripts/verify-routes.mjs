@@ -104,8 +104,11 @@ const ROUTES = [
   ['platform-warehouse', '/platform/warehouse'],
   ['platform-imports', '/platform/imports'],
   ['platform-onboarding-readiness', '/platform/onboarding-readiness'],
+  ['platform-organization-settings', '/platform/organization-settings'],
   ['platform-auth-email', '/platform/auth-email'],
   ['platform-release-proof', '/platform/release-proof'],
+  ['platform-tenants', '/platform/tenants'],
+  ['platform-account', '/platform/account'],
   ['platform-commands', '/platform/commands'],
   ['platform-records', '/platform/records'],
   // CLAIM-PLATFORM-ALERTS (Wave 3, Phase C) — alerts management surface.
@@ -113,6 +116,9 @@ const ROUTES = [
   // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C) — LaunchDarkly/Unleash/GrowthBook
   // parity feature-flag management surface.
   ['platform-feature-flags', '/platform/feature-flags'],
+  ['platform-releases', '/platform/releases'],
+  ['platform-subscription', '/platform/subscription'],
+  ['platform-plans', '/platform/plans'],
   // CLAIM-SUPPORT-CASES (Wave 3, Phase C) — Zendesk/Front/Linear-triage parity
   // 3-pane support cases triage surface.
   ['support-cases', '/support/cases'],

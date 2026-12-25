@@ -2,6 +2,7 @@
 // so cache invalidation, devtools, and refetch on focus all work uniformly.
 
 import { useQuery, useMutation, useQueryClient, type QueryClient, type UseQueryOptions } from '@tanstack/react-query';
+import { readRowsByFilters, readRowsByIds } from './joined-reads';
 import * as api from './api';
 import type { ListResult, DecisionLogEntry, SettingsResolution, UiTrace, UiOnboardingReadiness } from '../types/domain';
 
@@ -43,6 +44,11 @@ export const qk = {
   resolveMobilePolicyCategory: (cat: string) => ['mobile_policy', cat] as const,
   resolveAccessPolicy: (scopeType?: string, scopeId?: string | null) =>
     ['access_policy_resolution', scopeType ?? null, scopeId ?? null] as const,
+  organizationSettings: (categories?: string[]) =>
+    categories ? (['organization_settings', categories] as const) : (['organization_settings'] as const),
+  organizationProfile: (organizationId: string) => ['organization_profile', organizationId] as const,
+  organizationLogoUrl: (organizationId: string, artifactId: string) =>
+    ['organization_logo_url', organizationId, artifactId] as const,
   onboardingReadiness: (scopeType: string, scopeId?: string | null) =>
     ['onboarding_readiness', scopeType, scopeId ?? null] as const,
   driverHoursOfService: (driverId?: string | null) =>
@@ -139,13 +145,7 @@ export function useResourceRowsByIds<T = Record<string, unknown>>(
   return useQuery<ListResult<T>>({
     queryKey: ['resources_by_ids', resource, normalizedIds] as const,
     queryFn: async () => {
-      const fetchedRows = await Promise.all(
-        normalizedIds.map((id) => api.ui_get_resource_v1<T>(resource, id)),
-      );
-      const rows: T[] = [];
-      for (const row of fetchedRows) {
-        if (row != null) rows.push(row as T);
-      }
+      const rows = await readRowsByIds<T>(resource, normalizedIds);
       return {
         rows,
         total: rows.length,
@@ -168,18 +168,11 @@ export function useResourceListsByFilters<T = Record<string, unknown>>(
   return useQuery<ListResult<T>>({
     queryKey: ['lists_by_filters', resource, normalizedFilters, opts] as const,
     queryFn: async () => {
-      const results = await Promise.all(
-        normalizedFilters.map((filter) =>
-          api.ui_list_resource_complete<T>(resource, {
-            ...opts,
-            filter,
-          }),
-        ),
-      );
+      const results = await readRowsByFilters<T>(resource, normalizedFilters, opts);
       const rowsById = new Map<string, T>();
       const rowsWithoutId: T[] = [];
-      for (const result of results) {
-        for (const row of result.rows) {
+      for (const resultRows of results) {
+        for (const row of resultRows) {
           const id = (row as Record<string, unknown>).id;
           if (typeof id === 'string' && id) {
             rowsById.set(id, row);
@@ -388,14 +381,23 @@ export function useResolveMobilePolicy(category: string, scope?: unknown) {
   });
 }
 
-export function usePickupRequests<T extends Record<string, unknown> = Record<string, unknown>>(filter?: unknown) {
-  return useQuery({ queryKey: qk.pickups.requests(filter), queryFn: () => api.pickup_requests_list_v1<T>(filter) });
+export function usePickupRequests<T extends Record<string, unknown> = Record<string, unknown>>(
+  filter?: unknown,
+  queryOpts?: { enabled?: boolean },
+) {
+  return useQuery({ queryKey: qk.pickups.requests(filter), queryFn: () => api.pickup_requests_list_v1<T>(filter), ...queryOpts });
 }
-export function usePickupWaves<T extends Record<string, unknown> = Record<string, unknown>>(filter?: unknown) {
-  return useQuery({ queryKey: qk.pickups.waves(filter), queryFn: () => api.pickup_waves_list_v1<T>(filter) });
+export function usePickupWaves<T extends Record<string, unknown> = Record<string, unknown>>(
+  filter?: unknown,
+  queryOpts?: { enabled?: boolean },
+) {
+  return useQuery({ queryKey: qk.pickups.waves(filter), queryFn: () => api.pickup_waves_list_v1<T>(filter), ...queryOpts });
 }
-export function usePickupFailures<T extends Record<string, unknown> = Record<string, unknown>>(filter?: unknown) {
-  return useQuery({ queryKey: qk.pickups.failures(filter), queryFn: () => api.pickup_failures_list_v1<T>(filter) });
+export function usePickupFailures<T extends Record<string, unknown> = Record<string, unknown>>(
+  filter?: unknown,
+  queryOpts?: { enabled?: boolean },
+) {
+  return useQuery({ queryKey: qk.pickups.failures(filter), queryFn: () => api.pickup_failures_list_v1<T>(filter), ...queryOpts });
 }
 export function useReschedulePickup() {
   return useMutation({ mutationFn: api.pickup_request_reschedule_v1 });
@@ -1523,6 +1525,7 @@ export function useApplySettingsValue() {
       api.applySettingsValue(args.category, args.scope, args.value, { justification: args.justification }),
     onSuccess: async (_data, vars) => {
       await Promise.all([
+        qc.invalidateQueries({ queryKey: qk.organizationSettings() }),
         qc.invalidateQueries({ queryKey: qk.resolveSettingsCategory(vars.category), refetchType: 'active' }),
         qc.invalidateQueries({ queryKey: qk.resolveMobilePolicyCategory(vars.category), refetchType: 'active' }),
       ]);
@@ -1531,6 +1534,28 @@ export function useApplySettingsValue() {
         qc.refetchQueries({ queryKey: qk.resolveMobilePolicyCategory(vars.category), type: 'active' }),
       ]);
     },
+  });
+}
+
+/** Settings the user's own organization may set, with the platform default next to its own value. */
+export function useOrganizationSettings(categories: string[], enabled = true) {
+  return useQuery<api.OrganizationSettingRow[]>({
+    queryKey: qk.organizationSettings(categories),
+    queryFn: () => api.readOrganizationSettings(categories),
+    enabled,
+  });
+}
+
+export function useResetOrganizationSetting() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { category: string; reason?: string }) =>
+      api.resetOrganizationSetting(args.category, args.reason),
+    onSuccess: (_data, vars) =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: qk.organizationSettings() }),
+        qc.invalidateQueries({ queryKey: qk.resolveSettingsCategory(vars.category) }),
+      ]),
   });
 }
 
@@ -2100,12 +2125,32 @@ export function useTenantSignupConsoleRequest() {
   });
 }
 
+/** Reading the profile needs `organizations.write`, like saving it. */
+export function useOrganizationProfile(organizationId: string, enabled = true) {
+  return useQuery<api.OrganizationProfile>({
+    queryKey: qk.organizationProfile(organizationId),
+    queryFn: () => api.ui_read_organization_profile_v1(organizationId),
+    enabled: enabled && Boolean(organizationId),
+  });
+}
+
+export function useOrganizationLogoUrl(organizationId: string, artifactId: string | undefined) {
+  return useQuery<string>({
+    queryKey: qk.organizationLogoUrl(organizationId, artifactId ?? ''),
+    queryFn: () => api.ui_get_organization_logo_url_v1(organizationId),
+    enabled: Boolean(artifactId),
+    // The link stops working after a minute, so a later visit asks for a new one.
+    gcTime: 0,
+  });
+}
+
 export function useUpdateOrganizationProfile() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: api.OrganizationProfileUpdateArgs) =>
       api.ui_update_organization_profile_v1(args),
-    onSuccess: async (_data, vars) => {
+    onSuccess: async (data, vars) => {
+      qc.setQueryData(qk.organizationProfile(vars.organization_id), data);
       await Promise.all([
         refreshListQueries(qc, ['organizations']),
         refreshCompleteListQueries(qc, ['organizations']),
@@ -3808,28 +3853,17 @@ export function useUpsertBranchCoverageWindow() {
 //                                     closure) per
 //                                     supabase/migrations/202604300300..202604300330.
 //                                     Each RPC asserts capability `users.manage`
-//                                     server-side and follows the same INTENT-
-//                                     ledger pattern as revoke_session_v1.
-//   - force_password_reset_v1      -> canonical *_v1 RPC writes an INTENT row
-//                                     to revocation_audit (kind='password_reset')
-//                                     per supabase/migrations/202604300340; the
-//                                     out-of-band edge worker invokes
-//                                     auth.admin.resetPasswordForEmail() /
-//                                     auth.admin.generateLink(). Gated by
-//                                     `users.manage` for FE parity.
+//                                     server-side and writes a
+//                                     decision and a domain event.
+//   - force_password_reset_v1      -> Edge Function `user-password-reset`: ends the
+//                                     person's sessions and sends the recovery email.
+//                                     Gated by `users.manage`.
 
 /**
  * Revoke an auth session (or all sessions for a user).
  *
- * Backed by the canonical Phase B6 RPC `public.revoke_session_v1` per
- * supabase/migrations/202604280212_revoke_session_v1.sql:21. The RPC writes a
- * revocation INTENT row to `public.revocation_audit` (status='pending') and
- * emits `domain_events.session.revocation_requested`; the actual
- * `auth.sessions` termination is performed by an out-of-band edge worker
- * via Supabase Admin API `auth.admin.signOut(user_id)`.
- *
- * Capability: `users.manage`. Cross-tenant targets are rejected at the RPC
- * unless the caller is a platform user.
+ * Backed by `public.revoke_session_v1`, which ends the session before it answers. Another person's session needs
+ * `users.manage` in that person's organization; own sessions need no capability.
  */
 export function useRevokeSession() {
   const qc = useQueryClient();
@@ -3873,8 +3907,6 @@ interface UsersReactivateArgs extends UsersCommandArgs {
 }
 
 interface UsersForcePasswordResetArgs extends UsersCommandArgs {
-  /** Optional override email (defaults to the user's primary email). */
-  email?: string;
   /** Required operator-entered reason persisted to password reset intent and decision log. */
   reason: string;
 }
@@ -3989,17 +4021,8 @@ export function useReactivateUser() {
 }
 
 /**
- * Force a password reset for a user. W37 closure: routes through canonical
- * `force_password_reset_v1` RPC per
- * supabase/migrations/202604300340_force_password_reset_v1.sql. The canonical
- * path is out-of-band: the RPC writes an INTENT row, then a Supabase edge
- * worker invokes `auth.admin.resetPasswordForEmail()` /
- * `auth.admin.generateLink()`. Capability stays `users.manage` so the
- * operator surface enforces the same posture as `revoke_session_v1`.
- *
- * The RPC returns the reset intent and the drawer reads the backend-backed
- * user security-action stream, so refresh the active drawer evidence query
- * immediately after success. A toast alone is not enough completion proof.
+ * Force a password reset: the person is signed out everywhere and gets an email with a link to set a new password.
+ * `email_sent: false` in the result means the sessions ended but the email did not go out.
  */
 export function useForcePasswordReset() {
   const qc = useQueryClient();

@@ -257,7 +257,7 @@
                     </label>
                     <label class="field">
                       <span data-i18n="track_reschedule_notes_label">Notes for operations</span>
-                      <textarea name="notes" rows="4" data-i18n-placeholder="track_reschedule_notes_placeholder" placeholder="Need delivery on a different day."></textarea>
+                      <textarea name="notes" rows="4" maxlength="1000" data-i18n-placeholder="track_reschedule_notes_placeholder" placeholder="Need delivery on a different day."></textarea>
                     </label>
                     <button class="btn btn-primary" type="submit" data-i18n="track_reschedule_submit">Send reschedule request</button>
                     <p class="form-status" id="track-reschedule-status" data-track-reschedule-status aria-live="polite"></p>
@@ -273,19 +273,19 @@
                   <form class="track-form" data-track-location-form novalidate>
                     <label class="field">
                       <span data-i18n="track_location_address_label">Updated address details</span>
-                      <textarea name="address_text" rows="4" data-i18n-placeholder="track_location_address_placeholder" placeholder="Building, street, district, city" required></textarea>
+                      <textarea name="address_text" rows="4" maxlength="500" data-i18n-placeholder="track_location_address_placeholder" placeholder="Building, street, district, city" required></textarea>
                     </label>
                     <label class="field">
                       <span data-i18n="track_location_short_address_label">Short national address</span>
-                      <input type="text" name="short_national_address" data-i18n-placeholder="track_location_short_address_placeholder" placeholder="RAHA1234" required />
+                      <input type="text" name="short_national_address" maxlength="32" data-i18n-placeholder="track_location_short_address_placeholder" placeholder="RAHA1234" required />
                     </label>
                     <label class="field">
                       <span data-i18n="track_location_landmark_label">Landmark</span>
-                      <input type="text" name="landmark" data-i18n-placeholder="track_location_landmark_placeholder" placeholder="Near the red tower" />
+                      <input type="text" name="landmark" maxlength="200" data-i18n-placeholder="track_location_landmark_placeholder" placeholder="Near the red tower" />
                     </label>
                     <label class="field">
                       <span data-i18n="track_location_drop_point_label">Drop-point details</span>
-                      <textarea name="drop_point" rows="3" data-i18n-placeholder="track_location_drop_point_placeholder" placeholder="Reception, gate, loading bay, or other handoff point"></textarea>
+                      <textarea name="drop_point" rows="3" maxlength="500" data-i18n-placeholder="track_location_drop_point_placeholder" placeholder="Reception, gate, loading bay, or other handoff point"></textarea>
                     </label>
                     <div class="field">
                       <span data-i18n="track_location_map_label">Map pin</span>
@@ -316,7 +316,7 @@
                     </div>
                     <label class="field">
                       <span data-i18n="track_location_notes_label">Notes for operations</span>
-                      <textarea name="notes" rows="4" data-i18n-placeholder="track_location_notes_placeholder" placeholder="Landmark, gate, or arrival instructions"></textarea>
+                      <textarea name="notes" rows="4" maxlength="1000" data-i18n-placeholder="track_location_notes_placeholder" placeholder="Landmark, gate, or arrival instructions"></textarea>
                     </label>
                     <button class="btn btn-primary" type="submit" data-i18n="track_location_submit">Send location request</button>
                     <p class="form-status" id="track-location-status" data-track-location-status aria-live="polite"></p>

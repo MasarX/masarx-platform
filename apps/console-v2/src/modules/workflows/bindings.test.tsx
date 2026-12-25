@@ -18,6 +18,7 @@ import { renderWithProviders } from '@/test/render';
 import { BindingsModule } from './bindings';
 import * as apiMod from '@/lib/api';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 async function mountAndWait() {
   const utils = renderWithProviders(<BindingsModule />);
@@ -30,7 +31,7 @@ async function mountAndWait() {
 describe('BindingsModule', () => {
   beforeEach(() => {
     window.history.pushState(null, '', '/workflows/bindings');
-    localStorage.removeItem('demo-v2.view.workflow_bindings');
+    localStorage.removeItem(ownViewKey('workflow_bindings'));
   });
 
   it('shows who decides, a test and past dispatches in the panel tabs', async () => {
@@ -50,7 +51,7 @@ describe('BindingsModule', () => {
 
   it('keeps a view the user already saved', async () => {
     const saved = JSON.stringify({ activeViewId: 'default', views: { default: { name: 'Default' } } });
-    localStorage.setItem('demo-v2.view.workflow_bindings', saved);
+    localStorage.setItem(ownViewKey('workflow_bindings'), saved);
     await mountAndWait();
     expect(screen.queryByText('Orders and shipments')).not.toBeInTheDocument();
   });

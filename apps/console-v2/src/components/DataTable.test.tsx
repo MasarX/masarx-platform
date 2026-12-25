@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../test/render';
 import { DataTable, type DataTableColumn } from './DataTable';
 import * as api from '../lib/api';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 interface Row extends Record<string, unknown> {
   id: string;
@@ -71,6 +72,35 @@ describe('DataTable', () => {
     expect(screen.getByText('1 selected')).toBeInTheDocument();
     expect(screen.getByText('Export selected')).toBeInTheDocument();
     expect(screen.getByText('Copy references')).toBeInTheDocument();
+  });
+
+  it('exports formula-like text as text and keeps negative numbers', async () => {
+    const user = userEvent.setup();
+    const blobs: Blob[] = [];
+    const urls = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    URL.createObjectURL = (blob: Blob | MediaSource) => { blobs.push(blob as Blob); return 'blob:csv'; };
+    URL.revokeObjectURL = () => undefined;
+    try {
+      renderWithProviders(
+        <DataTable<Record<string, unknown>>
+          columns={[{ key: 'name', label: '=1+1' }, { key: 'amount', label: 'Amount' }]}
+          rows={[{ id: '1', name: '=HYPERLINK("https://example.test")', amount: -12.5 }]}
+        />,
+      );
+      await user.click(screen.getAllByLabelText('Select row')[0]!);
+      await user.click(screen.getByText('Export selected'));
+      const csv = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.readAsText(blobs[0]!);
+      });
+      expect(csv).toBe(`'=1+1,Amount\n"'=HYPERLINK(""https://example.test"")",-12.5`);
+    } finally {
+      click.mockRestore();
+      URL.createObjectURL = urls.create;
+      URL.revokeObjectURL = urls.revoke;
+    }
   });
 
   it('keeps disabled bulk actions inert with a reason', async () => {
@@ -364,7 +394,7 @@ describe('DataTable', () => {
     const user = userEvent.setup();
     const viewKey = 'datatable-view-tabs';
     localStorage.setItem(
-      `demo-v2.view.${viewKey}`,
+      ownViewKey(viewKey),
       JSON.stringify({
         activeViewId: 'default',
         views: {
@@ -396,7 +426,7 @@ describe('DataTable', () => {
   it('adds newly supplied columns to an already-mounted persisted view without unhiding operator-hidden columns', () => {
     const viewKey = 'datatable-new-column-regression';
     localStorage.setItem(
-      `demo-v2.view.${viewKey}`,
+      ownViewKey(viewKey),
       JSON.stringify({
         activeViewId: 'default',
         views: {

@@ -2,13 +2,14 @@
 // `lib/queries.ts` against the in-memory data-source adapter. These tests
 // guarantee key/queryFn wiring is correct and that mutations invalidate the
 // expected list/resource caches.
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, renderHook, screen, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   useResourceList,
   useCompleteResourceList,
   useResourceListsByFilters,
+  useResourceRowsByIds,
   useResource,
   useDecisionLog,
   useTasks,
@@ -144,6 +145,97 @@ describe('lib/queries', () => {
       'task_b',
     ]);
     listSpy.mockRestore();
+  });
+
+  describe('related rows for a page of records', () => {
+    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const vehicles = Array.from({ length: 100 }, (_, i) => uuid(i + 1));
+    const events = vehicles.flatMap((vehicle_id, i) => [
+      { id: `b_${i}`, vehicle_id },
+      { id: `a_${i}`, vehicle_id },
+    ]);
+    /** The server's list read: several values for one key, and at most `max` rows a page. */
+    function serve(rows: Array<Record<string, unknown>>, max = 1000) {
+      const list = vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (_resource, opts) => {
+        const matching = [...rows].reverse().filter((row) =>
+          Object.entries(opts?.filter ?? {}).every(([key, value]) => [value].flat().includes(row[key])),
+        );
+        const size = Math.min(max, opts?.page_size ?? 100);
+        return { rows: matching.slice(0, size), total: matching.length, page: 0, page_size: size } as never;
+      });
+      const complete = vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(
+        (resource, opts) => api.ui_list_resource_v1(resource, { ...opts, page_size: 1000 }) as never,
+      );
+      return { list, complete };
+    }
+    afterEach(() => vi.restoreAllMocks());
+
+    it('reads the related rows of 100 records with one request, in the order of the filters', async () => {
+      const { list, complete } = serve(events);
+      const { result } = renderHook(
+        () => useResourceListsByFilters('vehicle_events', vehicles.map((vehicle_id) => ({ vehicle_id }))),
+        { wrapper: wrapper(client) },
+      );
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(complete).not.toHaveBeenCalled();
+      expect(result.current.data?.rows).toHaveLength(200);
+      expect(result.current.data?.rows.slice(0, 3)).toEqual([
+        { id: 'a_0', vehicle_id: uuid(1) },
+        { id: 'b_0', vehicle_id: uuid(1) },
+        { id: 'a_1', vehicle_id: uuid(2) },
+      ]);
+    });
+
+    it('reads fewer records at a time when the rows do not fit one page, and drops none', async () => {
+      const { list } = serve(events, 60);
+      const { result } = renderHook(
+        () => useResourceListsByFilters('vehicle_events', vehicles.map((vehicle_id) => ({ vehicle_id }))),
+        { wrapper: wrapper(client) },
+      );
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(new Set(result.current.data?.rows.map((row) => (row as { id: string }).id)).size).toBe(200);
+      expect(list.mock.calls.length).toBeLessThan(12);
+    });
+
+    it('joins only filters that differ in one record id and keeps their other conditions', async () => {
+      const { list, complete } = serve([]);
+      const filters = [
+        { resource_type: 'route_stop', resource_id: uuid(1) },
+        { resource_type: 'route_stop', resource_id: uuid(2) },
+        { resource_type: 'shipment', resource_id: uuid(3) },
+        { query: 'MX-1' },
+        { assigned_to: '$current_user' },
+      ];
+      const { result } = renderHook(() => useResourceListsByFilters('tasks', filters), { wrapper: wrapper(client) });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(list.mock.calls[0]?.[1]?.filter).toEqual({ resource_type: 'route_stop', resource_id: [uuid(1), uuid(2)] });
+      expect(complete.mock.calls.map(([, opts]) => opts?.filter)).toEqual(filters.slice(2));
+    });
+
+    it('fails when the joined read fails', async () => {
+      vi.spyOn(api, 'ui_list_resource_v1').mockRejectedValue(new Error('Capability denied'));
+      const { result } = renderHook(
+        () => useResourceListsByFilters('vehicle_events', [{ vehicle_id: uuid(1) }, { vehicle_id: uuid(2) }]),
+        { wrapper: wrapper(client) },
+      );
+      await waitFor(() => expect(result.current.isError).toBe(true));
+    });
+
+    it('reads many records by id with one request and leaves out rows that were not asked for', async () => {
+      const get = vi.spyOn(api, 'ui_get_resource_v1');
+      const list = vi.spyOn(api, 'ui_list_resource_v1').mockResolvedValue({
+        rows: [{ id: uuid(9) }, { id: uuid(2) }, { id: uuid(1) }],
+        total: 3,
+      } as never);
+      const { result } = renderHook(() => useResourceRowsByIds('shipments', [uuid(3), uuid(2), uuid(1)]), {
+        wrapper: wrapper(client),
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(get).not.toHaveBeenCalled();
+      expect(result.current.data?.rows).toEqual([{ id: uuid(1) }, { id: uuid(2) }]);
+    });
   });
 
   it('useResource is disabled when id is undefined', () => {

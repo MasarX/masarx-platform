@@ -15,7 +15,8 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { Drawer, type DrawerProps, type DrawerSize } from '../components/Drawer';
 import { Modal, type ModalProps } from '../components/Modal';
-import { Palette, type PaletteItem, type PaletteProps } from '../components/Palette';
+import { DeferredPalette } from '../components/DeferredPalette';
+import type { PaletteItem, PaletteProps } from '../components/Palette';
 
 // React.createElement is used directly so this file does not need a JSX runtime
 // — keeping it a `.ts` file (no JSX) makes it cheap to import from non-React
@@ -154,7 +155,7 @@ export function usePalette<T extends PaletteItem = PaletteItem>(): UsePaletteHan
       onPick: opts?.onPick,
       onClose: close,
     };
-    return createElement(Palette<T>, paletteProps as PaletteProps<T>);
+    return createElement(DeferredPalette<T>, paletteProps);
   }, [isOpen, opts, close]);
 
   return { open, close, node, isOpen };

@@ -28,20 +28,19 @@ import {
   useResourceList,
   useTenantSignupConsoleRequest,
   useTenantSignupReview,
-  useUpdateOrganizationProfile,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import { pushToast } from '@/components/toastStore';
-import { getLookups, getSettingsCategories, lookupRow } from '@/lib/api';
+import { getLookups, lookupRow } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { catalogLabel } from '@/lib/decision-labels';
 import { ModuleTabPanel, ModuleTabs } from './module-tabs';
+import { OrganizationProfileForm } from './organization-profile-form';
 import { OrganizationReadiness } from './organization-readiness';
-import { settingDomain, settingName } from './setting-labels';
 
 // W10-5 schema-drift remediation (PLATFORM §6) — applies the SCHEMA-DRIFT
 // inventory verdict for `public.organizations`:
@@ -55,21 +54,9 @@ interface OrgRow extends Record<string, unknown> {
   id: string;
   name: string;
   slug?: string;
-  timezone?: string;
-  locale?: string;
   billing_status?: string;
-  default_settings?: Record<string, unknown> | null;
   created_at?: string;
   updated_at?: string;
-}
-
-interface OrgProfileSaveEvidence {
-  savedAt: string;
-  organizationId: string;
-  organizationLabel: string;
-  correlationId: string | null;
-  settingsResolutionId: string | null;
-  defaultKeys: string[];
 }
 
 // SignupRow mirrors public.tenant_signup_requests; we keep the demo aliases
@@ -253,205 +240,14 @@ function signupColumns(t: Translate): DataTableColumn<TenantSignupRequestRow>[] 
 type StatusFilter = string;
 
 const SIGNUP_QUEUE_REFETCH_INTERVAL_MS = 2_000;
-const ORG_LOGO_ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
-const ORG_LOGO_ACCEPT_ATTR = ORG_LOGO_ACCEPTED_TYPES.join(',');
-
 function recordValue(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 }
 
-function stringValue(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
-
-function prettyJson(value: unknown): string {
-  const record = recordValue(value);
-  return Object.keys(record).length > 0 ? JSON.stringify(record, null, 2) : '{\n}';
-}
-
-function parseDefaultSettingValue(raw: string): unknown {
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  try {
-    return JSON.parse(trimmed) as unknown;
-  } catch {
-    return raw;
-  }
-}
-
-function orgProfileDraftFromRow(row: OrgRow) {
-  const defaultSettings = recordValue(row.default_settings);
-  const branding = recordValue(defaultSettings.branding);
-  return {
-    name: row.name ?? '',
-    timezone: row.timezone ?? '',
-    locale: row.locale ?? '',
-    logo_url: stringValue(branding.logo_url),
-    primary_color: stringValue(branding.primary_color),
-    secondary_color: stringValue(branding.secondary_color),
-    backend_logo_file_name: stringValue(branding.logo_file_name),
-    backend_logo_content_type: stringValue(branding.logo_content_type),
-    backend_logo_artifact_id: stringValue(branding.logo_artifact_id),
-    backend_logo_storage_bucket: stringValue(branding.logo_storage_bucket),
-    backend_logo_storage_key: stringValue(branding.logo_storage_key),
-    file_name: '',
-    file_base64: '',
-    content_type: '',
-    quick_default_key: '',
-    quick_default_value: '',
-    default_settings_patch: prettyJson(
-      Object.fromEntries(
-        Object.entries(defaultSettings).filter(([key]) => key !== 'branding'),
-      ),
-    ),
-  };
-}
-
-function parseJsonObject(raw: string): Record<string, unknown> {
-  const trimmed = raw.trim();
-  if (!trimmed) return {};
-  const parsed = JSON.parse(trimmed) as unknown;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    // Callers show the translated message; this code only stops the save.
-    throw new Error('organization_defaults_not_object');
-  }
-  return parsed as Record<string, unknown>;
-}
-
-interface OrgDefaultKeyOption {
-  value: string;
-  label: string;
-  domain?: string;
-}
-
-function normalizeSettingsCategoryOption(row: Record<string, unknown>, t: Translate): OrgDefaultKeyOption | null {
-  const value = typeof row.category === 'string' ? row.category.trim() : '';
-  if (!value || value === 'branding') return null;
-  return {
-    value,
-    label:
-      catalogLabel(t, 'platformSettings.name', value) ??
-      (typeof row.label === 'string' && row.label.trim() ? row.label.trim() : settingName(value, t)),
-    domain:
-      typeof row.domain === 'string' && row.domain.trim()
-        ? settingDomain(row.domain.trim(), t)
-        : undefined,
-  };
-}
-
-function orgDefaultKeyOptions(
-  defaultsPatch: string,
-  settingsCategoryRows: Array<Record<string, unknown>>,
-  t: Translate,
-): OrgDefaultKeyOption[] {
-  const merged = new Map<string, OrgDefaultKeyOption>();
-  let current: Record<string, unknown> = {};
-  try {
-    current = parseJsonObject(defaultsPatch);
-  } catch {
-    current = {};
-  }
-
-  Object.keys(current)
-    .filter((key) => key && key !== 'branding')
-    .sort((a, b) => a.localeCompare(b))
-    .forEach((key) => {
-      merged.set(key, {
-        value: key,
-        label: settingName(key, t),
-        domain: t('platformOrganizations.orgProfileForm.currentDefaults'),
-      });
-    });
-
-  settingsCategoryRows
-    .map((row) => normalizeSettingsCategoryOption(row, t))
-    .filter((row): row is OrgDefaultKeyOption => Boolean(row))
-    .sort((a, b) => {
-      const domainCompare = String(a.domain ?? '').localeCompare(String(b.domain ?? ''));
-      return domainCompare || a.label.localeCompare(b.label);
-    })
-    .forEach((row) => {
-      if (!merged.has(row.value)) merged.set(row.value, row);
-    });
-
-  return Array.from(merged.values());
-}
-
-function orgRowFromProfileReadback(
-  current: OrgRow,
-  result: Record<string, unknown>,
-): OrgRow | null {
-  const readback = recordValue(result.readback);
-  if (Object.keys(readback).length === 0) return null;
-  return {
-    ...current,
-    ...readback,
-    id: stringValue(readback.id) || stringValue(readback.organization_id) || current.id,
-    name: stringValue(readback.name) || current.name,
-    timezone: stringValue(readback.timezone) || current.timezone,
-    locale: stringValue(readback.locale) || current.locale,
-    billing_status: stringValue(readback.billing_status) || current.billing_status,
-    default_settings: recordValue(readback.default_settings),
-    created_at: stringValue(readback.created_at) || current.created_at,
-    updated_at: stringValue(readback.updated_at) || current.updated_at,
-  };
-}
-
-function orgDefaultReadbackKeys(row: OrgRow): string[] {
-  return Object.keys(recordValue(row.default_settings))
-    .filter((key) => key && key !== 'branding')
-    .sort((a, b) => a.localeCompare(b));
-}
-
-function orgProfileSaveEvidenceFromResult(
-  row: OrgRow,
-  result: Record<string, unknown>,
-): OrgProfileSaveEvidence {
-  return {
-    savedAt: new Date().toISOString(),
-    organizationId: row.id,
-    organizationLabel: row.name,
-    correlationId: stringValue(result.correlation_id) || null,
-    settingsResolutionId: stringValue(result.settings_resolution_id) || null,
-    defaultKeys: orgDefaultReadbackKeys(row),
-  };
-}
-
-function OrgProfileReadbackPanel({ evidence }: { evidence: OrgProfileSaveEvidence }) {
-  const { t, fmtList } = useI18n();
-  return (
-    <div className="state__hint" role="status" data-testid="org-profile-save-readback" style={{ padding: '8px 4px 0' }}>
-      <div className="section-eyebrow">{t('platformOrganizations.orgProfileReadbackPanel.savedResult')}</div>
-      <div className="kvgrid">
-        <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.organization')}>
-          <span className="mono">{evidence.organizationLabel}</span>
-        </KvRow>
-        <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.action')}>{t('platformOrganizations.orgProfileReadbackPanel.profileUpdateConfirmed')}</KvRow>
-        <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.confirmedFrom')}>{t('platformOrganizations.orgProfileReadbackPanel.savedOrganizationProfile')}</KvRow>
-        <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.requestTrail')}>{evidence.correlationId ? t('platformOrganizations.orgProfileReadbackPanel.recorded') : t('platformOrganizations.orgProfileReadbackPanel.notReturned')}</KvRow>
-        <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.settingsStatus')}>{evidence.settingsResolutionId ? t('platformOrganizations.orgProfileReadbackPanel.recorded') : t('platformOrganizations.orgProfileReadbackPanel.notReturned')}</KvRow>
-        <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.defaults')}>
-          {evidence.defaultKeys.length > 0 ? fmtList(evidence.defaultKeys) : t('platformOrganizations.orgProfileReadbackPanel.noNonBrandingDefaults')}
-        </KvRow>
-        <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.saved')}><When value={evidence.savedAt} /></KvRow>
-      </div>
-    </div>
-  );
-}
-
 function queryErrorHint(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
-}
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-    reader.onerror = () => reject(reader.error ?? new Error('file_read_failed'));
-    reader.readAsDataURL(file);
-  });
 }
 
 interface TenantConsoleRequestFormProps {
@@ -585,326 +381,6 @@ function TenantConsoleRequestForm({
               locale: draft.locale.trim() || undefined,
             })
           }
-        />
-      </div>
-    </div>
-  );
-}
-
-interface OrgProfileFormProps {
-  row: OrgRow;
-  canWrite: boolean;
-  pending: boolean;
-  onCancel: () => void;
-  onOpenReadiness: () => void;
-  onOpenSettings: () => void;
-  onOpenUsers: () => void;
-  onOpenAccess: () => void;
-  onSubmit: (args: {
-    organization_id: string;
-    name: string;
-    timezone: string;
-    locale: string;
-    logo_url?: string;
-    primary_color?: string;
-    secondary_color?: string;
-    file_name?: string;
-    file_base64?: string;
-    content_type?: string;
-    default_settings_patch?: Record<string, unknown>;
-  }) => Promise<void>;
-}
-
-function OrgProfileForm({
-  row,
-  canWrite,
-  pending,
-  onCancel,
-  onOpenReadiness,
-  onOpenSettings,
-  onOpenUsers,
-  onOpenAccess,
-  onSubmit,
-}: OrgProfileFormProps) {
-  const { t } = useI18n();
-  const [draft, setDraft] = useState(() => orgProfileDraftFromRow(row));
-  const [fileError, setFileError] = useState<string>('');
-  const [settingsError, setSettingsError] = useState<string>('');
-  const settingsCategoriesQuery = useResourceList<Record<string, unknown>>('settings_category_registry', {
-    page_size: 500,
-    sort: { key: 'category', dir: 'asc' },
-  });
-  const defaultKeyOptions = useMemo(() => {
-    const liveRows = settingsCategoriesQuery.data?.rows ?? [];
-    const rows = liveRows.length > 0
-      ? liveRows
-      : ((getSettingsCategories() as Array<Record<string, unknown>>) || []);
-    return orgDefaultKeyOptions(draft.default_settings_patch, rows, t);
-  }, [draft.default_settings_patch, settingsCategoriesQuery.data, t]);
-
-  useEffect(() => {
-    setDraft(orgProfileDraftFromRow(row));
-    setFileError('');
-    setSettingsError('');
-  }, [row]);
-
-  const valid =
-    draft.name.trim().length > 0 &&
-    draft.timezone.trim().length > 0 &&
-    draft.locale.trim().length > 0;
-  const controlsDisabled = !canWrite || pending;
-
-  return (
-    <div data-testid="org-profile-form">
-      <div className="section-eyebrow">{t('platformOrganizations.orgProfileForm.organizationProfile')}</div>
-      <OrganizationReadiness organizationId={row.id} />
-      <div
-        data-testid="org-profile-lifecycle-actions"
-        style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '0 4px 14px' }}
-      >
-        <Button label={t('platformOrganizations.orgProfileForm.readiness')} iconName="check" kind="ghost" onClick={onOpenReadiness} />
-        <Button label={t('platformOrganizations.orgProfileForm.settings')} iconName="settings" kind="ghost" onClick={onOpenSettings} />
-        <Button label={t('platformOrganizations.orgProfileForm.users')} iconName="users" kind="ghost" onClick={onOpenUsers} />
-        <Button label={t('platformOrganizations.orgProfileForm.access')} iconName="shield" kind="ghost" onClick={onOpenAccess} />
-      </div>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '140px minmax(0, 1fr)',
-          gap: 8,
-          alignItems: 'center',
-          padding: '0 4px',
-        }}
-      >
-        <label className="mono" htmlFor="org-profile-name">{t('platformOrganizations.orgProfileForm.name')}</label>
-        <input
-          id="org-profile-name"
-          className="dt-inline-input"
-          value={draft.name}
-          disabled={controlsDisabled}
-          onChange={(e) => setDraft((s) => ({ ...s, name: e.target.value }))}
-        />
-        <label className="mono" htmlFor="org-profile-timezone">{t('platformOrganizations.orgProfileForm.timezone')}</label>
-        <input
-          id="org-profile-timezone"
-          className="dt-inline-input"
-          value={draft.timezone}
-          disabled={controlsDisabled}
-          onChange={(e) => setDraft((s) => ({ ...s, timezone: e.target.value }))}
-        />
-        <label className="mono" htmlFor="org-profile-locale">{t('platformOrganizations.orgProfileForm.locale')}</label>
-        <input
-          id="org-profile-locale"
-          className="dt-inline-input"
-          value={draft.locale}
-          disabled={controlsDisabled}
-          onChange={(e) => setDraft((s) => ({ ...s, locale: e.target.value }))}
-        />
-        <label className="mono" htmlFor="org-profile-logo-url">{t('platformOrganizations.orgProfileForm.logoUrl')}</label>
-        <input
-          id="org-profile-logo-url"
-          className="dt-inline-input"
-          value={draft.logo_url}
-          disabled={controlsDisabled}
-          onChange={(e) => setDraft((s) => ({ ...s, logo_url: e.target.value }))}
-        />
-        <label className="mono" htmlFor="org-profile-logo-file">{t('platformOrganizations.orgProfileForm.logoFile')}</label>
-        <input
-          id="org-profile-logo-file"
-          className="dt-inline-input"
-          type="file"
-          accept={ORG_LOGO_ACCEPT_ATTR}
-          disabled={controlsDisabled}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            setFileError('');
-            if (!file) {
-              setDraft((s) => ({ ...s, file_name: '', file_base64: '', content_type: '' }));
-              return;
-            }
-            if (!ORG_LOGO_ACCEPTED_TYPES.includes(file.type as (typeof ORG_LOGO_ACCEPTED_TYPES)[number])) {
-              e.currentTarget.value = '';
-              setDraft((s) => ({ ...s, file_name: '', file_base64: '', content_type: '' }));
-              setFileError(t('platformOrganizations.orgProfileForm.logoFileMustBe'));
-              return;
-            }
-            void readFileAsDataUrl(file)
-              .then((dataUrl) => {
-                setDraft((s) => ({
-                  ...s,
-                  file_name: file.name,
-                  file_base64: dataUrl,
-                  content_type: file.type || 'application/octet-stream',
-                }));
-              })
-              .catch(() => setFileError(t('platformOrganizations.orgProfileForm.logoFileCouldNot')));
-          }}
-        />
-        <label className="mono" htmlFor="org-profile-primary-color">{t('platformOrganizations.orgProfileForm.primaryColor')}</label>
-        <input
-          id="org-profile-primary-color"
-          className="dt-inline-input"
-          value={draft.primary_color}
-          disabled={controlsDisabled}
-          onChange={(e) => setDraft((s) => ({ ...s, primary_color: e.target.value }))}
-          placeholder="#0f766e"
-        />
-        <label className="mono" htmlFor="org-profile-secondary-color">{t('platformOrganizations.orgProfileForm.secondaryColor')}</label>
-        <input
-          id="org-profile-secondary-color"
-          className="dt-inline-input"
-          value={draft.secondary_color}
-          disabled={controlsDisabled}
-          onChange={(e) => setDraft((s) => ({ ...s, secondary_color: e.target.value }))}
-          placeholder={t('platformOrganizations.orgProfileForm.n1d4ed8')}
-        />
-        <label className="mono" htmlFor="org-profile-default-key">{t('platformOrganizations.orgProfileForm.defaultKeyLookup')}</label>
-        <select
-          id="org-profile-default-key"
-          className="dt-inline-input"
-          value={draft.quick_default_key}
-          disabled={controlsDisabled}
-          onChange={(e) => {
-            setSettingsError('');
-            setDraft((s) => ({ ...s, quick_default_key: e.target.value }));
-          }}
-        >
-          <option value="">{t('platformOrganizations.orgProfileForm.chooseADefaultKey')}</option>
-          {defaultKeyOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.domain ? `${option.label} - ${option.domain}` : option.label}
-            </option>
-          ))}
-        </select>
-        <label className="mono" htmlFor="org-profile-default-value">{t('platformOrganizations.orgProfileForm.defaultValue')}</label>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <input
-            id="org-profile-default-value"
-            className="dt-inline-input"
-            style={{ flex: '1 1 160px', minWidth: 0 }}
-            value={draft.quick_default_value}
-            disabled={controlsDisabled}
-            onChange={(e) => {
-              setSettingsError('');
-              setDraft((s) => ({ ...s, quick_default_value: e.target.value }));
-            }}
-            placeholder={t('platformOrganizations.orgProfileForm.text')}
-          />
-          <Button
-            label={t('platformOrganizations.orgProfileForm.applyDefault')}
-            iconName="plus"
-            kind="ghost"
-            capability={CAP.ORGANIZATIONS_WRITE}
-            disabled={controlsDisabled || !draft.quick_default_key.trim()}
-            onClick={() => {
-              const key = draft.quick_default_key.trim();
-              if (!key) {
-                setSettingsError(t('platformOrganizations.orgProfileForm.defaultKeyIsRequired'));
-                return;
-              }
-              if (key === 'branding') {
-                setSettingsError(t('platformOrganizations.orgProfileForm.brandingDefaultsUseThe'));
-                return;
-              }
-              let current: Record<string, unknown>;
-              try {
-                current = parseJsonObject(draft.default_settings_patch);
-              } catch {
-                setSettingsError(t('platformOrganizations.orgProfileForm.organizationDefaultsMustBe'));
-                return;
-              }
-              const next = {
-                ...current,
-                [key]: parseDefaultSettingValue(draft.quick_default_value),
-              };
-              setDraft((s) => ({
-                ...s,
-                quick_default_key: '',
-                quick_default_value: '',
-                default_settings_patch: prettyJson(next),
-              }));
-              setSettingsError('');
-            }}
-          />
-        </div>
-        <label className="mono" htmlFor="org-profile-defaults">{t('platformOrganizations.orgProfileForm.defaultsPatch')}</label>
-        <textarea
-          id="org-profile-defaults"
-          className="dt-inline-input"
-          rows={7}
-          value={draft.default_settings_patch}
-          disabled={controlsDisabled}
-          onChange={(e) => {
-            setSettingsError('');
-            setDraft((s) => ({ ...s, default_settings_patch: e.target.value }));
-          }}
-          spellCheck={false}
-        />
-      </div>
-      {fileError ? (
-        <StateView kind="error" hint={fileError} />
-      ) : null}
-      {settingsError ? (
-        <StateView kind="error" hint={settingsError} />
-      ) : null}
-      {draft.file_name ? (
-        <div className="state__hint" style={{ padding: '8px 4px 0' }}>
-          {t('platformOrganizations.orgProfileForm.selectedLogo')} <span className="mono">{draft.file_name}</span>
-        </div>
-      ) : null}
-      {!draft.file_name && (draft.backend_logo_file_name || draft.backend_logo_artifact_id || draft.backend_logo_storage_key) ? (
-        <div
-          className="state__hint"
-          data-testid="org-profile-logo-readback"
-          role="status"
-          style={{ padding: '8px 4px 0' }}
-        >
-          {t('platformOrganizations.orgProfileForm.savedLogo')}{' '}
-          <span className="mono">
-            {draft.backend_logo_file_name || t('platformOrganizations.orgProfileForm.fileRecorded')}
-            {draft.backend_logo_content_type ? ` · ${draft.backend_logo_content_type}` : ''}
-          </span>
-        </div>
-      ) : null}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
-        <Button label={t('platformOrganizations.orgProfileForm.cancel')} kind="ghost" onClick={onCancel} />
-        <Button
-          label={t('platformOrganizations.orgProfileForm.saveProfile')}
-          iconName="upload"
-          kind="primary"
-          capability={CAP.ORGANIZATIONS_WRITE}
-          disabled={controlsDisabled || !valid || Boolean(fileError)}
-          onClick={() => {
-            let defaultSettingsPatch: Record<string, unknown>;
-            try {
-              defaultSettingsPatch = parseJsonObject(draft.default_settings_patch);
-            } catch {
-              setSettingsError(t('platformOrganizations.orgProfileForm.organizationDefaultsMustBe'));
-              return;
-            }
-            defaultSettingsPatch = {
-              ...defaultSettingsPatch,
-              branding: {
-                ...recordValue(defaultSettingsPatch.branding),
-                logo_url: draft.logo_url.trim() || null,
-                primary_color: draft.primary_color.trim() || null,
-                secondary_color: draft.secondary_color.trim() || null,
-              },
-            };
-            void onSubmit({
-              organization_id: row.id,
-              name: draft.name.trim(),
-              timezone: draft.timezone.trim(),
-              locale: draft.locale.trim(),
-              logo_url: draft.logo_url.trim() || undefined,
-              primary_color: draft.primary_color.trim() || undefined,
-              secondary_color: draft.secondary_color.trim() || undefined,
-              file_name: draft.file_name || undefined,
-              file_base64: draft.file_base64 || undefined,
-              content_type: draft.content_type || undefined,
-              default_settings_patch: defaultSettingsPatch,
-            });
-          }}
         />
       </div>
     </div>
@@ -1446,7 +922,6 @@ export function OrganizationsModule() {
   const identity = useIdentity();
   const go = useConsoleNavigator();
   const canReadOrgs = useCapability(CAP.ORGANIZATIONS_READ);
-  const canWriteOrgs = useCapability(CAP.ORGANIZATIONS_WRITE);
   const canReadSignups = useCapability(CAP.TENANT_SIGNUP_REQUESTS_READ);
   const canReviewSignups = useCapability(CAP.TENANT_SIGNUP_REQUESTS_REVIEW);
   const scopeType = identity.currentScopeType();
@@ -1535,7 +1010,6 @@ export function OrganizationsModule() {
   // refreshes after a decision is applied.
   const reviewMutation = useTenantSignupReview();
   const consoleRequestMutation = useTenantSignupConsoleRequest();
-  const orgProfileMutation = useUpdateOrganizationProfile();
 
   // Build the canonical review envelope accepted by the tenant-signup-review
   // edge function: `{ request_id, decision, reason?, invite_redirect_to?,
@@ -2011,44 +1485,24 @@ export function OrganizationsModule() {
       go(path);
     };
     const encodedOrgId = encodeURIComponent(row.id);
-    function ProfileBody() {
-      const { t } = useI18n();
-      const [profileRow, setProfileRow] = useState(row);
-      const [saveEvidence, setSaveEvidence] = useState<OrgProfileSaveEvidence | null>(null);
-      return (
-        <>
-          <OrgProfileForm
-            row={profileRow}
-            canWrite={canWriteOrgs}
-            pending={orgProfileMutation.isPending}
-            onCancel={() => modal.close()}
-            onOpenReadiness={() => openTenantSurface(`/platform/onboarding-readiness?scope_type=tenant&scope_id=${encodedOrgId}`)}
-            onOpenSettings={() => openTenantSurface(`/platform/config?scope_type=tenant&scope_id=${encodedOrgId}`)}
-            onOpenUsers={() => openTenantSurface(`/platform/users?organization_id=${encodedOrgId}`)}
-            onOpenAccess={() => openTenantSurface(`/platform/access?scope_type=tenant&scope_id=${encodedOrgId}`)}
-            onSubmit={async (args) => {
-              try {
-                const result = await orgProfileMutation.mutateAsync(args) as Record<string, unknown>;
-                const updatedRow = orgRowFromProfileReadback(profileRow, result);
-                if (!updatedRow) {
-                  throw new Error('Saved organization profile was not available after update.');
-                }
-                setProfileRow(updatedRow);
-                setSaveEvidence(orgProfileSaveEvidenceFromResult(updatedRow, result));
-                pushToast(fill(t('platformOrganizations.profileBody.organizationProfileSaved'), { name: String(updatedRow.name) }), 'good');
-              } catch (err) {
-                pushToast(t('platformOrganizations.profileBody.organizationProfileCouldNot'), 'danger');
-              }
-            }}
-          />
-          {saveEvidence ? (
-            <OrgProfileReadbackPanel evidence={saveEvidence} />
-          ) : null}
-        </>
-      );
-    }
+    const body = (
+      <div data-testid="org-profile-form">
+        <div className="section-eyebrow">{t('platformOrganizations.orgProfileForm.organizationProfile')}</div>
+        <OrganizationReadiness organizationId={row.id} />
+        <div
+          data-testid="org-profile-lifecycle-actions"
+          style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '0 4px 14px' }}
+        >
+          <Button label={t('platformOrganizations.orgProfileForm.readiness')} iconName="check" kind="ghost" onClick={() => openTenantSurface(`/platform/onboarding-readiness?scope_type=tenant&scope_id=${encodedOrgId}`)} />
+          <Button label={t('platformOrganizations.orgProfileForm.settings')} iconName="settings" kind="ghost" onClick={() => openTenantSurface(`/platform/config?scope_type=tenant&scope_id=${encodedOrgId}`)} />
+          <Button label={t('platformOrganizations.orgProfileForm.users')} iconName="users" kind="ghost" onClick={() => openTenantSurface(`/platform/users?organization_id=${encodedOrgId}`)} />
+          <Button label={t('platformOrganizations.orgProfileForm.access')} iconName="shield" kind="ghost" onClick={() => openTenantSurface(`/platform/access?scope_type=tenant&scope_id=${encodedOrgId}`)} />
+        </div>
+        <OrganizationProfileForm organizationId={row.id} onSaved={() => modal.close()} onCancel={() => modal.close()} />
+      </div>
+    );
 
-    modal.open({ title: fill(t('platformOrganizations.organizationsModule.organizationProfile'), { name: String(row.name) }), body: <ProfileBody /> });
+    modal.open({ title: fill(t('platformOrganizations.organizationsModule.organizationProfile'), { name: String(row.name) }), body });
   }
 
   return (

@@ -2,6 +2,7 @@
 // contracts (20261225080000 and 20261225080500 migrations) and their hooks.
 
 import * as React from "react";
+import { AppState } from "react-native";
 import {
   useMutation,
   useQuery,
@@ -242,10 +243,23 @@ async function callInboxRpc(ctx: MobileV2RpcContext, name: string, params: Recor
   return parseMobileV2Inbox(await callRpcOrEnqueue({ ...ctx, outbox: undefined }, name, params));
 }
 
+/** False while the app is in the background. React Query only sees this by itself on web. */
+function useAppInForeground(): boolean {
+  const [inForeground, setInForeground] = React.useState(() => AppState.currentState !== "background");
+  React.useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => setInForeground(state !== "background"));
+    return () => subscription.remove();
+  }, []);
+  return inForeground;
+}
+
 export function useMobileV2InboxQuery(fixture: MobileV2Inbox): UseQueryResult<MobileV2Inbox, Error> {
   const ctx = useMobileV2Rpc();
+  const inForeground = useAppInForeground();
   return useQuery<MobileV2Inbox, Error>({
     queryKey: INBOX_KEY,
+    // No polling from a pocketed phone; coming back reads again when the last read is stale.
+    enabled: inForeground,
     refetchInterval: ctx.supabase === null ? false : 60_000,
     ...fieldopsSurfaceQuery(ctx.supabase, fixture, () => callInboxRpc(ctx, "read_fieldops_inbox_v1", {})),
   });

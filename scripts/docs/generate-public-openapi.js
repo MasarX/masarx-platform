@@ -19,6 +19,7 @@ const dns = require('dns');
 const crypto = require('crypto');
 const { loadEnv } = require('../utils/load-env');
 const { resolveDatabaseUrlWithFallback } = require('../utils/resolve-db-url');
+const { pgConnectionOptions } = require('../utils/pg-tls');
 
 loadEnv();
 
@@ -401,7 +402,7 @@ async function main() {
 
   const { dsn, candidateName } = await resolveDbConnection();
   const ClientCtor = loadPgClientCtor();
-  const client = new ClientCtor({ connectionString: dsn });
+  const client = new ClientCtor(pgConnectionOptions(dsn));
   await client.connect();
   if (candidateName) {
     console.log(`[openapi] Using ${candidateName}.`);

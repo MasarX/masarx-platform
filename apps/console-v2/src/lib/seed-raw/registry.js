@@ -2520,11 +2520,9 @@ export const ui_read_registry = {
   //
   // Architectural reality: Supabase manages user sessions in the server-internal
   // `auth.sessions` table (auth schema, not directly readable from public). The
-  // canonical revoke path is the Phase B6 RPC `public.revoke_session_v1(p_args
-  // jsonb)` which writes an INTENT row into `public.revocation_audit`
-  // (status='pending') and emits `domain_events.session.revocation_requested`;
-  // an out-of-band edge worker then calls Supabase Admin API
-  // `auth.admin.signOut(user_id)`.
+  // canonical revoke path is `public.revoke_session_v1(p_args jsonb)`, which
+  // deletes the session and records it in `public.revocation_audit`
+  // (status='completed') in one transaction.
   //
   // Production cutover plan: expose a tenant-scoped RLS view
   // `public.user_sessions_v` that joins `auth.sessions` (read-only) with
@@ -4196,6 +4194,7 @@ export const capabilities = [
   // edit drafts without holding the broadcast/refund authority.
   'billing.read', 'billing.write',
   'invoices.send', 'invoices.refund',
+  'saas_billing.read', 'saas_billing.write', 'saas_plans.read', 'saas_plans.write',
   // CLAIM-CATALOG-OFFERINGS — service catalog capability gates. Canonical
   // backend SSOT for writes is `agreements.write` per
   // supabase/migrations/202601300120_rbac_catalog_coverage_write_gates_v1.sql

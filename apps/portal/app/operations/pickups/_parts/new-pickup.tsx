@@ -6,14 +6,14 @@ import { useLocale, useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
 import { formatUiError, Modal, ModalContent, ModalTitle, useToast } from "@masarx/ui/client";
 import { ActionButton, Field, fieldClasses, Notice } from "../../../_kit";
-import { usePortal, type Row } from "../../../_kit/client";
+import { usePortal, useSettingText, type Row } from "../../../_kit/client";
 import { text } from "../../../resources/_parts/resource-spec";
 import { fromZonedInput, toZonedInput } from "../../../resources/_parts/zoned";
 
 const ADDRESS = ["line1", "line2", "building_number", "district", "city", "province", "postal_code", "country", "additional_directions"] as const;
 const EMPTY = {
   client: "", sender: "", branch: "", start: "", end: "", boxes: "1", tracking: "", clientReference: "", carrierReference: "",
-  line1: "", line2: "", building_number: "", district: "", city: "", province: "", postal_code: "", country: "SA", additional_directions: "",
+  line1: "", line2: "", building_number: "", district: "", city: "", province: "", postal_code: "", country: "", additional_directions: "",
 };
 export type PickupForm = typeof EMPTY;
 export type PickupProblem = "client" | "start" | "end" | "boxes" | "line1" | "city";
@@ -136,7 +136,9 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
     set({ sender, ...(free && address ? address : {}) });
     if (free) setReused(Boolean(address));
   };
-  const country = new Intl.DisplayNames([locale], { type: "region" });
+  const homeCountry = useSettingText("tenant_phone_country_code", "iso_code").value;
+  const country = form.country || homeCountry;
+  const countries = new Intl.DisplayNames([locale], { type: "region" });
   const close = () => (saving ? undefined : dirty ? setLeaving(true) : onClose());
 
   const submit = async (event: React.FormEvent) => {
@@ -153,8 +155,8 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
     try {
       const ui = createUiClient();
       const result = own
-        ? await ui.rpc<OwnResult>("portal_pickup_request_v1", { p_input: ownPickupInput(form, timeZone, key) })
-        : await ui.rpc<OwnResult>("create_pickup_request_v1", { p_input: pickupInput({ ...form, client }, organizationId, timeZone, key) });
+        ? await ui.rpc<OwnResult>("portal_pickup_request_v1", { p_input: ownPickupInput({ ...form, country }, timeZone, key) })
+        : await ui.rpc<OwnResult>("create_pickup_request_v1", { p_input: pickupInput({ ...form, client, country }, organizationId, timeZone, key) });
       if (own && result?.ok !== true) {
         const code = text(result?.error?.code);
         setError(t.has(`refused.${code}`) ? t(`refused.${code}`) : t("failed"));
@@ -222,8 +224,9 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
               {input("province")}
               {input("postal_code", { inputMode: "numeric" })}
               <Field htmlFor="pickup-country" label={t("fields.country")}>
-                <select className={fieldClasses} value={form.country} onChange={(event) => set({ country: event.target.value })}>
-                  {[...new Set([...COUNTRIES, form.country])].filter(Boolean).map((code) => <option key={code} value={code}>{/^[A-Z]{2}$/.test(code) ? country.of(code) : code}</option>)}
+                <select className={fieldClasses} value={country} onChange={(event) => set({ country: event.target.value })}>
+                  {country ? null : <option value="">{t("choose")}</option>}
+                  {[...new Set([homeCountry, ...COUNTRIES, country])].filter(Boolean).map((code) => <option key={code} value={code}>{/^[A-Z]{2}$/.test(code) ? countries.of(code) : code}</option>)}
                 </select>
               </Field>
               {input("additional_directions", { className: "sm:col-span-2" })}

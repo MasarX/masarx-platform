@@ -39,6 +39,7 @@ import { StateView } from '@/components/StateView';
 import { DeferredView } from '@/components/DeferredView';
 import { DataTable, type DataTableColumn, type DataTableAction } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
+import { pollWhileVisible } from '@/hooks/pollWhileVisible';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
@@ -57,7 +58,7 @@ import {
   lookupRow,
   type ResourceImportStudioCancelResult,
 } from '@/lib/api';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import {
   openWorkflowRunContextDrawer,
   type WorkflowRunContextRecord,
@@ -531,11 +532,10 @@ function ImportFileRunDrawerBody({
 
   useEffect(() => {
     if (!awaitingBackendProgress) return undefined;
-    const intervalId = window.setInterval(() => {
+    return pollWhileVisible(() => {
       void refetchRun();
       void onRunRefresh?.();
     }, 4000);
-    return () => window.clearInterval(intervalId);
   }, [awaitingBackendProgress, onRunRefresh, refetchRun]);
 
   return (

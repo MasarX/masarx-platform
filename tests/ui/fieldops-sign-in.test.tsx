@@ -103,6 +103,16 @@ test("email code: send, resend, then verify, with Arabic digits accepted", async
   await waitFor(() => expect(auth.verifyOtp).toHaveBeenCalledWith({ email: EMAIL, token: "123456", type: "email" }));
 });
 
+test("an unknown address is never registered and gets the same next step as a known one", async () => {
+  const { auth } = mount({ methods: ["magic_link"] });
+  auth.signInWithOtp.mockResolvedValueOnce({ error: { code: "otp_disabled", status: 422 } });
+  type("Email", EMAIL);
+  fireEvent.click(submit());
+  await screen.findByText(EN_STRINGS.auth.codeSent.replace("{email}", EMAIL));
+  expect(auth.signInWithOtp).toHaveBeenCalledWith({ email: EMAIL, options: { shouldCreateUser: false } });
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
 test("a changed address asks for a new code", async () => {
   const { auth } = mount({ methods: ["magic_link"] });
   type("Email", EMAIL);

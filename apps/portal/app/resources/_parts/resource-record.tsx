@@ -1,9 +1,9 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
-import { RelatedResourceTableClient } from "../../../../../packages/ui/src/related-resource-table-client";
-import { ActionButton, ActionLink, Card, Chip, Facts, PageHead, Screen, Technical } from "../../_kit";
+import { ActionButton, ActionLink, Card, Chip, Facts, LoadingRows, PageHead, Screen, Technical } from "../../_kit";
 import { usePortal, Workbench, type Row } from "../../_kit/client";
 import { EditDialog, useEditable } from "./edit-dialog";
 import { LinkTabs } from "./link-tabs";
@@ -11,6 +11,12 @@ import { hasActions, ResourceActions, useRefresh } from "./resource-actions";
 import { RouteStops } from "./resource-list";
 import { isStatusKey, searchKeys, titleKey, type RelatedList, type ResourceSpec } from "./resource-spec";
 import { useProfile } from "./use-profile";
+
+// Only a list whose steps can be reordered uses this table.
+const RelatedResourceTableClient = dynamic(
+  () => import("../../../../../packages/ui/src/related-resource-table-client").then((mod) => mod.RelatedResourceTableClient),
+  { loading: () => <LoadingRows rows={4} /> }
+);
 
 /** Fields that only mean something to the system. */
 const NOISE = new Set(["queue_key", "task_type_key", "resource_type", "priority", "sla_minutes", "version", "row_version", "lock_version"]);

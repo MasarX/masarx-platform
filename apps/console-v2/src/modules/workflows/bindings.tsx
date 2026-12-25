@@ -57,7 +57,7 @@ import {
   useRegisterWorkflowBinding,
   useSimulateBindingDispatch,
 } from '@/lib/queries';
-import { useCapability, useIdentity } from '@/lib/identity';
+import { useCapability, useIdentity, useSavedViewKey } from '@/lib/identity';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { getLookups, isConsoleSeedModeEnabled, lookupRow } from '@/lib/api';
 import { humanizeToken } from '@/lib/display-text';
@@ -1011,8 +1011,9 @@ export function BindingsModule() {
   );
 
   // W11-6 active tab state, persisted in hash query so deep links survive reload.
+  const savedTableKey = useSavedViewKey('workflow_bindings');
   const [activeTab, setActiveTab] = useState<BindingsTab>(() => {
-    groupByAreaOnFirstOpen('workflow_bindings');
+    groupByAreaOnFirstOpen(savedTableKey);
     return bindingsHashTab();
   });
 

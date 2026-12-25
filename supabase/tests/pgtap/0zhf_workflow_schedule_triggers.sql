@@ -46,8 +46,8 @@ BEGIN
     'Template used for schedule trigger pgTAP coverage.',
     1,
     'active',
-    'tenant',
-    v_org,
+    'client',
+    v_client,
     'pgTAP fixture workflow template'
   );
 

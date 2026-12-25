@@ -43,12 +43,15 @@ describe("mapFieldopsWalletEnvelope", () => {
       balanceSar: 0,
       weekToDateSar: 0,
       postsToBankLabel: "Posts to bank Sunday",
+      // A server that does not name the currency only counts SAR.
+      currency: "SAR",
     });
     expect(envelope.latestWithdrawal).toEqual({
       decisionLogId: "00000000-1111-4222-8333-444444444444",
       requestId: "55555555-6666-4777-8888-999999999999",
       state: "requested",
       amountSar: 75,
+      currency: "SAR",
       requestedAt: "2026-05-27T12:34:00Z",
     });
   });
@@ -65,8 +68,19 @@ describe("mapFieldopsWalletEnvelope", () => {
       latest_withdrawal: { decision_log_id: "decision", request_id: "request", state, amount_sar: 5, ...answer },
     });
     expect(latestWithdrawal).toEqual({
-      decisionLogId: "decision", requestId: "request", state, amountSar: 5, requestedAt: null, ...expected,
+      decisionLogId: "decision", requestId: "request", state, amountSar: 5, currency: "SAR", requestedAt: null, ...expected,
     });
+  });
+
+  test("keeps the currency the server names for the wallet and for an older withdrawal", () => {
+    const envelope = mapFieldopsWalletEnvelope({
+      wallet: { balance_sar: 40, week_to_date_sar: 0, currency: "AED" },
+      week: [],
+      breakdown: [],
+      latest_withdrawal: { decision_log_id: "d", request_id: "r", amount_sar: 5, currency: "SAR" },
+    });
+    expect(envelope.wallet.currency).toBe("AED");
+    expect(envelope.latestWithdrawal?.currency).toBe("SAR");
   });
 
   const MALFORMED_WALLET = {
