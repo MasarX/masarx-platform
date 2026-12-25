@@ -186,7 +186,7 @@ Sources:
 | Templates | `/workflows/templates` | loading, empty, no match, error, denied | Workflow list with views for own, on, drafts and off. |
 | New template | `/workflows/templates/new` | loading, error, denied, submitted | Empty workflow or a copy of one (`?clone=:template_id`). |
 | Template | `/workflows/templates/:template_id` | loading, error, not found, denied, read-only, submitted | Ordered steps with a step panel, flow view, what starts it, its runs, duplicates, test run and status change with a reason. |
-| When workflows run | `/workflows/bindings` | loading, empty, error, denied, read-only, submitted | Which workflow runs at each event, make your own or go back to the default; a tab of Templates. |
+| When workflows run | `/workflows/bindings` | loading, empty, error, denied, read-only, submitted | Which workflow runs at each event, make your own or go back to the default; a closed list shows which events can be changed; a tab of Templates. |
 | Runs | `/workflows/runs` | loading, empty, no match, error, denied | Runs with failed, running and done views, and try again. |
 | Run | `/workflows/runs/:run_id` | loading, error, denied | Steps in order, files, and run again. |
 | Trace | `/observability/trace/:correlation_id` | loading, empty, error, denied | Everything recorded for one request as one list, with a problems view. |

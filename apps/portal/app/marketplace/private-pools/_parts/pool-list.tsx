@@ -7,7 +7,7 @@ import { createUiClient } from "@masarx/api";
 import { ActionButton, ActionLink, Chip, Facts, Field, fieldClasses, PageHead, Screen, type Tone } from "../../../_kit";
 import { useFormat, usePortal, Workbench } from "../../../_kit/client";
 import { listAll, unique } from "../../_partner/queries";
-import { accepted, isolate, OPEN_REQUEST, poolAnswer, record, records, text, type Json, type PoolAnswer } from "../../_partner/records";
+import { accepted, isolate, OPEN_REQUEST, poolAnswer, record, records, RefusedError, text, type Json, type PoolAnswer } from "../../_partner/records";
 import { ActionDialog, DoneNotice, NoAccess, ReadFailed } from "../../_partner/shared";
 
 const ANSWER_TONES: Record<PoolAnswer, Tone> = {
@@ -42,10 +42,7 @@ export function PoolList() {
     enabled: allowed,
     queryFn: async () => {
       const workspace = await accepted(createUiClient().marketplacePrivatePoolsWorkspace());
-      // A partner sees its own invitations here, not who else was invited.
-      const visible = records(record(workspace).private_pools).filter(
-        (row) => scopeType === "platform" || row.requester_organization_id === organization?.id || row.supplier_organization_id === organization?.id
-      );
+      const visible = records(record(workspace).private_pools);
       const offers =
         visible.length && can("marketplace_offers.read")
           ? await listAll("marketplace_offers", { request_id: unique(visible.map((row) => row.request_id)).slice(0, 200) }).catch(() => null)
@@ -147,13 +144,27 @@ export function PoolList() {
   );
 }
 
-/** A pool is saved whole, so the newest list is read right before it is changed. */
+/** A pool is saved whole: when someone else saved it first, the change is made again on their list. */
 async function changePool(requestId: string, change: (pool: string[]) => string[]) {
   const client = createUiClient();
-  const workspace = record(await accepted(client.marketplaceRequestWorkspace({ requestId })));
-  const saved = record(workspace.request).private_pool;
-  const pool = Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
-  await accepted(client.marketplacePrivatePoolUpsert({ requestId, privatePool: change(pool), metadata: { source: "portal.marketplace.private_pools" } }));
+  for (let attempt = 1; ; attempt += 1) {
+    const request = record(record(await accepted(client.marketplaceRequestWorkspace({ requestId }))).request);
+    const saved = request.private_pool;
+    const pool = Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
+    try {
+      await accepted(
+        client.marketplacePrivatePoolUpsert({
+          requestId,
+          privatePool: change(pool),
+          expectedUpdatedAt: text(request.updated_at) || null,
+          metadata: { source: "portal.marketplace.private_pools" },
+        })
+      );
+      return;
+    } catch (error) {
+      if (attempt === 3 || !(error instanceof RefusedError) || error.code !== "request_changed") throw error;
+    }
+  }
 }
 
 function InviteDialog({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => void }) {

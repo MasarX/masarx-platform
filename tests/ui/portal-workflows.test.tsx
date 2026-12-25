@@ -171,15 +171,15 @@ it("does not change a workflow's status without a reason", async () => {
   await waitFor(() => expect(setWorkflowTemplateStatus).toHaveBeenCalledWith({ workflowTemplateId: "t", status: "active", reason: "Ready" }));
 });
 
-it("copies a workflow through the call that keeps each step's handler", async () => {
-  const rpc = jest.fn().mockResolvedValue({ workflow_template_id: "new-1" });
-  ui({ rpc, listResource: jest.fn().mockResolvedValue({ items: [{ id: "t-1", name: "route_plan_apply" }], total: 1 }) });
+it("copies a workflow", async () => {
+  const createWorkflowTemplate = jest.fn().mockResolvedValue({ workflow_template_id: "new-1" });
+  ui({ createWorkflowTemplate, listResource: jest.fn().mockResolvedValue({ items: [{ id: "t-1", name: "route_plan_apply" }], total: 1 }) });
   show(<TemplateCreate cloneId="t-1" />);
   await waitFor(() => expect(screen.getByTestId("portal-workflow-template-create-clone")).toHaveValue("t-1"));
   fireEvent.change(screen.getByTestId("portal-workflow-template-create-name"), { target: { value: "Mine" } });
   fireEvent.click(screen.getByTestId("portal-workflow-template-create-submit"));
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/portal/workflows/templates/new-1"));
-  expect(rpc).toHaveBeenCalledWith("ui_create_workflow_template_v1", { p_args: { name: "Mine", description: null, clone_from: "t-1" } });
+  expect(createWorkflowTemplate).toHaveBeenCalledWith({ name: "Mine", description: null, cloneFrom: "t-1" });
 });
 
 describe("template list in Arabic", () => {

@@ -14,6 +14,8 @@ import { renderWithIntl } from "./test-utils";
 jest.mock("@masarx/api", () => ({ ...jest.requireActual("@masarx/api"), createUiClient: jest.fn() }));
 jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh: jest.fn() }), useSearchParams: () => new URLSearchParams() }));
 
+if (!globalThis.crypto.randomUUID) Object.defineProperty(globalThis.crypto, "randomUUID", { value: jest.requireActual("node:crypto").randomUUID });
+
 const CONTRACT = "11111111-1111-4111-8111-111111111111";
 const ALL = ["*"];
 const client = {
@@ -26,6 +28,10 @@ const client = {
   marketplaceRespondToAward: jest.fn(),
   marketplaceSubmitOffer: jest.fn(),
   marketplacePrivatePoolsWorkspace: jest.fn(),
+  marketplaceOrganizationNames: jest.fn(),
+  marketplaceOpenDispute: jest.fn(),
+  marketplaceRequestWorkspace: jest.fn(),
+  marketplacePrivatePoolUpsert: jest.fn(),
 };
 
 const show = (page: React.ReactElement, capabilities = ALL, organization = { id: "me", name: "Najd" }) =>
@@ -55,6 +61,7 @@ beforeEach(() => {
   (createUiClient as jest.Mock).mockReturnValue(client);
   client.listResource.mockResolvedValue({ items: [], total: 0 });
   client.listLookupValues.mockResolvedValue([]);
+  client.marketplaceOrganizationNames.mockResolvedValue({ them: "Najd Couriers" });
   client.marketplacePrivatePoolsWorkspace.mockResolvedValue({ ok: true, private_pools: [] });
 });
 
@@ -161,16 +168,38 @@ test("settlements show the recorded amount with its currency", async () => {
   expect(await screen.findByText(/SAR\s900/)).toBeVisible();
 });
 
-test("a partner does not see who else was invited", async () => {
-  const row = { request_id: "r1", request_title: "Night route", status: "published", requester_organization_id: "buyer" };
+// Who may see which invitee is decided by the server: supabase/tests/pgtap/0zz_marketplace_partner_access_v1.sql.
+test("removing a partner keeps what someone else saved to the list meanwhile", async () => {
+  const row = { request_id: "r1", request_title: "Night route", status: "published", requester_organization_id: "me" };
   client.marketplacePrivatePoolsWorkspace.mockResolvedValue({
     ok: true,
-    private_pools: [
-      { ...row, supplier_organization_id: "me", supplier_organization_name: "Najd" },
-      { ...row, supplier_organization_id: "rival", supplier_organization_name: "Rival Couriers" },
-    ],
+    private_pools: [{ ...row, supplier_organization_id: "them", supplier_organization_name: "Najd Couriers" }],
   });
+  client.marketplaceRequestWorkspace
+    .mockResolvedValueOnce({ ok: true, request: { id: "r1", private_pool: ["them"], updated_at: "t1" } })
+    .mockResolvedValueOnce({ ok: true, request: { id: "r1", private_pool: ["them", "new"], updated_at: "t2" } });
+  client.marketplacePrivatePoolUpsert
+    .mockResolvedValueOnce({ ok: false, error: { code: "request_changed" } })
+    .mockResolvedValueOnce({ ok: true });
   show(<PoolList />);
-  expect(await screen.findByRole("button", { name: "Najd" })).toBeVisible();
-  expect(screen.queryByText("Rival Couriers")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Najd Couriers" }));
+  fireEvent.click(await screen.findByRole("button", { name: contracts.pools.remove }));
+  fireEvent.click(screen.getByTestId("portal-marketplace-private-pools-remove-submit"));
+  await waitFor(() => expect(client.marketplacePrivatePoolUpsert).toHaveBeenCalledTimes(2));
+  expect(client.marketplacePrivatePoolUpsert).toHaveBeenLastCalledWith(expect.objectContaining({ privatePool: ["new"], expectedUpdatedAt: "t2" }));
+});
+
+test("sending a dispute again after a lost answer uses the same key", async () => {
+  client.marketplaceContractRoom.mockResolvedValue(room({ status: "executing" }));
+  client.marketplaceOpenDispute.mockRejectedValueOnce(new Error("connection lost")).mockResolvedValueOnce({ ok: true });
+  show(<ContractDetail contractId={CONTRACT} />);
+  fireEvent.click(await screen.findByTestId("portal-marketplace-contract-room-dispute-open"));
+  fireEvent.change(screen.getByLabelText(contracts.dispute.titleLabel), { target: { value: "Late" } });
+  fireEvent.click(screen.getByTestId("portal-marketplace-contract-room-dispute-submit"));
+  expect(await screen.findByText(contracts.errors.save)).toBeVisible();
+  fireEvent.click(screen.getByTestId("portal-marketplace-contract-room-dispute-submit"));
+  expect(await screen.findByText(contracts.dispute.done)).toBeVisible();
+  const [first, second] = client.marketplaceOpenDispute.mock.calls.map(([sent]) => sent.idempotencyKey);
+  expect(first).toBeTruthy();
+  expect(second).toBe(first);
 });

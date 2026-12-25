@@ -18,7 +18,6 @@ import {
   resolveImportWriteMode,
   resolveInlineRelatedNodeContracts,
   resolveLookupOptions,
-  resolveTabularRuleMode,
   type ResourceImportDryRunSummary,
   type ResourceImportProfileSummary,
   type TabularImportFieldRule,
@@ -352,31 +351,8 @@ function Upload({
         : "check",
     );
   };
-  const check = async (next: Sheet<Plan>) => {
-    const answer = await upload.check(next);
-    const resolved = cleanRules(
-      (answer?.resolved_rules ?? []) as TabularImportFieldRule[],
-    );
-    // The server drops a saved matching's "same value" fields when it applies the matching itself,
-    // so those rules are sent back once as the person's own.
-    if (
-      answer?.profile_match &&
-      !next.plan.manual &&
-      resolved.some((rule) => resolveTabularRuleMode(rule) === "fixed")
-    ) {
-      const again: Sheet<Plan> = {
-        ...next,
-        plan: {
-          ...next.plan,
-          rules: resolved,
-          manual: true,
-          saved: answer.profile_match,
-        },
-      };
-      return afterCheck(await upload.check(again), again);
-    }
-    afterCheck(answer, next);
-  };
+  const check = async (next: Sheet<Plan>) =>
+    afterCheck(await upload.check(next), next);
 
   const choose = async (file: File, sheetName: string | null) => {
     setSave({ mode: profile ? "new" : "none", name: profile ?? "" });
@@ -755,7 +731,7 @@ function Upload({
                 disabled={working}
                 onPick={(name) => void choose(sheet.file, name)}
               />
-              {matchedProfile?.profile_name && (!plan.manual || plan.saved) ? (
+              {matchedProfile?.profile_name && !plan.manual ? (
                 <p className="text-ui-subtle">
                   {t("match.saved")}{" "}
                   <bdi className="font-medium text-ui-ink">
