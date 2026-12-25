@@ -71,6 +71,15 @@ test.describe("landing theme", () => {
     await expect(html).toHaveAttribute("data-theme", "dark");
   });
 
+  test("a high visibility choice from the apps shows as dark and is kept", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.addInitScript((key) => localStorage.setItem(key, "hivis"), SHARED_THEME_STORAGE_KEY!);
+    await page.goto("/?motion=off");
+    await expect(page.locator("html")).toHaveClass(/js/);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    expect(await storedThemes(page)).toEqual({ shared: "hivis", legacy: null });
+  });
+
   test("?theme= overrides the OS and a stored choice", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/?motion=off");

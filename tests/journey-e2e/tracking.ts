@@ -5,9 +5,8 @@ const turnstileTestToken = '1x00000000000000000000AA';
 const siteText = {
   en: {
     home: '/?motion=off',
-    track: 'Track shipment',
-    reference: 'Tracking or order reference',
-    continue: 'Continue',
+    waiting: 'Waiting for a parcel?',
+    track: 'Track',
     digits: 'Last 3 mobile digits',
     open: 'Open tracking',
     proof: 'Proof of delivery',
@@ -20,9 +19,8 @@ const siteText = {
   },
   ar: {
     home: '/ar/?motion=off',
-    track: 'تتبع الشحنة',
-    reference: 'رقم التتبع أو مرجع الطلب',
-    continue: 'متابعة',
+    waiting: 'تنتظر شحنة؟',
+    track: 'تتبع',
     digits: 'آخر 3 أرقام من الجوال',
     open: 'افتح التتبع',
     proof: 'إثبات التسليم',
@@ -71,10 +69,9 @@ export async function trackShipment(page: Page, { baseURL, language, trackingNum
   await standInForTurnstile(page);
   await page.goto(new URL(text.home, baseURL).href);
   await expect(page.locator('html')).toHaveAttribute('dir', language === 'ar' ? 'rtl' : 'ltr');
-  await page.getByRole('banner').getByRole('link', { name: text.track, exact: true }).first().click();
+  await page.getByRole('searchbox', { name: text.waiting, exact: true }).fill(trackingNumber);
+  await page.getByRole('main').getByRole('button', { name: text.track, exact: true }).click();
 
-  await page.getByRole('searchbox', { name: text.reference, exact: true }).fill(trackingNumber);
-  await page.getByRole('button', { name: text.continue, exact: true }).click();
   await page.getByRole('textbox', { name: text.digits, exact: true }).fill(phoneLast3);
   await page.getByRole('button', { name: text.open, exact: true }).click();
 

@@ -34,13 +34,13 @@ test.describe("landing smoke", () => {
 
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(page.locator("html")).toHaveClass(/js/);
-    await expect(page.getByRole("link", { name: "Product" })).toBeVisible();
+    await expect(page.locator("#nav-primary").getByRole("link", { name: "How it works" })).toBeVisible();
 
     await page.locator("[data-lang-toggle]").click();
 
     await expect(page).toHaveURL(/\/ar\/(\?.*)?$/);
     await expect(page.locator("html")).toHaveAttribute("lang", "ar");
-    await expect(page.getByRole("link", { name: "المنتج" })).toBeVisible();
+    await expect(page.locator("#nav-primary").getByRole("link", { name: "كيف تعمل" })).toBeVisible();
   });
 
   test("theme toggle switches between light and dark modes", async ({ page }) => {
@@ -157,7 +157,8 @@ test.describe("landing smoke", () => {
     const ctaSelectors = [
       'a[href="#how"]',
       'a[href="#contact"]',
-      'a[href="#enterprise"]',
+      'a[href="#capabilities"]',
+      'a[href="#integration"]',
       'a[href="#faq"]',
     ];
 
@@ -166,7 +167,7 @@ test.describe("landing smoke", () => {
       await expect(link).toBeVisible();
       await link.click();
       const hash = await page.evaluate(() => window.location.hash);
-      expect(hash).toMatch(/^#(how|contact|enterprise|faq)$/);
+      expect(hash).toMatch(/^#(how|contact|capabilities|integration|faq)$/);
     }
   });
 
@@ -182,6 +183,26 @@ test.describe("landing smoke", () => {
       await expect(page.locator("[data-driver-form]")).toBeVisible();
       await expect(page.locator("[data-driver-status-form]")).toBeVisible();
     }
+  });
+
+  test("home links on the driver pages open the home sections", async ({ page }) => {
+    await page.goto("/drivers/?motion=off");
+    await expect(page).toHaveTitle("MasarX - Drive with MasarX");
+    const nav = page.locator("#nav-primary");
+    await expect(nav.getByRole("link", { name: "Drivers" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "How it works" })).toHaveAttribute("href", "/#how");
+    await nav.getByRole("link", { name: "How it works" }).click();
+    await expect(page.locator("#how")).toBeInViewport();
+  });
+
+  test("home sections and the driver form replace each other on hash changes", async ({ page }) => {
+    await page.goto("/?motion=off#drivers");
+    await expect(page.locator("[data-driver-form]")).toBeVisible();
+    await page.locator('#nav-primary a[href="#how"]').click();
+    await expect(page.locator("#how")).toBeInViewport();
+    await expect(page.locator("[data-driver-form]")).toBeHidden();
+    await page.goBack();
+    await expect(page.locator("[data-driver-form]")).toBeVisible();
   });
 
   test("submits the contact form (mocked)", async ({ page }) => {
@@ -364,7 +385,7 @@ test.describe("landing smoke", () => {
     await expect(nav).toHaveClass(/is-open/);
 
     // Nav link click closes.
-    await nav.locator('a[href="#product"]').click();
+    await nav.locator('a[href="#how"]').click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(nav).not.toHaveClass(/is-open/);
 

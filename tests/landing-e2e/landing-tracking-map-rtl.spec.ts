@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { LANDING_TRACKING_ENDPOINT_MOCK, mockTrackingEndpoint, patchRuntimeConfig, routePayload } from "./helpers";
+import { LANDING_TRACKING_ENDPOINT_MOCK, mockTrackingEndpoint, patchRuntimeConfig, routePayload, openTrackingChange } from "./helpers";
 
 // The inline map's zoom controls stay visible when focused in both directions (#546, WCAG 2.4.11).
 // Leaflet corners are physical while the map toggle sits at inline-end, so RTL must not stack them.
@@ -44,6 +44,7 @@ async function openResults(page: Page, path: string) {
   await page.locator('[data-track-verify-form] input[name="phone_last3"]').fill("123");
   await page.locator('[data-track-verify-form] button[type="submit"]').click();
   await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
+  await openTrackingChange(page, "location");
 }
 
 // Visible when the focused element is the top hit at one of five sample points of its on-screen box.

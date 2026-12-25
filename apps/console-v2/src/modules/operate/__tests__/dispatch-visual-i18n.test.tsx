@@ -75,17 +75,16 @@ describe.each([
       expect(windowCell?.textContent).toBe(range);
       expect(windowCell?.style.whiteSpace).toBe('nowrap');
 
-      const card = container.querySelector('.insight-card.is-risk');
-      expect(card?.querySelector('.insight-card__value > bdi')?.textContent).toBe(total);
-      expect(card?.querySelector('.insight-card__meta > bdi')?.textContent).toBe(number.format(7500));
-      if (locale === 'ar') expect(card?.textContent).not.toMatch(/[a-z]/i);
+      const amounts = container.querySelectorAll('.limit-row.is-risk .limit-row__value > bdi');
+      expect(Array.from(amounts, (amount) => amount.textContent)).toEqual([total, number.format(7500)]);
+      if (locale === 'ar') expect(screen.getByTestId('dispatch-limits').textContent).not.toMatch(/[a-z]/i);
     });
   });
 
   it.each([
     { width: 1440, padding: 'var(--s-4)' },
     { width: 390, padding: 'var(--s-3)' },
-  ])('aligns both banners with the header at $width px', async ({ width, padding }) => {
+  ])('aligns the data warning with the header at $width px', async ({ width, padding }) => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(max-width: 720px)' && width <= 720,
       media: query,
@@ -100,8 +99,6 @@ describe.each([
 
     renderWithProviders(<DispatchModule />, { locale, capabilities: ['all'] });
     expect(document.documentElement).toHaveAttribute('dir', dir);
-    for (const id of ['departure-gate-hint', 'dispatch-enrichment-read-warning']) {
-      expect((await screen.findByTestId(id)).style.paddingInline).toBe(padding);
-    }
+    expect((await screen.findByTestId('dispatch-enrichment-read-warning')).style.paddingInline).toBe(padding);
   });
 });

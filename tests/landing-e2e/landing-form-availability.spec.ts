@@ -14,7 +14,7 @@ function recordRequests(page: Page) {
 for (const locale of ["en", "ar"] as const) {
   const prefix = locale === "ar" ? "/ar" : "";
 
-  test(`header Track now preserves both unavailable tracking messages (${locale})`, async ({ page }) => {
+  test(`header Lookup link preserves both unavailable tracking messages (${locale})`, async ({ page }) => {
     await patchRuntimeConfig(page, { trackingEndpoint: "", turnstileSiteKey: "" });
     await page.goto(`${prefix}/track/?motion=off`);
     const unavailable = locale === "ar"
@@ -23,7 +23,7 @@ for (const locale of ["en", "ar"] as const) {
     const messages = page.locator("[data-track-lookup-status], [data-track-verify-status]");
     await expect(messages).toHaveText([unavailable, unavailable]);
     const requests = recordRequests(page);
-    await page.locator("header a[data-track-reset]").click();
+    await page.locator("header [data-track-requests-link]").click();
     for (const selector of ["[data-track-lookup-form]", "[data-track-verify-form]"]) {
       const form = page.locator(selector);
       await expect(form.locator("input")).toBeDisabled();

@@ -65,8 +65,7 @@
       "package_json": "package.json",
       "modules": [
         "esbuild",
-        "leaflet",
-        "lottie-web"
+        "leaflet"
       ],
       "bins": [],
       "install": {

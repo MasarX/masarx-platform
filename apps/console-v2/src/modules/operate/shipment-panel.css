@@ -1,0 +1,263 @@
+/* Shipment side panel: overview, one line of sections, and the footer. */
+.shipment-panel__overview {
+  display: grid;
+  gap: var(--s-3);
+  padding-block-end: var(--s-3);
+}
+.shipment-panel__facts,
+.shipment-panel__refs {
+  display: grid;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.shipment-panel__facts {
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: var(--s-3) var(--s-4);
+}
+.shipment-panel__facts .kvgrid__row,
+.shipment-panel__refs .kvgrid__row {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+}
+.shipment-panel .kvgrid__key {
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.shipment-panel__facts .kvgrid__val {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.shipment-panel__refs .kvgrid__val {
+  font-size: var(--text-sm);
+}
+.shipment-panel__facts .kvgrid__val,
+.shipment-panel__refs .kvgrid__val {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Keep label and value on the same edge when one of them reads the other way. */
+.shipment-panel .kvgrid__row > * {
+  justify-self: start;
+  max-width: 100%;
+}
+.shipment-panel .kvgrid__val:has(input) {
+  justify-self: stretch;
+}
+[dir='rtl'] .shipment-panel .kvgrid__key {
+  direction: rtl;
+}
+/* Service and currency are words, not states. */
+.shipment-panel__refs .chip {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.shipment-panel__attention {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.shipment-panel__next {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: min(260px, 100%);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: var(--text-sm);
+  text-align: start;
+  cursor: pointer;
+}
+.shipment-panel__note {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: var(--text-sm);
+}
+.shipment-panel__note p {
+  margin: 0;
+}
+.shipment-panel__next strong {
+  margin-inline-end: var(--s-1);
+}
+.shipment-panel__next-due {
+  margin-inline-start: var(--s-2);
+  font-size: var(--text-xs);
+}
+.shipment-panel__details > summary {
+  width: fit-content;
+  padding-block: var(--s-1);
+  cursor: pointer;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+.shipment-panel__refs {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--s-2) var(--s-4);
+  padding-block-start: var(--s-1);
+}
+
+/* Sections */
+.shipment-panel__tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: stretch;
+  border-block-end: 1px solid var(--line);
+  background: var(--paper);
+}
+.shipment-panel__tabs .rail-tabs {
+  position: static;
+  flex: 1;
+  flex-wrap: nowrap;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.shipment-panel .rail-tab {
+  flex: none;
+  min-height: 36px;
+  margin-block-end: 0;
+  border-radius: 0;
+  font-size: var(--text-sm);
+}
+.shipment-panel .rail-tab__count {
+  font-size: var(--text-2xs);
+}
+.shipment-panel .rail-tab:focus-visible,
+.shipment-panel__more-button:focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.shipment-panel__more-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-1);
+  padding-inline: var(--s-3);
+  border-inline-start: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+.shipment-panel__more-button:hover,
+.shipment-panel__more-button[aria-expanded='true'] {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+.shipment-panel__more {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  width: max-content;
+  min-width: 200px;
+  padding: var(--s-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--paper-raise);
+  box-shadow: var(--shadow-pop);
+}
+.shipment-panel__more [role='tablist'] {
+  display: grid;
+}
+.shipment-panel__more .rail-tab {
+  width: 100%;
+  justify-content: space-between;
+  border: 0;
+  border-radius: var(--r-2);
+}
+.shipment-panel .rail-body {
+  /* Sticky table headers inside a section stay under the More list. */
+  isolation: isolate;
+  padding-inline: 0;
+}
+.shipment-panel .timeline__row {
+  grid-template-columns: 18px 120px minmax(0, 1fr);
+}
+.shipment-panel .timeline__time {
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+}
+.shipment-panel .timeline__body {
+  font-size: var(--text-sm);
+}
+.shipment-panel .timeline__detail {
+  font-size: var(--text-xs);
+}
+
+.shipment-panel-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  width: 100%;
+}
+.shipment-panel-footer__spacer {
+  flex: 1;
+}
+
+.shipment-service {
+  color: var(--ink-2);
+}
+
+@media (max-width: 720px) {
+  .drawer:has(.shipment-panel) {
+    width: 100vw;
+    max-width: none;
+  }
+  .shipment-panel .rail-tab,
+  .shipment-panel__more-button,
+  .shipment-panel__next {
+    min-height: 44px;
+  }
+  .shipment-panel__details > summary {
+    padding-block: var(--s-3);
+  }
+  .shipment-panel__facts,
+  .shipment-panel__refs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .shipment-panel .timeline__row {
+    grid-template-columns: 18px 84px minmax(0, 1fr);
+  }
+  .shipment-panel-footer {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .shipment-panel-footer .btn > svg {
+    display: none;
+  }
+  .shipment-panel-footer .btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+    white-space: normal;
+  }
+  .shipment-panel-footer__spacer {
+    display: none;
+  }
+}

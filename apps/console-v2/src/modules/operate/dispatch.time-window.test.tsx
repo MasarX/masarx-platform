@@ -33,7 +33,7 @@ it.each(['en', 'ar'] as const)('formats complete and incomplete stop windows in 
       ...HOUR_MINUTE, calendar: 'gregory', hour12: true, timeZone: DISPLAY_TIME_ZONE,
     });
     await waitFor(() => {
-      const labels = Array.from(container.querySelectorAll<HTMLTableRowElement>('.dnd-stop'), (row) => row.cells[4].textContent);
+      const labels = Array.from(container.querySelectorAll<HTMLTableRowElement>('.dnd-stop'), (row) => row.cells[5].textContent);
       expect(labels).toEqual([
         formatter.formatRange(new Date(start), new Date(end)),
         formatter.format(new Date(end)),

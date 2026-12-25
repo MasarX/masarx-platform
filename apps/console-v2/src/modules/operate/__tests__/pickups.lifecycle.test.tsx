@@ -134,7 +134,7 @@ describe('PickupsModule · failure + reschedule lifecycle (OPERATIONS reaudit D2
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const readback = await screen.findByLabelText('Pickup retry status');
     expect(readback).toHaveTextContent('Confirmation saved and pickup queues refreshed');
-    expect(readback).toHaveTextContent('pwv_retry_test');
+    expect(readback).toHaveTextContent('wave · RUN-PWV-RETRY-TEST');
     expect(readback).toHaveTextContent('Retry failed pickup');
     expect(readback).toHaveTextContent('Pickup orchestration');
     expect(readback).not.toHaveTextContent(/Backend readback|backend readback|RPC|Source|create_pickup_wave_v1|failure_retry/);
@@ -201,7 +201,7 @@ describe('PickupsModule · failure + reschedule lifecycle (OPERATIONS reaudit D2
     await user.click(bulkBtn);
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const readback = await screen.findByLabelText('Pickup retry status');
-    expect(readback).toHaveTextContent('pwv_bulk_test');
+    expect(readback).toHaveTextContent('wave · RUN-PWV-BULK-TEST');
     expect(readback).toHaveTextContent('Bulk retry failed pickups');
     expect(readback).not.toHaveTextContent(/Backend readback|backend readback|RPC|Source|create_pickup_wave_v1|failure_bulk_retry/);
     const payload = spy.mock.calls[0]?.[0] as Record<string, unknown> | undefined;

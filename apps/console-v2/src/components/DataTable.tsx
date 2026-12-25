@@ -91,8 +91,8 @@ export interface DataTableReference<TItem = Record<string, unknown>> {
   section?: string;
 }
 
-/** Where a column goes in the two-line phone row: see `phoneSlots`. */
-export type PhoneSlot = 'name' | 'status' | 'detail' | 'more';
+/** Where a column goes in the two-line phone row: see `phoneSlots`. `row` means the column draws the whole row itself. */
+export type PhoneSlot = 'name' | 'status' | 'detail' | 'more' | 'row';
 
 export interface DataTableColumn<T = Record<string, unknown>> {
   key: string;
@@ -521,10 +521,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const viewName = (id: string, v: { name?: string }) => (id === 'default' ? t('shell.table.defaultView') : v.name || id);
   const { hasCapability } = useIdentity();
   // Only a table whose rows open a panel gets phone rows, so nothing they leave out is out of reach.
-  const phoneRows = usePhone() && typeof onRowClick === 'function';
-  const rowHeight = phoneRows ? PHONE_ROW_H : ROW_H;
-  // The phone layout changes `display`, which can drop the table's meaning for screen readers.
-  const role = (name: string) => (phoneRows ? name : undefined);
+  const phone = usePhone() && typeof onRowClick === 'function';
+  const rowHeight = phone ? PHONE_ROW_H : ROW_H;
 
   function requiredCapabilities(action: { capability?: string; capabilities?: string[] }): string[] {
     return Array.from(new Set([action.capability, ...(action.capabilities ?? [])].filter(Boolean) as string[]));
@@ -712,6 +710,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const visibleColumns = useCallback((): Array<DataTableColumn<T>> => {
     return columns.filter((c) => !c.hidden).map(resolveColumn);
   }, [columns, resolveColumn]);
+  const phoneRows = phone && !visibleColumns().some((c) => c.phone === 'row');
+  // The phone layout changes `display`, which can drop the table's meaning for screen readers.
+  const role = (name: string) => (phoneRows ? name : undefined);
 
   const rowKeyOf = useCallback((r: T, i: number): string => {
     const id = (r as { id?: unknown }).id ?? (r as { _key?: unknown })._key;

@@ -13,8 +13,8 @@ const appCss = fs.readFileSync(path.join(repoRoot, "docs/marketing/landing-v2/ap
 const tokenCss = readSharedUiTokenCss(repoRoot) + appCss.slice(0, appCss.indexOf("\n* {"));
 
 const ALIASES = {
-  light: { "--bg": "#EEF4F0", "--text": "#0A1F16", "--brand": "#0B6442", "--surface-strong": "#FFFFFF" },
-  dark: { "--bg": "#07160F", "--text": "#EAFAF1", "--brand": "#6FDCA6", "--surface-strong": "#0E2219" },
+  light: { "--bg": "#EEF4F0", "--text": "#0A1F16", "--brand": "#FFD91A", "--surface-strong": "#FFFFFF" },
+  dark: { "--bg": "#07160F", "--text": "#EAFAF1", "--brand": "#FFD91A", "--surface-strong": "#0E2219" },
 };
 
 function themeProps(theme) {

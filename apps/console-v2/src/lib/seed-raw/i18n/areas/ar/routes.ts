@@ -28,7 +28,7 @@ const messages: CatalogShape<typeof English> = {
       '/operate/route-plans': 'خطط المسارات',
       '/operate/dispatch': 'الإيفاد',
       '/operate/shipments': 'الشحنات',
-      '/operate/baskets': 'سياسة السلال',
+      '/operate/baskets': 'السلال',
       '/operate/amend-cancel': 'التعديل والإلغاء',
       '/operate/exceptions': 'الاستثناءات',
       '/operate/returned-to-branch': 'الإرجاع إلى الفرع',

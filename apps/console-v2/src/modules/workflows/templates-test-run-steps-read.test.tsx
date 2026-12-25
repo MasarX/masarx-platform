@@ -224,7 +224,7 @@ describe('Template Studio test run toast', () => {
 
   it.each([
     ['en', 'Test run wfr-fmt-01 · Failed · 1,234ms'],
-    ['ar', 'تشغيل تجريبي wfr-fmt-01 · Failed · 1,234 مللي ثانية'],
+    ['ar', 'تشغيل تجريبي wfr-fmt-01 · فشل · 1,234 مللي ثانية'],
   ] as const)('shows the run-status lookup label and a formatted duration (%s)', async (locale, expected) => {
     const restore = mockFinishedRun('failed', 2);
     try {

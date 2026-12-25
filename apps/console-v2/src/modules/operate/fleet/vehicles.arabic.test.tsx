@@ -30,7 +30,7 @@ async function mountArabic() {
 const untranslated = (selector: string) =>
   [...document.querySelectorAll(selector)].flatMap((element) => findUntranslated(element));
 
-// Not checked: the pills row (ScopePill and Chip are shared components), CapacityGauge,
+// Not checked: the pills row (Chip is a shared component),
 // the DataTable toolbar, table body cells, the drawer header (plate and type are data)
 // and KvGrid values (seeded data).
 describe('VehiclesModule in Arabic', () => {
@@ -46,7 +46,8 @@ describe('VehiclesModule in Arabic', () => {
 
   it('renders the header, KPI labels and table headers in Arabic', async () => {
     await mountArabic();
-    expect(screen.getByText(ar.fleetVehicles.utilisation.ready)).toBeInTheDocument();
+    expect(document.querySelector('.kpi-strip')?.textContent).toContain(ar.fleetVehicles.kpi.inUse.replace('{percent}', '').trim());
+    expect(screen.getAllByText(ar.fleetVehicles.fuelLow)).toHaveLength(2);
     const selectors = '.page-header__title-block, .page-header__actions, .kpi__label, .dt__table thead';
     expect(document.querySelectorAll(selectors).length).toBeGreaterThan(0);
     expect(untranslated(selectors)).toEqual([]);
