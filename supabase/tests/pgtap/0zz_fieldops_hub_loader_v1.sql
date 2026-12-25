@@ -5,7 +5,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 
-SELECT plan(54);
+SELECT plan(61);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID, p_org UUID)
 RETURNS VOID
@@ -220,7 +220,10 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT api.receive_fieldops_inbound_trip_v1(%L, ''check-seal'', ''SL-9'', %L)', trip, gen_random_uuid()),
     'P0001', NULL, 'a trip that has not arrived cannot be received');
   EXECUTE 'SET LOCAL ROLE postgres';
-  UPDATE public.route_runs SET metadata = metadata || '{"stage": "arrived"}' WHERE id = trip;
+  -- From here on the trip names its hub by code, as the trip list also accepts.
+  UPDATE public.route_runs
+     SET metadata = metadata || jsonb_build_object('stage', 'arrived', 'dest_hub_id', upper('pgt-' || left(hub_one::text, 8)))
+   WHERE id = trip;
   -- now() is fixed inside the test, so put the earlier bay scans before the receipt.
   UPDATE public.fieldops_v2_inductions SET created_at = now() - INTERVAL '1 hour' WHERE organization_id = org_a;
   EXECUTE 'SET LOCAL ROLE authenticated';
@@ -244,6 +247,35 @@ BEGIN
     'the day count compares received and loaded parcels with what was due');
   RETURN NEXT is(api.submit_fieldops_loader_day_count_v1(gen_random_uuid())->>'state', 'with_variances',
     'the day count is recorded with its differences');
+
+  -- Who may induct, and whose key it is.
+  key_1 := gen_random_uuid();
+  v := api.induct_fieldops_parcel_v1('B', pre || 'X', key_1);
+  RETURN NEXT is(api.induct_fieldops_parcel_v1('B', pre || 'X', key_1)->>'decision_log_id', v->>'decision_log_id',
+    'a repeated scan answers with the first result');
+  RETURN NEXT throws_ok(format('SELECT api.induct_fieldops_parcel_v1(''C'', %L, %L)', pre || 'X', key_1),
+    '23505', NULL, 'a scan key cannot be reused for another bay');
+  PERFORM pg_temp.act_as(loader_two, org_a);
+  RETURN NEXT throws_ok(format('SELECT api.induct_fieldops_parcel_v1(''B'', %L, %L)', pre || 'X', key_1),
+    '23505', NULL, 'another loader cannot replay a scan key');
+  PERFORM pg_temp.act_as(driver, org_a);
+  RETURN NEXT throws_ok(format('SELECT api.induct_fieldops_parcel_v1(''B'', %L, %L)', pre || 'X', gen_random_uuid()),
+    '42501', NULL, 'a driver cannot scan parcels into a bay');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.shipments SET status = 'delivered', status_updated_at = now() + INTERVAL '1 hour' WHERE id = ship_x;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM pg_temp.act_as(loader_one, org_a);
+  RETURN NEXT is(pg_temp.bay('B')->>'count', '0', 'a delivered parcel is no longer in its bay');
+
+  -- A client user holds the same role but never sees or changes the warehouse.
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.users SET access_scope_type = 'client', access_scope_id = client_a WHERE id = loader_one;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT throws_ok('SELECT api.resolve_fieldops_sortation_v1(''supervisor'')', '42501', NULL,
+    'a client user cannot read the bay board');
+  RETURN NEXT throws_ok(format('SELECT api.induct_fieldops_parcel_v1(''B'', %L, %L)', pre || 'Y', gen_random_uuid()),
+    '42501', NULL, 'a client user cannot scan parcels into a bay');
 
   EXECUTE 'SET LOCAL ROLE postgres';
 END;

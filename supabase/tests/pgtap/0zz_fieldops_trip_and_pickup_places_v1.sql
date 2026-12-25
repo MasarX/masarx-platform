@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 
-SELECT plan(19);
+SELECT plan(21);
 
 CREATE FUNCTION pg_temp.test_fieldops_trip_and_pickup_places_v1()
 RETURNS SETOF text
@@ -100,6 +100,23 @@ BEGIN
   WHERE row_value->>'id' = foreign_hub_trip::text;
   RETURN NEXT is(trip#>>'{dest,name}', 'Dest hub', 'another tenant''s branch name is never shown');
   RETURN NEXT is(jsonb_typeof(trip#>'{dest,latitude}'), 'null', 'another tenant''s branch place is never shown');
+
+  EXECUTE 'SET LOCAL ROLE postgres';
+  UPDATE public.route_runs SET status = 'canceled' WHERE id = foreign_hub_trip;
+  INSERT INTO public.route_runs (organization_id, branch_id, driver_user_id, status, planned_date, metadata, created_at)
+  SELECT fixture_org, origin_branch, fixture_driver, 'completed', CURRENT_DATE, '{"kind":"linehaul"}'::jsonb, now() + INTERVAL '1 hour'
+  FROM generate_series(1, 200);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  RETURN NEXT ok((
+    SELECT count(*) = 200 AND count(*) FILTER (WHERE row_value->>'id' IN (known_trip::text, bare_trip::text)) = 2
+    FROM jsonb_array_elements(api.resolve_fieldops_trips_v1('driver')) row_value),
+    'the list is bounded and keeps open trips ahead of finished ones');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  DELETE FROM public.route_runs WHERE organization_id = fixture_org AND status = 'completed';
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  SELECT row_value INTO trip FROM jsonb_array_elements(api.resolve_fieldops_trips_v1('driver')) row_value
+  WHERE row_value->>'id' = foreign_hub_trip::text;
+  RETURN NEXT is(trip->>'stage', 'reconciled', 'a canceled trip reads finished');
 
   SELECT row_value.meta INTO pickup FROM public.resolve_fieldops_pickups_v1('driver') row_value
   WHERE row_value.task_id = 'pickup:' || fixture_stop;

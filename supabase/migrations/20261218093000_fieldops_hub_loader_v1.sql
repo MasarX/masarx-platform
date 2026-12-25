@@ -11,6 +11,8 @@
 --
 -- resolve_fieldops_sortation_v1 and induct_fieldops_parcel_v1 keep their
 -- signatures and existing keys, so the prior release's callers keep working.
+-- Both now refuse client and sender users, and inducting needs tasks.complete
+-- with the loading permission or routes.write.
 -- Every new function needs an active loader role with tasks.read and
 -- tasks.complete and a warehouse where the caller may load routes.
 BEGIN;
@@ -46,19 +48,22 @@ ALTER TABLE public.fieldops_v2_inductions
   ADD COLUMN closed_at TIMESTAMPTZ NULL,
   ADD COLUMN closed_reason TEXT NULL,
   ADD COLUMN closing_decision_log_id UUID NULL,
-  ADD CONSTRAINT fieldops_v2_inductions_closed_ck CHECK (
-    (closed_at IS NULL AND closed_reason IS NULL)
-    OR (closed_at IS NOT NULL AND closed_reason IS NOT NULL AND closed_reason IN ('sealed', 'moved'))
-  );
+  ADD CONSTRAINT fieldops_v2_inductions_closed_ck CHECK ((closed_at IS NULL) = (closed_reason IS NULL));
 COMMENT ON COLUMN public.fieldops_v2_inductions.branch_id IS
   'Warehouse the parcel was scanned in; NULL when the loader works at several warehouses and had no open session.';
+COMMENT ON COLUMN public.fieldops_v2_inductions.closed_reason IS
+  'sealed or moved; NULL while the parcel is in the bay.';
 COMMENT ON COLUMN public.fieldops_v2_inductions.closed_at IS
   'When the parcel left the bay: the bay was sealed or the parcel was moved to another bay.';
 
 CREATE INDEX idx_fieldops_v2_inductions_branch
-  ON public.fieldops_v2_inductions (branch_id) WHERE branch_id IS NOT NULL;
+  ON public.fieldops_v2_inductions (branch_id);
 CREATE INDEX idx_fieldops_v2_inductions_open
   ON public.fieldops_v2_inductions (organization_id, shipment_id) WHERE closed_at IS NULL;
+
+CREATE INDEX idx_route_runs_org_dest_hub
+  ON public.route_runs (organization_id, lower(btrim(metadata->>'dest_hub_id')))
+  WHERE metadata->>'dest_hub_id' IS NOT NULL;
 
 -- Earlier scans belong to the warehouse of a loader who has exactly one.
 UPDATE public.fieldops_v2_inductions i
@@ -82,7 +87,8 @@ UPDATE public.fieldops_v2_inductions i
 -- The caller's organisation and warehouses, or 42501. Same checks as the
 -- load-scan writer: active loader role, tasks.read, tasks.complete and
 -- route_execution_manifest.load at a warehouse.
-CREATE FUNCTION public.fieldops_loader_scope_v1(OUT organization_id UUID, OUT branch_ids UUID[])
+-- hub_refs holds the ids and codes a trip may use to name those warehouses.
+CREATE FUNCTION public.fieldops_loader_scope_v1(OUT organization_id UUID, OUT branch_ids UUID[], OUT hub_refs TEXT[])
 LANGUAGE plpgsql
 STABLE
 SECURITY INVOKER
@@ -96,6 +102,7 @@ BEGIN
      OR NOT COALESCE(public.user_has_permission_v1('tasks.complete', organization_id), FALSE) THEN
     RAISE EXCEPTION 'FieldOps loader work requires an active warehouse assignment' USING ERRCODE = '42501';
   END IF;
+  hub_refs := branch_ids::text[] || ARRAY(SELECT b.code FROM public.branches b WHERE b.id = ANY(branch_ids));
 END;
 $$;
 REVOKE ALL ON FUNCTION public.fieldops_loader_scope_v1() FROM PUBLIC, anon, authenticated, service_role;
@@ -128,8 +135,8 @@ $$;
 REVOKE ALL ON FUNCTION public.fieldops_induction_branch_v1(UUID) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.fieldops_induction_branch_v1(UUID) TO postgres;
 
--- Parcels in the bays now: scanned in, not sealed or moved, and not yet loaded
--- on a route. Scans carry the shipment number, not the parcel, so each loaded
+-- Parcels in the bays now: scanned in during the last 30 days, not sealed or
+-- moved, and not yet loaded on a route or finished some other way. Scans carry the shipment number, not the parcel, so each loaded
 -- parcel of a shipment takes out its oldest open scan.
 CREATE FUNCTION public.fieldops_open_bay_parcels_v1(p_organization_id UUID, p_branch_ids UUID[])
 RETURNS SETOF public.fieldops_v2_inductions
@@ -143,7 +150,12 @@ AS $$
   JOIN (
     SELECT o.id, row_number() OVER (PARTITION BY o.shipment_id ORDER BY o.created_at, o.id) AS position
     FROM public.fieldops_v2_inductions o
+    JOIN public.shipments s
+      ON s.id = o.shipment_id AND s.client_id = o.client_id AND s.organization_id = o.organization_id
     WHERE o.organization_id = p_organization_id AND o.closed_at IS NULL
+      AND o.created_at >= now() - INTERVAL '30 days'
+      -- A parcel scanned in after its delivery (a return) is still in the bay.
+      AND NOT COALESCE(s.status IN ('delivered', 'cancelled') AND s.status_updated_at > o.created_at, FALSE)
   ) ranked ON ranked.id = i.id
   WHERE (p_branch_ids IS NULL OR i.branch_id IS NULL OR i.branch_id = ANY(p_branch_ids))
     AND ranked.position > (
@@ -384,6 +396,7 @@ DECLARE
   v_shipment_id UUID;
   v_client_id   UUID;
   v_existing UUID;
+  v_inputs JSONB;
   v_decision_id UUID;
   v_induction_id UUID := gen_random_uuid();
   v_branch_id UUID;
@@ -396,6 +409,12 @@ BEGIN
   IF v_org IS NULL THEN
     RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires organization context' USING ERRCODE = '42501';
   END IF;
+  IF public.current_user_scope_type() IS DISTINCT FROM 'tenant'
+     OR NOT public.user_has_permission_v1('tasks.complete', v_org)
+     OR NOT (public.user_has_permission_v1('route_execution_manifest.load', v_org)
+             OR public.user_has_permission_v1('routes.write', v_org)) THEN
+    RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires permission to load parcels' USING ERRCODE = '42501';
+  END IF;
   IF p_idempotency_key IS NULL THEN
     RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires idempotency_key' USING ERRCODE = '22023';
   END IF;
@@ -406,8 +425,17 @@ BEGIN
     RAISE EXCEPTION 'induct_fieldops_parcel_v1 requires tracking_number' USING ERRCODE = '22023';
   END IF;
 
+  PERFORM pg_advisory_xact_lock(hashtextextended(
+    v_org::text || ':fieldops_induction:' || p_idempotency_key::text, 0));
   v_existing := public.fieldops_v2_existing_decision_v1(v_org, 'fieldops_induction', p_idempotency_key);
   IF v_existing IS NOT NULL THEN
+    SELECT dl.decision_inputs INTO v_inputs
+      FROM public.decision_log dl WHERE dl.id = v_existing AND dl.organization_id = v_org;
+    IF v_inputs->>'actor_user_id' IS DISTINCT FROM v_user_id::text
+       OR v_inputs->>'tracking_number' IS DISTINCT FROM v_tracking
+       OR v_inputs->>'bay' IS DISTINCT FROM v_bay THEN
+      RAISE EXCEPTION 'induct_fieldops_parcel_v1 idempotency_key conflict' USING ERRCODE = '23505';
+    END IF;
     RETURN jsonb_build_object(
       'decision_log_id', v_existing,
       'ok', TRUE,
@@ -525,6 +553,11 @@ BEGIN
       'throughput_per_hour', 0,
       'minutes_elapsed', 0
     );
+  END IF;
+
+  -- Bays hold every client's parcels, so client and sender users never read them.
+  IF public.current_user_scope_type() IS DISTINCT FROM 'tenant' THEN
+    RAISE EXCEPTION 'resolve_fieldops_sortation_v1 requires tenant access' USING ERRCODE = '42501';
   END IF;
 
   -- A loader reads the bays of their own warehouses; other roles keep the
@@ -1023,7 +1056,7 @@ BEGIN
         FROM public.route_runs rr
         WHERE rr.organization_id = v_scope.organization_id
           AND rr.metadata->>'kind' IN ('trip', 'linehaul', 'transfer')
-          AND lower(rr.metadata->>'dest_hub_id') = ANY(v_scope.branch_ids::text[])
+          AND lower(btrim(rr.metadata->>'dest_hub_id')) = ANY(v_scope.hub_refs)
           AND rr.status NOT IN ('canceled', 'cancelled', 'closed')
       ) trip
       CROSS JOIN LATERAL public.fieldops_inbound_counts_v1(
@@ -1036,7 +1069,7 @@ BEGIN
 END;
 $$;
 COMMENT ON FUNCTION public.resolve_fieldops_inbound_dock_v1() IS
-  'Trips on the way to or standing at the loader''s warehouses (route_runs.metadata.dest_hub_id is the branch id).';
+  'Trips on the way to or standing at the loader''s warehouses (route_runs.metadata.dest_hub_id is the branch id or code).';
 REVOKE ALL ON FUNCTION public.resolve_fieldops_inbound_dock_v1() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.resolve_fieldops_inbound_dock_v1() TO authenticated, service_role;
 
@@ -1084,7 +1117,7 @@ BEGIN
   SELECT * INTO v_run FROM public.route_runs rr
    WHERE rr.id = p_trip_id AND rr.organization_id = v_scope.organization_id
      AND rr.metadata->>'kind' IN ('trip', 'linehaul', 'transfer')
-     AND lower(rr.metadata->>'dest_hub_id') = ANY(v_scope.branch_ids::text[])
+     AND lower(btrim(rr.metadata->>'dest_hub_id')) = ANY(v_scope.hub_refs)
    FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'receive_fieldops_inbound_trip_v1: trip is not coming to the caller''s warehouse' USING ERRCODE = '42501';
@@ -1152,7 +1185,7 @@ SECURITY INVOKER
 SET search_path TO public, extensions, pg_temp
 AS $$
   WITH hubs AS (
-    SELECT b.id, COALESCE(NULLIF(b.timezone, ''), 'UTC') AS tz
+    SELECT b.id, b.code, COALESCE(NULLIF(b.timezone, ''), 'UTC') AS tz
     FROM public.branches b WHERE b.organization_id = p_organization_id AND b.id = ANY(p_branch_ids)
   ),
   loads AS (
@@ -1167,7 +1200,7 @@ AS $$
   inbound AS (
     SELECT counts.expected, counts.received
     FROM public.route_runs rr
-    JOIN hubs ON hubs.id::text = lower(rr.metadata->>'dest_hub_id')
+    JOIN hubs ON lower(btrim(rr.metadata->>'dest_hub_id')) = ANY(ARRAY[hubs.id::text, hubs.code])
     CROSS JOIN LATERAL public.fieldops_inbound_counts_v1(rr) counts
     WHERE rr.organization_id = p_organization_id
       AND rr.metadata->>'hub_received_at' IS NOT NULL

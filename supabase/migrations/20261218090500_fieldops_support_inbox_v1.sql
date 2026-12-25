@@ -17,12 +17,15 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 -- Topics
 -------------------------------------------------------------------------------
 
+-- requires_global_default is FALSE because TRUE also makes the category a required
+-- tenant default, which would turn every existing tenant's onboarding readiness
+-- to blocked. The global row below still applies to every tenant.
 INSERT INTO public.settings_category_registry (
   category, description, requires_schema, requires_global_default,
   side_effecting, safe_missing_behavior, allowed_scopes
 ) VALUES (
   'mobile_support_policy', 'Topics a FieldOps user can send to dispatch and the case priority of each.',
-  TRUE, TRUE, FALSE, 'return_null', '["global","tenant"]'::jsonb
+  TRUE, FALSE, FALSE, 'return_null', '["global","tenant"]'::jsonb
 );
 
 INSERT INTO public.schema_registry (category, version, schema, description, examples, is_active)
@@ -107,7 +110,7 @@ CREATE TABLE public.fieldops_inbox_reads (
 );
 
 COMMENT ON TABLE public.fieldops_inbox_reads IS
-  'Which dispatch messages a FieldOps user has read. created_at is the first read. Written only by api.mark_fieldops_inbox_read_v1.';
+  'Which dispatch messages a FieldOps user has read. created_at is the first read. Reached only through the api inbox functions.';
 
 CREATE INDEX idx_fieldops_inbox_reads__support_message_id__fk ON public.fieldops_inbox_reads (support_message_id);
 CREATE INDEX idx_fieldops_inbox_reads__organization_id__fk ON public.fieldops_inbox_reads (organization_id);
@@ -118,9 +121,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.fieldops_inbox_reads TO ser
 
 CREATE POLICY fieldops_inbox_reads_service_policy ON public.fieldops_inbox_reads
   FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
-CREATE POLICY fieldops_inbox_reads_select ON public.fieldops_inbox_reads
-  FOR SELECT TO authenticated
-  USING (user_id = auth.uid() AND organization_id = public.current_user_org_id());
 
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
 VALUES ('public', 'fieldops_inbox_reads', TRUE, FALSE, FALSE, 'FieldOps inbox read marks; one row per user and message.');

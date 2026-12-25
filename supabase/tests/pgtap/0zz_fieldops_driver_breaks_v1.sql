@@ -1,8 +1,12 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(23);
+SELECT plan(24);
 
+SELECT ok(NOT EXISTS (
+  SELECT 1 FROM public.onboarding_policy_categories_v1(public.resolve_saas_onboarding_policy_v1(), 'tenant') c
+  WHERE c.category = 'mobile_break_policy'
+), 'existing tenants stay ready without their own mobile_break_policy');
 SELECT is(
   (SELECT cached_value FROM public.settings WHERE category = 'mobile_break_policy' AND scope_type = 'global'),
   '{"version":1,"enabled":true,"duration_options_min":[15,30,45],"default_duration_min":30,"mandatory_after_min":300}'::jsonb,
