@@ -694,7 +694,11 @@ export type UiCreateWorkflowTemplateStepResult = {
 
 export type UiShipmentDestinationAddress = {
   line1?: string;
+  line2?: string;
+  district?: string;
   city?: string;
+  postal_code?: string;
+  additional_directions?: string;
   sa_short_code?: string;
   latitude?: number;
   longitude?: number;
@@ -710,6 +714,28 @@ export type UiDestinationAddressCapture =
       coordinates?: { latitude: number; longitude: number } | null;
     };
 
+export type UiShipmentRecipient = {
+  name: string;
+  phone: string;
+  email?: string;
+};
+
+export type UiShipmentCod = {
+  amount: number | string;
+  currency?: string;
+};
+
+export type UiShipmentCreateOptions = {
+  service_offerings: {
+    id: string;
+    display_name: string;
+    service_level_key: string;
+    service_level_name: string;
+  }[];
+  cod: { currency: string | null; max_amount: number };
+  phone_prefix: string | null;
+};
+
 export type UiCreateShipmentResult = {
   destination_address_capture?: UiDestinationAddressCapture;
   status: string;
@@ -719,6 +745,7 @@ export type UiCreateShipmentResult = {
   correlation_id?: string | null;
   shipment_id?: string | null;
   tracking_number?: string | null;
+  client_reference_number?: string | null;
   operation?: string | null;
 };
 
