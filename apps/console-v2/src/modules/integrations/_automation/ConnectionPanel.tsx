@@ -1,6 +1,7 @@
 // ConnectionPanel.tsx: create a connection, and check, replace, sign in to or revoke one.
 // A secret is typed in once and is never read back: the server does not return it and this screen does not ask.
 import { useState } from 'react';
+import { zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { Button } from '@/components/Button';
 import { KvGrid } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
@@ -46,8 +47,9 @@ function secretPayload(authType: AuthType, { username, value }: Secret): Record<
   return authType === 'bearer_token' ? { token: value } : { secret: value };
 }
 
-/** A date means the end of that day on the operator's clock. */
-const endOfDay = (date: string) => (date ? new Date(`${date}T23:59:59`).toISOString() : null);
+/** A date means the end of that day in the organization's zone. */
+const endOfDay = (date: string, timeZone: string) =>
+  date ? zonedDateTimeInputToUtc(`${date}T23:59`, timeZone) : null;
 
 function SecretFields({
   authType,
@@ -96,7 +98,7 @@ export function ConnectionForm({
   onDone: (connectionId: string) => void;
   onCancel: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, timeZone } = useI18n();
   const word = useWord();
   const { tenantId } = useScopes([]);
   const [scope, setScope] = useState<Scope>({ type: 'tenant', id: tenantId ?? '' });
@@ -130,7 +132,7 @@ export function ConnectionForm({
             name: name.trim(),
             authType,
             secret: payload,
-            expiresAt: authType === SIGN_IN ? null : endOfDay(expires),
+            expiresAt: authType === SIGN_IN ? null : endOfDay(expires, timeZone),
           },
           (id) => {
             setSecret(EMPTY);
@@ -212,7 +214,7 @@ export function ConnectionPanel({
   /** Sends the browser to the provider's sign-in page. */
   onLeave?: (url: string) => void;
 }) {
-  const { t, fmtDateTime } = useI18n();
+  const { t, fmtDateTime, timeZone } = useI18n();
   const word = useWord();
   const scopes = useScopes([connection.owner_scope_type]);
   const [mode, setMode] = useState<'details' | 'replace' | 'revoke'>('details');
@@ -241,10 +243,13 @@ export function ConnectionPanel({
         onSubmit={(event) => {
           event.preventDefault();
           if (payload && !pending)
-            rotate.run({ connectionId: connection.id, secret: payload, expiresAt: endOfDay(expires) }, () => {
-              setSecret(EMPTY);
-              setMode('details');
-            });
+            rotate.run(
+              { connectionId: connection.id, secret: payload, expiresAt: endOfDay(expires, timeZone) },
+              () => {
+                setSecret(EMPTY);
+                setMode('details');
+              },
+            );
         }}
       >
         <p>{t('automationMarketplace.connection.replaceHint')}</p>

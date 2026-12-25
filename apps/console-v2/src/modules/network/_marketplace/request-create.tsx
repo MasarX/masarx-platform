@@ -1,5 +1,6 @@
 // A new request. The questions come from the request type's own schema on the server.
 import { useMemo, useState } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
 import { Button } from '@/components/Button';
 import { Modal } from '@/components/Modal';
 import { StateView } from '@/components/StateView';
@@ -230,6 +231,7 @@ export function RequestCreateDialog({
           >
             <input type="datetime-local" value={closes} onChange={(event) => setCloses(event.target.value)} />
           </Field>
+          <OrganizationTimeNote />
           <AudienceFields
             value={audience}
             onChange={setAudience}

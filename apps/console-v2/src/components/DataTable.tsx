@@ -1459,7 +1459,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
       return raw == null || raw === '' || raw === 0 ? '—' : fmtDateTime(raw as string | number | Date);
     }
     if (c.format === 'date') {
-      return raw ? fmtDateTime(raw as string | number | Date).split(',')[0] : '—';
+      return raw ? fmtDateTime(raw as string | number | Date, { month: 'short', day: 'numeric' }) : '—';
     }
     if (c.format === 'ms') {
       return raw == null ? '—' : `${fmtNumber(Number(raw))}ms`;

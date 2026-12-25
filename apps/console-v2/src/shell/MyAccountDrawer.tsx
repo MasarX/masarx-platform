@@ -7,6 +7,7 @@ import { pushToast } from '@/components/toastStore';
 import { selfServiceRefusal, type MyAccount } from '@/lib/data-source/self-service';
 import { useI18n } from '@/lib/i18n';
 import { useMyAccount, useSaveMyAccount } from '@/lib/self-service-queries';
+import { MyTimeZoneField } from './MyTimeZoneField';
 
 const ROOT = 'selfService.account';
 /** Each language in its own name. */
@@ -27,6 +28,7 @@ export function MyAccountDrawer({ open, onClose }: { open: boolean; onClose: () 
       ) : (
         <StateView kind="loading" />
       )}
+      {account.data ? <MyTimeZoneField enabled={open} /> : null}
     </Drawer>
   );
 }

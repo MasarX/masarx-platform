@@ -1,5 +1,6 @@
 // filter-bar.tsx: adds one condition at a time to a records list; the server applies them.
 import { useId, useState, type FormEvent } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
 import { Button } from '@/components/Button';
 import { getLookups } from '@/lib/api';
 import { zonedDateTimeInputToUtc } from '@/lib/date-input';
@@ -208,6 +209,7 @@ export function FilterForm({
             onChange={(event) => setValue(event.target.value)}
           />
         )}
+        {field.type === 'datetime' ? <OrganizationTimeNote /> : null}
       </div>
       <div style={{ marginBottom: 12 }}>
         <Button type="submit" label={t('platformRecords.addFilter')} disabled={!value.trim() || !activeOp} />

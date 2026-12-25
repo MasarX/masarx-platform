@@ -45,6 +45,8 @@ export type UiMe = {
   access_scope?: UiScope | null;
   locale?: string | null;
   timezone?: string | null;
+  /** The zone the person reads times in; null means the organization's. */
+  personal_timezone?: string | null;
   capabilities?: string[] | null;
   settings_resolution_id?: string | null;
 };

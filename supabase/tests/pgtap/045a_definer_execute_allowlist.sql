@@ -682,6 +682,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.move_fieldops_bay_parcels_v1(uuid[],text,uuid)', '{authenticated}', 'reviewed: FieldOps loader bay move; active loader role, tasks.complete and warehouse checked', 'postgres'),
   ('public.my_account_update_v1(jsonb)', '{authenticated}', 'reviewed: own account page; writes the caller only', 'postgres'),
   ('public.my_account_v1()', '{authenticated}', 'reviewed: own account page; reads the caller only', 'postgres'),
+  ('public.my_timezone_set_v1(text)', '{authenticated}', 'reviewed: own display time zone; writes the caller only', 'postgres'),
+  ('public.my_timezone_v1()', '{authenticated}', 'reviewed: own display time zone; reads the caller only', 'postgres'),
   ('public.next_billing_invoice_number_v1(uuid)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.normalize_scope_type_v1(text,boolean)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.nudge_workflow_run_for_label_jobs_v1(uuid,text)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

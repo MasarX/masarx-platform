@@ -33,19 +33,14 @@ function toneFromSeverity(severity: unknown): NotifItem['tone'] {
   return 'info';
 }
 
-function displayTime(value: unknown): string {
+function displayTime(value: unknown, format: (at: Date) => string): string {
   if (typeof value !== 'string' || !value.trim()) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString([], {
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return format(date);
 }
 
-export function notificationFromOpsAlert(row: OpsAlertNotificationRow): NotifItem {
+export function notificationFromOpsAlert(row: OpsAlertNotificationRow, format: (at: Date) => string): NotifItem {
   const resolvedAt = row.details?.resolved_at;
   const unresolved = typeof resolvedAt !== 'string' || !resolvedAt;
   const source = row.alert_type ?? row.source ?? 'ops_alert';
@@ -55,7 +50,7 @@ export function notificationFromOpsAlert(row: OpsAlertNotificationRow): NotifIte
     tone: unresolved ? toneFromSeverity(severity) : 'good',
     title: `${String(severity).toUpperCase()} - ${String(source)}`,
     body: row.message ?? row.id,
-    time: displayTime(row.opened_at ?? row.created_at),
+    time: displayTime(row.opened_at ?? row.created_at, format),
     route: '/platform/alerts',
     unread: unresolved && !row.acknowledged_at,
   };

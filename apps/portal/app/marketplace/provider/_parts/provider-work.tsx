@@ -12,6 +12,7 @@ import {
   accepted, agreedPrice, FINISHABLE_WORK, isOpenRequest, isolate, isoToWallTime, joinFacts, parseAmount, record, records, splitList, text, wallTimeToIso, type Json,
 } from "../../_partner/records";
 import { ActionDialog, DoneNotice, FormProblem, Item, LoadingBlock, NoAccess, ReadFailed, ShortList, usePriceText, useStatus, useWord } from "../../_partner/shared";
+import { TypedTimeNote } from "../../../_kit/typed-time-note";
 
 const TEST_ID = "portal-marketplace-provider-workboard";
 const CLOSED = ["completed", "settled", "rejected", "cancelled"];
@@ -528,6 +529,7 @@ function AvailabilityDialog({ window: current, onClose, send }: { window: Json |
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t("availability.starts")} htmlFor="availability-starts"><input type="datetime-local" name="starts" required defaultValue={isoToWallTime(current?.starts_at, timeZone)} className={fieldClasses} /></Field>
         <Field label={t("availability.ends")} htmlFor="availability-ends"><input type="datetime-local" name="ends" required defaultValue={isoToWallTime(current?.ends_at, timeZone)} className={fieldClasses} /></Field>
+        <TypedTimeNote className="sm:col-span-2" />
         <Field label={t("availability.status")} htmlFor="availability-status">
           <select name="status" defaultValue={text(current?.availability_status) || "available"} className={fieldClasses}>
             {["available", "unavailable", "reserved"].map((value) => <option key={value} value={value}>{t(`availability.${value}`)}</option>)}
