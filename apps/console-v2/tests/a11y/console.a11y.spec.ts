@@ -78,6 +78,8 @@ const ROUTES: Array<[string, string]> = [
   // CLAIM-PLATFORM-USERS (Phase D4) — operator users admin surface
   // (Grant/Revoke role + Suspend/Reactivate + Force password reset + Revoke
   // session). Mirrors public.users + user_sessions_v + user_capability_eval_v1.
+  ['Plan and billing', '/platform/subscription'],
+  ['Plans and subscriptions', '/platform/plans'],
   ['Platform Users', '/platform/users'],
 ];
 
