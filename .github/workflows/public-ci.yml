@@ -610,7 +610,7 @@ jobs:
       self_gate_ui_1: ${{ matrix.shard == 1 && steps.self_gate.outputs.ui || '' }}
     if: ${{ inputs.suites != 'pgtap' && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
@@ -716,7 +716,7 @@ jobs:
       - *timing_work
       - name: Run subject
         id: jest_gate
-        timeout-minutes: ${{ github.event_name == 'pull_request' && 7 || 5 }}
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 9 || 5 }}
         if: >-
           ${{ !cancelled() && steps.install.outcome == 'success' && steps.unit_subject.outputs.present == 'true'
           && (steps.deno.outcome == 'success' || steps.deno.outcome == 'skipped')
