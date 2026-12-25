@@ -12,7 +12,7 @@ export function useRefusal() {
       const message = String(
         (cause as { message?: unknown } | null)?.message ?? "",
       );
-      const code = /\b(?:client_team|client_updates|my_account):([a-z_]+)/.exec(
+      const code = /\b(?:client_team|client_updates|client_api_keys|my_account):([a-z_]+)/.exec(
         message,
       )?.[1];
       return code && t.has(`refusals.${code}`)

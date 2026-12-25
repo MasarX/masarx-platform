@@ -54,6 +54,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Requires client or sender scope and pickups.request, returns only the caller''s own client and sender, and raises on denial (20261225190330_portal_pickup_requests_v1.sql).'),
   ('token_rotation_assert_v1',
    'Requires tenant scope in the organization of the stored row and the named token change capability, and raises on denial (20261225190610_token_rotation_requests_v1.sql).'),
+  ('client_api_keys_client_v1',
+   'Requires client_api_keys.manage on the caller''s own client, or the named api_gateway capability in the caller''s tenant, and raises on denial (20261225191000_client_api_keys_v1.sql).'),
   ('client_team_actor_v1',
    'Requires an active client user with client_team.manage on the caller''s own client, and raises on denial (20261225190400_client_team_v1.sql).'),
   ('client_team_writer_v1',

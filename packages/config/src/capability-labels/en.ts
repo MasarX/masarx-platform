@@ -50,6 +50,9 @@ const capabilityLabelsEn = {
   client_statements: {
     read: "client's own payouts and collected cash",
   },
+  client_api_keys: {
+    manage: "own API keys",
+  },
   client_team: {
     manage: "own team",
   },

@@ -48,7 +48,8 @@
     },
     "mine": "My details",
     "team": "Team",
-    "updates": "Status updates"
+    "updates": "Status updates",
+    "keys": "API keys"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -130,7 +131,8 @@
     "payout": "Payout statement",
     "account": "Account",
     "team": "Team",
-    "statusUpdates": "Status updates"
+    "statusUpdates": "Status updates",
+    "apiKeys": "API keys"
   },
   "palette": {
     "keys": "Ctrl K",
