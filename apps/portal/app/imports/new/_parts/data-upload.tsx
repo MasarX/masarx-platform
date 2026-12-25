@@ -18,7 +18,9 @@ import {
   resolveImportWriteMode,
   resolveInlineRelatedNodeContracts,
   resolveLookupOptions,
+  resolveTabularRuleMode,
   type ResourceImportDryRunSummary,
+  type ResourceImportProfileSummary,
   type TabularImportFieldRule,
   type UiMe,
   type UiReadColumn,
@@ -94,6 +96,8 @@ type Plan = {
   rules: TabularImportFieldRule[];
   added: string[];
   manual: boolean;
+  /** The saved matching these rules came from. */
+  saved?: ResourceImportProfileSummary;
 };
 type View = "file" | "match" | "check";
 type Save = { mode: "none" | "update" | "new"; name: string };
@@ -327,7 +331,7 @@ function Upload({
     canCreate,
     error,
   } = upload;
-  const plan = sheet?.plan ?? { rules: [], added: [], manual: false };
+  const plan: Plan = sheet?.plan ?? { rules: [], added: [], manual: false };
   // A reopened upload names its own table.
   const table = columnsOf(run.run?.resource_key ?? tableKey);
   const { all: allNodes, nodes, fields } = fieldsFor(table, plan, dryRun);
@@ -367,8 +371,31 @@ function Upload({
         : "check",
     );
   };
-  const check = async (next: Sheet<Plan>) =>
-    afterCheck(await upload.check(next), next);
+  const check = async (next: Sheet<Plan>) => {
+    const answer = await upload.check(next);
+    const resolved = cleanRules(
+      (answer?.resolved_rules ?? []) as TabularImportFieldRule[],
+    );
+    // The server drops a saved matching's "same value" fields when it applies the matching itself,
+    // so those rules are sent back once as the person's own.
+    if (
+      answer?.profile_match &&
+      !next.plan.manual &&
+      resolved.some((rule) => resolveTabularRuleMode(rule) === "fixed")
+    ) {
+      const again: Sheet<Plan> = {
+        ...next,
+        plan: {
+          ...next.plan,
+          rules: resolved,
+          manual: true,
+          saved: answer.profile_match,
+        },
+      };
+      return afterCheck(await upload.check(again), again);
+    }
+    afterCheck(answer, next);
+  };
 
   const choose = async (file: File, sheetName: string | null) => {
     setSave({ mode: profile ? "new" : "none", name: profile ?? "" });
@@ -400,7 +427,12 @@ function Upload({
     if (sheet)
       upload.setSheet({
         ...sheet,
-        plan: { rules, added, manual: true },
+        plan: {
+          rules,
+          added,
+          manual: true,
+          saved: plan.saved ?? matchedProfile ?? undefined,
+        },
         fixes: fixes ?? sheet.fixes,
       });
   };
@@ -413,7 +445,8 @@ function Upload({
     setView("file");
   };
 
-  const matchedProfile = upload.checked?.answer.profile_match ?? null;
+  const matchedProfile =
+    upload.checked?.answer.profile_match ?? plan.saved ?? null;
   const create = () =>
     upload.create(
       save.mode === "none"
@@ -741,7 +774,7 @@ function Upload({
                 disabled={working}
                 onPick={(name) => void choose(sheet.file, name)}
               />
-              {matchedProfile?.profile_name && !plan.manual ? (
+              {matchedProfile?.profile_name && (!plan.manual || plan.saved) ? (
                 <p className="text-ui-subtle">
                   {t("match.saved")}{" "}
                   <bdi className="font-medium text-ui-ink">
