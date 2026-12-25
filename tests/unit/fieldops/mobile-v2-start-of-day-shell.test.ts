@@ -150,8 +150,8 @@ function latestShell(): ShellProps {
 }
 
 /** Props of the screen component currently rendered inside the shell body. */
-function screenProps<T>(modulePath: string, name: string): T {
-  const type = (require(modulePath) as Record<string, unknown>)[name];
+function screenProps<T>(module: object, name: string): T {
+  const type = (module as Record<string, unknown>)[name];
   const find = (node: React.ReactNode): AnyElement | null => {
     for (const child of React.Children.toArray(node)) {
       if (!React.isValidElement<Record<string, unknown>>(child)) continue;
@@ -165,10 +165,10 @@ function screenProps<T>(modulePath: string, name: string): T {
   if (found === null) throw new Error(`Expected ${name}`);
   return found.props as unknown as T;
 }
-const gate = () => screenProps<MobileV2PreShiftGateScreenProps>(gateModule, "MobileV2PreShiftGateScreen");
+const gate = () => screenProps<MobileV2PreShiftGateScreenProps>(require(gateModule) as object, "MobileV2PreShiftGateScreen");
 const checklist = () =>
-  screenProps<MobileV2PreShiftChecklistScreenProps>(checklistModule, "MobileV2PreShiftChecklistScreen");
-const more = () => screenProps<MobileV2MoreScreenProps>(moreModule, "MobileV2MoreScreen");
+  screenProps<MobileV2PreShiftChecklistScreenProps>(require(checklistModule) as object, "MobileV2PreShiftChecklistScreen");
+const more = () => screenProps<MobileV2MoreScreenProps>(require(moreModule) as object, "MobileV2MoreScreen");
 
 function mountShell(options: { readonly healthAttestation?: boolean; readonly openShift?: boolean } = {}): jest.Mock {
   mockTrees.length = 0;
