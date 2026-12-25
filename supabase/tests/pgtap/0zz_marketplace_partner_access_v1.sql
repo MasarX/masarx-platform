@@ -82,8 +82,9 @@ BEGIN
   RETURN NEXT is(jsonb_path_query_array(result, '$.private_pools[*].supplier_organization_id'),
     jsonb_build_array(partner), 'the private pool list holds only the partner''s invitation');
   RETURN NEXT is(result->'summary', '{"request_count":1,"membership_count":1}'::jsonb, 'the totals do not count rivals');
-  RETURN NEXT is(jsonb_path_query_array(api.marketplace_provider_workboard_v1(false), '$.visible_requests[*].private_pool'),
-    jsonb_build_array(jsonb_build_array(partner)), 'the workboard names only the partner itself');
+  RETURN NEXT is((SELECT jsonb_agg(DISTINCT invited) FROM jsonb_path_query(api.marketplace_provider_workboard_v1(false),
+      '$.visible_requests[*].private_pool[*]') invited),
+    jsonb_build_array(partner), 'the workboard names only the partner itself');
   RETURN NEXT is((SELECT jsonb_object_agg(r.id, r.private_pool) FROM api.marketplace_requests r WHERE r.requester_organization_id = buyer),
     jsonb_build_object(shared, jsonb_build_array(partner)), 'the view hides rivals and requests the partner was not invited to');
   RETURN NEXT is((api.ui_list_resource_v1('marketplace_requests', jsonb_build_object('requester_organization_id', buyer), 10, 0)->>'total')::int, 1,

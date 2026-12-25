@@ -595,7 +595,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.marketplace_private_pool_upsert_v1(uuid,jsonb,jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.marketplace_private_pool_upsert_v1(uuid,jsonb,jsonb,timestamp with time zone)', '{authenticated}', 'request-writer check inside; version check overload', 'postgres'),
   ('public.marketplace_private_pools_workspace_v1(uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.marketplace_visible_private_pool_v1(uuid,jsonb)', '{authenticated}', 'hides rival invitees from partners', 'postgres'),
   ('public.marketplace_profile_network_visible_v1(text,text)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.marketplace_provider_opt_in_v1(text,jsonb,jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.marketplace_provider_workboard_v1(boolean)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

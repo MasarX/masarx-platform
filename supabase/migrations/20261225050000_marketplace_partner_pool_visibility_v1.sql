@@ -7,11 +7,14 @@ SET LOCAL lock_timeout = '10s';
 CREATE FUNCTION public.marketplace_visible_private_pool_v1(p_requester_organization_id uuid, p_private_pool jsonb)
 RETURNS jsonb
 LANGUAGE sql
-STABLE SECURITY DEFINER
+STABLE
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
   SELECT CASE
-    WHEN public.marketplace_org_match_v1(p_requester_organization_id) OR public.ui_rpc_request_is_service_v1()
+    WHEN public.marketplace_org_match_v1(p_requester_organization_id) OR COALESCE(
+        NULLIF(current_setting('request.jwt.claims', TRUE), '')::jsonb->>'role',
+        current_setting('request.jwt.claim.role', TRUE)
+      ) = 'service_role'
       THEN COALESCE(p_private_pool, '[]'::jsonb)
     WHEN public.marketplace_private_pool_contains_v1(p_private_pool, public.current_user_org_id())
       THEN jsonb_build_array(public.current_user_org_id())
