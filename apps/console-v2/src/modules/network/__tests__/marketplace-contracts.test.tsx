@@ -19,6 +19,16 @@ const read = [
   'disputes.read',
 ];
 const capabilities = [...read, 'marketplace_contracts.write'];
+/** A company account, not our own staff. */
+const tenantUser = { access_scope_type: 'tenant' } as never;
+/** Signed in as the company that is paid under this contract. */
+async function asPartner(contractId: string) {
+  const { contract } = (await adapter.marketplace_contract_room_v1(contractId)) as {
+    contract: { supplier_organization_id: string };
+  };
+  const id = contract.supplier_organization_id;
+  return { capabilities, user: tenantUser, scope: { tenant: { id, label: 'Partner' } } as never };
+}
 
 describe('marketplace contract room', () => {
   beforeEach(() => {
@@ -77,9 +87,19 @@ describe('marketplace contract room', () => {
     expect(finalize.mock.calls[0]?.[0]).toEqual({ contract_id: 'mctr_703', work_package_id: 'mwp_603' });
   });
 
-  it('settles, then reverses only with a reason, and never settles again', async () => {
+  it('gives the customer no way to take a payment back alone', async () => {
+    renderWithProviders(<SettlementDetail contractId="mctr_704" workPackageId="mwp_604" />, {
+      identity: { capabilities, user: tenantUser },
+    });
+    expect(await screen.findByText(/can give this payment back/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reverse' })).not.toBeInTheDocument();
+  });
+
+  it('settles, then the partner reverses only with a reason, and nobody settles again', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<SettlementDetail contractId="mctr_703" workPackageId="mwp_603" />, { capabilities });
+    renderWithProviders(<SettlementDetail contractId="mctr_703" workPackageId="mwp_603" />, {
+      identity: await asPartner('mctr_703'),
+    });
     await user.click(await screen.findByRole('button', { name: 'Settle payment' }));
     await user.click(
       within(await screen.findByRole('dialog')).getByRole('button', { name: 'Settle payment' }),
@@ -91,16 +111,17 @@ describe('marketplace contract room', () => {
     await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Billed twice');
     await user.click(submit);
     expect(await screen.findByText(/cannot be settled again/)).toBeInTheDocument();
-    expect(await screen.findByText('Reversed, no longer owed')).toBeInTheDocument();
+    expect(await screen.findByText('Reversed, not received')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Settle|Reverse/ })).not.toBeInTheDocument();
   });
 
   it('lists settlements, filters by view and opens the one in the address', async () => {
     window.history.pushState(null, '', '/network/marketplace?tab=settlements&focus=mwp_604');
     const user = userEvent.setup();
-    renderWithProviders(<MarketplaceModule />, { capabilities });
-    const drawer = await screen.findByRole('dialog');
-    expect(await within(drawer).findByRole('button', { name: 'Reverse' })).toBeInTheDocument();
+    renderWithProviders(<MarketplaceModule />, { identity: { capabilities, user: tenantUser } });
+    // The page's parts load when it opens, which takes a while on a busy machine.
+    const drawer = await screen.findByRole('dialog', {}, { timeout: 5_000 });
+    expect(await within(drawer).findByText(/can give this payment back/)).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await user.click(await screen.findByRole('tab', { name: /^Settled/ }));
     const table = await screen.findByRole('table');
@@ -133,13 +154,12 @@ describe('marketplace contract room', () => {
         <SettlementDetail contractId="mctr_704" workPackageId="mwp_604" />
         <DisputeWorkspace disputeId="dsp_881" />
       </>,
-      { capabilities, locale: 'ar' },
+      { identity: { capabilities, user: tenantUser }, locale: 'ar' },
     );
     expect(await screen.findByText(ar.marketplaceContracts.milestones.title)).toBeInTheDocument();
     expect(await screen.findByText(ar.marketplaceContracts.workspace.title)).toBeInTheDocument();
-    expect(
-      await screen.findByRole('button', { name: ar.marketplaceContracts.reverse.open }),
-    ).toBeInTheDocument();
-    expect(findUntranslated()).toEqual([]);
+    expect(await screen.findByText(/وحده إعادة هذه الدفعة/)).toBeInTheDocument();
+    // The partner's own name is data.
+    expect(findUntranslated(document.body, ['EXAMPLEFLEET Express'])).toEqual([]);
   });
 });

@@ -101,6 +101,7 @@ export function useContractNames(room: Json) {
   const isParty =
     Boolean(ownOrgId) &&
     [contract.requester_organization_id, contract.supplier_organization_id].includes(ownOrgId);
+  const platform = isPlatformUser();
   return {
     title,
     workName: (work: Json) => text(record(work.summary).title) || title,
@@ -109,7 +110,9 @@ export function useContractNames(room: Json) {
     ownOrgId,
     isParty,
     /** Platform staff looking at two other companies see the lines of both. */
-    seesBoth: isPlatformUser() && !isParty,
+    seesBoth: platform && !isParty,
+    /** The money goes back from the partner; platform staff may do it after deciding a dispute. */
+    mayReverse: platform || (Boolean(ownOrgId) && contract.supplier_organization_id === ownOrgId),
   };
 }
 

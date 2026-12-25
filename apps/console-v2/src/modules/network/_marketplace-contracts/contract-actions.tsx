@@ -15,7 +15,7 @@ import {
 } from '@/lib/marketplace-contracts-queries';
 import { ActionDialog, bar, Field } from '../_marketplace/parts';
 import { parseNumber } from '../_marketplace/records';
-import { agreedPrice, isolate, record, records, text } from './model';
+import { agreedPrice, isolate, isOpenDispute, record, records, text } from './model';
 import { Hint, LoadState, Section, useContractNames, useRefusalText } from './parts';
 
 /** The contract runs and none of its work is finished yet. */
@@ -222,18 +222,22 @@ export function ChangeContractDialog({ contractId, onClose }: { contractId: stri
   );
 }
 
-/** Only shown to the two companies, and only while the server would accept it. */
+/**
+ * Only shown while the server would accept it. A dispute keeps the contract alive for both companies;
+ * platform staff, who decide it, can still end the contract.
+ */
 export function ContractActions({ room }: { room: Json }) {
   const { t } = useI18n();
-  const { isParty } = useContractNames(room);
+  const { isParty, seesBoth } = useContractNames(room);
   const [dialog, setDialog] = useState<'change' | 'end' | null>(null);
   const close = () => setDialog(null);
   const contract = record(room.contract);
+  const blocked = !seesBoth && records(room.disputes).some(isOpenDispute);
   return (
     <>
-      {isParty && isRunning(room) ? (
+      {(isParty || seesBoth) && isRunning(room) ? (
         <div style={{ ...bar, marginTop: 8 }}>
-          {contract.pending_change ? null : (
+          {contract.pending_change || !isParty ? null : (
             <Button
               label={t('marketplaceContracts.change.open')}
               iconName="edit"
@@ -247,6 +251,8 @@ export function ContractActions({ room }: { room: Json }) {
             iconName="close"
             kind="danger"
             capability={CAP.MARKETPLACE_CONTRACTS_WRITE}
+            disabled={blocked}
+            title={blocked ? t('marketplaceContracts.end.disputed') : undefined}
             onClick={() => setDialog('end')}
           />
         </div>

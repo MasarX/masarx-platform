@@ -1,7 +1,8 @@
 -- What both companies can do with an award and a contract.
 --
 -- marketplace_award_withdraw_v1          the requester takes an award back before the partner accepts it.
--- marketplace_contract_terminate_v1      either company ends a contract whose work is not finished.
+-- marketplace_contract_terminate_v1      either company ends a contract whose work is not finished and not in
+--                                        dispute. Platform staff may end a disputed one.
 -- marketplace_contract_change_propose_v1 either company asks for another price or other notes;
 -- marketplace_contract_change_respond_v1 only the other one can agree or decline, and only the one that asked
 --                                        can take it back. Nothing changes until both agree.
@@ -16,14 +17,79 @@
 --   an offer that was withdrawn, declined or ran out is not awarded or countered; an accepted offer is not
 --   withdrawn; finished or ended work is not started again. A partner keeps reading the request it worked on.
 --
--- Grants: EXECUTE on the four new functions, in public and api, to authenticated and service_role.
--- Unchanged on the rewritten ones.
+--   Once a partner accepted, the price changes only through a contract change both sides agree on: no offer is
+--   sent, countered or awarded on that request, and a contract whose work was finished is never awarded again.
+--
+-- One award row is used again when the same offer is awarded again, so award_version counts the awards. A
+-- company answers the version it read; a caller from the release before, which sends none, may answer only an
+-- award that was made once. The same holds for awarding an offer: its updated_at is the version.
+--
+-- Lock order, for every marketplace write: the request row first. Whoever holds it may take the others in any
+-- order, so two writes on one contract never wait for each other.
+--
+-- Grants: EXECUTE on the four new functions and on the new marketplace_award_offer_v1 overload, in public and
+-- api, to authenticated and service_role. The two checks below are for service_role only. Unchanged on the
+-- rewritten ones.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
 ALTER TABLE public.marketplace_contracts ADD COLUMN pending_change jsonb;
 COMMENT ON COLUMN public.marketplace_contracts.pending_change IS
   'A change one company asked for and the other has not answered. Written only by the contract change functions.';
+
+ALTER TABLE public.marketplace_awards ADD COLUMN award_version integer NOT NULL DEFAULT 1;
+COMMENT ON COLUMN public.marketplace_awards.award_version IS
+  'How often this offer was awarded. A company answers the version it read.';
+
+-- A partner accepted, or its work was finished once: this request takes no other offer, price or award.
+CREATE FUNCTION public.marketplace_request_committed_v1(p_request_id uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+  SELECT EXISTS (
+    SELECT 1
+      FROM public.marketplace_awards a
+     WHERE a.request_id = p_request_id
+       AND a.status IN ('accepted', 'materialized')
+  ) OR EXISTS (
+    SELECT 1
+      FROM public.marketplace_contracts c
+     WHERE c.request_id = p_request_id
+       AND (
+         c.status NOT IN ('pending_acceptance', 'cancelled', 'rejected', 'terminated')
+         OR c.completed_at IS NOT NULL
+       )
+  );
+$function$;
+REVOKE ALL ON FUNCTION public.marketplace_request_committed_v1(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.marketplace_request_committed_v1(uuid) TO service_role;
+
+-- No price is fine. One that is written must be a positive number below a trillion; NaN and Infinity are not.
+CREATE FUNCTION public.marketplace_price_valid_v1(p_pricing jsonb)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ IMMUTABLE
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_text TEXT;
+BEGIN
+  FOREACH v_text IN ARRAY ARRAY[p_pricing->>'amount', p_pricing->>'total_amount', p_pricing->>'price'] LOOP
+    IF NULLIF(btrim(v_text), '') IS NOT NULL
+       AND NOT (v_text::numeric > 0 AND v_text::numeric < 1000000000000) THEN
+      RETURN FALSE;
+    END IF;
+  END LOOP;
+  RETURN TRUE;
+EXCEPTION
+  WHEN invalid_text_representation OR numeric_value_out_of_range THEN
+    RETURN FALSE;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.marketplace_price_valid_v1(jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.marketplace_price_valid_v1(jsonb) TO service_role;
 
 CREATE FUNCTION public.marketplace_award_withdraw_v1(p_award_id uuid, p_reason text, p_metadata jsonb DEFAULT '{}'::jsonb)
  RETURNS jsonb
@@ -47,6 +113,17 @@ BEGIN
   IF v_reason IS NULL THEN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'reason_required'));
   END IF;
+
+  -- The request first: every marketplace write takes its locks in this order.
+  PERFORM 1
+    FROM public.marketplace_requests r
+   WHERE r.id = (
+     SELECT a.request_id
+       FROM public.marketplace_awards a
+      WHERE a.id = p_award_id
+        AND a.requester_organization_id = v_org_id
+   )
+   FOR UPDATE;
 
   SELECT *
     INTO v_award
@@ -151,32 +228,47 @@ CREATE FUNCTION public.marketplace_contract_terminate_v1(p_contract_id uuid, p_r
 AS $function$
 DECLARE
   v_org_id UUID := public.current_user_org_id();
+  v_is_platform BOOLEAN := public.is_platform_user();
   v_reason TEXT := NULLIF(btrim(COALESCE(p_reason, '')), '');
   v_contract public.marketplace_contracts%ROWTYPE;
   v_party UUID;
 BEGIN
-  IF auth.uid() IS NULL OR v_org_id IS NULL THEN
+  IF auth.uid() IS NULL OR (v_org_id IS NULL AND NOT v_is_platform) THEN
     RAISE EXCEPTION 'authenticated_tenant_user_required' USING ERRCODE = '42501';
   END IF;
 
-  PERFORM public.assert_capability_v1('marketplace_contracts.write', 'tenant', v_org_id);
+  IF v_is_platform THEN
+    PERFORM public.assert_capability_v1('marketplace_contracts.write', 'platform');
+  ELSE
+    PERFORM public.assert_capability_v1('marketplace_contracts.write', 'tenant', v_org_id);
+  END IF;
 
   IF v_reason IS NULL THEN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'reason_required'));
   END IF;
 
-  -- Work first, then the contract: the same order finishing and settling take.
+  -- The request first: every marketplace write takes its locks in this order.
+  PERFORM 1
+    FROM public.marketplace_requests r
+   WHERE r.id = (
+     SELECT c.request_id
+       FROM public.marketplace_contracts c
+      WHERE c.id = p_contract_id
+        AND (v_is_platform OR c.requester_organization_id = v_org_id OR c.supplier_organization_id = v_org_id)
+   )
+   FOR UPDATE;
+
   PERFORM 1
     FROM public.marketplace_work_packages wp
    WHERE wp.contract_id = p_contract_id
-     AND (wp.requester_organization_id = v_org_id OR wp.supplier_organization_id = v_org_id)
+     AND (v_is_platform OR wp.requester_organization_id = v_org_id OR wp.supplier_organization_id = v_org_id)
    FOR UPDATE;
 
   SELECT *
     INTO v_contract
     FROM public.marketplace_contracts c
    WHERE c.id = p_contract_id
-     AND (c.requester_organization_id = v_org_id OR c.supplier_organization_id = v_org_id)
+     AND (v_is_platform OR c.requester_organization_id = v_org_id OR c.supplier_organization_id = v_org_id)
    FOR UPDATE;
 
   IF v_contract.id IS NULL THEN
@@ -196,6 +288,18 @@ BEGIN
           AND wp.status IN ('completed', 'settled')
      ) THEN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'contract_not_active'));
+  END IF;
+
+  -- Ended work is never paid, so a company cannot end it while the other one waits for a decision.
+  IF NOT v_is_platform AND EXISTS (
+    SELECT 1
+      FROM public.marketplace_disputes d
+     WHERE (d.contract_id = v_contract.id OR d.work_package_id IN (
+             SELECT wp.id FROM public.marketplace_work_packages wp WHERE wp.contract_id = v_contract.id
+           ))
+       AND d.status IN ('open', 'under_review')
+  ) THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'open_dispute_exists'));
   END IF;
 
   UPDATE public.marketplace_contracts
@@ -255,7 +359,7 @@ BEGIN
   END IF;
 
   PERFORM public.log_decision(
-    p_organization_id := v_org_id,
+    p_organization_id := COALESCE(v_org_id, v_contract.requester_organization_id),
     p_decision_category := 'marketplace_request_policy',
     p_resource_type := 'marketplace_contract',
     p_resource_id := v_contract.id,
@@ -426,6 +530,17 @@ BEGIN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'invalid_decision'));
   END IF;
 
+  -- The request first: every marketplace write takes its locks in this order.
+  PERFORM 1
+    FROM public.marketplace_requests r
+   WHERE r.id = (
+     SELECT c.request_id
+       FROM public.marketplace_contracts c
+      WHERE c.id = p_contract_id
+        AND (c.requester_organization_id = v_org_id OR c.supplier_organization_id = v_org_id)
+   )
+   FOR UPDATE;
+
   SELECT *
     INTO v_contract
     FROM public.marketplace_contracts c
@@ -522,7 +637,7 @@ AS $function$ SELECT public.marketplace_contract_change_respond_v1($1, $2, $3); 
 REVOKE ALL ON FUNCTION api.marketplace_contract_change_respond_v1(uuid, uuid, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION api.marketplace_contract_change_respond_v1(uuid, uuid, text) TO authenticated, service_role;
 
-CREATE OR REPLACE FUNCTION public.marketplace_award_offer_v1(p_offer_id uuid, p_award_reason text DEFAULT NULL::text, p_award_terms jsonb DEFAULT '{}'::jsonb, p_expires_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_metadata jsonb DEFAULT '{}'::jsonb)
+CREATE FUNCTION public.marketplace_award_offer_v1(p_offer_id uuid, p_award_reason text, p_award_terms jsonb, p_expires_at timestamp with time zone, p_metadata jsonb, p_expected_updated_at timestamp with time zone)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -541,31 +656,33 @@ BEGIN
   PERFORM public.assert_capability_v1('marketplace_awards.write', 'tenant', v_org_id);
 
   SELECT *
+    INTO v_req
+    FROM public.marketplace_requests r
+   WHERE r.id = (SELECT o.request_id FROM public.marketplace_offers o WHERE o.id = p_offer_id)
+     AND r.requester_organization_id = v_org_id
+   FOR UPDATE;
+
+  IF v_req.id IS NULL THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code',
+      CASE WHEN EXISTS (SELECT 1 FROM public.marketplace_offers o WHERE o.id = p_offer_id)
+        THEN 'request_not_found' ELSE 'offer_not_found' END));
+  END IF;
+
+  SELECT *
     INTO v_offer
     FROM public.marketplace_offers o
    WHERE o.id = p_offer_id
    FOR UPDATE;
 
-  IF v_offer.id IS NULL THEN
-    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'offer_not_found'));
-  END IF;
-
-  SELECT *
-    INTO v_req
-    FROM public.marketplace_requests r
-   WHERE r.id = v_offer.request_id
-     AND r.requester_organization_id = v_org_id
-   FOR UPDATE;
-
-  IF v_req.id IS NULL THEN
-    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'request_not_found'));
-  END IF;
-
   IF v_req.status NOT IN ('published', 'negotiation') THEN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'request_not_open'));
   END IF;
 
-  IF v_offer.status IN ('withdrawn', 'rejected', 'declined', 'expired')
+  IF public.marketplace_request_committed_v1(v_req.id) THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'request_already_awarded'));
+  END IF;
+
+  IF v_offer.status NOT IN ('submitted', 'countered')
      OR (v_offer.expires_at IS NOT NULL AND v_offer.expires_at <= now()) THEN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'offer_not_open'));
   END IF;
@@ -574,10 +691,22 @@ BEGIN
     SELECT 1
       FROM public.marketplace_awards a
      WHERE a.request_id = v_req.id
-       AND a.status IN ('pending_acceptance', 'accepted', 'materialized')
+       AND a.status = 'pending_acceptance'
        AND a.offer_id <> v_offer.id
   ) THEN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'request_already_awarded'));
+  END IF;
+
+  -- The partner can send another price while this screen is open. A caller that names no version is let through
+  -- only the first time.
+  IF p_expected_updated_at IS DISTINCT FROM v_offer.updated_at
+     AND (p_expected_updated_at IS NOT NULL
+          OR EXISTS (SELECT 1 FROM public.marketplace_awards a WHERE a.offer_id = v_offer.id)) THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'offer_changed'));
+  END IF;
+
+  IF NOT public.marketplace_price_valid_v1(v_offer.pricing) OR NOT public.marketplace_price_valid_v1(p_award_terms) THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'amount_invalid'));
   END IF;
 
   INSERT INTO public.marketplace_awards (
@@ -617,6 +746,7 @@ BEGIN
     expires_at = EXCLUDED.expires_at,
     metadata = COALESCE(public.marketplace_awards.metadata, '{}'::jsonb)
       || EXCLUDED.metadata,
+    award_version = public.marketplace_awards.award_version + 1,
     rejected_at = NULL,
     accepted_at = NULL,
     updated_at = now()
@@ -675,6 +805,37 @@ BEGIN
   RETURN jsonb_build_object('ok', TRUE, 'id', v_award_id, 'status', 'pending_acceptance');
 END;
 $function$;
+REVOKE ALL ON FUNCTION public.marketplace_award_offer_v1(uuid, text, jsonb, timestamp with time zone, jsonb, timestamp with time zone) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.marketplace_award_offer_v1(uuid, text, jsonb, timestamp with time zone, jsonb, timestamp with time zone) TO authenticated, service_role;
+
+CREATE FUNCTION api.marketplace_award_offer_v1(p_offer_id uuid, p_award_reason text, p_award_terms jsonb, p_expires_at timestamp with time zone, p_metadata jsonb, p_expected_updated_at timestamp with time zone)
+RETURNS jsonb
+LANGUAGE sql
+SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$ SELECT public.marketplace_award_offer_v1($1, $2, $3, $4, $5, $6); $function$;
+REVOKE ALL ON FUNCTION api.marketplace_award_offer_v1(uuid, text, jsonb, timestamp with time zone, jsonb, timestamp with time zone) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION api.marketplace_award_offer_v1(uuid, text, jsonb, timestamp with time zone, jsonb, timestamp with time zone) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.marketplace_award_offer_v1(p_offer_id uuid, p_award_reason text DEFAULT NULL::text, p_award_terms jsonb DEFAULT '{}'::jsonb, p_expires_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_metadata jsonb DEFAULT '{}'::jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_org_id UUID := public.current_user_org_id();
+BEGIN
+  IF auth.uid() IS NULL OR v_org_id IS NULL THEN
+    RAISE EXCEPTION 'authenticated_tenant_user_required' USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM public.assert_capability_v1('marketplace_awards.write', 'tenant', v_org_id);
+
+  RETURN public.marketplace_award_offer_v1(
+    p_offer_id, p_award_reason, p_award_terms, p_expires_at, p_metadata, NULL::timestamp with time zone
+  );
+END;
+$function$;
 REVOKE ALL ON FUNCTION public.marketplace_award_offer_v1(uuid, text, jsonb, timestamp with time zone, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.marketplace_award_offer_v1(uuid, text, jsonb, timestamp with time zone, jsonb) TO authenticated, service_role;
 
@@ -696,32 +857,39 @@ BEGIN
   PERFORM public.assert_capability_v1('marketplace_requests.write', 'tenant', v_org_id);
 
   SELECT *
+    INTO v_req
+    FROM public.marketplace_requests r
+   WHERE r.id = (SELECT o.request_id FROM public.marketplace_offers o WHERE o.id = p_offer_id)
+     AND r.requester_organization_id = v_org_id
+   FOR UPDATE;
+
+  IF v_req.id IS NULL THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code',
+      CASE WHEN EXISTS (SELECT 1 FROM public.marketplace_offers o WHERE o.id = p_offer_id)
+        THEN 'request_not_found' ELSE 'offer_not_found' END));
+  END IF;
+
+  SELECT *
     INTO v_offer
     FROM public.marketplace_offers o
    WHERE o.id = p_offer_id
    FOR UPDATE;
 
-  IF v_offer.id IS NULL THEN
-    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'offer_not_found'));
-  END IF;
-
-  SELECT *
-    INTO v_req
-    FROM public.marketplace_requests r
-   WHERE r.id = v_offer.request_id
-     AND r.requester_organization_id = v_org_id
-   FOR UPDATE;
-
-  IF v_req.id IS NULL THEN
-    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'request_not_found'));
-  END IF;
-
   IF v_req.status NOT IN ('published', 'negotiation') THEN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'request_not_open'));
   END IF;
 
-  IF v_offer.status IN ('withdrawn', 'rejected', 'declined', 'expired') THEN
+  IF public.marketplace_request_committed_v1(v_req.id) THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'request_already_awarded'));
+  END IF;
+
+  IF v_offer.status NOT IN ('submitted', 'countered')
+     OR (v_offer.expires_at IS NOT NULL AND v_offer.expires_at <= now()) THEN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'offer_not_open'));
+  END IF;
+
+  IF NOT public.marketplace_price_valid_v1(p_pricing) THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'amount_invalid'));
   END IF;
 
   UPDATE public.marketplace_offers
@@ -769,6 +937,17 @@ BEGIN
   END IF;
 
   PERFORM public.assert_capability_v1('marketplace_offers.write', 'tenant', v_org_id);
+
+  -- The request first: every marketplace write takes its locks in this order.
+  PERFORM 1
+    FROM public.marketplace_requests r
+   WHERE r.id = (
+     SELECT o.request_id
+       FROM public.marketplace_offers o
+      WHERE o.id = p_offer_id
+        AND o.supplier_organization_id = v_org_id
+   )
+   FOR UPDATE;
 
   SELECT *
     INTO v_offer
@@ -835,6 +1014,19 @@ BEGIN
      AND NOT public.user_has_resource_capability_v1('marketplace_awards', 'write') THEN
     RAISE EXCEPTION 'marketplace_work_packages.write capability required' USING ERRCODE = '42501';
   END IF;
+
+  -- The request first: every marketplace write takes its locks in this order.
+  PERFORM 1
+    FROM public.marketplace_requests r
+   WHERE r.id = (
+     SELECT wp.request_id
+       FROM public.marketplace_work_packages wp
+      WHERE ((p_work_package_id IS NOT NULL AND wp.id = p_work_package_id)
+          OR (p_award_id IS NOT NULL AND wp.award_id = p_award_id))
+        AND (wp.requester_organization_id = v_org_id OR wp.supplier_organization_id = v_org_id)
+      LIMIT 1
+   )
+   FOR UPDATE;
 
   SELECT *
     INTO v_wp

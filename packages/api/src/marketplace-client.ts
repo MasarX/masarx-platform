@@ -249,6 +249,8 @@ export function attachMarketplaceClient(rpc: RpcCaller) {
       awardTerms?: Record<string, unknown> | null;
       expiresAt?: string | null;
       metadata?: Record<string, unknown> | null;
+      /** The offer's `updated_at` as last read; a newer price is refused with `offer_changed`. */
+      expectedUpdatedAt?: string | null;
     }) =>
       rpc<MarketplaceRpcResult>("marketplace_award_offer_v1", {
         p_offer_id: params.offerId,
@@ -256,16 +258,25 @@ export function attachMarketplaceClient(rpc: RpcCaller) {
         p_award_terms: params.awardTerms ?? {},
         p_expires_at: params.expiresAt ?? null,
         p_metadata: params.metadata ?? {},
+        ...(params.expectedUpdatedAt ? { p_expected_updated_at: params.expectedUpdatedAt } : {}),
       }),
     marketplaceRespondToAward: (params: {
       awardId: string;
       decision: string;
       metadata?: Record<string, unknown> | null;
+      /** The award and its offer as last read; a newer award or price is refused with `award_changed`. */
+      expected?: { awardVersion: number; offerUpdatedAt: string | null } | null;
     }) =>
       rpc<MarketplaceRpcResult>("marketplace_award_respond_v1", {
         p_award_id: params.awardId,
         p_decision: params.decision,
         p_metadata: params.metadata ?? {},
+        ...(params.expected
+          ? {
+              p_expected_version: params.expected.awardVersion,
+              p_expected_offer_updated_at: params.expected.offerUpdatedAt,
+            }
+          : {}),
       }),
     marketplaceMaterializeWorkPackage: (params: {
       workPackageId?: string | null;

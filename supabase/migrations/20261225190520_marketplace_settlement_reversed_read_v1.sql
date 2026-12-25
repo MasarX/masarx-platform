@@ -5,6 +5,13 @@
 -- finance access get no batches. Work packages and contracts now carry settlement_reversed_at, set by
 -- marketplace_settlement_reverse_v1 and shown in both lists, in the contract room and in the api views.
 --
+-- Who may reverse: the partner, who gives the money back, or platform staff after deciding a dispute. The
+-- company that pays cannot take its payment back alone, also not with a dispute: either side may close a
+-- dispute, so a closed one does not prove that anybody agreed.
+--
+-- What is reversed: the amount and currency of the two posted ledger entries. The offer may say something else
+-- by now, so without both entries nothing is reversed.
+--
 -- Nobody reads a row they could not read before. Grants: unchanged.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
@@ -24,10 +31,9 @@ CREATE OR REPLACE FUNCTION public.marketplace_settlement_reverse_v1(p_work_packa
 AS $function$
 DECLARE
   v_org_id UUID := public.current_user_org_id();
+  v_is_platform BOOLEAN := public.is_platform_user();
   v_wp public.marketplace_work_packages%ROWTYPE;
   v_contract public.marketplace_contracts%ROWTYPE;
-  v_award public.marketplace_awards%ROWTYPE;
-  v_offer public.marketplace_offers%ROWTYPE;
   v_request public.marketplace_requests%ROWTYPE;
   v_amount NUMERIC := NULL;
   v_currency TEXT;
@@ -37,13 +43,14 @@ DECLARE
   v_supplier_finance_at TIMESTAMPTZ;
   v_requester_batch UUID;
   v_supplier_batch UUID;
+  v_party UUID;
   v_reason TEXT := NULLIF(btrim(COALESCE(p_reason, '')), '');
 BEGIN
   IF auth.uid() IS NULL THEN
     RAISE EXCEPTION 'authenticated_user_required' USING ERRCODE = '42501';
   END IF;
 
-  IF v_org_id IS NULL THEN
+  IF v_org_id IS NULL AND NOT v_is_platform THEN
     RAISE EXCEPTION 'authenticated_tenant_user_required' USING ERRCODE = '42501';
   END IF;
 
@@ -51,14 +58,30 @@ BEGIN
     RAISE EXCEPTION 'marketplace_contracts.write capability required' USING ERRCODE = '42501';
   END IF;
 
-  PERFORM public.assert_capability_v1('marketplace_contracts.write', 'tenant', v_org_id);
+  IF v_is_platform THEN
+    PERFORM public.assert_capability_v1('marketplace_contracts.write', 'platform');
+  ELSE
+    PERFORM public.assert_capability_v1('marketplace_contracts.write', 'tenant', v_org_id);
+  END IF;
+
+  -- The request first: every marketplace write takes its locks in this order.
+  PERFORM 1
+    FROM public.marketplace_requests r
+   WHERE r.id = (
+     SELECT wp.request_id
+       FROM public.marketplace_work_packages wp
+      WHERE wp.id = p_work_package_id
+        AND (v_is_platform OR wp.requester_organization_id = v_org_id OR wp.supplier_organization_id = v_org_id)
+   )
+   FOR UPDATE;
 
   SELECT *
     INTO v_wp
     FROM public.marketplace_work_packages wp
    WHERE wp.id = p_work_package_id
      AND (
-       wp.requester_organization_id = v_org_id
+       v_is_platform
+       OR wp.requester_organization_id = v_org_id
        OR wp.supplier_organization_id = v_org_id
      )
    FOR UPDATE;
@@ -69,49 +92,41 @@ BEGIN
 
   SELECT * INTO v_contract FROM public.marketplace_contracts WHERE id = v_wp.contract_id FOR UPDATE;
   IF v_contract.id IS NULL OR (
-    v_org_id IS DISTINCT FROM v_contract.requester_organization_id
+    NOT v_is_platform
+    AND v_org_id IS DISTINCT FROM v_contract.requester_organization_id
     AND v_org_id IS DISTINCT FROM v_contract.supplier_organization_id
   ) THEN
     RAISE EXCEPTION 'settlement contract access denied' USING ERRCODE = '42501';
   END IF;
-  SELECT * INTO v_award FROM public.marketplace_awards WHERE id = v_wp.award_id FOR UPDATE;
-  SELECT * INTO v_offer FROM public.marketplace_offers WHERE id = v_award.offer_id FOR UPDATE;
   SELECT * INTO v_request FROM public.marketplace_requests WHERE id = v_wp.request_id FOR UPDATE;
+
+  IF NOT v_is_platform AND v_org_id IS DISTINCT FROM v_contract.supplier_organization_id THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'reversal_not_yours'));
+  END IF;
 
   IF v_wp.status <> 'settled' THEN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'work_package_not_settled'));
   END IF;
 
-  BEGIN
-    v_amount := COALESCE(
-      NULLIF(v_offer.pricing->>'amount', '')::numeric,
-      NULLIF(v_award.award_terms->>'amount', '')::numeric,
-      NULLIF(v_contract.terms->>'amount', '')::numeric,
-      NULLIF(v_request.request_details->>'amount', '')::numeric,
-      NULLIF(v_request.request_details->>'budget_amount', '')::numeric
-    );
-  EXCEPTION
-    WHEN others THEN
-      v_amount := NULL;
-  END;
+  SELECT e.amount, e.currency
+    INTO v_amount, v_currency
+    FROM public.finance_events e
+    JOIN public.finance_events other
+      ON other.organization_id = v_contract.supplier_organization_id
+     AND other.subject_type = 'marketplace_contract'
+     AND other.subject_id = v_contract.id
+     AND other.idempotency_key = format('marketplace:%s:supplier:settlement', v_wp.id)
+     AND other.amount = e.amount
+     AND other.currency = e.currency
+   WHERE e.organization_id = v_contract.requester_organization_id
+     AND e.subject_type = 'marketplace_contract'
+     AND e.subject_id = v_contract.id
+     AND e.idempotency_key = format('marketplace:%s:requester:settlement', v_wp.id)
+   LIMIT 1;
 
-  v_currency := COALESCE(
-    NULLIF(v_offer.pricing->>'currency', ''),
-    NULLIF(v_award.award_terms->>'currency', ''),
-    NULLIF(v_contract.terms->>'currency', ''),
-    NULLIF(v_request.request_details->>'currency', ''),
-    (SELECT fe.currency
-       FROM public.finance_events fe
-      WHERE fe.organization_id = v_contract.requester_organization_id
-        AND fe.subject_type = 'marketplace_contract'
-        AND fe.subject_id = v_contract.id
-        AND fe.idempotency_key = format('marketplace:%s:requester:settlement', v_wp.id)
-      LIMIT 1),
-    public.organization_currency_v1(v_contract.requester_organization_id)
-  );
-
-  IF v_amount IS NULL OR v_amount <= 0 THEN
-    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'settlement_amount_missing'));
+  -- NaN and Infinity sort above every number, so the upper bound refuses them too.
+  IF v_amount IS NULL OR NOT (v_amount > 0 AND v_amount < 1000000000000) THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'settlement_entries_missing'));
   END IF;
 
   SELECT finance_event_id, occurred_at
@@ -230,16 +245,19 @@ BEGIN
          updated_at = now()
    WHERE id = v_request.id;
 
-  PERFORM public.marketplace_append_event_v1(
-    COALESCE(v_org_id, v_contract.requester_organization_id),
-    'marketplace_work_package',
-    v_wp.id,
-    'settlement.reversed',
-    jsonb_build_object(
-      'requester_finance_event_id', v_requester_finance,
-      'supplier_finance_event_id', v_supplier_finance
-    )
-  );
+  -- Each company reads only its own events, so both get one.
+  FOREACH v_party IN ARRAY ARRAY[v_contract.requester_organization_id, v_contract.supplier_organization_id] LOOP
+    PERFORM public.marketplace_append_event_v1(
+      v_party,
+      'marketplace_work_package',
+      v_wp.id,
+      'settlement.reversed',
+      jsonb_build_object(
+        'requester_finance_event_id', v_requester_finance,
+        'supplier_finance_event_id', v_supplier_finance
+      )
+    );
+  END LOOP;
 
   RETURN jsonb_build_object(
     'ok', TRUE,

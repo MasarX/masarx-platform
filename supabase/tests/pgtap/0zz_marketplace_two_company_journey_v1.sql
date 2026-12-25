@@ -86,12 +86,13 @@ BEGIN
   RETURN NEXT is(api.marketplace_award_respond_v1(award, 'approve')#>>'{error,code}', 'award_not_pending',
     'the partner cannot accept an award that was taken back');
   PERFORM pg_temp.act_as(buyer_user);
-  RETURN NEXT is(api.marketplace_award_offer_v1(offer, 'Right date now', '{"notes":"Four hour block"}')->>'id', award::text,
+  RETURN NEXT is(api.marketplace_award_offer_v1(offer, 'Right date now', '{"notes":"Four hour block"}', NULL, '{}',
+      (SELECT o.updated_at FROM api.marketplace_offers o WHERE o.id = offer))->>'id', award::text,
     'the same offer can be awarded again');
 
   -- Accept: this makes the contract and the work.
   PERFORM pg_temp.act_as(partner_user);
-  result := api.marketplace_award_respond_v1(award, 'approve');
+  result := api.marketplace_award_respond_v1(award, 'approve', '{}', 2, (SELECT o.updated_at FROM api.marketplace_offers o WHERE o.id = offer));
   contract := (result->>'contract_id')::uuid;
   work := (result->>'work_package_id')::uuid;
   RETURN NEXT ok(contract IS NOT NULL AND work IS NOT NULL, 'accepting makes a contract and its work');

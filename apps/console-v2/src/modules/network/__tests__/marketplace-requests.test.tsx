@@ -48,7 +48,7 @@ describe('request workspace', () => {
     const price = within(dialog).getByLabelText('Price');
     await user.clear(price);
     await user.click(within(dialog).getByRole('button', { name: 'Send counter offer' }));
-    expect(within(dialog).getByText('Enter a price of 0 or more.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Enter a price above zero.')).toBeInTheDocument();
     expect(counter).not.toHaveBeenCalled();
     await user.type(price, '1500');
     await user.click(within(dialog).getByRole('button', { name: 'Send counter offer' }));
@@ -221,7 +221,11 @@ describe('our work as a partner', () => {
     );
     await screen.findAllByText('DMM Coast');
     await act('Accept', 'Accept');
-    expect(answer).toHaveBeenCalledWith('mawd_demo_1', 'approve');
+    expect(answer).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'mawd_demo_1' }),
+      expect.objectContaining({ id: 'mof_demo_1', updated_at: expect.any(String) }),
+      'approve',
+    );
     await user.click(screen.getByRole('tab', { name: /^Work/ }));
     await act('Finish work', 'Finish work');
     expect(finish.mock.calls[0]?.[1]).toEqual({});

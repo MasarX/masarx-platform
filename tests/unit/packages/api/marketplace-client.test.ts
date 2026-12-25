@@ -149,12 +149,14 @@ describe("attachMarketplaceClient", () => {
       awardTerms: { payout_days: 7 },
       expiresAt: "2026-03-09T00:00:00Z",
       metadata: { source: "portal" },
+      expectedUpdatedAt: "2026-03-07T00:00:00Z",
     });
 
     await client.marketplaceRespondToAward({
       awardId: "award-1",
       decision: "accepted",
       metadata: { acknowledged: true },
+      expected: { awardVersion: 2, offerUpdatedAt: "2026-03-07T00:00:00Z" },
     });
 
     await client.marketplaceMaterializeWorkPackage({
@@ -317,6 +319,7 @@ describe("attachMarketplaceClient", () => {
           p_award_terms: { payout_days: 7 },
           p_expires_at: "2026-03-09T00:00:00Z",
           p_metadata: { source: "portal" },
+          p_expected_updated_at: "2026-03-07T00:00:00Z",
         },
       },
       {
@@ -325,6 +328,8 @@ describe("attachMarketplaceClient", () => {
           p_award_id: "award-1",
           p_decision: "accepted",
           p_metadata: { acknowledged: true },
+          p_expected_version: 2,
+          p_expected_offer_updated_at: "2026-03-07T00:00:00Z",
         },
       },
       {

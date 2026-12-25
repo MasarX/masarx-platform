@@ -3091,6 +3091,7 @@ export const marketplace_offer_withdraw_v1 = (args: MarketplaceOfferWithdrawArgs
 export interface MarketplaceAwardOfferArgs extends Record<string, unknown> {
   offer_id: string;
   award_terms?: Record<string, unknown>;
+  expected_updated_at?: string;
   metadata?: Record<string, unknown>;
 }
 export const marketplace_award_offer_v1 = (args: MarketplaceAwardOfferArgs) =>

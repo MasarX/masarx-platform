@@ -140,11 +140,18 @@ export const submitOffer = (input: {
   });
 export const withdrawOffer = (offerId: string, reason: string | null) =>
   write('marketplace_offer_withdraw_v1', { p_offer_id: offerId, p_reason: reason });
-export const answerAward = (awardId: string, decision: 'approve' | 'reject') =>
+/** `award` and `offer` as they were on screen: the server refuses the answer when either one changed since. */
+export const answerAward = (award: Rec, offer: Rec | undefined, decision: 'approve' | 'reject') =>
   write('marketplace_award_respond_v1', {
-    p_award_id: awardId,
+    p_award_id: str(award.id),
     p_decision: decision,
     p_metadata: source('award_answer'),
+    ...(award.award_version
+      ? {
+          p_expected_version: award.award_version,
+          p_expected_offer_updated_at: str(offer?.updated_at) || null,
+        }
+      : {}),
   });
 export const saveAvailability = (input: {
   id: string;

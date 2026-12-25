@@ -614,6 +614,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.marketplace_assert_reviewer_v1()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.marketplace_availability_upsert_v1(uuid, timestamp with time zone, timestamp with time zone, text, jsonb, jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.marketplace_award_offer_v1(uuid, text, jsonb, timestamp with time zone, jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.marketplace_award_offer_v1(uuid, text, jsonb, timestamp with time zone, jsonb, timestamp with time zone)', '{authenticated}', 'reviewed: auth.uid + org-scoped marketplace_awards.write + locked request of the caller; names the offer version', 'postgres'),
+  ('public.marketplace_award_respond_v1(uuid,text,jsonb,integer,timestamp with time zone)', '{authenticated}', 'reviewed: auth.uid + org-scoped marketplace_awards.write + locked award of the caller as partner; names the award version', 'postgres'),
   ('public.marketplace_award_respond_v1(uuid,text,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.marketplace_award_withdraw_v1(uuid,text,jsonb)', '{authenticated}', 'reviewed: auth.uid + org-scoped marketplace_awards.write + locked award of the caller as requester', 'postgres'),
   ('public.marketplace_can_read_contract_v1(uuid,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

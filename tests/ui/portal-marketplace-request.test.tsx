@@ -202,6 +202,7 @@ describe("request", () => {
         expect.objectContaining({
           offerId: "offer-1",
           awardTerms: offer.terms,
+          expectedUpdatedAt: "v1",
         }),
       ),
     );
@@ -218,6 +219,20 @@ describe("request", () => {
       await within(screen.getByTestId(`${PAGE}-award`)).findByRole("alert"),
     ).toHaveTextContent(marketplace.errors.offer_changed);
     expect(api.marketplaceAwardOffer).not.toHaveBeenCalled();
+    api.marketplaceRequestWorkspace.mockImplementation(async () => workspace());
+  });
+
+  it("shows a partner that its offer won from its own award", async () => {
+    api.marketplaceRequestWorkspace.mockResolvedValue(
+      workspace({
+        awards: [
+          { id: "a1", offer_id: "offer-1", status: "pending_acceptance" },
+        ],
+      }),
+    );
+    show(<RequestScreen id={REQUEST} />, undefined, PARTNER);
+    const card = (await screen.findByText(/900/)).closest("li");
+    expect(card).toHaveClass("border-ui-accent");
     api.marketplaceRequestWorkspace.mockImplementation(async () => workspace());
   });
 

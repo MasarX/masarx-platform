@@ -158,7 +158,8 @@
     "title": "Reverse payment for {work}?",
     "text": "{amount} from {customer} to {partner} is taken back in both accounts. This payment cannot be approved again.",
     "reason": "Reason",
-    "done": "Payment reversed."
+    "done": "Payment reversed.",
+    "partnerOnly": "Only {partner} can give this payment back. If something is wrong, open a dispute and MasarX decides."
   },
   "dispute": {
     "open": "Open a dispute",
@@ -253,7 +254,7 @@
     "work_package_not_settled": "This payment is not settled, so there is nothing to reverse.",
     "work_package_not_ready_for_settlement": "The work must be finished before the payment is approved.",
     "work_package_not_completable": "This work cannot be finished from its current status.",
-    "open_dispute_exists": "A dispute is open. This waits until MasarX closes it.",
+    "open_dispute_exists": "A dispute is open. This has to wait until it is closed.",
     "settlement_already_reversed": "This payment was reversed and cannot be approved again.",
     "settlement_amount_missing": "The contract has no price, so there is nothing to pay.",
     "settlement_mode_not_supported": "This contract is paid outside MasarX.",
@@ -275,6 +276,13 @@
     "request_not_cancellable": "This request was already awarded or closed, so it cannot be cancelled.",
     "request_changed": "Someone else changed this list just now. Reload the page and try again.",
     "award_not_pending": "This award was already answered or is no longer open. Reload the page.",
-    "idempotency_key_reused": "This was already sent with other details. Close this window and start again."
+    "idempotency_key_reused": "This was already sent with other details. Close this window and start again.",
+    "settlement_entries_missing": "We could not find what was booked for this payment, so nothing was reversed.",
+    "reversal_not_yours": "Only the partner that was paid can give this payment back. If something is wrong, open a dispute.",
+    "award_changed": "This work was awarded again or its price changed. Close this window and check the price.",
+    "offer_not_open": "This offer was withdrawn, answered or has run out. Send a new one.",
+    "request_already_awarded": "This request was already awarded.",
+    "amount_invalid": "This price is not valid. It must be above zero.",
+    "work_package_not_open": "This work has already ended."
   }
 }

@@ -89,6 +89,8 @@ const messages = {
       manual: 'This contract is paid outside MasarX.',
       reversed: 'This payment was reversed and cannot be settled again.',
       otherCompany: 'Only the customer or the partner can change this payment.',
+      partnerReverses:
+        'Only {partner} can give this payment back. If something is wrong, open a dispute and our team decides.',
     },
     settlements: {
       tab: 'Settlements',
@@ -150,8 +152,12 @@ const messages = {
       work_package_not_found: 'This work is no longer available. Reload the page.',
       work_package_not_settled: 'This payment is not settled, so there is nothing to reverse.',
       work_package_not_ready_for_settlement: 'The work must be finished before the payment is settled.',
-      open_dispute_exists: 'A dispute is open. The payment waits until it is closed.',
+      open_dispute_exists: 'A dispute is open. This has to wait until it is closed.',
       settlement_already_reversed: 'This payment was reversed and cannot be settled again.',
+      settlement_entries_missing:
+        'We could not find what was booked for this payment, so nothing was reversed.',
+      reversal_not_yours:
+        'Only the partner that was paid can give this payment back. If something is wrong, open a dispute.',
       settlement_amount_missing: 'The contract has no price, so there is nothing to settle.',
       settlement_mode_not_supported: 'This contract is paid outside MasarX.',
     },

@@ -169,6 +169,12 @@ export function marketplace_contract_terminate_v1(args: {
         work.some((row) => ['completed', 'settled'].includes(String(row.status)))
       )
         return refused('contract_not_active');
+      if (
+        rows('marketplace_disputes').some(
+          (row) => row.contract_id === contract.id && ['open', 'under_review'].includes(String(row.status)),
+        )
+      )
+        return refused('open_dispute_exists');
       const at = new Date().toISOString();
       for (const row of work) Object.assign(row, { status: 'cancelled', cancelled_at: at });
       Object.assign(contract, {

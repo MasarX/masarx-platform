@@ -65,7 +65,11 @@ function Terms({ room }: { room: Json }) {
   const ended = text(contract.status) === 'terminated';
   const termination = record(record(contract.metadata).termination);
   const endedBy =
-    termination.by_organization_id === contract.supplier_organization_id ? names.partner : names.customer;
+    termination.by_organization_id === contract.supplier_organization_id
+      ? names.partner
+      : termination.by_organization_id === contract.requester_organization_id
+        ? names.customer
+        : t('marketplaceContracts.terms.endedByStaff');
   const values: Array<[string, string]> = [
     ['customer', names.customer],
     ['partner', names.partner],

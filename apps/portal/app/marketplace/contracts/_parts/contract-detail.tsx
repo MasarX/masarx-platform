@@ -107,6 +107,8 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
   const toPay = states.filter(({ state }) => state === "ready" || state === "disputed" || state === "manual").length;
   const finished = work.filter((entry) => ["completed", "settled"].includes(text(entry.status))).length;
   const maySettle = can("marketplace_contracts.write") && (isCustomer || isPartner);
+  // The money goes back from the partner; platform staff may do it after deciding a dispute.
+  const mayReverse = can("marketplace_contracts.write") && (isPartner || staff);
   const mayDispute = can("marketplace_disputes.write") && (isCustomer || isPartner);
   const firstReady = states.find(({ state }) => state === "ready")?.entry;
   const name = text(request.title) || text(record(work[0]?.summary).title) || t("untitled", { date: format.date(contract.created_at) });
@@ -169,7 +171,7 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
     if (state === "ready" && maySettle) {
       return <ActionButton size="sm" kind={entry === firstReady ? "main" : "line"} onClick={() => open({ kind: "approve", work: entry })} data-testid={`${TEST_ID}-finalize-${text(entry.id)}`}>{t("approve.submit")}</ActionButton>;
     }
-    if (state === "paid" && maySettle) {
+    if (state === "paid" && mayReverse) {
       return <ActionButton size="sm" onClick={() => open({ kind: "reverse", work: entry })} data-testid={`${TEST_ID}-reverse-${text(entry.id)}`}>{t("reverse.open")}</ActionButton>;
     }
     if (state === "waiting" && isPartner && FINISHABLE_WORK.includes(text(entry.status))) {
@@ -237,6 +239,7 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
                         }
                       >
                         {state === "disputed" ? <p className="mt-1 text-[13px] text-ui-danger">{t("work.blocked")}</p> : null}
+                        {state === "paid" && isCustomer && !staff ? <p className="mt-1 text-[13px] text-ui-subtle">{t("reverse.partnerOnly", { partner: company(partnerId) })}</p> : null}
                         {text(record(record(entry.metadata).proof).notes) ? <p className="mt-1 text-[13px]"><bdi>{text(record(record(entry.metadata).proof).notes)}</bdi></p> : null}
                       </Item>
                     ))}

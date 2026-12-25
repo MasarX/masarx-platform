@@ -18,6 +18,14 @@ CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE sql AS $$
          set_config('request.jwt.claim.role', 'authenticated', true),
          set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', 'authenticated')::text, true);
 $$;
+-- The way screens award and answer: with the version they read.
+CREATE FUNCTION pg_temp.award(p_offer uuid) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT api.marketplace_award_offer_v1(p_offer, NULL, '{}', NULL, '{}', (SELECT o.updated_at FROM api.marketplace_offers o WHERE o.id = p_offer));
+$$;
+CREATE FUNCTION pg_temp.answer(p_award uuid, p_decision text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT api.marketplace_award_respond_v1(a.id, p_decision, '{}', a.award_version, o.updated_at)
+    FROM api.marketplace_awards a JOIN api.marketplace_offers o ON o.id = a.offer_id WHERE a.id = p_award;
+$$;
 CREATE FUNCTION pg_temp.code(p_result jsonb) RETURNS text LANGUAGE sql AS $$ SELECT p_result#>>'{error,code}' $$;
 
 CREATE FUNCTION pg_temp.lifecycle() RETURNS SETOF text LANGUAGE plpgsql AS $test$
@@ -146,14 +154,14 @@ BEGIN
   RESET ROLE;
   UPDATE public.marketplace_offers SET expires_at = NULL WHERE id = offer;
 
-  -- Start the contract.
+  -- Start the contract. The same offer again needs the version on screen.
   SET LOCAL ROLE authenticated;
-  award := (api.marketplace_award_offer_v1(offer)->>'id')::uuid;
+  award := (pg_temp.award(offer)->>'id')::uuid;
   SELECT c.id INTO contract FROM api.marketplace_contracts c WHERE c.award_id = award;
   RETURN NEXT is(pg_temp.code(api.marketplace_contract_terminate_v1(contract, 'x')), 'contract_not_active', 'a contract nobody accepted yet is not ended');
   RETURN NEXT is(pg_temp.code(api.marketplace_contract_change_propose_v1(contract, 10, NULL, 'x')), 'contract_not_active', 'nor changed');
   PERFORM pg_temp.act_as(partner_user);
-  work := (api.marketplace_award_respond_v1(award, 'approve')->>'work_package_id')::uuid;
+  work := (pg_temp.answer(award, 'approve')->>'work_package_id')::uuid;
   RETURN NEXT is(pg_temp.code(api.marketplace_offer_withdraw_v1(offer, 'x')), 'offer_not_open', 'an accepted offer is not withdrawn');
   PERFORM pg_temp.act_as(buyer_user);
   RETURN NEXT is(pg_temp.code(api.marketplace_award_withdraw_v1(award, 'x')), 'award_not_pending', 'an accepted award is not taken back');
@@ -221,9 +229,9 @@ BEGIN
   PERFORM pg_temp.act_as(partner_user);
   PERFORM api.marketplace_offer_submit_v1(request, NULL, '{}', '{"amount":110,"currency":"SAR"}');
   PERFORM pg_temp.act_as(buyer_user);
-  award := (api.marketplace_award_offer_v1(offer)->>'id')::uuid;
+  award := (pg_temp.award(offer)->>'id')::uuid;
   PERFORM pg_temp.act_as(partner_user);
-  RETURN NEXT is(api.marketplace_award_respond_v1(award, 'approve')->>'status', 'accepted', 'a new offer can be awarded and accepted again');
+  RETURN NEXT is(pg_temp.answer(award, 'approve')->>'status', 'accepted', 'a new offer can be awarded and accepted again');
   RETURN NEXT ok(NOT api.marketplace_contract_room_v1(contract)#>'{contract,metadata}' ? 'termination', 'the new contract does not carry the old ending');
   RESET ROLE;
 END;
