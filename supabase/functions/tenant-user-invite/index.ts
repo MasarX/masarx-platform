@@ -120,13 +120,24 @@ const createServiceClient = () => {
 };
 
 // The login may have existed before the invitation, with a password chosen by whoever typed the email first.
-// A new unknown password locks that person out and ends their sessions; the recipient uses the emailed link.
+// A new unknown password locks that person out and ends their sessions.
 const replaceUnprovenPassword = async (
   serviceClient: ReturnType<typeof createClient>,
   authUserId: string,
 ): Promise<void> => {
   const { error } = await serviceClient.auth.admin.updateUserById(authUserId, { password: randomPassword() });
   if (error) throw new Error("invite_password_replace_failed");
+};
+
+// Runs before the invitation email: Auth cancels an emailed link when a password changes afterwards.
+const replaceStrangerPassword = async (
+  serviceClient: ReturnType<typeof createClient>,
+  email: string,
+): Promise<void> => {
+  const { data, error } = await serviceClient.rpc("tenant_user_invite_unproven_login_v1", { p_email: email });
+  if (error) throw new Error("invite_login_lookup_failed");
+  const authUserId = asString(data);
+  if (authUserId) await replaceUnprovenPassword(serviceClient, authUserId);
 };
 
 const ensureAuthUser = async (
@@ -148,6 +159,7 @@ const ensureAuthUser = async (
   };
 
   if (params.sendInviteEmail) {
+    await replaceStrangerPassword(serviceClient, params.email);
     const { data, error } = await serviceClient.auth.admin.inviteUserByEmail(
       params.email,
       {
@@ -156,9 +168,7 @@ const ensureAuthUser = async (
       },
     );
     if (!error && data?.user?.id) {
-      const authUserId = asString(data.user.id);
-      await replaceUnprovenPassword(serviceClient, authUserId);
-      return { authUserId, inviteEmailSent: true };
+      return { authUserId: asString(data.user.id), inviteEmailSent: true };
     }
     throw new Error("invite_user_failed");
   }
@@ -203,6 +213,7 @@ const resendHostedInviteEmail = async (
     invite_recovery: true,
   };
 
+  await replaceStrangerPassword(serviceClient, params.email);
   const { data, error } = await serviceClient.auth.admin.inviteUserByEmail(
     params.email,
     {
@@ -212,9 +223,7 @@ const resendHostedInviteEmail = async (
   );
   if (error) throw new Error("invite_user_resend_failed");
 
-  const authUserId = asString(data?.user?.id) || params.existingUserId;
-  await replaceUnprovenPassword(serviceClient, authUserId);
-  return { authUserId, inviteEmailSent: true };
+  return { authUserId: asString(data?.user?.id) || params.existingUserId, inviteEmailSent: true };
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {

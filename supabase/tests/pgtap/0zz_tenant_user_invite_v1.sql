@@ -650,5 +650,16 @@ BEGIN
 END;
 $$;
 SELECT * FROM pg_temp.test_tenant_user_invite_v1();
+-- The invite function replaces a password a stranger chose, but never the password of a login in use.
+INSERT INTO auth.users(id, email, email_confirmed_at) VALUES
+  ('5ec00000-0000-4000-8000-000000000001', 'unproven@example.test', NULL),
+  ('5ec00000-0000-4000-8000-000000000002', 'in-use@example.test', now());
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true),
+  set_config('request.jwt.claim.role', 'service_role', true);
+SELECT is(api.tenant_user_invite_unproven_login_v1(' Unproven@example.test'), '5ec00000-0000-4000-8000-000000000001'::uuid,
+  'a login that was never confirmed or used is found');
+SELECT is(api.tenant_user_invite_unproven_login_v1('in-use@example.test'), NULL::uuid, 'a confirmed login is left alone');
+SELECT ok(NOT has_function_privilege('authenticated', 'api.tenant_user_invite_unproven_login_v1(text)', 'EXECUTE'),
+  'signed-in users cannot look up a login');
 SELECT * FROM finish();
 ROLLBACK;

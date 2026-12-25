@@ -118,13 +118,24 @@ describe('tenant admin lifecycle edge functions', () => {
     expect(fn.rpcs.find(call => call.name === 'tenant_user_invite_assert_operator_v1').as).toBe('user');
   });
 
-  test('a password chosen before the invitation stops working', async () => {
-    const fn = loadFunction('tenant-user-invite');
+  test('a password chosen before the invitation is replaced before the email, so its link stays valid', async () => {
+    const fn = loadFunction('tenant-user-invite', { rpc: { tenant_user_invite_unproven_login_v1: { data: INVITEE } } });
     await fn.send(invitation);
     expect(fn.admin.updateUserById).toHaveBeenCalledWith(INVITEE, { password: expect.stringMatching(/^[0-9a-f]{64}$/) });
-    const failing = loadFunction('tenant-user-invite', { auth: { updateUserById: () => ({ error: { message: 'down' } }) } });
+    // Auth cancels the emailed link when a password changes afterwards.
+    expect(fn.calls.indexOf('updateUserById')).toBeLessThan(fn.calls.indexOf('inviteUserByEmail'));
+    const failing = loadFunction('tenant-user-invite', {
+      rpc: { tenant_user_invite_unproven_login_v1: { data: INVITEE } },
+      auth: { updateUserById: () => ({ error: { message: 'down' } }) },
+    });
     expect((await failing.send(invitation)).status).toBe(400);
-    expect(failing.rpcs.filter(call => call.name === 'tenant_user_invite_apply_v1')).toHaveLength(1);
+    expect(failing.calls).not.toContain('inviteUserByEmail');
+  });
+
+  test('a new or already used login keeps its password', async () => {
+    const fn = loadFunction('tenant-user-invite', { rpc: { tenant_user_invite_unproven_login_v1: { data: null } } });
+    expect((await fn.send(invitation)).status).toBe(200);
+    expect(fn.admin.updateUserById).not.toHaveBeenCalled();
   });
 
   test('no login is created when the database refuses to skip the email or the hourly limit is reached', async () => {

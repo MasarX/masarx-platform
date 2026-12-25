@@ -78,4 +78,36 @@ GRANT EXECUTE ON FUNCTION api.tenant_user_invite_reserve_v1(jsonb) TO service_ro
 COMMENT ON FUNCTION public.tenant_user_invite_reserve_v1(jsonb) IS
   'Service only. Checks that an inviter may send (or skip) an invitation email and counts it against the hourly limits.';
 
+-- The invited email may already have a login whose password a stranger chose. The invite function replaces that
+-- password before it sends the email, because Auth cancels an emailed link when a password changes afterwards.
+-- Returns the login only if it was never confirmed and never used, so nobody's working password is replaced.
+CREATE OR REPLACE FUNCTION public.tenant_user_invite_unproven_login_v1(p_email text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ STABLE
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+BEGIN
+  IF NOT public.request_role_is_service_v1() THEN
+    RAISE EXCEPTION 'tenant_user_invite:service_required' USING ERRCODE = '42501';
+  END IF;
+  RETURN (SELECT u.id FROM auth.users u
+           WHERE lower(u.email) = lower(btrim(p_email)) AND u.is_sso_user IS FALSE
+             AND u.email_confirmed_at IS NULL AND u.last_sign_in_at IS NULL
+           LIMIT 1);
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.tenant_user_invite_unproven_login_v1(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.tenant_user_invite_unproven_login_v1(text) TO service_role;
+
+CREATE OR REPLACE FUNCTION api.tenant_user_invite_unproven_login_v1(p_email text)
+ RETURNS uuid
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$ SELECT public.tenant_user_invite_unproven_login_v1(p_email) $function$;
+REVOKE ALL ON FUNCTION api.tenant_user_invite_unproven_login_v1(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION api.tenant_user_invite_unproven_login_v1(text) TO service_role;
+
 COMMIT;

@@ -66,8 +66,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   let payload: JsonRecord;
   try {
-    payload = (await parseRequestBody(req)).json as JsonRecord;
-  } catch {
+    payload = (await parseRequestBody(req, { maxBytes: 16 * 1024 })).json as JsonRecord;
+  } catch (error) {
+    if ((error as { status?: number })?.status === 413) return failure(413, "payload_too_large");
     return failure(400, "invalid_json");
   }
 
