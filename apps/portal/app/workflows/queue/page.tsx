@@ -1,16 +1,10 @@
-import { ManualReviewQueuePage } from "../../_components/manual-review-queue-page";
-import { withPortalConfig } from "../../app-context";
+import { redirect } from "next/navigation";
+import { portalPage } from "../../_kit/portal-page";
+import { ReviewList } from "../_parts/review-list";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
+type PageProps = { searchParams: Record<string, string | string[] | undefined> };
 
-export default withPortalConfig<PageProps>(({ appKey, appBasePath }, { searchParams }) => (
-    <ManualReviewQueuePage
-      searchParams={searchParams}
-      appKey={appKey}
-      appBasePath={appBasePath}
-      baseHref={`${appBasePath}/workflows/queue`}
-      testIdPrefix="portal-manual-review-queue"
-    />
-));
+export default portalPage<PageProps>(({ appBasePath, me }, { searchParams }) => {
+  if (typeof searchParams.id === "string") redirect(`${appBasePath}/workflows/queue/${encodeURIComponent(searchParams.id)}`);
+  return <ReviewList userId={me?.user?.id ?? null} />;
+});

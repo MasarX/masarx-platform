@@ -1,5 +1,6 @@
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 # Console and Portal Page Matrix
 
 Generated: 2026-04-13
@@ -271,6 +272,8 @@ Sources:
 =======
 =======
 >>>>>>> origin/claude/portal-marketplace
+=======
+>>>>>>> origin/claude/portal-workflows
 # Console and Portal Page Matrix
 
 Generated: 2026-04-13
@@ -417,10 +420,14 @@ Sources:
 | Customer delivery signing | `/delivery-signing` | loading, ready, submitted, expired, error | Customer opens the task signing link and submits a signature to the private proof intake. The page supports Arabic, right-to-left layout, and keyboard controls. |
 | Commands catalog | `/commands` | loading, empty, error, denied | Command catalog for tenant users. |
 <<<<<<< HEAD
+<<<<<<< HEAD
 | Shipment create command | `/commands/shipments.create` | loading, error, denied, submitted | Same screen as `/resources/shipments/new`. |
 =======
 | Shipment create command | `/commands/shipments.create` | loading, error, denied, submitted | Tenant shipment-create command surface. |
 >>>>>>> origin/claude/portal-marketplace
+=======
+| Shipment create command | `/commands/shipments.create` | loading, error, denied, submitted | Tenant shipment-create command surface. |
+>>>>>>> origin/claude/portal-workflows
 | Label designer | `/labels/designer` | loading, empty, error, denied | Label designer parity surface. |
 | Help | `/help` | loading, empty, error | Static/help content with policy-aware shell. |
 | Mapping studio entrypoint | `/integrations/mappings` | loading, error, denied | Portal hub for starting new mapping drafts and reopening persisted operation reports. |
@@ -445,10 +452,16 @@ Sources:
 | Operations exception detail | `/operations/exceptions/:resource` | loading, empty, error, denied, stale | Dynamic exception detail and actions for `dispatch_exception_review`, `dispatch_exception_review_mine`, `unassigned_exceptions`, and `sla_deadline_alerts`; tenant resolution submits canonical `resolution_action` selected from the `ndr_action` lookup category through `ui_execute_dispatch_exception_resolution_v1`. |
 | Customer shipment changes | `/operations/customer-shipment-changes` | loading, empty, error, denied, stale, submitted | Dedicated workspace for customer-requested shipment changes with before/requested/current diff review. |
 | Public tracking requests | `/operations/public-tracking-requests` | loading, empty, error, denied, stale | Review-focused alias for pending public-tracking shipment change requests. |
+<<<<<<< HEAD
 | Workflows queue | `/workflows/queue` | loading, empty, error, denied, stale | Queue of manual review operations. |
 | Workflows queue detail | `/workflows/queue?id=:task_id` | loading, error, denied, stale | Legacy query-based queue detail route retained for compatibility. |
 | Manual review detail | `/workflows/queue/:task_id` | loading, error, denied, stale | Path-based detail route added for deep-link parity with other entity pages. |
 <<<<<<< HEAD
+=======
+| Reviews | `/workflows/queue` | loading, empty, no match, error, denied | One Reviews screen: waiting, mine, decided and all, with a side panel, approve or reject with a reason, and bulk decisions. |
+| Review detail | `/workflows/queue?id=:task_id` | redirect | Older address; opens the review's own page. |
+| Review detail | `/workflows/queue/:task_id` | loading, error, denied | One review with its facts and decision. |
+>>>>>>> origin/claude/portal-workflows
 | Marketplace requests | `/marketplace/requests` | loading, empty, error, denied, stale | Marketplace demand board for tenant requesters. |
 | Marketplace request create | `/marketplace/requests/new` | loading, error, denied, submitted | Schema-driven request composer using request-kind registry metadata. |
 | Marketplace request workspace | `/marketplace/requests/:id` | loading, error, denied, stale, submitted | Request detail with release, counter, award, and work-package timeline. |
@@ -459,6 +472,7 @@ Sources:
 | Marketplace contract room | `/marketplace/contracts/:id` | loading, error, denied, stale, submitted | Contract room with terms, milestones, dispute entry, and settlement summary. |
 | Marketplace settlements | `/marketplace/settlements` | loading, empty, error, denied, stale, submitted | Internal settlement visibility for tenant-side marketplace work. |
 | Marketplace work packages | `/marketplace/work-packages` | loading, empty, error, denied, stale | Awarded execution bridge from contract to operational work packages. |
+<<<<<<< HEAD
 =======
 | Marketplace requests | `/marketplace/requests` | loading, empty, no match, error, denied | Request list with offer counts, a side panel with the lowest offer, and confirmed bulk sharing and closing of own requests. |
 | Marketplace request create | `/marketplace/requests/new` | loading, no kinds, error, denied, invalid fields, saved but not posted | Form built from the request-kind catalog; saves a draft or posts to a private pool or all partners. `?partner=` preselects a partner. |
@@ -480,6 +494,17 @@ Sources:
 | Workflow runs | `/workflows/runs` | loading, empty, error, denied | Portal workflow run inventory and filters. |
 | Workflow run detail | `/workflows/runs/:run_id` | loading, error, denied, stale | Tenant-level run diagnostics and actions. |
 | Trace detail | `/observability/trace/:correlation_id` | loading, error, denied | Correlation trace viewer. |
+=======
+| My reviews | `/workflows/tasks` | loading, empty, no match, error, denied | The Reviews screen opened on the person's own reviews. |
+| Duplicate workflows | `/workflows/overlaps` | loading, empty, no match, error, denied | Workflows with exactly the same steps; a tab of Templates. |
+| Templates | `/workflows/templates` | loading, empty, no match, error, denied | Workflow list with views for own, on, drafts and off. |
+| New template | `/workflows/templates/new` | loading, error, denied, submitted | Empty workflow or a copy of one (`?clone=:template_id`). |
+| Template | `/workflows/templates/:template_id` | loading, error, not found, denied, read-only, submitted | Ordered steps with a step panel, flow view, what starts it, its runs, duplicates, test run and status change with a reason. |
+| When workflows run | `/workflows/bindings` | loading, empty, error, denied, read-only, submitted | Which workflow runs at each event, make your own or go back to the default; a tab of Templates. |
+| Runs | `/workflows/runs` | loading, empty, no match, error, denied | Runs with failed, running and done views, and try again. |
+| Run | `/workflows/runs/:run_id` | loading, error, denied | Steps in order, files, and run again. |
+| Trace | `/observability/trace/:correlation_id` | loading, empty, error, denied | Everything recorded for one request as one list, with a problems view. |
+>>>>>>> origin/claude/portal-workflows
 | Auth callback | `/auth/callback` | loading, error | Redirect target from identity provider callback. |
 | Sign-out | `/auth/sign-out` | loading, error | Terminates active session and redirect flow. |
 | UI event endpoint | `/api/ui-event` (`POST`) | loading, error | Batch/event telemetry ingress with request id propagation. |
@@ -488,10 +513,14 @@ Sources:
 | Resource view | `/resources/:resource` | loading, empty, error, denied, stale | Generic registry-driven resource workspace; shipment resources surface the shared `shipments.print_labels` bulk action, workflow-backed `shipments.delete` / `shipments.reschedule` cohort actions, and the guarded `shipments.update_geocode` single-shipment action through the canonical command registry. |
 | Shipments list | `/resources/shipments` | loading, empty, error, denied, stale | Shipment inventory and list workspace; the shipment wrapper adds one identifier search entrypoint for shipment ID, tracking/order references, phone, and capability-gated correlation IDs, while bulk/detail print still uses the shared `shipments.print_labels` command, shipment cohort delete/reschedule flow through `ui_execute_shipment_batch_operation_v1`, the guarded `shipments.update_geocode` action keeps Console and Portal on one canonical manual-fix path, and shipment detail exposes the canonical timeline plus signed POD asset download links sourced from `shipment_actions` + `artifact_links`. |
 <<<<<<< HEAD
+<<<<<<< HEAD
 | Shipment create resource | `/resources/shipments/new` | loading, error, denied, submitted, exists, unconfirmed | New shipment for senders and client admins (`shipments.create`) and staff (`shipments.write`): recipient, address, service, cash on delivery and reference. Staff also pick the sender and, under More options, set client, type, status, numbers and coordinates. A repeated reference links to the first shipment. After a lost reply it can be sent again only with a reference. |
 =======
 | Shipment create resource | `/resources/shipments/new` | loading, error, denied, submitted | Tenant shipment-create resource surface. |
 >>>>>>> origin/claude/portal-marketplace
+=======
+| Shipment create resource | `/resources/shipments/new` | loading, error, denied, submitted | Tenant shipment-create resource surface. |
+>>>>>>> origin/claude/portal-workflows
 | Warehouse transfers list | `/resources/warehouse_transfers` | loading, empty, error, denied, stale | Tenant warehouse transfer manifest inventory and transfer execution workspace. Detail and bulk actions now include `warehouse_transfers.dispatch`, which starts the canonical transfer workflow through `ui_execute_warehouse_transfer_dispatch_v1`, plus `warehouse_transfers.scan_departure` and `warehouse_transfers.scan_arrival`, which record the load/unload checkpoint scans and complete the active dispatch/receive task through `ui_execute_warehouse_transfer_checkpoint_v1`. |
 | Warehouse transfer create resource | `/resources/warehouse_transfers/new` | loading, error, denied, submitted | Tenant warehouse transfer manifest-create surface. |
 
@@ -521,6 +550,9 @@ Sources:
 - No implemented console or portal route is omitted from this matrix.
 - No `TODO` placeholder routes were found in route entry points under `apps/console/app` and `apps/portal/app`.
 <<<<<<< HEAD
+<<<<<<< HEAD
 >>>>>>> origin/claude/portal-create
 =======
 >>>>>>> origin/claude/portal-marketplace
+=======
+>>>>>>> origin/claude/portal-workflows
