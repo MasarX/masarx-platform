@@ -374,6 +374,19 @@ function clearLiveBootMetadataCache(): void {
   liveMetadataPending.clear();
 }
 
+/** Bumped when the signed-in user changes, so a read started for the previous user is not stored. */
+let liveMetadataGeneration = 0;
+
+/** Drops everything cached for the signed-in user. Call it when the session ends or belongs to someone else. */
+export function resetLiveMetadataCache(): void {
+  liveMetadataGeneration += 1;
+  clearLiveBootMetadataCache();
+  liveMetadataCache.workflowTemplateIds = {};
+  liveMetadataCache.driverHoursOfService = {};
+  liveMetadataHydration = null;
+  liveMetadataHydrationFailed = false;
+}
+
 function shouldFailClosedLiveMetadata(): boolean {
   return hasConsoleLiveBackend() && liveMetadataHydrationFailed;
 }
@@ -6053,16 +6066,17 @@ function primeLiveMetadata<T>(
 ): void {
   if (!getSupabaseClient() || liveMetadataPending.has(cacheKey)) return;
   liveMetadataPending.add(cacheKey);
+  const generation = liveMetadataGeneration;
   void load()
     .then((value) => {
-      if (value !== null && value !== undefined) apply(value);
+      if (generation === liveMetadataGeneration && value !== null && value !== undefined) apply(value);
     })
     .catch(() => {
       // Synchronous helpers must preserve the seed/no-crash fallback. Async
       // query surfaces expose live errors through their own promises.
     })
     .finally(() => {
-      liveMetadataPending.delete(cacheKey);
+      if (generation === liveMetadataGeneration) liveMetadataPending.delete(cacheKey);
     });
 }
 
@@ -6305,6 +6319,7 @@ export async function hydrateConsoleLiveMetadata(): Promise<void> {
   if (!hasConsoleLiveBackend()) return;
   if (liveMetadataHydration) return liveMetadataHydration;
 
+  const generation = liveMetadataGeneration;
   liveMetadataHydration = (async () => {
     const [navigation, readRegistry, commandRegistry, settingsCategories, lookups] =
       await Promise.all([
@@ -6315,6 +6330,7 @@ export async function hydrateConsoleLiveMetadata(): Promise<void> {
         loadLiveLookupCatalog(),
       ]);
 
+    if (generation !== liveMetadataGeneration) return;
     if (readRegistry !== null && readRegistry !== undefined) setLiveReadRegistryCache(readRegistry);
     if (navigation !== null && navigation !== undefined) {
       setLiveNavigationCache(navigation);
@@ -6326,6 +6342,7 @@ export async function hydrateConsoleLiveMetadata(): Promise<void> {
     if (lookups !== null && lookups !== undefined) liveMetadataCache.lookups = lookups;
     liveMetadataHydrationFailed = false;
   })().catch((error) => {
+    if (generation !== liveMetadataGeneration) throw error;
     liveMetadataHydrationFailed = true;
     clearLiveBootMetadataCache();
     liveMetadataHydration = null;

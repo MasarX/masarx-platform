@@ -19,6 +19,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import * as ds from './data-source';
 import {
   getConsoleAuthClient,
@@ -194,6 +195,20 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
   }));
   const [liveScopeOverride, setLiveScopeOverride] = useState<Scope | null>(null);
 
+  // Cached rows belong to one user. The auth client reports sign-in and sign-out in every tab, so each tab drops
+  // its own caches when the session ends or belongs to someone else, and ignores a refresh started before that.
+  const queryClient = useContext(QueryClientContext);
+  const sessionUserId = useRef<string | null | undefined>(undefined);
+  const noteSessionUser = useCallback((userId: string | null) => {
+    if (sessionUserId.current === userId) return;
+    if (sessionUserId.current !== undefined) {
+      queryClient?.clear();
+      ds.resetLiveMetadataCache();
+      refreshSessionInFlight.current = null;
+    }
+    sessionUserId.current = userId;
+  }, [queryClient]);
+
   const refreshSession = useCallback(async () => {
     if (refreshSessionInFlight.current) {
       return refreshSessionInFlight.current;
@@ -211,9 +226,12 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
     }));
 
     const run = (async () => {
+      let startedFor = sessionUserId.current;
       try {
         const { data, error } = await client.auth.getSession();
         if (error) throw error;
+        noteSessionUser(data.session ? (data.session.user?.id ?? '') : null);
+        startedFor = sessionUserId.current;
         if (!data.session) {
           clearPersistedActiveTenantScopes();
           setLiveScopeOverride(null);
@@ -225,6 +243,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
           return;
         }
         const snapshot = await hydrateConsoleIdentity();
+        if (startedFor !== sessionUserId.current) return;
         setLiveScopeOverride(readPersistedActiveTenantScope(snapshot.user));
         setLiveIdentity({
           authStatus: 'authenticated',
@@ -232,6 +251,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
           snapshot,
         });
       } catch (error) {
+        if (startedFor !== sessionUserId.current) return;
         const needsMfa = isMfaRequired(error);
         setLiveScopeOverride(null);
         setLiveIdentity({
@@ -249,7 +269,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         refreshSessionInFlight.current = null;
       }
     }
-  }, [bump]);
+  }, [bump, noteSessionUser]);
 
   const value = useMemo<IdentityCtx>(() => {
     if (mockValue) {
@@ -390,7 +410,9 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
 
     void refreshSession();
     const { data } = client.auth.onAuthStateChange((_event, session) => {
-      if (_event === 'SIGNED_OUT' || !session) {
+      const ended = _event === 'SIGNED_OUT' || !session;
+      noteSessionUser(ended ? null : (session.user?.id ?? ''));
+      if (ended) {
         clearPersistedActiveTenantScopes();
         setLiveScopeOverride(null);
         setLiveIdentity({
@@ -406,7 +428,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
     return () => {
       data.subscription.unsubscribe();
     };
-  }, [mockValue, refreshSession]);
+  }, [mockValue, noteSessionUser, refreshSession]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
