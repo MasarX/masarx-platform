@@ -6,8 +6,7 @@ import { Client } from 'pg';
 import { AR_STRINGS, EN_STRINGS, formatFieldOpsReadbackState, type FieldOpsStrings, type LocaleCode } from '../../apps/fieldops/src/i18n';
 import { MOBILE_V2_KV_KEYS } from '../../apps/fieldops/src/mobile-v2-display-prefs';
 import { findMobileV2ItemById, parseMobileV2NavigationPayload } from '../../apps/fieldops/src/mobile-v2-navigation';
-import { capturePersistedStopVariants } from './helpers/persisted-stop-captures';
-import { tabBarColor } from './helpers/tab-bar-color';
+import { capturePersistedStopVariants, tabBarColor } from './helpers/persisted-stop-captures';
 
 const { connection, fieldopsPolicyCategories, fixtureDirectory, reason } = require('../../scripts/ci-hosted/fieldops-fixture.cjs');
 const { setFixtureUserPolicyCapabilities, withFixtureAdminContext } = require('../integration/helpers/tenant-utils');
