@@ -59,7 +59,7 @@ describe("Portal shipment address", () => {
   });
 
   it("reads the same rows as the list for the same address", () => {
-    expect(listRead(list)).toEqual({
+    expect(listRead(list, "2026-12-25")).toEqual({
       page: 2,
       sort: { key: "status", direction: "desc" },
       filters: buildListFilters({
@@ -137,20 +137,31 @@ describe("Portal home work", () => {
         (work) => work.key,
       ),
     ).toEqual(["cash", "settlements"]);
-    expect(workFor("sender", can("shipments.read", "tasks.read"))).toEqual([]);
+    const keys = (scope: string) =>
+      workFor(scope, can("shipments.read", "tasks.read")).map((work) => work.key);
+    expect(keys("sender")).toEqual(["late", "requests"]);
+    expect(keys("tenant")).toContain("late");
+    expect(keys("tenant")).not.toContain("requests");
   });
 
   it("opens each list on exactly the rows it counted", () => {
     const approvals = WORK.find((work) => work.key === "approvals")!;
-    expect(countFilters(approvals)).toEqual({
+    expect(countFilters(approvals, "2026-12-25")).toEqual({
       status: ["pending", "assigned"],
     });
     expect(workPath(approvals)).toBe(
       "/workflows/queue?f.status=pending,assigned",
     );
-    expect(countFilters(WORK.find((work) => work.key === "changes")!)).toEqual({
-      status: "open",
-    });
+    expect(
+      countFilters(WORK.find((work) => work.key === "changes")!, "2026-12-25"),
+    ).toEqual({ status: "open" });
+    const late = WORK.find((work) => work.key === "late")!;
+    expect(countFilters(late, "2026-12-25")).toEqual(
+      listRead(workPath(late).split("?")[1]!, "2026-12-25").filters,
+    );
+    expect(JSON.stringify(countFilters(late, "2026-12-25"))).not.toMatch(
+      /delivered|cancelled|return_to_origin/,
+    );
   });
 
   it("greets by the hour in the organization's time zone", () => {

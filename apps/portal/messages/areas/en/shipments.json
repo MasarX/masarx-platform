@@ -9,7 +9,8 @@
     "waiting": "Waiting",
     "moving": "On the way",
     "trouble": "Needs attention",
-    "delivered": "Delivered"
+    "delivered": "Delivered",
+    "late": "Late"
   },
   "columns": {
     "tracking": "Tracking number",

@@ -16,6 +16,8 @@
   "nothingWaiting": "Nothing to do right now.",
   "workFailed": "{count, plural, one {# count did not load.} other {# counts did not load.}}",
   "work": {
+    "late": "Late shipments",
+    "requests": "Open change requests",
     "unassigned": "Problems nobody has taken",
     "mine": "Problems assigned to you",
     "review": "Delivery problems to review",

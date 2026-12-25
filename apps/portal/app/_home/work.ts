@@ -1,15 +1,35 @@
+import type { ListRule } from "../_kit/workbench-state";
+import { lateRules } from "../resources/shipments/_parts/shipment-source";
+
 /** Work that waits for a person. The count and the list it opens use the same filter. */
 export type Work = {
   key: string;
   resource: string;
   capability: string;
   filters?: Record<string, string[]>;
+  /** Conditions a filter value cannot say, such as "before today". */
+  rules?: (today: string) => ListRule[];
   path: string;
-  /** Counted only for people who see the whole organization. */
-  staff?: true;
+  /** True: only for people who see the whole organization. False: only for senders and clients. */
+  staff?: boolean;
 };
 
 export const WORK: Work[] = [
+  {
+    key: "late",
+    resource: "shipment_directory",
+    capability: "shipments.read",
+    rules: lateRules,
+    path: "/resources/shipments?view=late",
+  },
+  {
+    key: "requests",
+    resource: "customer_shipment_changes",
+    capability: "shipments.read",
+    filters: { request_source: ["public_tracking"], status: ["open"] },
+    path: "/help",
+    staff: false,
+  },
   {
     key: "unassigned",
     resource: "unassigned_exceptions",
@@ -125,12 +145,16 @@ export function workFor(
   can: (capability: string) => boolean,
 ): Work[] {
   return WORK.filter(
-    (work) => can(work.capability) && (!work.staff || isStaff(scopeType)),
+    (work) => can(work.capability) && (work.staff === undefined || work.staff === isStaff(scopeType)),
   );
 }
 
 /** One value goes as text, several as a list: what ui_resource_metrics_v1 expects. */
-export function countFilters(work: Work): Record<string, string | string[]> {
+export function countFilters(
+  work: Work,
+  today: string,
+): Record<string, unknown> {
+  if (work.rules) return { type: "group", op: "and", rules: work.rules(today) };
   return Object.fromEntries(
     Object.entries(work.filters ?? {}).map(([key, values]) => [
       key,
@@ -141,7 +165,8 @@ export function countFilters(work: Work): Record<string, string | string[]> {
 
 /** Opens the list on the rows that were counted, using the list address every Portal list reads. */
 export function workPath(work: Work): string {
-  if (work.key === "offers") return work.path;
+  if (work.rules || work.key === "offers" || work.key === "requests")
+    return work.path;
   const query = Object.entries(work.filters ?? {})
     .map(
       ([key, values]) => `f.${key}=${values.map(encodeURIComponent).join(",")}`,
