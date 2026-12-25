@@ -4,8 +4,6 @@ const path = require('node:path');
 const os = require('node:os');
 const { assertDisposableCiEnvironment, assertDisposableCiDatabaseTarget, HOSTED_PORT_MIN,
   DISPOSABLE_VOLUME_PATTERN } = require('./db-ephemeral.cjs');
-const { stackEnvironment } = require('../ci/nightly-local.cjs');
-const { getJwtRole } = require('../utils/jwt.js');
 
 const suite = 'tests/integration/label/shipments-print-cloud-benchmark.test.js';
 const selection = ['--runTestsByPath', suite];
@@ -56,6 +54,9 @@ function benchmarkEnvironment(env, platform = process.platform) {
   const config = require('smol-toml').parse(fs.readFileSync(path.join(root, 'supabase', 'config.toml'), 'utf8'));
   const dbPort = config.db?.port;
   const apiPort = config.api?.port;
+  // Loaded here because ci-gate reads this file from a checkout that holds only scripts/ci-hosted.
+  const { stackEnvironment } = require('../ci/nightly-local.cjs');
+  const { getJwtRole } = require('../utils/jwt.js');
   const local = stackEnvironment({ DB_URL: env.DATABASE_URL, API_URL: env.SUPABASE_URL,
     ANON_KEY: env.SUPABASE_ANON_KEY, SERVICE_ROLE_KEY: env.SUPABASE_SERVICE_ROLE_KEY });
   assertDisposableCiDatabaseTarget(local.DATABASE_URL, dbPort, env, platform);
