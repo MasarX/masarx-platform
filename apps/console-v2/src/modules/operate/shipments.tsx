@@ -1125,6 +1125,13 @@ function shipmentLabelJobStatus(row: ShipmentLabelJobRow | null | undefined): st
   return value || 'unknown';
 }
 
+function shipmentLabelJobStatusLabel(row: ShipmentLabelJobRow | null | undefined, t: Translate): string {
+  const status = shipmentLabelJobStatus(row);
+  if (status === 'unknown') return t('lookupLabel.unknown');
+  const known = lookupRow('label_job_status', status) ?? lookupRow('label_render_job_status', status);
+  return known?.label ?? humanizeToken(status);
+}
+
 function shipmentLabelJobNeedsLiveRefresh(row: ShipmentLabelJobRow | null | undefined): boolean {
   const status = shipmentLabelJobStatus(row).toLowerCase();
   return Boolean(status) && !LABEL_JOB_TERMINAL_STATUSES.has(status);
@@ -2700,7 +2707,7 @@ export function ShipmentContextPanel({
   const directoryQuery = useResourceList<ShipmentDirectoryRow>(
     'shipment_directory',
     { filter: { id: shipmentId }, page_size: 1 },
-    { enabled: Boolean(shipmentId) && !directoryOverride },
+    { enabled: Boolean(shipmentId) },
   );
   const labelJobsBadgeQuery = useResourceList<ShipmentLabelJobRow>(
     'label_jobs',
@@ -2740,7 +2747,9 @@ export function ShipmentContextPanel({
   // Shared shipment drawer body for every operator surface that references a
   // shipment. This keeps related data in the current workflow instead of
   // forcing raw table pages or route jumps.
-  const directory = directoryOverride ?? directoryQuery.data?.rows?.[0] ?? null;
+  // The list row passed in fills the panel at once; the panel's own read replaces it, since the
+  // passed row stays as it was when the panel opened and would keep showing a replaced recipient.
+  const directory = directoryQuery.data?.rows?.[0] ?? directoryOverride ?? null;
   // Judged only once the directory row is in, so a loading panel never raises a false warning.
   const missingRecipient = !shipment.recipient_id && directory != null && !directory.recipient_label;
   const destinationLabel = directory?.destination_city ?? shipment.destination_city;
@@ -3122,7 +3131,7 @@ function LabelsTab({ shipment }: { shipment: Shipment }) {
       : t('shipments.labels.activeLabelReady')
     : t('shipments.labels.noActiveLabel');
   const latestJobChip = latestLabelJob
-    ? fill(t('shipments.labels.latestJobLatestlabeljob'), { latestLabelJob: String(humanizeToken(shipmentLabelJobStatus(latestLabelJob))) })
+    ? fill(t('shipments.labels.latestJobLatestlabeljob'), { latestLabelJob: shipmentLabelJobStatusLabel(latestLabelJob, t) })
     : t('shipments.labels.noLabelJob');
 
   const openLabelArtifact = async (
@@ -3386,7 +3395,7 @@ function LabelsTab({ shipment }: { shipment: Shipment }) {
         <DataTable
           columns={[
             { key: 'id', label: t('shipments.labels.job'), render: () => t('shipments.labels.labelJob') },
-            { key: 'status', label: t('shipments.common.status'), render: (_raw, row) => humanizeToken(shipmentLabelJobStatus(row)) },
+            { key: 'status', label: t('shipments.common.status'), render: (_raw, row) => shipmentLabelJobStatusLabel(row, t) },
             { key: 'purpose', label: t('shipments.labels.purpose'), render: (_raw, row) => humanizeToken(shipmentLabelJobPurpose(row)) },
             { key: 'target_type', label: t('shipments.labels.target'), render: (raw) => humanizeToken(raw) },
             { key: 'queued_at', label: t('shipments.labels.queued'), render: (_raw, row) => {

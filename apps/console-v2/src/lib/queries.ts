@@ -383,6 +383,9 @@ export function usePickupWaves<T extends Record<string, unknown> = Record<string
 export function usePickupFailures<T extends Record<string, unknown> = Record<string, unknown>>(filter?: unknown) {
   return useQuery({ queryKey: qk.pickups.failures(filter), queryFn: () => api.pickup_failures_list_v1<T>(filter) });
 }
+export function useReschedulePickup() {
+  return useMutation({ mutationFn: api.pickup_request_reschedule_v1 });
+}
 
 /**
  * REAUDIT INSIGHTS §D3 closure — facade renamed to `ui_get_trace_v1` to
@@ -578,6 +581,33 @@ export function useCommsChannel(shipmentId: string, enabled: boolean) {
   });
 }
 
+// A new recipient changes the shipment, its lists, the contact on open stops and the recipient records.
+export function useShipmentSetRecipient() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: api.ShipmentSetRecipientArgs) => api.shipment_set_recipient_v1(args),
+    onSuccess: async (data, args) => {
+      await Promise.all([
+        refreshShipmentOperationReadModels(qc, args.shipment_id, [
+          'recipient_directory',
+          'client_summary',
+          'route_stops',
+          'task_events',
+        ]),
+        refreshListAndResourceQueries(qc, ['recipients', 'tasks'], 'recipients', data.shipment.recipient_id),
+        refreshTaskQueries(qc),
+      ]);
+    },
+    // A refusal may mean the shipment moved on, so read again whether it can still be changed.
+    onSettled: (_data, _error, args) =>
+      qc.invalidateQueries({ queryKey: qk.shipmentOperationOptions(args.shipment_id), refetchType: 'active' }),
+  });
+}
+
+// W13-5 — operator-initiated comms attempt enqueue. Closes OPERATIONS D3 §3
+// (CommsTab "Send now" orphan-toast). Invalidates the shipment-scoped
+// `comms_attempts` registry so the drawer's Comms tab re-reads after enqueue
+// and reflects the new `queued` row.
 export function useEnqueueCommsAttempt() {
   const qc = useQueryClient();
   return useMutation({

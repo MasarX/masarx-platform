@@ -379,8 +379,10 @@ WITH barriers AS (SELECT unnest(ARRAY['public.comms_attempts'::regclass,'public.
 SELECT ok(bool_and(c.relrowsecurity AND c.relowner<>'ui_rpc_executor'::regrole
   AND EXISTS(SELECT 1 FROM pg_policy p WHERE p.polrelid=c.oid AND p.polname='ui_rpc_executor_trusted'
     AND p.polpermissive AND p.polcmd='*' AND p.polroles=ARRAY['ui_rpc_executor'::regrole::oid]
-    AND regexp_replace(pg_get_expr(p.polqual,p.polrelid),'\mpublic\.','','g')='(is_platform_user() OR ui_rpc_request_is_service_v1())'
-    AND pg_get_expr(p.polqual,p.polrelid)=pg_get_expr(p.polwithcheck,p.polrelid))
+    -- USING runs each session check once per statement as ( SELECT f() AS f); the checks themselves are pinned.
+    AND regexp_replace(regexp_replace(pg_get_expr(p.polqual,p.polrelid),'\mpublic\.','','g'),
+      '\( SELECT (\w+\(\)) AS \w+\)','\1','g')='(is_platform_user() OR ui_rpc_request_is_service_v1())'
+    AND regexp_replace(pg_get_expr(p.polwithcheck,p.polrelid),'\mpublic\.','','g')='(is_platform_user() OR ui_rpc_request_is_service_v1())')
   AND NOT EXISTS(SELECT 1 FROM pg_policy p WHERE p.polrelid=c.oid AND p.polcmd IN ('*','r')
     AND (0=ANY(p.polroles) OR 'ui_rpc_executor'::regrole::oid=ANY(p.polroles))
     AND p.polname<>'ui_rpc_executor_trusted'
