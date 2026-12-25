@@ -172,6 +172,7 @@
     "toShipments": "Shipments",
     "pickShipment": "Open a shipment first, then start the change from there.",
     "loadFailed": "We could not load the changes for this shipment.",
+    "notAllowed": "Your account cannot change shipments.",
     "what": "What do you want to change?",
     "notNow": "Not possible now",
     "optional": "optional",

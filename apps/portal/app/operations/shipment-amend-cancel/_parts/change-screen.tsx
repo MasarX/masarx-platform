@@ -19,7 +19,7 @@ type Props = {
 export function ChangeScreen({ action, shipmentId, options, problem, start }: Props) {
   const t = useTranslations("portal.changes.edit");
   const kit = useTranslations("portal.kit.list");
-  const { href } = usePortal();
+  const { can, href } = usePortal();
   const shipmentStatus = useShipmentStatus();
   if (!shipmentId) {
     return (
@@ -27,6 +27,16 @@ export function ChangeScreen({ action, shipmentId, options, problem, start }: Pr
         <PageHead title={t("title")} />
         <Card data-testid={`${testId}-missing-shipment`}>
           <Blank action={<ActionLink href={href("/resources/shipments")}>{t("toShipments")}</ActionLink>}>{t("pickShipment")}</Blank>
+        </Card>
+      </Screen>
+    );
+  }
+  if (!options && !can("shipments.write")) {
+    return (
+      <Screen narrow>
+        <PageHead title={t("title")} />
+        <Card data-testid={`${testId}-not-allowed`}>
+          <Blank action={<ActionLink href={href("/resources/shipments")}>{t("toShipments")}</ActionLink>}>{t("notAllowed")}</Blank>
         </Card>
       </Screen>
     );

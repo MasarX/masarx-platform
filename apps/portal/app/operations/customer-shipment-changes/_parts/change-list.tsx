@@ -81,7 +81,7 @@ export function ChangeList({ defaultView, path, testIdPrefix }: { defaultView: C
         ]}
         panel={(row) => (
           <>
-            <ChangeReview change={readChange(row)} testIdPrefix={testIdPrefix} />
+            <ChangeReview key={readChange(row).id} change={readChange(row)} testIdPrefix={testIdPrefix} />
             <ActionLink href={href(`${path}?id=${encodeURIComponent(readChange(row).id)}`)} kind="quiet" icon="list">{t("openFull")}</ActionLink>
           </>
         )}

@@ -28,7 +28,7 @@ export function ChangeDetail({ id, path, testIdPrefix }: { id: string; path: str
       <PageHead title={change?.tracking ? <bdi>{change.tracking}</bdi> : t("title")} status={outcome ? <Chip tone={outcome.tone}>{outcome.label}</Chip> : null} back={back} />
       {change ? (
         <Split
-          main={<Card><ChangeReview change={change} wide testIdPrefix={testIdPrefix} /></Card>}
+          main={<Card><ChangeReview key={change.id} change={change} wide testIdPrefix={testIdPrefix} /></Card>}
           side={can("support.read") ? <History id={id} /> : null}
         />
       ) : (

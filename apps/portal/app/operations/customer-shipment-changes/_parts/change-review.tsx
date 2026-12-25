@@ -25,7 +25,7 @@ export function useChangeWords() {
   }, [t]);
 }
 
-/** What the customer asked for next to what the shipment has now, and the decision. */
+/** What the customer asked for next to what the shipment has now, and the decision. Give it the request id as `key`. */
 export function ChangeReview({ change, wide = false, testIdPrefix }: { change: Change; wide?: boolean; testIdPrefix: string }) {
   const t = useTranslations("portal.changes.review");
   const kit = useTranslations("portal.kit.page");
@@ -43,13 +43,6 @@ export function ChangeReview({ change, wide = false, testIdPrefix }: { change: C
   const canReview = can("manual_review.resolve");
   const resolved = change.resolved || Boolean(done);
   const own = `${testIdPrefix}-review`;
-
-  React.useEffect(() => {
-    setNote("");
-    setError(null);
-    setDone(null);
-    setAsking(null);
-  }, [change.id]);
 
   const value = (field: string, raw: string) =>
     !raw ? <span className="text-ui-subtle">{kit("none")}</span> : field === "promised_delivery_date" ? format.date(raw) : raw;

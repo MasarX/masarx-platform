@@ -131,7 +131,7 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 | `/access-policy` | `AccessPolicyPage` (local wrapper) | `ui.me`, `ui.accessPolicy` | Y | Y | Y | Y | Suspense fallback via local wrapper. |
 | `/access-policy/request` | `AccessPolicyRequestPage` | `ui.me`, `ui.accessPolicy`, `ui.requestAccessPolicyChange` (server action) | Y | Y | X | Y | No explicit empty state. |
 | `/commands` | `CommandCatalogPage` | `fetchCommandRegistry`, `ui.me` | Y | Y | Y | Y | Same component as console variant. |
-| `/help` | Inline component (no shared UI) | None | N/A | N/A | N/A | Y | Static page. Uses only `t()` for i18n. No data fetching, no error/loading/empty states. |
+| `/help` | `Support` | `ui.listResource("customer_shipment_changes")` when signed in | Y | Y | Y | Y | Answers and open change requests. Works signed out. |
 | `/integrations/mappings` | `PortalMappingsPage` | None | N/A | N/A | N/A | Y | Portal mapping hub for starting new drafts and reopening persisted operation reports. Links to `/integrations/mappings/new` and the report resource index. |
 
 ### Operations
@@ -140,7 +140,7 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 |---|---|---|---|---|---|---|---|
 | `/operations/exceptions` | `RouteOperationsWorkspacePage` | `auth.getSession`, `ui.context`, `ui.readRegistry`, `fetchCommandRegistry`, `ui.dashboardMetrics` / `ui.listResource` | Y | Y | Y | Y | Same component as console. Warehouse intake holds, the B04 wrong-zone alias lane `wrong_zone_exceptions`, scan-review lanes, and UC114 NDR owner/SLA queues resolve here from the shared registry contract. |
 | `/operations/exceptions/[resource]` | `RouteOperationsWorkspacePage` | Same as above + `ResourcePage` delegation | Y | Y | Y | Y | Dynamic resource key. Includes `wrong_zone_exceptions`, `dispatch_exception_review`, `dispatch_exception_review_mine`, `unassigned_exceptions`, and `sla_deadline_alerts`; tenant resolution stays on this shared shell and submits canonical `resolution_action` selected from the `ndr_action` lookup category through `ui_execute_dispatch_exception_resolution_v1`. |
-| `/operations/shipment-amend-cancel` | `ShipmentAmendCancelPage` | `ui.rpc("shipment_amend_cancel_options_v1")`, `ui.rpc("shipment_amend_cancel_v1")` (server action) | Y | Y | Y | Y | Authenticated single-shipment amend/cancel workspace. Address defaults come from current shipment data or `shipment_operation_policy.address.default_country_code`. |
+| `/operations/shipment-amend-cancel` | `ChangeScreen` | `ui.rpc("shipment_amend_cancel_options_v1")`, `ui.rpc("shipment_amend_cancel_v1")` (server action) | Y | Y | Y | Y | Authenticated single-shipment amend/cancel workspace. Address defaults come from current shipment data or `shipment_operation_policy.address.default_country_code`. |
 | `/operations/pickups/requests` | `PickupRequestsPage` | `ui.me`, direct read of `public.pickup_requests`, `ui.rpc("create_pickup_request_v1")` (server action) | Y | Y | Y | Y | Custom hosted pickup request list/create page. Uses direct public-view reads because `ui_list_resource_v1` cannot target views. |
 | `/operations/pickups/waves` | `PickupWavesPage` | `ui.me`, direct read of `public.pickup_waves`, `ui.rpc("create_pickup_wave_v1")`, `ui.rpc("assign_pickup_wave_v1")` (server actions) | Y | Y | Y | Y | Custom hosted pickup wave list/create/assign page. Uses direct public-view reads because `ui_list_resource_v1` cannot target views. |
 | `/operations/pickups/failures` | `PickupFailuresPage` | `ui.me`, direct read of `public.pickup_failures` | Y | Y | Y | Y | Custom hosted pickup failure ledger. Uses direct public-view reads because `ui_list_resource_v1` cannot target views. |
@@ -178,7 +178,7 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 
 | Route Path | Component | RPCs Called | Loading | Error | Empty | Success | Notes |
 |---|---|---|---|---|---|---|---|
-| `/tracking` | `TrackingPage` | `ui.trackingRegistry` + delegates to `ResourcePage` when search active | Y | Y | Y | Y | No Suspense at page level. Error state for config load. Empty state when no search term entered. ResourcePage handles results. |
+| `/tracking` | `TrackShipments` | `ui.publicTrackingConfig`, `ui.trackingRegistry`; `ui.listResource`, `ui.getShipmentTimeline` after a search | Y | Y | Y | Y | One or more numbers, a card per shipment, and the numbers not found. |
 
 ### Observability (Portal-only)
 
@@ -210,7 +210,6 @@ All 75 routes now have loading coverage through local wrapper components or dire
 **Remaining minor gaps (by design):**
 - `/access-policy/request` (both apps) -- No explicit empty state (form is always shown)
 - `/workflows/templates/new` (both apps) -- No explicit empty state (create form is always rendered)
-- `/help` (portal only) -- Static page, no data fetching; loading/error/empty states are N/A
 - `/integrations/mappings` (portal only) -- Hub entrypoint with no direct data fetch; loading/error/empty states are N/A
 
 ### Console-only Routes (not in Portal)
@@ -242,7 +241,7 @@ All 75 routes now have loading coverage through local wrapper components or dire
 - `/marketplace/contracts/[id]` -- Marketplace contract room
 - `/marketplace/settlements` -- Marketplace settlement view
 - `/marketplace/work-packages` -- Marketplace work-package list
-- `/help` -- Static help page
+- `/help` -- Answers and open requests
 - `/tracking` -- Shipment/item tracking with search form
 - `/observability/trace/[correlation_id]` -- Trace viewer
 

@@ -79,8 +79,8 @@ export function readChange(row: ChangeRow) {
     reviewReason: text(metadata?.review_reason),
     applyError: record(metadata?.last_apply_error),
     lines,
-    /** The shipment has moved on since the customer asked. */
-    movedOn: lines.some((line) => line.current && line.current !== line.before),
+    /** The shipment holds neither the old nor the asked value: something else changed it. */
+    movedOn: lines.some((line) => line.current && line.current !== line.before && line.current !== line.asked),
     distance: fields.includes("address.map_pin") && from && to ? distanceKm(from, to) : null,
   };
 }

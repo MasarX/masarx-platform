@@ -15,6 +15,8 @@ type Lookup = { resource: string; filterKey: string };
 const testId = "portal-tracking";
 /** The last event needs one read per shipment, so a long paste shows status and day only. */
 const LATEST_FOR = 10;
+/** Numbers repeated back in the line above the results. */
+const SHOWN = 3;
 const STEPS = ["created", "picked", "moving", "delivered"] as const;
 const ENDED = new Set(["delivered", "cancelled", "returned", "return_to_origin"]);
 
@@ -171,8 +173,8 @@ export function TrackShipments({ lookup, initial, signedIn, handoff, consoleUrl 
           </div>
         </form>
       </Card>
-      <p role="status" className="sr-only" data-testid={`${testId}-query-readback`}>
-        {data && numbers.length ? t("readback", { count: data.rows.length, numbers: numbers.join(t("comma")) }) : ""}
+      <p role="status" className="break-words text-[13px] text-ui-subtle empty:-mb-4" data-testid={`${testId}-query-readback`}>
+        {data && numbers.length ? t("readback", { count: data.rows.length + data.more, numbers: numbers.slice(0, SHOWN).join(t("comma")) + (numbers.length > SHOWN ? "…" : "") }) : null}
       </p>
       {answer}
     </Screen>

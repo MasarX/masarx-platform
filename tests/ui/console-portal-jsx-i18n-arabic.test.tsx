@@ -54,9 +54,6 @@ jest.mock("../../apps/portal/app/_components/resource-page", () => ({ ResourcePa
 jest.mock("../../apps/console/app/_components/customer-shipment-changes-page", () => ({
   CustomerShipmentChangesPage: (p: ShellProps) => mockShell(p),
 }));
-jest.mock("../../apps/portal/app/_components/customer-shipment-changes-page", () => ({
-  CustomerShipmentChangesPage: (p: ShellProps) => mockShell(p),
-}));
 jest.mock("../../apps/console/app/automation/marketplace/_components/marketplace-page", () => ({
   MarketplacePublishLink: () => null,
 }));
@@ -99,7 +96,6 @@ import PortalNetworkPage from "../../apps/portal/app/marketplace/network/page";
 import PortalRequestsPage from "../../apps/portal/app/marketplace/requests/page";
 import PortalSettlementsPage from "../../apps/portal/app/marketplace/settlements/page";
 import PortalWorkPackagesPage from "../../apps/portal/app/marketplace/work-packages/page";
-import PortalTrackingRequestsPage from "../../apps/portal/app/operations/public-tracking-requests/page";
 import PortalTemplatesPage from "../../apps/portal/app/workflows/templates/page";
 import PortalMappingsPage from "../../apps/portal/app/integrations/mappings/page";
 
@@ -152,11 +148,9 @@ describe("Console and Portal pages in Arabic", () => {
     expect(screen.getByTestId("page-description")).toHaveTextContent(ar.marketplace.indexPages[key]);
   });
 
-  it.each([
-    ["Console", ConsoleTrackingRequestsPage],
-    ["Portal", PortalTrackingRequestsPage],
-  ])("localizes the %s public tracking requests introduction", async (_name, page) => {
-    await renderPage(page);
+  // The Portal list of the same requests is covered in portal-sender-service.test.tsx.
+  it("localizes the Console public tracking requests introduction", async () => {
+    await renderPage(ConsoleTrackingRequestsPage);
     expect(screen.getByTestId("page-description")).toHaveTextContent(ar.customerShipmentChanges.pendingReviewDescription);
   });
 
