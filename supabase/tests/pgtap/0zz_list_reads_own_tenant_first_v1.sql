@@ -110,7 +110,66 @@ SELECT is((SELECT count(*) FROM public.route_stops), 0::bigint, 'a user without 
 SELECT is((SELECT t.stop_count FROM public.route_run_stop_totals_v1(run) t), 0, 'and no route totals') FROM ids;
 RESET ROLE;
 
--- 5. A view that repeats an id keeps every row: the list falls back to one plain page.
+-- 5. Progress of a route: every way to record a result agrees with the stop's own closeout state.
+SELECT set_config('request.jwt.claims', '{}', TRUE);
+CREATE TEMP TABLE progress AS SELECT gen_random_uuid() AS stop, gen_random_uuid() AS shipment, n, metadata, outcome, canonical, action_outcome
+  FROM (VALUES
+    (1, '{"status":"done"}'::jsonb, NULL, NULL, NULL), (2, '{"status":"Held"}', NULL, NULL, NULL),
+    (3, '{"status":"rto"}', NULL, NULL, NULL), (4, '{"status":"cancelled"}', NULL, NULL, NULL),
+    (5, '{"status":"in_progress","delivery_completion":{"completion_kind":"full"}}', NULL, NULL, NULL),
+    (6, '{"delivery_completion":{"completion_kind":"partial"}}', NULL, NULL, NULL),
+    (7, '{}', 'not_delivered', 'delivery_failed', NULL), (8, '{}', 'not_delivered', 'in_transit', NULL),
+    (9, '{}', NULL, NULL, 'failed'), (10, '{"status":"pending"}', 'not_delivered', 'delivery_failed', NULL),
+    (11, '{"status":"mystery"}', NULL, NULL, NULL), (12, '{}', NULL, NULL, NULL)
+  ) cases(n, metadata, outcome, canonical, action_outcome);
+GRANT SELECT ON progress TO authenticated;
+INSERT INTO public.shipments(id, organization_id, client_id, tracking_number, service_type, status)
+  SELECT p.shipment, org, client, 'OWNPROGRESS-' || p.n, 'delivery', 'pending' FROM progress p, ids;
+INSERT INTO public.route_stops(id, organization_id, route_run_id, client_id, shipment_id, sequence_order, metadata)
+  SELECT p.stop, org, second_run, client, p.shipment, 100 + p.n, p.metadata FROM progress p, ids;
+INSERT INTO public.shipment_actions(organization_id, client_id, shipment_id, action_type, action_category, "timestamp", canonical_status, action_data)
+  SELECT org, client, p.shipment, 'status_update', 'delivery', now(), COALESCE(p.canonical, 'in_transit'),
+    jsonb_strip_nulls(jsonb_build_object('route_stop_id', p.stop, 'outcome', p.action_outcome,
+      'delivery_attempt', CASE WHEN p.outcome IS NOT NULL THEN jsonb_build_object('outcome', p.outcome) END))
+  FROM progress p, ids WHERE p.outcome IS NOT NULL OR p.action_outcome IS NOT NULL;
+CREATE TEMP TABLE open_run AS SELECT second_run AS run FROM ids;
+GRANT SELECT ON open_run TO authenticated;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.act_as(planner) FROM ids;
+SELECT is(t.closed_stop_count, 7, 'the seven recorded results count as closed')
+  FROM open_run, LATERAL public.route_run_stop_totals_v1(run) t;
+SELECT is(t.closed_stop_count, (SELECT count(*)::int FROM jsonb_array_elements(pg_temp.listed('route_stops', 'id', 200)->'items') i
+    WHERE i->>'route_run_id' = run::text AND i#>>'{metadata,closeout,state}' NOT IN ('open', 'unknown')),
+  'and the stop list calls the same stops closed') FROM open_run, LATERAL public.route_run_stop_totals_v1(run) t;
+SELECT is(t.loaded_stop_count, 0, 'no stop is loaded before a scan') FROM open_run, LATERAL public.route_run_stop_totals_v1(run) t;
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '{}', TRUE);
+INSERT INTO public.scan_events(organization_id, client_id, shipment_id, route_run_id, route_stop_id, barcode, scan_type, captured_at)
+  SELECT org, client, p.shipment, second_run, CASE WHEN p.n <> 2 THEN p.stop END, 'OWNPROGRESS-' || p.n, 'load', now()
+  FROM progress p, ids, generate_series(1, 2) WHERE p.n <= 2;
+INSERT INTO public.task_types(organization_id, key, name) SELECT org, 'route_stop_execute', 'Route stop' FROM ids;
+INSERT INTO public.tasks(organization_id, client_id, task_type_id, task_type_key, resource_type, resource_id, status, priority)
+  SELECT org, client, tt.id, tt.key, 'route_stop', p.stop, 'completed', 50
+  FROM progress p, ids, LATERAL (SELECT id, key FROM public.task_types WHERE key = 'route_stop_execute' AND organization_id = org) tt WHERE p.n IN (1, 12);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.act_as(planner) FROM ids;
+SELECT is((SELECT jsonb_build_array(i->'loaded_stop_count', i->'closed_stop_count')
+    FROM jsonb_array_elements(pg_temp.listed('route_run_directory')->'items') i WHERE i->>'id' = run::text), '[2, 8]',
+  'a finished task closes its stop, and each stop counts once') FROM open_run;
+SELECT pg_temp.act_as(driver) FROM ids;
+SELECT is((SELECT to_jsonb(t) FROM public.route_run_stop_totals_v1(run) t),
+  '{"stop_count": 0, "cod_total": 0, "loaded_stop_count": null, "closed_stop_count": null}',
+  'progress is null for a route the caller cannot read') FROM open_run;
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '{}', TRUE);
+UPDATE public.route_runs SET status = 'completed' WHERE id = (SELECT run FROM open_run);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.act_as(planner) FROM ids;
+SELECT is((SELECT jsonb_build_array(t.stop_count, t.loaded_stop_count, t.closed_stop_count) FROM public.route_run_stop_totals_v1(run) t),
+  '[13, null, null]', 'progress is null for a finished route') FROM open_run;
+RESET ROLE;
+
+-- 6. A view that repeats an id keeps every row: the list falls back to one plain page.
 CREATE VIEW public.qa_repeated_id_v1 WITH (security_invoker = true) AS
   SELECT s.id, s.organization_id, s.tracking_number, copy FROM public.shipments s, generate_series(1, 2) copy;
 GRANT SELECT ON public.qa_repeated_id_v1 TO authenticated, ui_rpc_executor;
@@ -128,7 +187,7 @@ SELECT pg_temp.act_as(planner) FROM ids;
 SELECT is(jsonb_array_length(pg_temp.listed('qa_repeated_id', 'tracking_number', 3)->'items'), 3, 'a page of repeated ids is still full');
 RESET ROLE;
 
--- 6. Public tracking finds a shipment by number alone.
+-- 7. Public tracking finds a shipment by number alone.
 SELECT has_index('public', 'shipments', 'idx_shipments_tracking_upper', 'shipments have an index on the tracking number alone');
 SELECT has_index('public', 'shipment_reference_numbers', 'idx_shipment_reference_numbers_value_upper', 'references have an index on the value alone');
 SELECT ok(NOT has_function_privilege('anon', 'public.route_run_stop_totals_v1(uuid)', 'EXECUTE'), 'anon cannot read route totals');

@@ -1,5 +1,5 @@
 -- Lists slowed down for every tenant as the platform grew, and some passed the request time limit.
--- Three causes, each fixed at its source. Rows, columns, access results and signatures do not change.
+-- Three causes, each fixed at its source. Rows, access results and existing columns do not change.
 --
 --   1. Views asked who the caller is, and what they may do, again for every row. PostgreSQL now
 --      answers those calls once per statement.
@@ -7,6 +7,9 @@
 --      The caller's own organization is now compared first, so the check runs on their rows only.
 --   3. Directory views computed labels and totals for all rows before showing one page. They now
 --      compute them per row, and public.ui_list_resource_v1 chooses the page before it reads them.
+--
+-- The route directory also gains loaded_stop_count and closed_stop_count, so the dispatch page no longer
+-- has to load every stop to draw progress.
 --
 -- Policy changes are limited to USING. Commands, roles and WITH CHECK stay as they were.
 -- New grants: EXECUTE on public.route_run_stop_totals_v1(uuid) to authenticated, service_role and
@@ -24,29 +27,73 @@ CREATE INDEX IF NOT EXISTS idx_shipments_tracking_upper
 CREATE INDEX IF NOT EXISTS idx_shipment_reference_numbers_value_upper
   ON public.shipment_reference_numbers (reference_value_upper) WHERE reference_value_upper IS NOT NULL;
 
--- Stops and cash total of one route. The directory read these from the full stop view, which
--- resolved the payment policy of every stop to add up one number.
+-- Stop count, cash total and progress of one route. The directory read the first two from the full
+-- stop view, which resolved the payment policy of every stop to add up one number.
+-- Progress is null for a finished route and for a route the caller cannot read. A closed stop follows
+-- workflow_handlers.route_stop_state_readback_v1 for a route that is not finished.
 CREATE OR REPLACE FUNCTION public.route_run_stop_totals_v1(p_route_run_id uuid)
-RETURNS TABLE(stop_count integer, cod_total numeric)
+RETURNS TABLE(stop_count integer, cod_total numeric, loaded_stop_count integer, closed_stop_count integer)
 LANGUAGE sql
 STABLE SECURITY DEFINER
 ROWS 1
 SET search_path TO 'public', 'extensions', 'pg_temp'
 SET row_security TO 'off'
 AS $function$
-  SELECT count(rs.id)::integer, COALESCE(sum(s.cod_amount), 0::numeric)
-  FROM (
+  WITH run AS MATERIALIZED (
     -- Check the caller once for the route, not once for every stop.
-    SELECT rr.id, rr.organization_id
+    SELECT rr.id, rr.organization_id,
+      lower(COALESCE(rr.status, '')) NOT IN ('completed', 'cancelled', 'canceled', 'closed') AS is_open
     FROM public.route_runs rr
     WHERE rr.id = p_route_run_id
       AND public.route_run_actor_can_read_v1(rr.organization_id, rr.id, rr.driver_user_id)
-    OFFSET 0
-  ) run
-  JOIN public.route_stops rs
-    ON rs.route_run_id = run.id AND rs.organization_id = run.organization_id
-  LEFT JOIN public.shipments s
-    ON s.id = rs.shipment_id AND s.organization_id = rs.organization_id;
+  ), stops AS MATERIALIZED (
+    SELECT rs.id, rs.organization_id, rs.client_id, rs.shipment_id, s.cod_amount, run.is_open,
+      NULLIF(lower(btrim(rs.metadata->>'status')), '') AS recorded_status,
+      rs.metadata #>> '{delivery_completion,completion_kind}' AS completion_kind
+    FROM run
+    JOIN public.route_stops rs
+      ON rs.route_run_id = run.id AND rs.organization_id = run.organization_id
+    LEFT JOIN public.shipments s
+      ON s.id = rs.shipment_id AND s.organization_id = rs.organization_id
+  ), load_scans AS MATERIALIZED (
+    SELECT DISTINCT se.route_stop_id, se.shipment_id
+    FROM run
+    JOIN public.scan_events se
+      ON se.route_run_id = run.id AND se.organization_id = run.organization_id
+      AND lower(COALESCE(se.scan_type, '')) = 'load'
+    WHERE run.is_open
+  )
+  SELECT count(st.id)::integer,
+    COALESCE(sum(st.cod_amount), 0::numeric),
+    CASE WHEN (SELECT is_open FROM run) THEN (count(*) FILTER (WHERE st.is_open AND (
+      st.id IN (SELECT ls.route_stop_id FROM load_scans ls WHERE ls.route_stop_id IS NOT NULL)
+      OR st.shipment_id IN (SELECT ls.shipment_id FROM load_scans ls
+        WHERE ls.route_stop_id IS NULL AND ls.shipment_id IS NOT NULL)
+    )))::integer END,
+    CASE WHEN (SELECT is_open FROM run) THEN (count(*) FILTER (WHERE st.is_open AND CASE
+      WHEN st.recorded_status IN ('done', 'delivered', 'failed', 'partial', 'held', 'rto', 'returned',
+        'skipped', 'canceled', 'cancelled') THEN TRUE
+      WHEN st.recorded_status IS NULL AND st.completion_kind IN ('full', 'partial') THEN TRUE
+      WHEN EXISTS (
+        SELECT 1 FROM public.tasks t
+        WHERE t.resource_type = 'route_stop' AND t.resource_id = st.id
+          AND t.organization_id = st.organization_id AND t.task_type_key = 'route_stop_execute'
+          AND lower(btrim(t.status)) IN ('completed', 'closed', 'resolved', 'done')
+      ) THEN TRUE
+      WHEN st.recorded_status IS NULL THEN COALESCE((
+        SELECT sa.action_data->>'outcome' IS NOT DISTINCT FROM 'failed'
+          OR (sa.delivery_attempt_outcome = 'not_delivered'
+            AND (sa.canonical_status = 'delivery_failed' OR sa.action_type = 'exception'))
+          OR sa.delivery_attempt_outcome IS NOT DISTINCT FROM 'failed'
+        FROM public.shipment_actions sa
+        WHERE sa.organization_id = st.organization_id AND sa.client_id = st.client_id
+          AND sa.shipment_id = st.shipment_id AND sa.action_data->>'route_stop_id' = st.id::text
+          AND (sa.delivery_attempt_outcome IS NOT NULL OR sa.action_data->>'outcome' IN ('delivered', 'failed', 'partial'))
+        ORDER BY sa.timestamp DESC, sa.created_at DESC, sa.id DESC
+        LIMIT 1), FALSE)
+      ELSE FALSE
+    END))::integer END
+  FROM stops st;
 $function$;
 REVOKE ALL ON FUNCTION public.route_run_stop_totals_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.route_run_stop_totals_v1(uuid) TO authenticated, service_role, ui_rpc_executor;
@@ -891,7 +938,9 @@ SELECT rr.id, rr.organization_id, rr.branch_id, rr.driver_user_id, rr.vehicle_id
   NULLIF(COALESCE(active_assignment.value -> 'partner'::text, '{}'::jsonb), '{}'::jsonb) AS partner_payload,
   COALESCE(NULLIF(active_assignment.value #>> '{partner,partner_name}'::text[], ''::text),
     NULLIF(active_assignment.value #>> '{partner,partner_id}'::text[], ''::text)) AS partner_name,
-  NULLIF(active_assignment.value ->> 'assignment_mode'::text, ''::text) = ANY (ARRAY['partner_fleet'::text, 'alternate_capacity_pool'::text]) AS is_partner_run
+  NULLIF(active_assignment.value ->> 'assignment_mode'::text, ''::text) = ANY (ARRAY['partner_fleet'::text, 'alternate_capacity_pool'::text]) AS is_partner_run,
+  stop_counts.loaded_stop_count,
+  stop_counts.closed_stop_count
 FROM api.route_runs rr
 -- One-row subqueries: PostgreSQL drops them when a query, such as a count, does not read them.
 LEFT JOIN LATERAL (
@@ -906,9 +955,79 @@ LEFT JOIN LATERAL (
 ) u ON true
 LEFT JOIN public.vehicles v ON v.id = rr.vehicle_id
 LEFT JOIN LATERAL (
-  SELECT max(totals.stop_count) AS stop_count, max(totals.cod_total) AS cod_total
+  SELECT max(totals.stop_count) AS stop_count, max(totals.cod_total) AS cod_total,
+    max(totals.loaded_stop_count) AS loaded_stop_count, max(totals.closed_stop_count) AS closed_stop_count
   FROM public.route_run_stop_totals_v1(rr.id) totals
 ) stop_counts ON true;
+
+-- The Console reads the directory through this view and its registry entry.
+CREATE OR REPLACE VIEW public.console_route_run_directory_read_v1 WITH (security_invoker = true) AS
+SELECT id,
+    organization_id,
+    branch_id,
+    driver_user_id,
+    vehicle_id,
+    status,
+    planned_date,
+    planned_start_at,
+    planned_end_at,
+    started_at,
+    ended_at,
+    public.console_v2_project_json_v1(metadata, '{"plan_id": true, "organization_id": true, "route_departure": {"confirmed_at": true}, "alternate_capacity": {"demand_class": true, "marketplace_request_id": true}}'::jsonb) AS metadata,
+    created_at,
+    updated_at,
+    run_display_id,
+    branch_label,
+    branch_code,
+    branch_type,
+    driver_label,
+    vehicle_label,
+    stop_count,
+    cod_total,
+    assignment_id,
+    assignment_status,
+    assignment_mode,
+    assignment_version,
+    assignment_assigned_at,
+    assignment_driver_user_id,
+    assignment_vehicle_id,
+    public.console_v2_project_json_v1(partner_payload, '{"partner_id": true, "partner_name": true}'::jsonb) AS partner_payload,
+    partner_name,
+    is_partner_run,
+    loaded_stop_count,
+    closed_stop_count
+   FROM public.v_route_run_directory;
+
+DO $registry$
+DECLARE
+  v_setting record;
+BEGIN
+  FOR v_setting IN
+    SELECT s.scope_type, s.scope_id, sv.value, sv.schema_version
+    FROM public.settings s
+    JOIN public.settings_versions sv ON sv.id = s.settings_version_id
+      AND sv.category = s.category AND sv.scope_hash = s.scope_hash
+    WHERE s.category = 'ui_read_registry'
+      AND ((s.scope_type = public.get_root_scope_type_key_v1() AND s.scope_id IS NULL) OR s.scope_type = 'tenant')
+      AND EXISTS (SELECT 1 FROM jsonb_array_elements(sv.value->'resources') r
+        WHERE r->>'key' = 'route_run_directory' AND jsonb_typeof(r->'select') = 'array'
+          AND NOT r->'select' @> '["loaded_stop_count", "closed_stop_count"]')
+    ORDER BY s.scope_id NULLS FIRST
+    FOR UPDATE OF s, sv
+  LOOP
+    PERFORM public.upsert_settings_value_v1('ui_read_registry', v_setting.scope_type, v_setting.scope_id,
+      jsonb_set(v_setting.value, '{resources}', (
+        SELECT jsonb_agg(CASE WHEN r->>'key' = 'route_run_directory' AND jsonb_typeof(r->'select') = 'array'
+          THEN jsonb_set(r, '{select}', ((r->'select') - 'loaded_stop_count' - 'closed_stop_count')
+            || '["loaded_stop_count", "closed_stop_count"]')
+          ELSE r END ORDER BY position)
+        FROM jsonb_array_elements(v_setting.value->'resources') WITH ORDINALITY AS entries(r, position))),
+      'migration:20261225161000_list_reads_own_tenant_first_v1.sql', v_setting.schema_version,
+      'Show loaded and closed stop counts in the route directory');
+  END LOOP;
+  DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_read_registry:%';
+END;
+$registry$;
 
 CREATE OR REPLACE VIEW public.route_stops_visible_v1 WITH (security_invoker = true) AS
  SELECT rs.id,
