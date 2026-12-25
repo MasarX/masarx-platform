@@ -2,6 +2,43 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
+-- FieldOps narrows the task list by task type in a rule tree. The list never declared that column,
+-- so the rule was ignored and every task was returned. Declare it wherever the list is configured.
+DO $registry$
+DECLARE
+  v_setting record;
+  v_next jsonb;
+BEGIN
+  FOR v_setting IN
+    SELECT s.scope_type, s.scope_id, s.cached_value AS value, sv.schema_version
+      FROM public.settings s
+      JOIN public.settings_versions sv ON sv.id = s.settings_version_id
+     WHERE s.category = 'ui_read_registry'
+       AND EXISTS (
+         SELECT 1 FROM jsonb_array_elements(s.cached_value->'resources') r
+          WHERE r->>'key' = 'tasks' AND r->>'read_relation' = 'api.tasks_controls_v1'
+            AND NOT (r->'select' ? 'task_type_key'))
+     FOR UPDATE OF s
+  LOOP
+    SELECT jsonb_agg(CASE
+        WHEN resource->>'key' = 'tasks' AND resource->>'read_relation' = 'api.tasks_controls_v1'
+             AND NOT (resource->'select' ? 'task_type_key')
+          THEN jsonb_set(jsonb_set(resource, '{select}', (resource->'select') || '["task_type_key"]'::jsonb),
+            '{filters}', COALESCE(resource->'filters', '[]'::jsonb)
+              || '[{"key":"task_type_key","column":"task_type_key","op":"eq"}]'::jsonb)
+        ELSE resource END ORDER BY ordinal)
+      INTO v_next
+      FROM jsonb_array_elements(v_setting.value->'resources') WITH ORDINALITY AS resources(resource, ordinal);
+
+    PERFORM public.upsert_settings_value_v1('ui_read_registry', v_setting.scope_type, v_setting.scope_id,
+      jsonb_set(v_setting.value, '{resources}', v_next),
+      'migration:20261225050200_ui_filter_tree_unknown_key_v1.sql', v_setting.schema_version,
+      'Declare the task type column of the task list');
+  END LOOP;
+  DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_read_registry:%';
+END;
+$registry$;
+
 CREATE OR REPLACE FUNCTION public.ui_read_caller_filter_sql_v1(p_filters jsonb, p_defs jsonb, p_projection_keys text[])
  RETURNS text
  LANGUAGE plpgsql
