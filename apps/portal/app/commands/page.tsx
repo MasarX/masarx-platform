@@ -23,7 +23,8 @@ export default portalPage(async ({ me, appBasePath, locale }) => {
     return {
       key: command.key,
       label: (arabic && command.label_ar?.trim()) || command.label?.trim() || command.key,
-      description: (arabic && command.description_ar?.trim()) || command.description?.trim() || "",
+      // An English sentence helps nobody reading Arabic; the name and what it needs still show.
+      description: (arabic ? command.description_ar : command.description)?.trim() || "",
       state: !hasCapability(capabilities, command.capability) ? "noPermission" : read === "unavailable" ? "unknown" : read !== "allowed" ? "noRead" : href ? "allowed" : "elsewhere",
       href: href ?? "",
       needs: command.capability ?? "",

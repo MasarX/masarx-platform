@@ -163,7 +163,7 @@ export function SettingsRequest({ categories, category, scopeType, scopeId, orga
                   })}
                 </select>
               </Field>
-              <Field label={t("appliesTo")} htmlFor={`${PREFIX}-scope-type`}>
+              <Field label={t("appliesTo")} htmlFor={`${PREFIX}-scope-type`} className={scopeType === "tenant" || scopeType === "global" || !scopeType ? "sm:col-span-2" : undefined}>
                 <select value={scopeType} disabled={chosen.scopes.length === 0 || busy} onChange={(event) => open({ scopeType: event.target.value, scopeId: event.target.value === "tenant" ? organizationId : "" })} className={fieldClasses} data-testid={`${PREFIX}-preview-scope-type`}>
                   {chosen.scopes.map((type) => <option key={type} value={type}>{words.scope(type)}</option>)}
                 </select>

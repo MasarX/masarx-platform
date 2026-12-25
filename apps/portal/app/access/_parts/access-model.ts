@@ -94,5 +94,4 @@ export function policyChanges(before: unknown, after: unknown) {
   return { ...diff, count };
 }
 
-
 export { normalizePolicy };

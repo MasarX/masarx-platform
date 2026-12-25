@@ -264,6 +264,8 @@ export function Designer({ searchParams, testIdPrefix: prefix }: DesignerProps) 
               ) : (
                 <ErrorBoundary fallback={<Blank action={<ActionButton onClick={() => setCode(true)}>{t("code")}</ActionButton>}>{t("failed.editor")}</Blank>}>
                   <React.Suspense fallback={<p role="status" className="py-24 text-center text-ui-muted">{t("loading")}</p>}>
+                    {/* A label is measured from its left edge in every language. */}
+                    <div dir="ltr" className="overflow-x-auto">
                     <LabelCanvas
                       formatNumber={format.number}
                       blocks={blocks}
@@ -278,6 +280,7 @@ export function Designer({ searchParams, testIdPrefix: prefix }: DesignerProps) 
                       onUndo={undo}
                       onRedo={redo}
                     />
+                    </div>
                   </React.Suspense>
                 </ErrorBoundary>
               )}

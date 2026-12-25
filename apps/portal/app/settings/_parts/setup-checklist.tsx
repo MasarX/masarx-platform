@@ -62,7 +62,7 @@ export function SetupChecklist({ setup, scopeType, scopeId, scopeLabel }: { setu
                     item.notes.map((note) => <p key={note.key} className="text-ui-muted">{t(`notes.${note.key}`, { count: note.count })}</p>)
                   )}
                 </div>
-                {item.total > 0 ? <Chip tone={item.notes.length ? "warning" : "success"}><bdi dir="ltr">{`${format.number(item.done)}/${format.number(item.total)}`}</bdi></Chip> : null}
+                {item.total > 0 && !(item.notes.length && item.done === item.total) ? <Chip tone={item.notes.length ? "warning" : "success"}><bdi dir="ltr">{`${format.number(item.done)}/${format.number(item.total)}`}</bdi></Chip> : item.notes.length ? <Chip tone="warning">{t("todo")}</Chip> : null}
                 {canFix ? (
                   <ActionLink href={href(fix.path)} kind={index === 0 && item.notes.length ? "main" : "line"} aria-label={t("openNamed", { name: t(`items.${item.key}.title`) })}>
                     {t(item.key === "settings" ? "change" : "open")}

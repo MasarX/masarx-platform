@@ -32,6 +32,8 @@ export function useAccessWords() {
       },
       scope: (type: string | null | undefined, name?: string | null) => {
         const known = type && t.has(`scopes.${type}`) ? t(`scopes.${type}`) : type ? readable(type) : "";
+        // The name of the organization already says it is the whole organization.
+        if (type === "tenant" && name) return name;
         return name ? t("scopeNamed", { scope: known, name }) : known;
       },
     };
