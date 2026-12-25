@@ -11,6 +11,7 @@ const messages: CatalogShape<typeof English> = {
       inviteExpired: 'انتهت صلاحية دعوة وحدة التحكم هذه. اطلب من المسؤول إرسال دعوة جديدة.',
       accountSuspended: 'حسابك في وحدة التحكم موقوف. تواصل مع المسؤول.',
       inviteAcceptFailed: 'تعذّر قبول دعوة وحدة التحكم',
+      linkForAnotherAccount: 'هذا الرابط لحساب مختلف. سجّل الخروج من وحدة التحكم، ثم افتح الرابط مرة أخرى.',
     },
     authCallback: {
       unableToComplete: 'تعذّر إكمال تسجيل الدخول',
@@ -18,6 +19,10 @@ const messages: CatalogShape<typeof English> = {
       loadingTitle: 'جارٍ إكمال تسجيل الدخول',
       loadingHint: 'يرجى الانتظار بينما تتحقق وحدة التحكم من جلستك.',
       backToSignIn: 'العودة إلى تسجيل الدخول',
+      confirmTitle: 'تأكيد حسابك',
+      confirmHint: 'سيسجّل هذا الرابط دخولك باسم {email}. تابع فقط إذا كان هذا حسابك.',
+      confirmAction: 'تسجيل الدخول',
+      confirmCancel: 'إلغاء',
       linkExpired: 'انتهت صلاحية هذا الرابط أو سبق استخدامه. اطلب من المسؤول رابطًا جديدًا، أو سجّل الدخول مرة أخرى.',
     },
     setPassword: {

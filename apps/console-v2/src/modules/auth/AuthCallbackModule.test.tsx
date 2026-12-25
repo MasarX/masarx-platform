@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 
 const authMocks = vi.hoisted(() => ({
   completeConsoleAuthCallback: vi.fn(async () => ({ access_token: 'tok' })),
+  readConsoleAuthLink: vi.fn(async (): Promise<unknown> => null),
 }));
 
 vi.mock('@/lib/auth', async () => {
@@ -11,6 +13,7 @@ vi.mock('@/lib/auth', async () => {
   return {
     ...actual,
     completeConsoleAuthCallback: authMocks.completeConsoleAuthCallback,
+    readConsoleAuthLink: authMocks.readConsoleAuthLink,
   };
 });
 
@@ -23,6 +26,7 @@ describe('modules/auth/AuthCallbackModule', () => {
 
   beforeEach(() => {
     authMocks.completeConsoleAuthCallback.mockReset().mockResolvedValue({ access_token: 'tok' });
+    authMocks.readConsoleAuthLink.mockReset().mockResolvedValue(null);
     localStorage.clear();
     origLocation = window.location;
     replaceFn = vi.fn();
@@ -63,6 +67,42 @@ describe('modules/auth/AuthCallbackModule', () => {
     );
     expect(refreshSession).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY)).toBeNull();
+  });
+
+  const link = { email: 'invitee@example.test', userId: 'synthetic', accessToken: 'a', refreshToken: 'r' };
+
+  it.each([
+    ['en', 'Confirm your account', 'Sign in'],
+    ['ar', 'تأكيد حسابك', 'تسجيل الدخول'],
+  ] as const)(
+    'shows the account of an emailed link and waits for the person (%s)',
+    async (locale, title, action) => {
+      authMocks.readConsoleAuthLink.mockResolvedValue(link);
+      const refreshSession = vi.fn(async () => {});
+      renderWithProviders(<AuthCallbackModule />, {
+        locale,
+        identity: { authStatus: 'unauthenticated', capabilities: [], refreshSession },
+      });
+
+      expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
+      expect(screen.getByText('invitee@example.test')).toBeInTheDocument();
+      expect(authMocks.completeConsoleAuthCallback).not.toHaveBeenCalled();
+      expect(refreshSession).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByRole('button', { name: action }));
+      await waitFor(() => expect(replaceFn).toHaveBeenCalledWith(`${origLocation.origin}/`));
+      expect(authMocks.completeConsoleAuthCallback).toHaveBeenCalledWith(link);
+    },
+  );
+
+  it('cancelling an emailed link starts no session', async () => {
+    authMocks.readConsoleAuthLink.mockResolvedValue(link);
+    renderWithProviders(<AuthCallbackModule />, {
+      identity: { authStatus: 'unauthenticated', capabilities: [], refreshSession: vi.fn(async () => {}) },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(replaceFn).toHaveBeenCalledWith('/login');
+    expect(authMocks.completeConsoleAuthCallback).not.toHaveBeenCalled();
   });
 
   it.each([

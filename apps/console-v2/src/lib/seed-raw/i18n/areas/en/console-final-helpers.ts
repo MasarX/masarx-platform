@@ -9,6 +9,8 @@ const messages = {
       inviteExpired: 'This Console invitation has expired. Ask your administrator for a new invitation.',
       accountSuspended: 'Your Console account is suspended. Contact your administrator.',
       inviteAcceptFailed: 'Unable to accept the Console invitation',
+      linkForAnotherAccount:
+        'This link is for a different account. Sign out of Console, then open the link again.',
     },
     authCallback: {
       unableToComplete: 'Unable to complete sign in',
@@ -16,6 +18,10 @@ const messages = {
       loadingTitle: 'Completing sign in',
       loadingHint: 'Please wait while Console verifies your session.',
       backToSignIn: 'Back to sign in',
+      confirmTitle: 'Confirm your account',
+      confirmHint: 'This link signs you in as {email}. Continue only if this is your account.',
+      confirmAction: 'Sign in',
+      confirmCancel: 'Cancel',
       linkExpired: 'This link has expired or was already used. Ask your administrator for a new one, or sign in again.',
     },
     setPassword: {

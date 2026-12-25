@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
 import { StateView } from '@/components/StateView';
 import {
@@ -7,8 +7,10 @@ import {
   completeConsoleAuthCallback,
   consumeConsoleAuthRedirect,
   navigateToConsoleAuthTarget,
+  readConsoleAuthLink,
+  type ConsoleAuthLink,
 } from '@/lib/auth';
-import { useT } from '@/lib/i18n';
+import { fillNodes, useT } from '@/lib/i18n';
 import { useIdentity } from '@/lib/identity';
 import { SetPassword } from './SetPassword';
 
@@ -28,33 +30,46 @@ export function AuthCallbackModule() {
   const [isRecovery] = useState(() => callbackParam('type') === 'recovery');
   const [linkExpired] = useState(() => callbackParam('error_code') === 'otp_expired');
   const [recoveryEmail, setRecoveryEmail] = useState<string | null>(null);
+  const [link, setLink] = useState<ConsoleAuthLink | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    async function complete() {
+  const complete = useCallback(
+    async (isActive: () => boolean, confirmedLink?: ConsoleAuthLink) => {
       try {
-        const session = await completeConsoleAuthCallback();
+        if (!confirmedLink) {
+          const unconfirmed = await readConsoleAuthLink();
+          if (!isActive()) return;
+          if (unconfirmed) {
+            setLink(unconfirmed);
+            return;
+          }
+        }
+        const session = await completeConsoleAuthCallback(confirmedLink);
         if (isRecovery) {
           // Drop the tokens from the address bar and history.
           window.history.replaceState(null, '', CONSOLE_AUTH_CALLBACK_PATH);
-          if (active) setRecoveryEmail(session?.user?.email ?? '');
+          if (isActive()) setRecoveryEmail(session?.user?.email ?? '');
           return;
         }
         await refreshSession();
-        if (!active || typeof window === 'undefined') return;
+        if (!isActive() || typeof window === 'undefined') return;
         navigateToConsoleAuthTarget(consumeConsoleAuthRedirect(), 'replace');
       } catch (e) {
-        if (active) {
+        if (isActive()) {
           const message = (e as Error)?.message?.trim();
           setError(message ? { message } : {});
         }
       }
-    }
-    void complete();
+    },
+    [isRecovery, refreshSession],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void complete(() => active);
     return () => {
       active = false;
     };
-  }, [isRecovery, refreshSession]);
+  }, [complete]);
 
   if (recoveryEmail !== null) return <SetPassword email={recoveryEmail} />;
 
@@ -64,6 +79,37 @@ export function AuthCallbackModule() {
       ? t('consoleFinal.authCallback.linkExpired')
       : error.message || fallbackError
     : null;
+
+  if (link && !error) {
+    return (
+      <main className="page" data-testid="auth-callback-module" style={{ padding: 24 }}>
+        <StateView
+          kind="empty"
+          title={t('consoleFinal.authCallback.confirmTitle')}
+          hint={fillNodes(t('consoleFinal.authCallback.confirmHint'), { email: <bdi>{link.email}</bdi> })}
+          action={
+            <div className="row">
+              <Button
+                label={t('consoleFinal.authCallback.confirmAction')}
+                kind="primary"
+                onClick={() => {
+                  setLink(null);
+                  void complete(() => true, link);
+                }}
+              />
+              <Button
+                label={t('consoleFinal.authCallback.confirmCancel')}
+                kind="ghost"
+                onClick={() => {
+                  window.location.replace(CONSOLE_LOGIN_PATH);
+                }}
+              />
+            </div>
+          }
+        />
+      </main>
+    );
+  }
 
   return (
     <main className="page" data-testid="auth-callback-module" style={{ padding: 24 }}>
