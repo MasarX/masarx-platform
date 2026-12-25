@@ -215,13 +215,6 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'shipments.create',          // Portal senders and client admins; console staff use shipments.write
   'agreements.read',           // see ALIAS_MAP for `service_offerings.read`
   'agreements.write',          // canonical for service_offerings + branches surfaces
-  // Surfaced by the Next.js Console. Console V2 hosts no automation marketplace module.
-  'automation_marketplace.install',
-  'automation_marketplace.manage_connections',
-  'automation_marketplace.publish',
-  'automation_marketplace.read',
-  'automation_marketplace.review',
-  'automation_marketplace.upgrade',
   'api_routes.read',           // backend ingress observability internal
   'baskets.read',              // marketplace baskets — internal
   'baskets.write',

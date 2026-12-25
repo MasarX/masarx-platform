@@ -61,6 +61,7 @@ const messages = {
       '/workflows/review-queue': 'Review queue',
       '/workflows/queue': 'Review queue',
       '/integrations/catalog': 'Integrations catalog',
+      '/integrations/automation': 'Automation marketplace',
       '/integrations/plugin-studio': 'Plugin studio',
       '/integrations/mapping': 'Intake mappings',
       '/integrations/health': 'Provider health',

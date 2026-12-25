@@ -334,3 +334,30 @@ describe('Next.js Console route inventory', () => {
     }
   });
 });
+
+describe('automation marketplace pages', () => {
+  it.each([
+    ['/automation/marketplace', '', '?view=browse'],
+    ['/automation/marketplace', '?id=listing-1&detail_open=1', '?view=browse&focus=listing-1'],
+    ['/automation/marketplace/listing-1', '', '?view=browse&focus=listing-1'],
+    ['/console/automation/marketplace/listing-1', '', '?view=browse&focus=listing-1'],
+    ['/automation/marketplace/connections', '', '?view=connections'],
+    ['/automation/marketplace/connections/manage', '?connection_id=connection-1&oauth_status=connected', '?view=connections&focus=connection-1'],
+    ['/automation/marketplace/install', '?listing_version_id=version-1&target_scope_type=tenant', '?view=browse&version=version-1'],
+    ['/automation/marketplace/installs', '', '?view=installed'],
+    ['/automation/marketplace/installs/manage', '?install_id=install-1', '?view=installed&focus=install-1'],
+    ['/automation/marketplace/publish', '', '?view=browse&action=new'],
+    ['/automation/marketplace/publish', '?listing_id=listing-1', '?view=browse&focus=listing-1'],
+    ['/automation/marketplace/reviews', '?id=review-1&detail_open=1', '?view=reviews&focus=review-1'],
+    ['/automation/marketplace/reviews/decide', '?review_id=review-1', '?view=reviews&focus=review-1'],
+  ])('opens %s%s on its view and record', (path, search, expected) => {
+    expect(resolveLegacyConsoleLocation(path, search)).toEqual({ to: '/integrations/automation', search: expected });
+  });
+
+  it('sends the older host to the V2 page that reads the record from the address', () => {
+    const redirects = buildLegacyConsoleHostRedirects('https://console.example.test');
+    const destination = (source: string) => redirects.find((entry) => entry.source === source)?.destination;
+    expect(destination('/automation/marketplace/:listing_id')).toBe('https://console.example.test/console/automation/marketplace/:listing_id');
+    expect(destination('/automation/marketplace/installs/manage')).toBe('https://console.example.test/console/automation/marketplace/installs/manage');
+  });
+});

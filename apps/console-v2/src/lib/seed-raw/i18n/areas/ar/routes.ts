@@ -61,6 +61,7 @@ const messages: CatalogShape<typeof English> = {
       '/workflows/review-queue': 'قائمة المراجعة',
       '/workflows/queue': 'قائمة المراجعة',
       '/integrations/catalog': 'فهرس التكاملات',
+      '/integrations/automation': 'سوق الأتمتة',
       '/integrations/plugin-studio': 'استوديو الإضافات',
       '/integrations/mapping': 'تحويلات الإدخال',
       '/integrations/health': 'صحّة المُوفّرين',

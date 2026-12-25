@@ -350,6 +350,76 @@ export const ui_read_registry = {
       { key: 'idempotency_key', label: 'Idempotency', mono: true },
     ],
   },
+  automation_asset_listings: {
+    relation: 'automation_asset_listings',
+    id_column: 'id',
+    capability_read: 'automation_marketplace.read',
+    capability_write: 'automation_marketplace.publish',
+    columns: [
+      { key: 'title', label: 'Listing' },
+      { key: 'publication_status', label: 'Status' },
+    ],
+  },
+  automation_asset_listing_versions: {
+    relation: 'automation_asset_listing_versions',
+    id_column: 'id',
+    capability_read: 'automation_marketplace.read',
+    capability_write: 'automation_marketplace.publish',
+    columns: [
+      { key: 'listing_version_no', label: 'Version' },
+      { key: 'publication_status', label: 'Status' },
+    ],
+  },
+  automation_asset_reviews: {
+    relation: 'automation_asset_reviews',
+    id_column: 'id',
+    capability_read: 'automation_marketplace.read',
+    capability_write: 'automation_marketplace.review',
+    columns: [
+      { key: 'review_status', label: 'Status' },
+      { key: 'submission_notes', label: 'Notes' },
+    ],
+  },
+  automation_asset_installs: {
+    relation: 'automation_asset_installs_read_v1',
+    id_column: 'id',
+    capability_read: 'automation_marketplace.read',
+    capability_write: 'automation_marketplace.install',
+    columns: [
+      { key: 'install_status', label: 'Status' },
+      { key: 'installed_at', label: 'Installed' },
+    ],
+  },
+  automation_asset_install_variables: {
+    relation: 'automation_asset_install_variables',
+    id_column: 'id',
+    capability_read: 'automation_marketplace.read',
+    capability_write: 'automation_marketplace.install',
+    columns: [
+      { key: 'variable_key', label: 'Value name' },
+      { key: 'value', label: 'Value' },
+    ],
+  },
+  automation_asset_install_bindings: {
+    relation: 'automation_asset_install_bindings',
+    id_column: 'id',
+    capability_read: 'automation_marketplace.read',
+    capability_write: 'automation_marketplace.install',
+    columns: [
+      { key: 'binding_key', label: 'Connection name' },
+      { key: 'binding_type', label: 'Type' },
+    ],
+  },
+  integration_connections: {
+    relation: 'integration_connections',
+    id_column: 'id',
+    capability_read: 'automation_marketplace.manage_connections',
+    capability_write: 'automation_marketplace.manage_connections',
+    columns: [
+      { key: 'name', label: 'Connection' },
+      { key: 'status', label: 'Status' },
+    ],
+  },
   integration_plugins: {
     relation: 'integration_plugins',
     id_column: 'id',
@@ -3950,6 +4020,13 @@ export const capabilities = [
   'integration_plugins.test',
   'integration_plugins.approve',
   'integration_plugins.activate',
+  // Automation marketplace (supabase/migrations/20261019023000_automation_marketplace_registry_v1.sql).
+  'automation_marketplace.read',
+  'automation_marketplace.publish',
+  'automation_marketplace.review',
+  'automation_marketplace.install',
+  'automation_marketplace.upgrade',
+  'automation_marketplace.manage_connections',
   // Wave 9 W9-2 — canonical provider_auth capability per
   // supabase/migrations/202601022113_access_control_policy_core.sql:221.
   // `provider_auth.read` gates the Credentials list/drawer reads; write

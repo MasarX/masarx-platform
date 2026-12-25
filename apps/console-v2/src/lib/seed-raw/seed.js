@@ -11,6 +11,7 @@ export * from './domain-routes.js';
 export * from './domain-tasks.js';
 export * from './marketplace.js';
 export * from './integrations.js';
+export * from './automation-marketplace.js';
 export * from './intake.js';
 export * from './mobile.js';
 export * from './labels.js';

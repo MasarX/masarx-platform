@@ -154,6 +154,7 @@ export const navigation = {
         // hazard: operators with the umbrella cap could pass the FE nav while
         // RLS denied the actual reads (empty-state instead of clean denial).
         { key: 'int-catalog', label: 'Plugin catalog', icon: 'grid', route: '/integrations/catalog', capability: 'integration_plugins.read' },
+        { key: 'int-automation', label: 'Automation marketplace', icon: 'zap', route: '/integrations/automation', capability: 'automation_marketplace.read' },
         // INTEGRATIONS P0 (Wave 12 W12-2) — 4-stage authoring loop wired to the
         // canonical `integration-plugin-studio` edge function (parse|infer|preview|save).
         // Capability nav-gate is `integration_plugins.write`, matching the
