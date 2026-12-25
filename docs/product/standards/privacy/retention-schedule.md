@@ -106,7 +106,7 @@ Restore into isolation with application access and outbound jobs disabled. Apply
 [attestation]: ../../../../supabase/migrations/202602061130_mobile_attestation_policy_and_ingest_enforcement_v1.sql
 [Android integrity]: ../../../../supabase/migrations/20261129133113_fieldops_android_integrity.sql
 [active role]: ../../../../supabase/migrations/202605102000_auth_set_active_role_v1.sql
-[reset intents]: ../../../../supabase/migrations/202604300340_force_password_reset_v1.sql
+[reset intents]: ../../../../supabase/migrations/20261225155100_forced_password_reset_v1.sql
 [revocation]: ../../../../supabase/migrations/20261225155000_session_revocation_takes_effect_v1.sql
 [device revocation]: ../../../../supabase/migrations/202604042130_b07_device_governance_ui_contract_v1.sql
 [UI events]: ../../../../supabase/migrations/202601162000_ui_event_log.sql

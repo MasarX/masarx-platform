@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 
 const authMocks = vi.hoisted(() => ({
@@ -87,5 +87,33 @@ describe('modules/auth/AuthCallbackModule', () => {
 
     await waitFor(() => expect(replaceFn).toHaveBeenCalledWith(`${origLocation.origin}/`));
     expect(localStorage.getItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY)).toBeNull();
+  });
+
+  it('ends a recovery link on the set-password screen and drops its tokens from the address', async () => {
+    window.location.href = `${origLocation.origin}/auth/callback#access_token=a&refresh_token=b&type=recovery`;
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+    const refreshSession = vi.fn(async () => {});
+
+    renderWithProviders(<AuthCallbackModule />, {
+      identity: { authStatus: 'unauthenticated', capabilities: [], refreshSession },
+    });
+
+    expect(await screen.findByTestId('set-password')).toBeInTheDocument();
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/auth/callback');
+    expect(replaceFn).not.toHaveBeenCalled();
+    expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it('explains an expired link in the reader language', async () => {
+    window.location.href = `${origLocation.origin}/auth/callback#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid`;
+    authMocks.completeConsoleAuthCallback.mockRejectedValue(new Error('Email link is invalid'));
+
+    renderWithProviders(<AuthCallbackModule />, {
+      identity: { authStatus: 'unauthenticated', capabilities: [] },
+      locale: 'ar',
+    });
+
+    expect(await screen.findByText(/انتهت صلاحية هذا الرابط/)).toBeInTheDocument();
+    expect(screen.queryByText(/Email link is invalid/)).toBeNull();
   });
 });

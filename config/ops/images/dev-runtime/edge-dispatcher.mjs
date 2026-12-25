@@ -53,6 +53,7 @@ const workerKeys = {
   'tenant-signup-review': [serviceRole],
   'tenant-user-invite': [serviceRole],
   'ui-resource-download': [serviceRole],
+  'user-password-reset': [serviceRole],
   'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN'],
 };
 

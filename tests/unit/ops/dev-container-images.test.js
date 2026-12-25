@@ -690,6 +690,7 @@ test('every enabled DEV Edge worker receives only its scoped runtime settings', 
     'tenant-signup-review': [serviceRole],
     'tenant-user-invite': [serviceRole],
     'ui-resource-download': [serviceRole],
+    'user-password-reset': [serviceRole],
     'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN'],
   };
   const common = {

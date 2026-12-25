@@ -9676,22 +9676,9 @@ export const ui_execute_user_device_revoke_v1 = /* @__PURE__ */ lazyAdapter(load
 
 // ----------- Identity / sessions (Phase E2) -----------
 //
-// Canonical write seam mirrors `public.revoke_session_v1(p_args jsonb)` per
-// supabase/migrations/202604280212_revoke_session_v1.sql. The RPC writes a
-// revocation INTENT row to `public.revocation_audit` (status='pending') and
-// emits `domain_events.session.revocation_requested`; the actual
-// auth.sessions termination is performed by an out-of-band edge worker
-// calling Supabase Admin API `auth.admin.signOut(user_id)`.
-//
-// Behavior:
-//   • Live (Supabase client present): routes through phaseC6Rpc which calls
-//     `client.rpc('revoke_session_v1', { p_args: args })`.
-//   • In-memory: synthesizes the canonical envelope (revocation_audit_id,
-//     correlation_id, status='pending') so the FE wiring is environment-only.
-//
-// In-memory mode also mutates the local `user_sessions` seed with pending
-// revocation evidence. This mirrors live backend readback and keeps the
-// visible row in place until the out-of-band termination worker completes.
+// `public.revoke_session_v1(p_args jsonb)` ends the auth session (or all sessions of the user) before it answers and
+// records it in `public.revocation_audit`. The session list keeps the ended session visible as revoked for an hour.
+// In-memory mode marks the local `user_sessions` seed the same way.
 export interface DataSourceRevokeSessionArgs extends Record<string, unknown> {
   target_user_id: string;
   session_id?: string | null;
@@ -9789,7 +9776,6 @@ export const reactivate_user_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapte
 
 export interface DataSourceForcePasswordResetArgs extends Record<string, unknown> {
   target_user_id: string;
-  email?: string;
   reason: string;
 }
 

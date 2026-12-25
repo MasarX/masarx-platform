@@ -1542,7 +1542,7 @@ function UsersDrawerBody({
           iconName="lock"
           kind="ghost"
           capability={CAP.USERS_MANAGE}
-          disabled={!canManage || pending}
+          disabled={!canManage || pending || isSuspended || isInvited}
           onClick={onForcePasswordReset}
         />
         {isInvited ? (
@@ -1865,17 +1865,27 @@ export function UsersModule() {
               disabled={!valid || forceResetMutation.isPending}
               onClick={() => {
                 forceResetMutation.mutate(
-                  { target_user_id: user.id, email: user.email, reason: reason.trim() },
+                  { target_user_id: user.id, reason: reason.trim() },
                   {
-                    onSuccess: () => {
+                    onSuccess: (result) => {
                       modal.close();
-                      pushToast(
-                        fill(t('platformUsers.forcePasswordResetConfirm.passwordResetStarted'), { email: String(user.email) }),
-                        'good',
-                      );
+                      if (result.email_sent === true) {
+                        pushToast(
+                          fill(t('platformUsers.forcePasswordResetConfirm.passwordResetSent'), { email: String(result.email ?? user.email) }),
+                          'good',
+                        );
+                      } else {
+                        pushToast(t('platformUsers.forcePasswordResetConfirm.passwordResetEmailFailed'), 'danger');
+                      }
                     },
-                    onError: (err: Error) =>
-                      pushToast(t('platformUsers.forcePasswordResetConfirm.passwordResetCouldNot'), 'danger'),
+                    onError: (err: Error) => {
+                      const key = err.message.includes('password_reset_rate_limited')
+                        ? 'passwordResetRateLimited'
+                        : err.message.includes('password_reset_not_recorded')
+                          ? 'passwordResetEmailFailed'
+                          : 'passwordResetCouldNot';
+                      pushToast(t(`platformUsers.forcePasswordResetConfirm.${key}`), 'danger');
+                    },
                   },
                 );
               }}
