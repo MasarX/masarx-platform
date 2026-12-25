@@ -26,6 +26,9 @@ const { createEdgeDbJwt, isJwtSignedWithSecret } = require('../ops/workspace/edg
 
 const downloadSigner = 'ui-resource-download';
 const labelRenderer = 'label-renderer';
+const publicTracking = 'public-shipment-tracking';
+// The delivery journey serves the landing site here. See tests/journey-e2e/apps.ts.
+const journeyLandingOrigin = 'http://127.0.0.1:3333';
 const DETERMINISTIC_LOOPBACK_AUTH_SEED = 'masarx-fieldops-disposable-loopback-fixture-v1:127.0.0.1:54321';
 
 function deterministicLoopbackJwtSecret() {
@@ -284,6 +287,11 @@ async function start(workdir, withDownloadSigner, requestedFunctions, { determin
         API_CALLER_DB_JWT: createEdgeDbJwt({
           secret: jwtSecret, role: 'edge_api_caller_role', ttlSec: 3600,
         }),
+      } : {}),
+      // Local QA mode accepts Cloudflare's public test token, and only from this origin.
+      ...(edgeFunctions.includes(publicTracking) ? {
+        PUBLIC_EDGE_LOCAL_QA_ENABLED: '1',
+        PUBLIC_EDGE_LOCAL_CORS_ALLOW_ORIGINS: journeyLandingOrigin,
       } : {}),
     } : {};
     const cliBaseEnv = { ...env, ...edgeEnv, SUPABASE_HOME: path.join(workdir, 'supabase-home') };

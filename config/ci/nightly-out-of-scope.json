@@ -77,6 +77,12 @@
     "suites": ["playwright.tenant-invite.config.ts", "test:e2e:tenant-invite"]
   },
   {
+    "name": "Whole-delivery journey",
+    "reason": "Each language needs its own Portal build and the public tracking function, which the hosted signed-in legs provide.",
+    "covered_by": "The signed-in browser job in the nightly hosted CI graph.",
+    "suites": ["playwright.journey.config.ts"]
+  },
+  {
     "name": "Hosted Edge smoke alias and QA cases",
     "reason": "Uses the disposable backend restored by the hosted database job.",
     "covered_by": "Database pgTAP in .github/workflows/public-ci.yml.",
