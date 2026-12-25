@@ -20,6 +20,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Sender scope | The signed-in sender sees its shipments and their linked recipients, origin and destination addresses and shipment actions. The fixture excludes another sender's linked rows. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 | Shipment recipient | `shipment_set_recipient_v1` needs `shipments.write` and the caller's shipment scope, plus `recipients.write` to create a recipient. It refuses `anon`, recipients of another tenant or client, recipients a sender cannot see, and shipments locked for amendment. | [Shipment recipient pgTAP][shipment-recipient] |
 | Pickup window | `pickup_request_reschedule_v1` needs `shipments.write` in the tenant of the request, as creating a pickup request does. It refuses `anon`, client and sender users, another tenant, requests that are no longer open, and requests in a wave that has started. | [Pickup reschedule pgTAP][pickup-reschedule] |
+| FieldOps writes | Rescheduling a stop needs the run's assigned driver with `tasks.read` and `tasks.complete`, or `routes.write` with both. A damage hold needs the assigned driver with `tasks.complete`, or `hold.write`, and a parcel of the tenant. A hold decision needs `hold.write`. An induction needs an active loader role with `tasks.read`. An incident may only name a stop of the tenant. Client and sender users are refused. | [FieldOps write access pgTAP][fieldops-write] |
 
 ## Operational data and privileged callers
 
@@ -71,6 +72,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [edge-registry]: ../../config/edge/functions.json
 [edge-registry-test]: ../../tests/unit/edge/functions-registry.test.js
 [fieldops-role]: ../../supabase/tests/pgtap/0zz_fieldops_active_role_check_845.sql
+[fieldops-write]: ../../supabase/tests/pgtap/0zz_fieldops_write_access_rules_v1.sql
 [geocoding-role]: ../../supabase/tests/pgtap/044a_geocoding_direct_role_access.sql
 [graphql]: ../../tests/integration/security/graphql-api-boundary.test.js
 [import-bucket]: ../../supabase/migrations/202603091150_tabular_import_runtime_tables_v1.sql
