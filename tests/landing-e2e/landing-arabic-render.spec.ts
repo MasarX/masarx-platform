@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const technicalTerms = /\b(?:MasarX|FieldOps|FastFleet|Webhooks?|SLA|SDK|JSON|XML|CSV|form-data|HTTP|3PL|ERP|OpenStreetMap|Overture Maps|EN)\b/g;
+const technicalTerms = /\b(?:FieldOps|FastFleet|Webhooks?|SLA|SDK|JSON|XML|CSV|form-data|HTTP|3PL|ERP|OpenStreetMap|Overture Maps|EN)\b/g;
 
 for (const [path, heading] of [
   ["/ar/", "كل توصيلة"],

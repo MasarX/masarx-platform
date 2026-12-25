@@ -159,6 +159,8 @@ a:focus-visible, summary:focus-visible, [tabindex="-1"]:focus-visible {
 .header-row { display: flex; align-items: center; gap: 32px; min-height: 64px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font: 600 19px/1 var(--font-title); }
 .brand:hover { text-decoration: none; }
+.brand-mark { flex: none; }
+.brand-name { white-space: nowrap; }
 .brand-mark { width: 32px; height: 32px; }
 .brand-mark rect, .joins-mark rect { fill: var(--route); }
 .brand-mark path, .joins-mark path { fill: none; stroke: var(--route-ink); stroke-width: 4.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -671,6 +673,7 @@ body.track-map-overlay-open { overflow: hidden; }
 }
 
 @media (max-width: 380px) {
+  .header .brand { gap: 8px; font-size: 16px; }
   .header-actions .btn { padding-inline: 6px; }
   [data-track-view="results"] .track-band { padding-block-end: 124px; }
   .track-reset { inset-block-end: 100%; inset-inline: 8px auto; }

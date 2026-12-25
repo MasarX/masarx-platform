@@ -9,8 +9,9 @@
       },
     },
     i18n: {
-      meta_title: { en: 'MasarX - Every delivery on one live map', ar: 'MasarX - كل توصيلة على خريطة حية واحدة' },
-      meta_description: { en: 'MasarX runs last-mile delivery from pickup to proof: orders, dispatch, drivers and customer tracking, in Arabic and English.', ar: 'تدير MasarX توصيل الميل الأخير من الاستلام إلى إثبات التسليم: الطلبات والتوزيع والسائقون وتتبع العملاء، بالعربية والإنجليزية.' },
+      brand_name: { en: 'MasarX', ar: 'مسار إكس' },
+      meta_title: { en: 'MasarX - Every delivery on one live map', ar: 'مسار إكس - كل توصيلة على خريطة حية واحدة' },
+      meta_description: { en: 'MasarX runs last-mile delivery from pickup to proof: orders, dispatch, drivers and customer tracking, in Arabic and English.', ar: 'تدير مسار إكس توصيل الميل الأخير من الاستلام إلى إثبات التسليم: الطلبات والتوزيع والسائقون وتتبع العملاء، بالعربية والإنجليزية.' },
       skip: { en: 'Skip to content', ar: 'تخطَّ إلى المحتوى' },
 
       nav_how: { en: 'How it works', ar: 'كيف تعمل' },
@@ -23,8 +24,8 @@
       nav_menu_aria: { en: 'Menu', ar: 'القائمة' },
       nav_primary_aria: { en: 'Primary', ar: 'التنقل الرئيسي' },
 
-      drivers_meta_title: { en: 'MasarX - Drive with MasarX', ar: 'MasarX - قُد مع MasarX' },
-      track_meta_title: { en: 'MasarX - Track your parcel', ar: 'MasarX - تتبع شحنتك' },
+      drivers_meta_title: { en: 'MasarX - Drive with MasarX', ar: 'مسار إكس - قُد مع مسار إكس' },
+      track_meta_title: { en: 'MasarX - Track your parcel', ar: 'مسار إكس - تتبع شحنتك' },
       track_meta_description: { en: 'See when your parcel arrives, change the day or address, and message the delivery team.', ar: 'اعرف موعد وصول شحنتك، وغيّر اليوم أو العنوان، وراسل فريق التوصيل.' },
       track_nav_home: { en: 'Home', ar: 'الرئيسية' },
       track_nav_lookup: { en: 'Lookup', ar: 'البحث' },
@@ -269,7 +270,7 @@
       track_contact_support_open_hint: { en: 'You have an open request. New messages are added to it.', ar: 'لديك طلب مفتوح. تُضاف الرسائل الجديدة إليه.' },
       track_contact_support_off_hint: { en: 'Support messages are not available for this shipment.', ar: 'رسائل الدعم غير متاحة لهذه الشحنة.' },
       track_contact_courier_label: { en: 'Courier', ar: 'المندوب' },
-      track_contact_courier_hint: { en: 'Sent through MasarX. The courier never sees your phone number.', ar: 'تُرسل عبر MasarX. لا يرى المندوب رقم هاتفك.' },
+      track_contact_courier_hint: { en: 'Sent through MasarX. The courier never sees your phone number.', ar: 'تُرسل عبر مسار إكس. لا يرى المندوب رقم هاتفك.' },
       track_contact_courier_off_hint: { en: 'Available while your shipment is out for delivery.', ar: 'متاح أثناء خروج شحنتك للتوصيل.' },
       track_contact_subject_label: { en: 'Subject (optional)', ar: 'الموضوع (اختياري)' },
       track_contact_message_label: { en: 'Message', ar: 'الرسالة' },
@@ -359,7 +360,7 @@
 
       faq_title: { en: 'Questions', ar: 'الأسئلة' },
       faq_q1: { en: 'How long does integration take?', ar: 'كم يستغرق التكامل؟' },
-      faq_a1: { en: 'It depends on your setup. Point your system at a MasarX webhook, map the fields, then check test events before the first real order.', ar: 'يعتمد على إعداداتك. وجّه نظامك إلى Webhook من MasarX، واربط الحقول، ثم تحقق من أحداث تجريبية قبل أول طلب حقيقي.' },
+      faq_a1: { en: 'It depends on your setup. Point your system at a MasarX webhook, map the fields, then check test events before the first real order.', ar: 'يعتمد على إعداداتك. وجّه نظامك إلى Webhook من مسار إكس، واربط الحقول، ثم تحقق من أحداث تجريبية قبل أول طلب حقيقي.' },
       faq_q2: { en: 'What data formats do you accept?', ar: 'ما الصيغ التي تقبلونها؟' },
       faq_a2: { en: 'JSON, XML, CSV and form data.', ar: 'JSON وXML وCSV وبيانات النماذج.' },
       faq_q3: { en: 'How does pricing work?', ar: 'كيف يعمل التسعير؟' },
@@ -426,7 +427,7 @@
       form_status_under_review: { en: 'Your request is under review.', ar: 'طلبك قيد المراجعة.' },
       form_response_time: { en: 'We typically respond within one business day.', ar: 'نرد عادةً خلال يوم عمل واحد.' },
 
-      drivers_title: { en: 'Drive with MasarX', ar: 'قُد مع MasarX' },
+      drivers_title: { en: 'Drive with MasarX', ar: 'قُد مع مسار إكس' },
       drivers_sub: { en: 'Apply once. We check your details, then send your next step by email.', ar: 'قدّم مرة واحدة. نراجع بياناتك ثم نرسل خطوتك التالية بالبريد.' },
       drivers_see_title: { en: 'How onboarding works', ar: 'كيف تعمل عملية الانضمام' },
       drivers_see_1: { en: 'Share your details, area and vehicle', ar: 'شارك بياناتك ونطاقك ومركبتك' },
@@ -512,7 +513,7 @@
 
       footer_docs: { en: 'Docs', ar: 'الوثائق' },
       footer_security: { en: 'Security', ar: 'الأمان' },
-      footer_copyright: { en: 'MasarX. All rights reserved.', ar: 'MasarX. جميع الحقوق محفوظة.' },
+      footer_copyright: { en: 'MasarX. All rights reserved.', ar: 'مسار إكس. جميع الحقوق محفوظة.' },
       footer_map_credit: { en: 'Hero map: © OpenStreetMap contributors, Overture Maps Foundation.', ar: 'خريطة الواجهة: © مساهمو OpenStreetMap ومؤسسة Overture Maps.' },
     },
   };

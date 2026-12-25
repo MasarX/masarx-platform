@@ -6,7 +6,6 @@ const { spawnSync } = require("child_process");
 
 const repoRoot = path.resolve(__dirname, "..", "..");
 const landingDir = path.join(repoRoot, "docs", "marketing", "landing-v2");
-const PRODUCT_NAME = "MasarX";
 
 function loadI18n() {
   const sandbox = { window: {} };
@@ -47,9 +46,8 @@ function buildLanding() {
 describe("landing accessible names come from the catalog", () => {
   const i18n = loadI18n();
 
-  test.each(["index.html", "track.html"])("%s: every aria-label except the product name has an EN and AR catalog key", (file) => {
-    const tags = openingTagsWithAriaLabel(fs.readFileSync(path.join(landingDir, file), "utf8"))
-      .filter(({ label }) => label !== PRODUCT_NAME);
+  test.each(["index.html", "track.html"])("%s: every aria-label has an EN and AR catalog key", (file) => {
+    const tags = openingTagsWithAriaLabel(fs.readFileSync(path.join(landingDir, file), "utf8"));
     expect(tags.length).toBeGreaterThan(0);
     for (const { tag, label } of tags) {
       const key = tag.match(/\sdata-i18n-aria="([^"]+)"/)?.[1];
@@ -59,7 +57,7 @@ describe("landing accessible names come from the catalog", () => {
     }
   });
 
-  test("built Arabic landing and tracking pages have no English accessible names apart from the product name", () => {
+  test("built Arabic landing and tracking pages have no English accessible names", () => {
     const outDir = buildLanding();
     const cases = [
       [path.join("ar", "index.html"), ["القائمة", "التنقل الرئيسي", "كيف تعمل عملية الانضمام"]],
@@ -68,7 +66,7 @@ describe("landing accessible names come from the catalog", () => {
     for (const [file, expected] of cases) {
       const labels = openingTagsWithAriaLabel(fs.readFileSync(path.join(outDir, file), "utf8")).map((t) => t.label);
       expect(labels).toEqual(expect.arrayContaining(expected));
-      expect(labels.filter((label) => label !== PRODUCT_NAME && /[A-Za-z]/.test(label))).toEqual([]);
+      expect(labels.filter((label) => /[A-Za-z]/.test(label))).toEqual([]);
     }
     const enLabels = openingTagsWithAriaLabel(fs.readFileSync(path.join(outDir, "index.html"), "utf8")).map((t) => t.label);
     expect(enLabels).toEqual(expect.arrayContaining(["Menu", "Primary", "How onboarding works"]));
