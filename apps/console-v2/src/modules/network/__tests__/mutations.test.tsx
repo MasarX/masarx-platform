@@ -30,7 +30,7 @@ describe('MarketplaceModule · Phase C2 mutation wiring', () => {
     const user = userEvent.setup();
     const awardSpy = vi.spyOn(apiMod, 'marketplace_award_offer_v1');
     renderWithProviders(<MarketplaceModule />, {
-      capabilities: ['marketplace.read', 'marketplace.write'],
+      capabilities: ['marketplace.read', 'marketplace_requests.read', 'marketplace_awards.write'],
     });
 
     // Wait for offers tab to load.
@@ -90,12 +90,15 @@ describe('MarketplaceModule · Phase C2 mutation wiring', () => {
     const user = userEvent.setup();
     const createSpy = vi.spyOn(apiMod, 'marketplace_request_create_v1');
     renderWithProviders(<MarketplaceModule />, {
-      capabilities: ['marketplace.read', 'marketplace.write'],
+      capabilities: ['marketplace.read', 'marketplace_requests.read', 'marketplace_requests.write'],
     });
 
     const newBtn = await screen.findByRole('button', { name: /New request/ });
     await user.click(newBtn);
-    const create = await screen.findByRole('button', { name: /Create request/ });
+    await user.type(await screen.findByLabelText('Title'), 'Friday vans');
+    await user.type(screen.getByLabelText('Route'), 'RUH');
+    await user.type(screen.getByLabelText('Service day'), '2027-01-05');
+    const create = await screen.findByRole('button', { name: /Save draft/ });
     await user.click(create);
 
     await waitFor(() => {
@@ -112,7 +115,7 @@ describe('MarketplaceModule · Phase C2 mutation wiring', () => {
     const user = userEvent.setup();
     const refreshSpy = vi.spyOn(apiMod, 'marketplace_refresh_reputation_snapshot_v1');
     renderWithProviders(<MarketplaceModule />, {
-      capabilities: ['marketplace.read', 'marketplace.write'],
+      capabilities: ['marketplace.read', 'marketplace_participants.write'],
     });
     const refreshBtn = await screen.findByRole('button', { name: /Refresh reputation/ });
     await user.click(refreshBtn);

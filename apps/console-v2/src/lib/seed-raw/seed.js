@@ -311,6 +311,11 @@ export const dev_roles = [
       // access_control_policy_core grants on public.marketplace_offers /
       // marketplace_awards / marketplace_contracts / marketplace_requests.
       'marketplace.read', 'marketplace.write',
+      'marketplace_requests.read', 'marketplace_requests.write',
+      'marketplace_offers.read', 'marketplace_offers.write',
+      'marketplace_awards.write', 'marketplace_contracts.write',
+      'marketplace_work_packages.write',
+      'marketplace_participants.read', 'marketplace_participants.write',
       // Phase D5 — ops_admin owns the marketplace participant pre-approval
       // queue review (`/network/participant-applications`). Mirrors the
       // canonical resource registry capability split at
