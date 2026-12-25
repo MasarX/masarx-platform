@@ -43,6 +43,15 @@ export function buildMobileV2PreviewSyncQueue(): ReadonlyArray<MobileV2SyncEntry
       status: "sent" as const,
       retryCount: 1,
     }),
+    // #2200: "failed" is a non-retriable (dead) write, so the showcase shows "Clear dead".
+    Object.freeze({
+      id: "sq-5",
+      kind: "stop.update" as const,
+      stopId: "MX-2026-04421-000",
+      atMs: now - 18 * 60_000,
+      status: "failed" as const,
+      retryCount: 5,
+    }),
   ]);
 }
 

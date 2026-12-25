@@ -657,6 +657,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
                 {section.items.map((item) => (
                   <Pressable
                     key={item.id}
+                    testID={`mobile-v2-menu-${item.id}`}
                     onPress={() => {
                       suppressRestoreFocus();
                       onSelectItem(item);

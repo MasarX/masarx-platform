@@ -23,6 +23,7 @@ import * as Device from "expo-device";
 import * as Location from "expo-location";
 import * as Network from "expo-network";
 import { confirmMobileV2Action } from "./mobile-v2-confirm";
+import { confirmMobileV2ClearDeadOutbox } from "./mobile-v2-outbox-clear-dead";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import type { MobileDisplayPolicy, MobileThemeMode } from "./mobile-shell-display";
@@ -472,6 +473,7 @@ import {
 import {
   MobileV2RpcProvider,
   buildMobileV2QueryClientOptions,
+  clearMobileV2DeadOutbox,
   drainMobileV2Outbox,
   getMobileV2SupabaseSchemaClient,
   isMobileV2ListLoading,
@@ -504,6 +506,7 @@ import {
   useFieldopsPickupsRpc,
   useFieldopsConfirmRouteDepartureMutation,
   useFieldopsReleaseHubPickupMutation,
+  useFieldopsRetryHubPickupCodeMutation,
   useFieldopsRecordLocationPingMutation,
   useFieldopsRecordRouteLoadScanMutation,
   useFieldopsLookupValues,
@@ -630,12 +633,14 @@ import {
   formatFieldOpsRoleSwitched,
   formatFieldOpsTemplate,
   getStrings,
+  hubPickupCodeErrorMessage,
   resolveFieldOpsTextDirection,
   resolveFieldOpsWorkRoleLabel,
   resolveLocaleCode,
   selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
+import { mobileV2RouteLoadScanFailureMessage } from "./mobile-route-load-refusal";
 
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
@@ -863,6 +868,16 @@ interface PreviewBodyProps {
    */
   readonly onManualSync?: () => void | Promise<MobileV2OutboxDrainResult | void | undefined>;
   /**
+   * #2200: true while the live outbox holds non-retriable ("dead") entries.
+   * The showcase reads its fixture rows instead.
+   */
+  readonly hasDeadOutboxEntries?: boolean;
+  /**
+   * #2200: reports each dead entry to the server and drops the accepted ones.
+   * The shell asks the driver to confirm first.
+   */
+  readonly onClearDeadOutbox?: () => Promise<{ readonly retained: number }>;
+  /**
    * Real driver shift state/action for the native shell. Omitted by the
    * showcase so preview remains visual-only.
    */
@@ -1003,9 +1018,21 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     ?? (isShowcase ? MOBILE_V2_PREVIEW_CONNECTIVITY : MOBILE_V2_UNKNOWN_CONNECTIVITY);
   const online = connectivity.online;
   const queueCount = connectivity.queueCount;
-  const outboxEntries = props.outboxEntries ?? (isShowcase ? MOBILE_V2_PREVIEW_MORE_OUTBOX : EMPTY_MOBILE_V2_OUTBOX);
-  const syncQueueEntries = props.syncQueueEntries
+  // #2200: the showcase fixtures mark their dead entries "failed"; a showcase
+  // "Clear dead" hides them, as the native shell's store clear removes them.
+  const [showcaseDeadCleared, setShowcaseDeadCleared] = React.useState(false);
+  const shownOutboxEntries = props.outboxEntries ?? (isShowcase ? MOBILE_V2_PREVIEW_MORE_OUTBOX : EMPTY_MOBILE_V2_OUTBOX);
+  const outboxEntries = isShowcase && showcaseDeadCleared
+    ? shownOutboxEntries.filter((entry) => entry.status !== "failed")
+    : shownOutboxEntries;
+  const shownSyncQueueEntries = props.syncQueueEntries
     ?? (isShowcase ? MOBILE_V2_PREVIEW_SYNC_QUEUE.queue : EMPTY_MOBILE_V2_SYNC_QUEUE);
+  const syncQueueEntries = isShowcase && showcaseDeadCleared
+    ? shownSyncQueueEntries.filter((entry) => entry.status !== "failed")
+    : shownSyncQueueEntries;
+  const hasDeadOutboxEntries = isShowcase
+    ? outboxEntries.some((entry) => entry.status === "failed")
+    : props.hasDeadOutboxEntries === true && props.onClearDeadOutbox !== undefined;
   const syncQueueConnectivity: MobileV2SyncConnectivity = connectivity.syncing
     ? "syncing"
     : online
@@ -1888,6 +1915,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const requestWithdrawMutation = useFieldopsRequestWalletWithdrawMutation();
   const submitHoldDecisionMutation = useFieldopsSubmitHoldDecisionMutation();
   const releaseHubPickupMutation = useFieldopsReleaseHubPickupMutation();
+  const retryHubPickupCodeMutation = useFieldopsRetryHubPickupCodeMutation();
   const markReturnReceivedMutation = useFieldopsMarkReturnReceivedMutation();
   const [pickupReadbackPending, setPickupReadbackPending] = React.useState(false);
   const submitKycDocMutation = useFieldopsSubmitKycDocMutation();
@@ -2719,6 +2747,33 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     }
     setToast({ id: `sync-${Date.now()}`, message: strings.outbox.manualSyncTriggeredToast, kind: "info" });
   }, [props, strings]);
+
+  // #2200: "Clear dead" confirms first, then drops non-retriable entries,
+  // as the older Outbox screen did. A dead departure entry stops blocking
+  // departure once it is cleared.
+  const clearDeadLock = React.useRef(false);
+  const [clearingDeadOutbox, setClearingDeadOutbox] = React.useState(false);
+  const onClearDeadOutbox = props.onClearDeadOutbox;
+  const handleClearDeadOutbox = React.useCallback((): void => {
+    confirmMobileV2ClearDeadOutbox({
+      copy: strings.outbox,
+      confirm: confirmMobileV2Action,
+      lock: clearDeadLock,
+      clear: async () => {
+        setClearingDeadOutbox(true);
+        try {
+          if (onClearDeadOutbox !== undefined) return await onClearDeadOutbox();
+          setShowcaseDeadCleared(true);
+          return { retained: 0 };
+        } finally {
+          setClearingDeadOutbox(false);
+        }
+      },
+      onRetained: () => {
+        setToast({ id: `outbox-clear-dead-err-${Date.now()}`, message: strings.outbox.clearDeadRetained, kind: "danger" });
+      },
+    });
+  }, [onClearDeadOutbox, strings]);
 
   // E12: POD proof writes target a real `route_stops` UUID — the
   // persisted key is `activeStopId`, which onTaskPress sets to the
@@ -5410,6 +5465,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             // `?v2=preview` showcase has no live outbox so it uses the
             // design-rehearsal fixture (visual baseline unchanged).
             outbox={outboxEntries}
+            onClearDead={hasDeadOutboxEntries ? handleClearDeadOutbox : undefined}
+            clearingDead={clearingDeadOutbox}
             deviceStateUnknownLabel={deviceStateUnknown ? strings.liveReads.deviceStateUnknown : undefined}
             userName={profile.name}
             userBadge={profile.badge}
@@ -5449,6 +5506,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             connectivity={syncQueueConnectivity}
             lastSyncMs={props.lastSyncMs ?? (isShowcase ? MOBILE_V2_PREVIEW_SYNC_QUEUE.lastSyncMs : null)}
             onFlushNow={handleManualSync}
+            onClearDead={hasDeadOutboxEntries ? handleClearDeadOutbox : undefined}
+            clearingDead={clearingDeadOutbox}
           />
         ) : hub.screen !== null ? hub.screen.body : activeTabId === "mobile-loader-today" ? (
           // F1 fix: the loader "Home" tab renders the REAL loader-today
@@ -5975,15 +6034,47 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               >
               <MobileV2HubPickupScreen
                 theme={ctx.theme}
+                locale={ctx.locale}
                 queue={remainingQueue}
                 activeId={activeId}
                 otp={hubPickupOtp}
-                onSelect={setHubPickupActiveId}
+                onSelect={(id) => {
+                  setHubPickupActiveId(id);
+                  setHubPickupOtp("");
+                }}
                 onOtpChange={setHubPickupOtp}
-                isBusy={releaseHubPickupMutation.isPending}
+                onRefreshQueue={() => { void hubPickupRpc.refetch(); }}
+                retryingCode={retryHubPickupCodeMutation.isPending}
+                releasing={releaseHubPickupMutation.isPending}
+                onRetryCode={(item) => {
+                  if (retryHubPickupCodeMutation.isPending || releaseHubPickupMutation.isPending) return;
+                  if (!online) {
+                    setToast({ id: `hp-offline-${Date.now()}`, message: strings.hubPickup.connectToRetry, kind: "danger" });
+                    return;
+                  }
+                  setHubPickupOtp("");
+                  retryHubPickupCodeMutation.mutate(item, {
+                    onSuccess: (queued) => setToast({
+                      id: `hp-retry-${Date.now()}`,
+                      message: queued ? strings.hubPickup.codeQueued : strings.hubPickup.retryFailed,
+                      kind: queued ? "info" : "danger",
+                    }),
+                    onError: (error) => setToast({
+                      id: `hp-retry-${Date.now()}`,
+                      message: hubPickupCodeErrorMessage(error, localeCode),
+                      kind: "danger",
+                    }),
+                    onSettled: () => { void hubPickupRpc.refetch(); },
+                  });
+                }}
                 onRelease={() => {
-                  if (activeId === null) return;
-                  if (!/^[0-9]{6}$/.test(hubPickupOtp)) {
+                  if (activeId === null || releaseHubPickupMutation.isPending) return;
+                  if (!online) {
+                    setToast({ id: `hp-offline-${Date.now()}`, message: strings.hubPickup.connectToRelease, kind: "danger" });
+                    return;
+                  }
+                  const code = normalizeFieldOpsDigits(hubPickupOtp);
+                  if (!/^[0-9]{6}$/.test(code)) {
                     setToast({
                       id: `hp-err-${Date.now()}`,
                       message: formatFieldOpsTemplate(strings.hubPickupScreen.enterCode, { digits: headerNumber(6) }, ctx.locale),
@@ -5992,7 +6083,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     return;
                   }
                   releaseHubPickupMutation.mutate(
-                    { p_queue_id: activeId, p_otp: hubPickupOtp },
+                    { p_queue_id: activeId, p_otp: code },
                     {
                       onSuccess: () => {
                         setHubPickupResolved((prev) => {
@@ -6007,13 +6098,19 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                           message: strings.hubPickupScreen.released,
                           kind: "success",
                         });
+                        void hubPickupRpc.refetch();
                       },
                       onError: (err) => {
+                        setHubPickupOtp("");
+                        const code = (err as Error & { code?: string }).code;
                         setToast({
                           id: `hp-err-${Date.now()}`,
-                          message: formatMobileV2UserError(err, strings.rpcErrors.pickupReleaseFailed, strings.routeReadAccess.title),
+                          message: code === "pickup_verification_denied" || code === "28000"
+                            ? strings.hubPickup.releaseDenied
+                            : formatMobileV2UserError(err, strings.hubPickup.releaseFailed, strings.routeReadAccess.title),
                           kind: "danger",
                         });
+                        void hubPickupRpc.refetch();
                       },
                     },
                   );
@@ -6950,7 +7047,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   } catch (err) {
                     setToast({
                       id: `route-load-err-${Date.now()}`,
-                      message: formatMobileV2UserError(err, strings.rpcErrors.routeScanFailed, strings.routeReadAccess.title),
+                      message: mobileV2RouteLoadScanFailureMessage(err, strings),
                       kind: "danger",
                     });
                   } finally {
@@ -8768,6 +8865,7 @@ function MobileV2NativeShellBody(props: {
           created_at: r.created_at,
           args: r.args,
           attempt_count: r.attempt_count,
+          last_error: r.last_error,
         }),
       );
     },
@@ -8786,6 +8884,18 @@ function MobileV2NativeShellBody(props: {
     () => projectMobileV2SyncQueueEntries(outboxRowsQuery.data ?? []),
     [outboxRowsQuery.data],
   );
+  // #2200: whether any non-retriable entry is held, beyond the 12 rows above.
+  // Under the "outbox-entries" key so every outbox refresh also refreshes it.
+  const deadOutboxQuery = useQuery<boolean>({
+    queryKey: ["mobile-v2", "native-shell", "outbox-entries", "dead"],
+    queryFn: async () => {
+      if (outbox?.list === undefined) return false;
+      return (await outbox.list({ status: ["dead"], limit: 1 })).length > 0;
+    },
+    enabled: outbox?.list !== undefined,
+    refetchInterval: 15_000,
+    initialData: false,
+  });
 
   const connectivity = React.useMemo<MobileV2Connectivity>(
     () =>
@@ -8797,7 +8907,7 @@ function MobileV2NativeShellBody(props: {
     [networkState, queueCountQuery.data, syncing],
   );
 
-  useMobileV2OutboxDrainer({ outbox, online: connectivity.online });
+  useMobileV2OutboxDrainer({ outbox, deviceId, online: connectivity.online });
 
   const pushDeviceEligible = isMobilePushDeviceEligible({
     platform: Platform.OS,
@@ -9045,6 +9155,7 @@ function MobileV2NativeShellBody(props: {
       const result = await drainMobileV2Outbox({
         supabase: rpcCtx.supabase,
         outbox,
+        deviceId,
         force: true,
         trigger: "manual",
         attestRpc: rpcCtx.attestRpc,
@@ -9059,8 +9170,25 @@ function MobileV2NativeShellBody(props: {
       setSyncing(false);
       void queueCountQuery.refetch();
       void outboxRowsQuery.refetch();
+      void deadOutboxQuery.refetch();
     }
-  }, [outbox, rpcCtx.onOutboxEntrySucceeded, rpcCtx.supabase, rpcCtx.attestRpc, rpcCtx.readSyncPolicy, queryClient, queueCountQuery, outboxRowsQuery]);
+  }, [outbox, deviceId, rpcCtx.onOutboxEntrySucceeded, rpcCtx.supabase, rpcCtx.attestRpc, rpcCtx.readSyncPolicy, queryClient, queueCountQuery, outboxRowsQuery, deadOutboxQuery]);
+
+  // #2200: an entry leaves the device once the server accepts its discard report.
+  const handleClearDeadOutbox = React.useCallback(async () => {
+    try {
+      return await clearMobileV2DeadOutbox({
+        supabase: rpcCtx.supabase,
+        store: localStores.outboxStore,
+        deviceId: connectivity.online ? deviceId : null,
+      });
+    } finally {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["mobile-v2", "native-shell", "outbox-count"] }),
+        queryClient.invalidateQueries({ queryKey: ["mobile-v2", "native-shell", "outbox-entries"] }),
+      ]);
+    }
+  }, [connectivity.online, deviceId, localStores.outboxStore, queryClient, rpcCtx.supabase]);
 
   const handleStartDriverShift = React.useCallback((): void => {
     if (shiftMutationInFlightRef.current || activeDriverShift !== null) {
@@ -9220,6 +9348,8 @@ function MobileV2NativeShellBody(props: {
       lastSyncMs={lastSyncMs}
       onSignOut={handleSignOut}
       onManualSync={handleManualSync}
+      hasDeadOutboxEntries={deadOutboxQuery.data === true}
+      onClearDeadOutbox={handleClearDeadOutbox}
       driverShift={driverShift}
       deviceId={deviceId}
       incidentCacheStore={props.incidentCacheStore}

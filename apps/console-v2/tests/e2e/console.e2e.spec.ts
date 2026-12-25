@@ -281,7 +281,10 @@ test('Configuration @live-readiness · settings request reaches the review queue
   await expect(form.getByRole('combobox')).toHaveValue('tenant');
   const value = { enabled: true };
   const reason = 'Enable the generated readiness policy';
-  await form.getByLabel('Proposed settings').fill(JSON.stringify(value));
+  const code = form.getByLabel('Proposed settings');
+  // The code box starts folded when the setting has its own controls.
+  if (!(await code.isVisible())) await form.getByText('Edit as code', { exact: true }).click();
+  await code.fill(JSON.stringify(value));
   await form.getByLabel('Reason for this change').fill(reason);
   const rpc = 'request_settings_change_v1';
   const [submission] = await Promise.all([

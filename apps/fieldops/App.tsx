@@ -71,6 +71,7 @@ import { createMobileUiClient, normalizeNavigation } from "@masarx/api/mobile";
 import { createMobileClient, createSupabaseExecutor } from "@masarx/auth/mobile";
 import { createFieldOpsLocationExecutor, verifyRouteLocationContext, type RouteLocationContext } from "./src/mobile-location-context";
 import { createRouteDepartureExecutor, enqueueRouteDeparture, routeDepartureQueueId, routeDepartureRequestState, ROUTE_DEPARTURE_RPC } from "./src/mobile-route-departure";
+import { clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection } from "./src/mobile-outbox-dead-clear";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import {
   createCacheKey,
@@ -1635,6 +1636,11 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   const [lastSyncSuccessAt, setLastSyncSuccessAt] = React.useState<string | null>(null);
   const [syncErrorCount, setSyncErrorCount] = React.useState(0);
 
+  const executeOutboxEntry = React.useMemo(
+    () => createFieldOpsOutboxEntryExecutor(client, () => getStoredDeviceId(storage)),
+    [client, storage],
+  );
+
   const syncMutation = useMutation({
     mutationFn: () =>
       syncCompletionOutbox(outbox, async (rpc, args, transport) => {
@@ -1644,8 +1650,9 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         }
         return executor(rpc, args, transport);
       }, cacheStore, () => resolveVerifiedCompletionScope(client), {
-        shouldRetry: (error) =>
-          isRetriableNetworkError(error) || isRetriableSupabaseError(error),
+        executeEntry: executeOutboxEntry,
+        shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection)
+          && (isRetriableNetworkError(error) || isRetriableSupabaseError(error)),
         onSucceeded: async (entry, result) => {
           if (entry.rpc === ROUTE_DEPARTURE_RPC) {
             queryClient.invalidateQueries({ queryKey: ["route", "execution-manifest"] });
@@ -3902,7 +3909,8 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           quality: 0.55,
           imageType: "jpg",
           base64: true,
-          skipProcessing: true,
+          // Public tracking strips EXIF, so proof photos need upright pixels at capture.
+          skipProcessing: !composerSupportsPod,
         })
       );
       if (captureEpoch !== composerCaptureEpoch.current) return;
@@ -3931,6 +3939,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     selectedLocaleMode,
     strings,
     composerSupportsEvidence,
+    composerSupportsPod,
     isCapturingComposerArtifact,
     registerComposerArtifact,
     requestComposerCameraPermission,
@@ -6413,6 +6422,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               syncing={syncMutation.isPending}
               diagnosticsEnabled={diagnosticsEnabled}
               onSync={() => syncMutation.mutate()}
+              onClearDead={() => clearDeadOutboxEntries(outboxStore, effectiveOnline ? deviceId : null, executor)}
             />
           ) : activeScreen === "scan" ? (
             <ScanScreen
@@ -6715,6 +6725,7 @@ function OutboxScreen({
   syncing,
   diagnosticsEnabled,
   onSync,
+  onClearDead,
 }: {
   strings: FieldOpsStrings;
   locale: MobileLocaleMode;
@@ -6724,6 +6735,7 @@ function OutboxScreen({
   syncing: boolean;
   diagnosticsEnabled: boolean;
   onSync: () => void;
+  onClearDead: () => Promise<{ retained: number }>;
 }) {
   const styles = useFieldOpsStyles();
   const queryClient = useQueryClient();
@@ -6746,52 +6758,51 @@ function OutboxScreen({
       try {
         await action();
       } catch {
-        Alert.alert("Clear failed", "Unable to clear outbox entries.");
+        Alert.alert(strings.outbox.clearDeadFailed, strings.outbox.clearDeadRetained);
       } finally {
+        queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
+        queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
         clearOutboxRef.current = false;
         setIsClearingOutbox(false);
       }
     },
-    []
+    [queryClient, strings.outbox]
   );
 
   const clearDead = React.useCallback(() => {
-    Alert.alert("Clear dead entries?", "This removes non-retriable entries from this device.", [
-      { text: "Cancel", style: "cancel" },
+    Alert.alert(strings.outbox.clearDead, strings.outbox.clearDeadConfirm, [
+      { text: strings.outbox.clearDeadCancel, style: "cancel" },
       {
-        text: "Clear",
+        text: strings.outbox.clearDead,
         style: "destructive",
         onPress: () => {
           void withOutboxClearLock(async () => {
-            await outboxStore.clear({ status: ["dead"] });
-            queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
-            queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
+            const { retained } = await onClearDead();
+            if (retained) Alert.alert(strings.outbox.clearDeadFailed, strings.outbox.clearDeadRetained);
           });
         },
       },
     ]);
-  }, [outboxStore, queryClient, withOutboxClearLock]);
+  }, [onClearDead, strings.outbox, withOutboxClearLock]);
 
-  const clearAll = React.useCallback(() => {
+  const clearQueued = React.useCallback(() => {
     Alert.alert(
-      "Clear outbox?",
-      "This removes queued actions from this device. Use only if instructed.",
+      strings.outbox.clearQueued,
+      strings.outbox.clearQueuedConfirm,
       [
-        { text: "Cancel", style: "cancel" },
+        { text: strings.outbox.clearDeadCancel, style: "cancel" },
         {
-          text: "Clear",
+          text: strings.outbox.clearQueued,
           style: "destructive",
           onPress: () => {
             void withOutboxClearLock(async () => {
-              await outboxStore.clear();
-              queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
-              queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
+              await outboxStore.clear({ status: ["queued", "failed", "in_flight", "succeeded"] });
             });
           },
         },
       ]
     );
-  }, [outboxStore, queryClient, withOutboxClearLock]);
+  }, [outboxStore, strings.outbox, withOutboxClearLock]);
 
   return (
     <View style={styles.screen}>
@@ -6833,7 +6844,7 @@ function OutboxScreen({
         />
         {diagnosticsEnabled ? (
           <Pressable
-            onPress={clearAll}
+            onPress={clearQueued}
             {...mobileActionAccessibility(strings.actionAccessibility.busy, syncing || isClearingOutbox, syncing || isClearingOutbox)}
             disabled={syncing || isClearingOutbox}
             style={({ pressed }) => [
@@ -6842,7 +6853,7 @@ function OutboxScreen({
               pressed && styles.navItemPressed,
             ]}
           >
-            <Text style={styles.secondaryButtonText}>Clear all</Text>
+            <Text style={styles.secondaryButtonText}>{strings.outbox.clearQueued}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -9160,6 +9171,9 @@ function RouteSurfaceDetailExtensions({
   );
   const { routeDepartureConfirmedAt } = routeManifestSnapshot(routeExecutionManifest);
   const routeManifest = React.useMemo(() => asRecord(routeExecutionManifest), [routeExecutionManifest]);
+  // record_scan_event_v1 accepts load scans only while the route is planned (#2186).
+  const routeLoadScanClosed = Boolean(routeDepartureConfirmedAt)
+    || (typeof routeManifest.route_run_status === "string" && routeManifest.route_run_status !== "planned");
   const parcelManifest = React.useMemo(() => parseRouteLoadManifest(routeManifest.load_manifest), [routeManifest]);
   const [routeLoadNote, setRouteLoadNote] = React.useState("");
   const [routeLoadSubmitting, setRouteLoadSubmitting] = React.useState(false);
@@ -9432,14 +9446,17 @@ function RouteSurfaceDetailExtensions({
             </View>
           </View>
           <RouteManifestReadback manifest={routeExecutionManifest} strings={strings} />
+          {routeLoadScanClosed ? (
+            <Text style={[styles.noticeSubtext, { marginTop: 8 }]}>{routeLoadStrings.scanClosed}</Text>
+          ) : null}
           <View style={[styles.screenActionsRow, { marginTop: 10 }]}>
             <Pressable
               onPress={onOpenRouteScan}
-              {...mobileActionAccessibility(interactionLocked ? strings.scan.drivingLocked : strings.actionAccessibility.busy, interactionLocked || isExecutingRouteAction, isExecutingRouteAction)}
-              disabled={interactionLocked || isExecutingRouteAction}
+              {...mobileActionAccessibility(interactionLocked ? strings.scan.drivingLocked : routeLoadScanClosed ? routeLoadStrings.scanClosed : strings.actionAccessibility.busy, interactionLocked || isExecutingRouteAction || routeLoadScanClosed, isExecutingRouteAction)}
+              disabled={interactionLocked || isExecutingRouteAction || routeLoadScanClosed}
               style={({ pressed }) => [
                 styles.actionButton,
-                (interactionLocked || isExecutingRouteAction) && styles.syncButtonDisabled,
+                (interactionLocked || isExecutingRouteAction || routeLoadScanClosed) && styles.syncButtonDisabled,
                 pressed && styles.navItemPressed,
               ]}
             >
@@ -9551,9 +9568,10 @@ function RouteSurfaceDetailExtensions({
                   />
                   <View style={[styles.screenActionsRow, { marginTop: 10 }]}>
                     <Pressable accessibilityRole="button" onPress={onOpenRouteScan}
-                      disabled={interactionLocked || routeLoadSubmitting}
+                      accessibilityHint={routeLoadScanClosed ? routeLoadStrings.scanClosed : undefined}
+                      disabled={interactionLocked || routeLoadSubmitting || routeLoadScanClosed}
                       style={({ pressed }) => [styles.actionButton, { minHeight: 48 },
-                        (interactionLocked || routeLoadSubmitting) && styles.syncButtonDisabled, pressed && styles.navItemPressed]}>
+                        (interactionLocked || routeLoadSubmitting || routeLoadScanClosed) && styles.syncButtonDisabled, pressed && styles.navItemPressed]}>
                       <Text style={styles.actionButtonText}>{routeLoadStrings.scan}</Text>
                     </Pressable>
                     <Pressable accessibilityRole="button" onPress={() => void submitRouteLoadAction({ action: "report_discrepancy" })}

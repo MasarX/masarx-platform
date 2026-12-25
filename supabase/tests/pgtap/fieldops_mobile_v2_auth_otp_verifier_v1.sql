@@ -11,7 +11,7 @@
 -- when the resolver context carries organization_id.
 --
 -- Assertions:
---   1) verify_fieldops_otp_v1 exists, SECDEF, granted to authenticated, not anon
+--   1) verify_fieldops_otp_v1 exists, SECDEF, callable by the sign-in wrapper
 --   2) verifier returns FALSE for non-6-digit input (format precondition)
 --   3) verifier returns FALSE when mobile_auth_policy.test_otp is null
 --      (default fail-closed posture)
@@ -30,7 +30,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(16);
+SELECT plan(19);
 
 -- ===========================================================================
 -- A) Existence + SECDEF + grants
@@ -50,31 +50,56 @@ SELECT ok(
 );
 
 SELECT ok(
-  EXISTS (
-    SELECT 1
-      FROM information_schema.role_routine_grants
-     WHERE specific_schema = 'public'
-       AND routine_name = 'verify_fieldops_otp_v1'
-       AND grantee = 'authenticated'
-       AND privilege_type = 'EXECUTE'
-  ),
-  'authenticated has EXECUTE on public.verify_fieldops_otp_v1'
+  NOT has_function_privilege('authenticated', 'public.verify_fieldops_otp_v1(text,text)', 'EXECUTE'),
+  'authenticated has no direct EXECUTE on the FieldOps OTP verifier'
 );
 
 SELECT ok(
-  NOT EXISTS (
-    SELECT 1
-      FROM information_schema.role_routine_grants
-     WHERE specific_schema = 'public'
-       AND routine_name = 'verify_fieldops_otp_v1'
-       AND grantee = 'anon'
-  ),
-  'anon does NOT have EXECUTE on public.verify_fieldops_otp_v1'
+  NOT has_function_privilege('anon', 'public.verify_fieldops_otp_v1(text,text)', 'EXECUTE'),
+  'anon has no direct EXECUTE on the FieldOps OTP verifier'
 );
 
 -- ===========================================================================
--- B) Verifier — format precondition
+-- B) Verifier — format precondition (authenticated FieldOps driver context)
 -- ===========================================================================
+
+DO $seed_auth_fixture$
+DECLARE
+  v_org UUID := gen_random_uuid();
+  v_driver UUID := gen_random_uuid();
+BEGIN
+  INSERT INTO public.organizations (id, name, slug)
+  VALUES (v_org, 'pgTAP OTP Verifier Org', 'pgt-otp-ver-' || substr(v_org::text, 1, 8))
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status)
+  VALUES (v_driver, v_org, 'pgt-otp-ver-' || substr(v_driver::text, 1, 8) || '@e.test', 'OTP Driver', 'driver', 'active')
+  ON CONFLICT DO NOTHING;
+
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], v_driver);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+  SELECT v_org, v_driver, r.id, v_driver
+    FROM public.rbac_roles r
+   WHERE r.organization_id = v_org
+     AND r.key = 'driver'
+  ON CONFLICT DO NOTHING;
+
+  -- Onboarding copies the policy to each new tenant. Remove that copy so these
+  -- checks read the global default.
+  DELETE FROM public.settings
+   WHERE category = 'mobile_auth_policy'
+     AND scope_type = 'tenant'
+     AND scope_id = v_org;
+
+  PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  PERFORM set_config(
+    'request.jwt.claims',
+    jsonb_build_object('sub', v_driver::text, 'role', 'authenticated', 'organization_id', v_org::text)::text,
+    true
+  );
+END;
+$seed_auth_fixture$;
 
 SELECT is(
   public.verify_fieldops_otp_v1('DRV-2041', 'abc'),
@@ -184,6 +209,14 @@ SELECT is(
   'verify rejects otp not matching global policy.test_otp'
 );
 
+DO $clear_auth_fixture$
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM set_config('request.jwt.claim.role', '', true);
+  PERFORM set_config('request.jwt.claims', '', true);
+END;
+$clear_auth_fixture$;
+
 -- ===========================================================================
 -- E) submit_fieldops_auth_otp_v1 wrapping the verifier
 -- ===========================================================================
@@ -215,6 +248,47 @@ SELECT ok(
   'FieldOps sign-in verifies the code before reading a caller-bound decision'
 )
 FROM definition;
+
+DO $fixture$
+DECLARE
+  v_org UUID := gen_random_uuid();
+  v_actor UUID := gen_random_uuid();
+BEGIN
+  PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
+  INSERT INTO public.organizations (id, name, slug)
+  VALUES (v_org, 'OTP verifier fixture', 'pgt-otp-verifier-' || v_org);
+  PERFORM set_config('app.organization_onboarding_source', '', true);
+  INSERT INTO public.users (id, organization_id, email, full_name, status)
+  VALUES (v_actor, v_org, v_actor || '@example.test', 'OTP verifier fixture user', 'active');
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org, v_actor, granted.role_id
+    FROM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], NULL) granted
+  ON CONFLICT DO NOTHING;
+  PERFORM set_config('request.jwt.claim.sub', v_actor::text, true);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object(
+    'sub', v_actor, 'role', 'authenticated', 'session_id', gen_random_uuid()
+  )::text, true);
+END;
+$fixture$;
+
+SET LOCAL ROLE authenticated;
+SELECT throws_ok(
+  $$SELECT public.verify_fieldops_otp_v1('DRV-2041', '654321')$$,
+  '42501', NULL, 'authenticated cannot call the verifier directly'
+);
+SELECT throws_ok(
+  $$SELECT public.submit_fieldops_auth_otp_v1('DRV-2041', '111111', gen_random_uuid())$$,
+  '28000', NULL, 'the sign-in wrapper still rejects an incorrect code'
+);
+SELECT is(
+  public.submit_fieldops_auth_otp_v1('DRV-2041', '654321', gen_random_uuid())->>'state',
+  'authenticated', 'the sign-in wrapper still verifies the configured code'
+);
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT set_config('request.jwt.claim.role', '', true);
+SELECT set_config('request.jwt.claims', '{}', true);
 
 -- ===========================================================================
 -- F) Category registry — allowed_scopes covers tenant override path
