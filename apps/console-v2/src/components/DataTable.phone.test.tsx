@@ -90,7 +90,11 @@ describe('DataTable two-line phone rows', () => {
   it('stays out of the way when a column draws the whole row', () => {
     stubPhone();
     const { container } = renderWithProviders(
-      <DataTable columns={[{ ...columns[0]!, phone: 'row' }, ...columns.slice(1)]} rows={rows} onRowClick={() => {}} />,
+      <DataTable
+        columns={[{ ...columns[0]!, phone: 'row' }, ...columns.slice(1)]}
+        rows={rows}
+        onRowClick={() => {}}
+      />,
     );
     expect(container.querySelector('.dt')).not.toHaveClass('dt--rows');
   });
