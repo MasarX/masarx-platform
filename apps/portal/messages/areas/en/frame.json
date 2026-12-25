@@ -120,6 +120,8 @@
     "actions": "All actions"
   },
   "palette": {
+    "keys": "Ctrl K",
+    "keysMac": "⌘ K",
     "title": "Search",
     "placeholder": "Tracking number, name or page",
     "placeholderPages": "Search pages",

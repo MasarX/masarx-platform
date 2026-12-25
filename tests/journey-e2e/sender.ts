@@ -1,8 +1,8 @@
 import { expect, type Page } from '@playwright/test';
 
-import createAr from '../../apps/portal/messages/areas/ar/create.json';
+import createAr from '../../apps/portal/messages/areas/ar/shipment-create.json';
 import listAr from '../../apps/portal/messages/areas/ar/shipments.json';
-import createEn from '../../apps/portal/messages/areas/en/create.json';
+import createEn from '../../apps/portal/messages/areas/en/shipment-create.json';
 import listEn from '../../apps/portal/messages/areas/en/shipments.json';
 import ar from '../../packages/config/messages/ar.json';
 import en from '../../packages/config/messages/en.json';

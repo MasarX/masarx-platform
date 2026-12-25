@@ -152,7 +152,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
           <Icon name="search" className="max-lg:h-5 max-lg:w-5" />
           <span className="truncate max-lg:sr-only">{t(allowed.has("*") || allowed.has("shipments.read") ? "palette.placeholder" : "palette.placeholderPages")}</span>
           <kbd dir="ltr" className="ms-auto rounded bg-ui-paper px-1.5 font-mono text-xs max-lg:hidden">
-            {hydrated && /mac|iphone|ipad/i.test(navigator.platform) ? "⌘ K" : "Ctrl K"}
+            {hydrated && /mac|iphone|ipad/i.test(navigator.platform) ? t("palette.keysMac") : t("palette.keys")}
           </kbd>
         </button>
         <ThemeMenu className="max-sm:hidden" />

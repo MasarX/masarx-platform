@@ -503,6 +503,7 @@
     "any": "تحقق أي من هذه الشروط",
     "rule": "الشرط {number}",
     "field": "البيان المطلوب فحصه",
+    "fieldExample": "shipment.status",
     "operator": "المقارنة",
     "value": "القيمة",
     "listHint": "أ، ب، ج",

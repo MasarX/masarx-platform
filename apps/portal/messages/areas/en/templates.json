@@ -503,6 +503,7 @@
     "any": "Any of these is true",
     "rule": "Condition {number}",
     "field": "Detail to check",
+    "fieldExample": "shipment.status",
     "operator": "Comparison",
     "value": "Value",
     "listHint": "a, b, c",

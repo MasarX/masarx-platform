@@ -120,6 +120,8 @@
     "actions": "كل الإجراءات"
   },
   "palette": {
+    "keys": "Ctrl K",
+    "keysMac": "⌘ K",
     "title": "البحث",
     "placeholder": "رقم تتبع أو اسم أو صفحة",
     "placeholderPages": "ابحث في الصفحات",

@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PortalContextProvider } from "../../apps/portal/app/_kit/portal-context";
 import { ShipmentCreate } from "../../apps/portal/app/resources/shipments/new/_parts/shipment-create";
-import create from "../../apps/portal/messages/areas/en/create.json";
+import create from "../../apps/portal/messages/areas/en/shipment-create.json";
 import kit from "../../apps/portal/messages/areas/en/kit.json";
 import { renderWithIntl } from "./test-utils";
 

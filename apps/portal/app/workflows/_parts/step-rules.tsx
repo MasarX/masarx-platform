@@ -120,7 +120,7 @@ function ConditionEditor({ id, form, set, locked, wrong }: { id: string; form: S
       {rules.map((rule, index) => (
         <div key={index} className="flex flex-col gap-2 rounded-xl bg-ui-highlight/60 p-2" role="group" aria-label={t("rule", { number: index + 1 })}>
           <div className="flex gap-1">
-            <input aria-label={t("field")} placeholder="shipment.status" list={`${id}-fields`} dir="ltr" className={fieldClasses} disabled={locked} value={rule.field} onChange={(event) => change(index, { field: event.target.value })} />
+            <input aria-label={t("field")} placeholder={t("fieldExample")} list={`${id}-fields`} dir="ltr" className={fieldClasses} disabled={locked} value={rule.field} onChange={(event) => change(index, { field: event.target.value })} />
             {locked ? null : (
               <button type="button" aria-label={t("removeRule", { number: index + 1 })} onClick={() => put(rules.filter((_, at) => at !== index))} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--ui-radius-control)] text-ui-subtle hover:bg-ui-highlight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent md:h-[38px] md:w-9">
                 <Icon name="x" size={14} />
