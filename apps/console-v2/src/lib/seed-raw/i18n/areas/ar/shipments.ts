@@ -7,6 +7,7 @@ import type English from '../en/shipments';
 const messages: CatalogShape<typeof English> = {
   shipments: {
     policy: {
+      routeFrozen: 'اعتُمد مسار التوصيل. لم يعد بإمكانك تعديل هذه الشحنة أو إلغاؤها.',
       allowedStatuses: ' الحالات المسموح بها: {statuses}.',
       blocksAction: 'تمنع سياسة الشحنة إجراء {action}: {reason}.{allowed}',
       actionReschedule: 'إعادة الجدولة',

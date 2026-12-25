@@ -3297,6 +3297,7 @@
       },
       "blocked": {
         "status": "Not available while the shipment is {status}.",
+        "routeFrozen": "The delivery route is final.",
         "statusNext": "Follow the latest update in View details, or contact support if you still need this change.",
         "detailNext": "Check the shipment history below or contact support if you still need this change.",
         "cancelWindow": "The time to cancel this shipment has passed.",
@@ -4540,14 +4541,11 @@
     },
     "shipmentAmendCancel": {
       "sectionTitle": "Amend / cancel",
-      "sectionDescription": "The shipment change policy decides which changes are allowed before dispatch.",
+      "sectionDescription": "Make any changes or cancel before the delivery route is finalized.",
       "tracking": "Tracking",
       "currentStatus": "Current status",
       "unknown": "Unknown",
-      "lockSource": "Lock source",
-      "lockSources": {
-        "shipment_operation_policy": "Shipment change policy"
-      },
+      "blockedRouteFrozen": "The delivery route is final. You can no longer change or cancel this shipment.",
       "modifyShipment": "Modify shipment",
       "serviceType": "Service type",
       "serviceLevel": "Service level",

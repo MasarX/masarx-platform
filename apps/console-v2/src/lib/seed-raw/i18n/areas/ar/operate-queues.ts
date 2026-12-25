@@ -558,7 +558,7 @@ const messages: CatalogShape<typeof English> = {
       title: 'قواعد التغيير',
       lockAfter: 'يُسمح بالتغيير حتى',
       lock: {
-        route_freeze: 'تثبيت المسار',
+        route_freeze: 'اعتماد مسار التوصيل',
         dispatched: 'خروج السائق',
         out_for_delivery: 'الخروج للتسليم',
       },
