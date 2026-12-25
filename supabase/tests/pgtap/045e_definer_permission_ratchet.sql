@@ -38,6 +38,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Requires tenant scope, tasks.complete, routes.read and the caller''s own shift, and raises on denial (20261217102914_fieldops_preshift_departure_write_access_v1.sql).'),
   ('shipment_change_request_target_v1',
    'Requires sender scope, shipments.read and customer_shipment_changes.request, and returns only the caller''s own shipment (20261224230200_shipment_change_request_sender_v1.sql).'),
+  ('token_rotation_assert_v1',
+   'Requires tenant scope in the organization of the stored row and the named token change capability, and raises on denial (20261225170610_token_rotation_requests_v1.sql).'),
   ('scan_event_write_scope_v1',
    'Requires tenant or platform scope, and for route loads a route, dispatch or warehouse permission (20261225107800_route_load_scan_planned_only_v1.sql:10).');
 
@@ -61,6 +63,10 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
    'Reads the caller''s own scope ID only if the caller has sender scope.'),
   ('public.auth_get_active_role_v1()',
    'Reads active and assigned roles keyed by the caller''s own user ID.'),
+  ('public.ui_delete_view_v1(uuid)',
+   'Deletes only a list view the caller made, matched on auth.uid().'),
+  ('public.ui_set_default_view_v1(text,uuid)',
+   'Writes only the caller''s own default, and only for a view the caller can see.'),
   ('public.resolve_fieldops_profile_v1(text,jsonb)',
    'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.');
 

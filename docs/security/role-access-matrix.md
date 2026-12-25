@@ -22,6 +22,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Pickup window | `pickup_request_reschedule_v1` needs `shipments.write` in the tenant of the request, as creating a pickup request does. A failed request opens again and its open rescheduling task is completed. It refuses `anon`, client and sender users, another tenant, requests that are no longer open, and requests in a wave that has started. | [Pickup reschedule pgTAP][pickup-reschedule] |
 | Home figures | `ui_dashboard_period_figures_v1` counts one tenant's records over a period. It needs a tenant or platform user, and leaves out shipments without `shipments.read`, exceptions without `tasks.read` and runs the caller cannot list. It refuses `anon`, client and sender users and another tenant. | [Home figures pgTAP][home-figures] |
 | Events that start workflows | `ui_list_workflow_events_v1` lists the events and whether each can be changed. It runs with the caller's own access and refuses `anon`. | [Workflow events pgTAP][workflow-events] |
+| Saved list views | A signed-in person saves, renames, deletes and picks a default among their own views. Sharing needs `settings.request` and reaches people with the same tenant, client or sender scope only. A person with that capability can also stop the sharing of somebody else's view. Nobody edits or deletes another person's view. It refuses `anon` and never shows a view of another tenant, client or sender. | [Saved views pgTAP][saved-views] |
 | FieldOps writes | Rescheduling a stop needs the run's assigned driver with `tasks.read` and `tasks.complete`, or `routes.write` with both. A damage hold needs the assigned driver with `tasks.complete`, or `hold.write`, and a parcel of the tenant. A hold decision needs `hold.write`. The hold queue needs `hold.read` or `hold.write`; without them a user sees only the holds they reported. An incident may only name a stop of the tenant. Client and sender users are refused. | [FieldOps write access pgTAP][fieldops-write] |
 
 ## Operational data and privileged callers
@@ -35,6 +36,9 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Labels | Authenticated row visibility follows the shipment's organization. The bundle test denies unrelated sender data. `authenticated` lacks EXECUTE on the renderer invocation helper and `service_role` has it. The renderer's dedicated role has the tested job operations. | [Operational RLS integration][ops-rls], [sender bundle scope][label-sender] and [renderer role grants][renderer-scope] |
 | Sensitive configuration and operational rows | `authenticated` cannot read `provider_auth_configs`. `service_role` can. Authenticated geocoding-attempt reads use organization scope. The direct-role test checks schema USAGE, grants and actual SQL execution for geocoding roles. Exact hosted caller reconciliation remains tracked by [#477](https://github.com/MasarX/masarx-platform/issues/477). | [Sensitive configuration reads][sensitive-rls] and [direct geocoding role access][geocoding-role] |
 | Storage buckets | The [canonical bucket settings][supabase-config] declare private `labels`, `label-render-assets` and `fieldops-evidence`. The label catalog test checks private bucket flags and the service-role policy. The renderer scope test limits asset reads to label buckets and output writes to `labels`. FieldOps evidence registration and import artifact requests validate organization-owned object keys. Scoped public proof links bind the session and artifact and expire. The [tabular-imports migration][import-bucket] provisions a private bucket with a service-role policy. | [Label bucket catalog][storage-policies], [renderer bucket policies][renderer-storage], [organization object keys][storage-keys] and [tracking proof sessions][tracking-proof]. These assertions cover catalog, policy and key checks. Live bucket access by role remains part of hosted verification. |
+| Token change requests | `ui_request_token_rotation_v1` needs `token_rotation.request`, `ui_review_token_rotation_v1` needs `token_rotation.approve` and refuses the person who asked, `ui_token_rotation_requests_v1` needs `token_rotation.read`, and `ui_complete_token_rotation_v1` needs `webhooks.write` after the token changed. Each works in the caller's own organization. `anon`, client and sender users and other tenants are refused. No token is stored or returned. | [Token request pgTAP][token-requests] |
+| Removing a settings value | `remove_settings_override_v1` needs the capability that a change to that category needs, in the same scope. Categories with side effects wait for a second person's approval. The platform default cannot be removed. It refuses `anon`, another client and another tenant. | [Override removal pgTAP][override-removal] |
+| Saving a webhook source | A save keeps the reply, request ID and create workflow of the source. `webhook_source_keep_policy_v1` runs only inside the functions that already build the policy. | [Source save pgTAP][source-keeps] |
 
 The RLS integration fixtures apply transactional grants where needed to exercise row policies. The grants roll back with the fixtures. The [direct grants test][direct-grants] checks deployed ACLs separately in a migrated database.
 
@@ -71,22 +75,20 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [delivery]: ../../DELIVERY.md#security
 [direct-grants]: ../../supabase/tests/pgtap/0zc_direct_query_contract_grants.sql
 [edge-probe]: ../../tests/unit/qa/verify-dev-edge-startup.test.js
-[edge-registry]: ../../config/edge/functions.json
 [edge-registry-test]: ../../tests/unit/edge/functions-registry.test.js
+[edge-registry]: ../../config/edge/functions.json
 [fieldops-role]: ../../supabase/tests/pgtap/0zz_fieldops_active_role_check_845.sql
 [fieldops-write]: ../../supabase/tests/pgtap/0zz_fieldops_write_access_rules_v1.sql
 [geocoding-role]: ../../supabase/tests/pgtap/044a_geocoding_direct_role_access.sql
 [graphql]: ../../tests/integration/security/graphql-api-boundary.test.js
 [home-figures]: ../../supabase/tests/pgtap/0zz_dashboard_period_figures_v1.sql
-[workflow-events]: ../../supabase/tests/pgtap/0zz_workflow_start_events_read_v1.sql
-[run-scope]: ../../supabase/tests/pgtap/0zz_workflow_run_client_scope_v1.sql
-[run-writes]: ../../supabase/tests/pgtap/0zz_workflow_run_cancel_and_trigger_scope_v1.sql
 [import-bucket]: ../../supabase/migrations/202603091150_tabular_import_runtime_tables_v1.sql
 [inbox-view]: ../../supabase/tests/pgtap/zzw27_v_webhook_inbox_directory.sql
 [label-sender]: ../../tests/integration/label/label-renderer-bundle-sender-scope.test.js
 [manual-resolve]: ../../supabase/tests/pgtap/0zd_manual_review_resolve_capability.sql
 [manual-rls]: ../../tests/integration/rls-manual-review.test.js
 [ops-rls]: ../../tests/integration/security/rls-coverage.test.js
+[override-removal]: ../../supabase/tests/pgtap/0zz_settings_override_removal_v1.sql
 [pickup-reschedule]: ../../supabase/tests/pgtap/0zz_pickup_request_reschedule_v1.sql
 [portal-create]: ../../supabase/tests/pgtap/0zz_portal_sender_shipment_create_v1.sql
 [portal-import]: ../../supabase/tests/pgtap/0zz_portal_shipment_import_permission.sql
@@ -97,14 +99,20 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [renderer-auth]: ../../tests/unit/edge/label-renderer-auth.test.js
 [renderer-scope]: ../../supabase/tests/pgtap/0zz_label_renderer_scope.sql
 [renderer-storage]: ../../tests/unit/edge/label-renderer-storage-scope.test.js
+[run-scope]: ../../supabase/tests/pgtap/0zz_workflow_run_client_scope_v1.sql
+[run-writes]: ../../supabase/tests/pgtap/0zz_workflow_run_cancel_and_trigger_scope_v1.sql
+[saved-views]: ../../supabase/tests/pgtap/0zz_saved_list_views_v1.sql
 [scope-matrix]: ../../supabase/tests/pgtap/0zb_rls_access_scope_matrix.sql
 [sender-change-request]: ../../supabase/tests/pgtap/0zz_shipment_change_request_sender_v1.sql
 [sensitive-rls]: ../../tests/integration/rls-sensitive-configs.test.js
 [shipment-acl]: ../../supabase/tests/pgtap/rls_shipments.sql
 [shipment-recipient]: ../../supabase/tests/pgtap/0zz_shipment_set_recipient_v1.sql
 [shipment-rls]: ../../tests/integration/rls-policies.test.js
+[source-keeps]: ../../supabase/tests/pgtap/0zz_webhook_source_keeps_request_handling_v1.sql
 [storage-keys]: ../../supabase/tests/pgtap/0zz_canonical_storage_keys_v1.sql
 [storage-policies]: ../../supabase/tests/pgtap/014_storage_policies.sql
 [supabase-config]: ../../supabase/config.toml
 [test-guide]: ../guides/TESTING_GUIDE.md
+[token-requests]: ../../supabase/tests/pgtap/0zz_token_rotation_requests_v1.sql
 [tracking-proof]: ../../tests/unit/edge/public-shipment-tracking-proof.test.js
+[workflow-events]: ../../supabase/tests/pgtap/0zz_workflow_start_events_read_v1.sql
