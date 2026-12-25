@@ -24,7 +24,7 @@ let stage = 'connection';
 // assignment and proof are all made in the apps by the test.
 async function seedTenant(db, service, language) {
   const {
-    createOrganization, createClient, createSender, createUser, setFixtureUserPolicyCapabilities,
+    createOrganization, createClient, createSender, createUser,
     withFixtureAdminContext,
   } = require('../../tests/integration/helpers/tenant-utils');
   const text = names[language];
@@ -53,25 +53,12 @@ async function seedTenant(db, service, language) {
   const driver = { ...await account('driver'), name: text.driver };
   await createUser(db, organizationId, driver.email, { id: driver.id, userType: 'driver', fullName: driver.name });
 
-  // The default sender role can neither create shipments nor list the services to pick from, so this tenant grants both.
-  stage = `${language} sender permissions`;
-  await setFixtureUserPolicyCapabilities(db, organizationId, sender.id,
-    ['shipments.read', 'shipments.write', 'senders.read', 'agreements.read', 'lookups.read'], { scopeType: 'sender', scopeId: senderId });
-
-  stage = `${language} driver profile and recipient`;
-  const recipientPhone = '+9665' + String(randomInt(10_000_000, 100_000_000));
-  const recipientId = await withFixtureAdminContext(db, async admin => {
-    await admin.query(
-      `INSERT INTO public.driver_profiles (organization_id, user_id, status) VALUES ($1, $2, 'active')
-       ON CONFLICT (organization_id, user_id) DO UPDATE SET status = 'active'`,
-      [organizationId, driver.id],
-    );
-    const { rows: [recipient] } = await admin.query(
-      'INSERT INTO public.recipients (organization_id, client_id, name, phone_number) VALUES ($1, $2, $3, $4) RETURNING id',
-      [organizationId, clientId, text.recipient, recipientPhone],
-    );
-    return recipient.id;
-  });
+  stage = `${language} driver profile`;
+  await withFixtureAdminContext(db, (admin) => admin.query(
+    `INSERT INTO public.driver_profiles (organization_id, user_id, status) VALUES ($1, $2, 'active')
+     ON CONFLICT (organization_id, user_id) DO UPDATE SET status = 'active'`,
+    [organizationId, driver.id],
+  ));
 
   stage = `${language} driver app policy`;
   await db.query('SELECT public.upsert_settings_value_v1($1, $2, $3, $4, $5, $6)',
@@ -91,8 +78,8 @@ async function seedTenant(db, service, language) {
   assert.equal(policies, 1);
 
   return {
-    organizationId, clientId, senderId, sender, operator, driver,
-    recipient: { id: recipientId, name: text.recipient, phone: recipientPhone },
+    organizationId, sender, operator, driver,
+    recipient: { name: text.recipient, phone: '+9665' + String(randomInt(10_000_000, 100_000_000)) },
   };
 }
 
