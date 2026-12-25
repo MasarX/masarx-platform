@@ -1,7 +1,7 @@
 // queries.ts — TanStack Query keys + hooks. Modules MUST use these (not call api.* directly)
 // so cache invalidation, devtools, and refetch on focus all work uniformly.
 
-import { useQuery, useMutation, useQueryClient, type QueryClient, type UseQueryOptions, keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import * as api from './api';
 import type { ListResult, DecisionLogEntry, SettingsResolution, UiTrace, UiOnboardingReadiness } from '../types/domain';
 
@@ -35,9 +35,6 @@ export const qk = {
   decisionLog: (filters?: unknown) => ['decision_log', filters] as const,
   resolutionLog: (filters?: unknown) => ['resolution_log', filters] as const,
   auditLog: (filters?: unknown) => ['audit_log', filters] as const,
-  auditEvents: (filters: unknown, organizationId?: string | null) =>
-    ['audit_events', organizationId ?? null, filters] as const,
-  auditEventOptions: (organizationId?: string | null) => ['audit_event_options', organizationId ?? null] as const,
   uiEventLog: (filters?: unknown) => ['ui_event_log', filters] as const,
   tasks: (filters?: unknown) => ['tasks', filters] as const,
   resolveSettings: (cat: string, scope?: unknown) => ['settings_resolution', cat, scope] as const,
@@ -321,28 +318,6 @@ export function useDecisionLog(
 export function useResolutionLog(filters?: { category?: string; limit?: number }) {
   return useQuery({ queryKey: qk.resolutionLog(filters), queryFn: () => api.listResolutionLog(filters) });
 }
-/** The audit trail, 100 entries a page. */
-export function useAuditEvents(filters: api.AuditEventFilters, organizationId?: string | null, enabled = true) {
-  return useInfiniteQuery({
-    queryKey: qk.auditEvents(filters, organizationId),
-    queryFn: ({ pageParam }) => api.listAuditEvents(filters, pageParam, organizationId),
-    initialPageParam: null as api.AuditCursor | null,
-    getNextPageParam: (page) => page.next_cursor,
-    placeholderData: keepPreviousData,
-    enabled,
-    retry: false,
-  });
-}
-
-export function useAuditEventOptions(organizationId?: string | null, enabled = true) {
-  return useQuery({
-    queryKey: qk.auditEventOptions(organizationId),
-    queryFn: () => api.auditEventOptions(organizationId),
-    enabled,
-    retry: false,
-  });
-}
-
 export function useAuditLog(filters?: { limit?: number }) {
   return useQuery({
     queryKey: qk.auditLog(filters),
