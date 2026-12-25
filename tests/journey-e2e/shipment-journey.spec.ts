@@ -56,6 +56,8 @@ test(`one shipment goes from sender to customer (${language})`, async ({ browser
   await as('Driver delivers with a photo and a signature', true, (page) =>
     deliverShipment(page, {
       baseURL: apps.driver, language, driver: tenant.driver, trackingNumber, recipientName: tenant.recipient.name,
+      onTheRoad: () => as('Customer sees it is out for delivery', true, (customerPage) =>
+        trackShipment(customerPage, { baseURL: apps.landing, language, trackingNumber, phoneLast3, status: 'out_for_delivery' })),
     }));
   await as('Customer sees the delivery and its proof', true, (page) =>
     trackShipment(page, { baseURL: apps.landing, language, trackingNumber, phoneLast3, status: 'delivered' }));

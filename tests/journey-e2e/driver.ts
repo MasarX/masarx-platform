@@ -17,13 +17,17 @@ async function savedBy(page: Page, rpc: string, button: Locator) {
   expect(response.status(), `${rpc}: ${await response.text()}`).toBe(200);
 }
 
-/** A driver signs in, scans the parcel out, starts the route and delivers with a photo and a signature. */
-export async function deliverShipment(page: Page, { baseURL, language, driver, trackingNumber, recipientName }: {
+/**
+ * A driver signs in, scans the parcel out, starts the route and delivers with a photo and a signature.
+ * `onTheRoad` runs after the route has left and before the driver reaches the stop.
+ */
+export async function deliverShipment(page: Page, { baseURL, language, driver, trackingNumber, recipientName, onTheRoad }: {
   baseURL: string;
   language: 'en' | 'ar';
   driver: { email: string; password: string };
   trackingNumber: string;
   recipientName: string;
+  onTheRoad: () => Promise<void>;
 }) {
   const { strings, locale, route, first } = app[language];
   const { delivered, loaderScan, pod, stop } = strings;
@@ -54,6 +58,7 @@ export async function deliverShipment(page: Page, { baseURL, language, driver, t
   page.once('dialog', (dialog) => dialog.accept());
   await savedBy(page, 'ui_confirm_route_run_departure_v1', depart);
   await expect(page.getByText(strings.route.departureConfirmed, { exact: true }).first()).toBeVisible();
+  await onTheRoad();
 
   await assignedStop.click();
   await button(stop.startDelivery).click();
