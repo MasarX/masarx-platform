@@ -440,7 +440,7 @@ export function MobileV2DriverSignupFlow(
 
               <FxButton
                 theme={props.theme}
-                variant="chrome"
+                variant="primary"
                 size="lg"
                 full
                 iconRight="refresh"
