@@ -48,8 +48,9 @@ SELECT public.upsert_settings_value_v1('workflow_binding_policy', 'tenant', o, '
 FROM unnest(ARRAY['5a170620-0a00-4000-8000-000000000001', '5a170620-0a00-4000-8000-000000000002']::uuid[]) o;
 
 INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id, metadata)
-SELECT '5a170620-0a00-4000-8000-000000000001', '5a170620-0a00-4000-8000-0000000000a2', role_id, '5a170620-0a00-4000-8000-0000000000a2', '{"source":"pgtap"}'
-FROM public.provision_rbac_roles_from_templates_v1('5a170620-0a00-4000-8000-000000000001', ARRAY['ops_admin'], '5a170620-0a00-4000-8000-0000000000a2') LIMIT 1;
+SELECT '5a170620-0a00-4000-8000-000000000001', who, r.role_id, who, '{"source":"pgtap"}'
+FROM (SELECT role_id FROM public.provision_rbac_roles_from_templates_v1('5a170620-0a00-4000-8000-000000000001', ARRAY['ops_admin'], '5a170620-0a00-4000-8000-0000000000a2') LIMIT 1) r,
+  unnest(ARRAY['5a170620-0a00-4000-8000-0000000000a1', '5a170620-0a00-4000-8000-0000000000a2']::uuid[]) who;
 
 CREATE FUNCTION pg_temp.remove(p_who text, p_category text, p_scope text, p_id uuid, p_more jsonb DEFAULT '{"reason":"Back to the default"}')
 RETURNS jsonb LANGUAGE sql AS $f$
@@ -96,6 +97,9 @@ CREATE TEMP TABLE review AS SELECT t.id, t.metadata FROM public.tasks t JOIN pub
   WHERE sv.scope_hash = pg_temp.id('01');
 SELECT is((SELECT count(*)::int FROM review), 1, 'one task waits for a reviewer');
 SELECT is((SELECT metadata->'removes_override' FROM review), 'true'::jsonb, 'it says that approving removes the value');
+SELECT ok(pg_temp.ask('a1', format('SELECT to_jsonb(public.transition_task_v1(%L, %L, %L, %L::jsonb, %L))', (SELECT id FROM review), 'completed', 'mine',
+  '{"action_kind":"approve"}', 'override-removal-own')) ? 'error' AND pg_temp.kept('workflow_binding_policy', pg_temp.id('01')),
+  'the person who asked cannot approve it');
 SELECT is(pg_temp.ask('a2', format('SELECT to_jsonb(public.transition_task_v1(%L, %L, %L, %L::jsonb, %L))', (SELECT id FROM review), 'completed', 'fine',
   '{"action_kind":"approve"}', 'override-removal-approve'))->>'error', NULL, 'a second person approves');
 SELECT ok(NOT pg_temp.kept('workflow_binding_policy', pg_temp.id('01')), 'then the value is gone');
