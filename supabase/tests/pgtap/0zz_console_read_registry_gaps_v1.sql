@@ -27,6 +27,7 @@ DECLARE
   v_other_profile uuid := gen_random_uuid();
   v_request uuid := gen_random_uuid();
   v_other_request uuid := gen_random_uuid();
+  v_private_request uuid := gen_random_uuid();
   v_type text;
   v_kind text;
   v_marketplace constant text[] := ARRAY['marketplace_request_items','marketplace_request_kinds','marketplace_events',
@@ -49,13 +50,17 @@ BEGIN
   SELECT kind_key, participant_type_supply_key INTO STRICT v_kind, v_type
     FROM public.marketplace_request_kinds ORDER BY kind_key LIMIT 1;
   INSERT INTO public.marketplace_participant_profiles(id, organization_id, participant_type_key, status, display_name) VALUES
-    (v_profile, v_org, v_type, 'pending', 'Mine'), (v_other_profile, v_other, v_type, 'pending', 'Other');
+    (v_profile, v_org, v_type, 'approved', 'Mine'), (v_other_profile, v_other, v_type, 'pending', 'Other');
   INSERT INTO public.marketplace_participant_capabilities(participant_profile_id, capability_key) VALUES
     (v_profile, 'console.reads.mine'), (v_other_profile, 'console.reads.other');
   INSERT INTO public.marketplace_requests(id, requester_organization_id, request_kind_key, title, status) VALUES
     (v_request, v_org, v_kind, 'Mine', 'draft'), (v_other_request, v_other, v_kind, 'Other', 'draft');
+  INSERT INTO public.marketplace_requests(id, requester_organization_id, request_kind_key, title, status, release_state)
+    VALUES (v_private_request, v_other, v_kind, 'Private', 'published', 'private_pool');
   INSERT INTO public.marketplace_request_items(request_id, item_key) VALUES
-    (v_request, 'mine'), (v_other_request, 'other');
+    (v_request, 'mine'), (v_other_request, 'other'), (v_private_request, 'private');
+  INSERT INTO public.marketplace_events(organization_id, resource_type, resource_id, event_type) VALUES
+    (v_org, 'marketplace_request', v_request, 'mine'), (v_other, 'marketplace_request', v_private_request, 'other');
   SET CONSTRAINTS ALL IMMEDIATE;
 
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
@@ -71,7 +76,10 @@ BEGIN
     'an operator admin reads the settings resolution counters');
   RETURN NEXT is((SELECT jsonb_agg(i->>'item_key') FROM jsonb_array_elements(
       public.ui_list_resource_v1('marketplace_request_items')->'items') i), '["mine"]'::jsonb,
-    'draft request items of another tenant stay hidden');
+    'items of another tenant''s draft, or of a private request this tenant is not invited to, stay hidden');
+  RETURN NEXT is((SELECT jsonb_agg(i->>'event_type') FROM jsonb_array_elements(
+      public.ui_list_resource_v1('marketplace_events')->'items') i), '["mine"]'::jsonb,
+    'marketplace events of another tenant stay hidden');
   RETURN NEXT is((SELECT jsonb_agg(i->>'capability_key') FROM jsonb_array_elements(
       public.ui_list_resource_v1('marketplace_participant_capabilities')->'items') i), '["console.reads.mine"]'::jsonb,
     'participant capabilities of another tenant stay hidden');
