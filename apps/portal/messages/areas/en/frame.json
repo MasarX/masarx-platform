@@ -17,9 +17,9 @@
   },
   "scope": {
     "platform": "All organizations",
-    "tenant": "{hasName, select, yes {All of {name}} other {The whole organization}}",
-    "client": "{hasName, select, yes {{name} (client)} other {One client}}",
-    "sender": "{hasName, select, yes {{name} (sender)} other {One sender}}"
+    "tenant": "{hasName, select, yes {All of ⁨{name}⁩} other {The whole organization}}",
+    "client": "{hasName, select, yes {⁨{name}⁩ (client)} other {One client}}",
+    "sender": "{hasName, select, yes {⁨{name}⁩ (sender)} other {One sender}}"
   },
   "account": {
     "title": "Account",

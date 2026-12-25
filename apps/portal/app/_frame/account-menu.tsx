@@ -67,7 +67,7 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
           aria-label={email ? t("open", { user: email }) : t("title")}
           data-testid="portal-app-shell-account-open"
         >
-          <span aria-hidden="true" data-evidence-mask="context-identity" className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-ui-accent text-sm font-semibold uppercase text-ui-accent-ink">
+          <span aria-hidden="true" data-evidence-mask={email ? "context-identity" : undefined} className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-ui-accent text-sm font-semibold uppercase text-ui-accent-ink">
             {email ? email.charAt(0) : <Icon name="user" />}
           </span>
         </button>
@@ -92,7 +92,7 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
               <div key={key} className="py-2.5" data-testid={`ui-context-strip-${key}`} data-scope-type={key === "scope" ? account.scopeType : undefined}>
                 <dt className="text-xs text-ui-subtle">{t(key)}</dt>
                 <dd className="break-words font-medium text-ui-ink">
-                  <bdi>{value}</bdi>
+                  {key === "scope" ? value : <bdi>{value}</bdi>}
                 </dd>
               </div>
             ) : null
@@ -166,14 +166,14 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
         </div>
 
         {account.details.length ? (
-          <details className="rounded-2xl border border-ui-border">
-            <summary className="flex min-h-[44px] cursor-pointer items-center px-4 text-ui-muted">{t("technical")}</summary>
+          <details className="rounded-2xl border border-ui-border" data-testid="ui-context-strip-details">
+            <summary data-testid="ui-context-strip-details-trigger" className="flex min-h-[44px] cursor-pointer items-center px-4 text-ui-muted">{t("technical")}</summary>
             <dl className="divide-y divide-ui-border/60 border-t border-ui-border px-4">
               {account.details.map(({ key, value }) => (
                 <div key={key} className="flex items-center gap-2 py-2">
                   <div className="min-w-0 flex-1">
                     <dt className="text-xs text-ui-subtle">{t(`details.${key}`)}</dt>
-                    <dd className="break-all font-mono text-xs">
+                    <dd className="break-all font-mono text-xs" data-testid={`ui-context-strip-detail-${key}`}>
                       <bdi>{value}</bdi>
                     </dd>
                   </div>

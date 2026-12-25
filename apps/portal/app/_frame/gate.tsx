@@ -16,7 +16,7 @@ export const PortalGate: AppGate = (props) => {
     return <AccountUnavailable signOutHref={`${props.appBasePath ?? ""}/auth/sign-out`} />;
   }
   return (
-    <div className="portal-gate">
+    <div className="portal-gate" aria-live="polite">
       <AuthGate {...props} />
     </div>
   );

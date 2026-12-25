@@ -386,7 +386,14 @@ export async function expectSignedIn(
         .then(() => true)
         .catch(() => false);
       if (scopeVisible) {
-        await expect(scopeBadge).toContainText(normalizedScopeType, { timeout });
+        // The Portal says the scope in plain words and keeps its type on the row.
+        if (await scopeBadge.getAttribute("data-scope-type")) {
+          await expect
+            .poll(async () => normalizeUiScopeType(await scopeBadge.getAttribute("data-scope-type")), { timeout })
+            .toBe(normalizedScopeType);
+        } else {
+          await expect(scopeBadge).toContainText(normalizedScopeType, { timeout });
+        }
       }
     }
 

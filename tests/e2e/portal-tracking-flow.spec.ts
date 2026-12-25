@@ -91,7 +91,7 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
     await check("open", () => page.goto(new URL(route, page.url()).href, { waitUntil: "domcontentloaded" }));
     await check("account-menu-open", () => page.getByTestId("portal-app-shell-account-open").click());
     await check("signed-in", () => expect(page.getByTestId("ui-context-strip-sign-out")).toBeVisible());
-    await check("sender-scope", () => expect(page.getByTestId("ui-context-strip-scope")).toContainText(/\bsender\b/));
+    await check("sender-scope", () => expect(page.getByTestId("ui-context-strip-scope")).toHaveAttribute("data-scope-type", "sender"));
     await check("account-menu-close", async () => {
       await page.keyboard.press("Escape");
       await expect(accountMenu).toHaveCount(0);

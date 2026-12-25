@@ -28,6 +28,9 @@
   .portal-gate form :is(label, .text-xs) {
     @apply text-sm tracking-normal;
   }
+  .portal-gate input {
+    @apply border-ui-border-field;
+  }
   .portal-gate form button[type="submit"] {
     @apply min-h-[44px] w-full;
   }

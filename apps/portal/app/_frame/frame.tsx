@@ -241,11 +241,11 @@ function Menu({ menu, active, collapsed, onOpen }: { menu: MenuSection[]; active
         const titled = grouped && section.items.length > 1;
         const titleId = `${id}-${section.id}`;
         return (
-          <div key={section.id} className={cn(collapsed && grouped && index > 0 && "mt-1 border-t border-ui-border pt-1")}>
+          <div key={section.id} className={cn(grouped && index > 0 && (collapsed || !titled) && "mt-1.5 border-t border-ui-border pt-1.5")}>
             {titled ? (
-              <h2 id={titleId} className={cn("px-2.5 pb-1 pt-3 text-xs font-semibold text-ui-subtle", collapsed && "sr-only")}>
+              <div id={titleId} className={cn("px-2.5 pb-0.5 pt-2.5 text-xs font-semibold text-ui-subtle", collapsed && "sr-only")}>
                 {section.label}
-              </h2>
+              </div>
             ) : null}
             <ul aria-labelledby={titled ? titleId : undefined} data-testid={`navigation-section-items-${section.id}`}>
               {section.items.map((item) => {
@@ -258,7 +258,7 @@ function Menu({ menu, active, collapsed, onOpen }: { menu: MenuSection[]; active
                       title={collapsed ? item.label : undefined}
                       onClick={() => onOpen(item.id)}
                       className={cn(
-                        "flex min-h-[44px] items-center gap-2.5 rounded-lg px-2.5 text-sm no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ui-accent lg:min-h-[32px]",
+                        "flex min-h-[44px] items-center gap-2.5 rounded-lg px-2.5 text-sm no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ui-accent lg:min-h-[30px]",
                         collapsed && "justify-center",
                         current ? "bg-ui-action font-semibold text-ui-action-ink" : "text-ui-ink hover:bg-ui-highlight"
                       )}

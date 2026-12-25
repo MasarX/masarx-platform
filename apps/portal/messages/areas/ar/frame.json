@@ -17,9 +17,9 @@
   },
   "scope": {
     "platform": "كل المؤسسات",
-    "tenant": "{hasName, select, yes {كل {name}} other {المؤسسة كاملة}}",
-    "client": "{hasName, select, yes {{name} (عميل)} other {عميل واحد}}",
-    "sender": "{hasName, select, yes {{name} (مرسِل)} other {مرسِل واحد}}"
+    "tenant": "{hasName, select, yes {كل ⁨{name}⁩} other {المؤسسة كاملة}}",
+    "client": "{hasName, select, yes {⁨{name}⁩ (عميل)} other {عميل واحد}}",
+    "sender": "{hasName, select, yes {⁨{name}⁩ (مرسِل)} other {مرسِل واحد}}"
   },
   "account": {
     "title": "الحساب",
