@@ -100,6 +100,8 @@ describe('Shipment recipient', () => {
         expect.objectContaining({ recipient_id: RECIPIENT.id, phone_number: '+12025550199' }),
       ),
     );
+    // The recipients read left the preferences out, and sending any would erase the stored ones.
+    expect(update.mock.calls[0]![0]).not.toHaveProperty('communication_preferences');
   });
 
   it('says so when the server rejects a correction', async () => {
