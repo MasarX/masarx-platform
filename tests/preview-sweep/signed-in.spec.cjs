@@ -9,10 +9,12 @@ const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
 const locale = process.env.SWEEP_LOCALE;
 // The page must show this locale's catalog text, so an untranslated value fails once the catalog is translated.
 const messages = require('../../packages/config/messages/' + locale + '.json');
-// Each Next.js app's empty Shipments title: Console keeps the resource wording, Portal names shipments.
-const emptyMessages = {
-  console: messages.ui.resourcePage.table.empty,
-  portal: messages.ui.portalShipmentList.empty.title,
+const portalWords = area => require('../../apps/portal/messages/areas/' + locale + '/' + area + '.json');
+// The Portal list keeps its frame and names its state; each state has one piece of text or skeleton to show.
+const portalMarkers = {
+  loading: list => list.getByRole('status').locator(':scope > div').first(),
+  empty: list => list.getByText(portalWords('shipments').empty, { exact: true }),
+  error: list => list.getByRole('alert'),
 };
 const output = join(process.env.RUNNER_TEMP, 'signed-in-previews');
 const allowedOrigins = new Set([...appOrigins, origin(ports.fixture)]);
@@ -188,7 +190,17 @@ for (const app of ['console', 'console-v2', 'portal']) {
           }));
         }
 
+        const portalList = async (page, state) => {
+          const list = page.getByRole('main').getByTestId('portal-resource-ready')
+            .locator('[data-testid="portal-resource-table"][data-state="' + state + '"]');
+          await screenshot(page, state, list, portalMarkers[state](list));
+        };
         await withPage(reader, 'empty', async (page, release) => {
+          if (app === 'portal') {
+            await portalList(page, 'loading');
+            release();
+            return portalList(page, 'empty');
+          }
           const main = page.getByRole('main');
           const loading = v2 ? main.locator('.state--loading') : main.getByTestId('route-loading-page');
           await screenshot(page, 'loading', loading, v2 ? undefined : loading.getByTestId('loading-state-header'));
@@ -196,17 +208,18 @@ for (const app of ['console', 'console-v2', 'portal']) {
           if (v2) {
             await screenshot(page, 'empty', main.locator('.state--empty'));
           } else {
-            const emptyMessage = emptyMessages[app];
+            const emptyMessage = messages.ui.resourcePage.table.empty;
             const empty = main.getByTestId(app + '-resource-ready').locator('[role="status"][data-state="empty"]').filter({
               hasText: emptyMessage,
             });
             await screenshot(page, 'empty', empty, empty.getByText(emptyMessage, { exact: true }));
           }
         });
-        await withPage(reader, 'error', page => screenshot(page, 'error',
+        await withPage(reader, 'error', page => app === 'portal' ? portalList(page, 'error') : screenshot(page, 'error',
           page.getByTestId(v2 ? 'app-guard-metadata-error' : app + '-resource-error')));
         await withPage('finance_viewer', 'denied', page => screenshot(page, 'denied',
-          v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked')));
+          v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked'),
+          app === 'portal' ? page.getByText(portalWords('shipment').problem.denied, { exact: true }) : undefined));
         if (!v2) {
           // The Next.js Console and Portal home dashboards, loaded from the fixture's dashboard reads.
           await withPage(reader, 'dashboard', async (page, release) => {

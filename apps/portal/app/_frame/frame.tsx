@@ -131,17 +131,13 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
           <BrandMark />
           <bdi className={cn("truncate", place && "max-lg:hidden")}>{appName}</bdi>
           {place ? (
-            <bdi className="truncate lg:hidden" data-evidence-mask="context-identity">
+            // One element for every width: a hidden copy of the name could not be checked and masked in screenshots.
+            <bdi className="truncate lg:ms-1 lg:min-w-0 lg:border-s lg:border-ui-border lg:ps-3 lg:text-[13px] lg:font-normal lg:text-ui-muted" title={where ?? undefined} data-evidence-mask="context-identity">
               {place}
             </bdi>
           ) : null}
           <span className="sr-only">{t("home")}</span>
         </Link>
-        {place ? (
-          <bdi className="min-w-0 truncate border-s border-ui-border ps-3 text-[13px] text-ui-muted max-lg:hidden" title={where ?? undefined} data-evidence-mask="context-identity">
-            {place}
-          </bdi>
-        ) : null}
         <span className="flex-1" />
         <button
           type="button"
