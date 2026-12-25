@@ -185,7 +185,13 @@ export function BankLinesTable({
         </bdi>
       ),
     },
-    { key: 'text', phone: 'name', label: label('line'), sortable: true, render: (_raw, view) => <bdi>{view.text}</bdi> },
+    {
+      key: 'text',
+      phone: 'name',
+      label: label('line'),
+      sortable: true,
+      render: (_raw, view) => <bdi>{view.text}</bdi>,
+    },
     {
       key: 'bank_amount',
       phone: 'detail',
