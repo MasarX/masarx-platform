@@ -15,7 +15,7 @@ function valid(lat: unknown, lng: unknown): LatLng | null {
 /** EWKB: byte order, geometry type (with an SRID flag), optional SRID, then x and y. */
 function fromEwkb(hex: string): LatLng | null {
   if (!/^0[01][0-9a-f]+$/i.test(hex) || hex.length < 42 || hex.length % 2) return null;
-  const view = new DataView(Uint8Array.from(hex.match(/../g)!, (byte) => parseInt(byte, 16)).buffer);
+  const view = new DataView(new Uint8Array(hex.match(/../g)!.map((byte) => parseInt(byte, 16))).buffer);
   const little = view.getUint8(0) === 1;
   const type = view.getUint32(1, little);
   if ((type & 0xff) !== 1) return null;

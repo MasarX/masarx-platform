@@ -372,6 +372,7 @@ function PolicyCard({
   const resolvedFrom = resolved?.resolved_from || 'global';
   const overrides = resolved?.overrides ?? resolved?.override_of ?? null;
 
+  const resolverName = `resolve_${category}()`;
   return (
     <section data-testid={`policy-card-${category}`} style={{ display: 'grid', gap: '14px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -421,7 +422,7 @@ function PolicyCard({
           {t('platformMobilePolicy.policyEditorCard.technicalDetails')}
         </summary>
         <div className="mono" style={{ overflowWrap: 'anywhere' }}>
-          <bdi>{`resolve_${category}()`}</bdi>
+          <bdi>{resolverName}</bdi>
           {' · '}
           {formatResolutionReference(resolved?.settings_resolution_id ?? resolved?.srlv, t)}
         </div>
