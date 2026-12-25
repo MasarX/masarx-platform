@@ -161,6 +161,11 @@ for (const app of ['console', 'console-v2', 'portal']) {
           await check(state, 'marker', () => expect(container).toBeVisible());
           await check(state, 'marker-in-view', async () => {
             await marker.scrollIntoViewIfNeeded();
+            // A half-visible marker is scrolled only to the viewport edge, where a fraction of a pixel can stay outside.
+            await marker.evaluate(element => {
+              const { top, bottom } = element.getBoundingClientRect();
+              if (top < 0 || bottom > window.innerHeight) element.scrollIntoView({ block: 'center' });
+            });
             const [vw, vh, x, y, width, height, ratio] = await container.evaluate(element => new Promise(resolve => {
               const observer = new IntersectionObserver(([entry]) => {
                 observer.disconnect();
