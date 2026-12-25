@@ -618,14 +618,6 @@ import {
   type FieldOpsStrings,
 } from "./i18n";
 
-export function formatMobileV2VehicleReadbackState(
-  state: string,
-  strings: FieldOpsStrings,
-): string {
-  const labels: Readonly<Record<string, string>> = strings.header.vehicleState;
-  const key = state.trim().toLowerCase();
-  return Object.hasOwn(labels, key) ? labels[key]! : strings.header.vehicleState.needsReview;
-}
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import { useMobileV2ScanPolicyControls } from "./mobile-v2-scan-policy-feedback";
@@ -4262,7 +4254,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       setToast({
         id: `vehicle-photo-${angleId}-${Date.now()}`,
         message: formatFieldOpsTemplate(strings.kycVehiclePhotosScreen.photoRegistered, {
-          angle: liveVehicleAngles.find((angle) => angle.id === angleId)?.label ?? strings.kycVehiclePhotosScreen.capturedBadge,
+          angle: liveVehicleAngles.find((angle) => angle.id === angleId)?.label ?? "",
         }, ctx.locale),
         kind: "success",
       });
@@ -4769,7 +4761,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     strings: strings.customerSigning,
   });
 
-  const accountHeader = isMobileV2AccountTab(activeTabId) ? mobileV2AccountHeader(activeTabId, ctx.locale) : null;
+  const accountHeader = isMobileV2AccountTab(activeTabId) ? mobileV2AccountHeader(activeTabId, ctx.locale, activeRole) : null;
   const routeReadErrors: Readonly<Record<string, unknown>> = {
     "mobile-tasks": tasksRpc.error,
     "mobile-today": routeRpc.error,
@@ -4833,7 +4825,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     ? formatFieldOpsTemplate(strings.composer.outboxCount, { count: headerNumber(queueCount) }, ctx.locale)
     : null;
   const headerStep = (step: number, label: string): string =>
-    strings.header.stepSub.replace("{step}", () => headerNumber(step)).replace("{steps}", () => headerNumber(4)).replace("{label}", () => label);
+    (label === "" ? strings.header.stepOnly : strings.header.stepSub).replace("{step}", () => headerNumber(step)).replace("{steps}", () => headerNumber(4)).replace("{label}", () => label);
 
   // After every hook: these states come and go while the shell stays mounted.
   if (drivingLocked) {
@@ -5105,13 +5097,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                           total: headerNumber(preShiftChecks.items.length),
                                         }, ctx.locale)
                                     : activeTabId === "mobile-cleaning"
-                                      ? headerStep(4, strings.header.cleaningStep)
+                                      ? headerStep(4, livePreShiftCadence?.cleaningCadenceLabel ?? "")
                                       : activeTabId === "mobile-kyc-id"
-                                        ? headerStep(1, strings.header.kycIdStep)
+                                        ? headerStep(1, "")
                                         : activeTabId === "mobile-kyc-vehicle"
-                                          ? latestVehicleReadback !== null
-                                            ? `${latestVehicleReadback.plate} - ${formatMobileV2VehicleReadbackState(latestVehicleReadback.state, strings)}`
-                                            : headerStep(2, strings.header.kycVehicleStep)
+                                          ? headerStep(2, "")
                                           : activeTabId === "mobile-kyc-vehicle-photos"
                                             ? headerStep(3, selectFieldOpsPluralForm(strings.header, "vehiclePhotosStep", ctx.locale, liveVehicleAngles.length)
                                                 .replace("{captured}", () => headerNumber(liveCapturedVehicleAngleIds.length))
@@ -5127,7 +5117,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                               : strings.header.outboxQueued.replace("{count}", () => headerNumber(queueCount)))
                                             .replace("{network}", () => (online ? strings.header.online : strings.header.offline))
                                       : activeTabId === "mobile-inbox"
-                                      ? strings.inboxScreen.subtitle
+                                      ? comms.inbox !== null && comms.inbox.unreadCount > 0
+                                        ? strings.inboxScreen.unreadCount.replace("{count}", () => headerNumber(comms.inbox?.unreadCount ?? 0))
+                                        : strings.inboxScreen.subtitle
                                       : activeTabId === "mobile-more"
                                       ? strings.header.moreSub
                                       // F1: loader / rider / supervisor home subtitles.
@@ -6316,6 +6308,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               stopCount={routeTotalStops}
               blockers={livePreShiftBlockers}
               cadence={livePreShiftCadence}
+              checkTotal={5 + (preShiftChecks.items.length > 0 ? 1 : 0) + (livePreShiftCadence.healthAttestation ? 1 : 0)}
               healthOk={preShiftHealthOk}
               onToggleHealth={(next) => {
                 setPreShiftHealthOk(next);

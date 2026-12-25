@@ -1,11 +1,8 @@
-// Mobile V2 More screen — driver "More" tab per AGENTS.md mobile policy
-// contract. Surfaces: sync/outbox state, display preferences (theme +
-// locale + density + direction), access context (role + capabilities),
-// diagnostics entry, sign-out. All row-driven via props so the screen
-// stays render-pure.
+// More: who is signed in, saved work, shift, look, role and help. Every value
+// and action comes from props, so the screen holds no state.
 
 import * as React from "react";
-import { Pressable, ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
+import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusAnnouncer, StatusText, statusAnnouncementProps } from "./mobile-status-announcement";
@@ -19,7 +16,6 @@ import {
   resolveLocaleCode,
   selectFieldOpsPluralForm,
 } from "./i18n";
-import { formatRelativeAge } from "./mobile-outbox-aging";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { renderMobileV2DisplayChoices } from "./mobile-v2-display-choices";
 import type { MobileV2DensityMode } from "./mobile-v2-display-prefs";
@@ -31,11 +27,9 @@ import {
   type MobileV2MoreSupportActionId,
 } from "./mobile-v2-more-actions";
 import {
-  MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
   MOBILE_V2_TYPE_SIZES,
-  MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
   type MobileV2ThemeKey,
 } from "./mobile-v2-themes";

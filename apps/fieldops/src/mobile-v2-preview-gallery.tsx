@@ -720,8 +720,6 @@ function TripsDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEle
 
 const MORE_DEMO_THEMES: ReadonlyArray<MobileV2ThemeKey> = Object.freeze(["light", "dark", "hivis"]);
 const MORE_DEMO_ROLES: ReadonlyArray<string> = Object.freeze(["driver", "loader", "rider", "supervisor"]);
-const MORE_DEMO_CAPS: ReadonlyArray<string> = Object.freeze(["scan", "pod", "route", "outbox"]);
-
 function MoreDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const [activeThemeKey, setActiveThemeKey] = React.useState<MobileV2ThemeKey>("hivis");
   const [activeRole, setActiveRole] = React.useState("driver");

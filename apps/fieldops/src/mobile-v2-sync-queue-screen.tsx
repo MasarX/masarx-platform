@@ -142,7 +142,7 @@ export function MobileV2SyncQueueScreen(
     const metaParts = [
       isolateFieldOpsValue(entry.stopId),
       isolateFieldOpsValue(timeLabel),
-      ...(entry.retryCount > 0
+      ...(entry.retryCount > 0 && entry.status !== "sent"
         ? [copy.retryCount.replace("{count}", () => formatMobileV2Number(entry.retryCount, displayLocale))]
         : []),
     ];

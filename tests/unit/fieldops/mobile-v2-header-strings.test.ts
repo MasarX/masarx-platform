@@ -185,21 +185,18 @@ describe("FieldOps header subtitles follow the display locale (#1760)", () => {
   });
 
   test("vehicle readback state in the header subtitle is localized and never leaks raw server tokens", () => {
-    const { formatMobileV2VehicleReadbackState } =
-      require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
-
-    expect(formatMobileV2VehicleReadbackState("submitted", EN_STRINGS)).toBe("Submitted");
-    expect(formatMobileV2VehicleReadbackState("submitted", AR_STRINGS)).toBe("تم الإرسال");
-    expect(formatMobileV2VehicleReadbackState("approved", AR_STRINGS)).toBe("مقبولة");
-    expect(formatMobileV2VehicleReadbackState("verified", AR_STRINGS)).toBe("تم التحقق");
-    expect(formatMobileV2VehicleReadbackState("cleared", AR_STRINGS)).toBe("معتمدة");
-    expect(formatMobileV2VehicleReadbackState("uploaded", AR_STRINGS)).toBe("تم الرفع");
-    expect(formatMobileV2VehicleReadbackState("pending", AR_STRINGS)).toBe("قيد المراجعة");
-    expect(formatMobileV2VehicleReadbackState("rejected", AR_STRINGS)).toBe("مرفوضة");
+    expect(formatFieldOpsVehicleState("submitted", EN_STRINGS)).toBe("Submitted");
+    expect(formatFieldOpsVehicleState("submitted", AR_STRINGS)).toBe("تم الإرسال");
+    expect(formatFieldOpsVehicleState("approved", AR_STRINGS)).toBe("مقبولة");
+    expect(formatFieldOpsVehicleState("verified", AR_STRINGS)).toBe("تم التحقق");
+    expect(formatFieldOpsVehicleState("cleared", AR_STRINGS)).toBe("معتمدة");
+    expect(formatFieldOpsVehicleState("uploaded", AR_STRINGS)).toBe("تم الرفع");
+    expect(formatFieldOpsVehicleState("pending", AR_STRINGS)).toBe("قيد المراجعة");
+    expect(formatFieldOpsVehicleState("rejected", AR_STRINGS)).toBe("مرفوضة");
 
     for (const unknown of ["unexpected_server_state", "constructor", "__proto__", ""]) {
-      expect(formatMobileV2VehicleReadbackState(unknown, EN_STRINGS)).toBe("Needs review");
-      expect(formatMobileV2VehicleReadbackState(unknown, AR_STRINGS)).toBe("تحتاج إلى مراجعة");
+      expect(formatFieldOpsVehicleState(unknown, EN_STRINGS)).toBe("Needs review");
+      expect(formatFieldOpsVehicleState(unknown, AR_STRINGS)).toBe("تحتاج إلى مراجعة");
     }
   });
 });

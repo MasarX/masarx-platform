@@ -231,7 +231,7 @@ export function AkRow(props: AkRowProps): React.ReactElement {
         ) : props.sub ?? null}
         {props.below ?? null}
       </View>
-      {props.right ?? null}
+      {props.right === undefined ? null : <View style={{ flexShrink: 0 }}>{props.right}</View>}
       {chevron ? <FxIcon name="chevron-right" size={16} color={theme.muted} /> : null}
     </>
   );
@@ -490,5 +490,34 @@ export function AkPills(props: {
         );
       })}
     </View>
+  );
+}
+
+/** A row the driver ticks; the whole row is the checkbox. */
+export function AkCheckRow(props: {
+  readonly theme: MobileV2Theme;
+  readonly dir?: AkDirection;
+  readonly title: string;
+  readonly sub?: string;
+  readonly checked: boolean;
+  readonly accessibilityLabel: string;
+  readonly onPress: () => void;
+}): React.ReactElement {
+  return (
+    <Pressable
+      onPress={props.onPress}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: props.checked }}
+      aria-checked={props.checked}
+      accessibilityLabel={props.accessibilityLabel}
+    >
+      <AkRow
+        theme={props.theme}
+        dir={props.dir}
+        leading={<AkCheck theme={props.theme} checked={props.checked} />}
+        title={props.title}
+        sub={props.sub}
+      />
+    </Pressable>
   );
 }

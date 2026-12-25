@@ -17,13 +17,12 @@ import {
 } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
-import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { AkGroup, AkNote, AkRow, akText } from "./mobile-v2-account-kit";
+import { FxButton, FxCol, FxLtrText } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import type { MobileV2BreakState } from "./mobile-v2-driver-comms";
 import {
   MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
   MOBILE_V2_TYPE_SIZES,
@@ -88,13 +87,7 @@ export function MobileV2BreakSheet(props: MobileV2BreakSheetProps): React.ReactE
   const formatTime = (ms: number): string =>
     createFieldOpsTimeFormatter(locale, props.timeZone).format(new Date(ms));
   const notice = !props.online ? copy.needsConnection : props.errorMessage;
-  const captionStyle = {
-    fontSize: MOBILE_V2_TYPE_SIZES.caption,
-    color: theme.muted,
-    fontFamily: MOBILE_V2_FONT_SANS,
-    lineHeight: 18,
-    writingDirection,
-  };
+  const captionStyle = akText(theme, writingDirection).sub;
 
   let title = copy.idleTitle;
   let subtitle: string | undefined;
@@ -174,11 +167,11 @@ export function MobileV2BreakSheet(props: MobileV2BreakSheetProps): React.ReactE
           locale,
         )}
       >
-        {formatFieldOpsTemplate(copy.startBreakCta, { minutes: formatMobileV2Number(minutes, locale) }, locale)}
+        {formatFieldOpsTemplate(copy.startBreakCta, { duration: formatDuration(minutes, locale, copy) }, locale)}
       </FxButton>
     );
     body = (
-      <View style={{ flexDirection: "row", columnGap: MOBILE_V2_SPACING.lg }}>
+      <View style={{ flexDirection: "row", columnGap: 8 }}>
         {state.durationOptionsMin.map((option) => {
           const label = formatMobileV2Number(option, locale);
           const on = option === minutes;
@@ -196,25 +189,26 @@ export function MobileV2BreakSheet(props: MobileV2BreakSheetProps): React.ReactE
               style={{
                 flex: 1,
                 alignItems: "center",
-                paddingVertical: MOBILE_V2_SPACING["2xl"],
-                paddingHorizontal: MOBILE_V2_SPACING.lg,
-                backgroundColor: on ? theme.accentSoft : theme.surface,
-                borderColor: on ? theme.accent : theme.border,
+                justifyContent: "center",
+                minHeight: 84,
+                backgroundColor: on ? theme.accent : theme.surfaceAlt,
+                borderColor: on ? theme.accent : theme.borderStrong,
                 borderWidth: 1,
                 borderRadius: MOBILE_V2_RADII.button,
               }}
             >
               <Text
                 style={{
-                  fontSize: 18,
+                  fontSize: 26,
+                  lineHeight: 32,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_MONO,
-                  color: on ? theme.accent : theme.ink,
+                  color: on ? theme.accentInk : theme.ink,
                 }}
               >
                 {label}
               </Text>
-              <Text style={{ ...captionStyle, color: on ? theme.accent : theme.muted }}>{copy.minuteUnitShort}</Text>
+              <Text style={{ ...captionStyle, textAlign: "center", color: on ? theme.accentInk : theme.muted }}>{copy.minuteUnitShort}</Text>
             </Pressable>
           );
         })}
@@ -232,7 +226,7 @@ export function MobileV2BreakSheet(props: MobileV2BreakSheetProps): React.ReactE
       primary={primary}
     >
       <FxCol
-        gap={MOBILE_V2_SPACING["2xl"]}
+        gap={12}
         style={{ paddingTop: MOBILE_V2_SPACING.lg, paddingBottom: MOBILE_V2_SPACING.sm }}
       >
         {body}
@@ -242,12 +236,7 @@ export function MobileV2BreakSheet(props: MobileV2BreakSheetProps): React.ReactE
           </StatusText>
         ) : null}
         {state !== undefined ? (
-          <FxCard theme={theme} soft>
-            <FxRow gap={MOBILE_V2_SPACING.xl} align="flex-start">
-              <FxIcon name="info" size={16} color={theme.info} />
-              <Text style={{ ...captionStyle, color: theme.ink, flex: 1 }}>{copy.dispatchSeesInfo}</Text>
-            </FxRow>
-          </FxCard>
+          <AkNote theme={theme} dir={writingDirection} icon="clock">{copy.dispatchSeesInfo}</AkNote>
         ) : null}
       </FxCol>
     </MobileV2BottomSheet>
@@ -268,7 +257,7 @@ export function MobileV2BreakEntry(props: {
   const running = state !== undefined && state.running !== null;
   const leftMs = state === undefined ? 0 : mobileV2BreakLeftMs(state, props.nowMs);
   const due = state !== undefined && !running && props.nowMs + state.clockOffsetMs >= state.dueAtMs;
-  const tone = running && leftMs > LOW_TIME_MS ? theme.success : running || due ? theme.warning : theme.accent;
+  const tone = running && leftMs > LOW_TIME_MS ? "success" : running || due ? "warning" : "neutral";
   let detail: string | null = null;
   if (state !== undefined && running) {
     detail = formatFieldOpsTemplate(
@@ -286,36 +275,17 @@ export function MobileV2BreakEntry(props: {
         );
   }
   return (
-    <Pressable testID="mobile-v2-break-entry" onPress={props.onPress} accessibilityRole="button">
-      <FxCard theme={theme}>
-        <FxRow gap={MOBILE_V2_SPACING.xl} align="center">
-          <FxIcon name={running ? "pause" : "clock"} size={20} color={tone} />
-          <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-            <Text
-              style={{
-                fontSize: MOBILE_V2_TYPE_SIZES.body,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                color: theme.ink,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-            >
-              {running ? copy.ongoingTitle : copy.idleTitle}
-            </Text>
-            {detail !== null ? (
-              <Text
-                style={{
-                  fontSize: MOBILE_V2_TYPE_SIZES.caption,
-                  color: running || due ? tone : theme.muted,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                {detail}
-              </Text>
-            ) : null}
-          </FxCol>
-          <FxIcon name="chevron-right" size={18} color={theme.muted} />
-        </FxRow>
-      </FxCard>
-    </Pressable>
+    <AkGroup theme={theme}>
+      <AkRow
+        theme={theme}
+        dir={resolveDirectionForLocale(resolveLocaleCode(locale))}
+        icon={running ? "pause" : "clock"}
+        tone={tone}
+        title={running ? copy.ongoingTitle : copy.idleTitle}
+        sub={detail ?? undefined}
+        onPress={props.onPress}
+        testID="mobile-v2-break-entry"
+      />
+    </AkGroup>
   );
 }

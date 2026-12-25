@@ -7,18 +7,11 @@ import { createFieldOpsText } from "./mobile-v2-text";
 
 import { formatFieldOpsTemplate, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
-import { FxButton, FxCol, FxIconButton, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { AK_SCREEN, AkFooter, AkGroup, AkRow, AkTile, akText } from "./mobile-v2-account-kit";
+import { FxButton, FxIconButton } from "./mobile-v2-primitives";
 import { formatRelativeAge } from "./mobile-outbox-aging";
 import type { MobileV2Inbox } from "./mobile-v2-driver-comms";
-import {
-  MOBILE_V2_DIMENSIONS,
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
+import { MOBILE_V2_DIMENSIONS, MOBILE_V2_FONT_SANS, type MobileV2Theme } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -38,114 +31,73 @@ export function MobileV2InboxScreen(props: MobileV2InboxScreenProps): React.Reac
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
   const copy = strings.inboxScreen;
-  const writingDirection = resolveDirectionForLocale(locale);
+  const direction = resolveDirectionForLocale(locale);
+  const text = akText(theme, direction);
   const unreadIds = inbox.items.filter((item) => !item.read).map((item) => item.id);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView contentContainerStyle={{ paddingBottom: 96 }}>
+      <ScrollView contentContainerStyle={AK_SCREEN}>
         {unreadIds.length > 0 ? (
-          <View style={{ padding: MOBILE_V2_SPACING["3xl"] }}>
-            <FxButton
-              theme={theme}
-              variant="ghost"
-              full
-              icon="check-double"
-              disabled={props.busy}
-              onPress={() => props.onMarkRead(unreadIds)}
-            >
-              {copy.markAllRead}
-            </FxButton>
-          </View>
-        ) : null}
-        <View style={{ backgroundColor: theme.border, rowGap: 1 }}>
-          {inbox.items.map((item) => {
-            const title = locale === "ar" ? item.topicLabelAr : item.topicLabelEn;
-            return (
-              <Pressable
-                key={item.id}
-                onPress={() => props.onMarkRead([item.id])}
-                disabled={item.read || props.busy}
-                accessibilityRole={item.read ? "text" : "button"}
-                accessibilityLabel={`${item.read
-                  ? title
-                  : formatFieldOpsTemplate(copy.unreadNotificationA11y, { title }, props.locale)}. ${item.body}`}
-                style={{
-                  backgroundColor: theme.surface,
-                  paddingHorizontal: 16,
-                  paddingVertical: 14,
-                  flexDirection: "row",
-                  alignItems: "flex-start",
-                  columnGap: MOBILE_V2_SPACING["2xl"],
-                }}
-              >
-                <View
-                  style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: 9,
-                    backgroundColor: item.read ? theme.surfaceAlt : theme.accentSoft,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <FxIcon name="message" size={15} color={item.read ? theme.muted : theme.accent} />
-                </View>
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                        color: theme.ink,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                        flex: 1,
-                        minWidth: 0,
-                        writingDirection,
-                      }}
-                    >
-                      {title}
-                    </Text>
-                    <Text
-                      style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO, writingDirection }}
-                    >
-                      {formatRelativeAge(Date.now() - item.atMs, props.locale, props.timeZone)}
-                    </Text>
-                  </FxRow>
-                  {/* Dispatch writes in either language, so the body picks its own direction. */}
-                  <Text style={{ fontSize: 13, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS, lineHeight: 19 }}>
-                    {item.body}
-                  </Text>
-                </FxCol>
-                {!item.read ? (
-                  <View
-                    style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.accent, marginTop: 6 }}
-                  />
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </View>
-        {inbox.items.length === 0 ? (
-          <Text
-            style={{
-              fontSize: 13,
-              color: theme.muted,
-              textAlign: "center",
-              fontFamily: MOBILE_V2_FONT_SANS,
-              padding: MOBILE_V2_SPACING["4xl"],
-              writingDirection,
-            }}
+          <FxButton
+            theme={theme}
+            variant="ghost"
+            full
+            icon="check-double"
+            disabled={props.busy}
+            onPress={() => props.onMarkRead(unreadIds)}
           >
-            {copy.empty}
-          </Text>
-        ) : null}
-        <View style={{ padding: MOBILE_V2_SPACING["3xl"] }}>
-          <FxButton theme={theme} variant="primary" full icon="message" onPress={props.onMessageDispatch}>
-            {strings.supportSheet.title}
+            {copy.markAllRead}
           </FxButton>
-        </View>
+        ) : null}
+        {inbox.items.length > 0 ? (
+          <AkGroup theme={theme}>
+            {inbox.items.map((item) => {
+              const title = locale === "ar" ? item.topicLabelAr : item.topicLabelEn;
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => props.onMarkRead([item.id])}
+                  disabled={item.read || props.busy}
+                  accessibilityRole={item.read ? "text" : "button"}
+                  accessibilityLabel={`${item.read
+                    ? title
+                    : formatFieldOpsTemplate(copy.unreadNotificationA11y, { title }, props.locale)}. ${item.body}`}
+                >
+                  <AkRow
+                    theme={theme}
+                    dir={direction}
+                    leading={<AkTile theme={theme} icon="message" tone={item.read ? "neutral" : "info"} />}
+                    title={title}
+                    // Dispatch writes in either language, so the body picks its own direction.
+                    sub={<Text style={akText(theme).sub}>{item.body}</Text>}
+                    right={(
+                      <View style={{ alignItems: "flex-end", rowGap: 8 }}>
+                        <Text style={text.sub}>
+                          {formatRelativeAge(Date.now() - item.atMs, props.locale, props.timeZone)}
+                        </Text>
+                        {!item.read ? (
+                          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.accent }} />
+                        ) : null}
+                      </View>
+                    )}
+                  />
+                </Pressable>
+              );
+            })}
+          </AkGroup>
+        ) : (
+          <View style={{ alignItems: "center", rowGap: 12, paddingVertical: 32 }}>
+            <AkTile theme={theme} size={48} icon="message" />
+            <Text style={{ ...text.sub, textAlign: "center" }}>{copy.empty}</Text>
+          </View>
+        )}
       </ScrollView>
+      <AkFooter theme={theme}>
+        <FxButton theme={theme} variant="primary" size="lg" full icon="message" onPress={props.onMessageDispatch}>
+          {strings.supportSheet.title}
+        </FxButton>
+      </AkFooter>
     </View>
   );
 }
