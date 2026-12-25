@@ -22,7 +22,7 @@
 // — no fictional columns added. The surface reads from `metadata.*` so the
 // same payload shape lands when the backend supplies real rows.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
@@ -58,7 +58,6 @@ import { getLookups, lookupRow } from '@/lib/api';
 import { humanizeToken } from '@/lib/display-text';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { readLayout, writeLayout, type OfferingsLayout } from './service-offerings-layout';
-import { ProductContextSetupForm } from './product-context-setup';
 import type {
   BranchRow,
   ProductContextSetupReadback,
@@ -66,6 +65,11 @@ import type {
   ServiceOfferingRow,
   ZoneRow,
 } from './service-offerings.types';
+
+// The setup form only opens from its button, so it loads on demand.
+const ProductContextSetupForm = lazy(() =>
+  import('./product-context-setup').then((m) => ({ default: m.ProductContextSetupForm })),
+);
 
 // ---------- Row shapes (mirror canonical migration columns + metadata) ----------
 
@@ -607,35 +611,37 @@ export function ServiceOfferingsModule() {
     modal.open({
       title: t('serviceOfferingsModule.productContextSetup'),
       body: (
-        <ProductContextSetupForm
-          levels={levels}
-          branches={branches}
-          zones={zones}
-          offerings={offerings}
-          activeTenantId={activeTenantId}
-          tenantTimezoneIana={tenantTimezoneIana}
-          tenantCurrencyIso={tenantCurrencyIso}
-          canWriteZones={canWriteZones}
-          createServiceLevel={(args) => createLevelMut.mutateAsync(args)}
-          createBranch={(args) => createBranchMut.mutateAsync(args)}
-          createZone={(args) => createZoneMut.mutateAsync(args)}
-          assignBranchZone={(args) => assignBranchZoneMut.mutateAsync(args)}
-          createOffering={(args) => createMut.mutateAsync(args)}
-          refetchReadback={refetchProductContextSetupReadback}
-          serviceLevelOptionLabel={(level) => serviceLevelOptionLabel(level, t)}
-          serviceLevelKeyFromName={serviceLevelKeyFromName}
-          isOfferingActive={isOfferingActive}
-          offeringStatusDefault={defaultOfferingStatus()}
-          onCancel={() => modal.close()}
-          onReady={(readback) => {
-            modal.close();
-            openOfferingDrawer(readback.offering, 'profile', {
-              level: readback.level,
-              branch: readback.branch,
-              zone: readback.zone,
-            });
-          }}
-        />
+        <Suspense fallback={<StateView kind="loading" />}>
+          <ProductContextSetupForm
+            levels={levels}
+            branches={branches}
+            zones={zones}
+            offerings={offerings}
+            activeTenantId={activeTenantId}
+            tenantTimezoneIana={tenantTimezoneIana}
+            tenantCurrencyIso={tenantCurrencyIso}
+            canWriteZones={canWriteZones}
+            createServiceLevel={(args) => createLevelMut.mutateAsync(args)}
+            createBranch={(args) => createBranchMut.mutateAsync(args)}
+            createZone={(args) => createZoneMut.mutateAsync(args)}
+            assignBranchZone={(args) => assignBranchZoneMut.mutateAsync(args)}
+            createOffering={(args) => createMut.mutateAsync(args)}
+            refetchReadback={refetchProductContextSetupReadback}
+            serviceLevelOptionLabel={(level) => serviceLevelOptionLabel(level, t)}
+            serviceLevelKeyFromName={serviceLevelKeyFromName}
+            isOfferingActive={isOfferingActive}
+            offeringStatusDefault={defaultOfferingStatus()}
+            onCancel={() => modal.close()}
+            onReady={(readback) => {
+              modal.close();
+              openOfferingDrawer(readback.offering, 'profile', {
+                level: readback.level,
+                branch: readback.branch,
+                zone: readback.zone,
+              });
+            }}
+          />
+        </Suspense>
       ),
     });
   }

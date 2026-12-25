@@ -29,8 +29,8 @@ describe('MappingModule in Arabic', () => {
     const words = ar.integrationsMapping.words;
     await screen.findByText(words.target.shipments_create);
     const table = document.querySelector('.dt__table tbody') as HTMLElement;
-    // The shared table names a row by its id, which is data.
-    expect(findUntranslated(table).filter((text) => !/ mc_\w+$/.test(text))).toEqual([]);
+    // The shared table names a row by its mapping code, which is data.
+    expect(findUntranslated(table).filter((text) => !/ [\w.]+\.\w+$/.test(text))).toEqual([]);
     const views = screen.getByRole('group', { name: ar.integrationsMapping.drawer.views });
     expect(views).toHaveTextContent(words.type.webhook_inbound);
     expect(findUntranslated(views)).toEqual([]);

@@ -1513,17 +1513,17 @@ describe('CatalogModule list view', () => {
   });
 
   const rowNames = () =>
-    screen.getAllByRole('row', { name: /^Open integration / }).map((row) => row.getAttribute('aria-label'));
+    screen.getAllByRole('row', { name: /^Open Example / }).map((row) => row.getAttribute('aria-label'));
 
   it('starts as a list with the worst health first and opens the drawer from a row', async () => {
     const user = userEvent.setup();
     renderWithProviders(<CatalogModule />, { capabilities: ['all'] });
 
-    const row = await screen.findByRole('row', { name: 'Open integration Example Courier' });
+    const row = await screen.findByRole('row', { name: 'Open Example Courier' });
     expect(rowNames()).toEqual([
-      'Open integration Example Courier',
-      'Open integration Example Depot',
-      'Open integration Example Store',
+      'Open Example Courier',
+      'Open Example Depot',
+      'Open Example Store',
     ]);
     expect(row).toHaveTextContent('84%');
 
@@ -1540,7 +1540,7 @@ describe('CatalogModule list view', () => {
     const user = userEvent.setup();
     renderWithProviders(<CatalogModule />, { capabilities: ['all'] });
     await user.click(await screen.findByRole('button', { name: /^Needs attention 1/ }));
-    await waitFor(() => expect(rowNames()).toEqual(['Open integration Example Courier']));
+    await waitFor(() => expect(rowNames()).toEqual(['Open Example Courier']));
   });
 
   it('remembers the cards view on this device', async () => {

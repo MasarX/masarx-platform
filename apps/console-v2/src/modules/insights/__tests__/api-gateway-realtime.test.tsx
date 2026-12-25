@@ -516,9 +516,9 @@ describe('api-gateway · realtime live-tail (Phase F)', () => {
       expect(requestReadsAfter).toBeGreaterThan(requestReadsBefore);
     });
     await waitFor(() => {
-      // The row is named by what it shows; the raw request id stays out of its accessible name.
+      // The row is named by its first cell, the time; the raw request id stays out of its accessible name.
       const row = screen.getByText('/api/ship/request/by-email').closest('tr');
-      expect(row?.getAttribute('aria-label')).toBe('Open Available');
+      expect(row?.getAttribute('aria-label')).toMatch(/^Open \w{3} \d{1,2}, \d{4}, /);
       expect(screen.queryByRole('row', { name: /req_requests_auto_tail/i })).toBeNull();
       expect(screen.getByText('API Gateway auto tail source')).toBeTruthy();
     });

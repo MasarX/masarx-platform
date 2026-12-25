@@ -69,11 +69,11 @@ function renderCod(capabilities: string[], locale?: 'ar') {
   });
 }
 
-async function groupByShift(labels: { menu: string; option: string }) {
+// The list opens grouped by shift, and the toolbar says so.
+async function openedByShift(labels: { menu: string; option: string }) {
   const user = userEvent.setup();
   await screen.findByText('TRK-WAIT');
-  await user.click(screen.getByRole('button', { name: labels.menu }));
-  await user.click(await screen.findByRole('option', { name: new RegExp(labels.option) }));
+  expect(screen.getByRole('button', { name: new RegExp(`${labels.menu}.*${labels.option}`) })).toBeInTheDocument();
   return user;
 }
 const EN = { menu: 'Group', option: 'Shift' };
@@ -83,7 +83,7 @@ const groups = () => [...document.querySelectorAll<HTMLElement>('.dt-group-row')
 describe('COD list by shift', () => {
   it('groups rows by driver and day and shows the waiting time after the driver', async () => {
     renderCod(['cod.read', 'finance.read', 'finance.write']);
-    await groupByShift(EN);
+    await openedByShift(EN);
     expect(groups()).toHaveLength(3);
     expect(groups()[0]).toHaveTextContent(/Driver One · /);
     expect(groups()[1]).toHaveTextContent('Driver One · Not collected yet');
@@ -97,7 +97,7 @@ describe('COD list by shift', () => {
 
   it('opens the existing cash count for the whole shift, and only for finance writers', async () => {
     renderCod(['cod.read', 'finance.read', 'finance.write']);
-    const user = await groupByShift(EN);
+    const user = await openedByShift(EN);
     await user.click(within(groups()[2]!).getByTitle('Group actions'));
     await user.click(await screen.findByRole('option', { name: /Record cashier counts/ }));
     expect(await screen.findByRole('dialog', { name: 'Bulk cashier count' })).toBeInTheDocument();
@@ -105,14 +105,14 @@ describe('COD list by shift', () => {
 
   it('hides shift actions without finance.write', async () => {
     renderCod(['cod.read', 'finance.read']);
-    await groupByShift(EN);
+    await openedByShift(EN);
     expect(groups()).toHaveLength(3);
     expect(screen.queryByTitle('Group actions')).not.toBeInTheDocument();
   });
 
   it('shows the waiting column and shift names in Arabic', async () => {
     renderCod(['all'], 'ar');
-    await groupByShift({ menu: shellAr.shell.table.group, option: ar.financeUi.cod.shift });
+    await openedByShift({ menu: shellAr.shell.table.group, option: ar.financeUi.cod.shift });
     expect(screen.getByRole('columnheader', { name: ar.financeUi.cod.waiting })).toBeInTheDocument();
     expect(groups()[1]).toHaveTextContent(ar.financeUi.cod.notCollected);
     expect(findUntranslated(document.querySelector('.dt__table thead') as Element)).toEqual([]);

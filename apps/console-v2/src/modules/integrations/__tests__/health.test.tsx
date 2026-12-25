@@ -85,7 +85,7 @@ function mockProviderHealthReads(
   });
 }
 
-const OPEN_ROW = 'Open provider Examplecourier Returns';
+const OPEN_ROW = 'Open Examplecourier Returns';
 
 async function openProvider() {
   fireEvent.click(await screen.findByRole('row', { name: OPEN_ROW }));
@@ -114,7 +114,7 @@ describe('HealthModule', () => {
     renderWithProviders(<HealthModule />, { capabilities: ['integrations.read'] });
 
     const healthRow = await screen.findByRole('row', {
-      name: /Open provider Examplecourier Returns/i,
+      name: /Open Examplecourier Returns/i,
     });
     fireEvent.click(healthRow);
 
@@ -137,7 +137,7 @@ describe('HealthModule', () => {
     renderWithProviders(<HealthModule />, { capabilities: ['integrations.read'] });
 
     const healthRow = await screen.findByRole('row', {
-      name: /Open provider Examplecourier Returns/i,
+      name: /Open Examplecourier Returns/i,
     });
     fireEvent.click(healthRow);
     expect(
@@ -194,10 +194,10 @@ describe('HealthModule', () => {
     });
     renderWithProviders(<HealthModule />, { capabilities: ['integrations.read'] });
 
-    const rows = await screen.findAllByRole('row', { name: /^Open provider / });
+    const rows = await screen.findAllByRole('row', { name: /^Open Example/ });
     expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual([
-      'Open provider Examplecourier Returns',
-      'Open provider Example Depot',
+      'Open Examplecourier Returns',
+      'Open Example Depot',
     ]);
     expect(within(rows[0]!).getByText('Stopped')).toBeInTheDocument();
     expect(within(rows[1]!).getByText('No switch')).toBeInTheDocument();

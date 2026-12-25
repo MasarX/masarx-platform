@@ -500,7 +500,7 @@ describe('OrganizationsModule', () => {
     expect(screen.getByTestId('org-profile-form')).toBeInTheDocument();
     await user.click(within(form).getByRole('button', { name: /^Cancel$/i }));
     await waitFor(() => expect(screen.queryByTestId('org-profile-form')).not.toBeInTheDocument());
-    expect(await screen.findByRole('row', { name: /Open organizations Rashed Logistics Group/i }))
+    expect(await screen.findByRole('row', { name: /Open Rashed Logistics Group/i }))
       .toBeInTheDocument();
   });
 
@@ -1333,7 +1333,7 @@ describe('OrganizationsModule', () => {
 
     await user.click(screen.getByTestId('organizations-tab-organizations'));
     expect(
-      await screen.findByRole('row', { name: /Open organizations Activation Proof Logistics/i }),
+      await screen.findByRole('row', { name: /Open Activation Proof Logistics/i }),
     ).toBeInTheDocument();
   });
 
