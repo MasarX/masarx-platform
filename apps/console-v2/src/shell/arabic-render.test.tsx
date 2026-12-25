@@ -87,12 +87,12 @@ describe('console shell in Arabic', () => {
     expect(screen.getByRole('button', { name: /السمة: فاتحة/ })).toBeInTheDocument();
   });
 
-  it('user menu drawer', () => {
+  it('user menu drawer', async () => {
     renderWithProviders(<UserMenuDrawer open onClose={() => {}} onOpenShortcuts={() => {}} />, {
       locale: 'ar',
       identity: IDENTITY,
     });
-    expect(screen.getByText('التحكم في الوصول')).toBeInTheDocument();
+    expect(await screen.findByText('التحكم في الوصول')).toBeInTheDocument();
     expect(screen.getByText('سياسة النطاق والأدوار')).toBeInTheDocument();
     expect(findUntranslated(document.body, DATA)).toEqual([]);
   });

@@ -33,7 +33,9 @@
 
 import {
   isValidElement,
+  memo,
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -536,6 +538,17 @@ export function phoneSlots(
 }
 
 const DOUBLE_CLICK_MS = 250;
+// Rows kept ready above the view, and how many rows a scroll passes before the next ones are drawn.
+const OVERSCAN = 8;
+const SCROLL_STEP = 4;
+
+/** Draws a row again only when one of `inputs` changes. `inputs` lists all that `render` reads. */
+const TableRow = memo(
+  function TableRow({ render }: { inputs: readonly unknown[]; render: () => ReactNode }) {
+    return render();
+  },
+  (prev, next) => prev.inputs.every((input, i) => Object.is(input, next.inputs[i])),
+);
 
 export function DataTable<T extends Record<string, unknown> = Record<string, unknown>>(
   props: DataTableProps<T>
@@ -561,7 +574,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     rowDeepLink,
   } = props;
 
-  const { dir: textDirection, locale, fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
+  const i18n = useI18n();
+  const { dir: textDirection, locale, fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = i18n;
   // The default view keeps its stored English seed name; show it in the active language.
   const viewName = (id: string, v: { name?: string }) => (id === 'default' ? t('shell.table.defaultView') : v.name || id);
   const { hasCapability } = useIdentity();
@@ -617,9 +631,11 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     initialView.groupAggMode ?? 'count'
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
+  // The box follows every key at once; the rows follow when the browser has time.
+  const deferredQuery = useDeferredValue(searchQuery);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
-  const [scrollTop, setScrollTop] = useState<number>(0);
+  const [windowStart, setWindowStart] = useState<number>(0);
 
   // Inline-edit state. `editing` keys the cell currently in input mode.
   const [editing, setEditing] = useState<{ rowKey: string; colKey: string } | null>(null);
@@ -754,10 +770,12 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   // ---------- Derived data ----------
 
-  const visibleColumns = useCallback((): Array<DataTableColumn<T>> => {
-    return columns.filter((c) => !c.hidden).map(resolveColumn);
-  }, [columns, resolveColumn]);
-  const phoneRows = phone && !visibleColumns().some((c) => c.phone === 'row');
+  const visibleColumns = useMemo<Array<DataTableColumn<T>>>(
+    () => columns.filter((c) => !c.hidden).map(resolveColumn),
+    [columns, resolveColumn],
+  );
+  const phoneRows = phone && !visibleColumns.some((c) => c.phone === 'row');
+  const slots = useMemo(() => (phoneRows ? phoneSlots(visibleColumns) : null), [phoneRows, visibleColumns]);
   // The phone layout changes `display`, which can drop the table's meaning for screen readers.
   const role = (name: string) => (phoneRows ? name : undefined);
 
@@ -771,7 +789,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const searchTextColumns = cols0.some((c) => c.searchText) ? latestColumnByKey : null;
 
   const applyFilters = useCallback(
-    (input: T[], active: typeof filters = filters, query: string = searchQuery): T[] => {
+    (input: T[], active: Record<string, FilterValue>, query: string): T[] => {
       // Lower-cased substring match on the raw cell, or on the column's shown
       // label (`searchText`, read from the latest column so it follows the locale).
       const cellMatches = (row: T, key: string, needle: string): boolean => {
@@ -810,7 +828,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       }
       return out;
     },
-    [filters, searchQuery, searchKeys, columns, searchTextColumns]
+    [searchKeys, columns, searchTextColumns]
   );
 
   const applySort = useCallback(
@@ -833,9 +851,12 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   );
 
   const processed = useMemo<T[]>(
-    () => applySort(applyFilters(rows)),
-    [applySort, applyFilters, rows]
+    () => applySort(applyFilters(rows, filters, deferredQuery)),
+    [applySort, applyFilters, rows, filters, deferredQuery]
   );
+  // Grouping looks up every row's place; searching the list for each one is slow on long lists.
+  const placeOf = useMemo(() => new Map(processed.map((r, i) => [r, i])), [processed]);
+  const keyOf = (r: T) => rowKeyOf(r, placeOf.get(r) ?? -1);
 
   // Rows each saved view shows before search. Memoized: the toolbar renders again on every scroll.
   const viewCounts = useMemo(
@@ -1188,7 +1209,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         onPick: () => {
           setSelected((prev) => {
             const next = new Set(prev);
-            group.forEach((r) => next.add(rowKeyOf(r, processed.indexOf(r))));
+            group.forEach((r) => next.add(keyOf(r)));
             return next;
           });
         },
@@ -1200,7 +1221,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         onPick: () => {
           setSelected((prev) => {
             const next = new Set(prev);
-            group.forEach((r) => next.delete(rowKeyOf(r, processed.indexOf(r))));
+            group.forEach((r) => next.delete(keyOf(r)));
             return next;
           });
         },
@@ -1312,7 +1333,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       commitEdit(row, col, !(row as Record<string, unknown>)[col.key]);
       return;
     }
-    setEditing({ rowKey: rowKeyOf(row, processed.indexOf(row)), colKey: col.key });
+    setEditing({ rowKey: keyOf(row), colKey: col.key });
   }
 
   // ---------- Cell rendering ----------
@@ -1454,7 +1475,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // ---------- CSV (full table) ----------
 
   function exportCsv() {
-    const cols = visibleColumns();
+    const cols = visibleColumns;
     const head = cols.map((c) => c.label).join(',');
     const lines = processed.map((r) =>
       cols.map((c) => csvCell((r as Record<string, unknown>)[c.key])).join(',')
@@ -1480,14 +1501,15 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       if (!ticking) {
         ticking = true;
         requestAnimationFrame(() => {
-          setScrollTop(host.scrollTop);
+          const top = Math.floor(host.scrollTop / rowHeight / SCROLL_STEP) * SCROLL_STEP;
+          setWindowStart(Math.max(0, top - OVERSCAN));
           ticking = false;
         });
       }
     };
     host.addEventListener('scroll', onScroll);
     return () => host.removeEventListener('scroll', onScroll);
-  }, [virtualize, rows.length]);
+  }, [virtualize, rows.length, rowHeight]);
 
   // ---------- Render: toolbar ----------
 
@@ -1584,7 +1606,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         )}
         {ibtn(
           'columns',
-          fill(t('shell.table.columnsCount'), { shown: visibleColumns().length, total: columns.length }),
+          fill(t('shell.table.columnsCount'), { shown: visibleColumns.length, total: columns.length }),
           false,
           openColumnsMenu,
           t('shell.table.columns')
@@ -1671,13 +1693,13 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   function renderBulkBar(): ReactNode {
     const count = selected.size;
     if (!count) return null;
+    const sel = processed.filter((r, idx) => selected.has(rowKeyOf(r, idx)));
     return (
       <div className="dt-bulkbar">
         <span className="mono" style={{ fontWeight: 600 }}>{fill(t('shell.table.selected'), { n: count })}</span>
         <div style={{ flex: 1 }} />
         {allBulkActions.map((a, i) => {
           const missing = requiredCapabilities(a).filter((capability) => !hasCapability(capability));
-          const sel = processed.filter((r, idx) => selected.has(rowKeyOf(r, idx)));
           const disabledByAction = typeof a.disabled === 'function' ? a.disabled(sel) : Boolean(a.disabled);
           const actionDisabledReason = typeof a.disabledReason === 'function' ? a.disabledReason(sel) : a.disabledReason;
           const allowed = missing.length === 0;
@@ -1725,8 +1747,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // ---------- Render: header ----------
 
   function renderHeader(): ReactNode {
-    const cols = visibleColumns();
-    const slots = phoneRows ? phoneSlots(cols) : null;
+    const cols = visibleColumns;
     const allChecked = selected.size > 0 && selected.size === processed.length;
     return (
       <thead role={role('rowgroup')}>
@@ -1816,14 +1837,21 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   function renderRow(r: T, i: number, cols: Array<DataTableColumn<T>>): ReactNode {
     const k = rowKeyOf(r, i);
-    const slots = phoneRows ? phoneSlots(cols) : null;
+    // `props` is a new object whenever the caller renders, so renderers that read anything outside
+    // the row stay current. Selecting, searching, sorting and scrolling keep the same `props`.
+    const inputs = [
+      props, r, k, cols, phoneRows, selected.has(k), editing?.rowKey === k ? editing.colKey : null, i18n, hasCapability,
+    ];
+    return <TableRow key={k} inputs={inputs} render={() => drawRow(r, i, k, cols)} />;
+  }
+
+  function drawRow(r: T, i: number, k: string, cols: Array<DataTableColumn<T>>): ReactNode {
     const trClass = [phoneRows ? 'dt-prow' : '', getRowClass?.(r) || '', selected.has(k) ? 'is-selected' : '']
       .filter(Boolean)
       .join(' ');
     const canOpenRow = typeof onRowClick === 'function';
     return (
       <tr
-        key={k}
         role={role('row')}
         className={trClass || undefined}
         tabIndex={canOpenRow ? 0 : undefined}
@@ -1906,7 +1934,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // ---------- Render: body (with grouping + virtualization) ----------
 
   function renderBody(): ReactNode {
-    const cols = visibleColumns();
+    const cols = visibleColumns;
     const colCount = cols.length + (allowSelection ? 1 : 0) + (allRowActions.length ? 1 : 0);
 
     // The empty state renders beside the table, not in a cell (see the top-level render).
@@ -1920,9 +1948,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       const tbodyChildren: ReactNode[] = [];
       for (const [key, group] of groups) {
         const collapsed = collapsedGroups.has(String(key));
-        const allSelectedInGroup = group.every((r) =>
-          selected.has(rowKeyOf(r, processed.indexOf(r)))
-        );
+        const allSelectedInGroup = group.every((r) => selected.has(keyOf(r)));
         let aggLabel = `${group.length}`;
         if (groupAggMode !== 'count' && numericCols.length) {
           const c = numericCols[0]!;
@@ -1978,13 +2004,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
                       setSelected((prev) => {
                         const next = new Set(prev);
                         if (e.target.checked) {
-                          group.forEach((r) =>
-                            next.add(rowKeyOf(r, processed.indexOf(r)))
-                          );
+                          group.forEach((r) => next.add(keyOf(r)));
                         } else {
-                          group.forEach((r) =>
-                            next.delete(rowKeyOf(r, processed.indexOf(r)))
-                          );
+                          group.forEach((r) => next.delete(keyOf(r)));
                         }
                         return next;
                       });
@@ -2037,7 +2059,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           </tr>
         );
         if (!collapsed) {
-          group.forEach((r) => tbodyChildren.push(renderRow(r, processed.indexOf(r), cols)));
+          group.forEach((r) => tbodyChildren.push(renderRow(r, placeOf.get(r) ?? -1, cols)));
         }
       }
       return <tbody role={role('rowgroup')}>{tbodyChildren}</tbody>;
@@ -2046,8 +2068,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     // Virtualized window
     if (virtualize && processed.length >= VIRTUALIZE_THRESHOLD) {
       const viewportH = wrapRef.current?.clientHeight || 600;
-      const visibleCount = Math.ceil(viewportH / rowHeight) + 16;
-      const start = Math.max(0, Math.floor(scrollTop / rowHeight) - 8);
+      const visibleCount = Math.ceil(viewportH / rowHeight) + 2 * OVERSCAN + SCROLL_STEP;
+      // A filter can leave fewer rows than were scrolled past.
+      const start = Math.min(windowStart, Math.max(0, processed.length - visibleCount));
       const end = Math.min(processed.length, start + visibleCount);
       const padTop = start * rowHeight;
       const padBot = (processed.length - end) * rowHeight;

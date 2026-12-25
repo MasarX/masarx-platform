@@ -2,6 +2,7 @@
 // so cache invalidation, devtools, and refetch on focus all work uniformly.
 
 import { useQuery, useMutation, useQueryClient, type QueryClient, type UseQueryOptions } from '@tanstack/react-query';
+import { readRowsByFilters, readRowsByIds } from './joined-reads';
 import * as api from './api';
 import type { ListResult, DecisionLogEntry, SettingsResolution, UiTrace, UiOnboardingReadiness } from '../types/domain';
 
@@ -139,13 +140,7 @@ export function useResourceRowsByIds<T = Record<string, unknown>>(
   return useQuery<ListResult<T>>({
     queryKey: ['resources_by_ids', resource, normalizedIds] as const,
     queryFn: async () => {
-      const fetchedRows = await Promise.all(
-        normalizedIds.map((id) => api.ui_get_resource_v1<T>(resource, id)),
-      );
-      const rows: T[] = [];
-      for (const row of fetchedRows) {
-        if (row != null) rows.push(row as T);
-      }
+      const rows = await readRowsByIds<T>(resource, normalizedIds);
       return {
         rows,
         total: rows.length,
@@ -168,18 +163,11 @@ export function useResourceListsByFilters<T = Record<string, unknown>>(
   return useQuery<ListResult<T>>({
     queryKey: ['lists_by_filters', resource, normalizedFilters, opts] as const,
     queryFn: async () => {
-      const results = await Promise.all(
-        normalizedFilters.map((filter) =>
-          api.ui_list_resource_complete<T>(resource, {
-            ...opts,
-            filter,
-          }),
-        ),
-      );
+      const results = await readRowsByFilters<T>(resource, normalizedFilters, opts);
       const rowsById = new Map<string, T>();
       const rowsWithoutId: T[] = [];
-      for (const result of results) {
-        for (const row of result.rows) {
+      for (const resultRows of results) {
+        for (const row of resultRows) {
           const id = (row as Record<string, unknown>).id;
           if (typeof id === 'string' && id) {
             rowsById.set(id, row);
@@ -388,14 +376,23 @@ export function useResolveMobilePolicy(category: string, scope?: unknown) {
   });
 }
 
-export function usePickupRequests<T extends Record<string, unknown> = Record<string, unknown>>(filter?: unknown) {
-  return useQuery({ queryKey: qk.pickups.requests(filter), queryFn: () => api.pickup_requests_list_v1<T>(filter) });
+export function usePickupRequests<T extends Record<string, unknown> = Record<string, unknown>>(
+  filter?: unknown,
+  queryOpts?: { enabled?: boolean },
+) {
+  return useQuery({ queryKey: qk.pickups.requests(filter), queryFn: () => api.pickup_requests_list_v1<T>(filter), ...queryOpts });
 }
-export function usePickupWaves<T extends Record<string, unknown> = Record<string, unknown>>(filter?: unknown) {
-  return useQuery({ queryKey: qk.pickups.waves(filter), queryFn: () => api.pickup_waves_list_v1<T>(filter) });
+export function usePickupWaves<T extends Record<string, unknown> = Record<string, unknown>>(
+  filter?: unknown,
+  queryOpts?: { enabled?: boolean },
+) {
+  return useQuery({ queryKey: qk.pickups.waves(filter), queryFn: () => api.pickup_waves_list_v1<T>(filter), ...queryOpts });
 }
-export function usePickupFailures<T extends Record<string, unknown> = Record<string, unknown>>(filter?: unknown) {
-  return useQuery({ queryKey: qk.pickups.failures(filter), queryFn: () => api.pickup_failures_list_v1<T>(filter) });
+export function usePickupFailures<T extends Record<string, unknown> = Record<string, unknown>>(
+  filter?: unknown,
+  queryOpts?: { enabled?: boolean },
+) {
+  return useQuery({ queryKey: qk.pickups.failures(filter), queryFn: () => api.pickup_failures_list_v1<T>(filter), ...queryOpts });
 }
 export function useReschedulePickup() {
   return useMutation({ mutationFn: api.pickup_request_reschedule_v1 });

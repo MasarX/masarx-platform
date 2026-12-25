@@ -34,7 +34,7 @@ import { CAP } from '@/lib/capabilities';
 // W54-C — strict canonical lookup resolver + settings policy.
 import { lookupRow } from '@/lib/api';
 import { useResolveSettings } from '@/lib/queries';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import { calendarDateInstant, dateInputValueInZone } from '@/lib/date-input';
 import { DISPLAY_TIME_ZONE, englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { recommendationLabel, returnReasonLabel, serviceLabel } from './recovery-labels';

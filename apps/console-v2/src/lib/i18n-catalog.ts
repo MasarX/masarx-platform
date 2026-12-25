@@ -5,13 +5,9 @@ type Catalog = Record<string, unknown>;
 /** The Arabic half of a catalog must have exactly the English keys. */
 export type CatalogShape<T> = { [K in keyof T]: T[K] extends string ? string : CatalogShape<T[K]> };
 
-const areas = {
-  en: import.meta.glob<Catalog>('./seed-raw/i18n/areas/en/*.ts', { import: 'default' }),
-  ar: import.meta.glob<Catalog>('./seed-raw/i18n/areas/ar/*.ts', { import: 'default' }),
-};
-const bases = {
-  en: () => import('./seed-raw/i18n/en').then((module) => module.en as Catalog),
-  ar: () => import('./seed-raw/i18n/ar').then((module) => module.ar as Catalog),
+const messages = {
+  en: () => import('./seed-raw/i18n/messages-en'),
+  ar: () => import('./seed-raw/i18n/messages-ar'),
 };
 const catalogs: Partial<Record<Locale, Catalog>> = {};
 const catalogPromises: Partial<Record<Locale, Promise<Catalog>>> = {};
@@ -34,12 +30,9 @@ function mergeArea(target: Catalog, area: Catalog, source: string, path = ''): v
 }
 
 async function buildCatalog(locale: Locale): Promise<Catalog> {
-  const [base, translations] = await Promise.all([
-    bases[locale](),
-    Promise.all(Object.entries(areas[locale]).map(async ([source, load]) => [source, await load()] as const)),
-  ]);
-  const catalog = structuredClone(base);
-  for (const [source, area] of translations) mergeArea(catalog, area, source);
+  const { base, areas } = await messages[locale]();
+  const catalog: Catalog = structuredClone(base);
+  for (const [source, area] of Object.entries(areas)) mergeArea(catalog, area, source);
   return catalog;
 }
 

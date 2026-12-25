@@ -52,7 +52,7 @@ import { isInternalId, nameOrWord } from '@/lib/display-text';
 import { formatRunDisplayId } from '@/lib/run-display-id';
 import { compactReferenceToken } from './shipment-display';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import { createPickupWaveStrict, type CreatePickupWaveResult } from './pickup-commands';
 import { PickupRescheduleForm } from './pickup-reschedule-form';
 import { CreatePickupRequestBody, type PickupRequestReadback } from './pickup-request-form';
@@ -187,11 +187,12 @@ export function PickupsModule() {
   const drawer = useDrawer();
   const modal = useModal();
 
-  const requests = usePickupRequests<PickupRequestRow>();
-  const waves = usePickupWaves<PickupWaveRow>();
-  const failures = usePickupFailures<PickupFailureRow>();
+  const requests = usePickupRequests<PickupRequestRow>(undefined, { enabled: canRead });
+  const waves = usePickupWaves<PickupWaveRow>(undefined, { enabled: canRead });
+  const failures = usePickupFailures<PickupFailureRow>(undefined, { enabled: canRead });
 
   useEffect(() => {
+    if (!canRead) return;
     if (activeTab === 'requests') {
       void requests.refetch?.();
     } else if (activeTab === 'waves') {
@@ -199,7 +200,7 @@ export function PickupsModule() {
     } else if (activeTab === 'failures') {
       void failures.refetch?.();
     }
-  }, [activeTab, requests.refetch, waves.refetch, failures.refetch]);
+  }, [canRead, activeTab, requests.refetch, waves.refetch, failures.refetch]);
 
   // organization_id is mandatory for create_pickup_wave_v1; pull from scope.
   const orgId = scope.tenant?.id ?? null;

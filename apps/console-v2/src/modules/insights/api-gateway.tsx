@@ -69,6 +69,7 @@ import {
 } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { sanitizeOperatorMessage } from '@/components/operatorMessages';
+import { pollWhileVisible } from '@/hooks/pollWhileVisible';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import {
   useAdjustApiGatewayRateLimit,
@@ -97,7 +98,7 @@ import {
   ui_list_resource_v1,
   type RunApiGatewayRequestTestResult,
 } from '@/lib/api';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import {
   openWorkflowRunContextDrawer,
   type WorkflowRunContextRecord,
@@ -1637,8 +1638,7 @@ export function ApiGatewayModule() {
     };
 
     refetchLiveProjections();
-    const id = window.setInterval(refetchLiveProjections, synthesizerIntervalMs);
-    return () => window.clearInterval(id);
+    return pollWhileVisible(refetchLiveProjections, synthesizerIntervalMs);
   }, [liveOn, synthesizerIntervalMs]);
 
   // Operators watch the Requests inbox for external API calls before those
@@ -1652,8 +1652,7 @@ export function ApiGatewayModule() {
     };
 
     refetchRequests();
-    const id = window.setInterval(refetchRequests, synthesizerIntervalMs);
-    return () => window.clearInterval(id);
+    return pollWhileVisible(refetchRequests, synthesizerIntervalMs);
   }, [view, liveOn, synthesizerIntervalMs]);
 
   // KPI strip — derived from the canonical KPI window. W-Cycle-E2 (P2 #10):

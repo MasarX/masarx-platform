@@ -49,7 +49,8 @@ import {
   type OpsScannerMatch,
   type OpsScannerNoMatch,
 } from '@/components/OpsScannerPanel';
-import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
+import type { Shipment } from '@/modules/operate/shipments';
 import {
   useDashboardPeriodFigures,
   useCompleteResourceList,

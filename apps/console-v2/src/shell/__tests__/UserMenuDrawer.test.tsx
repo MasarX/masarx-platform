@@ -102,7 +102,7 @@ describe('shell/UserMenuDrawer — visibility', () => {
     expect(screen.queryByTestId('user-menu-drawer')).toBeNull();
   });
 
-  it('renders body when open=true', () => {
+  it('renders body when open=true', async () => {
     renderWithProviders(
       <UserMenuDrawer open onClose={() => {}} />,
       {
@@ -112,12 +112,12 @@ describe('shell/UserMenuDrawer — visibility', () => {
         },
       },
     );
-    expect(screen.getByTestId('user-menu-drawer')).toBeInTheDocument();
+    expect(await screen.findByTestId('user-menu-drawer')).toBeInTheDocument();
   });
 });
 
 describe('shell/UserMenuDrawer — profile summary', () => {
-  it('renders the user name + email + role chip + scope tier from useIdentity()', () => {
+  it('renders the user name + email + role chip + scope tier from useIdentity()', async () => {
     renderWithProviders(
       <UserMenuDrawer open onClose={() => {}} />,
       {
@@ -134,7 +134,7 @@ describe('shell/UserMenuDrawer — profile summary', () => {
       },
     );
 
-    expect(screen.getByTestId('user-menu-name')).toHaveTextContent('Rashed Al-Otaibi');
+    expect(await screen.findByTestId('user-menu-name')).toHaveTextContent('Rashed Al-Otaibi');
     expect(screen.getByTestId('user-menu-email')).toHaveTextContent(
       'rashed@rashed-logistics.example',
     );
@@ -145,7 +145,7 @@ describe('shell/UserMenuDrawer — profile summary', () => {
     expect(screen.getByTestId('user-menu-scope')).toHaveTextContent(/Platform/);
   });
 
-  it('falls back gracefully when email is absent (still renders name + scope)', () => {
+  it('falls back gracefully when email is absent (still renders name + scope)', async () => {
     renderWithProviders(
       <UserMenuDrawer open onClose={() => {}} />,
       {
@@ -164,7 +164,7 @@ describe('shell/UserMenuDrawer — profile summary', () => {
         },
       },
     );
-    expect(screen.getByTestId('user-menu-name')).toHaveTextContent('No-Email User');
+    expect(await screen.findByTestId('user-menu-name')).toHaveTextContent('No-Email User');
     expect(screen.queryByTestId('user-menu-email')).toBeNull();
     expect(screen.getByTestId('user-menu-scope')).toHaveTextContent('Tenant · Tenant X');
   });
@@ -283,7 +283,7 @@ describe('shell/UserMenuDrawer — current-user sessions', () => {
     expect(updatedRow).toHaveTextContent('revoke pending');
     expect(within(updatedRow).getByTestId(`sessions-list-revocation-${sessionId}`))
       .toHaveTextContent('Account drawer security review');
-    expect(screen.getByTestId('user-menu-drawer')).toBeInTheDocument();
+    expect(await screen.findByTestId('user-menu-drawer')).toBeInTheDocument();
   });
 });
 
@@ -328,7 +328,7 @@ describe('shell/UserMenuDrawer — sign-out (live mode)', () => {
       },
     );
 
-    await user.click(screen.getByLabelText('Sign out'));
+    await user.click(await screen.findByLabelText('Sign out'));
     await waitFor(() => expect(supabaseMocks.signOutConsole).toHaveBeenCalledTimes(1));
     expect(onClose).toHaveBeenCalled();
     expect(assignFn).toHaveBeenCalledWith('/login');
@@ -352,7 +352,7 @@ describe('shell/UserMenuDrawer — sign-out (live mode)', () => {
       },
     );
 
-    await user.click(screen.getByLabelText('Sign out'));
+    await user.click(await screen.findByLabelText('Sign out'));
     await waitFor(() => expect(supabaseMocks.signOutConsole).toHaveBeenCalled());
     // Drawer stays open + no redirect when sign-out fails.
     expect(onClose).not.toHaveBeenCalled();
@@ -376,7 +376,7 @@ describe('shell/UserMenuDrawer — sign-out (in-memory mode)', () => {
       },
     );
 
-    await user.click(screen.getByLabelText('Sign out'));
+    await user.click(await screen.findByLabelText('Sign out'));
     // No supabase call must have happened.
     expect(supabaseMocks.signOut).not.toHaveBeenCalled();
     // Drawer closes — the in-memory branch resolves without throwing.
@@ -433,7 +433,7 @@ describe('shell/UserMenuDrawer — quick links', () => {
         },
       },
     );
-    await user.click(screen.getByTestId('user-menu-link-settings'));
+    await user.click(await screen.findByTestId('user-menu-link-settings'));
     expect(routerMocks.navigate).toHaveBeenCalledWith({ to: '/platform/config' });
     expect(onClose).toHaveBeenCalled();
   });
@@ -451,12 +451,12 @@ describe('shell/UserMenuDrawer — quick links', () => {
         },
       },
     );
-    await user.click(screen.getByTestId('user-menu-link-shortcuts'));
+    await user.click(await screen.findByTestId('user-menu-link-shortcuts'));
     expect(onOpenShortcuts).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('omits the shortcuts link entirely when no opener is provided', () => {
+  it('omits the shortcuts link entirely when no opener is provided', async () => {
     renderWithProviders(
       <UserMenuDrawer open onClose={() => {}} />,
       {
@@ -466,6 +466,7 @@ describe('shell/UserMenuDrawer — quick links', () => {
         },
       },
     );
+    expect(await screen.findByTestId('user-menu-link-settings')).toBeInTheDocument();
     expect(screen.queryByTestId('user-menu-link-shortcuts')).toBeNull();
   });
 });

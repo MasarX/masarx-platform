@@ -3,7 +3,7 @@
 // Development keeps the same no-console behavior as production.
 // Sentry is opt-in via VITE_SENTRY_DSN — when set, errors and breadcrumbs are forwarded
 // (but the SDK itself is dynamically imported only when DSN is set so the dev bundle stays small).
-import { onCLS, onFCP, onINP, onLCP, onTTFB, type Metric } from 'web-vitals';
+import type { Metric } from 'web-vitals';
 import * as api from './api';
 
 export interface TelemetryEvent {
@@ -43,12 +43,20 @@ function handleVital(metric: Metric) {
 }
 
 export function startTelemetry() {
-  // Core Web Vitals — always on.
-  onCLS(handleVital);
-  onFCP(handleVital);
-  onINP(handleVital);
-  onLCP(handleVital);
-  onTTFB(handleVital);
+  // Core Web Vitals — always on. The observers read buffered entries, so loading them after
+  // the first screen's code misses nothing that happened before.
+  import('web-vitals').then(
+    ({ onCLS, onFCP, onINP, onLCP, onTTFB }) => {
+      onCLS(handleVital);
+      onFCP(handleVital);
+      onINP(handleVital);
+      onLCP(handleVital);
+      onTTFB(handleVital);
+    },
+    () => {
+      // never fail the app over telemetry
+    },
+  );
 
   // Sentry — opt-in via env. The package is NOT in dependencies; consumers who want
   // Sentry must `npm install @sentry/react` themselves AND set VITE_SENTRY_DSN.

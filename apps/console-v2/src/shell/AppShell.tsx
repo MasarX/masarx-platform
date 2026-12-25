@@ -13,7 +13,8 @@ import { Topbar } from './Topbar';
 import { Sidenav, SidenavFlyout } from './Sidenav';
 import { Statusbar } from './Statusbar';
 import { NotifsPanel } from './NotifsPanel';
-import { UserMenuDrawer } from './UserMenuDrawer';
+import { UserMenuDrawer, preloadUserMenu } from './UserMenuDrawer';
+import { preloadPalette } from '@/components/DeferredPalette';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { AppGuard } from './AppGuard';
 import { LegacyRecordDrawer } from './LegacyRecordDrawer';
@@ -211,6 +212,21 @@ export function AppShell({
       root.style.removeProperty('--topbar-h');
     };
   }, [isPhone]);
+
+  // Load the closed overlays once the page is quiet, so a first open is immediate and offline-safe.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const preload = () => {
+      void Promise.allSettled([preloadPalette(), preloadUserMenu()]);
+    };
+    // Safari has no requestIdleCallback.
+    if (!window.requestIdleCallback) {
+      const timer = window.setTimeout(preload, 2_000);
+      return () => window.clearTimeout(timer);
+    }
+    const handle = window.requestIdleCallback(preload, { timeout: 5_000 });
+    return () => window.cancelIdleCallback(handle);
+  }, [isAuthenticated]);
 
   // Persist pin states.
   useEffect(() => {
