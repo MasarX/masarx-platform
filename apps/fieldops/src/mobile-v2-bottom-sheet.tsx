@@ -23,7 +23,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
@@ -50,7 +50,10 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+import { createFieldOpsText } from "./mobile-v2-text";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2BottomSheetProps {
   readonly theme: MobileV2Theme;

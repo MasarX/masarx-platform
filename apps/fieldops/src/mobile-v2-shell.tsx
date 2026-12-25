@@ -621,7 +621,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
                         accessibilityRole="button"
                         accessibilityLabel={strings.more.switchRole.replace("{role}", () => roleLabel)}
                         accessibilityState={{ selected }}
-                        hitSlop={4}
+                        style={{ minHeight: MIN_TOUCH_TARGET_PX, justifyContent: "center" }}
                       >
                         <FxChip theme={theme} tone={selected ? "accent" : "neutral"}>
                           {roleLabel}
@@ -640,7 +640,6 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
                 style={{
                   paddingHorizontal: MOBILE_V2_SPACING["4xl"],
                   paddingVertical: MOBILE_V2_SPACING["2xl"],
-                  rowGap: MOBILE_V2_SPACING.lg,
                 }}
               >
                 <Text
@@ -668,7 +667,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
                       flexDirection: "row",
                       alignItems: "center",
                       columnGap: MOBILE_V2_SPACING["2xl"],
-                      paddingVertical: MOBILE_V2_SPACING.md,
+                      minHeight: MIN_TOUCH_TARGET_PX,
                     }}
                   >
                     {item.icon !== null ? (
