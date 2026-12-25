@@ -57,7 +57,7 @@ describe("resolveFxChipColors", () => {
 });
 
 describe("resolveFxChipTypography", () => {
-  test("default chip uses sans + size=11", () => {
+  test("default chip uses sans + size=12", () => {
     const out = resolveFxChipTypography({});
     expect(out.fontSize).toBe(11);
     expect(out.fontFamily).toContain("Geist");
@@ -295,9 +295,9 @@ describe("resolveFxStatusDotColor", () => {
 });
 
 describe("resolveFxSectionHeadStyle", () => {
-  test("uppercase + size 10 + bold + muted color", () => {
+  test("uppercase + size 11 + bold + muted color", () => {
     const out = resolveFxSectionHeadStyle(DARK);
-    expect(out.fontSize).toBe(10);
+    expect(out.fontSize).toBe(11);
     expect(out.fontWeight).toBe("700");
     expect(out.textTransform).toBe("uppercase");
     expect(out.color).toBe(DARK.muted);

@@ -346,7 +346,7 @@ export function MobileV2CleaningScreen(
                 <FxIcon name="alert" size={16} color={theme.danger} />
                 <Text
                   style={{
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: theme.danger,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     lineHeight: 17,
@@ -421,7 +421,7 @@ export function MobileV2CleaningScreen(
                     </Text>
                     <Text
                       style={{
-                        fontSize: 11.5,
+                        fontSize: 12,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_SANS,
                         writingDirection,
@@ -460,7 +460,7 @@ export function MobileV2CleaningScreen(
                   </Text>
                   <Text
                     style={{
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: theme.danger,
                       lineHeight: 17,
                       fontFamily: MOBILE_V2_FONT_SANS,
@@ -497,7 +497,7 @@ export function MobileV2CleaningScreen(
                   </Text>
                   <Text
                     style={{
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: theme.success,
                       lineHeight: 17,
                       fontFamily: MOBILE_V2_FONT_SANS,

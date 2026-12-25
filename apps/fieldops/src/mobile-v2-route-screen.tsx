@@ -482,7 +482,7 @@ export function MobileV2RouteScreen(
               <FxIcon name="scan" size={14} color={theme.accentInk} stroke={2.4} />
               <Text
                 style={{
-                  fontSize: 11.5,
+                  fontSize: 12,
                   color: theme.accentInk,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   fontFamily: MOBILE_V2_FONT_SANS,

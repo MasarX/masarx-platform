@@ -129,7 +129,7 @@ export function resolveMobileV2DrawerIdentity(
 }
 
 const SECTION_HEAD_STYLE = {
-  fontSize: 10,
+  fontSize: 11,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
   letterSpacing: 0.8,
   textTransform: "uppercase" as const,
@@ -331,7 +331,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                   </Text>
                   <Text
                     style={{
-                      fontSize: 10.5,
+                      fontSize: 11,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}

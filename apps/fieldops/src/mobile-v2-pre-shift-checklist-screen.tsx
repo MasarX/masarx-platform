@@ -136,7 +136,7 @@ export function MobileV2PreShiftChecklistScreen(
                   {i.sub === "" ? null : (
                   <Text
                     style={{
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
                       writingDirection,

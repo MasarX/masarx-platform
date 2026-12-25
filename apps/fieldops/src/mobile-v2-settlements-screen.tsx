@@ -211,7 +211,7 @@ export function MobileV2SettlementsScreen(
                 style={{
                   color: theme.onChrome,
                   opacity: 0.65,
-                  fontSize: 10,
+                  fontSize: 11,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   letterSpacing: 0.6,
                   textTransform: "uppercase",
@@ -237,7 +237,7 @@ export function MobileV2SettlementsScreen(
                 style={{
                   color: theme.onChrome,
                   opacity: 0.65,
-                  fontSize: 10,
+                  fontSize: 11,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   letterSpacing: 0.6,
                   textTransform: "uppercase",
@@ -263,7 +263,7 @@ export function MobileV2SettlementsScreen(
                 style={{
                   color: theme.onChrome,
                   opacity: 0.65,
-                  fontSize: 10,
+                  fontSize: 11,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   letterSpacing: 0.6,
                   textTransform: "uppercase",
@@ -293,7 +293,7 @@ export function MobileV2SettlementsScreen(
               <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
                 <Text
                   style={{
-                    fontSize: 10,
+                    fontSize: 11,
                     color: theme.muted,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     letterSpacing: 0.6,
@@ -523,7 +523,7 @@ function AmountColumn(props: {
       <Text
         style={{
           color: props.theme.muted,
-          fontSize: 10,
+          fontSize: 11,
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
           letterSpacing: 0.6,
           textTransform: "uppercase",

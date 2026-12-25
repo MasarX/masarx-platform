@@ -87,7 +87,7 @@ export interface MobileV2HubPickupScreenProps {
 }
 
 const SECTION_HEAD_STYLE = {
-  fontSize: 10,
+  fontSize: 11,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
   letterSpacing: 0.8,
   textTransform: "uppercase" as const,
@@ -219,7 +219,7 @@ export function MobileV2HubPickupScreen(
                       </Text>
                       <FxLtrText
                         style={{
-                          fontSize: 10.5,
+                          fontSize: 11,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_MONO,
                         }}
@@ -229,7 +229,7 @@ export function MobileV2HubPickupScreen(
                       </FxLtrText>
                       <Text
                         style={{
-                          fontSize: 10,
+                          fontSize: 11,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_SANS,
                           writingDirection,
@@ -275,7 +275,7 @@ export function MobileV2HubPickupScreen(
                   <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
                     <Text
                       style={{
-                        fontSize: 9,
+                        fontSize: 11,
                         color: theme.accent,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                         letterSpacing: 0.6,
@@ -300,7 +300,7 @@ export function MobileV2HubPickupScreen(
                     </Text>
                     <Text
                       style={{
-                        fontSize: 11.5,
+                        fontSize: 12,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_MONO,
                         writingDirection,

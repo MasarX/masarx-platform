@@ -436,7 +436,7 @@ export function MobileV2KycVehiclePhotosScreen(
                 <FxIcon name="alert" size={16} color={theme.danger} />
                 <Text
                   style={{
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: theme.danger,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     lineHeight: 17,
@@ -462,7 +462,7 @@ export function MobileV2KycVehiclePhotosScreen(
                 <FxIcon name="alert" size={16} color={theme.danger} />
                 <Text
                   style={{
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: theme.danger,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     lineHeight: 17,

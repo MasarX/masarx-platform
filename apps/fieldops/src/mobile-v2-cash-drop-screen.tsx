@@ -99,7 +99,7 @@ export interface MobileV2CashDropScreenProps {
 const ADJUST_DELTAS: ReadonlyArray<number> = Object.freeze([-100, -50, -10, 10, 50, 100]);
 
 const SECTION_HEAD_STYLE = {
-  fontSize: 10,
+  fontSize: 11,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
   letterSpacing: 0.8,
   textTransform: "uppercase" as const,
@@ -453,7 +453,7 @@ export function MobileV2CashDropScreen(
                 </Text>
                 <Text
                   style={{
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     writingDirection: resolveDirectionForLocale(locale),
@@ -514,7 +514,7 @@ export function MobileV2CashDropScreen(
                     </Text>
                     <Text
                       style={{
-                        fontSize: 11.5,
+                        fontSize: 12,
                         color: theme.warning,
                         opacity: 0.85,
                         fontFamily: MOBILE_V2_FONT_SANS,
@@ -624,7 +624,7 @@ export function MobileV2CashDropScreen(
                   <FxIcon name="alert" size={16} color={theme.danger} />
                   <Text
                     style={{
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: theme.danger,
                       fontFamily: MOBILE_V2_FONT_SANS,
                       lineHeight: 17,

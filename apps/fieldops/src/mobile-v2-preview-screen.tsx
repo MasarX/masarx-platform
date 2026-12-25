@@ -4776,60 +4776,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     strings: strings.customerSigning,
   });
 
-  if (drivingLocked) {
-    return (
-      <MobileV2DrivingLockScreen
-        theme={ctx.theme}
-        locale={ctx.locale}
-        currentSpeedKph={drivingLockKph}
-        thresholdKph={lockThresholdKph}
-        nextStop={{
-          tracking: "DLX-784521",
-          addressLine1: strings.drivingLockScreen.exampleAddress,
-          etaMinutes: 22,
-          distanceKm: 1.4,
-          window: formatFieldOpsTemplate(strings.taskControls.timeRange, { start: formatMobileV2WallClock("12:00", ctx.locale), end: formatMobileV2WallClock("14:00", ctx.locale) }, ctx.locale),
-        }}
-        onNavigate={() =>
-          // B1 fix: real maps intent to the next stop (allowed while
-          // moving — navigation is the one safe action in driving lock).
-          runIntent(
-            () => openMobileV2Maps(strings.drivingLockScreen.exampleAddress),
-            { success: strings.shell.openingNavigation },
-          )
-        }
-        onSafetyBypass={() => {
-          setDrivingLockKph(0);
-          setToast({ id: `bypass-${Date.now()}`, message: strings.drivingLockScreen.bypassRecorded, kind: "warning" });
-        }}
-      />
-    );
-  }
-
-  // Only a settled server read asks; the role it saves answers it for every later sign-in.
-  if (
-    !isShowcase && activeRoleQuery.isPlaceholderData === false && !setActiveRoleMutation.isSuccess
-    && mobileV2NeedsRoleChoice(activeRoleEnvelope)
-  ) {
-    return (
-      <FxFrame theme={ctx.theme}>
-        <MobileV2RoleGate
-          theme={ctx.theme}
-          locale={ctx.locale}
-          roles={availableRoles}
-          name={profile.name}
-          badge={profile.badge}
-          busy={setActiveRoleMutation.isPending}
-          errorMessage={setActiveRoleMutation.isError
-            ? formatMobileV2UserError(setActiveRoleMutation.error, strings.more.roleSwitchFailed)
-            : null}
-          onChoose={handleActiveRoleChange}
-          onSignOut={handleSignOut}
-        />
-      </FxFrame>
-    );
-  }
-
   const accountHeader = isMobileV2AccountTab(activeTabId) ? mobileV2AccountHeader(activeTabId, ctx.locale) : null;
   const routeReadErrors: Readonly<Record<string, unknown>> = {
     "mobile-tasks": tasksRpc.error,
@@ -4895,6 +4841,61 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     : null;
   const headerStep = (step: number, label: string): string =>
     strings.header.stepSub.replace("{step}", () => headerNumber(step)).replace("{steps}", () => headerNumber(4)).replace("{label}", () => label);
+
+  // After every hook: these states come and go while the shell stays mounted.
+  if (drivingLocked) {
+    return (
+      <MobileV2DrivingLockScreen
+        theme={ctx.theme}
+        locale={ctx.locale}
+        currentSpeedKph={drivingLockKph}
+        thresholdKph={lockThresholdKph}
+        nextStop={{
+          tracking: "DLX-784521",
+          addressLine1: strings.drivingLockScreen.exampleAddress,
+          etaMinutes: 22,
+          distanceKm: 1.4,
+          window: formatFieldOpsTemplate(strings.taskControls.timeRange, { start: formatMobileV2WallClock("12:00", ctx.locale), end: formatMobileV2WallClock("14:00", ctx.locale) }, ctx.locale),
+        }}
+        onNavigate={() =>
+          // B1 fix: real maps intent to the next stop (allowed while
+          // moving — navigation is the one safe action in driving lock).
+          runIntent(
+            () => openMobileV2Maps(strings.drivingLockScreen.exampleAddress),
+            { success: strings.shell.openingNavigation },
+          )
+        }
+        onSafetyBypass={() => {
+          setDrivingLockKph(0);
+          setToast({ id: `bypass-${Date.now()}`, message: strings.drivingLockScreen.bypassRecorded, kind: "warning" });
+        }}
+      />
+    );
+  }
+
+  // Only a settled server read asks; the role it saves answers it for every later sign-in.
+  if (
+    !isShowcase && activeRoleQuery.isPlaceholderData === false && !setActiveRoleMutation.isSuccess
+    && mobileV2NeedsRoleChoice(activeRoleEnvelope)
+  ) {
+    return (
+      <FxFrame theme={ctx.theme}>
+        <MobileV2RoleGate
+          theme={ctx.theme}
+          locale={ctx.locale}
+          roles={availableRoles}
+          name={profile.name}
+          badge={profile.badge}
+          busy={setActiveRoleMutation.isPending}
+          errorMessage={setActiveRoleMutation.isError
+            ? formatMobileV2UserError(setActiveRoleMutation.error, strings.more.roleSwitchFailed)
+            : null}
+          onChoose={handleActiveRoleChange}
+          onSignOut={handleSignOut}
+        />
+      </FxFrame>
+    );
+  }
 
   return (
     <>

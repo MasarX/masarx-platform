@@ -99,7 +99,7 @@ export interface MobileV2LoaderTodayScreenProps {
 // surrounding rowGap + FxCol gap; the 4px horizontal inset is reproduced
 // here so the head text aligns with the design (was flush at 16px → dX-4).
 const SECTION_HEAD_STYLE = {
-  fontSize: 10,
+  fontSize: 11,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
   letterSpacing: 0.8,
   textTransform: "uppercase" as const,
@@ -347,7 +347,7 @@ export function MobileV2LoaderTodayScreen(
             <FxCol gap={2}>
               <Text
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   color: theme.onChrome,
                   opacity: 0.6,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -380,7 +380,7 @@ export function MobileV2LoaderTodayScreen(
             <FxCol gap={2}>
               <Text
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   color: theme.onChrome,
                   opacity: 0.6,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -407,7 +407,7 @@ export function MobileV2LoaderTodayScreen(
             <FxCol gap={2}>
               <Text
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   color: theme.onChrome,
                   opacity: 0.6,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,

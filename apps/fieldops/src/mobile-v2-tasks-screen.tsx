@@ -484,7 +484,7 @@ function KpiStat({ theme, value, label, tone, first, locale }: KpiStatProps): Re
       </Text>
       <Text
         style={{
-          fontSize: 10,
+          fontSize: 11,
           color: theme.muted,
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
           letterSpacing: 0.6,
@@ -562,7 +562,7 @@ function TaskCard({ theme, task, locale, timeZone, onPress }: TaskCardProps): Re
           {secondLine !== null ? (
             <Text
               style={{
-                fontSize: 10.5,
+                fontSize: 11,
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
@@ -586,7 +586,7 @@ function TaskCard({ theme, task, locale, timeZone, onPress }: TaskCardProps): Re
           {rowText.code !== null ? (
             <Text
               style={{
-                fontSize: 10,
+                fontSize: 11,
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_MONO,
               }}
@@ -777,7 +777,7 @@ function TaskMap({ theme, strings, tasks, locale, timeZone, onTaskPress }: TaskM
               >
                 <Text
                   style={{
-                    fontSize: 10,
+                    fontSize: 11,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
@@ -831,7 +831,7 @@ function TaskMap({ theme, strings, tasks, locale, timeZone, onTaskPress }: TaskM
         >
           <Text
             style={{
-              fontSize: 10,
+              fontSize: 11,
               color: theme.muted,
               fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
               fontFamily: MOBILE_V2_FONT_SANS,
@@ -1060,7 +1060,7 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
             <FxIcon name="scan" size={14} color={theme.accentInk} stroke={2.4} />
             <Text
               style={{
-                fontSize: 11.5,
+                fontSize: 12,
                 color: theme.accentInk,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 fontFamily: MOBILE_V2_FONT_SANS,
@@ -1271,7 +1271,7 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
                   ) : null}
                   <Text
                     style={{
-                      fontSize: 10,
+                      fontSize: 11,
                       color: theme.muted,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       letterSpacing: 0.8,

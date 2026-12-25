@@ -133,7 +133,7 @@ export function resolveMobileV2WalletDayLabel(
 }
 
 const SECTION_HEAD_STYLE = {
-  fontSize: 10,
+  fontSize: 11,
   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
   letterSpacing: 0.8,
   textTransform: "uppercase" as const,
@@ -299,7 +299,7 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                 <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
                   <Text
                     style={{
-                      fontSize: 10,
+                      fontSize: 11,
                       color: theme.muted,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       letterSpacing: 0.6,
@@ -425,7 +425,7 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                     />
                     <Text
                       style={{
-                        fontSize: 10,
+                        fontSize: 11,
                         color: theme.muted,
                         fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                         fontFamily: MOBILE_V2_FONT_SANS,

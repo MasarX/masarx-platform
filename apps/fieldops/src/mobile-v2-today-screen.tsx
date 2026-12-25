@@ -123,7 +123,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 <Text style={{ fontSize: 13, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.warning, fontFamily: MOBILE_V2_FONT_SANS }}>
                   {t.preShiftNeeded.replace("{count}", formatMobileV2Number(props.blockers.length, props.locale))}
                 </Text>
-                <Text style={{ fontSize: 11.5, color: theme.warning, opacity: 0.85, fontFamily: MOBILE_V2_FONT_SANS }}>
+                <Text style={{ fontSize: 12, color: theme.warning, opacity: 0.85, fontFamily: MOBILE_V2_FONT_SANS }}>
                   {props.blockers.map((b) => b.title).join(" · ")}
                 </Text>
               </FxCol>
@@ -290,7 +290,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
               <Text style={{ fontSize: 13, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.warning, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {selectFieldOpsPluralForm(t, "slaRisk", resolveLocaleCode(props.locale), props.slaRisk).replace("{count}", formatMobileV2Number(props.slaRisk, props.locale))}
               </Text>
-              <Text style={{ fontSize: 11.5, color: theme.warning, opacity: 0.85, fontFamily: MOBILE_V2_FONT_SANS }}>
+              <Text style={{ fontSize: 12, color: theme.warning, opacity: 0.85, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.resequenceHint}
               </Text>
             </FxCol>

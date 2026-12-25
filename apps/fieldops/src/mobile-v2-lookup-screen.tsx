@@ -177,7 +177,7 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
           <FxCol gap={MOBILE_V2_SPACING.lg}>
             <Text
               style={{
-                fontSize: 10,
+                fontSize: 11,
                 color: theme.muted,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 letterSpacing: 0.8,
@@ -267,7 +267,7 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
                       </FxCol>
                       <Text
                         style={{
-                          fontSize: 10.5,
+                          fontSize: 11,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_MONO,
                           writingDirection,
@@ -285,7 +285,7 @@ export function MobileV2LookupScreen(props: MobileV2LookupScreenProps): React.Re
           <FxCol gap={MOBILE_V2_SPACING.lg}>
             <Text
               style={{
-                fontSize: 10,
+                fontSize: 11,
                 color: theme.muted,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 letterSpacing: 0.8,

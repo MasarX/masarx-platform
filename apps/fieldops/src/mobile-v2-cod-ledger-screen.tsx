@@ -206,7 +206,7 @@ export function MobileV2CodLedgerScreen(
             <FxCol gap={MOBILE_V2_SPACING.xs}>
               <Text
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   color: theme.onChrome,
                   opacity: 0.6,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -222,7 +222,7 @@ export function MobileV2CodLedgerScreen(
             <FxCol gap={MOBILE_V2_SPACING.xs}>
               <Text
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   color: theme.onChrome,
                   opacity: 0.6,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -238,7 +238,7 @@ export function MobileV2CodLedgerScreen(
             <FxCol gap={MOBILE_V2_SPACING.xs}>
               <Text
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   color: theme.onChrome,
                   opacity: 0.6,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -264,7 +264,7 @@ export function MobileV2CodLedgerScreen(
                 <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
                   <Text
                     style={{
-                      fontSize: 10,
+                      fontSize: 11,
                       color: theme.muted,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       letterSpacing: 0.6,

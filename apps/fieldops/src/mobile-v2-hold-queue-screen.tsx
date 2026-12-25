@@ -154,7 +154,7 @@ export function MobileV2HoldQueueScreen(
               <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
                 <Text
                   style={{
-                    fontSize: 10.5,
+                    fontSize: 11,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_MONO,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -192,7 +192,7 @@ export function MobileV2HoldQueueScreen(
               </Text>
               <Text
                 style={{
-                  fontSize: 10.5,
+                  fontSize: 11,
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_MONO,
                   writingDirection,
@@ -266,7 +266,7 @@ export function MobileV2HoldQueueScreen(
                     <FxRow gap={MOBILE_V2_SPACING.sm} align="center" wrap>
                       <FxLtrText
                         style={{
-                          fontSize: 10.5,
+                          fontSize: 11,
                           color: theme.muted,
                           fontFamily: MOBILE_V2_FONT_MONO,
                           fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -291,7 +291,7 @@ export function MobileV2HoldQueueScreen(
                     </Text>
                     <Text
                       style={{
-                        fontSize: 10.5,
+                        fontSize: 11,
                         color: theme.muted,
                         fontFamily: MOBILE_V2_FONT_MONO,
                         marginTop: 2,

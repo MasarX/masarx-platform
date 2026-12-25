@@ -362,7 +362,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                   </Text>
                   <Text
                     style={{
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_SANS,
                     }}
@@ -448,7 +448,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                 </Text>
                 <Text
                   style={{
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}

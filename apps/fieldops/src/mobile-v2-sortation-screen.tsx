@@ -159,7 +159,7 @@ function BayTile({
         {bay.routeId !== null ? (
           <FxLtrText
             style={{
-              fontSize: 10.5,
+              fontSize: 11,
               color: theme.muted,
               fontFamily: MOBILE_V2_FONT_MONO,
               alignSelf: "flex-start",
@@ -171,7 +171,7 @@ function BayTile({
         ) : (
           <Text
             style={{
-              fontSize: 10.5,
+              fontSize: 11,
               color: theme.muted,
               fontFamily: MOBILE_V2_FONT_SANS,
               writingDirection,
@@ -292,7 +292,7 @@ export function MobileV2SortationScreen(props: MobileV2SortationScreenProps): Re
             {bays.length > 0 && sized.length === 0 ? null : <FxCol gap={2} style={{ alignItems: "flex-end" }}>
               <Text
                 style={{
-                  fontSize: 10,
+                  fontSize: 11,
                   color: theme.onChrome,
                   opacity: 0.6,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -343,7 +343,7 @@ export function MobileV2SortationScreen(props: MobileV2SortationScreenProps): Re
         <FxCol gap={MOBILE_V2_SPACING.lg}>
           <Text
             style={{
-              fontSize: 10,
+              fontSize: 11,
               color: theme.muted,
               fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
               letterSpacing: 0.8,
@@ -382,7 +382,7 @@ export function MobileV2SortationScreen(props: MobileV2SortationScreenProps): Re
           <FxRow justify="space-between" align="center" style={{ paddingHorizontal: MOBILE_V2_SPACING.xs }}>
             <Text
               style={{
-                fontSize: 10,
+                fontSize: 11,
                 color: theme.muted,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 letterSpacing: 0.8,

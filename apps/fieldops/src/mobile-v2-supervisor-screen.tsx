@@ -171,7 +171,7 @@ function QueueRow(props: {
         </Text>
         <Text
           style={{
-            fontSize: 10.5,
+            fontSize: 11,
             color: t.muted,
             fontFamily: MOBILE_V2_FONT_SANS,
           }}
@@ -181,7 +181,7 @@ function QueueRow(props: {
         </Text>
         <Text
           style={{
-            fontSize: 10,
+            fontSize: 11,
             color: t.muted,
             fontFamily: MOBILE_V2_FONT_MONO,
           }}
@@ -189,7 +189,7 @@ function QueueRow(props: {
           {props.age}
         </Text>
         {reviewStatus ? (
-          <Text style={{ fontSize: 10, color: t.ink, fontFamily: MOBILE_V2_FONT_SANS }}>{reviewStatus}</Text>
+          <Text style={{ fontSize: 11, color: t.ink, fontFamily: MOBILE_V2_FONT_SANS }}>{reviewStatus}</Text>
         ) : null}
       </FxCol>
     </Pressable>
@@ -229,7 +229,7 @@ function DetailColumn(props: {
           <FxCol gap={MOBILE_V2_SPACING.xs} style={{ flex: 1, minWidth: 0 }}>
             <Text
               style={{
-                fontSize: 9,
+                fontSize: 11,
                 color: t.accent,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 letterSpacing: 0.6,
@@ -251,7 +251,7 @@ function DetailColumn(props: {
             </Text>
             <Text
               style={{
-                fontSize: 10.5,
+                fontSize: 11,
                 color: t.muted,
                 fontFamily: MOBILE_V2_FONT_MONO,
               }}

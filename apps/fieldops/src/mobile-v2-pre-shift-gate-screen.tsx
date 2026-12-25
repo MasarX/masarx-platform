@@ -226,7 +226,7 @@ export function MobileV2PreShiftGateScreen(
                 </Text>
                 <Text
                   style={{
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
                     lineHeight: 17,
@@ -306,7 +306,7 @@ export function MobileV2PreShiftGateScreen(
                       <FxRow gap={MOBILE_V2_SPACING.md} align="center" style={{ marginTop: MOBILE_V2_SPACING.md }}>
                         <Text
                           style={{
-                            fontSize: 11.5,
+                            fontSize: 12,
                             color: theme.accent,
                             fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                             fontFamily: MOBILE_V2_FONT_SANS,
@@ -485,7 +485,7 @@ export function MobileV2PreShiftGateScreen(
                   </Text>
                   <Text
                     style={{
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: theme.danger,
                       lineHeight: 17,
                       fontFamily: MOBILE_V2_FONT_SANS,
@@ -524,7 +524,7 @@ export function MobileV2PreShiftGateScreen(
                   </Text>
                   <Text
                     style={{
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: theme.success,
                       lineHeight: 17,
                       fontFamily: MOBILE_V2_FONT_SANS,

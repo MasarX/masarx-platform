@@ -1,9 +1,8 @@
 // Mobile V2 design tokens — ported from the Claude Design handoff bundle
 // (project/screens/_kit.jsx) to TypeScript for the FieldOps RN runtime.
 //
-// Three theme variants are exposed (light, dark, hivis). All token names match
-// the design source exactly so screen ports can copy/paste mappings without
-// translation. Theme selection is a USER PREFERENCE persisted in canonical
+// Three theme variants are exposed (light, dark, hivis). High visibility is the
+// driver default; light and dark use the green shared by every MasarX app. Theme selection is a USER PREFERENCE persisted in canonical
 // KV (per AGENTS.md Mobile Field Ops Policy Contract — display preferences
 // are not policy-governed); resolve via mobile-v2-theme-context.
 
@@ -38,15 +37,19 @@ export interface MobileV2Theme {
   readonly accentInk: string;
   readonly success: string;
   readonly successSoft: string;
+  /** Text and icons on a solid success fill. */
+  readonly successInk: string;
   readonly warning: string;
   readonly warningSoft: string;
   readonly danger: string;
   readonly dangerSoft: string;
+  /** Text and icons on a solid danger fill. */
+  readonly dangerInk: string;
   readonly info: string;
   readonly infoSoft: string;
   /** Map base color (faux SVG map; production map renderer ignores). */
   readonly mapBg: string;
-  /** Route polyline color. */
+  /** Live route line and current stop; draw it over a black casing. */
   readonly mapRoute: string;
   /** Chrome surface (drawer header, accent app bars). */
   readonly chrome: string;
@@ -57,56 +60,60 @@ export interface MobileV2Theme {
 export const MOBILE_V2_THEMES: Readonly<Record<MobileV2ThemeKey, MobileV2Theme>> = Object.freeze({
   light: Object.freeze({
     name: "Field Light",
-    bg: "#F7F7F5",
+    bg: "#FDFCFA",
     surface: "#FFFFFF",
-    surfaceAlt: "#F2F2EE",
-    border: "#E6E5E0",
-    borderStrong: "#D4D2CC",
-    ink: "#0E0E10",
-    inkSoft: "#3A3A40",
-    muted: "#75747A",
-    mutedSoft: "#A4A3A8",
-    accent: "#6D28D9",
-    accentSoft: "#EDE7FE",
+    surfaceAlt: "#F4F2EF",
+    border: "#E3E1DE",
+    borderStrong: "#D3D1CD",
+    ink: "#12171B",
+    inkSoft: "#3E4349",
+    muted: "#53595F",
+    mutedSoft: "#6B7177",
+    accent: "#006A38",
+    accentSoft: "#D0F6DF",
     accentInk: "#FFFFFF",
-    success: "#15803D",
-    successSoft: "#DCFCE7",
-    warning: "#B45309",
-    warningSoft: "#FEF3C7",
-    danger: "#B91C1C",
-    dangerSoft: "#FEE2E2",
-    info: "#1D4ED8",
-    infoSoft: "#DBEAFE",
-    mapBg: "#EAE7E0",
-    mapRoute: "#6D28D9",
-    chrome: "#0E0E10",
+    success: "#00632F",
+    successSoft: "#D0F6DF",
+    successInk: "#FFFFFF",
+    warning: "#743300",
+    warningSoft: "#FFEFCD",
+    danger: "#B3261E",
+    dangerSoft: "#FFE8E3",
+    dangerInk: "#FFFFFF",
+    info: "#00457D",
+    infoSoft: "#E2F5FF",
+    mapBg: "#ECE9E4",
+    mapRoute: "#F5D90A",
+    chrome: "#0E1217",
     onChrome: "#FFFFFF",
   }),
   dark: Object.freeze({
     name: "Field Dark",
-    bg: "#0B0B0E",
-    surface: "#15151A",
-    surfaceAlt: "#1E1E24",
-    border: "#26262E",
-    borderStrong: "#363640",
-    ink: "#F4F4F5",
-    inkSoft: "#D4D4D8",
-    muted: "#9A9AA3",
-    mutedSoft: "#6A6A72",
-    accent: "#A78BFA",
-    accentSoft: "rgba(167,139,250,0.16)",
-    accentInk: "#0B0B0E",
-    success: "#4ADE80",
-    successSoft: "rgba(74,222,128,0.14)",
-    warning: "#FBBF24",
-    warningSoft: "rgba(251,191,36,0.14)",
-    danger: "#FB7185",
-    dangerSoft: "rgba(251,113,133,0.14)",
-    info: "#60A5FA",
-    infoSoft: "rgba(96,165,250,0.14)",
-    mapBg: "#0E0E12",
-    mapRoute: "#A78BFA",
-    chrome: "#000000",
+    bg: "#0B0E11",
+    surface: "#111418",
+    surfaceAlt: "#1A1E23",
+    border: "#202429",
+    borderStrong: "#30353B",
+    ink: "#E2E5E8",
+    inkSoft: "#D0D4D8",
+    muted: "#A7ABB0",
+    mutedSoft: "#8B9097",
+    accent: "#42B079",
+    accentSoft: "#06321D",
+    accentInk: "#000000",
+    success: "#85E6B0",
+    successSoft: "#06321D",
+    successInk: "#000000",
+    warning: "#FFC266",
+    warningSoft: "#2E2008",
+    danger: "#FF6A61",
+    dangerSoft: "#33100D",
+    dangerInk: "#000000",
+    info: "#7CC4EE",
+    infoSoft: "#0C2433",
+    mapBg: "#0E1217",
+    mapRoute: "#F5D90A",
+    chrome: "#020305",
     onChrome: "#FFFFFF",
   }),
   hivis: Object.freeze({
@@ -118,17 +125,19 @@ export const MOBILE_V2_THEMES: Readonly<Record<MobileV2ThemeKey, MobileV2Theme>>
     borderStrong: "#2E2E2E",
     ink: "#FFFFFF",
     inkSoft: "#E6E6E6",
-    muted: "#9C9C9C",
-    mutedSoft: "#6A6A6A",
+    muted: "#A8A8A8",
+    mutedSoft: "#8F8F8F",
     accent: "#F5D90A",
     accentSoft: "rgba(245,217,10,0.14)",
     accentInk: "#000000",
     success: "#22FF88",
     successSoft: "rgba(34,255,136,0.14)",
+    successInk: "#000000",
     warning: "#FFAA00",
     warningSoft: "rgba(255,170,0,0.14)",
     danger: "#FF3B30",
     dangerSoft: "rgba(255,59,48,0.14)",
+    dangerInk: "#000000",
     info: "#5AC8FA",
     infoSoft: "rgba(90,200,250,0.14)",
     mapBg: "#050505",
@@ -179,12 +188,12 @@ export const MOBILE_V2_TYPE_SIZES = Object.freeze({
   sheetTitle: 15,
   /** Bottom-sheet header subtitle — design `FxSheet` (app-shell.jsx:295) uses 11. */
   sheetSubtitle: 11,
-  sectionHead: 10,
+  sectionHead: 11,
   body: 13,
   bodyStrong: 14,
   metricValue: 22,
-  chip: 11,
-  chipDense: 10,
+  chip: 12,
+  chipDense: 11,
   statusBar: 12,
   /** Section label above grouped controls (e.g. "Photos · required"). */
   label: 11,
@@ -201,7 +210,7 @@ export const MOBILE_V2_TYPE_SIZES = Object.freeze({
   /** Break-countdown sized display: HH:MM at very large scale. */
   metricDisplay: 54,
   /** Sub-chip / monospace mini-meta — between sectionHead and label. */
-  microMono: 10.5,
+  microMono: 11,
 });
 
 /** Font weights as RN-compatible string tokens. */

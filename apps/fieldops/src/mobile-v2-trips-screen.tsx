@@ -358,7 +358,7 @@ function TripCard({
             </Text>
             <Text
               style={{
-                fontSize: 11.5,
+                fontSize: 12,
                 color: heroFg,
                 fontFamily: MOBILE_V2_FONT_MONO,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -383,7 +383,7 @@ function TripCard({
             </Text>
             <Text
               style={{
-                fontSize: 11.5,
+                fontSize: 12,
                 color: heroFg,
                 fontFamily: MOBILE_V2_FONT_MONO,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -408,7 +408,7 @@ function TripCard({
             </Text>
             <Text
               style={{
-                fontSize: 11.5,
+                fontSize: 12,
                 color: heroFg,
                 fontFamily: MOBILE_V2_FONT_MONO,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -547,7 +547,7 @@ export function MobileV2TripsScreen(props: MobileV2TripsScreenProps): React.Reac
               style={{
                 color: theme.accentInk,
                 fontFamily: MOBILE_V2_FONT_SANS,
-                fontSize: 11.5,
+                fontSize: 12,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
               }}
             >
@@ -811,7 +811,7 @@ export function MobileV2TripDetailScreen(props: MobileV2TripDetailScreenProps): 
                         </FxChip>
                       ) : null}
                     </FxRow>
-                    <Text style={{ fontSize: 11.5, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
+                    <Text style={{ fontSize: 12, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
                       {t.stepHint[step.stage]}
                     </Text>
                   </FxCol>

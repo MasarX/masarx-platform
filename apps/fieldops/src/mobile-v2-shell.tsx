@@ -474,7 +474,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
                       // Design renders the tab badge count in the mono face.
                       color: theme.accentInk,
                       fontFamily: MOBILE_V2_FONT_MONO,
-                      fontSize: 9,
+                      fontSize: 11,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                       lineHeight: 12,
                     }}

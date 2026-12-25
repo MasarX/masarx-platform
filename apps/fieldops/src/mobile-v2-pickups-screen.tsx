@@ -213,7 +213,7 @@ function PickupRow({
                   style={{
                     color: theme.muted,
                     fontFamily: MOBILE_V2_FONT_SANS,
-                    fontSize: 11.5,
+                    fontSize: 12,
                     writingDirection,
                     flexShrink: 1,
                   }}
@@ -410,7 +410,7 @@ export function MobileV2PickupsScreen(props: MobileV2PickupsScreenProps): React.
               style={{
                 color: theme.accentInk,
                 fontFamily: MOBILE_V2_FONT_SANS,
-                fontSize: 11.5,
+                fontSize: 12,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 writingDirection,
               }}
