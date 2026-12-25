@@ -60,10 +60,6 @@ const FAMILIES: readonly Family[] = [
     ["بقيت 0 محطات", "بقيت محطة واحدة", "بقيت محطتان", "بقيت 3 محطات", "بقيت 11 محطة", "بقيت 100 محطة"],
     ["1 stop left", "2 stops left"]],
   ["today", "failedCount", COUNT, FAILED, ["1 failed", "2 failed"]],
-  ["loaderScan", "stickyPending", COUNT, PENDING, ["1 pending", "2 pending"]],
-  ["loaderScan", "stickyActions", COUNT,
-    ["0 إجراءات مفعّلة", "إجراء واحد مفعّل", "إجراءان مفعّلان", "3 إجراءات مفعّلة", "11 إجراءً مفعّلًا", "100 إجراء مفعّل"],
-    ["1 action enabled", "2 actions enabled"]],
   ["more", "outboxFailed", COUNT, FAILED, ["1 failed", "2 failed"]],
   ["header", "outboxActive", COUNT, ACTIVE, ["1 active", "2 active"]],
   ["taskFiltersSheet", "activeSubtitle", COUNT, ACTIVE, ["1 active", "2 active"]],
@@ -89,9 +85,6 @@ const FAMILIES: readonly Family[] = [
   ["eor", "mismatchUnit", COUNT,
     ["/0 غير مطابقات", "/1 غير مطابقة", "/2 غير مطابقتان", "/3 غير مطابقات", "/11 غير مطابقة", "/100 غير مطابقة"],
     ["/1 mismatch", "/2 mismatches"]],
-  ["loaderScan", "actionsHeading", (count) => ({ enabled: "1", total: String(count) }),
-    ["الإجراءات · 1/0 مفعّلة للمركز", "الإجراءات · 1/1 مفعّل للمركز", "الإجراءات · 1/2 مفعّلان للمركز", "الإجراءات · 1/3 مفعّلة للمركز", "الإجراءات · 1/11 مفعّلًا للمركز", "الإجراءات · 1/100 مفعّل للمركز"],
-    ["Actions · 1/1 enabled for hub", "Actions · 1/2 enabled for hub"]],
   ["transferSheet", "parcelsSelectedHeading", (count) => ({ progress: `1/${count}` }),
     ["الطرود · 1/0 محدّدة", "الطرود · 1/1 محدّد", "الطرود · 1/2 محدّدان", "الطرود · 1/3 محدّدة", "الطرود · 1/11 محدّدًا", "الطرود · 1/100 محدّد"],
     ["Parcels · 1/1 selected", "Parcels · 1/2 selected"]],
@@ -112,9 +105,6 @@ const CALLERS: ReadonlyArray<readonly [string, string]> = [
   ["src/mobile-v2-more-screen.tsx", 'selectFieldOpsPluralForm(t, "outboxFailed", displayLocale, failedCount)'],
   ["src/mobile-v2-today-screen.tsx", 'selectFieldOpsPluralForm(t, "pendingCount", locale, props.pending)'],
   ["src/mobile-v2-today-screen.tsx", 'selectFieldOpsPluralForm(t, "failedCount", locale, props.failed)'],
-  ["src/mobile-v2-loader-scan-screen.tsx", 'selectFieldOpsPluralForm(copy, "stickyPending", resolveLocaleCode(props.locale), pendingScanCount)'],
-  ["src/mobile-v2-loader-scan-screen.tsx", 'selectFieldOpsPluralForm(copy, "stickyActions", resolveLocaleCode(props.locale), enabledActions.length)'],
-  ["src/mobile-v2-loader-scan-screen.tsx", 'selectFieldOpsPluralForm(copy, "actionsHeading", resolveLocaleCode(props.locale), policy.actions.length)'],
   ["src/mobile-v2-sheet-incident.tsx", 'selectFieldOpsPluralForm(copy, "evidenceAttachedCount", displayLocale, maxEvidenceItems)'],
   ["src/mobile-v2-eor-screen.tsx", 'selectFieldOpsPluralForm(copy, "mismatchUnit", displayLocale, lastRecon.mismatchCount)'],
   ["src/mobile-v2-sheet-receive.tsx", 'selectFieldOpsPluralForm(copy, "missingChip", displayLocale, props.missingCount)'],
@@ -166,12 +156,6 @@ describe("FieldOps fixed-form count messages pick a CLDR category (#1270)", () =
     expect(today(EN_STRINGS, "en", 2, 1)).toBe("2 to go, 1 failed");
 
     // The loader sticky bar joins its mode and both counts with lookupScreen.metaPair.
-    const sticky = (strings: FieldOpsStrings, locale: string, pending: number, actions: number) =>
-      strings.lookupScreen.metaPair
-        .replace("{primary}", render(strings, "loaderScan", "stickyPending", locale, pending))
-        .replace("{secondary}", render(strings, "loaderScan", "stickyActions", locale, actions));
-    expect(sticky(AR_STRINGS, "ar", 2, 11)).toBe("معلّقتان، 11 إجراءً مفعّلًا");
-    expect(sticky(EN_STRINGS, "en", 2, 1)).toBe("2 pending, 1 action enabled");
   });
 
   test("the sync banner names each category with FieldOps digits", () => {

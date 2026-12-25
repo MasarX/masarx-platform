@@ -1,16 +1,13 @@
 import { shouldConfirmLoaderBulkSubmit, type MobileV2LoaderPolicy, type MobileV2LoaderScanMode } from "./mobile-v2-loader-policy";
 
 export const MOBILE_V2_LOADER_STICKY_SUBMIT_TEST_ID = "mobile-v2-loader-submit-scans";
-export const MOBILE_V2_LOADER_INLINE_SUBMIT_TEST_ID = "mobile-v2-loader-submit-scans-inline";
 
 export interface MobileV2LoaderSubmitControlState {
   readonly allVisibleScansConfirmed: boolean;
   readonly disabled: boolean;
-  readonly inlineVisible: boolean;
   readonly label: string;
   readonly pendingScanCount: number;
   readonly stickyTestId: string;
-  readonly inlineTestId: string;
   readonly willConfirmBulk: boolean;
 }
 
@@ -35,11 +32,9 @@ export function buildMobileV2LoaderSubmitControlState(input: {
   return {
     allVisibleScansConfirmed,
     disabled: pendingScanCount === 0,
-    inlineVisible: pendingScanCount > 0,
     label,
     pendingScanCount,
     stickyTestId: MOBILE_V2_LOADER_STICKY_SUBMIT_TEST_ID,
-    inlineTestId: MOBILE_V2_LOADER_INLINE_SUBMIT_TEST_ID,
     willConfirmBulk,
   };
 }

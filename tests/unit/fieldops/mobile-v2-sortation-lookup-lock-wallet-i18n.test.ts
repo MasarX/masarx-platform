@@ -611,18 +611,9 @@ describe("MobileV2DrivingLockScreen and unit helpers localization (#302)", () =>
         ),
       );
       expect(nodes).toContain(copy.activeRouteMapA11y);
-      expect(nodes).toContain(
-        formatFieldOpsTemplate(
-          copy.mapOverlaySummary,
-          {
-            distance: expectedDistance,
-            distanceUnit: strings.units.km,
-            eta: expectedEta,
-            etaUnit: copy.minUnit,
-          },
-          locale,
-        ),
-      );
+      const plain = joined.replace(/\s+/g, " ");
+      expect(plain).toContain(`${expectedDistance} ${strings.units.km}`);
+      expect(plain).toContain(`${expectedEta} ${copy.minUnit}`);
       expect(nodes).toContain(copy.nextStop);
       expect(nodes).toContain(copy.etaLabel);
       expect(nodes).toContain(copy.distanceLabel);

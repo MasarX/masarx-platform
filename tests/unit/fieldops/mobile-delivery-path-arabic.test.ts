@@ -81,7 +81,7 @@ describe("FieldOps delivery path catalog", () => {
     expect(EN_STRINGS.pickupDetail.scanParcelBarcode).toBe("Scan parcel barcode");
     expect(EN_STRINGS.taskViews.groupNone).toBe("No groups");
     expect(EN_STRINGS.tasksScreen.allClearTitle).toBe("All clear");
-    expect(EN_STRINGS.loaderScan.tapToScan).toBe("Tap to scan");
+    expect(EN_STRINGS.loaderScan.tapToScan).toBe("Tap, then point at a label");
     expect(EN_STRINGS.damageHold.quarantineCta).toBe("Quarantine · notify supervisor");
     expect(EN_STRINGS.eor.handBack).toBe("Hand back & end shift");
   });
@@ -96,7 +96,7 @@ describe("FieldOps delivery path catalog", () => {
     expect(AR_STRINGS.pickupDetail.scanParcelBarcode).toBe("مسح باركود الطرد");
     expect(AR_STRINGS.taskViews.groupNone).toBe("بدون تجميع");
     expect(AR_STRINGS.tasksScreen.allClearTitle).toBe("لا شيء معلّق");
-    expect(AR_STRINGS.loaderScan.tapToScan).toBe("اضغط للمسح");
+    expect(AR_STRINGS.loaderScan.tapToScan).toBe("اضغط، ثم وجّه نحو الملصق");
     expect(AR_STRINGS.damageHold.quarantineCta).toBe("عزل · إبلاغ المشرف");
     expect(AR_STRINGS.eor.handBack).toBe("التسليم وإنهاء الوردية");
   });

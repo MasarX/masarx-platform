@@ -1098,20 +1098,22 @@ export function FxListRow(props: FxListRowProps): React.ReactElement {
     columnGap: MOBILE_V2_SPACING["2xl"],
     backgroundColor: props.selected === true ? t.accentSoft : undefined,
   };
+  const titleStyle: TextStyle = {
+    color: unavailable ? t.muted : props.titleTone === "danger" ? t.danger : t.ink,
+    fontSize: 15,
+    fontFamily: MOBILE_V2_FONT_SANS,
+    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+  };
   const content = (
     <>
       {props.lead ?? (props.icon !== undefined ? <FxIconTile theme={t} icon={props.icon} tone={props.tone} /> : null)}
       <View style={{ flex: 1, minWidth: 0, rowGap: 2 }}>
-        <Text
-          style={{
-            color: unavailable ? t.muted : props.titleTone === "danger" ? t.danger : t.ink,
-            fontSize: 15,
-            fontFamily: props.titleMono === true ? MOBILE_V2_FONT_MONO : MOBILE_V2_FONT_SANS,
-            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-          }}
-        >
-          {props.title}
-        </Text>
+        {/* A mono title is a code: it reads left to right in both locales. */}
+        {props.titleMono === true ? (
+          <FxLtrText style={{ ...titleStyle, fontFamily: MOBILE_V2_FONT_MONO, alignSelf: "flex-start" }}>{props.title}</FxLtrText>
+        ) : (
+          <Text style={titleStyle}>{props.title}</Text>
+        )}
         {props.sub !== undefined && props.sub !== "" ? (
           <Text style={{ color: t.muted, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}>
             {props.sub}

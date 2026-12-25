@@ -34,8 +34,9 @@ import {
   selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
-import { MOBILE_SCAN_CAMERA_BARCODE_TYPES, normalizeScanBarcode } from "./mobile-shell-scan-input";
+import { normalizeScanBarcode } from "./mobile-shell-scan-input";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
+import { FX_PAPER as PAPER, FxBarcodeCamera, FxBarcodeSketch, FxViewfinder } from "./mobile-v2-viewfinder";
 import { MobileV2PodFailView } from "./mobile-v2-pod-fail-view";
 import { MobileV2PodHandoverCard, MobileV2PodHandoverSheet } from "./mobile-v2-pod-handover-card";
 import { FxIcon } from "./mobile-v2-icon";
@@ -79,7 +80,6 @@ import {
   MOBILE_V2_TYPE_LETTER_SPACING,
   MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
-  MOBILE_V2_THEMES,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 
@@ -1057,57 +1057,6 @@ function PodArtifactGateMessage(props: {
   );
 }
 
-/** A framed picture of what to point the camera at, or the live camera in its place. */
-function PodViewfinder(props: {
-  readonly theme: MobileV2Theme;
-  readonly hint: string;
-  readonly children: React.ReactNode;
-}): React.ReactElement {
-  const t = props.theme;
-  return (
-    <View
-      style={{
-        minHeight: 200,
-        paddingVertical: MOBILE_V2_SPACING["5xl"],
-        alignItems: "center",
-        justifyContent: "center",
-        rowGap: MOBILE_V2_SPACING["2xl"],
-        borderRadius: MOBILE_V2_RADII.card,
-        borderWidth: 1,
-        borderColor: t.border,
-        backgroundColor: t.surfaceAlt,
-      }}
-    >
-      <View
-        aria-hidden
-        style={{
-          paddingVertical: 18,
-          paddingHorizontal: 22,
-          borderRadius: MOBILE_V2_RADII.card,
-          borderWidth: 2,
-          borderColor: t.accent,
-        }}
-      >
-        {props.children}
-      </View>
-      <Text
-        style={{
-          color: t.ink,
-          fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-          fontFamily: MOBILE_V2_FONT_SANS,
-          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-        }}
-      >
-        {props.hint}
-      </Text>
-    </View>
-  );
-}
-
-const BARCODE_BARS = [3, 1, 2, 4, 1, 3, 1, 2, 1, 4, 2, 1, 3, 2, 1, 1, 4, 2, 3, 1, 2, 1, 3, 4, 1, 2, 3, 1];
-// Labels, ID cards and the signature pad are paper, whatever the theme.
-const PAPER = MOBILE_V2_THEMES.light;
-
 function PodScanBody(props: {
   readonly theme: MobileV2Theme;
   readonly strings: FieldOpsStrings;
@@ -1144,22 +1093,11 @@ function PodScanBody(props: {
   return (
     <>
       {scanning ? (
-        <View style={{ height: 240, borderRadius: MOBILE_V2_RADII.card, overflow: "hidden", backgroundColor: t.chrome }}>
-          <CameraView
-            style={{ flex: 1 }}
-            facing="back"
-            onBarcodeScanned={(result) => onBarcode(String(result.data ?? ""))}
-            barcodeScannerSettings={{ barcodeTypes: MOBILE_SCAN_CAMERA_BARCODE_TYPES }}
-          />
-        </View>
+        <FxBarcodeCamera theme={t} onBarcode={onBarcode} />
       ) : allScanned ? null : (
-        <PodViewfinder theme={t} hint={pod.pointAtLabel}>
-          <View style={{ flexDirection: "row", columnGap: 3, padding: 12, borderRadius: 6, backgroundColor: PAPER.surface }}>
-            {BARCODE_BARS.map((width, index) => (
-              <View key={index} style={{ width, height: 46, backgroundColor: PAPER.ink }} />
-            ))}
-          </View>
-        </PodViewfinder>
+        <FxViewfinder theme={t} hint={pod.pointAtLabel}>
+          <FxBarcodeSketch />
+        </FxViewfinder>
       )}
       {wrongCode !== null ? (
         <PodCaptureError theme={t} message={pod.wrongParcel.replace("{code}", () => isolateFieldOpsValue(wrongCode))} />
@@ -1694,7 +1632,7 @@ function PodIdBody(props: {
           style={{ height: 240, borderRadius: MOBILE_V2_RADII.card }}
         />
       ) : props.captured ? null : (
-        <PodViewfinder theme={t} hint={pod.pointAtId}>
+        <FxViewfinder theme={t} hint={pod.pointAtId}>
           <View style={{ width: 200, height: 116, borderRadius: 8, overflow: "hidden", backgroundColor: PAPER.surfaceAlt }}>
             <View style={{ height: 20, backgroundColor: PAPER.success }} />
             <View style={{ flexDirection: "row", columnGap: 14, padding: 14 }}>
@@ -1704,7 +1642,7 @@ function PodIdBody(props: {
               <View style={{ rowGap: 10, paddingTop: 6 }}>{line(96)}{line(72)}{line(86)}</View>
             </View>
           </View>
-        </PodViewfinder>
+        </FxViewfinder>
       ))}
       {props.captured ? (
         <>

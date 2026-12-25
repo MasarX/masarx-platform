@@ -181,7 +181,7 @@ describe("FieldOps save-location toast and Arabic catalog messages (#1225)", () 
       "سُجّل طلب للمراجعة المالية: \u2068TEST-FIN-09\u2069",
     );
     expect(AR_STRINGS.detail.recipient("\u2068Test-42 (Area 1)\u2069")).toBe(
-      "\u2068Test-42 (Area 1)\u2069",
+      "المستلم: \u2068Test-42 (Area 1)\u2069",
     );
     // English catalog stays plain without FSI/PDI characters.
     expect(EN_STRINGS.wallet.recorded("TEST-FIN-09")).toBe(

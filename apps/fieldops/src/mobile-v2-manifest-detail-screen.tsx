@@ -1,31 +1,31 @@
-// Mobile V2 Manifest Detail screen — pixel-faithful port of design source
-// flow-network-extras.jsx ScrManifest. Single waybill from a trip: origin
-// merchant card (origin label + waybill mono id + complete/short-scan
-// chip), parcel rows (mono parcel id + scan state + "Mark missing" CTA
-// when not yet scanned), and two stacked footer actions (Scan parcel,
-// Report manifest discrepancy in danger tone).
-//
-// Parcel state arrives as data (scanned/missing/extra). The screen does
-// not embed business literals.
+// The parcels of one trip or waybill: how many are scanned, what is left, and
+// the actions on each parcel. Parcel state arrives as data.
 
 import * as React from "react";
+import Svg, { Circle } from "react-native-svg";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import { formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import type { MobileV2IconName } from "./mobile-v2-icon";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import {
-  formatFieldOpsTemplate,
-  getStrings,
-  resolveDirectionForLocale,
-  resolveLocaleCode,
-  type FieldOpsStrings,
-} from "./i18n";
-import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+  FxButton,
+  FxCard,
+  FxChip,
+  FxChipButton,
+  FxListCard,
+  FxListRow,
+  FxRow,
+  FxSectionHead,
+} from "./mobile-v2-primitives";
+import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
+  MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
@@ -62,60 +62,28 @@ export interface MobileV2ManifestDetailScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-const SECTION_HEAD_STYLE = {
-  fontSize: 11,
-  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-  letterSpacing: 0.8,
-  textTransform: "uppercase" as const,
-  fontFamily: MOBILE_V2_FONT_SANS,
-};
-
-interface LineMeta {
-  readonly soft: string;
-  readonly fg: string;
-  readonly icon: "check" | "package" | "alert";
-  readonly note: string;
-}
-
 // Status notes come only from the catalog, by status key ("pending" reuses
 // routeLoad.pending); the line carries no display text of its own.
 function lineMeta(
   status: MobileV2ManifestLineStatus,
-  theme: MobileV2Theme,
   strings: FieldOpsStrings,
-): LineMeta {
+): { readonly tone: FxChipTone; readonly icon: MobileV2IconName; readonly note: string } {
   const notes = strings.manifestDetailScreen.statusNotes;
   switch (status) {
     case "scanned":
-      return {
-        soft: theme.successSoft,
-        fg: theme.success,
-        icon: "check",
-        note: notes.scanned,
-      };
+      return { tone: "success", icon: "check", note: notes.scanned };
     case "missing":
-      return {
-        soft: theme.dangerSoft,
-        fg: theme.danger,
-        icon: "alert",
-        note: notes.missing,
-      };
+      return { tone: "danger", icon: "alert", note: notes.missing };
     case "extra":
-      return {
-        soft: theme.warningSoft,
-        fg: theme.warning,
-        icon: "alert",
-        note: notes.extra,
-      };
+      return { tone: "warning", icon: "alert", note: notes.extra };
     case "pending":
-      return {
-        soft: theme.surfaceAlt,
-        fg: theme.muted,
-        icon: "package",
-        note: strings.routeLoad.pending,
-      };
+      return { tone: "warning", icon: "package", note: strings.routeLoad.pending };
   }
 }
+
+const RING = 72;
+const RING_RADIUS = 31;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
 export function MobileV2ManifestDetailScreen(
   props: MobileV2ManifestDetailScreenProps,
@@ -123,234 +91,169 @@ export function MobileV2ManifestDetailScreen(
   const { theme, lines } = props;
   const themeCtx = useOptionalMobileV2Theme();
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
-  const locale = resolveLocaleCode(displayLocale);
-  const strings = getStrings(locale);
+  const strings = getStrings(resolveLocaleCode(displayLocale));
   const copy = strings.manifestDetailScreen;
-  const writingDirection = resolveDirectionForLocale(locale);
-  const total = lines.length;
-  const scanned = lines.filter((l) => l.status === "scanned").length;
-  const isComplete = scanned === total && total > 0;
+  const number = (value: number): string => formatMobileV2Number(value, displayLocale);
+  const [scannedOnly, setScannedOnly] = React.useState(false);
+  const scanned = lines.filter((line) => line.status === "scanned");
+  const left = lines.filter((line) => line.status !== "scanned");
+  const share = lines.length === 0 ? 0 : scanned.length / lines.length;
+  const isComplete = lines.length > 0 && left.length === 0;
+  const muted = { color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS } as const;
+
+  const row = (line: MobileV2ManifestLine): React.ReactElement => {
+    const meta = lineMeta(line.status, strings);
+    const code = line.code ?? line.id;
+    const showMissingCta = props.readOnly !== true && line.status !== "scanned" && line.status !== "missing"
+      && !(props.tripLeg !== undefined && line.status === "extra");
+    const showUndo = props.readOnly !== true && props.onUndoMissing !== undefined && line.status === "missing";
+    return (
+      <FxListRow
+        key={line.id}
+        theme={theme}
+        icon={meta.icon}
+        tone={meta.tone}
+        title={code}
+        titleMono
+        sub={meta.note}
+        right={showMissingCta ? (
+          <FxButton
+            theme={theme}
+            variant="ghost"
+            size="sm"
+            icon="alert"
+            disabled={props.isBusy}
+            onPress={() => props.onMarkMissing?.(line.id)}
+            accessibilityLabel={formatFieldOpsTemplate(copy.markMissingA11y, { parcelId: code }, displayLocale)}
+          >
+            {strings.routeLoad.markMissing}
+          </FxButton>
+        ) : showUndo ? (
+          <FxButton
+            theme={theme}
+            variant="ghost"
+            size="sm"
+            icon="undo"
+            disabled={props.isBusy}
+            onPress={() => props.onUndoMissing?.(line.id)}
+            accessibilityLabel={formatFieldOpsTemplate(strings.loaderManifestScreen.undoMissingA11y, { parcelId: code }, displayLocale)}
+          >
+            {strings.loaderScan.undo}
+          </FxButton>
+        ) : undefined}
+      />
+    );
+  };
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
       <ScrollView
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["4xl"],
-          rowGap: MOBILE_V2_SPACING.lg,
-        }}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ padding: MOBILE_V2_SPACING["4xl"], rowGap: MOBILE_V2_SPACING["2xl"] }}
       >
-        {/* In-body header strip stripped — the gallery / host ScreenShell now
-            renders the title (manifestId) and subtitle (Manifest · <n>
-            parcels) via FxAppBar. The scanned-progress chip used to live here:
-
-              <FxChip theme={theme} dense mono>
-                {`${scanned}/${total}`}
-              </FxChip>
-
-            The host should re-surface that via the AppBar `right` prop. */}
-
-        {/* Origin merchant */}
-        <FxCard theme={theme} padding={14}>
-          <FxRow justify="space-between" gap={MOBILE_V2_SPACING.lg}>
-            <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-              <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, letterSpacing: 0.6, writingDirection }]}>
-                {props.tripLeg === undefined ? copy.originMerchant : strings.trips.manifest}
+        <FxCard theme={theme}>
+          <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <FxSectionHead theme={theme} label={strings.pod.scanned} style={{ paddingTop: 0 }} />
+              <View {...({ dir: "ltr" } as object)} style={{ flexDirection: "row", direction: "ltr", alignSelf: "flex-start" }}>
+                <Text style={{ color: theme.ink, fontSize: 34, fontFamily: MOBILE_V2_FONT_MONO, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}>
+                  {number(scanned.length)}
+                </Text>
+                <Text style={{ color: theme.muted, fontSize: 34, fontFamily: MOBILE_V2_FONT_MONO }}>{`/${number(lines.length)}`}</Text>
+              </View>
+              {left.length > 0 ? (
+                <Text style={{ ...muted, color: theme.warning }}>{copy.notScanned.replace("{count}", () => number(left.length))}</Text>
+              ) : isComplete ? (
+                <FxRow><FxChip theme={theme} tone="success" icon="check">{copy.complete}</FxChip></FxRow>
+              ) : null}
+            </View>
+            <View style={{ width: RING, height: RING, alignItems: "center", justifyContent: "center" }}>
+              <Svg width={RING} height={RING} style={{ position: "absolute" }}>
+                <Circle cx={RING / 2} cy={RING / 2} r={RING_RADIUS} fill="none" stroke={theme.borderStrong} strokeWidth={6} />
+                <Circle
+                  cx={RING / 2}
+                  cy={RING / 2}
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke={isComplete ? theme.success : theme.accent}
+                  strokeWidth={6}
+                  strokeDasharray={`${RING_LENGTH * share} ${RING_LENGTH}`}
+                  transform={`rotate(-90 ${RING / 2} ${RING / 2})`}
+                />
+              </Svg>
+              <Text style={{ color: theme.ink, fontSize: 14, fontFamily: MOBILE_V2_FONT_SANS, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
+                {strings.sortationScreen.percentShort.replace("{pct}", () => number(Math.round(share * 100)))}
               </Text>
-              <Text
-                style={{
-                  fontSize: 14,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-                numberOfLines={1}
-              >
-                {props.tripLeg ?? formatFieldOpsTemplate(
-                  strings.lookupScreen.metaPair,
-                  { primary: props.originMerchant ?? "", secondary: props.originCity ?? "" },
-                  displayLocale,
-                )}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: theme.muted,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  writingDirection,
-                }}
-                numberOfLines={1}
-              >
-                {props.waybillId === undefined ? props.manifestId : formatFieldOpsTemplate(
-                  copy.waybillSealedAtHub,
-                  { waybillId: props.waybillId },
-                  displayLocale,
-                )}
-              </Text>
-            </FxCol>
-            <FxChip
-              theme={theme}
-              tone={isComplete ? "success" : "warning"}
-              dense
-            >
-              {isComplete ? copy.complete : copy.shortScan}
-            </FxChip>
+            </View>
           </FxRow>
+          <View style={{ marginTop: MOBILE_V2_SPACING.lg, rowGap: 2 }}>
+            <Text numberOfLines={1} style={{ color: theme.ink, fontSize: 15, fontFamily: MOBILE_V2_FONT_SANS, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
+              {props.tripLeg ?? formatFieldOpsTemplate(
+                strings.lookupScreen.metaPair,
+                { primary: props.originMerchant ?? "", secondary: props.originCity ?? "" },
+                displayLocale,
+              )}
+            </Text>
+            <Text numberOfLines={1} style={muted}>
+              {props.waybillId === undefined
+                ? props.manifestId
+                : formatFieldOpsTemplate(copy.waybillSealedAtHub, { waybillId: props.waybillId }, displayLocale)}
+            </Text>
+          </View>
         </FxCard>
 
-        {/* Parcels list */}
-        <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <Text
-            style={[
-              SECTION_HEAD_STYLE,
-              {
-                color: theme.muted,
-                marginTop: MOBILE_V2_SPACING.xl,
-                marginHorizontal: MOBILE_V2_SPACING.sm,
-                writingDirection,
-              },
-            ]}
-          >
-            {strings.trips.parcels}
-          </Text>
-          <FxCard theme={theme} padding={0}>
-            {lines.length === 0 ? (
-              <View style={{ padding: 20 }}>
-                <Text
-                  style={{
-                    textAlign: "center",
-                    fontSize: 12,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                >
-                  {copy.emptyParcels}
-                </Text>
-              </View>
-            ) : (
-              lines.map((line, i) => {
-                const meta = lineMeta(line.status, theme, strings);
-                const showMissingCta = props.readOnly !== true && line.status !== "scanned" && line.status !== "missing"
-                  && !(props.tripLeg !== undefined && line.status === "extra");
-                const code = line.code ?? line.id;
+        {lines.length === 0 ? (
+          <FxCard theme={theme}><Text style={{ ...muted, textAlign: "center" }}>{copy.emptyParcels}</Text></FxCard>
+        ) : (
+          <>
+            <FxRow gap={MOBILE_V2_SPACING.md} wrap>
+              {([[false, copy.leftFilter, left.length], [true, strings.loaderManifestScreen.scannedChip, scanned.length]] as const).map(([only, label, count]) => {
+                const text = label.replace("{count}", () => number(count));
                 return (
-                  <View
-                    key={line.id}
-                    style={{
-                      paddingHorizontal: 14,
-                      paddingVertical: 10,
-                      borderBottomColor: theme.border,
-                      borderBottomWidth: i < lines.length - 1 ? 1 : 0,
-                    }}
-                  >
-                    <FxRow gap={MOBILE_V2_SPACING.xl} align="center">
-                      <View
-                        style={{
-                          width: 30,
-                          height: 30,
-                          borderRadius: 8,
-                          backgroundColor: meta.soft,
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <FxIcon name={meta.icon} size={14} color={meta.fg} stroke={2.2} />
-                      </View>
-                      <FxCol gap={1} style={{ flex: 1, minWidth: 0 }}>
-                        <FxLtrText
-                          style={{
-                            fontSize: 12.5,
-                            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                            fontFamily: MOBILE_V2_FONT_MONO,
-                            color: theme.ink,
-                            alignSelf: "flex-start",
-                          }}
-                          numberOfLines={1}
-                        >
-                          {code}
-                        </FxLtrText>
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            color: theme.muted,
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            writingDirection,
-                          }}
-                          numberOfLines={1}
-                        >
-                          {meta.note}
-                        </Text>
-                      </FxCol>
-                      {showMissingCta ? (
-                        // Design canvas "Mark missing" CTA (flow-network-
-                        // extras.jsx:426) is a `soft` (neutral) button with
-                        // an `alert` icon. A prior workaround used `chrome`
-                        // because the impl `soft` variant was yellow-tinted;
-                        // with `soft` restored to the design's neutral
-                        // tokens this matches the canvas directly.
-                        <FxButton
-                          theme={theme}
-                          variant="soft"
-                          icon="alert"
-                          disabled={props.isBusy}
-                          onPress={() => props.onMarkMissing?.(line.id)}
-                          accessibilityLabel={formatFieldOpsTemplate(
-                            copy.markMissingA11y,
-                            { parcelId: code },
-                            displayLocale,
-                          )}
-                        >
-                          {strings.routeLoad.markMissing}
-                        </FxButton>
-                      ) : null}
-                      {props.readOnly !== true && props.onUndoMissing !== undefined && line.status === "missing" ? (
-                        <FxButton
-                          theme={theme}
-                          variant="soft"
-                          disabled={props.isBusy}
-                          onPress={() => props.onUndoMissing?.(line.id)}
-                          accessibilityLabel={formatFieldOpsTemplate(
-                            strings.loaderManifestScreen.undoMissingA11y,
-                            { parcelId: code },
-                            displayLocale,
-                          )}
-                        >
-                          {strings.loaderScan.undo}
-                        </FxButton>
-                      ) : null}
-                    </FxRow>
-                  </View>
+                  <FxChipButton
+                    key={label}
+                    theme={theme}
+                    label={text}
+                    accessibilityLabel={text}
+                    selectable
+                    active={scannedOnly === only}
+                    onPress={() => setScannedOnly(only)}
+                  />
                 );
-              })
-            )}
-          </FxCard>
-        </FxCol>
+              })}
+            </FxRow>
+            {!scannedOnly && left.length > 0 ? <FxListCard theme={theme}>{left.map(row)}</FxListCard> : null}
+            {scanned.length > 0 ? (
+              <>
+                {scannedOnly ? null : <FxSectionHead theme={theme} label={strings.pod.scanned} style={{ paddingVertical: 0 }} />}
+                <FxListCard theme={theme}>{scanned.map(row)}</FxListCard>
+              </>
+            ) : null}
+          </>
+        )}
+      </ScrollView>
 
-        {/* Stacked actions */}
-        {props.readOnly === true ? null : <FxCol gap={MOBILE_V2_SPACING.lg}>
-          {props.tripLeg !== undefined && props.onScanParcel === undefined ? null : <FxButton
-            theme={theme}
-            variant="primary"
-            full
-            icon="scan"
-            onPress={props.onScanParcel}
-            accessibilityLabel={strings.detail.scanParcel}
-          >
-            {strings.detail.scanParcel}
-          </FxButton>}
-          <FxButton
-            theme={theme}
-            variant="outline-danger"
-            full
-            icon="alert"
-            onPress={props.onReportDiscrepancy}
-            accessibilityLabel={copy.reportDiscrepancy}
-          >
+      {props.readOnly === true ? null : (
+        <View
+          style={{
+            paddingHorizontal: MOBILE_V2_SPACING["4xl"],
+            paddingVertical: MOBILE_V2_SPACING["2xl"],
+            rowGap: MOBILE_V2_SPACING.md,
+            borderTopWidth: 1,
+            borderTopColor: theme.border,
+            backgroundColor: theme.surface,
+          }}
+        >
+          {props.tripLeg !== undefined && props.onScanParcel === undefined ? null : (
+            <FxButton theme={theme} variant="primary" full size="lg" icon="scan" onPress={props.onScanParcel}>
+              {left.length > 0 ? strings.loaderManifestScreen.scanNext.replace("{count}", () => number(left.length)) : strings.detail.scanParcel}
+            </FxButton>
+          )}
+          <FxButton theme={theme} variant="outline-danger" full size="md" onPress={props.onReportDiscrepancy}>
             {copy.reportDiscrepancy}
           </FxButton>
-        </FxCol>}
-      </ScrollView>
+        </View>
+      )}
     </View>
   );
 }

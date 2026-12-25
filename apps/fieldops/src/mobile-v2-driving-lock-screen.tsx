@@ -6,6 +6,8 @@
 // explicit safety bypass is logged via decision_log."
 
 import * as React from "react";
+import Svg, { Circle, Path } from "react-native-svg";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
@@ -90,6 +92,14 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
     fontFamily: MOBILE_V2_FONT_SANS,
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
   } as const;
+  const labelStyle = {
+    color: theme.muted,
+    fontSize: MOBILE_V2_TYPE_SIZES.sectionHead,
+    fontFamily: MOBILE_V2_FONT_MONO,
+    fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
+    letterSpacing: 0.8,
+    textTransform: "uppercase",
+  } as const;
   const monoBold = {
     fontFamily: MOBILE_V2_FONT_MONO,
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -97,272 +107,111 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      {/* Hazard banner */}
       <View
         style={{
           backgroundColor: theme.danger,
+          minHeight: 60,
           paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-          paddingTop: MOBILE_V2_SPACING["3xl"],
-          paddingBottom: MOBILE_V2_SPACING["3xl"],
+          paddingVertical: MOBILE_V2_SPACING["2xl"],
           flexDirection: "row",
           alignItems: "center",
-          columnGap: MOBILE_V2_SPACING.lg,
+          columnGap: MOBILE_V2_SPACING["2xl"],
         }}
         accessibilityRole="alert"
       >
-        <FxIcon name="shield" size={26} color="#FFFFFF" stroke={2.2} />
+        <FxIcon name="shield" size={26} color={theme.dangerInk} stroke={2.2} />
         <View style={{ flex: 1 }}>
-          <Text
-            style={{
-              ...sansSemibold,
-              color: "#FFFFFF",
-              fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-              letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.appBarTitle,
-              writingDirection,
-              textAlign,
-            }}
-          >
-            {copy.hazardTitle}
-          </Text>
-          <Text
-            style={{
-              fontFamily: MOBILE_V2_FONT_MONO,
-              color: "rgba(255,255,255,0.85)",
-              fontSize: MOBILE_V2_TYPE_SIZES.chip,
-              marginTop: 2,
-              letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
-              writingDirection,
-              textAlign,
-            }}
-          >
+          <Text style={{ ...sansSemibold, color: theme.dangerInk, fontSize: 17 }}>{copy.hazardTitle}</Text>
+          <Text style={{ color: theme.dangerInk, fontFamily: MOBILE_V2_FONT_SANS, fontSize: MOBILE_V2_TYPE_SIZES.body }}>
             {lockLabel}
           </Text>
         </View>
       </View>
 
-      {/* Map placeholder consuming theme.mapBg + theme.mapRoute */}
+      {/* A drawing of the way to the next stop, not a live map. */}
       <View
         style={{
           flex: 1,
           backgroundColor: theme.mapBg,
           margin: MOBILE_V2_SPACING["4xl"],
+          marginBottom: MOBILE_V2_SPACING["3xl"],
           borderRadius: MOBILE_V2_RADII.card,
           borderColor: theme.borderStrong,
           borderWidth: 1,
           overflow: "hidden",
-          position: "relative",
         }}
         accessibilityRole="image"
         accessibilityLabel={copy.activeRouteMapA11y}
       >
-        {/* Faux route polyline using border to evoke a path; production wires
-            react-native-maps + map_policy.clustering. */}
-        <View
-          style={{
-            position: "absolute",
-            top: "30%",
-            left: "10%",
-            right: "10%",
-            height: 4,
-            backgroundColor: theme.mapRoute,
-            transform: [{ rotate: "-12deg" }],
-            borderRadius: 4,
-          }}
-        />
-        <View
-          style={{
-            position: "absolute",
-            top: "55%",
-            left: "20%",
-            right: "20%",
-            height: 4,
-            backgroundColor: theme.mapRoute,
-            transform: [{ rotate: "8deg" }],
-            borderRadius: 4,
-          }}
-        />
-        {/* Driver pin — accent dot */}
-        <View
-          style={{
-            position: "absolute",
-            top: "30%",
-            left: "10%",
-            width: 14,
-            height: 14,
-            borderRadius: 999,
-            backgroundColor: theme.accent,
-            borderWidth: 3,
-            borderColor: theme.bg,
-            marginLeft: -7,
-            marginTop: -7,
-          }}
-        />
-        {/* Next stop pin */}
-        <View
-          style={{
-            position: "absolute",
-            top: "55%",
-            right: "20%",
-            width: 14,
-            height: 14,
-            borderRadius: 999,
-            backgroundColor: theme.success,
-            borderWidth: 3,
-            borderColor: theme.bg,
-            marginRight: -7,
-            marginTop: -7,
-          }}
-        />
-        <View
-          style={{
-            position: "absolute",
-            bottom: MOBILE_V2_SPACING["3xl"],
-            start: MOBILE_V2_SPACING["3xl"],
-            backgroundColor: theme.surface,
-            paddingHorizontal: MOBILE_V2_SPACING["2xl"],
-            paddingVertical: MOBILE_V2_SPACING.md,
-            borderRadius: MOBILE_V2_RADII.button,
-            borderColor: theme.border,
-            borderWidth: 1,
-            flexDirection: "row",
-            alignItems: "center",
-            columnGap: MOBILE_V2_SPACING.md,
-          }}
-        >
-          <FxIcon name="navigate" size={14} color={theme.muted} />
-          <Text
-            style={{
-              ...monoBold,
-              color: theme.ink,
-              fontSize: MOBILE_V2_TYPE_SIZES.chip,
-              letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
-              writingDirection,
-            }}
-          >
-            {formatFieldOpsTemplate(
-              copy.mapOverlaySummary,
-              {
-                distance: formattedDistance,
-                distanceUnit: strings.units.km,
-                eta: formattedEta,
-                etaUnit: copy.minUnit,
-              },
-              displayLocale,
-            )}
-          </Text>
-        </View>
+        <Svg width="100%" height="100%" viewBox="0 0 358 480" preserveAspectRatio="xMidYMid slice">
+          {["M50 0 L90 480", "M215 0 L235 480", "M330 0 L320 480", "M0 100 L358 50", "M0 260 L358 210", "M0 425 L358 395"].map((d) => (
+            <Path key={d} d={d} stroke={theme.border} strokeWidth={14} fill="none" />
+          ))}
+          {[theme.chrome, theme.mapRoute].map((stroke, index) => (
+            <Path
+              key={index}
+              d="M40 490 C80 360 190 350 195 265 C200 170 280 150 308 66"
+              stroke={stroke}
+              strokeWidth={index === 0 ? 10 : 5}
+              strokeLinecap="round"
+              fill="none"
+            />
+          ))}
+          <Circle cx={195} cy={265} r={19} fill={theme.mapRoute} stroke={theme.chrome} strokeWidth={3} />
+          <Circle cx={308} cy={66} r={14} fill={theme.chrome} stroke={theme.mapRoute} strokeWidth={4} />
+        </Svg>
       </View>
 
-      {/* Next-stop card */}
       <View
         style={{
           marginHorizontal: MOBILE_V2_SPACING["4xl"],
           marginBottom: MOBILE_V2_SPACING["4xl"],
           backgroundColor: theme.surface,
-          borderColor: theme.borderStrong,
+          borderColor: theme.accent,
           borderWidth: 1,
           borderRadius: MOBILE_V2_RADII.card,
           padding: MOBILE_V2_SPACING["3xl"],
           rowGap: MOBILE_V2_SPACING.lg,
         }}
       >
-        <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-          <FxIcon name="pin" size={18} color={theme.accent} />
-          <Text
-            style={{
-              ...sansSemibold,
-              color: theme.muted,
-              fontSize: MOBILE_V2_TYPE_SIZES.sectionHead,
-              letterSpacing: 0.8,
-              textTransform: "uppercase",
-              writingDirection,
-            }}
-          >
-            {copy.nextStop}
-          </Text>
-          <View style={{ flex: 1 }} />
-          <FxLtrText style={{ ...monoBold, color: theme.accent, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong }}>
+        <FxRow gap={MOBILE_V2_SPACING.md} align="center" justify="space-between">
+          <Text style={{ ...labelStyle, color: theme.accent }}>{copy.nextStop}</Text>
+          <FxLtrText style={{ color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO, fontSize: MOBILE_V2_TYPE_SIZES.body }}>
             {nextStop.tracking}
           </FxLtrText>
         </FxRow>
-
-        <Text style={{ ...sansSemibold, color: theme.ink, fontSize: 22, writingDirection, textAlign }}>
+        <Text style={{ ...sansSemibold, color: theme.ink, fontSize: 24, writingDirection, textAlign }}>
           {nextStop.addressLine1}
         </Text>
-
-        <FxRow gap={MOBILE_V2_SPACING["3xl"]}>
-          <View>
-            <Text
-              style={{
-                color: theme.muted,
-                fontSize: MOBILE_V2_TYPE_SIZES.chip,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-                textAlign,
-              }}
-            >
-              {copy.etaLabel}
-            </Text>
-            <Text style={{ ...monoBold, color: theme.ink, fontSize: 28, writingDirection }}>
-              {formattedEta}
-              <Text style={{ fontSize: 14, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium }}>
-                {` ${copy.minUnit}`}
+        <FxRow gap={MOBILE_V2_SPACING.lg} justify="space-between" align="flex-end">
+          {([[copy.etaLabel, formattedEta, copy.minUnit], [copy.distanceLabel, formattedDistance, strings.units.km]] as const).map(([label, value, unit]) => (
+            <View key={label}>
+              <Text style={labelStyle}>{label}</Text>
+              <Text style={{ ...monoBold, color: theme.ink, fontSize: 34, writingDirection }}>
+                {value}
+                <Text style={{ fontSize: 15, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, fontWeight: MOBILE_V2_TYPE_WEIGHTS.regular }}>
+                  {` ${unit}`}
+                </Text>
               </Text>
-            </Text>
-          </View>
-          <View>
-            <Text
-              style={{
-                color: theme.muted,
-                fontSize: MOBILE_V2_TYPE_SIZES.chip,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-                textAlign,
-              }}
-            >
-              {copy.distanceLabel}
-            </Text>
-            <Text style={{ ...monoBold, color: theme.ink, fontSize: 28, writingDirection }}>
-              {formattedDistance}
-              <Text style={{ fontSize: 14, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium }}>
-                {` ${strings.units.km}`}
-              </Text>
-            </Text>
-          </View>
-          <View style={{ flex: 1, alignItems: "flex-end" }}>
-            <Text
-              style={{
-                color: theme.muted,
-                fontSize: MOBILE_V2_TYPE_SIZES.chip,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {copy.windowLabel}
-            </Text>
-            <FxLtrText style={{ ...monoBold, color: theme.ink, fontSize: 18 }}>
-              {nextStop.window}
-            </FxLtrText>
-          </View>
+            </View>
+          ))}
         </FxRow>
-
+        <FxRow gap={MOBILE_V2_SPACING.lg} align="center" justify="space-between">
+          <Text style={labelStyle}>{copy.windowLabel}</Text>
+          <FxLtrText style={{ color: theme.ink, fontFamily: MOBILE_V2_FONT_MONO, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong }}>
+            {nextStop.window}
+          </FxLtrText>
+        </FxRow>
         <FxButton theme={theme} variant="primary" full size="lg" icon="navigate" onPress={props.onNavigate}>
           {copy.navigate}
         </FxButton>
-
-        <Pressable onPress={props.onSafetyBypass} accessibilityRole="button" accessibilityLabel={copy.safetyBypassA11y}>
-          <Text
-            style={{
-              textAlign: "center",
-              color: theme.mutedSoft,
-              fontFamily: MOBILE_V2_FONT_SANS,
-              fontSize: MOBILE_V2_TYPE_SIZES.chip,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
-              letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
-              textTransform: "uppercase",
-              writingDirection,
-            }}
-          >
+        <Pressable
+          onPress={props.onSafetyBypass}
+          accessibilityRole="button"
+          accessibilityLabel={copy.safetyBypassA11y}
+          style={{ minHeight: MIN_TOUCH_TARGET_PX, justifyContent: "center" }}
+        >
+          <Text style={{ textAlign: "center", color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, fontSize: MOBILE_V2_TYPE_SIZES.body }}>
             {copy.safetyBypassNotice}
           </Text>
         </Pressable>

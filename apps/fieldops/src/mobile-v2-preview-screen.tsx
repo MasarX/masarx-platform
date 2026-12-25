@@ -6886,20 +6886,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 hub.scanBay ?? (liveLoaderToday.bay.length > 0 ? liveLoaderToday.bay : undefined),
             }}
             recentScans={loaderScans}
-            onSimulateScan={() => {
-              // F4 fix: simulated scans synthesize a tracking number, so
-              // they must NEVER reach a production induction. In the
-              // `?v2=preview` showcase the scan area populates the demo
-              // list; in the production native shell it surfaces honest
-              // guidance — real scanning is the device camera/handheld.
-              if (!isShowcase) {
-                setToast({
-                  id: `loader-scan-${Date.now()}`,
-                  message: strings.loaderScan.deviceScanner,
-                  kind: "info",
-                });
-                return;
-              }
+            // F4 fix: a sample scan makes up a tracking number, so only the
+            // `?v2=preview` showcase gets one; the live app opens the camera.
+            onSimulateScan={!isShowcase ? undefined : () => {
               const next = loaderScans.length + 1;
               const effectiveAction = resolveEffectiveLoaderAction(loaderPolicy, loaderActionKey);
               setLoaderScans([
