@@ -46,7 +46,8 @@ SELECT is((SELECT organization_id FROM pg_temp.ev('customers.sender_created', (S
   'a sender''s event reaches the organization through its client');
 SELECT is((SELECT resource_label FROM pg_temp.ev('customers.sender_created', (SELECT sender FROM fx))), 'Capture sender', 'records carry a readable name');
 
-CREATE TEMP TABLE granted AS SELECT gen_random_uuid() AS id, r.id AS role, r.name FROM public.rbac_roles r LIMIT 1;
+CREATE TEMP TABLE granted AS SELECT gen_random_uuid() AS id, gen_random_uuid() AS role, 'Capture role'::text AS name;
+INSERT INTO public.rbac_roles (id, organization_id, key, name) SELECT role, org, 'pgt_capture_role', name FROM granted, fx;
 INSERT INTO public.rbac_user_role_assignments (id, user_id, role_id, organization_id) SELECT g.id, person, role, org FROM granted g, fx;
 SELECT is((SELECT resource_label FROM pg_temp.ev('access.user_role_created', (SELECT id FROM granted))), (SELECT name FROM granted),
   'a role grant names the role');
