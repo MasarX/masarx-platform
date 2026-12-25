@@ -44,6 +44,14 @@ Key principles:
 - Dynamic: All behavior via settings, templates, mappings, and handler registry - zero hardcoding.
 - Secure: RLS on multi-tenant and system tables; edge uses SECURITY DEFINER RPCs; storage buckets private.
 
+## Label worker completion
+
+The worker saves each batch in one `complete_label_jobs` transaction. When a batch includes a failed render, both the original write and its one retry send the same `leased_results_v1` object. The database locks each job in order and checks its in-progress status, attempt number, lease start and unexpired deadline before writing. A mismatch rolls back the whole batch. The worker never renders or leases again during this retry.
+
+Apply the database change first. Older clients can still send arrays. Earlier databases reject the object, and the worker never retries with an unguarded array. If the first transaction committed but its acknowledgement was lost, the retry cannot reapply that result and the worker reports the write as unconfirmed.
+
+A failed render with `state_persisted: true` means the database acknowledged the result and applied its retry policy. HTTP 500 with `state_persisted: false` means the write is unconfirmed. Check the reported job IDs against current job state before intervening. `counts.state_not_persisted` counts every job in the unconfirmed transaction. The worker logs `label_renderer.complete_label_jobs_failed` for each affected job.
+
 ## SQL outbound requests
 
 Standalone requests from `dispatch_api_request_v1` enter `outbound_calls` and become visible to the leased Edge worker after commit. `call_api` and `call_api_wait` still return the Edge dispatch envelope when configured for an existing-job handoff. Their standalone path returns a polling receipt without waiting inside the transaction. Use `check_async_response(request_id)` for completion. Results for positive legacy request IDs remain readable during the transport overlap. [Cutover plan](https://github.com/MasarX/masarx-platform/issues/1581)
