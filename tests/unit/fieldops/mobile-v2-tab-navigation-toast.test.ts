@@ -211,7 +211,7 @@ describe("FieldOps V2 tab navigation feedback", () => {
 
     act(() => latestShell().onSyncPress());
 
-    expect(latestShell().toast).toMatchObject({ message: "Manual sync triggered", kind: "info" });
+    expect(latestShell().toast).toMatchObject({ message: "Trying to send now", kind: "info" });
     view.unmount();
   });
 });

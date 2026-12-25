@@ -218,7 +218,6 @@ export function MobileIosA11yHarness(): React.ReactElement {
             activeRole="driver"
             availableRoles={["driver"]}
             onSelectRole={NOOP}
-            capabilities={[]}
             online={false}
             outbox={[]}
             userName={strings.shell.appName}

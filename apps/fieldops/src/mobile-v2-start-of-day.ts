@@ -62,7 +62,7 @@ export function buildMobileV2KycDocs(
   if (requiredDocuments.includes("iqama")) {
     docs.push({
       key: "iqamaDoc",
-      icon: "doc",
+      icon: "id",
       title: copy.iqamaTitle,
       sub: copy.identityFront,
       status: docStatus(documents, ["iqamaDoc", "iqama"]),
@@ -81,7 +81,7 @@ export function buildMobileV2KycDocs(
   if (needs("driving_licence")) {
     docs.push({
       key: "licenseDoc",
-      icon: "route",
+      icon: "doc",
       title: strings.selfKyc.licensedoc,
       sub: copy.licenceRequired,
       status: docStatus(documents, ["licenseDoc", "driving_licence"]),

@@ -11,7 +11,6 @@
 import * as React from "react";
 import { formatMobileV2UserError } from "./mobile-display-error";
 import {
-  ActivityIndicator,
   ScrollView,
   Text as NativeText,
   View,
@@ -19,7 +18,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { useCameraPermissions } from "expo-camera";
 
 import {
   formatFieldOpsTemplate,
@@ -28,17 +27,13 @@ import {
   resolveLocaleCode,
   type FieldOpsStrings,
 } from "./i18n";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { MobileV2CameraCard, type MobileV2CameraHandle } from "./mobile-v2-camera-card";
+import { AK_SCREEN, AkFooter, AkGroup, AkNote, AkRow, AkSteps, AkTile, akText } from "./mobile-v2-account-kit";
+import { FxButton, FxChip } from "./mobile-v2-primitives";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
+import { type MobileV2Theme } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -104,144 +99,6 @@ function isDocSatisfied(status: MobileV2KycDocStatus): boolean {
   return status === "approved" || status === "uploaded";
 }
 
-interface DocCardProps {
-  readonly theme: MobileV2Theme;
-  readonly doc: MobileV2KycDocSpec;
-  readonly busy: boolean;
-  readonly displayLocale: string;
-  readonly writingDirection: "ltr" | "rtl";
-  readonly textAlign: "left" | "right";
-  readonly copy: FieldOpsStrings["kycDocsScreen"];
-  readonly sharedCopy: FieldOpsStrings["kycOnboarding"];
-  readonly onScan: () => void;
-  readonly onUpload?: () => void;
-}
-
-function DocCard(props: DocCardProps): React.ReactElement {
-  const { theme, doc, displayLocale, writingDirection, textAlign, copy, sharedCopy } = props;
-  // Optimistic display: while busy, render as uploaded.
-  const effectiveStatus: MobileV2KycDocStatus = props.busy ? "uploaded" : doc.status;
-  const meta = statusMeta(effectiveStatus, copy);
-  const showCta = effectiveStatus === "pending" || effectiveStatus === "rejected";
-
-  return (
-    <FxCard theme={theme} padding={14}>
-      <FxRow gap={12} align="flex-start">
-        <View
-          style={{
-            width: 40,
-            height: 40,
-            borderRadius: 10,
-            backgroundColor: theme.surfaceAlt,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <FxIcon name={doc.icon} size={20} color={theme.muted} />
-        </View>
-        <FxCol gap={3} style={{ flex: 1, minWidth: 0 }}>
-          <FxRow justify="space-between" align="center">
-            <Text
-              style={{
-                fontSize: 14,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                color: theme.ink,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                flex: 1,
-                minWidth: 0,
-                writingDirection,
-                textAlign,
-              }}
-            >
-              {doc.title}
-            </Text>
-            <FxChip theme={theme} tone={meta.tone} dense>
-              {meta.label}
-            </FxChip>
-          </FxRow>
-          <Text
-            style={{
-              fontSize: 12,
-              color: theme.muted,
-              fontFamily: MOBILE_V2_FONT_SANS,
-              writingDirection,
-              textAlign,
-            }}
-          >
-            {doc.sub}
-          </Text>
-          {doc.hint !== undefined ? (
-            <Text
-              style={{
-                fontSize: 11,
-                color: theme.muted,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                fontStyle: "italic",
-                marginTop: 2,
-                writingDirection,
-                textAlign,
-              }}
-            >
-              {doc.hint}
-            </Text>
-          ) : null}
-        </FxCol>
-      </FxRow>
-      {showCta ? (
-        <FxRow gap={MOBILE_V2_SPACING.lg} style={{ marginTop: 12 }}>
-          <FxButton
-            theme={theme}
-            variant="primary"
-            size="md"
-            icon="scan"
-            onPress={props.onScan}
-            accessibilityLabel={formatFieldOpsTemplate(
-              copy.scanDocA11y,
-              { title: doc.title },
-              displayLocale,
-            )}
-            style={{ flex: 1 }}
-          >
-            {copy.scanWithCameraCta}
-          </FxButton>
-          {props.onUpload === undefined ? null : <FxButton
-            theme={theme}
-            variant="ghost"
-            size="md"
-            icon="doc"
-            onPress={props.onUpload}
-            accessibilityLabel={formatFieldOpsTemplate(
-              copy.uploadDocA11y,
-              { title: doc.title },
-              displayLocale,
-            )}
-          >
-            {sharedCopy.uploadCta}
-          </FxButton>}
-        </FxRow>
-      ) : null}
-      {effectiveStatus === "uploaded" ? (
-        <Text
-          style={{
-            fontSize: 11,
-            color: theme.muted,
-            fontFamily: MOBILE_V2_FONT_SANS,
-            marginTop: MOBILE_V2_SPACING.lg,
-            paddingHorizontal: 10,
-            paddingVertical: 8,
-            backgroundColor: theme.surfaceAlt,
-            borderRadius: 8,
-            writingDirection,
-            textAlign,
-          }}
-        >
-          {copy.inReviewNotice}
-        </Text>
-      ) : null}
-    </FxCard>
-  );
-}
-
 export function MobileV2KycDocsScreen(
   props: MobileV2KycDocsScreenProps,
 ): React.ReactElement {
@@ -253,16 +110,18 @@ export function MobileV2KycDocsScreen(
   const copy = strings.kycDocsScreen;
   const sharedCopy = strings.kycOnboarding;
   const writingDirection = resolveDirectionForLocale(locale);
-  const textAlign = writingDirection === "rtl" ? "right" : "left";
   const [cameraDocKey, setCameraDocKey] = React.useState<string | null>(null);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
-  const cameraRef = React.useRef<{ takePictureAsync?: (options?: Record<string, unknown>) => Promise<unknown> } | null>(null);
+  const cameraRef = React.useRef<MobileV2CameraHandle | null>(null);
   const requiredDocs = docs.filter((d) => d.required);
   const allDone =
     requiredDocs.length > 0 && requiredDocs.every((d) => isDocSatisfied(d.status));
   const busy = props.busyKey !== null && props.busyKey !== undefined;
   const captureError = props.captureError ?? cameraError;
+  const nextDoc = docs.find((d) => props.busyKey !== d.key && !isDocSatisfied(d.status));
+  const rejectedDoc = docs.find((d) => d.status === "rejected");
+  const titled = (template: string, title: string): string => formatFieldOpsTemplate(template, { title }, displayLocale);
   const activeCameraDoc = cameraDocKey === null ? null : docs.find((doc) => doc.key === cameraDocKey) ?? null;
   const handleScanPress = React.useCallback(async (key: string): Promise<void> => {
     if (busy) return;
@@ -313,194 +172,96 @@ export function MobileV2KycDocsScreen(
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      {/* App bar is rendered by the gallery / host ScreenShell via FxAppBar
-          (title "Identity & documents", sub "Step 1 of 4 · KYC"). */}
-      <ScrollView contentContainerStyle={{ paddingBottom: 140 }}>
-        <FxCol gap={10} style={{ padding: 16 }}>
-          <FxCard theme={theme} soft>
-            <FxRow gap={10} align="flex-start">
-              <FxIcon name="shield" size={18} color={theme.muted} />
-              <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                    textAlign,
-                  }}
-                >
-                  {copy.whyWeCollectTitle}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    lineHeight: 18,
-                    writingDirection,
-                    textAlign,
-                  }}
-                >
-                  {copy.whyWeCollectBody}
-                </Text>
-              </FxCol>
-            </FxRow>
-          </FxCard>
+      <ScrollView contentContainerStyle={AK_SCREEN}>
+        <AkSteps theme={theme} step={1} total={4} />
+        <AkGroup theme={theme}>
+          {docs.map((d) => {
+            // While its photo is being saved, a document reads as received.
+            const status = props.busyKey === d.key ? "uploaded" : d.status;
+            const meta = statusMeta(status, copy);
+            const needed = !isDocSatisfied(status);
+            return (
+              <AkRow
+                key={d.key}
+                theme={theme}
+                dir={writingDirection}
+                leading={<AkTile theme={theme} icon={d.icon} />}
+                title={d.title}
+                sub={status === "uploaded" ? copy.inReviewNotice : d.hint ?? d.sub}
+                right={<FxChip theme={theme} tone={meta.tone}>{meta.label}</FxChip>}
+                onPress={needed ? () => { void handleScanPress(d.key); } : undefined}
+                accessibilityLabel={needed ? `${titled(copy.scanDocA11y, d.title)}. ${meta.label}` : undefined}
+              />
+            );
+          })}
+        </AkGroup>
 
-          {docs.map((d) => (
-            <DocCard
-              key={d.key}
-              theme={theme}
-              doc={d}
-              busy={props.busyKey === d.key}
-              displayLocale={displayLocale}
-              writingDirection={writingDirection}
-              textAlign={textAlign}
-              copy={copy}
-              sharedCopy={sharedCopy}
-              onScan={() => { void handleScanPress(d.key); }}
-              onUpload={props.onUpload === undefined ? undefined : () => props.onUpload?.(d.key)}
-            />
-          ))}
+        {rejectedDoc !== undefined ? (
+          <AkNote theme={theme} dir={writingDirection} icon="alert" tone="warning">
+            {titled(copy.rejectedNotice, rejectedDoc.title)}
+          </AkNote>
+        ) : null}
 
-          {cameraDocKey !== null ? (
-            <FxCard theme={theme} padding={0} style={{ overflow: "hidden" }}>
-              <View style={{ height: 220, backgroundColor: theme.chrome }}>
-                <CameraView
-                  ref={cameraRef as unknown as React.Ref<CameraView>}
-                  style={{ flex: 1 }}
-                />
-              </View>
-              <View style={{ padding: 12 }}>
-                <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                  <FxButton
-                    theme={theme}
-                    variant="primary"
-                    size="md"
-                    icon="camera"
-                    disabled={busy}
-                    onPress={() => { void captureCameraPhoto(); }}
-                  >
-                    {busy
-                      ? sharedCopy.registering
-                      : formatFieldOpsTemplate(
-                          copy.captureDocCta,
-                          { title: activeCameraDoc?.title ?? copy.documentFallback },
-                          displayLocale,
-                        )}
-                  </FxButton>
-                  <FxButton
-                    theme={theme}
-                    variant="ghost"
-                    size="md"
-                    icon="x"
-                    disabled={busy}
-                    onPress={() => setCameraDocKey(null)}
-                  >
-                    {sharedCopy.cancel}
-                  </FxButton>
-                  {busy ? <ActivityIndicator color={theme.accent} /> : null}
-                </FxRow>
-              </View>
-            </FxCard>
-          ) : null}
+        {cameraDocKey !== null ? (
+          <MobileV2CameraCard
+            theme={theme}
+            cameraRef={cameraRef}
+            busy={busy}
+            captureLabel={busy ? sharedCopy.registering : titled(copy.captureDocCta, activeCameraDoc?.title ?? copy.documentFallback)}
+            cancelLabel={sharedCopy.cancel}
+            onCapture={() => { void captureCameraPhoto(); }}
+            onCancel={() => setCameraDocKey(null)}
+          />
+        ) : null}
 
-          {captureError !== null && captureError !== undefined ? (
-            <FxCard
-              theme={theme}
-              padding={12}
-              style={{ backgroundColor: theme.dangerSoft, borderColor: theme.danger }}
-            >
-              <FxRow gap={10} align="flex-start">
-                <FxIcon name="alert" size={16} color={theme.danger} />
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.danger,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    lineHeight: 17,
-                    flex: 1,
-                    minWidth: 0,
-                    writingDirection,
-                    textAlign,
-                  }}
-                >
-                  {captureError}
-                </Text>
-              </FxRow>
-            </FxCard>
-          ) : null}
+        {nextDoc !== undefined && cameraDocKey === null ? (
+          <FxButton
+            theme={theme}
+            variant="soft"
+            size="lg"
+            full
+            icon="camera"
+            disabled={busy}
+            onPress={() => { void handleScanPress(nextDoc.key); }}
+            accessibilityLabel={titled(copy.scanDocA11y, nextDoc.title)}
+          >
+            {titled(copy.captureDocCta, nextDoc.title)}
+          </FxButton>
+        ) : null}
+        {nextDoc !== undefined && props.onUpload !== undefined ? (
+          <FxButton
+            theme={theme}
+            variant="ghost"
+            full
+            icon="doc"
+            disabled={busy}
+            onPress={() => props.onUpload?.(nextDoc.key)}
+            accessibilityLabel={titled(copy.uploadDocA11y, nextDoc.title)}
+          >
+            {sharedCopy.uploadCta}
+          </FxButton>
+        ) : null}
 
-          <FxCol gap={MOBILE_V2_SPACING.md} style={{ marginTop: MOBILE_V2_SPACING.md }}>
-            <Text
-              style={{
-                fontSize: 11,
-                color: theme.muted,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                letterSpacing: 0.6,
-                textTransform: "uppercase",
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-                textAlign,
-              }}
-            >
-              {copy.tipsHeading}
-            </Text>
-            <FxCol gap={0} style={{ paddingStart: 18 }}>
-              <Text
-                style={{
-                  color: theme.muted,
-                  fontSize: 12,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  lineHeight: 19,
-                  writingDirection,
-                  textAlign,
-                }}
-              >
-                {copy.tipFlatSurface}
-              </Text>
-              <Text
-                style={{
-                  color: theme.muted,
-                  fontSize: 12,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  lineHeight: 19,
-                  writingDirection,
-                  textAlign,
-                }}
-              >
-                {copy.tipNaturalLight}
-              </Text>
-            </FxCol>
-          </FxCol>
-        </FxCol>
+        {captureError !== null && captureError !== undefined ? (
+          <AkNote theme={theme} dir={writingDirection} icon="alert" tone="danger">{captureError}</AkNote>
+        ) : null}
+        <Text style={akText(theme, writingDirection).sub}>{copy.whyWeCollectBody}</Text>
       </ScrollView>
 
-      <View
-        style={{
-          paddingHorizontal: 16,
-          paddingTop: MOBILE_V2_SPACING["2xl"],
-          paddingBottom: 14,
-          borderTopColor: theme.border,
-          borderTopWidth: 1,
-          backgroundColor: theme.surface,
-        }}
-      >
+      <AkFooter theme={theme}>
         <FxButton
           theme={theme}
           variant={allDone ? "primary" : "soft"}
           full
           size="lg"
-          iconRight="arrow-right"
+          iconRight={allDone ? "chevron-right" : undefined}
           disabled={!allDone}
           onPress={() => allDone && props.onContinue()}
           accessibilityLabel={allDone ? copy.continueA11y : copy.uploadRequiredA11y}
         >
           {allDone ? copy.continueCta : copy.uploadRequiredCta}
         </FxButton>
-      </View>
+      </AkFooter>
     </View>
   );
 }

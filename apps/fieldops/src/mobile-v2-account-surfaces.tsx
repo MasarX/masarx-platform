@@ -6,7 +6,7 @@ import * as React from "react";
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 
-import { formatFieldOpsTemplate, getStrings, isolateFieldOpsValue, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, isolateFieldOpsValue, resolveDirectionForLocale, resolveFieldOpsWorkRoleLabel, resolveLocaleCode } from "./i18n";
 import { renderMobileV2DisplayChoices } from "./mobile-v2-display-choices";
 import type { MobileV2LocaleCode } from "./mobile-v2-display-prefs";
 import {
@@ -38,9 +38,11 @@ export function isMobileV2AccountTab(tabId: string): boolean {
   return tabId === MOBILE_V2_PROFILE_TAB || tabId === MOBILE_V2_SETTINGS_TAB;
 }
 
-export function mobileV2AccountHeader(tabId: string, displayLocale: string): { readonly title: string; readonly sub: string } {
+export function mobileV2AccountHeader(tabId: string, displayLocale: string, role: MobileV2Role): { readonly title: string; readonly sub: string } {
   const strings = getStrings(resolveLocaleCode(displayLocale));
-  if (tabId === MOBILE_V2_PROFILE_TAB) return { title: strings.profileScreen.title, sub: "" };
+  if (tabId === MOBILE_V2_PROFILE_TAB) {
+    return { title: strings.profileScreen.title, sub: resolveFieldOpsWorkRoleLabel(role, resolveLocaleCode(displayLocale)) };
+  };
   const version = Constants.expoConfig?.version;
   return {
     title: strings.settingsScreen.title,

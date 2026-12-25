@@ -635,14 +635,6 @@ import {
   type FieldOpsStrings,
 } from "./i18n";
 
-export function formatMobileV2VehicleReadbackState(
-  state: string,
-  strings: FieldOpsStrings,
-): string {
-  const labels: Readonly<Record<string, string>> = strings.header.vehicleState;
-  const key = state.trim().toLowerCase();
-  return Object.hasOwn(labels, key) ? labels[key]! : strings.header.vehicleState.needsReview;
-}
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
 import { useMobileV2ScanPolicyControls } from "./mobile-v2-scan-policy-feedback";
@@ -1866,23 +1858,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const walletAmount = (amount: number) =>
     formatMobileV2CurrencyCompact(amount, "SAR", { locale: ctx.locale, exact: true });
-  const ledgerAmount = (amount: number, currency: string | null) =>
-    formatMobileV2CurrencyCompact(amount, currency, { locale: ctx.locale, currencyDisplay: "code" });
-  const liveCodLedgerExpectedLabel = liveCodLedgerMixed
-    ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
-    : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
   const ledgerCurrencyUnrecorded = ledgerHasOnlyUnrecordedStops ||
     (liveHasUnrecordedCash && !liveCodLedgerMixed && liveCodLedgerCurrency === null);
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
     ? strings.eor.cashUnassigned
-    : formatMobileV2CodLedgerSubtitle(liveCodLedgerStops.length, liveCodLedgerExpectedLabel, ctx.locale);
-  const liveCashDropHeaderLabel = liveCashDropCurrency === null
-    ? liveCashDropMixed && !liveHasUnrecordedCash
-      ? strings.eor.cashCurrencyUnavailable
-      : strings.eor.cashUnassigned
-    : strings.cashDrop.expectedAmount.replace("{amount}", () =>
-        isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: ctx.locale })),
-      );
+    : formatMobileV2CodLedgerSubtitle(liveCodLedgerStops.length, ctx.locale);
+  const canOpenTab = (tabId: string): boolean => visibleRoutingItems.some((item) => item.id === tabId);
 
   // ---------------------------------------------------------------------
   // Write-side mutations — one hook per RPC shipped in
@@ -4293,7 +4274,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       setToast({
         id: `vehicle-photo-${angleId}-${Date.now()}`,
         message: formatFieldOpsTemplate(strings.kycVehiclePhotosScreen.photoRegistered, {
-          angle: liveVehicleAngles.find((angle) => angle.id === angleId)?.label ?? strings.kycVehiclePhotosScreen.capturedBadge,
+          angle: liveVehicleAngles.find((angle) => angle.id === angleId)?.label ?? "",
         }, ctx.locale),
         kind: "success",
       });
@@ -4794,7 +4775,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     strings: strings.customerSigning,
   });
 
-  const accountHeader = isMobileV2AccountTab(activeTabId) ? mobileV2AccountHeader(activeTabId, ctx.locale) : null;
+  const accountHeader = isMobileV2AccountTab(activeTabId) ? mobileV2AccountHeader(activeTabId, ctx.locale, activeRole) : null;
   const routeReadErrors: Readonly<Record<string, unknown>> = {
     "mobile-tasks": tasksRpc.error,
     "mobile-today": routeRpc.error,
@@ -4858,7 +4839,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     ? formatFieldOpsTemplate(strings.composer.outboxCount, { count: headerNumber(queueCount) }, ctx.locale)
     : null;
   const headerStep = (step: number, label: string): string =>
-    strings.header.stepSub.replace("{step}", () => headerNumber(step)).replace("{steps}", () => headerNumber(4)).replace("{label}", () => label);
+    (label === "" ? strings.header.stepOnly : strings.header.stepSub).replace("{step}", () => headerNumber(step)).replace("{steps}", () => headerNumber(4)).replace("{label}", () => label);
 
   const podFullScreen = activeTabId === "mobile-pod" && !routeReadDenied && stopDetailRpc.data !== undefined
     && (showDelivered || !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)));
@@ -5135,13 +5116,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                           total: headerNumber(preShiftChecks.items.length),
                                         }, ctx.locale)
                                     : activeTabId === "mobile-cleaning"
-                                      ? headerStep(4, strings.header.cleaningStep)
+                                      ? headerStep(4, livePreShiftCadence?.cleaningCadenceLabel ?? "")
                                       : activeTabId === "mobile-kyc-id"
-                                        ? headerStep(1, strings.header.kycIdStep)
+                                        ? headerStep(1, "")
                                         : activeTabId === "mobile-kyc-vehicle"
-                                          ? latestVehicleReadback !== null
-                                            ? `${latestVehicleReadback.plate} - ${formatMobileV2VehicleReadbackState(latestVehicleReadback.state, strings)}`
-                                            : headerStep(2, strings.header.kycVehicleStep)
+                                          ? headerStep(2, "")
                                           : activeTabId === "mobile-kyc-vehicle-photos"
                                             ? headerStep(3, selectFieldOpsPluralForm(strings.header, "vehiclePhotosStep", ctx.locale, liveVehicleAngles.length)
                                                 .replace("{captured}", () => headerNumber(liveCapturedVehicleAngleIds.length))
@@ -5157,7 +5136,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                               : strings.header.outboxQueued.replace("{count}", () => headerNumber(queueCount)))
                                             .replace("{network}", () => (online ? strings.header.online : strings.header.offline))
                                       : activeTabId === "mobile-inbox"
-                                      ? strings.inboxScreen.subtitle
+                                      ? comms.inbox !== null && comms.inbox.unreadCount > 0
+                                        ? strings.inboxScreen.unreadCount.replace("{count}", () => headerNumber(comms.inbox?.unreadCount ?? 0))
+                                        : strings.inboxScreen.subtitle
                                       : activeTabId === "mobile-more"
                                       ? strings.header.moreSub
                                       // F1: loader / rider / supervisor home subtitles.
@@ -5305,18 +5286,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 </FxChip>
               ) : null;
             })()
-          ) : activeTabId === "mobile-wallet" ? (
-            walletRpc.data === undefined ? null : (
-            <FxChip theme={ctx.theme} tone="success" icon="cash" dense mono>
-              {walletAmount(liveWallet.wallet.balanceSar)}
-            </FxChip>
-            )
-          ) : activeTabId === "mobile-returns" ? (
-            returnsRpc.data === undefined ? null : (
-            <FxChip theme={ctx.theme} tone="warning" icon="package" dense>
-              {formatMobileV2ParcelCount(liveReturns.failed.reduce((n, s) => n + s.parcels, 0) + liveReturns.returned.reduce((n, s) => n + s.parcels, 0), ctx.locale)}
-            </FxChip>
-            )
           ) : activeTabId === "mobile-hub-pickup" ? (
             <FxChip theme={ctx.theme} tone="info" icon="user" dense>
               {strings.header.counter}
@@ -5325,22 +5294,24 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             <FxChip theme={ctx.theme} tone="warning" icon="flag" dense>
               {strings.header.exceptions}
             </FxChip>
-          ) : activeTabId === "mobile-cash-drop" ? (
-            cashDropRpc.data === undefined ? null : (
-            <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {liveCashDropHeaderLabel}
-            </FxChip>
-            )
-          ) : activeTabId === "mobile-cod-ledger" ? (
-            <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {ledgerCurrencyUnrecorded
-                ? strings.eor.cashUnassigned
-                : strings.cashDrop.expectedAmount.replace("{amount}", () => isolateFieldOpsValue(liveCodLedgerExpectedLabel))}
-            </FxChip>
-          ) : activeTabId === "mobile-settlements" ? (
-            <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
-              {selectFieldOpsPluralForm(strings.header, "batches", ctx.locale, liveSettlements.summary.count).replace("{count}", () => headerNumber(liveSettlements.summary.count))}
-            </FxChip>
+          ) : activeTabId === "mobile-cash-drop" && canOpenTab("mobile-cod-ledger") ? (
+            <FxIconButton
+              icon="list"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
+              accessibilityLabel={strings.shell.screenTitles.codLedger}
+              onPress={() => setActiveTabId("mobile-cod-ledger")}
+            />
+          ) : activeTabId === "mobile-cod-ledger" && canOpenTab("mobile-settlements") ? (
+            <FxIconButton
+              icon="doc"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
+              accessibilityLabel={strings.settlements.title}
+              onPress={() => setActiveTabId("mobile-settlements")}
+            />
           ) : activeTabId === "mobile-trip-nav" ? (
             <FxChip theme={ctx.theme} tone="accent" icon="truck" dense>
               {strings.header.inTransit}
@@ -5449,7 +5420,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             documents={liveKycDocs}
             route={eorRpc.data?.summary}
             waitingToSend={deviceStateUnknown ? null : queueCount}
-            canOpenTab={(tabId) => visibleRoutingItems.some((item) => item.id === tabId)}
+            canOpenTab={canOpenTab}
             onOpenTab={accountNav.open}
             onOpenIncident={() => openIncidentSheet(null)}
             onSyncNow={handleManualSync}
@@ -5474,7 +5445,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             activeRole={activeRole}
             availableRoles={availableRoles}
             onSelectRole={handleActiveRoleChange}
-            capabilities={visibleCapabilities}
             online={online}
             // B3 fix: real outbox entries in the native shell
             // (props.outboxEntries, fed from the live outbox); the
@@ -6360,6 +6330,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               stopCount={routeTotalStops}
               blockers={livePreShiftBlockers}
               cadence={livePreShiftCadence}
+              checkTotal={5 + (preShiftChecks.items.length > 0 ? 1 : 0) + (livePreShiftCadence.healthAttestation ? 1 : 0)}
               healthOk={preShiftHealthOk}
               onToggleHealth={(next) => {
                 setPreShiftHealthOk(next);

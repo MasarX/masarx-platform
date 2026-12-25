@@ -5,15 +5,7 @@
 // Stateless: parent owns the list and the checked-set.
 
 import * as React from "react";
-import {
-  Pressable,
-  ScrollView,
-  Text as NativeText,
-  View,
-  type StyleProp,
-  type ViewStyle,
-} from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { ScrollView, View, type StyleProp, type ViewStyle } from "react-native";
 
 import {
   formatFieldOpsTemplate,
@@ -23,17 +15,10 @@ import {
   selectFieldOpsPluralForm,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
-import { FxButton, FxCol } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { AK_SCREEN, AkCheckRow, AkFooter, AkGroup } from "./mobile-v2-account-kit";
+import { FxButton } from "./mobile-v2-primitives";
+import type { MobileV2Theme } from "./mobile-v2-themes";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
-
-const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2ChecklistItem {
   readonly id: string;
@@ -76,113 +61,46 @@ export function MobileV2PreShiftChecklistScreen(
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      {/* App bar is rendered by the gallery / host ScreenShell via FxAppBar
-          (title "Vehicle and safety", sub "3 of 5 checked"). */}
-      <ScrollView
-        contentContainerStyle={{ paddingBottom: 140 }}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* Rows with hairline dividers via background color trick */}
-        <View style={{ backgroundColor: theme.border, rowGap: 1 }}>
-          {items.map((i) => {
-            const on = checkedSet.has(i.id);
-            return (
-              <Pressable
-                key={i.id}
-                onPress={() => props.onToggle(i.id)}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: on }}
-                aria-checked={on}
-                accessibilityLabel={i.sub === "" ? i.label : formatFieldOpsTemplate(
-                  copy.itemA11y,
-                  { label: i.label, sub: i.sub },
-                  displayLocale,
-                )}
-                style={{
-                  backgroundColor: theme.surface,
-                  paddingHorizontal: 16,
-                  paddingVertical: 14,
-                  flexDirection: "row",
-                  gap: 12,
-                  alignItems: "center",
-                }}
-              >
-                <View
-                  style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: 8,
-                    backgroundColor: on ? theme.success : theme.surfaceAlt,
-                    borderColor: on ? "transparent" : theme.border,
-                    borderWidth: 1,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  {on ? <FxIcon name="check" size={16} color="#FFFFFF" stroke={2.5} /> : null}
-                </View>
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 14,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                  >
-                    {i.label}
-                  </Text>
-                  {i.sub === "" ? null : (
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                  >
-                    {i.sub}
-                  </Text>
-                  )}
-                </FxCol>
-              </Pressable>
-            );
-          })}
-        </View>
-
+      <ScrollView contentContainerStyle={AK_SCREEN} keyboardShouldPersistTaps="handled">
+        <AkGroup theme={theme}>
+          {items.map((i) => (
+            <AkCheckRow
+              key={i.id}
+              theme={theme}
+              dir={writingDirection}
+              title={i.label}
+              sub={i.sub}
+              checked={checkedSet.has(i.id)}
+              onPress={() => props.onToggle(i.id)}
+              accessibilityLabel={i.sub === "" ? i.label : formatFieldOpsTemplate(
+                copy.itemA11y,
+                { label: i.label, sub: i.sub },
+                displayLocale,
+              )}
+            />
+          ))}
+        </AkGroup>
         {props.onReportProblem !== undefined ? (
-          <View style={{ padding: 16 }}>
-            <FxButton theme={theme} variant="ghost" full icon="alert" onPress={props.onReportProblem}>
-              {copy.reportProblem}
-            </FxButton>
-          </View>
+          <FxButton theme={theme} variant="ghost" full icon="wrench" onPress={props.onReportProblem}>
+            {copy.reportProblem}
+          </FxButton>
         ) : null}
       </ScrollView>
 
-      <View
-        style={{
-          paddingHorizontal: 16,
-          paddingTop: MOBILE_V2_SPACING["2xl"],
-          paddingBottom: MOBILE_V2_SPACING["3xl"],
-          borderTopColor: theme.border,
-          borderTopWidth: 1,
-          backgroundColor: theme.surface,
-        }}
-      >
+      <AkFooter theme={theme}>
         <FxButton
           theme={theme}
-          variant={allChecked ? "success" : "soft"}
+          variant={allChecked ? "primary" : "soft"}
           full
           size="lg"
-          icon={allChecked ? "check" : "alert"}
+          icon={allChecked ? "check" : undefined}
           disabled={!allChecked}
           onPress={() => allChecked && props.onConfirm()}
           accessibilityLabel={ctaLabel}
         >
           {ctaLabel}
         </FxButton>
-      </View>
+      </AkFooter>
     </View>
   );
 }

@@ -10,23 +10,21 @@ import {
   tab,
 } from "./helpers/app";
 
-// Outbox flow on the V2 More screen: status, sync now, queued entries. The
+// Outbox flow on the V2 More screen: unsent count, reason and send now. The
 // outbox is the offline-first backbone of FieldOps; a regression here
 // silently breaks queued writes when connectivity recovers.
 
 const more = STRINGS.more;
 const entries = MOBILE_V2_PREVIEW_MORE_OUTBOX;
 
-function outboxStatus(): string {
-  const segments = [
-    ["queued", more.outboxQueued],
-    ["in-flight", more.outboxInFlight],
-    ["failed", more.outboxFailedOther],
-  ].flatMap(([status, template]) => {
-    const count = entries.filter((entry) => entry.status === status).length;
-    return count > 0 ? [template.replace("{count}", String(count))] : [];
-  });
-  return segments.length > 0 ? segments.join(" · ") : more.outboxClear;
+// The fixture holds more than two entries, so the plural form is fixed.
+const toSend = more.outboxToSendOther.replace("{count}", String(entries.length));
+
+function outboxHint(): string {
+  const failed = entries.filter((entry) => entry.status === "failed").length;
+  if (failed > 0) return (failed === 1 ? more.outboxFailedOne : more.outboxFailedOther).replace("{count}", String(failed));
+  const sending = entries.some((entry) => entry.status === "in-flight") && MOBILE_V2_PREVIEW_CONNECTIVITY.online;
+  return sending ? more.outboxSyncing : more.outboxWaiting;
 }
 
 test.describe("FieldOps mobile outbox", () => {
@@ -36,17 +34,10 @@ test.describe("FieldOps mobile outbox", () => {
     await expect(TAB_SCREENS.More(page), "More screen should open from its tab").toBeVisible();
   });
 
-  test("outbox card renders its sync status, outbox status and sync action", async ({ page }) => {
+  test("outbox card shows how much is unsent, why, and the send action", async ({ page }) => {
     const assertNoErrors = expectNoConsoleErrors(page);
-    const network = MOBILE_V2_PREVIEW_CONNECTIVITY.online ? STRINGS.shell.online : STRINGS.shell.offline;
-    await expect(
-      page.getByText(more.syncHeading.replace("{status}", network), { exact: true }),
-      "Sync heading should report the connectivity state",
-    ).toBeVisible();
-    await expect(
-      page.getByText(more.outboxHeading.replace("{status}", outboxStatus()), { exact: true }),
-      "Outbox heading should count queued, in-flight and failed writes",
-    ).toBeVisible();
+    await expect(page.getByText(toSend, { exact: true }), "Card should count the unsent changes").toBeVisible();
+    await expect(page.getByText(outboxHint(), { exact: true }), "Card should say why they wait").toBeVisible();
     await expect(
       page.getByRole("button", { name: STRINGS.shell.syncNow, exact: true }),
       "Sync now should be available on the outbox card",
@@ -61,19 +52,6 @@ test.describe("FieldOps mobile outbox", () => {
       "Sync now should confirm the manual sync",
     ).toBeVisible();
     await expect(TAB_SCREENS.More(page), "More screen should stay mounted after a sync attempt").toBeVisible();
-    await expect(page.getByText(more.outboxHeading.replace("{status}", outboxStatus()), { exact: true })).toBeVisible();
-  });
-
-  test("outbox lists each queued write with its state", async ({ page }) => {
-    const inFlight = entries.some((entry) => entry.status === "in-flight");
-    await expect(
-      page.getByText(entries.length === 0 ? more.outboxInSync : inFlight ? more.outboxSyncing : more.outboxWaiting, {
-        exact: true,
-      }),
-      "Outbox card should describe the queue state",
-    ).toBeVisible();
-    for (const entry of entries.slice(0, 3)) {
-      await expect(page.getByText(entry.label, { exact: true }), `Outbox should list ${entry.label}`).toBeVisible();
-    }
+    await expect(page.getByText(toSend, { exact: true })).toBeVisible();
   });
 });

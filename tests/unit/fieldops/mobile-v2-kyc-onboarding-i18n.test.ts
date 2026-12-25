@@ -216,12 +216,10 @@ describe("MobileV2KycDocsScreen localization (#302)", () => {
       );
 
       const nodes = collectVisibleAndAccessibleNodes();
-      expect(nodes).toContain(copy.whyWeCollectTitle);
       expect(nodes).toContain(copy.whyWeCollectBody);
       expect(nodes).toContain(copy.statusRequired);
       expect(nodes).toContain(copy.statusInReview);
       expect(nodes).toContain(copy.statusRejected);
-      expect(nodes).toContain(copy.scanWithCameraCta);
       expect(nodes).toContain(shared.uploadCta);
       expect(nodes).toContain(copy.inReviewNotice);
       expect(nodes).toContain(
@@ -230,9 +228,6 @@ describe("MobileV2KycDocsScreen localization (#302)", () => {
       expect(nodes).toContain(
         formatFieldOpsTemplate(copy.uploadDocA11y, { title: docs[0]!.title }, locale),
       );
-      expect(nodes).toContain(copy.tipsHeading);
-      expect(nodes).toContain(copy.tipFlatSurface);
-      expect(nodes).toContain(copy.tipNaturalLight);
       expect(nodes).toContain(copy.uploadRequiredCta);
       expect(nodes).toContain(copy.uploadRequiredA11y);
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
@@ -368,19 +363,13 @@ describe("MobileV2KycVehicleScreen localization (#302)", () => {
     const nodes = collectVisibleAndAccessibleNodes();
     expect(nodes).toContain(AR_STRINGS.kycVehicleScreen.statusApproved);
     expect(nodes).toContain(AR_STRINGS.kycVehicleScreen.capturedHint);
-    expect(nodes).toContain(AR_STRINGS.kycVehicleScreen.updateConfirmedTitle);
-    expect(nodes).toContain("RYD-4421");
     expect(nodes).toContain(
       formatFieldOpsTemplate(
-        AR_STRINGS.kycVehicleScreen.readbackState,
-        { state: formatFieldOpsVehicleState("submitted", AR_STRINGS) },
+        AR_STRINGS.kycVehicleScreen.updateConfirmed,
+        { plate: "RYD-4421", state: formatFieldOpsVehicleState("submitted", AR_STRINGS) },
         "ar-SA",
       ),
     );
-    const ltrPlateNode = Array.from(view.container.querySelectorAll('[dir="ltr"]')).find(
-      (el) => el.textContent === "RYD-4421",
-    );
-    expect(ltrPlateNode).toBeDefined();
   });
 });
 
@@ -420,28 +409,14 @@ describe("MobileV2KycVehiclePhotosScreen localization (#302)", () => {
       );
 
       const nodes = collectVisibleAndAccessibleNodes();
-      const progress = `${expectedCaptured}/${expectedTotal}`;
+      const nextLabel = formatFieldOpsTemplate(copy.captureAngleCta, { angle: angles[2]!.label }, locale);
+      expect(nodes).toContain(nextLabel);
       expect(nodes).toContain(copy.guidanceBody);
-      expect(nodes).toContain(copy.capturedBadge);
       expect(nodes).toContain(copy.tapToCapture);
       expect(nodes).toContain(
         formatFieldOpsTemplate(
           copy.captureAngleA11y,
           { label: angles[0]!.label, hint: angles[0]!.hint },
-          locale,
-        ),
-      );
-      expect(nodes).toContain(
-        formatFieldOpsTemplate(
-          copy.captureAllAnglesCta,
-          { total: expectedTotal, progress },
-          locale,
-        ),
-      );
-      expect(nodes).toContain(
-        formatFieldOpsTemplate(
-          copy.captureAllAnglesA11y,
-          { total: expectedTotal, captured: expectedCaptured },
           locale,
         ),
       );
@@ -492,7 +467,6 @@ describe("MobileV2KycVehiclePhotosScreen localization (#302)", () => {
         { count: formatMobileV2Number(4, locale) },
         locale,
       );
-      expect(nodes).toContain(copy.updateConfirmedTitle);
       expect(nodes).toContain(
         formatFieldOpsTemplate(
           copy.readbackSummary,

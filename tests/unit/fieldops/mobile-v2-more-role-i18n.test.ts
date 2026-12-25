@@ -51,7 +51,6 @@ function buildProps(overrides?: Partial<MobileV2MoreScreenProps>): MobileV2MoreS
     activeRole: "loader",
     availableRoles: ["loader", "driver", "rider", "supervisor"],
     onSelectRole: noop,
-    capabilities: [],
     online: true,
     outbox: [],
     userName: "سائق تجريبي",

@@ -171,24 +171,19 @@ describe("FieldOps i18n catalog parity for Settlements, Hold Queue, and Cleaning
       "collectedLabel",
       "remittedLabel",
       "varianceLabel",
-      "updateConfirmed",
-      "statusBatchesZero",
-      "statusBatchesOne",
-      "statusBatchesTwo",
-      "statusBatchesFew",
-      "statusBatchesMany",
-      "statusBatchesOther",
-      "refresh",
       "refreshStatusA11y",
       "lastResolved",
       "updatePending",
-      "batchesHeading",
       "emptyTitle",
       "emptyBody",
       "batchMeta",
       "batchUpdated",
       "kinds",
       "scopeTypes",
+      "withYou",
+      "filterAll",
+      "filterOpen",
+      "filterClosed",
     ] as const;
 
     const enSubset = Object.fromEntries(settlementKeys.map((key) => [key, EN_STRINGS.settlements[key]]));
@@ -278,24 +273,11 @@ describe("MobileV2SettlementsScreen localization (#302)", () => {
       expect(joined).toContain(copy.collectedLabel);
       expect(joined).toContain(copy.remittedLabel);
       expect(joined).toContain(copy.varianceLabel);
-      expect(joined).toContain(copy.updateConfirmed);
-      expect(joined).toContain(copy.refresh);
       expect(joined).toContain(copy.refreshStatusA11y);
-      expect(joined).toContain(copy.batchesHeading);
-      expect(joined).toContain(copy.updatePending);
-      expect(joined).toContain(copy.kinds.cod);
-      expect(joined).toContain(copy.scopeTypes.driver_shift);
       expect(joined).toContain(copy.states.posted);
       expect(joined).toContain(copy.states.locked);
       expect(joined).toContain(expectedTotalDigits);
       expect(joined).toContain(expectedCountDigits);
-      expect(joined).toContain(
-        formatFieldOpsTemplate(
-          copy.statusBatchesTwo,
-          { count: formatMobileV2Number(2, locale) },
-          locale,
-        ),
-      );
       expect(joined).toContain(
         formatFieldOpsTemplate(
           copy.lastResolved,
@@ -402,9 +384,7 @@ describe("MobileV2SettlementsScreen localization (#302)", () => {
       }),
     );
     const enText = document.body.textContent ?? "";
-    expect(enText).toContain("Latest status includes 1 batch");
-    expect(enText).toContain("Settlement batch STL-9988 updated May 17, 2026, 5:15 PM");
-    expect(enText).toContain("Last resolved May 17, 2026, 5:15 PM");
+        expect(enText).toContain("Updated May 17, 2026, 5:15 PM");
     expect(enText).not.toMatch(/[\u2068\u2069]/);
   });
 });
@@ -662,13 +642,8 @@ describe("MobileV2CleaningScreen localization (#302)", () => {
       );
 
       const joined = collectVisibleAndAccessibleText().join(" ");
-      expect(joined).toContain(copy.bannerInfo);
       expect(joined).toContain(copy.photoCapturedA11y);
-      expect(joined).toContain(copy.capturedBadge);
-      expect(joined).toContain(copy.cleaningSaved);
-      expect(joined).toContain(copy.savedToChecklist);
       expect(joined).toContain(copy.submitReadyCta);
-      expect(joined).toContain(copy.submitReadyA11y);
       expect(joined).toContain(
         formatFieldOpsTemplate(
           copy.loggedItemsTwo,
@@ -716,9 +691,7 @@ describe("MobileV2CleaningScreen localization (#302)", () => {
       const initialJoined = collectVisibleAndAccessibleText().join(" ");
       expect(initialJoined).toContain(copy.takePhotoA11y);
       expect(initialJoined).toContain(copy.tapToCapturePhoto);
-      expect(initialJoined).toContain(copy.confirmationNeeded);
-      expect(initialJoined).toContain(copy.submitIncompleteCta);
-      expect(initialJoined).toContain(copy.submitIncompleteA11y);
+      expect(initialJoined).toContain(strings.preShiftGateScreen.remainingStepsTwo);
 
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: copy.takePhotoA11y }));

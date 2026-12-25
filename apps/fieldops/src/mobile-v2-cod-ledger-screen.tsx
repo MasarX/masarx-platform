@@ -1,7 +1,7 @@
 // Mobile V2 COD Ledger screen — pixel-faithful port of design source
-// flow-pod.jsx ScrCOD. Driver inspects collected vs expected cash with a
-// chrome hero (Collected / Expected / Variance trio), a per-stop ledger
-// list keyed by paid/pending state, and a primary "Hand over to cashier"
+// flow-pod.jsx ScrCOD. Driver inspects collected vs expected cash in one
+// summary card (Collected / Expected / Left with a progress line), a list by
+// stop keyed by paid/pending state, and a primary "Hand over to cashier"
 // CTA. All amounts arrive as props (resolver output); the screen formats
 // via formatMobileV2CurrencyCompact so no currency symbol is hardcoded.
 
@@ -12,7 +12,8 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxCol, FxLtrText, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { AK_SCREEN, AkFigure, AkFooter, AkGroup, AkLabel, AkNote, AkRow, AkTile, akText } from "./mobile-v2-account-kit";
 import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
 import {
   formatMobileV2Amount,
@@ -156,16 +157,21 @@ export function MobileV2CodLedgerScreen(
           key: t.currency,
           collected: money(t.collected, t.currency),
           expected: money(t.expected, t.currency),
+          left: money(Math.max(0, t.expected - t.collected), t.currency),
+          difference: v,
           variance: signed(v, t.currency),
         };
       })
-    : [{ key: currency ?? "total", collected: amount(collected), expected: amount(expected), variance: signed(variance) }];
+    : [{ key: currency ?? "total", collected: amount(collected), expected: amount(expected), left: amount(Math.max(0, expected - collected)), difference: variance, variance: signed(variance) }];
+  const differences = heroLines.filter((line) => line.difference !== 0);
+  const direction = resolveDirectionForLocale(locale);
+  const text = akText(theme, direction);
   type HeroLine = (typeof heroLines)[number];
   const renderHeroValues = (pick: (l: HeroLine) => string, style: (l: HeroLine) => TextStyle, ltr = mixed) =>
     heroLines.map((l) => {
       const valueStyle: TextStyle = {
-        fontSize: mixed ? 16 : 24,
-        fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+        fontSize: mixed ? 16 : 22,
+        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
         fontFamily: MOBILE_V2_FONT_MONO,
         ...style(l),
       };
@@ -186,253 +192,116 @@ export function MobileV2CodLedgerScreen(
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["4xl"],
-        }}
+        contentContainerStyle={AK_SCREEN}
       >
-        {/* In-body header strip stripped — the gallery / host ScreenShell now
-            renders the title ("COD ledger") and subtitle (cash stops count +
-            expected total) via FxAppBar. */}
-
-        {/* Chrome hero: Collected / Expected / Variance */}
-        <View
-          style={{
-            backgroundColor: theme.chrome,
-            borderRadius: 14,
-            padding: 14,
-          }}
-        >
-          <FxRow gap={20} align="flex-start">
-            <FxCol gap={MOBILE_V2_SPACING.xs}>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.onChrome,
-                  opacity: 0.6,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                {strings.codLedger.collected}
-              </Text>
-              {renderHeroValues((l) => l.collected, () => ({ color: theme.onChrome }))}
-            </FxCol>
-            <FxCol gap={MOBILE_V2_SPACING.xs}>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.onChrome,
-                  opacity: 0.6,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                {strings.codLedger.expected}
-              </Text>
-              {renderHeroValues((l) => l.expected, () => ({ color: theme.onChrome, opacity: 0.7 }))}
-            </FxCol>
-            <FxCol gap={MOBILE_V2_SPACING.xs}>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.onChrome,
-                  opacity: 0.6,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                {strings.codLedger.variance}
-              </Text>
-              {/* onChrome passes 4.5:1 in every theme; light success and warning
-                  do not (#1110). The sign carries over, short or balanced. */}
-              {renderHeroValues((l) => l.variance, () => ({ color: theme.onChrome }), true)}
-            </FxCol>
-          </FxRow>
-        </View>
+        <AkGroup theme={theme}>
+          <View style={{ padding: 14, rowGap: 12 }}>
+            <FxRow gap={20} align="flex-start" wrap>
+              <AkFigure theme={theme} dir={direction} label={strings.codLedger.collected}>
+                {renderHeroValues((l) => l.collected, () => ({ color: theme.ink }))}
+              </AkFigure>
+              <AkFigure theme={theme} dir={direction} label={strings.codLedger.expected}>
+                {renderHeroValues((l) => l.expected, () => ({ color: theme.muted }))}
+              </AkFigure>
+              <AkFigure theme={theme} dir={direction} label={strings.codLedger.left}>
+                {renderHeroValues((l) => l.left, () => ({ color: theme.warning }))}
+              </AkFigure>
+            </FxRow>
+            {mixed || expected <= 0 ? null : (
+              <View style={{ height: 5, borderRadius: 3, backgroundColor: theme.borderStrong, overflow: "hidden" }}>
+                <View
+                  style={{
+                    height: "100%",
+                    width: `${Math.min(100, Math.max(0, (collected / expected) * 100))}%`,
+                    backgroundColor: theme.accent,
+                  }}
+                />
+              </View>
+            )}
+            {/* Shown only when the cash held is not what the finished stops add up to. */}
+            {differences.map((line) => (
+              <FxRow key={line.key} justify="space-between" align="center">
+                <Text style={text.sub}>{strings.codLedger.variance}</Text>
+                <FxLtrText dir="ltr" style={{ ...text.value, fontSize: 16, color: theme.warning }}>{line.variance}</FxLtrText>
+              </FxRow>
+            ))}
+          </View>
+        </AkGroup>
 
         {/* Latest backend handoff readback */}
         {lastHandoff !== null && savedHandoff !== null ? (
-          <FxCard theme={theme} padding={14} style={{ marginTop: MOBILE_V2_SPACING.lg }}>
-            <FxCol gap={MOBILE_V2_SPACING.md}>
-              <FxRow justify="space-between" align="flex-start" gap={MOBILE_V2_SPACING.lg}>
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      letterSpacing: 0.6,
-                      textTransform: "uppercase",
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {copy.handoffSaved}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      color: theme.ink,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {savedHandoff.state}
-                  </Text>
-                </FxCol>
-                <FxLtrText
-                  style={{
-                    fontSize: 18,
-                    color: theme.ink,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                  }}
-                >
+          <AkGroup theme={theme}>
+            <AkRow
+              theme={theme}
+              dir={direction}
+              icon="check"
+              tone="success"
+              title={copy.handoffSaved}
+              sub={savedHandoff.state}
+              right={(
+                <FxLtrText style={{ ...text.value, fontSize: 16 }}>
                   {money(lastHandoff.actualSar, lastHandoffCurrency, true)}
                 </FxLtrText>
-              </FxRow>
-              <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {strings.codLedger.expected}{" "}
-                  <FxLtrText>
-                    {money(lastHandoff.expectedSar, lastHandoffCurrency, true)}
-                  </FxLtrText>
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: lastHandoff.varianceSar === 0 ? theme.success : theme.warning,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {strings.codLedger.variance} {amount(lastHandoff.varianceSar, { exact: true, signDisplay: "exceptZero" })}
-                </Text>
-              </FxRow>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.muted,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                {savedHandoff.decision}
-              </Text>
-            </FxCol>
-          </FxCard>
+              )}
+              below={(
+                <>
+                  <Text style={text.sub}>
+                    {strings.codLedger.expected}{" "}
+                    <FxLtrText>
+                      {money(lastHandoff.expectedSar, lastHandoffCurrency, true)}
+                    </FxLtrText>
+                  </Text>
+                  <Text style={{ ...text.sub, color: lastHandoff.varianceSar === 0 ? theme.success : theme.warning }}>
+                    {strings.codLedger.variance} {amount(lastHandoff.varianceSar, { exact: true, signDisplay: "exceptZero" })}
+                  </Text>
+                  <Text style={{ ...text.sub, fontSize: 12 }}>{savedHandoff.decision}</Text>
+                </>
+              )}
+            />
+          </AkGroup>
         ) : null}
 
-        {/* Per-stop ledger — design FxSectionHead carries its own
-            "14px 16px 6px" inset (the impl primitive only has a small
-            paddingVertical), so apply the design padding locally. */}
-        <FxSectionHead
-          theme={theme}
-          label={copy.perStop}
-          style={{ paddingTop: 14, paddingHorizontal: 16, paddingBottom: 6 }}
-        />
-        <View
-          style={{
-            backgroundColor: theme.border,
-            borderRadius: 14,
-            overflow: "hidden",
-            rowGap: 1,
-          }}
-        >
-          {stops.map((s) => {
-            const isPaid = s.state === "paid";
-            const stopCurrency = s.currency === undefined ? currency : s.currency;
-            return (
-              <View
-                key={s.id}
-                style={{
-                  backgroundColor: theme.surface,
-                  paddingHorizontal: 14,
-                  paddingVertical: 12,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  columnGap: MOBILE_V2_SPACING.xl,
-                }}
-              >
-                <FxStatusDot theme={theme} kind={isPaid ? "done" : "pending"} />
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {s.customer}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {/* A sequence number is an identifier: app digits, no grouping. */}
-                    {copy.stopRef
-                      .replace("{id}", () => s.id)
-                      .replace("{seq}", () => formatMobileV2Amount(s.seq, displayLocale, { useGrouping: false }))}
-                  </Text>
-                </FxCol>
-                <FxCol gap={2} style={{ alignItems: "flex-end", flexShrink: 1 }}>
-                  {/* Pin the currency run LTR so trailing strong-RTL currency
-                      symbols (e.g. د.إ) cannot flip the amount to symbol-first. */}
-                  <FxLtrText
-                    style={{
-                      fontSize: 14,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      color: isPaid ? theme.success : theme.muted,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                    }}
-                  >
-                    {money(s.amount, stopCurrency, true)}
-                  </FxLtrText>
-                  {stopCurrency === null ? (
-                    <Text style={{ color: theme.muted, writingDirection: resolveDirectionForLocale(locale) }}>
-                      {strings.eor.cashUnassigned}
-                    </Text>
-                  ) : null}
-                </FxCol>
-              </View>
-            );
-          })}
-        </View>
-
+        {stops.length === 0 ? null : <AkLabel theme={theme} dir={direction}>{copy.perStop}</AkLabel>}
+        {stops.length === 0 ? null : (
+          <AkGroup theme={theme}>
+            {stops.map((s) => {
+              const isPaid = s.state === "paid";
+              const stopCurrency = s.currency === undefined ? currency : s.currency;
+              // A sequence number is an identifier: app digits, no grouping.
+              const seq = formatMobileV2Amount(s.seq, displayLocale, { useGrouping: false });
+              return (
+                <AkRow
+                  key={s.id}
+                  theme={theme}
+                  dir={direction}
+                  leading={<AkTile theme={theme} size={36} tone={isPaid ? "success" : "neutral"}>{seq}</AkTile>}
+                  title={s.customer}
+                  sub={copy.stopRef.replace("{id}", () => s.id).replace("{seq}", () => seq)}
+                  right={(
+                    <FxCol gap={2} style={{ alignItems: "flex-end", flexShrink: 1 }}>
+                      {/* Pin the currency run LTR so trailing strong-RTL currency
+                          symbols (e.g. د.إ) cannot flip the amount to symbol-first. */}
+                      <FxLtrText style={{ ...text.value, fontSize: 15 }}>
+                        {money(s.amount, stopCurrency, true)}
+                      </FxLtrText>
+                      <Text style={{ ...text.sub, fontSize: 12, color: isPaid ? theme.success : theme.muted }}>
+                        {stopCurrency === null ? strings.eor.cashUnassigned : isPaid ? copy.stopCollected : copy.stopToCollect}
+                      </Text>
+                    </FxCol>
+                  )}
+                />
+              );
+            })}
+          </AkGroup>
+        )}
       </ScrollView>
-      {/* Primary CTA — pinned footer. The design ScrCOD artboard shows
-          the CTA fully visible above the bottom tab bar; an in-scroll
-          CTA was being occluded by BottomTabs once the ledger filled
-          the frame. Pinning it as a sibling of the ScrollView keeps it
-          reachable regardless of ledger length. */}
-      <View
-        style={{
-          paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-          paddingTop: MOBILE_V2_SPACING["5xl"],
-          paddingBottom: MOBILE_V2_SPACING["4xl"],
-          backgroundColor: theme.bg,
-        }}
-      >
+      <AkFooter theme={theme}>
         {unrecorded.length > 0 || unrecordedPaid ? (
-          <Text style={{ color: theme.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, marginBottom: MOBILE_V2_SPACING.md }}>
+          <AkNote theme={theme} dir={direction} icon="alert" tone="warning">
             {strings.today.codExcluded} {unrecordedPaid
               ? strings.cashDrop.currencyRequiredToSign
               : strings.stop.collectionCurrencyRecovery}
-          </Text>
+          </AkNote>
         ) : null}
         {mixed ? (
           <FxCard
@@ -441,7 +310,6 @@ export function MobileV2CodLedgerScreen(
             style={{
               backgroundColor: theme.warningSoft,
               borderColor: theme.warning,
-              marginBottom: MOBILE_V2_SPACING.lg,
             }}
           >
             <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
@@ -466,17 +334,17 @@ export function MobileV2CodLedgerScreen(
         ) : null}
         <FxButton
           theme={theme}
-          variant="success"
+          variant="primary"
           full
           size="lg"
-          icon="check-double"
+          icon="cash"
           onPress={props.onHandOver}
           disabled={unrecordedPaid || (currency === null && !mixed)}
           accessibilityLabel={copy.handOverLabel}
         >
           {copy.handOver}
         </FxButton>
-      </View>
+      </AkFooter>
     </View>
   );
 }

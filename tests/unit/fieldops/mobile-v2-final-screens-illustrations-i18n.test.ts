@@ -420,12 +420,10 @@ describe("MobileV2RoleSelectScreen localization (#302)", () => {
       const expectedCta = formatFieldOpsTemplate(copy.startShiftAs, { role: roles[0]!.title }, locale);
       expect(multiText).toContain(copy.headingMulti);
       expect(multiText).toContain(copy.subtitleMulti);
-      expect(multiText).toContain(copy.selected);
       expect(multiText).toContain(expectedCta);
       expect(multiText).toContain(
         formatFieldOpsTemplate(copy.roleOptionA11y, { title: roles[0]!.title, sub: roles[0]!.sub }, locale),
       );
-      expect(multiText.join(" ")).toContain(copy.signedInAsPrefix);
       expect(multiText.join(" ")).toContain(isolateFieldOpsValue(displayName, locale));
       const ltrNodes = Array.from(multiView.container.querySelectorAll('[dir="ltr"]:not([lang])')).map(
         (el) => el.textContent,

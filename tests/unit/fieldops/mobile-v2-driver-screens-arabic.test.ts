@@ -155,7 +155,6 @@ describe("FieldOps V2 driver screens in Arabic (#302)", () => {
       activeRole: "سائق",
       availableRoles: ["سائق"],
       onSelectRole: noop,
-      capabilities: [],
       online: false,
       outbox: [
         { id: "o1", label: "تسليم تجريبي", status: "queued", ageMin: 3 },

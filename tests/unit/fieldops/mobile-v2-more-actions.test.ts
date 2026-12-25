@@ -10,8 +10,8 @@ describe("Mobile V2 More support actions", () => {
       "sign-out",
     ]);
     expect(MOBILE_V2_MORE_SUPPORT_ACTIONS[2]).toMatchObject({
-      label: "Report incident",
-      accessibilityLabel: "Report incident",
+      label: "Report a problem",
+      accessibilityLabel: "Report a problem",
       icon: "alert",
     });
   });

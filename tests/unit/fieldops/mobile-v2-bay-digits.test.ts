@@ -57,7 +57,6 @@ describe("FieldOps bay digits", () => {
       activeRole: "loader",
       availableRoles: ["loader"],
       onSelectRole: noop,
-      capabilities: [],
       online: true,
       outbox: [],
       userName: "T",

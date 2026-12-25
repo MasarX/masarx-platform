@@ -3,26 +3,15 @@
 // mobile_support_policy.
 
 import * as React from "react";
-import { Pressable, Text as NativeText, TextInput, View } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { TextInput } from "react-native";
 
 import { formatFieldOpsTemplate, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
-import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { AkLabel, AkNote, AkPills, akText } from "./mobile-v2-account-kit";
+import { FxButton, FxCol } from "./mobile-v2-primitives";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import type { MobileV2SupportTopic } from "./mobile-v2-driver-comms";
-import {
-  MOBILE_V2_DIMENSIONS,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_RADII,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_SIZES,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
-
-const Text = createFieldOpsText(NativeText);
+import { MOBILE_V2_FONT_SANS, MOBILE_V2_RADII, MOBILE_V2_SPACING, type MobileV2Theme } from "./mobile-v2-themes";
 
 /** The server refuses longer messages (submit_fieldops_support_message_v1). */
 const MESSAGE_MAX_LENGTH = 2000;
@@ -56,12 +45,7 @@ export function MobileV2SupportSheet(props: MobileV2SupportSheetProps): React.Re
   const writingDirection = resolveDirectionForLocale(locale);
   const picked = props.topics?.find((topic) => topic.id === props.selectedTopicId);
   const ready = picked !== undefined && props.message.trim().length > 0;
-  const textStyle = {
-    fontSize: MOBILE_V2_TYPE_SIZES.caption,
-    color: theme.muted,
-    fontFamily: MOBILE_V2_FONT_SANS,
-    writingDirection,
-  };
+  const textStyle = akText(theme, writingDirection).sub;
 
   return (
     <MobileV2BottomSheet
@@ -83,67 +67,24 @@ export function MobileV2SupportSheet(props: MobileV2SupportSheetProps): React.Re
           ) : null}
         </FxCol>
       ) : (
-        <View
-          style={{
-            backgroundColor: theme.border,
-            borderTopWidth: 1,
-            borderBottomWidth: 1,
-            borderColor: theme.border,
-            rowGap: 1,
-          }}
-        >
-          {props.topics.map((topic) => {
-            const on = props.selectedTopicId === topic.id;
+        <AkPills
+          theme={theme}
+          activeKey={props.selectedTopicId ?? undefined}
+          onSelect={props.onSelectTopic}
+          pills={props.topics.map((topic) => {
             const label = locale === "ar" ? topic.labelAr : topic.labelEn;
-            return (
-              <Pressable
-                key={topic.id}
-                onPress={() => props.onSelectTopic(topic.id)}
-                accessibilityRole="button"
-                accessibilityLabel={formatFieldOpsTemplate(copy.selectTopicA11y, { topic: label }, props.locale)}
-                accessibilityState={{ selected: on }}
-                style={{
-                  backgroundColor: theme.surface,
-                  padding: MOBILE_V2_SPACING["2xl"],
-                  flexDirection: "row",
-                  alignItems: "center",
-                  columnGap: MOBILE_V2_SPACING.md,
-                }}
-              >
-                <View
-                  style={{
-                    width: MOBILE_V2_DIMENSIONS.sheetTypeIcon,
-                    height: MOBILE_V2_DIMENSIONS.sheetTypeIcon,
-                    borderRadius: MOBILE_V2_RADII.iconDisk,
-                    backgroundColor: on ? theme.accentSoft : theme.surfaceAlt,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <FxIcon name={topic.icon} size={16} color={on ? theme.accent : theme.muted} />
-                </View>
-                <Text
-                  style={{
-                    flex: 1,
-                    fontSize: MOBILE_V2_TYPE_SIZES.rowLabel,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                >
-                  {label}
-                </Text>
-                {on ? <FxIcon name="check" size={18} color={theme.accent} /> : null}
-              </Pressable>
-            );
+            return {
+              key: topic.id,
+              label,
+              accessibilityLabel: formatFieldOpsTemplate(copy.selectTopicA11y, { topic: label }, props.locale),
+            };
           })}
-        </View>
+        />
       )}
 
       {picked !== undefined ? (
         <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingTop: MOBILE_V2_SPACING.md }}>
-          <Text style={{ ...textStyle, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>{copy.describeIssueHeading}</Text>
+          <AkLabel theme={theme} dir={writingDirection}>{copy.describeIssueHeading}</AkLabel>
           <TextInput
             value={props.message}
             onChangeText={props.onMessageChange}
@@ -154,13 +95,13 @@ export function MobileV2SupportSheet(props: MobileV2SupportSheetProps): React.Re
             multiline
             numberOfLines={4}
             style={{
-              borderColor: theme.border,
+              borderColor: theme.borderStrong,
               borderWidth: 1,
               borderRadius: MOBILE_V2_RADII.button,
               backgroundColor: theme.surface,
               color: theme.ink,
               fontFamily: MOBILE_V2_FONT_SANS,
-              fontSize: MOBILE_V2_TYPE_SIZES.body,
+              fontSize: 15,
               padding: MOBILE_V2_SPACING["2xl"],
               minHeight: 88,
               textAlignVertical: "top",
@@ -176,12 +117,7 @@ export function MobileV2SupportSheet(props: MobileV2SupportSheetProps): React.Re
           {props.errorMessage}
         </StatusText>
       ) : !props.online ? (
-        <FxCard theme={theme} soft>
-          <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-            <FxIcon name="wifi-off" size={14} color={theme.warning} />
-            <Text style={{ ...textStyle, color: theme.ink, flex: 1 }}>{copy.offlineHint}</Text>
-          </FxRow>
-        </FxCard>
+        <AkNote theme={theme} dir={writingDirection} icon="wifi-off">{copy.offlineHint}</AkNote>
       ) : null}
 
       <FxCol gap={MOBILE_V2_SPACING.md}>

@@ -106,6 +106,8 @@ type NodeProps = { readonly children?: React.ReactNode };
 function collectProps(node: React.ReactNode): NodeProps[] {
   if (Array.isArray(node)) return node.flatMap(collectProps);
   if (!React.isValidElement<NodeProps>(node)) return [];
+  // The account kit's rows are read as drawn.
+  if (typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return collectProps((node.type as (props: unknown) => React.ReactNode)(node.props));
   return [node.props, ...collectProps(node.props.children)];
 }
 
@@ -122,7 +124,6 @@ function moreTexts(locale: string, driverShift: MobileV2DriverShiftPanel): strin
     activeRole: "driver",
     availableRoles: ["driver"],
     onSelectRole: () => undefined,
-    capabilities: [],
     online: true,
     outbox: [],
     userName: "Test Driver",
@@ -176,9 +177,9 @@ beforeEach(() => {
 
 describe("Mobile V2 driver shift failures", () => {
   test.each([
-    ["en", "a refusal", "Readiness: Could not start the shift. Check the shift status before trying again", () => refusing("open_ops_session_v1"), REFUSAL.message],
-    ["ar", "a refusal", "الجاهزية: تعذّر بدء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", () => refusing("open_ops_session_v1"), REFUSAL.message],
-    ["ar", "no session id", "الجاهزية: تعذّر بدء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", () => jest.fn(async () => ({ data: null, error: null })), NO_SESSION_ID],
+    ["en", "a refusal", "Could not start the shift. Check the shift status before trying again", () => refusing("open_ops_session_v1"), REFUSAL.message],
+    ["ar", "a refusal", "تعذّر بدء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", () => refusing("open_ops_session_v1"), REFUSAL.message],
+    ["ar", "no session id", "تعذّر بدء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", () => jest.fn(async () => ({ data: null, error: null })), NO_SESSION_ID],
   ] as const)("a failed start shows the %s catalog text after %s and logs the error once", async (locale, _cause, expected, api, hidden) => {
     const apiRpc = api();
     const view = renderShell(apiRpc);
@@ -209,9 +210,9 @@ describe("Mobile V2 driver shift failures", () => {
   });
 
   test.each([
-    ["en", "a refusal", "Readiness: Could not end the shift. Check the shift status before trying again", () => refusing("transition_ops_session_v1"), REFUSAL.message],
-    ["ar", "a refusal", "الجاهزية: تعذّر إنهاء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", () => refusing("transition_ops_session_v1"), REFUSAL.message],
-    ["ar", "an unconfirmed close", "الجاهزية: تعذّر إنهاء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", readbackStillOpen, CLOSE_NOT_CONFIRMED],
+    ["en", "a refusal", "Could not end the shift. Check the shift status before trying again", () => refusing("transition_ops_session_v1"), REFUSAL.message],
+    ["ar", "a refusal", "تعذّر إنهاء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", () => refusing("transition_ops_session_v1"), REFUSAL.message],
+    ["ar", "an unconfirmed close", "تعذّر إنهاء الوردية. تحقّق من حالة الوردية قبل المحاولة مجددًا", readbackStillOpen, CLOSE_NOT_CONFIRMED],
   ] as const)("a failed end shows the %s catalog text after %s and logs the error once", async (locale, _cause, expected, api, hidden) => {
     mockStoredShift = JSON.stringify({ opsSessionId: SESSION, openedAt: "2026-12-03T06:00:00.000Z" });
     const apiRpc = api();

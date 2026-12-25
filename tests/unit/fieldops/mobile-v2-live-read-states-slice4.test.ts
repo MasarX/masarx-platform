@@ -109,12 +109,16 @@ function isElement(node: unknown): node is ShallowElement {
 function collectElements(node: React.ReactNode): ShallowElement[] {
   if (Array.isArray(node)) return node.flatMap(collectElements);
   if (!isElement(node)) return [];
+  // The account kit's rows are read as drawn.
+  if (isElement(node) && typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return collectElements((node.type as (props: unknown) => React.ReactNode)(node.props));
   return [node, ...collectElements(node.props.children)];
 }
 
 function collectText(node: React.ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(collectText).join("");
+  // The account kit's rows are read as drawn.
+  if (isElement(node) && typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return collectText((node.type as (props: unknown) => React.ReactNode)(node.props));
   if (isElement(node)) return `${collectText(node.props.children)}|`;
   return "";
 }
@@ -482,7 +486,6 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
       activeRole: "driver",
       availableRoles: ["driver"],
       onSelectRole: () => undefined,
-      capabilities: [],
       online: true,
       outbox: [],
       userName: "Test Driver",
@@ -515,7 +518,7 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
         require("../../../apps/fieldops/src/mobile-v2-more-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-more-screen");
       const text = collectText(MobileV2MoreScreen(baseProps));
       expect(text).toContain("Test Driver");
-      expect(text).toContain("Sync · Online");
+      expect(text).toContain("Everything on this phone is sent.");
       expect(resolveMobileV2DrawerIdentity("Test Driver", "T-0001", undefined)).toEqual({ name: "Test Driver", employeeId: "T-0001" });
     });
 
@@ -524,10 +527,9 @@ describe("FieldOps read-state renders (#600 slice 4)", () => {
         require("../../../apps/fieldops/src/mobile-v2-more-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-more-screen");
       const tree = MobileV2MoreScreen({ ...baseProps, online: false, deviceStateUnknownLabel: LIVE.deviceStateUnknown });
       const text = collectText(tree);
-      expect(text).toContain(`Sync · ${LIVE.deviceStateUnknown}`);
-      expect(text).toContain(`Outbox · ${LIVE.deviceStateUnknown}`);
-      expect(text).not.toContain("Offline");
-      expect(elementsNamed(tree, "FxStatusDot")[0].props.kind).toBe("pending");
+      expect(text).toContain(LIVE.deviceStateUnknown);
+      expect(text).not.toContain("Everything on this phone is sent.");
+      expect(text).not.toContain("change to send");
     });
   });
 

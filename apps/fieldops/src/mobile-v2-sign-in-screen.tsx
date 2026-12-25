@@ -37,16 +37,12 @@ import { StatusText } from "./mobile-status-announcement";
 import { toMobileV2SystemChrome, type MobileV2LocaleCode } from "./mobile-v2-display-prefs";
 import { FxIcon } from "./mobile-v2-icon";
 import { normalizeFieldOpsDigits } from "./mobile-v2-ops-helpers";
+import { akText } from "./mobile-v2-account-kit";
 import { FxButton, FxLtrText } from "./mobile-v2-primitives";
 import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { createFieldOpsText } from "./mobile-v2-text";
 import { MobileV2ThemeProvider, useMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-} from "./mobile-v2-themes";
+import { MOBILE_V2_FONT_MONO, MOBILE_V2_FONT_SANS, MOBILE_V2_RADII, MOBILE_V2_TYPE_WEIGHTS } from "./mobile-v2-themes";
 import { useReportMobileWebThemeColor } from "./mobile-web-theme-color";
 
 const Text = createFieldOpsText(NativeText);
@@ -153,8 +149,8 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
     minHeight: 50,
     paddingHorizontal: 14,
     borderWidth: 1,
-    borderRadius: 12,
-    borderColor: theme.border,
+    borderRadius: MOBILE_V2_RADII.button,
+    borderColor: theme.borderStrong,
     backgroundColor: theme.surface,
     color: theme.ink,
     fontSize: 16,
@@ -162,12 +158,7 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
     writingDirection: "ltr",
     textAlign,
   };
-  const labelStyle = {
-    ...muted,
-    fontSize: 12,
-    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-    marginBottom: MOBILE_V2_SPACING.md,
-  } as const;
+  const labelStyle = { ...akText(theme, direction).label, marginBottom: 8 } as const;
   const FormContainer: React.ElementType = Platform.OS === "web" ? "form" : View;
 
   return (
@@ -205,7 +196,7 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
             accessibilityRole="button"
             accessibilityLabel={strings.login.otherLanguageA11y}
             onPress={switchLocale}
-            style={{ minHeight: MIN_TOUCH_TARGET_PX, flexDirection: "row", alignItems: "center", columnGap: 6, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: theme.border, backgroundColor: theme.surface }}
+            style={{ minHeight: MIN_TOUCH_TARGET_PX, flexDirection: "row", alignItems: "center", columnGap: 6, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: theme.borderStrong, backgroundColor: theme.surface }}
           >
             <FxIcon name="globe" size={16} color={theme.ink} />
             <Text style={{ color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS, fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
@@ -250,9 +241,9 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
                   alignItems: "center",
                   justifyContent: "center",
                   paddingHorizontal: 14,
-                  borderRadius: 12,
+                  borderRadius: MOBILE_V2_RADII.button,
                   borderWidth: 1,
-                  borderColor: candidate === method ? theme.accent : theme.border,
+                  borderColor: candidate === method ? theme.accent : theme.borderStrong,
                   backgroundColor: candidate === method ? theme.accentSoft : theme.surface,
                 }}
               >
@@ -362,6 +353,7 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
             variant="primary"
             size="lg"
             full
+            iconRight="chevron-right"
             disabled={!canSubmit}
             testID={FIELDOPS_NATIVE_E2E_TEST_IDS.signInSubmit}
             onPress={submitAction}

@@ -232,11 +232,11 @@ test.each(localeCases)("COD ledger excludes an unrecorded collection from handov
 test.each([
   [
     "en-SA", "Currency not recorded", "Ask dispatch to record the currency before signing the cash handover.", "42.5",
-    "Capture envelope photo", "Capture evidence", "Envelope photo registered", "0", /^Submit drop(?: ·|$)/,
+    "Take envelope photo", "Take photo", "Envelope photo saved", "0", /^Hand over/,
   ],
   [
     "ar-SA", "لم تُسجَّل العملة", "اطلب من فريق التوزيع تسجيل العملة قبل التوقيع على تسليم النقد.", "٤٢٫٥",
-    "التقاط صورة الظرف", "التقاط صورة الإثبات", "تم تسجيل صورة الظرف", "٠", /^إرسال إيداع النقد(?: ·|$)/,
+    "تصوير الظرف", "التقاط الصورة", "تم حفظ صورة الظرف", "٠", /^تسليم/,
   ],
 ] as const)("allows evidence and blocks signing when every collection is unrecorded in %s", async (
   locale, status, recovery, amount, captureEnvelope, captureEvidence, registered, zero, submitLabel,

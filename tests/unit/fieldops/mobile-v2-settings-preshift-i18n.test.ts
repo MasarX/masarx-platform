@@ -261,7 +261,6 @@ describe("MobileV2SettingsScreen localization (#302)", () => {
     const ltrNodes = Array.from(arView.container.querySelectorAll('[dir="ltr"]')).map(
       (el) => el.textContent ?? "",
     );
-    expect(ltrNodes).toContain("DRV-2041");
     expect(ltrNodes).toContain("English (SA)");
 
     cleanup();
@@ -280,9 +279,9 @@ describe("MobileV2SettingsScreen localization (#302)", () => {
     );
 
     const enText = document.body.textContent ?? "";
-    expect(enText).toContain("450 SAR collected today");
+    expect(enText).toContain("450 SAR");
     expect(enText).toContain("3/5 on");
-    expect(enText).toContain("30-min mandatory");
+    expect(enText).toContain("30 minutes");
     expect(enText).not.toMatch(/[\u2068\u2069]/);
   });
 
@@ -416,7 +415,6 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
       expect(joined).toContain(copy.healthTitle);
       expect(joined).toContain(copy.healthBody);
       expect(joined).toContain(copy.healthConfirmA11y);
-      expect(joined).toContain(copy.healthConfirmLabel);
       expect(joined).toContain(
         formatFieldOpsTemplate(copy.remainingStepsFew, { count: expectedRemaining }, locale),
       );
@@ -475,14 +473,10 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
       );
 
       const clearedJoined = collectVisibleAndAccessibleText().join(" ");
-      expect(clearedJoined).toContain(copy.clearedTitle);
-      expect(clearedJoined).toContain(copy.clearedSub);
       expect(clearedJoined).toContain(copy.startRouteCta);
-      expect(clearedJoined).toContain(copy.shiftStartSavedTitle);
       expect(clearedJoined).toContain(
         formatFieldOpsTemplate(copy.shiftSavedState, { state: expectedState }, locale),
       );
-      expect(clearedJoined).toContain(copy.shiftCheckRecorded);
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
       }
@@ -514,7 +508,6 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
       const submittingJoined = collectVisibleAndAccessibleText().join(" ");
       expect(submittingJoined).toContain(copy.startingRouteCta);
       expect(submittingJoined).toContain(copy.startingRouteA11y);
-      expect(submittingJoined).toContain(copy.confirmationNeededTitle);
       expect(submittingJoined).toContain(errorText);
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
@@ -566,7 +559,7 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
     expect(arJoined).toContain(`\u2068${AR_STRINGS.cleaningScreen.readbackStates.passed}\u2069`);
     expect(arJoined).not.toContain("passed");
     expect(arJoined).toContain("\u2068KYC-01\u2069");
-    expect(arJoined).toContain("خطوة واحدة متبقية");
+    expect(arJoined).toContain("بقي فحص واحد");
 
     cleanup();
 
@@ -598,10 +591,10 @@ describe("MobileV2PreShiftGateScreen localization (#302)", () => {
 
     const enJoined = collectVisibleAndAccessibleText().join(" ");
     expect(enJoined).toContain(
-      "Cadences set by your hub admin · photos every 7d, cleaning every 24h.",
+      "Photos every 7 days, cleaning every 24h.",
     );
-    expect(enJoined).toContain("Shift saved - Passed");
-    expect(enJoined).toContain("1 step remaining");
+    expect(enJoined).toContain("Checks saved: Passed");
+    expect(enJoined).toContain("1 check left");
     expect(enJoined).not.toMatch(/[\u2068\u2069]/);
   });
 

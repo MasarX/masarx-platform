@@ -70,7 +70,7 @@ function buildEntries(stopPrefix: string): ReadonlyArray<MobileV2SyncEntry> {
     stopId: `${stopPrefix}-${index + 1}`,
     atMs: FIXED_AT_MS,
     status: ALL_STATUSES[index % ALL_STATUSES.length]!,
-    retryCount: index === 1 ? 2 : index === 2 ? 47 : 0,
+    retryCount: index === 1 ? 2 : index === 3 ? 47 : 0,
   }));
 }
 

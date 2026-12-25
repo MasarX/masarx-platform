@@ -52,7 +52,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
       stopCount: 12,
       locale: "en-SA",
     });
-    expect(en).toBe("Shift RUN-4F8C9A - 12 stops");
+    expect(en).toBe("RUN-4F8C9A, 12 stops");
     expect(en).not.toMatch(RAW_UUID_RE);
 
     const arSa = formatMobileV2PreShiftSubtitle({
@@ -60,7 +60,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
       stopCount: 12,
       locale: "ar-SA",
     });
-    expect(arSa).toBe("الوردية \u2068RUN-4F8C9A\u2069 - \u2068١٢\u2069 محطة");
+    expect(arSa).toBe("\u2068RUN-4F8C9A\u2069، \u2068١٢\u2069 محطة");
     expect(arSa).not.toMatch(RAW_UUID_RE);
 
     const arAe = formatMobileV2PreShiftSubtitle({
@@ -68,7 +68,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
       stopCount: 12,
       locale: "ar-AE",
     });
-    expect(arAe).toBe("الوردية \u2068RUN-4F8C9A\u2069 - \u206812\u2069 محطة");
+    expect(arAe).toBe("\u2068RUN-4F8C9A\u2069، \u206812\u2069 محطة");
     expect(arAe).not.toMatch(RAW_UUID_RE);
   });
 
@@ -79,7 +79,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
       stopCount: 1,
       locale: "en",
     });
-    expect(en).toBe("Shift RT-2026-0502-A - 1 stop");
+    expect(en).toBe("RT-2026-0502-A, 1 stop");
     expect(en).not.toMatch(RAW_UUID_RE);
 
     const arSa = formatMobileV2PreShiftSubtitle({
@@ -88,7 +88,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
       stopCount: 2,
       locale: "ar-SA",
     });
-    expect(arSa).toBe("الوردية \u2068RT-2026-0502-A\u2069 - محطتان");
+    expect(arSa).toBe("\u2068RT-2026-0502-A\u2069، محطتان");
     expect(arSa).not.toMatch(RAW_UUID_RE);
   });
 
@@ -100,7 +100,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
       stopCount: 5,
       locale: "en",
     });
-    expect(en).toBe("Shift active - 5 stops");
+    expect(en).toBe("Shift open, 5 stops");
     expect(en).not.toMatch(RAW_UUID_RE);
 
     const arSa = formatMobileV2PreShiftSubtitle({
@@ -110,7 +110,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
       stopCount: 3,
       locale: "ar-SA",
     });
-    expect(arSa).toBe("الوردية \u2068نشطة\u2069 - \u2068٣\u2069 محطات");
+    expect(arSa).toBe("\u2068الوردية مفتوحة\u2069، \u2068٣\u2069 محطات");
     expect(arSa).not.toMatch(RAW_UUID_RE);
 
     const arAe = formatMobileV2PreShiftSubtitle({
@@ -120,7 +120,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
       stopCount: 11,
       locale: "ar-AE",
     });
-    expect(arAe).toBe("الوردية \u2068نشطة\u2069 - \u206811\u2069 محطة");
+    expect(arAe).toBe("\u2068الوردية مفتوحة\u2069، \u206811\u2069 محطة");
     expect(arAe).not.toMatch(RAW_UUID_RE);
   });
 
@@ -133,7 +133,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
         stopCount: 0,
         locale: "en",
       }),
-    ).toBe("Shift not started - 0 stops");
+    ).toBe("Not started, 0 stops");
 
     expect(
       formatMobileV2PreShiftSubtitle({
@@ -143,7 +143,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
         stopCount: 0,
         locale: "ar-SA",
       }),
-    ).toBe("الوردية \u2068لم تبدأ\u2069 - \u2068٠\u2069 محطات");
+    ).toBe("\u2068لم تبدأ\u2069، \u2068٠\u2069 محطات");
 
     expect(
       formatMobileV2PreShiftSubtitle({
@@ -153,7 +153,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
         stopCount: 1,
         locale: "ar-SA",
       }),
-    ).toBe("الوردية \u2068لم تبدأ\u2069 - محطة واحدة");
+    ).toBe("\u2068لم تبدأ\u2069، محطة واحدة");
 
     expect(
       formatMobileV2PreShiftSubtitle({
@@ -163,7 +163,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
         stopCount: 100,
         locale: "ar-AE",
       }),
-    ).toBe("الوردية \u2068لم تبدأ\u2069 - \u2068100\u2069 محطة");
+    ).toBe("\u2068لم تبدأ\u2069، \u2068100\u2069 محطة");
   });
 
   test("shortens a defensive UUID routeDisplayCode instead of leaking it raw", () => {
@@ -172,7 +172,7 @@ describe("formatMobileV2PreShiftSubtitle (#2576)", () => {
       stopCount: 4,
       locale: "en",
     });
-    expect(out).toBe("Shift RUN-4F8C9A - 4 stops");
+    expect(out).toBe("RUN-4F8C9A, 4 stops");
     expect(out).not.toMatch(RAW_UUID_RE);
   });
 });
@@ -397,9 +397,9 @@ describe("MobileV2PreviewScreen live app-bar subtitles omit raw UUIDs (#2576)", 
   });
 
   test.each([
-    ["en-SA", "Shift RT-4f8c9a12 - 12 stops", "Shift RUN-4F8C9A - 3 stops", "Shift active - 0 stops", "Shift not started - 0 stops"],
-    ["ar-SA", "الوردية \u2068RT-4f8c9a12\u2069 - \u2068١٢\u2069 محطة", "الوردية \u2068RUN-4F8C9A\u2069 - \u2068٣\u2069 محطات", "الوردية \u2068نشطة\u2069 - \u2068٠\u2069 محطات", "الوردية \u2068لم تبدأ\u2069 - \u2068٠\u2069 محطات"],
-    ["ar-AE", "الوردية \u2068RT-4f8c9a12\u2069 - \u206812\u2069 محطة", "الوردية \u2068RUN-4F8C9A\u2069 - \u20683\u2069 محطات", "الوردية \u2068نشطة\u2069 - \u20680\u2069 محطات", "الوردية \u2068لم تبدأ\u2069 - \u20680\u2069 محطات"],
+    ["en-SA", "RT-4f8c9a12, 12 stops", "RUN-4F8C9A, 3 stops", "Shift open, 0 stops", "Not started, 0 stops"],
+    ["ar-SA", "\u2068RT-4f8c9a12\u2069، \u2068١٢\u2069 محطة", "\u2068RUN-4F8C9A\u2069، \u2068٣\u2069 محطات", "\u2068الوردية مفتوحة\u2069، \u2068٠\u2069 محطات", "\u2068لم تبدأ\u2069، \u2068٠\u2069 محطات"],
+    ["ar-AE", "\u2068RT-4f8c9a12\u2069، \u206812\u2069 محطة", "\u2068RUN-4F8C9A\u2069، \u20683\u2069 محطات", "\u2068الوردية مفتوحة\u2069، \u20680\u2069 محطات", "\u2068لم تبدأ\u2069، \u20680\u2069 محطات"],
   ] as const)(
     "renders pre-shift subtitle cleanly without raw UUIDs in %s",
     (locale, expectedWithRouteCode, expectedWithUuidRouteOnly, expectedWithUuidShiftOnly, expectedNoShift) => {
