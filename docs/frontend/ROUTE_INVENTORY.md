@@ -151,16 +151,16 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 
 | Route Path | Component | RPCs Called | Loading | Error | Empty | Success | Notes |
 |---|---|---|---|---|---|---|---|
-| `/marketplace/requests` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_requests`. |
-| `/marketplace/requests/new` | `MarketplaceRequestCreatePage` | `ui.me`, `ui.marketplaceRequestKinds`, `ui.marketplaceCreateRequest`, `ui.marketplacePublishRequest` | Y | Y | X | Y | Request-kind schema-driven create flow. |
-| `/marketplace/requests/[id]` | `MarketplaceRequestWorkspacePage` | `ui.marketplaceRequestWorkspace`, `ui.marketplaceOfferLedger`, `ui.executeCommand` | Y | Y | Y | Y | Request detail with counter, award, and release actions. |
+| `/marketplace/requests` | `RequestList` | `ui.listResource("marketplace_requests")`, `ui.listResource("marketplace_offers")`, `ui.marketplaceRequestWorkspace`, `ui.marketplaceRequestRelease`, `ui.marketplaceCancelRequest` | Y | Y | Y | Y | Request list with side panel and bulk actions. |
+| `/marketplace/requests/new` | `RequestForm` | `ui.marketplaceRequestKindCatalog`, `ui.marketplaceVisibilityPolicy`, `ui.marketplaceCreateRequest`, `ui.marketplacePublishRequest` | Y | Y | Y | Y | Request-kind schema-driven create flow. |
+| `/marketplace/requests/[id]` | `RequestScreen` | `ui.marketplaceRequestWorkspace`, `ui.marketplaceAwardOffer`, `ui.marketplaceOfferCounter`, `ui.marketplacePublishRequest`, `ui.marketplaceRequestRelease`, `ui.marketplacePrivatePoolUpsert`, `ui.marketplaceCancelRequest`, `ui.marketplaceRequestReopen` | Y | Y | Y | Y | Compare, award and counter offers; post, close and reopen. |
 | `/marketplace/provider` | `MarketplaceProviderWorkboardPage` | `ui.marketplaceProviderWorkboard`, `ui.marketplaceOfferLedger`, `ui.executeCommand` | Y | Y | Y | Y | Provider-facing offer, award, and availability workspace. |
 | `/marketplace/private-pools` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_private_pools`. |
-| `/marketplace/network` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_participants`. Filtered curated-network browse surface. |
+| `/marketplace/network` | `NetworkList` | `ui.listResource("marketplace_participants")` | Y | Y | Y | Y | Partner list and panel. |
 | `/marketplace/contracts` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_contracts`. |
 | `/marketplace/contracts/[id]` | `MarketplaceContractRoomPage` | `ui.marketplaceContractRoom`, `ui.marketplaceSettlementWorkspace`, `ui.marketplaceDisputeWorkspace`, `ui.executeCommand` | Y | Y | Y | Y | Tenant contract room with work-package and dispute summary. |
 | `/marketplace/settlements` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_settlements`. |
-| `/marketplace/work-packages` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_work_packages`. |
+| `/marketplace/work-packages` | `WorkPackageList` | `ui.listResource("marketplace_work_packages")` | Y | Y | Y | Y | Awarded work list and panel. |
 
 ### Resources
 

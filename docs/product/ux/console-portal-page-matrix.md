@@ -171,16 +171,16 @@ Sources:
 | Workflows queue | `/workflows/queue` | loading, empty, error, denied, stale | Queue of manual review operations. |
 | Workflows queue detail | `/workflows/queue?id=:task_id` | loading, error, denied, stale | Legacy query-based queue detail route retained for compatibility. |
 | Manual review detail | `/workflows/queue/:task_id` | loading, error, denied, stale | Path-based detail route added for deep-link parity with other entity pages. |
-| Marketplace requests | `/marketplace/requests` | loading, empty, error, denied, stale | Marketplace demand board for tenant requesters. |
-| Marketplace request create | `/marketplace/requests/new` | loading, error, denied, submitted | Schema-driven request composer using request-kind registry metadata. |
-| Marketplace request workspace | `/marketplace/requests/:id` | loading, error, denied, stale, submitted | Request detail with release, counter, award, and work-package timeline. |
+| Marketplace requests | `/marketplace/requests` | loading, empty, no match, error, denied | Request list with offer counts, a side panel with the lowest offer, and confirmed bulk sharing and closing of own requests. |
+| Marketplace request create | `/marketplace/requests/new` | loading, no kinds, error, denied, invalid fields, saved but not posted | Form built from the request-kind catalog; saves a draft or posts to a private pool or all partners. `?partner=` preselects a partner. |
+| Marketplace request workspace | `/marketplace/requests/:id` | loading, not found, error, denied, offer changed | Offers side by side with award and counter, contract and work, disputes, history; post, change audience, close, and reopen. |
 | Marketplace provider workboard | `/marketplace/provider` | loading, empty, error, denied, stale, submitted | Provider-facing board for offers, pending awards, availability, and active work packages. |
 | Marketplace private pools | `/marketplace/private-pools` | loading, empty, error, denied, stale, submitted | Preferred provider and pool membership management. |
-| Marketplace network | `/marketplace/network` | loading, empty, error, denied, stale | Curated network browse and eligibility visibility preview. |
+| Marketplace network | `/marketplace/network` | loading, empty, no match, error, denied | Partner list with cities, vehicles, score, and contact panel; starts a request for one partner. |
 | Marketplace contracts | `/marketplace/contracts` | loading, empty, error, denied, stale | Contract list for awarded marketplace work. |
 | Marketplace contract room | `/marketplace/contracts/:id` | loading, error, denied, stale, submitted | Contract room with terms, milestones, dispute entry, and settlement summary. |
 | Marketplace settlements | `/marketplace/settlements` | loading, empty, error, denied, stale, submitted | Internal settlement visibility for tenant-side marketplace work. |
-| Marketplace work packages | `/marketplace/work-packages` | loading, empty, error, denied, stale | Awarded execution bridge from contract to operational work packages. |
+| Marketplace work packages | `/marketplace/work-packages` | loading, empty, no match, error, denied | Awarded work by status, named by its request, with links to the contract and request. |
 | My tasks | `/workflows/tasks` | loading, empty, error, denied | Personal/manual task listing. |
 | Workflow overlaps | `/workflows/overlaps` | loading, empty, error, denied, stale | Overlap/conflict analysis workspace. |
 | Workflow templates | `/workflows/templates` | loading, empty, error, denied | Template list and search/filter. |

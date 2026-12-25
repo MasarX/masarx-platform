@@ -77,9 +77,8 @@ export function useWords() {
           .filter((entry) => typeof entry !== "object")
           .map(value)
           .filter(Boolean);
-        return new Intl.ListFormat(locale, { type: "conjunction" }).format(
-          parts,
-        );
+        // Commas, not "and": an Arabic "and" sticks to a Latin name beside it.
+        return parts.join(locale.startsWith("ar") ? "، " : ", ");
       }
       if (typeof input !== "string") return "";
       if (ISO_DATE.test(input)) return format.date(input);

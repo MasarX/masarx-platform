@@ -76,12 +76,18 @@ export function RequestList() {
   const { kinds } = useCatalog();
   const partners = useNames("marketplace_participants");
   const offers = useOfferCounts(can("marketplace_offers.read"));
-  const [others, setOthers] = React.useState(false);
+  const [requesters, setRequesters] = React.useState<string[]>([]);
   const [bulk, setBulk] = React.useState<{
     action: "share" | "close";
     rows: Row[];
   } | null>(null);
   const [done, setDone] = React.useState("");
+  const own = (row: Row) =>
+    str(row.requester_organization_id) === organization?.id;
+  // An organization outside the network has no name to show here.
+  const others = requesters.some(
+    (id) => id !== organization?.id && partners.name(id),
+  );
   const canWrite = can("marketplace_requests.write");
   const detail = (row: Row) => href(`/marketplace/requests/${str(row.id)}`);
   const kind = (key: unknown) =>
@@ -142,13 +148,9 @@ export function RequestList() {
           sort: { key: "created_at", direction: "desc" },
         }}
         onRows={(rows) => {
-          setOthers(
-            rows.some(
-              (row) => str(row.requester_organization_id) !== organization?.id,
-            ),
-          );
+          setRequesters(rows.map((row) => str(row.requester_organization_id)));
           partners.load(rows.map((row) => row.requester_organization_id));
-          offers.load(rows);
+          offers.load(rows.filter(own));
         }}
         rowId={(row) => str(row.id)}
         title={(row) => str(row.title)}
@@ -260,7 +262,7 @@ export function RequestList() {
             mono: true,
             align: "end",
             value: (row) =>
-              str(row.id) in offers.counts
+              own(row) && str(row.id) in offers.counts
                 ? format.number(offers.counts[str(row.id)])
                 : "",
           },
@@ -357,6 +359,8 @@ function RequestPeek({
   const t = useTranslations("portal.marketplace");
   const words = useWords();
   const { fieldTitle } = useCatalog();
+  const { organization } = usePortal();
+  const own = str(row.requester_organization_id) === organization?.id;
   const workspace = useWorkspace(str(row.id));
   const offers = recs(workspace.data?.offers);
   const live = offers.filter((offer) => str(offer.status) !== "withdrawn");
@@ -392,7 +396,7 @@ function RequestPeek({
           { label: t("columns.closes"), value: closes },
           {
             label: t("columns.offers"),
-            value: workspace.isSuccess ? words.value(live.length) : "",
+            value: workspace.isSuccess && own ? words.value(live.length) : "",
           },
           {
             label: t("requests.lowest"),
