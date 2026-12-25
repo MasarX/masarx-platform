@@ -60,7 +60,7 @@ const messages = {
     // Home work counts (#2322), worded like the Console and Portal home.
     work: {
       title: 'Your work',
-      noCounts: 'There are no counts to show for your role yet.',
+      noCounts: 'Your lists have no counts yet.',
       open: 'Open {page}',
     },
     toolbar: {

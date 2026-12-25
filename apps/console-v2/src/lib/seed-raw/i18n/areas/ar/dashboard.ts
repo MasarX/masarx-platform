@@ -61,7 +61,7 @@ const messages: CatalogShape<typeof English> = {
     // Home work counts (#2322), worded like the Console and Portal home.
     work: {
       title: 'عملك',
-      noCounts: 'لا توجد أعداد لعرضها لدورك بعد.',
+      noCounts: 'لا توجد أعداد في قوائمك بعد.',
       open: 'فتح {page}',
     },
     toolbar: {
