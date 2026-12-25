@@ -38,7 +38,11 @@ export function SettingsUnavailable({
               <ActionLink size="sm" href={href("/settings/request")}>
                 {t("others")}
               </ActionLink>
-            ) : null
+            ) : (
+              <ActionLink size="sm" href={href("/access")}>
+                {t("mine")}
+              </ActionLink>
+            )
           ) : (
             <ActionButton
               size="sm"
@@ -53,7 +57,7 @@ export function SettingsUnavailable({
       >
         <p className="font-medium">{t(denied ? "denied" : "failed")}</p>
         {denied ? <p>{t("deniedNext")}</p> : null}
-        {detail ? <p className="mt-1 text-[13px]">{detail}</p> : null}
+        {detail && !denied ? <p className="mt-1 text-[13px]">{detail}</p> : null}
       </Notice>
     </Screen>
   );

@@ -4,9 +4,6 @@ import { signInWithPassword } from "./utils/auth";
 import { getPortalBasePath } from "./utils/base-paths";
 import {
   openWorkflowTemplateStudioWithDisconnect,
-  wheelZoomWorkflowTemplateFlowCanvas,
-  workflowStepEnabledLabel,
-  workflowStepEditorCloseLabel,
 } from "./utils/workflow-studio";
 import {
   captureFullPageIfEnabled,

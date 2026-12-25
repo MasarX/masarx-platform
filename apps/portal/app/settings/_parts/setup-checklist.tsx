@@ -87,7 +87,7 @@ export function SetupChecklist({
         title={t("title")}
         sub={
           <span data-testid={`${PREFIX}-scope`}>
-            {words.scope(scopeType, scopeLabel)}
+            {scopeLabel ?? words.scope(scopeType)}
           </span>
         }
       />
@@ -172,7 +172,7 @@ export function SetupChecklist({
                   <ActionLink
                     href={href(fix.path)}
                     kind={index === 0 && item.notes.length ? "main" : "line"}
-                    aria-label={t("openNamed", {
+                    aria-label={t(item.key === "settings" ? "changeNamed" : "openNamed", {
                       name: t(`items.${item.key}.title`),
                     })}
                   >
@@ -267,7 +267,7 @@ export function SetupUnavailable({
       >
         <p className="font-medium">{t(`unavailable.${reason}`)}</p>
         <p>{t(`unavailable.${reason}Next`)}</p>
-        {detail ? <p className="mt-1 text-[13px]">{detail}</p> : null}
+        {detail && reason !== "denied" ? <p className="mt-1 text-[13px]">{detail}</p> : null}
       </Notice>
     </Screen>
   );

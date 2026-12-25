@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useTranslations } from "next-intl";
+import * as React from "react";
+import { useLocale, useTranslations } from "next-intl";
 import {
   ActionLink,
   Chip,
@@ -12,12 +13,12 @@ import {
   type Tone,
 } from "../../_kit";
 import { Workbench } from "../../_kit/client";
+import { areaKey } from "../../access/_parts/access-model";
 import { useAccessWords } from "../../access/_parts/use-access-words";
 
 export type ActionRow = {
   key: string;
   label: string;
-  description: string;
   state: "allowed" | "noPermission" | "noRead" | "unknown" | "elsewhere";
   href: string;
   needs: string;
@@ -37,7 +38,7 @@ const TONES: Record<ActionRow["state"], Tone> = {
 
 /** Every action the product knows, whether this person can start it here, and what it needs. */
 export function ActionList({
-  rows,
+  rows: given,
   failed,
   registryFailed,
 }: {
@@ -46,8 +47,32 @@ export function ActionList({
   registryFailed: boolean;
 }) {
   const t = useTranslations("portal.settings.actionList");
+  const locale = useLocale();
   const words = useAccessWords();
   const router = useRouter();
+  const area = (row: ActionRow) => words.area(areaKey(row.needs));
+  // The server names actions in English and by their inner parts; ours are plain and in both languages.
+  const rows = React.useMemo(
+    () =>
+      given
+        .map((row) => {
+          const name = `names.${row.key.replaceAll(".", "_")}`;
+          return t.has(name) ? { ...row, label: t(name) } : row;
+        })
+        // Two server actions that open the same form are one action to a person.
+        .filter(
+          (row, index, all) =>
+            !row.href ||
+            all.findIndex(
+              (other) =>
+                other.href === row.href &&
+                other.label === row.label &&
+                other.state === row.state,
+            ) === index,
+        )
+        .sort((a, b) => a.label.localeCompare(b.label, locale)),
+    [given, locale, t],
+  );
   const status = (row: ActionRow) => ({
     label: t(`states.${row.state}`),
     tone: TONES[row.state],
@@ -84,7 +109,7 @@ export function ActionList({
         rowId={(row) => row.key}
         title={(row) => row.label}
         status={status}
-        sub={(row) => row.description}
+        sub={area}
         views={[
           {
             key: "mine",
@@ -110,7 +135,7 @@ export function ActionList({
             sortable: true,
             width: "32%",
           },
-          { key: "description", label: t("columns.does"), width: "42%" },
+          { key: "area", label: t("columns.area"), width: "36%", cell: area },
           {
             key: "state",
             label: t("columns.state"),
@@ -129,7 +154,6 @@ export function ActionList({
         ]}
         panel={(row) => (
           <>
-            {row.description ? <p>{row.description}</p> : null}
             {row.state === "allowed" ? (
               <ActionLink kind="main" href={row.href}>
                 {t("open")}
@@ -164,7 +188,7 @@ export function ActionList({
             />
           </>
         )}
-        empty={t("empty")}
+        empty={rows.length ? t("noneYours") : t("empty")}
         testId="portal-commands-table"
       />
     </Screen>
