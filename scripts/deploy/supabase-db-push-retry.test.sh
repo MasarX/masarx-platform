@@ -54,6 +54,8 @@ check() {
   local first_status=${5:-23} second_status=${6:-0} log_dir=${7:-$work} status=0 output warnings
   : > calls
   : > waited
+  # The deploy starts each push with an empty log and appends to it.
+  rm -f "$log_dir/db-push.log"
   output=$(env -i PATH="$PATH" FIRST_STATUS="$first_status" SECOND_STATUS="$second_status" \
     DEPLOY_ENV="${DEPLOY_ENV:-dev}" DEPLOY_RETRY_HELPER="$helper" \
     bash --noprofile --norc push.sh ./cli "$log_dir" 2>&1) || status=$?
