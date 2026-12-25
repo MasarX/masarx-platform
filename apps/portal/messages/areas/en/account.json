@@ -78,6 +78,7 @@
     "enabled": "Send shipment status updates",
     "url": "Address that receives them",
     "signInRemoved": "The sign-in your delivery company set up belongs to the old address and will be removed.",
+    "urlHidden": "Your delivery company set the address at {host}. Write a new one only to replace it.",
     "which": "Which statuses",
     "modes": {
       "all": "All statuses",
@@ -155,6 +156,8 @@
     "invalid_statuses": "Choose at least one status.",
     "too_many_tests": "Too many tests in the last hour. Try again later.",
     "delivery_not_found": "This update was not found.",
-    "not_failed": "Only a failed update can be sent again."
+    "not_failed": "Only a failed update can be sent again.",
+    "already_sent": "This update was already sent again.",
+    "turned_off": "Turn status updates on first."
   }
 }

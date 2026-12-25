@@ -81,6 +81,8 @@ const messages: CatalogShape<typeof English> = {
       too_many_tests: 'أُرسلت تجارب كثيرة خلال الساعة الماضية. حاول لاحقًا.',
       delivery_not_found: 'لم نجد هذا التحديث.',
       not_failed: 'يمكن إعادة إرسال التحديث الفاشل فقط.',
+      already_sent: 'أُعيد إرسال هذا التحديث من قبل.',
+      turned_off: 'فعّل تحديثات الحالة لهذا العميل أولًا.',
     },
   },
 };

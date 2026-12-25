@@ -114,6 +114,8 @@ const UPDATES = {
   client_updates_read_v1: {
     enabled: true,
     url: "https://hooks.example.test/a",
+    url_host: "hooks.example.test",
+    url_hidden: false,
     status_mode: "all",
     statuses: [],
     status_options: ["delivered", "in_transit"],
@@ -343,6 +345,31 @@ describe("status updates to the client's system", () => {
         },
       ]),
     );
+  });
+
+  test("names only the server of an address the delivery company set, and keeps it", async () => {
+    const rpc = await show(
+      <StatusUpdates />,
+      {
+        ...UPDATES,
+        client_updates_read_v1: {
+          ...UPDATES.client_updates_read_v1,
+          url: null,
+          url_hidden: true,
+        },
+      },
+      { locale: "ar" },
+    );
+    const url = await screen.findByLabelText("العنوان الذي يستقبلها");
+    expect(url).toHaveValue("");
+    expect(screen.getByText(/hooks\.example\.test/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "إرسال تجربة" })).toBeEnabled();
+    await userEvent.click(screen.getByLabelText(/إرسال التغييرات/));
+    await userEvent.click(screen.getByTestId("portal-updates-save"));
+    await waitFor(() =>
+      expect(sent(rpc, "client_updates_save_v1")).toHaveLength(1),
+    );
+    expect(sent(rpc, "client_updates_save_v1")[0].url).toBeUndefined();
   });
 
   test("shows a new key once, sends a test and sends a failed update again", async () => {

@@ -78,6 +78,8 @@ const messages = {
       too_many_tests: 'Too many tests in the last hour. Try again later.',
       delivery_not_found: 'This update was not found.',
       not_failed: 'Only a failed update can be sent again.',
+      already_sent: 'This update was already sent again.',
+      turned_off: 'Turn status updates on for this client first.',
     },
   },
 };

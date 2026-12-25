@@ -30,7 +30,10 @@ import { useRefusal } from "./refusal";
 
 type Settings = {
   enabled: boolean;
+  /** Null while `url_hidden`: the delivery company set the address, so only its server name comes along. */
   url: string | null;
+  url_host: string | null;
+  url_hidden: boolean;
   status_mode: string;
   statuses: string[];
   status_options: string[];
@@ -97,6 +100,7 @@ function Updates() {
                 key={JSON.stringify([
                   settings.data.enabled,
                   settings.data.url,
+                  settings.data.url_host,
                   settings.data.status_mode,
                   settings.data.statuses,
                   settings.data.internal_changes,
@@ -106,7 +110,7 @@ function Updates() {
             }
             side={<SigningKey settings={settings.data} />}
           />
-          <Deliveries canTest={Boolean(settings.data.url)} />
+          <Deliveries canTest={Boolean(settings.data.url_host)} />
         </>
       ) : settings.isError ? (
         <Notice
@@ -154,7 +158,10 @@ function SettingsForm({ settings }: { settings: Settings }) {
     setSaved(false);
     setError(null);
   };
-  const badUrl = (form.enabled || form.url !== "") && !isHttps(form.url);
+  // The stored address stays when the person does not write a new one.
+  const keepsHidden = settings.url_hidden && form.url === "";
+  const badUrl =
+    !keepsHidden && (form.enabled || form.url !== "") && !isHttps(form.url);
   const noStatus = form.status_mode !== "all" && form.statuses.length === 0;
   const changed = JSON.stringify(form) !== JSON.stringify(initial);
   const losesSignIn = settings.operator_sign_in && form.url !== initial.url;
@@ -175,6 +182,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
       await createUiClient().rpc("client_updates_save_v1", {
         p_args: {
           ...form,
+          url: keepsHidden ? undefined : form.url,
           statuses: form.status_mode === "all" ? [] : form.statuses,
         },
       });
@@ -210,7 +218,13 @@ function SettingsForm({ settings }: { settings: Settings }) {
           htmlFor="updates-url"
           label={t("url")}
           error={checked && badUrl ? all("refusals.invalid_url") : undefined}
-          hint={losesSignIn ? t("signInRemoved") : undefined}
+          hint={
+            losesSignIn
+              ? t("signInRemoved")
+              : settings.url_hidden
+                ? t("urlHidden", { host: settings.url_host ?? "" })
+                : undefined
+          }
         >
           <input
             type="url"

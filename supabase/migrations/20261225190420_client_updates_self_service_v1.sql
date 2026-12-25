@@ -82,13 +82,41 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION public.client_updates_enqueue_v1(public.clients, JSONB, JSONB, UUID, JSONB) FROM PUBLIC, anon, authenticated, service_role;
 
-CREATE FUNCTION public.client_updates_policy_v1(p_client public.clients, p_sender_id UUID DEFAULT NULL)
+-- The settings one update of this client uses, looked up from the same sender and source as when it was first sent.
+-- A sender or source that no longer exists is left out, so the client's own settings apply.
+CREATE FUNCTION public.client_updates_policy_v1(p_client public.clients, p_sender_id UUID DEFAULT NULL, p_source_id UUID DEFAULT NULL)
 RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
   SELECT COALESCE((SELECT r.value FROM public.resolve_settings_row_from_context('client_webhook_policy',
     jsonb_strip_nulls(jsonb_build_object('organization_id', p_client.organization_id, 'client_id', p_client.id,
-      'sender_id', p_sender_id))) r LIMIT 1), '{}'::jsonb);
+      'sender_id', (SELECT s.id FROM public.senders s WHERE s.id = p_sender_id AND s.client_id = p_client.id),
+      'webhook_source_id', (SELECT ws.id FROM public.webhook_sources ws
+        WHERE ws.id = p_source_id AND ws.organization_id = p_client.organization_id)))) r LIMIT 1), '{}'::jsonb);
 $function$;
-REVOKE ALL ON FUNCTION public.client_updates_policy_v1(public.clients, UUID) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.client_updates_policy_v1(public.clients, UUID, UUID) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE FUNCTION public.client_updates_on_v1(p_policy JSONB)
+RETURNS BOOLEAN LANGUAGE sql IMMUTABLE SET search_path TO public, pg_temp AS $function$
+  SELECT p_policy->'enabled' IS NOT DISTINCT FROM 'true'::jsonb AND COALESCE(p_policy#>>'{filter,mode}', '') <> 'none';
+$function$;
+REVOKE ALL ON FUNCTION public.client_updates_on_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
+
+-- Recognizes an address without storing it twice. The mark stops matching as soon as anybody else changes the address.
+CREATE FUNCTION public.client_updates_address_mark_v1(p_client_id UUID, p_url TEXT)
+RETURNS TEXT LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog, pg_temp AS $function$
+  SELECT encode(sha256(convert_to(p_client_id || ' ' || p_url, 'UTF8')), 'hex');
+$function$;
+REVOKE ALL ON FUNCTION public.client_updates_address_mark_v1(UUID, TEXT) FROM PUBLIC, anon, authenticated, service_role;
+
+-- What an update holds when the client turned it on: named fields of the client's own shipment. A partner's raw message
+-- can also hold driver details, internal addresses and keys, so only an operator can choose to pass that on.
+CREATE FUNCTION public.client_updates_payload_v1(p_client_id UUID, p_shipment_id UUID, p_status TEXT, p_previous TEXT, p_occurred_at TIMESTAMPTZ)
+RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+  SELECT jsonb_build_object('event', 'shipment.status_changed', 'event_id', gen_random_uuid(), 'occurred_at', COALESCE(p_occurred_at, now()),
+    'shipment', jsonb_build_object('id', s.id, 'tracking_number', s.tracking_number,
+      'client_reference_number', s.client_reference_number, 'status', p_status, 'previous_status', p_previous))
+    FROM public.shipments s WHERE s.id = p_shipment_id AND s.client_id = p_client_id;
+$function$;
+REVOKE ALL ON FUNCTION public.client_updates_payload_v1(UUID, UUID, TEXT, TEXT, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated, service_role;
 
 -- The keys the sender signs one call with: the current key, and for one day the key it replaced.
 CREATE FUNCTION public.client_updates_signing_secrets_v1(p_job_id UUID)
@@ -113,7 +141,7 @@ DECLARE
 BEGIN
   SELECT * INTO v_client FROM public.clients WHERE id = NEW.client_id;
   v_policy := public.client_updates_policy_v1(v_client, NEW.sender_id);
-  IF v_policy->'enabled' IS DISTINCT FROM 'true'::jsonb OR v_policy->'internal_changes' IS DISTINCT FROM 'true'::jsonb THEN
+  IF NOT public.client_updates_on_v1(v_policy) OR v_policy->'internal_changes' IS DISTINCT FROM 'true'::jsonb THEN
     RETURN NULL;
   END IF;
   v_listed := EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(v_policy#>'{filter,statuses}', '[]'::jsonb)) s(v)
@@ -127,10 +155,8 @@ BEGIN
       AND oc.created_at = now() AND COALESCE(oc.context->>'source', '') <> 'client_updates') THEN
     RETURN NULL;
   END IF;
-  PERFORM public.client_updates_enqueue_v1(v_client, v_policy, jsonb_build_object(
-      'event', 'shipment.status_changed', 'event_id', gen_random_uuid(), 'occurred_at', COALESCE(NEW.status_updated_at, now()),
-      'shipment', jsonb_build_object('id', NEW.id, 'tracking_number', NEW.tracking_number,
-        'client_reference_number', NEW.client_reference_number, 'status', NEW.status, 'previous_status', OLD.status)),
+  PERFORM public.client_updates_enqueue_v1(v_client, v_policy,
+    public.client_updates_payload_v1(NEW.client_id, NEW.id, NEW.status, OLD.status, NEW.status_updated_at),
     NEW.id, jsonb_build_object('source', 'client_updates', 'canonical_status', NEW.status, 'sender_id', NEW.sender_id));
   RETURN NULL;
 EXCEPTION WHEN OTHERS THEN
@@ -155,12 +181,19 @@ DECLARE
   v_client public.clients := public.client_updates_client_v1(NULLIF(p_args->>'client_id', '')::uuid, FALSE);
   v_policy JSONB := public.client_updates_policy_v1(v_client);
   v_key public.client_update_signing_keys;
+  v_url TEXT := v_policy->>'url';
+  -- An address the operator set can carry a key in its path or query. The client sees the server name only.
+  v_hidden BOOLEAN := v_url IS NOT NULL AND public.current_user_scope_type() = 'client'
+    AND v_policy->'self_service' IS DISTINCT FROM
+      jsonb_build_object('by', 'client', 'address', public.client_updates_address_mark_v1(v_client.id, v_url));
 BEGIN
   SELECT * INTO v_key FROM public.client_update_signing_keys WHERE client_id = v_client.id;
   RETURN jsonb_build_object(
     'client_id', v_client.id,
-    'enabled', v_policy->'enabled' IS NOT DISTINCT FROM 'true'::jsonb AND COALESCE(v_policy#>>'{filter,mode}', '') <> 'none',
-    'url', v_policy->>'url',
+    'enabled', public.client_updates_on_v1(v_policy),
+    'url', CASE WHEN NOT v_hidden THEN v_url END,
+    'url_host', lower(substring(v_url FROM '^[A-Za-z]+://(?:[^/?#@]*@)?([^/?#:@]+)')),
+    'url_hidden', v_hidden,
     'status_mode', COALESCE(NULLIF(v_policy#>>'{filter,mode}', ''), 'all'),
     'statuses', COALESCE(v_policy#>'{filter,statuses}', '[]'::jsonb),
     'status_options', (SELECT COALESCE(jsonb_agg(lv.value ORDER BY lv.sort_order, lv.value), '[]'::jsonb)
@@ -180,7 +213,9 @@ RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, exten
 DECLARE
   v_client public.clients;
   v_policy JSONB;
-  v_url TEXT := NULLIF(btrim(p_args->>'url'), '');
+  v_stored TEXT;
+  v_url TEXT := btrim(p_args->>'url');
+  v_mark TEXT;
   v_mode TEXT := COALESCE(p_args->>'status_mode', 'all');
   v_statuses JSONB := COALESCE(p_args->'statuses', '[]'::jsonb);
   v_enabled BOOLEAN := COALESCE((p_args->>'enabled')::boolean, FALSE);
@@ -190,7 +225,10 @@ BEGIN
   END IF;
   v_client := public.client_updates_client_v1(NULLIF(p_args->>'client_id', '')::uuid, TRUE);
   v_policy := public.client_updates_policy_v1(v_client);
-  IF (v_enabled AND v_url IS NULL) OR (v_url IS NOT NULL
+  v_stored := v_policy->>'url';
+  -- Without an address in the request the stored one stays, which the page may not have been shown in full.
+  v_url := CASE WHEN v_url IS NULL THEN v_stored ELSE NULLIF(v_url, '') END;
+  IF (v_enabled AND v_url IS NULL) OR (v_url IS NOT NULL AND (v_enabled OR v_url IS DISTINCT FROM v_stored)
      AND (length(v_url) > 2000 OR v_url !~* '^https://' OR NOT public.outbound_url_allowed_v1(v_url))) THEN
     RAISE EXCEPTION 'client_updates:invalid_url' USING ERRCODE = '22023';
   END IF;
@@ -203,8 +241,19 @@ BEGIN
 
   -- The operator's sign-in and headers were given to one address. A new address starts without them,
   -- so nobody can collect them by changing where updates go.
-  IF v_url IS DISTINCT FROM v_policy->>'url' THEN
-    v_policy := v_policy - 'auth' || '{"headers":{"content-type":"application/json"}}'::jsonb;
+  v_mark := public.client_updates_address_mark_v1(v_client.id, v_url);
+  IF v_url IS DISTINCT FROM v_stored THEN
+    v_policy := v_policy - 'auth' - 'self_service' || '{"headers":{"content-type":"application/json"},"payload":{"mode":"shipment_fields"}}'::jsonb
+      || CASE WHEN v_url IS NULL THEN '{}'::jsonb
+           ELSE jsonb_build_object('self_service', jsonb_build_object('by', 'client', 'address', v_mark)) END;
+  ELSIF v_policy#>>'{self_service,address}' IS DISTINCT FROM v_mark THEN
+    -- The operator's address. If the operator already sent updates there, they keep the operator's format, also after
+    -- a pause. If the client is the one who turns them on, they hold the named shipment fields.
+    v_policy := v_policy - 'self_service' || CASE
+      WHEN public.client_updates_on_v1(v_policy) THEN jsonb_build_object('self_service', jsonb_build_object('by', 'operator', 'address', v_mark))
+      WHEN v_enabled THEN '{"payload":{"mode":"shipment_fields"}}'::jsonb ELSE '{}'::jsonb END;
+  ELSIF v_policy#>>'{self_service,by}' = 'client' THEN
+    v_policy := v_policy || '{"payload":{"mode":"shipment_fields"}}'::jsonb;
   END IF;
   v_policy := '{"version":1,"method":"POST"}'::jsonb || (v_policy - 'url')
     || jsonb_strip_nulls(jsonb_build_object('url', v_url)) || jsonb_build_object('enabled', v_enabled,
@@ -272,38 +321,61 @@ BEGIN
 END;
 $function$;
 
--- A retry is a new delivery of the same content to the current address, so the failed one stays on record.
+-- A retry is a new delivery of the same update to the current address, so the failed one stays on record. It goes where
+-- updates of the same sender and source go now, and never twice.
 CREATE FUNCTION public.client_updates_retry_v1(p_args JSONB)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
 DECLARE
   v_client public.clients := public.client_updates_client_v1(NULLIF(p_args->>'client_id', '')::uuid, TRUE);
+  v_delivery UUID := NULLIF(p_args->>'delivery_id', '')::uuid;
+  v_first UUID;
   v_call public.outbound_calls;
-  v_open UUID;
+  v_policy JSONB;
+  v_body JSONB;
   v_id UUID;
 BEGIN
+  -- The first delivery and its copies share one lock, so two of them cannot be sent again at the same time.
+  SELECT COALESCE(NULLIF(oc.context->>'retry_of', '')::uuid, oc.id) INTO v_first FROM public.outbound_calls oc
+   WHERE oc.id = v_delivery AND oc.target_type = 'client' AND oc.target_id = v_client.id AND oc.call_type = 'client_webhook';
+  PERFORM 1 FROM public.outbound_calls oc WHERE oc.id = v_first AND oc.target_type = 'client' AND oc.target_id = v_client.id FOR UPDATE;
   SELECT * INTO v_call FROM public.outbound_calls oc
-   WHERE oc.id = NULLIF(p_args->>'delivery_id', '')::uuid AND oc.target_type = 'client' AND oc.target_id = v_client.id
-     AND oc.call_type = 'client_webhook' FOR UPDATE;
+   WHERE oc.id = v_delivery AND oc.target_type = 'client' AND oc.target_id = v_client.id AND oc.call_type = 'client_webhook' FOR UPDATE;
   IF v_call.id IS NULL THEN
     RAISE EXCEPTION 'client_updates:delivery_not_found' USING ERRCODE = '42501';
   END IF;
   IF NOT (v_call.status = 'permanently_failed' OR (v_call.status = 'failed' AND v_call.retry_count >= v_call.max_retries)) THEN
     RAISE EXCEPTION 'client_updates:not_failed' USING ERRCODE = '23514';
   END IF;
-  -- Pressing the button twice sends once.
-  SELECT oc.id INTO v_open FROM public.outbound_calls oc
-   WHERE oc.target_type = 'client' AND oc.target_id = v_client.id AND oc.context->>'retry_of' = v_call.id::text
-     AND oc.status <> 'permanently_failed' AND NOT (oc.status = 'failed' AND oc.retry_count >= oc.max_retries) LIMIT 1;
-  IF v_open IS NOT NULL THEN
-    RETURN jsonb_build_object('ok', TRUE, 'delivery_id', v_open, 'idempotent_no_op', TRUE);
+  IF EXISTS (SELECT 1 FROM public.outbound_calls oc
+     WHERE oc.target_type = 'client' AND oc.target_id = v_client.id AND oc.id <> v_call.id
+       AND (oc.id = v_first OR oc.context->>'retry_of' IN (v_first::text, v_call.id::text))
+       AND oc.status NOT IN ('permanently_failed', 'skipped') AND NOT (oc.status = 'failed' AND oc.retry_count >= oc.max_retries)) THEN
+    RAISE EXCEPTION 'client_updates:already_sent' USING ERRCODE = '23514';
   END IF;
-  v_id := public.client_updates_enqueue_v1(v_client,
-    public.client_updates_policy_v1(v_client, NULLIF(v_call.context->>'sender_id', '')::uuid), v_call.body, v_call.shipment_id,
-    jsonb_strip_nulls(jsonb_build_object('retry_of', v_call.id, 'source', v_call.context->'source', 'is_test', v_call.context->'is_test',
-      'canonical_status', v_call.context->'canonical_status', 'sender_id', v_call.context->'sender_id')));
+
+  v_policy := public.client_updates_policy_v1(v_client,
+    COALESCE(NULLIF(v_call.context->>'sender_id', '')::uuid, (SELECT s.sender_id FROM public.shipments s WHERE s.id = v_call.shipment_id)),
+    NULLIF(v_call.context->>'webhook_source_id', '')::uuid);
+  IF NOT public.client_updates_on_v1(v_policy) THEN
+    RAISE EXCEPTION 'client_updates:turned_off' USING ERRCODE = '23514';
+  END IF;
+  -- A partner message that failed at the operator's address is not passed on to an address the client chose since.
+  v_body := v_call.body;
+  IF v_policy#>>'{payload,mode}' = 'shipment_fields' AND v_call.context->>'source' IS DISTINCT FROM 'client_updates'
+     AND v_call.context->'shipment_fields' IS DISTINCT FROM 'true'::jsonb THEN
+    v_body := public.client_updates_payload_v1(v_client.id, v_call.shipment_id, v_call.context->>'canonical_status', NULL, v_call.created_at);
+    IF v_body IS NULL THEN
+      RAISE EXCEPTION 'client_updates:delivery_not_found' USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  v_id := public.client_updates_enqueue_v1(v_client, v_policy, v_body, v_call.shipment_id,
+    jsonb_strip_nulls(jsonb_build_object('retry_of', v_first, 'source', v_call.context->'source', 'is_test', v_call.context->'is_test',
+      'canonical_status', v_call.context->'canonical_status', 'sender_id', v_call.context->'sender_id',
+      'webhook_source_id', v_call.context->'webhook_source_id',
+      'shipment_fields', CASE WHEN v_body IS DISTINCT FROM v_call.body THEN 'true'::jsonb ELSE v_call.context->'shipment_fields' END)));
   PERFORM public.client_updates_log_v1(v_client, 'webhook_routing', 'client_updates_retry_v1', 'enqueued',
     jsonb_build_object('delivery_id', v_id, 'retry_of', v_call.id));
-  RETURN jsonb_build_object('ok', TRUE, 'delivery_id', v_id, 'idempotent_no_op', FALSE);
+  RETURN jsonb_build_object('ok', TRUE, 'delivery_id', v_id);
 END;
 $function$;
 
