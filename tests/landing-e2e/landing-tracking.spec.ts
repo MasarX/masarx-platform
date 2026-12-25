@@ -152,7 +152,7 @@ test.describe("landing tracking", () => {
           Object.assign(window, {
             turnstile: {
               render: (_host: unknown, options: { callback: (token: string) => void }) => {
-                window.setTimeout(() => options.callback("quick-token"), 50);
+                queueMicrotask(() => options.callback("quick-token"));
                 return "widget-quick";
               },
               reset: () => undefined,
