@@ -16,6 +16,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Platform scope | A platform-scoped identity can read shipments and shipment actions across the organizations in the fixture. Individual operations still apply their capability or role checks. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 | Client scope | The signed-in client sees its shipments, recipients and shipment actions. Another client's shipments and recipients are excluded, including those in the same tenant. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 | Sender scope | The signed-in sender sees its shipments and their linked recipients, origin and destination addresses and shipment actions. The fixture excludes another sender's linked rows. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
+| Shipment recipient | `shipment_set_recipient_v1` needs `shipments.write` and the caller's shipment scope, plus `recipients.write` to create a recipient. It refuses `anon`, recipients of another tenant or client, recipients a sender cannot see, and shipments locked for amendment. | [Shipment recipient pgTAP][shipment-recipient] |
 
 ## Operational data and privileged callers
 
@@ -84,6 +85,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [scope-matrix]: ../../supabase/tests/pgtap/0zb_rls_access_scope_matrix.sql
 [sensitive-rls]: ../../tests/integration/rls-sensitive-configs.test.js
 [shipment-acl]: ../../supabase/tests/pgtap/rls_shipments.sql
+[shipment-recipient]: ../../supabase/tests/pgtap/0zz_shipment_set_recipient_v1.sql
 [shipment-rls]: ../../tests/integration/rls-policies.test.js
 [storage-keys]: ../../supabase/tests/pgtap/0zz_canonical_storage_keys_v1.sql
 [storage-policies]: ../../supabase/tests/pgtap/014_storage_policies.sql
