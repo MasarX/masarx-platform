@@ -53,6 +53,8 @@ CREATE TEMP TABLE definer_permission_no_check (
 );
 
 INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
+  ('api.check_my_plan_entitlement_v1(text)',
+   'Says only whether the plan of the caller''s own organization allows one entitlement.'),
   ('public.current_user_org_id()',
    'Reads only the organization of the caller identified by authenticated claims.'),
   ('public.current_user_scope_type()',

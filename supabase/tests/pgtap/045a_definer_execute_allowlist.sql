@@ -14,6 +14,23 @@ CREATE TEMP TABLE definer_execute_allowlist (
 
 -- A role reachable through PUBLIC or role membership is an EXECUTE grant here.
 INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
+  ('api.check_my_plan_entitlement_v1(text)', '{authenticated}', 'reviewed: answers yes or no for the caller''s own organization', 'postgres'),
+  ('api.saas_admin_organization_v1(uuid)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
+  ('api.saas_admin_overview_v1()', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
+  ('api.saas_assign_plan_v1(jsonb)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
+  ('api.saas_billing_overview_v1()', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
+  ('api.saas_change_plan_v1(uuid,text,integer)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
+  ('api.saas_end_subscription_v1(uuid,text)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
+  ('api.saas_payment_method_v1(text,uuid,text)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
+  ('api.saas_plan_change_quote_v1(uuid,text)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
+  ('api.saas_report_payment_v1(uuid,text)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
+  ('api.saas_review_invoice_v1(uuid,text,text)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
+  ('api.saas_save_agreed_limits_v1(uuid,jsonb,text)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
+  ('api.saas_save_billing_profile_v1(jsonb)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
+  ('api.saas_save_billing_settings_v1(jsonb,boolean)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
+  ('api.saas_save_plan_v1(jsonb)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
+  ('api.saas_set_cancellation_v1(boolean,text)', '{authenticated}', 'reviewed: saas_billing capability on the caller''s own organization', 'postgres'),
+  ('api.saas_set_plan_state_v1(uuid,text)', '{authenticated}', 'reviewed: platform scope and saas_plans capability', 'postgres'),
   ('api.acknowledge_ops_alert_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.add_support_tag_v1(jsonb)', '{authenticated}', 'reviewed: Console V2 tag editor via apps/console-v2/src/modules/support/cases.tsx (support.write)', 'unverified'),
   ('api.adjust_api_gateway_rate_limit_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),

@@ -81,6 +81,8 @@ const messages: CatalogShape<typeof English> = {
       '/platform/config': 'الإعدادات',
       '/platform/access': 'التحكم في الوصول',
       '/platform/organizations': 'المنظّمات',
+      '/platform/subscription': 'الباقة والفوترة',
+      '/platform/plans': 'الباقات والاشتراكات',
       '/platform/onboarding-readiness': 'جاهزية التهيئة',
       '/platform/mobile-policy': 'سياسة الجوّال',
       '/platform/labels': 'مصمّم الملصقات والقوالب',
