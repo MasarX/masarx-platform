@@ -467,7 +467,7 @@ function ChipFromLookup({ category, value }: { category: string; value: unknown 
 
 // ---------- CSV export helpers (port of exportSelectionCsv + table exportCsv) ----------
 
-function csvCell(v: unknown): string {
+export function csvCell(v: unknown): string {
   if (v == null) return '';
   const s = String(v);
   if (s.includes(',') || s.includes('"') || s.includes('\n')) {
@@ -476,7 +476,7 @@ function csvCell(v: unknown): string {
   return s;
 }
 
-function downloadCsv(filename: string, csv: string): void {
+export function downloadCsv(filename: string, csv: string): void {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

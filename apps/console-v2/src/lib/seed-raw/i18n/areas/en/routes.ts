@@ -89,6 +89,7 @@ const messages = {
       '/platform/auth-email': 'Auth email policy',
       '/platform/release-proof': 'Release proof',
       '/platform/commands': 'Commands',
+      '/platform/records': 'All records',
       '/platform/alerts': 'Alerts',
       '/platform/feature-flags': 'Feature flags',
       '/support/cases': 'Support cases',
