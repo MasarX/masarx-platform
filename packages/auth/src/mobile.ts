@@ -206,6 +206,8 @@ export function createMobileClient(params: MobileClientParams) {
       detectSessionInUrl: false,
     },
     global: {
+      // The audit trail names the app from this header.
+      headers: { "x-client-info": "fieldops" },
       fetch: createMobileFetch(params.onRequestFailure, params.getTraceContext, params.onRequestTrace),
     },
   });
