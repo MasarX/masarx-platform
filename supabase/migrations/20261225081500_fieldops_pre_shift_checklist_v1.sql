@@ -201,7 +201,7 @@ BEGIN
     IF v_value IS DISTINCT FROM v_row.value THEN
       PERFORM public.upsert_settings_value_v1(
         'mobile_pre_shift_gate_policy', v_row.scope_type, v_row.scope_id, v_value,
-        'migration:20261224090500_fieldops_pre_shift_checklist_v1.sql',
+        'migration:20261225081500_fieldops_pre_shift_checklist_v1.sql',
         COALESCE(v_row.schema_version, 1),
         'Add the vehicle and safety checklist and Arabic cleaning labels'
       );
