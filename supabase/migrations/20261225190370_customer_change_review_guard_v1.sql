@@ -1,7 +1,8 @@
 -- A customer change request is decided only while it is open, and a staff comment never becomes the client's reason.
 -- The current definition with two changes: a request closed or canceled without a decision answers request_closed,
 -- and the comment of an approval that did not work is kept in the staff event instead of review_reason.
--- The prior release keeps working: signature and grants are unchanged, and repeated decisions answer as before.
+-- The prior release keeps working: the signature is unchanged and repeated decisions answer as before. The unused
+-- EXECUTE for anon is removed; the function always refused it.
 BEGIN;
 SET LOCAL search_path TO public, workflow_handlers, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';

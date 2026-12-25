@@ -721,7 +721,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.public_tracking_config_v1()', '{authenticated}', 'audit-static: read-only whitelisted config', 'postgres'),
   ('public.public_tracking_create_reviewer_task_v1(uuid,uuid,jsonb,jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.public_tracking_emit_support_message_v1(uuid,uuid,text,text,text,text,jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
-  ('public.public_tracking_review_request_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.public_tracking_review_request_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.public_tracking_shipment_snapshot_v1(uuid,uuid)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.public_tracking_submit_request_v2(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.public_tracking_sync_active_route_stops_v1(jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
