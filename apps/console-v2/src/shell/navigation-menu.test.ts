@@ -30,6 +30,7 @@ const FORWARDS = new Set<RoutePath>(['/network/hubs', '/workflows/queue', '/insi
 const NO_SINGLE_CHECK: Partial<Record<RoutePath, string>> = {
   '/': 'open to everybody who signed in',
   '/platform/records': 'every list checks its own capability',
+  '/platform/releases': 'everybody reads the published notes; publishing checks feature_flags.write',
 };
 
 const load = (items: unknown[]) => {

@@ -86,7 +86,7 @@ import { ShipmentFields } from './shipment-fields';
 import { ShipmentReturnButton } from './shipment-return-button';
 import { ServiceTypeText, ShipmentOverview, ShipmentSections, type ShipmentSection } from './shipment-panel';
 import type { CreatedShipment } from './shipment-create';
-import { asRecord, compactReference, compactReferenceToken, firstText } from './shipment-display';
+import { asRecord, compactReference, compactReferenceToken, firstText, isPermissionDeniedError } from './shipment-display';
 import { isShipmentRisk } from './shipment-risk';
 import { isLowRating, LOW_RATINGS_VIEW, LowRatingsBar, RatingChip, useShipmentRatings } from './shipment-ratings';
 import { supportCaseFollowUpHref } from '@/lib/support-case-prefill';
@@ -345,14 +345,6 @@ export function resolveShipmentFocus(search: string, hash: string): string | nul
 
   const query = hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '';
   return new URLSearchParams(query).get('focus');
-}
-
-export function isPermissionDeniedError(error: unknown): boolean {
-  // Postgres 42501 and the seed adapter's fail-closed registry gate also arrive as a bare code.
-  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
-  if (code === '42501' || code === 'capability_denied') return true;
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return /42501|permission denied|requires .*permission|requires .*capability/i.test(message);
 }
 
 export function titleCaseKey(raw: unknown, fallback?: string, t: Translate = englishT): string {

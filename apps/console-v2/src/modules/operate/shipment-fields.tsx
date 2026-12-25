@@ -14,7 +14,8 @@ import { useIdentity } from '@/lib/identity';
 import { localizedLookupLabel } from '@/lib/lookup-label';
 import { useShipmentOperationOptions } from '@/lib/queries';
 import { useUpdateShipmentFields } from '@/lib/shipment-tools-queries';
-import { isPermissionDeniedError, type Shipment } from './shipments';
+import { isPermissionDeniedError } from './shipment-display';
+import type { Shipment } from './shipments';
 import './shipment-tools.css';
 
 type FieldType = 'text' | 'number' | 'lookup';

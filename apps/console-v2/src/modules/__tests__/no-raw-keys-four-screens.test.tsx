@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LadderViz } from '@/components/LadderViz';
 import * as api from '@/lib/api';
+import * as ds from '@/lib/data-source';
 import { getConsoleCatalog, translateCatalog } from '@/lib/i18n-catalog';
 import { DashboardModule } from '@/modules/dashboard';
 import { CodModule } from '@/modules/finance/cod';
@@ -149,7 +150,7 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
       created_at: at,
       metadata: { tracking: `COD-${i}`, expected: 100, collected: 90, remitted: 0, discrepancy: -10, status },
     }));
-    vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (resource) =>
+    vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource) =>
       resource === 'cod_entries' ? { rows, total: rows.length } : { rows: [], total: 0 },
     );
     vi.spyOn(api, 'compute_cod_payment_collection_summary_v1').mockResolvedValue({
@@ -230,6 +231,10 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
       sequence_order: i + 1,
       stop_kind,
     }));
+    vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource) => {
+      const rows = resource === 'route_stops' ? stops : [];
+      return { rows, total: rows.length } as never;
+    });
     renderWithProviders(
       <DispatchContextDrawer
         area="route"
@@ -255,7 +260,7 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
       opts,
     );
     const drawer = await screen.findByTestId('dispatch-route-context-drawer');
-    expect(drawer).toHaveTextContent(ar ? 'استلام' : 'Pickup');
+    await waitFor(() => expect(drawer).toHaveTextContent(ar ? 'استلام' : 'Pickup'));
     expect(drawer).toHaveTextContent(t('dispatch.scanner.stopKindFallback'));
     expect(drawer).not.toHaveTextContent(/pickup|unknown_kind/);
   });

@@ -374,7 +374,7 @@ describe('shell/UserMenuDrawer — sign out other sessions', () => {
       identity: { user: { id: 'usr_live', name: 'Live User' }, capabilities: [] },
     });
 
-    await user.click(screen.getByRole('button', { name: 'Sign out other sessions' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign out other sessions' }));
 
     expect(supabaseMocks.signOut).toHaveBeenCalledWith({ scope: 'others' });
     await waitFor(() => expect(getToasts().at(-1)).toMatchObject({ message, tone }));

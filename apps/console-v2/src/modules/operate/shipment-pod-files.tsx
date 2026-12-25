@@ -7,7 +7,7 @@ import { StateView } from '@/components/StateView';
 import { fetchShipmentPodAsset, type ShipmentPodAsset } from '@/lib/data-source/shipment-pod-assets';
 import { useI18n } from '@/lib/i18n';
 import { useShipmentPodAssets } from '@/lib/shipment-tools-queries';
-import { isPermissionDeniedError } from './shipments';
+import { isPermissionDeniedError } from './shipment-display';
 import './shipment-tools.css';
 
 const KIND_LABEL: Record<string, string> = {

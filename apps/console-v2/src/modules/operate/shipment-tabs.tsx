@@ -41,7 +41,6 @@ import {
   basketZoneLabel,
   canEditShipmentTaskStatus,
   isCompletedRouteStopEvidenceTask,
-  isPermissionDeniedError,
   latestCodPaymentProjection,
   lookupDisplayValue,
   operatorActorLabel,
@@ -52,6 +51,7 @@ import {
   type ShipmentActionPaymentRow,
   type ShipmentPodEvidenceProjection,
 } from './shipments';
+import { isPermissionDeniedError } from './shipment-display';
 
 export function EvidenceTab({ shipment }: { shipment: Shipment }) {
   return (

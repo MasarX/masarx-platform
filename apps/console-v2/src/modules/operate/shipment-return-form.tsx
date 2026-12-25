@@ -11,7 +11,7 @@ import { useShipmentOperationOptions } from '@/lib/queries';
 import { useRequestShipmentReturn } from '@/lib/shipment-tools-queries';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { Field, fieldControl } from './recipient-fields';
-import { isPermissionDeniedError } from './shipments';
+import { isPermissionDeniedError } from './shipment-display';
 import './shipment-create.css';
 import './recipient-form.css';
 import './shipment-tools.css';
