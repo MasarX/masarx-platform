@@ -5321,6 +5321,8 @@ const buildSeedResourceMap = (): ResourceMap => ({
   import_job_directory: _projectImportJobDirectory(),
   domain_events: seed.domain_events,
   token_rotation_requests: seed.token_rotation_requests,
+  requests: seed.requests,
+  workflow_trigger_fires: seed.workflow_trigger_fires,
   // Wave 6 — INSIGHTS audit reconciliation. Canonical ledger SSOT is
   // public.audit_table_changes (supabase/migrations/202512011211_audit_table_changes.sql).
   //

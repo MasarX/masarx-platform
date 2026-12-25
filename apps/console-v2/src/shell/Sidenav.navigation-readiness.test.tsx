@@ -53,6 +53,7 @@ const CANONICAL_VISIBLE_LINKS = [
   { label: 'Run history', routePath: '/workflows/runs', iconName: 'history' },
   { label: 'Bindings & triggers', routePath: '/workflows/bindings', iconName: 'git' },
   { label: 'Review queue', routePath: '/workflows/review-queue', iconName: 'check' },
+  { label: 'Requests', routePath: '/workflows/requests', iconName: 'inbox' },
   { label: 'Branches', routePath: '/network/branches', iconName: 'building' },
   { label: 'Zones', routePath: '/network/zones', iconName: 'map' },
   { label: 'Marketplace', routePath: '/network/marketplace', iconName: 'shopping-bag' },
@@ -116,6 +117,7 @@ const WORKFLOWS_CLICK_TARGETS = [
   { label: 'Run history', routePath: '/workflows/runs' },
   { label: 'Bindings & triggers', routePath: '/workflows/bindings' },
   { label: 'Review queue', routePath: '/workflows/review-queue' },
+  { label: 'Requests', routePath: '/workflows/requests' },
 ] as const;
 
 const NETWORK_CLICK_TARGETS = [
@@ -358,7 +360,7 @@ describe('Sidenav readiness navigation contract', () => {
     const user = userEvent.setup();
     renderWithProviders(<Sidenav pinned onTogglePin={() => {}} />, {
       identity: {
-        capabilities: ['workflows.read', 'workflow_runs.read', 'manual_review.read', 'tasks.read'],
+        capabilities: ['workflows.read', 'workflow_runs.read', 'manual_review.read', 'tasks.read', 'requests.read'],
         user: {
           access_scope_type: 'tenant',
           access_scope_id: null,

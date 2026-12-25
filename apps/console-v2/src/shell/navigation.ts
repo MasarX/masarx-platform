@@ -100,6 +100,8 @@ export const ROUTE_ICONS = {
   '/workflows/bindings': 'git',
   '/workflows/review-queue': 'check',
   '/workflows/queue': 'check',
+  '/workflows/requests': 'inbox',
+  '/workflows/overlaps': 'layers',
   '/integrations/catalog': 'grid',
   '/integrations/customer-migration': 'upload',
   '/integrations/plugin-studio': 'edit',

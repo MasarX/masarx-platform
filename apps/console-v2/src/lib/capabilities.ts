@@ -164,6 +164,7 @@ export const CAP = Object.freeze({
   // ---- Workflows / support ------------------------------------------
   WORKFLOWS_READ: 'workflows.read',
   WORKFLOWS_WRITE: 'workflows.write',
+  REQUESTS_READ: 'requests.read',
   SUPPORT_READ: 'support.read',
   SUPPORT_WRITE: 'support.write',
   MANUAL_REVIEW_RESOLVE: 'manual_review.resolve',

@@ -175,6 +175,7 @@ export * from './rbac.js';
 // injected via the additive Object.assign pattern (same as
 // platform-flags.js / platform-alerts.js).
 export * from './imports.js';
+export * from './requests-jobs.js';
 
 // Identity / scope context
 //
@@ -244,7 +245,7 @@ export const dev_roles = [
       'baskets.read', 'baskets.write',
       'tasks.read', 'tasks.write',
       'pickups.read', 'fleet.read', 'fleet.write',
-      'workflows.read', 'workflows.write',
+      'workflows.read', 'workflows.write', 'requests.read',
       'integrations.read',
       // CLAIM-INTEGRATIONS-MAPPING (Phase C5) — ops_admin owns the Mapping
       // Studio (mapping_configs) end-to-end (Create / Edit / Promote-version /

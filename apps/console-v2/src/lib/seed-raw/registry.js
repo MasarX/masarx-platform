@@ -432,6 +432,27 @@ export const ui_read_registry = {
       { key: 'event_type', label: 'Event', filterable: true },
       { key: 'status', label: 'Status', filterable: true },
       { key: 'resource_id', label: 'Source', filterable: true },
+      ],
+    },
+  requests: {
+    relation: 'domain_events',
+    id_column: 'id',
+    capability_read: 'requests.read',
+    columns: [
+      { key: 'created_at', label: 'When', format: 'datetime', sortable: true },
+      { key: 'event_type', label: 'Request', filterable: true },
+      { key: 'resource_type', label: 'Record type', filterable: true },
+      { key: 'status', label: 'Status', filterable: true },
+    ],
+  },
+  workflow_trigger_fires: {
+    relation: 'workflow_trigger_fires',
+    id_column: 'id',
+    capability_read: 'workflows.read',
+    columns: [
+      { key: 'created_at', label: 'When', format: 'datetime', sortable: true },
+      { key: 'fire_status', label: 'Status', filterable: true },
+      { key: 'attempts', label: 'Attempts', align: 'right' },
     ],
   },
   decision_log: {
@@ -3972,6 +3993,8 @@ export const capabilities = [
   // supabase/migrations/202604281100_dispute_resolve_v1.sql + 202604281110_dispute_reject_v1.sql.
   'disputes.read', 'disputes.write',
   'workflows.read', 'workflows.write', 'token_rotation.read',
+  // Request history: public.domain_events through the `requests` read resource.
+  'requests.read',
   'integrations.read', 'integrations.write',
   // Webhook sources use the existing webhook capabilities.
   'webhooks.read', 'webhooks.write',
