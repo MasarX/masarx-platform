@@ -1,17 +1,7 @@
-import { PickupRequestsPage } from "@masarx/ui";
-import { withPortalConfig } from "../../../app-context";
+import { portalPage } from "../../../_kit/portal-page";
+import type { SearchParams } from "../../../resources/_parts/spec";
+import { PickupsScreen } from "../_parts/pickups-screen";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
-
-export default withPortalConfig<PageProps>(
-  ({ appBasePath, appKey }, { searchParams }) => (
-    <PickupRequestsPage
-      appKey={appKey}
-      appBasePath={appBasePath}
-      searchParams={searchParams}
-      testIdPrefix="portal-pickup-requests"
-    />
-  ),
-);
+export default portalPage<{ searchParams: SearchParams }>((_context, { searchParams }) => (
+  <PickupsScreen kind="requests" status={[searchParams.status].flat()[0]?.trim() || null} />
+));

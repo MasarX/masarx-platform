@@ -63,6 +63,10 @@ export function useRefresh() {
   }, [client, router]);
 }
 
+/** Closing an exception is what its page is for, so that button is the yellow one. */
+const MAIN =
+  "[&_button[data-action-key$='.complete']]:bg-ui-action [&_button[data-action-key$='.complete']]:font-semibold [&_button[data-action-key$='.complete']]:text-ui-action-ink";
+
 export function hasActions(spec: ResourceSpec) {
   return spec.commands.length > 0 || Boolean(spec.resource.download);
 }
@@ -90,7 +94,7 @@ export function ResourceActions({ spec, rows, testIdPrefix }: { spec: ResourceSp
   const offered = commands.length > 0 || Boolean(spec.resource.download);
   if (!offered && !assign && !unowned) return null;
   return (
-    <div className={cn("flex flex-wrap items-start gap-2", "[&_button[data-testid]]:min-h-[44px] [&_button[data-testid]]:border [&_button[data-testid]]:border-ui-border-strong md:[&_button[data-testid]]:min-h-[36px]")}>
+    <div className={cn("flex flex-wrap items-start gap-2 [&_button]:min-h-[44px] md:[&_button]:min-h-[36px]", MAIN, "[&_button[data-testid]]:border [&_button[data-testid]]:border-ui-border-strong")}>
       {assign ? (
         <ActionButton kind="main" size="sm" icon="user" onClick={() => setAssigning(true)}>
           {t(spec.key === "route_stops" ? "assign.moveStops" : rows[0]?.driver_user_id ? "assign.change" : "assign.driver")}

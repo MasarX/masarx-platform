@@ -127,7 +127,7 @@ export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHea
 }
 
 /** The stops of one route in order, and how many are done. */
-export function RouteStops({ routeId, fields }: { routeId: string; fields: ReturnType<typeof useProfile>["fields"] }) {
+export function RouteStops({ routeId, fields, all }: { routeId: string; fields: ReturnType<typeof useProfile>["fields"]; all?: string }) {
   const t = useTranslations("portal.operations.stops");
   const kit = useTranslations("portal.kit.list");
   const format = useFormat();
@@ -149,7 +149,7 @@ export function RouteStops({ routeId, fields }: { routeId: string; fields: Retur
   const done = rows.filter((row) => state(row) !== "open").length;
   if (!rows.length) return <p className="py-2 text-ui-subtle">{t("none")}</p>;
   return (
-    <section aria-label={t("list")} className="border-t border-ui-border pt-3">
+    <section aria-label={t("list")} className={all ? undefined : "border-t border-ui-border pt-3"}>
       <div className="mb-2 flex items-center gap-2">
         <h3 className="flex-1 font-semibold">{t("list")}</h3>
         <span className="font-mono text-[13px]"><bdi>{format.number(done)}/{format.number(total)}</bdi></span>
@@ -167,6 +167,7 @@ export function RouteStops({ routeId, fields }: { routeId: string; fields: Retur
           </li>
         ))}
       </ol>
+      {all ? <ActionLink size="sm" href={all}>{t("openAll")}</ActionLink> : null}
     </section>
   );
 }

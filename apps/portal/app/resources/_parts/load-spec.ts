@@ -37,7 +37,6 @@ const NOT_OFFERED = new Set([
 
 /** Lists that belong to a record but that the registry does not connect. */
 const ALSO_RELATED: Record<string, Record<string, unknown>[]> = {
-  routes: [{ resource: "route_stops", filter_key: "route_run_id", from: "id" }],
   route_plans: [{ resource: "routes", filter_key: "route_plan_id", from: "id" }],
 };
 
@@ -169,6 +168,10 @@ export async function loadSpec(context: AppViewContextWithConfig, key: string, p
       if (!target || seen.has(target.key) || !filters.length || filters.length !== from.length) return [];
       if (from.some((field) => record[field] === null || record[field] === undefined || record[field] === "")) return [];
       if (!hasCapability(capabilities, target.capability_read)) return [];
+      // The server ignores a filter the registry does not list and would answer with every row.
+      const allowed = new Set(filterKeys(target).map((filter) => filter.key));
+      if (!filters.every((filter) => allowed.has(filter))) return [];
+      if (key === "routes" && target.key === "route_stops") return [];
       seen.add(target.key);
       const label = typeof entry.label === "string" && entry.label.trim() ? entry.label.trim() : null;
       return [{

@@ -43,6 +43,8 @@ export type WorkbenchColumn<R> = {
   /** What the cell shows. Defaults to the plain value. */
   cell?: (row: R) => React.ReactNode;
   sortable?: boolean;
+  /** Lists already in memory: what to order by when the shown value does not sort well, such as a date. */
+  order?: (row: R) => string | number;
   /** IDs, times, amounts and counts. */
   mono?: boolean;
   align?: "end";
@@ -242,7 +244,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         text: (row) => columns.map((column) => plain(column, row)).join(" "),
         value: (row, key) => {
           const column = byKey.get(key);
-          return column ? plain(column, row) : String(row[key] ?? "");
+          return column?.order ? column.order(row) : column ? plain(column, row) : String(row[key] ?? "");
         },
       })
     : ((query.data?.items ?? []) as R[]).filter(

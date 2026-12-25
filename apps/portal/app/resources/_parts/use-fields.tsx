@@ -121,7 +121,7 @@ export function useFields() {
       mono: /(code|barcode|number|slug|email|phone)$/.test(source.key),
       align: ["number", "currency"].includes(source.renderType ?? "") || /_count$/.test(source.key) ? "end" : undefined,
       value: (row) => words(source, row),
-      cell: (row) => <OneLine>{show(source, row)}</OneLine>,
+      cell: (row) => <OneLine>{patch.value ? patch.value(row) : show(source, row)}</OneLine>,
       ...patch,
     });
 

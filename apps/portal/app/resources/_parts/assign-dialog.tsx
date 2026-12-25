@@ -7,26 +7,57 @@ import { createUiClient } from "@masarx/api";
 import { formatUiError, Modal, ModalContent, ModalTitle, useToast } from "@masarx/ui/client";
 import { ActionButton, Field, fieldClasses, Notice } from "../../_kit";
 import { usePortal, type Row } from "../../_kit/client";
-import { text } from "./spec";
+import { record, text } from "./spec";
 
 type Option = { value: string; label: string };
 type Options = Record<"drivers" | "vehicles" | "partners" | "branches", Option[]>;
 
+const OTHER = "other";
 const ENDED = new Set(["completed", "canceled", "cancelled"]);
+
+/** A partner picked from the list, or one typed by name for a pickup run. */
+type Partner = { value: string | null; label: string; boxes?: number | null };
+
+/** The person or partner a pickup run already belongs to; handing it to a partner then needs a reason. */
+export const pickupOwned = (row: Row | undefined) => ["internal_driver", "partner"].includes(text(record(row?.pickup_assignment).assignment_mode));
 
 /** A driver goes on one open route, or on some stops of one open route. */
 export function canAssign(resourceKey: string, rows: Row[], can: (capability: string) => boolean) {
   // The driver, vehicle and partner choices come from a read that needs fleet.write.
-  if (!can("routes.write") || !can("fleet.write") || !rows.length) return false;
+  if ((resourceKey !== "pickup_waves" && !can("routes.write")) || !can("fleet.write") || !rows.length) return false;
+  if (resourceKey === "pickup_waves") return rows.length === 1 && !ENDED.has(text(rows[0]!.status));
   if (resourceKey === "routes") return rows.length === 1 && !ENDED.has(text(rows[0]!.status));
   if (resourceKey !== "route_stops") return false;
   return rows.every((row) => row.route_run_id === rows[0]!.route_run_id && !ENDED.has(text(row.route_run_status)));
 }
 
-export function assignmentCall(resourceKey: string, rows: Row[], values: { who: string; driver: string; vehicle: string; partner: Option | null; notes: string }, idempotencyKey: string) {
+export function assignmentCall(resourceKey: string, rows: Row[], values: { who: string; driver: string; vehicle: string; partner: Partner | null; notes: string }, idempotencyKey: string) {
   const ids = rows.map((row) => String(row.id));
   const stops = resourceKey === "route_stops";
   const ours = values.who === "driver";
+  if (resourceKey === "pickup_waves") {
+    return {
+      rpc: "assign_pickup_wave_v1",
+      args: {
+        p_input: {
+          route_run_id: rows[0]?.route_run_id ?? null,
+          organization_id: rows[0]?.organization_id ?? null,
+          ...(ours
+            ? { driver_user_id: values.driver, vehicle_id: values.vehicle || null }
+            : {
+                partner: {
+                  ...(values.partner?.value ? { partner_id: values.partner.value } : {}),
+                  partner_name: values.partner?.label ?? null,
+                  ...(values.partner?.boxes ? { capacity_boxes: values.partner.boxes } : {}),
+                },
+              }),
+          reassignment_reason: values.notes.trim() || null,
+          idempotency_key: idempotencyKey,
+          metadata: { source: `portal.operations.pickups.waves.assign.${ours ? "internal" : "partner"}` },
+        },
+      },
+    };
+  }
   return {
     rpc: stops ? "ui_execute_route_stop_reassign_v1" : "ui_execute_route_run_assign_v1",
     args: {
@@ -55,9 +86,11 @@ export function AssignDialog({ resourceKey, rows, onClose, onDone }: { resourceK
   const { toast } = useToast();
   const organizationId = text(rows[0]?.organization_id) || organization?.id || "";
   const [who, setWho] = React.useState("driver");
-  const [driver, setDriver] = React.useState(resourceKey === "routes" ? text(rows[0]?.driver_user_id) : "");
-  const [vehicle, setVehicle] = React.useState(resourceKey === "routes" ? text(rows[0]?.vehicle_id) : "");
+  const pickup = resourceKey === "pickup_waves";
+  const [driver, setDriver] = React.useState(resourceKey !== "route_stops" ? text(rows[0]?.driver_user_id) : "");
+  const [vehicle, setVehicle] = React.useState(resourceKey !== "route_stops" ? text(rows[0]?.vehicle_id) : "");
   const [partner, setPartner] = React.useState("");
+  const [other, setOther] = React.useState({ name: "", boxes: "" });
   const [notes, setNotes] = React.useState("");
   const [missing, setMissing] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -74,12 +107,15 @@ export function AssignDialog({ resourceKey, rows, onClose, onDone }: { resourceK
     setKey(crypto.randomUUID());
   };
 
+  // The server asks why when a run changes hands to a partner.
+  const needsReason = pickup && who === "partner" && pickupOwned(rows[0]);
+  const listed = options.data?.partners.find((entry) => entry.value === partner) ?? null;
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!(who === "driver" ? driver : partner)) return setMissing(true);
+    if (!(who === "driver" ? driver : partner === OTHER ? other.name.trim() : partner) || (needsReason && !notes.trim())) return setMissing(true);
     setSaving(true);
     setError(null);
-    const call = assignmentCall(resourceKey, rows, { who, driver, vehicle, notes, partner: options.data?.partners.find((entry) => entry.value === partner) ?? null }, key);
+    const call = assignmentCall(resourceKey, rows, { who, driver, vehicle, notes, partner: partner === OTHER ? { value: null, label: other.name.trim(), boxes: Number(other.boxes) || null } : listed }, key);
     try {
       await createUiClient().rpc(call.rpc, call.args);
       toast({ tone: "success", title: t("done") });
@@ -121,7 +157,7 @@ export function AssignDialog({ resourceKey, rows, onClose, onDone }: { resourceK
           </fieldset>
           {who === "driver" ? (
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field htmlFor="assign-driver" label={t("driverField")} error={missing ? t("chooseDriver") : undefined}>
+              <Field htmlFor="assign-driver" label={t("driverField")} error={missing && !driver ? t("chooseDriver") : undefined}>
                 {select("assign-driver", driver, setDriver, options.data?.drivers, options.isPending ? kit("loading") : t("choose"))}
               </Field>
               <Field htmlFor="assign-vehicle" label={t("vehicle")} optional={t("optional")}>
@@ -129,11 +165,28 @@ export function AssignDialog({ resourceKey, rows, onClose, onDone }: { resourceK
               </Field>
             </div>
           ) : (
-            <Field htmlFor="assign-partner" label={t("partner")} error={missing ? t("choosePartner") : undefined}>
-              {select("assign-partner", partner, setPartner, options.data?.partners, options.isPending ? kit("loading") : t("choose"))}
-            </Field>
+            <>
+              <Field htmlFor="assign-partner" label={t("partner")} error={missing && !partner ? t("choosePartner") : undefined}>
+                {select("assign-partner", partner, setPartner, [...(options.data?.partners ?? []), ...(pickup ? [{ value: OTHER, label: t("otherPartner") }] : [])], options.isPending ? kit("loading") : t("choose"))}
+              </Field>
+              {partner === OTHER ? (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field htmlFor="assign-partner-name" label={t("partnerName")} error={missing && !other.name.trim() ? t("typePartner") : undefined}>
+                    <input id="assign-partner-name" className={fieldClasses} value={other.name} onChange={(event) => change(setOther)({ ...other, name: event.target.value })} />
+                  </Field>
+                  <Field htmlFor="assign-partner-boxes" label={t("partnerBoxes")} optional={t("optional")}>
+                    <input id="assign-partner-boxes" type="number" min={1} inputMode="numeric" className={fieldClasses} value={other.boxes} onChange={(event) => change(setOther)({ ...other, boxes: event.target.value })} />
+                  </Field>
+                </div>
+              ) : null}
+            </>
           )}
-          <Field htmlFor="assign-notes" label={t("notes")} optional={t("optional")}>
+          <Field
+            htmlFor="assign-notes"
+            label={t(pickup ? "reason" : "notes")}
+            optional={needsReason ? undefined : t("optional")}
+            error={missing && needsReason && !notes.trim() ? t("typeReason") : undefined}
+          >
             <textarea rows={2} className={fieldClasses} value={notes} onChange={(event) => change(setNotes)(event.target.value)} />
           </Field>
           {error ? <Notice tone="danger" role="alert">{error}</Notice> : null}

@@ -5,8 +5,8 @@ import { useTranslations } from "next-intl";
 import type { UiSort } from "@masarx/api";
 import { Chip, type Tone } from "../../_kit";
 import { useFormat, type Row, type WorkbenchColumn, type WorkbenchFilter, type WorkbenchView } from "../../_kit/client";
-import { isStatusKey, orderColumns, record, searchKeys, statusTone, text, titleKey, type ResourceSpec } from "./spec";
-import { useFields } from "./use-fields";
+import { isStatusKey, orderColumns, record, searchKeys, statusTone, text, titleKey, type NameKind, type ResourceSpec } from "./spec";
+import { OneLine, useFields } from "./use-fields";
 
 type Status = { label: string; tone: Tone };
 
@@ -54,7 +54,9 @@ export function useProfile(spec: ResourceSpec) {
     return [...columns, ...orderColumns(spec.columns, spec.key).filter((column) => !used.has(column.key)).map((column) => fields.column(column, { hidden: true }))];
   };
   const word = (key: string) => (row: Row) => fields.word(row[key]);
-  const person = (row: Row) => fields.name("run_driver", row.id) || (row.driver_user_id ? fields.words({ key: "driver_user_id" }, row) : "");
+  // Names a route carries itself, for people who cannot open the driver, vehicle or branch lists.
+  const runName = (kind: NameKind, key: string, row: Row) => (row[key] ? fields.name(kind, row.id) || fields.words({ key }, row) : "");
+  const person = (row: Row) => runName("run_driver", "driver_user_id", row);
 
   let profile: Profile;
   if (spec.key === "routes") {
@@ -71,12 +73,12 @@ export function useProfile(spec: ResourceSpec) {
       sub: (row) => [person(row) || partner(row), fields.name("run_branch", row.id)].filter(Boolean).join(" · "),
       subEnd: (row) => format.day(row.planned_date),
       alert: late,
-            columns: withRest([
+      columns: withRest([
         { key: "name", label: t("routes.route"), value: (row) => text(record(row.metadata).name) || fields.words({ key: "id" }, row) },
         chip(status),
         { key: "driver_user_id", label: t("columns.driver_user_id"), value: (row) => person(row) || partner(row) || t("none") },
-        { key: "vehicle_id", label: t("columns.vehicle_id"), mono: true, value: (row) => fields.name("run_vehicle", row.id) },
-        { key: "branch_id", label: t("columns.branch_id"), value: (row) => fields.name("run_branch", row.id) },
+        { key: "vehicle_id", label: t("columns.vehicle_id"), mono: true, value: (row) => runName("run_vehicle", "vehicle_id", row) },
+        { key: "branch_id", label: t("columns.branch_id"), value: (row) => runName("run_branch", "branch_id", row) },
         col("planned_date", { value: (row) => format.day(row.planned_date) }),
         col("planned_start_at", { value: (row) => format.time(row.planned_start_at) }),
         col("planned_end_at", { value: (row) => format.time(row.planned_end_at) }),
@@ -225,6 +227,7 @@ export function useProfile(spec: ResourceSpec) {
     fields,
     profile: {
       ...profile,
+      columns: profile.columns.map((column) => (column.cell ? column : { ...column, cell: (row: Row) => <OneLine>{column.value?.(row)}</OneLine> })),
       searchKeys: searchKeys(spec.filterKeys),
       // Every filter the registry allows, offering the values in the list.
       filters: [

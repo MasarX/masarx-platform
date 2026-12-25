@@ -9,8 +9,11 @@ import { EditDialog, useEditable } from "./edit-dialog";
 import { LinkTabs } from "./link-tabs";
 import { hasActions, ResourceActions, useRefresh } from "./resource-actions";
 import { RouteStops } from "./resource-list";
-import { isObjectKey, isStatusKey, orderColumns, searchKeys, titleKey, type RelatedList, type ResourceSpec } from "./spec";
+import { isStatusKey, searchKeys, titleKey, type RelatedList, type ResourceSpec } from "./spec";
 import { useProfile } from "./use-profile";
+
+/** Fields that only mean something to the system. */
+const NOISE = new Set(["queue_key", "task_type_key", "resource_type", "priority", "sla_minutes", "version", "row_version", "lock_version"]);
 
 /** One record of any registry list: what it says, what can be done, what belongs to it. */
 export function ResourceRecord({ spec, row, related, backHref, listTitle, openList, relatedRows }: {
@@ -23,40 +26,43 @@ export function ResourceRecord({ spec, row, related, backHref, listTitle, openLi
   relatedRows: Row[] | null;
 }) {
   const t = useTranslations("portal.operations");
-  const { basePath, can, capabilities, timeZone } = usePortal();
+  const { basePath, can, href, capabilities, timeZone } = usePortal();
   const { profile, fields } = useProfile(spec);
   const refresh = useRefresh();
   const editable = useEditable(spec);
   const [editing, setEditing] = React.useState(false);
   const id = String(row[spec.idKey] ?? "");
+  const title = profile.title(row);
   const status = profile.status?.(row);
   const downloadable = spec.resource.download && (!spec.resource.download.capability || can(spec.resource.download.capability));
   const actionable = hasActions(spec) || spec.key === "routes" || (spec.claim && !row.assigned_to);
 
-  const columns = new Map(spec.columns.map((column) => [column.key, column]));
-  for (const key of Object.keys(row)) if (!columns.has(key)) columns.set(key, { key });
-  const filled = [...columns.values()].filter(({ key }) => row[key] !== null && row[key] !== undefined && row[key] !== "");
-  const raw = filled.filter(({ key }) => key === "id" || key === spec.idKey || fields.isRaw(key, row[key]));
-  const sections = new Map<string, typeof filled>();
-  const facts = orderColumns(filled, spec.key).filter((column) => !raw.includes(column) && !(status && isStatusKey(column.key)));
-  // Objects that read as words, such as an address, are part of the record too.
-  for (const column of [...facts, ...filled.filter((entry) => isObjectKey(entry.key) && !raw.includes(entry))]) {
-    const name = column.detailSection?.trim() ?? "";
-    sections.set(name, [...(sections.get(name) ?? []), column]);
+  const known = new Map(spec.columns.map((column) => [column.key, column]));
+  const source = (key: string) => known.get(key) ?? { key };
+  const covered = new Set(profile.columns.map((column) => column.key));
+  // The list's own fields come first, in its order and words; then whatever else the record holds.
+  const facts = [
+    ...profile.columns.map((column) => ({ key: column.key, label: column.label, mono: column.mono, shown: column.value?.(row) ?? "" })),
+    ...[...new Set([...known.keys(), ...Object.keys(row)])]
+      .filter((key) => !covered.has(key) && key !== "id" && key !== "organization_id" && key !== spec.idKey && !fields.isRaw(key, row[key]))
+      .map((key) => ({ key, label: fields.label(source(key)), mono: undefined, shown: fields.words(source(key), row) })),
+  ].filter(({ key, shown }) => shown && shown !== title && !NOISE.has(key) && !(status && (key === "status" || isStatusKey(key)) && shown === status.label));
+  const raw = Object.keys(row).filter(
+    (key) => row[key] !== null && row[key] !== "" && (key === "id" || key === spec.idKey || NOISE.has(key) || fields.isRaw(key, row[key]))
+  );
+  const sections = new Map<string, typeof facts>();
+  for (const fact of facts) {
+    const name = known.get(fact.key)?.detailSection?.trim() ?? "";
+    sections.set(name, [...(sections.get(name) ?? []), fact]);
   }
-  // Route people come by name from the route itself, whoever is looking.
-  const factOf = (column: (typeof filled)[number]) => {
-    const routeName = spec.key === "routes" && { driver_user_id: "run_driver", vehicle_id: "run_vehicle", branch_id: "run_branch" }[column.key];
-    const value = routeName ? fields.name(routeName as "run_driver", row.id) : "";
-    return { label: fields.label(column), value: value || fields.show(column, row, true), mono: /(code|barcode|number)$/.test(column.key) };
-  };
+  const labelOf = (entry: RelatedList) => (t.has(`resources.${entry.resource}`) ? t(`resources.${entry.resource}`) : entry.label);
   const list = related.find((entry) => entry.resource === openList) ?? related[0];
   const listHref = (resource: string) => `${backHref}${backHref.includes("?") ? "&" : "?"}id=${encodeURIComponent(id)}&list=${resource}`;
 
   return (
     <Screen data-testid="portal-resource-detail">
       <PageHead
-        title={<bdi>{profile.title(row)}</bdi>}
+        title={<bdi>{title}</bdi>}
         back={{ href: backHref, label: listTitle }}
         status={status ? <Chip tone={status.tone}>{status.label}</Chip> : null}
         actions={
@@ -76,17 +82,21 @@ export function ResourceRecord({ spec, row, related, backHref, listTitle, openLi
       <div className="grid items-start gap-4 lg:grid-cols-2">
         {[...sections].map(([name, entries]) => (
           <Card key={name} title={name ? (t.has(`sections.${name}`) ? t(`sections.${name}`) : name) : t("details")}>
-            <Facts items={entries.map(factOf)} />
+            <Facts items={entries.map(({ key, label, mono, shown }) => ({
+                label,
+                mono,
+                value: fields.words(source(key), row) === shown ? fields.show(source(key), row, true) : shown,
+              }))} />
           </Card>
         ))}
-        {spec.key === "routes" ? <Card><RouteStops routeId={id} fields={fields} /></Card> : null}
+        {spec.key === "routes" ? <Card><RouteStops routeId={id} fields={fields} all={href(`/operations/routes/route_stops?route_run_id=${encodeURIComponent(id)}`)} /></Card> : null}
       </div>
       {list ? (
         <>
           {related.length > 1 ? (
-            <LinkTabs label={t("belongs")} tabs={related.map((entry) => ({ href: listHref(entry.resource), label: entry.label, active: entry === list }))} />
+            <LinkTabs label={t("belongs")} tabs={related.map((entry) => ({ href: listHref(entry.resource), label: labelOf(entry), active: entry === list }))} />
           ) : (
-            <h2 className="text-[15px] font-semibold">{list.label}</h2>
+            <h2 className="text-[15px] font-semibold">{labelOf(list)}</h2>
           )}
           {list.reorder?.order_column && relatedRows ? (
             // Putting steps in order is only in today's table, so it stays for the lists that allow it.
@@ -104,17 +114,17 @@ export function ResourceRecord({ spec, row, related, backHref, listTitle, openLi
               testIdPrefix={`portal-resource-related-${list.resource}`}
             />
           ) : (
-            <RelatedRows key={list.resource} list={list} row={row} />
+            <RelatedRows key={list.resource} list={{ ...list, label: labelOf(list) }} row={row} />
           )}
         </>
       ) : null}
       {raw.length ? (
         <Technical label={t("technical")}>
           <Facts
-            items={raw.map((column) => {
-              const value = row[column.key];
+            items={raw.map((key) => {
+              const value = row[key];
               return {
-                label: fields.label(column),
+                label: fields.label(source(key)),
                 mono: true,
                 value: typeof value === "object" ? <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all text-xs" dir="ltr">{JSON.stringify(value, null, 2)}</pre> : String(value),
               };
