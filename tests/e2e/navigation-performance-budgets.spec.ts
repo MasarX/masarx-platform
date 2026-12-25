@@ -232,8 +232,8 @@ for (const config of appConfigs) {
                 label: "operations routes",
                 href: `${baseUrl}/operations/routes`,
                 selector: [
-                  `[data-testid="portal-route-operations-ready"]`,
-                  `[data-testid="portal-route-operations-error"]`,
+                  `[data-testid="portal-resource-ready"]`,
+                  `[data-testid="portal-resource-error"]`,
                   `[data-testid="${config.authTestId}"]`,
                 ].join(", "),
               },
@@ -241,8 +241,8 @@ for (const config of appConfigs) {
                 label: "operations exceptions",
                 href: `${baseUrl}/operations/exceptions`,
                 selector: [
-                  `[data-testid="portal-exception-inbox-ready"]`,
-                  `[data-testid="portal-exception-inbox-error"]`,
+                  `[data-testid="portal-resource-ready"]`,
+                  `[data-testid="portal-resource-error"]`,
                   `[data-testid="${config.authTestId}"]`,
                 ].join(", "),
               },

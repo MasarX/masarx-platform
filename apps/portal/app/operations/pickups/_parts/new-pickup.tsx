@@ -1,0 +1,233 @@
+"use client";
+
+import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useTranslations } from "next-intl";
+import { createUiClient } from "@masarx/api";
+import { formatUiError, Modal, ModalContent, ModalTitle, useToast } from "@masarx/ui/client";
+import { ActionButton, Field, fieldClasses, Notice } from "../../../_kit";
+import { usePortal, type Row } from "../../../_kit/client";
+import { text } from "../../../resources/_parts/spec";
+import { fromZonedInput, toZonedInput } from "../../../resources/_parts/zoned";
+
+const ADDRESS = ["line1", "line2", "building_number", "district", "city", "province", "postal_code", "country", "additional_directions"] as const;
+const EMPTY = {
+  client: "", sender: "", branch: "", start: "", end: "", boxes: "1", tracking: "", clientReference: "", carrierReference: "",
+  line1: "", line2: "", building_number: "", district: "", city: "", province: "", postal_code: "", country: "SA", additional_directions: "",
+};
+export type PickupForm = typeof EMPTY;
+export type PickupProblem = "client" | "start" | "end" | "boxes" | "line1" | "city";
+
+/** What still has to be filled in or put right, in the order of the form. */
+export function pickupProblems(form: PickupForm, clientFixed: boolean): PickupProblem[] {
+  const boxes = Number(form.boxes);
+  return [
+    ...(clientFixed || form.client ? [] : ["client" as const]),
+    ...(form.line1.trim() ? [] : ["line1" as const]),
+    ...(form.city.trim() ? [] : ["city" as const]),
+    ...(form.start ? [] : ["start" as const]),
+    ...(form.end && form.end > form.start ? [] : ["end" as const]),
+    ...(Number.isInteger(boxes) && boxes > 0 ? [] : ["boxes" as const]),
+  ];
+}
+
+export function pickupInput(form: PickupForm, organizationId: string, timeZone: string, idempotencyKey: string) {
+  const value = (key: keyof PickupForm) => form[key].trim() || null;
+  const address = Object.fromEntries(ADDRESS.map((key) => [key, form[key].trim()]));
+  return {
+    organization_id: organizationId,
+    client_id: form.client,
+    sender_id: value("sender"),
+    branch_id: value("branch"),
+    requested_window_start_at: fromZonedInput(form.start, timeZone),
+    requested_window_end_at: fromZonedInput(form.end, timeZone),
+    box_count: Number(form.boxes),
+    tracking_number: value("tracking"),
+    client_reference_number: value("clientReference"),
+    carrier_reference_number: value("carrierReference"),
+    origin_address: {
+      raw_input: ["building_number", "line1", "line2", "district", "city", "province", "postal_code", "country"].map((key) => address[key]).filter(Boolean).join(", "),
+      ...address,
+    },
+    idempotency_key: idempotencyKey,
+    metadata: { source: "portal.operations.pickups.requests.create" },
+  };
+}
+
+/** Every client, sender or branch the person may choose, a page at a time. */
+async function choices(resource: string, filters: Record<string, string> = {}): Promise<Row[]> {
+  const ui = createUiClient();
+  const rows: Row[] = [];
+  // shortcut: lists stop at 1000 names; add a server search here when an organization has more.
+  while (rows.length < 1000) {
+    const page = await ui.listResource(resource, filters, 100, rows.length, null);
+    rows.push(...(page.items as Row[]));
+    if (page.items.length < Math.min(Number(page.limit) || 100, 100)) break;
+  }
+  return rows;
+}
+
+const nameOf = (row: Row) => text(row.name) || text(row.brand_name) || text(row.code) || text(row.slug);
+
+export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: () => Promise<void> }) {
+  const t = useTranslations("portal.pickups.new");
+  const { organization, scopeType, scopeId, timeZone } = usePortal();
+  const { toast } = useToast();
+  const ownSender = scopeType === "sender" ? scopeId : null;
+  const ownClient = scopeType === "client" ? scopeId : null;
+  const [form, setForm] = React.useState<PickupForm>({ ...EMPTY, client: ownClient ?? "", sender: ownSender ?? "" });
+  const [key, setKey] = React.useState(() => crypto.randomUUID());
+  const [checked, setChecked] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const [leaving, setLeaving] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const formRef = React.useRef<HTMLFormElement>(null);
+
+  // A sender's own client comes from the sender's record.
+  const own = useQuery({ queryKey: ["portal-pickup-sender", ownSender], enabled: Boolean(ownSender), queryFn: () => createUiClient().getResource("senders", ownSender!) as Promise<Row | null> });
+  const clients = useQuery({ queryKey: ["portal-pickup-clients"], enabled: !ownClient && !ownSender, queryFn: () => choices("clients") });
+  const client = ownClient ?? (ownSender ? text(own.data?.client_id) : form.client);
+  const senders = useQuery({ queryKey: ["portal-pickup-senders", client], enabled: Boolean(client) && !ownSender, queryFn: () => choices("senders", { client_id: client }) });
+  const chosen = clients.data?.find((row) => row.id === client);
+  const organizationId = text(chosen?.organization_id) || organization?.id || "";
+  const branches = useQuery({ queryKey: ["portal-pickup-branches", organizationId], enabled: Boolean(organizationId), queryFn: () => choices("branches", { organization_id: organizationId }) });
+  // A client or sender may not be allowed to list its own branches or parent; those choices are optional.
+  const choicesError = own.error ?? clients.error ?? (ownClient ? null : senders.error) ?? null;
+  const senderWithoutClient = Boolean(ownSender && own.isSuccess && !client);
+
+  const dirty = Object.entries(form).some(([name, value]) => value !== { ...EMPTY, client: ownClient ?? "", sender: ownSender ?? "" }[name as keyof PickupForm]);
+  const problems = checked ? pickupProblems({ ...form, client }, false) : [];
+  const set = (patch: Partial<PickupForm>) => {
+    setForm((current) => ({ ...current, ...patch }));
+    setKey(crypto.randomUUID());
+  };
+  const close = () => (saving ? undefined : dirty ? setLeaving(true) : onClose());
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setChecked(true);
+    const found = pickupProblems({ ...form, client }, false);
+    if (found.length || !organizationId) {
+      if (!organizationId) setError(t("noOrganization"));
+      if (found[0]) formRef.current?.querySelector<HTMLElement>(`#pickup-${found[0]}`)?.focus();
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await createUiClient().rpc<{ tracking_number?: string } | null>("create_pickup_request_v1", {
+        p_input: pickupInput({ ...form, client }, organizationId, timeZone, key),
+      });
+      toast({ tone: "success", title: result?.tracking_number ? t("doneNumber", { number: result.tracking_number }) : t("done") });
+      onClose();
+      await onDone();
+    } catch (cause) {
+      setError(formatUiError(cause, t("failed")));
+      setSaving(false);
+    }
+  };
+
+  const input = (name: keyof PickupForm, props: React.InputHTMLAttributes<HTMLInputElement> & { needed?: boolean; className?: string } = {}) => {
+    const { needed, className, ...rest } = props;
+    const problem = (problems as string[]).includes(name) ? t(`errors.${name}`) : undefined;
+    return (
+      <Field htmlFor={`pickup-${name}`} label={t(`fields.${name}`)} optional={needed ? undefined : t("optional")} error={problem} className={className}>
+        <input className={fieldClasses} value={form[name]} onChange={(event) => set({ [name]: event.target.value })} {...rest} />
+      </Field>
+    );
+  };
+  const select = (name: "client" | "sender" | "branch", rows: Row[] | undefined, none: string, needed = false, disabled = false) => (
+    <Field htmlFor={`pickup-${name}`} label={t(`fields.${name}`)} optional={needed ? undefined : t("optional")} error={(problems as string[]).includes(name) ? t(`errors.${name}`) : undefined}>
+      <select className={fieldClasses} value={form[name]} disabled={disabled} onChange={(event) => set({ [name]: event.target.value, ...(name === "client" ? { sender: "", branch: "" } : {}) })}>
+        <option value="">{none}</option>
+        {(rows ?? []).map((row) => <option key={String(row.id)} value={String(row.id)}>{nameOf(row)}</option>)}
+      </select>
+    </Field>
+  );
+  const heading = "text-[15px] font-semibold";
+
+  return (
+    <Modal open onOpenChange={(open: boolean) => (open ? undefined : close())}>
+      <ModalContent aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-y-auto text-sm text-ui-ink" data-testid="portal-pickup-requests-create-form">
+        <ModalTitle>{t("title")}</ModalTitle>
+        <form ref={formRef} className="mt-4 flex flex-col gap-5" onSubmit={submit} noValidate>
+          {choicesError || senderWithoutClient ? (
+            <Notice
+              tone="danger"
+              role="alert"
+              data-testid="portal-pickup-requests-lookup-error"
+              actions={choicesError ? <ActionButton size="sm" onClick={() => void Promise.all([own, clients, senders].filter((query) => query.isError).map((query) => query.refetch()))}>{t("retry")}</ActionButton> : undefined}
+            >
+              {choicesError ? formatUiError(choicesError, t("choicesFailed")) : t("senderWithoutClient")}
+            </Notice>
+          ) : null}
+          {ownSender ? null : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {ownClient ? null : select("client", clients.data, clients.isPending ? t("loading") : t("choose"), true)}
+              {select("sender", senders.data, t(client && senders.isPending ? "loading" : "noSender"), false, !client)}
+            </div>
+          )}
+          <section className="flex flex-col gap-4" aria-labelledby="pickup-where">
+            <h3 id="pickup-where" className={heading}>{t("where")}</h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {input("line1", { needed: true, autoComplete: "off", className: "sm:col-span-2" })}
+              {input("building_number")}
+              {input("line2")}
+              {input("district")}
+              {input("city", { needed: true })}
+              {input("province")}
+              {input("postal_code", { inputMode: "numeric" })}
+              {input("country")}
+              {input("additional_directions", { className: "sm:col-span-2" })}
+            </div>
+          </section>
+          <section className="flex flex-col gap-4" aria-labelledby="pickup-when">
+            <h3 id="pickup-when" className={heading}>{t("when")}</h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {input("start", {
+                needed: true, type: "datetime-local",
+                // Most windows are a few hours on one day, so the end follows until it is set.
+                onChange: (event) => {
+                  const start = event.target.value;
+                  const plusThree = fromZonedInput(start, "UTC");
+                  set({ start, ...(plusThree && (!form.end || form.end <= start) ? { end: toZonedInput(new Date(new Date(plusThree).getTime() + 3 * 3_600_000).toISOString(), "UTC") } : {}) });
+                },
+              })}
+              {input("end", { needed: true, type: "datetime-local", min: form.start || undefined })}
+            </div>
+          </section>
+          <section className="flex flex-col gap-4" aria-labelledby="pickup-what">
+            <h3 id="pickup-what" className={heading}>{t("what")}</h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {input("boxes", { needed: true, type: "number", min: 1, inputMode: "numeric" })}
+              {input("tracking")}
+              {input("clientReference")}
+              {input("carrierReference")}
+              {select("branch", branches.data, t("noBranch"))}
+            </div>
+          </section>
+          {error ? <Notice tone="danger" role="alert">{error}</Notice> : null}
+          {leaving ? (
+            <Notice
+              tone="warning"
+              role="alert"
+              actions={
+                <>
+                  <ActionButton size="sm" autoFocus onClick={() => setLeaving(false)}>{t("keep")}</ActionButton>
+                  <ActionButton size="sm" kind="danger" onClick={onClose}>{t("discard")}</ActionButton>
+                </>
+              }
+            >
+              {t("leave")}
+            </Notice>
+          ) : (
+            <div className="flex flex-wrap justify-end gap-2">
+              <ActionButton onClick={close} disabled={saving}>{t("cancel")}</ActionButton>
+              <ActionButton type="submit" kind="main" busy={saving} data-testid="portal-pickup-requests-create-submit">{t("save")}</ActionButton>
+            </div>
+          )}
+        </form>
+      </ModalContent>
+    </Modal>
+  );
+}

@@ -1,1 +1,719 @@
-{}
+{
+  "title": "العمليات",
+  "list": "القائمة",
+  "record": "السجل",
+  "details": "التفاصيل",
+  "technical": "التفاصيل التقنية",
+  "yes": "نعم",
+  "no": "لا",
+  "none": "لا يوجد",
+  "open": "فتح",
+  "close": "إغلاق",
+  "cancel": "إلغاء",
+  "download": "تنزيل",
+  "import": "استيراد",
+  "home": "الرئيسية",
+  "moreLists": "قوائم أخرى",
+  "showAll": "عرض الكل",
+  "narrowed": "تعرض هذه القائمة جزءًا من السجلات فقط.",
+  "searchPage": "ابحث في هذه الصفحة",
+  "items": "{count, plural, zero {لا عناصر} one {عنصر واحد} two {عنصران} few {# عناصر} many {# عنصرًا} other {# عنصر}}",
+  "photo": "صورة {number}",
+  "file": "فتح الملف {number}",
+  "belongs": "ما يتبع هذا السجل",
+  "actions": "الإجراءات",
+  "actionsFor": "{count, plural, zero {الإجراءات} one {إجراءات سجل واحد} two {إجراءات سجلين} few {إجراءات # سجلات} many {إجراءات # سجلًا} other {إجراءات # سجل}}",
+  "actionsFailed": "تعذّر تحميل الإجراءات. أعد تحميل الصفحة لاستخدامها.",
+  "confirmAction": "يُطبَّق هذا على السجلات المحددة.",
+  "denied": "ليست لديك صلاحية لهذه القائمة. اطلبها من المسؤول إذا احتجت إليها.",
+  "signedOut": "انتهت جلستك. سجّل الدخول من جديد للمتابعة.",
+  "signIn": "تسجيل الدخول",
+  "tryAgain": "إعادة المحاولة",
+  "slow": "يستغرق هذا وقتًا طويلًا. أعد المحاولة أو ضيّق القائمة بالتصفية.",
+  "failed": "تعذّر تحميل هذه الصفحة.",
+  "unknown": "الصفحة غير موجودة",
+  "unknownText": "لا توجد قائمة بهذا الاسم. تحقق من العنوان أو ابدأ من القائمة الرئيسية.",
+  "unknownWithSuggestions": "لا توجد قائمة بهذا الاسم. هل تقصد إحدى هذه القوائم؟",
+  "notFound": "لم يُعثر على هذا السجل. ربما حُذف أو ليست لديك صلاحية لعرضه.",
+  "backToList": "العودة إلى القائمة",
+  "views": {
+    "all": "الكل",
+    "moving": "في الطريق",
+    "planned": "مخطط لها",
+    "finished": "منتهية"
+  },
+  "routes": {
+    "title": "المسارات",
+    "route": "المسار",
+    "kinds": "المسارات والخطط والمحطات",
+    "rules": "قواعد التخطيط",
+    "noDriver": "بلا سائق",
+    "late": "متأخر",
+    "none": "لا توجد مسارات بعد."
+  },
+  "plans": {
+    "plan": "الخطة"
+  },
+  "stops": {
+    "openAll": "فتح كل المحطات",
+    "title": "المحطة",
+    "stop": "المحطة {number}",
+    "list": "المحطات",
+    "none": "لا توجد محطات في هذا المسار بعد.",
+    "failed": "تعذّر تحميل المحطات.",
+    "progress": "أُنجز {done} من {total} من المحطات"
+  },
+  "exceptions": {
+    "title": "الاستثناءات",
+    "kinds": "أنواع الاستثناءات",
+    "what": "ما الذي حدث",
+    "other": "يحتاج إلى مراجعة",
+    "due": "الموعد النهائي",
+    "overdue": "متأخر",
+    "owner": "المسؤول",
+    "nobody": "لا أحد",
+    "note": "ملاحظة",
+    "none": "لا شيء يحتاج إلى متابعة هنا."
+  },
+  "assign": {
+    "driver": "إسناد سائق",
+    "change": "تغيير السائق",
+    "moveStops": "نقل المحطات",
+    "title": "من يتولى هذا المسار؟",
+    "stopsTitle": "{count, plural, zero {نقل المحطات إلى} one {نقل محطة واحدة إلى} two {نقل محطتين إلى} few {نقل # محطات إلى} many {نقل # محطة إلى} other {نقل # محطة إلى}}",
+    "who": "من يتولاها؟",
+    "ours": "سائق لدينا",
+    "partner": "شريك",
+    "driverField": "السائق",
+    "vehicle": "المركبة",
+    "noVehicle": "بلا مركبة",
+    "choose": "اختر",
+    "chooseDriver": "اختر سائقًا.",
+    "choosePartner": "اختر شريكًا.",
+    "optional": "اختياري",
+    "otherPartner": "شريك آخر",
+    "partnerName": "اسم الشريك",
+    "typePartner": "أدخل اسم الشريك.",
+    "partnerBoxes": "عدد الطرود التي يمكنه حملها",
+    "reason": "سبب التغيير",
+    "typeReason": "اذكر سبب نقل هذه الجولة.",
+    "notes": "ملاحظة",
+    "save": "إسناد",
+    "done": "تم الإسناد.",
+    "failed": "لم يتم الإسناد. راجع الاختيارات وأعد المحاولة.",
+    "optionsFailed": "تعذّر تحميل السائقين والشركاء."
+  },
+  "edit": {
+    "open": "تعديل",
+    "title": "تعديل التفاصيل",
+    "saved": "حُفظت التغييرات.",
+    "failed": "لم تُحفظ تغييراتك. أعد المحاولة.",
+    "empty": "غير محدد",
+    "yes": "نعم",
+    "no": "لا",
+    "number": "أدخل رقمًا.",
+    "reference": "أدخل رقم السجل كاملًا."
+  },
+  "sections": {
+    "Payment collection": "الدفع",
+    "Proof of delivery": "إثبات التسليم",
+    "Actual assignment": "مكانه الحالي",
+    "Expected assignment": "مكانه الصحيح",
+    "Delivery handover": "التسليم",
+    "Device": "الجهاز",
+    "Summary": "الملخص",
+    "Revocation": "إيقاف الوصول",
+    "Activity": "النشاط",
+    "Shipment": "الشحنة",
+    "Ownership": "المالك"
+  },
+  "resources": {
+    "task_events": "السجل",
+    "notifications": "الإشعارات",
+    "vehicles": "المركبات",
+    "shipments": "الشحنات",
+    "proof_of_delivery": "إثبات التسليم",
+    "routes": "المسارات",
+    "route_plans": "الخطط",
+    "route_stops": "المحطات",
+    "zones": "المناطق",
+    "zone_districts": "أحياء المناطق",
+    "return_to_branch_shipments": "المرتجع إلى الفرع",
+    "user_devices": "أجهزة السائقين",
+    "warehouse_transfer_items": "شحنات التحويلات",
+    "handling_units": "الأقفاص والمنصات",
+    "scan_events": "عمليات المسح",
+    "baskets": "سلال الفرز",
+    "basket_items": "شحنات السلال",
+    "basket_transitions": "سجل السلال",
+    "dispatch_exception_review": "كل المفتوحة",
+    "unassigned_exceptions": "بلا مسؤول",
+    "dispatch_exception_review_mine": "الخاصة بي",
+    "sla_deadline_alerts": "المتأخرة",
+    "mis_sort_exceptions": "سلة خاطئة",
+    "wrong_zone_exceptions": "منطقة خاطئة",
+    "shipment_actions": "سجل الشحنات",
+    "shipment_boxes": "الطرود",
+    "shipment_reference_numbers": "مراجع الشحنات",
+    "recipients": "المستلمون",
+    "addresses": "العناوين",
+    "clients": "العملاء",
+    "senders": "المرسلون",
+    "branches": "الفروع",
+    "users": "المستخدمون",
+    "tasks": "المهام",
+    "labels": "الملصقات",
+    "label_jobs": "مهام الملصقات",
+    "manual_review_tasks": "المراجعات",
+    "workflow_runs": "عمليات التشغيل"
+  },
+  "columns": {
+    "metadata": "بيانات إضافية",
+    "created_by": "أنشأه",
+    "updated_by": "عدّله",
+    "event_type": "الحدث",
+    "scope_type": "ينطبق على",
+    "enabled": "مفعّل",
+    "email": "البريد الإلكتروني",
+    "category": "الفئة",
+    "occurred_at": "الوقت",
+    "kind": "النوع",
+    "client_label": "العميل",
+    "sender_label": "المرسل",
+    "branch_label": "الفرع",
+    "source_label": "المصدر",
+    "started_at": "البداية",
+    "finished_at": "الانتهاء",
+    "method": "الطريقة",
+    "key": "المفتاح",
+    "full_name": "الاسم",
+    "display_name": "الاسم",
+    "provider_name": "المزود",
+    "error_message": "سبب الخطأ",
+    "error_reason": "سبب الخطأ",
+    "last_error_message": "آخر خطأ",
+    "reviewed_at": "تاريخ المراجعة",
+    "reviewed_by": "راجعه",
+    "label": "الاسم",
+    "title": "العنوان",
+    "currency": "العملة",
+    "duration_ms": "المدة بالمللي ثانية",
+    "provider_type": "نوع المزود",
+    "direction": "الاتجاه",
+    "submitted_at": "تاريخ الإرسال",
+    "channel": "القناة",
+    "is_terminal": "خطوة أخيرة",
+    "timestamp": "الوقت",
+    "source": "المصدر",
+    "recipient_id": "المستلم",
+    "opened_at": "تاريخ الفتح",
+    "closed_at": "تاريخ الإغلاق",
+    "resolved_at": "تاريخ الحل",
+    "reason": "السبب",
+    "locale": "اللغة",
+    "timezone": "المنطقة الزمنية",
+    "processed_at": "تاريخ المعالجة",
+    "sort_order": "الترتيب",
+    "value": "القيمة",
+    "review_decision": "القرار",
+    "organization_name": "الشركة",
+    "phone": "الهاتف",
+    "branch_type": "نوع الفرع",
+    "effective_from": "سارٍ من",
+    "effective_to": "سارٍ حتى",
+    "label_type": "نوع الملصق",
+    "user_type": "نوع المستخدم",
+    "published_at": "تاريخ النشر",
+    "issued_at": "تاريخ الإصدار",
+    "window_start_at": "من",
+    "window_end_at": "إلى",
+    "event": "الحدث",
+    "from_status": "قبل",
+    "to_status": "بعد",
+    "actor_system": "نفّذه نظام",
+    "ops_session_id": "الجلسة",
+    "task_id": "المهمة",
+    "invoice_id": "الفاتورة",
+    "operation_name": "الإجراء",
+    "version": "الإصدار",
+    "sent_at": "تاريخ الإرسال",
+    "delivered_at": "تاريخ التسليم",
+    "failed_at": "وقت التعثر",
+    "city": "المدينة",
+    "district": "الحي",
+    "country": "الدولة",
+    "line1": "الشارع",
+    "line2": "الطابق أو الوحدة",
+    "postal_code": "الرمز البريدي",
+    "province": "المنطقة",
+    "brand_name": "العلامة التجارية",
+    "plate_number": "اللوحة",
+    "weight": "الوزن",
+    "amount": "المبلغ",
+    "status": "الحالة",
+    "driver_user_id": "السائق",
+    "vehicle_id": "المركبة",
+    "branch_id": "الفرع",
+    "planned_date": "التاريخ",
+    "planned_start_at": "البدء",
+    "planned_end_at": "الانتهاء",
+    "route_run_id": "المسار",
+    "route_plan_id": "الخطة",
+    "shipment_id": "الشحنة",
+    "client_id": "العميل",
+    "shipment_client_id": "العميل",
+    "sender_id": "المرسل",
+    "assigned_to": "المسؤول",
+    "assigned_at": "وقت الإسناد",
+    "created_at": "تاريخ الإنشاء",
+    "updated_at": "آخر تغيير",
+    "completed_at": "وقت الإنجاز",
+    "canceled_at": "وقت الإلغاء",
+    "destination_address": "العنوان",
+    "cod_amount": "المبلغ المطلوب تحصيله",
+    "stop_kind": "النوع",
+    "sequence_order": "الترتيب",
+    "zone_id": "المنطقة",
+    "actual_zone_id": "المنطقة الحالية",
+    "expected_zone_id": "المنطقة الصحيحة",
+    "actual_sort_branch_id": "الفرع الحالي",
+    "expected_sort_branch_id": "الفرع الصحيح",
+    "basket_id": "السلة",
+    "detected_at": "وقت الاكتشاف",
+    "transfer_id": "التحويل",
+    "warehouse_transfer_id": "التحويل",
+    "handling_unit_id": "القفص أو المنصة",
+    "actor_user_id": "الشخص",
+    "user_id": "الشخص",
+    "added_by_user_id": "أضافه",
+    "requested_by_user_id": "طلبه",
+    "created_by_user_id": "أنشأه",
+    "captured_at": "وقت المسح",
+    "received_at": "وقت الاستلام",
+    "scan_type": "نوع المسح",
+    "barcode": "الباركود",
+    "checkpoint_key": "نقطة المسح",
+    "solved_at": "وقت التخطيط",
+    "sla_due_at": "الموعد النهائي",
+    "status_reason": "السبب",
+    "device_label": "الجهاز",
+    "device_platform": "النظام",
+    "app_version": "إصدار التطبيق",
+    "last_seen_at": "آخر ظهور",
+    "revoked_at": "وقت إيقاف الوصول",
+    "unit_type": "النوع",
+    "code": "الرمز",
+    "name": "الاسم",
+    "slug": "الاسم المختصر",
+    "description": "الوصف",
+    "is_active": "مستخدم",
+    "notes": "ملاحظات",
+    "tracking_number": "رقم التتبع",
+    "dispatched_at": "وقت المغادرة",
+    "reconciled_at": "وقت المطابقة",
+    "planned_dispatch_at": "المغادرة",
+    "planned_receive_at": "الوصول",
+    "transfer_code": "التحويل",
+    "from_branch_id": "من",
+    "to_branch_id": "إلى",
+    "received_shipment_count": "المستلم",
+    "damaged_shipment_count": "التالف",
+    "missing_shipment_count": "المفقود",
+    "unmanifested_shipment_count": "خارج القائمة",
+    "basket_type": "النوع",
+    "state": "الحالة",
+    "current_count": "بالداخل",
+    "capacity_count": "السعة",
+    "expires_at": "الانتهاء",
+    "exception_reason": "ما الذي حدث",
+    "route_run_status": "حالة المسار",
+    "added_at": "وقت الإضافة",
+    "removed_at": "وقت الإزالة",
+    "changed_at": "وقت التغيير",
+    "changed_by": "غيّره",
+    "previous_state": "قبل",
+    "new_state": "بعد",
+    "shipment_status": "الحالة",
+    "review_status": "المراجعة",
+    "resolution_action": "القرار",
+    "next_action": "الخطوة التالية",
+    "dispatch_exception_reason": "ما الذي حدث",
+    "intake_captured_at": "وقت الوصول",
+    "service_type": "الخدمة",
+    "queue_key": "قائمة العمل",
+    "priority": "الأولوية",
+    "sla_minutes": "المهلة بالدقائق",
+    "sla_breached_at": "وقت التأخر",
+    "task_type_key": "المهمة",
+    "resource_type": "بخصوص",
+    "canonical_district_id": "الحي",
+    "resource_id": "الشحنة"
+  },
+  "words": {
+    "address_invalid": "عنوان خاطئ",
+    "address_issue": "عنوان خاطئ",
+    "driver_unavailable": "لا يوجد سائق متاح",
+    "vehicle_unavailable": "لا توجد مركبة متاحة",
+    "customer_not_available": "لم يرد أحد",
+    "sender_not_ready": "المرسل لم يكن جاهزًا",
+    "no_show": "لم يكن أحد موجودًا",
+    "package_not_ready": "الطرود لم تكن جاهزة",
+    "vehicle_breakdown": "تعطلت المركبة",
+    "capacity_exceeded": "عدد الطرود أكبر من السعة",
+    "safety_issue": "الموقع غير آمن",
+    "weather": "الأحوال الجوية",
+    "open": "مفتوح",
+    "assigned": "مُسند",
+    "pending": "بالانتظار",
+    "in_progress": "في الطريق",
+    "completed": "مكتمل",
+    "canceled": "ملغى",
+    "cancelled": "ملغى",
+    "planned": "مخطط له",
+    "failed": "فشل",
+    "closed": "مغلق",
+    "active": "نشط",
+    "inactive": "غير مستخدم",
+    "suspended": "موقوف",
+    "draft": "مسودة",
+    "created": "أُنشئ",
+    "submitted": "قيد التخطيط",
+    "solved": "الترتيب جاهز",
+    "frozen": "مقفل",
+    "published": "منشور",
+    "applied": "مطبّق",
+    "executing": "في الطريق",
+    "archived": "مؤرشف",
+    "accepted": "مقبول",
+    "acknowledged": "تم الاطلاع",
+    "refused": "مرفوض",
+    "delivered": "تم التسليم",
+    "returned": "مرتجع",
+    "skipped": "تم تجاوزه",
+    "damaged": "تالف",
+    "missing": "مفقود",
+    "in_transit": "في الطريق",
+    "received": "تم الاستلام",
+    "reconciled": "تمت المطابقة",
+    "in_use": "قيد الاستخدام",
+    "available": "متاح",
+    "full": "ممتلئ",
+    "empty": "فارغ",
+    "retired": "خارج الخدمة",
+    "expired": "منتهٍ",
+    "delivery": "تسليم",
+    "pickup": "استلام",
+    "return": "إرجاع",
+    "hub": "فرع",
+    "shipment": "شحنة",
+    "route_stop": "محطة",
+    "dispatch": "التوزيع",
+    "dispatch_exception_review": "مراجعة استثناء",
+    "access_restricted": "تعذّر دخول المبنى",
+    "address_incorrect": "عنوان خاطئ",
+    "address_not_found": "لم يُعثر على العنوان",
+    "business_closed": "المنشأة مغلقة",
+    "customer_refused": "رفض المستلم الاستلام",
+    "no_answer": "لا يوجد رد",
+    "other": "سبب آخر",
+    "package_damaged": "الطرد تالف",
+    "package_lost": "الطرد مفقود",
+    "partial_delivery": "تسليم جزئي",
+    "payment_issue": "المبلغ غير مطابق",
+    "phone_unreachable": "الهاتف لا يستجيب",
+    "pickup_not_ready": "الشحنة غير جاهزة للاستلام",
+    "quantity_mismatch": "عدد الطرود غير مطابق",
+    "sender_unavailable": "المرسل غير متاح",
+    "wrong_zone": "منطقة خاطئة",
+    "wrong_route": "مسار خاطئ",
+    "wrong_branch": "فرع خاطئ",
+    "wrong_service": "خدمة خاطئة",
+    "wrong_priority": "أولوية خاطئة",
+    "wrong_basket": "سلة خاطئة",
+    "reattempt": "محاولة جديدة",
+    "reschedule": "تغيير الموعد",
+    "hold_at_branch": "الحفظ في الفرع",
+    "return_to_sender": "إرجاع إلى المرسل",
+    "cancel": "إلغاء",
+    "sealed": "مغلق بختم",
+    "bag": "كيس",
+    "cage": "قفص",
+    "pallet": "منصة",
+    "tote": "صندوق نقل",
+    "box": "طرد",
+    "container": "حاوية",
+    "android": "أندرويد",
+    "ios": "آيفون",
+    "web": "الويب",
+    "low": "منخفضة",
+    "normal": "عادية",
+    "high": "عالية",
+    "urgent": "عاجلة",
+    "dispatch_reschedule_pickup": "تحديد موعد استلام جديد",
+    "dispatch_pickup_escalation_review": "مراجعة المشرف",
+    "load": "تحميل",
+    "unload": "تفريغ",
+    "sort": "فرز",
+    "intake": "استلام بالفرع",
+    "departure": "مغادرة",
+    "arrival": "وصول",
+    "receive": "استلام",
+    "route_load": "تحميل على المسار",
+    "proof": "إثبات"
+  },
+  "inputs": {
+    "resolution_action": "ما الخطوة التالية؟",
+    "resolution_notes": "ملاحظة",
+    "barcode": "الباركود",
+    "handling_unit_code": "رمز القفص أو المنصة",
+    "ops_session_id": "رقم جلسة العمل",
+    "route_stop_id": "رقم المحطة",
+    "device_id": "رقم الجهاز",
+    "task_id": "رقم المهمة",
+    "notes": "ملاحظة",
+    "override_reason": "لماذا يبقى في منطقة أخرى؟",
+    "requested_zone_id": "رقم المنطقة",
+    "refusal_reason": "ما السبب؟",
+    "response_notes": "ملاحظة",
+    "received_shipment_count": "عدد الشحنات المستلمة",
+    "damaged_shipment_count": "عدد الشحنات التالفة",
+    "missing_shipment_count": "عدد الشحنات المفقودة",
+    "unmanifested_shipment_count": "عدد الشحنات خارج القائمة",
+    "reconcile_notes": "ملاحظة",
+    "target_driver_id": "السائق",
+    "reason": "السبب",
+    "slot_date": "التاريخ الجديد",
+    "exception_reason": "ما الذي حدث؟",
+    "exception_notes": "ملاحظة",
+    "summary": "ما الذي حدث؟",
+    "incident_type": "النوع"
+  },
+  "placeholders": {
+    "resolution_action": "اختر",
+    "barcode": "امسح أو اكتب",
+    "requested_zone_id": "اتركه فارغًا للإبقاء على المنطقة الحالية"
+  },
+  "commands": {
+    "dispatch_exception_review": {
+      "complete": {
+        "label": "حل",
+        "text": "يُسجَّل القرار على الشحنة ويُغلق الاستثناء.",
+        "title": "حل هذا الاستثناء"
+      }
+    },
+    "dispatch_exception_review_mine": {
+      "complete": {
+        "label": "حل",
+        "text": "يُسجَّل القرار على الشحنة ويُغلق الاستثناء.",
+        "title": "حل هذا الاستثناء"
+      }
+    },
+    "sla_deadline_alerts": {
+      "complete": {
+        "label": "حل",
+        "text": "يُسجَّل القرار على الشحنة ويُغلق الاستثناء.",
+        "title": "حل هذا الاستثناء"
+      }
+    },
+    "unassigned_exceptions": {
+      "claim": {
+        "label": "تولّي الأمر"
+      }
+    },
+    "mis_sort_exceptions": {
+      "resolve_reassign": {
+        "label": "نقل إلى السلة الصحيحة",
+        "text": "تخرج الشحنة من هذه السلة وتنتقل إلى سلتها الصحيحة.",
+        "title": "نقل هذه الشحنة؟"
+      }
+    },
+    "wrong_zone_exceptions": {
+      "resolve_reassign": {
+        "label": "نقل إلى المنطقة الصحيحة",
+        "text": "تخرج الشحنة من هذه السلة وتنتقل إلى منطقتها.",
+        "title": "نقل هذه الشحنة؟"
+      },
+      "request_zone_override": {
+        "label": "طلب إبقاء المنطقة",
+        "text": "يراجع المدير طلبك قبل تغيير المنطقة.",
+        "title": "إبقاؤها في منطقة أخرى؟"
+      }
+    },
+    "route_plans": {
+      "solve_sequence": {
+        "label": "أفضل ترتيب",
+        "text": "يُعاد ترتيب محطات هذه الخطة.",
+        "title": "إعادة ترتيب المحطات؟"
+      },
+      "publish": {
+        "label": "نشر",
+        "text": "تُقفل الخطة ويراها السائقون.",
+        "title": "نشر هذه الخطة؟"
+      }
+    },
+    "route_runs": {
+      "acknowledge_assignment": {
+        "label": "تأكيد الاطلاع",
+        "text": "اطّلع السائق على هذا المسار.",
+        "title": "تأكيد الاطلاع على المسار؟"
+      },
+      "accept_assignment": {
+        "label": "قبول",
+        "text": "يتولى السائق هذا المسار.",
+        "title": "قبول هذا المسار؟"
+      },
+      "refuse_assignment": {
+        "label": "رفض",
+        "text": "سيحتاج المسار إلى سائق آخر بعد ذلك.",
+        "title": "رفض هذا المسار؟"
+      }
+    },
+    "routes": {
+      "scan_load": {
+        "label": "مسح طرد",
+        "text": "يسجّل تحميل طرد واحد على هذا المسار.",
+        "title": "مسح طرد على هذا المسار"
+      },
+      "confirm_departure": {
+        "label": "تأكيد المغادرة",
+        "text": "لا يغادر المسار إلا بعد مسح كل الطرود.",
+        "title": "تأكيد المغادرة؟"
+      }
+    },
+    "route_stops": {
+      "request_reassignment": {
+        "label": "طلب سائق آخر",
+        "text": "يراجع مسؤول التوزيع الطلب.",
+        "title": "طلب سائق آخر"
+      }
+    },
+    "warehouse_transfers": {
+      "dispatch": {
+        "label": "إرسال",
+        "text": "يبدأ التحويل: تعبئة ثم إرسال ثم استلام ثم مطابقة.",
+        "title": "إرسال هذا التحويل؟"
+      },
+      "scan_departure": {
+        "label": "مسح المغادرة",
+        "text": "يسجّل ما يغادر الفرع.",
+        "title": "مسح ما يغادر"
+      },
+      "scan_arrival": {
+        "label": "استلام",
+        "text": "يسجّل ما وصل إلى الفرع.",
+        "title": "مسح ما وصل"
+      },
+      "reconcile_destination": {
+        "label": "مطابقة",
+        "text": "تُتابَع الشحنات المفقودة والتالفة بعد ذلك.",
+        "title": "كم شحنة وصلت؟"
+      }
+    },
+    "user_devices": {
+      "revoke": {
+        "label": "إيقاف الوصول",
+        "text": "يتوقف تطبيق السائق على هذا الجهاز حتى يُسجَّل الدخول من جديد.",
+        "title": "إيقاف هذا الجهاز؟"
+      }
+    },
+    "return_to_branch": {
+      "reinduct": {
+        "label": "إعادة الإرسال",
+        "text": "تعود الشحنة إلى الفرز لمحاولة جديدة.",
+        "title": "إعادة إرسال هذه الشحنة؟"
+      },
+      "escalate": {
+        "label": "طلب مراجعة",
+        "text": "يقرر المدير الخطوة التالية.",
+        "title": "طلب مراجعة؟"
+      }
+    },
+    "tasks": {
+      "open": {
+        "label": "فتح المهمة"
+      },
+      "complete": {
+        "label": "إنجاز"
+      },
+      "exception": {
+        "label": "الإبلاغ عن مشكلة"
+      },
+      "en_route": {
+        "label": "في الطريق"
+      },
+      "arrived": {
+        "label": "تم الوصول"
+      },
+      "close_route": {
+        "label": "إغلاق المسار"
+      },
+      "transition": {
+        "label": "تغيير الحالة"
+      },
+      "report_incident": {
+        "label": "الإبلاغ عن حادث"
+      },
+      "propose_route_stop_reschedule": {
+        "label": "اقتراح موعد آخر"
+      },
+      "accept_route_stop_reschedule": {
+        "label": "قبول الموعد الجديد"
+      }
+    },
+    "shipments": {
+      "print_labels": {
+        "label": "طباعة الملصقات"
+      },
+      "edit": {
+        "label": "تعديل"
+      },
+      "resort": {
+        "label": "إعادة الفرز"
+      },
+      "update_geocode": {
+        "label": "إعادة تحديد العنوان"
+      },
+      "delete": {
+        "label": "إلغاء الشحنات"
+      },
+      "reschedule": {
+        "label": "تغيير الموعد"
+      }
+    },
+    "marketplace": {
+      "counter": {
+        "label": "عرض مقابل"
+      },
+      "release": {
+        "label": "إتاحة"
+      },
+      "reopen": {
+        "label": "إعادة الفتح"
+      },
+      "expire": {
+        "label": "إنهاء الآن"
+      },
+      "submit_offer": {
+        "label": "تقديم عرض"
+      },
+      "accept_award": {
+        "label": "قبول"
+      },
+      "reject_award": {
+        "label": "رفض"
+      },
+      "complete_work": {
+        "label": "إنجاز العمل"
+      },
+      "finalize_settlement": {
+        "label": "اعتماد التسوية"
+      },
+      "reverse_settlement": {
+        "label": "عكس التسوية"
+      },
+      "publish_availability": {
+        "label": "نشر أوقات التوفر"
+      }
+    }
+  }
+}

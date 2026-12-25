@@ -1,20 +1,15 @@
-import { RouteOperationsWorkspacePage } from "../../../_components/route-operations-workspace-page";
-import { withPortalConfig } from "../../../app-context";
+import { portalPage } from "../../../_kit/portal-page";
+import { listOptions } from "../../../resources/_parts/areas";
+import { ResourceScreen } from "../../../resources/_parts/resource-screen";
+import type { SearchParams } from "../../../resources/_parts/spec";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-  params: { resource: string };
-};
+type PageProps = { searchParams: SearchParams; params: { resource: string } };
 
-export default withPortalConfig<PageProps>(
-  ({ appBasePath, appKey }, { searchParams, params }) => (
-    <RouteOperationsWorkspacePage
-      appBasePath={appBasePath}
-      appKey={appKey}
-      searchParams={searchParams}
-      resourceKey={params.resource}
-      sectionId="operations"
-      testIdPrefix="portal-route-operations"
-    />
-  )
-);
+export default portalPage<PageProps>((context, { searchParams, params }) => (
+  <ResourceScreen
+    context={context}
+    resourceKey={params.resource}
+    searchParams={searchParams}
+    options={listOptions(context, params.resource, `/operations/routes/${encodeURIComponent(params.resource)}`)}
+  />
+));

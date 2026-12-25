@@ -1,15 +1,8 @@
-import { WarehouseTransferResourcePage } from "@masarx/ui";
-import { withPortalConfig } from "../../app-context";
+import { portalPage } from "../../_kit/portal-page";
+import { listOptions } from "../_parts/areas";
+import { ResourceScreen } from "../_parts/resource-screen";
+import type { SearchParams } from "../_parts/spec";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
-
-export default withPortalConfig<PageProps>(({ appKey, appBasePath }, { searchParams }) => (
-  <WarehouseTransferResourcePage
-    appKey={appKey}
-    appBasePath={appBasePath}
-    searchParams={searchParams}
-    testIdPrefix="portal-resource"
-  />
+export default portalPage<{ searchParams: SearchParams }>((context, { searchParams }) => (
+  <ResourceScreen context={context} resourceKey="warehouse_transfers" searchParams={searchParams} options={listOptions(context, "warehouse_transfers")} />
 ));

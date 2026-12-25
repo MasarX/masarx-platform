@@ -1,17 +1,7 @@
-import { PickupWavesPage } from "@masarx/ui";
-import { withPortalConfig } from "../../../app-context";
+import { portalPage } from "../../../_kit/portal-page";
+import type { SearchParams } from "../../../resources/_parts/spec";
+import { PickupsScreen } from "../_parts/pickups-screen";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
-
-export default withPortalConfig<PageProps>(
-  ({ appBasePath, appKey }, { searchParams }) => (
-    <PickupWavesPage
-      appKey={appKey}
-      appBasePath={appBasePath}
-      searchParams={searchParams}
-      testIdPrefix="portal-pickup-waves"
-    />
-  ),
-);
+export default portalPage<{ searchParams: SearchParams }>((_context, { searchParams }) => (
+  <PickupsScreen kind="waves" status={[searchParams.status].flat()[0]?.trim() || null} />
+));
