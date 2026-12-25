@@ -350,9 +350,11 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
   );
 }
 
+const PROOFS = ["photo", "signature", "otp", "barcode", "id_check"];
+
 /** Typed proof back to what is stored: a word that stands for a known code becomes that code again. */
 export function readProof(typed: unknown, codes: unknown[], word: (code: unknown) => string) {
-  return splitList(typed).map((entry) => text(codes.find((code) => word(code) === entry)) || entry);
+  return splitList(typed).map((entry) => text([...codes, ...PROOFS].find((code) => word(code).toLowerCase() === entry.toLowerCase())) || entry);
 }
 
 type Send = (call: () => Promise<unknown>) => Promise<void>;

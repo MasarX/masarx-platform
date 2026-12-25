@@ -34,7 +34,8 @@
     "joined": "انضم",
     "workPackage": "حزمة العمل",
     "started": "بدأ",
-    "finished": "انتهى"
+    "finished": "انتهى",
+    "company": "الشركة"
   },
   "requests": {
     "title": "الطلبات",

@@ -35,9 +35,12 @@ export function Choices<V extends string>({
   onChange,
   disabled,
   className,
+  labelHidden,
 }: {
   name: string;
   label: string;
+  /** When the dialog's title already asks the question. */
+  labelHidden?: boolean;
   options: { value: V; label: string; note?: string }[];
   value: V;
   onChange: (value: V) => void;
@@ -46,7 +49,9 @@ export function Choices<V extends string>({
 }) {
   return (
     <fieldset disabled={disabled} className="min-w-0">
-      <legend className="mb-1.5 font-medium">{label}</legend>
+      <legend className={labelHidden ? "sr-only" : "mb-1.5 font-medium"}>
+        {label}
+      </legend>
       <div className={cn("grid gap-2", className)}>
         {options.map((option) => (
           <label
@@ -252,6 +257,7 @@ export function AudienceFields({
   disabled,
   error,
   name,
+  labelHidden,
 }: {
   value: Audience;
   onChange: (value: Audience) => void;
@@ -259,6 +265,7 @@ export function AudienceFields({
   disabled?: boolean;
   error?: string;
   name: string;
+  labelHidden?: boolean;
 }) {
   const t = useTranslations("portal.marketplace");
   const options = allowed.includes(value.visibility)
@@ -268,6 +275,7 @@ export function AudienceFields({
     <div className="flex flex-col gap-3">
       <Choices
         name={name}
+        labelHidden={labelHidden}
         label={t("audience.label")}
         value={value.visibility}
         disabled={disabled}

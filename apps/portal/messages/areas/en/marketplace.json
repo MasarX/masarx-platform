@@ -34,7 +34,8 @@
     "joined": "Joined",
     "workPackage": "Work package",
     "started": "Started",
-    "finished": "Finished"
+    "finished": "Finished",
+    "company": "Company"
   },
   "requests": {
     "title": "Requests",

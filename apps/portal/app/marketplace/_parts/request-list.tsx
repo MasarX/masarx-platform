@@ -89,6 +89,7 @@ export function RequestList() {
   const others = requesters.some(
     (id) => id !== organization?.id && partners.name(id),
   );
+  const asker = requesters.includes(organization?.id ?? "");
   const canWrite = can("marketplace_requests.write");
   const detail = (row: Row) => href(`/marketplace/requests/${str(row.id)}`);
   const kind = (key: unknown) =>
@@ -258,7 +259,7 @@ export function RequestList() {
             ),
           },
           // Only the company that asked sees how many offers came in.
-          ...(requesters.includes(organization?.id ?? "")
+          ...(asker
             ? [
                 {
                   key: "offers",
@@ -272,12 +273,16 @@ export function RequestList() {
                 },
               ]
             : []),
-          {
-            key: "release_state",
-            label: t("columns.seenBy"),
-            sortable: true,
-            value: seenBy,
-          },
+          ...(!requesters.length || asker
+            ? [
+                {
+                  key: "release_state",
+                  label: t("columns.seenBy"),
+                  sortable: true,
+                  value: seenBy,
+                },
+              ]
+            : []),
           {
             key: "expires_at",
             label: t("columns.closes"),

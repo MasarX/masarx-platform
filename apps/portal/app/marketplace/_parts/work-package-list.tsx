@@ -128,9 +128,9 @@ export function WorkPackageList() {
           },
           {
             key: "supplier_organization_id",
-            label: t("columns.partner"),
-            value: supplier,
-            cell: (row) => <OneLine>{supplier(row)}</OneLine>,
+            label: t("columns.company"),
+            value: other,
+            cell: (row) => <OneLine>{other(row)}</OneLine>,
           },
           {
             key: "requester_organization_id",

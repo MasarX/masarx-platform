@@ -868,6 +868,7 @@ function AudienceDialog({
     >
       <AudienceFields
         name="release_state"
+        labelHidden={!posting}
         value={value}
         onChange={setValue}
         allowed={allowed}
