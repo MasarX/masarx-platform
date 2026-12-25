@@ -618,10 +618,10 @@
     "warehouse_transfers": {
       "dispatch": {
         "label": "Send",
-        "text": "The branch is asked to pack it. It leaves when it is scanned out.",
+        "text": "The branch is asked to load it. Scan it when it leaves.",
         "title": "Send this transfer?",
         "titleMany": "Send {count} transfers?",
-        "done": "{count, plural, one {Sent for packing.} other {# transfers sent for packing.}}"
+        "done": "{count, plural, one {Transfer released. Scan it when it leaves.} other {# transfers released.}}"
       },
       "scan_departure": {
         "label": "Scan out",

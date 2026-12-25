@@ -28,7 +28,7 @@ export function SettlementList() {
   const contracts = useContractDirectory(allowed);
   const byId = React.useMemo(() => new Map((contracts.data?.rows ?? []).map((row) => [text(row.id), row])), [contracts.data]);
 
-  const name = (row: Row) => byId.get(contractOf(row))?.name || t("payments.untitled", { date: format.date(row.created_at) });
+  const name = (row: Row) => byId.get(contractOf(row))?.name || (contracts.isPending ? "…" : t("payments.untitled", { date: format.date(row.created_at) }));
   const company = (row: Row) => byId.get(contractOf(row))?.company ?? "";
   const kind = (row: Row) => {
     const key = settlementKind(row);
@@ -100,7 +100,7 @@ function Amount({ row }: { row: Row }) {
   const t = useTranslations("portal.contracts");
   const format = useFormat();
   const events = useSettlementEvents(contractOf(row));
-  if (events.isPending) return <span className="text-ui-subtle">{t("loading")}</span>;
+  if (events.isPending) return <span role="status" aria-label={t("loading")} className="inline-block h-4 w-16 rounded bg-ui-highlight align-middle motion-safe:animate-pulse" />;
   if (events.isError) {
     return <ActionButton kind="quiet" size="sm" icon="refresh" onClick={() => void events.refetch()}>{t("payments.amountFailed")}</ActionButton>;
   }

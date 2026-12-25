@@ -1,4 +1,4 @@
-import { pickupInput, pickupProblems } from "../../apps/portal/app/operations/pickups/_parts/new-pickup";
+import { lastAddress, pickupInput, pickupProblems } from "../../apps/portal/app/operations/pickups/_parts/new-pickup";
 import { suggestRun } from "../../apps/portal/app/operations/pickups/_parts/new-run";
 import { mergeRows } from "../../apps/portal/app/operations/pickups/_parts/use-pickups";
 import { firstExceptionList, listOptions } from "../../apps/portal/app/resources/_parts/areas";
@@ -155,9 +155,17 @@ describe("pickups", () => {
 
   test("a run takes the shared branch and the earliest day, never a past one", () => {
     const now = new Date("2026-12-25T09:00:00Z");
-    const rows = [{ branch_id: "b", requested_window_start_at: "2026-12-28T07:00:00Z" }, { branch_id: "b", requested_window_start_at: "2026-12-26T22:30:00Z" }];
-    expect(suggestRun(rows, "Asia/Riyadh", now)).toEqual({ branch: "b", date: "2026-12-27" });
-    expect(suggestRun([{ branch_id: "b", requested_window_start_at: "2026-12-01T07:00:00Z" }, { branch_id: "c" }], "Asia/Riyadh", now)).toEqual({ branch: "", date: "2026-12-25" });
+    const rows = [{ branch_id: "b", requested_window_start_at: "2026-12-28T07:00:00Z" }, { branch_id: "b", requested_window_start_at: "2026-12-26T22:30:00Z", requested_window_end_at: "2026-12-27T01:30:00Z" }];
+    expect(suggestRun(rows, "Asia/Riyadh", now)).toEqual({ branch: "b", date: "2026-12-27", start: "01:30", end: "04:30" });
+    expect(suggestRun([{ branch_id: "b", requested_window_start_at: "2026-12-01T07:00:00Z" }, { branch_id: "c" }], "Asia/Riyadh", now)).toEqual({ branch: "", date: "2026-12-25", start: "", end: "" });
+  });
+
+  test("a known sender starts with the address of its last pickup", () => {
+    const row = (start: string, line1: string) => ({ sender_id: "s", requested_window_start_at: start, origin_line1: line1, origin_city: "Riyadh" });
+    const rows = [row("2026-12-01T07:00:00Z", "Old Street"), row("2026-12-20T07:00:00Z", "King Fahd Road")];
+    expect(lastAddress(rows, "s")).toMatchObject({ line1: "King Fahd Road", city: "Riyadh", country: "SA" });
+    expect(lastAddress(rows, "other")).toBeNull();
+    expect(lastAddress(rows, "")).toBeNull();
   });
 
   test("a record read twice is listed once", () => {

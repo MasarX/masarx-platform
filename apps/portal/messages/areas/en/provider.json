@@ -1,6 +1,6 @@
 {
   "title": "My work",
-  "noAccess": "You do not have access to partner work. Ask your administrator if you need it.",
+  "noAccess": "You can’t open this page. Ask your administrator if you need it.",
   "loadFailed": "We could not load your work. Try again.",
   "notPartner": "{company} does not take marketplace work as a partner.",
   "yourCompany": "Your company",
@@ -14,7 +14,7 @@
   "forDay": "for {day}",
   "closes": "closes {time}",
   "comma": ", ",
-  "optional": "Optional",
+  "optional": "optional",
   "award": {
     "won": "You won",
     "answerBy": "Answer by {time}",

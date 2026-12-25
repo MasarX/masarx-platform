@@ -65,7 +65,7 @@ export function ChangeList({ defaultView, path, testIdPrefix }: { defaultView: C
               return <span className="block max-w-72 truncate">{asked}</span>;
             },
           },
-          { key: "requester_channel", label: t("columns.from"), value: (row) => words.channel(readChange(row).channel) },
+          { key: "requester_channel", label: t("columns.from"), value: (row) => words.channel(readChange(row).channel), cell: (row) => <span className="whitespace-nowrap">{words.channel(readChange(row).channel)}</span> },
           {
             key: "request_outcome",
             label: t("columns.outcome"),

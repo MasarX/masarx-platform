@@ -15,6 +15,10 @@ import { useFormat, usePortal, Workbench, type Row } from "../../_kit/client";
 import { str } from "./records";
 import { useNames, useWords } from "./words";
 
+const OneLine = ({ children }: { children: React.ReactNode }) => (
+  <span className="block max-w-60 truncate">{children}</span>
+);
+
 const WAITING = ["pending_acceptance", "ready"];
 const MOVING = ["materialized", "in_execution", "executing"];
 const DONE = ["completed", "settled"];
@@ -31,7 +35,9 @@ export function WorkPackageList() {
   // The list carries no name of its own; work is known by the request it came from.
   const title = (row: Row) =>
     requests.name(row.request_id) ||
-    t("work.unnamed", { reference: str(row.id).slice(0, 8) });
+    (requests.loading(row.request_id)
+      ? "…"
+      : t("work.unnamed", { date: format.date(row.created_at) }));
   const requester = (row: Row) => partners.name(row.requester_organization_id);
   const supplier = (row: Row) => partners.name(row.supplier_organization_id);
   const other = (row: Row) =>
@@ -116,12 +122,15 @@ export function WorkPackageList() {
             key: "request_id",
             label: t("columns.workPackage"),
             value: title,
-            cell: (row) => <span className="block min-w-44">{title(row)}</span>,
+            cell: (row) => (
+              <span className="block max-w-72 truncate">{title(row)}</span>
+            ),
           },
           {
             key: "supplier_organization_id",
             label: t("columns.partner"),
             value: supplier,
+            cell: (row) => <OneLine>{supplier(row)}</OneLine>,
           },
           {
             key: "requester_organization_id",
@@ -143,18 +152,25 @@ export function WorkPackageList() {
             label: t("columns.created"),
             sortable: true,
             value: (row) => format.dateTime(row.created_at),
+            cell: (row) => <OneLine>{format.dateTime(row.created_at)}</OneLine>,
           },
           {
             key: "materialized_at",
             label: t("columns.started"),
             sortable: true,
             value: (row) => format.dateTime(row.materialized_at),
+            cell: (row) => (
+              <OneLine>{format.dateTime(row.materialized_at)}</OneLine>
+            ),
           },
           {
             key: "completed_at",
             label: t("columns.finished"),
             sortable: true,
             value: (row) => format.dateTime(row.completed_at),
+            cell: (row) => (
+              <OneLine>{format.dateTime(row.completed_at)}</OneLine>
+            ),
           },
         ]}
         panel={(row) => (

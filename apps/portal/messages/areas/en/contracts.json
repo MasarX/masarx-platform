@@ -6,7 +6,7 @@
   "open": "Open contract",
   "empty": "No contracts yet. One starts when an offer is chosen.",
   "capped": "This list holds the newest {count} contracts.",
-  "noAccess": "You do not have access to contracts. Ask your administrator if you need it.",
+  "noAccess": "You can’t open this page. Ask your administrator if you need it.",
   "notFound": "We could not find this contract. It may belong to another company.",
   "loadFailed": "We could not load this contract. Try again.",
   "backToList": "See all contracts",
@@ -116,7 +116,7 @@
     "quality": "Proof quality {score} of 5",
     "finishedOn": "Finished {date}",
     "blocked": "An open dispute blocks this payment.",
-    "finishInMyWork": "Finish in My work"
+    "finishInMyWork": "Finish this work"
   },
   "payment": {
     "ready": "Payment to approve",
@@ -182,7 +182,7 @@
   "payments": {
     "title": "Settlements",
     "untitled": "Payment from {date}",
-    "noAccess": "You do not have access to settlements. Ask your administrator if you need it.",
+    "noAccess": "You can’t open this page. Ask your administrator if you need it.",
     "empty": "No settlements yet. They appear when work is done and approved.",
     "none": "No payments recorded yet.",
     "type": "Type",
@@ -211,7 +211,7 @@
     "title": "Private pools",
     "invite": "Invite a partner",
     "close": "Close",
-    "noAccess": "You do not have access to private pools. Ask your administrator if you need it.",
+    "noAccess": "You can’t open this page. Ask your administrator if you need it.",
     "empty": "Nobody has been invited to a request yet.",
     "unknownPartner": "Partner",
     "untitledRequest": "Untitled request",

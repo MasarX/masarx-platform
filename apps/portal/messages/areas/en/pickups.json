@@ -141,6 +141,7 @@
     "failed": "The pickup was not requested. What you entered is still here. Try again.",
     "leave": "Close without requesting this pickup?",
     "keep": "Keep editing",
-    "discard": "Discard"
+    "discard": "Discard",
+    "reused": "Filled in from this sender's last pickup. Change it if it is somewhere else."
   }
 }

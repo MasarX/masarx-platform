@@ -232,6 +232,7 @@ export function useNames(
         .then((page) =>
           setNames((current) => ({
             ...current,
+            ...Object.fromEntries(next.map((id) => [id, ""])),
             ...Object.fromEntries(
               (page.items ?? []).map((row) => [
                 str(row[key]),
@@ -240,7 +241,13 @@ export function useNames(
             ),
           })),
         )
-        .catch(() => next.forEach((id) => asked.current.delete(id)));
+        .catch(() => {
+          next.forEach((id) => asked.current.delete(id));
+          setNames((current) => ({
+            ...Object.fromEntries(next.map((id) => [id, ""])),
+            ...current,
+          }));
+        });
     },
     [resource],
   );
@@ -252,7 +259,12 @@ export function useNames(
         : ""),
     [names, organization],
   );
-  return { load, name };
+  /** Still being read: show nothing yet, rather than a stand-in that changes a moment later. */
+  const loading = React.useCallback(
+    (id: unknown) => Boolean(str(id)) && !(str(id) in names),
+    [names],
+  );
+  return { load, name, loading };
 }
 
 export const workspaceKey = (id: string) => ["marketplace-request", id];
