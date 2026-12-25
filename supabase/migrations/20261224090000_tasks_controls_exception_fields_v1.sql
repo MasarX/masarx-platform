@@ -1,5 +1,7 @@
 -- Console V2 resolves delivery exceptions from the tasks read, which hides task metadata.
 -- Expose only the four fields its Exceptions screen needs, on exception review tasks alone.
+-- Also restore the task type column and filter. 20261026190000 removed the filter because its
+-- name contains "key", so every task list by type silently returned tasks of all types.
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
@@ -141,8 +143,13 @@ BEGIN
   END IF;
 
   SELECT jsonb_agg(CASE WHEN resource->>'key' = 'tasks'
-      THEN jsonb_set(resource, '{select}', (resource->'select')
-        || '["subject","dispatch_exception_reason","allowed_actions","evidence_required"]'::jsonb)
+      THEN resource || jsonb_build_object(
+        'select', ((resource->'select') - 'task_type_key')
+          || '["task_type_key","subject","dispatch_exception_reason","allowed_actions","evidence_required"]'::jsonb,
+        'filters', (SELECT COALESCE(jsonb_agg(f ORDER BY ord), '[]'::jsonb)
+            FROM jsonb_array_elements(resource->'filters') WITH ORDINALITY AS existing(f, ord)
+            WHERE f->>'key' IS DISTINCT FROM 'task_type_key')
+          || '[{"key":"task_type_key","column":"task_type_key","op":"eq"}]'::jsonb)
       ELSE resource END ORDER BY ordinal)
     INTO v_next
     FROM jsonb_array_elements(v_setting.value->'resources') WITH ORDINALITY AS resources(resource, ordinal);
@@ -150,7 +157,7 @@ BEGIN
   PERFORM public.upsert_settings_value_v1('ui_read_registry', v_setting.scope_type, v_setting.scope_id,
     jsonb_set(v_setting.value, '{resources}', v_next),
     'migration:20261224090000_tasks_controls_exception_fields_v1.sql', v_setting.schema_version,
-    'Expose delivery exception review fields on the tasks read');
+    'Expose delivery exception review fields and the task type filter on the tasks read');
   DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_read_registry:%';
 END;
 $registry$;

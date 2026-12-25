@@ -238,9 +238,6 @@ BEGIN
  listed:=api.ui_list_resource_v1('tasks',jsonb_build_object('task_type_key',type_key),50,0,NULL);
  RETURN NEXT is((SELECT jsonb_agg(item->>'task_type_key') FROM jsonb_array_elements(listed->'items') item),
    jsonb_build_array(type_key,type_key),'task type filter excludes exception reviews');
- RAISE NOTICE 'task type diagnostic: % | % | % | %',type_key,
-   (SELECT jsonb_agg(f) FROM jsonb_array_elements(task_resource->'filters') f WHERE f->>'key' LIKE 'task_type%'),
-   task_resource->'select',listed->'items';
  RETURN NEXT is(api.ui_get_resource_v1('tasks',own_id)->>'stop_kind','delivery','authorized task detail exposes the same route-stop kind');
  RETURN NEXT is((api.ui_resource_metrics_v1('tasks',jsonb_build_object('task_type_key',type_key),ARRAY['urgency_now'])#>>'{columns,urgency_now,sum}')::int,1,'stop urgency reaches elevated metrics reader');
  EXECUTE 'SET LOCAL ROLE postgres';
