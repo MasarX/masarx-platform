@@ -1056,6 +1056,8 @@ function InviteUserForm({
   const initialScope = defaultInviteAccessScope(scopeRows, defaultAccessScopeType);
   const inviteRedirectTo = useMemo(() => hostedInviteRedirect(), []);
   const canSendInviteEmail = Boolean(inviteRedirectTo);
+  // Only a platform operator may add a login without the emailed link; the server refuses anyone else.
+  const canSkipInviteEmail = useIdentity().isPlatformUser();
   const [draft, setDraft] = useState({
     email: '',
     full_name: '',
@@ -1309,7 +1311,7 @@ function InviteUserForm({
             id="invite-user-send-email"
             type="checkbox"
             checked={draft.send_invite_email && canSendInviteEmail}
-            disabled={!canSendInviteEmail}
+            disabled={!canSendInviteEmail || !canSkipInviteEmail}
             onChange={(e) => setDraft((s) => ({ ...s, send_invite_email: canSendInviteEmail && e.target.checked }))}
           />
           <span className="state__hint">{t('platformUsers.inviteUserForm.sendAnInviteEmail')}</span>

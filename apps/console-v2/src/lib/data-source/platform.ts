@@ -814,7 +814,8 @@ export async function tenant_user_invite_v1(
         inviteEmail: email,
         inviteEmailSent: merged.invite_email_sent === true || merged.invite_email_sent === 'true',
         sendInviteEmailRequested: shouldSendInviteEmail,
-        inviteRedirectTo: redirect,
+        // The server chooses the link address from its own configuration and returns the one it used.
+        inviteRedirectTo: asNonEmptyString(merged.invite_redirect_to) ?? redirect,
       },
     );
     return {

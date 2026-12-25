@@ -3,7 +3,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(25);
+SELECT plan(37);
 
 DO $$
 DECLARE
@@ -344,6 +344,59 @@ SELECT is(
   'active',
   'ui_update_organization_profile_v1 does not mutate billing_status'
 );
+
+-- Sending or skipping an invitation email.
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
+VALUES ('0f840000-0000-4000-8000-000000000106', '0f840000-0000-4000-8000-000000000002', 'w84-platform@example.com',
+    'W84 Platform', 'super_admin', 'active', 'platform'),
+  ('0f840000-0000-4000-8000-000000000107', current_setting('test.w84_org_a')::uuid, 'w84-actor-2@example.com',
+    'W84 Actor 2', 'ops_admin', 'active', 'tenant');
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true),
+  set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claim.role', 'service_role', true);
+
+CREATE FUNCTION pg_temp.w84_reserve(p_actor TEXT, p_email TEXT, p_send BOOLEAN DEFAULT TRUE) RETURNS JSONB
+LANGUAGE sql AS $$
+  SELECT api.tenant_user_invite_reserve_v1(jsonb_build_object('actor_user_id', p_actor,
+    'organization_id', current_setting('test.w84_org_a'), 'email', p_email, 'send_invite_email', p_send));
+$$;
+GRANT EXECUTE ON FUNCTION pg_temp.w84_reserve(TEXT, TEXT, BOOLEAN) TO service_role;
+SET LOCAL ROLE service_role;
+
+SELECT is(pg_temp.w84_reserve(current_setting('test.w84_actor'), 'w84-nobody@example.com', FALSE)->>'code',
+  'invite_email_required', 'a tenant inviter cannot create a login without the invitation email');
+SELECT is(pg_temp.w84_reserve(current_setting('test.w84_actor'), 'w84-existing@example.com', FALSE)->>'code',
+  'invite_email_required', 'the answer is the same for an email that belongs to another organization');
+SELECT is(pg_temp.w84_reserve(current_setting('test.w84_actor'), 'w84-same-org@example.com', FALSE)->>'ok',
+  'true', 'giving a role to an existing member needs no email');
+SELECT is(pg_temp.w84_reserve('0f840000-0000-4000-8000-000000000106', 'w84-nobody@example.com', FALSE)->>'ok',
+  'true', 'a platform operator may skip the invitation email');
+SELECT throws_ok($$ SELECT pg_temp.w84_reserve('0f840000-0000-4000-8000-000000000102', 'w84-nobody@example.com') $$,
+  '42501', 'tenant_user_invite:inviter_not_authorized', 'an inviter from another organization is refused');
+SELECT is((SELECT count(*)::int FROM generate_series(1, 30) n
+    WHERE (pg_temp.w84_reserve(current_setting('test.w84_actor'), 'w84-cap-' || n || '@example.com')->>'ok')::boolean),
+  30, 'an inviter can send thirty invitation emails in an hour');
+SELECT is(pg_temp.w84_reserve(current_setting('test.w84_actor'), 'w84-cap-31@example.com')->>'code',
+  'rate_limited', 'the next one in the hour is refused');
+SELECT is(pg_temp.w84_reserve('0f840000-0000-4000-8000-000000000107', 'w84-cap-32@example.com')->>'ok',
+  'true', 'a colleague keeps their own hourly limit');
+RESET ROLE;
+INSERT INTO public.decision_log(organization_id, decision_category, resource_type, resource_id, decision_point,
+  decision_outcome, decision_inputs, performed_by_system)
+SELECT current_setting('test.w84_org_a')::uuid, 'users.invite', 'organization', current_setting('test.w84_org_a')::uuid,
+  'tenant_user_invite_reserve_v1', 'reserved', jsonb_build_object('actor_user_id', gen_random_uuid()), 'w84 fixture'
+FROM generate_series(1, 69);
+SET LOCAL ROLE service_role;
+SELECT is(pg_temp.w84_reserve('0f840000-0000-4000-8000-000000000107', 'w84-cap-33@example.com')->>'code',
+  'rate_limited', 'the organization as a whole is limited to one hundred');
+RESET ROLE;
+SELECT ok(NOT EXISTS (SELECT 1 FROM public.decision_log WHERE decision_point = 'tenant_user_invite_reserve_v1'
+    AND decision_inputs::text LIKE '%@%'), 'the counter stores no email address');
+SELECT ok(NOT has_function_privilege('authenticated', 'api.tenant_user_invite_reserve_v1(jsonb)', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'api.tenant_user_invite_reserve_v1(jsonb)', 'EXECUTE'),
+  'browser roles cannot call the API wrapper');
+SELECT ok(NOT has_function_privilege('authenticated', 'public.tenant_user_invite_reserve_v1(jsonb)', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'public.tenant_user_invite_reserve_v1(jsonb)', 'EXECUTE'),
+  'browser roles cannot call the function');
 
 SELECT * FROM finish();
 ROLLBACK;

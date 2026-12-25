@@ -2040,4 +2040,27 @@ describe('UsersModule', () => {
       expect.objectContaining({ filter: { organization_id: 'org_external_spoof' } }),
     );
   });
+
+  it.each([
+    ['tenant', true],
+    ['platform', false],
+  ] as const)('an invitation from a %s user always sends the email: %s', async (scope, locked) => {
+    vi.stubEnv('VITE_AUTH_REDIRECT_URL', 'https://console.example.test/auth/callback');
+    try {
+      renderWithProviders(<UsersModule />, {
+        identity: {
+          capabilities: ['users.read', 'users.manage'],
+          user: { access_scope_type: scope, access_scope_id: null, organization_id: 'org_rashed' },
+          scope: { tenant: { id: 'org_rashed', label: 'Rashed Logistics', rank: 2 } },
+        },
+      });
+      await userEvent.click(await screen.findByRole('button', { name: /Invite user/i }));
+      const form = await screen.findByTestId('tenant-user-invite-form');
+      const inviteEmail = within(form).getByLabelText(/^Invite email/i);
+      expect(inviteEmail).toBeChecked();
+      expect((inviteEmail as HTMLInputElement).disabled).toBe(locked);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

@@ -3,7 +3,8 @@ import { parseCorsOriginAllowlist } from '../../supabase/functions/_shared/cors.
 
 const allowedOriginKeys = {
   API_GATEWAY_CORS_ALLOW_ORIGINS: ['API_GATEWAY_CORS_ALLOW_ORIGINS'],
-  CONSOLE_WEBHOOK_TESTER_ORIGIN: ['CONSOLE_WEBHOOK_TESTER_ORIGIN'],
+  // Console V2: webhook tester preflights, and where tenant invitation links land.
+  CONSOLE_WEBHOOK_TESTER_ORIGIN: ['CONSOLE_WEBHOOK_TESTER_ORIGIN', 'CONSOLE_V2_ORIGIN'],
   LABEL_RENDERER_CORS_ALLOW_ORIGINS: ['LABEL_RENDERER_CORS_ALLOW_ORIGINS'],
   // Set each landing facade's primary key so legacy fallbacks cannot override this value.
   LANDING_CORS_ALLOW_ORIGINS: [

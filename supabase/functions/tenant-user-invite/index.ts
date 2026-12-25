@@ -13,6 +13,9 @@ const SUPABASE_SERVICE_KEY = readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", [
 const EDGE_SUPABASE_SECRET_KEY = readEnv("EDGE_SUPABASE_SECRET_KEY", [
   "SUPABASE_SECRET_KEY",
 ]);
+// Where an invitation link lands. Set when the functions are deployed, never taken from the caller.
+const CONSOLE_V2_ORIGIN = readEnv("CONSOLE_V2_ORIGIN");
+const INVITE_CALLBACK_PATH = "/auth/callback";
 
 const corsHeaders = (req: Request): Record<string, string> => {
   const origin = req.headers.get("origin")?.trim() || "*";
@@ -33,6 +36,25 @@ const json = (status: number, body: JsonRecord, headers: Record<string, string>)
 
 const asString = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
+
+// One answer for every invitation that cannot go ahead. Naming the reason would tell the caller that an email
+// already has a login or belongs to another organization.
+const unavailable = (headers: Record<string, string>) =>
+  json(400, {
+    ok: false,
+    error: {
+      code: "tenant_user_invite_unavailable",
+      message: "This invitation could not be completed. Check the email, role and access, or contact support.",
+    },
+  }, headers);
+
+const inviteRedirectUrl = (): string => {
+  const origin = normalizeHostedRedirectUrl(CONSOLE_V2_ORIGIN);
+  return origin ? new URL(INVITE_CALLBACK_PATH, origin).toString() : "";
+};
+
+const randomPassword = (): string =>
+  Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 const isJwtLike = (value: string): boolean =>
   String(value || "").trim().split(".").length === 3;
@@ -97,6 +119,16 @@ const createServiceClient = () => {
   });
 };
 
+// The login may have existed before the invitation, with a password chosen by whoever typed the email first.
+// A new unknown password locks that person out and ends their sessions; the recipient uses the emailed link.
+const replaceUnprovenPassword = async (
+  serviceClient: ReturnType<typeof createClient>,
+  authUserId: string,
+): Promise<void> => {
+  const { error } = await serviceClient.auth.admin.updateUserById(authUserId, { password: randomPassword() });
+  if (error) throw new Error("invite_password_replace_failed");
+};
+
 const ensureAuthUser = async (
   serviceClient: ReturnType<typeof createClient>,
   params: {
@@ -107,7 +139,7 @@ const ensureAuthUser = async (
     inviteRedirectTo: string | null;
     sendInviteEmail: boolean;
   },
-): Promise<{ authUserId: string; inviteEmailSent: boolean; inviteError: string | null }> => {
+): Promise<{ authUserId: string; inviteEmailSent: boolean }> => {
   const metadata = {
     full_name: params.fullName,
     organization_name: params.organizationName,
@@ -115,7 +147,6 @@ const ensureAuthUser = async (
     signup_source: "tenant_user_invite",
   };
 
-  let inviteErrorMessage: string | null = null;
   if (params.sendInviteEmail) {
     const { data, error } = await serviceClient.auth.admin.inviteUserByEmail(
       params.email,
@@ -125,40 +156,32 @@ const ensureAuthUser = async (
       },
     );
     if (!error && data?.user?.id) {
-      return { authUserId: asString(data.user.id), inviteEmailSent: true, inviteError: null };
+      const authUserId = asString(data.user.id);
+      await replaceUnprovenPassword(serviceClient, authUserId);
+      return { authUserId, inviteEmailSent: true };
     }
-    throw new Error(error?.message || "invite_user_failed");
+    throw new Error("invite_user_failed");
   }
 
   const { data: created, error: createError } = await serviceClient.auth.admin.createUser({
     email: params.email,
-    email_confirm: !params.sendInviteEmail,
-    user_metadata: {
-      ...metadata,
-      invite_fallback: params.sendInviteEmail,
-    },
+    email_confirm: true,
+    user_metadata: metadata,
   });
 
   if (!createError && created?.user?.id) {
-    return {
-      authUserId: asString(created.user.id),
-      inviteEmailSent: false,
-      inviteError: inviteErrorMessage,
-    };
+    return { authUserId: asString(created.user.id), inviteEmailSent: false };
   }
 
   if (createError && isUserAlreadyRegisteredError(createError.message || "")) {
     const existing = await findAuthUserIdByEmail(serviceClient, params.email);
     if (existing) {
-      return {
-        authUserId: existing,
-        inviteEmailSent: false,
-        inviteError: inviteErrorMessage || createError.message || null,
-      };
+      await replaceUnprovenPassword(serviceClient, existing);
+      return { authUserId: existing, inviteEmailSent: false };
     }
   }
 
-  throw new Error(createError?.message || inviteErrorMessage || "create_auth_user_failed");
+  throw new Error("create_auth_user_failed");
 };
 
 const resendHostedInviteEmail = async (
@@ -171,7 +194,7 @@ const resendHostedInviteEmail = async (
     inviteRedirectTo: string | null;
     existingUserId: string;
   },
-): Promise<{ authUserId: string; inviteEmailSent: boolean; inviteError: string | null }> => {
+): Promise<{ authUserId: string; inviteEmailSent: boolean }> => {
   const metadata = {
     full_name: params.fullName,
     organization_name: params.organizationName,
@@ -187,15 +210,11 @@ const resendHostedInviteEmail = async (
       data: metadata,
     },
   );
-  if (error) {
-    throw new Error(error.message || "invite_user_resend_failed");
-  }
+  if (error) throw new Error("invite_user_resend_failed");
 
-  return {
-    authUserId: asString(data?.user?.id) || params.existingUserId,
-    inviteEmailSent: true,
-    inviteError: null,
-  };
+  const authUserId = asString(data?.user?.id) || params.existingUserId;
+  await replaceUnprovenPassword(serviceClient, authUserId);
+  return { authUserId, inviteEmailSent: true };
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -221,8 +240,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if ((error as { status?: number })?.status === 413) {
       return json(413, { ok: false, error: { code: "payload_too_large" } }, cors);
     }
-    const message = error instanceof Error ? error.message : "invalid_json";
-    return json(400, { ok: false, error: { code: "invalid_json", message } }, cors);
+    return json(400, { ok: false, error: { code: "invalid_json" } }, cors);
   }
 
   const email = asString(payload.email).toLowerCase();
@@ -233,10 +251,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const organizationId = asString(payload.organization_id) || null;
   const sendInviteEmail = payload.send_invite_email !== false;
   const resendExistingInvite = payload.resend_existing_invite === true;
-  const inviteRedirectInput = asString(payload.invite_redirect_to);
-  const inviteRedirectTo = inviteRedirectInput
-    ? normalizeHostedRedirectUrl(inviteRedirectInput)
-    : "";
+  const inviteRedirectTo = sendInviteEmail ? inviteRedirectUrl() : "";
 
   if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     return json(400, { ok: false, error: { code: "invalid_email" } }, cors);
@@ -247,23 +262,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!roleKey) {
     return json(400, { ok: false, error: { code: "role_key_required" } }, cors);
   }
-  if (inviteRedirectInput && !inviteRedirectTo) {
-    return json(400, {
-      ok: false,
-      error: {
-        code: "invalid_invite_redirect_to",
-        message: "invite_redirect_to must be a hosted non-localhost http/https URL.",
-      },
-    }, cors);
-  }
   if (sendInviteEmail && !inviteRedirectTo) {
-    return json(400, {
-      ok: false,
-      error: {
-        code: "invite_redirect_required",
-        message: "invite_redirect_to is required when send_invite_email is true.",
-      },
-    }, cors);
+    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
   }
 
   let userClient;
@@ -271,9 +271,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     userClient = createUserClient(token);
     serviceClient = createServiceClient();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "missing_supabase_configuration";
-    return json(500, { ok: false, error: { code: "server_misconfigured", message } }, cors);
+  } catch {
+    return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors);
   }
 
   const { data: guardData, error: guardError } = await userClient.rpc(
@@ -281,10 +280,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     { p_organization_id: organizationId },
   );
   if (guardError) {
-    return json(403, {
-      ok: false,
-      error: { code: "tenant_user_invite_forbidden", message: guardError.message },
-    }, cors);
+    return json(403, { ok: false, error: { code: "tenant_user_invite_forbidden" } }, cors);
   }
 
   const guard = guardData && typeof guardData === "object" ? guardData as JsonRecord : {};
@@ -293,6 +289,31 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const actorUserId = asString(guard.actor_user_id);
   if (!resolvedOrgId || !actorUserId) {
     return json(403, { ok: false, error: { code: "operator_context_required" } }, cors);
+  }
+
+  const { data: reserveData, error: reserveError } = await serviceClient.rpc("tenant_user_invite_reserve_v1", {
+    p_args: {
+      actor_user_id: actorUserId,
+      organization_id: resolvedOrgId,
+      email,
+      send_invite_email: sendInviteEmail,
+    },
+  });
+  const reserve = reserveData && typeof reserveData === "object" ? reserveData as JsonRecord : {};
+  if (reserveError || reserve.ok !== true) {
+    if (reserve.code === "rate_limited") {
+      return json(429, {
+        ok: false,
+        error: { code: "rate_limited", message: "Too many invitations in the last hour. Try again later." },
+      }, cors);
+    }
+    if (reserve.code === "invite_email_required") {
+      return json(403, {
+        ok: false,
+        error: { code: "invite_email_required", message: "An invitation email is required for a new member." },
+      }, cors);
+    }
+    return unavailable(cors);
   }
 
   const inviteArgsBase: JsonRecord = {
@@ -316,10 +337,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     { p_args: { ...inviteArgsBase, preflight_only: true } },
   );
   if (preflightError) {
-    return json(400, {
-      ok: false,
-      error: { code: "tenant_user_invite_preflight_failed", message: preflightError.message },
-    }, cors);
+    return unavailable(cors);
   }
   const preflight = preflightData && typeof preflightData === "object" ? preflightData as JsonRecord : {};
   const existingUserId = asString(preflight.existing_user_id);
@@ -340,10 +358,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         },
       );
       if (resendAssertError) {
-        return json(400, {
-          ok: false,
-          error: { code: "tenant_user_invite_resend_denied", message: resendAssertError.message },
-        }, cors);
+        return unavailable(cors);
       }
       try {
         authUser = await resendHostedInviteEmail(serviceClient, {
@@ -354,12 +369,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
           inviteRedirectTo: inviteRedirectTo || null,
           existingUserId,
         });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "auth_user_invite_resend_failed";
-        return json(400, { ok: false, error: { code: "auth_user_invite_resend_failed", message } }, cors);
+      } catch {
+        return unavailable(cors);
       }
     } else {
-      authUser = { authUserId: existingUserId, inviteEmailSent: false, inviteError: null };
+      authUser = { authUserId: existingUserId, inviteEmailSent: false };
     }
   } else {
     try {
@@ -371,9 +385,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
         inviteRedirectTo: inviteRedirectTo || null,
         sendInviteEmail,
       });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "auth_user_invite_failed";
-      return json(400, { ok: false, error: { code: "auth_user_invite_failed", message } }, cors);
+    } catch {
+      return unavailable(cors);
     }
   }
 
@@ -384,22 +397,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
         ...inviteArgsBase,
         auth_user_id: authUser.authUserId,
         invite_email_sent: authUser.inviteEmailSent,
-        invite_error: authUser.inviteError,
       },
     },
   );
 
   if (applyError) {
-    return json(400, {
-      ok: false,
-      error: { code: "tenant_user_invite_apply_failed", message: applyError.message },
-    }, cors);
+    return unavailable(cors);
   }
 
   return json(200, {
     ok: true,
     invite_email_sent: authUser.inviteEmailSent,
-    invite_error: authUser.inviteError,
     result: applyData && typeof applyData === "object" ? applyData as JsonRecord : {},
   }, cors);
 });

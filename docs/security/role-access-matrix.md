@@ -28,6 +28,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 
 | Boundary | Allowed and denied on the server | Repository evidence |
 | --- | --- | --- |
+| Accounts and invitations | Nobody can register themselves: [local Auth][supabase-config] keeps public sign-up off, and the sign-in screens never create an account and show one message for every address. The `tenant-user-invite` function takes the link address from the server, requires the emailed link unless a platform operator skips it, and allows 30 invitations per person and 100 per organization in an hour. Every refusal returns the same code, so it does not say where an address already belongs. A login that was never confirmed or used, and has no membership, can be invited; the person still opens the emailed link and sets a new password. | [Invitation pgTAP][tenant-invite], [organization lifecycle pgTAP][tenant-admin-lifecycle] and [handler tests][tenant-admin-functions] |
 | Manual review | An authenticated tenant sees its own `manual_review_tasks`. The scope test also checks client, sender and platform fixture rows. Resolving a task requires `manual_review.resolve`. The RPC rejects the tested client and allows the tested operations user. | [Tenant isolation][manual-rls], [scope matrix pgTAP][scope-matrix] and [resolve capability][manual-resolve] |
 | Customer change requests | A signed-in `sender_user` with `customer_shipment_changes.request` can open an amend request and read request status only for shipments of its own sender. Another sender in the same tenant and another tenant get the same not-found answer. Client, tenant and platform callers, and `anon`, are denied. The request is a customer change review case that a tenant operator with `manual_review.resolve` decides; the sender cannot decide it, and submitting never writes the shipment. The sender read omits the recipient's input and review reason on recipient requests. | [Sender change request pgTAP][sender-change-request] |
 | Workflows | Organization accounts see their organization's workflow runs. Client and sender accounts see only runs that name their own client or sender, and none started by another run. They can close only runs they see. A run trigger fires only for runs of its own organization, client or sender. The RLS test denies the second organization's runs. Separate capability checks cover workflow writes. | [Run scope pgTAP][run-scope], [close and trigger scope pgTAP][run-writes], [Operational RLS integration][ops-rls] and [capability policies][capabilities] |
@@ -81,6 +82,9 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [geocoding-role]: ../../supabase/tests/pgtap/044a_geocoding_direct_role_access.sql
 [graphql]: ../../tests/integration/security/graphql-api-boundary.test.js
 [home-figures]: ../../supabase/tests/pgtap/0zz_dashboard_period_figures_v1.sql
+[tenant-admin-functions]: ../../tests/unit/edge/tenant-admin-lifecycle-functions.test.js
+[tenant-admin-lifecycle]: ../../supabase/tests/pgtap/zzw84_tenant_admin_lifecycle_v1.sql
+[tenant-invite]: ../../supabase/tests/pgtap/0zz_tenant_user_invite_v1.sql
 [workflow-events]: ../../supabase/tests/pgtap/0zz_workflow_start_events_read_v1.sql
 [run-scope]: ../../supabase/tests/pgtap/0zz_workflow_run_client_scope_v1.sql
 [run-writes]: ../../supabase/tests/pgtap/0zz_workflow_run_cancel_and_trigger_scope_v1.sql
