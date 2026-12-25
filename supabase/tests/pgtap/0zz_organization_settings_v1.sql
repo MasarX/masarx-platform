@@ -1,7 +1,7 @@
 -- Organization settings: own value, platform default, reset, one time zone, and invitation domains.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
-SELECT plan(42);
+SELECT plan(45);
 
 CREATE TEMP TABLE ids AS SELECT
   gen_random_uuid() AS org_a, gen_random_uuid() AS org_b,
@@ -96,6 +96,9 @@ SET LOCAL ROLE authenticated;
 SELECT is(api.organization_settings_reset_v1('tenant_default_timezone', 'test')->>'changed', 'true', 'the time zone goes back to the default');
 SELECT is(pg_temp.setting('tenant_default_timezone')->>'in_force', 'global', 'the platform default is in force again');
 SELECT throws_ok($q$SELECT api.organization_settings_reset_v1('shipment_created_notification_policy')$q$, '42501', 'organization_setting:approval_required', 'a setting that needs approval cannot be reset directly');
+SELECT is(public.user_has_capability_v1('access_policy.request', 'tenant', (SELECT org_a FROM ids)), TRUE, 'the administrator may ask for access changes');
+SELECT throws_ok($q$SELECT api.organization_settings_reset_v1('access_control_policy')$q$, '42501', 'Organization settings change denied', 'but the access policy cannot be reset');
+SELECT throws_ok($q$SELECT api.organization_settings_reset_v1('mobile_shell_policy')$q$, '42501', 'Organization settings change denied', 'nor can the driver app rollout');
 RESET ROLE;
 SELECT is((SELECT timezone FROM public.organizations WHERE id = (SELECT org_a FROM ids)), 'Asia/Bahrain', 'the organization row follows the reset');
 SELECT is((SELECT count(*) FROM public.settings_versions WHERE category = 'tenant_default_timezone' AND scope_id = (SELECT org_a FROM ids) AND effective_until IS NULL), 0::bigint, 'the last own version is closed');
