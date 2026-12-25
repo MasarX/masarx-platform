@@ -1,41 +1,24 @@
-// Mobile V2 EOD Reconciliation sheet — pixel-faithful port of design source
-// flow-extras.jsx SheetEODRecon. Loader end-of-day inventory reconciliation:
-// one tone-coded row per inventory category (inbound received / outbound
-// loaded / returns to shelf / damage-hold / inter-hub transfer) showing
-// count-vs-expected, then a variance summary that auto-routes to the
-// supervisor, and a single "Submit & sign off shift" CTA.
-//
-// The rows are caller-supplied (resolved from `mobile_loader_eod_v1` in
-// production) so the sheet hardcodes no counts or category list — the
-// orchestrator owns the data, the sheet owns the presentation.
+// End of day count: what was counted against what was expected, one row per
+// kind of parcel, and the button that sends the count.
 
 import * as React from "react";
-import { Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import type { StyleProp, ViewStyle } from "react-native";
 
-import {
-  formatFieldOpsTemplate,
-  getStrings,
-  resolveDirectionForLocale,
-  resolveLocaleCode,
-} from "./i18n";
-import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
-import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { selectFieldOpsPluralForm } from "./i18n";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
-import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
-import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_RADII,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_SIZES,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
-
-const Text = createFieldOpsText(NativeText);
+  HkBody,
+  HkList,
+  HkNote,
+  HkRow,
+  HkTile,
+  hkSoft,
+  hkText,
+  useHkLocale,
+} from "./mobile-v2-hub-kit";
+import { StatusText } from "./mobile-status-announcement";
+import { FxButton, FxLtrText } from "./mobile-v2-primitives";
+import type { MobileV2Theme } from "./mobile-v2-themes";
 
 /** Reconciliation outcome tone for one inventory line. */
 export type MobileV2EODReconTone = "success" | "warning" | "danger";
@@ -62,37 +45,29 @@ export interface MobileV2EODReconSheetProps {
   readonly rows: ReadonlyArray<MobileV2EODReconRow>;
   /** Sign-off action — wired by the host to the EOD recon write path. */
   readonly onConfirm: () => void;
+  readonly isBusy?: boolean;
+  /** Shown in place of the rows while they load or when they cannot. */
+  readonly statusMessage?: string;
+  readonly errorMessage?: string;
   readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function toneIcon(tone: MobileV2EODReconTone): MobileV2IconName {
-  return tone === "success" ? "check" : tone === "warning" ? "alert" : "x";
-}
-
-function toneFg(theme: MobileV2Theme, tone: MobileV2EODReconTone): string {
-  return tone === "success" ? theme.success : tone === "warning" ? theme.warning : theme.danger;
-}
-
-function toneBg(theme: MobileV2Theme, tone: MobileV2EODReconTone): string {
-  return tone === "success"
-    ? theme.successSoft
-    : tone === "warning"
-      ? theme.warningSoft
-      : theme.dangerSoft;
-}
+const TONE_ICON = { success: "check", warning: "alert", danger: "x" } as const;
 
 export function MobileV2EODReconSheet(
   props: MobileV2EODReconSheetProps,
 ): React.ReactElement {
   const { theme, rows } = props;
-  const themeCtx = useOptionalMobileV2Theme();
-  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
-  const locale = resolveLocaleCode(displayLocale);
-  const copy = getStrings(locale).eodReconSheet;
-  const writingDirection = resolveDirectionForLocale(locale);
-  const varianceCount = rows.filter((r) => r.count !== r.expected).length;
-  const formattedVarianceCount = formatMobileV2Number(varianceCount, displayLocale);
+  const { locale, strings, num, fill, direction } = useHkLocale(props.locale);
+  const copy = strings.eodReconSheet;
+  const text = hkText(theme);
+  const differences = rows.filter((r) => r.count !== r.expected).length;
+  const subtitle = rows.length === 0
+    ? undefined
+    : differences === 0
+      ? copy.subtitleClear
+      : fill(selectFieldOpsPluralForm(copy, "subtitleDifferences", locale, differences), { count: num(differences) });
 
   return (
     <MobileV2BottomSheet
@@ -100,7 +75,7 @@ export function MobileV2EODReconSheet(
       visible={props.visible}
       onClose={props.onClose}
       title={copy.title}
-      subtitle={copy.subtitle}
+      subtitle={subtitle}
       style={props.style}
       primary={
         <FxButton
@@ -108,101 +83,45 @@ export function MobileV2EODReconSheet(
           variant="success"
           full
           size="lg"
-          icon="check-double"
+          icon="check"
           onPress={props.onConfirm}
+          disabled={props.isBusy === true || props.statusMessage !== undefined}
           accessibilityLabel={copy.submitA11y}
         >
           {copy.submitCta}
         </FxButton>
       }
     >
-      <FxCol gap={MOBILE_V2_SPACING.md} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
-        {rows.map((row) => {
-          const fg = toneFg(theme, row.tone);
-          const formattedCount = formatMobileV2Number(row.count, displayLocale);
-          const formattedExpected = formatMobileV2Number(row.expected, displayLocale);
-          return (
-            <FxRow
-              key={row.id}
-              gap={MOBILE_V2_SPACING.xl}
-              align="center"
-              style={{
-                paddingVertical: 12,
-                paddingHorizontal: 14,
-                backgroundColor: theme.surface,
-                borderWidth: 1,
-                borderColor: theme.border,
-                borderRadius: MOBILE_V2_RADII.button,
-              }}
-            >
-              <View
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 9,
-                  backgroundColor: toneBg(theme, row.tone),
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <FxIcon name={toneIcon(row.tone)} size={14} color={fg} />
-              </View>
-              <Text
-                style={{
-                  flex: 1,
-                  fontSize: 13,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-              >
-                {row.label}
-              </Text>
-              <FxLtrText
-                style={{
-                  fontSize: 14,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  color: fg,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                }}
-              >
-                {formattedCount}
-                <Text
-                  style={{
-                    color: theme.muted,
-                    fontSize: 11,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                  }}
-                >
-                  {` / ${formattedExpected}`}
-                </Text>
-              </FxLtrText>
-            </FxRow>
-          );
-        })}
-
-        <FxCard theme={theme} soft>
-          <FxRow gap={MOBILE_V2_SPACING.xl} align="center">
-            <FxIcon name="info" size={14} color={theme.muted} />
-            <Text
-              style={{
-                flex: 1,
-                fontSize: MOBILE_V2_TYPE_SIZES.caption,
-                color: theme.ink,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {formatFieldOpsTemplate(
-                copy.varianceHint,
-                { count: formattedVarianceCount },
-                displayLocale,
-              )}
-            </Text>
-          </FxRow>
-        </FxCard>
-      </FxCol>
+      <HkBody locale={props.locale}>
+        {props.errorMessage !== undefined ? (
+          <StatusText politeness="assertive" style={{ ...text.sub, color: theme.danger, writingDirection: direction }}>
+            {props.errorMessage}
+          </StatusText>
+        ) : null}
+        {props.statusMessage !== undefined ? (
+          <StatusText politeness="polite" style={{ ...text.sub, writingDirection: direction }}>
+            {props.statusMessage}
+          </StatusText>
+        ) : null}
+        {rows.length === 0 ? null : (
+          <HkList theme={theme}>
+            {rows.map((row) => (
+              <HkRow
+                key={row.id}
+                theme={theme}
+                lead={<HkTile theme={theme} icon={TONE_ICON[row.tone]} tone={row.tone} />}
+                title={row.label}
+                right={(
+                  <FxLtrText style={{ ...text.value, color: row.tone === "success" ? theme.ink : hkSoft(theme, row.tone).ink }}>
+                    {`${num(row.count)} / ${num(row.expected)}`}
+                  </FxLtrText>
+                )}
+              />
+            ))}
+          </HkList>
+        )}
+        {differences === 0 ? null : <HkNote theme={theme} tone="neutral" icon="info">{copy.varianceHint}</HkNote>}
+      </HkBody>
     </MobileV2BottomSheet>
   );
 }

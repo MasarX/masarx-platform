@@ -1,45 +1,31 @@
-// Mobile V2 Supervisor screen — pixel-faithful port of design source
-// flow-extras.jsx ScrSupervisor. Approvals queue at hub level: left
-// column lists pending approvals (cod_variance / route_change /
-// fail_reattempt / incident), right column shows the selected detail
-// (accent card with driver + ref + body) and the stacked action stack
-// (Approve / Ask for clarification / Reject).
-//
-// The source allocates an extra-wide artboard (PHONE_W+40) because it
-// renders as a two-column split. On a real device the same content
-// stacks vertically; we keep the two-column proportions when the host
-// supplies width >= 720 (tablet/hub kiosk) and stack otherwise. The
-// layout decision is computed inline from `useWindowDimensions`.
+// Approvals: the request being decided with its actions, then the ones waiting.
+// On a wide screen the queue and the request sit side by side.
 
 import * as React from "react";
-import {
-  Pressable,
-  ScrollView,
-  Text as NativeText,
-  View,
-  useWindowDimensions,
-  type StyleProp,
-  type ViewStyle,
-} from "react-native";
-import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
-import { MobileV2NoteSheet } from "./mobile-v2-sheet-note";
-import { newIdempotencyKey } from "./mobile-v2-rpc-hooks";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { ScrollView, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+
+import type { FieldOpsStrings } from "./i18n";
 import { formatRelativeAge } from "./mobile-outbox-aging";
-
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
-import type { FxChipTone } from "./mobile-v2-primitives-styles";
-import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
-
-const Text = createFieldOpsText(NativeText);
+  HkBody,
+  HkCard,
+  HkEmpty,
+  HkLabel,
+  HkList,
+  HkPair,
+  HkRow,
+  HkScreen,
+  HkText as Text,
+  HkTile,
+  hkText,
+  useHkLocale,
+  type HkTone,
+} from "./mobile-v2-hub-kit";
+import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import { FxButton, FxChip, FxLtrText } from "./mobile-v2-primitives";
+import { newIdempotencyKey } from "./mobile-v2-rpc-hooks";
+import { MobileV2NoteSheet } from "./mobile-v2-sheet-note";
+import type { MobileV2Theme } from "./mobile-v2-themes";
 
 export type MobileV2SupervisorKind =
   | "cod_variance"
@@ -84,36 +70,14 @@ export interface MobileV2SupervisorScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-interface KindMeta {
-  readonly icon: MobileV2IconName;
-  readonly tone: FxChipTone;
-}
-
-const KIND_META: Readonly<Record<MobileV2SupervisorKind, KindMeta>> = Object.freeze({
-  cod_variance: Object.freeze({ icon: "cash", tone: "warning" }),
-  route_change: Object.freeze({ icon: "route", tone: "info" }),
-  fail_reattempt: Object.freeze({ icon: "refresh", tone: "warning" }),
-  incident: Object.freeze({ icon: "alert", tone: "danger" }),
-  void_pod: Object.freeze({ icon: "x", tone: "danger" }),
-  edit_cod: Object.freeze({ icon: "cash", tone: "warning" }),
-});
-
-function resolveSoftColors(theme: MobileV2Theme, tone: FxChipTone): { bg: string; fg: string } {
-  switch (tone) {
-    case "warning":
-      return { bg: theme.warningSoft, fg: theme.warning };
-    case "info":
-      return { bg: theme.infoSoft, fg: theme.info };
-    case "danger":
-      return { bg: theme.dangerSoft, fg: theme.danger };
-    case "success":
-      return { bg: theme.successSoft, fg: theme.success };
-    case "accent":
-      return { bg: theme.accentSoft, fg: theme.accent };
-    default:
-      return { bg: theme.surfaceAlt, fg: theme.muted };
-  }
-}
+const KIND_META: Readonly<Record<MobileV2SupervisorKind, { readonly icon: MobileV2IconName; readonly tone: HkTone }>> = {
+  cod_variance: { icon: "cash", tone: "warning" },
+  route_change: { icon: "route", tone: "info" },
+  fail_reattempt: { icon: "refresh", tone: "warning" },
+  incident: { icon: "alert", tone: "danger" },
+  void_pod: { icon: "x", tone: "danger" },
+  edit_cod: { icon: "cash", tone: "warning" },
+};
 
 function QueueRow(props: {
   readonly theme: MobileV2Theme;
@@ -123,211 +87,96 @@ function QueueRow(props: {
   readonly age: string;
   readonly onPress?: () => void;
 }): React.ReactElement {
-  const { theme: t, item, selected, copy } = props;
+  const { theme, item, copy } = props;
   const meta = KIND_META[item.kind];
-  const colors = resolveSoftColors(t, meta.tone);
   const reviewStatus = item.reviewState ? copy.reviewStates[item.reviewState] : null;
   const label = copy.rowLabel.replace("{kind}", copy.kinds[item.kind]).replace("{driver}", () => item.driver);
   return (
-    <Pressable
+    <HkRow
+      theme={theme}
+      current={props.selected}
+      lead={<HkTile theme={theme} icon={meta.icon} tone={meta.tone} />}
+      title={copy.kinds[item.kind]}
+      sub={item.driver}
+      below={reviewStatus === null ? undefined : (
+        <Text style={{ ...hkText(theme).sub, color: theme.info }}>{reviewStatus}</Text>
+      )}
+      right={<Text style={hkText(theme).sub}>{props.age}</Text>}
+      chevron={!props.selected}
       onPress={props.onPress}
-      accessibilityRole="button"
       accessibilityLabel={reviewStatus ? copy.rowStatusLabel.replace("{status}", reviewStatus).replace("{item}", () => label) : label}
-      accessibilityState={{ selected }}
-      style={{
-        backgroundColor: selected ? t.accentSoft : t.surface,
-        paddingHorizontal: 12,
-        paddingVertical: 12,
-        flexDirection: "row",
-        alignItems: "flex-start",
-        columnGap: MOBILE_V2_SPACING.lg,
-        borderStartWidth: 3,
-        borderStartColor: selected ? t.accent : "transparent",
-      }}
-    >
-      <View
-        style={{
-          width: 28,
-          height: 28,
-          borderRadius: 8,
-          backgroundColor: colors.bg,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <FxIcon name={meta.icon} size={13} color={colors.fg} />
-      </View>
-      <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-        <Text
-          style={{
-            fontSize: 12,
-            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-            color: t.ink,
-            fontFamily: MOBILE_V2_FONT_SANS,
-          }}
-          numberOfLines={1}
-        >
-          {copy.kinds[item.kind]}
-        </Text>
-        <Text
-          style={{
-            fontSize: 10.5,
-            color: t.muted,
-            fontFamily: MOBILE_V2_FONT_SANS,
-          }}
-          numberOfLines={1}
-        >
-          {item.driver}
-        </Text>
-        <Text
-          style={{
-            fontSize: 10,
-            color: t.muted,
-            fontFamily: MOBILE_V2_FONT_MONO,
-          }}
-        >
-          {props.age}
-        </Text>
-        {reviewStatus ? (
-          <Text style={{ fontSize: 10, color: t.ink, fontFamily: MOBILE_V2_FONT_SANS }}>{reviewStatus}</Text>
-        ) : null}
-      </FxCol>
-    </Pressable>
+      accessibilityState={{ selected: props.selected }}
+    />
   );
 }
 
-function DetailColumn(props: {
+function RequestCard(props: {
   readonly theme: MobileV2Theme;
-  readonly item: MobileV2SupervisorItem | null;
+  readonly item: MobileV2SupervisorItem;
   readonly copy: FieldOpsStrings["supervisorQueue"];
   readonly age: string;
   readonly onAction?: (id: string, action: MobileV2SupervisorAction) => void;
-  readonly showDemoActions?: boolean;
 }): React.ReactElement {
-  const { theme: t, item, copy } = props;
-  if (item === null) {
-    return (
-      <FxCard theme={t} padding={20}>
-        <Text
-          style={{
-            fontSize: 13,
-            color: t.muted,
-            fontFamily: MOBILE_V2_FONT_SANS,
-            textAlign: "center",
-          }}
-        >
-          {copy.empty}
-        </Text>
-      </FxCard>
-    );
-  }
+  const { theme, item, copy, onAction } = props;
   const meta = KIND_META[item.kind];
+  const text = hkText(theme);
   return (
-    <FxCol gap={MOBILE_V2_SPACING["2xl"]}>
-      <FxCard theme={t} accent>
-        <FxRow justify="space-between" align="flex-start">
-          <FxCol gap={MOBILE_V2_SPACING.xs} style={{ flex: 1, minWidth: 0 }}>
-            <Text
-              style={{
-                fontSize: 9,
-                color: t.accent,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                letterSpacing: 0.6,
-                textTransform: "uppercase",
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-            >
-              {copy.kinds[item.kind]}
-            </Text>
-            <Text
-              style={{
-                fontSize: 14,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                color: t.ink,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-            >
-              {item.driver}
-            </Text>
-            <Text
-              style={{
-                fontSize: 10.5,
-                color: t.muted,
-                fontFamily: MOBILE_V2_FONT_MONO,
-              }}
-            >
-              {item.ref}
-            </Text>
-          </FxCol>
-          <FxChip theme={t} tone={meta.tone} dense>
-            {props.age}
-          </FxChip>
-        </FxRow>
-        {item.reviewState ? (
-          <FxChip theme={t} tone="info" dense>{copy.reviewStates[item.reviewState]}</FxChip>
-        ) : null}
-        <Text
-          style={{
-            fontSize: 12,
-            color: t.ink,
-            lineHeight: 18,
-            fontFamily: MOBILE_V2_FONT_SANS,
-            marginTop: MOBILE_V2_SPACING.xl,
-          }}
-        >
-          {item.detail}
-        </Text>
-      </FxCard>
-      {props.onAction || props.showDemoActions ? (
-        <FxCol gap={MOBILE_V2_SPACING.md}>
-          <FxButton
-            theme={t}
-            variant="success"
-            full
-            icon="check"
-            disabled={!props.onAction}
-            onPress={() => props.onAction?.(item.id, "approve")}
-          >
-            {copy.actions.approve}
-          </FxButton>
-          <FxButton
-            theme={t}
-            variant="ghost"
-            full
-            icon="message"
-            disabled={!props.onAction}
-            onPress={() => props.onAction?.(item.id, "clarify")}
-          >
+    <HkCard theme={theme} accent>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", columnGap: 10 }}>
+        <Text style={{ ...text.label, color: theme.accent, flexShrink: 1 }}>{copy.kinds[item.kind]}</Text>
+        <FxChip theme={theme} tone={meta.tone} icon="clock" dense>{props.age}</FxChip>
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", columnGap: 12 }}>
+        <HkTile theme={theme} icon={meta.icon} tone={meta.tone} size={42} />
+        <View style={{ flex: 1, minWidth: 0, rowGap: 2, alignItems: "flex-start" }}>
+          <Text style={text.heading}>{item.driver}</Text>
+          {item.ref === "" ? null : <FxLtrText style={text.code}>{item.ref}</FxLtrText>}
+        </View>
+      </View>
+      {item.reviewState ? <FxChip theme={theme} tone="info" dense>{copy.reviewStates[item.reviewState]}</FxChip> : null}
+      <Text style={{ ...text.sub, fontSize: 14, lineHeight: 20, color: theme.ink }}>{item.detail}</Text>
+      {onAction === undefined ? null : (
+        <>
+          <FxButton theme={theme} variant="soft" full icon="message" onPress={() => onAction(item.id, "clarify")}>
             {copy.actions.clarify}
           </FxButton>
           {item.reviewState === "clarify" ? (
-            <FxButton theme={t} variant="ghost" full icon="message" disabled={!props.onAction}
-              onPress={() => props.onAction?.(item.id, "answer")}>
+            <FxButton theme={theme} variant="soft" full icon="edit" onPress={() => onAction(item.id, "answer")}>
               {copy.actions.answer}
             </FxButton>
           ) : null}
-          <FxButton
-            theme={t}
-            variant="danger"
-            full
-            icon="x"
-            disabled={!props.onAction}
-            onPress={() => props.onAction?.(item.id, "reject")}
-          >
-            {copy.actions.reject}
-          </FxButton>
-        </FxCol>
-      ) : null}
-    </FxCol>
+          <HkPair
+            even
+            side={(
+              <FxButton theme={theme} variant="outline-danger" size="lg" full onPress={() => onAction(item.id, "reject")}>
+                {copy.actions.reject}
+              </FxButton>
+            )}
+            main={(
+              <FxButton theme={theme} variant="primary" size="lg" full icon="check" onPress={() => onAction(item.id, "approve")}>
+                {copy.actions.approve}
+              </FxButton>
+            )}
+          />
+        </>
+      )}
+    </HkCard>
   );
 }
 
 export function MobileV2SupervisorScreen(
   props: MobileV2SupervisorScreenProps,
 ): React.ReactElement {
-  const { theme, queue, onDecide } = props;
-  const locale = resolveLocaleCode(props.locale);
-  const copy = getStrings(locale).supervisorQueue;
+  const { theme } = props;
+  const { strings } = useHkLocale(props.locale);
+  const copy = strings.supervisorQueue;
+  // The sample queue has no server: a decision there only takes the item off the sample list.
+  const [sampleDone, setSampleDone] = React.useState<ReadonlyArray<string>>([]);
+  const queue = props.queue.filter((item) => !sampleDone.includes(item.id));
+  const onDecide = props.onDecide ?? (props.showDemoActions !== true ? undefined : async (id: string, action: MobileV2SupervisorAction) => {
+    if (action === "approve" || action === "reject") setSampleDone((ids) => [...ids, id]);
+    return true;
+  });
   const [draft, setDraft] = React.useState<{ id: string; action: MobileV2SupervisorAction; requestKey: string } | null>(null);
   const [reason, setReason] = React.useState("");
   const [pending, setPending] = React.useState(false);
@@ -367,114 +216,69 @@ export function MobileV2SupervisorScreen(
   }
 
   const { width } = useWindowDimensions();
-  const layout: "stack" | "split" =
-    props.forceLayout !== undefined ? props.forceLayout : width >= 720 ? "split" : "stack";
-
-  const activeItem = React.useMemo(() => {
-    if (props.activeId === null) return queue.length > 0 ? queue[0]! : null;
-    return queue.find((q) => q.id === props.activeId) ?? (queue.length > 0 ? queue[0]! : null);
-  }, [props.activeId, queue]);
+  const layout = props.forceLayout ?? (width >= 720 ? "split" : "stack");
+  const active = queue.find((q) => q.id === props.activeId) ?? queue[0];
+  const waiting = queue.filter((q) => q !== active);
   const refreshFailed = result !== null && !result.refreshed;
-  const detail = (
-    <DetailColumn
+
+  const row = (item: MobileV2SupervisorItem): React.ReactElement => (
+    <QueueRow
+      key={item.id}
       theme={theme}
-      item={activeItem}
+      item={item}
       copy={copy}
-      age={activeItem ? formatAge(activeItem.atMs) : ""}
+      age={formatAge(item.atMs)}
+      selected={item === active}
+      onPress={() => props.onSelectItem?.(item.id)}
+    />
+  );
+  const outcome = result === null ? null : (
+    <HkCard theme={theme}>
+      <Text accessibilityLiveRegion="polite" style={hkText(theme).title}>
+        {copy.outcomes[result.action]}{refreshFailed ? " " + copy.refreshFailed : ""}
+      </Text>
+      {refreshFailed ? (
+        <FxButton theme={theme} variant="soft" icon="refresh" onPress={() => {
+          const shownResult = result;
+          void props.onRefresh?.().then((refreshed) => {
+            if (refreshed) setResult((current) => current === shownResult ? { ...shownResult, refreshed } : current);
+          });
+        }}>{copy.refresh}</FxButton>
+      ) : null}
+    </HkCard>
+  );
+  const request = active === undefined ? <HkEmpty theme={theme} title={copy.empty} body={copy.emptyBody} /> : (
+    <RequestCard
+      theme={theme}
+      item={active}
+      copy={copy}
+      age={formatAge(active.atMs)}
       onAction={onDecide ? openDecision : undefined}
-      showDemoActions={props.showDemoActions}
     />
   );
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      {/* In-body header block stripped — the gallery / host ScreenShell now
-          renders the title ("Approvals") and subtitle (pending count +
-          supervisor name) via FxAppBar. The right-rail warning chip used to
-          live here:
-
-            <FxChip theme={theme} tone="warning" icon="alert" dense>
-              {queue.length}
-            </FxChip>
-
-          The host should re-surface that via the AppBar `right` prop. */}
-
-      {result ? (
-        <FxCol gap={MOBILE_V2_SPACING.xs} style={{ padding: MOBILE_V2_SPACING.md }}>
-          <Text accessibilityLiveRegion="polite" style={{ color: theme.ink }}>
-            {copy.outcomes[result.action]}{refreshFailed ? " " + copy.refreshFailed : ""}
-          </Text>
-          {refreshFailed ? (
-            <FxButton theme={theme} variant="ghost" onPress={() => {
-              const shownResult = result;
-              void props.onRefresh?.().then((refreshed) => {
-                if (refreshed) setResult((current) => current === shownResult ? { ...shownResult, refreshed } : current);
-              });
-            }}>{copy.refresh}</FxButton>
-          ) : null}
-        </FxCol>
-      ) : null}
-      {layout === "split" ? (
-        // Use explicit flex ratios (2 + 3 = 5 → left 40% / right 60%)
-        // instead of `width: "40%"` on the left ScrollView. In React
-        // Native Web a percentage width on ScrollView doesn't always
-        // bound the inner contentContainer: a wider QueueRow can
-        // push the visible scroll area past 40%, leaving the right
-        // column too narrow to fit a word — the symptom was text
-        // wrapping one character per line ("C / O / D / V / A / R /
-        // I / A / N / C / E"). flex ratios with explicit `flexShrink:
-        // 1` + `minWidth: 0` guarantee both columns shrink to share
-        // the parent row equally.
+      {layout === "split" && queue.length > 0 ? (
         <View style={{ flex: 1, flexDirection: "row" }}>
-          <ScrollView
-            style={{ flex: 2, flexShrink: 1, minWidth: 0, backgroundColor: theme.border }}
-            contentContainerStyle={{ rowGap: 1 }}
-          >
-            {queue.map((q) => (
-              <QueueRow
-                key={q.id}
-                theme={theme}
-                item={q}
-                copy={copy}
-                age={formatAge(q.atMs)}
-                selected={activeItem !== null && activeItem.id === q.id}
-                onPress={() => props.onSelectItem?.(q.id)}
-              />
-            ))}
+          <ScrollView style={{ flex: 2, minWidth: 0 }} contentContainerStyle={{ paddingStart: 16, paddingVertical: 4 }}>
+            <HkBody locale={props.locale}><HkList theme={theme}>{queue.map(row)}</HkList></HkBody>
           </ScrollView>
-          <ScrollView
-            style={{ flex: 3, flexShrink: 1, minWidth: 0, backgroundColor: theme.bg }}
-            contentContainerStyle={{ padding: 14 }}
-          >
-            {detail}
+          <ScrollView style={{ flex: 3, minWidth: 0 }} contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 4 }}>
+            <HkBody locale={props.locale}>{outcome}{request}</HkBody>
           </ScrollView>
         </View>
       ) : (
-        <ScrollView contentContainerStyle={{ paddingBottom: 96 }}>
-          {/* Queue strip */}
-          <View
-            style={{
-              backgroundColor: theme.border,
-              rowGap: 1,
-            }}
-          >
-            {queue.map((q) => (
-              <QueueRow
-                key={q.id}
-                theme={theme}
-                item={q}
-                copy={copy}
-                age={formatAge(q.atMs)}
-                selected={activeItem !== null && activeItem.id === q.id}
-                onPress={() => props.onSelectItem?.(q.id)}
-              />
-            ))}
-          </View>
-          {/* Detail */}
-          <View style={{ padding: 14, rowGap: MOBILE_V2_SPACING["2xl"] }}>
-            {detail}
-          </View>
-        </ScrollView>
+        <HkScreen theme={theme} locale={props.locale}>
+          {outcome}
+          {request}
+          {waiting.length === 0 ? null : (
+            <>
+              <HkLabel theme={theme}>{copy.next}</HkLabel>
+              <HkList theme={theme}>{waiting.map(row)}</HkList>
+            </>
+          )}
+        </HkScreen>
       )}
       {draft && onDecide ? (
         <MobileV2NoteSheet

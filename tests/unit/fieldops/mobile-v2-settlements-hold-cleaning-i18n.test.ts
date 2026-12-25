@@ -171,24 +171,19 @@ describe("FieldOps i18n catalog parity for Settlements, Hold Queue, and Cleaning
       "collectedLabel",
       "remittedLabel",
       "varianceLabel",
-      "updateConfirmed",
-      "statusBatchesZero",
-      "statusBatchesOne",
-      "statusBatchesTwo",
-      "statusBatchesFew",
-      "statusBatchesMany",
-      "statusBatchesOther",
-      "refresh",
       "refreshStatusA11y",
       "lastResolved",
       "updatePending",
-      "batchesHeading",
       "emptyTitle",
       "emptyBody",
       "batchMeta",
       "batchUpdated",
       "kinds",
       "scopeTypes",
+      "withYou",
+      "filterAll",
+      "filterOpen",
+      "filterClosed",
     ] as const;
 
     const enSubset = Object.fromEntries(settlementKeys.map((key) => [key, EN_STRINGS.settlements[key]]));
@@ -278,24 +273,11 @@ describe("MobileV2SettlementsScreen localization (#302)", () => {
       expect(joined).toContain(copy.collectedLabel);
       expect(joined).toContain(copy.remittedLabel);
       expect(joined).toContain(copy.varianceLabel);
-      expect(joined).toContain(copy.updateConfirmed);
-      expect(joined).toContain(copy.refresh);
       expect(joined).toContain(copy.refreshStatusA11y);
-      expect(joined).toContain(copy.batchesHeading);
-      expect(joined).toContain(copy.updatePending);
-      expect(joined).toContain(copy.kinds.cod);
-      expect(joined).toContain(copy.scopeTypes.driver_shift);
       expect(joined).toContain(copy.states.posted);
       expect(joined).toContain(copy.states.locked);
       expect(joined).toContain(expectedTotalDigits);
       expect(joined).toContain(expectedCountDigits);
-      expect(joined).toContain(
-        formatFieldOpsTemplate(
-          copy.statusBatchesTwo,
-          { count: formatMobileV2Number(2, locale) },
-          locale,
-        ),
-      );
       expect(joined).toContain(
         formatFieldOpsTemplate(
           copy.lastResolved,
@@ -402,9 +384,7 @@ describe("MobileV2SettlementsScreen localization (#302)", () => {
       }),
     );
     const enText = document.body.textContent ?? "";
-    expect(enText).toContain("Latest status includes 1 batch");
-    expect(enText).toContain("Settlement batch STL-9988 updated May 17, 2026, 5:15 PM");
-    expect(enText).toContain("Last resolved May 17, 2026, 5:15 PM");
+        expect(enText).toContain("Updated May 17, 2026, 5:15 PM");
     expect(enText).not.toMatch(/[\u2068\u2069]/);
   });
 });
@@ -476,9 +456,9 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         );
 
         const joined = collectVisibleAndAccessibleText().join(" ");
-        expect(joined).toContain(copy.latestDecisionSaved);
-        expect(joined).toContain(copy.decisionStatuses.resolved);
-        expect(joined).toContain(copy.decisionActions.reinduct);
+        expect(joined).toContain(
+          formatFieldOpsTemplate(copy.decisionSummary, { action: copy.decisionActions.reinduct }, locale),
+        );
         expect(joined).toContain(copy.confirmingDecision);
         expect(joined).toContain(copy.reasons.addr);
         expect(joined).toContain(copy.reasons.damage);
@@ -486,7 +466,8 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         expect(joined).toContain(copy.reasons.other);
         expect(joined).toContain(copy.reinduct);
         expect(joined).toContain(copy.returnToMerchant);
-        expect(joined).toContain(copy.destroy);
+        // Destroying a parcel sits behind the "more" button.
+        expect(joined).not.toContain(copy.destroy);
         expect(joined).toContain(
           formatFieldOpsTemplate(copy.minutesOnHold, { minutes: expectedMinutes }, locale),
         );
@@ -531,7 +512,7 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
     }
   });
 
-  test("isolates Latin parcel and decision IDs with bidi markers only in Arabic", () => {
+  test("isolates Latin parcel IDs with bidi markers only in Arabic", () => {
     jest.useFakeTimers({
       now: NOW,
       doNotFake: ["nextTick", "setImmediate", "setTimeout", "clearTimeout", "queueMicrotask"],
@@ -562,13 +543,7 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         }),
       );
       const arJoined = collectVisibleAndAccessibleText().join(" ");
-      expect(arJoined).toContain("\u2068HLD-1122\u2069");
-      // #2143: the Latin decision id renders in its own monospace run, so match the decision line's full text.
-      expect(screen.getByText((own, el) => own !== "" && el?.textContent === formatFieldOpsTemplate(
-        AR_STRINGS.holdQueueScreen.decisionRef, { decisionId: "DEC-5566" }, "ar-SA",
-      ))).toBeTruthy();
       expect(arJoined).toContain(isolateFieldOpsValue("DLX-784512", "ar-SA"));
-      expect(arJoined).toContain(AR_STRINGS.holdQueueScreen.decisionStatuses.escalated);
 
       cleanup();
 
@@ -583,11 +558,9 @@ describe("MobileV2HoldQueueScreen localization (#302)", () => {
         }),
       );
       const enJoined = collectVisibleAndAccessibleText().join(" ");
-      expect(enJoined).toContain("Returned to merchant hold HLD-1122");
-      expect(enJoined).toContain("Decision DEC-5566");
-      expect(enJoined).toContain("Re-induct DLX-784512");
+      expect(enJoined).toContain("Saved: Returned to merchant");
+      expect(enJoined).toContain("More choices for DLX-784512");
       expect(enJoined).toContain("Return DLX-784512 to merchant");
-      expect(enJoined).toContain("Destroy DLX-784512");
       expect(enJoined).not.toMatch(/[\u2068\u2069]/);
     } finally {
       jest.useRealTimers();
@@ -634,13 +607,8 @@ describe("MobileV2CleaningScreen localization (#302)", () => {
       );
 
       const joined = collectVisibleAndAccessibleText().join(" ");
-      expect(joined).toContain(copy.bannerInfo);
       expect(joined).toContain(copy.photoCapturedA11y);
-      expect(joined).toContain(copy.capturedBadge);
-      expect(joined).toContain(copy.cleaningSaved);
-      expect(joined).toContain(copy.savedToChecklist);
       expect(joined).toContain(copy.submitReadyCta);
-      expect(joined).toContain(copy.submitReadyA11y);
       expect(joined).toContain(
         formatFieldOpsTemplate(
           copy.loggedItemsTwo,
@@ -688,9 +656,7 @@ describe("MobileV2CleaningScreen localization (#302)", () => {
       const initialJoined = collectVisibleAndAccessibleText().join(" ");
       expect(initialJoined).toContain(copy.takePhotoA11y);
       expect(initialJoined).toContain(copy.tapToCapturePhoto);
-      expect(initialJoined).toContain(copy.confirmationNeeded);
-      expect(initialJoined).toContain(copy.submitIncompleteCta);
-      expect(initialJoined).toContain(copy.submitIncompleteA11y);
+      expect(initialJoined).toContain(strings.preShiftGateScreen.remainingStepsTwo);
 
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: copy.takePhotoA11y }));

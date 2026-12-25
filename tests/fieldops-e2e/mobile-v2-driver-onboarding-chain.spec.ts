@@ -80,7 +80,7 @@ test("driver onboarding chain · login → role-select → pre-shift checklist �
 
   // 6) Route + Map (driver navigation)
   await selectScreen(page, "Route");
-  await expect(page.getByText(/All stops|Saved|SLA/i).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/May be late|Route order|No grouping/i).first()).toBeVisible({ timeout: 10_000 });
   await shot(page, "07-route-list");
 
   await selectScreen(page, "Map");
@@ -137,7 +137,7 @@ test("inbound + supervisor chain · inbound-dock → bay-detail → supervisor-q
 
   await selectScreen(page, "Supervisor queue");
   await expect(
-    page.getByText(/Reem Al-Shehri|COD variance|cod_variance/i).first(),
+    page.getByText(/Cash difference/i).first(),
   ).toBeVisible({ timeout: 10_000 });
   await shot(page, "03-supervisor-queue");
 
@@ -154,7 +154,7 @@ test("rider chain · rider-today → inbox → sync-queue → profile", async ({
   await shot(page, "01-rider-today");
 
   await selectScreen(page, "Inbox");
-  await expect(page.getByText(/SLA risk|Route reordered/i).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/replacement van/i).first()).toBeVisible({ timeout: 10_000 });
   await shot(page, "02-inbox-notif-tab");
 
   await selectScreen(page, "Sync queue");
@@ -170,16 +170,16 @@ test("incident sheet chain · supervisor-queue → open incident sheet → asser
   await gotoGallery(page);
 
   await selectScreen(page, "Supervisor queue");
-  await expect(page.getByText(/COD variance|cod_variance/i).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/Cash difference/i).first()).toBeVisible({ timeout: 10_000 });
 
   // Open incident sheet via the Sheets chip — proves the sheet docks inside the phone frame.
   await page.getByRole("button", { name: /Open Incident sheet/i }).first().click();
-  await expect(page.getByText(/Report incident/i).first()).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText(/Vehicle collision/i).first()).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByText("Report a problem").first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/Vehicle collision|^Accident$/i).first()).toBeVisible({ timeout: 5_000 });
   await shot(page, "01-incident-sheet-opened-over-supervisor");
 
   // Pick a high-severity incident — exposes the "Are you safe?" banner.
-  await page.getByText(/Vehicle collision/i).first().click();
+  await page.getByText(/Vehicle collision|^Accident$/i).first().click();
   await expect(page.getByText(/Are you safe\?/i).first()).toBeVisible({ timeout: 5_000 });
   await shot(page, "02-incident-high-severity-banner");
 

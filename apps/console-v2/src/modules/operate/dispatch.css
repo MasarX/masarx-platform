@@ -645,6 +645,12 @@
 .dispatch-move__close {
   margin-inline-start: auto;
 }
+.dispatch-move__hint {
+  margin-block: 8px 0;
+  margin-inline: 14px;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
 .dispatch-move__search {
   flex: none;
   margin-block: 8px;

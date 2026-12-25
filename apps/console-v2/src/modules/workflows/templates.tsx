@@ -15,6 +15,9 @@ import {
   useCallback,
   useEffect,
   useId,
+  lazy,
+  Suspense,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,7 +25,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { CAP } from "@/lib/capabilities";
 import { useNavigate } from '@tanstack/react-router';
 import { PageHeader } from '@/components/PageHeader';
@@ -44,109 +47,32 @@ import {
   useDuplicateWorkflowTemplateStep,
   useDeleteWorkflowTemplateStep,
   useResolveSettings,
-  refreshWorkflowRunReadModels,
-  useStartWorkflowRun,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
 import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { FlowEdges, FlowZoom } from '@/modules/workflows/_templates/flow-view';
+import { fitZoom, layoutFlow } from '@/modules/workflows/_templates/flow-layout';
+import { useFmtDuration } from '@/modules/workflows/_shared/format';
+import { useWorkflowWord, type WorkflowWord } from '@/modules/workflows/_shared/words';
+import { NARROW_QUERY, useMedia } from '@/modules/workflows/_shared/use-media';
 import {
-  discoverFields,
-  inferType,
-  operatorsFor,
-  toJsonLogic,
-  type ConditionGroup,
-  type Operator,
-  valueSamples,
-} from '@/modules/workflows/_bindings/condition-model';
-// W70 (Workflows Cycle F-R-10 P2-1) — canonical "time ago" formatter
-// reuses `ui_presentation_policy.duration_buckets`. Replaces the inline
-// `fmtTimeAgo` ladder that hardcoded 60000/3600000/86400000 thresholds.
-import {
-  formatTimeAgoCanonical,
-  type DurationFormatPolicy,
-} from '@/modules/workflows/_review-queue/views';
+  compactReference,
+  compactReferenceText,
+  displayWorkflowEventLabel,
+  missingSetupLabel,
+  titleFromToken,
+  useTemplatesT,
+  type RecentEvent,
+  type WorkflowCanvasLayout,
+  type WorkflowTemplate,
+  type WorkflowTemplateStep,
+} from '@/modules/workflows/_templates/shared';
 
-// Scope the catalog area once: repeating the full key path on every call pushed this chunk past its bundle budget.
-function useTemplatesT(): Translate {
-  const { t } = useI18n();
-  return useCallback<Translate>((key, fallback) => t(`workflowTemplates.${key}`, fallback), [t]);
-}
-
-// Cycle E (Workflows P2 #7) — canvas layout budget shape used by Canvas
-// + InspectorTab consumers. Resolved canonically through
-// `useResolveSettings('ui_presentation_policy').workflow_canvas_layout`.
-// Strict no-fallback: when the canonical row is absent the consumer
-// renders a danger StateView (no silent FE-literal default).
-interface WorkflowCanvasLayout {
-  node_w: number;
-  node_h: number;
-  col_gap: number;
-  row_gap: number;
-  test_trace_max_width: number;
-  test_trace_divisor: number;
-  test_trace_default_height_px: number;
-  // W70 (Workflows Cycle F-R-10 P2-2) — canvas SVG bbox budget. Replaces
-  // the inline `+ 60` (right-edge gutter on the rightmost node) and
-  // `: 400` (zero-state canvas width) literals in `Canvas#maxX`.
-  workflow_canvas_node_right_gutter_px: number;
-  workflow_canvas_empty_width_px: number;
-}
-
-// Wave 10 schema-drift close-out (W10-6) + W16-3 verification + W19-3 cascade
-// closure — see __audit__/SCHEMA-DRIFT/WORKFLOWS.md (§§ 1, 2, 3, 6 + W10-6 /
-// W16-3 / W19-3 closure notes).
-//
-// W19-3 cascade closure status (2026-04-27): all 5 W10-6-deferred cascade
-// items in templates.tsx scope have been re-verified against canonical
-// SSOT and explicitly annotated either as `// SSOT: projection` (joined or
-// computed at the BE) or `// SSOT: display alias` (FE-fabricated for UX),
-// with the production-swap path documented inline. The drops and renames
-// remain deferred until the RPC contract switch lands; the row shapes here
-// are stable production-target projections, not fictional drift.
-//
-// W19-3 cascade items closed (templates.tsx scope):
-//   1. WorkflowTemplate.template_id   — display alias (FE-fabricated TPL-* code)
-//   2. WorkflowTemplate.trigger       — projection (workflow_bindings_registry.entrypoint_type)
-//   3. WorkflowTemplate.versions      — projection (workflow_templates version history)
-//   4. WorkflowTemplateStep.{icon,sub,label,error_path,manual_path}
-//                                     — projection (metadata.* + condition_jsonlogic branches)
-//   5. RecentEvent.matched_template   — projection (webhook_rules → workflow_templates join)
-//
-// Drops applied (W10-6, kept):
-//   - WorkflowTemplate.author       — never displayed; resolve via users join when needed
-//   - WorkflowTemplate.updated_at   — never displayed; canonical has published_at
-// Drops deferred (consumer cascade > W10/W19 scope; promotion to canonical
-// column names lands with the RPC-contract switch):
-//   - WorkflowTemplate.template_id  — used as display label across studio UI
-//   - WorkflowTemplate.trigger      — used in studio search/filter + composer
-//   - WorkflowTemplate.versions     — used by version menu + diff modal
-//   - WorkflowTemplateStep.icon/sub/label/error_path/manual_path — display-only
-//   - WorkflowRun.run_id            — used as primary display + tested
-//   - WorkflowRun.duration_ms       — used in Gantt + history rows
-//   - RecentEvent.matched_template  — used by trigger composer match indicator
-// Renames deferred (consumer cascade + seed update > W10/W19 scope):
-//   - WorkflowRun.status            -> workflow_status (RPC contract switch only)
-//   - WorkflowRun.template_id       -> workflow_template_id (RPC contract switch)
-//   - WorkflowTemplateStep.op       -> operation_name
-//   - RecentEvent.event             -> event_type
-//   - RecentEvent.received_at       -> occurred_at
-interface WorkflowTemplateStep extends Record<string, unknown> {
-  id: string;                         // SSOT: workflow_template_steps.id
-  workflow_template_id?: string;       // SSOT: workflow_template_steps.workflow_template_id
-  sequence_order?: number;             // SSOT: workflow_template_steps.sequence_order
-  kind: string;                       // SSOT: projection — metadata.kind
-  label: string;                      // SSOT: projection — metadata.label
-  sub?: string;                       // SSOT: projection — metadata.sub
-  op?: string;                        // SSOT: workflow_template_steps.operation_name (RENAME deferred — heavy consumer cascade)
-  icon?: string;                      // SSOT: projection — metadata.icon (display-only)
-  branch?: string;                    // SSOT: projection — derived from condition_jsonlogic + next_operation_name
-  error_path?: string;                // SSOT: projection — computed via condition_jsonlogic error branch
-  manual_path?: string;               // SSOT: workflow_template_steps.manual_action_required (RENAME deferred — semantics differ)
-  condition_jsonlogic?: Record<string, unknown> | null; // SSOT: workflow_template_steps.condition_jsonlogic
-  metadata?: Record<string, unknown> | null;            // SSOT: workflow_template_steps.metadata
-}
+// The trigger dialog and the Test tab open on demand, so they load on demand.
+const TriggerComposerPreview = lazy(() => import('./_templates/trigger-composer'));
+const TestTab = lazy(() => import('./_templates/test-tab'));
 
 interface WorkflowTemplateStepRow extends Record<string, unknown> {
   id: string;
@@ -156,18 +82,6 @@ interface WorkflowTemplateStepRow extends Record<string, unknown> {
   operation_settings_category?: string | null;
   condition_jsonlogic?: Record<string, unknown> | null;
   metadata?: Record<string, unknown> | null;
-}
-
-interface WorkflowTemplate extends Record<string, unknown> {
-  id: string;                         // SSOT: workflow_templates.id
-  template_id: string;                // SSOT: display alias (FE-fabricated TPL-* code; not on canonical schema)
-  name: string;                       // SSOT: workflow_templates.name
-  version: string;                    // SSOT: workflow_templates.version (canonical: integer)
-  status: string;                     // SSOT: workflow_templates.status
-  trigger: string;                    // SSOT: projection — workflow_bindings_registry.entrypoint_type or webhook_rules
-  // W10-6: dropped `author` and `updated_at` — never displayed in studio UI.
-  versions?: string[];                // SSOT: projection — historical version list
-  steps?: WorkflowTemplateStep[];     // SSOT: projection — workflow_template_steps[] joined separately
 }
 
 interface WorkflowRun extends Record<string, unknown> {
@@ -193,14 +107,6 @@ interface WorkflowRunStepRow extends Record<string, unknown> {
   status?: string;                    // SSOT: legacy seed projection alias for step_status
   step_status?: string;               // SSOT: workflow_run_steps.step_status
   duration_ms?: number | null;        // SSOT: workflow_run_steps.duration_ms
-}
-
-interface RecentEvent extends Record<string, unknown> {
-  id: string;                         // SSOT: domain_events.id
-  event: string;                      // SSOT: domain_events.event_type (RENAME deferred — RPC contract switch)
-  received_at: string;                // SSOT: domain_events.occurred_at (RENAME deferred — RPC contract switch)
-  payload: Record<string, unknown>;   // SSOT: domain_events.payload
-  matched_template?: string;          // SSOT: projection — computed via webhook_rules -> workflow_templates join
 }
 
 // W22 — paired projection view `public.v_workflow_template_directory`
@@ -274,11 +180,11 @@ interface ValidationIssue {
 // `{ tone: null, label: null }` so callsites render an explicit
 // danger-toned `(missing)` chip instead of silently masking the gap with a
 // neutral default. See AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT).
-function kindTone(k: string): { tone: ChipKind | null; label: string | null } {
+function kindTone(k: string, word: WorkflowWord): { tone: ChipKind | null; label: string | null } {
   const row = lookupRow('workflow_step_kind', k);
   return {
     tone: (row?.tone as ChipKind | undefined) ?? null,
-    label: row?.label ?? null,
+    label: row ? word('workflow_step_kind', k) : null,
   };
 }
 
@@ -316,12 +222,6 @@ function toWorkflowStepRpcPatch(
     }
   }
   return out;
-}
-
-function compactReferenceText(raw: unknown): string {
-  const value = String(raw ?? '').trim();
-  if (!value) return '—';
-  return value.length > 14 ? `${value.slice(0, 8)}...${value.slice(-4)}` : value;
 }
 
 function workflowTemplatePublishCloneName(template: Pick<WorkflowTemplate, 'id' | 'name' | 'template_id'>): string {
@@ -367,97 +267,8 @@ function workflowTemplateSourceCandidate(
   return source ? { id: source.id, version: source.version, name: source.name } : null;
 }
 
-function compactReference(raw: unknown): ReactNode {
-  const value = String(raw ?? '').trim();
-  if (!value) return '—';
-  return (
-    <span className="mono" title={value}>
-      {compactReferenceText(value)}
-    </span>
-  );
-}
-
-function displayLookupLabel(category: string, value: unknown): string {
-  const raw = String(value ?? '').trim();
-  if (!raw) return '-';
-  return lookupRow(category, raw)?.label ?? compactReferenceText(raw);
-}
-
-function displayWorkflowEventLabel(value: unknown): string {
-  const raw = String(value ?? '').trim();
-  if (!raw) return '—';
-  return lookupRow('workflow_binding_event', raw)?.label ?? titleFromToken(raw) ?? compactReferenceText(raw);
-}
-
 function buttonKindFromLookup(raw: unknown): ButtonKind | null {
   return raw === 'primary' || raw === 'ghost' || raw === 'danger' ? raw : null;
-}
-
-function missingSetupLabel(label: string, raw: unknown): string {
-  const value = compactReferenceText(raw);
-  return value === '—' ? label : `${label} (${value})`;
-}
-
-// W70 (Workflows Cycle F-R-10 P2-1) — strict canonical "time ago"
-// formatter. The previous inline ladder hardcoded 60000/3600000/86400000
-// ms thresholds + the `'s ago'/'m ago'/'h ago'/'d ago'` literals,
-// duplicating the bucket ladder already published in
-// `ui_presentation_policy.duration_buckets` (sv_360). The policy-driven
-// helper `formatTimeAgoCanonical` lives in `_review-queue/views.ts` and
-// is imported above. Strict no-fallback: when the canonical row is
-// missing (`policy === null`), the helper returns `'—'` so the gap
-// surfaces visibly. AGENTS.md §2 (ZERO HARDCODING) + §2 (ZERO REDUNDANCY)
-// + §4 (SSOT) + §6 (row-driven by configuration).
-function fmtTimeAgo(
-  iso: string,
-  policy: DurationFormatPolicy | null | undefined,
-): string {
-  const ms = Date.now() - new Date(iso).getTime();
-  return formatTimeAgoCanonical(ms, policy);
-}
-
-type TriggerConditionDraft = {
-  field: string;
-  operator: Operator | '';
-  value: string;
-};
-
-function defaultTriggerCondition(events: RecentEvent[]): TriggerConditionDraft {
-  const field = discoverFields(events)[0] ?? '';
-  const samples = field ? valueSamples(field, events) : [];
-  const operator = operatorsFor(inferType(samples))[0] ?? '';
-  return { field, operator, value: '' };
-}
-
-function operatorOptionsForField(field: string, events: RecentEvent[]): Operator[] {
-  if (!field) return [];
-  return operatorsFor(inferType(valueSamples(field, events)));
-}
-
-function triggerDraftsToConditionNode(conditions: TriggerConditionDraft[]): ConditionGroup {
-  return {
-    kind: 'group',
-    combinator: 'and',
-    children: conditions
-      .filter((condition) => condition.field && condition.operator)
-      .map((condition) => ({
-        kind: 'leaf',
-        field: condition.field,
-        op: condition.operator as Operator,
-        value: condition.value,
-      })),
-  };
-}
-
-function triggerDraftsToJsonLogic(
-  conditions: TriggerConditionDraft[],
-): Record<string, unknown> | null {
-  const node = triggerDraftsToConditionNode(conditions);
-  if (node.children.length === 0) return null;
-  const jsonLogic = toJsonLogic(node);
-  return jsonLogic && typeof jsonLogic === 'object'
-    ? (jsonLogic as Record<string, unknown>)
-    : null;
 }
 
 function isTriggerStep(step: WorkflowTemplateStep): boolean {
@@ -490,18 +301,9 @@ function isUuidText(value: string | undefined): boolean {
   return !!value && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
-function titleFromToken(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const words = value
-    .replace(/[_./:-]+/g, ' ')
-    .replace(/\bv\d+\b/gi, '')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (!words.length) return undefined;
-  return words
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-    .join(' ');
+/** The operation in words; its stored code stays available as the title. */
+function operationLabel(op: string | undefined, word: WorkflowWord): string {
+  return word('operation', op) ?? titleFromToken(op) ?? '';
 }
 
 function workflowBindingDisplayName(metadata: Record<string, unknown>): string | undefined {
@@ -649,206 +451,6 @@ function workflowRunDisplayId(row: WorkflowRun): string | undefined {
   return stringValue(row.run_id) ?? stringValue(row.id);
 }
 
-function TriggerComposerPreview({
-  template,
-  events,
-  durationFormatPolicy,
-  onSave,
-}: {
-  template: WorkflowTemplate;
-  events: RecentEvent[];
-  durationFormatPolicy: DurationFormatPolicy | null;
-  onSave: (draft: {
-    triggerEvent: string;
-    conditions: TriggerConditionDraft[];
-    conditionJsonLogic: Record<string, unknown> | null;
-  }) => Promise<boolean>;
-}) {
-  const t = useTemplatesT();
-  const fieldOptions = useMemo(() => discoverFields(events), [events]);
-  const [triggerEvent, setTriggerEvent] = useState(template.trigger);
-  const [conditions, setConditions] = useState<TriggerConditionDraft[]>(() => [
-    defaultTriggerCondition(events),
-  ]);
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
-
-  const addCondition = () => {
-    setConditions((current) => [...current, defaultTriggerCondition(events)]);
-  };
-
-  const updateCondition = (index: number, patch: Partial<TriggerConditionDraft>) => {
-    setConditions((current) =>
-      current.map((condition, i) => {
-        if (i !== index) return condition;
-        if (patch.field !== undefined && patch.field !== condition.field) {
-          const nextOperators = operatorOptionsForField(patch.field, events);
-          return {
-            ...condition,
-            ...patch,
-            operator: nextOperators[0] ?? '',
-          };
-        }
-        return { ...condition, ...patch };
-      }),
-    );
-  };
-
-  const removeCondition = (index: number) => {
-    setConditions((current) => current.filter((_, i) => i !== index));
-  };
-
-  const saveTrigger = async () => {
-    setSaveState('saving');
-    const ok = await onSave({
-      triggerEvent,
-      conditions,
-      conditionJsonLogic: triggerDraftsToJsonLogic(conditions),
-    });
-    if (ok) {
-      setSaveState('saved');
-      pushToast(t('trigger.saved'), 'good');
-    } else {
-      setSaveState('failed');
-    }
-  };
-
-  return (
-    <div>
-      <p className="state__hint">
-        {t('trigger.intro')}
-      </p>
-      <div className="wf-trigger-rule">
-        <select
-          className="dt-inline-input"
-          value={triggerEvent}
-          onChange={(e) => setTriggerEvent(e.target.value)}
-          aria-label={t('trigger.eventAria')}
-        >
-          {api.getLookups('workflow_binding_event').map((row) => (
-            <option key={String(row.value)} value={String(row.value)}>
-              {String(row.label ?? row.value)}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="wf-insp__section-eyebrow" style={{ marginTop: '12px' }}>
-        {t('trigger.conditionsHeading')}
-      </div>
-      {conditions.length === 0 ? (
-        <StateView
-          kind="empty"
-          title={t('trigger.noConditionsTitle')}
-          hint={t('trigger.noConditionsHint')}
-        />
-      ) : (
-        conditions.map((condition, index) => {
-          const operatorOptions = operatorOptionsForField(condition.field, events);
-          return (
-            <div className="wf-trigger-cond" key={`${condition.field}-${index}`}>
-              <select
-                className="dt-inline-input"
-                value={condition.field}
-                onChange={(e) => updateCondition(index, { field: e.target.value })}
-                aria-label={t('trigger.fieldAria')}
-              >
-                {fieldOptions.length === 0 ? (
-                  <option value="">{t('trigger.noFields')}</option>
-                ) : (
-                  fieldOptions.map((f) => <option key={f}>{f}</option>)
-                )}
-              </select>
-              <select
-                className="dt-inline-input"
-                value={condition.operator}
-                onChange={(e) => updateCondition(index, { operator: e.target.value as Operator | '' })}
-                aria-label={t('trigger.operatorAria')}
-              >
-                {operatorOptions.map((o) => (
-                  <option key={o} value={o}>
-                    {o.replace(/_/g, ' ')}
-                  </option>
-                ))}
-              </select>
-              <input
-                className="dt-inline-input"
-                type="text"
-                placeholder={t('trigger.valuePlaceholder')}
-                value={condition.value}
-                onChange={(e) => updateCondition(index, { value: e.target.value })}
-                aria-label={t('trigger.valueAria')}
-              />
-              <button
-                type="button"
-                className="icon-btn"
-                title={t('trigger.removeTitle')}
-                aria-label={t('trigger.removeAria')}
-                onClick={() => removeCondition(index)}
-              >
-                ×
-              </button>
-            </div>
-          );
-        })
-      )}
-      <button
-        type="button"
-        className="btn btn--ghost btn--sm"
-        style={{ marginTop: '6px' }}
-        onClick={addCondition}
-        disabled={fieldOptions.length === 0}
-      >
-        {t('trigger.addCondition')}
-      </button>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
-        <Button
-          label={t('trigger.apply')}
-          iconName="save"
-          kind="primary"
-          capability={CAP.WORKFLOWS_WRITE}
-          disabled={saveState === 'saving'}
-          onClick={saveTrigger}
-        />
-        {saveState !== 'idle' ? (
-          <span className="state__hint" role="status">
-            {saveState === 'saving'
-              ? t('trigger.saving')
-              : saveState === 'saved'
-                ? t('trigger.saved')
-                : t('trigger.notSaved')}
-          </span>
-        ) : null}
-      </div>
-      <div className="wf-insp__section-eyebrow" style={{ marginTop: '14px' }}>
-        {t('trigger.testHeading')}
-      </div>
-      <div className="wf-recent-events">
-        {events.slice(0, 4).map((e) => (
-          <div key={e.id} className="wf-recent-event-row">
-            <Dot
-              kind={e.matched_template === template.id ? 'good' : 'neutral'}
-            />
-            <span className="mono" style={{ width: '120px' }}>
-              {compactReference(e.id)}
-            </span>
-            <span style={{ flex: 1 }}>{displayLookupLabel('workflow_binding_event', e.event)}</span>
-            <span
-              className="mono"
-              style={{ fontSize: '11px', color: 'var(--ink-3)' }}
-            >
-              {fmtTimeAgo(e.received_at, durationFormatPolicy)}
-            </span>
-            <Chip
-              label={e.matched_template === template.id ? t('trigger.matches') : t('trigger.noMatch')}
-              kind={e.matched_template === template.id ? 'good' : 'neutral'}
-              size="xs"
-            />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 // Cycle E (Workflows P1 #1) — `sampleOutputForOp` removed. The synthetic
 // op-prefix-keyed schema/sample matrix (with fictional customer ids
 // EXAMPLEMARKET-99281, snd_examplemarket, +966..., shp_9381418) violated AGENTS.md §2
@@ -886,6 +488,7 @@ interface TemplateCardProps {
 
 function TemplateCard({ template, isActive, matchedRunsCount, lastRunStatus, directoryRow, onClick }: TemplateCardProps) {
   const t = useTemplatesT();
+  const word = useWorkflowWord();
   const { fmtNumber, tCount } = useI18n();
   // W22 — when the canonical projection row is present, prefer its
   // counters (active_run_count + total_run_count + last_run_status)
@@ -936,7 +539,7 @@ function TemplateCard({ template, isActive, matchedRunsCount, lastRunStatus, dir
           }
           return (
             <Chip
-              label={row.label ?? missingSetupLabel(t('card.statusMissing'), template.status)}
+              label={word('workflow_status', template.status) ?? missingSetupLabel(t('card.statusMissing'), template.status)}
               kind={(row.tone as ChipKind) ?? 'neutral'}
               size="xs"
             />
@@ -948,13 +551,14 @@ function TemplateCard({ template, isActive, matchedRunsCount, lastRunStatus, dir
         <span style={{ opacity: 0.5, margin: '0 4px' }}>·</span>
         <span>{template.version}</span>
       </div>
-      <div className="wf-tpl-card__row3">
-        <Chip label={displayWorkflowEventLabel(template.trigger)} kind="info" size="xs" />
-        <span className="wf-tpl-card__runs mono">{tCount('workflowTemplates.card.runs', totalRuns)}</span>
+      <div className="wf-tpl-card__row3" style={{ flexWrap: 'wrap' }}>
+        <Chip label={displayWorkflowEventLabel(template.trigger, word)} kind="info" size="xs" />
+        <span className="wf-tpl-card__runs mono" style={{ whiteSpace: 'nowrap' }}>
+          {tCount('workflowTemplates.card.runs', totalRuns)}</span>
         {activeRuns !== null && activeRuns > 0 ? (
           <Chip label={fill(t('card.active'), { count: fmtNumber(activeRuns) })} kind="info" size="xs" />
         ) : null}
-        {lastStatus ? <Dot kind={lastDot} title={fill(t('card.last'), { status: lastStatusRow?.label ?? t('canvas.runStatusMissing') })} /> : null}
+        {lastStatus ? <Dot kind={lastDot} title={fill(t('card.last'), { status: word('workflow_run_status', lastStatus) ?? t('canvas.runStatusMissing') })} /> : null}
       </div>
     </button>
   );
@@ -1024,6 +628,7 @@ function readCanvasLayout(value: unknown): WorkflowCanvasLayout | null {
 
 function CanvasNode({ step, x, y, isActive, runStatus, onClick }: CanvasNodeProps) {
   const t = useTemplatesT();
+  const word = useWorkflowWord();
   const classes = [
     'wf-node',
     `wf-node--${step.kind}`,
@@ -1033,8 +638,8 @@ function CanvasNode({ step, x, y, isActive, runStatus, onClick }: CanvasNodeProp
     .filter(Boolean)
     .join(' ');
   const style: CSSProperties = { left: `${x}px`, top: `${y}px` };
-  const kindLabel = kindTone(step.kind).label ?? t('config.stepTypeMissing');
-  const statusLabel = runStatus ? lookupRow('workflow_step_status', runStatus)?.label ?? t('test.stepStatusMissing') : null;
+  const kindLabel = kindTone(step.kind, word).label ?? t('config.stepTypeMissing');
+  const statusLabel = runStatus ? word('workflow_step_status', runStatus) ?? t('test.stepStatusMissing') : null;
   const aria = statusLabel
     ? fill(t('node.ariaLastRun'), { kind: kindLabel, label: step.label, status: statusLabel })
     : fill(t('node.aria'), { kind: kindLabel, label: step.label });
@@ -1061,7 +666,9 @@ function CanvasNode({ step, x, y, isActive, runStatus, onClick }: CanvasNodeProp
         ) : null}
       </span>
       <span className="wf-node__title">{step.label}</span>
-      <span className="wf-node__sub mono">{step.sub || step.op || ''}</span>
+      <span className="wf-node__sub mono">
+        {step.sub && step.sub !== step.op ? step.sub : operationLabel(step.op, word)}
+      </span>
     </button>
   );
 }
@@ -1078,6 +685,8 @@ interface CanvasProps {
   // resolved or has missing fields; the canvas renders a fail-loud
   // StateView in that case instead of mounting with synthetic constants.
   layout: WorkflowCanvasLayout | null;
+  /** Visible size of the canvas area; zero until it is measured. */
+  viewport: { width: number; height: number };
 }
 
 function Canvas({
@@ -1088,8 +697,12 @@ function Canvas({
   onAddFirstStep,
   isCreatingStep,
   layout,
+  viewport,
 }: CanvasProps) {
   const t = useTemplatesT();
+  const word = useWorkflowWord();
+  const { dir } = useI18n();
+  const [zoom, setZoom] = useState(1);
   const steps = template.steps ?? [];
 
   // Cycle E2 (Workflows P1 #1) — `branchLanes` is row-driven from the
@@ -1176,35 +789,18 @@ function Canvas({
       </div>
     );
   }
-  const NODE_W = layout.node_w;
-  const NODE_H = layout.node_h;
-  const COL_GAP = layout.col_gap;
-  const ROW_GAP = layout.row_gap;
-
-  const xMap: Record<string, number> = {};
-  // Cycle E2 (Workflows P1 #1) — primary lane (lane_index 0) is row-driven.
-  // The canvas projects every step in the main lane onto its column
-  // position; secondary-lane steps (error+manual etc., flagged via
-  // `metadata.is_keyboard_secondary`) anchor off their parent.
-  const primaryLaneBranches = branchKindRows
-    .filter((r) => r.metadata?.lane_index === 0)
-    .map((r) => r.value);
-  const secondaryBranches = branchKindRows
-    .filter((r) => r.metadata?.is_keyboard_secondary === true)
-    .map((r) => r.value);
-  for (const branchKey of primaryLaneBranches) {
-    (stepsByBranch[branchKey] || []).forEach((s, i) => {
-      xMap[s.id] = 24 + i * (NODE_W + COL_GAP);
-    });
-  }
-  for (const branchKey of secondaryBranches) {
-    (stepsByBranch[branchKey] || []).forEach((s) => {
-      const parent = steps.find(
-        (p) => p.error_path === s.id || p.manual_path === s.id
-      );
-      xMap[s.id] = parent ? (xMap[parent.id] || 24) + (NODE_W + COL_GAP) : 24;
-    });
-  }
+  // Lane 0 holds the main flow; every other step belongs to a branch.
+  const isMainStep = (s: WorkflowTemplateStep) => branchLanes[s.branch ?? defaultBranchKind] === 0;
+  const mainSteps = steps.filter(isMainStep);
+  const branchSteps = steps.filter((s) => !isMainStep(s));
+  const size = {
+    nodeW: layout.node_w,
+    nodeH: layout.node_h,
+    colGap: layout.col_gap,
+    rowGap: layout.row_gap,
+  };
+  const viewWidth = viewport.width || layout.workflow_canvas_empty_width_px;
+  const flow = layoutFlow(mainSteps, branchSteps, viewWidth / zoom, size, dir === 'rtl');
 
   // Replaces the prior position-heuristic synthesis (i === steps.length - 2 etc.)
   // with canonical-first projection. While the resource is loading or before
@@ -1247,110 +843,6 @@ function Canvas({
     }
   }
 
-  // W70 (Workflows Cycle F-R-10 P2-2) — canvas bbox budget is row-driven
-  // via `ui_presentation_policy.workflow_canvas_layout.{workflow_canvas_node_right_gutter_px,
-  // workflow_canvas_empty_width_px}`. Replaces the inline `+ 60` /
-  // `: 400` magic literals (AGENTS.md §2 ZERO HARDCODING + §4 SSOT + §6
-  // row-driven by configuration). The strict null-guarded `layout` reader
-  // above ensures we only reach this line when both fields are present.
-  const NODE_RIGHT_GUTTER = layout.workflow_canvas_node_right_gutter_px;
-  const EMPTY_CANVAS_WIDTH = layout.workflow_canvas_empty_width_px;
-  const maxX = steps.length
-    ? Math.max(...steps.map((s) => (xMap[s.id] ?? 0) + NODE_W + NODE_RIGHT_GUTTER))
-    : EMPTY_CANVAS_WIDTH;
-  const maxY = 28 + 2 * (NODE_H + ROW_GAP) + NODE_H;
-
-  // Build edges.
-  // Cycle E2 (Workflows P1 #1) — edge construction iterates the canonical
-  // primary-lane branches (lane_index === 0). The `error`/`manual` edge
-  // kinds remain the canonical taxonomy keys consumed by `renderEdge` as
-  // CSS classes; their human labels are resolved via
-  // `workflow_branch_kind.metadata.label` inside `renderEdge`.
-  const edges: ReactNode[] = [];
-  for (const branchKey of primaryLaneBranches) {
-    const lane = stepsByBranch[branchKey];
-    if (!lane) continue;
-    lane.forEach((step, i) => {
-      const next = lane[i + 1];
-      if (next) edges.push(...renderEdge(step.id, next.id, branchKey as 'main' | 'error' | 'manual'));
-      if (step.error_path) edges.push(...renderEdge(step.id, step.error_path, 'error'));
-      if (step.manual_path) edges.push(...renderEdge(step.id, step.manual_path, 'manual'));
-    });
-  }
-
-  function renderEdge(fromId: string, toId: string, kind: 'main' | 'error' | 'manual'): ReactNode[] {
-    const fromX = (xMap[fromId] ?? 0) + NODE_W;
-    const toX = xMap[toId] ?? 0;
-    const fromBranch = steps.find((s) => s.id === fromId)?.branch ?? defaultBranchKind;
-    const toBranch = steps.find((s) => s.id === toId)?.branch ?? defaultBranchKind;
-    const fromY = 28 + (branchLanes[fromBranch] ?? 0) * (NODE_H + ROW_GAP) + NODE_H / 2;
-    const toY = 28 + (branchLanes[toBranch] ?? 0) * (NODE_H + ROW_GAP) + NODE_H / 2;
-    const dx = (toX - fromX) * 0.5;
-    const out: ReactNode[] = [];
-    out.push(
-      <path
-        key={`${fromId}-${toId}-p`}
-        d={`M ${fromX} ${fromY} C ${fromX + dx} ${fromY}, ${toX - dx} ${toY}, ${toX} ${toY}`}
-        className={`wf-edge wf-edge--${kind}`}
-        fill="none"
-      />
-    );
-    // W78 (Workflows Cycle F-R-18 P1) — non-default-branch edge label
-    // gating resolves through the canonical `workflow_branch_kind` row's
-    // `is_default` flag. Replaces the literal `kind !== 'main'` compare so
-    // adding/renaming the canonical default branch is a single seed update
-    // (mirrors the W77 default-branch resolution at templates.tsx:480-483
-    // and templates.tsx:1013-1016). AGENTS.md §2 ZERO HARDCODING + §4 SSOT
-    // + §6 row-driven config. Missing canonical row → treat as non-default
-    // so the edge label still renders (loud render via the existing
-    // `metadata.label ?? kind` projection inside the block).
-    const kindRow = lookupRow('workflow_branch_kind', kind) as
-      | { is_default?: boolean; metadata?: { is_default?: boolean } }
-      | null;
-    const isDefaultBranch =
-      kindRow?.is_default === true || kindRow?.metadata?.is_default === true;
-    if (!isDefaultBranch) {
-      const midX = (fromX + toX) / 2;
-      const midY = (fromY + toY) / 2 - 6;
-      out.push(
-        <rect
-          key={`${fromId}-${toId}-bg`}
-          x={midX - 22}
-          y={midY - 8}
-          width={44}
-          height={14}
-          rx={7}
-          className={`wf-edge-label-bg wf-edge-label-bg--${kind}`}
-        />
-      );
-      // Cycle E2 (Workflows P1 #1) — edge-mid-label resolves canonically
-      // via `workflow_branch_kind.metadata.label`. Replaces the inline
-      // `kind === 'error' ? 'on error' : 'manual'` literal. Missing
-      // canonical row falls through to the kind key (loud rendering: the
-      // operator sees the un-mapped key string instead of a fabricated
-      // label).
-      out.push(
-        <text
-          key={`${fromId}-${toId}-label`}
-          x={midX}
-          y={midY + 2}
-          className={`wf-edge-label wf-edge-label--${kind}`}
-          textAnchor="middle"
-        >
-          {(lookupRow('workflow_branch_kind', kind)?.metadata?.label as string | undefined) ?? kind}
-        </text>
-      );
-    }
-    out.push(
-      <polygon
-        key={`${fromId}-${toId}-arrow`}
-        points={`${toX - 6},${toY - 4} ${toX},${toY} ${toX - 6},${toY + 4}`}
-        className={`wf-edge-arrow wf-edge-arrow--${kind}`}
-      />
-    );
-    return out;
-  }
-
   if (!steps.length) {
     return (
       <div className="wf-canvas">
@@ -1377,57 +869,69 @@ function Canvas({
   }
 
   return (
-    <div
-      className="wf-canvas"
-      style={{ minWidth: `${maxX}px`, minHeight: `${maxY + 40}px` }}
-    >
-      <svg className="wf-edges" width={maxX} height={maxY}>
-        <g>{edges}</g>
-      </svg>
-      {steps.map((s) => {
-        const x = xMap[s.id] ?? 0;
-        const y = 28 + (branchLanes[s.branch ?? defaultBranchKind] ?? 0) * (NODE_H + ROW_GAP);
-        return (
-          <CanvasNode
-            key={s.id}
-            step={s}
-            x={x}
-            y={y}
-            isActive={activeStepId === s.id}
-            runStatus={stepStatusMap[s.id] || null}
-            onClick={() => onSelectStep(s.id)}
-          />
-        );
-      })}
-      {lastRun ? (() => {
-        const row = lookupRow('workflow_run_status', lastRun.status);
-        if (!row) {
-          return (
-            <div className="wf-canvas-pulse">
-              <Chip
-                label={missingSetupLabel(t('canvas.runStatusMissing'), lastRun.status)}
-                kind="danger"
-                size="xs"
-              />
-              <span className="mono">
-                {fill(t('canvas.lastRunRef'), { ref: compactReferenceText(lastRun.run_id) })}
-              </span>
-            </div>
-          );
-        }
-        const tone = (row.tone as ChipKind) ?? 'neutral';
-        const dotKind: 'good' | 'warn' | 'danger' | 'neutral' =
-          tone === 'good' || tone === 'warn' || tone === 'danger' ? tone : 'neutral';
-        return (
-          <div className="wf-canvas-pulse">
-            <Dot kind={dotKind} />
-            <span className="mono">
-              {fill(t('canvas.lastRunStatus'), { ref: lastRun.run_id ?? '—', status: row.label ?? t('canvas.runStatusMissing') })}
-            </span>
-          </div>
-        );
-      })() : null}
-    </div>
+    <>
+      <div className="wf-canvas" style={{ padding: '0 0 56px' }}>
+        <div
+          style={{
+            position: 'relative',
+            width: `${flow.width}px`,
+            height: `${flow.height}px`,
+            zoom,
+          }}
+        >
+          <FlowEdges edges={flow.edges} width={flow.width} height={flow.height} />
+          {steps.map((s) => (
+            <CanvasNode
+              key={s.id}
+              step={s}
+              x={flow.positions[s.id]?.x ?? 0}
+              y={flow.positions[s.id]?.y ?? 0}
+              isActive={activeStepId === s.id}
+              runStatus={stepStatusMap[s.id] || null}
+              onClick={() => onSelectStep(s.id)}
+            />
+          ))}
+        </div>
+        {lastRun
+          ? (() => {
+              const row = lookupRow('workflow_run_status', lastRun.status);
+              if (!row) {
+                return (
+                  <div className="wf-canvas-pulse">
+                    <Chip
+                      label={missingSetupLabel(t('canvas.runStatusMissing'), lastRun.status)}
+                      kind="danger"
+                      size="xs"
+                    />
+                    <span className="mono">
+                      {fill(t('canvas.lastRunRef'), { ref: compactReferenceText(lastRun.run_id) })}
+                    </span>
+                  </div>
+                );
+              }
+              const tone = (row.tone as ChipKind) ?? 'neutral';
+              const dotKind: 'good' | 'warn' | 'danger' | 'neutral' =
+                tone === 'good' || tone === 'warn' || tone === 'danger' ? tone : 'neutral';
+              return (
+                <div className="wf-canvas-pulse">
+                  <Dot kind={dotKind} />
+                  <span className="mono">
+                    {fill(t('canvas.lastRunStatus'), {
+                      ref: lastRun.run_id ?? '—',
+                      status: word('workflow_run_status', lastRun.status) ?? t('canvas.runStatusMissing'),
+                    })}
+                  </span>
+                </div>
+              );
+            })()
+          : null}
+      </div>
+      <FlowZoom
+        zoom={zoom}
+        onZoom={setZoom}
+        onFit={() => setZoom(fitZoom(mainSteps, branchSteps, { ...viewport, width: viewWidth }, size))}
+      />
+    </>
   );
 }
 
@@ -1447,10 +951,6 @@ interface InspectorProps {
   // budget threaded into TestTab. `null` triggers a fail-loud
   // null-render path on the test-trace bar.
   layout: WorkflowCanvasLayout | null;
-  // W70 (Workflows Cycle F-R-10 P2-1) — canonical duration policy
-  // threaded down to HistoryTab so its "time ago" rendering reuses the
-  // canonical `ui_presentation_policy.duration_buckets` ladder.
-  durationFormatPolicy: DurationFormatPolicy | null;
   onChangeTab: (t: InspectorTab) => void;
   onPatchStep: (stepId: string, patch: Partial<WorkflowTemplateStep>) => void;
   onOpenStepActions: () => void;
@@ -1466,7 +966,6 @@ function Inspector({
   inspectorTab,
   opsCatalog,
   layout,
-  durationFormatPolicy,
   onChangeTab,
   onPatchStep,
   onOpenStepActions,
@@ -1474,6 +973,8 @@ function Inspector({
   onOpenRun,
 }: InspectorProps) {
   const t = useTemplatesT();
+  const word = useWorkflowWord();
+  const { fmtNumber } = useI18n();
   if (!step) {
     return (
       <aside className="wf-inspector">
@@ -1498,10 +999,17 @@ function Inspector({
     <aside className="wf-inspector">
       <header className="wf-insp__head">
         <div>
-          <div className="wf-insp__step-kind mono">{step.kind.toUpperCase()}</div>
+          <div className="wf-insp__step-kind">
+            {kindTone(step.kind, word).label ?? t('config.stepTypeMissing')}
+            {' · '}
+            {fill(t('inspector.position'), {
+              index: fmtNumber((template.steps ?? []).findIndex((s) => s.id === step.id) + 1),
+              total: fmtNumber(template.steps?.length ?? 0),
+            })}
+          </div>
           <h2 className="wf-insp__step-title">{step.label}</h2>
-          <div className="wf-insp__step-id mono">
-            {compactReference(step.id)} · {step.op || ''}
+          <div className="wf-insp__step-id" title={step.op}>
+            {operationLabel(step.op, word)}
           </div>
         </div>
         <div style={{ flex: 1 }} />
@@ -1509,6 +1017,7 @@ function Inspector({
           type="button"
           className="wf-insp__more"
           title={t('inspector.stepActions')}
+          aria-label={t('inspector.stepActions')}
           onClick={onOpenStepActions}
         >
           ⋯
@@ -1520,6 +1029,7 @@ function Inspector({
             key={id}
             type="button"
             className={`wf-insp__tab ${inspectorTab === id ? 'is-active' : ''}`}
+            aria-pressed={inspectorTab === id}
             onClick={() => onChangeTab(id)}
           >
             {label}
@@ -1528,20 +1038,27 @@ function Inspector({
       </div>
       <div className="wf-insp__panel">
         {inspectorTab === 'config' ? (
-          <ConfigTab step={step} opsCatalog={opsCatalog} onPatch={(p) => onPatchStep(step.id, p)} onPromptErrorPath={onPromptErrorPath} />
+          <ConfigTab
+            step={step}
+            errorStepLabel={template.steps?.find((s) => s.id === step.error_path)?.label}
+            opsCatalog={opsCatalog}
+            onPatch={(p) => onPatchStep(step.id, p)}
+            onPromptErrorPath={onPromptErrorPath}
+          />
         ) : null}
         {inspectorTab === 'inputs' ? (
           <InputsTab template={template} step={step} events={events} opsCatalog={opsCatalog} />
         ) : null}
         {inspectorTab === 'outputs' ? <OutputsTab step={step} opsCatalog={opsCatalog} /> : null}
         {inspectorTab === 'test' ? (
-          <TestTab template={template} events={events} layout={layout} />
+          <Suspense fallback={<StateView kind="loading" />}>
+            <TestTab template={template} events={events} layout={layout} />
+          </Suspense>
         ) : null}
         {inspectorTab === 'history' ? (
           <HistoryTab
             template={template}
             runs={runs}
-            durationFormatPolicy={durationFormatPolicy}
             onOpenRun={onOpenRun}
           />
         ) : null}
@@ -1550,37 +1067,56 @@ function Inspector({
   );
 }
 
+const PLAIN_BUTTON: CSSProperties = {
+  background: 'transparent',
+  border: 0,
+  font: 'inherit',
+  color: 'inherit',
+  textAlign: 'start',
+  minHeight: '24px',
+  cursor: 'pointer',
+};
+
 function FieldRow({
   label,
   children,
-  editable,
   onClick,
 }: {
   label: string;
   children: ReactNode;
-  editable?: boolean;
   onClick?: () => void;
 }) {
+  const t = useTemplatesT();
   return (
     <div className="wf-field">
-      <label className="wf-field__label mono">{label}</label>
-      <div
-        className={editable ? 'wf-field__val is-editable' : 'wf-field__val'}
-        onClick={onClick}
-      >
-        {children}
-      </div>
+      <span className="wf-field__label">{label}</span>
+      {onClick ? (
+        <button
+          type="button"
+          className="wf-field__val is-editable"
+          style={PLAIN_BUTTON}
+          aria-label={fill(t('config.change'), { field: label })}
+          onClick={onClick}
+        >
+          {children}
+        </button>
+      ) : (
+        <div className="wf-field__val">{children}</div>
+      )}
     </div>
   );
 }
 
 function EditableText({
+  label,
   initial,
   onCommit,
 }: {
+  label: string;
   initial: string;
   onCommit: (v: string) => void;
 }) {
+  const t = useTemplatesT();
   const [editing, setEditing] = useState<boolean>(false);
   const [value, setValue] = useState<string>(initial);
   useEffect(() => {
@@ -1592,6 +1128,7 @@ function EditableText({
       <input
         autoFocus
         className="dt-inline-input"
+        aria-label={label}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onBlur={() => {
@@ -1611,25 +1148,33 @@ function EditableText({
     );
   }
   return (
-    <span className="mono" onClick={() => setEditing(true)} style={{ cursor: 'pointer' }}>
+    <button
+      type="button"
+      style={PLAIN_BUTTON}
+      aria-label={`${fill(t('config.change'), { field: label })}: ${value || '—'}`}
+      onClick={() => setEditing(true)}
+    >
       {value || '—'}
-    </span>
+    </button>
   );
 }
 
 function ConfigTab({
   step,
+  errorStepLabel,
   opsCatalog,
   onPatch,
   onPromptErrorPath,
 }: {
   step: WorkflowTemplateStep;
+  errorStepLabel?: string;
   opsCatalog: api.OperationTemplate[];
   onPatch: (p: Partial<WorkflowTemplateStep>) => void;
   onPromptErrorPath: () => void;
 }) {
   const t = useTemplatesT();
-  const { tCount } = useI18n();
+  const word = useWorkflowWord();
+  const { tCount, fmtNumber } = useI18n();
   // W27 Cycle D closure: resolve canonical operation_templates row by op
   // name. The ConfigTab Timeout + Retry rows now project canonical fields
   // (operation_templates.timeout_seconds + workflow_template_steps.metadata
@@ -1672,15 +1217,13 @@ function ConfigTab({
   const branchRow = branchValue ? lookupRow('workflow_branch_kind', branchValue) : null;
   return (
     <>
-      <FieldRow label={t('config.stepId')}>
-        {compactReference(step.id)}
-      </FieldRow>
-      <FieldRow label={t('config.operation')} editable>
-        <span className="mono">{step.op || '—'}</span>
+      <FieldRow label={t('config.stepId')}>{compactReference(step.id)}</FieldRow>
+      <FieldRow label={t('config.operation')}>
+        <span title={step.op}>{operationLabel(step.op, word) || '—'}</span>
       </FieldRow>
       <FieldRow label={t('config.kind')}>
         {(() => {
-          const r = kindTone(step.kind);
+          const r = kindTone(step.kind, word);
           return r.tone && r.label
             ? <Chip label={r.label} kind={r.tone} size="xs" />
             : <Chip label={missingSetupLabel(t('config.stepTypeMissing'), step.kind)} kind="danger" size="xs" />;
@@ -1688,19 +1231,27 @@ function ConfigTab({
       </FieldRow>
       <FieldRow label={t('config.branch')}>
         {branchRow ? (
-          <span className="mono">{(branchRow.metadata as { label?: string } | undefined)?.label ?? branchRow.label}</span>
+          <span>{word('workflow_branch_kind', branchValue)}</span>
         ) : (
           <Chip label={missingSetupLabel(t('config.branchMissing'), branchValue || t('config.unset'))} kind="danger" size="xs" />
         )}
       </FieldRow>
       <FieldRow label={t('config.displayLabel')}>
-        <EditableText initial={step.label} onCommit={(v) => onPatch({ label: v })} />
+        <EditableText
+          label={t('config.displayLabel')}
+          initial={step.label}
+          onCommit={(v) => onPatch({ label: v })}
+        />
       </FieldRow>
       <FieldRow label={t('config.subtitle')}>
-        <EditableText initial={step.sub || ''} onCommit={(v) => onPatch({ sub: v })} />
+        <EditableText
+          label={t('config.subtitle')}
+          initial={step.sub || ''}
+          onCommit={(v) => onPatch({ sub: v })}
+        />
       </FieldRow>
-      <FieldRow label={t('config.onError')} editable onClick={onPromptErrorPath}>
-        {compactReference(step.error_path)}
+      <FieldRow label={t('config.onError')} onClick={onPromptErrorPath}>
+        {errorStepLabel ?? compactReference(step.error_path)}
       </FieldRow>
       <FieldRow label={t('config.timeout')}>
         {step.op && !opRow ? (
@@ -1710,7 +1261,7 @@ function ConfigTab({
             size="xs"
           />
         ) : opRow ? (
-          <span className="mono">{opRow.timeout_seconds * 1000}</span>
+          <bdi>{fmtNumber(opRow.timeout_seconds, { style: 'unit', unit: 'second' })}</bdi>
         ) : (
           <span className="mono">—</span>
         )}
@@ -1820,7 +1371,9 @@ function InputsTab({
       <div className="wf-scope-tree">
         {scope.map(({ key: k, items }) => (
           <div key={k} className="wf-scope-tree__group">
-            <div className="wf-scope-tree__group-name mono">{k}</div>
+            <div className="wf-scope-tree__group-name">
+              <bdi className="mono">{k}</bdi>
+            </div>
             <div className="wf-scope-tree__items">
               {items.length === 0 ? (
                 <span className="mono" style={{ opacity: 0.5, fontSize: '11px' }}>
@@ -1917,7 +1470,7 @@ function OutputsTab({
     <>
       <div className="wf-insp__section-eyebrow">{t('outputs.schema')}</div>
       {schema ? (
-        <pre className="wf-code-block">{JSON.stringify(schema, null, 2)}</pre>
+        <pre className="wf-code-block" dir="ltr">{JSON.stringify(schema, null, 2)}</pre>
       ) : (
         <div style={{ padding: '0 14px 12px' }}>
           <StateView
@@ -1929,7 +1482,7 @@ function OutputsTab({
       )}
       <div className="wf-insp__section-eyebrow">{t('outputs.lastSample')}</div>
       {sample ? (
-        <pre className="wf-code-block">{JSON.stringify(sample, null, 2)}</pre>
+        <pre className="wf-code-block" dir="ltr">{JSON.stringify(sample, null, 2)}</pre>
       ) : (
         <div style={{ padding: '0 14px 12px' }}>
           <StateView
@@ -1951,298 +1504,18 @@ function OutputsTab({
   );
 }
 
-interface TraceEntry {
-  step: WorkflowTemplateStep;
-  duration_ms: number;
-  status: string;
-}
-
-function TestTab({
-  template,
-  events,
-  layout,
-}: {
-  template: WorkflowTemplate;
-  events: RecentEvent[];
-  // Cycle E (Workflows P2 #8) — canonical test-trace bar dimensions.
-  // `null` when the canonical row is missing; the trace bar renders at
-  // zero width (no FE-fabricated `Math.min(160, ...) / 2` literal).
-  layout: WorkflowCanvasLayout | null;
-}) {
-  const t = useTemplatesT();
-  const { t: tRoot, fmtNumber, tCount } = useI18n();
-  const queryClient = useQueryClient();
-  const startWorkflowRun = useStartWorkflowRun();
-  const matchedEvent = events.find((e) => e.matched_template === template.id);
-  const initialPayload = JSON.stringify(matchedEvent?.payload || { example: true }, null, 2);
-  const [payload, setPayload] = useState<string>(initialPayload);
-  const [running, setRunning] = useState<boolean>(false);
-  const [result, setResult] = useState<{
-    duration_ms: number | null;
-    runId: string;
-    correlationId: string;
-    finalStatus: 'completed' | 'failed' | 'paused';
-    // null: the step read failed after the run succeeded (steps not loaded, never "no steps").
-    trace: TraceEntry[] | null;
-  } | null>(null);
-  const [stepsReloading, setStepsReloading] = useState<boolean>(false);
-
-  function buildTrace(steps: api.WorkflowRunStep[]): TraceEntry[] {
-    const tplById = new Map<string, WorkflowTemplateStep>();
-    (template.steps || []).forEach((s) => tplById.set(s.id, s));
-    // W75 (Workflows Cycle F-R-15 P1) — canonical default step kind resolves
-    // through `workflow_step_kind` row metadata flag (`is_default: true` /
-    // `metadata.is_default: true`). Replaces literal `|| 'action'` fallback
-    // so the trace synthesis stays SSOT-aligned with the W68 runs.tsx pattern
-    // (AGENTS.md §2 ZERO HARDCODING + §6 row-driven config). Missing
-    // canonical row → empty string surfaces a fail-loud `(missing)` chip
-    // downstream via `lookupRow('workflow_step_kind', '')` returning null
-    // (mirrors the no-fallback pattern at templates.tsx:283-297, 1329-1333).
-    const defaultStepKind =
-      (api.getLookups('workflow_step_kind') as Array<{ value: string; is_default?: boolean; metadata?: { is_default?: boolean } }> | undefined)
-        ?.find((r) => r.is_default === true || r.metadata?.is_default === true)?.value ?? '';
-    return steps.map((s) => ({
-      step: tplById.get(s.step_id) ?? {
-        id: s.step_id,
-        kind: (s.kind as string) || defaultStepKind,
-        label: s.label ?? s.step_id,
-      },
-      duration_ms: s.duration_ms ?? 0,
-      status: s.step_status ?? s.status ?? '',
-    }));
-  }
-
-  async function reloadSteps(runId: string) {
-    setStepsReloading(true);
-    try {
-      const { rows } = await api.ui_get_workflow_run_steps_v1(runId);
-      setResult((prev) => (prev && prev.runId === runId
-        ? {
-          ...prev,
-          trace: buildTrace(rows),
-          duration_ms: prev.duration_ms ?? rows.reduce((acc, s) => acc + (s.duration_ms ?? 0), 0),
-        }
-        : prev));
-    } catch {
-      // The steps area keeps its error state and Try again stays available.
-    } finally {
-      setStepsReloading(false);
-    }
-  }
-
-  async function handleRun() {
-    setRunning(true);
-    setResult(null);
-    let parsedPayload: unknown;
-    try {
-      parsedPayload = JSON.parse(payload);
-    } catch (err) {
-      pushToast(t('test.invalidJson'), 'danger');
-      setRunning(false);
-      return;
-    }
-    try {
-      // Canonical entrypoint: start_workflow_run({ui:{dry_run, sample_payload}}) -> poll progress.
-      const start = await startWorkflowRun.mutateAsync({
-        template_id: template.id,
-        ui: { dry_run: true, sample_payload: parsedPayload },
-      });
-      const progress = await api.progress_workflow_run(start.workflow_run_id);
-      await refreshWorkflowRunReadModels(queryClient);
-      const trace = progress.steps ? buildTrace(progress.steps) : null;
-      setResult({
-        duration_ms: progress.duration_ms,
-        runId: start.workflow_run_id,
-        correlationId: start.correlation_id,
-        finalStatus: progress.workflow_status,
-        trace,
-      });
-      // W61 (Workflows P1-2) — final-status toast tone resolves through
-      // canonical `workflow_run_status.tone`. Replaces inline literal
-      // `progress.workflow_status === 'failed' ? 'danger' : 'good'` compare.
-      // Strict no-fallback: missing canonical row → `info` so the gap is
-      // visible (no silent `good` mask). The cast narrows to the
-      // ToastTone vocabulary; non-matching tones (`neutral`) collapse to
-      // `info` for the toast surface.
-      const finalToneRaw = lookupRow('workflow_run_status', progress.workflow_status)?.tone;
-      const finalTone: 'good' | 'warn' | 'danger' | 'info' =
-        finalToneRaw === 'good' || finalToneRaw === 'warn' || finalToneRaw === 'danger' || finalToneRaw === 'info'
-          ? finalToneRaw
-          : 'info';
-      // The lookup label, never the raw status token; a value with no setup row reads as missing setup.
-      const statusLabel = lookupRow('workflow_run_status', progress.workflow_status)?.label ?? t('canvas.runStatusMissing');
-      const toastValues = { ref: compactReferenceText(start.workflow_run_id), status: statusLabel };
-      pushToast(
-        trace && progress.duration_ms !== null
-          ? fill(t('test.runToast'), { ...toastValues, ms: fmtNumber(progress.duration_ms) })
-          : fill(t('test.runToastDurationUnknown'), toastValues),
-        finalTone,
-      );
-    } catch (err) {
-      pushToast(t('test.startFailed'), 'danger');
-    } finally {
-      setRunning(false);
-    }
-  }
-
-  return (
-    <>
-      <div className="wf-insp__section-eyebrow">{t('test.heading')}</div>
-      <textarea
-        className="wf-code-block wf-code-block--editable"
-        rows={8}
-        value={payload}
-        onChange={(e) => setPayload(e.target.value)}
-      />
-      <div className="wf-recent-bar">
-        {events.slice(0, 4).map((evt) => (
-          <button
-            key={evt.id}
-            type="button"
-            className="wf-recent-bar__btn"
-            title={fill(t('test.useAsInput'), { id: evt.id })}
-            onClick={() => setPayload(JSON.stringify(evt.payload, null, 2))}
-          >
-            <span className="mono">{evt.id}</span>
-            <span style={{ opacity: 0.6 }}>{evt.event}</span>
-          </button>
-        ))}
-      </div>
-      <div style={{ padding: '0 14px 0' }}>
-        {/* W39 closure (REAUDIT5B WORKFLOWS P1-CF) — Test-panel "Run" Button
-            now carries `capability={CAP.WORKFLOWS_WRITE}` to match the canonical
-            `start_workflow_run` + `progress_workflow_run` server-side
-            assertion (canonical RPCs gate on `workflows.write`). The Test
-            panel intentionally starts in preview mode (`ui.dry_run: true`)
-            against the focused template; the capability gate fail-closes
-            the FE Button to mirror server behavior. */}
-        <Button
-          label={running ? t('test.running') : t('test.run')}
-          iconName="play"
-          kind="primary"
-          capability={CAP.WORKFLOWS_WRITE}
-          onClick={handleRun}
-          disabled={running}
-        />
-      </div>
-      <div className="wf-test-result" role="status" aria-live="polite">
-        {running ? (
-          <div className="wf-test-running">
-            <span className="wf-spinner" />
-            <span>{t('test.starting')}</span>
-          </div>
-        ) : null}
-        {result ? (
-          <>
-            <div className="wf-test-summary mono">
-              {/* W61 (Workflows P1-2) — final-status glyph resolves through
-                  canonical `workflow_run_status.metadata.glyph`. Replaces
-                  inline literal `result.finalStatus === 'failed' ? '✗' : '✓'`
-                  compare. Strict no-fallback: missing canonical row → `?`
-                  so the gap surfaces. */}
-              <span>
-                {(lookupRow('workflow_run_status', result.finalStatus)?.metadata?.glyph as string | undefined) ?? '?'}{' '}
-              </span>
-              {result.trace ? (
-                <>
-                  <span>{tCount('workflowTemplates.test.steps', result.trace.length)}</span>
-                  <span style={{ opacity: 0.5, margin: '0 6px' }}>·</span>
-                </>
-              ) : null}
-              <span>
-                {result.trace && result.duration_ms !== null
-                  ? fill(t('test.ms'), { ms: fmtNumber(result.duration_ms) })
-                  : t('test.durationUnknown')}
-              </span>
-              <span style={{ opacity: 0.5, margin: '0 6px' }}>·</span>
-              {t('test.recorded')}
-              <span style={{ opacity: 0.5, margin: '0 6px' }}>·</span>
-              <span>{t('test.reference')}</span>
-            </div>
-            {result.trace ? (
-              <ol className="wf-test-trace">
-                {result.trace.map((entry, i) => {
-                  const stepRow = lookupRow('workflow_step_status', entry.status);
-                  // Cycle E (Workflows P2 #8) — strict null-render. Bar
-                  // width derives from canonical layout budget; when the
-                  // step has no canonical duration projection (or the
-                  // policy is missing), the bar is omitted instead of
-                  // padded to a synthetic `1ms / 2` minimum.
-                  const dur = typeof entry.duration_ms === 'number' && entry.duration_ms > 0
-                    ? entry.duration_ms
-                    : null;
-                  const barWidthPx =
-                    layout && dur !== null
-                      ? Math.min(layout.test_trace_max_width, dur / layout.test_trace_divisor)
-                      : null;
-                  return (
-                    <li key={i}>
-                      {barWidthPx !== null ? (
-                        <span
-                          className={`wf-test-trace__bar wf-test-trace__bar--${entry.status}`}
-                          style={{ width: `${barWidthPx}px` }}
-                        />
-                      ) : null}
-                      <span className="wf-test-trace__step">{entry.step.label}</span>
-                      {stepRow ? (
-                        <Chip
-                          label={stepRow.label ?? missingSetupLabel(t('test.stepStatusMissing'), entry.status)}
-                          kind={(stepRow.tone as ChipKind) ?? 'neutral'}
-                          size="xs"
-                        />
-                      ) : (
-                        <Chip
-                          label={missingSetupLabel(t('test.stepStatusMissing'), entry.status)}
-                          kind="danger"
-                          size="xs"
-                        />
-                      )}
-                      <span className="wf-test-trace__dur mono">
-                        {dur !== null ? fill(t('test.ms'), { ms: fmtNumber(dur) }) : '—'}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : null}
-          </>
-        ) : null}
-      </div>
-      {result && result.trace === null ? (
-        <StateView
-          kind="error"
-          hint={t('test.stepsUnavailable')}
-          action={(
-            <Button
-              label={tRoot('common.retry')}
-              iconName="refresh"
-              kind="primary"
-              onClick={() => void reloadSteps(result.runId)}
-              disabled={stepsReloading}
-            />
-          )}
-        />
-      ) : null}
-    </>
-  );
-}
-
 function HistoryTab({
   template,
   runs,
-  durationFormatPolicy,
   onOpenRun,
 }: {
   template: WorkflowTemplate;
   runs: WorkflowRun[];
-  // W70 (Workflows Cycle F-R-10 P2-1) — canonical duration policy
-  // threaded from TemplatesModule. `null` indicates the canonical row is
-  // missing; downstream `fmtTimeAgo` returns `'—'` so the gap surfaces.
-  durationFormatPolicy: DurationFormatPolicy | null;
   onOpenRun: (runId: string) => void;
 }) {
   const t = useTemplatesT();
-  const { fmtNumber } = useI18n();
+  const { fmtRelative, fmtNumber } = useI18n();
+  const fmtDuration = useFmtDuration();
   const matched = runs.filter((r) => workflowRunTemplateId(r) === template.id);
   if (!matched.length) {
     return <div className="state__hint">{t('history.empty')}</div>;
@@ -2279,13 +1552,13 @@ function HistoryTab({
               {compactReferenceText(runRef)}
             </span>
             <span style={{ flex: 1, color: 'var(--ink-3)', fontSize: '11px' }}>
-              {fmtTimeAgo(r.started_at, durationFormatPolicy)}
+              {fmtRelative(r.started_at)}
             </span>
             <span
               className="mono"
               style={{ fontSize: '11px', color: 'var(--ink-3)' }}
             >
-              {r.duration_ms ? fill(t('test.ms'), { ms: fmtNumber(r.duration_ms) }) : '—'}
+              <bdi>{r.duration_ms ? fmtDuration(r.duration_ms) : '—'}</bdi>
             </span>
           </button>
           );
@@ -2295,12 +1568,18 @@ function HistoryTab({
   );
 }
 
+type StudioPane = 'templates' | 'flow' | 'step';
 type PaletteTab = 'templates' | 'operations' | 'snippets';
 
 export function TemplatesModule() {
   const fieldId = useId();
   const t = useTemplatesT();
-  const { fmtNumber, fmtDateTime, tCount } = useI18n();
+  const word = useWorkflowWord();
+  const { dir, fmtNumber, fmtDateTime, tCount } = useI18n();
+  const isNarrow = useMedia(NARROW_QUERY);
+  const [pane, setPane] = useState<StudioPane>('templates');
+  const canvasWrapRef = useRef<HTMLElement | null>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const navigate = useNavigate();
   const drawer = useDrawer();
   const modal = useModal();
@@ -2367,26 +1646,6 @@ export function TemplatesModule() {
     () => readCanvasLayout(uiPresentationPolicy.data?.value),
     [uiPresentationPolicy.data],
   );
-  // W70 (Workflows Cycle F-R-10 P2-1) — canonical duration policy slice
-  // for the `fmtTimeAgo` formatter (HistoryTab + trigger-composer recent-
-  // events list). Mirrors the review-queue.tsx derivation pattern so both
-  // surfaces consume the same `ui_presentation_policy.duration_buckets`
-  // ladder. Strict no-fallback: missing canonical row → `null`, which
-  // surfaces `'—'` in the rendered timestamp instead of fabricating a
-  // hardcoded ladder.
-  const durationFormatPolicy = useMemo<DurationFormatPolicy | null>(() => {
-    const value = uiPresentationPolicy.data?.value as
-      | {
-          duration_buckets?: Array<{ unit: string; threshold_ms: number; label: string }>;
-          overdue_label?: string;
-        }
-      | undefined;
-    const buckets = value?.duration_buckets;
-    const overdueLabel = value?.overdue_label;
-    if (!Array.isArray(buckets) || buckets.length === 0) return null;
-    if (typeof overdueLabel !== 'string' || !overdueLabel) return null;
-    return { duration_buckets: buckets, overdue_label: overdueLabel };
-  }, [uiPresentationPolicy.data]);
 
   const templateRows = useMemo(() => templatesQuery.data?.rows ?? [], [templatesQuery.data]);
   const templates = useMemo(
@@ -2437,9 +1696,14 @@ export function TemplatesModule() {
   useEffect(() => {
     if (!scopedTemplates.length || initRef.current) return;
     initRef.current = true;
-    const first = scopedTemplates[0]!;
+    // A run links here with its template and step.
+    const query = new URLSearchParams(window.location.search);
+    const linked = scopedTemplates.find((template) => template.id === query.get('template'));
+    const first = linked ?? scopedTemplates[0]!;
+    const linkedStep = linked?.steps?.find((step) => step.id === query.get('step'));
     setActiveTemplateId(first.id);
-    setActiveStepId(first.steps?.[0]?.id || null);
+    setActiveStepId(linkedStep?.id ?? first.steps?.[0]?.id ?? null);
+    if (linked) setPane('flow');
     setActiveVersion(first.version);
   }, [scopedTemplates]);
 
@@ -2547,7 +1811,7 @@ export function TemplatesModule() {
       } else if (validOps.size && !validOps.has(s.op)) {
         issues.push({
           stepId: s.id,
-          msg: fill(t('validation.unknownOperation'), { label: s.label, operation: s.op }),
+          msg: fill(t('validation.unknownOperation'), { label: s.label, operation: operationLabel(s.op, word) }),
         });
       }
       if (s.error_path && !idsInBranch.has(s.error_path)) {
@@ -2558,7 +1822,7 @@ export function TemplatesModule() {
       }
     });
     return issues;
-  }, [activeTemplate, opsCatalog, t]);
+  }, [activeTemplate, opsCatalog, t, word]);
 
   const filteredTemplates = useMemo(() => {
     if (!search) return scopedTemplates;
@@ -2608,6 +1872,7 @@ export function TemplatesModule() {
   }
 
   function selectTemplate(t: WorkflowTemplate) {
+    setPane('flow');
     setActiveTemplateId(t.id);
     setActiveStepId(t.steps?.[0]?.id || null);
     setActiveVersion(t.version);
@@ -2646,7 +1911,12 @@ export function TemplatesModule() {
         }
       }
       let next: WorkflowTemplateStep | undefined;
-      switch (event.key) {
+      // The flow is mirrored in Arabic, so left leads to the next step.
+      const key =
+        dir === 'rtl'
+          ? ({ ArrowRight: 'ArrowLeft', ArrowLeft: 'ArrowRight' }[event.key] ?? event.key)
+          : event.key;
+      switch (key) {
         case 'ArrowRight':
           next = lanes[lane]?.[idx + 1];
           break;
@@ -2673,7 +1943,7 @@ export function TemplatesModule() {
         setActiveStepId(next.id);
       }
     },
-    [activeTemplate, activeStepId],
+    [activeTemplate, activeStepId, dir],
   );
 
 
@@ -2717,7 +1987,8 @@ export function TemplatesModule() {
                       drawer.close();
                     }}
                   >
-                    {compactReference(iss.stepId)}
+                    {activeTemplate?.steps?.find((s) => s.id === iss.stepId)?.label ??
+                      compactReference(iss.stepId)}
                   </button>
                 ) : null}
                 <span>{iss.msg}</span>
@@ -2869,25 +2140,26 @@ export function TemplatesModule() {
     modal.open({
       title: t('trigger.title'),
       body: (
-        <TriggerComposerPreview
-          template={activeTemplate}
-          events={events}
-          durationFormatPolicy={durationFormatPolicy}
-          onSave={async ({ triggerEvent, conditions, conditionJsonLogic }) => {
-            if (!triggerStep) {
-              pushToast(t('trigger.noStep'), 'danger');
-              return false;
-            }
-            return patchStep(triggerStep.id, {
-              condition_jsonlogic: conditionJsonLogic,
-              metadata: {
-                ...(triggerStep.metadata ?? {}),
-                trigger_event: triggerEvent,
-                trigger_conditions: conditions,
-              },
-            });
-          }}
-        />
+        <Suspense fallback={<StateView kind="loading" />}>
+          <TriggerComposerPreview
+            template={activeTemplate}
+            events={events}
+            onSave={async ({ triggerEvent, conditions, conditionJsonLogic }) => {
+              if (!triggerStep) {
+                pushToast(t('trigger.noStep'), 'danger');
+                return false;
+              }
+              return patchStep(triggerStep.id, {
+                condition_jsonlogic: conditionJsonLogic,
+                metadata: {
+                  ...(triggerStep.metadata ?? {}),
+                  trigger_event: triggerEvent,
+                  trigger_conditions: conditions,
+                },
+              });
+            }}
+          />
+        </Suspense>
       ),
       footer: <Button label={t('common.close')} kind="ghost" onClick={() => modal.close()} />,
     });
@@ -3001,7 +2273,7 @@ export function TemplatesModule() {
                 }
                 modal.close();
                 pushToast(
-                  fill(t('create.created'), { name: name || 'untitled', event: displayLookupLabel('workflow_binding_event', trigger) }),
+                  fill(t('create.created'), { name: name || 'untitled', event: displayWorkflowEventLabel(trigger, word) }),
                   'good',
                 );
               } catch (err) {
@@ -3049,7 +2321,9 @@ export function TemplatesModule() {
     setPendingStepFocusId(result.workflow_template_step_id);
     setActiveStepId(result.workflow_template_step_id);
     pushToast(
-      fill(opts.firstStep ? t('steps.triggerCreated') : t('steps.created'), { operation: op.operation_name }),
+      fill(opts.firstStep ? t('steps.triggerCreated') : t('steps.created'), {
+        operation: operationLabel(op.operation_name, word),
+      }),
       'good',
     );
   }
@@ -3073,10 +2347,10 @@ export function TemplatesModule() {
     palette.open({
       placeholder: opts.firstStep ? t('steps.addFirstPlaceholder') : t('steps.addPlaceholder'),
       items: operations.map((op) => ({
-        label: op.operation_name,
+        label: operationLabel(op.operation_name, word),
         key: op.id,
-        section: op.category,
-        meta: op.kind,
+        section: word('operation_category', op.category) ?? titleFromToken(op.category),
+        meta: op.operation_name,
         value: op,
       })),
       onPick: async (it) => {
@@ -3252,9 +2526,12 @@ export function TemplatesModule() {
     palette.open({
       placeholder: t('steps.actionsPlaceholder'),
       items: stepActionRows.map((row) => ({
-        label: row.label,
+        label: word('workflow_step_action', row.value) ?? row.label,
         key: row.metadata?.handler_kind ?? row.value,
-        section: row.metadata?.section ?? t('steps.actionSection'),
+        meta: '',
+        section:
+          word('workflow_step_action_section', row.metadata?.section?.toLowerCase(), row.metadata?.section) ??
+          t('steps.actionSection'),
       })),
       onPick: (it) => {
         const handler = handlers[String(it.key)];
@@ -3278,7 +2555,7 @@ export function TemplatesModule() {
       items: [
         { label: t('steps.clear'), key: '__clear__', section: t('steps.actionSection') },
         ...candidates.map((s) => ({
-          label: `${compactReferenceText(s.id)} · ${s.label}`,
+          label: s.label,
           key: s.id,
           section: t('steps.errorBranch'),
         })),
@@ -3297,6 +2574,7 @@ export function TemplatesModule() {
 
   function openTestPanelInline() {
     setInspectorTab('test');
+    setPane('step');
     // The Test tab renders inside the right-pane Inspector, which only shows
     // step-level content once an operator clicks a step on the canvas. If
     // nothing is selected the click looked silent (Inspector kept showing
@@ -3309,6 +2587,22 @@ export function TemplatesModule() {
       );
     }
   }
+
+  const hasCanvas = Boolean(canRead && activeTemplate) && (!isNarrow || pane === 'flow');
+  useLayoutEffect(() => {
+    const element = canvasWrapRef.current;
+    if (!hasCanvas || !element) return undefined;
+    const measure = () =>
+      setViewport((current) =>
+        current.width === element.clientWidth && current.height === element.clientHeight
+          ? current
+          : { width: element.clientWidth, height: element.clientHeight },
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasCanvas]);
 
   if (!canRead) {
     return (
@@ -3452,10 +2746,13 @@ export function TemplatesModule() {
 
   return (
     <div className="page wf-studio">
-      <header className="wf-topbar">
+      <header
+        className="wf-topbar"
+        style={{ height: 'auto', minHeight: '44px', flexWrap: 'wrap', padding: '6px 14px' }}
+      >
         <div className="wf-topbar__brand">
           <span className="wf-topbar__eyebrow mono">{t('topbar.eyebrow')}</span>
-          <span className="wf-topbar__title">{t('topbar.title')}</span>
+          <h1 className="wf-topbar__title">{t('topbar.title')}</h1>
         </div>
         <div className="wf-topbar__crumb mono">
           {compactReference(activeTemplate.template_id)}
@@ -3531,7 +2828,7 @@ export function TemplatesModule() {
           }
           return (
             <Button
-              label={toggleLabel}
+              label={word('workflow_status_action', toggleTo, toggleLabel) ?? toggleLabel}
               iconName={toggleIcon}
               kind={toggleKind}
               capability={CAP.WORKFLOWS_WRITE}
@@ -3550,7 +2847,7 @@ export function TemplatesModule() {
                     expectedStatus: toggleTo,
                     requestedAt: new Date().toISOString(),
                   });
-                  const verb = lookupRow('workflow_status', toggleTo)?.label ?? t('topbar.statusActionMissing');
+                  const verb = word('workflow_status', toggleTo) ?? t('topbar.statusActionMissing');
                   pushToast(`${verb} - ${activeTemplate.name}`, 'good');
                 } catch (err) {
                   pushToast(
@@ -3655,7 +2952,7 @@ export function TemplatesModule() {
               <div>
                 {promotionStatus ? (
                   <Chip
-                    label={lookupRow('workflow_status', promotionStatus)?.label ?? missingSetupLabel(t('card.statusMissing'), promotionStatus)}
+                    label={word('workflow_status', promotionStatus) ?? missingSetupLabel(t('card.statusMissing'), promotionStatus)}
                     kind={(lookupRow('workflow_status', promotionStatus)?.tone as ChipKind | undefined) ?? 'neutral'}
                     size="xs"
                   />
@@ -3809,89 +3106,112 @@ export function TemplatesModule() {
           </div>
         </section>
       ) : null}
-      <div className="wf-body">
-        <aside className="wf-palette">
-          <div className="wf-palette__search">
-            <Icon name="search" size={12} />
-            <input
-              type="text"
-              placeholder={
-                paletteTab === 'templates'
-                  ? t('palette.searchTemplates')
-                  : paletteTab === 'operations'
-                    ? t('palette.searchOperations')
-                    : t('palette.snippetsTitle')
-              }
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              aria-label={t('palette.searchAria')}
-            />
-          </div>
-          <div className="wf-palette__tabs">
-            <div role="tablist" aria-label={t('palette.sectionsAria')} style={{ display: 'contents' }}>
+      {isNarrow ? (
+        <div className="wf-insp__tabs" role="group" aria-label={t('panes.label')}>
+          {(['templates', 'flow', 'step'] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              className={`wf-insp__tab ${pane === id ? 'is-active' : ''}`}
+              style={{ minHeight: '44px' }}
+              aria-pressed={pane === id}
+              onClick={() => setPane(id)}
+            >
+              {t(`panes.${id}`)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div
+        className="wf-body"
+        style={{
+          gridTemplateColumns: isNarrow ? 'minmax(0, 1fr)' : 'min(280px, 24%) minmax(0, 1fr) min(380px, 32%)',
+          minHeight: isNarrow ? '60vh' : undefined,
+        }}
+      >
+        {isNarrow && pane !== 'templates' ? null : (
+          <aside className="wf-palette">
+            <div className="wf-palette__search">
+              <Icon name="search" size={12} />
+              <input
+                type="text"
+                placeholder={
+                  paletteTab === 'templates'
+                    ? t('palette.searchTemplates')
+                    : paletteTab === 'operations'
+                      ? t('palette.searchOperations')
+                      : t('palette.snippetsTitle')
+                }
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                aria-label={t('palette.searchAria')}
+              />
+            </div>
+            <div className="wf-palette__tabs" style={{ flexWrap: 'wrap' }}>
+              <div role="tablist" aria-label={t('palette.sectionsAria')} style={{ display: 'contents' }}>
+                <button
+                  type="button"
+                  role="tab"
+                  id="wf-palette-tab-templates"
+                  aria-selected={paletteTab === 'templates'}
+                  aria-controls="wf-palette-panel"
+                  tabIndex={paletteTab === 'templates' ? 0 : -1}
+                  className={`wf-palette__tab ${paletteTab === 'templates' ? 'is-active' : ''}`}
+                  onClick={() => setPaletteTab('templates')}
+                >
+                  {t('palette.templates')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="wf-palette-tab-operations"
+                  aria-selected={paletteTab === 'operations'}
+                  aria-controls="wf-palette-panel"
+                  tabIndex={paletteTab === 'operations' ? 0 : -1}
+                  className={`wf-palette__tab ${paletteTab === 'operations' ? 'is-active' : ''}`}
+                  onClick={() => setPaletteTab('operations')}
+                  title={t('palette.operationsTitle')}
+                >
+                  {t('palette.operations')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="wf-palette-tab-snippets"
+                  aria-selected={paletteTab === 'snippets'}
+                  aria-controls="wf-palette-panel"
+                  tabIndex={paletteTab === 'snippets' ? 0 : -1}
+                  className={`wf-palette__tab ${paletteTab === 'snippets' ? 'is-active' : ''}`}
+                  onClick={() => setPaletteTab('snippets')}
+                  disabled
+                  title={t('palette.snippetsUnavailable')}
+                >
+                  {t('palette.snippets')}
+                </button>
+              </div>
               <button
                 type="button"
-                role="tab"
-                id="wf-palette-tab-templates"
-                aria-selected={paletteTab === 'templates'}
-                aria-controls="wf-palette-panel"
-                tabIndex={paletteTab === 'templates' ? 0 : -1}
-                className={`wf-palette__tab ${paletteTab === 'templates' ? 'is-active' : ''}`}
-                onClick={() => setPaletteTab('templates')}
+                className="wf-palette__tab"
+                onClick={openTriggerComposer}
+                title={t('palette.triggersTitle')}
               >
-                {t('palette.templates')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="wf-palette-tab-operations"
-                aria-selected={paletteTab === 'operations'}
-                aria-controls="wf-palette-panel"
-                tabIndex={paletteTab === 'operations' ? 0 : -1}
-                className={`wf-palette__tab ${paletteTab === 'operations' ? 'is-active' : ''}`}
-                onClick={() => setPaletteTab('operations')}
-                title={t('palette.operationsTitle')}
-              >
-                {t('palette.operations')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="wf-palette-tab-snippets"
-                aria-selected={paletteTab === 'snippets'}
-                aria-controls="wf-palette-panel"
-                tabIndex={paletteTab === 'snippets' ? 0 : -1}
-                className={`wf-palette__tab ${paletteTab === 'snippets' ? 'is-active' : ''}`}
-                onClick={() => setPaletteTab('snippets')}
-                disabled
-                title={t('palette.snippetsUnavailable')}
-              >
-                {t('palette.snippets')}
+                {t('palette.triggers')}
               </button>
             </div>
-            <button
-              type="button"
-              className="wf-palette__tab"
-              onClick={openTriggerComposer}
-              title={t('palette.triggersTitle')}
+            <div
+              className="wf-palette__list"
+              id="wf-palette-panel"
+              role="tabpanel"
+              aria-labelledby={
+                paletteTab === 'templates'
+                  ? 'wf-palette-tab-templates'
+                  : paletteTab === 'operations'
+                    ? 'wf-palette-tab-operations'
+                    : 'wf-palette-tab-snippets'
+              }
             >
-              {t('palette.triggers')}
-            </button>
-          </div>
-          <div
-            className="wf-palette__list"
-            id="wf-palette-panel"
-            role="tabpanel"
-            aria-labelledby={
-              paletteTab === 'templates'
-                ? 'wf-palette-tab-templates'
-                : paletteTab === 'operations'
-                  ? 'wf-palette-tab-operations'
-                  : 'wf-palette-tab-snippets'
-            }
-          >
-            {paletteTab === 'templates'
-              ? filteredTemplates.map((tpl) => {
+              {paletteTab === 'templates' ? (
+                filteredTemplates.map((tpl) => {
                   const matched = runs.filter((r) => workflowRunTemplateId(r) === tpl.id);
                   const last = matched[0];
                   // W22 — additive: pass the canonical directory projection
@@ -3909,100 +3229,124 @@ export function TemplatesModule() {
                     />
                   );
                 })
-              : paletteTab === 'operations'
-                ? (() => {
-                    const q = search.toLowerCase();
-                    const filtered = q
-                      ? opsCatalog.filter(
-                          (op) =>
-                            op.operation_name.toLowerCase().includes(q) ||
-                            op.category.toLowerCase().includes(q),
-                        )
-                      : opsCatalog;
-                    if (!filtered.length) {
-                      return (
-                        <StateView
-                          kind="empty"
-                          title={t('palette.noOperationsTitle')}
-                          hint={t('palette.noOperationsHint')}
-                        />
-                      );
-                    }
-                    return filtered.map((op) => (
-                      <button
-                        key={op.id}
-                        type="button"
-                        className="wf-tpl-card"
-                        onClick={async () => {
-                          if (!canWrite) {
-                            pushToast(fill(t('palette.bindPermission'), { operation: op.operation_name }), 'danger');
-                            return;
-                          }
-                          if (!activeStep) {
-                            pushToast(fill(t('palette.selectStep'), { operation: op.operation_name }), 'info');
-                            return;
-                          }
-                          await patchStep(activeStep.id, { op: op.operation_name });
-                        }}
-                        title={op.description}
-                      >
-                        <div className="wf-tpl-card__row1">
-                          <span className="wf-tpl-card__name mono">{op.operation_name}</span>
-                          {(() => {
-                            const r = kindTone(op.kind);
-                            return r.tone && r.label
-                              ? <Chip label={r.label} kind={r.tone} size="xs" />
-                              : <Chip label={missingSetupLabel(t('config.stepTypeMissing'), op.kind)} kind="danger" size="xs" />;
-                          })()}
-                        </div>
-                        <div className="wf-tpl-card__row2 mono">{op.category}</div>
-                        <div className="wf-tpl-card__row3">
-                          <span className="wf-tpl-card__runs mono">{fill(t('palette.timeout'), { seconds: fmtNumber(op.timeout_seconds) })}</span>
-                        </div>
-                      </button>
-                    ));
-                  })()
-                : (
-                    <StateView
-                      kind="empty"
-                      title={t('palette.snippetsTitle')}
-                      hint={t('palette.snippetsHint')}
-                    />
-                  )}
-          </div>
-        </aside>
-        <section
-          className="wf-canvas-wrap"
-          tabIndex={0}
-          role="region"
-          aria-label={t('palette.canvasAria')}
-          onKeyDown={onCanvasKeyDown}
-        >
-          <Canvas
+              ) : paletteTab === 'operations' ? (
+                (() => {
+                  const q = search.toLowerCase();
+                  const filtered = q
+                    ? opsCatalog.filter(
+                        (op) =>
+                          op.operation_name.toLowerCase().includes(q) ||
+                          operationLabel(op.operation_name, word).toLowerCase().includes(q) ||
+                          op.category.toLowerCase().includes(q),
+                      )
+                    : opsCatalog;
+                  if (!filtered.length) {
+                    return (
+                      <StateView
+                        kind="empty"
+                        title={t('palette.noOperationsTitle')}
+                        hint={t('palette.noOperationsHint')}
+                      />
+                    );
+                  }
+                  return filtered.map((op) => (
+                    <button
+                      key={op.id}
+                      type="button"
+                      className="wf-tpl-card"
+                      onClick={async () => {
+                        if (!canWrite) {
+                          pushToast(
+                            fill(t('palette.bindPermission'), {
+                              operation: operationLabel(op.operation_name, word),
+                            }),
+                            'danger',
+                          );
+                          return;
+                        }
+                        if (!activeStep) {
+                          pushToast(
+                            fill(t('palette.selectStep'), { operation: operationLabel(op.operation_name, word) }),
+                            'info',
+                          );
+                          return;
+                        }
+                        await patchStep(activeStep.id, { op: op.operation_name });
+                      }}
+                      title={op.description}
+                    >
+                      <div className="wf-tpl-card__row1">
+                        <span className="wf-tpl-card__name">{operationLabel(op.operation_name, word)}</span>
+                        {(() => {
+                          const r = kindTone(op.kind, word);
+                          return r.tone && r.label ? (
+                            <Chip label={r.label} kind={r.tone} size="xs" />
+                          ) : (
+                            <Chip
+                              label={missingSetupLabel(t('config.stepTypeMissing'), op.kind)}
+                              kind="danger"
+                              size="xs"
+                            />
+                          );
+                        })()}
+                      </div>
+                      <div className="wf-tpl-card__row2">
+                        {word('operation_category', op.category) ?? titleFromToken(op.category)}
+                      </div>
+                      <div className="wf-tpl-card__row3">
+                        <span className="wf-tpl-card__runs mono">
+                          {fill(t('palette.timeout'), { seconds: fmtNumber(op.timeout_seconds) })}
+                        </span>
+                      </div>
+                    </button>
+                  ));
+                })()
+              ) : (
+                <StateView kind="empty" title={t('palette.snippetsTitle')} hint={t('palette.snippetsHint')} />
+              )}
+            </div>
+          </aside>
+        )}
+        {isNarrow && pane !== 'flow' ? null : (
+          <section
+            ref={canvasWrapRef}
+            className="wf-canvas-wrap"
+            tabIndex={0}
+            role="region"
+            aria-label={t('palette.canvasAria')}
+            onKeyDown={onCanvasKeyDown}
+          >
+            <Canvas
+              template={activeTemplate}
+              activeStepId={activeStepId}
+              lastRun={lastRun}
+              onSelectStep={(id) => {
+                setActiveStepId(id);
+                setPane('step');
+              }}
+              onAddFirstStep={() => openAddStepPalette({ firstStep: true })}
+              isCreatingStep={createTemplateStep.isPending}
+              layout={canvasLayout}
+              viewport={viewport}
+            />
+          </section>
+        )}
+        {isNarrow && pane !== 'step' ? null : (
+          <Inspector
             template={activeTemplate}
-            activeStepId={activeStepId}
-            lastRun={lastRun}
-            onSelectStep={(id) => setActiveStepId(id)}
-            onAddFirstStep={() => openAddStepPalette({ firstStep: true })}
-            isCreatingStep={createTemplateStep.isPending}
+            step={activeStep}
+            events={events}
+            runs={runs}
+            inspectorTab={inspectorTab}
+            opsCatalog={opsCatalog}
             layout={canvasLayout}
+            onChangeTab={setInspectorTab}
+            onPatchStep={patchStep}
+            onOpenStepActions={openStepActions}
+            onPromptErrorPath={promptErrorPath}
+            onOpenRun={(runId) => navigateToWorkflowRuns({ focus: runId })}
           />
-        </section>
-        <Inspector
-          template={activeTemplate}
-          step={activeStep}
-          events={events}
-          runs={runs}
-          inspectorTab={inspectorTab}
-          opsCatalog={opsCatalog}
-          layout={canvasLayout}
-          durationFormatPolicy={durationFormatPolicy}
-          onChangeTab={setInspectorTab}
-          onPatchStep={patchStep}
-          onOpenStepActions={openStepActions}
-          onPromptErrorPath={promptErrorPath}
-          onOpenRun={(runId) => navigateToWorkflowRuns({ focus: runId })}
-        />
+        )}
       </div>
       {drawer.node}
       {modal.node}

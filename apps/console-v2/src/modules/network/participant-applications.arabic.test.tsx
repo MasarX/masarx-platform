@@ -1,6 +1,6 @@
 // participant-applications.arabic.test.tsx: the participant pre-approval queue renders its own copy in Arabic; applicant values stay as data (#302).
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
@@ -24,9 +24,12 @@ describe('ParticipantApplicationsModule in Arabic', () => {
     renderWithProviders(<ParticipantApplicationsModule />, { locale: 'ar', capabilities: FULL_CAPS });
     expect(await screen.findByTestId('participant-applications-kpi-strip')).toBeInTheDocument();
     const swift = await screen.findByText(/Swift Logistics/i);
-    expect(screen.getByText(ar.participantApplications.kpi.pending)).toBeInTheDocument();
+    expect(within(screen.getByTestId('participant-applications-kpi-strip')).getByText(ar.participantApplications.kpi.pending)).toBeInTheDocument();
     expect(chrome().length).toBeGreaterThan(0);
     expect(chrome().flatMap((element) => findUntranslated(element))).toEqual([]);
+
+    expect([...document.querySelectorAll('[role="tablist"], .dt__table tbody .chip')].flatMap((element) => findUntranslated(element))).toEqual([]);
+    expect(screen.getAllByText('مشغّل').length).toBeGreaterThan(0);
 
     await user.click(swift);
     await waitFor(() => {
@@ -40,7 +43,6 @@ describe('ParticipantApplicationsModule in Arabic', () => {
     expect(englishT('participantApplications.kpi.pending')).toBe('Pending');
     expect(englishT('participantApplications.drawer.title')).toBe('Application · {id}');
     expect(englishT('participantApplications.section.reviewActions')).toBe('Review actions');
-    expect(englishT('participantApplications.chip.status')).toBe('status: {status}');
     expect(ar.participantApplications.kpi.approved).toBe('معتمدة');
     expect(ar.participantApplications.section.reviewActions).toBe('إجراءات المراجعة');
   });

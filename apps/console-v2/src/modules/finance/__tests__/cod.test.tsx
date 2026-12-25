@@ -185,7 +185,7 @@ describe('CodModule (CLAIM-FINANCE-COD — W39 closure)', () => {
       expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
     });
 
-    const firstRow = document.querySelector('.dt__table tbody tr') as HTMLElement | null;
+    const firstRow = document.querySelector('.dt__table tbody tr:not(.dt-group-row)') as HTMLElement | null;
     expect(firstRow).not.toBeNull();
     await user.click(firstRow!);
 

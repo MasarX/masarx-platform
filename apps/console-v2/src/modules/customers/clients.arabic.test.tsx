@@ -32,13 +32,12 @@ describe('ClientsModule in Arabic', () => {
     expect(drawer.textContent ?? '').toContain(ar.clients.accountManager);
     expect(drawer.textContent ?? '').toContain(ar.clients.settings);
     expect(drawer.textContent ?? '').toContain(ar.customers.section.quickLinks);
-    expect(document.querySelectorAll('.page-header__title-block, .page-header__pills .chip').length).toBeGreaterThan(1);
-    expect(untranslated('.page-header__title-block, .page-header__pills .chip, .dt__table thead')).toEqual([]);
+    expect(document.querySelectorAll('.page-header__title-block, .tabs__tab').length).toBeGreaterThan(2);
+    expect(untranslated('.page-header__title-block, .page-header__pills .chip, .tabs, .dt__table thead')).toEqual([]);
     expect(untranslated('.drawer .section-eyebrow')).toEqual([]);
   });
 
   it('keeps the English copy the trunk test asserts and reads Arabic from the catalog', () => {
-    expect(englishT('clients.capPill')).toBe('Client access · client update');
     expect(englishT('clients.accountManager')).toBe('Account manager');
     expect(englishT('clients.assignedManager')).toBe('Assigned account manager');
     expect(englishT('clients.settings')).toBe('Client settings');

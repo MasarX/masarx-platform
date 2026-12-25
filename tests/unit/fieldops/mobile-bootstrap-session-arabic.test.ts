@@ -73,14 +73,14 @@ describe("sign-in error messages", () => {
 });
 
 describe("App.tsx setup, sign-in, loading and session screens", () => {
-  test("hold no English literals except the input labels a source test pins", () => {
-    const start = app.indexOf("function SignInScreen(");
+  test("hold no English literals", () => {
+    const signIn = readFileSync(resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-sign-in-screen.tsx"), "utf8");
+    expect(scanSource(signIn, "mobile-v2-sign-in-screen.tsx")).toEqual([]);
+    const start = app.indexOf("function Bootstrap(");
     const end = app.indexOf("type MobileThemeBootProps", start);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
-    const found = scanSource(app.slice(start, end), "App.tsx").map((f: { text: string }) => f.text);
-    // fieldops-signin-input-hardening.test.ts asserts these three as literal source text.
-    expect(found).toEqual(["Email", "Password", "Verification code"]);
+    expect(scanSource(app.slice(start, end), "App.tsx")).toEqual([]);
   });
 
   test("the header avatar reads its sign-out hint from the catalog", () => {

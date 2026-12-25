@@ -8,14 +8,15 @@ import * as React from "react";
 import {
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxButton, FxCard, FxCol, FxMetric, FxRow, FxSectionHead } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { AK_SCREEN, AkCheck, AkFooter, AkGroup, AkLabel, AkRow, AkTile, akText } from "./mobile-v2-account-kit";
+import { FxButton, FxCard, FxCol, FxMetric, FxRow } from "./mobile-v2-primitives";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { resolveFormattedNumber } from "./mobile-rtl-numerals";
 import {
@@ -26,11 +27,11 @@ import {
 } from "./mobile-v2-ops-helpers";
 import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
 import {
-  MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2EorChecklistItem {
   readonly id: string;
@@ -94,9 +95,11 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
   const reconState = (state: string) =>
     Object.hasOwn(copy.reconStates, state) ? copy.reconStates[state as keyof typeof copy.reconStates] : copy.reconStateFallback;
   const direction = resolveDirectionForLocale(locale);
+  const text = akText(theme, direction);
+  const stepsLeft = checklist.filter((i) => !checked.has(i.id)).length;
   const allDone = checklist.every((i) => checked.has(i.id));
   const denom = Math.max(1, summary.delivered + summary.failed);
-  const onTimePct = Math.round((summary.delivered / denom) * 100);
+  const successPct = Math.round((summary.delivered / denom) * 100);
   const lastRecon = props.lastRecon ?? null;
   const currency = props.currency ?? "";
   const lastCash = lastRecon?.cashByCurrency;
@@ -182,15 +185,10 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
       <ScrollView
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["3xl"],
-          rowGap: MOBILE_V2_SPACING.lg,
-          paddingBottom: 140,
-        }}
+        contentContainerStyle={AK_SCREEN}
       >
-        {/* Summary metric strip */}
-        <FxRow gap={MOBILE_V2_SPACING.sm} align="stretch">
-          <FxCard theme={theme} padding={12} style={{ flex: 1 }}>
+        <FxRow gap={8} align="stretch">
+          <FxCard theme={theme} padding={12} style={{ flex: 1, borderColor: theme.borderStrong }}>
             <View style={{ alignItems: "center" }}>
               <FxMetric
                 theme={theme}
@@ -201,7 +199,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
               />
             </View>
           </FxCard>
-          <FxCard theme={theme} padding={12} style={{ flex: 1 }}>
+          <FxCard theme={theme} padding={12} style={{ flex: 1, borderColor: theme.borderStrong }}>
             <View style={{ alignItems: "center" }}>
               <FxMetric
                 theme={theme}
@@ -211,29 +209,20 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
               />
             </View>
           </FxCard>
-          <FxCard theme={theme} padding={12} style={{ flex: 1 }}>
+          <FxCard theme={theme} padding={12} style={{ flex: 1, borderColor: theme.borderStrong }}>
             <View style={{ alignItems: "center" }}>
               <FxMetric
                 theme={theme}
-                label={copy.onTime}
-                value={number(onTimePct)}
+                label={copy.successRate}
+                value={number(successPct)}
                 unit="%"
-                tone="accent"
               />
             </View>
           </FxCard>
         </FxRow>
 
-        {/* Hand-back checklist */}
-        <FxSectionHead theme={theme} label={copy.checklist} />
-        <View
-          style={{
-            backgroundColor: theme.border,
-            borderRadius: 14,
-            overflow: "hidden",
-            rowGap: 1,
-          }}
-        >
+        <AkLabel theme={theme} dir={direction}>{copy.checklist}</AkLabel>
+        <AkGroup theme={theme}>
           {checklist.map((item) => {
             const on = checked.has(item.id);
             const cash = item.id === "cash";
@@ -271,106 +260,36 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                 accessibilityHint={cash ? subtitle : undefined}
                 accessibilityState={{ checked: on }}
                 aria-checked={on}
-                style={{
-                  backgroundColor: theme.surface,
-                  paddingHorizontal: 16,
-                  paddingVertical: 14,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  columnGap: MOBILE_V2_SPACING.md,
-                }}
               >
-                <View
-                  style={{
-                    width: 26,
-                    height: 26,
-                    borderRadius: 8,
-                    backgroundColor: on ? theme.success : theme.surfaceAlt,
-                    borderColor: on ? "transparent" : theme.border,
-                    borderWidth: 1,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  {on ? <FxIcon name="check" size={16} color={theme.bg === "#0E0E10" ? "#0E0E10" : "#FFFFFF"} /> : null}
-                </View>
-                <View
-                  style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: 9,
-                    backgroundColor: theme.surfaceAlt,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <FxIcon name={item.icon} size={16} color={theme.muted} />
-                </View>
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {label}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection: direction,
-                    }}
-                  >
-                    {subtitle}
-                  </Text>
-                </FxCol>
+                <AkRow
+                  theme={theme}
+                  dir={direction}
+                  leading={(
+                    <>
+                      <AkCheck theme={theme} checked={on} />
+                      <AkTile theme={theme} size={36} icon={item.icon} />
+                    </>
+                  )}
+                  title={label}
+                  sub={subtitle}
+                />
               </Pressable>
             );
           })}
-        </View>
+        </AkGroup>
 
         {lastRecon !== null ? (
-          <FxCard theme={theme} accent testID="mobile-v2-eor-last-recon">
-            <FxCol gap={MOBILE_V2_SPACING.md}>
-              <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                <View
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 10,
-                    backgroundColor: theme.success,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <FxIcon name="check-double" size={18} color={theme.bg === "#0E0E10" ? "#0E0E10" : "#FFFFFF"} />
-                </View>
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {copy.reconSaved}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11.5,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {`${reconState(lastRecon.state)} · ${formatFieldOpsSubmittedTime(lastRecon.submittedAt, displayLocale, props.timeZone)}`}
-                  </Text>
-                </FxCol>
-              </FxRow>
+          <AkGroup theme={theme} testID="mobile-v2-eor-last-recon">
+            <FxCol gap={10} style={{ padding: 14 }}>
+              <AkRow
+                theme={theme}
+                dir={direction}
+                icon="check-double"
+                tone="success"
+                title={copy.reconSaved}
+                sub={`${reconState(lastRecon.state)} · ${formatFieldOpsSubmittedTime(lastRecon.submittedAt, displayLocale, props.timeZone)}`}
+                style={{ paddingHorizontal: 0, paddingVertical: 0, minHeight: 0 }}
+              />
 
               <FxRow gap={MOBILE_V2_SPACING.sm} align="stretch">
                 <FxCard theme={theme} soft padding={10} style={{ flex: 1 }}>
@@ -392,13 +311,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                 </FxCard> : null}
               </FxRow>
 
-              {showLegacyCash ? <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.muted,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
+              {showLegacyCash ? <Text style={text.sub}>
                 {copy.cashLine
                   .replace("{declared}", () => formatMobileV2CurrencyCompact(lastRecon.cashDeclared, currency, { locale: displayLocale, exact: true }))
                   .replace("{counted}", () => formatMobileV2CurrencyCompact(lastRecon.cashCounted, currency, { locale: displayLocale, exact: true }))
@@ -406,7 +319,7 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
               </Text> : (
                 <FxCol gap={MOBILE_V2_SPACING.xs}>
                   {lastCash?.map(({ currency, declared, counted }) => (
-                    <Text key={currency} style={{ color: theme.ink, writingDirection: direction }}>
+                    <Text key={currency} style={text.sub}>
                       {copy.cashCurrencyLine
                         .replace("{declared}", () => formatCash(declared, currency))
                         .replace("{counted}", () => counted !== null ? formatCash(counted, currency)
@@ -415,11 +328,11 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                     </Text>
                   ))}
                   {lastRecon.legacyCashCounted === undefined ? null : (
-                    <Text style={{ color: theme.ink, writingDirection: direction }}>
+                    <Text style={text.sub}>
                       {formatLegacyCount(lastRecon.legacyCashCounted)}
                     </Text>
                   )}
-                  <Text style={{ color: theme.ink, writingDirection: direction }}>
+                  <Text style={text.sub}>
                     {lastCash === undefined || lastCash === null ? copy.cashCurrencyUnavailable : lastCash.length === 0 ? copy.noCashCollected : null}
                     {lastCash?.length === 0 || lastCash == null ? "\n" : null}
                     {copy.walletLine.replace("{wallet}", () => walletLabel)}
@@ -427,58 +340,33 @@ export function MobileV2EorScreen(props: MobileV2EorScreenProps): React.ReactEle
                 </FxCol>
               )}
             </FxCol>
-          </FxCard>
+          </AkGroup>
         ) : null}
 
-        {/* Shift performance callout */}
         {props.performanceNote !== undefined ? (
-          <FxCard theme={theme} soft>
-            <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-              <FxIcon name="star" size={18} color={theme.ink} />
-              <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {copy.performance}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 11.5,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {props.performanceNote}
-                </Text>
-              </FxCol>
-            </FxRow>
-          </FxCard>
+          <AkGroup theme={theme}>
+            <AkRow theme={theme} dir={direction} icon="star" tone="accent" title={copy.performance} sub={props.performanceNote} />
+          </AkGroup>
         ) : null}
-
-        {/* Primary CTA */}
+      </ScrollView>
+      <AkFooter theme={theme}>
         <FxButton
           theme={theme}
           variant={allDone ? "success" : "soft"}
           full
           size="lg"
-          icon={allDone ? "check-double" : "alert"}
+          icon="flag"
           onPress={props.onComplete}
           disabled={props.isCompleting === true || cashRecovery !== undefined}
           accessibilityLabel={allDone ? copy.handBackLabel : copy.completeChecklist}
-          style={{ marginTop: MOBILE_V2_SPACING.md }}
         >
           {props.isCompleting === true
             ? copy.saving
             : allDone
               ? copy.handBack
-              : copy.completeChecklist}
+              : selectFieldOpsPluralForm(copy, "stepsLeft", displayLocale, stepsLeft).replace("{count}", () => number(stepsLeft))}
         </FxButton>
-      </ScrollView>
+      </AkFooter>
     </View>
   );
 }

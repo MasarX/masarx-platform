@@ -1,19 +1,19 @@
-// config.tsx — Configuration with Scope Ladder Visualizer, Compare scopes drawer, and
-// Request change modal. Backed by api.getSettingsCategories() + useResolveSettings() +
+// config.tsx — every platform setting: its value in plain rows, which level decides it,
+// the levels compared, and the change request. Backed by api.getSettingsCategories() + useResolveSettings() +
 // useProposeSettingsChange(). Compare-scopes renders only the category's allowed scopes.
 // Request-change shows impact and diff preview, then persists justification.
 
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { Icon } from '@/components/Icon';
 import { PageHeader } from '@/components/PageHeader';
 import { ScopePill } from '@/components/ScopePill';
 import { LadderViz } from '@/components/LadderViz';
 import { StateView } from '@/components/StateView';
-import {
-  SettingsChangeForm,
-  type SettingsChangePreviewResult,
-  type SettingsScopeTypeRegistryRow as ScopeTypeRegistryRow,
+import type {
+  SettingsChangePreviewResult,
+  SettingsScopeTypeRegistryRow as ScopeTypeRegistryRow,
 } from '@/components/SettingsChangeForm';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { useResolveSettings, useProposeSettingsChange, useApplySettingsValue, useResourceList } from '@/lib/queries';
@@ -22,9 +22,11 @@ import { pushToast } from '@/components/toastStore';
 import * as api from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { readConsoleScopeOverride, scopeContextFromOverride } from '@/lib/scope-url';
-import { humanizeToken } from '@/lib/display-text';
 import type { ScopeType, SettingsResolution } from '@/types/domain';
 import { fill, useI18n } from '@/lib/i18n';
+import { settingDomain, settingLevel, settingName } from './setting-labels';
+import { SettingValue } from './setting-value';
+import { SettingChangeForm, requestableLevels } from './setting-change-form';
 
 interface SettingsCategory {
   category: string;
@@ -33,12 +35,6 @@ interface SettingsCategory {
   approval_required?: boolean;
   schema_id: string;
 }
-
-const SCOPE_BOX_GRID: CSSProperties = {
-  display: 'grid',
-  gap: '12px',
-  padding: '12px 4px',
-};
 
 function normalizeSettingsCategory(row: Partial<SettingsCategory> & Record<string, unknown>): SettingsCategory {
   const metadata = row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
@@ -67,154 +63,8 @@ function normalizeSettingsCategory(row: Partial<SettingsCategory> & Record<strin
   };
 }
 
-// Compose the single-character "rank chip" deterministically from the
-// canonical scope_type row set — uppercased first letter of `scope_type`,
-// with disambiguation when multiple scope types share the same first letter
-// (in the canonical seed: `source` and `sender` both start with 'S'). When
-// a collision is detected, fall back to the second letter for the
-// later-ranked row (canonical ordering = ascending `ladder_rank`).
-function deriveScopeRankChip(rows: ScopeTypeRegistryRow[]): Record<string, string> {
-  const sorted = [...rows].sort((a, b) => a.ladder_rank - b.ladder_rank);
-  const used = new Set<string>();
-  const map: Record<string, string> = {};
-  for (const row of sorted) {
-    const first = row.scope_type.charAt(0).toUpperCase();
-    let chip = first;
-    if (used.has(chip)) {
-      // Collision — try second char (e.g. `source` → 'O' when `sender` → 'S').
-      chip = (row.scope_type.charAt(1) || first).toUpperCase();
-      // If even the second char is taken, fall back to '?' — the chip is
-      // presentational; the canonical `ladder_rank` integer remains the
-      // override-precedence authority.
-      if (used.has(chip)) chip = '?';
-    }
-    used.add(chip);
-    map[row.scope_type] = chip;
-  }
-  return map;
-}
-
-function ScopeBox({ label, rank, res }: { label: string; rank: string; res: SettingsResolution | null }) {
-  const { t } = useI18n();
-  return (
-    <div className="card" style={{ padding: '10px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
-        <span className="scope-pill__rank">{rank}</span>
-        <span>{label}</span>
-        {res?.resolved_from && res.resolved_from !== (label.toLowerCase() as ScopeType) ? (
-          <Chip label={t('platformConfig.scopeBox.inherit')} size="xs" />
-        ) : null}
-      </div>
-      <pre className="wf-code-block" style={{ margin: 0, fontSize: '10.5px', maxHeight: '160px' }}>
-        {JSON.stringify(res?.value ?? '— inherit —', null, 2)}
-      </pre>
-      {res?.resolved_from ? (
-        <div className="mono" style={{ fontSize: '10px', color: 'var(--ink-3)', marginTop: '6px' }}>
-          {fill(t('platformConfig.scopeBox.resolvedFrom'), { resolved_from: String(res.resolved_from) })}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-// Phase G3 — reactive Compare-scopes modal body. Subscribes to
-// `scope_type_registry` so display label + rank chip stay in sync with the
-// canonical row set even when the registry resolves after the modal opens.
-// Captured-at-click-time JSX snapshots would otherwise pin the labels to
-// whatever the maps held at click moment (often empty during fast clicks).
-const LARGE_RESOLVED_VALUE_JSON_LENGTH = 1200;
-
-function safeJsonStringify(value: unknown): string {
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
-
-function summarizeResolvedValue(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return [`${value.length} items`];
-  }
-  if (!value || typeof value !== 'object') {
-    return [value == null ? 'No value' : String(value)];
-  }
-
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record);
-  const summary = [`${keys.length} top-level keys`];
-  for (const key of keys.slice(0, 6)) {
-    const child = record[key];
-    if (Array.isArray(child)) {
-      summary.push(`${key}: ${child.length} items`);
-    } else if (child && typeof child === 'object') {
-      summary.push(`${key}: ${Object.keys(child as Record<string, unknown>).length} keys`);
-    } else {
-      summary.push(`${key}: ${String(child ?? 'empty')}`);
-    }
-  }
-  if (keys.length > 6) summary.push(`+${keys.length - 6} more keys`);
-  return summary;
-}
-
-function ResolvedValuePanel({ value }: { value: unknown }) {
-  const { t } = useI18n();
-  const json = safeJsonStringify(value);
-  const isLarge = json.length > LARGE_RESOLVED_VALUE_JSON_LENGTH;
-
-  if (!isLarge) {
-    return (
-      <pre
-        className="mono"
-        style={{
-          background: 'var(--paper-3)',
-          padding: '10px',
-          borderRadius: '4px',
-          fontSize: '11.5px',
-          overflow: 'auto',
-        }}
-      >
-        {json}
-      </pre>
-    );
-  }
-
-  return (
-    <div data-testid="resolved-value-summary" style={{ display: 'grid', gap: '8px' }}>
-      <div className="state__hint">
-        {t('platformConfig.resolvedValuePanel.largeSavedPolicyValue')}
-      </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-        {summarizeResolvedValue(value).map((item) => (
-          <span key={item} className="chip chip--xs mono">
-            {item}
-          </span>
-        ))}
-      </div>
-      <details>
-        <summary className="mono" style={{ cursor: 'pointer', color: 'var(--accent-ink)' }}>
-          {t('platformConfig.resolvedValuePanel.showFullSavedPolicy')}
-        </summary>
-        <pre
-          className="mono"
-          data-testid="resolved-value-json"
-          style={{
-            background: 'var(--paper-3)',
-            padding: '10px',
-            borderRadius: '4px',
-            fontSize: '11.5px',
-            overflow: 'auto',
-            maxHeight: '280px',
-          }}
-        >
-          {json}
-        </pre>
-      </details>
-    </div>
-  );
-}
-
-function CompareScopesBody({
+/** One setting resolved at every level it allows, side by side; levels stack on a phone. */
+function CompareLevelsBody({
   allowed,
   results,
 }: {
@@ -222,45 +72,64 @@ function CompareScopesBody({
   results: Array<SettingsResolution | null>;
 }) {
   const { t } = useI18n();
-  const scopeRegistryQuery = useResourceList<ScopeTypeRegistryRow>('scope_type_registry');
-  const scopeRows = scopeRegistryQuery.data?.rows ?? [];
-  const scopeLabelByType = scopeRows.reduce<Record<string, string>>((acc, row) => {
-    acc[row.scope_type] =
-      row.scope_type.charAt(0).toUpperCase() + row.scope_type.slice(1);
-    return acc;
-  }, {});
-  const scopeRankByType = deriveScopeRankChip(scopeRows);
-  const cols = `repeat(${Math.max(1, allowed.length)}, 1fr)`;
   return (
     <div data-testid="compare-scopes">
-      <p className="state__hint">
-        {t('platformConfig.compareScopesBody.resolvesTheSameSetting')}
-      </p>
-      <div style={{ ...SCOPE_BOX_GRID, gridTemplateColumns: cols }}>
-        {allowed.map((s, i) => (
-          <ScopeBox
-            key={s}
-            label={
-              scopeLabelByType[s] ??
-              // Pre-load fallback: deterministic title-case from `scope_type`
-              // itself. Stays SSOT-faithful (the row's primary key IS the
-              // canonical scope identifier) and avoids visual flicker when
-              // the registry resolves after the modal opens.
-              s.charAt(0).toUpperCase() + s.slice(1)
-            }
-            rank={scopeRankByType[s] ?? s.charAt(0).toUpperCase()}
-            res={results[i] ?? null}
-          />
-        ))}
+      <p className="state__hint">{t('platformConfig.compareScopesBody.resolvesTheSameSetting')}</p>
+      <div
+        style={{
+          display: 'grid',
+          gap: '12px',
+          padding: '12px 0',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
+        }}
+      >
+        {allowed.map((level, index) => {
+          const resolution = results[index] ?? null;
+          const inherited = resolution?.resolved_from && resolution.resolved_from !== level;
+          return (
+            <section key={level} className="card" style={{ padding: '10px' }}>
+              <h3 style={{ display: 'flex', alignItems: 'center', gap: '6px', margin: '0 0 8px', fontSize: '13px' }}>
+                {settingLevel(level, t)}
+                {inherited ? <Chip label={t('platformConfig.scopeBox.inherit')} size="xs" /> : null}
+              </h3>
+              {resolution ? (
+                <>
+                  {resolution.value_redacted ? (
+                    <p className="state__hint">{t('platformConfig.configModule.valueHidden')}</p>
+                  ) : (
+                    <SettingValue value={resolution.value} />
+                  )}
+                  <div style={{ fontSize: '11px', color: 'var(--ink-3)', marginTop: '6px' }}>
+                    {fill(t('platformConfig.scopeBox.resolvedFrom'), {
+                      resolved_from: settingLevel(String(resolution.resolved_from), t),
+                    })}
+                  </div>
+                </>
+              ) : (
+                <p className="state__hint">{t('platformSettings.notSet')}</p>
+              )}
+            </section>
+          );
+        })}
       </div>
     </div>
   );
 }
 
 export function ConfigModule() {
-  const { t } = useI18n();
+  const { t, fmtList } = useI18n();
+  const [search, setSearch] = useState('');
+  // On a phone the setting opens under the list, so take the reader to it.
+  const listRef = useRef<HTMLElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const showDetail = () => {
+    const detail = detailRef.current;
+    if (!detail || !listRef.current || detail.offsetTop <= listRef.current.offsetTop) return;
+    detail.focus({ preventScroll: true });
+    detail.scrollIntoView({ block: 'start' });
+  };
   const canRead = useCapability(CAP.SETTINGS_READ);
-  const { scope } = useIdentity();
+  const { scope, user } = useIdentity();
   const drawer = useDrawer();
   const modal = useModal();
   const propose = useProposeSettingsChange();
@@ -300,11 +169,16 @@ export function ConfigModule() {
   }, [categoriesQuery.data]);
 
   const grouped = useMemo<Record<string, SettingsCategory[]>>(() => {
-    return cats.reduce<Record<string, SettingsCategory[]>>((acc, c) => {
+    const query = search.trim().toLowerCase();
+    // A person may know the setting by its plain name or by its code.
+    const shown = query
+      ? cats.filter((c) => c.category.toLowerCase().includes(query) || settingName(c.category, t).toLowerCase().includes(query))
+      : cats;
+    return shown.reduce<Record<string, SettingsCategory[]>>((acc, c) => {
       (acc[c.domain] = acc[c.domain] || []).push(c);
       return acc;
     }, {});
-  }, [cats]);
+  }, [cats, search, t]);
 
   const initial = useMemo(
     () =>
@@ -336,7 +210,11 @@ export function ConfigModule() {
     [requestedScope, scope.tenant?.id],
   );
 
-  const { data: resolution } = useResolveSettings(selected?.category ?? '', activeScopeContext);
+  const {
+    data: resolution,
+    isError: resolutionError,
+    refetch: refetchResolution,
+  } = useResolveSettings(selected?.category ?? '', activeScopeContext);
 
   const scopeIdForType = (scopeType: ScopeType): string => {
     if (requestedScope?.scopeType === scopeType && requestedScope.scopeId) return requestedScope.scopeId;
@@ -369,7 +247,7 @@ export function ConfigModule() {
     // (seed mode populates from seed.current_scope; live mode from real
     // session). No hardcoded client/sender/source/resource placeholders —
     // empty ids signal "scope not present in current identity" and the
-    // CompareScopesBody renders that scope as unresolved (W50 closure
+    // CompareLevelsBody renders that scope as unresolved (W50 closure
     // mirrors the W22b pattern for tenant/client/sender ids).
     const samples: Record<string, Record<string, { id: string }>> = {
       global: { global: { id: scopeIdForType('global') } },
@@ -382,13 +260,9 @@ export function ConfigModule() {
     Promise.all(allowed.map((s) => api.resolveSettings(selected.category, samples[s] ?? samples.global)))
       .then((results) => {
         modal.open({
-          title: fill(t('platformConfig.configModule.compareScopes'), { category: String(selected.category) }),
-          // CompareScopesBody subscribes to `scope_type_registry` so display
-          // labels + rank chips stay reactive (the captured JSX snapshot
-          // would otherwise pin labels to whatever the parent maps held at
-          // click time — empty if the registry hasn't loaded yet).
+          title: fill(t('platformConfig.configModule.compareScopes'), { category: settingName(selected.category, t) }),
           body: (
-            <CompareScopesBody
+            <CompareLevelsBody
               allowed={allowed}
               results={results as Array<SettingsResolution | null>}
             />
@@ -404,15 +278,19 @@ export function ConfigModule() {
     modal.open({
       title: t('platformConfig.configModule.requestSettingsChange'),
       body: (
-        <SettingsChangeForm
+        <SettingChangeForm
           category={selected.category}
           // W54-D — fallback derives from canonical `scope_type_registry`
           // (already resolved into `canonicalScopeOrder` above, sorted by
           // ladder_rank). Replaces the inline literal
           // `['global', 'tenant', 'client', 'sender']`. AGENTS.md §2 (ZERO
           // HARDCODING) + §4 (SSOT).
-          allowedScopes={selected.scopes ?? canonicalScopeOrder}
-          defaultScopeType={requestedScope?.scopeType as ScopeType | undefined}
+          levels={requestableLevels(
+            selected.scopes ?? canonicalScopeOrder,
+            scopeIdForType,
+            user.access_scope_type === 'platform',
+          )}
+          defaultLevel={requestedScope?.scopeType as ScopeType | undefined}
           initialValue={resolution?.value_redacted ? undefined : resolution?.value}
           canAutoApply={!selected.approval_required}
           onClose={() => modal.close()}
@@ -476,10 +354,9 @@ export function ConfigModule() {
           moduleKey="config"
           eyebrow={t('platformConfig.configModule.platform')}
           titleAccent={t('platformConfig.configModule.titleAccent')}
-          titlePlain={t('platformConfig.configModule.titlePlain')}
+          titlePlain=""
           pills={[
             tenantId ? <ScopePill scopeType="tenant" scopeId={tenantId} /> : null,
-            <span className="chip chip--xs">{t('platformConfig.configModule.policyResolver')}</span>,
           ].filter(Boolean) as React.ReactNode[]}
         />
         <StateView
@@ -497,13 +374,22 @@ export function ConfigModule() {
         moduleKey="config"
         eyebrow={t('platformConfig.configModule.platform')}
         titleAccent={t('platformConfig.configModule.titleAccent')}
-        titlePlain={t('platformConfig.configModule.titlePlain')}
+        titlePlain=""
         pills={[
           tenantId ? <ScopePill scopeType="tenant" scopeId={tenantId} /> : null,
-          <span className="chip chip--xs">{t('platformConfig.configModule.policyResolver')}</span>,
         ].filter(Boolean) as React.ReactNode[]}
         actions={[
           <Button label={t('platformConfig.configModule.compareScopes2')} iconName="git" kind="ghost" onClick={openCompareScopes} />,
+          selected ? (
+            <a
+              className="btn btn--ghost"
+              href={`/insights/resolutions?category=${encodeURIComponent(selected.category)}`}
+              data-testid="config-resolution-log-link"
+            >
+              <Icon name="history" size={12} />
+              <span>{t('platformConfig.configModule.openPolicyHistory')}</span>
+            </a>
+          ) : null,
           <Button
             label={t('platformConfig.configModule.requestChange')}
             iconName="edit"
@@ -514,25 +400,26 @@ export function ConfigModule() {
         ]}
       />
 
-      <div
-        style={{
-          flex: 1,
-          display: 'grid',
-          gridTemplateColumns: '280px 1fr',
-          minHeight: 0,
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            borderRight: '1px solid var(--line)',
-            overflow: 'auto',
-            background: 'var(--paper)',
-          }}
+      {/* The two panes sit side by side when there is room and stack on a phone. */}
+      <div style={{ flex: 1, display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', minHeight: 0, overflow: 'auto' }}>
+        <nav
+          ref={listRef}
+          aria-label={t('platformConfig.configModule.settingsList')}
+          style={{ flex: '1 1 260px', maxWidth: '100%', borderInlineEnd: '1px solid var(--line)', paddingBottom: '12px' }}
         >
+          <div className="search-input" style={{ margin: '12px 12px 0' }}>
+            <Icon name="search" size={12} />
+            <input
+              type="search"
+              value={search}
+              aria-label={t('platformConfig.configModule.searchSettings')}
+              placeholder={t('platformConfig.configModule.searchSettings')}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
           {Object.entries(grouped).map(([domain, list]) => (
             <div key={domain}>
-              <div className="section-eyebrow">{domain}</div>
+              <div className="section-eyebrow"><bdi>{settingDomain(domain, t)}</bdi></div>
               {list.map((c) => {
                 const isActive = selected?.category === c.category;
                 return (
@@ -540,36 +427,41 @@ export function ConfigModule() {
                     key={c.category}
                     type="button"
                     className="nav-item"
+                    aria-current={isActive ? 'true' : undefined}
                     style={{
                       width: 'calc(100% - 16px)',
                       margin: '0 8px',
-                      textAlign: 'left',
+                      textAlign: 'start',
                       background: isActive ? 'var(--accent-soft)' : 'transparent',
                       color: isActive ? 'var(--accent-ink)' : 'var(--ink-2)',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '6px',
                     }}
-                    onClick={() => setSelected(c)}
+                    onClick={() => {
+                      setSelected(c);
+                      showDetail();
+                    }}
                     data-testid={`config-cat-${c.category}`}
                   >
-                    <span className="mono" style={{ fontSize: '11px' }}>
-                      {c.category}
-                    </span>
-                    <div style={{ flex: 1 }} />
-                    {c.approval_required ? (
-                      <span className="chip chip--info chip--xs" title={t('platformConfig.configModule.approvalRequired')}>~</span>
-                    ) : null}
+                    <bdi>{settingName(c.category, t)}</bdi>
                   </button>
                 );
               })}
             </div>
           ))}
-        </div>
+          {cats.length > 0 && Object.keys(grouped).length === 0 ? (
+            <p className="state__hint" style={{ padding: '12px' }}>{t('platformConfig.configModule.noSettingsMatch')}</p>
+          ) : null}
+        </nav>
 
         <div
+          ref={detailRef}
+          tabIndex={-1}
           style={{
-            overflow: 'auto',
+            outline: 'none',
+            flex: '999 1 min(100%, 440px)',
+            minWidth: 0,
             padding: '16px',
             display: 'flex',
             flexDirection: 'column',
@@ -578,92 +470,83 @@ export function ConfigModule() {
         >
           {!selected ? (
             <StateView kind="empty" hint={t('platformConfig.configModule.noSettingsCategoriesRegistered')} />
+          ) : resolutionError ? (
+            <StateView
+              kind="error"
+              hint={t('platformConfig.configModule.settingCouldNotLoad')}
+              onRetry={() => void refetchResolution()}
+            />
           ) : !resolution ? (
             <StateView kind="loading" />
           ) : (
             <>
-              <div className="card">
-                <div className="eyebrow">{t('platformConfig.configModule.setting')}</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', flexWrap: 'wrap' }}>
-                  <h2
-                    style={{
-                      fontFamily: 'var(--font-display)',
-                      fontWeight: 600,
-                      fontSize: '18px',
-                      letterSpacing: '-0.015em',
-                    }}
-                  >
-                    {selected.category}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h2 style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: '18px', margin: 0 }}>
+                    <bdi>{settingName(selected.category, t)}</bdi>
                   </h2>
-                  <span className="chip chip--xs mono" title={t('platformConfig.configModule.schemaIdServerSide')}>{selected.schema_id}</span>
-                  {selected.approval_required ? (
-                    <span className="chip chip--info chip--xs">{t('platformConfig.configModule.approvalRequired')}</span>
-                  ) : (
-                    <span className="chip chip--xs">{t('platformConfig.configModule.autoApply')}</span>
-                  )}
-                  <div style={{ flex: 1 }} />
-                  <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
-                    {fill(t('platformConfig.configModule.scopes'), { value: String((selected.scopes ?? []).join(' · ')) })}
-                  </span>
+                  <Chip
+                    label={t(
+                      selected.approval_required
+                        ? 'platformConfig.configModule.approvalRequired'
+                        : 'platformConfig.configModule.autoApply',
+                    )}
+                    kind={selected.approval_required ? 'info' : 'neutral'}
+                    size="xs"
+                  />
                 </div>
-                <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  {/* W-Cycle-E (P2 #12) — derive the canonical winning
-                      scope_id from `resolution.ladder_path` (the entry whose
-                      `scope_type` matches `resolved_from`). The prior code
-                      hardcoded `global`-vs-`tenantId` and silently fell
-                      through to '' for client/sender/source/resource
-                      winners. Render an explicit error chip when the
-                      projection is missing the ladder entry rather than
-                      masking the gap. */}
+                <div style={{ fontSize: '11px', color: 'var(--ink-3)', marginTop: '4px', overflowWrap: 'anywhere' }}>
+                  <bdi className="mono">{selected.category}</bdi>
+                  {' · '}
+                  <bdi className="mono" title={t('platformConfig.configModule.schemaIdServerSide')}>{selected.schema_id}</bdi>
+                </div>
+              </div>
+
+              <section className="card">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                  <h3 className="eyebrow" style={{ margin: 0 }}>
+                    {t('platformConfig.configModule.resolvedValue')}
+                  </h3>
+                  <span style={{ flex: 1 }} />
+                  {/* The level that won, from the ladder entry that matches `resolved_from`.
+                      A missing entry is an error to show, not a gap to hide. */}
                   {(() => {
-                    const winning = resolution.ladder_path.find(
-                      (p) => p.scope_type === resolution.resolved_from,
-                    );
-                    if (!winning || (winning.scope_id == null && winning.scope_type !== 'global')) {
-                      return (
-                        <StateView
-                          kind="error"
-                          hint={t('platformConfig.configModule.theSavedPolicySource')}
-                        />
-                      );
-                    }
-                    return (
-                      <ScopePill
-                        scopeType={resolution.resolved_from}
-                        scopeId={winning.scope_id ?? undefined}
-                      />
-                    );
+                    const winning = resolution.ladder_path.find((p) => p.scope_type === resolution.resolved_from);
+                    if (!winning || (winning.scope_id == null && winning.scope_type !== 'global')) return null;
+                    return <ScopePill scopeType={resolution.resolved_from} scopeId={winning.scope_id ?? undefined} />;
                   })()}
-                  <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-                    {t('platformConfig.configModule.resolutionRecorded')}
-                  </span>
-                  <a
-                    href={`/insights/resolutions?category=${encodeURIComponent(selected.category)}`}
-                    className="chip chip--xs mono"
-                    style={{ textDecoration: 'none' }}
-                    data-testid="config-resolution-log-link"
-                  >
-                    {t('platformConfig.configModule.openPolicyHistory')}
-                  </a>
                 </div>
-                {resolution.override_of ? (
-                  <div className="chip chip--warn chip--xs" style={{ marginTop: '8px' }}>
-                    {fill(t('platformConfig.configModule.overrideReplaces'), { resolved_from: String(resolution.resolved_from), override_of: String(resolution.override_of) })}
-                  </div>
+                {!resolution.ladder_path.some(
+                  (p) => p.scope_type === resolution.resolved_from && (p.scope_id != null || p.scope_type === 'global'),
+                ) ? (
+                  <StateView kind="error" hint={t('platformConfig.configModule.theSavedPolicySource')} />
                 ) : null}
-                <h3 className="eyebrow" style={{ marginTop: '12px' }}>
-                  {t('platformConfig.configModule.resolvedValue')}
-                </h3>
-                <ResolvedValuePanel value={resolution.value} />
-              </div>
+                {resolution.override_of ? (
+                  <Chip
+                    kind="warn"
+                    size="xs"
+                    label={fill(t('platformConfig.configModule.overrideReplaces'), {
+                      resolved_from: settingLevel(String(resolution.resolved_from), t),
+                      override_of: settingLevel(String(resolution.override_of), t),
+                    })}
+                  />
+                ) : null}
+                {resolution.value_redacted ? (
+                  <p className="state__hint">{t('platformConfig.configModule.valueHidden')}</p>
+                ) : (
+                  <SettingValue value={resolution.value} />
+                )}
+              </section>
 
-              <h2 className="eyebrow">{t('platformConfig.configModule.scopeLadder')}</h2>
-              <LadderViz resolution={resolution} />
-
-              <h2 className="eyebrow">{t('platformConfig.configModule.relatedWorkflows')}</h2>
-              <div className="card mono" style={{ fontSize: '11px' }}>
-                {fill(t('platformConfig.configModule.resolvesAtTheScope'), { value: String(humanizeToken(selected.category, 'Selected policy')), resolved_from: String(resolution.resolved_from) })}
-              </div>
+              <section>
+                <h3 className="eyebrow">{t('platformConfig.configModule.scopeLadder')}</h3>
+                <LadderViz resolution={resolution} />
+                <p className="state__hint">
+                  {fill(t('platformConfig.configModule.scopes'), {
+                    value: fmtList((selected.scopes ?? []).map((level) => settingLevel(level, t))),
+                  })}
+                </p>
+              </section>
             </>
           )}
         </div>

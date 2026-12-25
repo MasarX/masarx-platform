@@ -1,6 +1,6 @@
 // dashboard.test.tsx — covers the operator dashboard surface added/hardened in
 // claim-A. Targets:
-//   1. KPI strip mounts and renders via useDashboardKpis().
+//   1. KPI strip mounts and renders via useDashboardPeriodFigures().
 //   2. Audit-log activity feed surfaces canonical denied state when the
 //      capability is missing — instead of an inline string.
 //   3. ScopeCardWidget renders the LadderViz next to the resolved value so the
@@ -28,7 +28,7 @@ describe('DashboardModule', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Home' }),
     ).toBeInTheDocument();
-    // KPI strip — at least one tile renders once useDashboardKpis() resolves.
+    // KPI strip — at least one tile renders once useDashboardPeriodFigures() resolves.
     await waitFor(() => {
       expect(document.querySelector('.kpi')).not.toBeNull();
     });

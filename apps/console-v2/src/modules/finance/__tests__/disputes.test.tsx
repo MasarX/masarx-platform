@@ -537,7 +537,7 @@ describe('DisputesModule (CLAIM-FINANCE-WIRING — Phase B5/C4)', () => {
     const refreshedDrawer = await screen.findByRole('dialog', { name: /Dispute.*dsp_880/i });
     await waitFor(() => {
       expect(refreshedDrawer).toHaveTextContent('resolved');
-      expect(refreshedDrawer).toHaveTextContent('credit');
+      expect(refreshedDrawer).toHaveTextContent('Credit');
     });
     expect(within(refreshedDrawer).getByRole('button', { name: 'Mark resolved' })).toBeDisabled();
     await user.click(within(refreshedDrawer).getByRole('button', { name: 'Close' }));
@@ -688,7 +688,7 @@ describe('DisputesModule (CLAIM-FINANCE-WIRING — Phase B5/C4)', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('dialog', { name: /Dispute.*dsp_880/i })).toHaveTextContent(
-        'rejected',
+        'Rejected',
       );
     });
     const refreshedDrawer = screen.getByRole('dialog', { name: /Dispute.*dsp_880/i });

@@ -41,7 +41,6 @@ function renderMore(locale: string, canStart: boolean) {
     activeRole: "سائق",
     availableRoles: ["سائق"],
     onSelectRole: noop,
-    capabilities: [],
     online: true,
     outbox: [],
     userName: "سائق تجريبي",
@@ -69,6 +68,6 @@ describe("FieldOps More readiness text", () => {
 
   test("English shows the English readiness text", () => {
     renderMore("en", false);
-    expect(screen.getByText("Readiness: Go online and register this device")).toBeTruthy();
+    expect(screen.getByText("Go online and register this device")).toBeTruthy();
   });
 });

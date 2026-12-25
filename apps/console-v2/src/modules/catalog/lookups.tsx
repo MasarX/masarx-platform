@@ -28,7 +28,7 @@
 // *function* — not a frozen object — so each `useResourceList` call re-evaluates
 // the projection over the merged `seed.lookups`. No structural shim is required;
 // the consumer flip is safe.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -43,7 +43,7 @@ import { getLookups, lookupRow } from '@/lib/api';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import {
-  useResourceList,
+  useCompleteResourceList,
   useCreateLookupDefinition,
   useCreateLookupValue,
   useUpdateLookupValue,
@@ -51,6 +51,8 @@ import {
   usePromoteLookupValue,
 } from '@/lib/queries';
 import { fill, useI18n } from '@/lib/i18n';
+import { useFmtDate } from '@/modules/customers/customer-dates';
+import { LookupList } from './lookup-list';
 
 type ToneValue = 'good' | 'warn' | 'danger' | 'info' | 'neutral' | 'ink' | undefined;
 
@@ -219,6 +221,7 @@ function defaultLookupValueStatus(): string | undefined {
 }
 
 export function LookupsModule() {
+  const fmtDate = useFmtDate();
   const { t, tCount, fmtList } = useI18n();
   const modal = useModal();
   const canRead = useCapability(CAP.LOOKUPS_READ);
@@ -242,25 +245,9 @@ export function LookupsModule() {
   // files (catalog-offerings.js, network-marketplace.js, platform-flags.js,
   // …) flow through the same registry seam without a structural shim.
   //
-  // Page size — the Lookups editor is the single surface that must see EVERY
-  // canonical category (it's the meta-editor). The default `ui_list_resource_v1`
-  // page size of 100 rows would clip ~75% of the projected
-  // `public.lookup_values` rows (current seed: ~390 rows across ~80
-  // categories), hiding the additive-merged categories entirely. We request
-  // `Number.MAX_SAFE_INTEGER` here as a "no client-side ceiling" sentinel —
-  // the canonical pagination is server-side; the lookups editor is by design
-  // a one-shot meta-editor projection. Other registry consumers keep the
-  // default. The canonical `public.lookup_values` table is bounded (it's a
-  // governance catalog, not a transactional table), so this is safe well past
-  // production projections. W58-Catalog+Customers REDO closure: replaces
-  // inline `5000` literal page-size cap.
-  const LOOKUPS_EDITOR_PAGE_SIZE = Number.MAX_SAFE_INTEGER;
-  const valuesQuery = useResourceList<LookupValueRegistryRow>('lookup_values', {
-    page_size: LOOKUPS_EDITOR_PAGE_SIZE,
-  });
-  const definitionsQuery = useResourceList<LookupDefinitionRegistryRow>('lookup_definitions', {
-    page_size: LOOKUPS_EDITOR_PAGE_SIZE,
-  });
+  // This editor must see every category, so it reads all pages instead of the first one.
+  const valuesQuery = useCompleteResourceList<LookupValueRegistryRow>('lookup_values');
+  const definitionsQuery = useCompleteResourceList<LookupDefinitionRegistryRow>('lookup_definitions');
 
   const valueRegistryRows = useMemo<LookupValueRegistryRow[]>(
     () => valuesQuery.data?.rows ?? [],
@@ -272,6 +259,7 @@ export function LookupsModule() {
   );
 
   const isLoading = valuesQuery.isLoading || definitionsQuery.isLoading;
+  const isError = valuesQuery.isError || definitionsQuery.isError;
 
   // Group canonical lookup_values rows by category. The registry projection
   // exposes a `category` column that mirrors the join through
@@ -718,9 +706,8 @@ export function LookupsModule() {
   }
 
   const valueColumns: Array<DataTableColumn<LookupValueRow>> = [
-    { key: 'value', label: t('catalogLookups.lookupsModule.value'), mono: true, sortable: true, filterable: true, editable: false },
     { key: 'label', label: t('catalogLookups.lookupsModule.label'), sortable: true, filterable: true, editable: isMutable },
-    { key: 'status', label: t('catalogLookups.lookupsModule.status'), sortable: true, filterable: true, lookup: 'lookup_value_status', editable: false },
+    { key: 'value', label: t('catalogViews.lists.code'), mono: true, sortable: true, filterable: true, editable: false },
     {
       key: 'tone',
       label: t('catalogLookups.lookupsModule.tone'),
@@ -730,10 +717,11 @@ export function LookupsModule() {
       render: (raw) => {
         if (!raw) return <span className="mono">—</span>;
         const tone = String(raw) as Exclude<ToneValue, undefined>;
-        return <Chip label={tone} kind={tone} size="xs" />;
+        return <Chip label={lookupRow('chip_tone', tone)?.label ?? tone} kind={tone} size="xs" />;
       },
     },
     { key: 'sort_order', label: t('catalogLookups.lookupsModule.sortOrder'), align: 'right', sortable: true, editable: isMutable },
+    { key: 'status', label: t('catalogLookups.lookupsModule.status'), sortable: true, filterable: true, lookup: 'lookup_value_status', editable: false },
     {
       key: 'is_default',
       label: t('catalogLookups.lookupsModule.default'),
@@ -745,24 +733,16 @@ export function LookupsModule() {
     {
       key: 'effective_from',
       label: t('catalogLookups.lookupsModule.from'),
-      mono: true,
       sortable: true,
-      render: (raw) => (raw ? <span className="mono">{String(raw)}</span> : <span style={{ color: 'var(--ink-3)' }}>—</span>),
+      render: (raw) => <bdi>{fmtDate(raw as string | null)}</bdi>,
     },
     {
       key: 'effective_until',
       label: t('catalogLookups.lookupsModule.until'),
-      mono: true,
       sortable: true,
-      render: (raw) => (raw ? <span className="mono">{String(raw)}</span> : <span style={{ color: 'var(--ink-3)' }}>{t('catalogLookups.lookupsModule.open')}</span>),
+      render: (raw) =>
+        raw ? <bdi>{fmtDate(raw as string)}</bdi> : <span style={{ color: 'var(--ink-3)' }}>{t('catalogViews.lists.noEnd')}</span>,
     },
-  ];
-
-  const pills: ReactNode[] = [
-      <Chip key="cap" label={t('catalogLookups.lookupsModule.referenceAccessReferenceUpdate')} kind="info" size="xs" />,
-    <span key="seam" className="chip chip--xs mono">
-          {t('catalogLookups.lookupsModule.referenceCategoriesValues')}
-    </span>,
   ];
 
   if (!canRead) {
@@ -790,7 +770,6 @@ export function LookupsModule() {
         eyebrow={t('catalogLookups.lookupsModule.catalog')}
         titleAccent={t('catalogLookups.lookupsModule.reference')}
         titlePlain={t('catalogLookups.lookupsModule.data')}
-        pills={pills}
         actions={[
           <Button
             key="new-def"
@@ -813,11 +792,19 @@ export function LookupsModule() {
 
       {isLoading ? (
         <StateView kind="loading" />
+      ) : isError ? (
+        <StateView
+          kind="error"
+          onRetry={() => {
+            void valuesQuery.refetch();
+            void definitionsQuery.refetch();
+          }}
+        />
       ) : (
         <div
           style={{
-            display: 'grid',
-            gridTemplateColumns: '320px 1fr',
+            display: 'flex',
+            flexWrap: 'wrap',
             gap: '12px',
             padding: '12px',
             flex: 1,
@@ -825,70 +812,28 @@ export function LookupsModule() {
             alignItems: 'start',
           }}
         >
-          <div className="card" style={{ padding: 0, overflow: 'hidden', maxHeight: '70vh' }}>
-            <div className="section-eyebrow" style={{ padding: '10px 12px 4px' }}>
-              {fill(t('catalogLookups.lookupsModule.definitionsCount'), { count: String(definitions.length) })}
-            </div>
-            <div style={{ overflowY: 'auto' }}>
-              {definitions.map((def) => {
-                const isActive = activeKey === def.category;
-                const locked = def.is_mutable === false;
-                return (
-                  <button
-                    key={def.category}
-                    type="button"
-                    onClick={() => setSelected(def.category)}
-                    aria-current={isActive ? 'true' : undefined}
-                    aria-label={fill(t(locked ? 'catalogLookups.lookupsModule.selectCategoryLocked' : 'catalogLookups.lookupsModule.selectCategory'), { category: String(def.category) })}
-                    className={isActive ? 'is-selected' : undefined}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      width: '100%',
-                      padding: '8px 12px',
-                      background: isActive ? 'var(--accent-soft)' : 'transparent',
-                      border: 'none',
-                      borderBottom: '1px solid var(--line)',
-                      textAlign: 'left',
-                      cursor: 'pointer',
-                      fontFamily: 'inherit',
-                      color: 'inherit',
-                      gap: 8,
-                    }}
-                  >
-                    <span className="mono" style={{ fontSize: '12px', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {def.category}
-                    </span>
-                    {locked ? (
-                      <span title={t('catalogLookups.lookupsModule.systemManaged')} aria-label={t('catalogLookups.lookupsModule.systemManaged2')} className="chip chip--xs">
-                        {t('catalogLookups.lookupsModule.locked')}
-                      </span>
-                    ) : null}
-                    <span style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>{def.values.length}</span>
-                  </button>
-                );
-              })}
-            </div>
+          <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+            <LookupList items={definitions} activeCategory={activeKey} onSelect={setSelected} />
           </div>
 
-          <div style={{ minWidth: 0 }}>
+          <div style={{ flex: '4 1 480px', minWidth: 0 }}>
             {active ? (
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '0 4px 6px' }}>
-                  <h2 style={{ margin: 0, fontSize: 16 }} className="mono">{active.category}</h2>
+                  <h2 style={{ margin: 0, fontSize: 16 }}><bdi>{humanizeToken(active.category)}</bdi></h2>
+                  <bdi className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>{active.category}</bdi>
                   <Chip label={tCount('catalogLookups.lookupsModule.valueCount', active.values.length)} kind="neutral" size="xs" />
                   {active.owner_role ? (() => {
                     const tone = ownerTone(active.owner_role);
                     return tone == null
                       ? <Chip label={fill(t('catalogLookups.lookupsModule.ownerRoleMissing'), { role: humanizeToken(active.owner_role) })} kind="danger" size="xs" />
-                      : <Chip label={fill(t('catalogLookups.lookupsModule.ownerRoleValue'), { role: active.owner_role })} kind={tone} size="xs" />;
+                      : <Chip label={fill(t('catalogLookups.lookupsModule.ownerRoleValue'), { role: lookupRow('owner_role', active.owner_role)?.label ?? active.owner_role })} kind={tone} size="xs" />;
                   })() : null}
                   {active.approval_policy ? (() => {
                     const tone = approvalTone(active.approval_policy);
                     return tone == null
                       ? <Chip label={fill(t('catalogLookups.lookupsModule.approvalPolicyMissing'), { policy: humanizeToken(active.approval_policy) })} kind="danger" size="xs" />
-                      : <Chip label={fill(t('catalogLookups.lookupsModule.approvalPolicyValue'), { policy: active.approval_policy })} kind={tone} size="xs" />;
+                      : <Chip label={fill(t('catalogLookups.lookupsModule.approvalPolicyValue'), { policy: lookupRow('approval_policy', active.approval_policy)?.label ?? active.approval_policy })} kind={tone} size="xs" />;
                   })() : null}
                   {active.is_mutable === false ? (
                     <Chip label={t('catalogLookups.lookupsModule.systemManaged2')} kind="warn" size="xs" />

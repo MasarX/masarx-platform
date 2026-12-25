@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { OnboardingReadinessModule } from '@/modules/platform/onboarding-readiness';
@@ -92,7 +92,7 @@ describe('OnboardingReadinessModule', () => {
     expect(screen.getAllByText('Integration plugins').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Label design').length).toBeGreaterThan(0);
     expect(screen.getByText('Exampleparcel Ksa')).toBeInTheDocument();
-    expect(screen.getByLabelText('Scope reference')).toHaveTextContent('Rashed Logistics');
+    expect(screen.getByLabelText('Item')).toHaveTextContent('Rashed Logistics');
     expect(screen.queryByText('org_ready')).not.toBeInTheDocument();
   });
 
@@ -159,7 +159,7 @@ describe('OnboardingReadinessModule', () => {
       });
     });
     expect(await screen.findByTestId('onboarding-readiness-status')).toHaveTextContent('Ready');
-    expect(screen.getByLabelText('Scope reference')).toHaveTextContent('Tenant scope');
+    expect(screen.getByLabelText('Item')).toHaveTextContent('Tenant scope');
   });
 
   it('fails closed when the row-driven scope registry cannot be loaded', async () => {
@@ -181,7 +181,7 @@ describe('OnboardingReadinessModule', () => {
       },
     });
 
-    expect(await screen.findByText('Readiness scope registry failed')).toBeInTheDocument();
+    expect(await screen.findByText('The levels could not be loaded')).toBeInTheDocument();
     expect(screen.getByText(/This section could not load/i)).toBeInTheDocument();
     expect(screen.queryByText('scope_registry_rpc_failed')).not.toBeInTheDocument();
     expect(readinessSpy).not.toHaveBeenCalled();
@@ -208,8 +208,8 @@ describe('OnboardingReadinessModule', () => {
       },
     });
 
-    expect(await screen.findByText('Readiness scope registry empty')).toBeInTheDocument();
-    expect(screen.getByText(/Configure the enabled scope types/i)).toBeInTheDocument();
+    expect(await screen.findByText('No level is turned on')).toBeInTheDocument();
+    expect(screen.getByText(/Turn on at least one level/i)).toBeInTheDocument();
     expect(readinessSpy).not.toHaveBeenCalled();
   });
 
@@ -232,7 +232,7 @@ describe('OnboardingReadinessModule', () => {
       },
     });
 
-    expect(await screen.findByText('Tenant scope reference failed')).toBeInTheDocument();
+    expect(await screen.findByText('The organizations could not be loaded')).toBeInTheDocument();
     expect(screen.getByText(/This section could not load/i)).toBeInTheDocument();
     expect(screen.queryByText('tenant_scope_reference_failed')).not.toBeInTheDocument();
     expect(readinessSpy).not.toHaveBeenCalled();
@@ -272,11 +272,55 @@ describe('OnboardingReadinessModule', () => {
     });
 
     expect(await screen.findByText('Settings Defaults Missing')).toBeInTheDocument();
-    expect(screen.getAllByText('Blocking').length).toBeGreaterThan(0);
-    expect(screen.getByText('Required onboarding default Cod Float Max Per Driver is missing for tenant scope.')).toBeInTheDocument();
-    expect(screen.getByText('Configure Live Tail Policy for tenant scope.')).toBeInTheDocument();
+    expect(screen.getAllByText('Stops you')).toHaveLength(1);
+    expect(screen.getByText('Required onboarding default Cash limit per driver is missing for tenant scope.')).toBeInTheDocument();
+    expect(screen.getByText('Configure Live lists for tenant scope.')).toBeInTheDocument();
     expect(screen.queryByText(/finding_severity\/blocking/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/7b34a9fc/i)).not.toBeInTheDocument();
+  });
+
+  it('puts what stops you first, then what can wait, then what is done, each with a way to fix it', async () => {
+    vi.spyOn(api, 'ui_get_onboarding_readiness_v1').mockResolvedValue({
+      ...readyPayload,
+      overall_status: 'blocked',
+      integration_plugins: { ...readyPayload.integration_plugins, status: 'pending_credentials', warning_count: 1 },
+      label_design: { ...readyPayload.label_design!, status: 'blocked', present_count: 2, blocking_count: 1 },
+      blocking_findings: [
+        {
+          code: 'missing_label_design_setting',
+          severity: 'blocking',
+          component: 'label_design',
+          category: 'label_print_profile',
+          message: 'Required label readiness setting label_print_profile is missing for tenant/org_ready.',
+        },
+        { code: 'missing_scope_entity', severity: 'blocking', component: 'scope', message: 'No such scope.' },
+      ],
+    });
+    renderWithProviders(<OnboardingReadinessModule />, {
+      identity: {
+        capabilities: [CAP.SETTINGS_READ],
+        user: { organization_id: 'org_ready', access_scope_type: 'tenant', access_scope_id: null },
+      },
+    });
+
+    const list = await screen.findByTestId('onboarding-readiness-checklist');
+    expect(within(list).getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      'Something else',
+      'Label design',
+      'Integration plugins',
+      'Settings defaults',
+      'Workflow bindings',
+    ]);
+    expect(screen.getByText('2 things stop you, 1 can wait')).toBeInTheDocument();
+    expect(within(list).getByRole('link', { name: 'Fix: Label design' })).toHaveAttribute('href', '/platform/labels');
+    expect(within(list).getByRole('link', { name: 'Fix: Integration plugins' })).toHaveAttribute(
+      'href',
+      '/integrations/catalog',
+    );
+    expect(within(list).getByRole('link', { name: 'Open setting' })).toHaveAttribute(
+      'href',
+      '/platform/config?category=label_print_profile&scope_type=tenant&scope_id=org_ready',
+    );
   });
 
   it('runs canonical onboarding bootstrap repair from the readiness page', async () => {
@@ -298,7 +342,7 @@ describe('OnboardingReadinessModule', () => {
     });
 
     await screen.findByTestId('onboarding-readiness-status');
-    await user.click(screen.getByRole('button', { name: /run bootstrap/i }));
+    await user.click(screen.getByRole('button', { name: /run setup again/i }));
 
     await waitFor(() => {
       expect(bootstrapSpy).toHaveBeenCalledWith({
@@ -373,9 +417,9 @@ describe('OnboardingReadinessModule', () => {
 
     expect(await screen.findByTestId('onboarding-readiness-status')).toHaveTextContent('Blocked');
     expect(screen.getByText('0/142')).toBeInTheDocument();
-    expect(screen.getByText('Missing Scope Default')).toBeInTheDocument();
+    expect(screen.getByText('A setting is missing')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /run bootstrap/i }));
+    await user.click(screen.getByRole('button', { name: /run setup again/i }));
 
     await waitFor(() => {
       expect(bootstrapSpy).toHaveBeenCalledWith({
@@ -386,8 +430,8 @@ describe('OnboardingReadinessModule', () => {
     await waitFor(() => expect(readinessSpy).toHaveBeenCalledTimes(2));
     expect(await screen.findByTestId('onboarding-readiness-status')).toHaveTextContent('Ready');
     expect(screen.getByText('142/142')).toBeInTheDocument();
-    expect(screen.queryByText('Missing Scope Default')).not.toBeInTheDocument();
-    expect(screen.getByTestId('onboarding-bootstrap-result')).toHaveTextContent('Bootstrap completed');
+    expect(screen.queryByText('A setting is missing')).not.toBeInTheDocument();
+    expect(screen.getByTestId('onboarding-bootstrap-result')).toHaveTextContent('Setup completed');
   });
 
   it('surfaces onboarding bootstrap failures through the canonical toast', async () => {
@@ -409,11 +453,11 @@ describe('OnboardingReadinessModule', () => {
     });
 
     await screen.findByTestId('onboarding-readiness-status');
-    await user.click(screen.getByRole('button', { name: /run bootstrap/i }));
+    await user.click(screen.getByRole('button', { name: /run setup again/i }));
 
     await waitFor(() => {
       expect(toastSpy).toHaveBeenCalledWith(
-        'Onboarding bootstrap failed - bootstrap_policy_denied',
+        'Setup failed - bootstrap_policy_denied',
         'danger',
       );
     });
@@ -433,7 +477,7 @@ describe('OnboardingReadinessModule', () => {
     });
 
     await screen.findByTestId('onboarding-readiness-status');
-    const button = screen.getByRole('button', { name: /run bootstrap/i });
+    const button = screen.getByRole('button', { name: /run setup again/i });
     expect(button).toBeDisabled();
     expect(button).toHaveTextContent(/Settings Write permission required/i);
     expect(button).toHaveTextContent(/System Write permission required/i);
@@ -457,7 +501,7 @@ describe('OnboardingReadinessModule', () => {
     });
 
     await screen.findByTestId('onboarding-readiness-status');
-    const button = screen.getByRole('button', { name: /run bootstrap/i });
+    const button = screen.getByRole('button', { name: /run setup again/i });
     expect(button).toBeEnabled();
 
     await user.click(button);
@@ -489,7 +533,7 @@ describe('OnboardingReadinessModule', () => {
     });
 
     await screen.findByTestId('onboarding-readiness-status');
-    await user.selectOptions(screen.getByLabelText('Scope type'), 'global');
+    await user.selectOptions(screen.getByLabelText('Level'), 'global');
 
     await waitFor(() => {
       expect(readinessSpy).toHaveBeenCalledWith({
@@ -497,7 +541,7 @@ describe('OnboardingReadinessModule', () => {
         scope_id: null,
       });
     });
-    const bootstrapButton = screen.getByRole('button', { name: /run bootstrap/i });
+    const bootstrapButton = screen.getByRole('button', { name: /run setup again/i });
     expect(bootstrapButton).toBeDisabled();
     await user.click(bootstrapButton);
     expect(bootstrapSpy).not.toHaveBeenCalled();
@@ -590,7 +634,7 @@ describe('OnboardingReadinessModule', () => {
       });
 
       await screen.findByTestId('onboarding-readiness-status');
-      await user.click(screen.getByRole('button', { name: /run bootstrap/i }));
+      await user.click(screen.getByRole('button', { name: /run setup again/i }));
 
       await waitFor(() => {
         expect(bootstrapSpy).toHaveBeenCalledWith({
@@ -601,7 +645,7 @@ describe('OnboardingReadinessModule', () => {
 
       const modal = await screen.findByTestId('onboarding-bootstrap-result');
       expect(modal).toBeInTheDocument();
-      expect(modal).toHaveTextContent('Bootstrap completed');
+      expect(modal).toHaveTextContent('Setup completed');
       expect(screen.getByTestId('bootstrap-scope-defaults-count')).toHaveTextContent('3');
       expect(screen.getByTestId('bootstrap-global-defaults-count')).toHaveTextContent('1');
       expect(screen.getByTestId('bootstrap-global-defaults-skipped')).toHaveTextContent('1');
@@ -642,10 +686,10 @@ describe('OnboardingReadinessModule', () => {
       });
 
       await screen.findByTestId('onboarding-readiness-status');
-      await user.click(screen.getByRole('button', { name: /run bootstrap/i }));
+      await user.click(screen.getByRole('button', { name: /run setup again/i }));
 
       const modal = await screen.findByTestId('onboarding-bootstrap-result');
-      expect(modal).toHaveTextContent('Bootstrap skipped by policy');
+      expect(modal).toHaveTextContent('Setup skipped by policy');
       expect(modal).toHaveTextContent('Disabled By Policy');
       expect(screen.getByTestId('bootstrap-scope-defaults-count')).toHaveTextContent('0');
     });
@@ -671,11 +715,11 @@ describe('OnboardingReadinessModule', () => {
       });
 
       await screen.findByTestId('onboarding-readiness-status');
-      await user.click(screen.getByRole('button', { name: /run bootstrap/i }));
+      await user.click(screen.getByRole('button', { name: /run setup again/i }));
 
       await waitFor(() => {
         expect(toastSpy).toHaveBeenCalledWith(
-          'Onboarding bootstrap failed - bootstrap_policy_denied',
+          'Setup failed - bootstrap_policy_denied',
           'danger',
         );
       });

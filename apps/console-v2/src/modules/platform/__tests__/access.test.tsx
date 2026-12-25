@@ -113,6 +113,10 @@ function renderWithTenantAccess(capabilities = ['access_policy.read', 'access_po
   });
 }
 
+async function openPolicyTab() {
+  fireEvent.click(await screen.findByTestId('access-tab-policy'));
+}
+
 describe('AccessModule', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -126,6 +130,7 @@ describe('AccessModule', () => {
   it('renders capability cards from the resolver-resolved policy', async () => {
     mockResolver(makeResolution());
     renderWithProviders(<AccessModule />, { capabilities: ['access_policy.read', 'shipments.read'] });
+    await openPolicyTab();
     expect(await screen.findByTestId('access-cap-shipments.read')).toBeInTheDocument();
     expect(await screen.findByTestId('access-cap-shipments.write')).toBeInTheDocument();
   });
@@ -190,6 +195,7 @@ describe('AccessModule', () => {
       }),
     );
     renderWithProviders(<AccessModule />, { capabilities: ['access_policy.read', 'shipments.read'] });
+    await openPolicyTab();
     expect(await screen.findByTestId('access-cap-shipments.read')).toBeInTheDocument();
     // `routes.read` is in the FE seed registry but excluded from the
     // resolver payload above — should NOT appear.
@@ -201,6 +207,7 @@ describe('AccessModule', () => {
   it('renders the resource × capability matrix from policy.resource_map (resolver-driven)', async () => {
     mockResolver(makeResolution());
     renderWithProviders(<AccessModule />, { capabilities: ['access_policy.read', 'shipments.read'] });
+    await openPolicyTab();
     expect(await screen.findByTestId('access-resource-shipments')).toBeInTheDocument();
     expect(await screen.findByTestId('access-resource-audit_log')).toBeInTheDocument();
     expect(screen.getByText('Scope policy')).toBeInTheDocument();
@@ -211,6 +218,7 @@ describe('AccessModule', () => {
     mockResolver(makeResolution());
     renderWithProviders(<AccessModule />, { capabilities: ['access_policy.read', 'shipments.read'] });
     // Both ladder steps from the mocked resolution should be visible.
+    await openPolicyTab();
     const tenantStep = await screen.findByTestId('access-ladder-step-tenant');
     const globalStep = await screen.findByTestId('access-ladder-step-global');
     expect(tenantStep).toBeInTheDocument();
@@ -248,6 +256,7 @@ describe('AccessModule', () => {
       },
     });
 
+    await openPolicyTab();
     expect(await screen.findByTestId('access-cap-shipments.read')).toBeInTheDocument();
     expect(resolverSpy).toHaveBeenCalledWith('tenant', 'org_tabuk_logistics', { enabled: true });
     await waitFor(() => {
@@ -293,6 +302,7 @@ describe('AccessModule', () => {
       },
     });
 
+    await openPolicyTab();
     expect(await screen.findByTestId('access-cap-shipments.read')).toBeInTheDocument();
     expect(resolverSpy).toHaveBeenCalledWith('tenant', 'org_rashed', { enabled: true });
     expect(resolverSpy).not.toHaveBeenCalledWith('tenant', 'org_external_spoof', { enabled: true });
@@ -327,6 +337,7 @@ describe('AccessModule', () => {
 
     renderWithTenantAccess();
 
+    await openPolicyTab();
     expect(await screen.findByTestId('access-cap-shipments.read')).toBeInTheDocument();
     await waitFor(() => {
       expect(listSpy).toHaveBeenCalledWith('rbac_roles', {
@@ -354,6 +365,7 @@ describe('AccessModule', () => {
   it('positive case: a capability held by the user shows the "granted" chip', async () => {
     mockResolver(makeResolution());
     renderWithProviders(<AccessModule />, { capabilities: ['access_policy.read', 'shipments.read'] });
+    await openPolicyTab();
     const card = await screen.findByTestId('access-cap-shipments.read');
     expect(card.textContent).toMatch(/granted/i);
   });
@@ -363,6 +375,7 @@ describe('AccessModule', () => {
     renderWithProviders(<AccessModule />, { capabilities: ['access_policy.read'] });
     // shipments.write is in the resolver catalog but NOT in the user's
     // capability set — should render a Request button.
+    await openPolicyTab();
     const card = await screen.findByTestId('access-cap-shipments.write');
     expect(card.textContent).toMatch(/Request/i);
     // Sanity: the "granted" chip must NOT appear on a denied capability.
@@ -376,6 +389,7 @@ describe('AccessModule', () => {
   it('search filter narrows the capability + resource lists from the resolver catalog', async () => {
     mockResolver(makeResolution());
     renderWithProviders(<AccessModule />, { capabilities: ['access_policy.read', 'shipments.read'] });
+    await openPolicyTab();
     const search = await screen.findByTestId('access-filter');
     fireEvent.change(search, { target: { value: 'shipments' } });
     expect(await screen.findByTestId('access-cap-shipments.read')).toBeInTheDocument();
@@ -411,6 +425,7 @@ describe('AccessModule', () => {
       },
     });
     renderWithProviders(<AccessModule />, { capabilities: ['access_policy.read'] });
+    await openPolicyTab();
     const card = await screen.findByTestId('access-cap-shipments.write');
     const requestBtn = card.querySelector('button');
     expect(requestBtn).not.toBeNull();
@@ -451,6 +466,7 @@ describe('AccessModule', () => {
       correlation_id: 'corr_missing_readback',
     });
     renderWithProviders(<AccessModule />, { capabilities: ['access_policy.read'] });
+    await openPolicyTab();
     const card = await screen.findByTestId('access-cap-shipments.write');
     const requestBtn = card.querySelector('button');
     expect(requestBtn).not.toBeNull();
@@ -483,10 +499,11 @@ describe('AccessModule', () => {
   // ===========================================================================
 
   describe('RBAC role-management lifecycle', () => {
-    it('renders 5 tabs (Policy / Roles / Assignments / Templates / Requests) gated by access_policy.read', async () => {
+    it('renders 6 tabs (Who can do what / Roles / People / Templates / Requests / Full policy) gated by access_policy.read', async () => {
       mockResolver(makeResolution());
       renderWithProviders(<AccessModule />, { capabilities: ['access_policy.read'] });
-      expect(await screen.findByTestId('access-tab-policy')).toBeInTheDocument();
+      expect(await screen.findByTestId('access-tab-matrix')).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('access-tab-policy')).toBeInTheDocument();
       expect(screen.getByTestId('access-tab-roles')).toBeInTheDocument();
       expect(screen.getByTestId('access-tab-assignments')).toBeInTheDocument();
       expect(screen.getByTestId('access-tab-templates')).toBeInTheDocument();

@@ -215,12 +215,8 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         alerts: [],
         upcoming: [active],
         active,
-        followEnabled: false,
-        trafficEnabled: false,
       }),
     );
-    expect(screen.getByRole("button", { name: "اتصال بـ \u2068Test-42 (Area 1)\u2069" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "إشعار \u2068Test-42 (Area 1)\u2069" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "المحطة \u2068٧\u2069، \u2068Test-42 (Area 1)\u2069" })).toBeTruthy();
   });
 
@@ -244,14 +240,8 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
     expect(screen.getByRole("button", { name: "فتح الرحلة \u2068TEST-TRIP-1\u2069" })).toBeTruthy();
     cleanup();
 
-    render(
-      React.createElement(MobileV2TripDetailScreen, {
-        theme,
-        locale: "ar-SA",
-        trip,
-      }),
-    );
-    expect(screen.getByText("الملاحة المباشرة · \u2068Test Point-09\u2069")).toBeTruthy();
+    render(React.createElement(MobileV2TripDetailScreen, { theme, locale: "ar-SA", trip }));
+    expect(screen.getByText(AR_STRINGS.trips.stepHint["gate-out"].replace("{destination}", "\u2068Test Point-09\u2069"))).toBeTruthy();
     cleanup();
 
     render(
@@ -261,28 +251,23 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         trip: {
           id: "TEST-TRIP-1",
           vehicle: "TEST-V1",
-          destName: "Test Point-09",
+          sealNo: "SEAL-9",
+          origin: { name: "Test Point-08", latitude: 24.7, longitude: 46.7 },
+          dest: { name: "Test Point-09", latitude: 26.4, longitude: 50.1 },
           etaMin: 45,
           distanceKm: 12,
           plannedArrive: "11:15",
-          nextInstructionPrimary: "انعطف يميناً",
-          nextInstructionSecondary: "بعد ٢٠٠ م",
         },
       }),
     );
     expect(
-      screen.getByText(AR_STRINGS.tripNav.mapTitle.replace("{destination}", "\u2068Test Point-09\u2069")),
+      screen.getByLabelText(AR_STRINGS.tripNav.mapTitle.replace("{destination}", "\u2068Test Point-09\u2069")),
     ).toBeTruthy();
-    expect(
-      screen.getByText(AR_STRINGS.tripNav.etaTitle.replace("{destination}", "\u2068Test Point-09\u2069")),
-    ).toBeTruthy();
-    expect(
-      screen.getByText(
-        AR_STRINGS.tripNav.distanceArrive
-          .replace("{distance}", "\u2068١٢\u2069")
-          .replace("{time}", "\u206811:15\u2069"),
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText("11:15")).toBeTruthy();
+    for (const value of ["TEST-V1", "SEAL-9"]) {
+      expect(screen.getByText(value).closest("[dir]")?.getAttribute("dir")).toBe("ltr");
+    }
+    expect(screen.getByText(AR_STRINGS.trips.distanceKm.replace("{distance}", "\u2068١٢\u2069"))).toBeTruthy();
   });
 
   test("MobileV2RouteScreen, MobileV2MoreScreen and MobileV2LoginScreen isolate stop labels, outbox counts and masked phone in Arabic", () => {
@@ -325,7 +310,6 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         activeRole: "سائق",
         availableRoles: ["سائق"],
         onSelectRole: noop,
-        capabilities: [],
         online: false,
         outbox: [
           { id: "item-1", label: "مهمة ١", status: "queued", ageMin: 1 },
@@ -336,7 +320,8 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         userBadge: "TEST-01",
       }),
     );
-    expect(screen.getByText("صندوق الصادر · \u2068٢\u2069 في الانتظار · فاشلة واحدة")).toBeTruthy();
+    expect(screen.getByText("\u2068٣\u2069 تغييرات للإرسال")).toBeTruthy();
+    expect(screen.getByText("تغيير واحد لم يُرسل")).toBeTruthy();
     cleanup();
 
     render(
@@ -379,7 +364,7 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         onSubmitFail: noop,
       }),
     );
-    expect(screen.getByText("الخطوة \u2068١\u2069 من \u2068١\u2069 · \u2068Test-42 (Area 1)\u2069")).toBeTruthy();
+    expect(screen.getByText("الخطوة \u2068١\u2069 من \u2068١\u2069، \u2068Test-42 (Area 1)\u2069")).toBeTruthy();
     expect(screen.getByRole("button", { name: "الطرد \u2068١\u2069 \u2068TEST-PCL-908/B\u2069" })).toBeTruthy();
     cleanup();
 
@@ -400,7 +385,7 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         onSubmitFail: noop,
       }),
     );
-    expect(screen.getByText("المستلم: \u2068Test-42 (Area 1)\u2069")).toBeTruthy();
+    expect(screen.getByText("\u2068Test-42 (Area 1)\u2069")).toBeTruthy();
     cleanup();
 
     render(

@@ -1,6 +1,6 @@
 // partners.arabic.test.tsx: the partners page and drawer render their own copy in Arabic; partner names, ids and the currency code stay as data (#302).
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
@@ -22,6 +22,10 @@ describe('PartnersModule in Arabic', () => {
     expect(untranslated('.kpi-strip', ['SAR'])).toEqual([]);
     expect(untranslated('.dt__table thead', ['SAR'])).toEqual([]);
 
+    // Stored codes read as words: no participant type, listing or compliance code is left.
+    expect(untranslated('.dt__table tbody', ['Exampledepot', 'Examplecourier', 'EXAMPLEFLEET Express', 'FleetCo Riyadh', 'SAR', 'marketplace_participant'])).toEqual([]);
+    expect(screen.getAllByText('ناقل').length).toBeGreaterThan(0);
+
     await user.click(exampledepot);
     await screen.findByText(ar.partners.drawer.quickLinks);
     expect(document.querySelector('.drawer__title')?.textContent).toBe(fill(ar.partners.drawer.title, { name: 'Exampledepot' }));
@@ -29,6 +33,8 @@ describe('PartnersModule in Arabic', () => {
     expect(untranslated('.drawer__body .section-eyebrow')).toEqual([]);
     expect(untranslated('.drawer__body .kvgrid__key')).toEqual([]);
     expect(untranslated('.drawer__body .dt__table thead')).toEqual([]);
+    expect(untranslated('.drawer__body .kvgrid__val', ['Exampledepot', 'SAR'])).toEqual([]);
+    expect(untranslated('.drawer__body .chip', ['Example', 'Tenant'])).toEqual([]);
     for (const name of [ar.partners.drawer.settlements, ar.partners.drawer.disputes, ar.partners.drawer.ledger]) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument();
     }

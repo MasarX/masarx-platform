@@ -23,7 +23,8 @@
 //     surface.
 //
 // Operator UX:
-//   - KPI strip: total rules / enabled / triggered today / open ops_alerts.
+//   - KPI strip: open alerts / critical / triggered today / rules on.
+//   - Tabs: open alerts first (alerts-live.tsx), then rules, then history.
 //   - Page-header actions: "New rule" (alerts.write) / "Test rule"
 //     (alerts.read; opens the most recently selected rule in test mode).
 //   - DataTable: rule name + condition summary + severity chip + channel +
@@ -32,7 +33,7 @@
 //   - Editor drawer (open via row click or "New rule"): tabs for
 //     Condition / Severity & channel / Triggers history / Active alerts.
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { PageHeader } from '@/components/PageHeader';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
@@ -57,8 +58,6 @@ import {
   useResumeAlertRule,
   useDeleteAlertRule,
   useTestAlertRule,
-  useAcknowledgeOpsAlert,
-  useResolveOpsAlert,
   useResolveSettings,
 } from '@/lib/queries';
 import { useCapability } from '@/lib/identity';
@@ -86,7 +85,21 @@ import {
   validate,
   valueSamples,
 } from '@/modules/workflows/_bindings/condition-model';
-import { fill, useI18n } from '@/lib/i18n';
+import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { humanizeToken } from '@/lib/display-text';
+import { alertCodeLabel } from './alert-codes';
+import {
+  AlertCodeChip,
+  AlertDetail,
+  AlertHistoryTable,
+  OpenAlertsTable,
+  OpsAlertActions,
+  OpsAlertStateChip,
+  type AlertHistoryRow,
+  type LiveAlertRow,
+  type OpsAlertState,
+} from './alerts-live';
+import { ToolTabPanel, ToolTabs } from './tool-tabs';
 
 // ---------- Domain types (UI-shaped) ----------
 //
@@ -229,6 +242,11 @@ function resolvedAtOf(alert: OpsAlert): string | null {
   return null;
 }
 
+function opsAlertState(alert: OpsAlert): OpsAlertState {
+  if (resolvedAtOf(alert)) return 'resolved';
+  return alert.acknowledged_at ? 'acknowledged' : 'open';
+}
+
 interface DecoratedRule extends AlertRule {
   condition_summary: string;
   /** Derived projection — `MAX(alert_triggers.fired_at) WHERE rule_id = id`.
@@ -245,17 +263,17 @@ interface DecoratedRule extends AlertRule {
 // tier or channel is a row mutation, not a source change. Rank-sort keeps
 // the option order deterministic across surfaces. AGENTS.md §2 (ZERO
 // HARDCODING) + §4 (SSOT).
-function severityOptions(): Array<{ value: AlertRule['severity']; label: string }> {
+function severityOptions(t: Translate): Array<{ value: AlertRule['severity']; label: string }> {
   return getLookups('alert_severity')
     .slice()
     .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
-    .map((r) => ({ value: r.value as AlertRule['severity'], label: r.label }));
+    .map((r) => ({ value: r.value as AlertRule['severity'], label: alertCodeLabel('severity', r.value, t) }));
 }
-function channelOptions(): Array<{ value: AlertRule['channel']; label: string }> {
+function channelOptions(t: Translate): Array<{ value: AlertRule['channel']; label: string }> {
   return getLookups('alert_channel')
     .slice()
     .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
-    .map((r) => ({ value: r.value as AlertRule['channel'], label: r.label }));
+    .map((r) => ({ value: r.value as AlertRule['channel'], label: alertCodeLabel('channel', r.value, t) }));
 }
 
 // W-Cycle-E (P2 #5) — chip tone for the shared condition-builder
@@ -278,16 +296,20 @@ function issueSeverityKind(severity: 'error' | 'warn'): ChipKind {
 
 // ---------- Helpers ----------
 
-function summarizeFlat(c: Record<string, unknown> | null | undefined): string {
-  if (!c || !Object.keys(c).length) return '— always —';
-  return summarizeNode(fromLegacyFlat(c));
+function summarizeFlat(c: Record<string, unknown> | null | undefined, t: Translate): string {
+  return summarizeNode(c && Object.keys(c).length ? fromLegacyFlat(c) : null, t);
 }
 
-// W-Cycle-E2 (P2 #8) — `ageChip` accepts canonical thresholds resolved from
-// `alerts_age_thresholds` settings policy (`policies.js#sv_391`). Previous
-// implementation hardcoded the 60-min/24-hour bins inline. When thresholds
-// are missing, the chip surfaces a `(missing-policy)` neutral marker rather
-// than masking the gap. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT).
+/** A trigger payload as short "field: value" pairs instead of raw JSON. */
+function payloadSummary(payload: Record<string, unknown> | null | undefined): string {
+  return Object.entries(payload ?? {})
+    .slice(0, 3)
+    .map(([key, value]) => `${humanizeToken(key)}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`)
+    .join(' · ');
+}
+
+// `ageChip` thresholds come from the `alerts_age_thresholds` settings policy.
+// Without a policy, or without a past fire, there is no age to show.
 interface AlertsAgeThresholds {
   minor_minutes: number;
   major_hours: number;
@@ -296,18 +318,13 @@ interface AlertsAgeThresholds {
 function ageChip(
   iso: string | null | undefined,
   thresholds: AlertsAgeThresholds | null,
-): { label: string; kind: 'good' | 'warn' | 'danger' | 'neutral' } {
-  if (!iso) return { label: 'never', kind: 'neutral' };
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return { label: 'unknown', kind: 'neutral' };
-  if (!thresholds) {
-    return { label: 'age (missing-policy)', kind: 'neutral' };
-  }
-  const ms = Date.now() - t;
-  const min = ms / 60000;
-  if (min < thresholds.minor_minutes) return { label: 'fresh', kind: 'danger' };
-  if (min < thresholds.minor_minutes * thresholds.major_hours) return { label: 'recent', kind: 'warn' };
-  return { label: 'old', kind: 'good' };
+): { key: 'fresh' | 'recent' | 'old'; kind: ChipKind } | null {
+  const at = iso ? Date.parse(iso) : Number.NaN;
+  if (Number.isNaN(at) || !thresholds) return null;
+  const min = (Date.now() - at) / 60000;
+  if (min < thresholds.minor_minutes) return { key: 'fresh', kind: 'danger' };
+  if (min < thresholds.minor_minutes * thresholds.major_hours) return { key: 'recent', kind: 'warn' };
+  return { key: 'old', kind: 'good' };
 }
 
 function sourceToRuleId(src: string | undefined | null): string | null {
@@ -413,7 +430,7 @@ function ConditionRow({
         className="dt-inline-input"
         type="text"
         value={node.value}
-        placeholder={NULLARY_OPS.includes(node.op) ? 'n/a' : t('platformAlerts.conditionRow.value')}
+        placeholder={NULLARY_OPS.includes(node.op) ? '—' : t('platformAlerts.conditionRow.value')}
         disabled={NULLARY_OPS.includes(node.op)}
         onChange={(e) => onChange({ ...node, value: e.target.value })}
         aria-label={t('platformAlerts.conditionRow.value2')}
@@ -700,12 +717,8 @@ function ConditionEditor({ rule, triggers, onSave, onCancel }: ConditionBuilderP
             return (
               <div key={entry.id} className="wf-recent-event-row" data-testid="alerts-cond-test-row">
                 <Dot kind={matches ? 'good' : 'danger'} />
-                <span className="mono" style={{ width: '110px' }}>
-                  {entry.id}
-                </span>
-                <span style={{ flex: 1, fontSize: '11.5px', color: 'var(--ink-2)' }}>
-                  {JSON.stringify(entry.payload).slice(0, 60)}
-                </span>
+                <bdi className="mono">{entry.id}</bdi>
+                <bdi style={{ flex: 1, fontSize: '11.5px', color: 'var(--ink-2)' }}>{payloadSummary(entry.payload)}</bdi>
                 <Chip
                   label={matches ? t('platformAlerts.conditionEditor.pass') : t('platformAlerts.conditionEditor.fail')}
                   kind={matches ? 'good' : 'neutral'}
@@ -826,7 +839,7 @@ function TestRuleBody({ rule, triggers }: TestRuleBodyProps) {
           <Chip label={t('platformAlerts.testRuleBody.failWouldNotFire')} kind="neutral" size="sm" />
         )}
         <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-          {summarizeFlat(rule.condition)}
+          {summarizeFlat(rule.condition, t)}
         </span>
       </div>
     </div>
@@ -837,9 +850,10 @@ function TestRuleBody({ rule, triggers }: TestRuleBodyProps) {
 
 export function AlertsModule() {
   const fieldId = useId();
-  const { t, fmtRelative } = useI18n();
+  const { t, fmtDateTime, fmtNumber, fmtRelative } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
+  const [tab, setTab] = useState<'open' | 'rules' | 'history'>('open');
   const [focusedRuleId, setFocusedRuleId] = useState<string | null>(null);
 
   const rulesQuery = useResourceList<AlertRule>('alert_rules');
@@ -894,8 +908,6 @@ export function AlertsModule() {
   const resumeMutation = useResumeAlertRule();
   const deleteMutation = useDeleteAlertRule();
   const testMutation = useTestAlertRule();
-  const ackOpsMutation = useAcknowledgeOpsAlert();
-  const resolveOpsMutation = useResolveOpsAlert();
 
   const rawRules = useMemo(() => rulesQuery.data?.rows ?? [], [rulesQuery.data]);
   const triggers = useMemo(() => triggersQuery.data?.rows ?? [], [triggersQuery.data]);
@@ -930,14 +942,14 @@ export function AlertsModule() {
       ).length;
       return {
         ...merged,
-        condition_summary: summarizeFlat(merged.condition),
+        condition_summary: summarizeFlat(merged.condition, t),
         last_triggered_at,
         last_triggered_relative: last_triggered_at ? fmtRelative(last_triggered_at) : '—',
         triggered_today,
         open_alerts,
       };
     });
-  }, [rawRules, triggers, opsAlerts, fmtRelative]);
+  }, [rawRules, triggers, opsAlerts, fmtRelative, t]);
 
   // ---- KPIs ----
   // W-Cycle-E (P2 #6) — KPI tone thresholds resolve through the canonical
@@ -954,21 +966,39 @@ export function AlertsModule() {
     | { triggered_today_warn_threshold?: number; open_ops_danger_threshold?: number }
     | null;
   const kpiRows = useMemo(() => {
-    const total = decoratedRules.length;
     const enabled = decoratedRules.filter((r) => r.enabled).length;
+    const paused = decoratedRules.length - enabled;
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const triggeredToday = triggers.filter((entry) => Date.parse(entry.fired_at) >= today.getTime()).length;
-    const openOps = opsAlerts.filter((a) => !resolvedAtOf(a)).length;
+    const openOps = opsAlerts.filter((a) => !resolvedAtOf(a));
+    const waiting = openOps.filter((a) => !a.acknowledged_at).length;
+    const critical = openOps.filter((a) => a.severity === 'critical').length;
     const triggeredWarn = kpiThresholds?.triggered_today_warn_threshold;
     const openDanger = kpiThresholds?.open_ops_danger_threshold;
     return [
-      { label: t('platformAlerts.alertsModule.alertRules'), key: 'total', value: total, tone: 'neutral' as const },
-      { label: t('platformAlerts.alertsModule.enabled'), key: 'enabled', value: enabled, tone: 'good' as const, delta: `${total - enabled} paused` },
+      {
+        label: t('platformAlerts.alertsModule.openOpsAlerts'),
+        key: 'open',
+        value: fmtNumber(openOps.length),
+        delta: fill(t('platformAlerts.live.notTaken'), { count: fmtNumber(waiting) }),
+        tone:
+          openDanger == null
+            ? ('neutral' as const)
+            : openOps.length > openDanger
+              ? ('danger' as const)
+              : ('good' as const),
+      },
+      {
+        label: alertCodeLabel('severity', 'critical', t),
+        key: 'critical',
+        value: fmtNumber(critical),
+        tone: critical > 0 ? ('danger' as const) : ('good' as const),
+      },
       {
         label: t('platformAlerts.alertsModule.triggeredToday'),
         key: 'today',
-        value: triggeredToday,
+        value: fmtNumber(triggeredToday),
         tone:
           triggeredWarn == null
             ? ('neutral' as const)
@@ -977,18 +1007,49 @@ export function AlertsModule() {
               : ('info' as const),
       },
       {
-        label: t('platformAlerts.alertsModule.openOpsAlerts'),
-        key: 'open',
-        value: openOps,
-        tone:
-          openDanger == null
-            ? ('neutral' as const)
-            : openOps > openDanger
-              ? ('danger' as const)
-              : ('good' as const),
+        label: t('platformAlerts.live.rulesOn'),
+        key: 'enabled',
+        value: fmtNumber(enabled),
+        tone: 'good' as const,
+        delta: fill(t('platformAlerts.live.rulesPaused'), { count: fmtNumber(paused) }),
       },
     ];
-  }, [decoratedRules, triggers, opsAlerts, kpiThresholds, t]);
+  }, [decoratedRules, triggers, opsAlerts, kpiThresholds, t, fmtNumber]);
+
+  const liveAlerts = useMemo<LiveAlertRow[]>(() => {
+    const ruleNames = new Map(rawRules.map((rule) => [rule.id, rule.name]));
+    const time = (row: LiveAlertRow) => Date.parse(row.openedAt ?? '') || 0;
+    return opsAlerts
+      .map((alert) => {
+        const ruleId = sourceToRuleId(alert.source);
+        return {
+          id: alert.id,
+          name: alert.message,
+          severity: alert.severity,
+          openedAt: alert.opened_at ?? alert.created_at ?? null,
+          state: opsAlertState(alert),
+          from: (ruleId ? ruleNames.get(ruleId) : undefined) ?? humanizeToken(ruleId ?? alert.source, '—'),
+          ruleId: ruleId && ruleNames.has(ruleId) ? ruleId : null,
+        };
+      })
+      .sort((a, b) => time(b) - time(a));
+  }, [opsAlerts, rawRules]);
+  const openAlerts = useMemo(() => liveAlerts.filter((row) => row.state !== 'resolved'), [liveAlerts]);
+  const history = useMemo<AlertHistoryRow[]>(() => {
+    const ruleNames = new Map(rawRules.map((rule) => [rule.id, rule.name]));
+    const solved = liveAlerts
+      .filter((row) => row.state === 'resolved')
+      .map((row) => ({ id: row.id, name: row.name, at: row.openedAt, status: 'resolved', ruleId: row.ruleId, alert: row }));
+    const fired = triggers.map((entry) => ({
+      id: entry.id,
+      name: ruleNames.get(entry.rule_id) ?? humanizeToken(entry.rule_id, '—'),
+      at: entry.fired_at,
+      status: entry.status,
+      ruleId: ruleNames.has(entry.rule_id) ? entry.rule_id : null,
+      alert: null,
+    }));
+    return [...solved, ...fired].sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0));
+  }, [liveAlerts, rawRules, triggers]);
 
   // ---- Drawer / modal openers ----
 
@@ -1042,6 +1103,30 @@ export function AlertsModule() {
     });
   }
 
+  function openAlertDrawer(row: LiveAlertRow) {
+    setFocusedRuleId(null);
+    const rule = row.ruleId ? decoratedRules.find((entry) => entry.id === row.ruleId) : undefined;
+    drawer.open({
+      title: <bdi>{row.name}</bdi>,
+      body: (
+        <AlertDetail
+          row={row}
+          ruleAction={
+            rule ? (
+              <Button
+                label={t('platformAlerts.live.openRule')}
+                iconName="right"
+                kind="ghost"
+                onClick={() => openRuleDrawer(rule)}
+              />
+            ) : null
+          }
+        />
+      ),
+      footer: row.state === 'resolved' ? undefined : <OpsAlertActions id={row.id} state={row.state} onDone={drawer.close} />,
+    });
+  }
+
   function openRuleDrawer(rule: DecoratedRule) {
     setFocusedRuleId(rule.id);
     const ruleTriggers = triggers.filter((entry) => entry.rule_id === rule.id);
@@ -1056,21 +1141,13 @@ export function AlertsModule() {
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('platformAlerts.alertsModule.severity')}</span>
               <span className="kvgrid__val">
-                {/* W54-D — severity tone resolves through canonical
-                    `alert_severity` lookup row (info/warn/critical →
-                    info/warn/danger). Missing canonical row falls through
-                    to `danger` so the gap is visible, not silently masked. */}
-                <Chip
-                  label={lookupRow('alert_severity', rule.severity)?.label ?? rule.severity}
-                  kind={(lookupRow('alert_severity', rule.severity)?.tone as ChipKind | undefined) ?? 'danger'}
-                  size="xs"
-                />
+                <AlertCodeChip kind="severity" value={rule.severity} />
               </span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('platformAlerts.alertsModule.channel')}</span>
-              <span className="kvgrid__val mono" data-testid="alerts-rule-drawer-channel-value">
-                {rule.channel}
+              <span className="kvgrid__val" data-testid="alerts-rule-drawer-channel-value">
+                {alertCodeLabel('channel', rule.channel, t)}
               </span>
             </div>
             <div className="kvgrid__row">
@@ -1085,14 +1162,14 @@ export function AlertsModule() {
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('platformAlerts.alertsModule.lastTriggered')}</span>
-              <span className="kvgrid__val mono">
+              <span className="kvgrid__val">
                 {rule.last_triggered_relative}
               </span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('platformAlerts.alertsModule.created')}</span>
-              <span className="kvgrid__val mono">
-                {rule.created_at?.split('T')[0] ?? '—'}
+              <span className="kvgrid__val">
+                {rule.created_at ? fmtDateTime(rule.created_at, { dateStyle: 'medium' }) : '—'}
               </span>
             </div>
           </div>
@@ -1101,7 +1178,7 @@ export function AlertsModule() {
           <div style={{ padding: '0 14px 8px', display: 'grid', gridTemplateColumns: '120px 1fr', gap: 10, alignItems: 'center' }}>
             <label id={`${fieldId}-severity-group`} className="mono">{t('platformAlerts.alertsModule.severity')}</label>
             <div role="radiogroup" aria-labelledby={`${fieldId}-severity-group`} style={{ display: 'flex', gap: 8 }}>
-              {severityOptions().map((opt) => (
+              {severityOptions(t).map((opt) => (
                 <label key={opt.value} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <input
                     type="radio"
@@ -1114,7 +1191,7 @@ export function AlertsModule() {
                       updateMutation.mutate(
                         { alert_rule_id: rule.id, severity: opt.value },
                         {
-                          onSuccess: () => pushToast(`update_alert_rule_v1 · severity → ${opt.value}`, 'info'),
+                          onSuccess: () => pushToast(fill(t('platformAlerts.live.ruleSaved'), { name: rule.name }), 'info'),
                           onError: (err: Error) => pushToast(err.message, 'danger'),
                         },
                       );
@@ -1135,13 +1212,13 @@ export function AlertsModule() {
                 updateMutation.mutate(
                   { alert_rule_id: rule.id, alert_channels: [nextChannel] },
                   {
-                    onSuccess: () => pushToast(`update_alert_rule_v1 · channel → ${nextChannel}`, 'info'),
+                    onSuccess: () => pushToast(fill(t('platformAlerts.live.ruleSaved'), { name: rule.name }), 'info'),
                     onError: (err: Error) => pushToast(err.message, 'danger'),
                   },
                 );
               }}
             >
-              {channelOptions().map((opt) => (
+              {channelOptions(t).map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>
@@ -1151,7 +1228,7 @@ export function AlertsModule() {
 
           <div className="section-eyebrow">{t('platformAlerts.alertsModule.condition2')}</div>
           <div className="wf-code-block" data-testid="alerts-rule-cond-summary">
-            {summarizeFlat(rule.condition)}
+            {summarizeFlat(rule.condition, t)}
           </div>
           <div style={{ padding: '8px 14px', display: 'flex', gap: '8px' }}>
             <Button
@@ -1175,32 +1252,14 @@ export function AlertsModule() {
               <div className="state__hint">{t('platformAlerts.alertsModule.noPriorTriggers')}</div>
             ) : (
               ruleTriggers.slice(0, 8).map((entry) => {
-                // W27-cycle-D §4 — alert_triggers lifecycle (fired|acknowledged|
-                // resolved|silenced) drives both the leading status Dot and
-                // the trailing label Chip. Tones resolve through the canonical
-                // `alert_trigger_status` lookup catalog so adding a new status
-                // upstream lights up here without code changes. ChipKind and
-                // DotKind share the same tone vocabulary (good/warn/danger/
-                // info/neutral) so a single resolved tone drives both
-                // surfaces.
-                const triggerToneRaw = lookupRow('alert_trigger_status', entry.status)?.tone as
-                  | string
-                  | undefined;
-                const dotTone: DotKind =
-                  (triggerToneRaw as DotKind | undefined) ?? 'neutral';
-                const chipTone: ChipKind =
-                  (triggerToneRaw as ChipKind | undefined) ?? 'neutral';
+                const dotTone = (lookupRow('alert_trigger_status', entry.status)?.tone as DotKind | undefined) ?? 'neutral';
                 return (
                   <div key={entry.id} className="wf-recent-event-row">
                     <Dot kind={dotTone} />
-                    <span className="mono" style={{ width: 110 }}>{entry.id}</span>
-                    <span style={{ flex: 1, fontSize: 11.5, color: 'var(--ink-2)' }}>
-                      {JSON.stringify(entry.payload).slice(0, 60)}
-                    </span>
-                    <Chip label={entry.status} kind={chipTone} size="xs" />
-                    <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)', marginLeft: 6 }}>
-                      {fmtRelative(entry.fired_at)}
-                    </span>
+                    <bdi className="mono">{entry.id}</bdi>
+                    <bdi style={{ flex: 1, fontSize: 11.5, color: 'var(--ink-2)' }}>{payloadSummary(entry.payload)}</bdi>
+                    <AlertCodeChip kind="triggerStatus" value={entry.status} />
+                    <bdi style={{ fontSize: 11, color: 'var(--ink-3)' }}>{fmtRelative(entry.fired_at)}</bdi>
                   </div>
                 );
               })
@@ -1212,62 +1271,13 @@ export function AlertsModule() {
             {ruleOpsAlerts.length === 0 ? (
               <div className="state__hint">{t('platformAlerts.alertsModule.noOpsAlertsHave')}</div>
             ) : (
-              ruleOpsAlerts.map((a) => {
-                // Read canonical top-level `resolved_at` first; older rows can
-                // still project the resolved marker through `details`.
-                const resolvedAt = resolvedAtOf(a);
-                const acknowledged = Boolean(a.acknowledged_at);
-                return (
-                  <div key={a.id} className="wf-recent-event-row">
-                    <Dot kind={resolvedAt ? 'good' : acknowledged ? 'warn' : 'danger'} />
-                    <span className="mono" style={{ width: 200 }}>{a.id}</span>
-                    <span style={{ flex: 1, fontSize: 11.5, color: 'var(--ink-2)' }}>
-                      {a.message}
-                    </span>
-                    <Chip
-                      label={resolvedAt ? t('platformAlerts.alertsModule.resolved') : acknowledged ? t('platformAlerts.alertsModule.acknowledged') : t('platformAlerts.alertsModule.open')}
-                      kind={resolvedAt ? 'good' : acknowledged ? 'warn' : 'danger'}
-                      size="xs"
-                    />
-                    {!resolvedAt && !acknowledged ? (
-                      <Button
-                        label={t('platformAlerts.alertsModule.ack')}
-                        kind="ghost"
-                        size="sm"
-                        capability={CAP.ALERTS_WRITE}
-                        onClick={() => {
-                          void (async () => {
-                            try {
-                              await ackOpsMutation.mutateAsync({ ops_alert_id: a.id });
-                              pushToast(fill(t('platformAlerts.alertsModule.opsAlertAcknowledged'), { id: String(a.id) }), 'good');
-                            } catch (err) {
-                              const message = err instanceof Error ? err.message : t('platformAlerts.helpers.acknowledgeFailed');
-                              pushToast(message, 'danger');
-                            }
-                          })();
-                        }}
-                      />
-                    ) : null}
-                    {!resolvedAt ? (
-                      <Button
-                        label={t('platformAlerts.alertsModule.resolve')}
-                        kind="ghost"
-                        size="sm"
-                        capability={CAP.ALERTS_WRITE}
-                        onClick={() => {
-                          resolveOpsMutation.mutate(
-                            { ops_alert_id: a.id },
-                            {
-                              onSuccess: () => pushToast(`resolve_ops_alert_v1 · ${a.id}`, 'good'),
-                              onError: (err: Error) => pushToast(err.message, 'danger'),
-                            },
-                          );
-                        }}
-                      />
-                    ) : null}
-                  </div>
-                );
-              })
+              ruleOpsAlerts.map((a) => (
+                <div key={a.id} className="wf-recent-event-row" style={{ flexWrap: 'wrap' }}>
+                  <bdi style={{ flex: '1 1 200px' }}>{a.message}</bdi>
+                  <OpsAlertStateChip state={opsAlertState(a)} />
+                  <OpsAlertActions id={a.id} state={opsAlertState(a)} />
+                </div>
+              ))
             )}
           </div>
         </div>
@@ -1282,11 +1292,10 @@ export function AlertsModule() {
             onClick={() => {
               const next = !rule.enabled;
               const mutation = next ? resumeMutation : pauseMutation;
-              const verb = next ? 'resume_alert_rule_v1' : 'pause_alert_rule_v1';
               mutation.mutate(
                 { alert_rule_id: rule.id },
                 {
-                  onSuccess: () => pushToast(`${verb} · ${rule.name}`, next ? 'good' : 'warn'),
+                  onSuccess: () => pushToast(fill(t(next ? 'platformAlerts.live.ruleResumed' : 'platformAlerts.live.rulePaused'), { name: rule.name }), next ? 'good' : 'warn'),
                   onError: (err: Error) => pushToast(err.message, 'danger'),
                 },
               );
@@ -1302,7 +1311,7 @@ export function AlertsModule() {
               deleteMutation.mutate(
                 { alert_rule_id: rule.id },
                 {
-                  onSuccess: () => pushToast(`delete_alert_rule_v1 · ${rule.name}`, 'danger'),
+                  onSuccess: () => pushToast(fill(t('platformAlerts.live.ruleDeleted'), { name: rule.name }), 'danger'),
                   onError: (err: Error) => pushToast(err.message, 'danger'),
                 },
               );
@@ -1368,7 +1377,7 @@ export function AlertsModule() {
                 severity = e.target.value as AlertRule['severity'];
               }}
             >
-              {severityOptions().map((o) => (
+              {severityOptions(t).map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </select>
@@ -1381,15 +1390,13 @@ export function AlertsModule() {
                 channel = e.target.value as AlertRule['channel'];
               }}
             >
-              {channelOptions().map((o) => (
+              {channelOptions(t).map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </select>
           </div>
           <div className="state__hint" style={{ padding: '8px 4px 0' }}>
-            {t('platformAlerts.alertsModule.routesThrough')}{' '}
-            {t('platformAlerts.alertsModule.alertsCreateRule')}{' '}
-            {t('platformAlerts.alertsModule.whenConnectedPreviewOnly')}
+            {t('platformAlerts.live.newRuleHint')}
           </div>
         </div>
       ),
@@ -1412,10 +1419,7 @@ export function AlertsModule() {
                   enabled: true,
                 },
                 {
-                  onSuccess: () => pushToast(
-                    `create_alert_rule_v1 · ${name} · ${severity} · ${channel}`,
-                    'good',
-                  ),
+                  onSuccess: () => pushToast(fill(t('platformAlerts.live.ruleCreated'), { name }), 'good'),
                   onError: (err: Error) => pushToast(err.message, 'danger'),
                 },
               );
@@ -1451,41 +1455,12 @@ export function AlertsModule() {
           eyebrow={t('platformAlerts.alertsModule.platform')}
           titleAccent={t('platformAlerts.alertsModule.titleAccent')}
           titlePlain=""
-          pills={[<span key="src" className="chip chip--xs">{t('platformAlerts.alertsModule.rulesTriggersOperationsAlerts')}</span>]}
         />
         <StateView
           kind="denied"
           capability={CAP.ALERTS_READ}
           hint={t('platformAlerts.alertsModule.alertsManagementRequiresThe')}
         />
-      </div>
-    );
-  }
-
-  if (rulesQuery.isLoading || triggersQuery.isLoading) {
-    return (
-      <div className="page">
-        <PageHeader
-          eyebrow={t('platformAlerts.alertsModule.platform')}
-          titleAccent={t('platformAlerts.alertsModule.titleAccent')}
-          titlePlain=""
-          pills={[<span key="src" className="chip chip--xs">{t('platformAlerts.alertsModule.rulesTriggersOperationsAlerts')}</span>]}
-        />
-        <StateView kind="loading" />
-      </div>
-    );
-  }
-
-  if (rulesQuery.error) {
-    return (
-      <div className="page">
-        <PageHeader
-          eyebrow={t('platformAlerts.alertsModule.platform')}
-          titleAccent={t('platformAlerts.alertsModule.titleAccent')}
-          titlePlain=""
-          pills={[]}
-        />
-        <StateView kind="error" hint={String(rulesQuery.error)} />
       </div>
     );
   }
@@ -1500,10 +1475,10 @@ export function AlertsModule() {
       width: '240px',
       render: (raw, row) => (
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <span style={{ fontWeight: 500 }}>{String(raw ?? '')}</span>
-          <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
+          <bdi style={{ fontWeight: 500 }}>{String(raw ?? '')}</bdi>
+          <bdi className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
             {row.condition_summary}
-          </span>
+          </bdi>
         </div>
       ),
     },
@@ -1513,20 +1488,8 @@ export function AlertsModule() {
       sortable: true,
       filterable: true,
       lookup: 'alert_severity',
-      render: (raw) => {
-        const v = String(raw ?? '');
-        // W27-cycle-D §3 — tone resolves through the canonical
-        // `alert_severity` lookup catalog (info/warn/critical) instead of
-        // an inline equality branch. Default to `'danger'` so an
-        // unrecognized severity surfaces loudly.
-        return (
-          <Chip
-            label={v}
-            kind={(lookupRow('alert_severity', v)?.tone as ChipKind | undefined) ?? 'danger'}
-            size="xs"
-          />
-        );
-      },
+      render: (raw) => <AlertCodeChip kind="severity" value={raw} />,
+      searchText: (row) => alertCodeLabel('severity', row.severity, t),
     },
     {
       key: 'channel',
@@ -1534,10 +1497,8 @@ export function AlertsModule() {
       sortable: true,
       filterable: true,
       lookup: 'alert_channel',
-      render: (raw) => {
-        const v = String(raw ?? '');
-        return <Chip label={v} kind="neutral" size="xs" />;
-      },
+      render: (raw) => <Chip label={alertCodeLabel('channel', raw, t)} size="xs" />,
+      searchText: (row) => alertCodeLabel('channel', row.channel, t),
     },
     {
       key: 'last_triggered_at',
@@ -1547,8 +1508,8 @@ export function AlertsModule() {
         const age = ageChip(row.last_triggered_at, ageThresholds);
         return (
           <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-            <span className="mono" style={{ fontSize: 11 }}>{row.last_triggered_relative}</span>
-            <Chip label={age.label} kind={age.kind} size="xs" />
+            <bdi style={{ fontSize: 11 }}>{row.last_triggered_relative}</bdi>
+            {age ? <Chip label={t(`platformAlerts.live.age.${age.key}`)} kind={age.kind} size="xs" /> : null}
           </span>
         );
       },
@@ -1572,7 +1533,7 @@ export function AlertsModule() {
             className="mono"
             style={{ fontSize: 11, color: count > 0 ? 'var(--ink)' : 'var(--ink-3)' }}
           >
-            {count}
+            {fmtNumber(count)}
           </span>
         );
       },
@@ -1592,11 +1553,10 @@ export function AlertsModule() {
             e.stopPropagation();
             const next = !row.enabled;
             const mutation = next ? resumeMutation : pauseMutation;
-            const verb = next ? 'resume_alert_rule_v1' : 'pause_alert_rule_v1';
             mutation.mutate(
               { alert_rule_id: row.id },
               {
-                onSuccess: () => pushToast(`${verb} · ${row.name}`, next ? 'good' : 'warn'),
+                onSuccess: () => pushToast(fill(t(next ? 'platformAlerts.live.ruleResumed' : 'platformAlerts.live.rulePaused'), { name: row.name }), next ? 'good' : 'warn'),
                 onError: (err: Error) => pushToast(err.message, 'danger'),
               },
             );
@@ -1624,11 +1584,12 @@ export function AlertsModule() {
       label: t('platformAlerts.alertsModule.pause'),
       icon: 'pause',
       capability: CAP.ALERTS_WRITE,
+      hidden: (row) => !row.enabled,
       onClick: (row) => {
         pauseMutation.mutate(
           { alert_rule_id: row.id },
           {
-            onSuccess: () => pushToast(`pause_alert_rule_v1 · ${row.name}`, 'warn'),
+            onSuccess: () => pushToast(fill(t('platformAlerts.live.rulePaused'), { name: row.name }), 'warn'),
             onError: (err: Error) => pushToast(err.message, 'danger'),
           },
         );
@@ -1643,7 +1604,7 @@ export function AlertsModule() {
         deleteMutation.mutate(
           { alert_rule_id: row.id },
           {
-            onSuccess: () => pushToast(`delete_alert_rule_v1 · ${row.name}`, 'danger'),
+            onSuccess: () => pushToast(fill(t('platformAlerts.live.ruleDeleted'), { name: row.name }), 'danger'),
             onError: (err: Error) => pushToast(err.message, 'danger'),
           },
         );
@@ -1651,32 +1612,8 @@ export function AlertsModule() {
     },
   ];
 
-  // W28 — directory pill announces the paired projection seam so the
-  // operator surface can see at a glance that severity_label /
-  // created_by_label / condition_summary / last_triggered_at / etc. are
-  // derived on the canonical view (not in-memory FE computation).
-  const directoryThrottledCount = ruleDirectory.filter((r) => r.is_throttled).length;
-  const recentOpsAlerts = [...opsAlerts].sort((a, b) => {
-    const aTime = Date.parse(a.opened_at ?? a.created_at ?? '');
-    const bTime = Date.parse(b.opened_at ?? b.created_at ?? '');
-    return (Number.isNaN(bTime) ? 0 : bTime) - (Number.isNaN(aTime) ? 0 : aTime);
-  });
-  const headerPills: ReactNode[] = [
-    <span key="src" className="chip chip--xs">{t('platformAlerts.alertsModule.rulesTriggersOperationsAlerts')}</span>,
-    <span
-      key="dir"
-      className="chip chip--xs"
-      title={t('platformAlerts.alertsModule.ruleAnalyticsViewDerives')}
-    >
-      {t('platformAlerts.alertsModule.ruleAnalytics')}
-    </span>,
-    directoryThrottledCount > 0 ? (
-      <span key="throttle" className="chip chip--xs chip--warn">
-        {fill(t('platformAlerts.alertsModule.throttled'), { directoryThrottledCount: String(directoryThrottledCount) })}
-      </span>
-    ) : null,
-    <span key="parity" className="chip chip--xs mono" title={t('platformAlerts.alertsModule.datadogPagerdutySentryParity')}>{t('platformAlerts.alertsModule.parityDdPdSentry')}</span>,
-  ].filter(Boolean) as ReactNode[];
+  const throttledCount = ruleDirectory.filter((r) => r.is_throttled).length;
+  const activeQuery = tab === 'open' ? opsAlertsQuery : tab === 'rules' ? rulesQuery : triggersQuery;
 
   return (
     <div className="page">
@@ -1684,7 +1621,18 @@ export function AlertsModule() {
         eyebrow={t('platformAlerts.alertsModule.platform')}
         titleAccent={t('platformAlerts.alertsModule.manageTitleAccent')}
         titlePlain={t('platformAlerts.alertsModule.manageTitlePlain')}
-        pills={headerPills}
+        pills={
+          throttledCount > 0
+            ? [
+                <Chip
+                  key="throttle"
+                  kind="warn"
+                  size="xs"
+                  label={fill(t('platformAlerts.alertsModule.throttled'), { directoryThrottledCount: fmtNumber(throttledCount) })}
+                />,
+              ]
+            : []
+        }
         actions={[
           <Button
             key="test"
@@ -1709,91 +1657,54 @@ export function AlertsModule() {
 
       <div className="kpi-strip" data-testid="alerts-kpi-strip">
         {kpiRows.map((k) => (
-          <KPICard key={k.key} label={k.label} value={k.value} tone={k.tone} delta={(k as { delta?: string }).delta} />
+          <KPICard key={k.key} label={k.label} value={k.value} tone={k.tone} delta={'delta' in k ? k.delta : undefined} />
         ))}
       </div>
 
-      <DataTable<DecoratedRule>
-        columns={COLUMNS}
-        rows={decoratedRules}
-        viewKey="alert_rules"
-        entityKind="alert_rule"
-        onRowClick={(row) => openRuleDrawer(row)}
-        rowActions={ROW_ACTIONS}
+      <ToolTabs
+        name="alerts"
+        ariaLabel={t('platformAlerts.alertsModule.titleAccent')}
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'open', label: t('platformAlerts.live.tabOpen'), count: openAlerts.length },
+          { id: 'rules', label: t('platformAlerts.live.tabRules'), count: decoratedRules.length },
+          { id: 'history', label: t('platformAlerts.live.tabHistory'), count: history.length },
+        ]}
       />
-
-      <section aria-label={t('platformAlerts.alertsModule.operationsAlerts')} data-testid="alerts-global-ops-alerts">
-        <div className="section-eyebrow" style={{ marginTop: 14, marginBottom: 6 }}>
-          {t('platformAlerts.alertsModule.operationsAlerts')}
-        </div>
-        <div className="wf-recent-events" style={{ padding: 0, maxHeight: 260 }}>
-          {recentOpsAlerts.length === 0 ? (
-            <div className="state__hint">{t('platformAlerts.alertsModule.noActiveOperationsAlerts')}</div>
-          ) : (
-            recentOpsAlerts.map((alert) => {
-              const resolvedAt = resolvedAtOf(alert);
-              const acknowledged = Boolean(alert.acknowledged_at);
-              return (
-                <div
-                  key={alert.id}
-                  className="wf-recent-event-row"
-                  data-testid={`alerts-global-ops-alert-${alert.id}`}
-                >
-                  <Dot kind={resolvedAt ? 'good' : acknowledged ? 'warn' : 'danger'} />
-                  <span className="mono" style={{ width: 200 }}>{alert.id}</span>
-                  <span style={{ flex: 1, fontSize: 11.5, color: 'var(--ink-2)' }}>
-                    {alert.message}
-                  </span>
-                  <Chip
-                    label={resolvedAt ? t('platformAlerts.alertsModule.resolved') : acknowledged ? t('platformAlerts.alertsModule.acknowledged') : t('platformAlerts.alertsModule.open')}
-                    kind={resolvedAt ? 'good' : acknowledged ? 'warn' : 'danger'}
-                    size="xs"
-                  />
-                  <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                    {fmtRelative(alert.opened_at ?? alert.created_at)}
-                  </span>
-                  {!resolvedAt && !acknowledged ? (
-                    <Button
-                      label={t('platformAlerts.alertsModule.ack')}
-                      kind="ghost"
-                      size="sm"
-                      capability={CAP.ALERTS_WRITE}
-                      onClick={() => {
-                        void (async () => {
-                          try {
-                            await ackOpsMutation.mutateAsync({ ops_alert_id: alert.id });
-                            pushToast(fill(t('platformAlerts.alertsModule.opsAlertAcknowledged'), { id: String(alert.id) }), 'good');
-                          } catch (err) {
-                            const message = err instanceof Error ? err.message : t('platformAlerts.helpers.acknowledgeFailed');
-                            pushToast(message, 'danger');
-                          }
-                        })();
-                      }}
-                    />
-                  ) : null}
-                  {!resolvedAt ? (
-                    <Button
-                      label={t('platformAlerts.alertsModule.resolve')}
-                      kind="ghost"
-                      size="sm"
-                      capability={CAP.ALERTS_WRITE}
-                      onClick={() => {
-                        resolveOpsMutation.mutate(
-                          { ops_alert_id: alert.id },
-                          {
-                            onSuccess: () => pushToast(`resolve_ops_alert_v1 · ${alert.id}`, 'good'),
-                            onError: (err: Error) => pushToast(err.message, 'danger'),
-                          },
-                        );
-                      }}
-                    />
-                  ) : null}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </section>
+      <ToolTabPanel name="alerts" active={tab}>
+        {activeQuery.isLoading ? (
+          <StateView kind="loading" />
+        ) : activeQuery.isError ? (
+          <StateView kind="error" onRetry={() => void activeQuery.refetch()} />
+        ) : tab === 'open' ? (
+          <section
+            aria-label={t('platformAlerts.live.tabOpen')}
+            data-testid="alerts-global-ops-alerts"
+            style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0 }}
+          >
+            <OpenAlertsTable rows={openAlerts} onOpen={openAlertDrawer} />
+          </section>
+        ) : tab === 'rules' ? (
+          <DataTable<DecoratedRule>
+            columns={COLUMNS}
+            rows={decoratedRules}
+            viewKey="alert_rules"
+            entityKind="alert_rule"
+            onRowClick={(row) => openRuleDrawer(row)}
+            rowActions={ROW_ACTIONS}
+          />
+        ) : (
+          <AlertHistoryTable
+            rows={history}
+            onOpen={(row) => {
+              const rule = row.ruleId ? decoratedRules.find((entry) => entry.id === row.ruleId) : undefined;
+              if (row.alert) openAlertDrawer(row.alert);
+              else if (rule) openRuleDrawer(rule);
+            }}
+          />
+        )}
+      </ToolTabPanel>
 
       {drawer.node}
       {modal.node}

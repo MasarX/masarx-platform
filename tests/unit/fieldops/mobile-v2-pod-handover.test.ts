@@ -176,7 +176,7 @@ describe("V2 handover refusals", () => {
 
 describe("V2 handover strings and shared rule", () => {
   const keys = [
-    "handoverTitle", "handoverA11y", "handoverRequires", "handoverLoading", "handoverUnavailable",
+    "handoverTitle", "handoverRequires", "handoverLoading", "handoverUnavailable",
     "handoverRetry", "handoverGate", "handoverModeRefused", "signatureRefused",
   ] as const;
 

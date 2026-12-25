@@ -66,7 +66,6 @@ import { CAP } from '@/lib/capabilities';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow } from '@/lib/api';
-import type { ChipKind } from '@/components/Chip';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 // W27 Cycle D Network closure (P2 #9): shared visual-band helper for the
@@ -78,6 +77,8 @@ import { readUrlParam, useUrlSource } from '@/lib/url-params';
 // (returns the `'no_policy'` sentinel band so callers surface an explicit
 // error chip rather than silently using a hardcoded baseline).
 import { priorityToBand } from './_branch-band';
+import { NetworkChip, ViewTabs, useNetworkLabel } from './_network-labels';
+import { BranchesList } from './_branches-list';
 
 // ---------- Row shapes (mirror canonical columns) ----------
 //
@@ -634,46 +635,6 @@ interface RouteRunRow extends Record<string, unknown> {
   branch_id?: string;
 }
 
-// ---------- Small visual helpers (kept inline; no shared primitive churn) ----------
-//
-// Status / type / role tone + label palettes are sourced strictly from the
-// canonical lookups SSOT (`seed-raw/lookups.js` + paired backend
-// lookup_values rows). NO inline `*_TONE` / `*_LABEL` Records — modules
-// delegate to `lookupRow(category, value)` and surface a danger-toned
-// "missing" chip when the (category, value) pair is not seeded so the gap
-// is visible to operators rather than silently masked by a neutral
-// fallback. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT).
-function CanonicalChip({
-  category,
-  value,
-  className,
-}: {
-  category: string;
-  value: string;
-  className?: string;
-}) {
-  const t = useT();
-  const row = lookupRow(category, value);
-  if (!row) {
-    return (
-      <Chip
-        label={fill(t('branches.missingLookup'), { token: `${category}/${value}` })}
-        kind="danger"
-        size="xs"
-        className={className}
-      />
-    );
-  }
-  return (
-    <Chip
-      label={row.label}
-      kind={(row.tone as ChipKind | undefined) ?? 'neutral'}
-      size="xs"
-      className={className}
-    />
-  );
-}
-
 const DRAWER_TABS = [
   { key: 'profile', labelKey: 'branches.tabs.profile' },
   { key: 'coverage', labelKey: 'branches.tabs.coverage' },
@@ -696,6 +657,7 @@ export function BranchesModule() {
   const modal = useModal();
   // #2306 — timers started from handlers clear when the module unmounts.
   const scheduleTimeout = useUnmountTimeouts();
+  const networkLabel = useNetworkLabel();
   const canRead = useCapability(CAP.BRANCHES_READ);
   const canWrite = useCapability(CAP.BRANCHES_WRITE);
   const canReadUsers = useCapability(CAP.USERS_READ);
@@ -751,7 +713,7 @@ export function BranchesModule() {
   // missing: `branchZoneBandFallbackMin` is `null | undefined` instead of
   // a hardcoded baseline. The `priorityToBand` helper returns the
   // `'no_policy'` sentinel band when the threshold is missing so
-  // `<CanonicalChip category="branch_zone_band" />` renders a fail-loud
+  // `<NetworkChip category="branch_zone_band" />` renders a fail-loud
   // missing-row chip rather than silently using a hardcoded baseline.
   const branchZoneBandPolicy = useResolveSettings(
     'branch_zone_band_priority_threshold',
@@ -765,6 +727,7 @@ export function BranchesModule() {
   // drawer rebuilt from the latest resource readback after branch relation
   // mutations such as Assign zone.
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [view, setView] = useState<'cards' | 'list'>('cards');
   const activeDrawerRef = useRef<{
     branchId: string;
     tab: DrawerTabKey;
@@ -1026,6 +989,23 @@ export function BranchesModule() {
     return 'good';
   })();
 
+  const listItems = visibleBranches.map((branch) => {
+    const summary = summaryFor(branch);
+    return {
+      id: branch.id,
+      name: branch.name,
+      code: slugOf(branch),
+      type: branchTypeOf(branch),
+      status: branchStatusOf(branch),
+      city: branchCityTextOf(branch),
+      booked: Number(summary.booked_today) || 0,
+      capacity: Number(summary.capacity_per_day) || 0,
+      zones: linksByBranch.get(branch.id)?.length ?? 0,
+      vehicles: Number(summary.active_vehicles) || 0,
+      routes: Number(summary.active_routes) || 0,
+    };
+  });
+
   const isLoading =
     branchesQuery.isLoading ||
     linksQuery.isLoading ||
@@ -1064,7 +1044,7 @@ export function BranchesModule() {
   }
 
   function branchMemberRoleLabel(roleKey: string): string {
-    return lookupRow('branch_member_role', roleKey)?.label ?? roleKey;
+    return networkLabel('branch_member_role', roleKey);
   }
 
   function branchMemberDisplayLabel(member: BranchMember, index: number): string {
@@ -1911,12 +1891,12 @@ export function BranchesModule() {
           }}
         >
           <ScopePill scopeType="tenant" scopeId={tenantId} />
-          <CanonicalChip
+          <NetworkChip
             category="branch_type"
             value={branchTypeOf(branch)}
             className="mono"
           />
-          <CanonicalChip
+          <NetworkChip
             category="branch_status"
             value={branchStatusOf(branch)}
           />
@@ -2083,7 +2063,6 @@ export function BranchesModule() {
               label={fill(tCount('branches.card.vehiclesRoutes', summary.active_vehicles ?? 0), { routes: tCount('branches.card.routeCount', summary.active_routes ?? 0) })}
               kind="neutral"
               size="xs"
-              className="mono"
             />
           </div>
         </div>
@@ -2239,7 +2218,6 @@ export function BranchesModule() {
                 return (
                   <li
                     key={row.id}
-                    className="mono"
                     style={{
                       display: 'flex',
                       gap: '8px',
@@ -2267,8 +2245,22 @@ export function BranchesModule() {
   function renderCapacityTab(branch: BranchRow): ReactNode {
     const cap = capacityByBranch.get(branch.id) ?? [];
     const cols: Array<DataTableColumn<BranchCapacityRow>> = [
-      { key: 'weekday', label: t('branches.capacity.day'), mono: true, sortable: true, type: 'number', align: 'right' },
-      { key: 'hour', label: t('branches.capacity.hour'), mono: true, sortable: true, type: 'number', align: 'right' },
+      {
+        key: 'weekday',
+        label: t('branches.capacity.day'),
+        sortable: true,
+        type: 'number',
+        render: (_raw, row) => weekdayLabel(row.weekday, t),
+      },
+      {
+        key: 'hour',
+        label: t('branches.capacity.hour'),
+        mono: true,
+        sortable: true,
+        type: 'number',
+        align: 'right',
+        render: (_raw, row) => <bdi>{`${String(row.hour).padStart(2, '0')}:00`}</bdi>,
+      },
       {
         key: 'capacity_units',
         label: t('branches.tabs.capacity'),
@@ -2408,7 +2400,7 @@ export function BranchesModule() {
                   title={fill(t('branches.zones.open'), { name: zoneLabel })}
                 >
                   <span className="mono">{zoneLabel}</span>
-                  <CanonicalChip
+                  <NetworkChip
                     category="branch_zone_band"
                     value={band}
                     className="mono"
@@ -2444,7 +2436,7 @@ export function BranchesModule() {
         label: t('branches.staff.member'),
         sortable: true,
         filterable: true,
-        render: (_raw, row) => branchMemberDisplayLabel(row, 0),
+        render: (_raw, row) => branchMemberDisplayLabel(row, staff.findIndex((member) => member.user_id === row.user_id)),
       },
       {
         key: 'role',
@@ -2452,7 +2444,7 @@ export function BranchesModule() {
         sortable: true,
         filterable: true,
         lookup: 'branch_member_role',
-        render: (_raw, row) => memberRoleOf(row) || '—',
+        render: (_raw, row) => <NetworkChip category="branch_member_role" value={memberRoleOf(row)} />,
       },
       {
         key: 'joined_at',
@@ -2464,7 +2456,13 @@ export function BranchesModule() {
           return v ? fmtDateTime(v) : '—';
         },
       },
-      { key: 'is_active', label: t('branches.staff.active'), sortable: true, filterable: true },
+      {
+        key: 'is_active',
+        label: t('branches.staff.active'),
+        sortable: true,
+        filterable: true,
+        render: (raw) => (raw == null ? '—' : raw ? t('common.yes') : t('common.no')),
+      },
     ];
     return (
       <div>
@@ -2589,12 +2587,6 @@ export function BranchesModule() {
         titlePlain={t('branches.titlePlain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={tenantId} />,
-          <Chip
-            key="src"
-            label={t('branches.sourceChip')}
-            kind="neutral"
-            size="xs"
-          />,
         ]}
         actions={[
           <Button
@@ -2652,12 +2644,33 @@ export function BranchesModule() {
             />
             <KPICard
               label={t('branches.kpi.utilization')}
-              value={utilization == null ? '—' : `${utilization}%`}
+              value={utilization == null ? '—' : fmtNumber(utilization / 100, { style: 'percent' })}
               delta={t('branches.kpi.utilizationDelta')}
               tone={utilizationTone}
             />
           </div>
 
+          <ViewTabs
+            tabs={[
+              { key: 'cards', label: t('branches.view.cards') },
+              { key: 'list', label: t('branches.view.list') },
+            ]}
+            active={view}
+            onChange={setView}
+            ariaLabel={t('branches.view.label')}
+          />
+
+          {visibleBranches.length === 0 ? (
+            <StateView kind="empty" hint={t('branches.empty')} />
+          ) : view === 'list' ? (
+            <BranchesList
+              items={listItems}
+              onOpen={(id) => {
+                const branch = visibleBranches.find((row) => row.id === id);
+                if (branch) openBranchDrawer(branch);
+              }}
+            />
+          ) : (
           <div
             className="branches-grid"
             data-testid="branches-grid"
@@ -2713,12 +2726,12 @@ export function BranchesModule() {
                     >
                       {slugOf(b) || '—'}
                     </span>
-                    <CanonicalChip
+                    <NetworkChip
                       category="branch_type"
                       value={branchTypeOf(b)}
                       className="mono"
                     />
-                    <CanonicalChip
+                    <NetworkChip
                       category="branch_status"
                       value={branchStatusOf(b)}
                     />
@@ -2766,15 +2779,15 @@ export function BranchesModule() {
                         lineHeight: 1.32,
                       }}
                     >
-                      <span className="mono">
+                      <span>
                         {fill(tCount('branches.card.stops', totalDay), { used: fmtNumber(usedDay) })}
                       </span>
-                      <span className="mono" style={{ color: 'var(--ink-3)' }}>
+                      <span style={{ color: 'var(--ink-3)' }}>
                         {fill(tCount('branches.card.vehiclesRoutes', cardSummary.active_vehicles ?? 0), {
                           routes: tCount('branches.card.routeCount', cardSummary.active_routes ?? 0),
                         })}
                       </span>
-                      <span className="mono" style={{ color: 'var(--ink-3)' }}>
+                      <span style={{ color: 'var(--ink-3)' }}>
                         {tCount('branches.card.zones', linked.length)}
                       </span>
                     </div>
@@ -2784,6 +2797,7 @@ export function BranchesModule() {
               return card;
             })}
           </div>
+          )}
         </>
       )}
 

@@ -406,6 +406,12 @@ describe('api-gateway · realtime live-tail (Phase F)', () => {
 
   // ── 5. LIVE mode · canonical projection refresh while live-tail is running
   it('renders newly arrived request projections while live-tail is running', async () => {
+    // Request confirmation is one of the columns the operator turns on.
+    localStorage.setItem('console-v2.columns.api_gateway_requests', '1');
+    localStorage.setItem('demo-v2.view.api_gateway_requests', JSON.stringify({
+      activeViewId: 'default',
+      views: { default: { name: 'Default', cols: { request_id: { hidden: false } } } },
+    }));
     vi.stubEnv('VITE_REALTIME_ENABLED', 'true');
     mockClient = makeFakeClient();
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -510,8 +516,10 @@ describe('api-gateway · realtime live-tail (Phase F)', () => {
       expect(requestReadsAfter).toBeGreaterThan(requestReadsBefore);
     });
     await waitFor(() => {
-      expect(screen.getByRole('row', { name: /req_requests_auto_tail/i })).toBeTruthy();
-      expect(screen.getByText('/api/ship/request/by-email')).toBeTruthy();
+      // The row is named by its first cell, the time; the raw request id stays out of its accessible name.
+      const row = screen.getByText('/api/ship/request/by-email').closest('tr');
+      expect(row?.getAttribute('aria-label')).toMatch(/^Open \w{3} \d{1,2}, \d{4}, /);
+      expect(screen.queryByRole('row', { name: /req_requests_auto_tail/i })).toBeNull();
       expect(screen.getByText('API Gateway auto tail source')).toBeTruthy();
     });
     expect(screen.getByTestId('api-gateway-live-toggle').textContent ?? '').not.toMatch(/Pause/);

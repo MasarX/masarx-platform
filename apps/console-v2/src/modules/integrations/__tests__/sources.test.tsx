@@ -202,6 +202,19 @@ function defaultLookupRow(category: string, value: string): ReturnType<typeof ap
   return originalLookupRow(category, value);
 }
 
+/** Most tests read values from columns that start hidden, so they open the table with every column on. */
+function showEveryColumn(): void {
+  const keys = [
+    'source_identifier', 'provider_type', 'mapping_config_id', 'enabled', 'lifecycle_state',
+    'hmac_enabled', 'auth_token_masked', 'is_healthy', 'event_count_24h',
+  ];
+  localStorage.setItem('console-v2.columns.webhook_sources', '1');
+  localStorage.setItem('demo-v2.view.webhook_sources', JSON.stringify({
+    activeViewId: 'default',
+    views: { default: { name: 'Default', cols: Object.fromEntries(keys.map((key) => [key, { hidden: false }])) } },
+  }));
+}
+
 describe('SourcesModule', () => {
   // W56-E — typed spy helper preserves the precise MockInstance shape returned
   // by vitest without the `<any, any>` widening introduced as a W54-F stopgap.
@@ -209,6 +222,7 @@ describe('SourcesModule', () => {
   let rotateSpy: TypedSpy<typeof apiMod, 'ui_rotate_webhook_source_token_v1'>;
   let archiveSpy: TypedSpy<typeof apiMod, 'ui_archive_webhook_source_v1'>;
   beforeEach(() => {
+    showEveryColumn();
     upsertSpy = typedSpy(apiMod, 'ui_upsert_webhook_source_v1');
     rotateSpy = typedSpy(apiMod, 'ui_rotate_webhook_source_token_v1');
     archiveSpy = typedSpy(apiMod, 'ui_archive_webhook_source_v1');
@@ -248,12 +262,9 @@ describe('SourcesModule', () => {
     vi.restoreAllMocks();
   });
 
-  it('mounts the page header + operator-facing source directory pill + table rows', async () => {
+  it('mounts the page header + table rows', async () => {
     renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
     expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
-    expect(
-      await screen.findByText('Source list'),
-    ).toBeInTheDocument();
     expect(screen.queryByText('ui_read_registry.webhook_sources')).not.toBeInTheDocument();
     await waitFor(() => {
       expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
@@ -1773,17 +1784,37 @@ describe('SourcesModule', () => {
     expect(getSpy).toHaveBeenCalledWith('webhook_sources', 'whs_missing_readback');
   });
 
-  // W27 — paired projection consumption assertions. Module reads
-  // `webhook_source_directory` so projection-derived columns (Healthy chip,
-  // Events 24h, Errors 24h, Rules) surface in the rendered DataTable.
-  it('renders the health summary projection pill without internal view names (W27)', async () => {
+  it('shows seven columns by default and keeps the rest one click away', async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
     renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
     await waitFor(() => {
-      expect(
-        screen.getByText('Health summary'),
-      ).toBeInTheDocument();
+      expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
     });
-    expect(screen.queryByText('v_webhook_source_directory')).not.toBeInTheDocument();
+    const headers = Array.from(document.querySelectorAll('.dt__table thead th'))
+      .map((th) => th.textContent?.trim() ?? '')
+      .filter((text) => text && text !== 'Row actions');
+    expect(headers).toEqual(['Name', 'Sender / client', 'Rate / hr', 'Errors 24h', 'Rules', 'Last event', 'Status']);
+    expect(document.body.textContent).not.toContain('v_webhook_source_directory');
+
+    await user.click(document.querySelector('.dt__table tbody tr') as Element);
+    const drawer = await screen.findByRole('dialog');
+    for (const text of ['Setup', 'Token', 'Routing', 'Activity', 'Receiver auth', 'Events 24h', 'Source ID']) {
+      expect(within(drawer).getByText(text)).toBeInTheDocument();
+    }
+    expect(within(drawer).getAllByRole('link')[0]).toHaveAttribute('href', expect.stringContaining('/integrations/mapping?focus='));
+  });
+
+  it('filters sources by tab', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
+    const count = (name: RegExp) => Number(/(\d+)$/.exec(screen.getByRole('tab', { name }).textContent ?? '')?.[1]);
+    await waitFor(() => expect(count(/^All/)).toBeGreaterThan(0));
+    for (const name of [/^Live/, /^Problems/, /^Archived/]) {
+      await user.click(screen.getByRole('tab', { name }));
+      const rows = [...document.querySelectorAll('.dt__table tbody tr')].filter((row) => row.querySelector('input'));
+      expect(rows).toHaveLength(count(name));
+    }
   });
 
   it('renders projection-derived columns Healthy + Events 24h + Rules (W27)', async () => {

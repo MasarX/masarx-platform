@@ -87,7 +87,7 @@ test("after a failed list reloads, the chosen mode commits", () => {
   const strings = EN_STRINGS.pod;
   const onCommit = jest.fn();
   const onRetry = jest.fn();
-  const view = render(pod({ handoverModesFailed: true, onRetryHandoverModes: onRetry, onCommit }));
+  const view = render(pod({ onRetryHandoverModes: onRetry, onCommit }));
 
   fireEvent.click(screen.getByRole("button", { name: strings.commit }));
   expect(onCommit).not.toHaveBeenCalled();
@@ -96,7 +96,9 @@ test("after a failed list reloads, the chosen mode commits", () => {
 
   view.rerender(pod({ handoverModes: modes, onRetryHandoverModes: onRetry, onCommit }));
   expect(screen.queryByText(strings.handoverUnavailable)).toBeNull();
+  fireEvent.click(screen.getByTestId("mobile-v2-pod-handover"));
   fireEvent.click(screen.getByRole("radio", { name: modes[1].label }));
+  fireEvent.click(screen.getByRole("button", { name: EN_STRINGS.pod.handoverUse }));
   fireEvent.click(screen.getByRole("button", { name: strings.commit }));
   expect(onCommit).toHaveBeenCalledTimes(1);
   expect(onCommit.mock.calls[0][0]).toMatchObject({ outcome: "delivered", methods: ["photo"], handoverMode: "mailroom" });
@@ -109,15 +111,14 @@ test("a failed delivery still submits while the mode list is unavailable", () =>
   const onSubmitFail = jest.fn();
   render(pod({
     policy: { ...MOBILE_V2_POD_DEFAULT_POLICY, methods: ["photo"], failReasons: [reason] },
-    handoverModesFailed: true,
     onRetryHandoverModes: noop,
     failSheetOpen: true,
     onCommit,
     onSubmitFail,
   }));
 
-  fireEvent.click(screen.getByRole("radio", { name: reason.label }));
-  fireEvent.click(screen.getByRole("button", { name: strings.submitFail }));
+  fireEvent.click(screen.getByRole("radio", { name: strings.reasonRecipientUnavailable }));
+  fireEvent.click(screen.getByRole("button", { name: strings.submitFail.replace("{reason}", strings.reasonRecipientUnavailable) }));
   expect(onSubmitFail).toHaveBeenCalledTimes(1);
   expect(onSubmitFail.mock.calls[0][0]).toMatchObject({ code: reason.code });
   expect(onCommit).not.toHaveBeenCalled();
@@ -126,7 +127,7 @@ test("a failed delivery still submits while the mode list is unavailable", () =>
 test.each(["pickup", "swap", "rto"])("a %s stop commits while the mode list is unavailable", (stopKind) => {
   const strings = EN_STRINGS.pod;
   const onCommit = jest.fn();
-  render(pod({ stopKind, handoverModesFailed: true, onRetryHandoverModes: noop, onCommit }));
+  render(pod({ stopKind, onRetryHandoverModes: noop, onCommit }));
 
   expect(screen.queryByText(strings.handoverUnavailable)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: strings.commit }));
@@ -141,7 +142,7 @@ test("a failed mode list is announced once, by one live region that stays mounte
   const loading = announcers().filter((node) => node.textContent === strings.handoverLoading);
   expect(loading).toHaveLength(1);
 
-  view.rerender(pod({ handoverModesFailed: true, onRetryHandoverModes: noop }));
+  view.rerender(pod({ onRetryHandoverModes: noop }));
   const failed = announcers().filter((node) => node.textContent?.includes(strings.handoverUnavailable));
   expect(failed).toHaveLength(1);
   expect(failed[0]).toBe(loading[0]);

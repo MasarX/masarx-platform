@@ -23,34 +23,34 @@ export const MOBILE_V2_PREVIEW_SUPERVISOR_QUEUE: {
       driver: "Omar Al-Saadi",
       ref: "RT-2026-0502-A",
       atMs: Date.now() - 9 * 60_000,
-      detail: "Reported variance: SAR 120 short on shift cash drop",
+      detail: "SAR 120 short on the shift cash drop.",
     }),
     Object.freeze({
       id: "sv-2",
       kind: "route_change" as const,
       driver: "Tariq Al-Rashidi",
-      ref: "DRV-2055 · RT-2026-0502-B",
+      ref: "DRV-2055, RT-2026-0502-B",
       atMs: Date.now() - 15 * 60_000,
       detail:
-        "Driver proposes swap of stops 12–14 to compress fuel + driving time.",
+        "Asks to swap stops 12 and 14 to save driving time.",
     }),
     Object.freeze({
       id: "sv-3",
       kind: "fail_reattempt" as const,
       driver: "Hadeel Mansour",
-      ref: "DRV-2102 · MX-2026-04421-018",
+      ref: "DRV-2102, MX-2026-04421-018",
       atMs: Date.now() - 32 * 60_000,
       detail:
-        "Second failed attempt — customer requested rebook tomorrow AM window.",
+        "Second failed try. The customer asked for tomorrow morning.",
     }),
     Object.freeze({
       id: "sv-4",
       kind: "incident" as const,
       driver: "Yusuf Bin Saad",
-      ref: "DRV-2118 · INC-9412",
+      ref: "DRV-2118, INC-9412",
       atMs: Date.now() - 55 * 60_000,
       detail:
-        "Minor scooter scrape against bollard at Olaya Mall G-12. No injury.",
+        "Small scooter scrape at Olaya Mall G-12. No injury.",
     }),
   ]),
 });

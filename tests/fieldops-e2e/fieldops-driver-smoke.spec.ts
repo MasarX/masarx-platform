@@ -78,7 +78,7 @@ const observedRpcs = new Set([
   'resolve_fieldops_stop_detail_v1', 'record_scan_event_v1', 'register_user_device_v1', 'open_ops_session_v1',
   'resolve_fieldops_returns_v1', returnReceivedRpc, syncPolicyRpc, uiEventLogRpc,
   'register_mobile_artifact_v1', proofRpc, incidentSubmitRpc, incidentReadbackRpc,
-  'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v1',
+  'resolve_fieldops_onboarding_readback_v1', 'pass_fieldops_pre_shift_gate_v2',
   'auth_get_active_role_v1', 'auth_set_active_role_v1', supervisorQueueRpc, supervisorDecisionRpc,
   cashDropReadRpc, cashDropWriteRpc, reconciliationReadRpc, reconciliationWriteRpc,
 ]);
@@ -201,6 +201,23 @@ async function submitFixturePassword(page: Page, user: Credentials, onSubmit?: (
   ]);
   expect(auth.ok(), 'password sign-in succeeded').toBe(true);
   return auth;
+}
+
+/** Someone with several roles and none saved picks one first; start as a driver so the test can switch in More. */
+async function signInWithSeveralRoles(page: Page, user: Credentials) {
+  const [roleRead] = await Promise.all([
+    page.waitForResponse(rpc('auth_get_active_role_v1')),
+    submitFixturePassword(page, user),
+  ]);
+  if ((await roleRead.json()).switched_at) return;
+  await page.getByRole('radio', { name: new RegExp(`^${EN_STRINGS.header.roles.driver}`) }).click();
+  const [saved] = await Promise.all([
+    page.waitForResponse(rpc('auth_set_active_role_v1')),
+    page.getByRole('button', {
+      name: EN_STRINGS.roleSelectScreen.startShiftAs.replace('{role}', EN_STRINGS.header.roles.driver), exact: true,
+    }).click(),
+  ]);
+  expect(saved.ok(), 'first role choice saved').toBe(true);
 }
 
 async function signIn(page: Page, baseURL: string, driver: Driver, label: DriverSession) {
@@ -478,8 +495,10 @@ test('Today shows driver A only their assigned stop', { tag: [hosted, '@today'] 
     throw error;
   }
   await phase(info, 'today-isolation', async () => {
-    const card = page.getByRole('button', { name: 'Continue to stop 1' });
-    await expect(card.getByText(driver.trackingNumber, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', {
+      name: EN_STRINGS.today.continueA11y.replace('{seq}', '1'), exact: true,
+    })).toBeVisible();
+    await expect(page.getByText(driver.trackingNumber, { exact: true })).toBeVisible();
     await expect(page.getByText(other.trackingNumber, { exact: true })).toHaveCount(0);
   }, evidence);
 });
@@ -654,7 +673,7 @@ test.describe('warehouse parcel load confirmation', () => {
       const barcodeInput = page.getByTestId('mobile-v2-loader-barcode-input');
       const openLoad = async (home: string, strings: FieldOpsStrings) => {
         await page.getByRole('tab', { name: home, exact: true }).click();
-        await page.getByRole('button', { name: strings.taskViews.typeScanOut }).click();
+        await page.getByRole('button', { name: strings.loaderToday.scanOut }).click();
         await page.getByRole('radio', { name: strings.loaderScan.actions.load, exact: true }).click();
         await expect(barcodeInput).toBeVisible();
       };
@@ -1078,6 +1097,13 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       await page.getByRole('button', { name: dark ? 'Theme dark' : 'Theme light' }).click();
       await openReadiness('en');
+      // Tick the vehicle and safety checks the policy lists, then return to the gate.
+      await page.getByRole('button', { name: new RegExp(EN_STRINGS.checklistScreen.title) }).click();
+      const checks = page.getByRole('checkbox');
+      await expect(checks.first()).toBeVisible();
+      const checkCount = await checks.count();
+      for (let index = 0; index < checkCount; index += 1) await checks.nth(index).click();
+      await page.getByRole('button', { name: EN_STRINGS.checklistScreen.doneCta, exact: true }).click();
       const attestation = (locale: LocaleCode) => page.getByRole('checkbox', {
         name: (locale === 'ar' ? AR_STRINGS : EN_STRINGS).preShiftGateScreen.healthConfirmA11y,
         exact: true,
@@ -1086,7 +1112,7 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
       await expect(attestation('en')).not.toBeChecked();
       await attestation('en').click();
       const [saved] = await Promise.all([
-        page.waitForResponse(rpc('pass_fieldops_pre_shift_gate_v1')),
+        page.waitForResponse(rpc('pass_fieldops_pre_shift_gate_v2')),
         page.getByRole('button', { name: EN_STRINGS.preShiftGateScreen.startRouteCta, exact: true }).click(),
       ]);
       expect(saved.ok()).toBe(true);
@@ -1096,6 +1122,8 @@ test('driver readiness persists after a fresh fit-to-drive attestation', { tag: 
         pass_id: expect.stringMatching(opaqueId), decision_log_id: expect.stringMatching(opaqueId),
       });
       expect(result.pass_id).not.toBe(blockedPassId);
+      expect(checkCount).toBeGreaterThan(0);
+      expect(result.checked_item_ids).toHaveLength(checkCount);
       evidence.proof = result;
       // Finish the submit-triggered readback before listening for the reload's readback.
       await expect(page.getByText(
@@ -1311,7 +1339,7 @@ test('a returned stop and its audit record persist after reload', { tag: hosted 
         evidence.proof = result;
 
         // Finish the current page's returns read before matching the reload's RPC.
-        await expect(page.getByText('Latest return saved', { exact: true })).toBeVisible();
+        await expect(page.getByText(EN_STRINGS.returnsScreen.latestReturnSaved, { exact: true })).toBeVisible();
 
         mkdirSync(artifactDir(), { recursive: true });
         for (const locale of ['en', 'ar'] as const) {
@@ -1369,7 +1397,8 @@ async function openProofStop(page: Page, driver: Driver) {
 async function visibleProof(page: Page, checklist: ProofCheckpoint[], complete: boolean) {
   for (const item of checklist) {
     const status = item.status === 'done' ? EN_STRINGS.home.counter_done : EN_STRINGS.home.counter_pending;
-    const name = `${item.label}, ${status}`;
+    const label = Object.entries(EN_STRINGS.stop.proofItem).find(([key]) => key === item.key)?.[1] ?? item.label;
+    const name = `${label}, ${status}`;
     if (complete) {
       if (item.status === 'done') {
         await expect(page.locator(`[aria-label=${JSON.stringify(name)}]`)).toBeVisible();
@@ -1445,16 +1474,18 @@ async function registerProofArtifact(page: Page, button: Locator) {
 async function captureDeliveryProof(page: Page, mode: HandoverMode, otp: string) {
   const { pod, stop } = EN_STRINGS;
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  const next = button(pod.captureContinue);
+  const next = (step: string) => button(pod.captureContinue.replace('{step}', step));
   await button(stop.startDelivery).click();
+  await page.getByTestId('mobile-v2-pod-handover').click();
   await page.getByRole('radio', { name: mode.label, exact: true }).click();
+  await button(pod.handoverUse).click();
   await button(pod.confirmAllParcels).click();
-  await next.click();
+  await next(pod.methodPhoto).click();
 
   await page.getByRole('button', { name: pod.capturePhotoA11y, exact: true }).click();
   await expect(page.locator('video')).toHaveJSProperty('readyState', 4);
   const photo = await registerProofArtifact(page, button(pod.captureEvidence));
-  await next.click();
+  await next(pod.methodSig).click();
 
   const pad = page.getByText(pod.signHere, { exact: true }).locator('../..');
   await pad.scrollIntoViewIfNeeded();
@@ -1466,7 +1497,7 @@ async function captureDeliveryProof(page: Page, mode: HandoverMode, otp: string)
   await page.mouse.move(x + width * 0.75, y + height * 0.6, { steps: 5 });
   await page.mouse.up();
   const signature = await registerProofArtifact(page, button(pod.registerSignature));
-  await next.click();
+  await next(pod.methodOtp).click();
   await page.getByRole('textbox', { name: EN_STRINGS.podOtp.label, exact: true }).fill(otp);
   await expect(button(pod.commit)).toBeEnabled();
   return { photo, signature };
@@ -1542,7 +1573,8 @@ test.describe('driver B delivery proof', () => {
               shipment_action_id: expect.stringMatching(opaqueId),
             }));
           }
-          await visibleProof(page, expected, !denied);
+          if (denied) await visibleProof(page, expected, false);
+          else await expect(page.getByText(EN_STRINGS.delivered.title, { exact: true })).toBeVisible();
 
           await page.reload();
           const after = await openProofStop(page, driver);
@@ -1597,7 +1629,7 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
         await page.getByRole('textbox', { name: EN_STRINGS.pod.failedNoteLabel }).fill(note);
         const [response] = await Promise.all([
           page.waitForResponse(rpc(proofRpc)),
-          page.getByRole('button', { name: EN_STRINGS.pod.submitFail, exact: true }).click(),
+          page.getByRole('button', { name: EN_STRINGS.pod.submitFail.replace('{reason}', () => EN_STRINGS.pod.reasonRecipientUnavailable), exact: true }).click(),
         ]);
         const result = await responseRow(response);
         evidence.proof = result;
@@ -1691,7 +1723,7 @@ test.describe('rider pickup', () => {
     observeRpcs(page, evidence, 'rider');
     await phase(info, 'rider-pickup', async () => {
       await page.goto('/');
-      await submitFixturePassword(page, rider);
+      await signInWithSeveralRoles(page, rider);
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       await expect(page.getByTestId('mobile-v2-start-driver-shift'), 'rider device is online and registered')
         .toBeEnabled();
@@ -1727,7 +1759,7 @@ test.describe('rider pickup', () => {
       await row(rider.routeStopId).click();
       await expect(page.getByText(rider.trackingNumber, { exact: true })).toBeVisible();
 
-      await page.getByRole('button', { name: EN_STRINGS.pickupDetail.scanParcelBarcode, exact: true }).click();
+      await page.getByRole('button', { name: EN_STRINGS.pickupDetail.continueScanningOne, exact: true }).click();
       const scanner = page.getByTestId('mobile-v2-stop-scan-scanner-input');
       await expect(scanner).toBeVisible();
       await expect(scanner).toBeFocused();
@@ -1792,7 +1824,7 @@ test.describe('rider pickup', () => {
             row(rider.routeStopId, strings).getByText(strings.pickupsScreen.statusPickedUp, { exact: true }),
           ).toBeVisible();
           await row(rider.routeStopId, strings).click();
-          const quantity = strings.pickupDetail.pickedOfExpected.replace('{picked}', language === 'ar' ? '١' : '1').replace('{expected}', language === 'ar' ? '١' : '1');
+          const quantity = language === 'ar' ? '١/١' : '1/1';
           for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
             await page.setViewportSize(dimensions);
             const complete = page.getByText(quantity, { exact: true });
@@ -1820,7 +1852,7 @@ test.describe('rider delivery proof', () => {
         throw new Error('Missing generated rider recipient identity challenge');
       }
       await page.goto('/');
-      await submitFixturePassword(page, rider);
+      await signInWithSeveralRoles(page, rider);
       await page.getByRole('tab', { name: 'More', exact: true }).click();
       const choose = (role: keyof typeof EN_STRINGS.header.roles) => page.getByRole('button', {
         name: EN_STRINGS.more.switchRole.replace('{role}', EN_STRINGS.header.roles[role]), exact: true,
@@ -1853,7 +1885,7 @@ test.describe('rider delivery proof', () => {
       expect(response.ok(), 'rider proof submission succeeded').toBe(true);
       const receipt = await responseRow(response);
       expect(receipt).toMatchObject({ ok: true, state: 'done', stop_id: rider.routeStopId });
-      await expect(page.getByRole('button', { name: EN_STRINGS.stop.deliveryCompleted, exact: true })).toBeVisible();
+      await expect(page.getByText(EN_STRINGS.delivered.title, { exact: true })).toBeVisible();
 
       const [activeRole] = await Promise.all([page.waitForResponse(rpc('auth_get_active_role_v1')), page.reload()]);
       expect(activeRole.ok(), 'persisted rider role read succeeded').toBe(true);
@@ -2150,13 +2182,14 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
     && response.request().postDataJSON().p_events?.some((event: { event_type?: string }) => event.event_type === 'mobile_boot');
   const openOutbox = async () => {
     await page.getByRole('button', { name: AR_STRINGS.shell.openMenu, exact: true }).click();
-    await page.getByRole('link', { name: copy.title, exact: true }).click();
+    // The menu shows the name the server's navigation gives this screen.
+    await page.getByRole('link', { name: 'صندوق الصادر', exact: true }).click();
     await expect(sync).toBeVisible();
   };
   const assertOutbox = async (pending: boolean) => {
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     await expect(page.getByText(copy.title, { exact: true })).toBeVisible();
-    const count = pending ? 'نشطة واحدة' : header.outboxQueued.replace('{count}', '٠');
+    const count = pending ? header.outboxActiveOne : header.outboxQueued.replace('{count}', '٠');
     await expect(page.getByText(header.outboxSub.replace('{outbox}', count)
       .replace('{network}', header.online), { exact: true })).toBeVisible();
     await expect(page.getByLabel(copy.connectivityStatusA11y.replace('{status}', copy.connectivity.online), {
@@ -2388,9 +2421,10 @@ test.describe('Arabic COD closeout', () => {
       const reconRead = routeRead(reconciliationReadRpc);
       const menu = page.getByRole('button', { name: shell.openMenu, exact: true });
       const appBar = page.getByRole('heading').filter({ has: menu });
-      const open = async (title: string) => {
+      // The menu shows the name the server's navigation gives each screen.
+      const open = async (title: string, menuName = title) => {
         await menu.click();
-        await page.getByRole('link', { name: title, exact: true }).click();
+        await page.getByRole('link', { name: menuName, exact: true }).click();
         await expect(appBar.getByText(title, { exact: true })).toBeVisible();
       };
       const decisions = `FROM public.decision_log WHERE organization_id = $1
@@ -2479,14 +2513,14 @@ test.describe('Arabic COD closeout', () => {
             expect(await responseRow(initialCash)).toMatchObject({ ...collected, latest_drop: null });
 
             const assertLedger = async () => {
-              await open(titles.codLedger);
+              await open(titles.codLedger, 'سجل الدفع عند الاستلام');
               const collectedMetric = page.getByText(codLedger.collected, { exact: true }).locator('..');
               await expect(collectedMetric.getByText(localizedAmount, { exact: true })).toBeVisible();
               const stop = page.getByText(driver.trackingNumber, { exact: true }).locator('../..');
               await expect(stop.getByText(compactAmount, { exact: true })).toBeVisible();
             };
             await assertLedger();
-            await open(titles.cashDrop);
+            await open(titles.cashDrop, 'إيداع النقد');
             await expect(page.getByText(safeLocation, { exact: true })).toBeVisible();
             await expect(page.getByRole('button', { name: cashDrop.submit, exact: true })).toBeDisabled();
             await page.getByRole('button', { name: cashDrop.resetToExpected, exact: true }).click();
@@ -2589,7 +2623,7 @@ test.describe('Arabic COD closeout', () => {
               await assertLedger();
               await expect(page.getByText(codLedgerCard.handoffSaved, { exact: true })).toBeVisible();
               await capture('cod-ledger');
-              await open(titles.cashDrop);
+              await open(titles.cashDrop, 'إيداع النقد');
               await expect(page.getByText(cashDrop.latestSaved, { exact: true })).toBeVisible();
               await expect(page.getByText(cashDrop.savedAmountAndState
                 .replace('{amount}', isolatedAmount).replace('{state}', codLedgerCard.handoffStates.balanced),

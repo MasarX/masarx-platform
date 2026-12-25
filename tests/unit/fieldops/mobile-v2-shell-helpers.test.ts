@@ -114,29 +114,26 @@ describe("resolveSyncBannerState", () => {
     const state = resolveSyncBannerState({ online: false, syncing: true, queueCount: 5 });
     expect(state.visible).toBe(true);
     expect(state.kind).toBe("syncing");
-    expect(state.label).toContain("Syncing 5");
+    expect(state.label).toBe("Sending, 5 changes saved");
   });
 
-  test("offline tone with N pending label when offline and not syncing", () => {
+  test("offline tone with the saved count when offline and not syncing", () => {
     const state = resolveSyncBannerState({ online: false, syncing: false, queueCount: 3 });
     expect(state.visible).toBe(true);
     expect(state.kind).toBe("offline");
-    expect(state.label).toContain("3 pending");
-    expect(state.label).toContain("offline");
+    expect(state.label).toBe("Offline, 3 changes saved");
   });
 
-  test("online but not syncing with queue: shows pending sync prompt", () => {
+  test("online but not syncing with queue: says the changes are not sent yet", () => {
     const state = resolveSyncBannerState({ online: true, syncing: false, queueCount: 2 });
     expect(state.visible).toBe(true);
-    expect(state.kind).toBe("offline");
-    expect(state.label).toContain("2 pending");
-    expect(state.label).toContain("sync");
+    expect(state.kind).toBe("waiting");
+    expect(state.label).toBe("Not sent yet, 2 changes saved");
   });
 
   test("singular vs plural label", () => {
     const single = resolveSyncBannerState({ online: false, syncing: false, queueCount: 1 });
-    expect(single.label).toContain("1 pending");
-    expect(single.label).not.toMatch(/^[0-9]+s/);
+    expect(single.label).toBe("Offline, 1 change saved");
   });
 
   test("clamps negative or fractional queue counts to a non-negative integer", () => {

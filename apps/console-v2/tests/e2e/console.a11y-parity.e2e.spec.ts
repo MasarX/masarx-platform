@@ -35,7 +35,7 @@ test('Domain events accessibility baseline waits for the event stream', async ({
 test('Settings change request dialog meets the accessibility baseline', async ({ page }) => {
   await gotoSurface(page, '/platform/config');
   await page.getByRole('main').getByRole('button', { name: 'Request change', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Request settings change' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Request a change' })).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
   const { violations } = await new AxeBuilder({ page }).analyze();

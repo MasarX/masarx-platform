@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(39);
+SELECT plan(47);
 
 CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -218,10 +218,50 @@ BEGIN
   -- A finished wave no longer holds the request
   UPDATE route_runs SET status = 'completed', ended_at = now() WHERE id = v_run;
   UPDATE shipments SET status = 'pickup_failed' WHERE id = v_pickup AND client_id = v_client;
+  PERFORM pg_temp.act_as(NULL);
+  FOREACH v_status IN ARRAY ARRAY['dispatch_reschedule_pickup', 'dispatch_pickup_escalation_review'] LOOP
+    INSERT INTO task_types (organization_id, key, name) VALUES (v_org, v_status, v_status) ON CONFLICT DO NOTHING;
+    INSERT INTO tasks (organization_id, client_id, task_type_id, task_type_key, resource_type, resource_id, status, priority)
+    SELECT v_org, v_client, tt.id, tt.key, 'shipment', v_pickup, 'open', 50 FROM task_types tt
+     WHERE tt.organization_id = v_org AND tt.key = v_status;
+  END LOOP;
   v_result := pg_temp.reschedule(v_ops, v_input);
   RETURN NEXT ok((v_result->>'ok')::boolean AND v_result->'route_run_ids' = '[]'::jsonb
     AND (SELECT planned_window_end_at FROM route_stops WHERE route_run_id = v_run AND shipment_id = v_pickup) = upper(v_new_window),
     'a failed pickup moves after its wave is finished, and the finished stop keeps its window');
+  RETURN NEXT ok(v_result->>'previous_status' = 'pickup_failed' AND v_result->>'status' = 'pickup_requested'
+    AND (SELECT status = 'pickup_requested' AND status_updated_at = workflow_now() FROM shipments WHERE id = v_pickup),
+    'and is open again, waiting for a wave');
+  RETURN NEXT ok((SELECT sa.action_data->>'previous_status' = 'pickup_failed' AND sa.action_data->>'status' = 'pickup_requested'
+    FROM shipment_actions sa WHERE sa.id = (v_result->>'shipment_action_id')::uuid), 'its history keeps both statuses');
+  RETURN NEXT is((SELECT string_agg(t.task_type_key || ' ' || t.status, ', ' ORDER BY t.task_type_key) FROM tasks t WHERE t.resource_id = v_pickup),
+    'dispatch_pickup_escalation_review open, dispatch_reschedule_pickup completed', 'the follow-up asking for a new window is done');
+  PERFORM pg_temp.act_as(v_ops);
+  RETURN NEXT ok(EXISTS (SELECT 1 FROM api.pickup_failures_list_v1() f WHERE f.shipment_id = v_pickup),
+    'an open review keeps the pickup among the failures');
+  PERFORM pg_temp.act_as(NULL);
+  UPDATE tasks SET status = 'canceled' WHERE resource_id = v_pickup AND status = 'open';
+  PERFORM pg_temp.act_as(v_ops);
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM api.pickup_failures_list_v1() f WHERE f.shipment_id = v_pickup),
+    'and without open follow-up it leaves the list');
+  UPDATE shipments SET status = 'pickup_failed' WHERE id = v_pickup AND client_id = v_client;
+  RETURN NEXT ok(EXISTS (SELECT 1 FROM api.pickup_failures_list_v1() f WHERE f.shipment_id = v_pickup AND jsonb_array_length(f.followup_tasks) = 2),
+    'a pickup that fails again is back, with its past follow-ups');
+  UPDATE shipments SET status = 'pickup_requested' WHERE id = v_pickup AND client_id = v_client;
+
+  -- Failed while a wave still holds it
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  PERFORM set_config('request.jwt.claim.role', 'service_role', true);
+  v_run := (create_pickup_wave_v1(jsonb_build_object('organization_id', v_org, 'shipment_ids', jsonb_build_array(v_pickup),
+    'planned_start_at', v_day + interval '8 hours', 'planned_end_at', v_day + interval '17 hours'))->>'route_run_id')::uuid;
+  UPDATE shipments SET status = 'pickup_failed' WHERE id = v_pickup AND client_id = v_client;
+  v_input := v_input || jsonb_build_object('idempotency_key', gen_random_uuid());
+  v_result := pg_temp.reschedule(v_ops, v_input || '{"dry_run":true}');
+  RETURN NEXT ok(v_result->>'status' = 'pickup_scheduled' AND (v_result->>'changed')::boolean
+    AND (SELECT status FROM shipments WHERE id = v_pickup) = 'pickup_failed', 'a preview shows the new status and writes nothing');
+  v_result := pg_temp.reschedule(v_ops, v_input);
+  RETURN NEXT ok((v_result->>'changed')::boolean AND (SELECT status FROM shipments WHERE id = v_pickup) = 'pickup_scheduled',
+    'the same window still opens a failed pickup, as scheduled in its wave');
 END;
 $$;
 

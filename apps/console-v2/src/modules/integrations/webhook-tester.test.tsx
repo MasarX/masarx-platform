@@ -30,6 +30,11 @@ import {
 const RECEIVER_READBACK_TEST_ADVANCE_MS = 2_000;
 const RECEIVER_READBACK_TEST_WINDOW_MS = 4_500;
 
+/** Opens the tab that posts to the real webhook receiver. */
+async function openRealTest(): Promise<void> {
+  fireEvent.click(await screen.findByRole('tab', { name: 'Send a real test' }));
+}
+
 describe('webhook-tester · derivation helpers', () => {
   it('resolves sample payloads from lookup metadata without hardcoded row ids', () => {
     expect(
@@ -166,13 +171,43 @@ describe('webhook-tester · derivation helpers', () => {
 });
 
 describe('webhook-tester · UI surface (market parity)', () => {
-  it('renders Request and Response inspector tabs', async () => {
+  it('splits the plugin check and the real test into two tabs', async () => {
     renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'] });
-    expect(await screen.findByRole('heading', { name: /Test webhook intake/i })).toBeInTheDocument();
-    expect(await screen.findByRole('tab', { name: /^request$/i })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /response/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Test webhook intake' })).toBeInTheDocument();
+    const pluginTab = await screen.findByRole('tab', { name: 'Check the plugin' });
+    expect(pluginTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Check the plugin' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Source token/)).not.toBeInTheDocument();
+
+    fireEvent.keyDown(pluginTab, { key: 'ArrowRight' });
+    expect(screen.getByRole('tab', { name: 'Send a real test' })).toHaveFocus();
+    expect(screen.getByRole('tabpanel', { name: 'Send a real test' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Plugin/)).not.toBeInTheDocument();
     expect(screen.getByText(/source token from Sources & tokens/i)).toBeInTheDocument();
     expect(screen.queryByText(/source token from Webhook sources/i)).not.toBeInTheDocument();
+  });
+
+  it('opens the real test for a source handoff without a plugin', async () => {
+    window.history.replaceState({}, '', '/integrations/webhook-tester?source_id=src_only');
+    try {
+      renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'] });
+      expect(await screen.findByRole('tab', { name: 'Send a real test' })).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      window.history.replaceState({}, '', '/integrations/webhook-tester');
+    }
+  });
+
+  it('copies the test as cURL with placeholders and never the typed token', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'] });
+    await openRealTest();
+    const typedToken = ['src', 'typed', 'value'].join('_');
+    fireEvent.change(screen.getByLabelText(/Source token/), { target: { value: typedToken } });
+    await user.click(screen.getByRole('button', { name: 'Copy as cURL' }));
+    const copied = await navigator.clipboard.readText();
+    expect(copied).toContain('curl -X POST');
+    expect(copied).toContain('<source-token>');
+    expect(copied).not.toContain(typedToken);
   });
 
   it('labels plugin diagnostics separately from real receiver intake', async () => {
@@ -181,6 +216,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
     expect(screen.queryByRole('button', { name: /^Run test$/i })).not.toBeInTheDocument();
     const replay = await screen.findByRole('button', { name: /^replay plugin check$/i });
     expect(replay).toBeDisabled();
+    await openRealTest();
     expect(screen.getByRole('button', { name: /Send receiver request/i })).toBeInTheDocument();
   });
 
@@ -470,9 +506,11 @@ describe('webhook-tester · UI surface (market parity)', () => {
       expect(await screen.findByTestId('webhook-tester-catalog-handoff')).toHaveTextContent('Approver Runtime Plugin');
       const runButton = await screen.findByRole('button', { name: /^Run plugin check/ });
       expect(runButton).toBeEnabled();
+      await openRealTest();
       expect(screen.getByRole('button', { name: /Send receiver request/i })).toBeDisabled();
+      await user.click(screen.getByRole('tab', { name: 'Check the plugin' }));
 
-      await user.click(runButton);
+      await user.click(screen.getByRole('button', { name: /^Run plugin check/ }));
 
       await waitFor(() => {
         expect(runSpy).toHaveBeenCalledWith('plg_approver_runtime', expect.anything());
@@ -549,6 +587,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       const sendButton = screen.getByRole('button', { name: /Send receiver request/i });
       expect(sendButton).toBeDisabled();
       await user.click(sendButton);
@@ -573,6 +612,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       const sendButton = screen.getByRole('button', { name: /Send receiver request/i });
       expect(sendButton).toBeDisabled();
       expect(screen.getByText(/Rotate or create a source token before sending a receiver POST/i)).toBeInTheDocument();
@@ -676,6 +716,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
       await waitFor(() => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
+      await openRealTest();
       expect(screen.getByText(/Sends this test data through the webhook receiver/i)).toBeInTheDocument();
 
       await user.clear(screen.getByLabelText(/Source token/i));
@@ -746,6 +787,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'retired-source-token' } });
       await user.click(screen.getByRole('button', { name: /Send receiver request/i }));
@@ -802,6 +844,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_001' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
@@ -885,6 +928,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_stale_guard' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
@@ -951,6 +995,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_pending' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
@@ -1010,6 +1055,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_nonterminal' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
@@ -1097,6 +1143,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_refresh' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
@@ -1193,6 +1240,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_no_shipment' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
@@ -1205,7 +1253,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
       });
       await waitFor(() => {
         const evidence = screen.getByLabelText('Receiver request evidence');
-        expect(within(evidence).getByText('Failed Missing Shipment Readback')).toBeInTheDocument();
+        expect(within(evidence).getByText('Failed, no shipment confirmed')).toBeInTheDocument();
         expect(
           within(evidence).getByText('Terminal shipment intake completed without shipment confirmation'),
         ).toBeInTheDocument();
@@ -1238,6 +1286,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'wrong-token' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
@@ -1307,6 +1356,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_hmac_failed' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
@@ -1408,6 +1458,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_mapping_failed' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
@@ -1482,6 +1533,7 @@ describe('webhook-tester · UI surface (market parity)', () => {
         expect(screen.getByLabelText(/Plugin/)).toBeInTheDocument();
       });
 
+      await openRealTest();
       await user.clear(screen.getByLabelText(/Source token/i));
       fireEvent.change(screen.getByLabelText(/Source token/i), { target: { value: 'src_test_token_failed_payload' } });
       await user.clear(screen.getByLabelText(/Idempotency key/i));
@@ -1502,14 +1554,5 @@ describe('webhook-tester · UI surface (market parity)', () => {
       backendSpy.mockRestore();
       seedModeSpy.mockRestore();
     }
-  });
-
-  it('switches between Request and Response panels', async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'] });
-    // Request panel is the default tab.
-    expect(await screen.findByTestId('inspector-request')).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: /response/i }));
-    await waitFor(() => expect(screen.getByTestId('inspector-response')).toBeInTheDocument());
   });
 });

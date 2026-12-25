@@ -21,8 +21,7 @@ describe('LabelsModule in Arabic', () => {
 
     const [title] = await screen.findAllByText(ar.platformLabels.labelsModule.titleAccent);
     expect(findUntranslated(title)).toEqual([]);
-    const [copy] = await screen.findAllByText(ar.platformLabels.labelsModule.targetNeutralPrintQueue);
-    expect(findUntranslated(copy)).toEqual([]);
+    expect(findUntranslated(screen.getByRole('tablist'))).toEqual([]);
   });
 
   it('shows the denied state in Arabic', async () => {

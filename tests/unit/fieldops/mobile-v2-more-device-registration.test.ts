@@ -87,6 +87,8 @@ type NodeProps = { readonly children?: React.ReactNode; readonly testID?: string
 function collectProps(node: React.ReactNode): NodeProps[] {
   if (Array.isArray(node)) return node.flatMap(collectProps);
   if (!React.isValidElement<NodeProps>(node)) return [];
+  // The account kit's rows are read as drawn.
+  if (typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return collectProps((node.type as (props: unknown) => React.ReactNode)(node.props));
   return [node.props, ...collectProps(node.props.children)];
 }
 
@@ -109,7 +111,6 @@ function renderMore(
     activeRole: "driver",
     availableRoles: ["driver"],
     onSelectRole: () => undefined,
-    capabilities: [],
     online: true,
     outbox: [],
     userName: "Test Driver",
@@ -167,7 +168,7 @@ describe("Mobile V2 More device registration", () => {
     const template = getStrings(resolveLocaleCode(locale)).more.readiness;
     expect(readinessText).toBe(template.replace("{status}", () => readinessLabel));
     if (locale === "en") {
-      expect(readinessText).toBe(`Readiness: ${readinessLabel}`);
+      expect(readinessText).toBe(`${readinessLabel}`);
     } else {
       expect(readinessText).not.toContain("Readiness");
       expect(readinessText).not.toContain("Driver shift did not confirm the open session");

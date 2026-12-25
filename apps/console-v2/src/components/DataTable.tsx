@@ -32,6 +32,7 @@
 // and renders the overlay nodes inside its wrapper.
 
 import {
+  isValidElement,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -43,6 +44,7 @@ import {
 } from 'react';
 import * as api from '@/lib/api';
 import { fill, useI18n, useT } from '@/lib/i18n';
+import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { usePhone } from '@/lib/usePhone';
 import { Icon } from '@/components/Icon';
 import { Chip } from '@/components/Chip';
@@ -50,6 +52,7 @@ import { StateView } from '@/components/StateView';
 import { buildDecisionTrailDrawerSpec, DecisionTrailDrawer } from '@/components/decisionTrail';
 import { normalizeConsoleHref } from '@/lib/legacy-hash-navigation';
 import { formatCapabilityTitle } from '@/lib/capabilities';
+import { localizedLookupLabel } from '@/lib/lookup-label';
 
 // ---------- Optional collaborator imports ----------
 // These collaborators are owned by sibling tasks. We import permissively so
@@ -170,6 +173,7 @@ export interface DataTableProps<T extends Record<string, unknown> = Record<strin
   emptyText?: string;
   viewKey?: string;
   legacyColumnKeyMap?: Record<string, string>;
+  /** The view the table opens with until this browser stores one under `viewKey`. */
   defaultView?: ViewSnapshot;
   virtualize?: boolean;
   searchKeys?: string[];
@@ -290,8 +294,14 @@ export function migrateViewStashColumnKeys(
   return changed ? { stash: { ...stash, views: nextViews }, changed: true } : { stash, changed: false };
 }
 
-function loadStash(key?: string, legacyColumnKeyMap?: Record<string, string>): ViewStash {
-  if (!key) return { views: { default: { name: 'Default' } }, activeViewId: 'default' };
+// `defaultView` seeds the default view only while nothing is stored; a stored view always wins.
+function loadStash(
+  key?: string,
+  legacyColumnKeyMap?: Record<string, string>,
+  defaultView?: ViewSnapshot
+): ViewStash {
+  const initial: ViewStash = { views: { default: { name: 'Default', ...defaultView } }, activeViewId: 'default' };
+  if (!key) return initial;
   try {
     const raw = JSON.parse(localStorage.getItem(viewStorageKey(key)) || 'null');
     if (raw?.views) {
@@ -312,7 +322,7 @@ function loadStash(key?: string, legacyColumnKeyMap?: Record<string, string>): V
   } catch {
     /* ignore */
   }
-  return { views: { default: { name: 'Default' } }, activeViewId: 'default' };
+  return initial;
 }
 
 function saveStash(key: string | undefined, value: ViewStash): void {
@@ -369,6 +379,39 @@ function getLookupRow(category: string, value: unknown): LookupEntry | null {
   }
 }
 
+// Keys that hold a name people use, in order; the first one a row fills names it.
+const ROW_NAME_KEYS = [
+  'tracking_number',
+  'tracking',
+  'awb',
+  'client_reference_number',
+  'reference_number',
+  'reference',
+  'display_name',
+  'provider_name',
+  'name',
+  'title',
+  'email',
+];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function firstFilled(row: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+// The words in rendered cell content; a Chip and similar components carry theirs in `label`.
+function nodeText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join('');
+  if (!isValidElement<{ children?: ReactNode; label?: ReactNode }>(node)) return '';
+  return nodeText(node.props.children ?? node.props.label);
+}
+
 function isInteractiveRowTarget(target: HTMLElement): boolean {
   if (target.closest('input,button,a,select,textarea,.dt-row-actions')) return true;
 
@@ -394,7 +437,7 @@ function humanizeLookupValue(value: unknown): string {
 }
 
 function ChipFromLookup({ category, value }: { category: string; value: unknown }): ReactNode {
-  const t = useT();
+  const { t, locale } = useI18n();
   if (value == null) return <span className="mono">—</span>;
   const row = getLookupRow(category, value);
   if (!row) {
@@ -419,7 +462,7 @@ function ChipFromLookup({ category, value }: { category: string; value: unknown 
     | 'neutral'
     | 'ink'
     | undefined) ?? 'neutral';
-  return <Chip label={row.label} kind={tone} size="xs" />;
+  return <Chip label={localizedLookupLabel(category, row, locale)} kind={tone} size="xs" />;
 }
 
 // ---------- CSV export helpers (port of exportSelectionCsv + table exportCsv) ----------
@@ -492,6 +535,8 @@ export function phoneSlots(
   return slots;
 }
 
+const DOUBLE_CLICK_MS = 250;
+
 export function DataTable<T extends Record<string, unknown> = Record<string, unknown>>(
   props: DataTableProps<T>
 ) {
@@ -516,7 +561,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     rowDeepLink,
   } = props;
 
-  const { dir: textDirection, fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
+  const { dir: textDirection, locale, fmtCurrency, fmtDateTime, fmtNumber, t, tCount } = useI18n();
   // The default view keeps its stored English seed name; show it in the active language.
   const viewName = (id: string, v: { name?: string }) => (id === 'default' ? t('shell.table.defaultView') : v.name || id);
   const { hasCapability } = useIdentity();
@@ -538,13 +583,15 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const palette = usePaletteImpl();
 
   // ---------- State init from stash (one-time) ----------
+  // Callers pass `defaultView` inline, so keep the first one: a new object each render must not reload the stash.
+  const [firstDefaultView] = useState(defaultView);
   const initialStash = useMemo<ViewStash>(
-    () => loadStash(viewKey, legacyColumnKeyMap),
-    [viewKey, legacyColumnKeyMap]
+    () => loadStash(viewKey, legacyColumnKeyMap, firstDefaultView),
+    [viewKey, legacyColumnKeyMap, firstDefaultView]
   );
   const initialActiveViewId = initialStash.activeViewId || 'default';
   const initialView: ViewSnapshot =
-    initialStash.views?.[initialActiveViewId] ?? defaultView ?? {};
+    initialStash.views?.[initialActiveViewId] ?? firstDefaultView ?? {};
 
   const [activeViewId, setActiveViewId] = useState<string>(initialActiveViewId);
   const [columns, setColumns] = useState<Array<DataTableColumn<T>>>(() =>
@@ -628,8 +675,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   // ---------- View management helpers ----------
   const getViews = useCallback((): Record<string, ViewSnapshot> => {
-    return loadStash(viewKey, legacyColumnKeyMap).views || { default: { name: 'Default' } };
-  }, [viewKey, legacyColumnKeyMap]);
+    return loadStash(viewKey, legacyColumnKeyMap, firstDefaultView).views || { default: { name: 'Default' } };
+  }, [viewKey, legacyColumnKeyMap, firstDefaultView]);
 
   const getActiveView = useCallback((): ViewSnapshot => {
     return getViews()[activeViewId] || { name: 'Default' };
@@ -802,34 +849,11 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     [getViews, applyFilters, rows, activeViewId, filters]
   );
 
-  const displayReferenceForRow = useCallback((row: T): string | null => {
-    const source = row as Record<string, unknown>;
-    const keys = [
-      'tracking_number',
-      'tracking',
-      'awb',
-      'client_reference_number',
-      'reference_number',
-      'reference',
-      'display_name',
-      'provider_name',
-      'name',
-      'title',
-      'email',
-      'slug',
-      'code',
-      'key',
-      'label',
-      'provider_id',
-      'operation_name',
-    ];
-    for (const key of keys) {
-      const value = source[key];
-      if (typeof value === 'string' && value.trim()) return value.trim();
-      if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-    }
-    return null;
-  }, []);
+  const displayReferenceForRow = useCallback(
+    (row: T): string | null =>
+      firstFilled(row, [...ROW_NAME_KEYS, 'slug', 'code', 'key', 'label', 'provider_id', 'operation_name']),
+    []
+  );
 
   // ---------- Universal default actions (must be appended after caller's) ----------
 
@@ -1266,6 +1290,10 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     }
   }
 
+  // The latest row click; a waiting row opens only while its own click is still the latest.
+  const latestRowClick = useRef(0);
+  const scheduleTimeout = useUnmountTimeouts();
+
   function startInlineEdit(col: DataTableColumn<T>, row: T) {
     if (!col.editable || !onCellEdit) return;
     if (col.lookup) {
@@ -1376,6 +1404,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           isEditableCell
             ? (e) => {
                 e.stopPropagation();
+                latestRowClick.current += 1;
                 startInlineEdit(c, r);
               }
             : undefined
@@ -1398,15 +1427,19 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     return m;
   }
 
-  function formatGroupKey(colKey: string, key: unknown): string {
-    const col = columns.find((c) => c.key === colKey);
-    if (col?.lookup) {
-      const row = getLookupRow(col.lookup, key);
-      // Loud-on-missing: surface the gap in the group header so the
-      // operator can see the un-seeded value.
-      return row?.label ?? `${col.lookup}/${String(key)} (missing)`;
-    }
-    return String(key);
+  // The caller's current label, so chips and group headers follow a language switch.
+  function columnLabel(key: string): string {
+    return latestColumnByKey.get(key)?.label || humanizeLookupValue(key);
+  }
+
+  // The text the grouped cells show, from any row in the group.
+  function formatGroupKey(colKey: string, key: unknown, sample: T): string {
+    const col = latestColumnByKey.get(colKey);
+    const shown = col?.searchText?.(sample);
+    if (shown) return shown;
+    if (!col?.lookup) return String(key);
+    const row = getLookupRow(col.lookup, key);
+    return row ? localizedLookupLabel(col.lookup, row, locale) : humanizeLookupValue(key);
   }
 
   function formatAgg(v: number, col: DataTableColumn<T>): string {
@@ -1537,14 +1570,14 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         )}
         {ibtn(
           'sort',
-          sort ? fill(t('shell.table.sortActive'), { key: sort, dir: sortDir === 'asc' ? '↑' : '↓' }) : t('shell.table.sort'),
+          sort ? fill(t('shell.table.sortActive'), { key: columnLabel(sort), dir: sortDir === 'asc' ? '↑' : '↓' }) : t('shell.table.sort'),
           !!sort,
           openSortMenu,
           t('shell.table.sort')
         )}
         {ibtn(
           'layers',
-          groupBy ? fill(t('shell.table.groupBy'), { label: groupBy }) : t('shell.table.group'),
+          groupBy ? fill(t('shell.table.groupBy'), { label: columnLabel(groupBy) }) : t('shell.table.group'),
           !!groupBy,
           openGroupMenu,
           t('shell.table.group')
@@ -1582,10 +1615,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     return (
       <div className="dt-filters" style={{ display: 'flex' }}>
         {filterEntries.map(([k, f]) => {
-          const col = columns.find((c) => c.key === k);
           return (
             <span key={k} className="chip chip--info">
-              <span>{`${col?.label || k}: `}</span>
+              <span>{`${columnLabel(k)}: `}</span>
               <span className="mono">{String(f.value)}</span>
               <button
                 type="button"
@@ -1606,7 +1638,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         })}
         {sort ? (
           <span className="chip">
-            <span>{fill(t('shell.table.sortChip'), { key: sort, dir: sortDir === 'asc' ? '↑' : '↓' })}</span>
+            <span>{fill(t('shell.table.sortChip'), { key: columnLabel(sort), dir: sortDir === 'asc' ? '↑' : '↓' })}</span>
             <button
               type="button"
               className="chip-clear"
@@ -1619,7 +1651,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         ) : null}
         {groupBy ? (
           <span className="chip">
-            <span>{fill(t('shell.table.groupChip'), { key: groupBy })}</span>
+            <span>{fill(t('shell.table.groupChip'), { key: columnLabel(groupBy) })}</span>
             <button
               type="button"
               className="chip-clear"
@@ -1761,6 +1793,27 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   // ---------- Render: a single row ----------
 
+  // The row's own name, else the first text it shows, for screen readers; never an internal id it does not show.
+  function rowName(r: T, cols: Array<DataTableColumn<T>>): string | null {
+    const own = firstFilled(r, ROW_NAME_KEYS);
+    if (own) return own;
+    for (const c of cols) {
+      const row = c.lookup && !c.render && !formatters[c.key] ? getLookupRow(c.lookup, r[c.key]) : null;
+      const shown = row
+        ? localizedLookupLabel(c.lookup!, row, locale)
+        : c.searchText?.(r) || nodeText(renderCellContent(c, r));
+      const text = shown.replace(/\s+/g, ' ').trim();
+      if (/[\p{L}\p{N}]/u.test(text) && !UUID.test(text)) return text;
+    }
+    return null;
+  }
+
+  function openRowLabel(r: T, cols: Array<DataTableColumn<T>>): string {
+    const name = rowName(r, cols) ?? t('shell.table.record');
+    const kind = entityKind ? t(`shell.table.entity.${entityKind}`, '') : '';
+    return kind ? fill(t('shell.table.openRow'), { kind, id: name }) : fill(t('shell.table.openNamed'), { name });
+  }
+
   function renderRow(r: T, i: number, cols: Array<DataTableColumn<T>>): ReactNode {
     const k = rowKeyOf(r, i);
     const slots = phoneRows ? phoneSlots(cols) : null;
@@ -1768,18 +1821,28 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       .filter(Boolean)
       .join(' ');
     const canOpenRow = typeof onRowClick === 'function';
-    const rowLabel = displayReferenceForRow(r) ?? k;
     return (
       <tr
         key={k}
         role={role('row')}
         className={trClass || undefined}
         tabIndex={canOpenRow ? 0 : undefined}
-        aria-label={canOpenRow ? fill(t('shell.table.openRow'), { kind: entityKind ?? t('shell.table.record'), id: rowLabel }) : undefined}
+        aria-label={canOpenRow ? openRowLabel(r, cols) : undefined}
         onClick={(e) => {
           // Mirror the demo guard: don't trigger row-click on form/action interactions.
           const target = e.target as HTMLElement;
           if (isInteractiveRowTarget(target)) return;
+          latestRowClick.current += 1;
+          // A double-click edits these cells, so wait for it before the row opens over the table.
+          if (!phoneRows && target.closest('td.is-editable')) {
+            const click = latestRowClick.current;
+            if (e.detail < 2) {
+              scheduleTimeout(() => {
+                if (latestRowClick.current === click) onRowClick?.(r);
+              }, DOUBLE_CLICK_MS);
+            }
+            return;
+          }
           onRowClick?.(r);
         }}
         onKeyDown={
@@ -1887,87 +1950,89 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
             data-group-key={String(key)}
           >
             <td role={role('cell')} colSpan={colCount}>
-              <button
-                type="button"
-                className="dt-group-toggle"
-                aria-label={collapsed ? t('shell.table.expandGroup') : t('shell.table.collapseGroup')}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setCollapsedGroups((prev) => {
-                    const next = new Set(prev);
-                    if (collapsed) next.delete(String(key));
-                    else next.add(String(key));
-                    return next;
-                  });
-                }}
-              >
-                {collapsed ? '▸' : '▾'}
-              </button>
-              {allowSelection ? (
-                <input
-                  type="checkbox"
-                  aria-label={t('shell.table.selectGroup')}
-                  className="dt-group-check"
-                  checked={allSelectedInGroup}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => {
-                    setSelected((prev) => {
+              <div className="dt-group-cell">
+                <button
+                  type="button"
+                  className="dt-group-toggle"
+                  aria-label={collapsed ? t('shell.table.expandGroup') : t('shell.table.collapseGroup')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCollapsedGroups((prev) => {
                       const next = new Set(prev);
-                      if (e.target.checked) {
-                        group.forEach((r) =>
-                          next.add(rowKeyOf(r, processed.indexOf(r)))
-                        );
-                      } else {
-                        group.forEach((r) =>
-                          next.delete(rowKeyOf(r, processed.indexOf(r)))
-                        );
-                      }
+                      if (collapsed) next.delete(String(key));
+                      else next.add(String(key));
                       return next;
                     });
                   }}
-                />
-              ) : null}
-              <span className="dt-group-name">
-                <span
-                  style={{
-                    color: 'var(--ink-3)',
-                    fontSize: '11px',
-                    marginRight: '6px',
-                  }}
                 >
-                  {groupBy}
+                  {collapsed ? '▸' : '▾'}
+                </button>
+                {allowSelection ? (
+                  <input
+                    type="checkbox"
+                    aria-label={t('shell.table.selectGroup')}
+                    className="dt-group-check"
+                    checked={allSelectedInGroup}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      setSelected((prev) => {
+                        const next = new Set(prev);
+                        if (e.target.checked) {
+                          group.forEach((r) =>
+                            next.add(rowKeyOf(r, processed.indexOf(r)))
+                          );
+                        } else {
+                          group.forEach((r) =>
+                            next.delete(rowKeyOf(r, processed.indexOf(r)))
+                          );
+                        }
+                        return next;
+                      });
+                    }}
+                  />
+                ) : null}
+                <span className="dt-group-name">
+                  <span
+                    style={{
+                      color: 'var(--ink-3)',
+                      fontSize: '11px',
+                      marginInlineEnd: '6px',
+                    }}
+                  >
+                    {columnLabel(groupBy)}
+                  </span>
+                  <span className="mono" style={{ fontWeight: 600 }}>
+                    {formatGroupKey(groupBy, key, group[0]!)}
+                  </span>
                 </span>
-                <span className="mono" style={{ fontWeight: 600 }}>
-                  {formatGroupKey(groupBy, key)}
-                </span>
-              </span>
-              <button
-                type="button"
-                className="dt-group-agg mono"
-                title={t('shell.table.cycleAgg')}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setGroupAggMode((m) =>
-                    m === 'count' ? 'sum' : m === 'sum' ? 'avg' : 'count'
-                  );
-                }}
-              >
-                {aggLabel}
-              </button>
-              <div style={{ flex: 1 }} />
-              {groupActions.length ? (
                 <button
                   type="button"
-                  className="dt-group-menu"
-                  title={t('shell.table.groupActions')}
+                  className="dt-group-agg mono"
+                  title={t('shell.table.cycleAgg')}
                   onClick={(e) => {
                     e.stopPropagation();
-                    openGroupActionsMenu(key, group);
+                    setGroupAggMode((m) =>
+                      m === 'count' ? 'sum' : m === 'sum' ? 'avg' : 'count'
+                    );
                   }}
                 >
-                  ⋯
+                  {aggLabel}
                 </button>
-              ) : null}
+                <div style={{ flex: 1 }} />
+                {groupActions.length ? (
+                  <button
+                    type="button"
+                    className="dt-group-menu"
+                    title={t('shell.table.groupActions')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openGroupActionsMenu(key, group);
+                    }}
+                  >
+                    ⋯
+                  </button>
+                ) : null}
+              </div>
             </td>
           </tr>
         );

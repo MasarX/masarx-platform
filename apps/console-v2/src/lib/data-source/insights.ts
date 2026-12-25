@@ -41,6 +41,48 @@ export async function dashboardWorkCounts(resources: string[]): Promise<Array<{ 
   });
 }
 
+// ----------- Figures of a period (Home and Dispatch) -----------
+export interface PeriodFigure {
+  key: string;
+  value: number;
+  /** The same count for the period just before; absent for a figure of now. */
+  previous?: number;
+}
+export interface PeriodFigures {
+  figures: PeriodFigure[];
+  /** Runs by status: open ones plus those finished in the period; null without access to runs. */
+  route_runs: Record<string, number> | null;
+}
+
+export async function dashboardPeriodFigures(minutes: number, organizationId?: string | null): Promise<PeriodFigures> {
+  const live = await liveRpc<Partial<PeriodFigures>>('ui_dashboard_period_figures_v1', {
+    p_window_minutes: minutes,
+    p_organization_id: organizationId || null,
+  });
+  if (live) {
+    if (!Array.isArray(live.data?.figures)) throw new Error('ui_dashboard_period_figures_v1 returned no figures');
+    return { figures: live.data.figures, route_runs: live.data.route_runs ?? null };
+  }
+
+  await sleep(20);
+  const days = minutes / 1440;
+  const sample = (perDay: number) => Math.round(perDay * days);
+  const runs = seed.route_runs as Array<{ status: string }>;
+  const byStatus: Record<string, number> = {};
+  for (const run of runs) byStatus[run.status] = (byStatus[run.status] ?? 0) + 1;
+  return {
+    figures: [
+      { key: 'shipments_created', value: sample(312), previous: sample(296) },
+      { key: 'shipments_delivered', value: sample(284), previous: sample(271) },
+      { key: 'delivery_problems', value: sample(14), previous: sample(17) },
+      { key: 'runs_completed', value: sample(22), previous: sample(21) },
+      { key: 'out_for_delivery_now', value: 38 },
+      { key: 'runs_on_the_road_now', value: byStatus.in_progress ?? 0 },
+    ],
+    route_runs: { ...byStatus, ...(days >= 1 ? { completed: (byStatus.completed ?? 0) + sample(22) } : {}) },
+  };
+}
+
 // ----------- Dashboard projection (mirrors a planned api.ui_resource_metrics_v1('dashboard_kpis')) -----------
 export async function dashboardKpis(): Promise<
   Array<{ label: string; key: string; value: number | string; delta?: string; tone?: string; spark?: number[] }>

@@ -52,6 +52,7 @@ import {
   type WorkflowRunDomainEvent,
 } from '@/modules/workflows/workflow-run-context';
 import { SeamLine } from './_shared';
+import { waitingLabel } from './_time';
 
 // Phase G1 (Wave 6) / W17-1 — schema-drift alignment per
 // `__audit__/SCHEMA-DRIFT/FINANCE.md` §11 (CodEntryRow):
@@ -222,6 +223,7 @@ function codEntryLifecycle(status: unknown): CodEntryLifecycleMetadata | null {
 // Summary tiles that filter the reconciliation rows, synced to `?kpi=` (#2580).
 // A UI filter over the loaded rows; totals still come from the summary RPC.
 const COD_KPI_PARAM = 'kpi';
+const COD_SETTLEMENT_TEMPLATE_KEY = 'cod_driver_shift_settlement_v2';
 const COD_KPI_FILTERS = ['unremitted', 'variance', 'over_sla'] as const;
 type CodKpiFilter = (typeof COD_KPI_FILTERS)[number];
 function parseCodKpiFilter(value: string | null): CodKpiFilter | null {
@@ -231,7 +233,8 @@ function parseCodKpiFilter(value: string | null): CodKpiFilter | null {
 export function CodModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.COD_READ);
-  const { t, tCount, fmtCurrency, fmtNumber } = useI18n();
+  const canCloseShift = useCapability(CAP.FINANCE_WRITE);
+  const { t, tCount, fmtCurrency, fmtNumber, fmtDateTime } = useI18n();
   const identity = useIdentity();
   const { scope } = identity;
   const activeTenantId = scope.tenant?.id ?? identity.currentTenantId();
@@ -277,7 +280,7 @@ export function CodModule() {
   const startWorkflowRun = useStartWorkflowRun();
   const remittanceMutation = useRecordCodRemittance();
   const adjustmentMutation = useAdjustCodCollection();
-  const codSettlementWorkflowTemplateId = api.resolve_workflow_template_id_v1('cod_driver_shift_settlement_v2');
+  const codSettlementWorkflowTemplateId = api.resolve_workflow_template_id_v1(COD_SETTLEMENT_TEMPLATE_KEY);
 
   // W56-B-2 closure (F6) — `api.seed.codEntries()` migrated to canonical
   // `useResourceList<CodEntryRow>('cod_entries')`. The registry entry +
@@ -293,10 +296,27 @@ export function CodModule() {
   const settlementWorkflowRunGuardQuery = useCompleteResourceList<WorkflowRunGuardRow>(
     'workflow_run_directory',
     codSettlementWorkflowTemplateId ? { filter: { workflow_template_id: codSettlementWorkflowTemplateId } } : undefined,
-    { enabled: canRead && Boolean(activeTenantId) && Boolean(codSettlementWorkflowTemplateId), retry: false },
+    {
+      // The live id replaces the key once it loads. Filtering by the key itself fails.
+      enabled: canRead && Boolean(activeTenantId) && Boolean(codSettlementWorkflowTemplateId)
+        && codSettlementWorkflowTemplateId !== COD_SETTLEMENT_TEMPLATE_KEY,
+      retry: false,
+    },
   );
   const codSummaryQuery = useCodSummary({ organization_id: activeTenantId });
-  const rawEntries = codEntriesQuery.data?.rows;
+  // `shift` groups the list: one driver's cash for one collection day, as the settlement counts it.
+  const rawEntries = useMemo(
+    () =>
+      codEntriesQuery.data?.rows.map((row) => ({
+        ...row,
+        shift: `${driverOf(row) || t('financeUi.cod.noDriver')} · ${
+          row.collected_at
+            ? fmtDateTime(row.collected_at, { day: 'numeric', month: 'short', year: 'numeric' })
+            : t('financeUi.cod.notCollected')
+        }`,
+      })),
+    [codEntriesQuery.data?.rows, t, fmtDateTime],
+  );
   const isLoading = codEntriesQuery.isLoading;
   const blockingSettlementByCodEntryId = useMemo(() => {
     const map = new Map<string, SettlementBatchGuardRow>();
@@ -602,7 +622,7 @@ export function CodModule() {
     let latestRun: WorkflowRunContextRecord | null = {
       id: runId,
       workflow_status: 'pending',
-      workflow_template_key: 'cod_driver_shift_settlement_v2',
+      workflow_template_key: COD_SETTLEMENT_TEMPLATE_KEY,
     };
     let latestEvents: WorkflowRunDomainEvent[] = [];
     try {
@@ -750,7 +770,7 @@ export function CodModule() {
               ? ` ${tCount('cod.bulkSettlement.skippedRows', skipped.length)}`
               : ''}
           </p>
-          <div className="card mono" style={{ fontSize: '11px', lineHeight: 1.6, marginTop: 10 }}>
+          <div className="card mono" style={{ direction: 'inherit', fontSize: '11px', lineHeight: 1.6, marginTop: 10 }}>
             {eligible.slice(0, 5).map((row) => (
               <SeamLine
                 key={row.id}
@@ -1172,6 +1192,23 @@ export function CodModule() {
       render: (_raw, row) => driverOf(row) || '—',
     },
     {
+      key: 'aging',
+      label: t('financeUi.cod.waiting'),
+      sortable: false,
+      render: (_raw: unknown, row: CodEntryRow): ReactNode => {
+        const anchor = row.collected_at ?? row.created_at;
+        const label = anchor ? waitingLabel(anchor, now, fmtNumber) : null;
+        if (!label) return null;
+        const title = fill(t('cod.agingTitle'), { age: label, hours: String(handoverSlaHours) });
+        // `suppress_aging_chip` in the status lookup turns the SLA tone off. Cash still with
+        // the driver keeps its plain waiting time; settled rows are not waiting for anything.
+        if (codEntryLifecycle(statusOf(row))?.suppress_aging_chip === true) {
+          return outstandingRemittanceOf(row) > 0 ? <bdi title={title}>{label}</bdi> : null;
+        }
+        return <Chip label={label} kind={ageOf(row)?.tone} size="xs" title={title} />;
+      },
+    },
+    {
       key: 'metadata.expected',
       label: t('cod.columns.expected'),
       align: 'right',
@@ -1210,31 +1247,9 @@ export function CodModule() {
       lookup: 'cod_entry_status',
       render: (_raw, row) => codStatusLabel(statusOf(row), t),
     },
-    {
-      key: 'aging',
-      label: t('cod.columns.aging'),
-      sortable: false,
-      render: (_raw: unknown, row: CodEntryRow): ReactNode => {
-        // W58-Finance+Support REDO closure: aging-chip suppression resolves
-        // through canonical `cod_entry_status.metadata.suppress_aging_chip`
-        // (replaces inline `s === 'collected' || s === 'remitted' ||
-        // s === 'handed_over'` literal disjunction).
-        if (codEntryLifecycle(statusOf(row))?.suppress_aging_chip === true) {
-          return null;
-        }
-        const a = ageOf(row);
-        if (!a) return null;
-        return (
-          <Chip
-            label={a.label}
-            kind={a.tone}
-            size="xs"
-            title={fill(t('cod.agingTitle'), { age: a.label, hours: String(handoverSlaHours) })}
-          />
-        );
-      },
-    },
     { key: 'collected_at', label: t('cod.columns.collectedAt'), format: 'datetime', sortable: true },
+    // Offered in the group menu; the group header shows it, so the column starts hidden.
+    { key: 'shift', label: t('financeUi.cod.shift'), type: 'select', hidden: true },
   ];
 
   const pills: ReactNode[] = [
@@ -1349,6 +1364,23 @@ export function CodModule() {
           }}
           onRowClick={openShipment}
           rowDeepLink={(r) => `/operate/shipments?focus=${encodeURIComponent(trackingOf(r))}`}
+          defaultView={{ groupBy: 'shift' }}
+          groupActions={
+            canCloseShift
+              ? [
+                  {
+                    label: t('cod.actions.recordCashierCounts'),
+                    icon: 'check',
+                    onClick: (shiftRows) => openBulkCashierCountModal(shiftRows),
+                  },
+                  {
+                    label: t('cod.actions.startSettlement'),
+                    icon: 'alert',
+                    onClick: (shiftRows) => openBulkSettlementWorkflowModal(shiftRows),
+                  },
+                ]
+              : undefined
+          }
           // COD closeout writes are routed through canonical browser-safe
           // API-schema wrappers. Local-state-only reconcile simulations stay
           // absent.

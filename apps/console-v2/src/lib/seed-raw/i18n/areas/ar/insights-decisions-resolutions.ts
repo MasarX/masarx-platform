@@ -9,13 +9,14 @@ const messages: CatalogShape<typeof English> = {
       category: 'الفئة',
       resource: 'المورد',
       id: 'المعرّف',
-      scope: 'النطاق',
+      outcome: 'الاختيار',
+      scope: 'المستوى المقرِّر',
       resolution: 'الحسم',
     },
     actions: {
-      openTrail: 'فتح مسار القرار',
+      openTrail: 'عرض السبب',
       openActivityHistory: 'فتح سجل النشاط',
-      openScopeLadder: 'فتح سلّم النطاق',
+      openScopeLadder: 'فتح الإعداد',
     },
     drawer: {
       title: 'قرار · {id}',
@@ -31,6 +32,8 @@ const messages: CatalogShape<typeof English> = {
       policySource: 'مصدر السياسة: {value}',
       policyVersion: 'إصدار السياسة: {value}',
       age: 'العمر: {value}',
+      levelsHeading: 'الإعدادات وراء القرار',
+      dataHeading: 'البيانات المستخدمة',
       recorded: 'مسجّل',
     },
     pills: {
@@ -66,19 +69,40 @@ const messages: CatalogShape<typeof English> = {
       deniedHint: 'ليست لديك صلاحية عرض سجل القرارات ({capability}).',
       errorHint: 'تعذّر تحميل نشاط القرارات.',
       loadingHint: 'جارٍ تحميل سجل القرارات…',
+      emptyHint: 'لا توجد قرارات مطابقة. اختر مدة أطول أو فئة أخرى أو مستوى آخر.',
     },
   },
   insightsResolutions: {
     columns: {
       when: 'الوقت',
-      category: 'الفئة',
-      winner: 'النطاق الفائز',
+      category: 'الإعداد',
+      value: 'القيمة المستخدمة',
+      winner: 'المصدر',
+      replaced: 'حلّت محل',
       levels: 'المستويات',
       overrides: 'التجاوزات',
       resolution: 'الحسم',
     },
     drawer: {
-      hint: 'تتبّع سلّم النطاق. النطاق الفائز مميّز بالشريط الأخضر.',
+      hint: 'الشريط الأخضر يحدد المستوى المستخدم.',
+      value: 'القيمة المستخدمة: {value}',
+      cameFrom: 'المصدر: {value}',
+      replaced: 'حلّت محل: {value}',
+      version: 'الإصدار: {value}',
+      decidedAt: 'الوقت: {value}',
+      levels: 'المستويات التي فُحصت: {levels} · التجاوزات: {overrides}',
+      levelsHeading: 'المستويات',
+      noLevels: 'لم تُسجّل المستويات لهذا السجل.',
+    },
+    value: {
+      versionOnly: 'الإصدار {version}',
+    },
+    actions: {
+      openSetting: 'فتح الإعداد',
+    },
+    categoryFilter: {
+      label: 'الإعداد: {name}',
+      clear: 'عرض كل الإعدادات',
     },
     pills: {
       source: 'سجل قرارات السياسة',
@@ -102,6 +126,7 @@ const messages: CatalogShape<typeof English> = {
       deniedHint: 'ليست لديك صلاحية عرض سجل حسم الإعدادات ({capability}).',
       errorHint: 'تعذّر تحميل سجل حسم الإعدادات.',
       loadingHint: 'جارٍ تحميل سجل حسم الإعدادات…',
+      emptyHint: 'لم يُقرأ أي إعداد هنا ضمن هذا النطاق الزمني. اختر مدة أطول أو مستوى آخر.',
     },
   },
 };

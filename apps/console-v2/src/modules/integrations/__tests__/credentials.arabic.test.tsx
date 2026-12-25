@@ -9,6 +9,7 @@ import * as apiMod from '@/lib/api';
 import * as toastStore from '@/components/toastStore';
 import { englishT, fill } from '@/lib/i18n';
 import type { ListResult } from '@/types/domain';
+import arScreens from '@/lib/seed-raw/i18n/areas/ar/integrations-intake-screens';
 import ar from '@/lib/seed-raw/i18n/areas/ar/integrations-credentials';
 import arShell from '@/lib/seed-raw/i18n/areas/ar/shell';
 
@@ -47,8 +48,8 @@ describe('CredentialsModule in Arabic', () => {
 
     const [title] = await screen.findAllByText(ar.integrationsCredentials.credentialsModule.titleAccent);
     expect(findUntranslated(title)).toEqual([]);
-    const [copy] = await screen.findAllByText(ar.integrationsCredentials.credentialsModule.providerCredentialVault);
-    expect(findUntranslated(copy)).toEqual([]);
+    const tabs = await screen.findByRole('tablist', { name: arScreens.intakeScreens.credentials.tabsLabel });
+    expect(findUntranslated(tabs)).toEqual([]);
   });
 
   it('shows the denied state in Arabic', async () => {

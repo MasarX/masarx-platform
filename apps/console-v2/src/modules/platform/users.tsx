@@ -40,16 +40,16 @@ import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { Button } from '@/components/Button';
 import { Drawer } from '@/components/Drawer';
-import { Chip } from '@/components/Chip';
+import { Chip, type ChipKind } from '@/components/Chip';
 import { RoleName } from '@/components/RoleName';
-import { KPICard } from '@/components/KPICard';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { CapabilityEvalDrilldown } from '@/components/CapabilityEvalDrilldown';
 import { UserDevicesList } from '@/components/UserDevicesList';
 import { SessionsList } from '@/components/SessionsList';
 import { useModal } from '@/hooks/useOverlay';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { CAP } from '@/lib/capabilities';
+import { CAP, formatCapabilityLabel } from '@/lib/capabilities';
+import { catalogLabel } from '@/lib/decision-labels';
 import {
   useCompleteResourceList,
   useResourceList,
@@ -71,6 +71,8 @@ import { readAuthorizedTenantOrganizationOverride } from '@/lib/scope-url';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { fill, fillNodes, useFmtFields, useI18n, type Translate } from '@/lib/i18n';
 import { formatRoleName, roleDisplayName } from '@masarx/config';
+import { roleLabel } from './role-labels';
+import { settingLevel } from './setting-labels';
 
 // Canonical user projection — mirrors public.users column shape (only the
 // columns surfaced to the operator UI; the production projection includes
@@ -129,14 +131,55 @@ export interface UserDirectoryRow extends Record<string, unknown> {
 // The table role chip still renders the immutable users.user_type lookup, while
 // grant/invite choices come from tenant RBAC roles through
 // ui_list_tenant_invitable_roles_v1.
-function userColumns(t: Translate): DataTableColumn<UserRow>[] {
+function userStatusLabel(value: unknown, t: Translate): string {
+  return (
+    catalogLabel(t, 'platformUsers.status', value) ??
+    lookupRow('user_status', String(value ?? ''))?.label ??
+    String(value ?? '')
+  );
+}
+
+const ACTIVE_FILTER_STYLE = { background: 'var(--accent-soft)', color: 'var(--accent-ink)' } as const;
+
+function UserStatusChip({ value }: { value: unknown }) {
+  const { t } = useI18n();
+  const tone = lookupRow('user_status', String(value ?? ''))?.tone as ChipKind | undefined;
+  return <Chip size="xs" kind={tone ?? 'neutral'} label={userStatusLabel(value, t) || '—'} />;
+}
+
+function userColumns(t: Translate, locale: string): DataTableColumn<UserRow>[] {
   return [
     { key: 'full_name', label: t('platformUsers.usersModule.name'), sortable: true, filterable: true },
     { key: 'email', label: t('platformUsers.usersModule.email'), mono: true, sortable: true, filterable: true },
-    { key: 'user_type', label: t('platformUsers.usersModule.role'), sortable: true, filterable: true, lookup: 'user_type' },
-    { key: 'access_scope_type', label: t('platformUsers.usersModule.scope'), sortable: true, filterable: true },
-    { key: 'access_scope_id', label: t('platformUsers.usersModule.scopeId'), mono: true, sortable: true, filterable: true },
-    { key: 'status', label: t('platformUsers.usersModule.status'), sortable: true, filterable: true, lookup: 'user_status' },
+    { key: 'user_type', label: t('platformUsers.usersModule.role'), sortable: true, filterable: true, lookup: 'user_type',
+      searchText: (row) => roleLabel({ key: row.user_type }, t, locale),
+      render: (raw) => (
+        <Chip
+          size="xs"
+          kind={(lookupRow('user_type', String(raw ?? ''))?.tone as ChipKind | undefined) ?? 'neutral'}
+          label={raw ? roleLabel({ key: String(raw) }, t, locale) : '—'}
+        />
+      ),
+    },
+    {
+      key: 'access_scope_type',
+      label: t('platformUsers.usersModule.scope'),
+      sortable: true,
+      filterable: true,
+      searchText: (row) => (row.access_scope_type ? settingLevel(String(row.access_scope_type ?? ''), t) : ''),
+      render: (raw) => (raw ? settingLevel(String(raw ?? ''), t) : '—'),
+    },
+    // The record shows the ID; the list can show it from Columns.
+    { key: 'access_scope_id', label: t('platformUsers.usersModule.scopeId'), mono: true, sortable: true, filterable: true, hidden: true },
+    {
+      key: 'status',
+      label: t('platformUsers.usersModule.status'),
+      sortable: true,
+      filterable: true,
+      lookup: 'user_status',
+      searchText: (row) => userStatusLabel(row.status, t),
+      render: (raw) => <UserStatusChip value={raw} />,
+    },
     { key: 'last_login_at', label: t('platformUsers.usersModule.lastLogin'), format: 'datetime', sortable: true },
     { key: 'created_at', label: t('platformUsers.usersModule.created'), format: 'datetime', sortable: true },
   ];
@@ -328,13 +371,6 @@ function usersReadErrorMessage(reason: unknown, t: Translate): string {
     : t('platformUsers.usersModule.userListCouldNotLoad');
 }
 
-function formatSecurityActionTimestamp(value: string | null | undefined, t: Translate): string {
-  if (!value) return t('platformUsers.userSecurityActions.pendingTimestamp');
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
-}
-
 function securityActionLabel(row: UserSecurityActionRow, t: Translate): string {
   const inviteEmailSent =
     row.invite_email_sent === 'true' ||
@@ -406,7 +442,7 @@ function ProfileTab({
   user: UserRow;
   directory?: UserDirectoryRow;
 }) {
-  const { t, tCount, fmtList } = useI18n();
+  const { t, tCount, fmtList, fmtDateTime, locale } = useI18n();
   const rows: KvRow[] = [
     { key: 'id', label: t('platformUsers.profileTab.userId'), value: user.id, mono: true, editable: false },
     { key: 'email', label: t('platformUsers.profileTab.email'), value: user.email, mono: true, editable: false },
@@ -414,21 +450,19 @@ function ProfileTab({
     {
       key: 'user_type',
       label: t('platformUsers.profileTab.role'),
-      value: user.user_type,
-      lookup: 'user_type',
+      value: <bdi>{roleLabel({ key: user.user_type }, t, locale)}</bdi>,
       editable: false,
     },
     {
       key: 'status',
       label: t('platformUsers.profileTab.status'),
-      value: user.status,
-      lookup: 'user_status',
+      value: <UserStatusChip value={user.status} />,
       editable: false,
     },
     {
       key: 'access_scope_type',
       label: t('platformUsers.profileTab.accessScope'),
-      value: directory?.access_scope_label ?? user.access_scope_type ?? '—',
+      value: user.access_scope_type ? settingLevel(String(user.access_scope_type ?? ''), t) : '—',
       editable: false,
     },
     {
@@ -454,15 +488,13 @@ function ProfileTab({
     {
       key: 'last_login_at',
       label: t('platformUsers.profileTab.lastLogin'),
-      value: user.last_login_at ?? '—',
-      mono: true,
+      value: <bdi>{user.last_login_at ? fmtDateTime(user.last_login_at) : '—'}</bdi>,
       editable: false,
     },
     {
       key: 'created_at',
       label: t('platformUsers.profileTab.created'),
-      value: user.created_at ?? '—',
-      mono: true,
+      value: <bdi>{user.created_at ? fmtDateTime(user.created_at) : '—'}</bdi>,
       editable: false,
     },
   ];
@@ -483,10 +515,10 @@ function ProfileTab({
             {tCount('platformUsers.profileTab.activeRole', activeRoleCount)}
           </span>
           {activeRoleKeys.length > 0 ? (
-            <span style={{ marginLeft: 6 }}>
+            <span style={{ marginInlineStart: 6 }}>
               ·{' '}
-              <span className="mono" data-testid="users-drawer-active-role-keys">
-                {fmtList(activeRoleKeys)}
+              <span data-testid="users-drawer-active-role-keys">
+                {fmtList(activeRoleKeys.map((key) => roleLabel({ key }, t, locale)))}
               </span>
             </span>
           ) : null}
@@ -499,7 +531,7 @@ function ProfileTab({
 
 // ─── Roles tab — Grant / Revoke role actions ─────────────────────────────
 function UserSecurityActions({ user }: { user: UserRow }) {
-  const { t } = useI18n();
+  const { t, locale, fmtDateTime } = useI18n();
   const actionsQuery = useUserSecurityActions(user.id, 5);
   const rows = actionsQuery.data?.rows ?? [];
 
@@ -616,12 +648,15 @@ function UserSecurityActions({ user }: { user: UserRow }) {
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <strong style={{ fontSize: 12.5 }}>{securityActionLabel(row, t)}</strong>
                   <Chip
-                    label={String(row.decision_outcome ?? t('platformUsers.userSecurityActions.recorded'))}
+                    label={
+                      catalogLabel(t, 'platformUsers.securityOutcome', row.decision_outcome) ??
+                      <bdi>{String(row.decision_outcome ?? t('platformUsers.userSecurityActions.recorded')).replace(/_/g, ' ')}</bdi>
+                    }
                     kind={securityOutcomeTone(row.decision_outcome)}
                     size="xs"
                   />
                   <span className="mono" style={{ color: 'var(--ink-3)', fontSize: 11 }}>
-                    {formatSecurityActionTimestamp(row.timestamp, t)}
+                    {row.timestamp ? <bdi>{fmtDateTime(row.timestamp)}</bdi> : t('platformUsers.userSecurityActions.pendingTimestamp')}
                   </span>
                 </div>
                 <div className="state__hint" style={{ fontSize: 11.5 }}>
@@ -633,7 +668,7 @@ function UserSecurityActions({ user }: { user: UserRow }) {
                   {roleKey ? (
                     <span>
                       {passwordResetIntentId ? ' - ' : null}
-                      {t('platformUsers.userSecurityActions.role')} <code className="mono">{roleKey}</code>
+                      {t('platformUsers.userSecurityActions.role')} <bdi>{roleLabel({ key: roleKey }, t, locale)}</bdi>
                     </span>
                   ) : null}
                   {sessionId ? (
@@ -719,9 +754,11 @@ function RolesTab({
       <div className="section-eyebrow">{t('platformUsers.rolesTab.activeRolesRoleLifecycle')}</div>
       <p className="state__hint" style={{ padding: '4px 14px 8px', fontSize: 11.5 }}>
         {t('platformUsers.rolesTab.activeRoles')}{' '}
-        <code className="mono" data-testid="users-active-role-rollup">
-          {effectiveActiveRoleKeys.length > 0 ? fmtList(effectiveActiveRoleKeys) : t('platformUsers.rolesTab.noActiveRbacRoles')}
-        </code>
+        <span data-testid="users-active-role-rollup">
+          {effectiveActiveRoleKeys.length > 0
+            ? fmtList(effectiveActiveRoleKeys.map((key) => roleLabel(roleOptions.find((role) => role.key === key) ?? { key }, t, locale)))
+            : t('platformUsers.rolesTab.noActiveRbacRoles')}
+        </span>
         .{' '}
         {t('platformUsers.rolesTab.revokeDetachesTheSelected')}
       </p>
@@ -745,7 +782,7 @@ function RolesTab({
               key={roleKey}
               style={{
                 display: 'grid',
-                gridTemplateColumns: '1fr auto auto',
+                gridTemplateColumns: 'minmax(0, 1fr) auto auto',
                 gap: 8,
                 padding: '8px 0',
                 borderTop: '1px solid var(--line)',
@@ -858,8 +895,10 @@ function CapabilitiesTab({
   const filtered = useMemo(() => {
     const q = filter.toLowerCase();
     if (!q) return capKeys;
-    return capKeys.filter((c) => c.toLowerCase().includes(q));
-  }, [capKeys, filter]);
+    return capKeys.filter(
+      (c) => c.toLowerCase().includes(q) || formatCapabilityLabel(c, { titleCase: true }, t).toLowerCase().includes(q),
+    );
+  }, [capKeys, filter, t]);
 
   return (
     <div data-testid="users-drawer-capabilities">
@@ -905,7 +944,7 @@ function CapabilitiesTab({
               key={cap}
               style={{
                 display: 'grid',
-                gridTemplateColumns: '1fr auto',
+                gridTemplateColumns: 'minmax(0, 1fr) auto',
                 gap: 8,
                 padding: '8px 0',
                 borderTop: '1px solid var(--line)',
@@ -913,8 +952,11 @@ function CapabilitiesTab({
               }}
               data-testid={`users-capability-row-${cap}`}
             >
-              <span className="mono" style={{ fontSize: 12 }}>
-                {cap}
+              <span style={{ fontSize: 12, minWidth: 0, overflowWrap: 'anywhere' }}>
+                <bdi>{formatCapabilityLabel(cap, { titleCase: true }, t)}</bdi>
+                <span style={{ color: 'var(--ink-3)', display: 'block', fontSize: 11 }}>
+                  <bdi className="mono">{cap}</bdi>
+                </span>
               </span>
               <CapabilityEvalDrilldown
                 userId={user.id}
@@ -1211,7 +1253,7 @@ function InviteUserForm({
           }))}
         >
           {scopeRows.map((scope) => (
-            <option key={scope.value} value={scope.value}>{scope.label ?? scope.value}</option>
+            <option key={scope.value} value={scope.value}>{settingLevel(scope.value, t)}</option>
           ))}
         </select>
         {scopeReferenceType ? (
@@ -1536,7 +1578,7 @@ function UsersDrawerBody({
 // ─── Top-level module ───────────────────────────────────────────────────
 export function UsersModule() {
   const { t, tCount, fmtNumber, locale } = useI18n();
-  const columns = useMemo(() => userColumns(t), [t]);
+  const columns = useMemo(() => userColumns(t, locale), [t, locale]);
   const identity = useIdentity();
   const { scope } = identity;
   const tenantId = scope.tenant?.id;
@@ -1603,14 +1645,6 @@ export function UsersModule() {
       : (getLookups('user_status') ?? []) as Array<{ value: string }>;
     return ['all', ...rows.map((r) => r.value)];
   }, [userStatusLookupQuery.data]);
-  const statusLookupByValue = useMemo(() => {
-    const liveRows = userStatusLookupQuery.data?.rows ?? [];
-    const rows = liveRows.length > 0
-      ? liveRows
-      : (getLookups('user_status') ?? []) as LookupValueRow[];
-    return new Map(rows.map((row) => [row.value, row]));
-  }, [userStatusLookupQuery.data]);
-
   // Filter pivots — keep status filter row-driven so adding a new status
   // (e.g. `pending_invite`) only requires updating the canonical user_status
   // lookup, never the filter logic itself.
@@ -1620,32 +1654,15 @@ export function UsersModule() {
     return rows.filter((r) => (r.status ?? '').toLowerCase() === statusFilter);
   }, [usersQuery.data, statusFilter]);
 
-  // KPI strip — totals derived from the registry-driven projection so the
-  // numbers stay in sync with the table without needing a separate metrics
-  // endpoint (zero-redundancy: same canonical source).
-  const kpis = useMemo(() => {
-    // W71-Platform (Cycle F-R-11) closure — KPI status filters resolve
-    // through canonical `user_status.metadata.is_active|is_suspended|
-    // is_invited` instead of inline `'active'|'suspended'|'invited'`
-    // literal compares. AGENTS.md §2 (ZERO HARDCODING) + §6 (row-driven).
-    const rows = usersQuery.data?.rows ?? [];
-    const total = rows.length;
-    const active = rows.filter(
-      (r) => statusLookupByValue.get(r.status ?? '')?.metadata?.is_active === true,
-    ).length;
-    const suspended = rows.filter(
-      (r) => statusLookupByValue.get(r.status ?? '')?.metadata?.is_suspended === true,
-    ).length;
-    const invited = rows.filter(
-      (r) => statusLookupByValue.get(r.status ?? '')?.metadata?.is_invited === true,
-    ).length;
-    return [
-      { key: 'total', label: t('platformUsers.usersModule.totalUsers'), value: total, tone: 'neutral' as const },
-      { key: 'active', label: t('platformUsers.usersModule.active'), value: active, tone: 'good' as const },
-      { key: 'invited', label: t('platformUsers.usersModule.invited'), value: invited, tone: 'info' as const },
-      { key: 'suspended', label: t('platformUsers.usersModule.suspended'), value: suspended, tone: 'danger' as const },
-    ];
-  }, [statusLookupByValue, usersQuery.data, t]);
+  // The status tabs carry their own counts, so the page has one status filter and no second row of totals.
+  const statusCounts = useMemo(() => {
+    const counts = new Map<string, number>([['all', usersQuery.data?.rows.length ?? 0]]);
+    for (const row of usersQuery.data?.rows ?? []) {
+      const status = (row.status ?? '').toLowerCase();
+      counts.set(status, (counts.get(status) ?? 0) + 1);
+    }
+    return counts;
+  }, [usersQuery.data]);
 
   // Mutations — the hooks invalidate list-query prefixes so tenant-filtered
   // reads refresh after an invite, role, or lifecycle action.
@@ -2071,17 +2088,6 @@ export function UsersModule() {
         ]}
       />
 
-      <div className="kpi-strip" data-testid="users-kpi-strip">
-        {kpis.map((k) => (
-          <KPICard
-            key={k.key}
-            label={k.label}
-            value={k.value}
-            tone={k.tone}
-          />
-        ))}
-      </div>
-
       {usersQuery.isLoading ||
       userDirectoryQuery.isLoading ||
       (userStatusLookupQuery.isLoading && statusFilters.length <= 1) ? (
@@ -2105,17 +2111,16 @@ export function UsersModule() {
               <button
                 key={f}
                 type="button"
+                aria-pressed={statusFilter === f}
                 className={`dt-tb-view-tab ${statusFilter === f ? 'is-active' : ''}`}
+                style={statusFilter === f ? ACTIVE_FILTER_STYLE : undefined}
                 onClick={() => setStatusFilter(f)}
                 data-testid={`users-status-${f}`}
               >
-                {f}
+                {f === 'all' ? t('platformUsers.status.all') : userStatusLabel(f, t)}{' '}
+                <bdi className="mono">{fmtNumber(statusCounts.get(f) ?? 0)}</bdi>
               </button>
             ))}
-            <span className="dt-tb-spacer" />
-            <span className="dt-tb-count mono">
-              {`${filteredUsers.length}/${usersQuery.data?.rows?.length ?? 0}`}
-            </span>
           </div>
           <DataTable<UserRow>
             columns={columns}

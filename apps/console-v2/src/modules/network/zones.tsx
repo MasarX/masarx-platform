@@ -27,8 +27,8 @@ import {
   useSuspendZone,
 } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { fill, useI18n, useT } from '@/lib/i18n';
-import { useDrawer } from '@/hooks/useOverlay';
+import { fill, useI18n } from '@/lib/i18n';
+import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
 import { pushToast } from '@/components/toastStore';
@@ -365,44 +365,12 @@ function toMapTone(token?: string): ZoneTone {
   return 'neutral';
 }
 
-function CanonicalChip({
-  category,
-  value,
-  className,
-  labelOverride,
-}: {
-  category: string;
-  value: string;
-  className?: string;
-  labelOverride?: string;
-}) {
-  const t = useT();
-  const row = lookupRow(category, value);
-  if (!row) {
-    return (
-      <Chip
-        label={fill(t('zones.missing'), { ref: `${category}/${value}` })}
-        kind="danger"
-        size="xs"
-        className={className}
-      />
-    );
-  }
-  return (
-    <Chip
-      label={labelOverride ?? row.label}
-      kind={(row.tone as ChipKind | undefined) ?? 'neutral'}
-      size="xs"
-      className={className}
-    />
-  );
-}
-
 // ────────── Module ──────────
 export function ZonesModule() {
   const { scope, currentTenantId } = useIdentity();
   const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
   const drawer = useDrawer();
+  const modal = useModal();
   const openDrawer = drawer.open;
   const isDrawerOpen = drawer.isOpen;
   const go = useConsoleNavigator();
@@ -714,6 +682,29 @@ export function ZonesModule() {
   const restoreZoneMut = useRestoreZone();
   const assignBranchZoneMut = useAssignBranchZone();
 
+  /** Suspend-all and restore-all change every matching zone, so both name the zones first. */
+  function confirmBulk(action: 'suspend' | 'restore', targets: NetworkZoneRow[], run: () => void) {
+    modal.open({
+      title: tCount(`zones.bulk.${action}Confirm`, targets.length),
+      body: <p style={{ margin: 0 }}>{targets.map((zone) => zone.name).join(' · ')}</p>,
+      footer: (
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <Button label={t('common.cancel')} kind="ghost" onClick={() => modal.close()} />
+          <Button
+            label={t(`zones.bulk.${action}Submit`)}
+            iconName={action === 'suspend' ? 'pause' : 'refresh'}
+            kind={action === 'suspend' ? 'danger' : 'primary'}
+            capability={CAP.ZONES_WRITE}
+            onClick={() => {
+              modal.close();
+              run();
+            }}
+          />
+        </div>
+      ),
+    });
+  }
+
   // Bulk suspend: iterate active zones and call canonical suspend_zone_v1 per
   // row. Each call auto-invalidates qk.list('zones'); we use Promise.all
   // so the UI reflects the final state once all RPCs resolve.
@@ -741,28 +732,30 @@ export function ZonesModule() {
       }
       return;
     }
-    setBulkPending(tCount('zones.bulk.suspending', targets.length));
-    Promise.all(
-      targets.map((z) =>
-        // E2 closure (P1 #6) — `reason: 'bulk_suspend'` is RPC-canonical;
-        // backend `suspend_zone_v1` schema accepts a free-form `reason`
-        // string the FE passes through. SSOT is the backend RPC parameter
-        // contract, not a FE-side lookup.
-        suspendZoneMut.mutateAsync({ zone_id: z.id, reason: 'bulk_suspend' }),
-      ),
-    )
-      .then((results) => {
-        const typedResults = results as Array<{ already_processed?: boolean } | null | undefined>;
-        const newly = typedResults.filter((r) => !r?.already_processed).length;
-        const already = typedResults.length - newly;
-        const suspendedKey = already > 0 ? 'zones.bulk.suspendedAlready' : 'zones.bulk.suspended';
-        pushToast(fill(tCount(suspendedKey, newly), { already: fmtNumber(already) }), 'good');
-        setBulkPending(null);
-      })
-      .catch(() => {
-        pushToast(t('zones.bulk.suspendFailed'), 'danger');
-        setBulkPending(null);
-      });
+    confirmBulk('suspend', targets, () => {
+      setBulkPending(tCount('zones.bulk.suspending', targets.length));
+      Promise.all(
+        targets.map((z) =>
+          // E2 closure (P1 #6) — `reason: 'bulk_suspend'` is RPC-canonical;
+          // backend `suspend_zone_v1` schema accepts a free-form `reason`
+          // string the FE passes through. SSOT is the backend RPC parameter
+          // contract, not a FE-side lookup.
+          suspendZoneMut.mutateAsync({ zone_id: z.id, reason: 'bulk_suspend' }),
+        ),
+      )
+        .then((results) => {
+          const typedResults = results as Array<{ already_processed?: boolean } | null | undefined>;
+          const newly = typedResults.filter((r) => !r?.already_processed).length;
+          const already = typedResults.length - newly;
+          const suspendedKey = already > 0 ? 'zones.bulk.suspendedAlready' : 'zones.bulk.suspended';
+          pushToast(fill(tCount(suspendedKey, newly), { already: fmtNumber(already) }), 'good');
+          setBulkPending(null);
+        })
+        .catch(() => {
+          pushToast(t('zones.bulk.suspendFailed'), 'danger');
+          setBulkPending(null);
+        });
+    });
   }
 
   function bulkRestore() {
@@ -780,24 +773,26 @@ export function ZonesModule() {
       }
       return;
     }
-    setBulkPending(tCount('zones.bulk.restoring', targets.length));
-    Promise.all(
-      targets.map((z) =>
-        restoreZoneMut.mutateAsync({ zone_id: z.id, reason: 'bulk_restore' }),
-      ),
-    )
-      .then((results) => {
-        const typedResults = results as Array<{ already_processed?: boolean } | null | undefined>;
-        const newly = typedResults.filter((r) => !r?.already_processed).length;
-        const already = typedResults.length - newly;
-        const restoredKey = already > 0 ? 'zones.bulk.restoredAlready' : 'zones.bulk.restored';
-        pushToast(fill(tCount(restoredKey, newly), { already: fmtNumber(already) }), 'good');
-        setBulkPending(null);
-      })
-      .catch(() => {
-        pushToast(t('zones.bulk.restoreFailed'), 'danger');
-        setBulkPending(null);
-      });
+    confirmBulk('restore', targets, () => {
+      setBulkPending(tCount('zones.bulk.restoring', targets.length));
+      Promise.all(
+        targets.map((z) =>
+          restoreZoneMut.mutateAsync({ zone_id: z.id, reason: 'bulk_restore' }),
+        ),
+      )
+        .then((results) => {
+          const typedResults = results as Array<{ already_processed?: boolean } | null | undefined>;
+          const newly = typedResults.filter((r) => !r?.already_processed).length;
+          const already = typedResults.length - newly;
+          const restoredKey = already > 0 ? 'zones.bulk.restoredAlready' : 'zones.bulk.restored';
+          pushToast(fill(tCount(restoredKey, newly), { already: fmtNumber(already) }), 'good');
+          setBulkPending(null);
+        })
+        .catch(() => {
+          pushToast(t('zones.bulk.restoreFailed'), 'danger');
+          setBulkPending(null);
+        });
+    });
   }
 
   // ────── Drawer body (lazy-loaded) ──────
@@ -956,10 +951,13 @@ export function ZonesModule() {
                       title={tCount('zones.side.pendingCount', pending)}
                     />
                   ) : null}
-                  <CanonicalChip
-                    category="zone_status"
-                    value={zoneStatusOf(z)}
-                    labelOverride={t(`zones.status.${zoneStatusOf(z)}`, zoneStatusOf(z))}
+                  <Chip
+                    label={t(`zones.status.${zoneStatusOf(z)}`, zoneStatusOf(z))}
+                    kind={
+                      (lookupRow('zone_status', zoneStatusOf(z))?.tone as ChipKind | undefined) ??
+                      'neutral'
+                    }
+                    size="xs"
                   />
                 </span>
               </button>
@@ -996,22 +994,6 @@ export function ZonesModule() {
       capability={CAP.ZONES_WRITE}
       onClick={() => setCreateOpen(true)}
     />,
-    <Button
-      key="suspend"
-      label={t('zones.actions.suspendZone')}
-      iconName="pause"
-      kind="ghost"
-      capability={CAP.ZONES_WRITE}
-      onClick={bulkSuspend}
-    />,
-    <Button
-      key="restore"
-      label={t('zones.actions.restoreZone')}
-      iconName="refresh"
-      kind="ghost"
-      capability={CAP.ZONES_WRITE}
-      onClick={bulkRestore}
-    />,
   ];
 
   if (!canRead) {
@@ -1041,13 +1023,6 @@ export function ZonesModule() {
         titlePlain={t('zones.header.plain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={tenantId} />,
-          <Chip
-            key="src"
-            label={<bdi>zones · districts · overrides</bdi>} // i18n-literal-ok: source table names
-            kind="neutral"
-            size="xs"
-            className="mono"
-          />,
         ]}
         actions={headerActions}
       />
@@ -1078,7 +1053,7 @@ export function ZonesModule() {
             <KPICard
               label={t('zones.kpi.total')}
               value={fmtNumber(totalZones)}
-              delta={t('zones.kpi.totalDelta')}
+              delta={fill(t('zones.kpi.onMap'), { n: fmtNumber(mapZones.length) })}
               tone="info"
             />
             <KPICard
@@ -1147,12 +1122,31 @@ export function ZonesModule() {
                 {tCount('zones.count', visibleZones.length)}
               </div>
               {renderSideList()}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '8px 0 0' }}>
+                <Button
+                  label={t('zones.actions.suspendAll')}
+                  iconName="pause"
+                  kind="ghost"
+                  size="sm"
+                  capability={CAP.ZONES_WRITE}
+                  onClick={bulkSuspend}
+                />
+                <Button
+                  label={t('zones.actions.restoreAll')}
+                  iconName="refresh"
+                  kind="ghost"
+                  size="sm"
+                  capability={CAP.ZONES_WRITE}
+                  onClick={bulkRestore}
+                />
+              </div>
             </div>
           </div>
         </>
       )}
 
       {drawer.node}
+      {modal.node}
 
       {createOpen ? (
         <Suspense fallback={null}>

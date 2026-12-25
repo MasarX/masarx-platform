@@ -12,7 +12,7 @@ export const MOBILE_V2_PREVIEW_REASSIGN_CUSTOMER_NAME = "Salem Al-Qahtani";
 
 export const MOBILE_V2_PREVIEW_REASSIGN_CANDIDATES: ReadonlyArray<MobileV2ReassignCandidate> =
   Object.freeze([
-    Object.freeze({ id: "DRV-2102", name: "Hadeel Mansour", etaMin: 4, capacityLeft: 8, distanceKm: 1.4 }),
-    Object.freeze({ id: "DRV-2118", name: "Yusuf Bin Saad", etaMin: 7, capacityLeft: 6, distanceKm: 2.1 }),
-    Object.freeze({ id: "DRV-2055", name: "Tariq Al-Rashidi", etaMin: 9, capacityLeft: 11, distanceKm: 2.8 }),
+    Object.freeze({ id: "DRV-2102", name: "Hadeel Mansour", code: "DRV-2102", etaMin: 4, capacityLeft: 8, distanceKm: 1.4 }),
+    Object.freeze({ id: "DRV-2118", name: "Yusuf Bin Saad", code: "DRV-2118", etaMin: 7, capacityLeft: 6, distanceKm: 2.1 }),
+    Object.freeze({ id: "DRV-2055", name: "Tariq Al-Rashidi", code: "DRV-2055", etaMin: 9, capacityLeft: 11, distanceKm: 2.8 }),
   ]);

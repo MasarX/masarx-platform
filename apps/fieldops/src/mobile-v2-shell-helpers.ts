@@ -38,12 +38,17 @@ export function resolveAppBarLeadIcon(input: {
 // offline). Hidden when queue is empty or while online and idle.
 // ---------------------------------------------------------------------------
 
-export type SyncBannerKind = "syncing" | "offline";
+export type SyncBannerKind = "syncing" | "offline" | "waiting";
 
 export interface SyncBannerState {
   readonly visible: boolean;
   readonly kind: SyncBannerKind;
   readonly count: number;
+  /** Connection part, such as "Offline". */
+  readonly status: string;
+  /** Queue part, such as "3 changes saved". */
+  readonly changes: string;
+  /** Both parts, for screen readers. */
   readonly label: string;
 }
 
@@ -57,33 +62,21 @@ export function resolveSyncBannerState(
   locale?: string,
 ): SyncBannerState {
   const count = Math.max(0, Math.floor(input.queueCount));
-  const shown = formatMobileV2Number(count, locale);
   if (count === 0) {
-    return { visible: false, kind: "offline", count: 0, label: "" };
+    return { visible: false, kind: "offline", count: 0, status: "", changes: "", label: "" };
   }
-  if (input.syncing) {
-    return {
-      visible: true,
-      kind: "syncing",
-      count,
-      label: strings.syncingCount.replace("{count}", shown),
-    };
-  }
-  if (!input.online) {
-    return {
-      visible: true,
-      kind: "offline",
-      count,
-      label: selectFieldOpsPluralForm(strings, "pendingOffline", locale ?? "en", count).replace("{count}", shown),
-    };
-  }
-  // Online, queue exists, not actively syncing — show warning so the user
-  // can manually trigger a flush.
+  // Online with a queue but not sending: warn, so the driver can send by hand.
+  const kind = input.syncing ? "syncing" : input.online ? "waiting" : "offline";
+  const status = kind === "syncing" ? strings.bannerSending : kind === "waiting" ? strings.bannerWaiting : strings.offline;
+  const changes = selectFieldOpsPluralForm(strings, "savedChanges", locale ?? "en", count)
+    .replace("{count}", formatMobileV2Number(count, locale));
   return {
     visible: true,
-    kind: "offline",
+    kind,
     count,
-    label: selectFieldOpsPluralForm(strings, "pendingSync", locale ?? "en", count).replace("{count}", shown),
+    status,
+    changes,
+    label: strings.bannerLabel.replace("{status}", status).replace("{changes}", changes),
   };
 }
 

@@ -17,7 +17,8 @@ import {
   resolveLocaleCode,
   type FieldOpsStrings,
 } from "./i18n";
-import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { AK_SCREEN, AkGroup, AkLabel, AkRow, akText } from "./mobile-v2-account-kit";
+import { FxButton, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import {
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
@@ -26,9 +27,7 @@ import {
 } from "./mobile-v2-ops-helpers";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
-  MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
@@ -114,7 +113,7 @@ export interface MobileV2WalletScreenProps {
  * `day` string otherwise.
  */
 export function resolveMobileV2WalletDayLabel(
-  bar: MobileV2WalletWeekBar,
+  bar: Pick<MobileV2WalletWeekBar, "day" | "weekdayIndex">,
   locale: string | undefined,
 ): string {
   if (bar.weekdayIndex === undefined || locale === undefined) return bar.day;
@@ -132,14 +131,16 @@ export function resolveMobileV2WalletDayLabel(
   }
 }
 
-const SECTION_HEAD_STYLE = {
-  fontSize: 10,
-  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-  letterSpacing: 0.8,
-  textTransform: "uppercase" as const,
-  fontFamily: MOBILE_V2_FONT_SANS,
-  paddingHorizontal: MOBILE_V2_SPACING.sm,
-};
+/** 0..6 weekday of today in the organization's time zone, matching `weekdayIndex`. */
+function resolveTodayWeekdayIndex(locale: string, timeZone: string | null): number {
+  try {
+    const today = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: timeZone ?? "UTC" }).format(new Date());
+    return [0, 1, 2, 3, 4, 5, 6].findIndex((weekdayIndex) =>
+      resolveMobileV2WalletDayLabel({ day: "", weekdayIndex }, locale) === today);
+  } catch {
+    return -1;
+  }
+}
 
 function formatWalletWithdrawalState(
   state: string,
@@ -172,9 +173,10 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).walletScreen;
   const writingDirection = resolveDirectionForLocale(locale);
-  const textAlign = writingDirection === "rtl" ? "right" : "left";
+  const text = akText(theme, writingDirection);
   const timeZone = props.timeZone ?? null;
 
+  const todayIndex = resolveTodayWeekdayIndex(displayLocale, timeZone);
   const latestWithdrawal = props.latestWithdrawal ?? null;
   const currency = props.currency ?? "SAR";
   const currencyDisplay = props.currencyDisplay ?? "symbol";
@@ -198,309 +200,152 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      <ScrollView
-        contentContainerStyle={{
-          padding: 16,
-          rowGap: 18,
-          paddingBottom: 96,
-        }}
-      >
-        {/* Chrome hero — Today balance + Withdraw */}
-        <View
-          style={{
-            backgroundColor: theme.chrome,
-            borderRadius: 22,
-            padding: MOBILE_V2_SPACING["3xl"],
-          }}
-        >
-          <FxRow justify="space-between" align="flex-start" gap={MOBILE_V2_SPACING.lg}>
-            <FxCol gap={MOBILE_V2_SPACING.sm} style={{ flex: 1, minWidth: 0 }}>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.onChrome,
-                  opacity: 0.7,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                  textAlign,
-                }}
-              >
-                {copy.today}
-              </Text>
-              <FxRow
-                gap={MOBILE_V2_SPACING.md}
-                align="center"
-                style={{ direction: "ltr", alignSelf: "flex-start" }}
-              >
-                <FxLtrText
-                  style={{
-                    fontSize: 36,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    color: theme.onChrome,
-                    letterSpacing: -1,
-                  }}
-                >
+      <ScrollView contentContainerStyle={AK_SCREEN}>
+        <AkGroup theme={theme}>
+          <View style={{ padding: 14, rowGap: 6 }}>
+            <AkLabel theme={theme} dir={writingDirection}>{copy.today}</AkLabel>
+            <FxRow justify="space-between" align="center" gap={12}>
+              <FxRow gap={6} align="flex-end" style={{ direction: "ltr", flexShrink: 1 }}>
+                <FxLtrText style={{ ...text.value, fontSize: 40, lineHeight: 46 }}>
                   {formatMobileV2Number(wallet.balanceSar, displayLocale)}
                 </FxLtrText>
-                <FxLtrText
-                  style={{
-                    fontSize: 14,
-                    color: theme.onChrome,
-                    opacity: 0.6,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
+                <FxLtrText style={{ ...akText(theme).sub, fontSize: 14, paddingBottom: 6 }}>
                   {currencySuffix}
                 </FxLtrText>
               </FxRow>
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: theme.onChrome,
-                  opacity: 0.7,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                  textAlign,
-                }}
+              <FxButton
+                theme={theme}
+                variant="primary"
+                size="md"
+                icon="arrow-up-right"
+                disabled={props.withdrawDisabled}
+                onPress={props.onWithdrawPress}
+                accessibilityLabel={copy.withdrawA11y}
               >
-                {formatFieldOpsTemplate(
-                  copy.heroSubtitle,
-                  {
-                    postsToBank: wallet.postsToBankLabel,
-                    amount: formatAmount(wallet.weekToDateSar),
-                  },
-                  displayLocale,
-                )}
-              </Text>
-            </FxCol>
-            <FxButton
-              theme={theme}
-              variant="primary"
-              size="sm"
-              icon="arrow-up-right"
-              disabled={props.withdrawDisabled}
-              onPress={props.onWithdrawPress}
-              accessibilityLabel={copy.withdrawA11y}
-            >
-              {copy.withdraw}
-            </FxButton>
-          </FxRow>
-        </View>
+                {copy.withdraw}
+              </FxButton>
+            </FxRow>
+            <Text style={text.sub}>
+              {formatFieldOpsTemplate(
+                wallet.postsToBankLabel.trim().length > 0 ? copy.heroSubtitle : copy.weekSubtitle,
+                {
+                  postsToBank: wallet.postsToBankLabel,
+                  amount: formatAmount(wallet.weekToDateSar),
+                },
+                displayLocale,
+              )}
+            </Text>
+          </View>
+        </AkGroup>
 
-        {/* Latest withdrawal readback */}
         {latestWithdrawal !== null ? (
-          <FxCard theme={theme} padding={14}>
-            <FxCol gap={MOBILE_V2_SPACING.md}>
-              <FxRow justify="space-between" align="flex-start" gap={MOBILE_V2_SPACING.lg}>
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      color: theme.muted,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      letterSpacing: 0.6,
-                      textTransform: "uppercase",
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {copy.latestWithdrawalHeading}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      color: theme.ink,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {formatWalletWithdrawalState(latestWithdrawal.state, copy)}
-                  </Text>
-                </FxCol>
-                <FxLtrText
-                  style={{
-                    fontSize: 18,
-                    color: theme.ink,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                  }}
-                >
-                  {formatAmount(latestWithdrawal.amountSar)}
-                </FxLtrText>
-              </FxRow>
-              <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                >
-                  {formatFieldOpsTemplate(
-                    copy.requestRef,
-                    { id: shortFieldOpsId(latestWithdrawal.requestId.trim()) },
-                    displayLocale,
-                  )}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                >
-                  {formatFieldOpsTemplate(
-                    copy.decisionRef,
-                    { id: shortFieldOpsId(latestWithdrawal.decisionLogId.trim()) },
-                    displayLocale,
-                  )}
-                </Text>
-              </FxRow>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.muted,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                  textAlign,
-                }}
-              >
-                {formatFieldOpsTemplate(
-                  copy.savedAt,
-                  {
-                    time: formatWalletWithdrawalRequestedAt(
-                      latestWithdrawal.requestedAt,
+          <AkGroup theme={theme}>
+            <AkRow
+              theme={theme}
+              dir={writingDirection}
+              icon="cash"
+              tone="info"
+              title={copy.latestWithdrawalHeading}
+              sub={formatWalletWithdrawalState(latestWithdrawal.state, copy)}
+              right={<FxLtrText style={{ ...text.value, fontSize: 16 }}>{formatAmount(latestWithdrawal.amountSar)}</FxLtrText>}
+              below={(
+                <>
+                  <Text style={text.sub}>
+                    {formatFieldOpsTemplate(
+                      copy.savedAt,
+                      {
+                        time: formatWalletWithdrawalRequestedAt(
+                          latestWithdrawal.requestedAt,
+                          displayLocale,
+                          timeZone,
+                          copy.justNow,
+                        ),
+                      },
                       displayLocale,
-                      timeZone,
-                      copy.justNow,
-                    ),
-                  },
-                  displayLocale,
-                )}
-              </Text>
-            </FxCol>
-          </FxCard>
+                    )}
+                  </Text>
+                  <Text style={{ ...text.sub, fontSize: 12 }}>
+                    {formatFieldOpsTemplate(
+                      copy.requestRef,
+                      { id: shortFieldOpsId(latestWithdrawal.requestId.trim()) },
+                      displayLocale,
+                    )}
+                  </Text>
+                  <Text style={{ ...text.sub, fontSize: 12 }}>
+                    {formatFieldOpsTemplate(
+                      copy.decisionRef,
+                      { id: shortFieldOpsId(latestWithdrawal.decisionLogId.trim()) },
+                      displayLocale,
+                    )}
+                  </Text>
+                </>
+              )}
+            />
+          </AkGroup>
         ) : null}
 
-        <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection, textAlign }]}>
-            {copy.thisWeekHeading}
-          </Text>
-          <FxCard theme={theme} padding={14}>
-            <FxRow gap={MOBILE_V2_SPACING.sm} align="flex-end" style={{ height: 80 }}>
+        <AkGroup theme={theme}>
+          <View style={{ padding: 14, rowGap: 10 }}>
+            <AkLabel theme={theme} dir={writingDirection}>{copy.thisWeekHeading}</AkLabel>
+            <View style={{ flexDirection: "row", columnGap: 6, height: 92 }}>
               {week.map((d) => {
-                const pct = Math.max(4, (d.sar / maxSar) * 100);
-                const filled = d.sar > 0;
-                const label = resolveMobileV2WalletDayLabel(d, displayLocale);
+                const isToday = d.weekdayIndex === todayIndex;
                 return (
                   <View
                     key={`${d.weekdayIndex ?? "x"}-${d.day}`}
-                    style={{
-                      flex: 1,
-                      alignItems: "center",
-                      justifyContent: "flex-end",
-                      height: "100%",
-                      rowGap: 4,
-                    }}
+                    style={{ flex: 1, minWidth: 0, alignItems: "center", rowGap: 6 }}
                   >
-                    <View
-                      style={{
-                        width: "100%",
-                        maxWidth: 24,
-                        height: `${pct}%`,
-                        backgroundColor: filled ? theme.accent : theme.surfaceAlt,
-                        borderTopLeftRadius: 4,
-                        borderTopRightRadius: 4,
-                        minHeight: 4,
-                      }}
-                    />
+                    <View style={{ flex: 1, alignSelf: "stretch", alignItems: "center", justifyContent: "flex-end" }}>
+                      <View
+                        style={{
+                          width: 24,
+                          height: `${Math.max(5, (d.sar / maxSar) * 100)}%`,
+                          backgroundColor: d.sar <= 0 ? theme.borderStrong : isToday ? theme.accent : theme.mutedSoft,
+                          borderTopLeftRadius: 5,
+                          borderTopRightRadius: 5,
+                        }}
+                      />
+                    </View>
                     <Text
+                      numberOfLines={1}
                       style={{
-                        fontSize: 10,
-                        color: theme.muted,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                        fontSize: 12,
+                        lineHeight: 16,
+                        color: isToday ? theme.ink : theme.muted,
+                        fontWeight: isToday ? MOBILE_V2_TYPE_WEIGHTS.semibold : MOBILE_V2_TYPE_WEIGHTS.regular,
                         fontFamily: MOBILE_V2_FONT_SANS,
                         writingDirection,
                       }}
                     >
-                      {label}
+                      {resolveMobileV2WalletDayLabel(d, displayLocale)}
                     </Text>
                   </View>
                 );
               })}
-            </FxRow>
-          </FxCard>
-        </FxCol>
+            </View>
+          </View>
+        </AkGroup>
 
-        {/* Today's breakdown */}
-        <FxCol gap={MOBILE_V2_SPACING.lg}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection, textAlign }]}>
-            {copy.todayBreakdownHeading}
-          </Text>
-          <FxCard theme={theme} padding={0}>
-            {breakdown.map((b, idx) => (
-              <FxRow
+        {breakdown.length === 0 ? null : <AkLabel theme={theme} dir={writingDirection}>{copy.todayBreakdownHeading}</AkLabel>}
+        {breakdown.length === 0 ? null : (
+          <AkGroup theme={theme}>
+            {breakdown.map((b) => (
+              <AkRow
                 key={b.id}
-                justify="space-between"
-                align="center"
-                style={{
-                  paddingHorizontal: 14,
-                  paddingVertical: 12,
-                  borderBottomColor: theme.border,
-                  borderBottomWidth: idx === breakdown.length - 1 ? 0 : 1,
-                }}
-              >
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {b.label}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {b.meta}
-                  </Text>
-                </FxCol>
-                <FxLtrText
-                  style={{
-                    fontSize: 14,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    color: theme.ink,
-                  }}
-                >
-                  {formatMobileV2Number(b.sar, displayLocale, { signDisplay: "always" })}
-                </FxLtrText>
-              </FxRow>
+                theme={theme}
+                dir={writingDirection}
+                title={b.label}
+                sub={b.meta}
+                right={(
+                  <FxLtrText style={{ ...text.value, fontSize: 15, color: b.sar < 0 ? theme.warning : theme.success }}>
+                    {formatMobileV2Number(b.sar, displayLocale, { signDisplay: "always" })}
+                  </FxLtrText>
+                )}
+              />
             ))}
-          </FxCard>
-        </FxCol>
+          </AkGroup>
+        )}
 
-        {/* Statement CTA — design places an 8px spacer before the button,
-            so cancel 10px of the 18px section rowGap. */}
         <FxButton
           theme={theme}
           variant="ghost"
@@ -508,7 +353,6 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
           icon="doc"
           onPress={props.onStatementPress}
           accessibilityLabel={copy.downloadStatementA11y}
-          style={{ marginTop: -10 }}
         >
           {copy.downloadStatement}
         </FxButton>

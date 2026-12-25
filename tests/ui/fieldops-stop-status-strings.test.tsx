@@ -36,46 +36,46 @@ jest.mock("react-native-svg", () => {
 const CASES = [
   {
     locale: "en-SA",
-    codHazard: "Collect 320 SAR",
-    codProof: "Collect COD 320 SAR",
-    otp: "OTP required",
+    codAmount: "320 SAR",
+    codProof: "Collect 320 SAR cash",
+    otp: "Code needed",
     scan: "Scan all parcels",
     readback: "Action logged: synced - 2 updates",
     unknownReadback: "Action logged: needs review - 2 updates",
     title: "Stop 3 of 12",
-    sub: "SLA 11:30 · arrives in 7m",
-    subNow: "SLA 11:30 · arriving now",
+    sub: "Arriving in 7 min",
+    subNow: "Arriving now",
   },
   {
     locale: "ar-SA",
-    codHazard: "تحصيل ٣٢٠ SAR",
-    codProof: "تحصيل الدفع عند الاستلام ٣٢٠ SAR",
-    otp: "رمز التحقق مطلوب",
+    codAmount: "٣٢٠ SAR",
+    codProof: "تحصيل ٣٢٠ SAR نقدًا",
+    otp: "الرمز مطلوب",
     scan: "مسح جميع الطرود",
     readback: "تم تسجيل الإجراء: تمت المزامنة - تحديثان",
     unknownReadback: "تم تسجيل الإجراء: يحتاج إلى مراجعة - تحديثان",
     title: "المحطة ٣ من ١٢",
-    sub: "اتفاقية الخدمة 11:30 · الوصول خلال ٧ د",
-    subNow: "اتفاقية الخدمة 11:30 · الوصول الآن",
+    sub: "الوصول خلال ٧ د",
+    subNow: "الوصول الآن",
   },
   {
     locale: "ar-AE",
-    codHazard: "تحصيل 320 SAR",
-    codProof: "تحصيل الدفع عند الاستلام 320 SAR",
-    otp: "رمز التحقق مطلوب",
+    codAmount: "320 SAR",
+    codProof: "تحصيل 320 SAR نقدًا",
+    otp: "الرمز مطلوب",
     scan: "مسح جميع الطرود",
     readback: "تم تسجيل الإجراء: تمت المزامنة - تحديثان",
     unknownReadback: "تم تسجيل الإجراء: يحتاج إلى مراجعة - تحديثان",
     title: "المحطة 3 من 12",
-    sub: "اتفاقية الخدمة 11:30 · الوصول خلال 7 د",
-    subNow: "اتفاقية الخدمة 11:30 · الوصول الآن",
+    sub: "الوصول خلال 7 د",
+    subNow: "الوصول الآن",
   },
 ] as const;
 
 describe.each(CASES)(
   "FieldOps stop detail text in $locale (#1758)",
-  ({ locale, codHazard, codProof, otp, scan, readback, unknownReadback, title, sub, subNow }) => {
-    test("the COD and OTP chips, the scan and COD proof rows and the action readback come from the catalog", () => {
+  ({ locale, codAmount, codProof, otp, scan, readback, unknownReadback, title, sub, subNow }) => {
+    test("the cash amount, the code chip, the scan and COD proof rows and the action readback come from the catalog", () => {
       render(
         <MobileV2StopScreen
           theme={MOBILE_V2_THEMES.light}
@@ -84,7 +84,7 @@ describe.each(CASES)(
           intentReadback={{ status: "synced", eventType: null, eventCount: 2 }}
         />,
       );
-      expect(screen.getByText(codHazard)).toBeTruthy();
+      expect(screen.getByText(codAmount)).toBeTruthy();
       expect(screen.getByText(codProof)).toBeTruthy();
       expect(screen.getByText(otp)).toBeTruthy();
       expect(screen.getByText(scan)).toBeTruthy();
@@ -113,11 +113,11 @@ describe.each(CASES)(
     });
 
     test("the app-bar title and full subtitle cover en-route and arriving-now states", () => {
-      const enRoute = formatMobileV2StopHeader({ seq: 3, window: "11:30", etaMinutes: 7 }, 12, locale);
+      const enRoute = formatMobileV2StopHeader({ seq: 3, etaMinutes: 7 }, 12, locale);
       expect(enRoute.title).toBe(title);
       expect(enRoute.sub).toBe(sub);
 
-      const arriving = formatMobileV2StopHeader({ seq: 3, window: "11:30", etaMinutes: 0 }, 12, locale);
+      const arriving = formatMobileV2StopHeader({ seq: 3, etaMinutes: 0 }, 12, locale);
       expect(arriving.title).toBe(title);
       expect(arriving.sub).toBe(subNow);
     });
@@ -209,7 +209,7 @@ const PARCEL_AND_PROGRESS_CASES = [
   {
     locale: "en",
     oneParcel: "1×",
-    weightedParcels: "2× · 2.1 kg",
+    weightedParcels: "2×, 2.1 kg",
     oneOfOne: "Stop 1 of 1",
     twoOfFive: "Stop 2 of 5",
     threeOfThree: "Stop 3 of 3",
@@ -219,7 +219,7 @@ const PARCEL_AND_PROGRESS_CASES = [
   {
     locale: "ar-SA",
     oneParcel: "\u2068١×\u2069",
-    weightedParcels: "\u2068٢×\u2069 · ٢٫١ كغ",
+    weightedParcels: "\u2068٢×\u2069، ٢٫١ كغ",
     oneOfOne: "المحطة ١ من ١",
     twoOfFive: "المحطة ٢ من ٥",
     threeOfThree: "المحطة ٣ من ٣",
@@ -229,7 +229,7 @@ const PARCEL_AND_PROGRESS_CASES = [
   {
     locale: "ar-AE",
     oneParcel: "\u20681×\u2069",
-    weightedParcels: "\u20682×\u2069 · 2.1 كغ",
+    weightedParcels: "\u20682×\u2069، 2.1 كغ",
     oneOfOne: "المحطة 1 من 1",
     twoOfFive: "المحطة 2 من 5",
     threeOfThree: "المحطة 3 من 3",
@@ -279,7 +279,7 @@ describe.each(PARCEL_AND_PROGRESS_CASES)(
         formatMobileV2StopHeader({ seq: 1, window: "11:30", etaMinutes: 0 }, 0, locale).title,
       ).toBe(oneOfOne);
       expect(
-        formatMobileV2StopHeader({ seq: 3, window: "11:30", etaMinutes: 0 }, 1, locale).title,
+        formatMobileV2StopHeader({ seq: 3, etaMinutes: 0 }, 1, locale).title,
       ).toBe(threeOfThree);
       expect(
         formatMobileV2StopHeader({ seq: 0, window: "11:30", etaMinutes: 0 }, 0, locale).title,

@@ -42,10 +42,12 @@ describe("mobile-v2 themes — token contract", () => {
       "accentInk",
       "success",
       "successSoft",
+      "successInk",
       "warning",
       "warningSoft",
       "danger",
       "dangerSoft",
+      "dangerInk",
       "info",
       "infoSoft",
       "mapBg",
@@ -80,10 +82,12 @@ describe("mobile-v2 themes — token contract", () => {
       "accentInk",
       "success",
       "successSoft",
+      "successInk",
       "warning",
       "warningSoft",
       "danger",
       "dangerSoft",
+      "dangerInk",
       "info",
       "infoSoft",
       "mapBg",
@@ -106,12 +110,35 @@ describe("mobile-v2 themes — token contract", () => {
     expect(hivis.accent).toBe("#F5D90A");
   });
 
-  test("light theme uses the shared MasarX green accent", () => {
+  test("light and dark use the shared MasarX green", () => {
     expect(MOBILE_V2_THEMES.light.accent).toBe("#0B6442");
+    expect(MOBILE_V2_THEMES.dark.accent).toBe("#6FDCA6");
   });
 
-  test("dark theme uses the shared mint accent", () => {
-    expect(MOBILE_V2_THEMES.dark.accent).toBe("#6FDCA6");
+  test("text and button colours meet 4.5:1 in every theme", () => {
+    const luminance = (hex: string): number => {
+      const [r, g, b] = [1, 3, 5].map((at) => {
+        const c = parseInt(hex.slice(at, at + 2), 16) / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: string, b: string): number => {
+      const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return (high + 0.05) / (low + 0.05);
+    };
+    for (const key of MOBILE_V2_THEME_KEYS) {
+      const t = MOBILE_V2_THEMES[key];
+      const pairs: ReadonlyArray<readonly [string, string]> = [
+        ...[t.ink, t.inkSoft, t.muted, t.success, t.warning, t.danger, t.info].flatMap((text) =>
+          [t.bg, t.surface, t.surfaceAlt].map((fill) => [text, fill] as const)),
+        ...[t.bg, t.surface].map((fill) => [t.mutedSoft, fill] as const),
+        [t.accentInk, t.accent], [t.successInk, t.success], [t.dangerInk, t.danger], [t.onChrome, t.chrome],
+      ];
+      for (const [text, fill] of pairs) {
+        expect({ key, text, fill, ok: ratio(text, fill) >= 4.5 }).toEqual({ key, text, fill, ok: true });
+      }
+    }
   });
 
   test("getMobileV2Theme returns the same reference each call (frozen)", () => {
@@ -133,7 +160,7 @@ describe("mobile-v2 themes — typography & geometry", () => {
   test("type scale exposes the design source sizes", () => {
     expect(MOBILE_V2_TYPE_SIZES.appBarTitle).toBe(17);
     expect(MOBILE_V2_TYPE_SIZES.metricValue).toBe(22);
-    expect(MOBILE_V2_TYPE_SIZES.sectionHead).toBe(10);
+    expect(MOBILE_V2_TYPE_SIZES.sectionHead).toBe(11);
     expect(MOBILE_V2_TYPE_SIZES.body).toBe(13);
   });
 

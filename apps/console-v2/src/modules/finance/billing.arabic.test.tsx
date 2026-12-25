@@ -130,6 +130,14 @@ async function waitForRows() {
 }
 
 describe('BillingModule in Arabic', () => {
+  it('shows the list tabs, due dates and late chips in Arabic', async () => {
+    renderWithProviders(<BillingModule />, { locale: 'ar', capabilities: ['all'] });
+    await waitForRows();
+    expect(screen.getByRole('tab', { name: /^المتأخرة/ })).toBeInTheDocument();
+    const row = screen.getByText('INV-2026-0301').closest('tr')!;
+    expect(row.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}|late|→/);
+  });
+
   it('renders the page header, KPI strip and table headers in Arabic', async () => {
     renderWithProviders(<BillingModule />, { locale: 'ar', capabilities: ['all'] });
     await waitForRows();

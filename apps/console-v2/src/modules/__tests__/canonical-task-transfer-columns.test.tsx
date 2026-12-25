@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { migrateViewStashColumnKeys } from '@/components/DataTable';
 import * as ds from '@/lib/data-source';
 // @ts-expect-error - seed-raw/*.js has no declaration file by design
@@ -136,8 +137,11 @@ describe('canonical task references and warehouse transfer columns (#632)', () =
 
     renderWithProviders(<WarehouseModule />, { capabilities: ['all'] });
 
+    // The board shows every transfer; the saved filter belongs to the list.
+    await userEvent.setup().click(await screen.findByTestId('warehouse-view-board'));
     expect(await screen.findByText('BR-JED-LIVE → BR-RUH-LIVE')).toBeInTheDocument();
     expect(screen.getByText('BR-DMM-LIVE → BR-RUH-LIVE')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByTestId('warehouse-view-list'));
 
     const table = await waitFor(() => {
       const node = document.querySelector('.dt__table') as HTMLElement | null;

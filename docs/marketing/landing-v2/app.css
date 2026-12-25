@@ -470,7 +470,7 @@ html[dir="rtl"] .track-streets { transform: scaleX(-1); }
 .track-courier-stops { display: flex; flex-wrap: wrap; gap: 5px; margin-block-start: 6px; }
 .track-courier-stops span { width: 13px; height: 13px; border: 2px solid var(--field-border); border-radius: 50%; }
 .track-courier-stops span.is-you { border-color: var(--route-ink); background: var(--route); }
-.track-courier-map { position: relative; }
+.track-courier-map { position: relative; isolation: isolate; }
 .track-courier-map-canvas { position: absolute; inset: 0; }
 .track-courier-map-frame { min-height: 280px; touch-action: auto; }
 .track-courier-area { stroke: var(--area-stroke); stroke-width: 3; stroke-dasharray: 2 8; stroke-linecap: round; fill: var(--route); fill-opacity: 0.26; }

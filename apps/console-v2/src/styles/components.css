@@ -829,6 +829,9 @@ a.btn:hover { text-decoration: none; }
   position: sticky;
   top: 0;
   z-index: 4;
+}
+/* The cell itself stays a table cell: display: flex on it drops colspan and stretches the first column. */
+.dt-group-cell {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -910,6 +913,10 @@ a.btn:hover { text-decoration: none; }
   width: 18px;
   height: 18px;
 }
+.dt--rows .dt__table .dt-group-row td { display: block; white-space: normal; }
+.dt--rows .dt-group-name { flex-wrap: wrap; min-width: 0; }
+.dt--rows .dt-group-name > *,
+.dt--rows .dt__table .dt-prow > [data-phone="name"] * { white-space: normal; overflow-wrap: anywhere; }
 /* The heading row keeps select all and the two first-line headings. */
 .dt--rows .dt__table thead .dt-prow { min-height: 34px; padding-block: 0; }
 .dt--rows .dt__table thead .dt-prow > [data-phone="detail"] { display: none; }
@@ -923,8 +930,8 @@ a.btn:hover { text-decoration: none; }
   cursor: pointer;
   font-family: var(--font-mono);
   font-size: 12px;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -933,7 +940,7 @@ a.btn:hover { text-decoration: none; }
   flex: none;
 }
 .dt-group-toggle:hover { background: var(--paper); color: var(--ink); }
-.dt-group-check { margin: 0; flex: none; }
+.dt-group-check { margin: 4px; flex: none; }
 .dt-group-name {
   display: inline-flex;
   align-items: center;

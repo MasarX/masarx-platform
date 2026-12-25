@@ -32,7 +32,6 @@ export function mobileV2RouteHasDepartureReadback(
   return (
     route.routeRunId === expectedRouteRunId
     && route.manifestSummary?.departed === true
-    && route.manifestSummary.departureLabel === "Departed"
   );
 }
 
@@ -146,17 +145,10 @@ export function planMobileV2RouteLoadScans(input: {
   return { kind: "ready", inputs };
 }
 
-export function mobileV2RouteHasReadyScanOutReadback(
-  data: unknown,
-  routeRunId: string,
-): boolean {
+/** The route's own manifest was read back. The route need not be complete: a driver can load in parts. */
+export function mobileV2RouteHasManifestReadback(data: unknown, routeRunId: string): boolean {
   const expectedRouteRunId = routeRunId.trim();
-  if (!expectedRouteRunId) return false;
-  if (data === null || data === undefined || typeof data !== "object") return false;
+  if (!expectedRouteRunId || data === null || typeof data !== "object") return false;
   const route = data as Partial<MobileV2RouteEnvelope>;
-  return (
-    route.routeRunId === expectedRouteRunId
-    && route.manifestSummary?.readyForDeparture === true
-    && route.manifestSummary.scanOutLabel.startsWith("Scan-out ready")
-  );
+  return route.routeRunId === expectedRouteRunId && route.manifestSummary != null;
 }

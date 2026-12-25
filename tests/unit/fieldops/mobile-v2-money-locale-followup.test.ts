@@ -7,7 +7,7 @@
 // 5. Deprecated formatMobileV2Currency honours its `localized` option and optional `locale`.
 
 import * as React from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import {
   AR_STRINGS,
@@ -92,46 +92,34 @@ describe("Item 1: COD ledger subtitle CLDR plural forms", () => {
   });
 
   test.each([
-    [0, "لا توجد محطات تحصيل نقدي - المتوقع 0 SAR", "لا توجد محطات تحصيل نقدي - المتوقع ٠ SAR"],
-    [1, "محطة تحصيل نقدي واحدة - المتوقع 100 SAR", "محطة تحصيل نقدي واحدة - المتوقع ١٠٠ SAR"],
-    [2, "محطتا تحصيل نقدي - المتوقع 200 SAR", "محطتا تحصيل نقدي - المتوقع ٢٠٠ SAR"],
-    [3, "3 محطات تحصيل نقدي - المتوقع 300 SAR", "٣ محطات تحصيل نقدي - المتوقع ٣٠٠ SAR"],
-    [10, "10 محطات تحصيل نقدي - المتوقع 1,000 SAR", "١٠ محطات تحصيل نقدي - المتوقع ١٬٠٠٠ SAR"],
-    [11, "11 محطة تحصيل نقدي - المتوقع 1,100 SAR", "١١ محطة تحصيل نقدي - المتوقع ١٬١٠٠ SAR"],
-    [100, "100 محطة تحصيل نقدي - المتوقع 10,000 SAR", "١٠٠ محطة تحصيل نقدي - المتوقع ١٠٬٠٠٠ SAR"],
+    [0, "لا توجد محطات نقدية", "لا توجد محطات نقدية"],
+    [1, "محطة نقدية واحدة", "محطة نقدية واحدة"],
+    [2, "محطتان نقديتان", "محطتان نقديتان"],
+    [3, "3 محطات نقدية", "٣ محطات نقدية"],
+    [10, "10 محطات نقدية", "١٠ محطات نقدية"],
+    [11, "11 محطة نقدية", "١١ محطة نقدية"],
+    [100, "100 محطة نقدية", "١٠٠ محطة نقدية"],
   ] as const)(
     "Arabic ledgerSubtitle uses the right plural form and numeral policy for %i stops",
     (count, expectedAe, expectedSa) => {
-      const amountAe = formatMobileV2CurrencyCompact(count * 100, "SAR", {
-        locale: "ar-AE",
-        currencyDisplay: "code",
-      });
-      const amountSa = formatMobileV2CurrencyCompact(count * 100, "SAR", {
-        locale: "ar-SA",
-        currencyDisplay: "code",
-      });
-      const outAe = formatMobileV2CodLedgerSubtitle(count, amountAe, "ar-AE");
-      const outSa = formatMobileV2CodLedgerSubtitle(count, amountSa, "ar-SA");
+      const outAe = formatMobileV2CodLedgerSubtitle(count, "ar-AE");
+      const outSa = formatMobileV2CodLedgerSubtitle(count, "ar-SA");
       expect(outAe).toBe(expectedAe);
       expect(outAe).not.toMatch(ARABIC_INDIC);
       expect(outSa).toBe(expectedSa);
-      expect(formatMobileV2CodLedgerSubtitle(count, amountSa, "ar")).toBe(expectedSa);
+      expect(formatMobileV2CodLedgerSubtitle(count, "ar")).toBe(expectedSa);
     },
   );
 
   test.each([
-    [0, "0 cash stops - 0 SAR expected"],
-    [1, "1 cash stop - 100 SAR expected"],
-    [2, "2 cash stops - 200 SAR expected"],
-    [10, "10 cash stops - 1,000 SAR expected"],
-    [11, "11 cash stops - 1,100 SAR expected"],
-    [100, "100 cash stops - 10,000 SAR expected"],
+    [0, "0 cash stops"],
+    [1, "1 cash stop"],
+    [2, "2 cash stops"],
+    [10, "10 cash stops"],
+    [11, "11 cash stops"],
+    [100, "100 cash stops"],
   ] as const)("English ledgerSubtitle distinguishes singular 1 from plural %i", (count, expected) => {
-    const amount = formatMobileV2CurrencyCompact(count * 100, "SAR", {
-      locale: "en",
-      currencyDisplay: "code",
-    });
-    expect(formatMobileV2CodLedgerSubtitle(count, amount, "en")).toBe(expected);
+    expect(formatMobileV2CodLedgerSubtitle(count, "en")).toBe(expected);
   });
 });
 
@@ -187,18 +175,18 @@ describe("Item 2: ar-AE / ar-SA / ar / en numeral policy consistency", () => {
     };
 
     const ae = render(React.createElement(MobileV2CashDropScreen, { ...base, locale: "ar-AE" }));
-    expect(screen.getByText("المبلغ المعدود")).toBeTruthy();
-    const aeInput = screen.getByLabelText<HTMLInputElement>("المبلغ المعدود");
+    const aeInput = screen.getByLabelText<HTMLInputElement>("المعدود");
     expect(aeInput.value).toBe("90");
     expect(aeInput.value).not.toMatch(ARABIC_INDIC);
-    expect(screen.getByText("المتوقع: \u2068100 SAR\u2069 · الفرق: \u2068\u200e-10\u2069")).toBeTruthy();
+    expect(screen.getByText("ناقص \u206810 SAR\u2069")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: AR_STRINGS.cashDrop.typeTotal }));
     expect(screen.getByRole("button", { name: "تعديل المبلغ المعدود بمقدار \u2068\u200e+10\u2069" })).toBeTruthy();
     expect(ae.container.textContent ?? "").not.toMatch(ARABIC_INDIC);
     ae.unmount();
 
     render(React.createElement(MobileV2CashDropScreen, { ...base, locale: "ar-SA" }));
-    expect(screen.getByLabelText<HTMLInputElement>("المبلغ المعدود").value).toBe("٩٠");
-    expect(screen.getByText("المتوقع: \u2068١٠٠ SAR\u2069 · الفرق: \u2068\u061c-١٠\u2069")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("المعدود").value).toBe("٩٠");
+    expect(screen.getByText("ناقص \u2068١٠ SAR\u2069")).toBeTruthy();
   });
 
   test.each([
