@@ -687,7 +687,8 @@ export function fieldopsReassignRequestsForRun(runId: string, tasks: RouteStopTa
       if (
         booleanValue(metadata.mobile_v2_reassign_request) !== true &&
         nonBlankText(metadata.fieldops_reassignment_request_id) === undefined
-      ) return false;
+      )
+        return false;
       return (
         nonBlankText(metadata.source_route_run_id) === runId || nonBlankText(metadata.route_run_id) === runId
       );
