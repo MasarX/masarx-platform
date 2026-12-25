@@ -2453,6 +2453,8 @@ export interface UpsertWebhookSourceArgs extends Record<string, unknown> {
   hmac_header?: string | null;
   hmac_algorithm?: string | null;
   hmac_signature_encoding?: string | null;
+  hmac_timestamp_header?: string | null;
+  hmac_tolerance_seconds?: number | null;
 }
 export interface ArchiveWebhookSourceArgs extends Record<string, unknown> {
   source_id: string;
