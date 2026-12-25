@@ -52,10 +52,10 @@ describe('ReturnedToBranchModule in Arabic', () => {
   });
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
-    expect(englishT('returnedToBranch.seamChip')).toBe('Returned shipments queue');
+    expect(englishT('returnedToBranch.seamChip')).toBe('Waiting for a decision');
     expect(englishT('returnedToBranch.actions.reschedule')).toBe('Reschedule delivery');
-    expect(englishT('returnedToBranch.readback.done')).toBe('Action completed and the returned-to-branch queue was refreshed');
-    expect(ar.returnedToBranch.intake.recordScan).toBe('تسجيل المسح');
+    expect(englishT('returnedToBranch.readback.done')).toBe('Done. The list is up to date.');
+    expect(ar.returnedToBranch.intake.recordScan).toBe('حفظ المسح');
     expect(ar.returnedToBranch.reschedule.apply).toBe('تطبيق إعادة الجدولة');
   });
 });

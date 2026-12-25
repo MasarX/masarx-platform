@@ -111,7 +111,7 @@ describe('loadNavigation', () => {
     expect(nav.groups.flatMap((group) => group.items).map((item) => item.label)).toEqual([
       'Shipments',
       'Dispatch',
-      'Basket policy',
+      'Baskets',
       'Template studio',
       'Intake mappings',
       'Test webhook intake',

@@ -46,37 +46,60 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
     document.documentElement.style.removeProperty('--dispatch-tabs-h');
   });
 
-  it('renders collapsed KPI disclosure and single-pane Runs/Map/Stop tablist at <= 720px', async () => {
+  async function openRun(user: ReturnType<typeof userEvent.setup>, index = 0) {
+    const runs = await screen.findByTestId('dispatch-phone-panel-runs');
+    await user.click(runs.querySelectorAll<HTMLButtonElement>('.run-row__select-btn')[index]!);
+    return screen.findByTestId('dispatch-phone-tab-stops');
+  }
+
+  it('starts on the run list, then shows one run at a time with its sections as tabs at <= 720px', async () => {
+    const user = userEvent.setup();
     renderWithProviders(<DispatchModule />, { capabilities: ['all'], locale: 'en' });
 
     const phoneLayout = await screen.findByTestId('dispatch-phone-layout');
     expect(phoneLayout).toBeInTheDocument();
     expect(document.querySelector('.three-pane')).toBeNull();
 
-    const kpiDisclosure = screen.getByTestId('dispatch-kpi-disclosure');
-    expect(kpiDisclosure.tagName).toBe('DETAILS');
-    expect(kpiDisclosure).not.toHaveAttribute('open');
-
-    const tablist = screen.getByRole('tablist', { name: 'Dispatch panes' });
-    const tabs = within(tablist).getAllByRole('tab');
-    expect(tabs).toHaveLength(3);
-
-    const runsTab = screen.getByTestId('dispatch-phone-tab-runs');
-    const mapTab = screen.getByTestId('dispatch-phone-tab-map');
-    const stopTab = screen.getByTestId('dispatch-phone-tab-stop');
-
-    expect(runsTab).toHaveAttribute('aria-selected', 'true');
-    expect(runsTab).toHaveAttribute('tabindex', '0');
-    expect(mapTab).toHaveAttribute('aria-selected', 'false');
-    expect(mapTab).toHaveAttribute('tabindex', '-1');
-    expect(stopTab).toHaveAttribute('aria-selected', 'false');
-    expect(stopTab).toHaveAttribute('tabindex', '-1');
-
-    expect(screen.getByTestId('dispatch-phone-panel-runs')).not.toHaveAttribute('hidden');
-    expect(screen.getByTestId('dispatch-phone-panel-map')).toHaveAttribute('hidden');
-    expect(screen.getByTestId('dispatch-phone-panel-stop')).toHaveAttribute('hidden');
+    expect(
+      screen.getByRole('region', { name: 'Summary figures' }).querySelectorAll('.kpi').length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByTestId('dispatch-phone-panel-runs')).toBeInTheDocument();
     expect(screen.getByTestId('live-chip')).toBeInTheDocument();
     expect(screen.getByTestId('new-rows')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+
+    const stopsTab = await openRun(user);
+    expect(screen.queryByTestId('dispatch-phone-panel-runs')).not.toBeInTheDocument();
+    const tablist = screen.getByRole('tablist', { name: 'Run sections' });
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(4);
+
+    expect(stopsTab).toHaveAttribute('aria-selected', 'true');
+    expect(stopsTab).toHaveAttribute('tabindex', '0');
+    expect(screen.getByTestId('dispatch-phone-panel-stops')).not.toHaveAttribute('hidden');
+    for (const key of ['map', 'limits', 'history']) {
+      expect(screen.getByTestId(`dispatch-phone-tab-${key}`)).toHaveAttribute('aria-selected', 'false');
+      expect(screen.getByTestId(`dispatch-phone-tab-${key}`)).toHaveAttribute('tabindex', '-1');
+      expect(screen.getByTestId(`dispatch-phone-panel-${key}`)).toHaveAttribute('hidden');
+    }
+    expect(screen.getByTestId('live-chip')).toBeInTheDocument();
+
+    // The next step of the run stays reachable in every section.
+    await user.click(screen.getByTestId('dispatch-phone-tab-limits'));
+    const bar = within(screen.getByTestId('dispatch-phone-bar'));
+    expect(bar.getByTestId('departure-gate-hint')).toHaveTextContent('Check the load before departure.');
+    expect(bar.getByRole('button', { name: 'Check load' })).toBeEnabled();
+    expect(bar.getByRole('button', { name: 'Assign driver' })).toBeEnabled();
+  });
+
+  it('moves focus into the opened run and back to its row', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<DispatchModule />, { capabilities: ['all'], locale: 'en' });
+    await openRun(user, 1);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: 'Back to runs' }));
+    const rows = screen.getByTestId('dispatch-phone-panel-runs').querySelectorAll('.run-row__select-btn');
+    expect(rows[1]).toHaveFocus();
   });
 
   it('preserves the 3-pane desktop/tablet layout above 720px', async () => {
@@ -87,111 +110,103 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
       expect(document.querySelector('.three-pane')).not.toBeNull();
     });
     expect(screen.queryByTestId('dispatch-phone-layout')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('dispatch-kpi-disclosure')).not.toBeInTheDocument();
-    expect(screen.queryByRole('tablist', { name: 'Dispatch panes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   });
 
   it('supports LTR keyboard navigation (ArrowRight, ArrowLeft, Home, End) with roving tabindex', async () => {
     const user = userEvent.setup();
     renderWithProviders(<DispatchModule />, { capabilities: ['all'], locale: 'en' });
 
-    const runsTab = await screen.findByTestId('dispatch-phone-tab-runs');
+    const stopsTab = await openRun(user);
     const mapTab = screen.getByTestId('dispatch-phone-tab-map');
-    const stopTab = screen.getByTestId('dispatch-phone-tab-stop');
+    const historyTab = screen.getByTestId('dispatch-phone-tab-history');
 
-    runsTab.focus();
+    stopsTab.focus();
     await user.keyboard('{ArrowRight}');
     expect(mapTab).toHaveAttribute('aria-selected', 'true');
     expect(mapTab).toHaveAttribute('tabindex', '0');
+    expect(stopsTab).toHaveAttribute('tabindex', '-1');
     expect(document.activeElement).toBe(mapTab);
     expect(screen.getByTestId('dispatch-phone-panel-map')).not.toHaveAttribute('hidden');
-    expect(screen.getByTestId('dispatch-phone-panel-runs')).toHaveAttribute('hidden');
+    expect(screen.getByTestId('dispatch-phone-panel-stops')).toHaveAttribute('hidden');
 
     await user.keyboard('{End}');
-    expect(stopTab).toHaveAttribute('aria-selected', 'true');
-    expect(document.activeElement).toBe(stopTab);
-    expect(screen.getByTestId('dispatch-phone-panel-stop')).not.toHaveAttribute('hidden');
+    expect(historyTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(historyTab);
+    expect(screen.getByTestId('dispatch-phone-panel-history')).not.toHaveAttribute('hidden');
 
     await user.keyboard('{ArrowLeft}');
-    expect(mapTab).toHaveAttribute('aria-selected', 'true');
-    expect(document.activeElement).toBe(mapTab);
+    expect(screen.getByTestId('dispatch-phone-tab-limits')).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(screen.getByTestId('dispatch-phone-tab-limits'));
 
     await user.keyboard('{Home}');
-    expect(runsTab).toHaveAttribute('aria-selected', 'true');
-    expect(document.activeElement).toBe(runsTab);
+    expect(stopsTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(stopsTab);
   });
 
   it('reverses ArrowLeft and ArrowRight in Arabic RTL mode', async () => {
     const user = userEvent.setup();
     renderWithProviders(<DispatchModule />, { capabilities: ['all'], locale: 'ar' });
 
-    const runsTab = await screen.findByTestId('dispatch-phone-tab-runs');
+    const stopsTab = await openRun(user);
     const mapTab = screen.getByTestId('dispatch-phone-tab-map');
-    const stopTab = screen.getByTestId('dispatch-phone-tab-stop');
+    const limitsTab = screen.getByTestId('dispatch-phone-tab-limits');
+    const historyTab = screen.getByTestId('dispatch-phone-tab-history');
 
     expect(document.documentElement.dir).toBe('rtl');
 
-    runsTab.focus();
-    // In RTL, ArrowLeft advances toward the inline-end (Runs -> Map).
+    stopsTab.focus();
+    // In RTL, ArrowLeft advances toward the inline-end (Stops -> Map).
     await user.keyboard('{ArrowLeft}');
     expect(mapTab).toHaveAttribute('aria-selected', 'true');
     expect(document.activeElement).toBe(mapTab);
 
     await user.keyboard('{ArrowLeft}');
-    expect(stopTab).toHaveAttribute('aria-selected', 'true');
-    expect(document.activeElement).toBe(stopTab);
+    expect(limitsTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(limitsTab);
 
-    // ArrowRight moves back toward inline-start (Stop -> Map).
+    // ArrowRight moves back toward inline-start (Limits -> Map).
     await user.keyboard('{ArrowRight}');
     expect(mapTab).toHaveAttribute('aria-selected', 'true');
     expect(document.activeElement).toBe(mapTab);
 
     await user.keyboard('{Home}');
-    expect(runsTab).toHaveAttribute('aria-selected', 'true');
+    expect(stopsTab).toHaveAttribute('aria-selected', 'true');
     await user.keyboard('{End}');
-    expect(stopTab).toHaveAttribute('aria-selected', 'true');
+    expect(historyTab).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('resets activeStopId and selectedStops on run switch, and switches to Stop or Map', async () => {
+  it('clears the open stop and the selection on run switch, and always opens on Stops', async () => {
     const user = userEvent.setup();
     renderWithProviders(<DispatchModule />, { capabilities: ['all'], locale: 'en' });
 
-    await screen.findByTestId('dispatch-phone-layout');
+    await openRun(user);
+    const rowOf = (index: number) =>
+      screen.getByTestId('dispatch-phone-all-stops').querySelectorAll<HTMLElement>('.phone-stop__row')[
+        index
+      ]!;
+    await user.click(rowOf(1));
+    expect(rowOf(1)).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('dispatch-phone-stop-card')).toBeInTheDocument();
 
-    // Open Stop pane, step to stop #2, and check stop #1 in All stops in run.
-    await user.click(screen.getByTestId('dispatch-phone-tab-stop'));
-    await user.click(screen.getByRole('button', { name: 'Next stop' }));
-    expect(screen.getByTestId('dispatch-phone-tab-stop')).toHaveTextContent('#2');
+    await user.click(screen.getByRole('button', { name: 'Select stops' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select stop 1' }));
+    expect(screen.getByRole('checkbox', { name: 'Select stop 1' })).toBeChecked();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move 1 stop' })).toBeInTheDocument();
 
-    const allStops = screen.getByTestId('dispatch-phone-all-stops');
-    await user.click(allStops.querySelector('summary') as HTMLElement);
-    const firstCheckbox = within(allStops).getByRole('checkbox', { name: 'Select stop 1' });
-    await user.click(firstCheckbox);
-    expect(firstCheckbox).toBeChecked();
-    expect(within(allStops).getByText('1 selected')).toBeInTheDocument();
+    await user.click(screen.getByTestId('dispatch-phone-tab-map'));
+    await user.click(screen.getByRole('button', { name: 'Back to runs' }));
+    await openRun(user, 1);
 
-    // Return to Runs and select the second run row.
-    await user.click(screen.getByTestId('dispatch-phone-tab-runs'));
-    const runsPanel = screen.getByTestId('dispatch-phone-panel-runs');
-    const runSelectButtons = runsPanel.querySelectorAll<HTMLButtonElement>('.run-row__select-btn');
-    expect(runSelectButtons.length).toBeGreaterThanOrEqual(2);
-
-    await user.click(runSelectButtons[1]!);
-
-    // Switched to Stop pane, reset activeStop to #1, cleared selectedStops.
-    expect(screen.getByTestId('dispatch-phone-tab-stop')).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('dispatch-phone-tab-stop')).toHaveTextContent('#1');
+    expect(screen.getByTestId('dispatch-phone-tab-stops')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByTestId('dispatch-phone-stop-card')).not.toBeInTheDocument();
     expect(screen.queryByText('1 selected')).not.toBeInTheDocument();
-
-    // Explicit Map jump button on a run row switches directly to the Map pane.
-    await user.click(screen.getByTestId('dispatch-phone-tab-runs'));
-    const firstRunMapBtn = within(runsPanel).getAllByRole('button', { name: /^Map$/ })[0]!;
-    await user.click(firstRunMapBtn);
-    expect(screen.getByTestId('dispatch-phone-tab-map')).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('dispatch-phone-panel-map')).not.toHaveAttribute('hidden');
+    expect(screen.queryByRole('checkbox', { name: 'Select stop 1' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move 1 stop' })).not.toBeInTheDocument();
   });
 
-  it('opens the tapped stop on the Stop pane when selecting a pin on the Map pane', async () => {
+  it('opens the tapped stop on the Stops tab when selecting a pin on the Map pane', async () => {
     const user = userEvent.setup();
     const realComplete = ds.ui_list_resource_complete;
     vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
@@ -287,24 +302,24 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
     });
 
     renderWithProviders(<DispatchModule />, { capabilities: ['all'], locale: 'en' });
-    await screen.findByTestId('dispatch-phone-layout');
-
-    await waitFor(() => {
-      expect(screen.getByTestId('dispatch-phone-tab-map')).toHaveTextContent('2');
-    });
+    expect(await openRun(user)).toHaveTextContent('2');
 
     await user.click(screen.getByTestId('dispatch-phone-tab-map'));
     const pin2 = await screen.findByRole('button', { name: /#2 MX-MAP-002/ });
     await user.click(pin2);
 
-    expect(screen.getByTestId('dispatch-phone-tab-stop')).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('dispatch-phone-tab-stop')).toHaveTextContent('#2');
+    expect(screen.getByTestId('dispatch-phone-tab-stops')).toHaveAttribute('aria-selected', 'true');
+    const opened = screen
+      .getByTestId('dispatch-phone-all-stops')
+      .querySelectorAll('.phone-stop__row[aria-expanded="true"]');
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.querySelector('.phone-stop__seq')).toHaveTextContent('2');
     expect(
       within(screen.getByTestId('dispatch-phone-stop-card')).getByText('MX-MAP-002'),
     ).toBeInTheDocument();
   });
 
-  it('supports bulk multi-select reassignment and shows disabled No eligible owner when none exist', async () => {
+  it('moves selected stops, and says so when no run can take them', async () => {
     const user = userEvent.setup();
     const realComplete = ds.ui_list_resource_complete;
     let onlyOneRun = false;
@@ -358,37 +373,35 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
     } as never);
 
     const view = renderWithProviders(<DispatchModule />, { capabilities: ['all'], locale: 'en' });
-    await screen.findByTestId('dispatch-phone-layout');
+    await openRun(user);
+    await user.click(screen.getByRole('button', { name: 'Select stops' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select stop 1' }));
 
-    await user.click(screen.getByTestId('dispatch-phone-tab-stop'));
-    const allStops = screen.getByTestId('dispatch-phone-all-stops');
-    await user.click(allStops.querySelector('summary') as HTMLElement);
-    await user.click(within(allStops).getByRole('checkbox', { name: 'Select stop 1' }));
-
-    const moveBtn = await screen.findByTestId('dispatch-phone-bulk-move-selected');
+    const moveBtn = screen.getByRole('button', { name: 'Move 1 stop' });
     expect(moveBtn).not.toBeDisabled();
     await user.click(moveBtn);
+    const panel = within(screen.getByTestId('dispatch-move-panel'));
+    expect(panel.getByRole('searchbox', { name: 'Find a run' })).toHaveFocus();
+    await user.click(panel.getByRole('button', { name: 'Move 1 stop' }));
 
     await waitFor(() => expect(reassignSpy).toHaveBeenCalledTimes(1));
     view.unmount();
 
-    // Now render with only one run so bulkReassignTargetRuns is empty.
+    // Now render with only one run so no run can take the stop.
     onlyOneRun = true;
     renderWithProviders(<DispatchModule />, { capabilities: ['all'], locale: 'en' });
-    await screen.findByTestId('dispatch-phone-layout');
+    await openRun(user);
+    await user.click(screen.getByRole('button', { name: 'Select stops' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select stop 1' }));
+    await user.click(screen.getByRole('button', { name: 'Move 1 stop' }));
 
-    await user.click(screen.getByTestId('dispatch-phone-tab-stop'));
-    const soloAllStops = screen.getByTestId('dispatch-phone-all-stops');
-    await user.click(soloAllStops.querySelector('summary') as HTMLElement);
-    await user.click(within(soloAllStops).getByRole('checkbox', { name: 'Select stop 1' }));
-
-    const ownerSelect = await screen.findByTestId('dispatch-phone-bulk-target-owner');
-    expect(ownerSelect).toBeDisabled();
-    expect(within(ownerSelect).getByText('No eligible owner')).toBeInTheDocument();
-    expect(screen.getByTestId('dispatch-phone-bulk-move-selected')).toBeDisabled();
+    const soloPanel = within(screen.getByTestId('dispatch-move-panel'));
+    expect(soloPanel.getByText('No run can take these stops')).toBeInTheDocument();
+    expect(soloPanel.queryByRole('radio')).not.toBeInTheDocument();
+    expect(soloPanel.getByRole('button', { name: 'Move 1 stop' })).toBeDisabled();
   });
 
-  it('keeps Route scanner and Insight rail accessible in empty Stop state and offers Back to Runs', async () => {
+  it('keeps the scan bar and run details reachable on a run with no stops, and offers Back to runs', async () => {
     const user = userEvent.setup();
     const realComplete = ds.ui_list_resource_complete;
     vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
@@ -419,21 +432,18 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
     });
 
     renderWithProviders(<DispatchModule />, { capabilities: ['all'], locale: 'en' });
-    await screen.findByTestId('dispatch-phone-layout');
+    expect(await openRun(user)).toHaveTextContent('0');
+    const stopsPanel = within(screen.getByTestId('dispatch-phone-panel-stops'));
+    expect(stopsPanel.getByText('No stops on this run.')).toBeInTheDocument();
+    expect(stopsPanel.getByTestId('ops-scanner-panel')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('dispatch-phone-panel-limits')).getByTestId('dispatch-limits'),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('dispatch-phone-tab-map')).toBeInTheDocument();
 
-    const stopTab = screen.getByTestId('dispatch-phone-tab-stop');
-    expect(stopTab).toHaveTextContent('—');
-
-    await user.click(stopTab);
-    const stopPanel = screen.getByTestId('dispatch-phone-panel-stop');
-    expect(within(stopPanel).getByText('No stop selected')).toBeInTheDocument();
-    expect(within(stopPanel).getByTestId('dispatch-phone-scanner')).toBeInTheDocument();
-    expect(within(stopPanel).getByTestId('dispatch-phone-insights')).toBeInTheDocument();
-    expect(within(stopPanel).getByRole('button', { name: 'Open Map' })).toBeInTheDocument();
-
-    await user.click(within(stopPanel).getByRole('button', { name: 'Back to Runs' }));
-    expect(screen.getByTestId('dispatch-phone-tab-runs')).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByTestId('dispatch-phone-panel-runs')).not.toHaveAttribute('hidden');
+    await user.click(screen.getByRole('button', { name: 'Back to runs' }));
+    expect(screen.getByTestId('dispatch-phone-panel-runs')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   });
 
   it('threads selectedId and onSelect through RouteStopMap and applies RTL mirror class on directional Icons', async () => {
