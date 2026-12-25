@@ -1859,7 +1859,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         );
       }
 
-      if (!offlineScopeBound) {
+      if (!offlineScopeKey || boundOfflineScope !== offlineScopeKey) {
         return <View style={styles.container}><Text style={!offlineScopeKey ? styles.error : styles.subtitle}>
           {!offlineScopeKey ? strings.session.organizationUnavailable : strings.session.resolvingOfflineStorage}
         </Text></View>;
