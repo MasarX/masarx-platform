@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   MobileV2RpcProvider,
   type MobileV2RpcContext,
@@ -84,7 +84,7 @@ describe("the organization's configured currency", () => {
     rpc.mockResolvedValue({ data: null, error: { code: "42501", message: "Console settings read denied" } });
     const { result } = renderHook(() => useFieldopsTenantCurrency({ enabled: true }), { wrapper });
     await waitFor(() => expect(rpc).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await act(async () => { await rpc.mock.results[0]?.value; });
     expect(result.current).toBeNull();
   });
 

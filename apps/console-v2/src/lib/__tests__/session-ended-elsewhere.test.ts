@@ -74,8 +74,8 @@ describe('lib/supabase - a session ended by someone else', () => {
 
     await client.rpc('ui_me_v1').setHeader('Authorization', `Bearer ${old.access_token}`);
 
-    // eslint-disable-next-line no-restricted-syntax -- Give a wrong late sign-out time to run before asserting that none happened.
     await new Promise((resolve) => {
+      // eslint-disable-next-line no-restricted-syntax -- Give a wrong late sign-out time to run before asserting that none happened.
       setTimeout(resolve, 50);
     });
     expect((await client.auth.getSession()).data.session).not.toBeNull();

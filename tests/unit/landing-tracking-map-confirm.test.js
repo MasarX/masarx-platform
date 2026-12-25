@@ -35,7 +35,7 @@ test('the map library loads once, only when a map opens, and a failed load can b
   const { overlay, dialog, t } = loadTrackingPage('en', { leafletScriptUrl: '/leaflet.js', leafletStyleUrl: '/leaflet.css' });
   const files = () => [...document.head.querySelectorAll('script[src="/leaflet.js"], link[href="/leaflet.css"]')];
   const picker = document.querySelector('[data-track-map-picker-expanded]');
-  const settle = async (event) => {
+  const finishDownloads = async (event) => {
     files().forEach((el) => el[event]());
     for (let i = 0; i < 8; i += 1) await Promise.resolve();
   };
@@ -50,7 +50,7 @@ test('the map library loads once, only when a map opens, and a failed load can b
   picker.click();
   expect(picker.classList.contains('has-pin')).toBe(false);
 
-  await settle('onerror');
+  await finishDownloads('onerror');
   expect(files()).toHaveLength(0);
   expect(picker.hasAttribute('aria-busy')).toBe(false);
   center();
@@ -59,7 +59,7 @@ test('the map library loads once, only when a map opens, and a failed load can b
   overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   document.querySelector('[data-track-map-expand]').click();
   expect(files()).toHaveLength(2);
-  await settle('onerror');
+  await finishDownloads('onerror');
 });
 
 beforeEach(() => {
