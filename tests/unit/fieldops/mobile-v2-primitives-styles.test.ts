@@ -59,13 +59,13 @@ describe("resolveFxChipColors", () => {
 describe("resolveFxChipTypography", () => {
   test("default chip uses sans + size=12", () => {
     const out = resolveFxChipTypography({});
-    expect(out.fontSize).toBe(11);
+    expect(out.fontSize).toBe(12);
     expect(out.fontFamily).toContain("Geist");
   });
 
   test("dense chip uses smaller size", () => {
     const out = resolveFxChipTypography({ dense: true });
-    expect(out.fontSize).toBe(10);
+    expect(out.fontSize).toBe(11);
     expect(out.minHeight).toBeLessThan(resolveFxChipTypography({}).minHeight);
   });
 
