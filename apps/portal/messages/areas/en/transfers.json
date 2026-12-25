@@ -18,6 +18,10 @@
     "canceled": "Canceled"
   },
   "form": {
+    "correct": "Correct",
+    "retry": "Try again",
+    "optional": "optional",
+    "cancel": "Cancel",
     "back": "Transfers",
     "route": "From and to",
     "chooseBranch": "Choose a branch",

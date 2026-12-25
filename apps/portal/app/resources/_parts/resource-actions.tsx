@@ -96,7 +96,7 @@ export function ResourceActions({ spec, rows, testIdPrefix }: { spec: ResourceSp
   return (
     <div className={cn("flex flex-wrap items-start gap-2 [&_button]:min-h-[44px] md:[&_button]:min-h-[36px]", MAIN, "[&_button[data-testid]]:border [&_button[data-testid]]:border-ui-border-strong")}>
       {assign ? (
-        <ActionButton kind="main" size="sm" icon="user" onClick={() => setAssigning(true)}>
+        <ActionButton kind={spec.key === "routes" && !rows[0]?.driver_user_id ? "main" : "line"} size="sm" icon="user" onClick={() => setAssigning(true)}>
           {t(spec.key === "route_stops" ? "assign.moveStops" : rows[0]?.driver_user_id ? "assign.change" : "assign.driver")}
         </ActionButton>
       ) : null}

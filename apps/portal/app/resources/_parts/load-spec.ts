@@ -184,7 +184,8 @@ export async function loadSpec(context: AppViewContextWithConfig, key: string, p
         reorder: target.reorder ?? null,
         capabilityWrite: target.capability_write ?? target.capability_read ?? null,
       }];
-    });
+      // What the record is made of reads before its scan log.
+    }).sort((a, b) => Number(a.resource === "scan_events") - Number(b.resource === "scan_events"));
   };
   return { state: "ready", spec, related };
 }

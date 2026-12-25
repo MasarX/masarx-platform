@@ -18,6 +18,10 @@
     "canceled": "ملغى"
   },
   "form": {
+    "correct": "تصحيح",
+    "retry": "إعادة المحاولة",
+    "optional": "اختياري",
+    "cancel": "إلغاء",
     "back": "التحويلات",
     "route": "من وإلى",
     "chooseBranch": "اختر فرعًا",

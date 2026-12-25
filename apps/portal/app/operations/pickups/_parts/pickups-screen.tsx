@@ -57,10 +57,10 @@ export function PickupsScreen({ kind, status }: { kind: PickupKind; status: stri
   const columns: Record<PickupKind, WorkbenchColumn<Row>[]> = {
     requests: [
       line("tracking_number", t("pickup"), reference, { mono: true }),
-      line("sender_label", t("columns.from"), from),
-      line("origin_line1", t("columns.address"), words.address),
-      time("requested_window_start_at", t("columns.window"), requested),
       state,
+      line("sender_label", t("columns.from"), from),
+      time("requested_window_start_at", t("columns.window"), requested),
+      line("origin_line1", t("columns.address"), words.address),
       { key: "box_count", label: t("columns.boxes"), sortable: true, align: "end", mono: true, value: (row) => Number(row.box_count ?? 0) || null },
       line("driver_label", t("columns.collector"), words.collector),
       line("branch_label", t("columns.branch"), (row) => text(row.branch_label), { hidden: true }),
