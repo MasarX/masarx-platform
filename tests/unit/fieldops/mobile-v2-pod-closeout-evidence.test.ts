@@ -151,6 +151,7 @@ describe("buildMobileV2PodCloseoutEvidence", () => {
     expect(extractMobileV2BoxNumberFromBarcode("MV2BOX:12")).toBe(12);
     expect(extractMobileV2BoxNumberFromBarcode("MV2BOX:0")).toBeNull();
     expect(extractMobileV2BoxNumberFromBarcode("MV2BOX:not-a-number")).toBeNull();
+    expect(extractMobileV2BoxNumberFromBarcode("260006694")).toBeNull();
     expect(
       normalizeMobileV2DeliveredBoxNumbers(
         [3, 1, 3, 0, -2, 2.5],
