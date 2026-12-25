@@ -11,6 +11,8 @@ const tsPaths =
     tsconfig.compilerOptions.paths) ||
   {};
 
+const ESM_ONLY_PACKAGES = "(?:@xyflow|d3-[^/]+)";
+
 module.exports = {
   rootDir: path.join(__dirname, "..", ".."),
   ...(JEST_CACHE_DIRECTORY ? { cacheDirectory: JEST_CACHE_DIRECTORY } : {}),
@@ -33,8 +35,18 @@ module.exports = {
         tsconfig: "<rootDir>/tsconfig.jest.json",
         astTransformers: { before: ["<rootDir>/config/tooling/jest.worker-url-transformer.js"] }
       }
+    ],
+    // React Flow 13 and the d3 packages it uses ship ES modules only; Jest runs CommonJS.
+    [`/node_modules/${ESM_ONLY_PACKAGES}/.+\\.m?js$`]: [
+      "babel-jest",
+      {
+        configFile: false,
+        babelrc: false,
+        presets: [["@babel/preset-env", { targets: { node: "current" }, modules: "commonjs" }]]
+      }
     ]
   },
+  transformIgnorePatterns: [`/node_modules/(?!${ESM_ONLY_PACKAGES}/)`],
   moduleFileExtensions: ["ts", "tsx", "js", "jsx", "json"],
   moduleNameMapper: {
     // DOM-rendered workspace components must share the renderer's React instance.

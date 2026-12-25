@@ -67,6 +67,19 @@
 .workflow-canvas .react-flow__controls-button {
   width: 34px;
   height: 34px;
+  /* React Flow 13 ships its styles in a cascade layer, so Tailwind's unlayered reset wins over them. */
+  padding: 4px;
+  background: var(--xy-controls-button-background);
+  border-bottom: 1px solid var(--xy-controls-button-border-color);
+  color: var(--xy-controls-button-color);
+}
+
+.workflow-canvas .react-flow__controls-button:last-child {
+  border-bottom: none;
+}
+
+.workflow-canvas .react-flow__selection {
+  border: 1px dotted rgb(var(--ui-accent));
 }
 
 .workflow-canvas .react-flow__controls-button:hover {
