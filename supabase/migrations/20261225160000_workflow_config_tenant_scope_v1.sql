@@ -1765,8 +1765,9 @@ BEGIN
 
   v_template_name := public.integration_plugin_resolve_template_name_v1(COALESCE(v_version.workflow_binding, '{}'::jsonb));
 
-  -- A binding by id must not resolve to the name of another organization's template.
-  IF NULLIF(v_version.workflow_binding->>'template_name', '') IS NULL
+  -- The answer for another organization's template repeats the id that was asked for, not the name.
+  IF v_template_name IS NOT NULL
+     AND NULLIF(v_version.workflow_binding->>'template_name', '') IS NULL
      AND NOT EXISTS (
        SELECT 1
          FROM public.workflow_templates wt
@@ -1776,7 +1777,7 @@ BEGIN
             OR public.resolve_organization_id_for_scope_v1(wt.scope_type, wt.scope_id) = v_plugin.organization_id
           )
      ) THEN
-    v_template_name := NULL;
+    v_template_name := v_version.workflow_binding->>'template_id';
   END IF;
   IF v_template_name IS NULL THEN
     v_errors := array_append(v_errors, 'workflow_binding requires template_name or valid template_id');
@@ -2020,8 +2021,9 @@ BEGIN
 
   v_workflow_template_name := public.integration_plugin_resolve_template_name_v1(COALESCE(v_version.workflow_binding, '{}'::jsonb));
 
-  -- A binding by id must not resolve to the name of another organization's template.
-  IF NULLIF(v_version.workflow_binding->>'template_name', '') IS NULL
+  -- The answer for another organization's template repeats the id that was asked for, not the name.
+  IF v_workflow_template_name IS NOT NULL
+     AND NULLIF(v_version.workflow_binding->>'template_name', '') IS NULL
      AND NOT EXISTS (
        SELECT 1
          FROM public.workflow_templates wt
@@ -2031,7 +2033,7 @@ BEGIN
             OR public.resolve_organization_id_for_scope_v1(wt.scope_type, wt.scope_id) = v_plugin.organization_id
           )
      ) THEN
-    v_workflow_template_name := NULL;
+    v_workflow_template_name := v_version.workflow_binding->>'template_id';
   END IF;
   IF v_workflow_template_name IS NULL THEN
     RAISE EXCEPTION 'integration_plugin_activate_v1 requires valid workflow binding before activation';

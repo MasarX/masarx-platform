@@ -234,8 +234,8 @@ SELECT throws_ok(
     'scope_type', 'tenant',
     'scope_id', current_setting('test.workflow_promotion_org')
   )) $$,
-  '23503',
-  'ui_create_workflow_template_v1 clone template not found',
+  '42501',
+  'ui_create_workflow_template_v1 clone template outside caller organization',
   'tenant operator cannot clone another tenant workflow template by UUID'
 );
 
