@@ -5631,6 +5631,8 @@ const buildSeedResourceMap = (): ResourceMap => ({
   marketplace_offers: seed.marketplace_offers,
   marketplace_awards: seed.marketplace_awards,
   marketplace_contracts: seed.marketplace_contracts,
+  marketplace_work_packages: seed.marketplace_work_packages,
+  marketplace_settlement_batches: seed.marketplace_settlement_batches,
   marketplace_requests: seed.marketplace_requests,
   marketplace_request_items: seed.marketplace_request_items,
   marketplace_request_kinds: seed.marketplace_request_kinds,

@@ -5,7 +5,7 @@ import { renderWithProviders } from '@/test/render';
 import ar from '@/lib/seed-raw/i18n/areas/ar/network-labels';
 import { MarketplaceModule } from '../marketplace';
 
-const capabilities = ['marketplace.read', 'marketplace.write'];
+const capabilities = ['marketplace.read', 'marketplace.write', 'marketplace_disputes.write'];
 
 describe('MarketplaceModule', () => {
   beforeEach(() => window.history.pushState(null, '', '/network/marketplace'));

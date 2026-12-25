@@ -4,7 +4,7 @@ import { Chip, type ChipKind } from '@/components/Chip';
 import { lookupRow } from '@/lib/api';
 import { Sparkline } from '@/components/Sparkline';
 import { useI18n } from '@/lib/i18n';
-import { readUrlParam, useUrlSource } from '@/lib/url-params';
+import { readFocusParam, useUrlSource } from '@/lib/url-params';
 
 export type NetworkLabel = (category: string, value: string | null | undefined) => string;
 
@@ -182,7 +182,7 @@ export function useOpenFocusedRow<T extends { id: string }>(
   open: (row: T) => void,
   enabled = true,
 ): void {
-  const focus = readUrlParam('focus', useUrlSource());
+  const focus = readFocusParam(useUrlSource());
   const openedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!focus) openedRef.current = null;
