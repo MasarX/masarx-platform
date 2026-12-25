@@ -1,15 +1,15 @@
 {
-  "title": "Workflows",
+  "title": "Templates",
   "notAllowed": "Your role does not include this page. Ask an administrator for access.",
   "cancel": "Cancel",
-  "new": "New workflow",
+  "new": "New template",
   "open": "Open",
   "copy": "Make a copy",
   "empty": "No workflows yet.",
   "versionShort": "Version {version}",
   "sections": {
-    "label": "Workflow pages",
-    "workflows": "Workflows",
+    "label": "Template pages",
+    "workflows": "Templates",
     "bindings": "When they run",
     "duplicates": "Duplicates"
   },
@@ -43,8 +43,8 @@
     "published": "Published"
   },
   "create": {
-    "title": "New workflow",
-    "back": "Workflows",
+    "title": "New template",
+    "back": "Templates",
     "name": "Name",
     "nameMissing": "Give the workflow a name.",
     "start": "Start from",
@@ -95,13 +95,6 @@
       "setBy": "Set by",
       "event": "Event"
     },
-    "actions": {
-      "title": "What can be changed",
-      "failed": "We could not load this list.",
-      "stages": "{on} of {total} moments on",
-      "editable": "You can change it",
-      "fixed": "Fixed"
-    },
     "ids": {
       "scope": "Level"
     },
@@ -124,7 +117,7 @@
   },
   "detail": {
     "one": "Workflow",
-    "seeAll": "See all workflows",
+    "seeAll": "See all templates",
     "notFound": "This workflow does not exist, or you do not have access to it.",
     "failed": "We could not load this workflow.",
     "share": "Share to the marketplace",
@@ -136,6 +129,8 @@
     "readOnly": "Your role can see this workflow but not change it.",
     "shared": "This workflow is shared with everyone on MasarX. Make your own copy to change it.",
     "isOn": "This workflow is on, so its steps are locked. Make a copy to change them.",
+    "live": "This workflow is on. Changes you save are used from the next run.",
+    "liveShared": "This workflow is shared with everyone on MasarX. Changes you save reach all of them.",
     "stepsFailed": "We could not load the steps.",
     "startsFailed": "We could not load what starts this workflow.",
     "noDuplicates": "No other workflow has the same steps.",

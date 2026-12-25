@@ -57,7 +57,7 @@ export function ReviewList({ userId, mineFirst }: { userId: string | null; mineF
         groups={["task_type", "status"]}
         columns={[
           { key: "task_type", label: t("columns.type"), sortable: true, value: (row) => words.type(row.task_type) },
-          { key: "reason", label: t("columns.why"), value: (row) => words.reason(row.reason) },
+          { key: "reason", label: t("columns.why"), width: "12rem", value: (row) => words.reason(row.reason) },
           { key: "shipment_id", label: t("columns.shipment"), cell: (row) => <Shipment task={row} /> },
           {
             key: "status",
@@ -67,7 +67,7 @@ export function ReviewList({ userId, mineFirst }: { userId: string | null; mineF
             cell: (row) => <StateChip task={row} />,
           },
           { key: "assigned_to", label: t("columns.owner"), cell: (row) => <Person id={row.assigned_to} userId={userId} none={t("nobody")} /> },
-          { key: "created_at", label: t("columns.since"), sortable: true, value: (row) => format.dateTime(row.created_at) },
+          { key: "created_at", label: t("columns.since"), sortable: true, value: (row) => format.dateTime(row.created_at), cell: (row) => <span className="whitespace-nowrap">{format.dateTime(row.created_at)}</span> },
           { key: "sla_due_at", label: t("columns.due"), sortable: true, hidden: true, value: (row) => format.dateTime(row.sla_due_at) },
           { key: "resolved_at", label: t("columns.decidedAt"), sortable: true, hidden: true, value: (row) => format.dateTime(row.resolved_at) },
         ]}

@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { createUiClient } from "@masarx/api";
+import { usePortal } from "../../_kit/client";
 import { listAllResources } from "../../../../../packages/ui/src/resource-list-utils";
 
 export type Rec = Record<string, unknown>;
@@ -13,8 +14,10 @@ export const workflowsKey = ["resource", "workflow_templates", "portal-all"] as 
 
 /** Workflow names are not on a run or a trigger, so the lists read all workflows once and look names up. */
 export function useWorkflows() {
+  const { can } = usePortal();
   return useQuery({
     queryKey: workflowsKey,
+    enabled: can("workflow_runs.read"),
     queryFn: async () =>
       (await listAllResources(createUiClient(), "workflow_templates", {}, 200, { key: "created_at", direction: "desc" })).items ?? [],
   });

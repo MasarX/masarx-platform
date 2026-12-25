@@ -24,7 +24,7 @@ export function TemplateCreate({ cloneId }: { cloneId: string }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const names = useWorkflowNames();
-  const { can, href } = usePortal();
+  const { can, href, scopeType } = usePortal();
   const workflows = useWorkflows();
   const [name, setName] = React.useState("");
   const [description, setDescription] = React.useState("");
@@ -46,9 +46,16 @@ export function TemplateCreate({ cloneId }: { cloneId: string }) {
     }
     setBusy(true);
     setProblem(null);
+    const ui = createUiClient();
+    const about = description.trim() || null;
     const send = () =>
       withTimeout(
-        createUiClient().createWorkflowTemplate({ name: name.trim(), description: description.trim() || null, cloneFrom: from || null }),
+        from
+          ? // The older three-argument form leaves out each step's handler, so every copy with steps fails there.
+            ui.rpc<{ workflow_template_id?: string | null }>("ui_create_workflow_template_v1", {
+              p_args: { name: name.trim(), description: about, clone_from: from, ...(scopeType === "platform" ? { scope_type: "global" } : {}) },
+            })
+          : ui.createWorkflowTemplate({ name: name.trim(), description: about, cloneFrom: null }),
         resolveUiRpcTimeoutMs()
       );
     try {

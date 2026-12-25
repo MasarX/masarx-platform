@@ -182,6 +182,7 @@ export function TemplateView({ templateId }: { templateId: string }) {
           </>
         }
       />
+      {editable && (active || global) ? <Notice tone="warning">{t(global ? "liveShared" : "live")}</Notice> : null}
       {editable ? null : (
         <Notice
           tone="neutral"
@@ -190,7 +191,7 @@ export function TemplateView({ templateId }: { templateId: string }) {
           {t(!write ? "readOnly" : global ? "shared" : "isOn")}
         </Notice>
       )}
-      <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} className="flex flex-col gap-4">
+      <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)}>
         <TabsList aria-label={t("tabs.label")} className="flex w-full overflow-x-auto">
           {TABS.map((key) => (
             <TabsTrigger

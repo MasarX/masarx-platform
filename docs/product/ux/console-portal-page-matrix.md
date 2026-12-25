@@ -168,9 +168,9 @@ Sources:
 | Operations exception detail | `/operations/exceptions/:resource` | loading, empty, error, denied, stale | Dynamic exception detail and actions for `dispatch_exception_review`, `dispatch_exception_review_mine`, `unassigned_exceptions`, and `sla_deadline_alerts`; tenant resolution submits canonical `resolution_action` selected from the `ndr_action` lookup category through `ui_execute_dispatch_exception_resolution_v1`. |
 | Customer shipment changes | `/operations/customer-shipment-changes` | loading, empty, error, denied, stale, submitted | Dedicated workspace for customer-requested shipment changes with before/requested/current diff review. |
 | Public tracking requests | `/operations/public-tracking-requests` | loading, empty, error, denied, stale | Review-focused alias for pending public-tracking shipment change requests. |
-| Workflows queue | `/workflows/queue` | loading, empty, error, denied, stale | Queue of manual review operations. |
-| Workflows queue detail | `/workflows/queue?id=:task_id` | loading, error, denied, stale | Legacy query-based queue detail route retained for compatibility. |
-| Manual review detail | `/workflows/queue/:task_id` | loading, error, denied, stale | Path-based detail route added for deep-link parity with other entity pages. |
+| Reviews | `/workflows/queue` | loading, empty, no match, error, denied | One Reviews screen: waiting, mine, decided and all, with a side panel, approve or reject with a reason, and bulk decisions. |
+| Review detail | `/workflows/queue?id=:task_id` | redirect | Older address; opens the review's own page. |
+| Review detail | `/workflows/queue/:task_id` | loading, error, denied | One review with its facts and decision. |
 | Marketplace requests | `/marketplace/requests` | loading, empty, error, denied, stale | Marketplace demand board for tenant requesters. |
 | Marketplace request create | `/marketplace/requests/new` | loading, error, denied, submitted | Schema-driven request composer using request-kind registry metadata. |
 | Marketplace request workspace | `/marketplace/requests/:id` | loading, error, denied, stale, submitted | Request detail with release, counter, award, and work-package timeline. |
@@ -181,15 +181,15 @@ Sources:
 | Marketplace contract room | `/marketplace/contracts/:id` | loading, error, denied, stale, submitted | Contract room with terms, milestones, dispute entry, and settlement summary. |
 | Marketplace settlements | `/marketplace/settlements` | loading, empty, error, denied, stale, submitted | Internal settlement visibility for tenant-side marketplace work. |
 | Marketplace work packages | `/marketplace/work-packages` | loading, empty, error, denied, stale | Awarded execution bridge from contract to operational work packages. |
-| My tasks | `/workflows/tasks` | loading, empty, error, denied | Personal/manual task listing. |
-| Workflow overlaps | `/workflows/overlaps` | loading, empty, error, denied, stale | Overlap/conflict analysis workspace. |
-| Workflow templates | `/workflows/templates` | loading, empty, error, denied | Template list and search/filter. |
-| Workflow template create | `/workflows/templates/new` | loading, error, denied, submitted | Create workspace and validation states. |
-| Workflow template detail | `/workflows/templates/:template_id` | loading, error, denied, stale, submitted | View/edit/template actions. |
-| Workflow bindings | `/workflows/bindings` | loading, empty, error, denied, stale, submitted | Binding inventory, resolved scope provenance, clone override, reset, and studio deep-link workspace. |
-| Workflow runs | `/workflows/runs` | loading, empty, error, denied | Portal workflow run inventory and filters. |
-| Workflow run detail | `/workflows/runs/:run_id` | loading, error, denied, stale | Tenant-level run diagnostics and actions. |
-| Trace detail | `/observability/trace/:correlation_id` | loading, error, denied | Correlation trace viewer. |
+| My reviews | `/workflows/tasks` | loading, empty, no match, error, denied | The Reviews screen opened on the person's own reviews. |
+| Duplicate workflows | `/workflows/overlaps` | loading, empty, no match, error, denied | Workflows with exactly the same steps; a tab of Templates. |
+| Templates | `/workflows/templates` | loading, empty, no match, error, denied | Workflow list with views for own, on, drafts and off. |
+| New template | `/workflows/templates/new` | loading, error, denied, submitted | Empty workflow or a copy of one (`?clone=:template_id`). |
+| Template | `/workflows/templates/:template_id` | loading, error, not found, denied, read-only, submitted | Ordered steps with a step panel, flow view, what starts it, its runs, duplicates, test run and status change with a reason. |
+| When workflows run | `/workflows/bindings` | loading, empty, error, denied, read-only, submitted | Which workflow runs at each event, make your own or go back to the default; a tab of Templates. |
+| Runs | `/workflows/runs` | loading, empty, no match, error, denied | Runs with failed, running and done views, and try again. |
+| Run | `/workflows/runs/:run_id` | loading, error, denied | Steps in order, files, and run again. |
+| Trace | `/observability/trace/:correlation_id` | loading, empty, error, denied | Everything recorded for one request as one list, with a problems view. |
 | Auth callback | `/auth/callback` | loading, error | Redirect target from identity provider callback. |
 | Sign-out | `/auth/sign-out` | loading, error | Terminates active session and redirect flow. |
 | UI event endpoint | `/api/ui-event` (`POST`) | loading, error | Batch/event telemetry ingress with request id propagation. |

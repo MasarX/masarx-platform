@@ -67,7 +67,7 @@ export function TraceView({ correlationId }: { correlationId: string }) {
         ]}
         groups={["resourceType"]}
         columns={[
-          { key: "time", label: t("columns.time"), sortable: true, value: (row) => row.time, cell: (row) => format.dateTime(row.time) },
+          { key: "time", label: t("columns.time"), sortable: true, value: (row) => row.time, cell: (row) => <span className="whitespace-nowrap">{format.dateTime(row.time)}</span> },
           { key: "code", label: t("columns.what"), sortable: true, value: what },
           { key: "status", label: t("columns.status"), sortable: true, value: (row) => status(row).label, cell: (row) => <Chip tone={status(row).tone}>{status(row).label}</Chip> },
           { key: "resourceType", label: t("columns.about"), sortable: true, value: (row) => word("about", row.resourceType) },

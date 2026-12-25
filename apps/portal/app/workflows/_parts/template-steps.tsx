@@ -336,7 +336,7 @@ function AddStep({ templateId, onClose, onAdded }: { templateId: string; onClose
     queryFn: async () => (await listAllResources(createUiClient(), "operation_handlers", { is_active: true }, 200, { key: "handler_key", direction: "asc" })).items ?? [],
   });
   const rows = [...new Map((library.data ?? []).map((row) => [text(row.handler_key), row])).entries()]
-    .map(([key, row]) => ({ key, label: names.step(key), about: locale.startsWith("ar") ? "" : text(row.ui_description) || text(row.notes) }))
+    .map(([key, row]) => ({ key, label: names.step(key), about: text(row.ui_label) }))
     .filter((row) => row.key && `${row.key} ${row.label} ${row.about}`.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
     .sort((a, b) => a.label.localeCompare(b.label, locale));
 
@@ -382,7 +382,6 @@ function AddStep({ templateId, onClose, onAdded }: { templateId: string; onClose
                 className="block min-h-[44px] w-full px-3 py-2 text-start hover:bg-ui-highlight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ui-accent disabled:opacity-60"
               >
                 <span className="block font-medium">{row.label}</span>
-                {row.about ? <span className="line-clamp-2 text-[13px] text-ui-subtle">{row.about}</span> : null}
               </button>
             </li>
           ))}

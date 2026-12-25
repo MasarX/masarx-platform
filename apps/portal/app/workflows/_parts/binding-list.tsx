@@ -6,11 +6,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
 import { formatUiError, useToast } from "@masarx/ui/client";
-import { ActionButton, ActionLink, Card, Chip, Facts, Notice, PageHead, Screen, Technical } from "../../_kit";
+import { ActionButton, ActionLink, Chip, Facts, Notice, PageHead, Screen, Technical } from "../../_kit";
 import { usePortal, Workbench, type Row } from "../../_kit/client";
-import { ActionError, Dialog, Failed, NotAllowed, WorkflowSections } from "./bits";
+import { ActionError, Dialog, NotAllowed, WorkflowSections } from "./bits";
 import { text, type Rec } from "./data";
-import { readable, useWorkflowNames } from "./names";
+import { useWorkflowNames } from "./names";
 import { useTemplateWords } from "./template-list";
 
 const PREFIX = "portal-workflow-bindings";
@@ -22,8 +22,6 @@ export type BindingData = {
   scopeName: string | null;
   bindings: Rec[] | null;
   bindingsError: ReadError;
-  actions: Rec[] | null;
-  actionsError: ReadError;
 };
 
 type Change = { kind: "own" | "default"; row: Row };
@@ -102,37 +100,10 @@ export function BindingList({ data }: { data: BindingData }) {
         empty={t("none")}
         testId={`${PREFIX}-bindings-table`}
       />
-      <Card title={t("actions.title")} flush data-testid={`${PREFIX}-inventory`}>
-        {data.actionsError ? (
-          <Failed error={data.actionsError} message={t("actions.failed")} onRetry={refresh} testId={`${PREFIX}-inventory-error`} />
-        ) : (
-          <ul className="divide-y divide-ui-border/70 border-t border-ui-border">
-            {(data.actions ?? []).map((action) => {
-              const key = text(action.binding_key);
-              const editable = action.configurability_status === "workflow_configurable";
-              return (
-                <li key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-                  <div className="min-w-0 flex-1 basis-56">
-                    <h3 className="font-medium">{names.event(key)}</h3>
-                    <p className="text-[13px] text-ui-subtle">
-                      {t("actions.stages", { on: Number(action.enabled_stage_count ?? 0), total: Number(action.registered_stage_count ?? 0) })}
-                    </p>
-                  </div>
-                  <Chip tone={editable ? "success" : "neutral"}>{t(editable ? "actions.editable" : "actions.fixed")}</Chip>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
       <Technical label={kit("technical")}>
         <Facts
           items={[
             { label: t("ids.scope"), value: [data.scopeType, data.scopeId].filter(Boolean).join(" "), mono: true },
-            ...(data.actions ?? []).map((action) => ({
-              label: names.event(action.binding_key),
-              value: [action.current_execution_kind, action.entrypoint_type, action.actor_surface, action.owner, action.migration_phase].map(readable).filter(Boolean).join(" · "),
-            })),
           ].filter((item) => item.value)}
         />
       </Technical>
