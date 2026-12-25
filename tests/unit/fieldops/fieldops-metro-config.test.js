@@ -20,7 +20,7 @@ function loadConfig(env = {}) {
     ["path", path],
     ["../../scripts/ops/mobile/fieldops-expo-peer-resolver.cjs", {}],
     ["expo/metro-config", {
-      getDefaultConfig: () => ({ watchFolders: [workspaceRoot], resolver: { resolveRequest: delegate } }),
+      getDefaultConfig: () => ({ watchFolders: [workspaceRoot], resolver: { resolveRequest: delegate }, transformer: { minifierConfig: { output: { ascii_only: true } } } }),
     }],
   ]);
   const requireModule = (name) => {
@@ -52,6 +52,7 @@ test("preloads Expo peer resolution and keeps the receiving workspace boundaries
   );
   expect(config.resolver.resolveRequest({}, "fixture-module", "android")).toEqual({ type: "empty" });
   expect(delegate).toHaveBeenCalledWith({}, "fixture-module", "android");
+  expect(config.transformer.minifierConfig.output.ascii_only).toBe(false);
 });
 
 test("keeps Android plain bundle negotiation and browser isolation headers", () => {

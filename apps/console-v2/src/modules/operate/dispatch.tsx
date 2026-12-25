@@ -285,22 +285,6 @@ export function DispatchModule() {
     () => vehiclesQuery.data?.rows ?? [],
     [vehiclesQuery.data?.rows],
   );
-  // W14-1 — shipments lookup so the COD float aggregate over a run's stops
-  // resolves through canonical `shipments.cod_amount` (the FE used to read a
-  // fictional `route_stops.cod_amount` alias).
-  const shipmentsQuery = useCompleteResourceList<ShipmentCodLookupRow>('shipments', undefined, readQueryOptions);
-  const shipments = useMemo<ShipmentCodLookupRow[]>(
-    () => shipmentsQuery.data?.rows ?? [],
-    [shipmentsQuery.data?.rows],
-  );
-  const shipmentAddressById = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const shipment of shipments) {
-      const addressId = shipmentAddressIdForDispatchMap(shipment);
-      if (addressId) m.set(shipment.id, addressId);
-    }
-    return m;
-  }, [shipments]);
   const basketsQuery = useCompleteResourceList<BasketLookupRow>('baskets', undefined, readQueryOptions);
   const basketItemsQuery = useCompleteResourceList<BasketItemLookupRow>(
     'basket_items',
@@ -453,11 +437,6 @@ export function DispatchModule() {
     for (const v of vehicles) m.set(v.id, v);
     return m;
   }, [vehicles]);
-  const shipmentCodById = useMemo<Map<string, ShipmentCodLookupRow>>(() => {
-    const m = new Map<string, ShipmentCodLookupRow>();
-    for (const s of shipments) m.set(s.id, s);
-    return m;
-  }, [shipments]);
   const assignmentByRunId = useMemo<Map<string, RouteRunAssignmentRow>>(() => {
     const m = new Map<string, RouteRunAssignmentRow>();
     for (const a of runAssignQuery.data?.rows ?? []) m.set(a.route_run_id, a);
@@ -495,15 +474,11 @@ export function DispatchModule() {
     }
     return m;
   }, [stops, routeStopTaskByStopId]);
-  const codTotalByRunId = useMemo<Map<string, number>>(() => {
-    const m = new Map<string, number>();
-    for (const s of stops) {
-      const ship = shipmentCodById.get(s.shipment_id);
-      const cod = typeof ship?.cod_amount === 'number' ? (ship.cod_amount as number) : 0;
-      m.set(s.route_run_id, (m.get(s.route_run_id) ?? 0) + cod);
-    }
-    return m;
-  }, [stops, shipmentCodById]);
+  // The run directory already adds up each run's cash on delivery, so no shipment list is read for it.
+  const codTotalByRunId = useMemo<Map<string, number>>(
+    () => new Map(Array.from(runDirectoryById, ([id, run]) => [id, Number(run.cod_total ?? 0)])),
+    [runDirectoryById],
+  );
   const stopFingerprintByRunId = useMemo<Map<string, string>>(() => {
     const grouped = new Map<string, string[]>();
     for (const s of stops) {
@@ -611,17 +586,28 @@ export function DispatchModule() {
     () => stops.filter((stop) => stop.route_run_id === activeRunId),
     [stops, activeRunId],
   );
+  const activeShipmentIds = useMemo(
+    () => Array.from(new Set(activeStops.map((stop) => stop.shipment_id).filter(Boolean))).sort(),
+    [activeStops],
+  );
+  const activeShipmentRowsQuery = useResourceRowsByIds<ShipmentCodLookupRow>('shipments', activeShipmentIds, {
+    enabled: activeShipmentIds.length > 0,
+  });
+  const activeShipments = useMemo<ShipmentCodLookupRow[]>(
+    () => activeShipmentRowsQuery.data?.rows ?? [],
+    [activeShipmentRowsQuery.data?.rows],
+  );
   // The map only displays the selected run, so resolve its stop addresses.
   const dispatchMapAddressIds = useMemo(
     () =>
       Array.from(
         new Set(
-          activeStops
-            .map((stop) => shipmentAddressById.get(stop.shipment_id))
+          activeShipments
+            .map(shipmentAddressIdForDispatchMap)
             .filter((id): id is string => Boolean(id)),
         ),
       ).sort(),
-    [shipmentAddressById, activeStops],
+    [activeShipments],
   );
   const dispatchMapGeocodeFilters = useMemo(
     () => dispatchMapAddressIds.map((address_id) => ({ address_id })),
@@ -649,17 +635,10 @@ export function DispatchModule() {
   const activeStopsRestrictedReason = activeStopsRestricted
     ? t('dispatch.restrictedReason')
     : undefined;
-  const activeShipmentIds = useMemo(
-    () => Array.from(new Set(activeStops.map((stop) => stop.shipment_id).filter(Boolean))).sort(),
-    [activeStops],
-  );
   const activeStopIds = useMemo(
     () => Array.from(new Set(activeStops.map((stop) => stop.id).filter(Boolean))).sort(),
     [activeStops],
   );
-  const activeShipmentRowsQuery = useResourceRowsByIds<ShipmentCodLookupRow>('shipments', activeShipmentIds, {
-    enabled: activeShipmentIds.length > 0,
-  });
   // Recipient and city come from the shipment directory; `shipments` rows only hold their ids.
   const activeShipmentContactsQuery = useResourceRowsByIds<ShipmentContactLookupRow>(
     'shipment_directory',
@@ -684,7 +663,6 @@ export function DispatchModule() {
   const dispatchEnrichmentReadError =
     (driversQuery.isError ? driversQuery.error : null) ??
     (vehiclesQuery.isError ? vehiclesQuery.error : null) ??
-    (shipmentsQuery.isError ? shipmentsQuery.error : null) ??
     (geocodesQuery.isError ? geocodesQuery.error : null) ??
     (basketsQuery.isError ? basketsQuery.error : null) ??
     (basketItemsQuery.isError ? basketItemsQuery.error : null) ??
@@ -695,11 +673,10 @@ export function DispatchModule() {
     (activeShipmentRowsQuery.isError ? activeShipmentRowsQuery.error : null) ??
     (activeShipmentContactsQuery.isError ? activeShipmentContactsQuery.error : null) ??
     (activeRouteStopTasksQuery.isError ? activeRouteStopTasksQuery.error : null);
-  const activeShipmentCodById = useMemo(() => {
-    const m = new Map(shipmentCodById);
-    for (const shipment of activeShipmentRowsQuery.data?.rows ?? []) m.set(shipment.id, shipment);
-    return m;
-  }, [activeShipmentRowsQuery.data?.rows, shipmentCodById]);
+  const activeShipmentCodById = useMemo(
+    () => new Map(activeShipments.map((shipment) => [shipment.id, shipment])),
+    [activeShipments],
+  );
   const activeRouteStopTaskByStopId = useMemo(() => {
     const m = new Map(routeStopTaskByStopId);
     for (const task of activeRouteStopTasksQuery.data?.rows ?? []) {
@@ -2078,7 +2055,7 @@ export function DispatchModule() {
     if (activeRun) setAssignDriverRunId(activeRun.id);
   };
 
-  const mapProps = { shipments, geocodes, tileProvider: mapTileProvider, bounds: mapDefaultViewport };
+  const mapProps = { shipments: activeShipments, geocodes, tileProvider: mapTileProvider, bounds: mapDefaultViewport };
   const orderedStops = stopViews.map((view) => view.stop);
   const stopLimit = objectRecord(routePolicy?.value)?.default_capacity;
   const runLimits = activeRunView ? (

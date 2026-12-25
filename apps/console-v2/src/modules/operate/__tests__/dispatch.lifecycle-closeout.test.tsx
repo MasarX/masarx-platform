@@ -513,15 +513,10 @@ describe('DispatchModule lifecycle wiring', () => {
       expect(row).not.toBeNull();
       return row!;
     });
-    const shipmentButtons = within(firstStop)
-      .getAllByRole('button')
-      .filter((button) => {
-        const label = button.textContent ?? '';
-        return /SHP-|shp_/i.test(label);
-      });
-    expect(shipmentButtons.length).toBeGreaterThan(0);
+    // The tracking number arrives after the run's stops do.
+    const [shipmentButton] = await within(firstStop).findAllByRole('button', { name: /SHP-|shp_/i });
 
-    await user.click(shipmentButtons[0]!);
+    await user.click(shipmentButton!);
 
     const drawer = await waitFor(() => {
       expect(document.querySelector('.drawer')).not.toBeNull();

@@ -222,6 +222,7 @@ describe("MobileV2PreviewScreen live app-bar subtitles omit raw UUIDs (#2576)", 
   });
 
   const mockNative = () => ({
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) },
     Platform: { OS: "android", Version: 35 },
     Pressable: "Pressable",
     ScrollView: "ScrollView",
