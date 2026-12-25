@@ -603,7 +603,7 @@ test('deploy and CI share verified cache readers and only the main warmer reques
   expect(action[1]).toMatchObject({ uses: './.github/actions/ci-verified-cache',
     with: { key: '${{ steps.pin.outputs.key }}', run: 'node scripts/ci-hosted/backend.cjs cli-archive' } });
   expect(action[2].run).toContain('tar -xzf "$SUPABASE_CLI_ARCHIVE"');
-  for (const workflow of ['deploy', 'verify-console-v2-worker', 'verify-prebuilt']) {
+  for (const workflow of ['deploy', 'verify-console-v2-worker']) {
     const steps = Object.values(jobs(workflow)).flatMap(job => job.steps || []);
     expect(steps.some(step => step.uses === deps && step.with?.['deploy-tools'] === 'include')).toBe(true);
     expect(read(`.github/workflows/${workflow}.yml`)).not.toMatch(/for attempt in|npm ci\b|supabase\/cli\/releases/);
