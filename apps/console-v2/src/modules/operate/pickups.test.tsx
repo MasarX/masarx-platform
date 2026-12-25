@@ -289,7 +289,8 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const readback = await screen.findByLabelText('Pickup wave status');
-    expect(readback).toHaveTextContent('pwv_test');
+    expect(readback).toHaveTextContent('wave · RUN-PWV-TEST');
+    expect(readback).not.toHaveTextContent('pwv_test');
     expect(readback).toHaveTextContent('Create wave from selected requests');
     expect(readback).toHaveTextContent('Pickup orchestration');
     expect(readback).toHaveTextContent('Wave created');
@@ -325,6 +326,9 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
     const reference = screen.getByTestId('pickup-create-request-client-reference');
     await user.clear(reference);
     await user.type(reference, 'PICKUP-CONSOLE-TEST');
+    await user.type(screen.getByTestId('pickup-create-request-line1'), 'Industrial Road');
+    await user.type(screen.getByTestId('pickup-create-request-district'), 'Al Malqa');
+    await user.type(screen.getByTestId('pickup-create-request-city'), 'Riyadh');
     await user.click(screen.getByTestId('pickup-create-request-submit'));
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
@@ -335,7 +339,13 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
     expect(payload).toHaveProperty('sender_id', null);
     expect(payload).toHaveProperty('requested_window_start_at');
     expect(payload).toHaveProperty('requested_window_end_at');
-    expect(payload).toHaveProperty('origin_address');
+    expect(payload).toHaveProperty('origin_address', {
+      raw_input: 'Industrial Road, Al Malqa, Riyadh',
+      line1: 'Industrial Road',
+      district: 'Al Malqa',
+      city: 'Riyadh',
+      country: 'SA',
+    });
     expect(payload).toHaveProperty('metadata');
     expect((payload?.metadata as Record<string, unknown>).source).toBe('console-v2.operate.pickups.create_request');
     const readback = await screen.findByLabelText('Pickup request status');
@@ -343,6 +353,69 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
     expect(readback).not.toHaveTextContent('00000000-0000-4000-8000-00000000c101');
     expect(readback).toHaveTextContent('PICKUP-REQUEST-READBACK');
     expect(readback).not.toHaveTextContent('create_pickup_request_v1');
+  });
+
+  it('Create request stays quiet until submitted, then names each missing address field', async () => {
+    const user = userEvent.setup();
+    const spy = vi.spyOn(api, 'create_pickup_request_v1');
+    await mountAndWait();
+    await user.click(screen.getByTestId('pickup-create-request-open'));
+    const street = await screen.findByTestId('pickup-create-request-line1');
+    expect(document.querySelectorAll('[aria-invalid="true"]')).toHaveLength(0);
+
+    await user.click(screen.getByTestId('pickup-create-request-submit'));
+    expect(street).toHaveAccessibleDescription('Enter the street.');
+    expect(screen.getByTestId('pickup-create-request-city')).toHaveAccessibleDescription('Enter the city.');
+    await waitFor(() => expect(street).toHaveFocus());
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('Create request fills the address from the chosen sender and sends it unchanged', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'pickup_requests_list_v1').mockResolvedValue({
+      rows: [{
+        ...pickupRequestRows[0],
+        sender_id: 'snd_examplemarket_jed_warehouse',
+        origin_line1: 'Harbour Road',
+        origin_city: 'Jeddah',
+        origin_country: 'SA',
+      }],
+      total: 1,
+    });
+    const spy = vi.spyOn(api, 'create_pickup_request_v1').mockResolvedValue({ ok: true, shipment_id: 'shp_new' });
+    await mountAndWait();
+    // The list names the sender instead of showing its id.
+    expect(await screen.findByRole('cell', { name: 'Exampleparcel JED Warehouse' })).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('pickup-create-request-open'));
+    await user.selectOptions(await screen.findByTestId('pickup-create-request-sender'), 'snd_examplemarket_ruh_warehouse');
+    expect(screen.getByTestId('pickup-create-request-line1')).toHaveValue('');
+    await user.selectOptions(screen.getByTestId('pickup-create-request-sender'), 'snd_examplemarket_jed_warehouse');
+    expect(screen.getByTestId('pickup-create-request-line1')).toHaveValue('Harbour Road');
+
+    const city = screen.getByTestId('pickup-create-request-city');
+    await user.clear(city);
+    await user.type(city, 'Riyadh');
+    await user.click(screen.getByRole('button', { name: 'Use the sender address' }));
+    expect(city).toHaveValue('Jeddah');
+
+    await user.click(screen.getByTestId('pickup-create-request-submit'));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.calls[0]?.[0]).toMatchObject({
+      sender_id: 'snd_examplemarket_jed_warehouse',
+      origin_address: { raw_input: 'Harbour Road, Jeddah', line1: 'Harbour Road', city: 'Jeddah', country: 'SA' },
+    });
+  });
+
+  it('tabs show how many rows each list holds and move with the arrow keys', async () => {
+    const user = userEvent.setup();
+    await mountAndWait();
+    const requests = await screen.findByRole('tab', { name: 'Requests 1' });
+    expect(requests).toHaveAttribute('aria-selected', 'true');
+    requests.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: 'Waves 1' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Waves 1' })).toHaveFocus();
   });
 
   it('does not expose false-success editable status cells for requests or waves', async () => {
@@ -418,7 +491,8 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const readback = await screen.findByLabelText('Pickup assignment status');
-    expect(readback).toHaveTextContent('pwv_test');
+    expect(readback).toHaveTextContent('wave · RUN-PWV-TEST');
+    expect(readback).not.toHaveTextContent('pwv_test');
     expect(readback).toHaveTextContent('Khalid Al-Otaibi');
     expect(readback).toHaveTextContent('Assign driver');
     expect(readback).toHaveTextContent('Fleet assignment');

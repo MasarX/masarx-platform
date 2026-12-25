@@ -40,7 +40,7 @@ describe('LadderViz (W14-6 dual-shape)', () => {
     // Winning scope = tenant (matches resolved_from + has_value); receives is-match.
     const matchSteps = container.querySelectorAll('.ladder__step.is-match');
     expect(matchSteps.length).toBe(1);
-    expect(matchSteps[0]?.textContent).toContain('Tenant rule');
+    expect(matchSteps[0]?.textContent).toContain('Organization rule');
     // Empty scope receives is-dim.
     const dimSteps = container.querySelectorAll('.ladder__step.is-dim');
     expect(dimSteps.length).toBe(1);
@@ -74,7 +74,7 @@ describe('LadderViz (W14-6 dual-shape)', () => {
     // Tenant has no value -> is-dim.
     const dimSteps = container.querySelectorAll('.ladder__step.is-dim');
     expect(dimSteps.length).toBe(1);
-    expect(dimSteps[0]?.textContent).toContain('Tenant rule');
+    expect(dimSteps[0]?.textContent).toContain('Organization rule');
   });
 
   it('renders the canonical step rank (no SCOPE_RANK literal substitution)', () => {

@@ -65,12 +65,29 @@ describe('VehiclesModule (CLAIM-FLEET-VEHICLES)', () => {
     expect(kpiLabels.some((l) => /On shift/i.test(l))).toBe(true);
     expect(kpiLabels.some((l) => /In maintenance/i.test(l))).toBe(true);
     expect(kpiLabels.some((l) => /Out of service/i.test(l))).toBe(true);
-    expect(screen.getByText(/Vehicles ready for dispatch/i)).toBeInTheDocument();
+    // 5 of the 9 seeded vehicles are on shift.
+    expect(screen.getByRole('button', { name: /^On shift/ })).toHaveTextContent('56% in use');
     expect(document.body.textContent).not.toMatch(/on_shift \/ total/i);
     // DataTable rows are rendered (seed has 9 vehicles)
     await waitFor(() => {
       expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(4);
     });
+  });
+
+  it('marks low fuel in words and filters to exactly those vehicles', async () => {
+    const user = userEvent.setup();
+    await mountAndWait();
+    const figure = await screen.findByRole('button', { name: /^Low fuel/ });
+    expect(figure).toHaveTextContent('under 20%');
+    expect(figure.querySelector('.kpi__value')).toHaveTextContent(/^2$/);
+    expect(screen.getByText('RUH 5124').closest('tr')).toHaveTextContent('4%Low');
+    expect(screen.getByText('RUH 2044').closest('tr')).not.toHaveTextContent('Low');
+
+    await user.click(figure);
+    const plates = Array.from(document.querySelectorAll('.dt__table tbody tr')).map((row) => row.textContent ?? '');
+    expect(plates).toHaveLength(2);
+    expect(plates.some((text) => text.includes('DMM 3124'))).toBe(true);
+    expect(plates.some((text) => text.includes('RUH 5124'))).toBe(true);
   });
 
   it('honors branch deep links with a filtered vehicle roster', async () => {

@@ -33,8 +33,8 @@ describe('DriverApplicationsModule in Arabic', () => {
       expect(screen.queryByText(ar.fleetApplications.loading)).not.toBeInTheDocument();
       expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
     }, { timeout: 3000 });
-    expect(document.body.textContent).toContain(ar.fleetApplications.pills.queue);
-    expect(document.body.textContent).toContain(ar.fleetApplications.pills.workflow);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(ar.fleetApplications.header.accent);
+    expect(document.querySelector('.dt__table thead')?.textContent).toContain(ar.fleetApplications.columns.waiting);
     expect(chrome().length).toBeGreaterThan(0);
     expect(chrome().flatMap((element) => findUntranslated(element))).toEqual([]);
 

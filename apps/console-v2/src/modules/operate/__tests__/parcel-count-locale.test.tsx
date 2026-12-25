@@ -18,17 +18,17 @@ describe.each([
   {
     locale: 'en',
     region: 'en-US',
-    duplicate: 'Duplicate x1,234',
-    scanned: 'Scanned x1,234',
-    attemptLabel: 'Attempt #',
+    duplicate: 'Scanned 1,234 times',
+    scanned: 'Loaded ×1,234',
+    attemptLabel: 'Tries',
     attempts: '1,234',
   },
   {
     locale: 'ar',
     region: 'ar-EG',
-    duplicate: 'مكرر ×١٬٢٣٤',
-    scanned: 'ممسوح ×١٬٢٣٤',
-    attemptLabel: 'رقم المحاولة',
+    duplicate: 'مُسحت ١٬٢٣٤ مرات',
+    scanned: 'محمّلة ×١٬٢٣٤',
+    attemptLabel: 'المحاولات',
     attempts: '١٬٢٣٤',
   },
 ] as const)('parcel counts in $region', ({ locale, region, duplicate, scanned, attemptLabel, attempts }) => {
@@ -72,7 +72,7 @@ describe.each([
     const user = userEvent.setup();
     await user.click(await screen.findByText(exceptionTaskRows[0].task_id));
     const drawer = await screen.findByRole('dialog');
-    const attemptRow = within(drawer).getByText(attemptLabel).closest<HTMLElement>('.kvgrid__row')!;
+    const attemptRow = within(drawer).getByText(attemptLabel, { selector: '.kvgrid *' }).closest<HTMLElement>('.kvgrid__row')!;
     expect(within(attemptRow).getByText(attempts)).toBeInTheDocument();
   });
 });

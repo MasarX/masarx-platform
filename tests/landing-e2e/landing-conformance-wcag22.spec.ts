@@ -92,6 +92,13 @@ async function open(page: Page, target: Target, stage: Stage, query = "?motion=o
     await page.locator('[data-track-verify-form] input[name="phone_last3"]').fill("123");
     await page.locator('[data-track-verify-form] button[type="submit"]').click();
     await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
+    // Only one change row opens at a time; open all of them so the checks cover every control.
+    await page.locator("details.track-change").evaluateAll((rows) => {
+      for (const row of rows) {
+        row.removeAttribute("name");
+        row.setAttribute("open", "");
+      }
+    });
   }
   await installProbe(page);
 }
@@ -500,7 +507,8 @@ for (const screenId of Object.keys(PAGES) as ScreenId[]) {
       for (const target of PAGES[screenId]) {
         for (const stage of STAGES[screenId]) {
           await open(page, target, stage);
-          const silent = await page.evaluate(() => [...document.querySelectorAll("form")]
+          // A method="get" form opens another page, so it has no result to announce here.
+          const silent = await page.evaluate(() => [...document.querySelectorAll('form:not([method="get"])')]
             .filter((form) => !form.querySelector('[aria-live="polite"], [aria-live="assertive"], [role="status"], [role="alert"], [role="log"]'))
             .map((form) => [...form.attributes].find((a) => a.name.startsWith("data-"))?.name || "form"));
           silent.forEach((name) => failures.push(`${at(target, stage)}: ${name} has no live status region`));

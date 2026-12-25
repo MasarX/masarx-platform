@@ -35,7 +35,10 @@ import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
 import { useResolveSettings } from '@/lib/queries';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
-import { englishT, fill, useT, useTCount, type Translate } from '@/lib/i18n';
+import { calendarDateInstant, dateInputValueInZone } from '@/lib/date-input';
+import { DISPLAY_TIME_ZONE, englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
+import { recommendationLabel, returnReasonLabel, serviceLabel } from './recovery-labels';
+import './returned-to-branch.css';
 
 const DAY_MS = 86_400_000;
 
@@ -60,17 +63,25 @@ function defaultRescheduleOffsets(value: unknown): number[] {
     : [];
 }
 
-function slotDateFromOffset(offsetDays: number, now = new Date()): string {
-  return new Date(now.getTime() + DAY_MS * offsetDays).toISOString().slice(0, 10);
+function slotDateFromOffset(offsetDays: number, timeZone: string, now = new Date()): string {
+  return dateInputValueInZone(new Date(now.getTime() + DAY_MS * offsetDays), timeZone);
 }
 
-function defaultSlotDate(value: unknown): string {
+function defaultSlotDate(value: unknown, timeZone: string): string {
   const offset = defaultRescheduleOffsets(value)[0];
-  return typeof offset === 'number' ? slotDateFromOffset(offset) : '';
+  return typeof offset === 'number' ? slotDateFromOffset(offset, timeZone) : '';
 }
 
 function reschedulePayload(slotDate: string, source: string): Record<string, string> {
   return { slot_date: slotDate, source };
+}
+
+/** Whole calendar days in `timeZone` since the branch scanned the parcel back in. */
+export function daysAtBranch(capturedAt: string | null | undefined, now = new Date(), timeZone = DISPLAY_TIME_ZONE): number | null {
+  const captured = capturedAt ? new Date(capturedAt) : null;
+  if (!captured || Number.isNaN(captured.getTime())) return null;
+  const midnight = (value: Date) => Date.parse(dateInputValueInZone(value, timeZone));
+  return Math.max(0, Math.round((midnight(now) - midnight(captured)) / DAY_MS));
 }
 
 function recoveryActionErrorMessage(error: unknown, t: Translate = englishT): string {
@@ -100,6 +111,9 @@ interface ReturnedRow extends Record<string, unknown> {
   cod_currency?: string;            // SSOT: shipments.cod_currency (verify against view)
   service_type: string;             // SSOT: shipments.service_type (verify against view)
   updated_at: string;               // SSOT: shipments.updated_at (verify against view)
+  dispatch_exception_reason?: string | null; // view: why the delivery failed
+  intake_captured_at?: string | null;        // view: when the branch scanned it back in
+  next_action?: string | null;               // view: the suggested step, already worked out by the server
 }
 
 interface ReturnActionReadback {
@@ -117,8 +131,7 @@ interface ReturnActionReadback {
 }
 
 export function ReturnedToBranchModule() {
-  const t = useT();
-  const tCount = useTCount();
+  const { t, tCount, fmtNumber, fmtDateTime, timeZone } = useI18n();
   const { scope } = useIdentity();
   const canRead = useCapability(CAP.SHIPMENTS_READ);
   const { data, isLoading, refetch } = useReturnToBranch();
@@ -133,18 +146,51 @@ export function ReturnedToBranchModule() {
   const rows = (data ?? []) as ReturnedRow[];
 
   async function resolveNextSlotDate(): Promise<string> {
-    const loaded = defaultSlotDate(slotPolicy.data?.value);
+    const loaded = defaultSlotDate(slotPolicy.data?.value, timeZone);
     if (loaded) return loaded;
     const refreshed = await slotPolicy.refetch();
-    return defaultSlotDate(refreshed.data?.value);
+    return defaultSlotDate(refreshed.data?.value, timeZone);
   }
 
   const columns: Array<DataTableColumn<ReturnedRow>> = useMemo(
     () => [
       { key: 'tracking_number', label: t('returnedToBranch.columns.tracking'), mono: true, sortable: true, filterable: true },
+      {
+        key: 'dispatch_exception_reason',
+        label: t('returnedToBranch.columns.reason'),
+        sortable: true,
+        filterable: true,
+        searchText: (row) => returnReasonLabel(row.dispatch_exception_reason, t) ?? '',
+        render: (raw) => {
+          const reason = returnReasonLabel(raw, t);
+          return reason ? <bdi className="return-reason">{reason}</bdi> : <span className="return-reason state__hint">{t('returnedToBranch.noReason')}</span>;
+        },
+      },
+      {
+        key: 'intake_captured_at',
+        label: t('returnedToBranch.columns.atBranch'),
+        sortable: true,
+        render: (raw) => {
+          const days = daysAtBranch(raw as string | null | undefined, new Date(), timeZone);
+          if (days == null) return <span className="state__hint">-</span>;
+          return (
+            <span title={fmtDateTime(raw as string)}>
+              <Chip
+                size="xs"
+                kind={days > 1 ? 'warn' : undefined}
+                label={
+                  days === 0
+                    ? t('returnedToBranch.today')
+                    : fmtNumber(days, { style: 'unit', unit: 'day', unitDisplay: 'long' })
+                }
+              />
+            </span>
+          );
+        },
+      },
       { key: 'destination_city', label: t('returnedToBranch.columns.destination'), sortable: true, filterable: true },
       { key: 'cod_amount', label: t('returnedToBranch.columns.cod'), align: 'right', format: 'currency', type: 'number', sortable: true },
-      { key: 'service_type', label: t('returnedToBranch.columns.service'), lookup: 'service_type', sortable: true, filterable: true },
+      { key: 'service_type', label: t('returnedToBranch.columns.service'), lookup: 'service_type', sortable: true, filterable: true, render: (raw) => <span className="state__hint">{serviceLabel(raw, '-', t)}</span> },
       // CLAIM-OPERATIONS-WIRING (Phase C1) — recommendation chip sourced from
       // the canonical resolve_ndr_branch_next_action_v1 RPC. Closes the P2 gap
       // row in __audit__/CROSSWALK/OPERATIONS.md (operators previously had no
@@ -163,7 +209,7 @@ export function ReturnedToBranchModule() {
       },
       { key: 'updated_at', label: t('returnedToBranch.columns.updated'), format: 'datetime', sortable: true },
     ],
-    [scope.tenant?.id, t],
+    [scope.tenant?.id, t, fmtNumber, fmtDateTime],
   );
 
   function openShipmentContext(row: ReturnedRow) {
@@ -205,7 +251,7 @@ export function ReturnedToBranchModule() {
       settingsResolutionId: rec.settings_resolution_id || '',
       queueCount: nextRows.length,
       rowPresent: Boolean(refreshedRow),
-      rowUpdatedAt: refreshedRow?.updated_at ?? 'not visible',
+      rowUpdatedAt: refreshedRow?.updated_at ? fmtDateTime(refreshedRow.updated_at) : '-',
     };
     setActionReadback(readback);
     return readback;
@@ -252,7 +298,7 @@ export function ReturnedToBranchModule() {
           <div className="card" style={{ marginTop: '12px' }}>
             <Kv k={t('returnedToBranch.columns.tracking')} v={<span className="mono">{r.tracking_number}</span>} />
             <Kv k={t('returnedToBranch.columns.destination')} v={<bdi>{r.destination_city ?? '—'}</bdi>} />
-            <Kv k={t('returnedToBranch.columns.service')} v={<bdi>{r.service_type}</bdi>} />
+            <Kv k={t('returnedToBranch.columns.service')} v={serviceLabel(r.service_type, '-', t)} />
           </div>
         </div>
       ),
@@ -555,10 +601,12 @@ function RescheduleBody({
   // W54-C — reschedule offsets resolved strictly from canonical
   // `delivery_slot_policy.default_reschedule_offsets`. Replaces inline
   // ±1/2/3 day offset literals.
-  const t = useT();
+  const { t, timeZone, fmtDateTime } = useI18n();
+  const slotDayLabel = (iso: string) =>
+    fmtDateTime(calendarDateInstant(iso), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
   const slotPolicy = useResolveSettings('delivery_slot_policy', undefined);
   const offsets = defaultRescheduleOffsets(slotPolicy.data?.value);
-  const dateOpts = offsets.map((offset) => slotDateFromOffset(offset));
+  const dateOpts = offsets.map((offset) => slotDateFromOffset(offset, timeZone));
   const [pickedDate, setPickedDate] = useState<string>('');
   const effectivePickedDate = pickedDate || dateOpts[0] || '';
   // W54-C — strict no-fallback: surface a loud StateView when the
@@ -593,7 +641,7 @@ function RescheduleBody({
         <label htmlFor={`${fieldId}-to`} className="field__label">{t('returnedToBranch.reschedule.to')}</label>
         <select id={`${fieldId}-to`} value={effectivePickedDate} onChange={(e) => setPickedDate(e.target.value)}>
           {dateOpts.map((iso) => (
-            <option key={iso} value={iso}>{iso}</option>
+            <option key={iso} value={iso}>{slotDayLabel(iso)}</option>
           ))}
         </select>
       </div>
@@ -615,7 +663,7 @@ function RescheduleBody({
               {
                 onSuccess: async (result) => {
                   await onApplied?.(result);
-                  pushToast(fill(t('returnedToBranch.reschedule.done'), { tracking: shipment.tracking_number, date: effectivePickedDate }), 'good');
+                  pushToast(fill(t('returnedToBranch.reschedule.done'), { tracking: shipment.tracking_number, date: slotDayLabel(effectivePickedDate) }), 'good');
                   onDone();
                 },
                 onError: (err) => {
@@ -644,35 +692,40 @@ function RecommendedReturnChip({
   organizationId: string | null;
 }) {
   const t = useT();
-  const { data, isLoading } = useNdrBranchNextAction(
+  // The list already carries the server's answer when it can; ask only when it does not.
+  const known = typeof shipment.next_action === 'string' ? shipment.next_action.trim() : '';
+  const lookup = useNdrBranchNextAction(
     {
       organization_id: organizationId,
       service_type: shipment.service_type,
       shipment_action_type: 'return_to_branch_intake',
       review_status: 'open',
+      ...(shipment.dispatch_exception_reason ? { dispatch_exception_reason: shipment.dispatch_exception_reason } : {}),
     },
-    !!organizationId,
+    !!organizationId && !known,
   );
-  if (!organizationId) {
+  const data = known || lookup.data;
+  if (!known && !organizationId) {
     return <span className="state__hint" style={{ fontSize: '11px' }}>—</span>;
   }
-  if (isLoading || !data) {
+  if (!known && lookup.isError) {
+    return <span className="state__hint" style={{ fontSize: '11px' }}>{t('common.notAvailable')}</span>;
+  }
+  if (!data) {
     return <span className="state__hint" style={{ fontSize: '11px' }}>{t('returnedToBranch.resolving')}</span>;
   }
-  // W54-C — tone via canonical `ndr_branch_next_action` lookup_values.
-  // metadata.tone (NO inline ternary). Chip label keeps the raw canonical
-  // action value (e.g. `reschedule`) so the operator sees the SSOT enum
-  // identifier directly. Missing canonical row resolves to a `danger` chip.
-  const row = lookupRow('ndr_branch_next_action', data) as { tone?: string; label?: string } | null;
+  // The colour comes from the `ndr_branch_next_action` lookup row. The chip shows
+  // plain words, never the stored code. A step with no lookup row is marked red.
+  const row = lookupRow('ndr_branch_next_action', data) as { tone?: string } | null;
   const tone = (row?.tone as 'good' | 'warn' | 'danger' | 'info' | undefined) ?? 'danger';
-  return <Chip size="xs" kind={tone} label={data} />;
+  return <Chip size="xs" kind={tone} label={recommendationLabel(data, t)} />;
 }
 
 interface KvProps { k: string; v: ReactNode }
 function Kv({ k, v }: KvProps) {
   return (
     <div style={{ display: 'flex', padding: '4px 0', borderBottom: '1px solid var(--line)', fontSize: '11.5px' }}>
-      <span className="mono" style={{ color: 'var(--ink-3)', minWidth: '160px' }}>{k}</span>
+      <span style={{ color: 'var(--ink-3)', minWidth: '160px' }}>{k}</span>
       <span>{v}</span>
     </div>
   );

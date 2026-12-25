@@ -731,8 +731,9 @@ describe('RoutePlansModule · lifecycle mutations (OPERATIONS reaudit D2)', () =
 
     expect(await screen.findByLabelText('Select candidate MX-ELIGIBLE')).toBeInTheDocument();
     expect(screen.getByText('MX-ELIGIBLE')).toBeInTheDocument();
-    expect(screen.getByText(/express/)).toBeInTheDocument();
-    expect(screen.getByText('2026-05-07')).toBeInTheDocument();
+    expect(screen.getByText(/Express/)).toBeInTheDocument();
+    expect(screen.getByText('Thu, May 7, 2026')).toBeInTheDocument();
+    expect(screen.queryByText('2026-05-07')).not.toBeInTheDocument();
     expect(screen.getByText(/priority 80/)).toBeInTheDocument();
     expect(screen.queryByText('MX-INELIGIBLE')).not.toBeInTheDocument();
     expect(listSpy.mock.calls.some(([key]) => key === 'shipments')).toBe(false);
@@ -1391,11 +1392,12 @@ describe('RoutePlansModule · lifecycle mutations (OPERATIONS reaudit D2)', () =
         expect(found).toBeTruthy();
         return found as HTMLInputElement;
       });
-      const shipmentId = stopCheckbox.getAttribute('aria-label')?.replace(/^Select stop /, '') ?? '';
-      expect(shipmentId).toBeTruthy();
+      const shipmentId = ROUTE_PLAN_FIXTURE_IDS.shipmentAlpha;
+      const stopName = stopCheckbox.getAttribute('aria-label')?.replace(/^Select stop /, '') ?? '';
+      expect(stopName).toBe('Shipment #1');
       const modalEl = document.querySelector('.modal') as HTMLElement;
       const reference = within(modalEl).getByRole('button', {
-        name: `Open shipment context ${shipmentId}`,
+        name: `Open shipment context ${stopName}`,
       });
 
       await user.click(reference);
