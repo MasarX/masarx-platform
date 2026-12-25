@@ -96,7 +96,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       const headerBtn = await screen.findByRole('button', { name: /Create shipment/ });
       await user.click(headerBtn);
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
       const clientSelect = within(modal).getByLabelText('Client') as HTMLSelectElement;
       const senderSelect = within(modal).getByLabelText('Sender') as HTMLSelectElement;
@@ -207,7 +207,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       const headerBtn = await screen.findByRole('button', { name: /Create shipment/ });
       await user.click(headerBtn);
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
       await user.click(within(modal).getByRole('button', { name: /New recipient/i }));
 
@@ -490,7 +490,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       const headerBtn = await screen.findByRole('button', { name: /Create shipment/ });
       await user.click(headerBtn);
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
       await user.click(within(modal).getByRole('button', { name: /New recipient/i }));
       fireEvent.change(within(modal).getByLabelText('Recipient name'), {
@@ -542,7 +542,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       const headerBtn = await screen.findByRole('button', { name: /Create shipment/ });
       await user.click(headerBtn);
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
       await user.click(within(modal).getByRole('button', { name: /New recipient/i }));
       fireEvent.change(within(modal).getByLabelText('Recipient name'), {
@@ -640,7 +640,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       const headerBtn = await screen.findByRole('button', { name: /Create shipment/ });
       await user.click(headerBtn);
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
       await user.click(within(modal).getByRole('button', { name: /New recipient/i }));
       fireEvent.change(within(modal).getByLabelText('Recipient name'), {
@@ -758,7 +758,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
       const headerBtn = await screen.findByRole('button', { name: /Create shipment/ });
       await user.click(headerBtn);
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
       await user.type(within(modal).getByLabelText('Find recipient'), 'rare');
       await user.selectOptions(within(modal).getByLabelText('Recipient'), 'rcp_far');
@@ -851,7 +851,7 @@ describe('ShipmentsModule · Create-shipment composer', () => {
       });
       const headerBtn = await screen.findByRole('button', { name: /Create shipment/ });
       await user.click(headerBtn);
-      await screen.findByText(/approved shipment creation workflow/i);
+      await screen.findByText('Sender and service');
       const modal = document.querySelector('.modal') as HTMLElement;
 
       expect(await within(modal).findByLabelText('Recipient name')).toBeInTheDocument();

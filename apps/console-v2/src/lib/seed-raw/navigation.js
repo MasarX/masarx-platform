@@ -19,7 +19,7 @@ export const navigation = {
         { key: 'route-plans', label: 'Route plans', icon: 'workflow', route: '/operate/route-plans', capability: 'route_plans.read', badge: '8' },
         { key: 'dispatch', label: 'Dispatch', icon: 'map', route: '/operate/dispatch', capability: 'routes.read', badge: '12' },
         { key: 'shipments', label: 'Shipments', icon: 'pkg', route: '/operate/shipments', capability: 'shipments.read', badge: '847' },
-        { key: 'baskets', label: 'Basket policy', icon: 'layers', route: '/operate/baskets', capability: 'baskets.read', badge: '5' },
+        { key: 'baskets', label: 'Baskets', icon: 'layers', route: '/operate/baskets', capability: 'baskets.read', badge: '5' },
         { key: 'amend-cancel', label: 'Amend & cancel', icon: 'edit', route: '/operate/amend-cancel', capability: 'shipments.write' },
         { key: 'exceptions', label: 'Exceptions (NDR)', icon: 'alert', route: '/operate/exceptions', capability: 'tasks.read', badge: '23', badgeKind: 'warn' },
         { key: 'returned-to-branch', label: 'Returned to branch', icon: 'rotate', route: '/operate/returned-to-branch', capability: 'shipments.write' },

@@ -19,8 +19,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
-import { Dot, type DotKind } from '@/components/Dot';
-import { ScopePill } from '@/components/ScopePill';
+import { Dot } from '@/components/Dot';
 import { PageHeader } from '@/components/PageHeader';
 import { Stepper, type StepperStage } from '@/components/Stepper';
 import { StateView } from '@/components/StateView';
@@ -47,16 +46,23 @@ import {
   useRoutePlanExecutionPack,
   useResolveSettings,
 } from '@/lib/queries';
-import type { RoutePlanConstraintCheck, RoutePlanRebalanceInput } from '@/lib/api';
+import type { RoutePlanRebalanceInput } from '@/lib/api';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
+import { calendarDateInstant, dateInputValueInZone } from '@/lib/date-input';
+import { humanizeToken } from '@/lib/display-text';
+import { compactReferenceToken } from './shipment-display';
 import { englishT, englishTCount, fill, useI18n, type Translate } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
 import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
 // W54-C — strict canonical lookup resolver (NO inline status→stage map).
 import { getLookups, lookupRow, ui_list_resource_v1 } from '@/lib/api';
 import { rpc } from '@/lib/supabase';
+import { LookupChip, PhoneRow, QueueTabs } from './queue-ui';
+import { PlanValidatePanel } from './route-plan-checks';
+import { PlanNextStep, PlanStepActions, type PlanStepId } from './route-plan-steps';
+import { usePhoneRows } from './use-phone-rows';
 
 // Plan lifecycle stages — UX progression. Cloud lookup `route_plan_status`
 // (created/submitted/solved/applied/failed/canceled) maps onto a subset; we
@@ -400,18 +406,12 @@ function routePlanBulkTenantLifecycleDisabledReason(
     : undefined;
 }
 
-function compactRoutePlanShipmentId(shipmentId: string): string {
-  const value = shipmentId.trim();
-  if (value.length <= 18) return value;
-  return `${value.slice(0, 10)}...${value.slice(-6)}`;
-}
-
 function routePlanShipmentReferenceLabel(
   shipmentId: string,
   trackingNumber?: string | null,
   t: Translate = englishT,
 ): string {
-  return stringOrNull(trackingNumber) ?? fill(t('routePlans.shipmentRef'), { id: compactRoutePlanShipmentId(shipmentId) });
+  return stringOrNull(trackingNumber) ?? compactReferenceToken(shipmentId, t('routePlans.shipmentRef'), t);
 }
 
 function routePlanShipmentContextFallback(
@@ -479,28 +479,42 @@ function normalizeCandidateRow(row: RoutePlanCandidateRow): RoutePlanCandidateRo
 }
 
 function routePlanCandidateLabel(candidate: RoutePlanCandidateRow, t: Translate = englishT): string {
-  return (
-    stringOrNull(candidate.tracking_number) ??
-    stringOrNull(candidate.shipment_id) ??
-    stringOrNull(candidate.id) ??
-    t('routePlans.candidate.unlabeled')
-  );
+  const shipmentId = stringOrNull(candidate.shipment_id) ?? stringOrNull(candidate.id);
+  return shipmentId
+    ? routePlanShipmentReferenceLabel(shipmentId, candidate.tracking_number, t)
+    : t('routePlans.candidate.unlabeled');
 }
 
-function routePlanCandidateSubLabel(candidate: RoutePlanCandidateRow, t: Translate = englishT): string {
+function routePlanCandidateSubLabel(
+  candidate: RoutePlanCandidateRow,
+  zoneNameById: Map<string, string>,
+  t: Translate = englishT,
+): string {
+  const service = stringOrNull(candidate.service_level);
+  const zoneId = stringOrNull(candidate.zone_id);
+  const zoneName = zoneId ? zoneNameById.get(zoneId) : null;
   const parts = [
-    stringOrNull(candidate.service_level),
-    stringOrNull(candidate.zone_id) ? fill(t('routePlans.candidate.zone'), { zone: String(candidate.zone_id) }) : null,
+    service ? (lookupRow('service_type', service)?.label ?? humanizeToken(service)) : null,
+    zoneId
+      ? zoneName
+        ? fill(t('routePlans.candidate.zone'), { zone: zoneName })
+        : t('routePlans.candidate.zoneUnnamed')
+      : null,
   ].filter((part): part is string => Boolean(part));
   return parts.length > 0 ? parts.join(' · ') : t('routePlans.candidate.detailsPending');
 }
 
-function routePlanCandidateWindowLabel(candidate: RoutePlanCandidateRow, t: Translate = englishT): string {
+function routePlanCandidateWindowLabel(
+  candidate: RoutePlanCandidateRow,
+  fmtTimeRange: ReturnType<typeof useI18n>['fmtTimeRange'],
+  t: Translate = englishT,
+): string {
   const start = stringOrNull(candidate.promised_window_start_at);
   const end = stringOrNull(candidate.promised_window_end_at);
-  if (start && end) return `${start} -> ${end}`;
-  return start ?? end ?? t('routePlans.candidate.windowPending');
+  return start || end ? fmtTimeRange(start, end) : t('routePlans.candidate.windowPending');
 }
+
+const PROMISE_DATE: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' };
 
 function routePlanStopShipmentTrackingNumber(stop: unknown): string | null {
   const row = recordOrNull(stop);
@@ -804,7 +818,13 @@ function useRoutePlanDrawerSnapshot(planId: string, fallbackPlan: RoutePlanRow):
 
 function RoutePlanDrawerTitle({ planId, fallbackPlan }: { planId: string; fallbackPlan: RoutePlanRow }) {
   const snapshot = useRoutePlanDrawerSnapshot(planId, fallbackPlan);
-  return <>{snapshot.planDisplay} - {snapshot.waveLabel}</>;
+  return (
+    <span className="drawer-title">
+      <bdi>{snapshot.planDisplay}</bdi>
+      <LookupChip category="route_plan_status" value={snapshot.plan.status} />
+      <small><bdi>{snapshot.waveLabel}</bdi></small>
+    </span>
+  );
 }
 
 function RoutePlanDrawerBody({
@@ -821,40 +841,33 @@ function RoutePlanDrawerBody({
   const { t } = useI18n();
   const snapshot = useRoutePlanDrawerSnapshot(planId, fallbackPlan);
   const validateMutation = useValidateRoutePlanConstraints();
+  const stages = getPlanLifecycleStages();
   return (
     <div>
-      <Stepper stages={getPlanLifecycleStages()} current={snapshot.stage} />
+      <Stepper className="plan-stepper" stages={stages} current={snapshot.stage} />
+      <PlanNextStep stage={snapshot.stage} stages={stages} />
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginTop: '14px' }}>
-        <InfoCard label={t('routePlans.info.status')} value={snapshot.statusLabel} />
-        <InfoCard label={t('routePlans.info.hub')} value={snapshot.branchLabel} />
-        <InfoCard label={t('routePlans.info.stops')} value={snapshot.stopsLabel} />
-        <InfoCard label={t('routePlans.info.runs')} value={snapshot.runsLabel} />
-        <InfoCard label={t('routePlans.info.driversNotified')} value={snapshot.driversNotifiedLabel} />
-      </div>
+      <dl className="plan-facts">
+        <div><dt>{t('routePlans.info.stops')}</dt><dd>{snapshot.stopsLabel}</dd></div>
+        <div><dt>{t('routePlans.info.runs')}</dt><dd>{snapshot.runsLabel}</dd></div>
+        <div><dt>{t('routePlans.info.driversNotified')}</dt><dd>{snapshot.driversNotifiedLabel}</dd></div>
+        <div><dt>{t('routePlans.info.hub')}</dt><dd><bdi>{snapshot.branchLabel}</bdi></dd></div>
+      </dl>
 
-      <div style={{ marginTop: '14px' }}>
-        <RoutePlanMapPanel
-          plan={snapshot.plan}
-          tileProvider={mapTileProvider}
-          bounds={mapDefaultViewport}
-        />
-      </div>
+      {/* A new status means new stops or limits, so earlier results are dropped. */}
+      <PlanValidatePanel key={snapshot.plan.status} planId={planId} run={(id) => validateMutation.mutateAsync(id)} />
 
-      <ExecutionPackPanel planId={planId} enabled={snapshot.stage === 'published' || snapshot.stage === 'applied'} />
+      <RoutePlanMapPanel
+        plan={snapshot.plan}
+        tileProvider={mapTileProvider}
+        bounds={mapDefaultViewport}
+      />
 
-      <h4 className="eyebrow" style={{ marginTop: '16px' }}>{t('routePlans.workflow.title')}</h4>
-      <div className="card" style={{ fontSize: '11px', lineHeight: 1.6 }}>
-        <SeamLine k={t('routePlans.actions.solve')} v={t('routePlans.workflow.solve')} />
-        <SeamLine k={t('routePlans.actions.validate')} v={t('routePlans.workflow.validate')} />
-        <SeamLine k={t('routePlans.actions.freeze')} v={t('routePlans.workflow.freeze')} />
-        <SeamLine k={t('routePlans.actions.publish')} v={t('routePlans.workflow.publish')} />
-        <SeamLine k={t('routePlans.actions.apply')} v={t('routePlans.workflow.apply')} />
-        <SeamLine k={t('routePlans.actions.rebalance')} v={t('routePlans.workflow.rebalance')} />
-      </div>
-
-      <h4 className="eyebrow" style={{ marginTop: '16px' }}>{t('routePlans.actions.validateConstraints')}</h4>
-      <PlanValidatePanel planId={planId} run={(id) => validateMutation.mutateAsync(id)} />
+      <ExecutionPackPanel
+        planId={planId}
+        enabled={snapshot.stage === 'published' || snapshot.stage === 'applied'}
+        planStops={snapshot.plan.stops}
+      />
     </div>
   );
 }
@@ -894,109 +907,57 @@ function RoutePlanDrawerFooter({
       fallbackPlan,
     );
   }, [fallbackPlan, scopedPlanStops, snapshot.plan]);
+  const steps: Record<PlanStepId, { run: () => Promise<void>; failed: string }> = {
+    solve: {
+      run: async () => {
+        await solveMutation.mutateAsync(planId);
+        pushToast(fill(t('routePlans.toast.solvedDash'), { plan: snapshot.planDisplay }), 'good');
+      },
+      failed: t('routePlans.toast.solveFailed'),
+    },
+    freeze: {
+      run: async () => {
+        const res = await freezeMutation.mutateAsync(planId);
+        const fails = res.constraint_validation.fail_count;
+        pushToast(fill(tCount('routePlans.toast.frozenDash', fails), { plan: snapshot.planDisplay }), fails > 0 ? 'warn' : 'good');
+      },
+      failed: t('routePlans.toast.freezeFailed'),
+    },
+    publish: {
+      run: async () => {
+        await publishMutation.mutateAsync(planId);
+        pushToast(fill(t('routePlans.toast.publishedDash'), { plan: snapshot.planDisplay }), 'good');
+      },
+      failed: t('routePlans.toast.publishFailed'),
+    },
+    apply: {
+      run: async () => {
+        const res = await applyMutation.mutateAsync(planId);
+        pushToast(tCount('routePlans.toast.appliedDash', res.runs_materialized), 'good');
+      },
+      failed: t('routePlans.toast.applyFailed'),
+    },
+  };
   return (
-    <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
-      <Button
-        label={t('routePlans.actions.solve')}
-        iconName="play"
-        kind="ghost"
-        capability={CAP.ROUTE_PLANS_WRITE}
-        disabled={Boolean(tenantLifecycleDisabledReason)}
-        title={tenantLifecycleDisabledReason}
-        onClick={async () => {
-          if (tenantLifecycleDisabledReason) {
-            pushToast(tenantLifecycleDisabledReason, 'warn');
-            return;
-          }
-          try {
-            await solveMutation.mutateAsync(planId);
-            pushToast(fill(t('routePlans.toast.solvedDash'), { plan: snapshot.planDisplay }), 'good');
-          } catch {
-            pushToast(t('routePlans.toast.solveFailed'), 'danger');
-          }
-        }}
-      />
-      <Button
-        label={t('routePlans.actions.freeze')}
-        iconName="lock"
-        kind="ghost"
-        capability={CAP.ROUTE_PLANS_WRITE}
-        disabled={Boolean(tenantLifecycleDisabledReason)}
-        title={tenantLifecycleDisabledReason}
-        onClick={async () => {
-          if (tenantLifecycleDisabledReason) {
-            pushToast(tenantLifecycleDisabledReason, 'warn');
-            return;
-          }
-          try {
-            const res = await freezeMutation.mutateAsync(planId);
-            pushToast(
-              fill(tCount('routePlans.toast.frozenDash', res.constraint_validation.fail_count), { plan: snapshot.planDisplay }),
-              res.constraint_validation.fail_count > 0 ? 'warn' : 'good',
-            );
-          } catch {
-            pushToast(t('routePlans.toast.freezeFailed'), 'danger');
-          }
-        }}
-      />
-      <div style={{ flex: 1 }} />
-      <Button
-        label={t('routePlans.actions.rebalanceFooter')}
-        iconName="rotate"
-        kind="ghost"
-        capability={CAP.ROUTE_PLANS_WRITE}
-        disabled={Boolean(tenantLifecycleDisabledReason)}
-        title={tenantLifecycleDisabledReason}
-        onClick={() => {
-          if (tenantLifecycleDisabledReason) {
-            pushToast(tenantLifecycleDisabledReason, 'warn');
-            return;
-          }
-          onRebalance({ ...rebalancePlan, id: planId });
-        }}
-      />
-      <Button
-        label={t('routePlans.actions.publish')}
-        iconName="bolt"
-        kind="ghost"
-        capability={CAP.ROUTE_PLANS_WRITE}
-        disabled={Boolean(tenantLifecycleDisabledReason)}
-        title={tenantLifecycleDisabledReason}
-        onClick={async () => {
-          if (tenantLifecycleDisabledReason) {
-            pushToast(tenantLifecycleDisabledReason, 'warn');
-            return;
-          }
-          try {
-            const res = await publishMutation.mutateAsync(planId);
-            pushToast(fill(t('routePlans.toast.publishedDash'), { hash: res.execution_pack_hash ?? '-' }), 'good');
-          } catch {
-            pushToast(t('routePlans.toast.publishFailed'), 'danger');
-          }
-        }}
-      />
-      <Button
-        label={t('routePlans.actions.apply')}
-        iconName="check"
-        kind="primary"
-        capability={CAP.ROUTE_PLANS_WRITE}
-        disabled={Boolean(tenantLifecycleDisabledReason)}
-        title={tenantLifecycleDisabledReason}
-        onClick={async () => {
-          if (tenantLifecycleDisabledReason) {
-            pushToast(tenantLifecycleDisabledReason, 'warn');
-            return;
-          }
-          try {
-            const res = await applyMutation.mutateAsync(planId);
-            pushToast(tCount('routePlans.toast.appliedDash', res.runs_materialized), 'good');
-          } catch {
-            pushToast(t('routePlans.toast.applyFailed'), 'danger');
-          }
-        }}
-      />
-    </div>
+    <PlanStepActions
+      stage={snapshot.stage}
+      disabledReason={tenantLifecycleDisabledReason}
+      busy={solveMutation.isPending || freezeMutation.isPending || publishMutation.isPending || applyMutation.isPending}
+      onStep={(step) => {
+        void steps[step].run().catch(() => pushToast(steps[step].failed, 'danger'));
+      }}
+      onRebalance={() => onRebalance({ ...rebalancePlan, id: planId })}
+    />
   );
+}
+
+const PLAN_LISTS = ['all', 'open', 'late', 'applied'] as const;
+type PlanList = (typeof PLAN_LISTS)[number];
+
+/** Still being planned: not yet applied to dispatch, and not closed without running. */
+function isOpenPlan(status: string): boolean {
+  if (['archived', 'canceled'].includes(status)) return false;
+  return !['applied', 'executing'].includes(mapDbStatusToStage(status));
 }
 
 export function RoutePlansModule() {
@@ -1009,6 +970,8 @@ export function RoutePlansModule() {
   const modal = useModal();
   const readQueryOptions = useMemo(() => ({ enabled: canRead }), [canRead]);
   const [deepLinkFocus, setDeepLinkFocus] = useState<RoutePlanDeepLinkFocus>(() => routePlanFocusFromBrowserLocation());
+  const [planList, setPlanList] = useState<PlanList>('all');
+  const phone = usePhoneRows();
   const [openedDeepLinkShipmentId, setOpenedDeepLinkShipmentId] = useState<string | null>(null);
 
   // AGENTS.md §2/§3: Validation fail-count tone band + SLA breach window
@@ -1132,12 +1095,12 @@ export function RoutePlansModule() {
     modal.close();
     openShipmentContextDrawer(drawer, shipmentId, {
       fallbackShipment: fallbackShipment ?? null,
-    });
+    }, t);
   }
 
   function openNewPlanModal(focus?: RoutePlanDeepLinkFocus) {
     function NewPlanForm() {
-      const today = new Date().toISOString().slice(0, 10);
+      const { t, fmtDateTime, fmtTimeRange, timeZone } = useI18n();
       const focusShipmentId = stringOrNull(focus?.shipmentId);
       const focusShipmentQuery = useResourceRowsByIds<Shipment>(
         'shipments',
@@ -1155,6 +1118,15 @@ export function RoutePlansModule() {
         'wave_catalog',
         { sort: { key: 'sort_order', dir: 'asc' } },
       );
+      const zonesQuery = useResourceList<{ id: string; name?: string | null; code?: string | null }>('zones');
+      const zoneNameById = useMemo(() => {
+        const names = new Map<string, string>();
+        for (const zone of zonesQuery.data?.rows ?? []) {
+          const name = stringOrNull(zone.name) ?? stringOrNull(zone.code);
+          if (name) names.set(zone.id, name);
+        }
+        return names;
+      }, [zonesQuery.data]);
       const formWavePresets: WaveCatalogRow[] = useMemo(
         () => (formWaveCatalogData?.rows ?? []).filter((w) => w.active !== false),
         [formWaveCatalogData],
@@ -1163,7 +1135,7 @@ export function RoutePlansModule() {
       // CLAIM-OPERATIONS-WIRING (Phase C1) — default waveId picks the first
       // active row from the canonical wave_catalog (no literal default).
       const [waveId, setWaveId] = useState<string>(() => formWavePresets[0]?.id ?? '');
-      const [date, setDate] = useState<string>(today);
+      const [date, setDate] = useState<string>(() => dateInputValueInZone(new Date(), timeZone));
       const [pickerOpen, setPickerOpen] = useState<null | 'hub' | 'wave'>(null);
       const [focusDateApplied, setFocusDateApplied] = useState(false);
       const [focusCandidateApplied, setFocusCandidateApplied] = useState(false);
@@ -1368,15 +1340,8 @@ export function RoutePlansModule() {
       }
 
       function hubSubLabel(hubRow: HubRow): string {
-        const branchId = stringOrNull(hubRow.id);
-        const branchToken = branchId
-          ? fill(t('routePlans.form.branchToken'), { id: branchId.slice(0, 8) })
-          : t('routePlans.form.branchPending');
-        return fill(t('routePlans.form.hubSub'), {
-          city: hubRow.city ?? t('routePlans.form.cityPending'),
-          branch: branchToken,
-          cutoff: String(hubRow.cutoff_time),
-        });
+        const city = hubRow.city ?? t('routePlans.form.cityPending');
+        return hubRow.cutoff_time ? fill(t('routePlans.form.hubSub'), { city, cutoff: hubRow.cutoff_time }) : city;
       }
 
       const hubsForPicker = [...hubs].sort((a, b) => {
@@ -1398,6 +1363,11 @@ export function RoutePlansModule() {
         items: formWavePresets as unknown as Array<Record<string, unknown>>,
         display: (w) => (w as unknown as { label: string }).label,
         value: (w) => (w as unknown as { id: string }).id,
+        // Always text: the picker shows the row's id when this is undefined.
+        sub: (w) => {
+          const { window_start: start, window_end: end } = w as unknown as WaveCatalogRow;
+          return [start, end].filter(Boolean).join('–');
+        },
         section: t('routePlans.form.wavesSection'),
       };
 
@@ -1409,7 +1379,7 @@ export function RoutePlansModule() {
           {focusShipmentId ? (
             <div className="card" style={{ marginBottom: '12px', display: 'grid', gap: '6px' }}>
               <Chip size="xs" kind="info" label={t('routePlans.form.handoff')} />
-              <div className="mono"><bdi>{focusShipment?.tracking_number ?? focusShipmentId}</bdi></div>
+              <div className="mono"><bdi>{routePlanShipmentReferenceLabel(focusShipmentId, focusShipment?.tracking_number, t)}</bdi></div>
               <div className="state__hint">
                 {t('routePlans.form.handoffHint')}
               </div>
@@ -1421,7 +1391,7 @@ export function RoutePlansModule() {
               id={`${fieldId}-hub`}
               type="button"
               className="dt-inline-input"
-              style={{ textAlign: 'left' }}
+              style={{ textAlign: 'start' }}
               onClick={() => setPickerOpen('hub')}
               aria-label={t('routePlans.form.pickHub')}
             >
@@ -1439,7 +1409,7 @@ export function RoutePlansModule() {
                 id={`${fieldId}-wave`}
                 type="button"
                 className="dt-inline-input"
-                style={{ textAlign: 'left' }}
+                style={{ textAlign: 'start' }}
                 onClick={() => setPickerOpen('wave')}
                 aria-label={t('routePlans.form.pickWave')}
               >
@@ -1465,7 +1435,7 @@ export function RoutePlansModule() {
                   kind="error"
                   title={t('routePlans.form.focusedTitle')}
                   hint={fill(t('routePlans.form.focusedHint'), {
-                    tracking: focusShipment?.tracking_number ?? focusShipmentId ?? '',
+                    tracking: focusShipment?.tracking_number ?? '',
                     missing: focusedCandidateMissing.join(t('routePlans.listSeparator')),
                   })}
                 />
@@ -1558,7 +1528,6 @@ export function RoutePlansModule() {
                               label={referenceLabel}
                               capability={CAP.SHIPMENTS_READ}
                               ariaLabel={fill(t('routePlans.form.openShipmentContextFor'), { label: candidateLabel })}
-                              title={shipmentId}
                               onClick={() => {
                                 openRoutePlanShipmentContext(
                                   shipmentId,
@@ -1570,16 +1539,20 @@ export function RoutePlansModule() {
                                 );
                               }}
                             />
-                            <div className="state__hint"><bdi>{routePlanCandidateSubLabel(candidate, t)}</bdi></div>
+                            <div className="state__hint"><bdi>{routePlanCandidateSubLabel(candidate, zoneNameById, t)}</bdi></div>
                           </td>
                           <td>
-                            <div className="mono">{candidate.promised_delivery_date ?? t('routePlans.candidate.datePending')}</div>
-                            <div className="state__hint">{routePlanCandidateWindowLabel(candidate, t)}</div>
+                            <div>
+                              {candidate.promised_delivery_date
+                                ? fmtDateTime(calendarDateInstant(candidate.promised_delivery_date), PROMISE_DATE)
+                                : t('routePlans.candidate.datePending')}
+                            </div>
+                            <div className="state__hint">{routePlanCandidateWindowLabel(candidate, fmtTimeRange, t)}</div>
                           </td>
                           <td>
                             <Chip size="xs" kind="good" label={fill(t('routePlans.candidate.eligible'), { seq: candidate.sequence_order ?? '-' })} />
                             {candidate.priority_score != null ? (
-                              <span className="state__hint" style={{ marginLeft: '6px' }}>
+                              <span className="state__hint" style={{ marginInlineStart: '6px' }}>
                                 {fill(t('routePlans.candidate.priority'), { score: candidate.priority_score })}
                               </span>
                             ) : null}
@@ -1601,7 +1574,7 @@ export function RoutePlansModule() {
               disabled={!hubId || !waveId || !date || selectedStops.length === 0 || wavePresetsEmpty || createMutation.isPending}
               onClick={async () => {
                 try {
-                  const res = await createMutation.mutateAsync({
+                  await createMutation.mutateAsync({
                     ...(candidateOrganizationId ? { organization_id: candidateOrganizationId } : {}),
                     branch_id: hubId,
                     planned_date: date,
@@ -1619,7 +1592,13 @@ export function RoutePlansModule() {
                     },
                   });
                   modal.close();
-                  pushToast(fill(t('routePlans.toast.planCreated'), { plan: res.plan_id }), 'good');
+                  pushToast(fill(t('routePlans.toast.planCreated'), {
+                    plan: fill(t('routePlans.planName'), {
+                      wave: wave?.label ?? t('routePlans.unassignedWave'),
+                      hub: hub?.name ?? t('routePlans.unassignedHub'),
+                      date: fmtDateTime(calendarDateInstant(date), PROMISE_DATE),
+                    }),
+                  }), 'good');
                 } catch {
                   pushToast(t('routePlans.toast.createFailed'), 'danger');
                 }
@@ -1805,7 +1784,7 @@ export function RoutePlansModule() {
           const status = dir?.status ?? r.status;
           const stops = dir?.stop_count ?? r.stops;
           const runs = dir?.run_count ?? r.runs;
-          return fill(tCount('routePlans.rebalance.planSub', runs ?? 0), { status, stops: tCount('dispatch.runs.stopCount', stops ?? 0) });
+          return fill(tCount('routePlans.rebalance.planSub', runs ?? 0), { status: routePlanStatusLabel(status, t), stops: tCount('dispatch.runs.stopCount', stops ?? 0) });
         },
         section: t('routePlans.rebalance.plansSection'),
       };
@@ -1849,7 +1828,7 @@ export function RoutePlansModule() {
                         <td className="dt-checkbox">
                           <input
                             type="checkbox"
-                            aria-label={fill(t('routePlans.rebalance.selectStop'), { id: s.shipment_id })}
+                            aria-label={fill(t('routePlans.rebalance.selectStop'), { id: referenceLabel })}
                             checked={checked}
                             onChange={() => toggle(s.id)}
                           />
@@ -1862,8 +1841,7 @@ export function RoutePlansModule() {
                             iconName="eye"
                             label={referenceLabel}
                             capability={CAP.SHIPMENTS_READ}
-                            ariaLabel={fill(t('routePlans.form.openShipmentContextFor'), { label: s.shipment_id })}
-                            title={s.shipment_id}
+                            ariaLabel={fill(t('routePlans.form.openShipmentContextFor'), { label: referenceLabel })}
                             onClick={() => {
                               openRoutePlanShipmentContext(
                                 s.shipment_id,
@@ -1877,15 +1855,14 @@ export function RoutePlansModule() {
                             // W27 Cycle D — canonical `stop_sla_tone` lookup-driven
                             // tone resolution. Replaces the inline ternary
                             // (`at-risk` → warn / else → good) and the silent
-                            // `|| '—'` fallback. Missing canonical row OR empty
-                            // projection renders a danger-toned chip with
-                            // `(missing)` marker so the operator sees the gap.
+                            // `|| '—'` fallback. An empty projection reads "Not set";
+                            // a value without a row keeps a danger-toned chip.
                             if (!s.sla_tone) {
                               return (
                                 <Chip
                                   size="xs"
-                                  kind="danger"
-                                  label={fill(t('routePlans.rebalance.missingMarker'), { token: 'stop_sla_tone/(empty)' })}
+                                  kind="neutral"
+                                  label={t('routePlans.rebalance.slaNotSet')}
                                 />
                               );
                             }
@@ -1897,7 +1874,7 @@ export function RoutePlansModule() {
                                 <Chip
                                   size="xs"
                                   kind="danger"
-                                  label={fill(t('routePlans.rebalance.missingMarker'), { token: `stop_sla_tone/${s.sla_tone}` })}
+                                  label={humanizeToken(s.sla_tone)}
                                 />
                               );
                             }
@@ -1923,7 +1900,7 @@ export function RoutePlansModule() {
               id={`${fieldId}-move-to-plan`}
               type="button"
               className="dt-inline-input"
-              style={{ textAlign: 'left', width: '100%' }}
+              style={{ textAlign: 'start', width: '100%' }}
               onClick={() => setPickerOpen(true)}
               aria-label={t('routePlans.rebalance.pickTarget')}
             >
@@ -1994,7 +1971,28 @@ export function RoutePlansModule() {
   }
 
   const columns: Array<DataTableColumn<RoutePlanRow>> = [
-    { key: 'plan_id', label: t('routePlans.columns.plan'), mono: true, sortable: true },
+    {
+      key: 'plan_id',
+      label: t('routePlans.columns.plan'),
+      mono: true,
+      sortable: true,
+      ...(phone ? {
+        render: (_raw: unknown, r: RoutePlanRow) => (
+          <PhoneRow
+            title={<bdi>{r.wave_label}</bdi>}
+            sub={<><bdi className="mono">{r.plan_id}</bdi> · {tCount('dispatch.runs.stopCount', r.stops)}</>}
+            side={
+              <>
+                <LookupChip category="route_plan_status" value={r.status} />
+                {isSlaBreach(r, wavePromiseWindowSeconds)
+                  ? <Chip size="xs" kind="danger" label={t('routePlans.columns.breach')} />
+                  : null}
+              </>
+            }
+          />
+        ),
+      } : {}),
+    },
     { key: 'wave_label', label: t('routePlans.columns.wave'), sortable: true, filterable: true },
     { key: 'hub', label: t('routePlans.columns.hub'), sortable: true, filterable: true },
     { key: 'status', label: t('routePlans.columns.status'), lookup: 'route_plan_status', sortable: true, filterable: true },
@@ -2007,7 +2005,7 @@ export function RoutePlansModule() {
       filterable: false,
       render: (_v, r) =>
         isSlaBreach(r, wavePromiseWindowSeconds) ? (
-          <Chip size="xs" kind="warn" label={t('routePlans.columns.breach')} />
+          <Chip size="xs" kind="danger" label={t('routePlans.columns.breach')} />
         ) : (
           <span className="mono" style={{ color: 'var(--ink-3)' }}>—</span>
         ),
@@ -2016,12 +2014,14 @@ export function RoutePlansModule() {
   ];
 
   const pills: ReactNode[] = [
-    // W56-C closure — `scopeType="tenant"` is the canonical resource-tier literal
-    // (route_plans scope via current_user_org_id()). `scopeId` is identity-derived.
-    // See shipments.tsx top-of-file ScopePill SSOT note.
-    <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-    <Chip key="count" size="xs" label={<span className="mono">{tCount('routePlans.plansCount', rows.length)}</span>} />,
+    <Chip key="count" size="xs" label={tCount('routePlans.plansCount', rows.length)} />,
   ];
+  const lists: Record<PlanList, RoutePlanRow[]> = {
+    all: rows,
+    open: rows.filter((r) => isOpenPlan(r.status)),
+    late: rows.filter((r) => isSlaBreach(r, wavePromiseWindowSeconds)),
+    applied: rows.filter((r) => mapDbStatusToStage(r.status) === 'applied'),
+  };
 
   if (!canRead) {
     return (
@@ -2072,7 +2072,7 @@ export function RoutePlansModule() {
   }
 
   return (
-    <div className="page">
+    <div className="page queue-list">
       <PageHeader
         moduleKey="routePlans"
         pills={pills}
@@ -2096,12 +2096,19 @@ export function RoutePlansModule() {
         ]}
       />
 
+      <QueueTabs<PlanList>
+        label={t('routePlans.lists.label')}
+        active={planList}
+        onChange={setPlanList}
+        tabs={PLAN_LISTS.map((id) => ({ id, label: t(`routePlans.lists.${id}`), count: isLoading ? undefined : lists[id].length }))}
+      />
+
       {isLoading ? (
         <StateView kind="loading" />
       ) : (
         <DataTable<RoutePlanRow>
           columns={columns}
-          rows={rows}
+          rows={lists[planList]}
           viewKey="route_plans"
           entityKind="route_plan"
           onRowClick={openPlanDrawer}
@@ -2221,8 +2228,8 @@ export function RoutePlansModule() {
               onClick: async (r) => {
                 await runIfRoutePlanLifecycleAllowed(r, async () => {
                   try {
-                    const res = await publishMutation.mutateAsync(r.id);
-                    pushToast(fill(t('routePlans.toast.publishedDot'), { hash: res.execution_pack_hash ?? '—' }), 'good');
+                    await publishMutation.mutateAsync(r.id);
+                    pushToast(fill(t('routePlans.toast.publishedDot'), { plan: r.plan_id }), 'good');
                   } catch {
                     pushToast(t('routePlans.toast.publishFailed'), 'danger');
                   }
@@ -2265,154 +2272,26 @@ export function RoutePlansModule() {
   );
 }
 
-interface InfoCardProps { label: string; value: string }
-function InfoCard({ label, value }: InfoCardProps) {
-  return (
-    <div className="card">
-      <div className="eyebrow">{label}</div>
-      <div style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: '20px', letterSpacing: '-0.018em', marginTop: '4px' }}>
-        {value}
-      </div>
-    </div>
-  );
-}
-
-function ExecutionPackPanel({ planId, enabled }: { planId: string; enabled: boolean }) {
-  const { t } = useI18n();
+function ExecutionPackPanel({ planId, enabled, planStops }: { planId: string; enabled: boolean; planStops: number }) {
+  const { t, fmtNumber } = useI18n();
   const pack = useRoutePlanExecutionPack(planId, enabled);
-  if (!enabled) {
-    return (
-      <div className="card mono" style={{ marginTop: '14px', fontSize: '11px', color: 'var(--ink-3)' }}>
-        {t('routePlans.pack.afterPublish')}
-      </div>
-    );
-  }
-  if (pack.isLoading) {
-    return (
-      <div style={{ marginTop: '14px' }}>
-        <StateView kind="loading" />
-      </div>
-    );
-  }
+  if (!enabled) return <p className="plan-pack">{t('routePlans.pack.afterPublish')}</p>;
+  if (pack.isLoading) return <StateView kind="loading" />;
   if (pack.isError) {
-    return (
-      <div style={{ marginTop: '14px' }}>
-        <StateView kind="error" hint={(pack.error as Error)?.message ?? t('routePlans.pack.readFailed')} />
-      </div>
-    );
+    return <StateView kind="error" hint={(pack.error as Error)?.message ?? t('routePlans.pack.readFailed')} />;
   }
   const data = pack.data;
-  if (!data) {
-    return (
-      <div className="card mono" style={{ marginTop: '14px', fontSize: '11px', color: 'var(--danger-ink)' }}>
-        {t('routePlans.pack.none')}
-      </div>
-    );
-  }
+  if (!data) return <StateView kind="empty" hint={t('routePlans.pack.none')} />;
+  const packStops = data.stop_count ?? 0;
   return (
-    <div className="card mono" style={{ marginTop: '14px', fontSize: '11px', lineHeight: 1.6 }}>
-      <SeamLine k={t('routePlans.pack.pack')} v={data.execution_pack_hash ?? t('routePlans.pack.missingHash')} />
-      <SeamLine k={t('routePlans.pack.stops')} v={String(data.stop_count ?? 0)} />
-      <SeamLine k={t('routePlans.pack.shipments')} v={String(data.shipment_count ?? 0)} />
-    </div>
-  );
-}
-
-interface SeamLineProps { k: string; v: string }
-function SeamLine({ k, v }: SeamLineProps) {
-  return (
-    <div style={{ display: 'flex', gap: '8px', padding: '3px 0', borderBottom: '1px solid var(--line)' }}>
-      <span style={{ color: 'var(--ink-3)', minWidth: '90px', fontSize: '10.5px' }}>{k}</span>
-      <span style={{ color: 'var(--ink)' }}>{v}</span>
-    </div>
-  );
-}
-
-// Per-plan validation result panel — calls route_plan_validate_constraints_v1
-// and renders the items[] array with status dots.
-interface PlanValidatePanelProps {
-  planId: string;
-  run: (planId: string) => Promise<{ items: RoutePlanConstraintCheck[]; fail_count: number }>;
-}
-function PlanValidatePanel({ planId, run }: PlanValidatePanelProps) {
-  const { t, tCount } = useI18n();
-  const [state, setState] = useState<
-    | { kind: 'idle' }
-    | { kind: 'loading' }
-    | { kind: 'ready'; items: RoutePlanConstraintCheck[]; fail_count: number }
-    | { kind: 'error'; message: string }
-  >({ kind: 'idle' });
-
-  async function handleRun() {
-    setState({ kind: 'loading' });
-    try {
-      const res = await run(planId);
-      setState({ kind: 'ready', items: res.items, fail_count: res.fail_count });
-    } catch {
-      setState({ kind: 'error', message: t('routePlans.validate.failed') });
-    }
-  }
-
-  if (state.kind === 'idle') {
-    return (
-      <div>
-        <p className="state__hint">{t('routePlans.validate.idle')}</p>
-        <Button
-          label={t('routePlans.actions.runValidation')}
-          iconName="check"
-          kind="ghost"
-          capability={CAP.ROUTE_PLANS_READ}
-          onClick={handleRun}
-        />
-      </div>
-    );
-  }
-  if (state.kind === 'loading') {
-    return <StateView kind="loading" />;
-  }
-  if (state.kind === 'error') {
-    return <StateView kind="error" hint={state.message} />;
-  }
-  return (
-    <div className="card" style={{ marginTop: '8px' }}>
-      {state.items.map((c) => {
-        // CYCLE-E2 STRICT-ISOLATION (P2 #5) — chip tone resolves through the
-        // canonical `constraint_check_status` lookup row (no inline ternary
-        // over status literals). Render `(missing)` marker when the row is
-        // absent so the operator surface is fail-loud.
-        const row = lookupRow('constraint_check_status', c.status);
-        const dotKind: DotKind = ((row?.tone as DotKind | undefined) ?? 'danger');
-        return (
-          <div
-            key={c.name}
-            style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 0', borderBottom: '1px solid var(--line)' }}
-          >
-            <Dot kind={dotKind} />
-            <span style={{ flex: 1 }}>
-              <bdi>{c.name}</bdi>
-              {!row ? (
-                <span className="mono" style={{ marginLeft: '6px', color: 'var(--danger-ink)' }}>
-                  {t('routePlans.validate.missing')}
-                </span>
-              ) : null}
-            </span>
-            <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-              {fill(t('routePlans.validate.passFail'), { passed: c.passed, failed: c.failed })}
-            </span>
-          </div>
-        );
-      })}
-      {state.fail_count > 0 ? (
-        <div className="card" style={{ background: 'var(--warn-soft)', marginTop: '10px' }}>
-          <div className="mono" style={{ fontSize: '10.5px', color: 'var(--warn-ink)' }}>
-            {tCount('routePlans.validate.warningCount', state.fail_count)}
-          </div>
-          <div style={{ fontSize: '12px', marginTop: '4px' }}>
-            <bdi>{state.items.filter((i) => i.detail).map((i) => i.detail).join(' · ')}</bdi>
-          </div>
-        </div>
-      ) : null}
-    </div>
+    <details className="plan-pack">
+      <summary>{fill(t('routePlans.pack.summary'), { n: fmtNumber(data.shipment_count ?? 0) })}</summary>
+      <dl className="plan-facts">
+        <div><dt>{t('routePlans.pack.pack')}</dt><dd className="mono"><bdi>{data.execution_pack_hash ?? t('routePlans.pack.missingHash')}</bdi></dd></div>
+        {/* The plan already shows its stops above, so the pack repeats them only when the two disagree. */}
+        {packStops !== planStops ? <div><dt>{t('routePlans.pack.stops')}</dt><dd>{fmtNumber(packStops)}</dd></div> : null}
+      </dl>
+    </details>
   );
 }
 

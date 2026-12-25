@@ -224,7 +224,7 @@ describe('DispatchModule lifecycle wiring', () => {
       expect(within(scanner).getByTestId('ops-scanner-match')).toHaveTextContent('Shipment');
     });
     expect(
-      within(scanner).getByText('Shipment details must load before this route-stop scan can be recorded.'),
+      within(scanner).getByText('Shipment details must load before this scan can be recorded.'),
     ).toBeInTheDocument();
     expect(within(scanner).getByRole('button', { name: /Record load scan/i })).toBeDisabled();
     expect(within(scanner).queryByRole('button', { name: /Open Shipment context/i })).not.toBeInTheDocument();
@@ -248,7 +248,7 @@ describe('DispatchModule lifecycle wiring', () => {
     });
     expect(screen.queryByText('Dispatch data did not load')).not.toBeInTheDocument();
     expect(screen.getByTestId('dispatch-enrichment-read-warning')).toHaveTextContent(
-      'Route context is still available',
+      'You can still work on runs',
     );
     await waitFor(() => {
       expect(screen.getByRole('checkbox', { name: 'Select stop 1' })).toBeChecked();
@@ -321,7 +321,7 @@ describe('DispatchModule lifecycle wiring', () => {
       code: 'bsk_ruh_north_001',
       action: /Open basket/i,
       drawerTestId: 'dispatch-basket-context-drawer',
-      drawerText: /Shipments in this basket on the active route/i,
+      drawerText: /Shipments in this basket on this run/i,
       kind: 'Basket',
       resource: 'baskets',
       resourceId: 'bsk_ruh_north_001',
@@ -352,10 +352,10 @@ describe('DispatchModule lifecycle wiring', () => {
     },
     {
       code: 'RUN-2841',
-      action: /Open route/i,
+      action: /Open run/i,
       drawerTestId: 'dispatch-route-context-drawer',
       drawerText: /Run shipments/i,
-      kind: 'Route',
+      kind: 'Run',
       resource: 'route_runs',
       resourceId: 'run_2841',
       markerField: 'planned_date',
@@ -415,7 +415,7 @@ describe('DispatchModule lifecycle wiring', () => {
       kind: 'Basket',
       resource: 'baskets',
       resourceId: 'bsk_ruh_north_001',
-      unavailable: 'Basket context unavailable',
+      unavailable: 'Basket details are not available',
     },
     {
       code: 'Khalid Al-Otaibi',
@@ -423,7 +423,7 @@ describe('DispatchModule lifecycle wiring', () => {
       kind: 'Driver',
       resource: 'drivers',
       resourceId: 'usr_dr_khalid',
-      unavailable: 'Driver context unavailable',
+      unavailable: 'Driver details are not available',
     },
     {
       code: 'veh_van_118',
@@ -431,15 +431,15 @@ describe('DispatchModule lifecycle wiring', () => {
       kind: 'Vehicle',
       resource: 'vehicle_directory',
       resourceId: 'veh_van_118',
-      unavailable: 'Vehicle context unavailable',
+      unavailable: 'Vehicle details are not available',
     },
     {
       code: 'RUN-2841',
-      action: /Open route/i,
-      kind: 'Route',
+      action: /Open run/i,
+      kind: 'Run',
       resource: 'route_runs',
       resourceId: 'run_2841',
-      unavailable: 'Route context unavailable',
+      unavailable: 'Run details are not available',
     },
   ])(
     'fails closed when $kind context refetch fails',
@@ -477,9 +477,7 @@ describe('DispatchModule lifecycle wiring', () => {
       });
       expect(await within(drawer).findByText(unavailable)).toBeInTheDocument();
       expect(within(drawer).getByText(`${resource} read unavailable`)).toBeInTheDocument();
-      expect(
-        within(drawer).queryByTestId(`dispatch-${kind.toLowerCase()}-context-drawer`),
-      ).not.toBeInTheDocument();
+      expect(drawer.querySelector('[data-testid$="-context-drawer"]')).toBeNull();
     },
   );
 
@@ -510,7 +508,7 @@ describe('DispatchModule lifecycle wiring', () => {
 
       await waitFor(() => {
         const match = within(scanner).getByTestId('ops-scanner-match');
-        expect(match).toHaveTextContent('Route');
+        expect(match).toHaveTextContent('Run');
         expect(match).toHaveTextContent('DIR-ROUTE-2841');
       });
     } finally {

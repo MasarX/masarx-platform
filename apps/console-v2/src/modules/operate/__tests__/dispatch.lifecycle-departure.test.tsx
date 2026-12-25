@@ -37,7 +37,7 @@ describe('DispatchModule lifecycle wiring', () => {
     });
 
     expect(screen.getByRole('button', { name: /Confirm departure/i })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: /Reconcile scan-out/i }));
+    await user.click(screen.getByRole('button', { name: /Check load/i }));
     await waitFor(() => {
       expect(reconcileSpy).toHaveBeenCalledTimes(1);
     });
@@ -88,7 +88,7 @@ describe('DispatchModule lifecycle wiring', () => {
     await waitFor(() => {
       expect(document.querySelector('.run-row.is-active')).not.toBeNull();
     });
-    await user.click(screen.getByRole('button', { name: /Reconcile scan-out/i }));
+    await user.click(screen.getByRole('button', { name: /Check load/i }));
     await user.click(await findScanOutResultDrawerClose(/None/i));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Confirm departure/i })).not.toBeDisabled();
@@ -100,8 +100,8 @@ describe('DispatchModule lifecycle wiring', () => {
       expect(
         getToasts().some(
           (toast) =>
-            toast.message.includes('missing stops stop_1') &&
-            toast.message.includes('unexpected barcodes BOX-9'),
+            toast.message.includes('stops not scanned stop_1') &&
+            toast.message.includes('codes not on this run BOX-9'),
         ),
       ).toBe(true);
     });
@@ -138,17 +138,17 @@ describe('DispatchModule lifecycle wiring', () => {
     });
 
     expect(screen.getByRole('button', { name: /Confirm departure/i })).toBeDisabled();
-    expect(screen.getByTestId('departure-gate-hint')).toHaveTextContent(/scan-out reconciliation first/i);
+    expect(screen.getByTestId('departure-gate-hint')).toHaveTextContent(/Check the load before departure/i);
 
-    await user.click(screen.getByRole('button', { name: /Reconcile scan-out/i }));
+    await user.click(screen.getByRole('button', { name: /Check load/i }));
     await waitFor(() => expect(reconcileSpy).toHaveBeenCalledTimes(1));
     await user.click(await findScanOutResultDrawerClose('Missing shipment SHP-1'));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Confirm departure/i })).toBeDisabled();
-      expect(screen.getByTestId('departure-gate-hint')).toHaveTextContent(/Resolve scan-out discrepancies/i);
+      expect(screen.getByTestId('departure-gate-hint')).toHaveTextContent(/Fix the load differences/i);
     });
 
-    await user.click(screen.getByRole('button', { name: /Reconcile scan-out/i }));
+    await user.click(screen.getByRole('button', { name: /Check load/i }));
     await waitFor(() => expect(reconcileSpy).toHaveBeenCalledTimes(2));
     await user.click(await findScanOutResultDrawerClose(/None/i));
     await waitFor(() => {
@@ -193,15 +193,15 @@ describe('DispatchModule lifecycle wiring', () => {
       await waitFor(() => {
         expect(document.querySelector('.run-row.is-active')).not.toBeNull();
       });
-      await user.click(screen.getByRole('button', { name: /Reconcile scan-out/i }));
+      await user.click(screen.getByRole('button', { name: /Check load/i }));
       await waitFor(() => expect(reconcileSpy).toHaveBeenCalledTimes(1));
       await user.click(await findScanOutResultDrawerClose(/None/i));
 
       await waitFor(() => {
         const confirmDeparture = screen.getByRole('button', { name: /Confirm departure/i });
         expect(confirmDeparture).not.toBeDisabled();
-        expect(confirmDeparture).toHaveAttribute('title', 'Latest scan-out matched 3/3.');
-        expect(screen.getByText(/Scan-out clear/i)).toBeInTheDocument();
+        expect(confirmDeparture).toHaveAttribute('title', 'All 3 stops matched. 3 scanned.');
+        expect(screen.getByText(/Load checked/i)).toBeInTheDocument();
       });
     } finally {
       listSpy.mockRestore();
@@ -229,14 +229,11 @@ describe('DispatchModule lifecycle wiring', () => {
       expect(document.querySelector('.run-row.is-active')).not.toBeNull();
     });
 
-    const reconcileButton = screen.getByRole('button', { name: /Reconcile scan-out/i });
+    const reconcileButton = screen.getByRole('button', { name: /Check load/i });
     const confirmButton = screen.getByRole('button', { name: /Confirm departure/i });
     expect(reconcileButton).toBeDisabled();
     expect(confirmButton).toBeDisabled();
-    expect(reconcileButton).toHaveAttribute(
-      'title',
-      'Route update permission required to reconcile scan-out.',
-    );
+    expect(reconcileButton).toHaveAttribute('title', 'Route update permission required to check the load.');
 
     await user.click(reconcileButton);
     await user.click(confirmButton);

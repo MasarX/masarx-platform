@@ -1,0 +1,100 @@
+/* amend-cancel.css: the old and new value side by side, in the row and in the panel. */
+.amend-cell {
+  display: grid;
+  gap: 2px;
+}
+.amend-cell__label {
+  color: var(--ink-3);
+  margin-inline-end: var(--s-1);
+}
+.amend-cell--now {
+  color: var(--ink-3);
+}
+.amend-cell--next {
+  font-weight: 600;
+}
+
+.amend-panel {
+  display: grid;
+  gap: var(--s-4);
+}
+.amend-panel h4 {
+  margin: 0 0 var(--s-2);
+}
+
+.amend-change {
+  display: grid;
+  gap: var(--s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.amend-change__label {
+  display: block;
+  margin-block-end: var(--s-1);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.amend-change__pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-5);
+  margin: 0;
+}
+.amend-change__side {
+  position: relative;
+  min-inline-size: 0;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+}
+.amend-change__side--next {
+  border-color: var(--accent);
+}
+.amend-change__side dt {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.amend-change__side dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.amend-change__arrow {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc((var(--s-5) + 16px) / -2);
+  display: inline-flex;
+  color: var(--ink-3);
+  transform: translateY(-50%);
+}
+
+.amend-checks {
+  display: grid;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+.amend-checks li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.amend-checks .is-done {
+  color: var(--good-ink);
+}
+.amend-details > summary {
+  cursor: pointer;
+  padding-block: var(--s-2);
+}
+.amend-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  inline-size: 100%;
+}
+.amend-footer > :first-child {
+  margin-inline-end: auto;
+}

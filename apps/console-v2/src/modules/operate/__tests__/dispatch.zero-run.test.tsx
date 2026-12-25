@@ -162,8 +162,7 @@ describe.each([
     expect(within(stopsPane).queryByText(copy.stops.selectRun)).not.toBeInTheDocument();
   });
 
-  it('shows the Runs empty state and Select-a-run Stop prompt on phone viewports when zero runs exist', async () => {
-    const user = userEvent.setup();
+  it('shows only the Runs empty state on phone viewports when zero runs exist', async () => {
     stubViewport(true);
     mockDispatchRunsAndStops({ runs: [] });
 
@@ -181,17 +180,14 @@ describe.each([
       '/operate/route-plans',
     );
 
-    await user.click(screen.getByTestId('dispatch-phone-tab-stop'));
-    const stopPanel = screen.getByTestId('dispatch-phone-panel-stop');
-    expect(within(stopPanel).getByText(copy.stops.selectRun)).toBeInTheDocument();
-    expect(within(stopPanel).queryByText(copy.stops.empty)).not.toBeInTheDocument();
+    // With no run to open there are no run tabs, so no stop message can mislead.
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.queryByText(copy.stops.empty)).not.toBeInTheDocument();
 
-    if (locale === 'ar') {
-      expect([runsPanel, stopPanel].flatMap((panel) => findUntranslated(panel))).toEqual([]);
-    }
+    if (locale === 'ar') expect(findUntranslated(runsPanel)).toEqual([]);
   });
 
-  it('shows the no-stops message on the phone Stop tab when a run is selected and has zero stops', async () => {
+  it('shows the no-stops message on the phone Stops tab when a run is selected and has zero stops', async () => {
     const user = userEvent.setup();
     stubViewport(true);
     mockDispatchRunsAndStops({
@@ -214,8 +210,8 @@ describe.each([
 
     await screen.findByTestId('dispatch-phone-layout');
 
-    await user.click(screen.getByTestId('dispatch-phone-tab-stop'));
-    const stopPanel = screen.getByTestId('dispatch-phone-panel-stop');
+    await user.click(document.querySelector<HTMLElement>('.run-row__select-btn')!);
+    const stopPanel = screen.getByTestId('dispatch-phone-panel-stops');
     expect(within(stopPanel).getByText(copy.stops.empty)).toBeInTheDocument();
     expect(within(stopPanel).queryByText(copy.stops.selectRun)).not.toBeInTheDocument();
   });

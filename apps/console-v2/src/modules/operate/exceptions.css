@@ -1,0 +1,97 @@
+/* Exceptions: the decision at the top of the task panel. */
+.exception-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin-block-end: var(--s-3);
+  font-size: var(--text-sm);
+}
+.exception-facts .btn {
+  margin-inline-start: auto;
+}
+.exception-suggested {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin: var(--s-2) 0;
+  padding: var(--s-2) var(--s-3);
+  background: var(--info-soft);
+  border-radius: var(--r-2);
+  color: var(--info-ink);
+  font-size: var(--text-sm);
+}
+.exception-decide {
+  display: grid;
+  gap: var(--s-3);
+}
+.exception-decide__choices,
+.exception-decide__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.exception-decide__choice {
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--text-sm);
+}
+.exception-decide__choice[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.exception-decide .field {
+  margin: 0;
+}
+.exception-decide .field textarea {
+  font-size: var(--text-sm);
+}
+.exception-decide__hint {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+.exception-decide__actions .btn {
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--text-sm);
+}
+.exception-decide__actions .btn--primary {
+  margin-inline-start: auto;
+}
+
+.exception-details {
+  margin-block: var(--s-3);
+}
+.exception-details > summary {
+  padding-block: var(--s-1);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.exception-details > summary > h4 {
+  display: inline;
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .exception-decide__choice,
+  .exception-decide__actions .btn,
+  .exception-facts .btn {
+    min-height: 44px;
+  }
+  .exception-decide__actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .exception-decide__actions .btn--primary {
+    flex-basis: 100%;
+  }
+  .exception-decide .field textarea {
+    font-size: var(--text-md);
+  }
+  .exception-details > summary {
+    min-height: 44px;
+    align-content: center;
+  }
+}

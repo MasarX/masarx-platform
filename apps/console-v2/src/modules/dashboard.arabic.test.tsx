@@ -21,7 +21,7 @@ describe('DashboardModule in Arabic', () => {
   });
 
   it('keeps the English command summary for code outside React', () => {
-    expect(englishT('dashboard.menu.reset')).toBe('Reset to defaults');
+    expect(englishT('dashboard.menu.reset')).toBe('Reset layouts');
     expect(typeof formatCommandExecution).toBe('function');
   });
 });
