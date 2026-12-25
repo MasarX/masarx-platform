@@ -220,6 +220,9 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     read: "قراءة المهام",
     write: "تحديث المهام",
   },
+  requests: {
+    read: "سجل الطلبات",
+  },
   tenant_signup_requests: {
     read: "طلبات تسجيل المستأجرين",
     review: "مراجعة طلبات تسجيل المستأجرين",

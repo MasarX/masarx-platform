@@ -219,6 +219,9 @@ const capabilityLabelsEn = {
     read: "tasks read",
     write: "task update",
   },
+  requests: {
+    read: "request history",
+  },
   tenant_signup_requests: {
     read: "tenant signup",
     review: "tenant signup review",

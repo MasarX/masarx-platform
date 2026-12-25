@@ -21,10 +21,21 @@ const messages = {
     claim: {
       action: 'Take it',
       noOwner: 'No owner yet',
-      done: { one: 'You now own {count} exception', other: 'You now own {count} exceptions' },
+      done: {
+        zero: 'You took no exceptions',
+        one: 'You now own 1 exception',
+        two: 'You now own 2 exceptions',
+        few: 'You now own {count} exceptions',
+        many: 'You now own {count} exceptions',
+        other: 'You now own {count} exceptions',
+      },
       already: 'You already own this.',
       conflict: {
-        one: '{count} exception was already taken by someone else',
+        zero: 'No exceptions were taken by someone else',
+        one: '1 exception was already taken by someone else',
+        two: '2 exceptions were already taken by someone else',
+        few: '{count} exceptions were already taken by someone else',
+        many: '{count} exceptions were already taken by someone else',
         other: '{count} exceptions were already taken by someone else',
       },
       failed: 'Could not take ownership. Try again.',

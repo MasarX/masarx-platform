@@ -47,7 +47,7 @@ describe('marketplace contract room', () => {
     expect(await screen.findByText(/could not find this contract/)).toBeInTheDocument();
     missing.unmount();
     renderWithProviders(<ContractRoom contractId="mctr_704" />, { capabilities: ['marketplace.read'] });
-    expect(screen.getByText(/marketplace contracts permission/i)).toBeInTheDocument();
+    expect(screen.getByText(/marketplace contracts read permission/i)).toBeInTheDocument();
   });
 
   it('keeps settle locked for people who may only read, and for other companies', async () => {
@@ -55,7 +55,7 @@ describe('marketplace contract room', () => {
       capabilities: read,
     });
     await screen.findByText('Ready to settle');
-    expect(screen.getByText(/marketplace contract changes permission/i)).toBeInTheDocument();
+    expect(screen.getByText(/marketplace contracts write permission/i)).toBeInTheDocument();
     reader.unmount();
     renderWithProviders(<SettlementDetail contractId="mctr_703" workPackageId="mwp_603" />, {
       identity: { capabilities, scope: { tenant: { id: 'org_other', label: 'Other' } } as never },
