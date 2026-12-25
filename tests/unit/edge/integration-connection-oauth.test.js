@@ -54,11 +54,11 @@ function loadHandler({ env, createClient, fetch, resolveDns, console }) {
 // The store models the four database operations: hashed single-use state bound to user, session and generation.
 function setup({ env = {}, provider = {}, provided = () => Response.json(tokens), dns = ['93.184.216.34'] } = {}) {
   const store = {
-    configured: true, denied: false, generation: 0, session: SESSION, provider: { ...approved, ...provider },
+    configured: true, denied: false, status: 'ready', generation: 0, session: SESSION, provider: { ...approved, ...provider },
     refreshToken: 'old-refresh', attempts: new Map(), finished: [],
   };
   const context = () => ({
-    configured: true, connection_id: CONNECTION, provider_key: store.provider.provider_key, status: 'ready',
+    configured: true, connection_id: CONNECTION, provider_key: store.provider.provider_key, status: store.status,
     credential_generation: store.generation, provider_binding: { ...store.provider }, binding_hash: sha(JSON.stringify(store.provider)),
   });
   const refused = { data: null, error: { message: 'private database detail' } };
@@ -69,7 +69,12 @@ function setup({ env = {}, provider = {}, provided = () => Response.json(tokens)
     return { data: { attempt_id: ATTEMPT, binding_hash: context().binding_hash, credential_generation: store.generation }, error: null };
   });
   const serviceRpc = jest.fn(async (name, args) => {
-    if (name === 'integration_connection_oauth_finish_v1') { store.finished.push(args); return { data: { ok: true }, error: null }; }
+    if (name === 'integration_connection_oauth_finish_v1') {
+      store.finished.push(args);
+      // As in the database: a working connection ends only when the provider refuses the stored grant.
+      if (args.p_status === 'ready' || store.status !== 'ready' || args.p_status_reason === 'invalid_grant') store.status = args.p_status;
+      return { data: { ok: true, connection_status: store.status }, error: null };
+    }
     const attempt = store.attempts.get(args.p_state_hash);
     if (!attempt || attempt.claimed || args.p_actor_user_id !== USER || args.p_session_id !== attempt.session || args.p_operation !== attempt.p_operation) return refused;
     attempt.claimed = true;
@@ -142,26 +147,43 @@ test('refresh keeps the old refresh token when the provider returns none', async
   expect(h.store.finished[0].p_secret_payload.refresh_token).toBe('old-refresh');
 });
 
-test('a refusal at the provider ends the attempt without a token request', async () => {
+// Was 'reauth_required' for every case: cancelling, or one failed renewal, emptied credentials that still worked.
+test.each([['ready', 'unchanged'], ['draft', 'reauth_required']])('a refusal at the provider ends the attempt of a %s connection without a token request', async (before, status) => {
   const h = setup();
+  h.store.status = before;
   const state = (await h.start()).searchParams.get('state');
-  expect((await h.call({ action: 'callback', state, denied: true })).body).toEqual({ ok: false, connection_id: CONNECTION, status: 'reauth_required' });
+  expect((await h.call({ action: 'callback', state, denied: true })).body).toEqual({ ok: false, connection_id: CONNECTION, status });
   expect(h.fetch).not.toHaveBeenCalled();
   expect(h.store.finished[0]).toMatchObject({ p_status: 'reauth_required', p_secret_payload: null, p_status_reason: 'authorization_denied' });
 });
 
 test.each([
   ['provider error', { provided: () => Response.json({ error: 'private-provider-error' }, { status: 400 }) }],
+  ['provider outage', { provided: () => Response.json({ error: 'invalid_grant' }, { status: 503 }) }],
+  ['timeout', { provided: () => { throw new DOMException('private-timeout', 'TimeoutError'); } }],
   ['redirect', { provided: () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example.test' } }) }],
   ['non-JSON body', { provided: () => new Response(JSON.stringify(tokens), { headers: { 'content-type': 'text/plain' } }) }],
   ['oversized body', { provided: () => Response.json({ ...tokens, padding: 'x'.repeat(70_000) }) }],
   ['wrong token type', { provided: () => Response.json({ ...tokens, token_type: 'mac' }) }],
   ['private address', { dns: ['10.0.0.5'] }],
-])('%s asks for a new sign-in and is never retried', async (_name, options) => {
+])('%s keeps the working connection and is never retried', async (_name, options) => {
   const h = setup(options);
-  expect((await h.call({ action: 'refresh', connection_id: CONNECTION })).body.status).toBe('reauth_required');
+  expect((await h.call({ action: 'refresh', connection_id: CONNECTION })).body).toEqual({ ok: false, connection_id: CONNECTION, status: 'unchanged' });
   expect(h.fetch.mock.calls.length).toBeLessThanOrEqual(1);
   expect(h.store.finished).toEqual([expect.objectContaining({ p_status_reason: 'token_exchange_failed', p_secret_payload: null })]);
+});
+
+test.each([400, 401])('only a refused grant (%s invalid_grant) asks for a new sign-in after a renewal', async (status) => {
+  const h = setup({ provided: () => Response.json({ error: 'invalid_grant', error_description: 'private-detail' }, { status }) });
+  expect((await h.call({ action: 'refresh', connection_id: CONNECTION })).body).toEqual({ ok: false, connection_id: CONNECTION, status: 'reauth_required' });
+  expect(h.store.finished).toEqual([expect.objectContaining({ p_status_reason: 'invalid_grant', p_secret_payload: null })]);
+});
+
+test('a refused code keeps the working connection', async () => {
+  const h = setup({ provided: () => Response.json({ error: 'invalid_grant' }, { status: 400 }) });
+  const state = (await h.start()).searchParams.get('state');
+  expect((await h.call({ action: 'callback', state, code: 'one-use-code' })).body.status).toBe('unchanged');
+  expect(h.store.finished[0].p_status_reason).toBe('token_exchange_failed');
 });
 
 test('a callback from another session is refused before any token request', async () => {

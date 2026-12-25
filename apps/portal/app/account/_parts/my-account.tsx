@@ -16,12 +16,15 @@ import {
   Screen,
 } from "../../_kit";
 import { AccountHead } from "./account-head";
+import { PhoneCode } from "./phone-code";
 import { useRefusal } from "./refusal";
 
 type Account = {
   email: string | null;
   full_name: string | null;
   phone_number: string | null;
+  /** The person entered a code that was sent to this number. */
+  phone_confirmed: boolean;
   language: string | null;
   notices: Record<string, string[]>;
   events: string[];
@@ -49,7 +52,8 @@ export function MyAccount() {
       <AccountHead current="mine" />
       {account.data ? (
         <AccountForm
-          key={JSON.stringify(account.data)}
+          // A confirmed number must not throw away other edits.
+          key={JSON.stringify({ ...account.data, phone_confirmed: null })}
           account={account.data}
         />
       ) : account.isError ? (
@@ -85,6 +89,10 @@ function AccountForm({ account }: { account: Account }) {
   const [error, setError] = React.useState<string | null>(null);
   const [saved, setSaved] = React.useState(false);
 
+  const phoneChannels = account.channels.filter((name) => name !== "email");
+  const phoneSaved =
+    Boolean(account.phone_number) && phone.trim() === account.phone_number;
+  const phoneReady = phoneSaved && account.phone_confirmed;
   const chosen = (event: string, channel: string) =>
     (notices[event] ?? []).includes(channel);
   const signature = (value: Record<string, string[]>) =>
@@ -198,6 +206,15 @@ function AccountForm({ account }: { account: Account }) {
             </select>
           </Field>
         </div>
+        {phoneChannels.length === 0 || !phone.trim() ? null : phoneSaved ? (
+          <PhoneCode
+            confirmed={account.phone_confirmed}
+            channels={phoneChannels}
+            onConfirmed={() => queries.invalidateQueries({ queryKey: KEY })}
+          />
+        ) : (
+          <p className="mt-3 text-ui-muted">{t("code.saveFirst")}</p>
+        )}
       </Card>
       <Card title={t("notices")}>
         {account.events.length === 0 || account.channels.length === 0 ? (
@@ -221,6 +238,12 @@ function AccountForm({ account }: { account: Account }) {
                         type="checkbox"
                         className="h-4 w-4 accent-[rgb(var(--ui-accent))]"
                         checked={chosen(event, channel)}
+                        // An earlier choice can always be taken back.
+                        disabled={
+                          channel !== "email" &&
+                          !phoneReady &&
+                          !chosen(event, channel)
+                        }
                         onChange={(change) =>
                           toggle(event, channel, change.target.checked)
                         }

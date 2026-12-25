@@ -103,7 +103,8 @@ const ACCOUNT = {
   my_account_v1: {
     email: "mona@example.test",
     full_name: "Mona",
-    phone_number: null,
+    phone_number: null as string | null,
+    phone_confirmed: false,
     language: "en",
     notices: { request_reply: ["email"] },
     events: ["shipment_delivered", "request_reply"],
@@ -114,6 +115,8 @@ const UPDATES = {
   client_updates_read_v1: {
     enabled: true,
     url: "https://hooks.example.test/a",
+    url_host: "hooks.example.test",
+    url_hidden: false,
     status_mode: "all",
     statuses: [],
     status_options: ["delivered", "in_transit"],
@@ -269,11 +272,13 @@ describe("my account", () => {
       screen.getByLabelText("Mobile number"),
       "+966500000000",
     );
-    await userEvent.click(
-      within(
-        screen.getByRole("group", { name: "A shipment is delivered" }),
-      ).getByLabelText("WhatsApp"),
+    const delivered = within(
+      screen.getByRole("group", { name: "A shipment is delivered" }),
     );
+    // Was chosen together with a new number: a phone channel now waits until the number is confirmed.
+    expect(delivered.getByLabelText("WhatsApp")).toBeDisabled();
+    expect(screen.getByText(/Save the number first/)).toBeInTheDocument();
+    await userEvent.click(delivered.getByLabelText("Email"));
     await userEvent.click(save);
     await waitFor(() =>
       expect(sent(rpc, "my_account_update_v1")).toEqual([
@@ -283,11 +288,46 @@ describe("my account", () => {
           language: "en",
           notices: {
             request_reply: ["email"],
-            shipment_delivered: ["whatsapp"],
+            shipment_delivered: ["email"],
           },
         },
       ]),
     );
+  });
+
+  test("confirms the saved number with a code before WhatsApp can be chosen", async () => {
+    const saved = { ...ACCOUNT.my_account_v1, phone_number: "+966500000000" };
+    const answers: Record<string, unknown> = {
+      my_account_v1: saved,
+      my_account_phone_code_send_v1: { ok: true },
+      my_account_phone_code_confirm_v1: {
+        ok: false,
+        error: { code: "code_wrong" },
+      },
+    };
+    const rpc = await show(<MyAccount />, answers, { capabilities: [] });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Send code on WhatsApp" }),
+    );
+    expect(sent(rpc, "my_account_phone_code_send_v1")).toEqual([
+      { channel: "whatsapp" },
+    ]);
+    await userEvent.type(await screen.findByLabelText("Code"), "111111{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This code is not right.",
+    );
+    answers.my_account_phone_code_confirm_v1 = { ok: true };
+    answers.my_account_v1 = { ...saved, phone_confirmed: true };
+    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(
+      await screen.findByText("This number is confirmed."),
+    ).toBeInTheDocument();
+    expect(
+      within(
+        screen.getByRole("group", { name: "A shipment is delivered" }),
+      ).getByLabelText("WhatsApp"),
+    ).toBeEnabled();
+    expect(sent(rpc, "my_account_update_v1")).toEqual([]);
   });
 
   test("shows a refusal in plain Arabic", async () => {
@@ -343,6 +383,31 @@ describe("status updates to the client's system", () => {
         },
       ]),
     );
+  });
+
+  test("names only the server of an address the delivery company set, and keeps it", async () => {
+    const rpc = await show(
+      <StatusUpdates />,
+      {
+        ...UPDATES,
+        client_updates_read_v1: {
+          ...UPDATES.client_updates_read_v1,
+          url: null,
+          url_hidden: true,
+        },
+      },
+      { locale: "ar" },
+    );
+    const url = await screen.findByLabelText("العنوان الذي يستقبلها");
+    expect(url).toHaveValue("");
+    expect(screen.getByText(/hooks\.example\.test/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "إرسال تجربة" })).toBeEnabled();
+    await userEvent.click(screen.getByLabelText(/إرسال التغييرات/));
+    await userEvent.click(screen.getByTestId("portal-updates-save"));
+    await waitFor(() =>
+      expect(sent(rpc, "client_updates_save_v1")).toHaveLength(1),
+    );
+    expect(sent(rpc, "client_updates_save_v1")[0].url).toBeUndefined();
   });
 
   test("shows a new key once, sends a test and sends a failed update again", async () => {

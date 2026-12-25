@@ -24,7 +24,7 @@ SELECT ok(
     'public.client_team_change_role_v1(jsonb)', 'public.client_team_set_active_v1(jsonb)']) f;
 SELECT ok(NOT has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE'),
   f || ' is owner-only')
-  FROM unnest(ARRAY['public.client_team_actor_v1()', 'public.client_team_target_v1(public.users,uuid)',
+  FROM unnest(ARRAY['public.client_team_actor_v1()', 'public.client_team_writer_v1()', 'public.client_team_target_v1(public.users,uuid)',
     'public.client_team_member_client_v1(text,uuid)']) f;
 SELECT ok(NOT has_function_privilege('authenticated', 'api.tenant_user_invite_apply_v1(jsonb)', 'EXECUTE'),
   'the invitation write stays service-only');
@@ -206,6 +206,40 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT public.tenant_user_invite_apply_v1(%L)',
       v_args || '{"preflight_only":true,"email":"flood@example.test"}'::jsonb), '54000', 'client_team:too_many_invites',
     'one administrator sends a limited number of invitations an hour');
+
+  -- An operator takes rights away from the client: its administrator cannot hand them to anybody.
+  DELETE FROM public.decision_log WHERE resource_id = v_new AND decision_outcome = 'invited';
+  v_args := v_args - 'auth_user_id';
+  PERFORM pg_temp.act_as_service();
+  RETURN NEXT is(jsonb_build_array(
+      public.tenant_user_invite_apply_v1(v_args || '{"preflight_only":true,"email":"one@example.test"}'::jsonb)->'ok',
+      public.tenant_user_invite_apply_v1(v_args || jsonb_build_object('preflight_only', TRUE, 'email', 'two@example.test',
+        'role_key', 'client_admin', 'access_scope_type', 'client', 'access_scope_id', v_client))->'ok'),
+    '[true, true]'::jsonb, 'an unrestricted administrator invites both roles');
+  FOR v_case IN SELECT * FROM (VALUES ('client_updates.manage', FALSE), ('client_team.manage', FALSE), ('pickups.request', TRUE),
+      ('shipments.create', TRUE), ('client_invoices.read', TRUE)) c(capability, sender_too) LOOP
+    PERFORM public.upsert_settings_value_v1('access_control_policy', 'client', v_client,
+      public.resolve_settings_merged('access_control_policy', 'client', v_client) || jsonb_build_object('denies', jsonb_build_array(
+        jsonb_build_object('capability_key', v_case.capability, 'scope_type', 'client', 'scope_id', v_client))), 'test', 1, 'fixture');
+    RETURN NEXT throws_ok(format('SELECT public.tenant_user_invite_apply_v1(%L)', v_args || jsonb_build_object('preflight_only', TRUE,
+        'email', 'two@example.test', 'role_key', 'client_admin', 'access_scope_type', 'client', 'access_scope_id', v_client)), '42501',
+      CASE WHEN v_case.capability = 'client_team.manage' THEN 'tenant_user_invite:inviter_not_authorized' ELSE 'tenant_user_invite:capability_escalation' END,
+      'without ' || v_case.capability || ' nobody can be invited with it');
+    IF v_case.sender_too THEN
+      RETURN NEXT throws_ok(format('SELECT public.tenant_user_invite_apply_v1(%L)', v_args || '{"preflight_only":true,"email":"one@example.test"}'::jsonb),
+        '42501', 'tenant_user_invite:capability_escalation', 'nor invited for a sender with ' || v_case.capability);
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.act_as(v_staff);
+  PERFORM public.reactivate_user_v1(jsonb_build_object('target_user_id', v_member));
+  PERFORM pg_temp.act_as(v_admin);
+  RETURN NEXT throws_ok(format('SELECT public.client_team_change_role_v1(%L)', jsonb_build_object('target_user_id', v_member, 'role', 'client_admin')),
+    '42501', 'tenant_user_invite:capability_escalation', 'nor promoted to it');
+
+  -- One change at a time in a client; the caller is read again under the lock.
+  RETURN NEXT ok(EXISTS (SELECT 1 FROM pg_locks l, LATERAL (SELECT hashtextextended('client_team:' || v_client, 0)) k(id)
+      WHERE l.locktype = 'advisory' AND l.pid = pg_backend_pid() AND l.objsubid = 1
+        AND l.classid::bigint = ((k.id >> 32) & 4294967295) AND l.objid::bigint = (k.id & 4294967295)), 'a change holds the lock of its client');
 END;
 $test$;
 SELECT * FROM pg_temp.client_team_checks();

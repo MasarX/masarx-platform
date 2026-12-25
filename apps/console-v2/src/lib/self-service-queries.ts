@@ -17,6 +17,18 @@ export function useSaveMyAccount() {
   });
 }
 
+export function useSendPhoneCode() {
+  return useMutation({ mutationFn: source.sendPhoneCode });
+}
+
+export function useConfirmPhoneCode() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: source.confirmPhoneCode,
+    onSuccess: () => client.invalidateQueries({ queryKey: ACCOUNT }),
+  });
+}
+
 export function useClientUpdatesState(clientId: string, enabled: boolean) {
   return useQuery({
     queryKey: stateKey(clientId),

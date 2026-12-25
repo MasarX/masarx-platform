@@ -7,13 +7,19 @@ SELECT no_plan();
 SELECT ok(has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE')
   AND NOT has_function_privilege('service_role', f, 'EXECUTE'), f || ' is for signed-in people only')
   FROM unnest(ARRAY['api.my_account_v1()', 'api.my_account_update_v1(jsonb)', 'public.my_account_v1()',
-    'public.my_account_update_v1(jsonb)']) f;
+    'public.my_account_update_v1(jsonb)', 'api.my_account_phone_code_send_v1(jsonb)', 'public.my_account_phone_code_send_v1(jsonb)',
+    'api.my_account_phone_code_confirm_v1(jsonb)', 'public.my_account_phone_code_confirm_v1(jsonb)']) f;
 SELECT ok(NOT has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE')
   AND NOT has_function_privilege('service_role', f, 'EXECUTE'), f || ' is owner-only')
   FROM unnest(ARRAY['public.user_notice_route_v1(uuid,text)', 'public.enqueue_detached_outbound_call_v1(jsonb)',
-    'public.user_notice_send_v1(text,uuid,uuid,uuid,uuid,jsonb)', 'public.user_notice_on_change_v1()']) f;
-SELECT ok(NOT has_table_privilege(r, 'public.user_account_preferences', p), r || ' has no ' || p || ' on the stored choices')
-  FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) p;
+    'public.user_notice_send_v1(text,uuid,uuid,uuid,uuid,jsonb)', 'public.user_notice_on_change_v1()',
+    'public.user_notice_queue_v1(text,uuid,text,jsonb,jsonb)', 'public.user_phone_opted_out_v1(uuid,text,text)',
+    'public.user_phone_code_usable_v1(public.user_phone_codes)', 'public.user_phone_code_dispatch_body_v1(uuid,jsonb)']) f;
+SELECT ok(NOT has_table_privilege(r, t, p), r || ' has no ' || p || ' on ' || t)
+  FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r, unnest(ARRAY['public.user_account_preferences', 'public.user_phone_codes']) t, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) p;
+
+-- Older recipients may be stored in other forms; the check covers only new rows (NOT VALID).
+ALTER TABLE public.recipients DROP CONSTRAINT recipients_phone_number_e164_chk;
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID) RETURNS VOID LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claim.sub', COALESCE(p_user::TEXT, ''), TRUE),
@@ -23,8 +29,22 @@ CREATE FUNCTION pg_temp.act_as(p_user UUID) RETURNS VOID LANGUAGE sql AS $$
 $$;
 CREATE FUNCTION pg_temp.notices(p_user UUID) RETURNS JSONB LANGUAGE sql AS $$
   SELECT COALESCE(jsonb_agg(jsonb_build_array(context->>'notice_event', context->>'channel') ORDER BY context->>'notice_event', context->>'channel'), '[]')
-    FROM public.outbound_calls WHERE context->>'notice_user_id' = p_user::text;
+    FROM public.outbound_calls WHERE context->>'source' = 'user_notice' AND context->>'notice_user_id' = p_user::text;
 $$;
+
+-- Take the newest code message of a person the way the outbound worker does. Returns what the provider would get.
+CREATE FUNCTION pg_temp.dispatch_code(p_user UUID, p_headers TEXT DEFAULT '{"x-masarx-hub-pickup-transport":"1"}') RETURNS JSONB LANGUAGE plpgsql AS $$
+DECLARE v_job UUID; v_lease UUID := gen_random_uuid(); v_spec JSONB;
+BEGIN
+  SELECT outbound_call_id INTO v_job FROM public.user_phone_codes WHERE user_id = p_user ORDER BY created_at DESC LIMIT 1;
+  UPDATE public.outbound_calls SET status = 'in_progress_edge', edge_lease_token = v_lease, lease_expires_at = now() + interval '5 minutes' WHERE id = v_job;
+  PERFORM set_config('request.headers', p_headers, TRUE);
+  v_spec := public.get_claimed_edge_job_call_spec_v1(v_job, v_lease);
+  PERFORM set_config('request.headers', '', TRUE);
+  RETURN v_spec;
+END;
+$$;
+CREATE FUNCTION pg_temp.code_of(p_spec JSONB) RETURNS TEXT LANGUAGE sql AS $$ SELECT substring(p_spec->'body'->>'text' FROM '[0-9]{6}') $$;
 
 CREATE FUNCTION pg_temp.my_account_checks() RETURNS SETOF TEXT LANGUAGE plpgsql AS $test$
 DECLARE
@@ -35,6 +55,7 @@ DECLARE
   v_peer UUID := gen_random_uuid(); v_staff UUID := gen_random_uuid(); v_gone UUID := gen_random_uuid();
   v_provider UUID := gen_random_uuid(); v_mapping UUID; v_shipment UUID := gen_random_uuid(); v_case UUID := gen_random_uuid();
   v_result JSONB; v_call public.outbound_calls; v_bad RECORD; v_context JSONB;
+  v_code TEXT; v_wrong TEXT; v_recipient UUID := gen_random_uuid(); v_blocked UUID := gen_random_uuid();
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   SELECT id, 'Account fixture', 'my-account-' || id FROM unnest(ARRAY[v_org, v_other_org]) o(id);
@@ -92,7 +113,54 @@ BEGIN
   RETURN NEXT throws_ok('SELECT public.my_account_update_v1(''{"notices":{"shipment_delivered":["sms"]}}'')', '22023',
     'my_account:phone_required', 'a phone channel needs a phone number');
   PERFORM public.my_account_update_v1('{"notices":{"shipment_delivered":["email"],"request_reply":["email"]}}');
+
+  -- Was: any saved number could be chosen at once. Now a phone channel opens only after its holder entered a code.
   PERFORM pg_temp.act_as(v_member);
+  RETURN NEXT is(public.my_account_v1()->'phone_confirmed', 'false'::jsonb, 'a saved number is not a confirmed number');
+  RETURN NEXT throws_ok('SELECT public.my_account_update_v1(''{"notices":{"shipment_delivered":["sms"]}}'')', '22023',
+    'my_account:phone_not_confirmed', 'an unconfirmed number cannot be chosen');
+  RETURN NEXT throws_ok('SELECT public.my_account_phone_code_send_v1(''{"channel":"email"}'')', '22023', 'my_account:channel_unavailable', 'an email proves no phone number');
+  RETURN NEXT throws_ok('SELECT public.my_account_phone_code_send_v1(''{"channel":"whatsapp"}'')', '22023', 'my_account:channel_unavailable', 'a channel without a provider sends no code');
+  RETURN NEXT is(public.my_account_phone_code_confirm_v1('{"code":"000000"}')#>>'{error,code}', 'code_ended', 'nothing can be confirmed before a code is sent');
+  SET LOCAL ROLE authenticated;
+  v_result := api.my_account_phone_code_send_v1('{"channel":"sms"}');
+  RESET ROLE;
+  SELECT oc.* INTO v_call FROM public.outbound_calls oc JOIN public.user_phone_codes c ON c.outbound_call_id = oc.id WHERE c.user_id = v_member;
+  RETURN NEXT ok(v_result = '{"ok":true}' AND v_call.body->>'to' = '+966500004401' AND v_call.body->>'text' ~ '__USER_PHONE_CODE__'
+    AND v_call.body->>'text' ~ 'رمز التأكيد' AND v_call.url = 'https://sms.example.test/send', 'the code message goes to the saved number and is queued without its code');
+  RETURN NEXT ok(pg_temp.dispatch_code(v_member, '{}') IS NULL AND (SELECT code_hash IS NULL FROM public.user_phone_codes WHERE user_id = v_member),
+    'a worker that could keep the message gets nothing');
+  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_sms', NULL, v_call.context)->'skip', 'false'::jsonb, 'a fresh code message may leave');
+  v_result := pg_temp.dispatch_code(v_member);
+  v_code := pg_temp.code_of(v_result);
+  RETURN NEXT ok(length(v_code) = 6 AND v_result->'sensitive_recipient_message' = 'true'::jsonb, 'the code is made as the message leaves and the provider answer is not kept');
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM public.user_phone_codes c WHERE c::text ~ ('[(,]' || v_code || '[,)]'))
+    AND NOT EXISTS (SELECT 1 FROM public.outbound_calls oc WHERE oc.id = v_call.id AND oc.body::text ~ v_code), 'only a hash of the code is stored');
+  v_wrong := lpad(((v_code::int + 1) % 1000000)::text, 6, '0');
+  RETURN NEXT is(public.my_account_phone_code_confirm_v1(jsonb_build_object('code', v_wrong))#>>'{error,code}', 'code_wrong', 'a wrong code is refused');
+  v_code := pg_temp.code_of(pg_temp.dispatch_code(v_member));
+  PERFORM pg_temp.act_as(v_peer);
+  RETURN NEXT is(public.my_account_phone_code_confirm_v1(jsonb_build_object('code', v_code))#>>'{error,code}', 'code_ended', 'a code works only for the person who asked');
+  PERFORM pg_temp.act_as(v_member);
+  UPDATE public.user_phone_codes SET expires_at = clock_timestamp() - interval '1 second' WHERE user_id = v_member;
+  RETURN NEXT is(public.my_account_phone_code_confirm_v1(jsonb_build_object('code', v_code))#>>'{error,code}', 'code_ended', 'a code ends after 10 minutes');
+  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_sms', NULL, v_call.context)->>'reason', 'phone_code_ended', 'an ended code is not sent late');
+  UPDATE public.user_phone_codes SET expires_at = clock_timestamp() + interval '10 minutes' WHERE user_id = v_member;
+  RETURN NEXT ok((SELECT expires_at BETWEEN clock_timestamp() + interval '9 minutes' AND clock_timestamp() + interval '10 minutes'
+    FROM public.user_phone_codes WHERE user_id = v_member), 'the code window is 10 minutes');
+  FOR i IN 2..5 LOOP
+    v_result := public.my_account_phone_code_confirm_v1(jsonb_build_object('code', lpad(((v_code::int + 1) % 1000000)::text, 6, '0')));
+  END LOOP;
+  RETURN NEXT ok(v_result#>>'{error,code}' = 'code_ended'
+    AND public.my_account_phone_code_confirm_v1(jsonb_build_object('code', v_code))#>>'{error,code}' = 'code_ended', 'after five wrong tries the right code no longer works');
+  PERFORM public.my_account_phone_code_send_v1('{"channel":"sms"}');
+  v_code := pg_temp.code_of(pg_temp.dispatch_code(v_member));
+  RETURN NEXT is(public.my_account_phone_code_confirm_v1(jsonb_build_object('code', translate(v_code, '0123456789', '٠١٢٣٤٥٦٧٨٩'))), '{"ok":true}'::jsonb,
+    'the right code confirms the number, also in Arabic digits');
+  RETURN NEXT is(public.my_account_v1()->'phone_confirmed', 'true'::jsonb, 'and the page shows it');
+  RETURN NEXT is(public.my_account_phone_code_confirm_v1(jsonb_build_object('code', v_code))#>>'{error,code}', 'code_ended', 'a code works once');
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM public.decision_log WHERE resource_id = v_member AND (decision_inputs::text ~ '4401' OR decision_inputs::text ~ v_code)),
+    'the record holds no number and no code');
   PERFORM public.my_account_update_v1('{"notices":{"shipment_delivered":["sms","email","sms"],"shipment_problem":["sms"]}}');
   PERFORM pg_temp.act_as(v_sibling);
   PERFORM public.my_account_update_v1('{"notices":{"shipment_delivered":["email"]}}');
@@ -113,7 +181,7 @@ BEGIN
   RETURN NEXT is(pg_temp.notices(v_member), '[["shipment_delivered", "email"], ["shipment_delivered", "sms"]]'::jsonb, 'the sender user is told on both chosen channels');
   RETURN NEXT is(pg_temp.notices(v_admin), '[["shipment_delivered", "email"]]'::jsonb, 'the client administrator is told once');
   RETURN NEXT is(pg_temp.notices(v_sibling) || pg_temp.notices(v_peer) || pg_temp.notices(v_staff), '[]'::jsonb, 'a sibling sender, a peer client and staff are not told');
-  SELECT * INTO v_call FROM public.outbound_calls WHERE context->>'notice_user_id' = v_member::text AND call_type = 'comms_sms';
+  SELECT * INTO v_call FROM public.outbound_calls WHERE context->>'source' = 'user_notice' AND context->>'notice_user_id' = v_member::text AND call_type = 'comms_sms';
   RETURN NEXT is(v_call.body, '{"to":"+966500004401","text":"تم تسليم الشحنة NOTICE-1."}'::jsonb, 'the message uses the chosen language');
   RETURN NEXT ok(v_call.shipment_id IS NULL AND v_call.workflow_run_step_id IS NOT NULL, 'the call stands alone');
   UPDATE public.shipments SET status = 'delivered' WHERE id = v_shipment;
@@ -124,12 +192,68 @@ BEGIN
   -- The sender asks again just before a message leaves.
   v_context := v_call.context;
   RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_sms', NULL, v_context)->'skip', 'false'::jsonb, 'a chosen message goes out');
+  -- The number belongs to someone who told this organization to stop, under any client and in any written form.
+  INSERT INTO public.recipients (id, organization_id, client_id, name, phone_number) VALUES
+    (v_recipient, v_org, v_peer_client, 'Holder', '0500004401');
+  INSERT INTO public.recipient_preferences (recipient_id, channel, language, opted_out) VALUES (v_recipient, 'sms', 'en', TRUE);
+  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_sms', NULL, v_context)->'skip', 'true'::jsonb, 'an opt-out of the number stops a queued message');
+  UPDATE public.shipments SET status = 'out_for_delivery' WHERE id = v_shipment;
+  UPDATE public.shipments SET status = 'delivery_failed' WHERE id = v_shipment;
+  RETURN NEXT is(jsonb_array_length(pg_temp.notices(v_member)), 3, 'and no new one is queued');
+  UPDATE public.recipient_preferences SET opted_out = FALSE WHERE recipient_id = v_recipient;
+  UPDATE public.recipients SET communication_preferences = '{"sms_opt_in":false}' WHERE id = v_recipient;
+  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_sms', NULL, v_context)->'skip', 'true'::jsonb, 'a refusal saved with the recipient counts too');
+  UPDATE public.recipients SET communication_preferences = NULL WHERE id = v_recipient;
+  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_sms', NULL, v_context)->'skip', 'false'::jsonb, 'without an opt-out it goes out again');
+
+  -- A changed number starts over; the earlier choice stays but nothing is sent to the new number.
   PERFORM pg_temp.act_as(v_member);
+  v_result := public.my_account_update_v1('{"phone_number":"+966500004402"}');
+  RETURN NEXT ok(v_result->'phone_confirmed' = 'false'::jsonb AND v_result->'notices'->'shipment_delivered' ? 'sms', 'a changed number is not confirmed');
+  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_sms', NULL, v_context)->'skip', 'true'::jsonb, 'a message queued for the old number stops');
+  PERFORM pg_temp.act_as(NULL);
+  UPDATE public.shipments SET status = 'out_for_delivery' WHERE id = v_shipment;
+  UPDATE public.shipments SET status = 'delivery_failed' WHERE id = v_shipment;
+  RETURN NEXT is(jsonb_array_length(pg_temp.notices(v_member)), 3, 'and nothing goes to the new number');
+  PERFORM pg_temp.act_as(v_member);
+  v_result := public.my_account_update_v1('{"phone_number":"+966500004401"}');
+  RETURN NEXT is(v_result->'phone_confirmed', 'false'::jsonb, 'changing it back does not bring the confirmation back');
+  PERFORM pg_temp.act_as(v_member);
+  v_context := v_context || '{"channel":"email"}';
+  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_email', NULL, v_context)->'skip', 'false'::jsonb, 'an email needs no confirmed number');
+  PERFORM public.my_account_update_v1('{"notices":{}}');
+  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_email', NULL, v_context)->>'reason', 'user_turned_off', 'a queued message stops after the person turns it off');
   PERFORM public.my_account_update_v1('{"notices":{"shipment_delivered":["email"]}}');
-  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_sms', NULL, v_context)->>'reason', 'user_turned_off', 'a queued message stops after the person turns it off');
   UPDATE public.users SET status = 'suspended' WHERE id = v_member;
-  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_email', NULL, v_context || '{"channel":"email"}')->'skip', 'true'::jsonb,
+  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_email', NULL, v_context)->'skip', 'true'::jsonb,
     'a person without access receives nothing');
+
+  -- Limits, and a number that opted out.
+  PERFORM pg_temp.act_as(v_staff);
+  PERFORM public.my_account_update_v1('{"phone_number":"+966500004409"}');
+  INSERT INTO public.recipients (id, organization_id, client_id, name, phone_number) VALUES (v_blocked, v_org, v_client, 'Blocked', '00966500004409');
+  INSERT INTO public.recipient_preferences (recipient_id, channel, language, opted_out) VALUES (v_blocked, 'sms', 'en', TRUE);
+  FOR i IN 1..3 LOOP
+    v_result := public.my_account_phone_code_send_v1('{"channel":"sms"}');
+  END LOOP;
+  RETURN NEXT ok(v_result = '{"ok":false,"error":{"code":"number_unavailable"}}' AND NOT EXISTS (
+    SELECT 1 FROM public.outbound_calls WHERE context->>'source' = 'user_phone_code' AND context->>'notice_user_id' = v_staff::text), 'no code goes to a number that opted out');
+  RETURN NEXT throws_ok('SELECT public.my_account_phone_code_send_v1(''{"channel":"sms"}'')', '54000', 'my_account:too_many_codes', 'one number gets at most three codes an hour');
+  PERFORM public.my_account_update_v1('{"phone_number":"+966500004410"}');
+  PERFORM public.my_account_phone_code_send_v1('{"channel":"sms"}');
+  SELECT outbound_call_id INTO v_call.id FROM public.user_phone_codes WHERE user_id = v_staff ORDER BY created_at DESC LIMIT 1;
+  PERFORM public.my_account_update_v1('{"phone_number":"+966500004411"}');
+  RETURN NEXT is(public.should_skip_outbound_call_for_opt_out('comms_sms', NULL, (SELECT context FROM public.outbound_calls WHERE id = v_call.id))->'skip', 'true'::jsonb,
+    'a code asked for another number is not sent');
+  PERFORM public.my_account_phone_code_send_v1('{"channel":"sms"}');
+  PERFORM public.my_account_update_v1('{"phone_number":"+966500004412"}');
+  RETURN NEXT throws_ok('SELECT public.my_account_phone_code_send_v1(''{"channel":"sms"}'')', '54000', 'my_account:too_many_codes', 'one person gets at most five codes an hour');
+  PERFORM pg_temp.act_as(v_sibling);
+  PERFORM public.my_account_update_v1('{"phone_number":"+966500004413"}');
+  INSERT INTO public.user_phone_codes (organization_id, user_id, phone_number) SELECT v_org, v_gone, '+96650001' || lpad(n::text, 4, '0') FROM generate_series(1, 100) n;
+  RETURN NEXT throws_ok('SELECT public.my_account_phone_code_send_v1(''{"channel":"sms"}'')', '54000', 'my_account:too_many_codes', 'one organization sends at most 100 codes an hour');
+  PERFORM public.my_account_update_v1('{"phone_number":null}');
+  RETURN NEXT throws_ok('SELECT public.my_account_phone_code_send_v1(''{"channel":"sms"}'')', '22023', 'my_account:phone_required', 'without a number there is nothing to confirm');
 
   -- Replies and assignments.
   INSERT INTO public.support_cases (id, organization_id, client_id, status, priority) VALUES (v_case, v_org, v_client, 'open', 'medium');

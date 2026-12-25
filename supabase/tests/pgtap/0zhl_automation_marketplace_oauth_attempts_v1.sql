@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public,pgtap,extensions,pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(40);
+SELECT plan(43);
 
 SELECT ok(
   has_function_privilege('authenticated','api.integration_connection_oauth_context_v1(uuid)','EXECUTE')
@@ -203,15 +203,43 @@ BEGIN
     WHERE c.id=connection AND c.credential_generation=2 AND s.decrypted_secret::jsonb->>'refresh_token'='synthetic-refresh-2'),'refresh rotation replaces Vault credentials and advances generation');
 
   PERFORM pg_temp.oauth_actor(actor,session::text,'authenticated');
+  begin_result:=api.integration_connection_oauth_begin_v1(connection,'authorize',repeat('6',64),verifier,redirect_uri);
+  PERFORM pg_temp.oauth_actor(NULL,NULL,'service_role');
+  consumed:=api.integration_connection_oauth_consume_v1(repeat('6',64),actor,session::text,connection,'authorize');
+  begin_result:=api.integration_connection_oauth_finish_v1((consumed->>'attempt_id')::uuid,(consumed->>'claim_token')::uuid,
+    NULL,'{}'::jsonb,'reauth_required',NULL,'authorization_denied');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  RETURN NEXT ok(begin_result->>'connection_status'='ready' AND EXISTS(SELECT 1 FROM public.integration_connections c
+      JOIN public.provider_auth_configs a ON a.id=c.runtime_auth_config_id JOIN vault.decrypted_secrets s ON s.id=a.credentials_vault_id
+    WHERE c.id=connection AND c.credential_generation=2 AND c.status='ready' AND a.credentials_vault_id=c.credentials_vault_id
+      AND s.decrypted_secret::jsonb->>'access_token'='synthetic-access-2'),'a cancelled sign-in keeps a working connection and its credentials');
+
+  UPDATE public.integration_connections SET last_tested_credential_generation=credential_generation WHERE id=connection;
+  PERFORM pg_temp.oauth_actor(actor,session::text,'authenticated');
+  PERFORM api.integration_connection_oauth_begin_v1(connection,'refresh',repeat('7',64),NULL,redirect_uri);
+  PERFORM pg_temp.oauth_actor(NULL,NULL,'service_role');
+  refreshed:=api.integration_connection_oauth_consume_v1(repeat('7',64),actor,session::text,connection,'refresh');
+  begin_result:=api.integration_connection_oauth_finish_v1((refreshed->>'attempt_id')::uuid,(refreshed->>'claim_token')::uuid,
+    NULL,'{}'::jsonb,'reauth_required',NULL,'token_exchange_failed');
+  EXECUTE 'SET LOCAL ROLE postgres';
+  RETURN NEXT ok(begin_result->>'connection_status'='ready' AND EXISTS(SELECT 1 FROM public.integration_connections c
+      JOIN public.provider_auth_configs a ON a.id=c.runtime_auth_config_id JOIN vault.decrypted_secrets s ON s.id=a.credentials_vault_id
+    WHERE c.id=connection AND c.credential_generation=3 AND c.last_tested_credential_generation=3 AND c.status='ready'
+      AND a.credentials_vault_id=c.credentials_vault_id AND s.decrypted_secret::jsonb->>'refresh_token'='synthetic-refresh-2'),
+    'a renewal without a clear answer keeps a working connection and its credentials');
+
+  PERFORM pg_temp.oauth_actor(actor,session::text,'authenticated');
   begin_result:=api.integration_connection_oauth_begin_v1(connection,'refresh',repeat('5',64),NULL,redirect_uri);
   PERFORM pg_temp.oauth_actor(NULL,NULL,'service_role');
   refreshed:=api.integration_connection_oauth_consume_v1(repeat('5',64),actor,session::text,connection,'refresh');
+  RETURN NEXT is(refreshed->>'refresh_token','synthetic-refresh-2','the next renewal can still use the stored grant');
+  -- Was 'token_exchange_failed': a timeout must not end a working connection, so only a refused grant does.
   PERFORM api.integration_connection_oauth_finish_v1((refreshed->>'attempt_id')::uuid,(refreshed->>'claim_token')::uuid,
-    NULL,'{}'::jsonb,'reauth_required',NULL,'token_exchange_failed');
+    NULL,'{}'::jsonb,'reauth_required',NULL,'invalid_grant');
   EXECUTE 'SET LOCAL ROLE postgres';
   RETURN NEXT ok(EXISTS(SELECT 1 FROM public.integration_connections c JOIN public.provider_auth_configs a ON a.id=c.runtime_auth_config_id
-    WHERE c.id=connection AND c.credential_generation=3 AND c.status='reauth_required' AND a.credentials_vault_id IS NULL
-      AND a.credentials='{}'::jsonb AND a.expires_at<=clock_timestamp()),'refresh failure requires reauthorization and invalidates the existing runtime pointer without writing a new secret');
+    WHERE c.id=connection AND c.credential_generation=4 AND c.status='reauth_required' AND a.credentials_vault_id IS NULL
+      AND a.credentials='{}'::jsonb AND a.expires_at<=clock_timestamp()),'a refused grant (invalid_grant) on refresh failure requires reauthorization and invalidates the existing runtime pointer without writing a new secret');
 
   PERFORM pg_temp.oauth_actor(actor,session::text,'authenticated');
   begin_result:=api.integration_connection_oauth_begin_v1(connection,'authorize',repeat('d',64),verifier,redirect_uri);

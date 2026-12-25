@@ -35,6 +35,19 @@
     "whatsapp": "WhatsApp",
     "sms": "SMS"
   },
+  "code": {
+    "saveFirst": "Save the number first, then confirm it to get WhatsApp or SMS messages.",
+    "about": "Confirm this number to get WhatsApp or SMS messages. We send you a code.",
+    "sent": "Code sent. It works for 10 minutes.",
+    "confirmed": "This number is confirmed.",
+    "label": "Code",
+    "confirm": "Confirm",
+    "failed": "This did not work. Try again.",
+    "send": {
+      "sms": "Send code by SMS",
+      "whatsapp": "Send code on WhatsApp"
+    }
+  },
   "team": {
     "people": "Team",
     "invite": "Invite a person",
@@ -78,6 +91,7 @@
     "enabled": "Send shipment status updates",
     "url": "Address that receives them",
     "signInRemoved": "The sign-in your delivery company set up belongs to the old address and will be removed.",
+    "urlHidden": "Your delivery company set the address at {host}. Write a new one only to replace it.",
     "which": "Which statuses",
     "modes": {
       "all": "All statuses",
@@ -151,10 +165,18 @@
     "invalid_language": "Choose one of the languages.",
     "invalid_notices": "One of these messages is no longer available. Reload the page.",
     "phone_required": "Add a mobile number to get WhatsApp or SMS messages.",
+    "phone_not_confirmed": "Confirm your number first.",
+    "channel_unavailable": "Codes cannot be sent this way right now.",
+    "too_many_codes": "Too many codes in the last hour. Try again later.",
+    "number_unavailable": "We cannot send messages to this number this way.",
+    "code_wrong": "This code is not right. Check it and try again.",
+    "code_ended": "This code no longer works. Ask for a new one.",
     "invalid_url": "Enter a public address that starts with https://.",
     "invalid_statuses": "Choose at least one status.",
     "too_many_tests": "Too many tests in the last hour. Try again later.",
     "delivery_not_found": "This update was not found.",
-    "not_failed": "Only a failed update can be sent again."
+    "not_failed": "Only a failed update can be sent again.",
+    "already_sent": "This update was already sent again.",
+    "turned_off": "Turn status updates on first."
   }
 }

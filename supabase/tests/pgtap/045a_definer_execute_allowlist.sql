@@ -677,6 +677,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.merge_shipment_box_label_identity_v1(uuid,uuid,text,uuid)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.mirror_webhook_hmac_auth_rejection_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.move_fieldops_bay_parcels_v1(uuid[],text,uuid)', '{authenticated}', 'reviewed: FieldOps loader bay move; active loader role, tasks.complete and warehouse checked', 'postgres'),
+  ('public.my_account_phone_code_confirm_v1(jsonb)', '{authenticated}', 'reviewed: confirms the caller own phone number with a one-time code', 'postgres'),
+  ('public.my_account_phone_code_send_v1(jsonb)', '{authenticated}', 'reviewed: sends a limited one-time code to the caller own saved number', 'postgres'),
   ('public.my_account_update_v1(jsonb)', '{authenticated}', 'reviewed: own account page; writes the caller only', 'postgres'),
   ('public.my_account_v1()', '{authenticated}', 'reviewed: own account page; reads the caller only', 'postgres'),
   ('public.next_billing_invoice_number_v1(uuid)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),

@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
+import * as toasts from '@/components/toastStore';
 import * as marketplace from '@/lib/data-source/automation-marketplace';
 import { captureProviderReturn } from '@/lib/integration-sign-in-return';
 import en from '@/lib/seed-raw/i18n/areas/en/automation-marketplace';
@@ -52,6 +53,22 @@ it('uses the code once and opens the connection', async () => {
   );
   expect(finish.mock.calls).toEqual([[{ state: 's', code: 'c' }]]);
   expect(window.location.search).toBe('');
+});
+
+it.each([
+  [true, 'signInKept'],
+  [false, 'signInAgain'],
+] as const)('says whether the connection still works after a cancelled sign-in: %s', async (stillWorks, key) => {
+  vi.spyOn(marketplace, 'finishSignIn').mockResolvedValue({
+    connectionId: 'icn_mail',
+    connected: false,
+    stillWorks,
+  });
+  const toast = vi.spyOn(toasts, 'pushToast');
+  open('?state=s&error=access_denied');
+  await waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(en.automationMarketplace.connection[key], 'warn'),
+  );
 });
 
 it('explains an expired sign-in in Arabic', async () => {
