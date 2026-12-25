@@ -42,7 +42,7 @@ export function BindingList({ data }: { data: BindingData }) {
 
   const write = can("workflow_runs.write") && data.scopeType !== "global" && data.scopeType !== "platform";
   // Going back to the default keeps a setting at this level, so the workflow's own level decides what is "own".
-  const own = (row: Row) => row.is_overridden_at_requested_scope === true && row.workflow_template_scope_type === row.requested_scope_type;
+  const own = (row: Row) => row.requested_scope_type !== "global" && row.is_overridden_at_requested_scope === true && row.workflow_template_scope_type === row.requested_scope_type;
   const refresh = () => startRefresh(() => router.refresh());
 
   return (
