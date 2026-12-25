@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { AR_STRINGS, EN_STRINGS } from '../../../apps/fieldops/src/i18n';
 import { MOBILE_V2_KV_KEYS } from '../../../apps/fieldops/src/mobile-v2-display-prefs';
+import { tabBarColor } from './tab-bar-color';
 
 // Resizes the signed-in desktop session to each project's viewport and theme; no device or touch emulation.
 export async function capturePersistedStopVariants(
@@ -25,7 +26,7 @@ export async function capturePersistedStopVariants(
       const strings = locale === 'ar' ? AR_STRINGS : EN_STRINGS;
       await page.getByRole('tab', { name: locale === 'ar' ? 'المسار' : 'Route', exact: true }).click();
       await expect(page.getByRole('tablist')).toHaveCSS(
-        'background-color', colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)',
+        'background-color', tabBarColor(colorScheme),
       );
       const stopName = strings.route.stopA11y
         .replace('{seq}', locale === 'ar' ? '\u2068١\u2069' : '1')
