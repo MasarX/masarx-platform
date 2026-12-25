@@ -9,7 +9,7 @@ import { getUiDefaults } from "@masarx/config";
 import { cn, reportUiEvent, resolveCapabilitySet } from "@masarx/ui/client";
 import { Drawer, DrawerContent, DrawerTitle } from "../../../../packages/ui/src/drawer";
 import { KeyboardShortcutsHelp } from "../../../../packages/ui/src/keyboard-shortcuts-help";
-import { formatShortcutLabel, isEditableTarget, matchesShortcut } from "../../../../packages/ui/src/keyboard-shortcuts";
+import { isEditableTarget, matchesShortcut } from "../../../../packages/ui/src/keyboard-shortcuts";
 import {
   buildLegacyNavigationStorageKey,
   buildNavigationStorageKey,
@@ -24,7 +24,8 @@ import { BrandMark } from "./brand";
 import { activeItemId, hasGroups, splitMenu, type MenuSection } from "./menu";
 import { barButton, ThemeMenu } from "./theme-menu";
 
-const CommandPalette = React.lazy(() => import("../../../../packages/ui/src/command-palette").then((mod) => ({ default: mod.CommandPalette })));
+const loadSearch = () => import("./search").then((mod) => ({ default: mod.Search }));
+const Search = React.lazy(loadSearch);
 
 const { navigation: defaults, layout } = getUiDefaults();
 
@@ -72,11 +73,11 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
   const { id: userId, scopeType, scopeId } = account;
 
   const { data: registry, isError } = useReadRegistry({ userId, scopeType, scopeId, organizationId, enabled: Boolean(userId), staleTime: 60_000 });
+  const allowed = React.useMemo(() => resolveCapabilitySet(capabilities), [capabilities]);
   const { menu, searchOnly } = React.useMemo(
-    () => splitMenu(sections, { capabilities: resolveCapabilitySet(capabilities), scopeType, scopeId, organizationId, registry }, basePath),
-    [sections, capabilities, scopeType, scopeId, organizationId, registry, basePath]
+    () => splitMenu(sections, { capabilities: allowed, scopeType, scopeId, organizationId, registry }, basePath),
+    [sections, allowed, scopeType, scopeId, organizationId, registry, basePath]
   );
-  const searchSections = React.useMemo(() => [...menu, ...searchOnly], [menu, searchOnly]);
   const active = activeItemId(menu, pathname, basePath);
 
   const toggleMenu = React.useCallback(() => {
@@ -86,7 +87,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
 
   const shortcuts = React.useMemo(
     () => [
-      { combo: defaults.commandPaletteShortcut, action: () => setSearchOpen(true), description: t("shortcuts.search"), group: t("shortcuts.group") },
+      { combo: defaults.commandPaletteShortcut, action: () => setSearchOpen(true), description: t("palette.title"), group: t("shortcuts.group") },
       { combo: defaults.toggleShortcut, action: toggleMenu, description: t("shortcuts.menu"), group: t("shortcuts.group") },
       { combo: "?", action: () => setShortcutsOpen((open) => !open), description: t("shortcuts.help"), group: t("shortcuts.group") },
     ],
@@ -146,14 +147,16 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
+          onPointerEnter={() => void loadSearch()}
+          onFocus={() => void loadSearch()}
           disabled={!hydrated}
           className="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-[var(--ui-radius-control)] text-[13px] text-ui-ink hover:bg-ui-highlight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-action lg:h-[34px] lg:w-80 lg:justify-start lg:border lg:border-ui-border lg:bg-ui-highlight lg:px-3 lg:text-ui-muted"
           data-testid="portal-navigation-command-palette"
         >
           <Icon name="search" className="max-lg:h-5 max-lg:w-5" />
-          <span className="max-lg:sr-only">{t("search")}</span>
+          <span className="truncate max-lg:sr-only">{t(allowed.has("*") || allowed.has("shipments.read") ? "palette.placeholder" : "palette.placeholderPages")}</span>
           <kbd dir="ltr" className="ms-auto rounded bg-ui-paper px-1.5 font-mono text-xs max-lg:hidden">
-            {formatShortcutLabel(defaults.commandPaletteShortcut)}
+            {hydrated && /mac|iphone|ipad/i.test(navigator.platform) ? "⌘ K" : "Ctrl K"}
           </kbd>
         </button>
         <ThemeMenu className="max-sm:hidden" />
@@ -185,7 +188,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
           data-testid="portal-app-shell-sidebar"
           data-navigation-registry-state={isError ? "error" : registry ? "ready" : "loading"}
         >
-          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+          <div className="min-h-0 flex-1 overflow-y-auto p-2 pb-5 [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)]">
             <Menu {...menuProps} collapsed={collapsed} />
           </div>
           <button
@@ -211,20 +214,15 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
       <KeyboardShortcutsHelp open={shortcutsOpen} onOpenChange={setShortcutsOpen} shortcuts={shortcuts} title={t("shortcuts.title")} />
       {searchOpen ? (
         <React.Suspense fallback={null}>
-          <CommandPalette
-            open
-            onOpenChange={setSearchOpen}
-            appKey="portal"
-            appBasePath={basePath || undefined}
-            navigationSections={searchSections}
-            favorites={[]}
+          <Search
+            onClose={() => setSearchOpen(false)}
+            menu={menu}
+            searchOnly={searchOnly}
             recents={recents}
             onRecordRecent={recordRecent}
-            capabilities={capabilities}
-            userId={userId}
-            organizationId={organizationId}
-            scopeType={scopeType}
-            scopeId={scopeId}
+            capabilities={allowed}
+            registry={registry}
+            basePath={basePath}
           />
         </React.Suspense>
       ) : null}
@@ -236,15 +234,20 @@ function Menu({ menu, active, collapsed, onOpen }: { menu: MenuSection[]; active
   const t = useTranslations("portal.frame.menu");
   const id = React.useId();
   const grouped = hasGroups(menu);
+  const list = React.useRef<HTMLElement>(null);
+  // A long menu keeps the open page in sight.
+  React.useEffect(() => {
+    list.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [active]);
   return (
-    <nav aria-label={t("label")} data-testid="navigation-list">
+    <nav ref={list} aria-label={t("label")} data-testid="navigation-list">
       {menu.map((section, index) => {
         const titled = grouped && section.items.length > 1;
         const titleId = `${id}-${section.id}`;
         return (
           <div key={section.id} className={cn(grouped && index > 0 && (collapsed || !titled) && "mt-1.5 border-t border-ui-border pt-1.5")}>
             {titled ? (
-              <div id={titleId} className={cn("px-2.5 pb-0.5 pt-2.5 text-xs font-semibold text-ui-subtle", collapsed && "sr-only")}>
+              <div id={titleId} className={cn("px-2.5 pb-0.5 pt-2 text-xs font-semibold text-ui-subtle", collapsed && "sr-only")}>
                 {section.label}
               </div>
             ) : null}
@@ -259,7 +262,8 @@ function Menu({ menu, active, collapsed, onOpen }: { menu: MenuSection[]; active
                       title={collapsed ? item.label : undefined}
                       onClick={() => onOpen(item.id)}
                       className={cn(
-                        "flex min-h-[44px] items-center gap-2.5 rounded-lg px-2.5 text-sm no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ui-accent lg:min-h-[30px]",
+                        "flex min-h-[44px] items-center gap-2.5 rounded-lg px-2.5 text-sm no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ui-accent",
+                        grouped ? "lg:min-h-[30px]" : "lg:min-h-[36px]",
                         collapsed && "justify-center",
                         current ? "bg-ui-action font-semibold text-ui-action-ink" : "text-ui-ink hover:bg-ui-highlight"
                       )}

@@ -16,7 +16,7 @@ import {
   ModalContent,
   ModalTitle,
 } from "@masarx/ui/client";
-import { ActionButton, Blank, buttonClasses, Chip, fieldClasses, type Tone } from "./parts";
+import { ActionButton, Blank, buttonClasses, Chip, fieldClasses, LoadingRows, type Tone } from "./parts";
 import { Icon, type IconName } from "./icons";
 import { useIsPhone, useIsWide } from "./media";
 import {
@@ -63,7 +63,7 @@ export type WorkbenchView<R> = {
   sort?: UiSort;
   /** Lists already in memory. */
   match?: (row: R) => boolean;
-  /** How many rows the view holds, when known. */
+  /** How many rows the view holds, when known. Null keeps its place while it loads. */
   count?: number | null;
 };
 
@@ -80,6 +80,8 @@ type ResourceSource = {
   rules?: ListRule[];
   /** Columns the search box looks in; each must be a filter of the resource, or the server ignores it. */
   searchKeys?: string[];
+  /** What to type in the search box, such as "Tracking number or name". */
+  searchLabel?: string;
   /** For resources the server cannot search: the box looks through the rows on this page and carries this name. */
   pageSearch?: string;
   sort?: UiSort;
@@ -296,6 +298,8 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
 
   const total = memory ? rows.length : (query.data?.total ?? rows.length);
   const loading = memory ? Boolean(memory.loading) : !ready || query.isPending;
+  /** The rows on screen still belong to the view, page or search before this one. */
+  const outdated = !memory && query.isPlaceholderData && query.isFetching;
   const error = memory ? memory.error : query.error;
   const retry = memory ? memory.onRetry : () => void query.refetch();
 
@@ -374,10 +378,10 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const option = (key: string, text: React.ReactNode, on: boolean, pick: () => void) => (
+  const option = (key: string, text: React.ReactNode, on: boolean, pick: () => void, role: "menuitemcheckbox" | "menuitemradio" = "menuitemradio") => (
     <DropdownItem
       key={key}
-      role="menuitemcheckbox"
+      role={role}
       aria-checked={on}
       className="min-h-[44px] gap-2 md:min-h-[34px]"
       onSelect={(event) => {
@@ -385,7 +389,13 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         pick();
       }}
     >
-      <Icon name="check" className={on ? "text-ui-accent" : "invisible"} />
+      {role === "menuitemradio" ? (
+        <Icon name="check" className={on ? "text-ui-accent" : "invisible"} />
+      ) : (
+        <span className={cn("inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border", on ? "border-ui-accent bg-ui-accent text-ui-accent-ink" : "border-ui-border-field")}>
+          {on ? <Icon name="check" size={12} /> : null}
+        </span>
+      )}
       <span className="min-w-0 truncate">{text}</span>
     </DropdownItem>
   );
@@ -431,7 +441,8 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
                     `${filter.key}:${entry.value}`,
                     entry.label,
                     (state.filters[filter.key] ?? []).includes(entry.value),
-                    () => toggleFilter(filter.key, entry.value)
+                    () => toggleFilter(filter.key, entry.value),
+                    "menuitemcheckbox"
                   )
                 )}
               </React.Fragment>
@@ -483,7 +494,8 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
                   hidden: hidden.includes(column.key)
                     ? hidden.filter((key) => key !== column.key)
                     : [...hidden, column.key],
-                })
+                }),
+                "menuitemcheckbox"
               )
             ),
             true
@@ -502,9 +514,19 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     </>
   );
 
+  // The open view stays in sight when the row of views is wider than the screen.
+  const openTab = React.useCallback((node: HTMLElement | null) => {
+    const row = node?.parentElement;
+    if (!node || !row || row.scrollWidth <= row.clientWidth) return;
+    const box = node.getBoundingClientRect();
+    const around = row.getBoundingClientRect();
+    if (box.left < around.left) row.scrollLeft -= around.left - box.left + 16;
+    else if (box.right > around.right) row.scrollLeft += box.right - around.right + 16;
+  }, []);
   const tab = (key: string, text: React.ReactNode, on: boolean, pick: () => void, extra?: React.ReactNode) => (
     <span
       key={key}
+      ref={on ? openTab : undefined}
       className={cn(
         "flex shrink-0 items-center border-b-2",
         on ? "border-ui-accent text-ui-ink" : "border-transparent text-ui-muted"
@@ -528,12 +550,12 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         {builtIn.map((entry) =>
           tab(
             entry.key,
-            typeof entry.count === "number" ? (
-              <>
-                {entry.label} <bdi className="ms-1 font-mono text-xs font-normal text-ui-subtle">{entry.count}</bdi>
-              </>
-            ) : (
+            entry.count === undefined ? (
               entry.label
+            ) : (
+              <>
+                {entry.label} <bdi className="ms-1 inline-block min-w-[2ch] text-start font-mono text-xs font-normal text-ui-subtle">{entry.count}</bdi>
+              </>
             ),
             !activeSaved && entry.key === view?.key,
             () => change({ view: entry.key, filters: {}, q: "", sort: null })
@@ -650,7 +672,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
                   aria-label={t("selectAll")}
                   checked={allPicked}
                   onChange={() => setSelected(allPicked ? [] : rows.map(rowId))}
-                  className="h-4 w-4 accent-[rgb(var(--ui-accent))]"
+                  className="block h-4 w-4 accent-[rgb(var(--ui-accent))]"
                 />
               </th>
             ) : null}
@@ -716,7 +738,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
                         onChange={() =>
                           setSelected(selected.includes(key) ? selected.filter((entry) => entry !== key) : [...selected, key])
                         }
-                        className="h-4 w-4 accent-[rgb(var(--ui-accent))]"
+                        className="block h-4 w-4 accent-[rgb(var(--ui-accent))]"
                       />
                     </td>
                   ) : null}
@@ -733,7 +755,15 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
                           index === 0 && !selectable && edge
                         )}
                       >
-                        {index === 0 ? firstCell(row, content) : <bdi>{content}</bdi>}
+                        {index === 0 ? (
+                          firstCell(row, content)
+                        ) : column.cell ? (
+                          <bdi>{content}</bdi>
+                        ) : (
+                          <bdi className="block max-w-[20rem] truncate" title={String(content).length > 32 ? String(content) : undefined}>
+                            {content}
+                          </bdi>
+                        )}
                       </td>
                     );
                   })}
@@ -755,19 +785,19 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     );
   } else if (loading) {
     body = (
-      <div role="status" aria-label={t("loading")} className="divide-y divide-ui-border/60">
-        {Array.from({ length: 6 }, (_, index) => (
-          <div key={index} className="flex h-11 items-center px-4">
-            <span className="h-3 rounded bg-ui-highlight motion-safe:animate-pulse" style={{ width: `${68 - index * 7}%` }} />
-          </div>
-        ))}
+      <div role="status" aria-label={t("loading")}>
+        <LoadingRows />
       </div>
     );
   } else if (!rows.length) {
-    body = narrowed ? (
-      <Blank action={<ActionButton onClick={reset}>{t("showAll")}</ActionButton>}>{t("noMatch")}</Blank>
-    ) : (
-      <Blank action={emptyAction}>{empty ?? t("none")}</Blank>
+    body = (
+      <div role="status" data-state="empty" aria-busy={outdated || undefined}>
+        {narrowed ? (
+          <Blank action={<ActionButton onClick={reset}>{t("showAll")}</ActionButton>}>{t("noMatch")}</Blank>
+        ) : (
+          <Blank action={emptyAction}>{empty ?? t("none")}</Blank>
+        )}
+      </div>
     );
   } else if (phone) {
     body = sections.map((section) => (
@@ -797,19 +827,19 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   );
   const pages = server ? Math.max(1, Math.ceil(total / pageSize)) : 1;
   const searchable = Boolean(memory || server?.searchKeys?.length || server?.pageSearch);
-  const searchName = server?.pageSearch ?? t("search");
+  const searchName = server?.pageSearch ?? server?.searchLabel ?? t("search");
 
   return (
     <section
       data-testid={testId}
       aria-label={phone || !rows.length ? label : undefined}
-      aria-busy={loading || undefined}
+      aria-busy={loading || outdated || undefined}
       className="overflow-hidden rounded-2xl border border-ui-border bg-ui-surface text-sm text-ui-ink"
     >
       {tabs}
       <div className="flex flex-wrap items-center gap-1 border-b border-ui-border px-3 py-2">
         {searchable ? (
-          <label className="relative block max-md:w-full md:w-60">
+          <label className={cn("relative block max-md:w-full", searchName.length > 24 ? "md:w-80" : "md:w-60")}>
             <span className="sr-only">{searchName}</span>
             <Icon name="search" size={15} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-ui-subtle" />
             <input
@@ -827,7 +857,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
             <Icon name="download" size={15} />
             {t("export")}
           </button>
-          {loading ? null : <span role="status" className="font-mono text-xs text-ui-subtle"><bdi>{total}</bdi></span>}
+          {loading ? null : <span role="status" className="whitespace-nowrap text-[13px] tabular-nums text-ui-subtle">{t("total", { count: total })}</span>}
         </div>
       </div>
       {chips.length ? (
@@ -867,7 +897,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         </div>
       ) : null}
       <div className="flex items-stretch">
-        <div className="min-w-0 flex-1">
+        <div className={cn("min-w-0 flex-1", outdated && "opacity-60 transition-opacity delay-150")}>
           {body}
           {!loading && pages > 1 ? (
             <div className="flex items-center justify-end gap-1 border-t border-ui-border px-3 py-1.5 text-ui-subtle">

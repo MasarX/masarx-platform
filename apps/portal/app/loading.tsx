@@ -1,3 +1,1 @@
-import { PageLoading } from "./_frame/page-loading";
-
-export default PageLoading;
+export { PageLoading as default } from "./_frame/page-loading";

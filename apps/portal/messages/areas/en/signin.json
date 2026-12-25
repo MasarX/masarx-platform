@@ -1,3 +1,8 @@
 {
+  "methods": {
+    "magic_link": "Email me a link",
+    "password": "Password"
+  },
+  "help": "Need help signing in?",
   "title": "Sign in"
 }

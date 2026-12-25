@@ -14,7 +14,9 @@ import {
   Chip,
   Icon,
   Notice,
+  Joined,
   PageHead,
+  Pulse,
   Screen,
   type IconName,
 } from "../_kit";
@@ -106,7 +108,7 @@ export function Home({
                 </Go>
               ) : null}
               {can("labels.read") || can("labels.download") ? (
-                <Go href={href("/resources/labels")} icon="tag">
+                <Go href={href("/labels")} icon="tag">
                   {t("labels")}
                 </Go>
               ) : null}
@@ -144,16 +146,6 @@ export function Go({
     </Link>
   );
 }
-
-const Pulse = ({ className }: { className?: string }) => (
-  <span
-    aria-hidden
-    className={cn(
-      "block h-3 rounded bg-ui-highlight motion-safe:animate-pulse",
-      className,
-    )}
-  />
-);
 
 /** Four numbers, each opening the Shipments view it counts. */
 function Counts() {
@@ -200,7 +192,7 @@ function Counts() {
                   {count !== undefined ? (
                     <bdi>{format.number(count)}</bdi>
                   ) : counts.loading ? (
-                    <Pulse className="mt-2 h-4 w-10" />
+                    <Pulse className="mt-1 h-6 w-10" />
                   ) : (
                     <>
                       <span aria-hidden>–</span>
@@ -291,8 +283,8 @@ function Waiting() {
           aria-label={kit("loading")}
           className="space-y-4 py-2"
         >
-          <Pulse className="w-2/3" />
-          <Pulse className="w-1/2" />
+          <Pulse className="h-3 w-2/3" />
+          <Pulse className="h-3 w-1/2" />
         </div>
       ) : null}
       {!loading && !rows.length && !failed.length ? (
@@ -341,14 +333,14 @@ function Shipments({ kind }: { kind: "trouble" | "recent" }) {
   const view = kind === "trouble" ? "?view=trouble" : "";
   const rows = (query.data?.items ?? []) as Row[];
   // With nothing wrong there is nothing to say; the count above already reads zero.
-  if (kind === "trouble" && !query.isError && !rows.length) return null;
+  if (kind === "trouble" && query.isSuccess && !rows.length) return null;
   return (
     <Card
       title={t(kind)}
       actions={
         <Link
           href={href(`/resources/shipments${view}`)}
-          className="inline-flex min-h-[44px] items-center rounded px-1 text-ui-accent underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent md:min-h-[28px]"
+          className="-my-2.5 inline-flex min-h-[44px] items-center rounded px-1 text-ui-accent underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent md:-my-0.5 md:min-h-[28px]"
         >
           {t("seeAll")}
           <span className="sr-only">: {t(kind)}</span>
@@ -377,11 +369,7 @@ function Shipments({ kind }: { kind: "trouble" | "recent" }) {
           className="space-y-6 py-3"
         >
           {[70, 55, 62].map((width) => (
-            <span
-              key={width}
-              className="block h-3 rounded bg-ui-highlight motion-safe:animate-pulse"
-              style={{ width: `${width}%` }}
-            />
+            <Pulse key={width} className="h-3" style={{ width: `${width}%` }} />
           ))}
         </div>
       ) : rows.length ? (
@@ -410,12 +398,7 @@ function Shipments({ kind }: { kind: "trouble" | "recent" }) {
                       <bdi>{recipient || tracking}</bdi>
                     </span>
                     <span className="block truncate text-[13px] text-ui-subtle">
-                      {line.map((part, index) => (
-                        <React.Fragment key={part}>
-                          {index ? " · " : null}
-                          <bdi>{part}</bdi>
-                        </React.Fragment>
-                      ))}
+                      <Joined parts={line} />
                     </span>
                   </span>
                   <span className="text-[13px] text-ui-subtle max-sm:hidden">

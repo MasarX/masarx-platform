@@ -12,6 +12,7 @@ import {
   Notice,
   PageHead,
   Screen,
+  Joined,
   type Tone,
 } from "../../../_kit";
 import {
@@ -75,7 +76,9 @@ export function useShipmentCounts(enabled = true): Partial<
 export function ShipmentList() {
   const t = useTranslations("portal.shipments");
   const { can, href, scopeType, basePath, timeZone } = usePortal();
-  const counts = useShipmentCounts();
+  // The list comes first: the counts beside the view names are read once its rows are here.
+  const [arrived, setArrived] = React.useState(false);
+  const counts = useShipmentCounts(arrived);
   const [note, setNote] = React.useState<{ tone: Tone; text: string } | null>(
     null,
   );
@@ -89,6 +92,10 @@ export function ShipmentList() {
     );
   const today = new Date().toLocaleDateString("en-CA", { timeZone });
   const late = (row: Row) => isLate(row, today);
+  const source = React.useMemo(
+    () => ({ ...shipmentList, searchLabel: t("search") }),
+    [t],
+  );
   const statuses = [
     "created",
     "pending",
@@ -176,15 +183,14 @@ export function ShipmentList() {
       <Workbench
         id="shipments"
         label={t("title")}
-        source={shipmentList}
+        source={source}
+        onRows={() => setArrived(true)}
         rowId={(row) => text(row.id)}
         title={(row) => text(row.tracking_number)}
         status={(row) => shipmentStatus(row.status)}
-        sub={(row) =>
-          [row.recipient_label, row.destination_city]
-            .filter(Boolean)
-            .join(" · ")
-        }
+        sub={(row) => (
+          <Joined parts={[row.recipient_label, row.destination_city]} />
+        )}
         subEnd={(row) => format.day(row.promised_delivery_date)}
         alert={(row) =>
           late(row) ||
@@ -198,7 +204,7 @@ export function ShipmentList() {
             key: view,
             label: t(`views.${view}`),
             filters: viewFilters(view),
-            count: counts[view],
+            count: counts[view] ?? (arrived && !counts.loading ? undefined : null),
           })),
         ]}
         filters={[

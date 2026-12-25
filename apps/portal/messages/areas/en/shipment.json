@@ -16,7 +16,7 @@
     "signIn": "Sign in"
   },
   "partial": "Some details did not load. Reload the page to see them.",
-  "ask": "Request a change",
+  "ask": "Change delivery",
   "seeRequest": "See the request",
   "requestWaiting": "Your change request is waiting for review.",
   "copyLink": "Copy tracking link",

@@ -695,7 +695,7 @@ function FileGuide() {
             <dd className="min-w-0 flex-1 basis-40">
               {t(`fields.${field.key}`)}
               {field.required ? (
-                <span className="ms-2 font-medium">{t("guide.needed")}</span>
+                <> <Chip className="ms-1 h-5 px-2">{t("guide.needed")}</Chip></>
               ) : null}
               {t.has(`hints.${field.key}`) ? (
                 <span className="block text-[13px] text-ui-subtle">

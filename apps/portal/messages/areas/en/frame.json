@@ -1,5 +1,4 @@
 {
-  "search": "Search or run an action",
   "home": "Home",
   "menu": {
     "label": "Main menu",
@@ -25,6 +24,7 @@
     "title": "Account",
     "open": "{user}, account",
     "close": "Close",
+    "name": "Name",
     "signed-in": "Signed in as",
     "noEmail": "No email on this account",
     "org": "Organization",
@@ -50,7 +50,6 @@
   "shortcuts": {
     "title": "Keyboard shortcuts",
     "group": "Portal",
-    "search": "Search or run an action",
     "menu": "Show or hide menu names",
     "help": "Show these shortcuts"
   },
@@ -83,7 +82,7 @@
     "notFound": "Page not found",
     "records": "Records",
     "shipments": "Shipments",
-    "createShipment": "Create shipment",
+    "createShipment": "New shipment",
     "changeDelivery": "Change delivery",
     "import": "Upload a file",
     "track": "Track",
@@ -119,5 +118,20 @@
     "newConnection": "New connection",
     "activity": "Activity",
     "actions": "All actions"
+  },
+  "palette": {
+    "title": "Search",
+    "placeholder": "Tracking number, name or page",
+    "placeholderPages": "Search pages",
+    "results": "Results",
+    "close": "Close search",
+    "recent": "Recent",
+    "shipments": "Shipments",
+    "pages": "Pages",
+    "actions": "Actions",
+    "allShipments": "{count, plural, one {See the # match} other {See all # matches}}",
+    "looking": "Searching",
+    "failed": "We could not search shipments. Try again.",
+    "none": "Nothing matches."
   }
 }

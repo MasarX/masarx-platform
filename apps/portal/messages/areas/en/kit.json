@@ -38,7 +38,8 @@
     "roomy": "Roomy",
     "newest": "Default order",
     "empty": "Empty",
-    "options": "List options"
+    "options": "List options",
+    "total": "{count, plural, one {# row} other {# rows}}"
   },
   "page": {
     "back": "Back",

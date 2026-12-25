@@ -159,7 +159,7 @@ export function ShipmentDetail({
       label: t("phone"),
       value: phone ? (
         <a
-          className="underline-offset-4 hover:underline"
+          className="-my-3 inline-flex min-h-[44px] items-center text-ui-accent underline-offset-4 hover:underline md:my-0 md:min-h-0"
           href={`tel:${phone}`}
           dir="ltr"
         >
@@ -233,10 +233,15 @@ export function ShipmentDetail({
           </bdi>
         }
         sub={
-          names.recipient && tracking ? (
-            <bdi className="font-mono" data-evidence-mask="record-id">
-              {tracking}
-            </bdi>
+          tracking ? (
+            <span className="flex flex-wrap items-center gap-x-1">
+              {names.recipient ? (
+                <bdi className="font-mono" data-evidence-mask="record-id">
+                  {tracking}
+                </bdi>
+              ) : null}
+              <CopyTracking base={core.trackingBase} tracking={tracking} />
+            </span>
           ) : null
         }
         status={
@@ -247,7 +252,6 @@ export function ShipmentDetail({
         actions={
           <>
             <Neighbours id={id} search={search} />
-            <CopyTracking base={core.trackingBase} tracking={tracking} />
             {label}
             {canAsk ? (
               <ActionLink
@@ -459,7 +463,7 @@ function Neighbours({ id, search }: { id: string; search: string }) {
     );
   };
   return (
-    <nav aria-label={t("neighbours")} className="flex max-md:!flex-none">
+    <nav aria-label={t("neighbours")} className="flex max-md:hidden">
       {step(previous, t("previous"), true)}
       {step(next, t("next"), false)}
     </nav>
@@ -480,7 +484,6 @@ function CopyTracking({
     const timer = window.setTimeout(() => setState("idle"), 2500);
     return () => window.clearTimeout(timer);
   }, [state]);
-  if (!tracking) return null;
   const copy = async () => {
     let value = tracking;
     if (base) {
@@ -498,8 +501,11 @@ function CopyTracking({
   return (
     <>
       <ActionButton
+        kind="quiet"
+        size="sm"
         icon={state === "done" ? "check" : "copy"}
         onClick={() => void copy()}
+        className="-my-2.5 px-2 text-[13px] font-medium text-ui-accent md:-my-1.5"
         data-testid="portal-shipment-copy-tracking"
       >
         {state === "done" ? t("copied") : t(base ? "copyLink" : "copyNumber")}
