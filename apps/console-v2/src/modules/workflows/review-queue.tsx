@@ -19,7 +19,8 @@ import { Dot } from '@/components/Dot';
 import { Icon } from '@/components/Icon';
 import { ScopePill } from '@/components/ScopePill';
 import { StateView } from '@/components/StateView';
-import { useModal } from '@/hooks/useOverlay';
+import { useModal, usePalette } from '@/hooks/useOverlay';
+import { reportSavedView, savedViewItems, savedViewNote } from '@/components/savedViewMenu';
 import { pushToast } from '@/components/toastStore';
 import {
   useTasks,
@@ -31,6 +32,7 @@ import {
   useBulkTransitionTasks,
   refreshFinanceWorkflowReadModels,
 } from '@/lib/queries';
+import { useSavedViews, type SavedListView } from '@/lib/saved-views-queries';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { catalogLabel } from '@/lib/decision-labels';
 import { humanizeToken } from '@/lib/display-text';
@@ -821,6 +823,8 @@ export function ReviewQueueModule() {
   const [search, setSearch] = useState<string>('');
   const [sortMode, setSortMode] = useState<SortMode>('sla_due');
   const [savedViews, setSavedViews] = useState<SavedView[]>(() => listSavedViews());
+  const saved = useSavedViews('review_queue');
+  const viewMenu = usePalette();
   const [bulkTaskReadback, setBulkTaskReadback] = useState<BulkTaskActionReadback | null>(null);
   const [taskActionReadback, setTaskActionReadback] = useState<TaskActionReadback | null>(null);
   // 1Hz tick — re-evaluates SLA percentages and `formatTimeUntil` strings so
@@ -1998,6 +2002,13 @@ export function ReviewQueueModule() {
                 pushToast(t('workflowReviewQueue.reviewQueueModule.viewNameIsRequired'), 'warn');
                 return;
               }
+              if (saved.data) {
+                const config = { filter: activeFilter, search, sort: sortMode };
+                const change = saved.save({ name: label, config });
+                const done = fill(t('workflowReviewQueue.reviewQueueModule.savedView'), { label });
+                void reportSavedView(t, change, done).then((result) => result && modal.close());
+                return;
+              }
               saveView(label, activeFilter, search);
               setSavedViews(listSavedViews());
               modal.close();
@@ -2013,6 +2024,23 @@ export function ReviewQueueModule() {
     setActiveFilter(view.filter as FilterId);
     setSearch(view.search);
     setActiveTaskId(null);
+  }
+
+  function applyServerView({ config }: SavedListView) {
+    const filter = FILTERS.find((entry) => entry.id === config.filter)?.id ?? 'all';
+    setActiveFilter(filter);
+    setSearch(typeof config.search === 'string' ? config.search : '');
+    const sort = SORT_MODES.find((entry) => entry.id === config.sort);
+    if (sort) setSortMode(sort.id);
+    setActiveTaskId(null);
+  }
+
+  // Opens the queue with the view this person chose, once.
+  const [hasOpenedView, setHasOpenedView] = useState(false);
+  if (saved.data && !hasOpenedView) {
+    setHasOpenedView(true);
+    const first = saved.data.views.find((view) => view.id === saved.data?.default_view_id);
+    if (first && !focusParam) applyServerView(first);
   }
 
   function removeSavedView(id: string) {
@@ -2387,6 +2415,32 @@ export function ReviewQueueModule() {
             </button>
           );
         })}
+        {(saved.data?.views ?? []).map((view) => (
+          <span key={view.id} style={{ display: 'inline-flex', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="wf-rq-filterchip wf-rq-filterchip--saved"
+              title={savedViewNote(t, view, saved.data?.default_view_id === view.id) || undefined}
+              onClick={() => applyServerView(view)}
+            >
+              <bdi>{view.name}</bdi>
+            </button>
+            <button
+              type="button"
+              className="btn btn--sm btn--ghost"
+              aria-label={fill(t('savedViews.options'), { name: view.name })}
+              title={fill(t('savedViews.options'), { name: view.name })}
+              onClick={() =>
+                viewMenu.open({
+                  placeholder: view.name,
+                  items: savedViewItems(t, saved, view, () => undefined),
+                })
+              }
+            >
+              <Icon name="chevD" size={10} />
+            </button>
+          </span>
+        ))}
         {savedViews.map((v) => {
           const remove = () => {
             removeSavedView(v.id);
@@ -3100,6 +3154,7 @@ export function ReviewQueueModule() {
         />
       ) : null}
       {modal.node}
+      {viewMenu.node}
     </div>
   );
 }

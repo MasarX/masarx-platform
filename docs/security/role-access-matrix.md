@@ -27,6 +27,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Background work reads | A tenant reads its own work: messages with `shipments.read`, events with `webhooks.read`, stopped labels with `labels.read`, refused driver app actions with `routes.write` and queue counts with `observability.read`. Clients see only messages, events and labels of their own shipments, and senders the same where they hold the capability. Refused actions and counts refuse client and sender users. Contacts are masked, and no list returns a message text or event content. Only platform users see scheduled jobs. `anon` is refused. | [Background work pgTAP][background-work] |
 | Background work retries | Sending a message again needs `comms.write`, retrying an event `webhooks.write`, cancelling or retrying a request `requests.write` and retrying a label `labels.reprint`, each in the caller's scope. Requests need a tenant or platform user. Repeating a call changes nothing, and three tries by hand are the limit. Settings, access and session requests cannot be cancelled. A record of another tenant, client or sender gets the not-found answer. | [Background work pgTAP][background-work] |
 | Events that start workflows | `ui_list_workflow_events_v1` lists the events and whether each can be changed. It runs with the caller's own access and refuses `anon`. | [Workflow events pgTAP][workflow-events] |
+| Saved list views | A signed-in person saves, renames, deletes and picks a default among their own views. Sharing needs `settings.request` and reaches people with the same tenant, client or sender scope only. A person with that capability can also stop the sharing of somebody else's view. Nobody edits or deletes another person's view. It refuses `anon` and never shows a view of another tenant, client or sender. | [Saved views pgTAP][saved-views] |
 | FieldOps writes | Rescheduling a stop needs the run's assigned driver with `tasks.read` and `tasks.complete`, or `routes.write` with both. A damage hold needs the assigned driver with `tasks.complete`, or `hold.write`, and a parcel of the tenant. A hold decision needs `hold.write`. The hold queue needs `hold.read` or `hold.write`; without them a user sees only the holds they reported. An incident may only name a stop of the tenant. Client and sender users are refused. | [FieldOps write access pgTAP][fieldops-write] |
 | Tasks added by hand | `create_manual_task_v1`, `ui_get_manual_task_options_v1` and the browser entry of `unassign_task_v1` need `tasks.write` in the caller's own tenant. Only task types the task type catalog marks `manual_create` are allowed, with no linked record, client or sender, and an assignee must belong to the tenant. `create_task_v1` stays out of the browser schema. They refuse `anon`, drivers, client and sender users and another tenant. | [Manual task pgTAP][manual-tasks] |
 | Driver withdrawals | A driver's request becomes a finance task. `ui_list_driver_withdrawals_v1` needs `finance.read`. `decide_driver_withdrawal_v1` and `adjust_driver_wallet_v1` need `finance.write` and refuse the caller's own request or wallet. A request can be marked paid only after approval, and the general task functions cannot close it. They refuse `anon`, drivers, client and sender users and another tenant. | [Driver withdrawal pgTAP][driver-withdrawals] |
@@ -53,6 +54,9 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Labels | Authenticated row visibility follows the shipment's organization. The bundle test denies unrelated sender data. `authenticated` lacks EXECUTE on the renderer invocation helper and `service_role` has it. The renderer's dedicated role has the tested job operations. | [Operational RLS integration][ops-rls], [sender bundle scope][label-sender] and [renderer role grants][renderer-scope] |
 | Sensitive configuration and operational rows | `authenticated` cannot read `provider_auth_configs`. `service_role` can. Authenticated geocoding-attempt reads use organization scope. The direct-role test checks schema USAGE, grants and actual SQL execution for geocoding roles. Exact hosted caller reconciliation remains tracked by [#477](https://github.com/MasarX/masarx-platform/issues/477). | [Sensitive configuration reads][sensitive-rls] and [direct geocoding role access][geocoding-role] |
 | Storage buckets | The [canonical bucket settings][supabase-config] declare private `labels`, `label-render-assets` and `fieldops-evidence`. The label catalog test checks private bucket flags and the service-role policy. The renderer scope test limits asset reads to label buckets and output writes to `labels`. FieldOps evidence registration and import artifact requests validate organization-owned object keys. Scoped public proof links bind the session and artifact and expire. The [tabular-imports migration][import-bucket] provisions a private bucket with a service-role policy. | [Label bucket catalog][storage-policies], [renderer bucket policies][renderer-storage], [organization object keys][storage-keys] and [tracking proof sessions][tracking-proof]. These assertions cover catalog, policy and key checks. Live bucket access by role remains part of hosted verification. |
+| Token change requests | `ui_request_token_rotation_v1` needs `token_rotation.request`, `ui_review_token_rotation_v1` needs `token_rotation.approve` and refuses the person who asked, `ui_token_rotation_requests_v1` needs `token_rotation.read`, and `ui_complete_token_rotation_v1` needs `webhooks.write` after the token changed. Each works in the caller's own organization. `anon`, client and sender users and other tenants are refused. No token is stored or returned. | [Token request pgTAP][token-requests] |
+| Removing a settings value | `remove_settings_override_v1` needs the capability that a change to that category needs, in the same scope. Categories with side effects wait for a second person's approval. The platform default cannot be removed. It refuses `anon`, another client and another tenant. | [Override removal pgTAP][override-removal] |
+| Saving a webhook source | A save keeps the reply, request ID and create workflow of the source. `webhook_source_keep_policy_v1` runs only inside the functions that already build the policy. | [Source save pgTAP][source-keeps] |
 
 The RLS integration fixtures apply transactional grants where needed to exercise row policies. The grants roll back with the fixtures. The [direct grants test][direct-grants] checks deployed ACLs separately in a migrated database.
 
@@ -96,8 +100,8 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [driver-papers]: ../../supabase/tests/pgtap/0zz_driver_kyc_review_v1.sql
 [driver-withdrawals]: ../../supabase/tests/pgtap/0zz_driver_wallet_withdrawals_v1.sql
 [edge-probe]: ../../tests/unit/qa/verify-dev-edge-startup.test.js
-[edge-registry]: ../../config/edge/functions.json
 [edge-registry-test]: ../../tests/unit/edge/functions-registry.test.js
+[edge-registry]: ../../config/edge/functions.json
 [fieldops-role]: ../../supabase/tests/pgtap/0zz_fieldops_active_role_check_845.sql
 [fieldops-write]: ../../supabase/tests/pgtap/0zz_fieldops_write_access_rules_v1.sql
 [geocoding-role]: ../../supabase/tests/pgtap/044a_geocoding_direct_role_access.sql
@@ -117,6 +121,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [manual-rls]: ../../tests/integration/rls-manual-review.test.js
 [manual-tasks]: ../../supabase/tests/pgtap/0zz_console_manual_tasks_v1.sql
 [ops-rls]: ../../tests/integration/security/rls-coverage.test.js
+[override-removal]: ../../supabase/tests/pgtap/0zz_settings_override_removal_v1.sql
 [pickup-reschedule]: ../../supabase/tests/pgtap/0zz_pickup_request_reschedule_v1.sql
 [portal-create]: ../../supabase/tests/pgtap/0zz_portal_sender_shipment_create_v1.sql
 [client-team]: ../../supabase/tests/pgtap/0zz_client_team_v1.sql
@@ -132,14 +137,20 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [renderer-auth]: ../../tests/unit/edge/label-renderer-auth.test.js
 [renderer-scope]: ../../supabase/tests/pgtap/0zz_label_renderer_scope.sql
 [renderer-storage]: ../../tests/unit/edge/label-renderer-storage-scope.test.js
+[run-scope]: ../../supabase/tests/pgtap/0zz_workflow_run_client_scope_v1.sql
+[run-writes]: ../../supabase/tests/pgtap/0zz_workflow_run_cancel_and_trigger_scope_v1.sql
+[saved-views]: ../../supabase/tests/pgtap/0zz_saved_list_views_v1.sql
 [scope-matrix]: ../../supabase/tests/pgtap/0zb_rls_access_scope_matrix.sql
 [sender-change-request]: ../../supabase/tests/pgtap/0zz_shipment_change_request_sender_v1.sql
 [sensitive-rls]: ../../tests/integration/rls-sensitive-configs.test.js
 [shipment-acl]: ../../supabase/tests/pgtap/rls_shipments.sql
 [shipment-recipient]: ../../supabase/tests/pgtap/0zz_shipment_set_recipient_v1.sql
 [shipment-rls]: ../../tests/integration/rls-policies.test.js
+[source-keeps]: ../../supabase/tests/pgtap/0zz_webhook_source_keeps_request_handling_v1.sql
 [storage-keys]: ../../supabase/tests/pgtap/0zz_canonical_storage_keys_v1.sql
 [storage-policies]: ../../supabase/tests/pgtap/014_storage_policies.sql
 [supabase-config]: ../../supabase/config.toml
 [test-guide]: ../guides/TESTING_GUIDE.md
+[token-requests]: ../../supabase/tests/pgtap/0zz_token_rotation_requests_v1.sql
 [tracking-proof]: ../../tests/unit/edge/public-shipment-tracking-proof.test.js
+[workflow-events]: ../../supabase/tests/pgtap/0zz_workflow_start_events_read_v1.sql

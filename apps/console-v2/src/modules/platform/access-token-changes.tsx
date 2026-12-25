@@ -1,5 +1,4 @@
-// Webhook token changes, newest first. The server records each change as it happens; it has no request or
-// approve step, and this read never carries the token itself.
+// Webhook token requests, and the changes that were made, newest first. No read here carries the token itself.
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
@@ -13,6 +12,7 @@ import { useCompleteResourceList, useResourceList } from '@/lib/queries';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { isFailedEvent } from '@/modules/insights/_event-status';
 import { statusName } from '@/modules/insights/_names';
+import { TokenRequests } from './access-token-requests';
 import { ToolFacts } from './tool-tabs';
 
 /** The read is over all recorded events; this is the one a token change records. */
@@ -40,6 +40,7 @@ export function TokenChanges() {
   const canRead = useCapability(CAP.TOKEN_ROTATION_READ);
   const canReadSources = useCapability(CAP.WEBHOOKS_READ);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [isAsking, setIsAsking] = useState(false);
   const changes = useCompleteResourceList<TokenChange>(
     'token_rotation_requests',
     { filter: { event_type: TOKEN_CHANGED } },
@@ -106,11 +107,25 @@ export function TokenChanges() {
         <Button
           label={text('change')}
           iconName="rotate"
-          kind="primary"
+          kind="ghost"
           capability={CAP.WEBHOOKS_WRITE}
           onClick={() => go('/integrations/sources')}
         />
+        <Button
+          label={t('tokenRequests.ask')}
+          kind="primary"
+          capability={CAP.TOKEN_ROTATION_REQUEST}
+          onClick={() => setIsAsking(true)}
+        />
       </div>
+      <TokenRequests
+        sources={sources.data?.rows ?? []}
+        isAsking={isAsking}
+        onCloseAsk={() => setIsAsking(false)}
+      />
+      <h3 className="eyebrow" style={{ padding: '12px 16px 4px', margin: 0 }}>
+        {t('tokenRequests.changes')}
+      </h3>
       <DataTable<TokenChangeRow>
         columns={columns}
         rows={rows}

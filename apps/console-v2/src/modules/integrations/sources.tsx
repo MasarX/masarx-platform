@@ -63,6 +63,8 @@ import { humanizeReceiverOutcome } from './_webhook-tester/receiver';
 import { resetSavedDefaultColumns } from './_reset-saved-columns';
 import { lookupWord } from './_lookup-words';
 import { SourceIntakePolicy } from './SourceIntakePolicy';
+import { SourceTokenRequest } from '@/components/TokenRequest';
+import { useRefreshTokenRequests } from '@/lib/token-requests-queries';
 import { phoneColumns } from './_phone-columns';
 import { usePhoneWidth } from './_use-phone-width';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
@@ -88,7 +90,7 @@ import { fill, useI18n, type Translate } from '@/lib/i18n';
 //   • W27 paired projection: `public.v_webhook_source_directory`
 //     (supabase/migrations/202604302500_v_webhook_source_directory.sql) now
 //     materialises last_event_at + event_count_24h + error_count_24h +
-//     rule_count + active_rule_count + is_healthy + has_recent_errors +
+//     is_healthy + has_recent_errors +
 //     mapping_label + last_event_status + auth_token_masked under a single
 //     read seam.
 export interface WebhookSourceRow extends Record<string, unknown> {
@@ -128,7 +130,7 @@ export interface WebhookSourceRow extends Record<string, unknown> {
  * (supabase/migrations/202604302500_v_webhook_source_directory.sql). Joined
  * to `WebhookSourceRow` by id to surface derived joins (mapping_label) +
  * computed fields (last_event_at, last_event_status, event_count_24h,
- * error_count_24h, rule_count, active_rule_count, is_healthy,
+ * error_count_24h, is_healthy,
  * has_recent_errors, auth_token_masked) without duplicating them onto the
  * canonical row interface. Production swap stays a single
  * `getSupabaseClient()` branch in
@@ -145,8 +147,6 @@ export interface WebhookSourceDirectoryRow extends Record<string, unknown> {
   last_event_status?: string | null;
   event_count_24h?: number;
   error_count_24h?: number;
-  rule_count?: number;
-  active_rule_count?: number;
   is_healthy?: boolean;
   has_recent_errors?: boolean;
   auth_token_masked?: string | null;
@@ -527,7 +527,7 @@ export function SourcesModule() {
   // W27 — paired projection view `public.v_webhook_source_directory`
   // (supabase/migrations/202604302500_v_webhook_source_directory.sql). Surfaces
   // mapping_label / last_event_at / last_event_status / event_count_24h /
-  // error_count_24h / rule_count / active_rule_count / is_healthy /
+  // error_count_24h / is_healthy /
   // has_recent_errors / auth_token_masked. Production swap stays a single
   // `getSupabaseClient()` branch in
   // `data-source.ts:ui_list_resource_v1('webhook_source_directory')`.
@@ -544,6 +544,7 @@ export function SourcesModule() {
     useResourceList<IntegrationCredentialOptionRow>('integration_credential_directory', tenantListOpts, readQueryOptions);
   const upsertSource = useUpsertWebhookSource();
   const rotateToken = useRotateWebhookSourceToken();
+  const refreshTokenRequests = useRefreshTokenRequests();
   const archiveSource = useArchiveWebhookSource();
 
   // Cycle E P2 #14 closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT): the
@@ -626,6 +627,15 @@ export function SourcesModule() {
       openOneTimeTokenModal(row.name, mintedToken, authTokenStatusLabel(t, directory), row.id);
     }
     pushToast(fill(t('integrationsSources.sourcesModule.rotated'), { name: String(row.name) }), 'good');
+    void refreshTokenRequests();
+  }
+
+  async function rotateFromDrawer(row: WebhookSourceRow): Promise<void> {
+    try {
+      await rotateSourceToken(row, { refreshDrawer: true });
+    } catch (e) {
+      pushToast(fill(t('integrationsSources.sourcesModule.rotateFailed'), { value: String((e as Error)?.message ?? '') }), 'danger');
+    }
   }
 
   const rawSources = useMemo(
@@ -667,8 +677,6 @@ export function SourcesModule() {
           last_event_status: proj.last_event_status ?? null,
           event_count_24h: proj.event_count_24h ?? 0,
           error_count_24h: proj.error_count_24h ?? 0,
-          rule_count: proj.rule_count ?? 0,
-          active_rule_count: proj.active_rule_count ?? 0,
           is_healthy: proj.is_healthy ?? false,
           has_recent_errors: proj.has_recent_errors ?? false,
           auth_token_masked: proj.auth_token_masked ?? null,
@@ -1206,8 +1214,6 @@ export function SourcesModule() {
     const proj = projectionOverride ?? sourceDirectoryById.get(row.id);
     const eventCount24h = proj?.event_count_24h ?? 0;
     const errorCount24h = proj?.error_count_24h ?? 0;
-    const ruleCount = proj?.rule_count ?? 0;
-    const activeRuleCount = proj?.active_rule_count ?? 0;
     const isHealthy = proj?.is_healthy ?? false;
     const tokenStatus = authTokenStatusLabel(t, proj);
     const tokenStatusReadback = proj
@@ -1287,11 +1293,6 @@ export function SourcesModule() {
         value: <bdi>{fmtNumber(errorCount24h)}</bdi>,
       },
       {
-        key: 'rule_count',
-        label: t('integrationsSources.sourcesModule.routingRules'),
-        value: fill(t('integrationsSources.sourcesModule.ruleCounts'), { active: fmtNumber(activeRuleCount), total: fmtNumber(ruleCount) }),
-      },
-      {
         key: 'last_event_at',
         label: t('integrationsSources.sourcesModule.lastEvent'),
         value: row.last_event_at ? <bdi>{fmtDateTime(row.last_event_at)}</bdi> : '—',
@@ -1322,8 +1323,21 @@ export function SourcesModule() {
           >
             {tokenStatusReadback}
           </p>
+          <SourceTokenRequest
+            source={{ id: row.id, name: row.name }}
+            isArchived={isArchivedSource(row)}
+            changeToken={
+              <Button
+                label={t('tokenRequests.changeNow')}
+                iconName="refresh"
+                kind="ghost"
+                capability={CAP.WEBHOOKS_WRITE}
+                onClick={() => void rotateFromDrawer(row)}
+              />
+            }
+          />
           <h4 className="eyebrow" style={{ marginTop: 14 }}>{t('intakeScreens.sources.routing')}</h4>
-          <KvGrid rows={section(['mapping_config_id', 'sender_id', 'rule_count'])} />
+          <KvGrid rows={section(['mapping_config_id', 'sender_id'])} />
           <div style={{ padding: '8px 14px 0' }}>
             <Button
               label={t('integrationRules.intake.action')}
@@ -1351,13 +1365,7 @@ export function SourcesModule() {
             kind="ghost"
             capability={CAP.WEBHOOKS_WRITE}
             disabled={isArchivedSource(row)}
-            onClick={async () => {
-              try {
-                await rotateSourceToken(row, { refreshDrawer: true });
-              } catch (e) {
-                pushToast(fill(t('integrationsSources.sourcesModule.rotateFailed'), { value: String((e as Error)?.message ?? '') }), 'danger');
-              }
-            }}
+            onClick={() => void rotateFromDrawer(row)}
           />
           <div style={{ flex: 1 }} />
           <Button
@@ -1425,15 +1433,6 @@ export function SourcesModule() {
     {
       key: 'error_count_24h',
       label: t('integrationsSources.sourcesModule.errors24h'),
-      align: 'right',
-      mono: true,
-      sortable: true,
-      type: 'number',
-      render: (raw) => <bdi>{fmtNumber(Number(raw ?? 0))}</bdi>,
-    },
-    {
-      key: 'rule_count',
-      label: t('integrationsSources.sourcesModule.rules'),
       align: 'right',
       mono: true,
       sortable: true,

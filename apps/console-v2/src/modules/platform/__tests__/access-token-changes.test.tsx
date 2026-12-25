@@ -60,6 +60,8 @@ describe('TokenChanges', () => {
     window.history.pushState(null, '', '/platform/access?tab=token-changes');
     renderWithProviders(<AccessModule />, { locale: 'ar', capabilities: ['all'] });
     const section = await screen.findByTestId('access-token-changes', {}, { timeout: 4000 });
-    expect(findUntranslated(section, ['Exampleparcel', 'KSA', 'production'])).toEqual([]);
+    expect(
+      findUntranslated(section, ['Exampleparcel', 'KSA', 'production', 'Example store', 'Example Colleague']),
+    ).toEqual([]);
   });
 });

@@ -4065,7 +4065,7 @@ export const capabilities = [
   // `dispute_resolve_v1` / `dispute_reject_v1` per
   // supabase/migrations/202604281100_dispute_resolve_v1.sql + 202604281110_dispute_reject_v1.sql.
   'disputes.read', 'disputes.write',
-  'workflows.read', 'workflows.write', 'token_rotation.read',
+  'workflows.read', 'workflows.write', 'token_rotation.read', 'token_rotation.request', 'token_rotation.approve',
   // Request history: public.domain_events through the `requests` read resource.
   'requests.read', 'requests.write',
   'integrations.read', 'integrations.write',
@@ -4108,7 +4108,7 @@ export const capabilities = [
   'provider_auth.read',
   'observability.read',
   'audit_log.read',
-  'settings.read', 'settings.write',
+  'settings.read', 'settings.write', 'settings.request',
   'system.write',
   'console_metadata.read',
   // CLAIM-IDENTITY-CAPS — canonical access policy capability (mirrors backend

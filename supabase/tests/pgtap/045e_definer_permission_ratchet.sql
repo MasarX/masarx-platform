@@ -42,6 +42,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Requires client or sender scope and the named read capability, returns only the caller''s own client or sender, and raises on denial (20261225170310_portal_client_money_v1.sql).'),
   ('portal_pickup_scope_v1',
    'Requires client or sender scope and pickups.request, returns only the caller''s own client and sender, and raises on denial (20261225170330_portal_pickup_requests_v1.sql).'),
+  ('token_rotation_assert_v1',
+   'Requires tenant scope in the organization of the stored row and the named token change capability, and raises on denial (20261225170610_token_rotation_requests_v1.sql).'),
   ('scan_event_write_scope_v1',
    'Requires tenant or platform scope, and for route loads a route, dispatch or warehouse permission (20261225107800_route_load_scan_planned_only_v1.sql:10).');
 
@@ -65,6 +67,10 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
    'Reads the caller''s own scope ID only if the caller has sender scope.'),
   ('public.auth_get_active_role_v1()',
    'Reads active and assigned roles keyed by the caller''s own user ID.'),
+  ('public.ui_delete_view_v1(uuid)',
+   'Deletes only a list view the caller made, matched on auth.uid().'),
+  ('public.ui_set_default_view_v1(text,uuid)',
+   'Writes only the caller''s own default, and only for a view the caller can see.'),
   ('public.resolve_fieldops_profile_v1(text,jsonb)',
    'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.');
 
