@@ -38,6 +38,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Requires tenant scope, tasks.complete, routes.read and the caller''s own shift, and raises on denial (20261217102914_fieldops_preshift_departure_write_access_v1.sql).'),
   ('shipment_change_request_target_v1',
    'Requires sender scope, shipments.read and customer_shipment_changes.request, and returns only the caller''s own shipment (20261224230200_shipment_change_request_sender_v1.sql).'),
+  ('audit_reader_org_v1',
+   'Requires audit_log.read, a tenant or platform user and, for tenants, their own organization; raises on denial (20261225120300_audit_events_v1.sql).'),
   ('scan_event_write_scope_v1',
    'Requires tenant or platform scope, and for route loads a route, dispatch or warehouse permission (20261225107800_route_load_scan_planned_only_v1.sql:10).');
 

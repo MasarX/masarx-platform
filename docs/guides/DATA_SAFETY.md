@@ -27,6 +27,12 @@ Personal data handled by MasarX includes:
 - Marketplace applicants and participants, including legal and display names, contact details, memberships, document references and verification evidence, reviewer notes, offers and agreements, dispute titles, descriptions and resolutions, and ratings and reputation records.
 - Contributors who publish or review automation assets, plan work or run tests, including account identifiers, assignments, submissions, review notes and evidence.
 
+## Audit trail
+
+`public.audit_events` records who did what in each organization. Rows are append-only, linked by hash every minute and removed after 90 days. `ui_verify_audit_trail_v1` reports the first edited, missing or reordered row. [Audit trail migration](../../supabase/migrations/20261225120300_audit_events_v1.sql) · [Role and tampering tests](../../supabase/tests/pgtap/0zz_audit_events_v1.sql)
+
+To record an action that no audited table change already shows, call `public.record_audit_event_v1` from a `SECURITY DEFINER` function, or `api.record_audit_event_v1` from Edge code with the service role. Name actions `<area>.<what_happened>`, such as `billing.invoice_refunded`. Pass changes as `{"field": {"from": x, "to": y}}`. For settings, record the name and version and leave the value out. Keep names, addresses and other personal values out of `metadata` and `reason`.
+
 ## Retention and deletion
 
 The approved [personal data retention schedule](../product/standards/privacy/retention-schedule.md) sets the retention periods, backup expiry, and legal-hold, destruction-request and restore-replay rules for all 14 personal-data categories above. Enforcement jobs and deletion tests land separately under [Issue #295](https://github.com/MasarX/masarx-platform/issues/295).
