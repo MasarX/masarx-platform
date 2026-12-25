@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LadderViz } from '@/components/LadderViz';
 import * as api from '@/lib/api';
-import * as ds from '@/lib/data-source';
+import * as dataSource from '@/lib/data-source';
 import { getConsoleCatalog, translateCatalog } from '@/lib/i18n-catalog';
 import { DashboardModule } from '@/modules/dashboard';
 import { CodModule } from '@/modules/finance/cod';
@@ -150,7 +150,7 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
       created_at: at,
       metadata: { tracking: `COD-${i}`, expected: 100, collected: 90, remitted: 0, discrepancy: -10, status },
     }));
-    vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource) =>
+    vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (resource) =>
       resource === 'cod_entries' ? { rows, total: rows.length } : { rows: [], total: 0 },
     );
     vi.spyOn(api, 'compute_cod_payment_collection_summary_v1').mockResolvedValue({
@@ -231,10 +231,12 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
       sequence_order: i + 1,
       stop_kind,
     }));
-    vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource) => {
-      const rows = resource === 'route_stops' ? stops : [];
-      return { rows, total: rows.length } as never;
-    });
+    const listComplete = dataSource.ui_list_resource_complete;
+    vi.spyOn(dataSource, 'ui_list_resource_complete').mockImplementation(async (resource, opts) =>
+      resource === 'route_stops'
+        ? ({ rows: stops, total: stops.length } as never)
+        : listComplete(resource, opts),
+    );
     renderWithProviders(
       <DispatchContextDrawer
         area="route"

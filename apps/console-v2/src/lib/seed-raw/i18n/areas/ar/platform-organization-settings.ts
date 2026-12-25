@@ -60,7 +60,7 @@ const messages = {
     websiteNeeded: 'أدخل عنوانًا يبدأ بـ \u2066https://\u2069',
     emailNeeded: 'أدخل بريدًا إلكترونيًا كاملًا.',
     domains: 'نطاقات البريد المسموح بها',
-    domainsPlaceholder: 'مثال: your-company.com',
+    domainsPlaceholder: 'مثال: example.com.',
     domainsHint: 'نطاق واحد في كل سطر. اتركه فارغًا للسماح بأي نطاق. يحتفظ من انضم سابقًا بوصوله.',
     domainsNeeded: 'أدخل النطاقات فقط، مثل example.com. الحد الأقصى 50.',
     anyDomain: 'يمكن دعوة الموظفين من أي بريد إلكتروني.',

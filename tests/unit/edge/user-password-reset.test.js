@@ -41,6 +41,7 @@ function load({ requestError = null, sendError = null, sendThrows = false, compl
   })((specifier) => {
     if (specifier.startsWith('npm:')) return { createClient };
     if (specifier === './_shared/mod.mjs') return {
+      logStructured: () => {},
       extractToken: (req) => req.headers.get('authorization')?.replace(/^Bearer /, '') || '',
       parseRequestBody: async (req) => ({ json: await req.json() }),
       readEnv: (key) => env[key] || '',

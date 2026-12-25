@@ -60,7 +60,7 @@ const messages = {
     websiteNeeded: 'Enter an address that starts with https://',
     emailNeeded: 'Enter a full email address.',
     domains: 'Allowed email domains',
-    domainsPlaceholder: 'Example: your-company.com',
+    domainsPlaceholder: 'Example: example.com.',
     domainsHint: 'One per line. Leave empty to allow any. People who already joined keep their access.',
     domainsNeeded: 'Enter domains only, such as example.com. The limit is 50.',
     anyDomain: 'Staff can be invited from any email address.',

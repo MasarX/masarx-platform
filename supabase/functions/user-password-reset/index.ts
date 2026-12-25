@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { extractToken, logStructured, parseRequestBody, readEnv } from "./_shared/mod.mjs";
 import { normalizeHostedRedirectUrl } from "./_shared/tenant_signup.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -107,7 +107,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     p_error_code: errorCode,
   });
   if (completeError) {
-    console.error("user-password-reset could not record the result", completeError.code);
+    logStructured("error", "user_password_reset_not_recorded", { error_code: completeError.code });
     return failure(502, "password_reset_not_recorded");
   }
 
