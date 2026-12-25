@@ -1,6 +1,7 @@
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server.node";
 import { within } from "@testing-library/react";
+import { DefaultAppFrame } from "../../apps/shared/app-default-frame";
 import { createRootLayout } from "../../apps/shared/app-layout";
 import { createUiServerClient } from "@masarx/api/server";
 import { getVerifiedAccessToken } from "@masarx/auth";
@@ -63,7 +64,7 @@ async function renderLayout(signedIn: boolean, email: string | null = "sender@ex
   jest.mocked(getVerifiedAccessToken).mockResolvedValue((signedIn
     ? { user: { id: "user-1" }, accessToken: "verified-test-token", error: null }
     : { user: null, accessToken: null, error: new Error("verified_access_token_required") }) as any);
-  const Layout = createRootLayout({ appKey: "portal", appBasePath: "", loadMessages: async () => ({}) });
+  const Layout = createRootLayout({ frame: DefaultAppFrame, appKey: "portal", appBasePath: "", loadMessages: async () => ({}) });
   const markup = renderToStaticMarkup(await Layout({ children: <section data-testid="page">Page content</section> }));
   const parsed = new DOMParser().parseFromString(markup, "text/html");
   const container = document.createElement("div");

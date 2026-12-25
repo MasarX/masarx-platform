@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Section } from "./section";
-import { AuthMfaSignIn, AuthSignIn } from "./auth-sign-in";
+import { AuthMfaSignIn, AuthSignIn } from "./auth-sign-in-lazy";
 import { isMfaRequired } from "./auth-assurance";
 import { ErrorReload } from "./error-reload";
 import { buildTestId } from "./test-ids";
