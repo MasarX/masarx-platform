@@ -147,6 +147,93 @@ SET LOCAL ROLE authenticated;
 SELECT is(pg_temp.review('new4', 'cancel', 'approved') #>> '{error,code}', 'shipment_status_not_allowed', 'a shipment that moved on is not cancelled');
 RESET ROLE;
 
+-- A closed request stays closed, and a staff comment on a failed approval is not the client's rejection reason.
+INSERT INTO ids (name) SELECT unnest(ARRAY['shut', 'void', 'busy', 'fail', 'secret']);
+INSERT INTO public.shipments (id, organization_id, client_id, sender_id, recipient_id, service_type, tracking_number, status, box_count, created_at)
+SELECT pg_temp.id(name), pg_temp.id('org'), pg_temp.id('client'), pg_temp.id('sender'), pg_temp.id('r'), 'delivery', 'PCR' || upper(name), 'pending', 1, now()
+  FROM unnest(ARRAY['shut', 'void', 'busy', 'fail', 'secret']) name;
+CREATE FUNCTION pg_temp.case_of(p_ship text) RETURNS uuid LANGUAGE sql SECURITY DEFINER AS $f$ SELECT id FROM public.support_cases WHERE resource_id = pg_temp.id(p_ship) $f$;
+CREATE FUNCTION pg_temp.ship_status(p_ship text) RETURNS text LANGUAGE sql SECURITY DEFINER AS $f$ SELECT status FROM public.shipments WHERE id = pg_temp.id(p_ship) $f$;
+SELECT pg_temp.act(pg_temp.id('u_sender'));
+SET LOCAL ROLE authenticated;
+SELECT ok((pg_temp.ask(ship, 'cancel', 'sender words')->>'ok')::boolean, 'a request to work with: ' || ship) FROM unnest(ARRAY['shut', 'void', 'busy', 'fail']) ship;
+RESET ROLE;
+SELECT pg_temp.act(pg_temp.id('u_client'));
+SET LOCAL ROLE authenticated;
+SELECT ok((pg_temp.ask('secret', 'cancel', 'private client words')->>'ok')::boolean, 'and one of the client');
+RESET ROLE;
+UPDATE public.support_cases SET status = 'canceled' WHERE id = pg_temp.case_of('void');
+UPDATE public.support_cases SET status = 'in_progress' WHERE id = pg_temp.case_of('busy');
+SELECT pg_temp.act(pg_temp.id('u_ops'));
+SET LOCAL ROLE authenticated;
+SELECT is(public.resolve_support_case_v1(jsonb_build_object('support_case_id', pg_temp.case_of('shut'), 'close', TRUE, 'resolution', 'client is on our watch list'))->>'status', 'closed', 'staff close a request without a decision');
+SELECT is(pg_temp.review(ship, 'cancel', decision) #>> '{error,code}', 'request_closed', format('a %s request cannot be %s', ship, decision))
+  FROM (VALUES ('shut', 'approved'), ('shut', 'rejected'), ('void', 'approved')) v(ship, decision);
+SELECT is(pg_temp.ship_status(ship), 'pending', ship || ' leaves the shipment as it was') FROM unnest(ARRAY['shut', 'void']) ship;
+RESET ROLE;
+SELECT is(public.public_tracking_apply_support_case_v1(jsonb_build_object('support_case_id', pg_temp.case_of('shut'))) #>> '{error,code}', 'request_closed', 'nor can it be applied directly');
+SELECT pg_temp.act(pg_temp.id('u_sender'));
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.kind('busy', 'cancel')->>'reason', 'request_already_pending', 'a request in progress is still pending for the sender');
+SELECT is(pg_temp.ask('busy', 'cancel', 'again') #>> '{error,code}', 'request_already_pending', 'so it cannot ask twice');
+RESET ROLE;
+SELECT pg_temp.act(pg_temp.id('u_ops'));
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.review('busy', 'cancel', 'approved')->>'outcome', 'applied', 'and staff can still approve it');
+SELECT is(public.resolve_support_case_v1(jsonb_build_object('support_case_id', pg_temp.case_of('busy'), 'close', TRUE, 'resolution', 'done'))->>'status', 'closed', 'closing it afterwards');
+SELECT is((SELECT jsonb_build_array(r->'ok', r->'outcome', r->'already_processed') FROM pg_temp.review('busy', 'cancel', 'approved') r), '[true, "applied", true]'::jsonb, 'keeps the answer that it was applied');
+RESET ROLE;
+UPDATE public.shipments SET status = 'in_transit' WHERE id = pg_temp.id('fail');
+SELECT pg_temp.act(pg_temp.id('u_ops'));
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.review('fail', 'cancel', 'approved', 'they always complain') #>> '{error,code}', 'shipment_status_not_allowed', 'an approval with a staff comment does not work');
+SELECT is(pg_temp.review('fail', 'cancel', 'rejected')->>'outcome', 'rejected', 'and the request is rejected without a reason');
+RESET ROLE;
+SELECT ok(EXISTS (SELECT 1 FROM public.support_case_events WHERE support_case_id = pg_temp.case_of('fail') AND event_type = 'apply_failed' AND payload->>'reason' = 'they always complain'), 'the comment stays in the staff history');
+
+-- What the client and the sender read of all this, through every way in.
+CREATE FUNCTION pg_temp.reads(p_resource text, p_case uuid) RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT api.ui_list_resource_v1(p_resource, jsonb_build_object('type', 'group', 'op', 'and', 'rules', jsonb_build_array(
+    jsonb_build_object('type', 'rule', 'key', 'support_case_id', 'op', 'eq', 'value', p_case))), 100, 0, NULL)->'items' $f$;
+CREATE FUNCTION pg_temp.everything() RETURNS text LANGUAGE sql AS $f$
+  SELECT concat_ws(' ', (SELECT jsonb_agg(to_jsonb(c)) FROM api.support_cases c), (SELECT jsonb_agg(to_jsonb(m)) FROM api.support_messages m),
+    (SELECT jsonb_agg(to_jsonb(e)) FROM api.support_case_events e), api.ui_list_resource_v1('support_cases', NULL, 100), api.ui_list_resource_v1('customer_shipment_changes', NULL, 100),
+    api.ui_list_resource_v1('support_case_events', NULL, 100), api.ui_list_resource_v1('support_messages', NULL, 100),
+    api.ui_list_resource_v1('support_case_directory', NULL, 100), api.ui_list_resource_v1('support_message_directory', NULL, 100)) $f$;
+UPDATE public.support_cases SET assigned_to = pg_temp.id('u_ops'), assigned_at = now(), tags = ARRAY['watch-tag'] WHERE id IN (pg_temp.case_of('shut'), pg_temp.case_of('secret'));
+SELECT pg_temp.act(pg_temp.id('u_sender'));
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT r - 'support_case_id' - 'created_at' - 'resolved_at' - 'requested_value' FROM jsonb_array_elements(api.shipment_change_request_status_v1(pg_temp.id('fail'))->'requests') r),
+  '{"request_type":"cancel","requested_by":"sender","state":"rejected"}'::jsonb, 'the staff comment is not given as the reason');
+SELECT ok(pg_temp.everything() ~ 'sender words', 'a sender reads its own requests');
+SELECT ok(pg_temp.everything() !~ 'private client words', 'but not its client''s reason');
+SELECT is((SELECT count(*) FROM api.support_cases WHERE id = pg_temp.case_of('secret')), 0::bigint, 'nor that request');
+SELECT is((SELECT count(*) FROM api.support_messages WHERE support_case_id = pg_temp.case_of('secret')) + (SELECT count(*) FROM api.support_case_events WHERE support_case_id = pg_temp.case_of('secret')), 0::bigint, 'nor its messages and events');
+SELECT is(api.ui_get_resource_v1('customer_shipment_changes', pg_temp.case_of('secret')), NULL, 'nor by its address');
+RESET ROLE;
+SELECT pg_temp.act(pg_temp.id('u_client'));
+SET LOCAL ROLE authenticated;
+SELECT ok(pg_temp.everything() ~ 'private client words' AND pg_temp.everything() ~ 'sender words', 'a client reads its own and its senders'' requests');
+SELECT is((SELECT jsonb_build_array(assigned_to, assigned_at, status_reason, tags) FROM api.support_cases WHERE id = pg_temp.case_of('shut')), '[null, null, null, []]'::jsonb, 'without who handles it, why it was closed and staff tags');
+SELECT is((SELECT count(*) FROM api.support_case_events WHERE payload <> '{}' OR actor_user_id NOT IN (pg_temp.id('u_client'))), 0::bigint, 'case events carry no payload and no staff user');
+SELECT ok(jsonb_array_length(pg_temp.reads('support_case_events', pg_temp.case_of('shut'))) >= 2, 'but the history itself is there');
+SELECT is((SELECT count(*) FROM public.support_case_tags), 0::bigint, 'tag history is for staff');
+SELECT is((api.ui_get_resource_v1('customer_shipment_changes', pg_temp.case_of('secret')) #>> '{metadata,notes}'), 'private client words', 'the change screen still has the client''s words');
+SELECT ok(api.ui_get_resource_v1('customer_shipment_changes', pg_temp.case_of('secret')) #> '{metadata}' ?& ARRAY['before_snapshot', 'requested_snapshot', 'current_snapshot', 'changed_fields'], 'and the values it compares');
+RESET ROLE;
+SELECT pg_temp.act(pg_temp.id('u_client'));
+SET LOCAL ROLE authenticated;
+SELECT ok(pg_temp.everything() !~ concat_ws('|', pg_temp.id('u_ops'), 'watch list', 'always complain', 'watch-tag', 'review_task', 'policy_versions'), 'a client finds no staff detail anywhere');
+RESET ROLE;
+SELECT pg_temp.act(pg_temp.id('u_sender'));
+SET LOCAL ROLE authenticated;
+SELECT ok(pg_temp.everything() !~ concat_ws('|', pg_temp.id('u_ops'), 'watch list', 'always complain', 'watch-tag', 'review_task', 'policy_versions'), 'a sender finds no staff detail anywhere');
+RESET ROLE;
+SELECT pg_temp.act(pg_temp.id('u_ops'));
+SET LOCAL ROLE authenticated;
+SELECT ok(pg_temp.everything() ~ 'watch list' AND pg_temp.everything() ~ 'watch-tag' AND pg_temp.everything() ~ pg_temp.id('u_ops')::text AND pg_temp.everything() ~ 'private client words', 'staff read all of it as before');
+RESET ROLE;
+
 -- Tenant policy off.
 DO $off$
 DECLARE v_policy jsonb;

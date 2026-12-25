@@ -28,6 +28,7 @@ import {
   trackingOf,
   useRequestWords,
 } from "./requests";
+import { FileField, OpenFile, readFiles, useFileError } from "./files";
 
 /** One request on its own address. */
 export function RequestPage({ id }: { id: string }) {
@@ -109,27 +110,49 @@ export function Conversation({ row }: { row: Row }) {
     queryKey: key,
     queryFn: () => readMessages(createUiClient(), id),
   });
+  const files = useQuery({
+    queryKey: ["portal-support-files", id],
+    queryFn: () => readFiles(createUiClient(), id),
+  });
+  const fileError = useFileError();
   const [body, setBody] = React.useState("");
+  const [file, setFile] = React.useState<File | null>(null);
+  /** The same text and file keep their key, so sending them again after an unclear answer adds them once. */
+  const [fileKey, setFileKey] = React.useState(() => crypto.randomUUID());
   const [sending, setSending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
   const send = async (event: React.FormEvent) => {
     event.preventDefault();
     const words = body.trim();
-    if (!words || sending) return setError(words ? null : t("reply.empty"));
+    if (sending) return;
+    if (!words && !file) return setError(t("reply.empty"));
     setSending(true);
     setError(null);
     try {
-      await sendMessage(createUiClient(), {
-        caseId: id,
-        body: words,
-        inbound: own,
-        known: messages.data?.length ?? 0,
-      });
+      if (file)
+        await createUiClient().sendSupportCaseFile({
+          caseId: id,
+          file,
+          body: words,
+          idempotencyKey: fileKey,
+        });
+      else
+        await sendMessage(createUiClient(), {
+          caseId: id,
+          body: words,
+          inbound: own,
+          known: messages.data?.length ?? 0,
+        });
       setBody("");
-      await queries.invalidateQueries({ queryKey: key });
+      setFile(null);
+      setFileKey(crypto.randomUUID());
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: key }),
+        queries.invalidateQueries({ queryKey: ["portal-support-files", id] }),
+      ]);
     } catch (cause) {
-      setError(formatUiError(cause, t("reply.failed")));
+      setError(fileError(cause, t("reply.failed")));
     } finally {
       setSending(false);
     }
@@ -174,6 +197,9 @@ export function Conversation({ row }: { row: Row }) {
         <ol className="flex flex-col gap-3">
           {messages.data.map((message) => {
             const mine = (message.direction === "inbound") === own;
+            const sent = (files.data ?? []).filter(
+              (item) => item.message_id === text(message.id),
+            );
             return (
               <li
                 key={text(message.id)}
@@ -187,9 +213,14 @@ export function Conversation({ row }: { row: Row }) {
                 <div className="text-[13px] font-medium">
                   {t(mine ? "you" : own ? "them" : "customer")}
                 </div>
-                <p dir="auto" className="whitespace-pre-wrap break-words">
-                  {text(message.body) || t("noText")}
-                </p>
+                {text(message.body) || !sent.length ? (
+                  <p dir="auto" className="whitespace-pre-wrap break-words">
+                    {text(message.body) || t("noText")}
+                  </p>
+                ) : null}
+                {sent.map((item) => (
+                  <OpenFile key={item.message_id} file={item} />
+                ))}
                 <time
                   dateTime={text(message.created_at)}
                   className="text-xs opacity-90"
@@ -203,6 +234,20 @@ export function Conversation({ row }: { row: Row }) {
       ) : (
         <p className="text-ui-muted">{t("noMessages")}</p>
       )}
+      {files.error ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="alert" className="min-w-0 flex-1">
+            {t("files.loadFailed")}
+          </p>
+          <ActionButton
+            size="sm"
+            icon="refresh"
+            onClick={() => void files.refetch()}
+          >
+            {kit("retry")}
+          </ActionButton>
+        </div>
+      ) : null}
       {over ? (
         <Notice
           tone="neutral"
@@ -229,9 +274,21 @@ export function Conversation({ row }: { row: Row }) {
               dir="auto"
               className={cn(fieldClasses, "py-2")}
               value={body}
-              onChange={(event) => setBody(event.target.value)}
+              onChange={(event) => {
+                setBody(event.target.value);
+                setFileKey(crypto.randomUUID());
+              }}
             />
           </Field>
+          <FileField
+            id={`reply-file-${id}`}
+            file={file}
+            disabled={sending}
+            onPick={(next) => {
+              setFile(next);
+              setFileKey(crypto.randomUUID());
+            }}
+          />
           <div className="flex justify-end">
             <ActionButton
               type="submit"

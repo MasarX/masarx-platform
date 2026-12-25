@@ -132,7 +132,7 @@ export function CashList() {
           error: list.data ? null : list.error,
           onRetry: () => void list.refetch(),
         }}
-        rowId={(row) => text(row.shipment_id)}
+        rowId={(row) => `${text(row.shipment_id)}:${text(row.currency)}`}
         title={name}
         status={status}
         sub={(row) => format.money(row.collected ?? row.expected, row.currency)}

@@ -225,6 +225,18 @@ export function createUiClientFromSupabase(
       testRequest: (payload: Record<string, unknown>) => invokeEdgeJson<import("./index").StudioTestSubmission>({ functionName: "integration-plugin-studio", action: "test_request", payload }),
       testStatus: (payload: Record<string, unknown>) => invokeEdgeJson<import("./index").StudioTestStatus>({ functionName: "integration-plugin-studio", action: "test_status", payload }),
     },
+    /** Sends one file to a support case as a message. A refusal rejects with its code as the message. */
+    sendSupportCaseFile: (input: { caseId: string; file: File; body?: string; internal?: boolean; idempotencyKey: string }) => {
+      const form = new FormData();
+      form.set("support_case_id", input.caseId);
+      form.set("idempotency_key", input.idempotencyKey);
+      form.set("body", input.body ?? "");
+      form.set("internal", input.internal ? "true" : "false");
+      form.set("file", input.file, input.file.name);
+      return invokeEdgeJson<{ ok: true; replayed: boolean; support_message_id: string }>({
+        functionName: "support-case-files", action: "send", body: form,
+      });
+    },
     organizationProfile: {
       read: (organizationId: string) => invokeEdgeJson<OrganizationProfileResult>({
         functionName: "organization-profile", action: "read", payload: { organization_id: organizationId },

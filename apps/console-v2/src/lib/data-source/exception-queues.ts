@@ -277,6 +277,7 @@ export const STOP_REFUSALS = [
   'shipment_return_already_open',
   'shipment_return_already_completed',
   'operation_not_finished',
+  'request_closed',
 ] as const;
 
 const REFUSALS: Array<[RegExp, string]> = [

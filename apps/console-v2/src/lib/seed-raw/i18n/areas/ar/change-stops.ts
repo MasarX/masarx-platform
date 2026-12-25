@@ -20,6 +20,7 @@ const messages = {
       shipment_return_already_open: 'لهذه الشحنة إرجاع مفتوح بالفعل.',
       shipment_return_already_completed: 'أُرجعت هذه الشحنة من قبل.',
       operation_not_finished: 'لم يكتمل التغيير بعد. ما زال الطلب مفتوحًا، حاول بعد قليل.',
+      request_closed: 'أُغلق هذا الطلب دون قرار، فلا يمكن البت فيه الآن.',
     },
   },
 };

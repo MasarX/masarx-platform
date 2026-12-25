@@ -85,6 +85,114 @@ describe("a support request", () => {
     });
   const send = () => screen.findByTestId("portal-support-request-submit");
 
+  const photo = () => new File(["x"], "damage.png", { type: "image/png" });
+
+  it("sends the details together with a file, and says why a file is refused", async () => {
+    const rpc = jest.fn(async (name: string) =>
+      name === "create_support_case_v1" ? { support_case_id: CASE } : {},
+    );
+    server(rpc);
+    const sendSupportCaseFile = jest
+      .fn()
+      .mockRejectedValueOnce(new Error("support_file_limit_reached"))
+      .mockResolvedValue({ ok: true });
+    Object.assign(mockedClient(), { sendSupportCaseFile });
+    await show(<NewRequest shipmentId={null} />);
+    const user = userEvent.setup({ applyAccept: false });
+    await user.click(
+      screen.getByRole("radio", { name: "Damaged or missing item" }),
+    );
+    await user.type(screen.getByLabelText(/^What happened/), "Box is torn");
+    const field = screen.getByLabelText(/^Attach a file/);
+    await user.upload(
+      field,
+      new File(["x"], "page.html", { type: "text/html" }),
+    );
+    expect(
+      screen.getByText("Only JPG, PNG and PDF files can be attached."),
+    ).toBeInTheDocument();
+    await user.upload(field, photo());
+    await user.click(await send());
+    expect(
+      await screen.findByText(/already has as many files/),
+    ).toBeInTheDocument();
+    await user.click(await send());
+    await waitFor(() =>
+      expect(mockPush).toHaveBeenCalledWith(`/help/requests?id=${CASE}`),
+    );
+    const [first, second] = sendSupportCaseFile.mock.calls.map(
+      ([input]) => input,
+    );
+    expect(first).toMatchObject({ caseId: CASE, body: "Box is torn" });
+    expect(first.file.name).toBe("damage.png");
+    expect(second.idempotencyKey).toBe(first.idempotencyKey);
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual([
+      "create_support_case_v1",
+    ]);
+  });
+
+  it.each([
+    ["en" as const, "Attach a file", "Send"],
+    ["ar" as const, "إرفاق ملف", "إرسال"],
+  ])(
+    "shows a message's file and answers with a file alone (%s)",
+    async (locale, label, button) => {
+      const sendSupportCaseFile = jest.fn().mockResolvedValue({ ok: true });
+      mockedClient.mockReturnValue({
+        rpc: jest.fn(async (name: string) =>
+          name === "support_case_files_v1"
+            ? [{ message_id: "m1", file_name: "reply.pdf" }]
+            : {},
+        ),
+        sendSupportCaseFile,
+        getResource: jest
+          .fn()
+          .mockResolvedValue({ id: CASE, status: "open", subject: "Box" }),
+        listResource: jest.fn().mockResolvedValue({
+          items: [
+            { id: "m1", direction: "outbound", body: null },
+            { id: "m2", direction: "inbound", body: "Hello" },
+          ],
+          total: 2,
+        }),
+      });
+      const fetchMock = jest.fn<Promise<unknown>, [string]>(async () => ({
+        json: async () => ({ urls: [] }),
+      }));
+      const original = globalThis.fetch;
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const close = jest.fn();
+      const open = jest
+        .spyOn(window, "open")
+        .mockReturnValue({ close, location: {} } as unknown as Window);
+      try {
+        await show(<RequestPage id={CASE} />, { locale });
+        const user = userEvent.setup();
+        const file = await screen.findByRole("button", { name: /reply\.pdf/ });
+        expect(screen.getAllByRole("listitem")[1]).not.toContainElement(file);
+        await user.click(file);
+        expect(await screen.findByRole("alert")).toBeInTheDocument();
+        expect(fetchMock.mock.calls[0]![0]).toBe(
+          "/api/resource-download?resource=support_case_file&ids=m1",
+        );
+        expect(close).toHaveBeenCalled();
+        await user.upload(
+          screen.getByLabelText(new RegExp(`^${label}`)),
+          photo(),
+        );
+        await user.click(screen.getByRole("button", { name: button }));
+        await waitFor(() =>
+          expect(sendSupportCaseFile).toHaveBeenCalledWith(
+            expect.objectContaining({ caseId: CASE, body: "" }),
+          ),
+        );
+      } finally {
+        open.mockRestore();
+        globalThis.fetch = original;
+      }
+    },
+  );
+
   it("names the sender's client and the shipment, then sends the details", async () => {
     const rpc = jest.fn(async (name: string) =>
       name === "create_support_case_v1" ? { support_case_id: CASE } : {},
@@ -197,26 +305,22 @@ describe("a support request", () => {
     const rpc = jest.fn().mockResolvedValue({});
     mockedClient.mockReturnValue({
       rpc,
-      getResource: jest
-        .fn()
-        .mockResolvedValue({
-          id: CASE,
-          subject: "Late",
-          status: "in_progress",
-        }),
-      listResource: jest
-        .fn()
-        .mockResolvedValue({
-          items: [
-            {
-              id: "m1",
-              direction: "outbound",
-              body: "Checking",
-              created_at: "2026-12-20T09:00:00Z",
-            },
-          ],
-          total: 1,
-        }),
+      getResource: jest.fn().mockResolvedValue({
+        id: CASE,
+        subject: "Late",
+        status: "in_progress",
+      }),
+      listResource: jest.fn().mockResolvedValue({
+        items: [
+          {
+            id: "m1",
+            direction: "outbound",
+            body: "Checking",
+            created_at: "2026-12-20T09:00:00Z",
+          },
+        ],
+        total: 1,
+      }),
     });
     await show(<RequestPage id={CASE} />, { locale: "ar" });
     const user = userEvent.setup();

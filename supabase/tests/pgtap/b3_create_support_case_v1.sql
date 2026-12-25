@@ -4,7 +4,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(4);
+SELECT plan(5);
 
 DO $$
 DECLARE
@@ -94,12 +94,28 @@ SELECT is(
     jsonb_build_object(
       'organization_id', current_setting('test.b3_org_a')::uuid,
       'client_id', current_setting('test.b3_client_a')::uuid,
-      'subject', 'B3 idem',
+      'subject', 'B3 test case',
+      'priority', 'high',
+      'channel', 'email',
+      'sla_minutes', 60,
       'idempotency_key', 'b3-create-test-1'
     )
   )->>'already_processed')::boolean,
   TRUE,
   'create_support_case_v1 short-circuits when idempotency_key already used'
+);
+SELECT throws_ok(
+  $$ SELECT public.create_support_case_v1(
+       jsonb_build_object(
+         'organization_id', current_setting('test.b3_org_a')::uuid,
+         'client_id', current_setting('test.b3_client_a')::uuid,
+         'subject', 'B3 other content',
+         'idempotency_key', 'b3-create-test-1'
+       )
+     ) $$,
+  '23505',
+  'create_support_case_v1: idempotency_key_conflict',
+  'the same key with other content is refused, not answered with the first case'
 );
 RESET ROLE;
 

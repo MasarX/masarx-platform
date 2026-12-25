@@ -110,7 +110,7 @@ SELECT ok(api.client_cash_list_v1()::text !~ 'driver|branch|finance_event', 'cas
 SELECT is((SELECT array_agg((i->>'id')::uuid ORDER BY i->>'id') FROM jsonb_array_elements(api.client_statements_list_v1()->'items') i),
   (SELECT array_agg(id ORDER BY id::text) FROM ids WHERE name IN ('st_posted', 'st_approved', 'st_sender')), 'a client sees approved and posted statements of its own, not open, branch or other ones');
 SELECT is(pg_temp.item(api.client_statements_list_v1(), 'id', pg_temp.id('st_posted')::text)->'amounts',
-  '[{"currency":"SAR","collected":90,"adjustments":5,"fees":10,"paid":85}]'::jsonb, 'statement amounts leave out another client''s shipment and cash custody moves');
+  '[{"currency":"SAR","collected":90,"adjustments":5,"fees":10,"refunds":null,"paid":85}]'::jsonb, 'statement amounts leave out another client''s shipment and cash custody moves');
 SELECT is(api.client_statement_get_v1(pg_temp.id('st_posted')) #> '{statement,line_total}', '4'::jsonb, 'statement lines are the client''s own');
 SELECT ok(api.client_statement_get_v1(pg_temp.id('st_posted'))::text !~ 'PCMOTHER|cod_handover', 'no line names another client''s shipment');
 SELECT is(api.client_statement_get_v1(pg_temp.id(name)) #>> '{error,code}', 'statement_not_found', name || ' is not found')
@@ -128,6 +128,85 @@ SELECT is((SELECT count(*) FROM public.billing_invoice_lines WHERE invoice_id = 
 SELECT is((SELECT count(*) FROM public.settlement_batches), 0::bigint, 'the settlement table stays closed to a client');
 SELECT throws_ok('SELECT 1 FROM public.finance_events', '42501', NULL, 'and so do finance events');
 SELECT ok(NOT public.user_has_capability_v1('cod.read') AND NOT public.user_has_capability_v1('settlements.read') AND NOT public.user_has_capability_v1('billing.read'), 'the client role has no staff finance capability');
+RESET ROLE;
+
+-- Reversals, transfers, refunds, other currencies and cash batches without a payout.
+INSERT INTO ids (name) SELECT unnest(ARRAY['m_fee', 'm_batch', 'm_rev', 'm_undone', 'm_usd', 'mt_paid', 'mt_batch', 'mt_batch_paid', 'mt_undone', 'mt_pair']);
+INSERT INTO public.shipments (id, organization_id, client_id, sender_id, service_type, tracking_number, status, cod_amount, cod_currency)
+SELECT pg_temp.id(name), pg_temp.id('org'), pg_temp.id('client'), pg_temp.id('sibling'), 'delivery', 'MX' || upper(name), 'delivered', 40, 'SAR'
+  FROM unnest(ARRAY['m_fee', 'm_batch', 'm_rev', 'm_undone', 'm_usd']) name;
+INSERT INTO public.shipment_actions (organization_id, client_id, shipment_id, action_type, action_category, action_data, "timestamp")
+SELECT s.organization_id, s.client_id, s.id, 'delivery_complete', 'operational', '{"delivery_completion":{"payment_collection":{"expected_amount":40,"collected_amount":40,"currency":"SAR","outcome":"collected"}}}', now()
+  FROM public.shipments s WHERE s.tracking_number LIKE 'MXM%';
+INSERT INTO public.settlement_batches (id, organization_id, kind, scope_type, client_id, status, window_start_at, window_end_at)
+SELECT pg_temp.id(v.name), pg_temp.id('org'), v.kind, 'client_cycle', pg_temp.id('client'), 'posted', now() - interval '7 days', now()
+  FROM (VALUES ('mt_paid', 'payout'), ('mt_batch', 'cod'), ('mt_batch_paid', 'cod'), ('mt_undone', 'payout'), ('mt_pair', 'payout')) v(name, kind);
+CREATE TEMP TABLE more (name text, id uuid DEFAULT gen_random_uuid(), event_type text, direction text DEFAULT 'credit', amount numeric, currency text DEFAULT 'SAR',
+  account_type text DEFAULT 'client', account text, subject_type text, subject text, metadata jsonb DEFAULT '{}', statement text);
+INSERT INTO more (name, event_type, amount, subject_type, subject, metadata, statement) VALUES
+  ('fee', 'fee', 3, 'shipment', 'm_fee', '{}', 'mt_paid'),
+  ('batch', 'cod_collected', 40, 'shipment', 'm_batch', '{}', 'mt_batch'),
+  ('rev', 'cod_collected', 40, 'shipment', 'm_rev', '{}', 'mt_batch_paid'),
+  ('rev_fix', 'adjustment', 5, 'shipment', 'm_rev', '{"adjustment_type":"cod_collected_amount","adjustment_amount":"-5"}', 'mt_batch_paid'),
+  ('rev_pay', 'payout', 40, 'settlement_batch', 'mt_batch_paid', '{}', 'mt_batch_paid'),
+  ('undone', 'cod_collected', 40, 'shipment', 'm_undone', '{}', 'mt_undone'),
+  ('undone_pay', 'payout', 40, 'settlement_batch', 'mt_undone', '{}', 'mt_undone');
+INSERT INTO more (name, event_type, amount, currency, subject_type, subject, metadata) VALUES
+  ('usd', 'adjustment', 7, 'USD', 'shipment', 'm_usd', '{"adjustment_type":"cod_collected_amount","adjustment_amount":"7"}');
+INSERT INTO more (name, event_type, direction, amount, account_type, account, subject_type, subject, metadata, statement)
+SELECT kind || side, kind, CASE side WHEN 'from' THEN 'out' ELSE 'in' END, amount, account, CASE account WHEN 'client' THEN 'client' ELSE 'org' END, 'settlement_batch', 'mt_pair',
+       jsonb_build_object('transfer_id', kind, 'side', side), 'mt_pair'
+  FROM (VALUES ('payout', 'from', 60, 'company'), ('payout', 'to', 60, 'client'), ('fee', 'from', 4, 'client'), ('fee', 'to', 4, 'company'),
+               ('refund', 'from', 9, 'company'), ('refund', 'to', 9, 'client')) v(kind, side, amount, account);
+-- What ui_reverse_finance_event_v1 writes: same amount and metadata, other direction, attached to the same statements.
+INSERT INTO more (name, event_type, direction, amount, account_type, account, subject_type, subject, metadata, statement)
+SELECT 'x_' || name, 'adjustment', 'debit', amount, account_type, account, subject_type, subject,
+       metadata || jsonb_build_object('reversal', true, 'reverses_finance_event_id', id, 'original_event_type', event_type), statement
+  FROM more WHERE name IN ('rev_fix', 'undone_pay', 'feefrom', 'feeto');
+INSERT INTO public.finance_events (id, organization_id, event_type, direction, amount, currency, account_type, account_id, subject_type, subject_id, metadata, occurred_at)
+SELECT id, pg_temp.id('org'), event_type, direction, amount, currency, account_type, pg_temp.id(account), subject_type, pg_temp.id(subject), metadata, now() FROM more;
+INSERT INTO public.settlement_batch_finance_events (settlement_batch_id, organization_id, finance_event_id, finance_occurred_at)
+SELECT pg_temp.id(statement), pg_temp.id('org'), id, now() FROM more WHERE statement IS NOT NULL;
+
+CREATE FUNCTION pg_temp.cash(p_tracking text) RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT jsonb_agg(jsonb_build_array(i->'currency', i->'expected', i->'collected', i->'state') ORDER BY i->>'currency')
+    FROM jsonb_array_elements(api.client_cash_list_v1(jsonb_build_object('search', p_tracking))->'items') i $f$;
+SELECT pg_temp.act(pg_temp.id('u_client'));
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.cash('MXM_FEE'), '[["SAR", 40, 40, "collected"]]'::jsonb, 'a fee about the shipment on a paid statement does not pay its cash');
+SELECT is(pg_temp.cash('MXM_BATCH'), '[["SAR", 40, 40, "collected"]]'::jsonb, 'nor does a posted cash batch without a payout');
+SELECT is(pg_temp.cash('MXM_REV'), '[["SAR", 40, 40, "paid_out"]]'::jsonb, 'a cash batch with a payout does, and a reversed correction is gone, not doubled');
+SELECT is(pg_temp.cash('MXM_UNDONE'), '[["SAR", 40, 40, "collected"]]'::jsonb, 'a reversed payout leaves the cash unpaid');
+SELECT is(pg_temp.cash('MXM_USD'), '[["SAR", 40, 40, "collected"], ["USD", 0, 7, "difference"]]'::jsonb, 'a correction in another currency keeps its own currency');
+SELECT is((SELECT i FROM jsonb_array_elements(api.client_cash_list_v1()->'summary') i WHERE i->>'currency' = 'USD'),
+  '{"currency":"USD","awaiting":0,"collected":7,"paid_out":0,"not_paid_out":7}'::jsonb, 'and its own total');
+SELECT is((SELECT jsonb_build_array(i->'amounts', i->'paid_out') FROM pg_temp.item(api.client_statements_list_v1(), 'id', pg_temp.id(v.statement)::text) i), v.expected::jsonb, v.what)
+  FROM (VALUES
+    ('mt_batch_paid', '[[{"currency":"SAR","collected":40,"adjustments":0,"fees":null,"refunds":null,"paid":40}], true]', 'a reversed correction adds up to nothing'),
+    ('mt_undone', '[[{"currency":"SAR","collected":40,"adjustments":null,"fees":null,"refunds":null,"paid":0}], false]', 'a reversed payout is taken off the paid amount'),
+    ('mt_batch', '[[{"currency":"SAR","collected":40,"adjustments":null,"fees":null,"refunds":null,"paid":null}], false]', 'a cash batch without a payout is not paid'),
+    ('mt_pair', '[[{"currency":"SAR","collected":null,"adjustments":null,"fees":0,"refunds":9,"paid":60}], true]', 'each transfer counts once, refunds have a total, and a reversed fee is taken off')
+  ) v(statement, expected, what);
+SELECT is(api.client_statement_get_v1(pg_temp.id('mt_pair')) #> '{statement,amounts}', pg_temp.item(api.client_statements_list_v1(), 'id', pg_temp.id('mt_pair')::text)->'amounts', 'the statement page has the same amounts');
+SELECT is(api.client_statement_get_v1(pg_temp.id('mt_undone')) #> '{statement,paid_out}', 'false'::jsonb, 'and the same paid answer');
+SELECT is((SELECT string_agg(concat_ws(' ', l->>'kind', l->>'amount', l->>'is_reversal'), ', ' ORDER BY l->>'kind', (l->>'amount')::numeric)
+    FROM jsonb_array_elements(api.client_statement_get_v1(pg_temp.id('mt_pair')) #> '{statement,lines}') l),
+  'fee -4 true, fee 4 false, payout 60 false, refund 9 false', 'its lines show one side of each transfer, and the reversal as such');
+RESET ROLE;
+
+-- A reversed collection.
+WITH original AS (
+  SELECT * FROM more WHERE name = 'batch'
+), reversal AS (
+  INSERT INTO public.finance_events (organization_id, event_type, direction, amount, currency, account_type, subject_type, subject_id, metadata, occurred_at)
+  SELECT pg_temp.id('org'), 'adjustment', 'debit', amount, currency, account_type, subject_type, pg_temp.id(subject),
+         jsonb_build_object('reverses_finance_event_id', id, 'original_event_type', event_type), now() FROM original RETURNING id, occurred_at
+)
+INSERT INTO public.settlement_batch_finance_events (settlement_batch_id, organization_id, finance_event_id, finance_occurred_at)
+SELECT pg_temp.id('mt_batch'), pg_temp.id('org'), id, occurred_at FROM reversal;
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.cash('MXM_BATCH'), '[["SAR", 40, 0, "difference"]]'::jsonb, 'a reversed collection is taken off the collected amount');
+SELECT is(pg_temp.item(api.client_statements_list_v1(), 'id', pg_temp.id('mt_batch')::text) #> '{amounts,0,collected}', '0'::jsonb, 'and off its statement');
 RESET ROLE;
 
 -- Sender.

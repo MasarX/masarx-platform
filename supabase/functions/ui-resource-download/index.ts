@@ -17,6 +17,20 @@ type DownloadResult = {
   path: string;
 };
 
+// Private files with their own server check: the function answers only when the caller may read that file.
+const CHECKED_FILES: Record<string, { rpc: string; idParam: string; unavailable: string; failed: string; maxSeconds: number }> = {
+  // Identity and vehicle papers drivers send from the app, for the reviewer.
+  driver_kyc_file: {
+    rpc: "ui_get_driver_kyc_file_v1", idParam: "p_submission_id",
+    unavailable: "Driver paper is unavailable.", failed: "Driver paper could not be opened.", maxSeconds: 3600,
+  },
+  // Files on support cases. The id is the message that carries the file.
+  support_case_file: {
+    rpc: "ui_get_support_case_file_v1", idParam: "p_message_id",
+    unavailable: "Support file is unavailable.", failed: "Support file could not be opened.", maxSeconds: 120,
+  },
+};
+
 type WorkflowOutputStatus = {
   organization_id?: unknown;
   output_url?: unknown;
@@ -258,27 +272,25 @@ Deno.serve(async (req: Request) => {
     }, corsHeaders);
   }
 
-  // Identity and vehicle papers drivers send from the app. The function checks the reviewer's access.
-  if (resource === "driver_kyc_file") {
-    const { data: kycFile, error: kycFileError } = await userClient.rpc("ui_get_driver_kyc_file_v1", {
-      p_submission_id: id,
-    });
-    const kycRecord = asRecord(Array.isArray(kycFile) ? kycFile[0] : kycFile);
-    const kycBucket = getString(kycRecord?.storage_bucket);
-    const kycPath = canonicalStorageKey(kycRecord?.storage_key, kycRecord?.organization_id);
-    if (kycFileError || !isStorageBucketId(kycBucket) || !kycPath) {
-      return withCorsJson(404, { error: "Driver paper is unavailable." }, corsHeaders);
+  const checkedFile = Object.hasOwn(CHECKED_FILES, resource) ? CHECKED_FILES[resource] : null;
+  if (checkedFile) {
+    const { data: fileData, error: fileError } = await userClient.rpc(checkedFile.rpc, { [checkedFile.idParam]: id });
+    const fileRecord = asRecord(Array.isArray(fileData) ? fileData[0] : fileData);
+    const fileBucket = getString(fileRecord?.storage_bucket);
+    const filePath = canonicalStorageKey(fileRecord?.storage_key, fileRecord?.organization_id);
+    if (fileError || !isStorageBucketId(fileBucket) || !filePath) {
+      return withCorsJson(404, { error: checkedFile.unavailable }, corsHeaders);
     }
     const { data: signedData, error: signedError } = await serviceClient.storage
-      .from(kycBucket)
-      .createSignedUrls([kycPath], expiresSeconds);
+      .from(fileBucket)
+      .createSignedUrls([filePath], Math.min(expiresSeconds, checkedFile.maxSeconds));
     const signedUrl = getString(asRecord(signedData?.[0])?.signedUrl);
     if (signedError || !signedUrl) {
-      return withCorsJson(502, { error: "Driver paper could not be opened." }, corsHeaders);
+      return withCorsJson(502, { error: checkedFile.failed }, corsHeaders);
     }
     return withCorsJson(200, {
       url: publicStorageUrl(signedUrl),
-      mime_type: getString(kycRecord?.mime_type) || null,
+      mime_type: getString(fileRecord?.mime_type) || null,
     }, corsHeaders);
   }
 
