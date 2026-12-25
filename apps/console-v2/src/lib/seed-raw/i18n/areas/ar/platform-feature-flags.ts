@@ -22,7 +22,7 @@ const messages: CatalogShape<typeof English> = {
       everyone: 'الجميع',
       percent: '{percent} من المنشآت',
       group: 'مجموعة {group} {percent}',
-      groups: '{group} × {count}',
+      groups: 'مجموعات {group}: {count}',
     },
     done: {
       targetingSaved: 'تم حفظ من يحصل عليها · {name}',
