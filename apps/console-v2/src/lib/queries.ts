@@ -3662,6 +3662,7 @@ export function useOpenMarketplaceDispute() {
       await Promise.all([
         refreshListQueries(qc, ['marketplace_disputes', 'dispute_directory']),
         refreshCompleteListQueries(qc, ['marketplace_disputes', 'dispute_directory']),
+        qc.invalidateQueries({ queryKey: ['marketplace_contract_room'] }),
       ]);
     },
   });

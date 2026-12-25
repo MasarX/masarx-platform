@@ -76,6 +76,7 @@ export * from './network-branches.js';
 // Object.assign(seed.lookups, ...) at import time so DataTable lookup chips
 // resolve consistently with the rest of the surface.
 export * from './network-marketplace.js';
+export * from './marketplace-contracts.js';
 // Wave 2 (CLAIM-FINANCE-BILLING) — operator billing/invoices surface
 // (billing_invoices / billing_invoice_lines / billing_invoice_events /
 // subscriptions / subscription_events / usage_events / commercial_agreements /
@@ -311,6 +312,8 @@ export const dev_roles = [
       // access_control_policy_core grants on public.marketplace_offers /
       // marketplace_awards / marketplace_contracts / marketplace_requests.
       'marketplace.read', 'marketplace.write',
+      'marketplace_contracts.read', 'marketplace_contracts.write', 'marketplace_work_packages.read',
+      'marketplace_disputes.read', 'marketplace_disputes.write',
       // Phase D5 — ops_admin owns the marketplace participant pre-approval
       // queue review (`/network/participant-applications`). Mirrors the
       // canonical resource registry capability split at

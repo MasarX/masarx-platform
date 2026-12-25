@@ -73,8 +73,10 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow } from '@/lib/api';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { readUrlParam, useUrlSource } from '@/lib/url-params';
+import { readFocusParam, readUrlParam, useUrlSource } from '@/lib/url-params';
 import { DATE_ONLY, NetworkChip, TrendLine, ViewTabs, useNetworkLabel, useOpenFocusedRow } from './_network-labels';
+import { ContractRoom } from './_marketplace-contracts/contract-room';
+import { SettlementsTab } from './_marketplace-contracts/settlements-tab';
 
 // ────────── Domain row shapes ──────────
 //
@@ -772,7 +774,7 @@ function actionNotAllowed(category: string, status: string | undefined, action: 
   return Array.isArray(allowed) && !allowed.includes(action);
 }
 
-const TABS = ['offers', 'awards', 'contracts', 'requests', 'reputation', 'events'] as const;
+const TABS = ['offers', 'awards', 'contracts', 'settlements', 'requests', 'reputation', 'events'] as const;
 type TabId = (typeof TABS)[number];
 
 // Catalog keys for the tab labels; resolved with `t` at render.
@@ -780,6 +782,7 @@ const TAB_LABEL_KEYS: Record<TabId, string> = {
   offers: 'marketplace.tabs.offers',
   awards: 'marketplace.tabs.awards',
   contracts: 'marketplace.tabs.contracts',
+  settlements: 'marketplaceContracts.settlements.tab',
   requests: 'marketplace.tabs.requests',
   reputation: 'marketplace.tabs.reputation',
   events: 'marketplace.tabs.events',
@@ -834,7 +837,9 @@ export function MarketplaceModule() {
   const contractExpiryWarnDays = marketplaceHealthThresholds?.contract_expiry_warn_days ?? null;
 
   const [activeTab, setActiveTab] = useState<TabId>('offers');
-  const urlTab = readUrlParam('tab', useUrlSource());
+  const urlSource = useUrlSource();
+  const urlTab = readUrlParam('tab', urlSource);
+  const focusId = readFocusParam(urlSource);
   const [appliedUrlTab, setAppliedUrlTab] = useState<string | null>(null);
   if (urlTab !== appliedUrlTab) {
     setAppliedUrlTab(urlTab);
@@ -1633,7 +1638,7 @@ export function MarketplaceModule() {
     );
 
     modal.open({
-      title: fill(t('marketplace.dispute.modalTitle'), { id: contractNoOf(c) || c.id }),
+      title: fill(t('marketplace.dispute.modalTitle'), { id: contractTitle(c) }),
       body,
       footer: (
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
@@ -1642,14 +1647,14 @@ export function MarketplaceModule() {
             label={t('marketplace.action.openDispute')}
             iconName="alert"
             kind="primary"
-            capability={CAP.MARKETPLACE_WRITE}
+            capability={CAP.MARKETPLACE_DISPUTES_WRITE}
             disabled={openDisputeMut.isPending}
             onClick={() => {
               openDisputeMut
                 .mutateAsync({
                   contract_id: c.id,
                   category,
-                  title: title || fill(t('marketplace.dispute.defaultTitle'), { id: contractNoOf(c) || c.id }),
+                  title: title || fill(t('marketplace.dispute.defaultTitle'), { id: contractTitle(c) }),
                   description: description || t('marketplace.dispute.defaultDescription'),
                   metadata: {
                     source: 'console-v2/network/marketplace',
@@ -1921,6 +1926,22 @@ export function MarketplaceModule() {
     });
   }
 
+  /** The number or the request a contract came from; the stored id only when neither is known. */
+  function contractTitle(c: ContractRow): string {
+    const title = requests.find((request) => request.id === c.request_id)?.title;
+    return contractNoOf(c) || (typeof title === 'string' ? title : '') || c.id;
+  }
+
+  /** An address may name a contract older than the listed ones; the room reads it by itself. */
+  function openUnlistedContract(contract: { id: string }) {
+    drawer.open({
+      title: t('marketplaceContracts.contract'),
+      size: 'lg',
+      deepLink: `/network/marketplace?tab=contracts&focus=${encodeURIComponent(contract.id)}`,
+      body: <ContractRoom contractId={contract.id} />,
+    });
+  }
+
   function openContractDrawer(c: ContractRow) {
     // W19-1 — participant id / started / ends timestamps resolved through
     // canonical column shadows (`supplier_participant_profile_id` /
@@ -1932,8 +1953,7 @@ export function MarketplaceModule() {
     const days = daysUntil(contractEndsAt);
     const kvRows: KvRow[] = [
       // W17-2 — `contract_no` resolved from canonical metadata jsonb.
-      { key: 'id', label: t('marketplace.field.contractNo'), value: contractNoOf(c) || c.id, mono: true },
-      { key: 'award_id', label: t('marketplace.field.award'), value: c.award_id ?? '—', mono: true },
+      { key: 'id', label: t('marketplace.field.contractNo'), value: contractTitle(c) },
       {
         key: 'participant_id',
         label: t('marketplace.field.participant'),
@@ -1949,8 +1969,6 @@ export function MarketplaceModule() {
         label: t('marketplace.field.ends'),
         value: contractEndsAt ? fmtDateTime(contractEndsAt) : '—',
       },
-      { key: 'status', label: t('marketplace.field.status'), value: label('marketplace_contract_status', c.status) },
-      { key: 'terms', label: t('marketplace.field.terms'), value: c.terms ?? '—' },
     ];
 
     const body: ReactNode = (
@@ -1973,6 +1991,7 @@ export function MarketplaceModule() {
           ) : null}
         </div>
         <KvGrid rows={kvRows} />
+        <ContractRoom contractId={c.id} />
 
         <div className="section-eyebrow">{t('marketplace.section.lifecycle')}</div>
         <div
@@ -2005,7 +2024,7 @@ export function MarketplaceModule() {
             label={t('marketplace.action.openDispute')}
             iconName="alert"
             kind="ghost"
-            capability={CAP.MARKETPLACE_WRITE}
+            capability={CAP.MARKETPLACE_DISPUTES_WRITE}
             disabled={openDisputeMut.isPending}
             onClick={() => openContractDisputeModal(c)}
           />
@@ -2057,7 +2076,7 @@ export function MarketplaceModule() {
     );
 
     drawer.open({
-      title: fill(t('marketplace.drawer.contract'), { id: contractNoOf(c) || c.id }),
+      title: fill(t('marketplace.drawer.contract'), { id: contractTitle(c) }),
       size: 'lg',
       deepLink: `/network/marketplace?tab=contracts&focus=${encodeURIComponent(c.id)}`,
       body,
@@ -2813,7 +2832,7 @@ export function MarketplaceModule() {
       ...contract,
       partner_id: partnerId,
       partner_name: partnerName(partnerId),
-      contract_no: contractNoOf(contract) || contract.id,
+      contract_no: contractTitle(contract),
       started_at: startedAtOf(contract),
       ends_at: endsAt,
       days_left: daysUntil(endsAt),
@@ -3060,7 +3079,7 @@ export function MarketplaceModule() {
     },
   ];
 
-  const tabCounts: Record<TabId, number> = {
+  const tabCounts: Partial<Record<TabId, number>> = {
     offers: offers.length,
     awards: awards.length,
     contracts: contracts.length,
@@ -3080,6 +3099,8 @@ export function MarketplaceModule() {
   useOpenFocusedRow(offers, openOfferDrawer, canFocus && activeTab === 'offers');
   useOpenFocusedRow(awards, openAwardDrawer, canFocus && activeTab === 'awards');
   useOpenFocusedRow(contracts, openContractDrawer, canFocus && activeTab === 'contracts');
+  const unlisted = contracts.some((contract) => contract.id === focusId) || !focusId ? [] : [{ id: focusId }];
+  useOpenFocusedRow(unlisted, openUnlistedContract, canFocus && activeTab === 'contracts');
   useOpenFocusedRow(requests, openRequestDrawer, canFocus && activeTab === 'requests');
   useOpenFocusedRow(
     reputationRows,
@@ -3291,6 +3312,8 @@ export function MarketplaceModule() {
               ]}
             />
           ) : null}
+
+          {activeTab === 'settlements' ? <SettlementsTab /> : null}
 
           {activeTab === 'requests' ? (
             <DataTable<RequestView>

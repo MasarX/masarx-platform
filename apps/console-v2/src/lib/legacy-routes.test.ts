@@ -320,6 +320,23 @@ describe('Next.js Console route inventory', () => {
     expect(resolveLegacyConsoleRoute(path)).toBeNull();
   });
 
+  it('opens the marketplace tab and contract an old address names', () => {
+    const base = `${legacyOrigin}/network/marketplace`;
+    for (const prefix of ['', '/console']) {
+      expect(resolveLegacyConsoleLocation(`${prefix}/marketplace/contracts/Abc-1`, '?q=kept')).toEqual({
+        to: '/network/marketplace', search: '?q=kept&tab=contracts&focus=Abc-1',
+      });
+      expect(resolveLegacyConsoleLocation(`${prefix}/marketplace/contracts`, '')?.search).toBe('?tab=contracts');
+      expect(resolveLegacyConsoleLocation(`${prefix}/marketplace/settlements`, '')?.search).toBe('?tab=settlements');
+      expect(resolveLegacyConsoleLocation(`${prefix}/marketplace/disputes`, '?id=d-1')).toEqual({
+        to: '/finance/disputes', search: '?id=d-1',
+      });
+    }
+    expect(findHostRedirect('/marketplace/contracts/Abc-1')?.destination).toBe(`${base}?tab=contracts&focus=:id`);
+    expect(findHostRedirect('/marketplace/settlements')?.destination).toBe(`${base}?tab=settlements`);
+    expect(findHostRedirect('/marketplace/disputes')?.destination).toBe(`${legacyOrigin}/finance/disputes`);
+  });
+
   it('only builds temporary redirects with an HTTPS origin', () => {
     expect(hostRedirects.every((rule) => !rule.permanent && !rule.basePath)).toBe(true);
     for (const rule of hostRedirects) {

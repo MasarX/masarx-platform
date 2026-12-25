@@ -265,10 +265,6 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   // per-resource keys are RLS-internal.
   'marketplace_awards.read',
   'marketplace_awards.write',
-  'marketplace_contracts.read',
-  'marketplace_contracts.write',
-  'marketplace_disputes.read',
-  'marketplace_disputes.write',
   'marketplace_offers.read',
   'marketplace_offers.write',
   // marketplace_participant_requests.read|review are now surfaced in the FE
@@ -282,7 +278,6 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'marketplace_requests.write',
   'marketplace_verification_records.read',
   'marketplace_verification_records.write',
-  'marketplace_work_packages.read',
   'marketplace_work_packages.write',
   'operation_handlers.write',  // workflow handler internals
   'organizations.write',       // FE surfaces organizations.read; writes are

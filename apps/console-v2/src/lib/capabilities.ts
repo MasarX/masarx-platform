@@ -110,6 +110,11 @@ export const CAP = Object.freeze({
   ZONES_WRITE: 'zones.write',
   MARKETPLACE_READ: 'marketplace.read',
   MARKETPLACE_WRITE: 'marketplace.write',
+  MARKETPLACE_CONTRACTS_READ: 'marketplace_contracts.read',
+  MARKETPLACE_CONTRACTS_WRITE: 'marketplace_contracts.write',
+  MARKETPLACE_WORK_PACKAGES_READ: 'marketplace_work_packages.read',
+  MARKETPLACE_DISPUTES_READ: 'marketplace_disputes.read',
+  MARKETPLACE_DISPUTES_WRITE: 'marketplace_disputes.write',
 
   // ---- Platform / identity / governance ------------------------------
   ORGANIZATIONS_READ: 'organizations.read',

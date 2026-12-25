@@ -41,6 +41,8 @@ import { getSupabaseClient } from '@/lib/supabase';
 import { DetailRow, SeamLine } from './_shared';
 import { financeLabel } from './_labels';
 import { FinanceTabs } from './_tabs';
+import { DisputeWorkspace } from '@/modules/network/_marketplace-contracts/dispute-workspace';
+import { useOpenFocusedRow } from '@/modules/network/_network-labels';
 import { MAX_SHOWN_DAYS, promiseState, type PromiseState } from './_time';
 import {
   disputeDirectoryScopeFilters,
@@ -245,6 +247,7 @@ type DisputeTab = 'all' | 'open' | 'late' | 'solved';
 export function DisputesModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.DISPUTES_READ);
+  const canReadWorkspace = useCapability(CAP.MARKETPLACE_DISPUTES_READ);
   const { scope, currentTenantId } = useIdentity();
   const { t, tCount, fmtCurrency, fmtDateTime, fmtNumber } = useI18n();
   const [tab, setTab] = useState<DisputeTab>('all');
@@ -491,6 +494,9 @@ export function DisputesModule() {
     if (!freshDispute) return;
     drawer.open(disputeDrawerOptions(freshDispute));
   }, [drawer.isOpen, openDisputeId, rows, directoryById, disputeSlaHours]);
+
+  // `?focus=` opens one dispute; the drawer needs the promised hours, so it waits for them.
+  useOpenFocusedRow(rows, openDisputeDrawer, canRead && !isLoading && disputeSlaHours != null);
 
   if (!canRead) {
     return (
@@ -992,7 +998,7 @@ export function DisputesModule() {
             ) : null}
           </div>
           <div className="card">
-            <DetailRow k={t('disputes.drawer.contract')} v={<bdi>{d.contract_id}</bdi>} mono />
+            {canReadWorkspace ? null : <DetailRow k={t('disputes.drawer.contract')} v={<bdi>{d.contract_id}</bdi>} mono />}
             <DetailRow k={t('disputes.drawer.shipment')} v={<bdi>{shipmentRefOf(d) ?? '—'}</bdi>} mono />
             <DetailRow k={t('disputes.drawer.amount')} v={<bdi>{fmtCurrency(amountSarOf(d))}</bdi>} />
             <DetailRow k={t('disputes.drawer.filed')} v={<bdi>{fmtDateTime(d.created_at)}</bdi>} />
@@ -1010,6 +1016,7 @@ export function DisputesModule() {
             ) : null}
             {d.resolution ? <DetailRow k={t('disputes.drawer.resolution')} v={<bdi>{resolutionText(d.resolution)}</bdi>} /> : null}
           </div>
+          <DisputeWorkspace disputeId={d.id} />
           <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('disputes.drawer.backing')}</h4>
           <div className="card mono" style={{ direction: 'inherit', fontSize: '11px', lineHeight: 1.6 }}>
             <SeamLine k={t('disputes.drawer.caseRecord')} v={t('disputes.drawer.caseRecordValue')} />
