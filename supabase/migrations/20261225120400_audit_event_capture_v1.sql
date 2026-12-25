@@ -8,7 +8,9 @@
 -- The triggers fire only for the listed columns, so frequent writes to other columns pay nothing.
 -- Shipment progress, scans and locations stay out: they have their own histories and far higher volume.
 --
--- Effective grants: none. audit_capture_event_v1 and audit_row_organization_v1 run only as triggers' code.
+-- Effective grants: EXECUTE on audit_capture_event_v1 to ui_rpc_executor, as for every trigger on a table the shared
+-- write functions change. It returns trigger, so a direct call fails. Nothing for PUBLIC, anon, authenticated or
+-- service_role, and nothing at all on audit_row_organization_v1. The sealed privilege receipt gains that one entry.
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
@@ -109,6 +111,7 @@ $function$;
 COMMENT ON FUNCTION public.audit_capture_event_v1() IS
   'Trigger: writes one audit event for a change to the listed columns. Arguments: area, record type, name column, columns ("!" hides the value).';
 REVOKE ALL ON FUNCTION public.audit_capture_event_v1() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.audit_capture_event_v1() TO ui_rpc_executor;
 
 CREATE TRIGGER audit_event_capture AFTER INSERT OR DELETE OR UPDATE OF status, user_type, access_scope_type, access_scope_id, email, full_name
   ON public.users FOR EACH ROW
@@ -231,5 +234,47 @@ CREATE TRIGGER audit_event_capture AFTER UPDATE OF status ON public.shipments FO
   EXECUTE FUNCTION public.audit_capture_event_v1('operations', 'shipment', 'tracking_number', 'status');
 CREATE TRIGGER audit_event_capture_delete AFTER DELETE ON public.shipments FOR EACH ROW
   EXECUTE FUNCTION public.audit_capture_event_v1('operations', 'shipment', 'tracking_number', 'status');
+
+-- Record the one new EXECUTE grant in the sealed privilege receipt, and stop on any other change.
+DO $receipt$
+DECLARE
+  v_seal text;
+  v_digest text;
+  v_before jsonb;
+  v_after jsonb;
+  v_added jsonb := jsonb_build_array(jsonb_build_object('object_kind', 'function',
+    'object_id', 'public.audit_capture_event_v1()'::regprocedure::oid, 'privilege', 'EXECUTE', 'column_name', NULL));
+BEGIN
+  LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
+  v_seal := obj_description('public.marketplace_review_readback_state_v1'::regclass, 'pg_class');
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO v_digest FROM public.marketplace_review_readback_state_v1;
+  IF v_digest IS NULL OR v_seal IS DISTINCT FROM 'marketplace_review_readback_state_v1:sha256:' || v_digest THEN
+    RAISE EXCEPTION 'Privilege receipt integrity mismatch';
+  END IF;
+  SELECT value INTO STRICT v_before FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before';
+  SELECT value INTO STRICT v_after FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';
+
+  INSERT INTO public.marketplace_review_readback_state_v1(key, value)
+  VALUES ('audit_event_capture_v1', jsonb_build_object('predecessor_seal', v_seal,
+    'plan_before', v_before, 'plan_after', v_after, 'added', v_added));
+  UPDATE public.marketplace_review_readback_state_v1 SET value = (
+    SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name')
+    FROM jsonb_array_elements(value || v_added) entry
+  ) WHERE key IN ('plan_before', 'plan_after');
+
+  IF (SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
+        FROM public.ui_rpc_executor_privilege_plan_v1() p)
+     IS DISTINCT FROM (SELECT value FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after') THEN
+    RAISE EXCEPTION 'Unexpected privilege change for the audit triggers';
+  END IF;
+
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO v_digest FROM public.marketplace_review_readback_state_v1;
+  EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
+    'marketplace_review_readback_state_v1:sha256:' || v_digest);
+END;
+$receipt$;
 
 COMMIT;
