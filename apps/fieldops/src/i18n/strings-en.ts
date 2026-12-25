@@ -341,6 +341,8 @@ export const EN_STRINGS = {
     resolveFirst: "Resolve or remove pending evidence before queueing this action.",
   },
   taskControls: {
+    serviceLevels: { economy: "Economy", standard: "Standard", premium: "Premium", express: "Express", same_day: "Same day" },
+    queuedCount: "{count} waiting to send",
     codAmount: "{amount} COD",
     timeRange: "{start} – {end}",
     boxCountZero: "{count} boxes",
@@ -602,6 +604,7 @@ export const EN_STRINGS = {
     screenTitles: {
       pod: "POD · {code}",
       loaderScan: "Loader · Scan",
+      parcelScan: "Scan parcels",
       liveRoute: "Live route",
       pickups: "Pickups",
       pickup: "Pickup",
@@ -813,6 +816,23 @@ export const EN_STRINGS = {
     sequence_prefix: "Stop {n}",
   },
   route: {
+    manifest: {
+      assignment: {
+        pending: "Not assigned yet",
+        assigned: "Assigned",
+        accepted: "Assignment accepted",
+        acknowledged: "Assignment accepted",
+        refused: "Assignment refused",
+        completed: "Route completed",
+        cancelled: "Assignment cancelled",
+      },
+      scanReady: "Scan-out ready {scanned}/{expected}",
+      scanUnexpected: "Parcels not on this route: {count}",
+      scanMissing: "Still to scan: {missing}/{expected}",
+      departed: "Departed",
+      readyToDepart: "Ready to depart",
+      notReadyToDepart: "Not ready to depart",
+    },
     departurePending: "Route departure is still confirming",
     departureNeedsRoute: "Route departure needs an active route",
     departurePrompt: "This marks the route as departed after the route load scan is confirmed.",
@@ -951,6 +971,7 @@ export const EN_STRINGS = {
     driving_locked: "Driving lock is active. Stop moving to scan.",
   },
   lookupScreen: {
+    notOnRoute: "This shipment is not on your route.",
     searchPlaceholder: "Waybill · parcel ID · customer · merchant",
     searchA11y: "Search shipments",
     scanLabel: "Scan label",
@@ -1586,6 +1607,7 @@ export const EN_STRINGS = {
     openDirections: "Open directions",
   },
   units: {
+    kg: "kg",
     km: "km",
     mi: "mi",
     kph: "kph",
@@ -1604,6 +1626,30 @@ export const EN_STRINGS = {
     safetyBypassNotice: "Slow down to interact · Safety bypass is recorded",
   },
   stop: {
+    // Arabic text for the built-in delivery_handover_mode values; English shows the server's label.
+    handoverModes: {
+      named_recipient: { label: "Named recipient", description: "Delivered to the named recipient." },
+      recipient_class: { label: "Reception or guard", description: "Delivered to someone such as a concierge or the front desk." },
+      safe_drop: { label: "Safe place", description: "Left in an approved safe place." },
+      locker: { label: "Locker", description: "Placed in a locker or parcel bank." },
+    },
+    // decision_log events of a stop, by decision_point with an optional outcome.
+    activityLabels: {
+      submit_proof_delivered: "Delivered",
+      submit_proof_failed: "Delivery failed",
+      submit_proof_partial: "Partly delivered",
+      route_stop_finalize: "Stop closed",
+      induct_parcel: "Sorted at the hub",
+      mark_return_received: "Return received at the hub",
+      reschedule_stop: "Delivery rescheduled",
+      reassign_stop: "Another driver requested",
+      fieldops_reassignment_request: "Another driver requested",
+      return_to_branch_intake: "Returned to the branch",
+      shipment_cancel_update_updated: "Shipment cancelled",
+      shipment_update_apply_updated: "Shipment details changed",
+      shipment_created_notification_queued: "Message to the customer is on its way",
+      shipment_created_notification_enqueued: "Message to the customer is on its way",
+    },
     contactUnavailable: "Contact details are not available for this stop",
     alreadyComplete: "Stop is already complete",
     noPhone: "No phone number on this stop",

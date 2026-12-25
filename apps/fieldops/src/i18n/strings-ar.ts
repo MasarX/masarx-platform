@@ -342,6 +342,8 @@ export const AR_STRINGS: FieldOpsStrings = {
     resolveFirst: "أكمل الأدلة المعلّقة أو أزلها قبل إدراج الإجراء في قائمة الانتظار.",
   },
   taskControls: {
+    serviceLevels: { economy: "اقتصادي", standard: "عادي", premium: "مميز", express: "سريع", same_day: "في اليوم نفسه" },
+    queuedCount: "بانتظار الإرسال: {count}",
     codAmount: "{amount} دفع عند الاستلام",
     timeRange: "{start} – {end}",
     boxCountZero: "{count} صناديق",
@@ -614,6 +616,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     screenTitles: {
       pod: "إثبات التسليم · {code}",
       loaderScan: "المحمّل · المسح",
+      parcelScan: "مسح الطرود",
       liveRoute: "المسار المباشر",
       pickups: "الاستلامات",
       pickup: "الاستلام",
@@ -833,6 +836,23 @@ export const AR_STRINGS: FieldOpsStrings = {
     sequence_prefix: "المحطة {n}",
   },
   route: {
+    manifest: {
+      assignment: {
+        pending: "لم يُسند بعد",
+        assigned: "مُسند",
+        accepted: "تم قبول الإسناد",
+        acknowledged: "تم قبول الإسناد",
+        refused: "رُفض الإسناد",
+        completed: "اكتمل المسار",
+        cancelled: "أُلغي الإسناد",
+      },
+      scanReady: "اكتمل مسح الخروج {scanned}/{expected}",
+      scanUnexpected: "طرود ليست على هذا المسار: {count}",
+      scanMissing: "بقي للمسح: {missing}/{expected}",
+      departed: "غادر المسار",
+      readyToDepart: "جاهز للمغادرة",
+      notReadyToDepart: "غير جاهز للمغادرة",
+    },
     departurePending: "جارٍ تأكيد انطلاق المسار",
     departureNeedsRoute: "يلزم مسار نشط لتأكيد الانطلاق",
     departurePrompt: "سيُسجّل انطلاق المسار بعد تأكيد مسح الحمولة.",
@@ -976,6 +996,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     driving_locked: "قفل القيادة مفعّل. أوقف الحركة للمسح.",
   },
   lookupScreen: {
+    notOnRoute: "هذه الشحنة ليست على مسارك.",
     searchPlaceholder: "بوليصة الشحن · رقم الطرد · العميل · التاجر",
     searchA11y: "البحث في الشحنات",
     scanLabel: "مسح الملصق",
@@ -1611,6 +1632,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     openDirections: "فتح الاتجاهات",
   },
   units: {
+    kg: "كغ",
     km: "كم",
     mi: "ميل",
     kph: "كم/س",
@@ -1629,6 +1651,30 @@ export const AR_STRINGS: FieldOpsStrings = {
     safetyBypassNotice: "خفّف السرعة للتفاعل · يتم تسجيل تجاوز الأمان",
   },
   stop: {
+    // Arabic text for the built-in delivery_handover_mode values; English shows the server's label.
+    handoverModes: {
+      named_recipient: { label: "المستلم المحدد", description: "سُلّم إلى المستلم المذكور في الشحنة." },
+      recipient_class: { label: "الاستقبال أو الحارس", description: "سُلّم إلى شخص مثل موظف الاستقبال أو حارس المبنى." },
+      safe_drop: { label: "مكان آمن", description: "تُرك في مكان آمن معتمد." },
+      locker: { label: "خزانة طرود", description: "وُضع في خزانة طرود." },
+    },
+    // decision_log events of a stop, by decision_point with an optional outcome.
+    activityLabels: {
+      submit_proof_delivered: "تم التسليم",
+      submit_proof_failed: "تعذّر التسليم",
+      submit_proof_partial: "تم تسليم جزء من الطرود",
+      route_stop_finalize: "أُغلقت المحطة",
+      induct_parcel: "تم الفرز في المركز",
+      mark_return_received: "استلم المركز المرتجع",
+      reschedule_stop: "أُعيدت جدولة التسليم",
+      reassign_stop: "طُلب سائق آخر",
+      fieldops_reassignment_request: "طُلب سائق آخر",
+      return_to_branch_intake: "أُعيد إلى الفرع",
+      shipment_cancel_update_updated: "أُلغيت الشحنة",
+      shipment_update_apply_updated: "تغيّرت بيانات الشحنة",
+      shipment_created_notification_queued: "رسالة العميل قيد الإرسال",
+      shipment_created_notification_enqueued: "رسالة العميل قيد الإرسال",
+    },
     contactUnavailable: "بيانات الاتصال غير متاحة لهذه المحطة",
     alreadyComplete: "اكتملت المحطة بالفعل",
     noPhone: "لا يوجد رقم هاتف لهذه المحطة",

@@ -222,7 +222,7 @@ function TaskRow({ theme, strings, task, locale, timeZone, onPress }: TaskRowPro
     <Pressable
       onPress={() => onPress(task)}
       accessibilityRole="button"
-      accessibilityLabel={[rowText.title, rowText.code, secondLine, task.cta, task.urgency].filter(Boolean).join(" · ")}
+      accessibilityLabel={[rowText.title, rowText.code, secondLine, metaLabel, strings.taskViews[task.urgency]].filter(Boolean).join(" · ")}
       style={containerStyle}
       testID="mobile-v2-task-row"
     >
@@ -526,7 +526,7 @@ function TaskCard({ theme, task, locale, timeZone, onPress }: TaskCardProps): Re
     <Pressable
       onPress={() => onPress(task)}
       accessibilityRole="button"
-      accessibilityLabel={[rowText.title, rowText.code, task.cta].filter(Boolean).join(" · ")}
+      accessibilityLabel={[rowText.title, rowText.code, deriveMobileV2TaskMetaLabel(task, locale)].filter(Boolean).join(" · ")}
       style={{
         backgroundColor: theme.surface,
         borderColor: theme.border,

@@ -31,7 +31,7 @@ import { createSupabaseExecutor } from "@masarx/auth/mobile";
 
 import { readRpcErrorFields } from "./mobile-display-error";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
-import type { FieldOpsStrings } from "./i18n";
+import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 
 import {
   emitMobileV2TraceEvent,
@@ -346,7 +346,7 @@ import {
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
-import { totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Number, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
 
 // ---------------------------------------------------------------------------
@@ -1208,7 +1208,7 @@ const TASKS_RPC = "resolve_fieldops_tasks_v2";
  */
 export function readFieldopsTaskList(
   raw: unknown,
-  rpcName = "resolve_fieldops_tasks_v1",
+  rpcName = TASKS_RPC,
 ): ReadonlyArray<MobileV2Task> {
   if (!Array.isArray(raw)) throw mobileV2MalformedPayload(rpcName);
   const tasks = parseMobileV2TaskList(raw);
@@ -1321,8 +1321,10 @@ export function mapMobileV2TaskToRouteStop(
   return Object.freeze({
     id: task.task_id,
     seq,
-    customer: task.title,
-    address: task.sub ?? task.area ?? "",
+    customer: asNonEmpty(meta.customer_name) ?? task.title,
+    // `sub` starts with the service level, so it is the last resort for a place.
+    address: [asNonEmpty(meta.district), asNonEmpty(meta.street)].filter((part) => part !== null).join(" · ")
+      || (task.area ?? task.sub ?? ""),
     ...projectEta(task.eta_iso),
     status,
     cod,
@@ -1455,18 +1457,10 @@ function readRouteStopMetaNumber(
   return null;
 }
 
-function humanizeMobileV2Token(value: string | null): string | null {
-  if (value === null) return null;
-  return value
-    .replace(/[_-]+/g, " ")
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/^./, (first) => first.toUpperCase());
-}
-
 export function parseMobileV2RouteManifestSummary(
   raw: unknown,
   routeLabelFallback: string | null,
+  locale = "en",
 ): MobileV2RouteManifestSummary | null {
   const manifest = asRecord(raw);
   if (manifest === null) return null;
@@ -1475,13 +1469,14 @@ export function parseMobileV2RouteManifestSummary(
   if (routeLabel === null) return null;
 
   const assignment = asRecord(manifest.route_assignment) ?? {};
-  const assignmentStatus = humanizeMobileV2Token(asNonEmpty(assignment.assignment_status));
-  const assignmentMode = humanizeMobileV2Token(asNonEmpty(assignment.assignment_mode));
-  const assignmentLabel = assignmentStatus
-    ? `Assignment ${assignmentStatus}`
-    : assignmentMode
-      ? `Assignment ${assignmentMode}`
-      : "Assignment pending";
+  const text = getStrings(resolveLocaleCode(locale)).route.manifest;
+  const number = (value: number): string => formatMobileV2Number(value, locale);
+  // The assignment mode is set as soon as a driver or partner has the route.
+  const status = asNonEmpty(assignment.assignment_status)?.toLowerCase()
+    ?? (asNonEmpty(assignment.assignment_mode) === null ? "pending" : "assigned");
+  const assignmentLabel = Object.hasOwn(text.assignment, status)
+    ? text.assignment[status as keyof typeof text.assignment]
+    : text.assignment.assigned;
 
   const scanOut = asRecord(manifest.scan_out) ?? {};
   const expectedStops = Math.max(0, Math.round(asFiniteNumber(scanOut.expected_stop_count) ?? 0));
@@ -1490,18 +1485,18 @@ export function parseMobileV2RouteManifestSummary(
   const unexpectedScans = Math.max(0, Math.round(asFiniteNumber(scanOut.unexpected_scan_count) ?? 0));
   const readyForDeparture = scanOut.ready_for_departure === true;
   const scanOutLabel = readyForDeparture
-    ? `Scan-out ready ${scannedStops}/${expectedStops}`
+    ? text.scanReady.replace("{scanned}", () => number(scannedStops)).replace("{expected}", () => number(expectedStops))
     : unexpectedScans > 0
-      ? `Scan-out exception ${unexpectedScans}`
-      : `Scan-out missing ${missingStops}/${expectedStops}`;
+      ? text.scanUnexpected.replace("{count}", () => number(unexpectedScans))
+      : text.scanMissing.replace("{missing}", () => number(missingStops)).replace("{expected}", () => number(expectedStops));
 
   const routeDeparture = asRecord(manifest.route_departure);
   const departed = routeDeparture !== null && asNonEmpty(routeDeparture.confirmed_at) !== null;
   const departureLabel = departed
-    ? "Departed"
+    ? text.departed
     : readyForDeparture
-      ? "Ready to depart"
-      : "Departure gated";
+      ? text.readyToDepart
+      : text.notReadyToDepart;
 
   return Object.freeze({
     routeLabel,
@@ -1517,6 +1512,7 @@ async function fetchMobileV2RouteManifestSummary(
   supabase: MobileV2SupabaseClient,
   routeRunId: string,
   routeLabel: string | null,
+  locale: string,
 ): Promise<MobileV2RouteManifestSummary | null> {
   const name = "ui_route_run_execution_manifest_v1";
   try {
@@ -1526,7 +1522,7 @@ async function fetchMobileV2RouteManifestSummary(
       name,
       params: { p_route_run_id: routeRunId },
     });
-    return parseMobileV2RouteManifestSummary(raw, routeLabel);
+    return parseMobileV2RouteManifestSummary(raw, routeLabel, locale);
   } catch (error) {
     if (isMissingRpcError(error, `api.${name}`)) return null;
     throw error;
@@ -2038,13 +2034,13 @@ export function fieldopsRouteQuery(
     ...fieldopsSurfaceQuery<MobileV2RouteEnvelope>(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
         supabase,
-        name: "resolve_fieldops_tasks_v1",
+        name: TASKS_RPC,
         params: {
           p_active_role: ctx.activeRole,
           p_context: ctx.policyContext ?? {},
         },
       });
-      const tasks = readFieldopsTaskList(raw);
+      const tasks = readFieldopsTaskList(raw, TASKS_RPC);
       // Route rows are scoped to one backend route run so pickup cards
       // and stale stops cannot render under the selected manifest.
       const routeSelection = selectMobileV2RouteTasks(
@@ -2069,7 +2065,7 @@ export function fieldopsRouteQuery(
         .slice()
         .sort((a, b) => a.seq - b.seq);
       const manifestSummary = routeRunId
-        ? await fetchMobileV2RouteManifestSummary(supabase, routeRunId, routeId)
+        ? await fetchMobileV2RouteManifestSummary(supabase, routeRunId, routeId, locale)
         : null;
       return Object.freeze({
         rows: Object.freeze(rows),
@@ -2211,7 +2207,7 @@ export function parsePickupList(raw: unknown, _fallback?: ReadonlyArray<MobileV2
         merchant: readStringField(row, meta, ["merchant", "sender_name", "title"]) ?? idRaw,
         address: readStringField(row, meta, ["address", "origin_address", "area"]) ?? "",
         area: readStringField(row, meta, ["area"]) ?? "",
-        window: readStringField(row, meta, ["window", "planned_window", "sub"]) ?? "",
+        window: readStringField(row, meta, ["window", "planned_window"]) ?? "",
         instructions: readStringField(row, meta, ["instructions"]) ?? undefined,
         expectedQty,
         picked,

@@ -16,6 +16,7 @@ import {
 } from "./mobile-v2-damage-hold-policy";
 import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
+import { localizeMobileV2ServerPart } from "./mobile-v2-server-text";
 import { formatRouteStopKind, formatRouteStopNumber } from "./mobile-shell-surface-helpers";
 import {
   MOBILE_V2_POD_DEFAULT_POLICY,
@@ -372,26 +373,24 @@ export function deriveMobileV2TaskCompletionState(
 export function deriveMobileV2TaskMetaLabel(task: MobileV2Task, locale = "en"): string | null {
   const meta = task.meta;
   const completionState = deriveMobileV2TaskCompletionState(task);
-  if (completionState === "done") return "Done";
-  if (completionState === "failed") return "Failed";
-  if (completionState === "partial") return "Partial";
+  const labels = getStrings(resolveLocaleCode(locale));
+  if (completionState !== null) return labels.route.stopStatuses[completionState];
   const cod = metaNumber(meta, "cod_amount");
   if (cod !== null && cod > 0) {
-    const strings = getStrings(resolveLocaleCode(locale));
     const currency = deriveMobileV2TaskCodCurrency(task);
     return currency === null
       ? formatMobileV2UnrecordedCod(cod, locale)
-      : strings.taskControls.codAmount.replace("{amount}", () =>
+      : labels.taskControls.codAmount.replace("{amount}", () =>
           formatMobileV2CurrencyCompact(cod, currency, { grouped: false, locale }));
   }
   const boxes = metaNumber(meta, "box_count");
   if (boxes !== null && boxes > 0) {
-    return selectFieldOpsPluralForm(getStrings(resolveLocaleCode(locale)).taskControls, "boxCount", locale, boxes)
+    return selectFieldOpsPluralForm(labels.taskControls, "boxCount", locale, boxes)
       .replace("{count}", () => formatMobileV2Number(boxes, locale));
   }
   const queued = metaNumber(meta, "queued");
   if (queued !== null && queued > 0) {
-    return `${queued} queued`;
+    return labels.taskControls.queuedCount.replace("{count}", () => formatMobileV2Number(queued, locale));
   }
   return null;
 }
@@ -483,7 +482,7 @@ export function deriveMobileV2TaskRowText(task: MobileV2Task, locale = "en", tim
   const stopNumber = sequence !== null && sequence > 0 ? formatRouteStopNumber(Math.round(sequence), locale) : null;
   const shownPlace = place !== null && !sameText(place, title) ? place : null;
   const placeParts = [title, place, district, street].filter((part): part is string => part !== null);
-  const readSubParts = task.sub?.split(ROW_TEXT_SEPARATOR.trim()) ?? [];
+  const readSubParts = (task.sub?.split(ROW_TEXT_SEPARATOR.trim()) ?? []).map((part) => localizeMobileV2ServerPart(part, locale));
   const readSub = joinRowTextParts(readSubParts, placeParts);
   const sub = joinRowTextParts([stopNumber, shownPlace, readSub], [title]);
   return { title, code, sub, window: formatMobileV2TaskWindow(task, locale, timeZone) };

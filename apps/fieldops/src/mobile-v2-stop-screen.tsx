@@ -13,10 +13,11 @@ import { Pressable, ScrollView, StyleSheet, Text as NativeText, View } from "rea
 import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
-import { EN_STRINGS, getStrings, resolveDirectionForLocale, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
+import { EN_STRINGS, createFieldOpsTimeFormatter, getStrings, resolveDirectionForLocale, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 import type { MobileV2PodFailReason } from "./mobile-v2-pod-policy";
 import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
+import { localizeMobileV2ServerText, resolveMobileV2StopActivity } from "./mobile-v2-server-text";
 import { StatusText } from "./mobile-status-announcement";
 import { MobileV2ScanPolicyFeedback, type MobileV2ScanPolicyNotice } from "./mobile-v2-scan-policy-feedback";
 import { FxIcon } from "./mobile-v2-icon";
@@ -106,6 +107,10 @@ export interface MobileV2StopProofCheckpoint {
 
 export interface MobileV2StopTimelineEntry {
   readonly id: string;
+  /** The event's decision point and outcome, and its instant. An older server sends none of them. */
+  readonly key?: string;
+  readonly outcome?: string;
+  readonly at?: string;
   readonly label: string;
   readonly time: string; // formatted
   readonly tone?: MobileV2StopChipTone;
@@ -624,6 +629,11 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
   } as const;
 
+  const timeline = resolveMobileV2StopActivity(
+    stop.timeline,
+    displayLocale,
+    createFieldOpsTimeFormatter(displayLocale, props.timeZone ?? null),
+  );
   const podDoneCount = stop.proofChecklist.filter((c) => c.status === "done").length;
   const capturedProof = stop.proofChecklist.filter((c) => c.status === "done");
   const parcelDoneCount = countMobileV2ResolvedScannedParcels(stop.parcels, stop.proofChecklist);
@@ -1257,7 +1267,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                           fontSize: 11,
                         }}
                       >
-                        {p.description}
+                        {localizeMobileV2ServerText(p.description, displayLocale)}
                       </Text>
                     ) : null}
                     {holdReasonLabel !== null ? (
@@ -1535,7 +1545,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
         ) : null}
 
         {/* Timeline */}
-        {stop.timeline.length > 0 ? (
+        {timeline.length > 0 ? (
           <FxCol gap={MOBILE_V2_SPACING.lg}>
             <FxSectionHead theme={theme} label={strings.stop.activity} />
             <View
@@ -1548,7 +1558,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
                 rowGap: MOBILE_V2_SPACING["2xl"],
               }}
             >
-              {stop.timeline.map((t, idx) => {
+              {timeline.map((t, idx) => {
                 const tokens = chipToneToTokens(theme, t.tone ?? "neutral");
                 return (
                   <FxRow key={t.id} gap={MOBILE_V2_SPACING.xl} align="center">

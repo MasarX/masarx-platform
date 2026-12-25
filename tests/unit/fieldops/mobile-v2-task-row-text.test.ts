@@ -147,10 +147,10 @@ describe("deriveMobileV2TaskRowText never repeats the code (#2321)", () => {
 
 describe("deriveMobileV2TaskRowText stop number and numeral policy (#2321)", () => {
   test.each([
-    ["en", "latn", "Stop 3 · express"],
-    ["ar-AE", "latn", `المحطة ${FSI}3${PDI} · express`],
-    ["ar-SA", "arab", `المحطة ${FSI}٣${PDI} · express`],
-    ["ar", "arab", `المحطة ${FSI}٣${PDI} · express`],
+    ["en", "latn", "Stop 3 · Express"],
+    ["ar-AE", "latn", `المحطة ${FSI}3${PDI} · سريع`],
+    ["ar-SA", "arab", `المحطة ${FSI}٣${PDI} · سريع`],
+    ["ar", "arab", `المحطة ${FSI}٣${PDI} · سريع`],
   ] as const)("%s: the stop number leads the second line in %s digits", (locale, system, sub) => {
     expect(resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, locale)).toBe(system);
     const text = deriveMobileV2TaskRowText(parse(stopRow({ meta: { sequence_order: 3 } })), locale);
@@ -158,7 +158,7 @@ describe("deriveMobileV2TaskRowText stop number and numeral policy (#2321)", () 
   });
 
   test("a row without a stop number keeps the read's second line", () => {
-    expect(deriveMobileV2TaskRowText(parse(stopRow()), "en").sub).toBe("express");
+    expect(deriveMobileV2TaskRowText(parse(stopRow()), "en").sub).toBe("Express");
   });
 });
 
