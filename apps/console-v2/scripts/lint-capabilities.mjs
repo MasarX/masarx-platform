@@ -289,7 +289,6 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
                                // tenant_signup_requests.review + RPC-level
   'provider_auth.read',        // integrations internals
   'requests.create',           // policy-request flow (FE uses inline UI)
-  'requests.read',             // policy-request flow
   'scan_events.read',          // warehouse + driver mobile
   'scan_events.write',
   'settings.approve',          // FE surfaces settings.write at the surface

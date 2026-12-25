@@ -137,6 +137,7 @@ export const navigation = {
         { key: 'wf-runs', label: 'Run history', icon: 'history', route: '/workflows/runs', capability: 'workflows.read' },
         { key: 'wf-bindings', label: 'Bindings & triggers', icon: 'git', route: '/workflows/bindings', capability: 'workflows.read' },
         { key: 'wf-review', label: 'Review queue', icon: 'check', route: '/workflows/review-queue', capability: 'tasks.read', badge: '6', badgeKind: 'info' },
+        { key: 'wf-requests', label: 'Requests', icon: 'inbox', route: '/workflows/requests', capability: 'requests.read' },
       ],
     },
     {

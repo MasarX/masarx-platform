@@ -59,6 +59,8 @@ const messages = {
       '/workflows/runs': 'Runs',
       '/workflows/bindings': 'Bindings',
       '/workflows/review-queue': 'Review queue',
+      '/workflows/requests': 'Requests',
+      '/workflows/overlaps': 'Workflows with the same steps',
       '/workflows/queue': 'Review queue',
       '/integrations/catalog': 'Integrations catalog',
       '/integrations/plugin-studio': 'Plugin studio',

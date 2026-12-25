@@ -137,7 +137,7 @@ function useHealthColumns(): Array<DataTableColumn<ProviderRow>> {
   }, [t, fmtDateTime, fmtNumber]);
 }
 
-export function HealthModule() {
+export function HealthModule({ sections }: { sections?: ReactNode } = {}) {
   const { t, fmtDateTime, fmtNumber } = useI18n();
   const columns = useHealthColumns();
   const canRead = useCapability(CAP.INTEGRATIONS_READ);
@@ -204,6 +204,7 @@ export function HealthModule() {
         pills={pills}
         actions={actions}
       />
+      {sections}
       {children}
     </div>
   );
