@@ -306,8 +306,8 @@
     },
     {
       "file": "supabase/migrations/20261225150000_tenant_lifecycle_and_support_access_v1.sql",
-      "sha256": "d7639643191f33c305334b6b7e09fefa85e9171c02f4b77d9c9d52c36339ff91",
-      "reason": "Policies on storage.objects only, for authenticated. Three restrictive policies stop file writes during a view-only support visit. Two policies let platform staff with organizations.write read and delete the files that the database listed for a running erasure, and the two existing restrictive read policies get the same exception with the rest of their rule unchanged. No role grants, ownership or managed schema change."
+      "sha256": "23e86f3e103af7083a9ce3953c9a95f659e84c005b9280ff68884e1e3c06534d",
+      "reason": "Policies on storage.objects only, for authenticated and ui_rpc_executor, which has no storage rights. Three restrictive policies stop file writes during a view-only support visit. Two policies let platform staff with organizations.write read and delete the files that the database listed for a running erasure, and the two existing restrictive read policies get the same exception with the rest of their rule unchanged. No role grants, ownership or managed schema change."
     }
   ]
 }
