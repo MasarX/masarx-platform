@@ -134,9 +134,9 @@ export function resolveFxButtonColors(
     case "outline-danger":
       return { background: "transparent", foreground: theme.danger, border: theme.danger };
     case "danger":
-      return { background: theme.danger, foreground: "#FFFFFF", border: theme.danger };
+      return { background: theme.danger, foreground: theme.accentInk, border: theme.danger };
     case "success":
-      return { background: theme.success, foreground: "#FFFFFF", border: theme.success };
+      return { background: theme.success, foreground: theme.accentInk, border: theme.success };
     case "ghost":
     default:
       return {

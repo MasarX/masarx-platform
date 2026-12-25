@@ -77,10 +77,12 @@ jobs:
           FIELDOPS_PLAY_DEV_SUPABASE_URL: ${{ vars.FIELDOPS_PLAY_DEV_SUPABASE_URL }}
           FIELDOPS_PLAY_DEV_SUPABASE_ANON_KEY: ${{ vars.FIELDOPS_PLAY_DEV_SUPABASE_ANON_KEY }}
         run: node scripts/ops/mobile/fieldops-play-internal.cjs validate-dev
-      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
-        with:
-          distribution: temurin
-          java-version: '17.0.21+9'
+      - name: Use the runner's preinstalled JDK 17
+        run: |
+          java_home="${JAVA_HOME_17_X64:?The runner image has no JDK 17}"
+          "$java_home/bin/java" -version
+          printf 'JAVA_HOME=%s\n' "$java_home" >> "$GITHUB_ENV"
+          printf '%s\n' "$java_home/bin" >> "$GITHUB_PATH"
       - name: Install locked dependencies and Android toolchain
         run: bash scripts/ops/mobile/fieldops-android-ci.sh install
       - name: Build the unsigned FieldOps release bundle

@@ -289,8 +289,13 @@ describe('landing and public tracking focus contrast (WCAG 2.2 1.4.11, #1959)', 
   test('contrast and color-mix evaluator reproduces the #1959 low-contrast regression (< 3:1)', () => {
     expect(contrastRatio([0, 0, 0], [255, 255, 255])).toBeCloseTo(21, 5);
 
+    // The indigo palette the regression shipped with; the live tokens have moved on (#1692).
+    const shippedThen = {
+      light: { '--bg': '#FAFBFE', '--surface': 'rgba(255, 255, 255, 0.92)', '--brand': '#4F46E5', '--border': 'rgba(79, 70, 229, 0.10)' },
+      dark: { '--bg': '#0B1121', '--surface': 'rgba(15, 23, 42, 0.80)', '--brand': '#4F46E5', '--border': 'rgba(79, 70, 229, 0.18)' },
+    };
     for (const theme of ['light', 'dark']) {
-      const vars = themes[theme];
+      const vars = shippedThen[theme];
       const card = resolveSurface(['var(--surface)', 'var(--bg)'], vars);
       const oldBorder = compositeOver(parseColor('color-mix(in srgb, var(--brand) 55%, var(--border))', vars), card);
       const oldGlow = compositeOver(parseColor('color-mix(in srgb, var(--brand) 12%, transparent)', vars), card);
@@ -306,8 +311,8 @@ describe('landing and public tracking focus contrast (WCAG 2.2 1.4.11, #1959)', 
     const htmlRule = findRules(appRules, 'html').find((r) => r.declarations['--focus-ring']);
     expect(htmlRule).toBeDefined();
     expect(htmlRule.declarations['--focus-ring']).toBe('rgb(var(--ui-accent))');
-    expect(parseColor('var(--focus-ring)', themes.light)).toEqual([79, 70, 229, 1]);
-    expect(parseColor('var(--focus-ring)', themes.dark)).toEqual([129, 140, 248, 1]);
+    expect(parseColor('var(--focus-ring)', themes.light)).toEqual([11, 100, 66, 1]);
+    expect(parseColor('var(--focus-ring)', themes.dark)).toEqual([111, 220, 166, 1]);
   });
 
   test.each(['light', 'dark'])(

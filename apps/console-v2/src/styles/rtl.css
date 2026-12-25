@@ -56,7 +56,7 @@
   unicode-bidi: isolate;
 }
 
-/* Arabic typography — IBM Plex Sans Arabic, no italic or letter tracking */
+/* Arabic typography — Readex Pro titles keep the display stack; no italic or letter tracking */
 [dir="rtl"] .serif,
 [dir="rtl"] .page-header__title,
 [dir="rtl"] .kpi__value,
@@ -64,7 +64,6 @@
 [dir="rtl"] .insight-card__value,
 [dir="rtl"] .drawer__title,
 [dir="rtl"] .modal__title {
-  font-family: 'IBM Plex Sans Arabic', var(--font-ui);
   font-style: normal;
   font-weight: 600;
   letter-spacing: 0;

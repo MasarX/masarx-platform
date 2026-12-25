@@ -5,7 +5,8 @@ import { type ContextStore, useContextStore, useContextStoreValue } from "./cont
 import { DirectionProvider } from "./direction-context";
 import type { UiDirection } from "./direction-utils";
 
-export type ThemeMode = "light" | "dark" | "system";
+/** `hivis` is the high visibility theme: a contrast layer over dark, for glare and low light. */
+export type ThemeMode = "light" | "dark" | "hivis" | "system";
 type ResolvedTheme = "light" | "dark";
 
 type ThemeContextValue = {
@@ -18,6 +19,7 @@ type ThemeContextValue = {
 /** The one theme storage key every surface reads and writes. */
 export const THEME_STORAGE_KEY = "masarx-ui-theme";
 const THEME_ATTRIBUTE = "data-theme";
+const CONTRAST_ATTRIBUTE = "data-contrast";
 
 const ThemeContext = React.createContext<ContextStore<ThemeContextValue> | null>(null);
 
@@ -31,14 +33,21 @@ function resolveSystemTheme(): ResolvedTheme {
 }
 
 function normalizeTheme(value: unknown): ThemeMode {
-  if (value === "light" || value === "dark" || value === "system") return value;
+  if (value === "light" || value === "dark" || value === "hivis" || value === "system") return value;
   return "system";
 }
 
-function applyTheme(resolved: ResolvedTheme) {
+function resolveTheme(theme: ThemeMode): ResolvedTheme {
+  if (theme === "system") return resolveSystemTheme();
+  return theme === "light" ? "light" : "dark";
+}
+
+function applyTheme(resolved: ResolvedTheme, highContrast: boolean) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   root.setAttribute(THEME_ATTRIBUTE, resolved);
+  if (highContrast) root.setAttribute(CONTRAST_ATTRIBUTE, "high");
+  else root.removeAttribute(CONTRAST_ATTRIBUTE);
   root.style.colorScheme = resolved;
 }
 
@@ -85,9 +94,9 @@ export function ThemeProvider({
   }, []);
 
   React.useEffect(() => {
-    const resolved = theme === "system" ? resolveSystemTheme() : theme;
+    const resolved = resolveTheme(theme);
     React.startTransition(() => setResolvedTheme(resolved));
-    applyTheme(resolved);
+    applyTheme(resolved, theme === "hivis");
   }, [theme]);
 
   // Storage is written only on a user's choice, so a mount (or StrictMode remount)
@@ -105,7 +114,7 @@ export function ThemeProvider({
     const handleChange = () => {
       const resolved = resolveSystemTheme();
       React.startTransition(() => setResolvedTheme(resolved));
-      applyTheme(resolved);
+      applyTheme(resolved, false);
     };
     if (media.addEventListener) {
       media.addEventListener("change", handleChange);
@@ -117,7 +126,7 @@ export function ThemeProvider({
 
   const toggleTheme = React.useCallback(() => {
     const current = theme === "system" ? resolvedTheme : theme;
-    setTheme(current === "dark" ? "light" : "dark");
+    setTheme(current === "light" ? "dark" : "light");
   }, [theme, resolvedTheme, setTheme]);
 
   const value = React.useMemo(
