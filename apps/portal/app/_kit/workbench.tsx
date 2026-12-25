@@ -639,7 +639,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     const inner = (
       <>
         <span className="flex items-center gap-2">
-          <b className="min-w-0 flex-1 truncate text-[15px] font-semibold"><bdi>{title(row)}</bdi></b>
+          <b className="min-w-0 flex-1 truncate text-[15px] font-semibold"><bdi data-evidence-mask="record-id">{title(row)}</bdi></b>
           {chip ? <Chip tone={chip.tone}>{chip.label}</Chip> : null}
         </span>
         {sub || subEnd ? (
@@ -665,12 +665,12 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     if (panel) {
       return (
         <button type="button" aria-expanded={state.open === rowId(row)} onClick={() => openRow(row)} className={linkClass}>
-          <bdi>{content}</bdi>
+          <bdi data-evidence-mask="record-id">{content}</bdi>
         </button>
       );
     }
-    if (href) return <Link href={href(row)} className={linkClass}><bdi>{content}</bdi></Link>;
-    return <bdi>{content}</bdi>;
+    if (href) return <Link href={href(row)} className={linkClass}><bdi data-evidence-mask="record-id">{content}</bdi></Link>;
+    return <bdi data-evidence-mask="record-id">{content}</bdi>;
   };
 
   const span = visible.length + (selectable ? 1 : 0);
