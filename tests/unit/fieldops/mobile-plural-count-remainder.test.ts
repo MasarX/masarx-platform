@@ -53,7 +53,12 @@ const FAMILIES: readonly Family[] = [
   ["shell", "tabPending", (count) => ({ label: "Tab", count: String(count) }),
     ["Tab، 0 معلّقات", "Tab، معلّقة واحدة", "Tab، معلّقتان", "Tab، 3 معلّقات", "Tab، 11 معلّقة", "Tab، 100 معلّقة"],
     ["Tab, 1 pending", "Tab, 2 pending"]],
-  ["today", "pendingCount", COUNT, PENDING, ["1 pending", "2 pending"]],
+  ["today", "pendingCount", COUNT,
+    ["بقي 0", "بقيت واحدة", "بقيت اثنتان", "بقي 3", "بقي 11", "بقي 100"],
+    ["1 to go", "2 to go"]],
+  ["header", "stopsLeft", COUNT,
+    ["بقيت 0 محطات", "بقيت محطة واحدة", "بقيت محطتان", "بقيت 3 محطات", "بقيت 11 محطة", "بقيت 100 محطة"],
+    ["1 stop left", "2 stops left"]],
   ["today", "failedCount", COUNT, FAILED, ["1 failed", "2 failed"]],
   ["loaderScan", "stickyPending", COUNT, PENDING, ["1 pending", "2 pending"]],
   ["loaderScan", "stickyActions", COUNT,
@@ -157,8 +162,8 @@ describe("FieldOps fixed-form count messages pick a CLDR category (#1270)", () =
       strings.today.pendingFailed
         .replace("{pending}", render(strings, "today", "pendingCount", locale, pending))
         .replace("{failed}", render(strings, "today", "failedCount", locale, failed));
-    expect(today(AR_STRINGS, "ar", 3, 1)).toBe("3 معلّقات · فاشلة واحدة");
-    expect(today(EN_STRINGS, "en", 2, 1)).toBe("2 pending · 1 failed");
+    expect(today(AR_STRINGS, "ar", 3, 1)).toBe("بقي 3، فاشلة واحدة");
+    expect(today(EN_STRINGS, "en", 2, 1)).toBe("2 to go, 1 failed");
 
     // The loader sticky bar joins its mode and both counts with lookupScreen.metaPair.
     const sticky = (strings: FieldOpsStrings, locale: string, pending: number, actions: number) =>

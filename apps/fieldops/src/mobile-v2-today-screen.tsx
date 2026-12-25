@@ -9,6 +9,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle } from "react-native-svg";
 
 import { getStrings, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod, type MobileV2CodTotal } from "./mobile-v2-ops-helpers";
@@ -70,6 +71,9 @@ export interface MobileV2TodayScreenProps {
   readonly onOpenPreShift?: () => void;
   readonly onShowLateStops?: () => void;
   readonly onContinueStop?: (stopId: string) => void;
+  readonly onReportProblem?: () => void;
+  /** Omitted when the server does not let this driver write to dispatch. */
+  readonly onMessageDispatch?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -96,6 +100,15 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
         ? [formatMobileV2CurrencyCompact(props.codExpected, props.codCurrency, { locale })]
         : [hasExcludedCod ? "—" : formatMobileV2Amount(props.codExpected, locale)];
 
+  const headStyle = {
+    fontSize: MOBILE_V2_TYPE_SIZES.label,
+    color: theme.muted,
+    letterSpacing: 0.6,
+    textTransform: "uppercase",
+    fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
+    fontFamily: MOBILE_V2_FONT_MONO,
+  } as const;
+
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
       <ScrollView contentContainerStyle={{ padding: MOBILE_V2_SPACING["4xl"], rowGap: MOBILE_V2_SPACING["3xl"], paddingBottom: 96 }}>
@@ -120,11 +133,11 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
             >
               <FxIcon name="alert" size={20} color={theme.warning} />
               <FxCol gap={2} style={{ flex: 1 }}>
-                <Text style={{ fontSize: 13, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.warning, fontFamily: MOBILE_V2_FONT_SANS }}>
+                <Text style={{ fontSize: 15, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, color: theme.warning, fontFamily: MOBILE_V2_FONT_SANS }}>
                   {t.preShiftNeeded.replace("{count}", formatMobileV2Number(props.blockers.length, props.locale))}
                 </Text>
-                <Text style={{ fontSize: 12, color: theme.warning, opacity: 0.85, fontFamily: MOBILE_V2_FONT_SANS }}>
-                  {props.blockers.map((b) => b.title).join(" · ")}
+                <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS }}>
+                  {props.blockers.map((b) => b.title).join(", ")}
                 </Text>
               </FxCol>
               <FxIcon name="chevron-right" size={18} color={theme.warning} />
@@ -132,37 +145,28 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
           </Pressable>
         ) : null}
 
-        {/* Hero progress on chrome */}
-        <View
-          style={{
-            backgroundColor: theme.chrome,
-            borderRadius: MOBILE_V2_RADII.card,
-            padding: MOBILE_V2_SPACING["3xl"],
-          }}
-        >
-          <FxRow justify="space-between" align="flex-start">
+        <FxCard theme={theme}>
+          <FxRow justify="space-between" align="center">
             <FxCol gap={4} style={{ flex: 1 }}>
-              <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.7, letterSpacing: 0.6, textTransform: "uppercase", fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, fontFamily: MOBILE_V2_FONT_SANS }}>
-                {t.title}
-              </Text>
+              <Text style={headStyle}>{t.title}</Text>
               {/* Single LTR-pinned fraction run so Arabic RTL keeps
                   done/total order instead of mirroring a split flex row (#1960). */}
               <FxLtrText
                 style={{
-                  fontSize: 32,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                  fontSize: 36,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   fontFamily: MOBILE_V2_FONT_MONO,
-                  color: theme.onChrome,
+                  color: theme.ink,
                   letterSpacing: -1,
                   alignSelf: "flex-start",
                 }}
               >
                 {formatMobileV2Number(props.done, props.locale)}
-                <Text style={{ color: theme.onChrome, opacity: 0.5 }}>
+                <Text style={{ color: theme.muted }}>
                   /{formatMobileV2Number(props.total, props.locale)}
                 </Text>
               </FxLtrText>
-              <Text style={{ fontSize: 12, color: theme.onChrome, opacity: 0.7, fontFamily: MOBILE_V2_FONT_SANS }}>
+              <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.pendingFailed
                   .replace("{pending}", () => selectFieldOpsPluralForm(t, "pendingCount", locale, props.pending).replace("{count}", () => formatMobileV2Number(props.pending, props.locale)))
                   .replace("{failed}", () => selectFieldOpsPluralForm(t, "failedCount", locale, props.failed).replace("{count}", () => formatMobileV2Number(props.failed, props.locale)))}
@@ -176,8 +180,8 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                 position: "relative",
               }}
             >
-              <Svg width={64} height={64} viewBox="0 0 64 64">
-                <Circle cx={32} cy={32} r={26} fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth={6} />
+              <Svg width="100%" height="100%" viewBox="0 0 64 64">
+                <Circle cx={32} cy={32} r={26} fill="none" stroke={theme.borderStrong} strokeWidth={6} />
                 <Circle
                   cx={32}
                   cy={32}
@@ -206,7 +210,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                     fontSize: 14,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                     fontFamily: MOBILE_V2_FONT_MONO,
-                    color: theme.onChrome,
+                    color: theme.ink,
                   }}
                 >
                   {formatMobileV2Number(pct, props.locale)}%
@@ -218,7 +222,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
           <View
             style={{
               height: 1,
-              backgroundColor: "rgba(255,255,255,0.1)",
+              backgroundColor: theme.border,
               marginVertical: MOBILE_V2_SPACING["2xl"],
             }}
           />
@@ -226,24 +230,24 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
           {/* #1300: the stats wrap to a second line when they do not fit (WCAG 1.4.10 at 320 dp). */}
           <FxRow gap={MOBILE_V2_SPACING["4xl"]} align="flex-start" wrap>
             <FxCol gap={2}>
-              <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
+              <Text style={headStyle}>
                 {t.etaFinish}
               </Text>
-              <Text style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}>
+              <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.metricInline, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.ink }}>
                 {props.etaFinish === "" ? "—" : props.etaFinish}
               </Text>
             </FxCol>
             <FxCol gap={2}>
-              <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
+              <Text style={headStyle}>
                 {strings.stop.distance}
               </Text>
-              <Text style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}>
+              <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.metricInline, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.ink }}>
                 {props.distanceKm === null ? "—" : strings.stop.distanceKm.replace("{km}", formatMobileV2Number(props.distanceKm, props.locale))}
               </Text>
             </FxCol>
             {/* Shrinks to the line width so its amounts wrap instead of running past the edge. */}
             <FxCol gap={2} style={{ flexShrink: 1 }}>
-              <Text style={{ fontSize: 11, color: theme.onChrome, opacity: 0.6, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: MOBILE_V2_FONT_SANS }}>
+              <Text style={headStyle}>
                 {t.codDue}
               </Text>
               {/* One item per currency total, so a line breaks between amounts, never inside one.
@@ -254,7 +258,7 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                   // flip the amount to symbol-first on web or native.
                   <FxLtrText
                     key={amount}
-                    style={{ fontSize: 14, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.onChrome }}
+                    style={{ fontSize: MOBILE_V2_TYPE_SIZES.metricInline, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, fontFamily: MOBILE_V2_FONT_MONO, color: theme.ink }}
                   >
                     {i < codAmounts.length - 1 ? `${amount} ·` : amount}
                   </FxLtrText>
@@ -263,13 +267,11 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
             </FxCol>
           </FxRow>
           {hasExcludedCod ? (
-            <Text style={{ color: theme.onChrome, fontSize: MOBILE_V2_TYPE_SIZES.body, marginTop: MOBILE_V2_SPACING.md }}>
+            <Text style={{ color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body, marginTop: MOBILE_V2_SPACING.md }}>
               {t.codExcluded}
             </Text>
           ) : null}
-        </View>
-
-        {props.breakEntry}
+        </FxCard>
 
         {/* SLA risk banner */}
         {props.slaRisk > 0 ? (
@@ -287,47 +289,36 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
           >
             <FxIcon name="alert" size={18} color={theme.warning} />
             <FxCol gap={2} style={{ flex: 1 }}>
-              <Text style={{ fontSize: 13, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold, color: theme.warning, fontFamily: MOBILE_V2_FONT_SANS }}>
+              <Text style={{ fontSize: 15, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, color: theme.warning, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {selectFieldOpsPluralForm(t, "slaRisk", resolveLocaleCode(props.locale), props.slaRisk).replace("{count}", formatMobileV2Number(props.slaRisk, props.locale))}
               </Text>
-              <Text style={{ fontSize: 12, color: theme.warning, opacity: 0.85, fontFamily: MOBILE_V2_FONT_SANS }}>
+              <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.ink, fontFamily: MOBILE_V2_FONT_SANS }}>
                 {t.resequenceHint}
               </Text>
             </FxCol>
-            <FxButton theme={theme} variant="soft" size="sm" iconRight="arrow-right" onPress={props.onShowLateStops}>
-              {t.fix}
-            </FxButton>
+            <Pressable
+              onPress={props.onShowLateStops}
+              accessibilityRole="button"
+              style={{ minHeight: MIN_TOUCH_TARGET_PX, minWidth: MIN_TOUCH_TARGET_PX, alignItems: "center", justifyContent: "center" }}
+            >
+              <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold, color: theme.warning, fontFamily: MOBILE_V2_FONT_SANS }}>
+                {t.fix}
+              </Text>
+            </Pressable>
           </View>
         ) : null}
 
         {/* Continue card */}
         {props.activeStop !== null ? (
-          <Pressable
-            onPress={() => props.onContinueStop?.(props.activeStop!.id)}
-            accessibilityRole="button"
-            accessibilityLabel={t.continueA11y.replace("{seq}", formatMobileV2Number(props.activeStop.seq, props.locale))}
-          >
-            <FxCard theme={theme} accent>
-              <FxRow justify="space-between">
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.accent,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    letterSpacing: 0.6,
-                    textTransform: "uppercase",
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {t.continueStop.replace("{seq}", formatMobileV2Number(props.activeStop.seq, props.locale))}
-                </Text>
-                <FxIcon name="arrow-right" size={18} color={theme.accent} />
-              </FxRow>
+          <FxCard theme={theme} accent>
+            <FxCol gap={MOBILE_V2_SPACING.md}>
+              <Text style={[headStyle, { color: theme.accent }]}>
+                {t.continueStop.replace("{seq}", formatMobileV2Number(props.activeStop.seq, props.locale))}
+              </Text>
               <Text
                 style={{
-                  fontSize: 16,
+                  fontSize: 17,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  marginTop: MOBILE_V2_SPACING.md,
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
@@ -336,15 +327,14 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
               </Text>
               <Text
                 style={{
-                  fontSize: 12,
+                  fontSize: MOBILE_V2_TYPE_SIZES.body,
                   color: theme.muted,
-                  marginTop: 2,
                   fontFamily: MOBILE_V2_FONT_SANS,
                 }}
               >
                 {props.activeStop.address}
               </Text>
-              <FxRow gap={MOBILE_V2_SPACING.md} wrap style={{ marginTop: MOBILE_V2_SPACING.lg }}>
+              <FxRow gap={MOBILE_V2_SPACING.md} wrap>
                 <FxChip theme={theme} tone="neutral" dense mono>
                   {t.sla.replace("{sla}", () => props.activeStop!.sla)}
                 </FxChip>
@@ -370,8 +360,36 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
                   {strings.pod.currencyRecovery}
                 </Text>
               ) : null}
-            </FxCard>
-          </Pressable>
+              <FxButton
+                theme={theme}
+                size="lg"
+                full
+                iconRight="arrow-right"
+                onPress={() => props.onContinueStop?.(props.activeStop!.id)}
+                accessibilityLabel={t.continueA11y.replace("{seq}", formatMobileV2Number(props.activeStop.seq, props.locale))}
+                style={{ marginTop: MOBILE_V2_SPACING.sm }}
+              >
+                {strings.currentStopBanner.open_cta}
+              </FxButton>
+            </FxCol>
+          </FxCard>
+        ) : null}
+
+        {props.breakEntry}
+
+        {props.onReportProblem !== undefined || props.onMessageDispatch !== undefined ? (
+          <FxRow gap={MOBILE_V2_SPACING.xl}>
+            {props.onReportProblem !== undefined ? (
+              <FxButton theme={theme} variant="soft" icon="alert" onPress={props.onReportProblem} style={{ flex: 1 }}>
+                {t.report}
+              </FxButton>
+            ) : null}
+            {props.onMessageDispatch !== undefined ? (
+              <FxButton theme={theme} variant="soft" icon="message" onPress={props.onMessageDispatch} accessibilityLabel={`${t.chat}, ${strings.supportSheet.title}`} style={{ flex: 1 }}>
+                {t.chat}
+              </FxButton>
+            ) : null}
+          </FxRow>
         ) : null}
       </ScrollView>
     </View>

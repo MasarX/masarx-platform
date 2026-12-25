@@ -36,7 +36,6 @@ import {
   FxCol,
   FxIconButton,
   FxRow,
-  FxStatusDot,
 } from "./mobile-v2-primitives";
 import {
   AppDrawer,
@@ -612,6 +611,7 @@ import {
 } from "./mobile-v2-route-saved-views";
 import {
   createFieldOpsTimeFormatter,
+  formatFieldOpsDay,
   formatFieldOpsList,
   formatFieldOpsRoleSwitched,
   formatFieldOpsTemplate,
@@ -5023,12 +5023,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 locale: ctx.locale,
               }))
             : activeTabId === "mobile-map"
-              ? // E2: map subtitle is resolver-driven (route id +
-                // pending count from projectMobileV2RouteMap). Distance
-                // is omitted — no live route-distance resolver yet.
-                (routeRpc.data === undefined ? "" : [formatMobileV2HeaderCode(routeMapView.routeId, "RUN"), strings.header.pending.replace("{count}", () => headerNumber(routeMapView.pendingCount))]
-                  .filter((seg) => seg.length > 0)
-                  .join(" · "))
+              ? // Distance is omitted: no live route-distance resolver yet.
+                (routeRpc.data === undefined ? "" : selectFieldOpsPluralForm(strings.header, "stopsLeft", ctx.locale, routeMapView.pendingCount).replace("{count}", () => headerNumber(routeMapView.pendingCount)))
               : activeTabId === "mobile-pickups"
             ? (pickupsRpc.data === undefined ? "" : (() => {
                 // In a done/total ratio the noun agrees with the total (#1270).
@@ -5158,7 +5154,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                             ? (supervisorQueueRpc.data === undefined ? "" : [strings.supervisorQueue.pending.replace("{count}", supervisorPendingCount), liveSupervisorQueue.supervisorName]
                                                 .filter((seg) => seg.length > 0)
                                                 .join(" · "))
-                                            : strings.header.defaultSub.replace("{theme}", () => strings.header.themeNames[ctx.themeKey]).replace("{role}", () => resolveFieldOpsWorkRoleLabel(activeRole, localeCode))
+                                            : activeTabId === "mobile-today"
+                                              ? formatFieldOpsDay(new Date(), ctx.locale, props.timeZone)
+                                              : resolveFieldOpsWorkRoleLabel(activeRole, localeCode)
         }
         onBack={
           // Demo-parity fix: only true detail / sub-flow screens show
@@ -5363,12 +5361,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               {supervisorPendingCount}
             </FxChip>
             )
-          ) : (
-            <FxRow gap={6} align="center">
-              {activeTabId === "mobile-today" || activeTabId === "mobile-more" ? comms.inboxBell : null}
-              <FxStatusDot theme={ctx.theme} kind="current" size={8} />
-            </FxRow>
-          )
+          ) : activeTabId === "mobile-today" || activeTabId === "mobile-more" ? comms.inboxBell : null
         }
         online={online}
         // B3 fix: the sync banner's transient "Syncing N…" state must
@@ -6528,6 +6521,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               setRouteSearch("");
               setActiveTabId("mobile-route");
             }}
+            onReportProblem={() => openIncidentSheet(null)}
+            onMessageDispatch={comms.inbox?.messageDispatch}
             onContinueStop={(id) => {
               // Live stop ids are task ids (`stop:<uuid>`); the stop tab keys on the uuid.
               setActiveStopId(id.startsWith("stop:") ? id.slice("stop:".length) : id);
@@ -7540,6 +7535,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               const stopId = id.startsWith("stop:") ? id.slice("stop:".length) : id;
               setActiveStopId(stopId);
               setActiveTabId("mobile-stop");
+            }}
+            onNavigateActive={routeMapView.active === null ? undefined : () => {
+              const address = routeMapView.active?.address ?? "";
+              return runIntent(
+                () => openMobileV2Maps(address),
+                { success: strings.shell.openingNavigation, missing: strings.stop.noAddress },
+                { eventType: "mobile_route_navigate", metadata: { provider: "device_default", address } },
+              );
             }}
             onOpenActive={() => {
               const activeId = routeMapView.active?.id;

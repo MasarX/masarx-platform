@@ -72,9 +72,9 @@ const LEAD_GLYPH_PX = 22;
 // slot whose glyph centre sat 10px from the slot start.
 const POD_BACK_SLOT_PX = 28;
 const POD_BACK_GLYPH_CENTRE_PX = 10;
-// The Stop detail call and WhatsApp tiles are 48px; the map controls are 40px tiles.
+// The Stop detail call and WhatsApp tiles are 48px; the map controls are 44px tiles.
 const STOP_TILE_PX = 48;
-const MAP_TILE_PX = 40;
+const MAP_TILE_PX = 44;
 
 const theme = MOBILE_V2_THEMES.hivis;
 const podPolicy: MobileV2PodPolicy = { version: 1, methods: ["photo"], failReasons: [], codCurrency: "SAR" };
@@ -392,7 +392,7 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     expectWithin(g, 0, 0);
   });
 
-  test.each(LOCALES)("%s: each map control's 40px tile sits in a 44x44 box, and the rail never meets the stop carousel", (locale, strings) => {
+  test.each(LOCALES)("%s: each map control is a 44x44 tile, and the rail never meets the stop carousel", (locale, strings) => {
     const stop: MobileV2MapStop = { id: "stop-1", seq: 1, customer: "Preview Recipient", address: "Preview address", sla: "10:00", etaMin: 5, distanceKm: 1, cod: 0 };
     render(React.createElement(MobileV2MapScreen, {
       theme,
