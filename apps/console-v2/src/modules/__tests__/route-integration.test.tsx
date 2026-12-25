@@ -83,6 +83,7 @@ import { AuthEmailModule } from '@/modules/platform/auth-email';
 import { CommandsModule } from '@/modules/platform/commands';
 // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C) — feature-flag management surface.
 import { FeatureFlagsModule } from '@/modules/platform/feature-flags';
+import { ReleasesModule } from '@/modules/platform/releases';
 
 type ModuleEntry = [name: string, Component: () => ReactNode, matcher: RegExp];
 
@@ -147,6 +148,7 @@ const MODULES: ModuleEntry[] = [
   ['platform/commands', CommandsModule, /command|catalog/i],
   // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C).
   ['platform/feature-flags', FeatureFlagsModule, /flag|feature|rollout|kill/i],
+  ['platform/releases', ReleasesModule, /releases/i],
 ];
 
 describe(`Route module integration smoke (${MODULES.length} modules)`, () => {
